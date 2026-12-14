@@ -2,7 +2,7 @@
 all: build
 
 build:
-	@sh scripts/build.sh native
+	@bash scripts/build.sh native
 
 install: build
 	@sh scripts/install.sh
@@ -15,7 +15,7 @@ test:
 	@sh scripts/test.sh
 
 package:
-	@sh scripts/build.sh universal
+	@bash scripts/build.sh universal
 	@sh scripts/package.sh
 
 clean:

@@ -1,44 +1,34 @@
-#!/bin/sh
-# Build a self-contained menu bar application with the macOS SDK.
-set -eu
+#!/bin/bash
+# SwiftPM links the tiler directly into WorkspaceMenu. Only the CLI is a helper.
+set -euo pipefail
 cd "$(dirname "$0")/.."
 case "${1:-native}" in
-    native) archs=$(uname -m) ;;
-    universal) archs="arm64 x86_64" ;;
+    native) archs=("$(uname -m)") ;;
+    universal) archs=(arm64 x86_64) ;;
     *) echo "Usage: $0 [native|universal]" >&2; exit 2 ;;
 esac
-
+swift=${SWIFT_EXECUTABLE:-$(command -v swift)}
 mkdir -p build
 stage=$(mktemp -d "$PWD/build/stage.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
-app="$stage/WorkspaceMenu.app"
-resources="$app/Contents/Resources"
-mkdir -p "$app/Contents/MacOS" "$resources"
-cp WorkspaceMenu/Info.plist "$app/Contents/"
-cp LICENSE "$resources/LICENSE"
-plutil -lint "$app/Contents/Info.plist"
-minimum=$(plutil -extract LSMinimumSystemVersion raw WorkspaceMenu/Info.plist)
-
-xcrun swift -module-cache-path "$PWD/build/modules" scripts/Icon.swift \
-    assets/WorkspaceMenu.png "$resources/WorkspaceMenu.icns"
-
-set --
-for arch in $archs; do
-    echo "Building WorkspaceMenu ($arch)"
-    xcrun swiftc -parse-as-library -O -target "$arch-apple-macosx$minimum" \
-        -module-cache-path "$PWD/build/modules" -file-prefix-map "$PWD=." \
-        -import-objc-header WorkspaceMenu/Notify.h WorkspaceMenu/*.swift \
-        -o "$stage/$arch"
-    set -- "$@" "$stage/$arch"
+version=$(plutil -extract CFBundleShortVersionString raw WorkspaceMenu/Info.plist)
+commit=$(git rev-parse HEAD 2>/dev/null || echo source-archive)
+printf '%s\n%s\n%.8s\n' "$version" "$commit" "$commit" > "$stage/build-info.txt"
+apps=()
+tools=()
+for arch in "${archs[@]}"; do
+    flags=(--configuration release --build-system native --triple "$arch-apple-macosx14.0"
+           --force-resolved-versions
+           -Xswiftc -file-prefix-map -Xswiftc "$PWD=."
+           -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __aero_build -Xlinker "$stage/build-info.txt"
+           -Xlinker -rpath -Xlinker @executable_path/../Frameworks)
+    echo "Compiling WorkspaceMenu and aerospace for $arch"
+    "$swift" build "${flags[@]}"
+    bin=$("$swift" build "${flags[@]}" --show-bin-path)
+    apps+=("$bin/WorkspaceMenu")
+    tools+=("$bin/aerospace")
 done
-bin="$app/Contents/MacOS/WorkspaceMenu"
-if [ "$#" -gt 1 ]; then
-    xcrun lipo -create "$@" -output "$bin"
-else
-    mv "$1" "$bin"
-fi
-codesign --force --sign - --timestamp=none "$app"
-codesign --verify --strict "$app"
-rm -rf build/WorkspaceMenu.app
-mv "$app" build/
-echo "Built build/WorkspaceMenu.app"
+mkdir -p "$stage/out"
+xcrun lipo -create "${apps[@]}" -output "$stage/out/WorkspaceMenu"
+xcrun lipo -create "${tools[@]}" -output "$stage/out/aerospace"
+bash scripts/bundle.sh "$stage/out" "$swift"

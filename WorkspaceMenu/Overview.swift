@@ -20,12 +20,14 @@ enum Density: String, CaseIterable {
 
 enum MenuAction {
     case select(String), toggle, reload, edit, launch, reconnect, about, quit, quitAeroSpace
-    case style(Density), width(Int)
+    case style(Density), width(Int), engine(EngineMode)
 }
 
 @MainActor
 final class OverviewModel: ObservableObject {
     enum Connection { case connecting, online, paused, offline }
+    @Published var engine = EngineMode.companion
+    @Published var nextEngine = EngineMode.companion
     @Published var spaces: [Workspace] = []
     @Published var connection: Connection = .connecting
     @Published var detail = ""
@@ -224,7 +226,7 @@ struct Overview: View {
                 Circle().fill(model.connected ? Color.sea : .orange).frame(width: 8, height: 8)
                     .padding(4).background((model.connected ? Color.sea : .orange).opacity(0.12), in: Circle())
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("AeroSpace").font(.system(size: 13, weight: .semibold))
+                    Text(model.engine == .integrated ? tr("Built-in tiling", "内置平铺") : "AeroSpace").font(.system(size: 13, weight: .semibold))
                     Text(model.status).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer()
@@ -359,6 +361,19 @@ struct Overview: View {
                     ForEach([240, 340, 460], id: \.self) { Text("\($0) pt").tag($0) }
                 }.pickerStyle(.segmented)
                 Divider()
+                VStack(alignment: .leading, spacing: 9) {
+                    Picker(tr("Next launch", "下次启动"), selection: Binding(get: {
+                        model.nextEngine
+                    }, set: { model.perform(.engine($0)) })) {
+                        ForEach(EngineMode.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }.pickerStyle(.segmented)
+                    Text(tr("Current mode · ", "当前模式 · ") + model.engine.title)
+                        .fontWeight(.medium)
+                    Text(tr("Quit and reopen WorkspaceMenu to change modes. If AeroSpace is running, WorkspaceMenu uses companion mode.",
+                            "退出并重新打开 WorkspaceMenu 后生效。若独立版 AeroSpace 正在运行，将自动使用仅菜单栏模式。"))
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+                Divider()
                 Label(tr("Click the plane to open this window. Right-click anywhere on the strip for controls.",
                          "点纸飞机打开主窗口。右键点击工作区栏可快速暂停、恢复或重新载入配置。"),
                       systemImage: "cursorarrow.click")
@@ -386,7 +401,11 @@ struct Overview: View {
             if model.connection == .paused {
                 Button(tr("Resume AeroSpace", "恢复 AeroSpace")) { model.perform(.toggle) }
             } else {
-                Button(tr("Launch AeroSpace", "启动 AeroSpace")) { model.perform(.launch) }
+                if model.engine == .companion {
+                    Button(tr("Launch AeroSpace", "启动 AeroSpace")) { model.perform(.launch) }
+                } else if !AXIsProcessTrusted() {
+                    Button(tr("Accessibility settings", "辅助功能设置")) { model.perform(.launch) }
+                }
                 Button(tr("Reconnect", "重新连接")) { model.perform(.reconnect) }
             }
         }

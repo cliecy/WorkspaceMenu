@@ -141,6 +141,13 @@ private func testEvents() {
 
 @MainActor
 private func testOverview(_ spaces: [Workspace]) {
+    check(EngineMode.resolve(preference: nil, externalRunning: false) == nil, "First launch asks for a mode")
+    for preference in [nil, EngineMode.companion, EngineMode.integrated] {
+        check(EngineMode.resolve(preference: preference, externalRunning: true) == .companion,
+              "External AeroSpace wins on launch")
+        check(EngineMode.resolve(preference: preference, externalRunning: false) == preference,
+              "Honor a saved choice on the next launch")
+    }
     let model = OverviewModel()
     model.spaces = spaces
     check(model.screens.map(\.screen) == [1, 2, 3], "One group per display")

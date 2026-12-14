@@ -1,5 +1,8 @@
 import AppKit
 import Darwin
+#if INTEGRATED && !LOCAL_BUILD
+import NotifyCompat
+#endif
 
 // MARK: - AeroSpace data
 
@@ -238,7 +241,7 @@ enum AeroSpace {
 @MainActor
 final class MenuController: NSObject, NSApplicationDelegate {
     // The first and only item keeps AppKit's default Item-0 identity across launches.
-    private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    private lazy var item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let commands = DispatchQueue(label: "WorkspaceMenu.commands", qos: .userInitiated)
     private let signals = DispatchQueue(label: "WorkspaceMenu.karabiner")
     private var token: Int32 = 0
@@ -246,7 +249,8 @@ final class MenuController: NSObject, NSApplicationDelegate {
     private var ready = false
     private var spaces: [Workspace] = []
     private var strip: StatusStrip?
-    private let model = OverviewModel()
+    private let engine = EngineSession()
+    private lazy var model = OverviewModel()
     private lazy var panel = OverviewPanel(model)
     private var visibility: NSKeyValueObservation?
     private var cachedConfig: URL?
@@ -264,6 +268,11 @@ final class MenuController: NSObject, NSApplicationDelegate {
     private var changes = 0
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.accessory)
+        guard engine.begin() else { NSApp.terminate(nil); return }
+        model.engine = engine.mode
+        model.nextEngine = UserDefaults.standard.string(forKey: EngineMode.preference)
+            .flatMap(EngineMode.init(rawValue:)) ?? engine.mode
         guard let button = item.button else { return }
         model.perform = { [weak self] action in self?.perform(action) }
         visibility = item.observe(\.isVisible, options: [.new]) { [weak self] _, _ in
@@ -303,6 +312,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
         if registered { notify_cancel(token) }
         disconnect()
         if ready { signal(false) }
+        engine.stop()
         signals.sync {}
     }
 
@@ -331,7 +341,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
     }
 
     @objc private func reportAvailability() {
-        publishAvailability(item.isVisible && (ready || (subscription != nil && !stream.enabled)))
+        publishAvailability(engine.mode == .companion && item.isVisible && (ready || (subscription != nil && !stream.enabled)))
     }
 
     private func signal(_ active: Bool) {
@@ -399,7 +409,16 @@ final class MenuController: NSObject, NSApplicationDelegate {
 
     private func connect() {
         guard subscription == nil else { return }
-        guard let cli = AeroSpace.executable() else {
+        if engine.mode == .integrated && !AXIsProcessTrusted() {
+            unavailable(tr("Allow WorkspaceMenu in System Settings → Privacy & Security → Accessibility.",
+                           "请在系统设置 → 隐私与安全性 → 辅助功能中允许 WorkspaceMenu。"))
+            retry?.cancel()
+            let check = DispatchWorkItem { [weak self] in self?.connect() }
+            retry = check
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: check)
+            return
+        }
+        guard let cli = engine.client else {
             unavailable(tr("AeroSpace CLI not found. Install it or set AEROSPACE_CLI to its absolute path.", "未找到命令行程序。请安装或设置 AEROSPACE_CLI 绝对路径。"))
             return
         }
@@ -537,7 +556,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
     }
 
     private func command(_ arguments: [String], completion: @escaping @MainActor @Sendable (Data?) -> Void) {
-        guard let cli = subscription?.executableURL ?? AeroSpace.executable() else {
+        guard let cli = subscription?.executableURL ?? engine.client else {
             completion(nil)
             return
         }
@@ -596,7 +615,19 @@ final class MenuController: NSObject, NSApplicationDelegate {
             } else {
                 editConfig(nil)
             }
+        case .engine(let selected):
+            model.nextEngine = selected
+            UserDefaults.standard.set(selected.rawValue, forKey: EngineMode.preference)
         case .launch:
+            if engine.mode == .integrated {
+                if !AXIsProcessTrusted(),
+                   let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                    NSWorkspace.shared.open(url)
+                } else {
+                    reconnect()
+                }
+                return
+            }
             guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "bobko.aerospace") else {
                 feedback(tr("Install AeroSpace first.", "请先安装 AeroSpace。"))
                 return
@@ -612,6 +643,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
             ])
         case .quit: NSApp.terminate(nil)
         case .quitAeroSpace:
+            guard engine.mode == .companion else { return }
             let alert = NSAlert()
             alert.messageText = tr("Quit AeroSpace?", "退出 AeroSpace？")
             alert.informativeText = tr("Window tiling will stop. WorkspaceMenu will stay open.",
@@ -675,7 +707,11 @@ final class MenuController: NSObject, NSApplicationDelegate {
             add(ready ? tr("Pause AeroSpace", "暂停 AeroSpace") : tr("Resume AeroSpace", "恢复 AeroSpace"),
                 ready ? "pause.circle" : "play.circle", .toggle)
         } else {
-            add(tr("Launch AeroSpace", "启动 AeroSpace"), "play.circle", .launch)
+            if engine.mode == .companion {
+                add(tr("Launch AeroSpace", "启动 AeroSpace"), "play.circle", .launch)
+            } else if !AXIsProcessTrusted() {
+                add(tr("Accessibility settings", "辅助功能设置"), "hand.raised", .launch)
+            }
             add(tr("Reconnect", "重新连接"), "arrow.triangle.2.circlepath", .reconnect)
         }
         add(tr("Open config", "打开配置文件"), "doc.text", .edit)
@@ -687,7 +723,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
         }
         menu.addItem(.separator())
         add(tr("About WorkspaceMenu", "关于 WorkspaceMenu"), "info.circle", .about)
-        if ready || !stream.enabled {
+        if engine.mode == .companion && (ready || !stream.enabled) {
             add(tr("Quit AeroSpace…", "退出 AeroSpace…"), "power", .quitAeroSpace)
         }
         add(tr("Quit WorkspaceMenu", "退出 WorkspaceMenu"), "xmark.circle", .quit)
@@ -726,16 +762,3 @@ final class MenuController: NSObject, NSApplicationDelegate {
         try? status.write(to: file, atomically: true, encoding: .utf8)
     }
 }
-
-#if !TESTING
-    @main
-    enum WorkspaceMenu {
-        @MainActor static func main() {
-            let app = NSApplication.shared
-            let controller = MenuController()
-            app.setActivationPolicy(.accessory)
-            app.delegate = controller
-            withExtendedLifetime(controller) { app.run() }
-        }
-    }
-#endif

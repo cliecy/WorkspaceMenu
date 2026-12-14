@@ -7,11 +7,32 @@ permissions:
 
 jobs:
   test-and-package:
-    runs-on: macos-15
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.12'
-      - run: make test
-      - run: make package
+      - name: Test with Xcode
+        run: make test
+      - name: Install the Swift toolchain from .swift-version
+        run: |
+          HOMEBREW_DISABLE_LOAD_FORMULA=1 brew update
+          brew install swiftly
+          swiftly init --skip-install --assume-yes --no-modify-profile
+          swiftly install --assume-yes
+      - name: Package universal app
+        run: |
+          toolchain="$(swiftly use --print-location)"
+          export SWIFT_EXECUTABLE="$toolchain/usr/bin/swift"
+          "$SWIFT_EXECUTABLE" --version
+          make package
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: WorkspaceMenu-universal
+          path: |
+            build/WorkspaceMenu-*-macOS-universal.zip
+            build/WorkspaceMenu-*-macOS-universal.zip.sha256
+          if-no-files-found: error
