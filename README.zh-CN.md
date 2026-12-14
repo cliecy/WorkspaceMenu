@@ -45,6 +45,12 @@ make install
 
 ## 菜单栏设置
 
+### 自动接管
+
+[可选的 AeroSpace 补丁](integrations/README.md)让原图标在 WorkspaceMenu 就绪后自动隐藏，退出时恢复。使用此功能需要编译对应的 AeroSpace。单独安装 WorkspaceMenu 不会改动 AeroSpace。
+
+### 其他版本
+
 **使用官方 0.22.1-Beta 时，请保留 AeroSpace 自带的图标。** 在“系统设置 → 菜单栏”里关闭 AeroSpace 可能导致窗口管理器退出。
 
 如果你的 AeroSpace 版本已包含 [PR #2380](https://github.com/nikitabobko/AeroSpace/pull/2380)，可以只保留 WorkspaceMenu 来显示工作区。把下面这行写到 AeroSpace 配置文件的顶层，放在第一个 TOML 分区之前，然后重新加载配置。改回 `true` 即可恢复原图标。

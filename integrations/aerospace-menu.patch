@@ -1,0 +1,126 @@
+Subject: [PATCH] Support optional WorkspaceMenu handoff for the AeroSpace menu bar
+
+For AeroSpace v0.22.1-Beta (381b3e2b) and the two PR #2411 commits
+through 698c5d3e. The patch is opt-in at build time. Without a ready
+WorkspaceMenu companion, the original menu is shown. No new configuration
+key, bundle flag, or preferences entry is required.
+
+Original AeroSpace license (LICENSE.txt):
+
+MIT License
+
+Copyright (c) 2023 Nikita Bobko
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+diff --git a/Sources/AppBundle/initAppBundle.swift b/Sources/AppBundle/initAppBundle.swift
+--- a/Sources/AppBundle/initAppBundle.swift
++++ b/Sources/AppBundle/initAppBundle.swift
+@@ -6,6 +6,7 @@
+ var experimentalNativeTabs: Bool { unsafe _experimentalNativeTabs == true }
+ 
+ @MainActor public func initAppBundle() {
++    WorkspaceMenuBridge.shared.start()
+     Task.startUnstructured {
+         initTerminationHandler()
+         unsafe _isCli = false
+diff --git a/Sources/AppBundle/ui/MenuBar.swift b/Sources/AppBundle/ui/MenuBar.swift
+--- a/Sources/AppBundle/ui/MenuBar.swift
++++ b/Sources/AppBundle/ui/MenuBar.swift
+@@ -4,7 +4,10 @@
+ 
+ @MainActor
+ public func menuBar(viewModel: TrayMenuModel) -> some Scene { // todo should it be converted to "SwiftUI struct"?
+-    MenuBarExtra {
++    MenuBarExtra(isInserted: Binding(
++        get: { !viewModel.workspaceMenuReady || viewModel.axPermissionStatus != .granted },
++        set: { _ in } // The running companion determines whether the menu belongs here.
++    )) {
+         let shortIdentification = "\(aeroSpaceAppName) v\(aeroSpaceAppVersion) \(gitShortHash)"
+         let identification      = "\(aeroSpaceAppName) v\(aeroSpaceAppVersion) \(gitHash)"
+         Text(shortIdentification)
+diff --git a/Sources/AppBundle/ui/TrayMenuModel.swift b/Sources/AppBundle/ui/TrayMenuModel.swift
+--- a/Sources/AppBundle/ui/TrayMenuModel.swift
++++ b/Sources/AppBundle/ui/TrayMenuModel.swift
+@@ -6,6 +6,7 @@
+ 
+     private init() {}
+ 
++    @Published var workspaceMenuReady = false
+     @Published var trayText: String = ""
+     @Published var trayItems: [TrayItem] = []
+     /// Is "layouting" enabled
+diff --git a/Sources/AppBundle/ui/WorkspaceMenuBridge.swift b/Sources/AppBundle/ui/WorkspaceMenuBridge.swift
+new file mode 100644
+--- /dev/null
++++ b/Sources/AppBundle/ui/WorkspaceMenuBridge.swift
+@@ -0,0 +1,53 @@
++import AppKit
++
++/// The app is a separate LSUIElement process. Track the running set so a crash
++/// also restores the menu, even if a final "0" notification never arrives.
++@MainActor
++final class WorkspaceMenuBridge: NSObject {
++    static let shared = WorkspaceMenuBridge()
++    private let companionID = "local.cliecy.WorkspaceMenu"
++    private var observation: NSKeyValueObservation?
++    private var companion: NSRunningApplication?
++
++    func start() {
++        guard observation == nil else { return }
++        DistributedNotificationCenter.default().addObserver(
++            self, selector: #selector(receiveReady(_:)),
++            name: .init(companionID + ".ready"), object: nil,
++            suspensionBehavior: .deliverImmediately
++        )
++        observation = NSWorkspace.shared.observe(\.runningApplications, options: [.new]) { _, _ in
++            Task { @MainActor in WorkspaceMenuBridge.shared.refresh() }
++        }
++        refresh()
++    }
++
++    @objc private nonisolated func receiveReady(_ note: Notification) {
++        guard let value = note.object as? String, value == "0" || value == "1" else { return }
++        Task { @MainActor in WorkspaceMenuBridge.shared.accept(value == "1") }
++    }
++
++    private func refresh() {
++        let running = NSRunningApplication.runningApplications(withBundleIdentifier: companionID)
++            .filter { !$0.isTerminated }
++        let unique = running.count == 1 ? running.first : nil
++        guard unique != companion else { return }
++        companion = unique
++        setReady(false)
++        if unique != nil {
++            DistributedNotificationCenter.default().postNotificationName(
++                .init(companionID + ".query"), object: nil, userInfo: nil, deliverImmediately: true
++            )
++        }
++    }
++
++    private func accept(_ ready: Bool) {
++        refresh()
++        setReady(ready && companion?.isTerminated == false)
++    }
++
++    private func setReady(_ value: Bool) {
++        let model = TrayMenuModel.shared
++        if model.workspaceMenuReady != value { model.workspaceMenuReady = value }
++    }
++}

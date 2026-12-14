@@ -45,6 +45,12 @@ Download the universal macOS ZIP from [Releases](https://github.com/cliecy/Works
 
 ## Menu bar setup
 
+### Automatic handoff
+
+The [optional AeroSpace patch](integrations/README.md) hides the native menu after WorkspaceMenu connects and restores it when WorkspaceMenu exits. It requires a custom AeroSpace build. The standard WorkspaceMenu ZIP leaves AeroSpace unchanged.
+
+### Other AeroSpace builds
+
 **Keep AeroSpace’s own icon enabled on stock 0.22.1-Beta.** Turning off AeroSpace in System Settings → Menu Bar can quit the window manager.
 
 If your AeroSpace build includes [PR #2380](https://github.com/nikitabobko/AeroSpace/pull/2380), you can use WorkspaceMenu as the only workspace indicator. Place the following line at the top level of your AeroSpace configuration, before the first TOML section, and reload it. Set the value back to `true` to restore the icon.
