@@ -120,6 +120,28 @@ final class EngineSession {
 
 #if INTEGRATED
 @main
+enum WorkspaceMenuEntry {
+    @MainActor static func main() {
+        let arguments = CommandLine.arguments
+        if arguments.dropFirst().first == "--check-config" {
+            guard arguments.count == 3 else {
+                FileHandle.standardError.write(Data("Usage: WorkspaceMenu --check-config <file.toml>\n".utf8))
+                exit(2)
+            }
+            do {
+                let source = try String(contentsOfFile: arguments[2], encoding: .utf8)
+                let errors = workspaceMenuConfigErrors(source)
+                for message in errors { FileHandle.standardError.write(Data((message + "\n").utf8)) }
+                exit(errors.isEmpty ? 0 : 1)
+            } catch {
+                FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8))
+                exit(2)
+            }
+        }
+        WorkspaceMenuApp.main()
+    }
+}
+
 struct WorkspaceMenuApp: App {
     @NSApplicationDelegateAdaptor(MenuController.self) private var menu
     @StateObject private var messages = MessageModel.shared

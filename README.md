@@ -2,72 +2,79 @@
   <img src="assets/WorkspaceMenu.png" width="88" height="88" alt="">
 </p>
 
-# WorkspaceMenu for AeroSpace
+# WorkspaceMenu
 
 [简体中文](README.zh-CN.md) · [Releases](https://github.com/cliecy/WorkspaceMenu/releases) · [MIT](LICENSE)
 
-See the apps on each [AeroSpace](https://github.com/nikitabobko/AeroSpace) workspace and switch workspaces with one click in the macOS menu bar. If you use multiple displays, the bar shows which workspace is visible on each screen.
+Tile Mac windows, see which apps are open on each display, and switch workspaces from the menu bar. **WorkspaceMenu 0.2.0** bundles the tiling engine, menu bar, and `aerospace` command-line tool in one app. It runs on macOS 14 or later without a separate AeroSpace installation.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/overview-dark.png">
-  <img src="assets/overview-light.png" width="964" alt="WorkspaceMenu for AeroSpace showing 11 workspaces across three displays">
+  <img src="assets/overview-light.png" width="964" alt="WorkspaceMenu showing 11 sample workspaces across three displays">
 </picture>
 
-The preview uses sample workspaces. The blue tile has focus. Teal tiles are visible on other displays.
+*Interface example using sample data. Blue marks the focused workspace. Teal marks workspaces visible on other displays.*
 
-## Using WorkspaceMenu
+## Install
 
-- **Click a workspace** in the menu bar to switch to it.
-- **Left-click the paper plane** to open the main window. Browse workspaces by display, search by app or workspace name, then click a result to switch.
-- **Right-click anywhere on the strip** to pause or resume AeroSpace, open or reload its configuration, or choose **App icons**, **Numbers**, or **Visible only**.
+Quit any running copy of WorkspaceMenu before updating. If you have an AeroSpace configuration, review its startup commands before choosing built-in tiling. They can run scripts on your Mac.
 
-If space is tight, open **Menu bar** in the main window to set a maximum width. The interface follows your system language and supports English and Simplified Chinese.
+**From [Releases](https://github.com/cliecy/WorkspaceMenu/releases)** · Download the 0.2.0 universal ZIP for Apple silicon and Intel. Unzip it and move the entire `WorkspaceMenu.app` to `~/Applications`. Open the app there. The build uses an ad hoc signature and has no Apple notarization. If macOS blocks it, build from source.
 
-## Install 0.1.0
-
-Use macOS 14 or later and a running copy of [AeroSpace 0.22.1-Beta](https://github.com/nikitabobko/AeroSpace/releases/tag/v0.22.1-Beta) or a compatible version with `aerospace subscribe --all`. Keep your existing AeroSpace configuration. If WorkspaceMenu is already running, right-click its menu bar item and quit it before updating.
-
-### From source
-
-Install Xcode 16 or later with Swift 6, then run these commands in Terminal.
+**From source** · Use Xcode with the macOS SDK and Swift 6.4.2. Swift Package Manager fetches dependencies on the first build.
 
 ```sh
-git clone https://github.com/cliecy/WorkspaceMenu.git
+git clone --branch integrated-engine https://github.com/cliecy/WorkspaceMenu.git
 cd WorkspaceMenu
 make install
 ```
 
-This builds for your Mac, installs `~/Applications/WorkspaceMenu.app`, and opens it. When updating an existing installation, the installer saves a dated backup beside the app.
+This builds for your Mac, installs `~/Applications/WorkspaceMenu.app`, and opens it. The installer keeps a dated backup when replacing a previous build.
 
-### From a release ZIP
+## First launch
 
-Download the universal macOS ZIP from [Releases](https://github.com/cliecy/WorkspaceMenu/releases), unzip it, and move `WorkspaceMenu.app` to `~/Applications`. Open the app there. The build uses an ad hoc signature and has no Apple notarization. If macOS blocks it, use the source build above.
+| Choose | What happens |
+| --- | --- |
+| **Built-in tiling** | WorkspaceMenu arranges windows and manages shortcuts. Allow **WorkspaceMenu** in System Settings → Privacy & Security → Accessibility. |
+| **Companion only** | A separate [AeroSpace 0.22.1-Beta](https://github.com/nikitabobko/AeroSpace/releases/tag/v0.22.1-Beta) or compatible installation manages windows. WorkspaceMenu adds the menu bar and overview without needing its own Accessibility permission. |
 
-## Menu bar setup
+If AeroSpace is already running, WorkspaceMenu automatically uses **Companion only** for that launch. Otherwise, it asks on first launch and remembers your choice. Starting AeroSpace while built-in tiling is active causes WorkspaceMenu to quit. Reopen it to use the two apps together.
 
-### Automatic handoff
+To switch to built-in tiling, click the paper plane → **Menu bar → Next launch → Built-in tiling**. Quit both apps, then reopen only WorkspaceMenu. Check that AeroSpace is not also set to launch at login.
 
-The [optional AeroSpace patch](integrations/README.md) hides the native menu after WorkspaceMenu connects and restores it when WorkspaceMenu exits. It requires a custom AeroSpace build. The standard WorkspaceMenu ZIP leaves AeroSpace unchanged.
+## Try it
 
-### Other AeroSpace builds
+- **Click a workspace** to switch. With the [default shortcuts](Vendor/AeroSpace/docs/config-examples/default-config.toml), press **⌥⇧2** to move the focused window to workspace 2, then **⌥2** to follow it.
+- **Left-click the paper plane** to browse by display. Search for an app or workspace and press Return to switch to the first match.
+- **Right-click the strip** to pause or resume tiling, open or reload the configuration, or choose **App icons**, **Numbers**, or **Visible only**. Adjust the maximum width under **Menu bar** in the main window.
 
-**Keep AeroSpace’s own icon enabled on stock 0.22.1-Beta.** Turning off AeroSpace in System Settings → Menu Bar can quit the window manager.
+The interface follows your system language and supports English and Simplified Chinese. [Move the strip closer to the clock](docs/position.md) or [add keyboard and mouse shortcuts](examples/README.md).
 
-If your AeroSpace build includes [PR #2380](https://github.com/nikitabobko/AeroSpace/pull/2380), you can use WorkspaceMenu as the only workspace indicator. Place the following line at the top level of your AeroSpace configuration, before the first TOML section, and reload it. Set the value back to `true` to restore the icon.
+## Configuration and CLI
 
-```toml
-show-menu-bar-icon = false
+Built-in tiling reads **one** AeroSpace config, either `~/.aerospace.toml` or `~/.config/aerospace/aerospace.toml`. A custom `XDG_CONFIG_HOME` replaces `~/.config`. Having both files causes a conflict. With neither file, the app uses its bundled defaults. **Open config** reveals the template in Finder so you can copy it to a user path before editing. Choose **Reload config** to apply edits. Restart the app for `after-startup-command`.
+
+To check a file before loading it, run the following command with its path. This parses the config without running scripts or managing windows.
+
+```sh
+"$HOME/Applications/WorkspaceMenu.app/Contents/MacOS/WorkspaceMenu" --check-config "$HOME/.aerospace.toml"
 ```
 
-Stock 0.22.1-Beta does not recognize this key. See [AeroSpace discussion #2072](https://github.com/nikitabobko/AeroSpace/discussions/2072) for background.
+The bundled CLI connects to WorkspaceMenu’s own local socket by default. With built-in tiling running, try this in Terminal.
 
-- [Move WorkspaceMenu closer to the clock](docs/position.md)
-- [Start with AeroSpace or add optional keyboard and mouse shortcuts](examples/README.md)
+```sh
+cli="$HOME/Applications/WorkspaceMenu.app/Contents/Helpers/aerospace"
+"$cli" list-workspaces --all
+```
+
+In companion mode, use the external AeroSpace CLI or run `WORKSPACEMENU_EXTERNAL=1 "$cli" list-workspaces --all`. This variable selects the CLI destination for that command. Change the app’s mode in **Next launch**. See the [script examples](examples/README.md) for `AEROSPACE_CLI`.
 
 ## Quit or uninstall
 
-Right-click the menu bar item and choose **Quit WorkspaceMenu**.
+Right-click the strip and choose **Quit WorkspaceMenu**. This stops built-in tiling and brings managed windows back into view. In companion mode, AeroSpace keeps running. To uninstall, [undo optional shortcuts](examples/README.md#undo--恢复) and move the app to the Trash. Keep any shared AeroSpace configuration you still use.
 
-To uninstall, restore AeroSpace’s icon if you hid it, [remove any startup commands or shortcuts you added](examples/README.md#undo--恢复), and move `~/Applications/WorkspaceMenu.app` to the Trash.
+## Credits
 
-[Contributing and tests](CONTRIBUTING.md) · [MIT license](LICENSE)
+WorkspaceMenu is an independent [MIT-licensed project](LICENSE). The engine and CLI build on Nikita Bobko’s [AeroSpace v0.22.1-Beta](https://github.com/nikitabobko/AeroSpace/releases/tag/v0.22.1-Beta) with changes from [PR #2411](https://github.com/nikitabobko/AeroSpace/pull/2411). See the [AeroSpace MIT license](Vendor/AeroSpace/LICENSE.txt), [third-party notices](Vendor/AeroSpace/legal/third-party-license/), and [integration notes](Vendor/AeroSpace/UPSTREAM.md).
+
+[Contributing and tests](CONTRIBUTING.md) · [Optional menu handoff for a custom, separate AeroSpace build](integrations/README.md)

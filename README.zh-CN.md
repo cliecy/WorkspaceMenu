@@ -2,72 +2,79 @@
   <img src="assets/WorkspaceMenu.png" width="88" height="88" alt="">
 </p>
 
-# WorkspaceMenu for AeroSpace
+# WorkspaceMenu
 
 [English](README.md) · [下载发布版](https://github.com/cliecy/WorkspaceMenu/releases) · [MIT 许可证](LICENSE)
 
-在 macOS 菜单栏直接查看每个 [AeroSpace](https://github.com/nikitabobko/AeroSpace) 工作区里有哪些应用，点一下就能切换。连接多台显示器时，还能同时看到每块屏幕当前显示的工作区。
+在 Mac 上自动平铺窗口，从菜单栏查看每块屏幕上的应用，点击即可切换工作区。**WorkspaceMenu 0.2.0** 将平铺引擎、菜单栏和 `aerospace` 命令行工具装进同一个应用。支持 macOS 14 及以上版本，无需另装 AeroSpace。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/overview-dark-zh.png">
-  <img src="assets/overview-light-zh.png" width="964" alt="WorkspaceMenu 菜单栏和主窗口，三块屏幕上的 11 个工作区">
+  <img src="assets/overview-light-zh.png" width="964" alt="WorkspaceMenu 界面示例，三块屏幕上的 11 个工作区">
 </picture>
 
-预览使用示例数据。蓝色是当前焦点，青绿色是其他屏幕正在显示的工作区。
+*界面示例使用模拟数据。蓝色标出当前焦点，青绿色标出其他屏幕正在显示的工作区。*
 
-## 使用方法
+## 安装
 
-- **点击菜单栏中的工作区**，直接切换过去。
-- **左键点击纸飞机**，打开主窗口。可以按显示器浏览工作区，也可以搜索应用名或工作区名，再点击结果切换。
-- **右键点击工作区栏任意位置**，可以暂停或恢复 AeroSpace、打开配置文件或重新载入配置，也能在“应用图标”“仅编号”和“仅可见”三种显示方式间切换。
+更新前，请先退出正在运行的 WorkspaceMenu。如果你已有 AeroSpace 配置，选择内置平铺前请检查其中的启动命令。这些命令可以在你的 Mac 上执行脚本。
 
-菜单栏空间有限时，可在主窗口的“菜单栏外观”中设置最大宽度。界面跟随系统语言，支持简体中文和英文。
+**从[发布页](https://github.com/cliecy/WorkspaceMenu/releases)下载** · 选择 0.2.0 的 macOS 通用版 ZIP，支持 Apple 芯片和 Intel。解压后将整个 `WorkspaceMenu.app` 移到 `~/Applications`，再打开应用。发布版使用本地临时签名（ad hoc），未经 Apple 公证。如果 macOS 阻止打开，请从源码编译。
 
-## 安装 0.1.0
-
-需要 macOS 14 或更高版本。请先启动 [AeroSpace 0.22.1-Beta](https://github.com/nikitabobko/AeroSpace/releases/tag/v0.22.1-Beta) 或支持 `aerospace subscribe --all` 的兼容版本。安装时保留现有 AeroSpace 配置即可。更新前，请先右键点击菜单栏中的 WorkspaceMenu 并退出。
-
-### 从源码安装
-
-安装带有 Swift 6 的 Xcode 16 或更高版本，然后在终端运行以下命令。
+**从源码安装** · 准备好 Xcode、macOS SDK 和 Swift 6.4.2。首次编译时，Swift 包管理器会联网下载依赖。
 
 ```sh
-git clone https://github.com/cliecy/WorkspaceMenu.git
+git clone --branch integrated-engine https://github.com/cliecy/WorkspaceMenu.git
 cd WorkspaceMenu
 make install
 ```
 
 这会为当前 Mac 编译应用，安装到 `~/Applications/WorkspaceMenu.app` 并启动。更新已有安装时，安装脚本会在同一目录备份旧版，文件名中带有时间戳。
 
-### 使用发布版 ZIP
+## 首次启动
 
-从[发布页](https://github.com/cliecy/WorkspaceMenu/releases)下载 macOS 通用版 ZIP，解压后将 `WorkspaceMenu.app` 移到 `~/Applications`，再打开应用。发布版使用本地临时签名（ad hoc），未经 Apple 公证。如果 macOS 阻止打开，请使用上面的源码安装方式。
+| 选择 | 运行方式 |
+| --- | --- |
+| **内置平铺** | WorkspaceMenu 负责排列窗口和管理快捷键。请在“系统设置 → 隐私与安全性 → 辅助功能”中允许 **WorkspaceMenu**。 |
+| **仅菜单栏** | 由独立版 [AeroSpace 0.22.1-Beta](https://github.com/nikitabobko/AeroSpace/releases/tag/v0.22.1-Beta) 或兼容版本管理窗口。WorkspaceMenu 提供菜单栏和工作区概览，无需单独为它授予辅助功能权限。 |
 
-## 菜单栏设置
+如果 AeroSpace 已在运行，WorkspaceMenu 本次会自动采用**仅菜单栏**模式。其他情况下，首次启动时会询问并记住你的选择。使用内置平铺期间启动独立版 AeroSpace，WorkspaceMenu 会自动退出。重新打开 WorkspaceMenu 即可让两个应用配合使用。
 
-### 自动接管
+想换到内置平铺时，点击纸飞机，选择**菜单栏外观 → 下次启动 → 内置平铺**。退出两个应用，然后只打开 WorkspaceMenu。请检查独立版 AeroSpace 是否也设置了登录时自动启动。
 
-[可选的 AeroSpace 补丁](integrations/README.md)让原图标在 WorkspaceMenu 就绪后自动隐藏，退出时恢复。使用此功能需要编译对应的 AeroSpace。单独安装 WorkspaceMenu 不会改动 AeroSpace。
+## 快速上手
 
-### 其他版本
+- **点击菜单栏中的工作区**即可切换。使用[默认快捷键](Vendor/AeroSpace/docs/config-examples/default-config.toml)时，先按 **⌥⇧2** 将当前窗口移到工作区 2，再按 **⌥2** 切过去。
+- **左键点击纸飞机**，按显示器浏览工作区。输入应用名或工作区名，按回车即可切换到首个搜索结果。
+- **右键点击工作区栏**，可暂停或恢复平铺、打开或重新载入配置，也能在“应用图标”“仅编号”和“仅可见”三种显示方式间切换。在主窗口的“菜单栏外观”中可以调整最大宽度。
 
-**使用官方 0.22.1-Beta 时，请保留 AeroSpace 自带的图标。** 在“系统设置 → 菜单栏”里关闭 AeroSpace 可能导致窗口管理器退出。
+界面跟随系统语言，支持简体中文和英文。你还可以[将工作区栏移到时钟旁边](docs/position.md)，或[添加键盘快捷键和鼠标侧键](examples/README.md)。
 
-如果你的 AeroSpace 版本已包含 [PR #2380](https://github.com/nikitabobko/AeroSpace/pull/2380)，可以只保留 WorkspaceMenu 来显示工作区。把下面这行写到 AeroSpace 配置文件的顶层，放在第一个 TOML 分区之前，然后重新加载配置。改回 `true` 即可恢复原图标。
+## 配置与命令行
 
-```toml
-show-menu-bar-icon = false
+内置平铺读取 AeroSpace 配置。请在 `~/.aerospace.toml` 和 `~/.config/aerospace/aerospace.toml` 中**选择一处**，同时存在会产生冲突。设置了 `XDG_CONFIG_HOME` 时，用它替代 `~/.config`。两处均无配置时，应用使用内置默认值。点击“打开配置文件”可在访达中找到模板，请先复制到用户配置路径再编辑。保存后点击“重新载入配置”。修改 `after-startup-command` 需重启应用才能执行。
+
+载入前可以用以下命令检查配置，请将最后的路径改成实际文件位置。检查只解析配置，不执行脚本，也不会接管窗口。
+
+```sh
+"$HOME/Applications/WorkspaceMenu.app/Contents/MacOS/WorkspaceMenu" --check-config "$HOME/.aerospace.toml"
 ```
 
-官方 0.22.1-Beta 不支持此选项。相关讨论见 [AeroSpace #2072](https://github.com/nikitabobko/AeroSpace/discussions/2072)。
+自带命令行工具默认通过独立的本地套接字连接 WorkspaceMenu。启用内置平铺后，可在终端运行以下命令。
 
-- [将 WorkspaceMenu 移到时钟旁边](docs/position.md)
-- [跟随 AeroSpace 启动，或添加可选的快捷键和鼠标侧键](examples/README.md)
+```sh
+cli="$HOME/Applications/WorkspaceMenu.app/Contents/Helpers/aerospace"
+"$cli" list-workspaces --all
+```
+
+使用仅菜单栏模式时，可用独立版 AeroSpace 的命令行工具，或运行 `WORKSPACEMENU_EXTERNAL=1 "$cli" list-workspaces --all`。这个变量只指定本次命令的连接目标。应用的运行方式请在“下次启动”中选择。外部脚本如何设置 `AEROSPACE_CLI`，请看[脚本示例](examples/README.md)。
 
 ## 退出与卸载
 
-右键点击菜单栏图标，选择**退出 WorkspaceMenu**。
+右键点击工作区栏，选择**退出 WorkspaceMenu**。内置平铺会停止，受管理的窗口会重新显示。仅菜单栏模式下，独立版 AeroSpace 会继续运行。卸载时，先[撤回可选快捷键](examples/README.md#undo--恢复)，再将应用移到废纸篓。仍在使用的 AeroSpace 共享配置可以保留。
 
-如需卸载，请先恢复你隐藏过的 AeroSpace 原图标，[移除自行添加的启动命令或快捷键](examples/README.md#undo--恢复)，再将 `~/Applications/WorkspaceMenu.app` 移到废纸篓。
+## 致谢与许可
 
-[参与开发与测试](CONTRIBUTING.md) · [MIT 许可证](LICENSE)
+WorkspaceMenu 是采用 [MIT 许可证](LICENSE)的独立项目。内置平铺引擎和命令行工具基于 Nikita Bobko 的 [AeroSpace v0.22.1-Beta](https://github.com/nikitabobko/AeroSpace/releases/tag/v0.22.1-Beta)，包含 [PR #2411](https://github.com/nikitabobko/AeroSpace/pull/2411) 的改动。详见 [AeroSpace 的 MIT 许可证](Vendor/AeroSpace/LICENSE.txt)、[第三方许可声明](Vendor/AeroSpace/legal/third-party-license/)和[集成说明](Vendor/AeroSpace/UPSTREAM.md)。
+
+[参与开发与测试](CONTRIBUTING.md) · [自行编译独立版 AeroSpace 时可选的菜单栏接管补丁](integrations/README.md)

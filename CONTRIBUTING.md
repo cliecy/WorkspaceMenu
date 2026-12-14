@@ -2,25 +2,32 @@
 
 [English README](README.md) · [简体中文说明](README.zh-CN.md)
 
-## Report a bug
+## Build 0.2.0 locally
 
-Open an [issue](https://github.com/cliecy/WorkspaceMenu/issues) with the steps to reproduce it, what you expected, and what happened. Include the macOS, WorkspaceMenu, and AeroSpace versions. For display issues, describe the screen arrangement and which workspace was visible on each screen. Remove personal details from screenshots, logs, and configuration snippets before sharing them.
+Use macOS 14 or later, Xcode with the macOS SDK, [Swift 6.4.2](.swift-version), and Python 3.11 or later as `python3`. Swift Package Manager downloads the versions pinned in [Package.resolved](Package.resolved) on the first build. No separate AeroSpace installation is required.
 
-## Build and test
+Run commands from the repository root. If your default `swift` points to another toolchain, set `SWIFT_EXECUTABLE` to the absolute path of the Swift 6.4.2 executable. The build also uses Xcode tools through `xcrun`.
 
-Use macOS 14 or later, Xcode 16 or later with Swift 6, and Python 3.11 or later as `python3`. For manual checks, run AeroSpace 0.22.1-Beta or a compatible build with `aerospace subscribe --all`. Run the commands below from the repository root.
-
-| Command | What it does |
+| Command | Result |
 | --- | --- |
-| `make build` | Builds `build/WorkspaceMenu.app` for your Mac. |
-| `make run` | Opens the local build. Quit any installed copy first. |
-| `make test` | Runs Swift and Python tests and checks the Karabiner rules when `karabiner_cli` is available. |
-| `make package` | Builds an ad hoc signed universal app for Apple silicon and Intel, then creates a ZIP and SHA-256 checksum in `build/`. |
+| `make test` | Run Swift tests with a mock CLI, isolated handoff checks, and Python tests. Lint Karabiner rules when `karabiner_cli` is available. |
+| `make build` | Compile the integrated app and its matching CLI for your Mac in `build/WorkspaceMenu.app`. |
+| `make run` | Build and launch a local copy. Quit an installed copy first. |
+| `make package` | Build for Apple silicon and Intel, verify both executables, and produce a universal ZIP and SHA-256 checksum under `build/`. |
 
-The Swift tests use a stand-in for the AeroSpace CLI. You can run them without switching your own workspaces.
+The build runs [bundle checks](scripts/check-app.sh) for signatures, the CLI, configuration parsing, and license files. The release scripts use ad hoc signing. They do not notarize, install, or publish the ZIP. Run `make build` as well as `make test` for changes to the embedded engine. The isolated tests compile without the full engine.
 
-## Send a change
+## Check a change
 
-Keep the pull request focused. For a bug fix, include a test that reproduces it when practical. Run `make test` and describe any manual checks. For menu bar changes, check that clicking a workspace still selects the right one and that the paper plane opens the main window. For wording changes, keep the English and Simplified Chinese interfaces and READMEs in sync.
+- **Config parser.** After building, run `build/WorkspaceMenu.app/Contents/MacOS/WorkspaceMenu --check-config examples/aerospace.toml`. This parses the file without starting the window manager or running hooks. A successful parse does not verify commands, file paths, or installed apps.
+- **Built-in tiling.** Review any existing AeroSpace configuration before launching the app. Its startup commands can run scripts. Quit standalone AeroSpace, choose **Built-in tiling**, and allow Accessibility for WorkspaceMenu. Try moving a window, switching workspaces, pausing and resuming, then quitting normally. Managed windows should return to view.
+- **Companion only.** If testing with a separate AeroSpace installation, start it first. WorkspaceMenu should attach without starting its own engine. Quitting WorkspaceMenu should leave AeroSpace running. If AeroSpace starts during built-in tiling, WorkspaceMenu should exit.
+- **Menu changes.** Check the strip and overview in English and Simplified Chinese. Try a narrow menu bar, a workspace search, and a switch to a workspace on another display if one is available.
 
-Leave generated builds and personal configurations out of the pull request. The project uses the [MIT license](LICENSE).
+[Engine.swift](WorkspaceMenu/Engine.swift) handles launch mode and client selection. [Menu.swift](WorkspaceMenu/Menu.swift) handles subscriptions and commands. The [vendor notes](Vendor/AeroSpace/UPSTREAM.md) explain the separate sockets and the changes to the embedded AeroSpace sources. The [two-app handoff patch](integrations/README.md) is optional and belongs in a separate upstream checkout.
+
+## Issues and pull requests
+
+For a [bug report](https://github.com/cliecy/WorkspaceMenu/issues), describe the mode, a minimal sequence of actions, the expected result, and what happened. Use fictional app and workspace names if a sample is useful. Please keep personal configuration files, logs, and system reports private.
+
+Keep each pull request focused. Add a regression test where practical, describe the checks you ran, and keep the two READMEs in sync. Leave generated builds and local settings out of commits. Preserve the [project license](LICENSE), [AeroSpace license](Vendor/AeroSpace/LICENSE.txt), and [dependency notices](Vendor/AeroSpace/legal/third-party-license/).

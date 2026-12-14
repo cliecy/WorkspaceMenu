@@ -44,7 +44,7 @@ done
 codesign --force --sign - --timestamp=none "$cli"
 codesign --force --sign - --timestamp=none "$app"
 codesign --verify --deep --strict --all-architectures "$app"
-"$cli" --help >/dev/null
+bash scripts/check-app.sh "$app"
 rm -rf build/WorkspaceMenu.app
 mv "$app" build/
 echo "Built build/WorkspaceMenu.app"

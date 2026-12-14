@@ -3,25 +3,25 @@ import Common
 import HotKey
 import OrderedCollections
 
-func getDefaultConfigUrlFromProject() -> URL {
-    var url = URL(filePath: #filePath)
-    check(FileManager.default.fileExists(atPath: url.path))
-    while !FileManager.default.fileExists(atPath: url.appending(component: ".git").path) {
-        url.deleteLastPathComponent()
+var defaultConfigUrl: URL {
+    if let url = Bundle.main.url(forResource: "default-config", withExtension: "toml") {
+        return url
     }
-    let projectRoot: URL = url
-    return projectRoot.appending(component: "docs/config-examples/default-config.toml")
+    // Sources/AppBundle/config/Config.swift, for local package development.
+    var vendor = URL(filePath: #filePath)
+    for _ in 0..<4 { vendor.deleteLastPathComponent() }
+    return vendor.appending(path: "docs/config-examples/default-config.toml")
 }
 
-var defaultConfigUrl: URL {
-    if isUnitTest {
-        return getDefaultConfigUrlFromProject()
-    } else {
-        return Bundle.main.url(forResource: "default-config", withExtension: "toml")
-            // Useful for debug builds that are not app bundles
-            ?? getDefaultConfigUrlFromProject()
-    }
+/// Parse only. Never install shortcuts, run startup commands or initialize accessibility.
+@MainActor
+public func workspaceMenuConfigErrors(_ source: String) -> [String] {
+    // The command-line entry point runs before initAppBundle sets production defaults.
+    unsafe _isUnitTest = false
+    unsafe _isCli = false
+    return parseConfig(source).errors.map { $0.description(.error) }
 }
+
 @MainActor let defaultConfig: Config = {
     let parsedConfig = parseConfig(Result { try String(contentsOf: defaultConfigUrl, encoding: .utf8) }.getOrDie())
     if !parsedConfig.errors.isEmpty {
