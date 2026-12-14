@@ -1,0 +1,185 @@
+# WorkspaceMenu for AeroSpace · Optional example / 可选示例
+# Merge the bindings you need and adapt the display names and launch shortcuts.
+# 请按需合并。用 aerospace list-monitors 查询实际显示器名称。
+
+config-version = 2
+start-at-login = true
+# 同步 AeroSpace 状态给鼠标侧键，退出时恢复原映射
+after-startup-command = [
+    'exec-and-forget /usr/bin/open "$HOME/Applications/WorkspaceMenu.app"',
+    'exec-and-forget /bin/bash "$HOME/.config/aerospace/karabiner-sync.sh"',
+]
+
+# 支持 Apple Silicon 和 Intel 的 Homebrew 默认路径
+exec.env-vars = { PATH = '/opt/homebrew/bin:/usr/local/bin:/opt/homebrew/sbin:/usr/local/sbin:${PATH}' }
+auto-reload-config = true
+
+# Keep the strip stable when a workspace is empty.
+persistent-workspaces = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'S']
+
+# Manual splits. Press Option-Esc, then R to flatten the current tree.
+enable-normalization-flatten-containers = false
+enable-normalization-opposite-orientation-for-nested-containers = false
+
+default-root-container-layout = 'tiles'
+default-root-container-orientation = 'auto'
+accordion-padding = 30
+
+# 焦点与鼠标跟随（还原 Hyprland 鼠标联动）
+on-focused-monitor-changed = ['move-mouse monitor-lazy-center']
+on-focus-changed = ['move-mouse window-lazy-center']
+automatically-unhide-macos-hidden-apps = true
+
+# Optional floating rules, evaluated in order.
+on-window-detected = [
+    { if = 'test %{app-bundle-id} = com.cmuxterm.app', run = 'layout tiling' },   # cmux 强制平铺
+    { if = 'test %{app-bundle-id} = com.apple.ScreenContinuity', run = 'layout floating' },   # iPhone 镜像
+    { if = "test %{app-bundle-id} = com.tencent.xinWeChat && test %{window-title} ~= '(图片|视频|预览|设置|关于|聊天记录|朋友圈)'", run = 'layout floating' },   # 微信看图/通话/小窗
+    { if = "test %{app-bundle-id} = com.tencent.qq && test %{window-title} ~= '(图片|视频|预览|设置|关于)'", run = 'layout floating' },   # QQ 看图/弹窗
+    { if = "test %{app-bundle-id} = com.tencent.WeWorkMac && test %{window-title} ~= '(图片|视频|预览|设置|关于)'", run = 'layout floating' },   # 企业微信弹窗
+    { if = 'test %{app-bundle-id} = com.apple.systempreferences', run = 'layout floating' },   # 系统设置
+    { if = 'test %{app-bundle-id} = com.apple.calculator', run = 'layout floating' },          # 计算器
+    { if = 'test %{app-bundle-id} = com.apple.ActivityMonitor', run = 'layout floating' },     # 活动监视器
+    { if = 'test %{app-bundle-id} = org.pqrs.Karabiner-Elements.Settings', run = 'layout floating' },
+    { if = 'test %{app-bundle-id} = us.zoom.xos', run = 'layout floating' },
+]
+
+[key-mapping]
+preset = 'qwerty'
+
+# Omarchy 间距配置
+[gaps]
+inner.horizontal = 5
+inner.vertical = 5
+outer.left = 10
+outer.right = 10
+outer.top = 10
+outer.bottom = 10
+
+# Replace Display A/B with regular expressions that match two external displays.
+# Without matching monitors, 1–5 fall back to main and 6–10 to the built-in display.
+# 把 Display A/B 改为自己的外接屏名称。没有内置屏的机器请改用 main。
+[workspace-to-monitor-force-assignment]
+1 = ['Display A', 'main']
+2 = ['Display A', 'main']
+3 = ['Display A', 'main']
+4 = ['Display A', 'main']
+5 = ['Display B', 'main']
+6 = ['Display B', 'built-in.*', 'main']
+7 = ['Display B', 'built-in.*', 'main']
+8 = ['built-in.*', 'main']
+9 = ['built-in.*', 'main']
+10 = ['built-in.*', 'main']
+
+[mode.main.binding]
+# 鼠标后退键（Option）+ I：所有屏幕和应用概览
+alt-i = 'exec-and-forget /bin/bash "$HOME/.config/aerospace/karabiner/workspace.sh" overview'
+# ---------- 应用快速启动 ----------
+alt-enter = 'exec-and-forget open -a cmux'                                              # 主终端
+alt-ctrl-enter = 'exec-and-forget open -na Ghostty --args -e "$(command -v zellij)"' # zellij（需先 brew install zellij）
+alt-shift-enter = 'exec-and-forget open -na "Google Chrome" --args --new-window'
+alt-shift-b = 'exec-and-forget open -na "Google Chrome" --args --new-window'
+alt-ctrl-b = 'exec-and-forget open -na "Google Chrome" --args --incognito'             # Chrome 无痕（简化为 3 键）
+alt-shift-f = 'exec-and-forget open -na Ghostty --args -e "$(command -v yazi)"'      # yazi
+alt-ctrl-f = 'exec-and-forget open ~'                                                  # 访达（简化为 3 键）
+alt-shift-n = 'exec-and-forget open -na Ghostty --args -e "$(command -v nvim)"'      # nvim
+alt-shift-o = 'exec-and-forget open -a Obsidian'                                       # Obsidian
+alt-shift-t = 'exec-and-forget open -na Ghostty --args -e "$(command -v btop)"'      # btop
+alt-shift-c = 'exec-and-forget open -a Calculator'                                     # 计算器
+
+# ---------- 窗口管理 ----------
+alt-w = 'close'
+alt-q = 'close'
+alt-t = 'layout floating tiling'                                                       # 浮动 / 平铺切换
+alt-f = 'fullscreen'                                                                   # 平铺最大化（不占 Space）
+alt-ctrl-shift-f = 'macos-native-fullscreen'                                           # 原生全屏
+alt-backslash = 'layout horizontal vertical'                                           # 切换切分方向（分割线）
+alt-slash = 'layout tiles accordion'                                                   # 切换布局（平铺 / 叠放）
+alt-m = 'macos-native-minimize'
+
+# ---------- 焦点与移动（Vim 键位，保留 ⌥+方向键 用于文本跳词） ----------
+alt-h = 'focus --boundaries all-monitors-outer-frame left'
+alt-j = 'focus --boundaries all-monitors-outer-frame down'
+alt-k = 'focus --boundaries all-monitors-outer-frame up'
+alt-l = 'focus --boundaries all-monitors-outer-frame right'
+
+alt-shift-h = 'move --boundaries all-monitors-outer-frame left'
+alt-shift-j = 'move --boundaries all-monitors-outer-frame down'
+alt-shift-k = 'move --boundaries all-monitors-outer-frame up'
+alt-shift-l = 'move --boundaries all-monitors-outer-frame right'
+
+# 容器编组（与对应方向窗口合并）
+alt-ctrl-h = 'join-with left'
+alt-ctrl-j = 'join-with down'
+alt-ctrl-k = 'join-with up'
+alt-ctrl-l = 'join-with right'
+
+# 尺寸微调
+alt-minus = 'resize width -100'
+alt-equal = 'resize width +100'
+alt-shift-minus = 'resize height -100'
+alt-shift-equal = 'resize height +100'
+alt-ctrl-minus = 'resize width -300'
+alt-ctrl-equal = 'resize width +300'
+
+# ---------- 工作区 ----------
+alt-1 = 'workspace 1'
+alt-2 = 'workspace 2'
+alt-3 = 'workspace 3'
+alt-4 = 'workspace 4'
+alt-5 = 'workspace 5'
+alt-6 = 'workspace 6'
+alt-7 = 'workspace 7'
+alt-8 = 'workspace 8'
+alt-9 = 'workspace 9'
+alt-0 = 'workspace 10'
+
+# 移动窗口并跟过去
+alt-shift-1 = 'move-node-to-workspace --focus-follows-window 1'
+alt-shift-2 = 'move-node-to-workspace --focus-follows-window 2'
+alt-shift-3 = 'move-node-to-workspace --focus-follows-window 3'
+alt-shift-4 = 'move-node-to-workspace --focus-follows-window 4'
+alt-shift-5 = 'move-node-to-workspace --focus-follows-window 5'
+alt-shift-6 = 'move-node-to-workspace --focus-follows-window 6'
+alt-shift-7 = 'move-node-to-workspace --focus-follows-window 7'
+alt-shift-8 = 'move-node-to-workspace --focus-follows-window 8'
+alt-shift-9 = 'move-node-to-workspace --focus-follows-window 9'
+alt-shift-0 = 'move-node-to-workspace --focus-follows-window 10'
+
+# 静默移动窗口
+alt-ctrl-1 = 'move-node-to-workspace 1'
+alt-ctrl-2 = 'move-node-to-workspace 2'
+alt-ctrl-3 = 'move-node-to-workspace 3'
+alt-ctrl-4 = 'move-node-to-workspace 4'
+alt-ctrl-5 = 'move-node-to-workspace 5'
+alt-ctrl-6 = 'move-node-to-workspace 6'
+alt-ctrl-7 = 'move-node-to-workspace 7'
+alt-ctrl-8 = 'move-node-to-workspace 8'
+alt-ctrl-9 = 'move-node-to-workspace 9'
+alt-ctrl-0 = 'move-node-to-workspace 10'
+
+alt-tab = 'exec-and-forget /bin/bash "$HOME/.config/aerospace/karabiner/workspace.sh" next'
+alt-shift-tab = 'exec-and-forget /bin/bash "$HOME/.config/aerospace/karabiner/workspace.sh" prev'
+alt-backtick = 'workspace-back-and-forth'                                              # ⌥+` 快速在最近两个工作区切换
+
+# Scratchpad 暂存区
+alt-s = 'workspace S'
+alt-shift-s = 'move-node-to-workspace S'
+
+# ---------- 多显示器 ----------
+alt-ctrl-o = 'move-node-to-monitor --focus-follows-window --wrap-around next'          # 把窗口甩到下一屏并跟随
+# 说明：move-workspace-to-monitor 会拒绝搬迁带 force-assignment 的工作区（本配置 1~10 全部固定了屏幕），
+# 因此 ⌥⌃⇧O 绑定「焦点跳屏」而非工作区搬迁；配合 on-focused-monitor-changed 鼠标自动跟过去。
+alt-ctrl-shift-o = 'focus-monitor --wrap-around next'                                  # 焦点整个跳到下一块屏幕
+
+# ---------- 工具与服务模式 ----------
+alt-g = 'exec-and-forget open ~/.config/aerospace/cheatsheet.html' # 快捷键手册
+alt-shift-slash = 'exec-and-forget open ~/.config/aerospace/cheatsheet.html'               # 快捷键速查表 (⌥+?)
+alt-shift-comma = 'exec-and-forget open -t ~/.config/aerospace/aerospace.toml'             # 打开配置文件 (⌥+<)
+alt-esc = 'mode service'
+
+[mode.service.binding]
+esc = ['reload-config', 'mode main']
+r = ['flatten-workspace-tree', 'mode main']                                            # 重置当前工作区布局
+f = ['layout floating tiling', 'mode main']
+backspace = ['close-all-windows-but-current', 'mode main']

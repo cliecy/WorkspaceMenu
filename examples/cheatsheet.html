@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WorkspaceMenu for AeroSpace · 快捷键手册</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --paper: #f6f7f9; --panel: #fff; --ink: #19212c; --sub: #596576;
+    --rule: #e0e5ec; --accent: #1b579c; --warn: #b52f29;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --paper: #121519; --panel: #1c2128; --ink: #f3f5f8; --sub: #aab5c3;
+      --rule: #343e49; --accent: #92c4ff; --warn: #ff9f99;
+    }
+  }
+  * { box-sizing: border-box }
+  [hidden] { display: none !important }
+  body {
+    margin: auto; padding: 26px clamp(14px, 3vw, 40px) 42px; max-width: 1380px;
+    color: var(--ink); background: var(--paper);
+    font: 14px/1.55 -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+  }
+  header { display: flex; flex-wrap: wrap; gap: 18px; align-items: center; justify-content: space-between }
+  h1, h2, p, ul { margin: 0 }
+  h1 { font-size: 25px; font-weight: 650; line-height: 1.4 }
+  header p { color: var(--accent); font-weight: 600; letter-spacing: .01em }
+  label { display: block; width: min(100%, 360px) }
+  input {
+    width: 100%; padding: 10px 12px; background: var(--panel); color: inherit;
+    border: 1px solid var(--rule); border-radius: 9px; font: inherit;
+  }
+  input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+  .legend { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px; margin: 14px 0 18px }
+  .legend, section p { color: var(--sub); font-size: 13px }
+  main { columns: 3 352px; column-gap: 16px }
+  section {
+    break-inside: avoid; margin: 0 0 16px; padding: 14px 16px 8px;
+    background: var(--panel); border: 1px solid var(--rule); border-radius: 12px;
+  }
+  h2 { color: var(--accent); font-size: 15px; margin-bottom: 4px }
+  section p { margin: 2px 0 6px }
+  ul { padding: 0; list-style: none }
+  li { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 0 }
+  li + li { border-top: 1px solid var(--rule) }
+  kbd {
+    flex: none; padding: 2px 7px; white-space: nowrap; background: var(--paper);
+    border: 1px solid var(--rule); border-bottom-width: 2px; border-radius: 5px;
+    font: 500 13px/1.45 ui-monospace, "SF Mono", monospace;
+  }
+  .danger { color: var(--warn) }
+  #empty { padding: 30px 0; text-align: center }
+  @media (max-width: 440px) { li { flex-wrap: wrap; gap: 6px } }
+  @media print { label, #count { display: none } body { padding: 0 } main { columns: 2 } }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <p lang="en">WorkspaceMenu for AeroSpace</p>
+    <h1>快捷键手册</h1>
+  </div>
+  <label>
+    <input id="q" type="search" aria-label="搜索操作、应用或按键" placeholder="搜索操作、应用或按键　/ 聚焦　Esc 清空" autocomplete="off">
+  </label>
+</header>
+<div class="legend">
+  <span>⌥ Option　⌃ Control　⇧ Shift　·　以下按键对应示例配置</span>
+  <span id="count" role="status"></span>
+</div>
+
+<main>
+  <section>
+    <h2>工作区</h2>
+    <p>数字键 1–9 对应同号工作区，0 对应 10。Tab 只循环鼠标所在屏幕上有窗口的数字工作区。</p>
+    <ul>
+      <li data-keys="alt-1 alt-2 alt-3 alt-4 alt-5 alt-6 alt-7 alt-8 alt-9 alt-0">切换到指定工作区 <kbd>⌥ 1…0</kbd></li>
+      <li data-keys="alt-shift-1 alt-shift-2 alt-shift-3 alt-shift-4 alt-shift-5 alt-shift-6 alt-shift-7 alt-shift-8 alt-shift-9 alt-shift-0">移动窗口并跟随 <kbd>⌥ ⇧ 1…0</kbd></li>
+      <li data-keys="alt-ctrl-1 alt-ctrl-2 alt-ctrl-3 alt-ctrl-4 alt-ctrl-5 alt-ctrl-6 alt-ctrl-7 alt-ctrl-8 alt-ctrl-9 alt-ctrl-0">仅移动窗口，留在原工作区 <kbd>⌥ ⌃ 1…0</kbd></li>
+      <li data-keys="alt-tab">下一个非空工作区 <kbd>⌥ Tab</kbd></li>
+      <li data-keys="alt-shift-tab">上一个非空工作区 <kbd>⌥ ⇧ Tab</kbd></li>
+      <li data-keys="alt-backtick">在最近两个工作区之间往返 <kbd>⌥ `</kbd></li>
+      <li data-keys="alt-s">切换到暂存区 S <kbd>⌥ S</kbd></li>
+      <li data-keys="alt-shift-s">把窗口移至暂存区 S <kbd>⌥ ⇧ S</kbd></li>
+    </ul>
+  </section>
+  <section>
+    <h2>屏幕与菜单栏</h2>
+    <p>显示器示例为 1–4 Display A、5–7 Display B、8–10 内置屏。</p>
+    <ul>
+      <li>切换到指定工作区 <kbd>左键点编号</kbd></li>
+      <li>查看所有工作区及应用 <kbd>右键点菜单栏组件</kbd></li>
+      <li data-keys="alt-i">打开屏幕与应用概览 <kbd>⌥ I</kbd></li>
+      <li data-keys="alt-ctrl-shift-o">焦点切换到下一屏 <kbd>⌥ ⌃ ⇧ O</kbd></li>
+      <li data-keys="alt-ctrl-o">把窗口移到下一屏并跟随 <kbd>⌥ ⌃ O</kbd></li>
+    </ul>
+  </section>
+  <section>
+    <h2>焦点与尺寸</h2>
+    <p>H、J、K、L 依次对应左、下、上、右。减号缩小，等号放大。</p>
+    <ul>
+      <li data-keys="alt-h alt-j alt-k alt-l">切换焦点 <kbd>⌥ H/J/K/L</kbd></li>
+      <li data-keys="alt-shift-h alt-shift-j alt-shift-k alt-shift-l">移动窗口 <kbd>⌥ ⇧ H/J/K/L</kbd></li>
+      <li data-keys="alt-ctrl-h alt-ctrl-j alt-ctrl-k alt-ctrl-l">与相邻窗口编组 <kbd>⌥ ⌃ H/J/K/L</kbd></li>
+      <li data-keys="alt-minus alt-equal">宽度调整 100 <kbd>⌥ - 或 =</kbd></li>
+      <li data-keys="alt-shift-minus alt-shift-equal">高度调整 100 <kbd>⌥ ⇧ - 或 =</kbd></li>
+      <li data-keys="alt-ctrl-minus alt-ctrl-equal">宽度调整 300 <kbd>⌥ ⌃ - 或 =</kbd></li>
+    </ul>
+  </section>
+  <section>
+    <h2>窗口与布局</h2>
+    <ul>
+      <li data-keys="alt-f">当前工作区内最大化或还原 <kbd>⌥ F</kbd></li>
+      <li data-keys="alt-ctrl-shift-f">macOS 原生全屏 <kbd>⌥ ⌃ ⇧ F</kbd></li>
+      <li data-keys="alt-t">切换浮动与平铺 <kbd>⌥ T</kbd></li>
+      <li data-keys="alt-slash">切换平铺与叠放 <kbd>⌥ /</kbd></li>
+      <li data-keys="alt-backslash">切换水平与垂直分割 <kbd>⌥ \</kbd></li>
+      <li data-keys="alt-m">最小化窗口 <kbd>⌥ M</kbd></li>
+      <li data-keys="alt-w alt-q">关闭当前窗口 <kbd>⌥ W 或 ⌥ Q</kbd></li>
+    </ul>
+  </section>
+  <section>
+    <h2>启动应用</h2>
+    <p>终端工具通过 Ghostty 启动，需要预先安装相应程序。</p>
+    <ul>
+      <li data-keys="alt-enter">cmux <kbd>⌥ Enter</kbd></li>
+      <li data-keys="alt-ctrl-enter">Zellij <kbd>⌥ ⌃ Enter</kbd></li>
+      <li data-keys="alt-shift-enter alt-shift-b">Chrome 新窗口 <kbd>⌥ ⇧ Enter 或 ⌥ ⇧ B</kbd></li>
+      <li data-keys="alt-ctrl-b">Chrome 无痕窗口 <kbd>⌥ ⌃ B</kbd></li>
+      <li data-keys="alt-ctrl-f">访达 · 主目录 <kbd>⌥ ⌃ F</kbd></li>
+      <li data-keys="alt-shift-f">Yazi <kbd>⌥ ⇧ F</kbd></li>
+      <li data-keys="alt-shift-n">Neovim <kbd>⌥ ⇧ N</kbd></li>
+      <li data-keys="alt-shift-o">Obsidian <kbd>⌥ ⇧ O</kbd></li>
+      <li data-keys="alt-shift-t">btop <kbd>⌥ ⇧ T</kbd></li>
+      <li data-keys="alt-shift-c">计算器 <kbd>⌥ ⇧ C</kbd></li>
+    </ul>
+  </section>
+  <section>
+    <h2>手册与配置</h2>
+    <ul>
+      <li data-keys="alt-g alt-shift-slash">打开本手册 <kbd>⌥ G 或 ⌥ ⇧ /</kbd></li>
+      <li data-keys="alt-shift-comma">编辑 aerospace.toml <kbd>⌥ ⇧ ,</kbd></li>
+      <li data-keys="alt-esc">进入服务模式 <kbd>⌥ Esc</kbd></li>
+    </ul>
+  </section>
+  <section data-mode="service">
+    <h2>服务模式</h2>
+    <p>先按 ⌥ Esc，松开后再按下列任一键。操作完成后返回主模式。</p>
+    <ul>
+      <li data-keys="esc">重新加载配置 <kbd>Esc</kbd></li>
+      <li data-keys="r">展平当前工作区的布局 <kbd>R</kbd></li>
+      <li data-keys="f">切换浮动与平铺 <kbd>F</kbd></li>
+      <li class="danger" data-keys="backspace">关闭当前工作区内的其他窗口 <kbd>Backspace</kbd></li>
+    </ul>
+  </section>
+  <section>
+    <h2>鼠标 · Karabiner 可选规则</h2>
+    <p>MpandaMouse PRO 和 MCHOSE A7 V3 Pro 蓝牙版共用一条规则。</p>
+    <ul>
+      <li>打开调度中心 <kbd>中键</kbd></li>
+      <li>按住作为 ⌥ Option <kbd>后退键</kbd></li>
+      <li>循环本屏非空数字工作区 <kbd>前进键</kbd></li>
+      <li>停用或退出 AeroSpace 后切换系统桌面 <kbd>前进 ⌃← · 后退 ⌃→</kbd></li>
+    </ul>
+  </section>
+  <section>
+    <h2>阿米洛 Varmilo · Karabiner 可选规则</h2>
+    <p>左 Win 对应 left_command。A、B 只选一项，均不启用则保留原键。</p>
+    <ul>
+      <li>左 Option <kbd>Caps Lock</kbd></li>
+      <li>同侧 Command <kbd>左 / 右 Alt</kbd></li>
+      <li>右 Option <kbd>右 Win</kbd></li>
+      <li>Fn <kbd>菜单键</kbd></li>
+      <li>方案 A 映射为 Fn <kbd>左 Win</kbd></li>
+      <li>方案 B 映射为 Option <kbd>左 Win</kbd></li>
+    </ul>
+  </section>
+</main>
+<p id="empty" hidden>没有匹配的快捷键。试试“工作区”“Chrome”或“⌥ Tab”。</p>
+<script>
+  const input = document.querySelector('#q');
+  const count = document.querySelector('#count');
+  const empty = document.querySelector('#empty');
+  const sections = [...document.querySelectorAll('section')];
+  const symbols = { alt: '⌥', ctrl: '⌃', shift: '⇧', slash: '/', backslash: '\\',
+                    backtick: '`', comma: ',', minus: '-', equal: '=' };
+
+  function normalize(text) {
+    return text.normalize('NFKC').toLowerCase()
+      .replace(/\b(option|alt)\b/g, '⌥').replace(/\b(control|ctrl)\b/g, '⌃')
+      .replace(/\bshift\b/g, '⇧').replace(/[\s+]/g, '');
+  }
+
+  // Expand compact labels so “⌥ 6” and “⌥ ⇧ J” both find their grouped rows.
+  function searchable(row) {
+    const keys = (row.dataset.keys || '').split(' ');
+    const labels = keys.map(key => key.split('-').map(k => symbols[k] || k).join(''));
+    return normalize([row.textContent, ...keys, ...labels].join('|'));
+  }
+
+  const index = sections.map(section => ({
+    section,
+    heading: normalize(section.querySelector('h2').textContent),
+    note: normalize(section.querySelector('p')?.textContent || ''),
+    rows: [...section.querySelectorAll('li')].map(row => ({ row, text: searchable(row) })),
+  }));
+
+  function filter() {
+    const query = normalize(input.value);
+    let total = 0;
+    for (const { section, heading, note, rows } of index) {
+      const group = heading.includes(query) ||
+        (note.includes(query) && !rows.some(({ text }) => text.includes(query)));
+      let hits = 0;
+      for (const { row, text } of rows) {
+        row.hidden = !(group || text.includes(query));
+        if (!row.hidden) hits++;
+      }
+      section.hidden = hits === 0;
+      total += hits;
+    }
+    count.textContent = query ? '找到 ' + total + ' 项操作' : '';
+    empty.hidden = total !== 0;
+  }
+
+  input.addEventListener('input', filter);
+  document.addEventListener('keydown', event => {
+    if (event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.key === '/' && document.activeElement !== input) {
+      event.preventDefault();
+      input.focus();
+    } else if (event.key === 'Escape' && document.activeElement === input) {
+      event.preventDefault();
+      input.value = '';
+      filter();
+      input.blur();
+    }
+  });
+  filter();
+</script>
+</body>
+</html>

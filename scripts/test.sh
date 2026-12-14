@@ -1,0 +1,25 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+
+plutil -lint WorkspaceMenu/Info.plist
+mkdir -p build/modules
+xcrun swiftc -D TESTING -module-cache-path "$PWD/build/modules" \
+    -import-objc-header WorkspaceMenu/Notify.h WorkspaceMenu/*.swift tests/main.swift \
+    -o build/test-menu
+build/test-menu
+
+python3 -B -m unittest discover -s tests -v
+
+karabiner=$(command -v karabiner_cli || true)
+if [ -z "$karabiner" ]; then
+    karabiner=/Applications/Karabiner-Elements.app/Contents/Helpers/karabiner_cli
+fi
+if [ ! -x "$karabiner" ]; then
+    karabiner="/Library/Application Support/org.pqrs/Karabiner-Elements/bin/karabiner_cli"
+fi
+if [ -x "$karabiner" ]; then
+    "$karabiner" --lint-complex-modifications examples/karabiner/workspace.json
+else
+    echo "Skipping Karabiner lint (karabiner_cli unavailable)."
+fi
