@@ -1,0 +1,1126 @@
+WORKSPACEMENU UI 2.0: FINAL SPEC (revision 3)
+Platform: macOS 14+, AppKit + SwiftUI, Swift 5 language mode.
+Every user-facing string goes through tr(en, zh), and the EN and 中文 strings must mean the same thing.
+Rev 3 supersedes rev 2. Rev-2 fixes are marked [R2]. The three rev-3 fixes are marked [R3]: explicit overrides, window-kind rules, and fallback-safe pinning.
+
+====================================================================
+0. PRINCIPLES (acceptance criteria)
+====================================================================
+P1 Two surfaces, one look.
+- T0/T1 live in the menu bar Strip and its Panel, a SwiftUI popover-style NSPanel.
+- T2/T3 live in ONE main Window.
+- Removed:
+  - the second NSWindow (ConfigSettingsWindow)
+  - every NSAlert: Quit AeroSpace, Karabiner fix, and the first-launch engine choice
+  - the standard About panel
+  - TextEdit
+  - any feedback() call that opens a window
+- Allowed exits: System Settings (Accessibility, Displays), the user's default editor via 'Open in editor', and the AeroSpace guide link.
+- The fatal 'Incomplete installation' NSAlert stays.
+
+P2 Places and commands look different. Sidebar rows are places only. Commands live in headers, footers, ⋯ menus, the status bar, or inline.
+
+P3 One commit model.
+- Every change applies instantly, is reported in one feedback line, and offers Undo where possible.
+- aerospace.toml edits auto-save through ConfigService: debounced, lossless, validated, backed up, then reloaded.
+- There is no Save or Revert button anywhere.
+
+P4 One feedback channel: FeedbackCenter.post.
+- If the Panel is open, the message shows in the Panel's feedback row.
+- Else, if the Window is key, it shows in the status bar.
+- Else it shows in the Hud, without Undo.
+- Nothing ever opens a window to show a message.
+
+P5 No silent one-click change to persistent or global state.
+- Clicking the mode tag opens the Panel. It never cycles the mode.
+- These use InlineConfirm: delete, reset, restore backup, editing karabiner.json, quitting AeroSpace, and taking a shortcut that belongs to another action.
+- [R3] Any pin change that would drop or reorder an existing display entry uses InlineChoice.
+- Every Stage Manager change caused by a user action is named in the feedback.
+
+P6 One name per concept, identical in EN and 中文 (§1).
+- 'Mode' (窗口行为) is never used for the AeroSpace binding mode. That one is called Keys / 按键.
+- 'Float' never names a workspace mode.
+
+P7 Mode, layout and workspace switching stay independent controls.
+
+P8 Every action that has a global shortcut shows a KeyHint. Actions without one offer 'Set shortcut…' on hover.
+
+P9 Keyboard:
+- The Panel and the Window are fully navigable by keyboard.
+- Every icon-only control has an accessibilityLabel equal to its tooltip.
+
+P10 Names are shortened the same way on every surface, through L.shortName.
+
+P11 [R3] An explicit choice is stored explicitly.
+- Picking a mode or layout for a workspace stores that value, even when it equals the current default.
+- Only 'Use default' and 'Reset' make a workspace follow the default again.
+
+====================================================================
+1. VOCABULARY (UI/Vocabulary.swift `enum L`; mode, layout and engine titles live on their types)
+====================================================================
+Concept: Window behaviour / 窗口行为.
+
+WindowMode.title / shortTitle / summary / symbol:
+- automatic
+  - title: "Auto-tile" / "自动平铺"
+  - shortTitle: "Auto" / "自动"
+  - summary: "New windows fill the screen side by side automatically." / "新窗口自动并排铺满屏幕。"
+  - symbol: square.grid.2x2.fill
+- onDemand
+  - title: "Arrange by layout" / "按布局排列"
+  - shortTitle: "By layout" / "按布局"
+  - summary: "Windows stay where you put them until you pick a layout." / "窗口保持原位，选择布局时才排列。"
+  - symbol: rectangle.3.group
+- native
+  - title: "Manual" / "手动摆放"
+  - shortTitle: "Manual" / "手动"
+  - summary: "Ordinary macOS windows. Nothing is arranged for you." / "普通 macOS 窗口，不会自动排列。"
+  - symbol: hand.point.up.left
+
+Follow line:
+- When the stored value is nil: "Follows the default (Auto-tile)" / "跟随默认（自动平铺）", with the link "Change default…" / "更改默认…".
+- [R3] When a value is stored, even one equal to the default: "Set for this workspace" / "本工作区单独设置", with the link "Use default" / "改为跟随默认".
+
+Per-window action (one state-aware pair):
+- When the window is arranged, the button reads "Don't arrange this window" / "不排列此窗口".
+- When it is not arranged, the button reads "Arrange this window" / "排列此窗口".
+- A state line "<App> · <state>" sits above the button:
+  - tiled: "this window is tiled" / "此窗口正在平铺"
+  - floating: "this window floats" / "此窗口浮动"
+  - excluded: "this window is left out of layouts" / "此窗口不参与布局"
+  - arranged: "this window joins layouts" / "此窗口参与布局"
+- Disabled reasons:
+  - Manual: "Manual workspaces don't arrange any window." / "手动摆放的工作区不会排列任何窗口。"
+  - No window: "No window is focused" / "没有聚焦的窗口"
+  - Unsupported: "This window can't be arranged" / "无法排列此窗口"
+
+[R3] Make-it-permanent menu (shown while the window is floating or excluded): "Always do this…" / "以后总是这样…". Items:
+- "Windows like this one" / "类似的窗口", with the caption "Title contains “Picture in Picture”" / "标题包含“Picture in Picture”". Disabled when the title is empty, with the tooltip "This window has no title to match" / "此窗口没有可匹配的标题".
+- "Every <App> window" / "所有 <App> 窗口"
+- "Edit in App rules…" / "在应用规则中编辑…"
+
+Layout / 布局:
+- Auto-tile shapes (LayoutSpec.tilingTitle and tilingSymbol):
+  - h_tiles: "Side by side" / "左右并排" (rectangle.split.2x1)
+  - v_tiles: "Stacked" / "上下堆叠" (rectangle.split.1x2)
+  - h_accordion: "Focus, side by side" / "聚焦·左右" (rectangle.stack)
+  - v_accordion: "Focus, stacked" / "聚焦·上下" (square.stack)
+- Focus summary: "The focused window gets most of the space; the others show as thin edges." / "当前窗口占据大部分空间，其他窗口只露出边缘。"
+- Layouts for Arrange by layout: Columns 等宽分列, Rows 等高分行, Grid 网格, Main and stack 主窗口与堆叠, Centered main 居中主窗口, Maximize all 全部最大化, Cascade 层叠.
+
+Names: L.shortName(name)
+- Returns the whole name if name.count ≤ 8, otherwise the first 7 characters followed by "…".
+- The full name always goes in the tooltip and the accessibility label.
+- Used by the strip, WorkspacePill, tiles and the sidebar.
+- Titles use the full name, truncated in the middle only when the width runs out.
+
+Displays:
+- Display / 显示器
+- Keep on display / 固定到显示器
+- Any display / 任意显示器
+- Main display / 主显示器
+- Secondary display / 副显示器, with the caption "Any display except the main one" / "除主显示器外的任一显示器"
+- Built-in display / 内建显示器
+- "<name> (not connected)" / "<name>（未连接）"
+- [R3] Order sentence: "Workspace chat opens on LG ULTRAFINE, then DELL U2723QE, then Main display." / "工作区 chat 依次在 LG ULTRAFINE、DELL U2723QE、主显示器上打开。"
+
+Engine:
+- EngineMode.title: integrated "Built-in tiling" / "内置平铺"; companion "Separate AeroSpace app" / "独立 AeroSpace 应用".
+- L.pause(engine): "Pause tiling" / "暂停平铺". Companion: "Pause AeroSpace" / "暂停 AeroSpace".
+- L.resume(engine): "Resume tiling" / "恢复平铺". Companion: "Resume AeroSpace" / "恢复 AeroSpace".
+
+Keys:
+- Chip: "Keys: service" / "按键：service".
+- Explanation: "Your config's “service” key mode is active. Shortcuts behave differently until you leave it." / "配置中的“service”按键模式已启用，退出前快捷键行为不同。"
+
+Status sentences (L.status):
+- Online:
+  - integrated: "Tiling is on" / "平铺已开启"
+  - companion: "AeroSpace is on" / "AeroSpace 已开启"
+- Paused: "Tiling is paused. Windows stay where they are." / "平铺已暂停，窗口保持原位。"
+  - companion: "AeroSpace is paused. Windows stay where they are." / "AeroSpace 已暂停，窗口保持原位。"
+- Connecting: "Connecting…" / "正在连接…"
+- Problems:
+  - accessibility: "WorkspaceMenu needs Accessibility permission to move windows." / "WorkspaceMenu 需要辅助功能权限才能移动窗口。"
+  - aeroSpaceNotRunning: "AeroSpace isn't running." / "AeroSpace 未运行。"
+  - aeroSpaceNotInstalled: "AeroSpace isn't installed." / "未安装 AeroSpace。"
+  - cliMissing: "The aerospace command-line tool wasn't found. Install AeroSpace or set AEROSPACE_CLI to its full path." / "找不到 aerospace 命令行工具。请安装 AeroSpace，或将 AEROSPACE_CLI 设为其完整路径。"
+  - cliFailed: "The aerospace command-line tool couldn't start. Check its path and permissions." / "aerospace 命令行工具无法启动，请检查路径和权限。"
+  - unreadable: "Can't read workspaces right now." / "暂时无法读取工作区。"
+- Retry caption: "Retrying in 8 s" / "8 秒后重试"
+
+Storage badges:
+- "Saved by WorkspaceMenu" / "由 WorkspaceMenu 保存"
+- "Saved in aerospace.toml" / "保存在 aerospace.toml"
+
+Common:
+- Undo / 撤销
+- Cancel / 取消
+- Go / 前往
+- Done / 完成
+- Details / 详细信息
+- Learn why / 了解原因
+- Open in editor / 在编辑器中打开
+- Show in Finder / 在 Finder 中显示
+- Reload config / 重新载入配置
+- Open config file… / 打开配置文件…
+- Settings / 设置
+- Shortcuts… / 快捷键…
+- Set shortcut… / 设置快捷键…
+- Open WorkspaceMenu / 打开 WorkspaceMenu
+- Quit WorkspaceMenu / 退出 WorkspaceMenu
+- Quit / 退出
+- About WorkspaceMenu / 关于 WorkspaceMenu
+- Needs attention / 需要处理
+- Empty / 空闲
+- Workspace N / 工作区 N
+
+Forbidden in default views:
+- float as a mode name
+- accordion
+- root container
+- force-assignment
+- pattern/regex (allowed only under "More options")
+- binding mode
+- mpanda
+- CLI (allowed only in Advanced)
+- companion
+- normalization
+
+====================================================================
+2. DESIGN SYSTEM (UI/DesignSystem.swift + UI/Components.swift)
+====================================================================
+2.1 Colour tokens
+`enum DS` holds Color/NSColor pairs built with NSColor(name:dynamicProvider:) and appearance.bestMatch([.darkAqua,.aqua]). Values are light / dark.
+
+| Token | Light | Dark |
+|---|---|---|
+| frame | #F5F5F5 | #0A0A0A |
+| sidebar | #FAFAFA | #2A2A2A |
+| card | #FFFFFF | #171717 |
+| raised | #FFFFFF | #1F1F23 |
+| muted | #F5F5F5 | #262626 |
+| hover | #F0F0F0 | #FFFFFF0D |
+| selected | #EBEBEB | #353535 |
+| text | #0A0A0A | #FAFAFA |
+| textMuted | #696969 | #ACACAC |
+| textFaint (disabled only) | #A3A3A3 | #6B6B6B |
+| hairline | #E5E5E5 | #FFFFFF12 |
+| divider | #E5E5E5 | #FFFFFF24 |
+| input | #E5E5E5 | #FFFFFF26 |
+| primary | #171717 | #FAFAFA |
+| onPrimary | #FFFFFF | #0A0A0A |
+
+Status colours:
+- ok #16A34A / #86EFAC
+- warn #CA8A04 / #EAB308
+- error #E40014 / #FF6568
+- info #2563EB / #60A5FA
+- statusTint(x) = x at 12% opacity
+
+No other hues, gradients or per-display tints. App icons are the only full-colour elements.
+
+2.2 Type (system font; SF Mono only for paths, raw patterns and the CLI)
+- title: 15 semibold
+- body: 13 regular
+- bodyStrong: 13 medium
+- caption: 11 regular, textMuted
+- section: 11 semibold, textMuted, sentence case, tracking 0.2
+- mono: 11
+- number: 13 semibold, monospacedDigit
+- tileNumber: 15 semibold
+
+2.3 Metrics
+- Spacing: 2/4/6/8/12/16/24. gutter = 6.
+- Radii: card 10, control 8, pill 6, keyCap 4.
+- Heights: windowHeader 36, row 32, pill 26, statusBar 24, cardHeader 24, segmented 26, panelRow 32.
+- Widths: sidebar 220, inspector 300, panel 360.
+- Window: default 980×640, minimum 760×500.
+- Icons: SF Symbols at 13 in rows and 11 in captions, hierarchical style, textMuted unless selected.
+
+2.4 Motion
+- DS.Motion.quick = easeOut(0.15), for hover and press.
+- DS.Motion.reveal = easeOut(0.18), for selection, the inspector and panel sections.
+- Both are nil under Reduce Motion.
+- Under Reduce Transparency the Panel uses a solid `raised` background instead of .popover.
+
+2.5 Components (exact APIs; views use only these plus Text and Image)
+- `DSCard(header:trailing:badge:content)`: card fill, radius 10, 1 px hairline border, optional 24 pt header.
+- `enum StorageBadge { case app, config }`: caption plus a symbol (internaldrive / doc.text).
+- `DSSection(_:trailing:content)`
+- `DSRow(icon:title:subtitle:selected:trailing:action)`: 32 pt, inset 6, radius 8, hover and selected fills.
+- `DSButton(_:symbol:kind:shortcut:action)`: kinds .primary, .secondary, .plain, .destructive. Height 26.
+- `DSIconButton(symbol:help:action)`: 26×26. The help text is also the accessibilityLabel.
+- `DSSegmented<T>(selection:options:[(T,String,String)], onHover:)`: muted track. The selected segment uses the card colour with a 1 px input stroke. ←/→ move the selection.
+- `DSToggleRow(title:caption:isOn:)`
+- `DSPickerRow(title:caption:content)`
+- `WorkspacePill(name:state:.focused|.shown|.occupied|.empty, compact:)`
+  - Height 26 (20 when compact), radius 6, label L.shortName.
+  - focused: primary fill with onPrimary text.
+  - shown: 1 px outline in the text colour.
+  - occupied: text colour.
+  - empty: textMuted with a hover fill, still clickable.
+  - The tooltip shows the full name.
+- `AppIconStack(icons:max:size:)`: icons overlap by 3 pt, then "+N".
+- `LayoutThumb(kind:.tiling(String)|.spec(LayoutSpec), chosen:, enabled:, action)`
+  - 44×28, using LayoutMath.slots(spec, count: 3) or a fixed tiling drawing.
+  - chosen: 1.5 pt ring in the text colour plus a check.
+  - The tooltip shows the title.
+- `KeyHint(_:)`: mono 11 on muted, radius 4.
+- `SetShortcutLink(key:)`: faint "Set shortcut…" / "设置快捷键…". Shown on hover or focus. Calls perform(.showWindow(.shortcuts, record: key)).
+- `StatusDot(.ok|.warn|.error|.idle|.info)`: 6 pt.
+- `StatusPill(text:symbol:status:action:)`: 20 pt, statusTint background.
+- `InlineNotice(message:)`: icon, text, optional Undo, optional Details, optional follow-up buttons (at most 2).
+- `InlineConfirm(confirmTitle:explanation:role:action:label)`
+  - The first click replaces the label with the explanation plus Cancel and the confirm button.
+  - It reverts after 6 s, or on Esc or Cancel.
+- `InlineChoice(title:caption:options:[ChoiceOption], defaultIndex:)` with `struct ChoiceOption { title; detail: String?; role: .normal|.destructive; action }`
+  - Lays out 2–4 options plus Cancel.
+  - The option at defaultIndex is the primary button and receives Return.
+  - Esc cancels. No timeout.
+- `DSBanner(status:title:caption:primary:details:)`
+- `DSEmptyState(symbol:title:message:primary:secondary:)`
+- `Disclosure(id:title:content)`: default title "More options" / "更多选项". Open state persisted in AppStorage "workspaceMenu.disclosure.<id>".
+- `DSSearchField(text:prompt:)`: 28 pt.
+
+2.6 The Strip is drawn in AppKit with NSColor.labelColor, inside button.effectiveAppearance.performAsCurrentDrawingAppearance.
+
+2.7 Hud
+- Same API: show(_:symbol:failed:).
+- .hudWindow material, radius 10, 15 pt symbol, 13 pt medium text. Failed messages use the DS warn tint.
+- Shows for 1.6 s, then fades over 0.2 s.
+- Placed under the pointer at 12% of the screen height.
+- Never shows Undo and never captures ⌘Z.
+
+====================================================================
+3. MENU BAR: STRIP + PANEL
+====================================================================
+3.1 STRIP (UI/MenuBarStrip.swift, `struct MenuBarStrip`)
+API:
+- `init(model:, appearance:, budget: CGFloat, level: Int)`
+- Properties: `image`, `targets: [(NSRect, StripTarget)]`, `tooltips`, `accessibilityItems`, `width`
+- `static func measure(model:, level:) -> CGFloat`
+- `static func budget(for screen: NSScreen?, width: Int) -> CGFloat`
+- `static func level(model:, budget:, current: Int) -> Int`
+- `enum StripTarget: Equatable { case workspace(String), panel(PanelFocus?) }`
+
+Contents, left to right:
+1. Logo: paperplane.fill at 13 pt in a 22 pt zone. State marks:
+   - paused: "Paused" / "已暂停" at 11 pt medium
+   - connecting or offline: the logo at 35% plus "…"
+   - no Accessibility (integrated): "!" at 11 pt bold in DS warn
+   - key mode ≠ main: a capsule with a keyboard glyph and the mode name
+2. Display groups, in physical order (NSScreen frame.minX, then maxY descending).
+   - Each group starts with a glyph at labelColor 55%: laptopcomputer when CGDisplayIsBuiltin, rectangle.portrait when h > w, otherwise display.
+   - Pills: 18 pt, radius 5, 4 pt apart, label L.shortName in 11 pt semibold monospacedDigit.
+     - focused: knocked out
+     - shown: 1 px stroke
+     - occupied: plain
+     - empty: hidden unless showEmpty is on, then drawn at 45%. The focused workspace is always drawn.
+   - Density .full: up to 3 icons at 14 pt, then "+N" at 9 pt.
+   - Groups are separated by a 1×12 divider at 25% with 6 pt of space on each side.
+3. Behaviour tag: integrated engine, showModeTag on, and a workspace focused. A capsule with the symbol and shortTitle of the focused workspace's effective mode. Target .panel(.thisWorkspace).
+
+Fit:
+- budget = min(model.width, notch), where notch = screen.auxiliaryTopRightArea.map { $0.width − 160 } ?? .infinity.
+- Levels:
+  - L0: as configured
+  - L1: icons only on shown and focused workspaces
+  - L2: no icons
+  - L3: the tag shows its glyph only, and empty workspaces are hidden
+  - L4: each display shows its shown workspace plus a "+N" pill, where N is the number of other occupied workspaces on that display. The pill targets .panel(nil), and its tooltip lists the names.
+- Names are never shortened beyond L.shortName, and pills are never scaled.
+- level() returns the lowest level whose measure ≤ budget.
+- Hysteresis: from the current level c, the strip only moves to c−1 if measure(c−1) ≤ budget − 24.
+- The level is recomputed from measurements on every render. No timers and no probing.
+- On applicationDidChangeScreenParameters, run one occlusion check after 0.5 s. If occlusionState lacks .visible, hold level max(level+1, 3) for that screen configuration.
+
+Tooltips:
+- pill: "Workspace 6 · Built-in Retina Display · Claude, Safari · Auto-tile"
+- logo: the status sentence
+- tag: "Window behaviour: Auto-tile · click to change" / "窗口行为：自动平铺 · 点击更改"
+- key chip: the Keys explanation
+- count pill: "Also on LG ULTRAFINE: 2, 5, chat" / "LG ULTRAFINE 上还有：2、5、chat"
+
+Accessibility:
+- `final class StripElement: NSAccessibilityElement` (role button, label, frame, press).
+- button.accessibilityLabel = "WorkspaceMenu, workspace 6 focused, Auto-tile".
+
+Clicks:
+- Pill: .select(name) when numberClick == .switchWorkspace. Otherwise toggles the Panel.
+- Anywhere else: toggles the Panel. The tag opens it with focus .thisWorkspace.
+- Right-click or ctrl-click: toggles the Panel.
+- Global shortcut key "panel" (unbound by default): toggles the Panel.
+
+The debug status file is written only when "workspaceMenu.debugStatusFile" is true.
+
+3.2 PANEL (UI/MenuPanel.swift `MenuPanelController`, UI/PanelView.swift)
+Window:
+- NSPanel subclass, styleMask [.borderless,.nonactivatingPanel], canBecomeKey, level .popUpMenu, collectionBehavior [.canJoinAllSpaces,.fullScreenAuxiliary,.transient].
+- Radius 10, 1 px hairline, .popover material (`raised` under Reduce Transparency).
+- Width 360. Height fits the content, up to 75% of visibleFrame.
+- Placed 4 pt below the status button, right-aligned to it, clamped to the screen.
+- API: show(relativeTo:focus:), hide(), toggle(relativeTo:focus:), isVisible, onVisibilityChange. `enum PanelFocus { case thisWorkspace, attention }`.
+- Closes on Esc, a mouse-down outside (global and local monitors), and the ⌘O and ⌘, actions. Stays open after a switch made from inside it.
+- On show:
+  - capture model.frontmostApp
+  - Task { await model.refreshFocusedWindowState() }
+  - health.refresh(after: 0)
+  - config.reloadIfChangedOnDisk()
+
+Sections, top to bottom (padding 12, gap 8):
+
+A. HEADER (40 pt)
+- Left: StatusDot, L.status, and an engine caption.
+- Right: a secondary L.pause / L.resume button.
+  - Pause tooltip: "Windows stay where they are; Stage Manager goes back to your setting." / "窗口保持原位，台前调度恢复为你的设置。"
+- If keyMode ≠ main, a second line shows StatusPill(info, keyboard, "Keys: service") with the explanation as its tooltip.
+
+B. NEEDS ATTENTION (only when model.attention is non-empty)
+- Title: "Needs attention · N" / "需要处理 · N".
+- At most 2 DSBanners, ordered accessibility > config > arrangement > devices. Each has a fix button and Details (→ Window › Health with that row selected).
+- Then "N more in Health" / "状态检查中还有 N 项".
+
+C. DISPLAYS (scrollable; one block per connected display, in physical order)
+- Header: glyph, name, then "· built-in" / "· 内建" or "· portrait" / "· 竖屏". Trailing: "Showing 6" / "显示 6".
+- Occupied rows (32 pt): WorkspacePill, AppIconStack (max 4, 16 pt), app names as a caption, and a trailing mode symbol when a value is stored.
+- An "Empty" / "空闲" wrap row of compact pills.
+- Not-connected note: "2 workspaces are kept for LG ULTRAFINE (not connected)." / "有 2 个工作区固定在 LG ULTRAFINE（未连接）。"
+- Click or Return: .select(name).
+- Right-click menu:
+  - "Go to workspace 6" / "前往工作区 6"
+  - Window behaviour ▸: three titles with a check on the effective one, plus "Use default (Auto-tile)" / "跟随默认（自动平铺）" (→ model.useDefault(ws)). Picking a title stores it explicitly [R3].
+  - Keep on display ▸: §1 options. Picking one calls model.requestPin(ws, choice) [R3]. If that returns a PinRequest, the Panel shows the InlineChoice in place of section E and scrolls to it.
+  - "Show in WorkspaceMenu" / "在 WorkspaceMenu 中查看"
+- Keyboard: arrows move, Return switches, digits 1–9 and 0 jump, a letter jumps to the first name starting with it.
+
+D. THIS WORKSPACE (DSCard)
+- Header: "Workspace 6 · Built-in Retina Display" / "工作区 6 · Built-in Retina Display". Trailing: "Details…" / "详细设置…" → showWindow(.workspaces(nil), select: ws).
+- Variants:
+  - Companion: "Window behaviour needs built-in tiling." / "窗口行为需要内置平铺。" with "Switch…" / "切换…" → General.
+  - No focus: "Pick a workspace above to manage it." / "在上方选择一个工作区进行管理。"
+  - Paused: dimmed to 50%, with "Resume tiling to change how windows behave." / "恢复平铺后才能更改窗口行为。"
+
+a) Behaviour
+- DSSegmented over WindowMode (shortTitle + symbol).
+- The caption shows the summary of the hovered segment, or of the selected one.
+- Follow line as in §1.
+- Choosing a segment: perform(.windowMode(.setMode(m), ws)).
+  - [R3] This always stores m, so the follow line reads "Set for this workspace".
+  - Feedback: "Workspace 6 now uses Manual" / "工作区 6 已改为手动摆放", plus the Stage Manager suffix and Undo.
+- "Use default" → model.useDefault(ws).
+  - This is setOverride(nil).
+  - Feedback: "Workspace 6 now follows the default (Auto-tile)" / "工作区 6 已改为跟随默认（自动平铺）".
+  - Undo restores the previous stored value.
+
+b) Layout
+- Auto-tile: 4 tiling thumbs.
+  - chosen = settings.tiling(for: ws). If nil, there is no ring and the caption reads "Using your config's default shape" / "使用配置中的默认形状".
+  - A click sends .windowMode(.applyLayout(id), ws). In Automatic mode, WindowModeController.perform routes LayoutSpec.tiling ids to setTiling (Modes.swift, `case .applyLayout`). That changes the root layout, records undo and stores the preference.
+- By layout: thumbs for modes.layouts in a horizontal ScrollView, plus a "+" button → Layouts.
+  - chosen = preferredLayout(ws).id.
+  - A click applies the layout and stores it explicitly [R3].
+- Manual: "Manual workspaces are never arranged." / "手动摆放的工作区不会被排列。"
+- Caption: the title of the hovered thumb, otherwise "Click a layout to arrange windows now." / "点击布局即可立即排列窗口。"
+
+c) Action row (hidden in Manual)
+- Previous / 上一个 (.previousLayout)
+- Next / 下一个 (.nextLayout)
+- By layout only: Arrange now / 立即排列 (.applyLayout(nil))
+- Each shows a KeyHint or a SetShortcutLink.
+
+d) Window row
+- Caption: "<App> · <state>" from model.focusedWindowState.
+- Secondary button with the state-aware label, sending .windowMode(.toggleFloating, nil). Shows a KeyHint or a SetShortcutLink.
+- [R3] While the state is .floating or .excluded and the app has a bundle id, a plain menu button "Always do this…" / "以后总是这样…" sits next to it with the §1 items:
+  - "Windows like this one" → model.addRule(.make(.float, appId:, title: state.title), applyNow: true)
+  - "Every <App> window" → model.addRule(.make(.float, appId:), applyNow: true)
+  - "Edit in App rules…" → showWindow(.rules) with the add form prefilled (app and title)
+- Disabled cases (Manual, no window, unsupported) use the §1 captions.
+- If the user just switched this workspace to Manual from this Panel, add: "Want tiling back? Pick Auto above." / "想恢复平铺？请在上方选择“自动”。"
+
+E. FEEDBACK ROW (24 pt, grows to fit an InlineChoice)
+- If model.pinRequest is set: show its InlineChoice.
+- Else if there is a feedback message: show InlineNotice(feedback.current).
+- Else if canUndo: "↶ Undo last arrangement" / "↶ 撤销上次排列".
+- Else a rotating hint, each retired after 3 showings (key "workspaceMenu.hints"):
+  - "Right-click a workspace for more options." / "右键点击工作区可查看更多选项。"
+  - "Drag a workspace onto a display in WorkspaceMenu to keep it there." / "在 WorkspaceMenu 中把工作区拖到显示器上即可固定。"
+  - "Give each workspace its own shortcut in Settings › Shortcuts." / "可在“设置 › 快捷键”中为每个工作区设置快捷键。"
+
+F. FOOTER (32 pt)
+- Left: "Open WorkspaceMenu" and "Settings".
+- Right: "Quit" / "退出" and a ⋯ menu:
+  - "Shortcuts…"
+  - "Reload config ⌘R"
+  - "Open config file…"
+  - "About WorkspaceMenu" (→ General)
+  - Companion only: "Quit AeroSpace…", an InlineConfirm: "Tiling stops; WorkspaceMenu stays open." / "平铺将停止，WorkspaceMenu 继续运行。"
+- Panel-local keys: ⌘O, ⌘, (comma), ⌘R, ⌘Q, ⌘Z (feedback.performUndo), Esc.
+
+PANEL STATES (C and D are replaced by a DSEmptyState):
+- Connecting: hourglass, "Connecting…", the retry caption, and "Try again now" / "立即重试".
+- No Accessibility:
+  - Symbol: hand.raised.
+  - Title: "Allow WorkspaceMenu to arrange windows" / "允许 WorkspaceMenu 排列窗口".
+  - Message: "macOS needs your permission first. This updates by itself once you allow it." / "macOS 需要你先授权。授权后这里会自动更新。"
+  - Button: "Open Accessibility Settings" / "打开辅助功能设置".
+  - Live caption: "Waiting for permission…" / "等待授权…".
+  - When granted, feedback: "Permission granted. Tiling is on." / "已授权，平铺已开启。"
+- Companion, not running: "Open AeroSpace" / "打开 AeroSpace", and "Use built-in tiling instead…" / "改用内置平铺…".
+- Not installed: "Use built-in tiling instead…", and "Get AeroSpace" / "获取 AeroSpace".
+- cliMissing, cliFailed, unreadable: the sentence, "Try again now", and Details.
+- Paused: C stays, D is dimmed, and a banner offers L.resume.
+
+====================================================================
+4. MAIN WINDOW (UI/Window/*)
+====================================================================
+4.1 Shell
+- `MainWindowController` with an NSWindow subclass: titled, closable, miniaturizable, resizable, fullSizeContentView, transparent titlebar, title hidden.
+- Size: 980×640 default, 760×500 minimum. Autosave "WorkspaceMenu.Main". isReleasedWhenClosed = false.
+- Esc and ⌘W hide the window. show() activates the app, which stays accessory.
+- API: show(page:select:record:), hide(), isKey, isVisible, onKeyChange.
+- Layout: HStack of sidebar 220 | content DSCard | Inspector DSCard 300 (Workspaces pages only), with a 24 pt status bar below.
+- The embedded engine never manages WorkspaceMenu's own windows (Vendor/AeroSpace/Sources/AppBundle/tree/MacApp.swift `if pid == myPid { return nil }`). Opening the window never re-tiles a workspace, and captureLayout never includes it. With a separate AeroSpace app, General offers a rule (§4.7).
+
+4.2 SIDEBAR (places only)
+- Search: "Search workspaces, apps, settings" / "搜索工作区、应用和设置" (⌘F). Settings synonyms:
+  - gap 间距 spacing
+  - accordion focus 手风琴 聚焦
+  - monitor display 显示器
+  - shortcut hotkey key 快捷键
+  - float tile rule window title PiP 浮动 平铺 规则 画中画
+  - manual 手动
+- "Workspaces" / "工作区":
+  - "All displays" / "所有显示器" with the occupied count.
+  - Connected displays in physical order, each with its glyph, name and the shown pill.
+  - Muted not-connected displays that have pins, labelled "Not connected" / "未连接".
+- Divider.
+- "Settings" / "设置":
+  - General 通用 (gearshape)
+  - Menu bar 菜单栏 (menubar.rectangle)
+  - Window behaviour 窗口行为 (square.grid.2x2)
+  - Displays 显示器 (display.2)
+  - Layouts 布局 (rectangle.3.group)
+  - App rules 应用规则 (list.bullet.rectangle)
+  - Shortcuts 快捷键 (keyboard)
+  - Health 状态检查 (heart.text.square, with a warn count pill)
+  - Advanced 高级 (wrench.and.screwdriver)
+- ↑/↓ move between rows. ⌘0 selects All displays.
+
+4.3 CONTENT HEADER (36 pt)
+- One title.
+- Page commands on the right. On Workspaces pages:
+  - "Show empty" / "显示空工作区" chip (AppStorage "workspaceMenu.window.showEmpty")
+  - inspector toggle ⌥⌘I
+
+4.4 STATUS BAR (24 pt)
+Left to right:
+- InlineNotice slot. A pending PinRequest from the Window shows here as an InlineChoice when it starts outside a card.
+- StatusDot + "Built-in tiling · running" / "内置平铺 · 运行中". The suffix also reads paused, connecting or not connected. " · Keys: service" is appended when relevant.
+- "3 of 12 workspaces in use · 2 displays" / "12 个工作区中 3 个在用 · 2 台显示器". Hidden below 900 pt.
+- Issue pill → Health.
+- "Stage Manager off" / "台前调度已关闭" pill → General.
+- Pause/resume button.
+- ⋯ menu: Reload config ⌘R, Open config file…, Show config in Finder, Shortcuts…, About WorkspaceMenu, Quit WorkspaceMenu ⌘Q.
+
+4.5 PAGE: WORKSPACES
+Title: "All displays" / "所有显示器", or the display name.
+
+First-run setup card (shown when !onboarded): "Set up WorkspaceMenu" / "设置 WorkspaceMenu". Steps tick themselves off:
+1. "Allow Accessibility" / "允许辅助功能". Companion caption: "Not needed with the separate AeroSpace app" / "使用独立 AeroSpace 应用时不需要".
+2. "Pick how windows behave by default" / "选择默认的窗口行为". A segmented control → .setDefaultMode, with the hovered summary below.
+3. "Try it: click a number in the menu bar" / "试一试：点击菜单栏中的编号".
+Then "Done" / "完成", plus an engine caption with "Change…" / "更改…".
+
+Body:
+- One DSCard per display. With 2 or more displays and width ≥ 600, cards sit side by side in physical order.
+- Card header: glyph, name, " · built-in/portrait", " · 3 in use" / " · 3 个在用", and "Main display" on the main one.
+- WorkspaceTile (88 pt):
+  - pill
+  - "Focused" / "当前" or "Showing" / "显示中"
+  - lock.fill when the workspace is pinned to this display. Tooltip: the §1 order sentence, then "Drag it to another display to change that." / "拖到其他显示器即可更改。"
+  - AppIconStack (5, 18 pt)
+  - app names (2 lines)
+  - behaviour caption, e.g. "Auto-tile · Side by side", or with "(default)" / "（默认）" when following
+- Empty row of compact pills.
+- Dashed cards for not-connected displays.
+
+Interactions:
+- Click: select (opens the inspector).
+- Double-click or Return: go to the workspace.
+- Arrows: move the selection.
+- Context menu: the same as the Panel's, plus "Reset workspace…" / "重置工作区…".
+
+Drag and drop [R3: fallback-safe]:
+- Tiles and pills are draggable(name). Display cards, not-connected cards and an "Any display" zone (shown while dragging) are drop targets.
+- The target shows a 1.5 pt ring and "Keep workspace 3 on DELL U2723QE" / "将工作区 3 固定到 DELL U2723QE".
+- On drop: model.requestPin(ws, choice).
+  - Applied immediately (with Undo) when the workspace has no pin, or exactly one entry and that entry points to a connected display (a plain move).
+  - Otherwise it returns a PinRequest, shown as an InlineChoice anchored in the target card. Ask whenever there are 2 or more entries, or any current entry is not connected. Options:
+    1. "Add as a fallback" / "添加为备选". Detail: "Keep LG ULTRAFINE first, then DELL U2723QE" / "仍优先 LG ULTRAFINE，其次 DELL U2723QE". Appends the pattern if absent. This is the default option when the current first entry is not connected.
+    2. "Make DELL U2723QE the first choice" / "将 DELL U2723QE 设为首选". Detail: "Then LG ULTRAFINE" / "其次 LG ULTRAFINE". Moves or inserts it at index 0 and keeps the rest. Default otherwise.
+    3. "Only DELL U2723QE" / "仅使用 DELL U2723QE" (destructive). Detail: "LG ULTRAFINE will no longer be used" / "将不再使用 LG ULTRAFINE".
+    4. Cancel.
+  - Dropping on the Any display zone with existing pins asks: "Remove all display pins" / "移除所有显示器固定" (destructive), or Cancel.
+- Feedback after any pin change states the resulting order using the §1 sentence, with Undo.
+
+Search: no-match state "Nothing matches “xyz”" / "没有匹配“xyz”的内容", with "Clear search" / "清除搜索".
+
+States: offline, connecting, no Accessibility and companion-not-running look the same as in the Panel.
+
+4.6 INSPECTOR (any selected workspace)
+Header:
+- Title: "Workspace 6".
+- Caption, one of:
+  - "On Built-in Retina Display · focused" / "在 Built-in Retina Display 上 · 当前"
+  - "· showing" / "· 显示中"
+  - "Not running · used when you go to it" / "未运行 · 前往时生效"
+- Go (primary, Return) and close buttons.
+
+Apps: one row per app, or "No apps yet. Go to this workspace and open one." / "还没有应用。前往该工作区并打开应用。"
+
+Window behaviour (badge .app; integrated engine only):
+- The Panel's segmented control, hover summary and follow line.
+- [R3] Picking a mode stores it explicitly.
+  - Running workspace: perform(.setMode).
+  - Not running: model.setOverride(m, ws). Feedback: "Workspace 9 will use Manual" / "工作区 9 将使用手动摆放", with Undo.
+- "Use default" → model.useDefault.
+
+Layout (badge .app):
+- Running: applies now. Not running: setPreferredLayout / setPreferredTiling (explicit), with the caption "Used when you go to this workspace." / "前往该工作区时使用。"
+- Auto-tile adds a "Config default" / "配置默认" chip that calls setPreferredTiling(nil).
+- By layout adds a "Default (Columns)" / "默认（等宽分列）" chip that calls setPreferredLayout(nil) [R3].
+- The action row, as in the Panel.
+
+Display (badge .config; both engines): DisplayPicker "Keep on display" / "固定到显示器".
+- Options:
+  - Any display
+  - Main display
+  - Secondary display
+  - Built-in display
+  - each connected display by name
+  - each not-connected display "(not connected)"
+  - "Several, in order…" / "按顺序尝试多个…"
+- [R3] Single-option picks go through model.requestPin, so the same InlineChoice appears inline under the picker when needed.
+- Connected displays are keyed by CGDirectDisplayID, titled with NSScreen.localizedName. macOS numbers identical models, e.g. "DELL U2723QE (1)".
+- Numbered-name caption: "macOS numbers identical displays. The numbers can swap after replugging; add a fallback below if that happens." / "macOS 会为相同型号的显示器编号，重新插拔后编号可能互换；如有需要请在下方添加备选。"
+- "Try in order" / "依次尝试" list:
+  - rows with move up, move down and remove
+  - an "Add display" / "添加显示器" menu
+  - caption: the §1 order sentence
+- More options › "Match text" / "匹配文字": mono fields, committed on Return. Caption: "Display names are matched without regard to case; this is a regular expression." / "按显示器名称匹配（不区分大小写），使用正则表达式。"
+- Every change shows feedback with the order sentence and Undo. "Workspace 6 can open on any display" / "工作区 6 可在任意显示器上打开".
+- A missing config is created on the first change. The feedback then adds " · created ~/.config/aerospace/aerospace.toml" / " · 已创建 ~/.config/aerospace/aerospace.toml".
+
+Footer: InlineConfirm "Reset workspace 6" / "重置工作区 6".
+- Explanation: "Clears its window behaviour, layout and display. It will follow the defaults." / "清除其窗口行为、布局和显示器设置，之后跟随默认。"
+- Undo restores both.
+
+4.7 PAGE: GENERAL / 通用
+Tiling engine / 平铺引擎: a segmented control.
+- Integrated caption: "WorkspaceMenu arranges windows itself. Window behaviour, layouts and shortcuts are available." / "由 WorkspaceMenu 自行排列窗口，可使用窗口行为、布局和快捷键。"
+- Companion caption: "Use your installed AeroSpace app. WorkspaceMenu shows your workspaces and edits your config." / "使用已安装的 AeroSpace 应用，WorkspaceMenu 显示工作区并编辑配置。"
+- If the choice differs from the running engine: banner "Takes effect after a relaunch" / "重新启动后生效" with "Relaunch now" / "立即重新启动".
+- If an external AeroSpace is running: the integrated option is disabled with "AeroSpace is running, so WorkspaceMenu works with it." / "AeroSpace 正在运行，WorkspaceMenu 将配合它使用。", and InlineConfirm "Quit AeroSpace" / "退出 AeroSpace".
+- Companion only: the row "Keep AeroSpace from tiling WorkspaceMenu's window" / "让 AeroSpace 不平铺 WorkspaceMenu 窗口".
+  - Button "Add rule" / "添加规则" → addRule(.make(.float, appId: Bundle.main.bundleIdentifier!), applyNow: true).
+  - Afterwards it shows "Rule added" / "已添加规则" with a link to App rules.
+
+Open at login / 登录时打开: SMAppService.mainApp.
+
+Stage Manager / 台前调度:
+- Toggle: "Turn off Stage Manager while a workspace tiles" / "工作区平铺时关闭台前调度".
+- Caption: "Stage Manager fights tiling. Your setting comes back in Manual workspaces, when you pause, and when you quit." / "台前调度会干扰平铺。切到手动摆放的工作区、暂停或退出时会恢复你的设置。"
+- Live status: "Right now: off because workspace 6 tiles" / "当前：已关闭（工作区 6 正在平铺）", or "Right now: your own setting" / "当前：保持你的设置".
+- Integrated only. Otherwise: "Only with built-in tiling" / "仅适用于内置平铺".
+
+Heads-up / 提示: toggle "Show a heads-up for shortcut actions" / "使用快捷键时显示提示" (key "workspaceMenu.hud", default true).
+
+About / 关于:
+- 48 pt icon, "WorkspaceMenu", "Version X (build)".
+- "Built on AeroSpace by Nikita Bobko." / "基于 Nikita Bobko 的 AeroSpace。"
+- Documentation / 文档, Licenses / 许可证.
+
+4.8 PAGE: MENU BAR / 菜单栏
+- Live preview on a light (#F5F5F5) and a dark (#1F1F23) sample. The pills in it are clickable.
+- Show / 显示: "Numbers and app icons" / "编号和应用图标", "Numbers" / "仅编号", "Current workspace only" / "仅当前工作区".
+- "Show empty workspaces" / "显示空工作区".
+- "Show window behaviour" / "显示窗口行为标签".
+- Maximum width / 最大宽度: Narrow / 窄 240, Medium / 中 340, Wide / 宽 460.
+  - Caption: "If space runs out, app icons go first, then empty workspaces; at the end each display shows its current workspace and a count of the rest. Names are never cut shorter." / "空间不足时依次隐藏应用图标和空工作区，最后每台显示器只显示当前工作区和其余数量。名称不会被进一步截短。"
+  - Live readout: "Using 312 pt next to the notch" / "刘海旁可用 312 pt".
+- Clicking a number / 点击编号时: "Switches to it" / "切换到该工作区" | "Opens the panel" / "打开面板".
+- How it works / 用法:
+  - "Click a number to go to that workspace." / "点击编号切换工作区。"
+  - "Click anywhere else, or right-click, to open the panel." / "点击其他位置或右键打开面板。"
+  - "Hold ⌘ and drag to move the item in the menu bar." / "按住 ⌘ 拖动可移动它在菜单栏中的位置。"
+  - "With Karabiner, mouse side buttons step through numbered workspaces that have windows." / "配合 Karabiner 时，鼠标侧键会在有窗口的编号工作区之间切换。"
+
+4.9 PAGE: WINDOW BEHAVIOUR / 窗口行为
+Card "Default for workspaces" / "工作区默认行为" (badge .app; integrated only, otherwise a banner and disabled controls):
+- Segmented control → .setDefaultMode.
+- [R3] Feedback: "Default is now Arrange by layout · affects 8 workspaces · 3 keep their own setting" / "默认已改为按布局排列 · 影响 8 个工作区 · 3 个保留单独设置", with Undo.
+- Caption: "Workspaces that follow the default use this, including the current one if it follows. Workspaces you set yourself keep their setting." / "跟随默认的工作区（包括当前工作区，如果它跟随默认）都使用此项；你单独设置过的工作区保持不变。"
+- List "Workspaces with their own setting" / "单独设置的工作区": rows such as "3 · Manual", including values equal to the default, each with a "Use default" button. Empty: "None" / "无".
+
+Card "Default layout for Arrange by layout" / "按布局排列的默认布局" (badge .app): thumbs.
+
+Card "Auto-tile in new workspaces" / "新工作区的自动平铺" (badge .config):
+- Shape / 形状: "Tiles" / "平铺" | "Focus" / "聚焦".
+- Direction / 方向: "Match display shape" / "随显示器方向" | "Left to right" / "从左到右" | "Top to bottom" / "从上到下".
+- Unknown values found in the config appear as an extra option.
+
+Card "Spacing" / "间距" (badge .config):
+- "Between windows" / "窗口之间" and "At screen edges" / "屏幕边缘": slider 0–64 plus a field 0–200 pt. Commits on release or Return.
+- If the config has mixed values: "Different per side or display" / "各边或各显示器不同", InlineConfirm "Use one value everywhere" / "统一为一个值", and "Edit in config file…" / "在配置文件中编辑…".
+
+4.10 PAGE: DISPLAYS / 显示器
+- A scaled map keyed by CGDirectDisplayID. Each display card shows its pinned workspaces with a lock and is a drop target with the §4.5 rules, using model.requestPin.
+- An "Any display" tray.
+- A "Not connected" row of dashed cards. These are also drop targets, so a home display can be added as a fallback while at the lab.
+- Arrangement banners with "Open Displays Settings" / "打开显示器设置".
+- Table "Where each workspace opens" / "各工作区的显示器" (badge .config): one DisplayPicker per row, plus the order sentence as the row caption.
+- More options › "Match rules" / "匹配规则".
+- When no config exists: "Your first change creates ~/.config/aerospace/aerospace.toml from the built-in defaults." / "第一次更改时会以内置默认设置创建 ~/.config/aerospace/aerospace.toml。"
+
+4.11 PAGE: LAYOUTS / 布局
+Header command "Save current arrangement…" / "保存当前排列…":
+- Enabled when the engine is integrated and the focused workspace runs onDemand with at least one window.
+- Otherwise its tooltip reads "Switch the current workspace to Arrange by layout first" / "请先把当前工作区切到按布局排列".
+- Caption: "Captures the windows in workspace 6. WorkspaceMenu's own windows are never included." / "保存工作区 6 中的窗口排列，不包括 WorkspaceMenu 自身的窗口。"
+- Clicking shows an inline name field with the default "Arrangement 1" / "排列 1", then Save → captureLayout, with Undo.
+
+"Built-in" / "内置": a grid of layouts.
+
+"Your layouts" / "我的布局" (badge .app):
+- Inline rename.
+- "Used by 6, 9" / "使用中：6、9".
+- InlineConfirm Delete: "Workspaces using it switch to Columns." / "使用它的工作区将改用等宽分列。" Undo re-adds it.
+
+"New column layout" / "新建分栏布局":
+- Name / 名称.
+- "Column widths, e.g. 1:2:1" / "列宽比例，如 1:2:1", with a live preview.
+- Validation: "Use 1–12 numbers separated by colons." / "用冒号分隔 1–12 个数字。"
+- Add / 添加.
+
+More options:
+- "Edit layouts file…" / "编辑布局文件…".
+- File-watch reload (0.3 s debounce) while visible, plus a Reload / 重新载入 button.
+- Errors are localized.
+
+Banners: broken file ("Your layouts file has an error. Fix it to change layouts here." / "布局文件有错误，修复后才能在此修改。") and companion mode.
+
+4.12 PAGE: APP RULES / 应用规则 (badge .config; both engines)
+Intro: "Rules run when a window opens, from top to bottom. A rule that matches stops the ones below it unless it says to keep checking." / "窗口打开时从上到下执行规则。匹配的规则会阻止下方规则，除非设置了继续检查。"
+
+Rows are sentences:
+- "When Steam opens → float (never arranged)" / "打开 Steam 时 → 浮动（不排列）"
+- "→ tile" / "→ 平铺"
+- "→ open on workspace 3" / "→ 在工作区 3 打开"
+- With a title condition: ", title contains “Picture in Picture”" / "，标题包含“Picture in Picture”"
+- Rules the editor cannot express: "Custom rule (edit in config file)" / "自定义规则（请在配置文件中编辑）", read-only, kept in place, shown with a mono summary.
+
+Editable rows have:
+- "Move up" / "上移"
+- "Move down" / "下移"
+- "Edit" / "编辑" (opens the inline form prefilled)
+- InlineConfirm "Remove" / "移除"
+All of these give feedback with Undo.
+
+Shadow warning:
+- Condition: rule E comes before rule R, E matches every window that R matches (no conditions, or the same app-id and no title), and E lacks check-further-callbacks.
+- Message: "Never runs: “When Steam opens → tile” above catches these windows first." / "不会生效：上方的“打开 Steam 时 → 平铺”会先匹配这些窗口。"
+- Button: "Move above it" / "移到它上面".
+
+"Add rule" / "添加规则" form (inline):
+- App: running regular apps, or "Choose app…" / "选择应用…" (NSOpenPanel; reads the bundle id).
+- [R3] Which windows / 哪些窗口 (visible, not under More options): segmented "All its windows" / "所有窗口" | "Only some windows" / "部分窗口".
+  - "Only some windows" shows:
+    - the field "Title contains" / "标题包含"
+    - the menu "Pick from open windows" / "从已打开的窗口中选择", which lists that app's open window titles from model.openWindowTitles(appId:) and fills the field
+  - Caption: "Use part of the title that only those windows have, e.g. “Picture in Picture”." / "填写只有这些窗口才有的标题文字，例如“Picture in Picture”。"
+  - The text is regex-escaped and written as if.window-title-regex-substring.
+- Action:
+  - "Always float (never arranged)" / "总是浮动（不排列）"
+  - "Always tile" / "总是平铺"
+  - "Always open on workspace…" / "总是在工作区…打开"
+- Toggle "Apply to open windows now" / "立即应用到已打开的窗口" (default on).
+- Add / 添加.
+
+On add:
+- The rule is inserted before the first [[on-window-detected]].
+  - Caption: "New rules go first so they take effect. Move them if you want an existing rule to win." / "新规则排在最前面以确保生效；如需让已有规则优先，可移动顺序。"
+- applyRuleNow runs, through model.runCommand:
+  - `list-windows --all --app-bundle-id <id> --format %{window-id}%{tab}%{window-title}`, filtered by the title text
+  - then, per window: `layout floating --window-id N`, `layout tiling --window-id N`, or `move-node-to-workspace --window-id N <ws>`
+- Feedback: "Added: When Safari opens, title contains “Picture in Picture” → float · applied to 1 open window" / "已添加：打开 Safari 且标题包含“Picture in Picture”时 → 浮动 · 已应用到 1 个打开的窗口".
+- Undo removes the rule, with the message "Rule removed; open windows stay as they are" / "已移除规则，已打开的窗口保持不变".
+- A missing config is created first, and the feedback adds " · created your settings file" / " · 已创建配置文件".
+
+"Suggested" / "建议" section: model.floatedThisSession holds the last 3 apps, each with the title of the window that was toggled. Each entry has two buttons, "Windows like this one" and "Every <App> window".
+
+Toggle follow-up [R3]:
+- When toggleFloating returns .floated (Auto-tile) or .excluded (By layout), and the app has a bundle id, the feedback carries two follow-ups: "Windows like this one" and "Every <App> window".
+  - Message: "Window no longer arranged. Do this every time?" / "窗口不再参与排列。以后都这样？"
+  - Shown for 10 s.
+  - The follow-ups add the rule with applyNow false, because the current window is already done.
+- The Panel window row keeps "Always do this…" for as long as the state stays floating or excluded.
+
+4.13 PAGE: SHORTCUTS / 快捷键
+Group "Workspaces" / "工作区" (both engines; keys "workspace.go.<name>" and "workspace.move.<name>"):
+- One row per workspace in config.workspaces, in workspaceOrder.
+- Each row has two recorders: "Go to" / "切换到" and "Move window here" / "把窗口移到此处". Row title "Workspace 3" / "工作区 3" (L.shortName).
+- go → .select(name). move → .moveWindow(to: name), which runs `move-node-to-workspace <name>` with feedback "Moved window to workspace 3" / "已把窗口移到工作区 3".
+- "Fill ⌥1–⌥9" / "一键设为 ⌥1–⌥9" sets Go-to 1–9 to ⌥1…⌥9 where those are free, with Undo.
+
+Built-in engine only:
+- "Window behaviour" / "窗口行为": toggle, cycle, set ×3.
+- "Layout" / "布局": previous, next, arrange now, undo.
+- "Windows" / "窗口": "Don't arrange / arrange the focused window" / "不排列/排列当前窗口".
+- In companion mode these groups are replaced by a banner. The Workspaces group stays.
+
+Group "WorkspaceMenu": "Open the panel" / "打开面板" (key "panel").
+
+KeyRecorder:
+- "Record" / "录制" → "Press keys…" / "请按键…".
+- Hint: "Esc cancels · Delete clears · needs ⌘, ⌥ or ⌃ (or an F-key)" / "Esc 取消 · Delete 清除 · 需包含 ⌘、⌥ 或 ⌃（或 F 键）".
+- Conflicts:
+  - "Used by your config file" / "已被配置文件占用"
+  - "macOS or another app uses this" / "系统或其他应用已占用"
+- Taking a combo from another action asks inline: "Move ⌥⇧T from Next layout?" / "把 ⌥⇧T 从“下一个布局”移过来？", with Move / 移过来 and Cancel.
+- record:key focuses that recorder and starts recording.
+
+"From your config file" / "来自配置文件" (badge .config): read-only translated rows, then "Edit in config file…". More options › "From Terminal" / "终端命令".
+
+4.14 PAGE: HEALTH / 状态检查
+Each row has a StatusDot, a title, a detail, at most one fix, and a Details disclosure. The page refreshes on appear, shows a spinner, and has "Check again" / "重新检查".
+1. Accessibility permission / 辅助功能权限
+   - ok: "Allowed" / "已允许"
+   - error: "Not allowed. WorkspaceMenu can't move windows." / "未允许，WorkspaceMenu 无法移动窗口。" → Open Accessibility Settings
+2. Tiling engine / 平铺引擎
+   - ok: "Running" / "运行中"
+   - idle: "Paused" / "已暂停" → resume
+   - error: the problem sentence → "Reconnect" / "重新连接"
+3. Config file / 配置文件
+   - ok: "Using <path>" / "正在使用 <路径>"
+   - warn missing: "No config file. Built-in defaults are in use. One is created when you first change a setting that lives there." / "没有配置文件，正在使用内置默认设置。首次更改相关设置时会自动创建。" → "Create config file" / "创建配置文件"
+   - error duplicate: "Two config files exist. Keep only one." / "存在两个配置文件，请只保留一个。" → Show in Finder
+   - error broken: "Line 12: <message>" → Open in editor
+   - warn changed: "The config file changed outside WorkspaceMenu." / "配置文件已在外部修改。" → "Load changes" / "载入更改"
+4. Display arrangement / 显示器排列
+   - warn: "Windows from other workspaces can peek out at the bottom of <display>." / "其他工作区的窗口可能会从 <display> 底部露出。" Detail: plain advice. Actions: Open Displays Settings and Learn why.
+   - ok: "Every display has a free bottom corner" / "每台显示器都有空闲的底角"
+5. Stage Manager / 台前调度: "Off while workspace 6 tiles" / "工作区 6 平铺时已关闭", or "Your own setting" / "保持你的设置" → Settings…
+6. Mouse side buttons / 鼠标侧键
+   - ok: "Switch workspaces through WorkspaceMenu" / "通过 WorkspaceMenu 切换工作区"
+   - warn: "Switch macOS Spaces instead, because the Karabiner helper script isn't running" / "改为切换 macOS 桌面，因为 Karabiner 辅助脚本未运行", or "…because tiling is paused or not connected" / "…因为平铺已暂停或未连接"
+   - info, when Karabiner is absent: "Optional: install Karabiner-Elements to switch workspaces with mouse side buttons." / "可选：安装 Karabiner-Elements 即可用鼠标侧键切换工作区。"
+   - Details: mpanda_aero, the lock file, karabiner-sync.sh
+7. karabiner.json: "karabiner.json can't be read." / "无法读取 karabiner.json。" → Open in editor
+8. Devices
+   - "Not recognised as a mouse, so side buttons use the fallback." / "未识别为鼠标，侧键使用备用方式。"
+   - "Karabiner ignores this device, so its buttons skip every rule." / "Karabiner 未接管此设备，按键不会经过任何规则。" → InlineConfirm "Let Karabiner handle it" / "让 Karabiner 接管" ("Edits karabiner.json; a backup is kept." / "将修改 karabiner.json，并保留备份。")
+   - Feedback: "Karabiner now handles MX Master · backup kept", with "Show backup" / "显示备份"
+   - Details: vendor:product
+
+4.15 PAGE: ADVANCED / 高级
+Config file / 配置文件:
+- Path in mono, with Open in editor, Show in Finder and Reload config.
+- Banners: missing ("Create config file"), duplicate, and changed outside ("Load changes").
+
+Backups / 备份:
+- "12 backups next to your config" / "配置旁有 12 个备份", with Show in Finder.
+- Disclosure listing the newest 10, each with Restore / 恢复. InlineConfirm: "Replaces your config with this backup. The current file is backed up first." / "用此备份替换配置，当前文件会先备份。"
+- InlineConfirm "Delete backups older than 30 days" / "删除 30 天前的备份" (moves them to the Trash).
+
+Layouts file / 布局文件: path and Open in editor.
+
+Command line / 命令行: reference.
+
+Integrations / 集成: the side-button signal, the mpanda_menu variable and the companion menu-hide broadcast, explained in plain text.
+
+Debug / 调试: "Write a status file for debugging" / "写入调试状态文件".
+
+4.16 Window keyboard
+- ⌘F search, ⌘0 All displays, ⌘, (comma) General, ⌥⌘I inspector, ⌘R reload, ⌘Z feedback.performUndo, ⌘W hide, ⌘Q quit.
+- Return: Go, or the primary or default option of a pending InlineChoice.
+- Esc steps back: cancel a pending choice, then close the inspector, then clear the search, then hide the window.
+- Tab cycles sidebar → content → inspector.
+- A hidden NSApp.mainMenu provides the app menu and an Edit menu (Undo → FeedbackCenter, Cut, Copy, Paste, Select All).
+
+====================================================================
+5. STATES MATRIX
+====================================================================
+- Connecting:
+  - Strip: logo at 35% plus "…".
+  - Panel and Window: the connecting empty state.
+  - Status bar: "· connecting".
+- Online: normal. A non-main key mode shows on the strip chip, the Panel pill and the status bar suffix.
+- Paused:
+  - Strip: "Paused".
+  - Panel: Resume button and banner. Displays stays usable. This workspace is dimmed.
+  - Window: the map is dimmed to 60% but stays selectable, and offline edits still work.
+  - The feedback names the Stage Manager restore.
+- Offline: a single-action empty state, mirrored in Health row 2.
+- No Accessibility:
+  - Strip: "!".
+  - Panel and Window: the empty state, plus setup step 1.
+  - The 2 s poll reconnects and posts "Permission granted. Tiling is on."
+- Companion online:
+  - No tag in the strip. Panel D shows "needs built-in tiling · Switch…".
+  - The Window behaviour and Layouts pages and the mode/layout shortcut groups show a banner with their controls disabled.
+  - Still working: display pins, spacing, App rules (including apply-now), Workspaces shortcuts, the panel shortcut, config bindings, and the General self-rule.
+- Companion, not running or not installed: as in §3.2.
+- No focused workspace: the Panel D caption. No focused window: the window row is disabled with its reason, and "Always do this…" is hidden.
+- Config:
+  - Missing: controls stay enabled. The first change creates the file and says so. Health shows warn.
+  - Duplicate or broken: config-backed controls are disabled with a link to the fix.
+  - Changed outside: reload silently when nothing is pending. Otherwise rebase (reload, then replay once, else show an error).
+  - Save failure: "Couldn't save the config: <reason>" / "无法保存配置：<原因>", with Details → Health.
+- Pending PinRequest: shown in the surface where it started. It is cancelled when that surface closes. Nothing is written until the user picks an option.
+- Also: layouts file broken, empty search, empty workspace, all empty ("No apps open on this display yet." / "这台显示器上还没有打开的应用。"), single display, unplugged display (dashed card, pins kept), light/dark (re-render on effectiveAppearance KVO), Reduce Motion and Reduce Transparency (§2.4).
+
+====================================================================
+6. FEEDBACK + UNDO (UI/Feedback.swift)
+====================================================================
+FeedbackCenter (@MainActor ObservableObject):
+- Kind { info, success, warning, error }
+- Surface { panel, window, none }
+- Message { id, text, symbol, kind, undo, followUps: [(String, () -> Void)] (≤ 2), details: AppAction?, duration }
+- post(_:symbol:kind:undo:followUps:details:duration:)
+- performUndo() -> Bool, which posts "Undone" / "已撤销"
+- clear(), the surface and hudEnabled closures, hovering
+
+Routing:
+- Surface none: Hud only, and only if hudEnabled is on or the kind is error. Undo and follow-ups are dropped.
+- Otherwise the message stays 6 s, 8 s with Undo, or 10 s with follow-ups. Hover pauses the timer.
+
+Undo recipes:
+- setMode / cycle / toggle: prev = settings.workspaces[ws]?.mode, which may be nil. Undo = model.setOverrideLive(prev, ws): setOverride(prev), then trigger(.applyLayout(nil)) only if the workspace is running onDemand. [R3] Restoring nil returns the workspace to following the default.
+- useDefault: Undo = setOverride(prev).
+- applyLayout / next / previous: Undo = trigger(.undoLayout, ws).
+- toggleFloating: Undo = toggle again.
+- setOverride, setPreferredLayout, setPreferredTiling, setDefault, setDefaultLayout: restore the previous stored value, nil included.
+- Config changes: ConfigService.change returns its undo. Pin changes restore the previous pattern list.
+- Delete layout: addCustomLayout(entry).
+- Reset: restore the WorkspacePreference and the assignment.
+- Rules: remove the added rule, or restore the previous rule order.
+- Shortcuts: restore the previous entries.
+
+Stage Manager suffix: compare overriding before and after the render, then append " · Stage Manager turned off" / " · 已关闭台前调度" or " · Stage Manager restored" / " · 已恢复台前调度".
+
+====================================================================
+7. APP MODEL (UI/AppModel.swift)
+====================================================================
+```
+enum Page: Hashable { case workspaces(display: String?), general, menuBar, behaviour, displays, layouts, rules, shortcuts, health, advanced }
+enum NumberClick: String { case switchWorkspace, openPanel }
+enum Problem: Equatable { case none, accessibility, aeroSpaceNotRunning, aeroSpaceNotInstalled, cliMissing, cliFailed, unreadable }
+struct DisplayInfo: Identifiable, Hashable { let id: String /* "cg:<CGDirectDisplayID>" connected, "name:<pattern title>" otherwise */
+  let screen: Int?; let name: String; let builtIn, portrait, main, connected: Bool; let frame: CGRect? }
+// [R3] Pinning
+struct PinRequest: Identifiable { let id = UUID(); let workspace: String; let target: MonitorChoice
+  let current: [String] /*patterns*/; let options: [PinOption]; let defaultIndex: Int; let origin: PinOrigin }
+enum PinOption { case addFallback, makeFirst, only, removeAll }
+enum PinOrigin { case panel, window }
+struct RuleDraft { var appId: String; var appName: String; var title: String?; var action: WindowRule.Action }
+enum AppAction {
+  case select(String), moveWindow(to: String), togglePause, reload, reconnect, quit, quitAeroSpace, relaunch
+  case openConfigFile, revealConfigFile, createConfigFile, openAccessibilitySettings, openDisplaysSettings, launchAeroSpace
+  case setEngine(EngineMode), setDensity(Density), setWidth(Int)
+  case windowMode(ModeAction, workspace: String?), setDefaultMode(WindowMode)
+  case enableDevice(InputDevice), openURL(URL)
+  case showWindow(Page?, select: String? = nil, record: String? = nil), showPanel(PanelFocus?)
+  case editRule(RuleDraft)   // [R3] opens App rules with the add form prefilled
+  var modeKey: String?
+}
+@MainActor final class AppModel: ObservableObject {
+  enum Connection { connecting, online, paused, offline }
+  @Published engine, nextEngine, spaces, connection, problem, retryAt, keyMode = "main", focusMode, modeRevision, axTrusted
+  @Published density ("density"), width ("width" 240/340/460, default 340), showEmpty ("workspaceMenu.strip.showEmpty", false),
+    showModeTag ("workspaceMenu.strip.showModeTag", true), numberClick ("workspaceMenu.strip.numberClick"),
+    page, selection, inspectorVisible, onboarded ("workspaceMenu.onboarded"), frontmostApp: (name, bundleId?)?,
+    focusedWindowState: FocusedWindowInfo?, recordingKey: String?, ruleDraft: RuleDraft? [R3],
+    floatedThisSession: [(name: String, bundleId: String, title: String)] [R3], pinRequest: PinRequest? [R3]
+  var icons, logo, modes: WindowModeController?, stageManager: StageManagerGuard?
+  let config: ConfigService; let health: HealthModel; let feedback: FeedbackCenter
+  var perform: (AppAction) -> Void
+  var runCommand: ([String], @escaping (Data?) -> Void) -> Void
+  // derived: connected, focused, displays, spaces(on:), display(of:), mode(of:), followsDefault(ws) (= stored mode == nil),
+  //   pinnedPatterns(ws), orderSentence(ws), attention, issueCount, stageManagerReason, followingCount, overrideCount, filtered(...)
+  // edits (feedback + Undo): setOverride (explicit), useDefault(ws) = setOverride(nil), setOverrideLive, setPreferredLayout, setPreferredTiling,
+  //   setDefaultLayout, assign(ws, patterns:), requestPin(ws, choice, origin) -> Void (applies or sets pinRequest) [R3],
+  //   resolvePin(_ option: PinOption?) [R3], reset, addRule(_:applyNow:), updateRule, moveRule(_:before:), removeRule,
+  //   applyRuleNow(_:), openWindowTitles(appId:) async -> [String] [R3], setGap, setAutoTile, addWorkspaceBindings,
+  //   setShortcut(key:shortcut:), refreshFocusedWindowState(), setShowEmpty, setShowModeTag, setNumberClick, setOnboarded
+  func healthContext() -> HealthContext; func action(for: HealthFix) -> AppAction?
+}
+```
+
+requestPin rule [R3]:
+- Let `cur` be the current patterns. Let `p` be the target's pattern list; it has one entry unless the target is "Several…" or Any.
+- Target Any display:
+  - If `cur` is empty: do nothing.
+  - If `cur` has 1 entry and that entry is connected: assign([]) immediately.
+  - Otherwise: a PinRequest with options [removeAll].
+- Otherwise:
+  - If `cur` is empty, or `cur` has 1 entry that matches a connected display and differs from p: assign(p) immediately.
+  - If `cur` already equals p: show the info message "Already kept there" / "已固定在此" and do nothing else.
+  - Otherwise: a PinRequest with options [addFallback, makeFirst, only].
+    - defaultIndex = addFallback if cur.first does not match any connected display, else makeFirst.
+    - addFallback is omitted when p is already in `cur`.
+- resolvePin(option), where nil means cancel:
+  - addFallback: cur + p
+  - makeFirst: p + (cur − p)
+  - only: p
+  - removeAll: []
+  - It then calls assign with Undo, posts the order sentence, and sets pinRequest = nil.
+- "Matches a connected display" is decided with the existing MonitorChoice.matches against the connected screen names.
+
+openWindowTitles(appId:): runCommand(["list-windows","--all","--app-bundle-id",id,"--format","%{window-title}"]), split by line, deduplicated, empty titles dropped, at most 20.
+
+Display ordering: NSScreen.screens sorted by frame.minX. builtIn comes from CGDisplayIsBuiltin(NSScreenNumber). main = NSScreen.screens.first.
+
+====================================================================
+8. SERVICES (verified against the code; new APIs)
+====================================================================
+8.1 ConfigService (replaces ConfigSettingsModel)
+- State { loading, ready(URL), missing, duplicate([URL]), broken(URL, String) }
+- Properties: config, choices, saving, changedOutside, backups, workspaces, configFile.
+- load(), reloadIfChangedOnDisk(), refreshMonitors().
+- change(edit, completion) -> undo: 0.6 s coalescing, then ConfigStore.save, then `reload-config --no-gui` if anything was written. A "changed on disk" error triggers a reload and one replay. Calls ensureConfig() first, and the completion reports `created`.
+- ensureConfig() throws -> Bool.
+- createConfigFile(): copies the Bundle "default-config.toml" to $XDG_CONFIG_HOME or ~/.config/aerospace/aerospace.toml. Never overwrites an existing file.
+- restore(backup), trashBackups(olderThan:).
+
+8.2 ConfigEditor.swift
+- WindowRule:
+  - Fields: id (header lineStart, −1 for new), appId, appName, title, commands, checkFurther, editable, action (.float / .tile / .workspace(String))?
+  - `static make(_:appId:title:)`
+  - Title: when a substring is given, it is regex-escaped (NSRegularExpression.escapedPattern) and written as if.window-title-regex-substring. When parsed back, a title is decoded only if the stored value un-escapes cleanly; otherwise the rule is not editable.
+  - `shadowed(by:)`
+- WorkspaceConfig.rules, WorkspaceConfig.bindings.
+- TOMLDocument: arrayTables, appendArrayTable, insertArrayTable(_:entries:before:), removeArrayTable(startingAt:), moveArrayTable(startingAt:before:).
+- apply diffs rules by identity and order. New bindings go through set(["mode","main","binding",key]). merging covers rules and bindings.
+- ConfigStore.save:
+  - returns Saved.written
+  - 600 s backup throttle (injectable)
+  - prunes to 20 backups via trashItem
+  - static backups(for:)
+- tr() on every TOMLEditError message.
+- `extension Shortcut { init?(aerospace:) }`
+
+8.3 Modes.swift
+Vocabulary per §1, plus the Outcome messages:
+- switchMode: "Workspace N now uses <title>" / "工作区 N 已改为<title>"
+- native: "Manual workspaces are never arranged." / "手动摆放的工作区不会被排列。"
+- automatic preset: "Auto-tile arranges windows already. Switch to Arrange by layout to use these layouts." / "自动平铺已在排列窗口。切到按布局排列后才能使用这些布局。"
+- floating: "Window no longer arranged" / "窗口不再参与排列" (floated, excluded), "Window arranged again" / "窗口重新参与排列" (tiled, included), plus the §1 disabled sentences
+
+[R3] Explicit storage (the semantics change):
+- setOverride(mode, ws): stores `mode` as given. nil means follow the default. It no longer compares with defaultMode.
+- switchMode(to:workspace:): stores `target`, so explicit picks via setMode, cycleMode, toggleAutomaticOnDemand and the CLI `window-mode` are all stored.
+- setPreferredLayout(id, ws): stores `id` as given. nil means the default layout.
+- setDefault and setDefaultLayout are unchanged. Workspaces with nil keep following the default.
+- installModes is unchanged. settings.overrides now includes values equal to the default, which the engine treats as the same mode.
+- WindowModeSettings decoding is unchanged, so old nil entries keep following the default.
+- New helpers:
+  - `func followsDefault(_ ws: String) -> Bool { settings.workspaces[ws]?.mode == nil }`
+  - `func storedMode(_ ws: String) -> WindowMode?`
+  - `var followingWorkspaces(known:) -> [String]`
+
+Also new:
+- captureLayout(name:workspace:) async throws -> String
+- renameCustomLayout, addCustomLayout, customEntry, usage(of:), shortTitle, tilingSymbol
+
+WindowEngine protocol: `func focusedWindowState() async -> FocusedWindowInfo` [R3], where:
+- `struct FocusedWindowInfo: Equatable { var state: FocusedWindowState; var app: String?; var bundleId: String?; var title: String? }`
+- `enum FocusedWindowState { case none, tiled, floating, excluded, arranged, unsupported }`
+
+WindowModeController.focusedWindowState() returns .none when there is no engine.
+
+ToggleFloating Outcome gains `toggled: WindowEngineFloatingToggle?`, so the integration can detect .floated and .excluded without parsing messages.
+
+MenuAction.modeKey is deleted.
+
+8.4 Vendor/AeroSpace/Sources/AppBundle/workspaceMenu/WindowModes.swift
+Add:
+- `public enum WorkspaceMenuFocusedWindowState: Sendable { case none, tiled, floating, excluded, arranged, unsupported }`
+- `@MainActor public func workspaceMenuFocusedWindowState() async -> (state: WorkspaceMenuFocusedWindowState, app: String?, bundleId: String?, title: String?)`
+
+It mirrors workspaceMenuToggleFocusedFloating without mutating:
+- native → unsupported
+- onDemand:
+  - dialog, or not floating → unsupported
+  - pinnedWindows contains it → excluded
+  - otherwise → arranged
+- automatic:
+  - parent is a tilingContainer → tiled
+  - parent is floatingWindowsContainer → floating
+  - otherwise → unsupported
+
+app, bundleId and title come from window.app.name, window.app.rawAppBundleId and `try? await window.title`.
+
+Note: config `layout floating` rules also insert into pinnedWindows (file comment, line 34). So a float rule both floats in Auto-tile and keeps the window out of By-layout arrangements.
+
+EngineBridge implements the new method.
+
+8.5 HealthModel: unchanged from rev 2 (§4.14).
+- HealthContext, HealthCheck
+- HealthFix { openAccessibility, reconnect, resume, createConfig, revealConfigs([URL]), openConfig, loadConfigChanges, openDisplays, openGuide, openGeneral, enableDevice(InputDevice), openKarabinerConfig }
+- HealthStatus
+- enable(device)
+- issueCount
+
+8.6 Diagnostics.swift: plain MouseMode text plus `details`. Plain device messages. The KarabinerFix backup name gets a collision suffix.
+
+8.7 Arrangement.swift: plain message and advice: "In Displays settings, move <neighbour> up by at least N pt, or move <display> so one bottom corner is free." / "在显示器设置中把 <neighbour> 至少上移 N pt，或移动 <display> 让一个底角空出来。"
+
+8.8 Engine.swift:
+- EngineMode.title.
+- No first-launch NSAlert. Default to .integrated unless an external AeroSpace is running, and set onboarded = false.
+- static relaunch().
+- The fatal alert stays.
+
+8.9 Hotkeys.swift:
+- owner(of:)
+- `var isEnabled: (String) -> Bool`, checked by registerAll
+- In companion mode: enable only workspace.* and panel, set reserved from the config bindings, and call start() on ready.
+
+====================================================================
+9. MENUACTION → APPACTION
+====================================================================
+- select → select. Never hides the Window, and the Panel stays open. Failure: "Couldn't switch to workspace N" / "无法切换到工作区 N".
+- toggle → togglePause.
+  - Feedback: "Tiling paused" / "平铺已暂停" (plus the Stage Manager suffix) or "Tiling resumed" / "平铺已恢复".
+  - Failure: "The tiling engine didn't respond" / "平铺引擎没有响应". Companion: "AeroSpace didn't respond".
+- reload → reload. "Config reloaded" / "已重新载入配置", or "Couldn't reload the config" / "无法重新载入配置" with Details.
+- edit → openConfigFile (default editor). If the file is missing, offers createConfigFile.
+- launch → launchAeroSpace or openAccessibilitySettings.
+- reconnect → reconnect, with "Connected" / "已连接".
+- about → showWindow(.general).
+- quit → quit.
+- quitAeroSpace → inline confirm.
+- configure → removed.
+- style → setDensity. width → setWidth. engine → setEngine.
+- grab → enableDevice.
+- open → openURL.
+- windowMode → windowMode, plus the §6 recipes. Stores explicitly [R3].
+- defaultMode → setDefaultMode.
+- modeSettings → showWindow(.behaviour).
+- New actions: moveWindow, relaunch, createConfigFile, revealConfigFile, openDisplaysSettings, showPanel, editRule.
+
+====================================================================
+10. FEATURE MAP: see featureMap.
+====================================================================
+11. FILE PLAN
+====================================================================
+New files:
+- WorkspaceMenu/UI/{DesignSystem, Components, Vocabulary, AppModel, Feedback, ConfigService, HealthModel, MenuBarStrip, MenuPanel, PanelView, Shared}.swift
+- UI/Window/{MainWindow, Sidebar, StatusBar, WorkspacesPage, Inspector, SetupCard}.swift
+- UI/Settings/{GeneralPage, MenuBarPage, BehaviourPage, DisplaysPage, DisplayPicker, DisplayDrop, LayoutsPage, RulesPage, ShortcutsPage, KeyRecorder, HealthPage, AdvancedPage}.swift
+
+The integration unit deletes Overview.swift, ModesView.swift, Settings.swift, Strip.swift and DiagnosticsMenu.swift. tr and Density move to UI/Shared.swift.
+
+scripts/test.sh compiles `$(find WorkspaceMenu -name '*.swift')`.
