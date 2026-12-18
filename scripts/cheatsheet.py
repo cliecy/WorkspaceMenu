@@ -59,7 +59,8 @@ def note(config):
 
 
 def render(page, config):
-    pattern = re.compile(re.escape(BEGIN) + r"\n.*?\n[ \t]*" + re.escape(END), re.S)
+    # The markers may sit on adjacent lines or enclose an earlier note.
+    pattern = re.compile(re.escape(BEGIN) + r"\n(?:.*?\n)?[ \t]*" + re.escape(END), re.S)
     match = pattern.search(page)
     if not match:
         raise SystemExit(f"Markers not found. Add these two lines where the note belongs:\n{BEGIN}\n{END}")
