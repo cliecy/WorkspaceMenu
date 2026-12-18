@@ -1,0 +1,924 @@
+import AppKit
+import Combine
+
+// MARK: - Places and states (spec §7)
+
+/// A place in the main window. Settings pages are places too; commands never are.
+enum Page: Hashable {
+    case workspaces(display: String?)
+    case general, menuBar, behaviour, displays, layouts, rules, shortcuts, health, advanced
+}
+
+/// What clicking a number in the menu bar does.
+enum NumberClick: String, CaseIterable {
+    case switchWorkspace, openPanel
+}
+
+/// Why WorkspaceMenu is not connected to a tiling engine.
+enum Problem: Equatable {
+    case none, accessibility, aeroSpaceNotRunning, aeroSpaceNotInstalled, cliMissing, cliFailed, unreadable
+}
+
+/// Where the Panel scrolls when it opens.
+enum PanelFocus: Equatable {
+    case thisWorkspace, attention
+}
+
+/// A display as the UI shows it. Connected displays are keyed by CGDirectDisplayID ("cg:<id>"); displays
+/// that are only named by a pin in the config are keyed by that name ("name:<title>").
+struct DisplayInfo: Identifiable, Hashable {
+    let id: String
+    /// AeroSpace's monitor number (NSScreen.screens index + 1), or nil when not connected.
+    let screen: Int?
+    let name: String
+    let builtIn: Bool
+    let portrait: Bool
+    let main: Bool
+    let connected: Bool
+    let frame: CGRect?
+    /// The config pattern that keeps a workspace on this display.
+    let pattern: String
+
+    /// The pin choice for this display.
+    var choice: MonitorChoice { MonitorChoice(patterns: [pattern], title: name, detail: connected ? "" : L.notConnectedLabel) }
+
+    /// The glyph the strip, the Panel and the sidebar show for this display.
+    var glyph: String { builtIn ? "laptopcomputer" : portrait ? "rectangle.portrait" : "display" }
+}
+
+/// A connected screen, as read from NSScreen. Injectable so the display logic can be tested.
+struct ScreenSnapshot: Equatable {
+    /// CGDirectDisplayID.
+    let number: UInt32
+    /// Index in NSScreen.screens. Index 0 is the main display.
+    let index: Int
+    let name: String
+    let frame: CGRect
+    let builtIn: Bool
+}
+
+// MARK: - Pinning [R3]
+
+/// A pin change that would drop or reorder an existing display entry, waiting for the user to choose.
+struct PinRequest: Identifiable {
+    let id = UUID()
+    let workspace: String
+    let target: MonitorChoice
+    /// The workspace's current patterns, in order.
+    let current: [String]
+    let options: [PinOption]
+    let defaultIndex: Int
+    /// The surface that asked; the request is cancelled when that surface closes.
+    let origin: PinOrigin
+}
+
+enum PinOption: Equatable {
+    case addFallback, makeFirst, only, removeAll
+}
+
+enum PinOrigin: Equatable {
+    case panel, window
+}
+
+/// An app rule the App rules form opens with, for "Edit in App rules…".
+struct RuleDraft: Equatable {
+    var appId: String
+    var appName: String
+    var title: String?
+    var action: WindowRule.Action
+}
+
+// MARK: - Actions
+
+/// Everything a surface can ask the app to do. The app controller performs these.
+enum AppAction {
+    case select(String), moveWindow(to: String), togglePause, reload, reconnect, quit, quitAeroSpace, relaunch
+    case openConfigFile, revealConfigFile, createConfigFile, openAccessibilitySettings, openDisplaysSettings, launchAeroSpace
+    case setEngine(EngineMode), setDensity(Density), setWidth(Int)
+    case windowMode(ModeAction, workspace: String?), setDefaultMode(WindowMode)
+    case enableDevice(InputDevice), openURL(URL)
+    case showWindow(Page?, select: String? = nil, record: String? = nil), showPanel(PanelFocus?)
+    /// Opens App rules with the add form prefilled.
+    case editRule(RuleDraft)
+
+    /// The shortcut key of a bindable window behaviour action, if any.
+    var modeKey: String? {
+        if case .windowMode(let action, _) = self, ModeAction.bindable.contains(action) { return action.key }
+        return nil
+    }
+}
+
+// MARK: - The app model
+
+/// The state every surface reads, and the edits they make. Each edit applies at once, reports one feedback
+/// line and offers Undo (spec §6). The app controller owns the model, fills in the published state and the
+/// `perform` and `runCommand` closures.
+@MainActor
+final class AppModel: ObservableObject {
+    enum Connection: Equatable { case connecting, online, paused, offline }
+
+    struct FrontmostApp: Equatable {
+        var name: String
+        var bundleId: String?
+    }
+
+    /// A window the user stopped arranging in this session, offered as a rule suggestion.
+    struct FloatedWindow: Equatable, Identifiable {
+        var name: String
+        var bundleId: String
+        var title: String
+        var id: String { bundleId + "\u{0}" + title }
+    }
+
+    static let densityKey = "density"
+    static let widthKey = "width"
+    static let widths = [240, 340, 460]
+    static let showEmptyKey = "workspaceMenu.strip.showEmpty"
+    static let showModeTagKey = "workspaceMenu.strip.showModeTag"
+    static let numberClickKey = "workspaceMenu.strip.numberClick"
+
+    @Published var engine = EngineMode.integrated
+    /// The engine the next launch uses.
+    @Published var nextEngine = EngineMode.integrated
+    @Published var spaces: [Workspace] = []
+    @Published var connection: Connection = .connecting
+    @Published var problem: Problem = .none
+    /// When the next connection attempt runs, for "Retrying in 8 s".
+    @Published var retryAt: Date?
+    /// The AeroSpace binding mode, shown as "Keys: …" when it is not main.
+    @Published var keyMode = "main"
+    /// The focused workspace's window behaviour, nil with the separate AeroSpace app.
+    @Published var focusMode: WindowMode?
+    /// Changes whenever window behaviour settings change, so views reading `modes` refresh.
+    @Published var modeRevision = 0
+    @Published var axTrusted = AXIsProcessTrusted()
+
+    @Published var density: Density { didSet { defaults.set(density.rawValue, forKey: Self.densityKey) } }
+    @Published var width: Int { didSet { defaults.set(width, forKey: Self.widthKey) } }
+    @Published var showEmpty: Bool { didSet { defaults.set(showEmpty, forKey: Self.showEmptyKey) } }
+    @Published var showModeTag: Bool { didSet { defaults.set(showModeTag, forKey: Self.showModeTagKey) } }
+    @Published var numberClick: NumberClick { didSet { defaults.set(numberClick.rawValue, forKey: Self.numberClickKey) } }
+    @Published var onboarded: Bool { didSet { defaults.set(onboarded, forKey: EngineMode.onboardedKey) } }
+
+    @Published var page: Page = .workspaces(display: nil)
+    /// The selected workspace in the main window.
+    @Published var selection: String?
+    @Published var inspectorVisible = true
+    /// The app that was in front when the Panel opened.
+    @Published var frontmostApp: FrontmostApp?
+    @Published var focusedWindowState: FocusedWindowInfo?
+    /// The shortcut recorder to focus and start, from "Set shortcut…".
+    @Published var recordingKey: String?
+    /// The rule the App rules form opens with. The page clears it once used.
+    @Published var ruleDraft: RuleDraft?
+    /// The last three windows the user stopped arranging, newest last.
+    @Published var floatedThisSession: [FloatedWindow] = []
+    @Published var pinRequest: PinRequest?
+
+    var icons: [Int32: NSImage] = [:]
+    var logo: NSImage = NSApp?.applicationIconImage ?? NSImage(size: NSSize(width: 22, height: 22))
+    var modes: WindowModeController?
+    var stageManager: StageManagerGuard?
+    let config: ConfigService
+    let health: HealthModel
+    let feedback: FeedbackCenter
+    let defaults: UserDefaults
+    var hotkeys: HotkeyCenter = .shared
+
+    var perform: (AppAction) -> Void = { _ in }
+    /// Runs an AeroSpace command and calls back on the main thread with its output, or nil when it failed.
+    var runCommand: ([String], @escaping (Data?) -> Void) -> Void = { _, done in done(nil) }
+    /// The connected screens. Replaced in tests.
+    var screens: () -> [ScreenSnapshot] = AppModel.systemScreens
+
+    private var observers: Set<AnyCancellable> = []
+
+    init(config: ConfigService, health: HealthModel, feedback: FeedbackCenter, defaults: UserDefaults = .standard) {
+        self.config = config
+        self.health = health
+        self.feedback = feedback
+        self.defaults = defaults
+        density = Density(rawValue: defaults.string(forKey: Self.densityKey) ?? "") ?? .full
+        width = Self.widths.first { $0 == defaults.integer(forKey: Self.widthKey) } ?? 340
+        showEmpty = defaults.object(forKey: Self.showEmptyKey) as? Bool ?? false
+        showModeTag = defaults.object(forKey: Self.showModeTagKey) as? Bool ?? true
+        numberClick = defaults.string(forKey: Self.numberClickKey).flatMap(NumberClick.init(rawValue:)) ?? .switchWorkspace
+        // Missing means an install from before the setup card, which needs no setup.
+        onboarded = defaults.object(forKey: EngineMode.onboardedKey) as? Bool ?? true
+        // Views observe the model only; changes in its services refresh them too.
+        for publisher in [config.objectWillChange.eraseToAnyPublisher(), health.objectWillChange.eraseToAnyPublisher(),
+                          feedback.objectWillChange.eraseToAnyPublisher()] {
+            publisher.sink { [weak self] _ in
+                MainActor.assumeIsolated { self?.objectWillChange.send() }
+            }.store(in: &observers)
+        }
+    }
+
+    convenience init() {
+        self.init(config: ConfigService(), health: HealthModel(), feedback: FeedbackCenter())
+    }
+
+    static func systemScreens() -> [ScreenSnapshot] {
+        NSScreen.screens.enumerated().map { index, screen in
+            let number = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
+            return ScreenSnapshot(number: number, index: index, name: screen.localizedName, frame: screen.frame,
+                                  builtIn: number != 0 && CGDisplayIsBuiltin(number) != 0)
+        }
+    }
+
+    // MARK: Derived state
+
+    var connected: Bool { connection == .online }
+    var integrated: Bool { engine == .integrated }
+    var focused: Workspace? { spaces.first(where: \.focus) }
+    var defaultMode: WindowMode { modes?.settings.defaultMode ?? .automatic }
+
+    /// Connected displays in physical order (left to right, then top to bottom), then displays that only a
+    /// pin names.
+    var displays: [DisplayInfo] {
+        let screens = screens()
+        let patterns = assignedPatterns
+        let ordered = screens.sorted {
+            $0.frame.minX != $1.frame.minX ? $0.frame.minX < $1.frame.minX : $0.frame.maxY > $1.frame.maxY
+        }
+        var result: [DisplayInfo] = ordered.map { screen in
+            let pattern = patterns.first { !MonitorChoice.keywords.contains($0) && MonitorChoice.matches($0, screen.name) }
+                ?? NSRegularExpression.escapedPattern(for: screen.name)
+            return DisplayInfo(id: "cg:\(screen.number)", screen: screen.index + 1, name: screen.name,
+                               builtIn: screen.builtIn, portrait: screen.frame.height > screen.frame.width,
+                               main: screen.index == 0, connected: true, frame: screen.frame, pattern: pattern)
+        }
+        var seen: Set<String> = []
+        for pattern in patterns where !MonitorChoice.keywords.contains(pattern) && !Self.isConnected(pattern, screens) {
+            let name = displayName(forPattern: pattern)
+            guard seen.insert(name).inserted else { continue }
+            result.append(DisplayInfo(id: "name:\(name)", screen: nil, name: name, builtIn: pattern == "built-in",
+                                      portrait: false, main: false, connected: false, frame: nil, pattern: pattern))
+        }
+        return result
+    }
+
+    /// Every pattern the config pins a workspace to, in workspace order.
+    private var assignedPatterns: [String] {
+        let assignments = config.config.assignments
+        var result: [String] = []
+        for name in assignments.keys.sorted(by: WorkspaceConfig.workspaceOrder) {
+            for pattern in assignments[name] ?? [] where !result.contains(pattern) { result.append(pattern) }
+        }
+        return result
+    }
+
+    func spaces(on display: DisplayInfo) -> [Workspace] {
+        guard let screen = display.screen else { return [] }
+        return spaces.filter { $0.screen == screen }
+    }
+
+    /// The display a running workspace is on.
+    func display(of workspace: String) -> DisplayInfo? {
+        guard let screen = spaces.first(where: { $0.name == workspace })?.screen else { return nil }
+        return displays.first { $0.screen == screen }
+    }
+
+    /// Whether the engine knows the workspace right now.
+    func isRunning(_ workspace: String) -> Bool { spaces.contains { $0.name == workspace } }
+
+    /// The effective window behaviour, or nil with the separate AeroSpace app.
+    func mode(of workspace: String) -> WindowMode? {
+        guard integrated, let modes else { return nil }
+        return modes.settings.mode(for: workspace)
+    }
+
+    /// The explicitly stored behaviour, or nil when the workspace follows the default.
+    func storedMode(_ workspace: String) -> WindowMode? { modes?.storedMode(workspace) }
+
+    func followsDefault(_ workspace: String) -> Bool { modes?.followsDefault(workspace) ?? true }
+
+    /// The follow line for a workspace (§1).
+    func followLine(_ workspace: String) -> String {
+        L.followLine(stored: storedMode(workspace), default: defaultMode)
+    }
+
+    func pinnedPatterns(_ workspace: String) -> [String] { config.config.assignments[workspace] ?? [] }
+
+    /// A pattern as a display name: a connected display's name, a keyword's title, or the unescaped text.
+    func displayName(forPattern pattern: String) -> String {
+        switch pattern {
+        case "main": return L.mainDisplay
+        case "secondary": return L.secondaryDisplay
+        default: break
+        }
+        if let screen = screens().first(where: { MonitorChoice.matches(pattern, $0.name) }) { return screen.name }
+        if pattern == "built-in" { return L.builtInDisplay }
+        return WindowRule.unescapeTitle(pattern) ?? pattern
+    }
+
+    /// The order sentence for a workspace's pins: "Workspace chat opens on LG ULTRAFINE, then Main display."
+    func orderSentence(_ workspace: String) -> String {
+        L.orderSentence(workspace, names: pinnedPatterns(workspace).map(displayName(forPattern:)))
+    }
+
+    /// Whether a pattern points to a connected display. "main" always does; "secondary" needs two displays.
+    func isConnected(_ pattern: String) -> Bool { Self.isConnected(pattern, screens()) }
+
+    nonisolated static func isConnected(_ pattern: String, _ screens: [ScreenSnapshot]) -> Bool {
+        switch pattern {
+        case "main": return !screens.isEmpty
+        case "secondary": return screens.count > 1
+        default: return screens.contains { MonitorChoice.matches(pattern, $0.name) }
+        }
+    }
+
+    /// The single-option pin choices, in the order the pickers list them: Any, Main, Secondary, Built-in,
+    /// each connected display, then each display that is not connected.
+    var pinChoices: [MonitorChoice] {
+        let displays = displays
+        var choices = [
+            MonitorChoice(patterns: [], title: L.anyDisplay, detail: ""),
+            MonitorChoice(patterns: ["main"], title: L.mainDisplay, detail: ""),
+            MonitorChoice(patterns: ["secondary"], title: L.secondaryDisplay, detail: L.secondaryCaption),
+        ]
+        if let builtIn = displays.first(where: { $0.builtIn && $0.connected }) {
+            choices.append(MonitorChoice(patterns: [builtIn.pattern], title: L.builtInDisplay, detail: builtIn.name))
+        }
+        for display in displays where display.connected && !display.builtIn { choices.append(display.choice) }
+        for display in displays where !display.connected {
+            choices.append(MonitorChoice(patterns: [display.pattern], title: L.notConnected(display.name), detail: ""))
+        }
+        return choices
+    }
+
+    /// Health rows that need the user, most important first: accessibility, the engine, config,
+    /// display arrangement, then devices.
+    var attention: [HealthCheck] {
+        func rank(_ check: HealthCheck) -> Int {
+            if check.id == "accessibility" { return 0 }
+            if check.id == "engine" { return 1 }
+            if check.id == "config" { return 2 }
+            if check.id.hasPrefix("arrangement") { return 3 }
+            return 4
+        }
+        return health.checks(healthContext()).filter(\.status.isIssue).enumerated()
+            .sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element)
+    }
+
+    var issueCount: Int { health.issueCount(healthContext()) }
+
+    /// The tiling workspace that keeps Stage Manager off, or nil when the user's own setting applies.
+    var stageManagerReason: String? {
+        guard integrated, let stageManager, stageManager.overriding else { return nil }
+        let visible = spaces.filter(\.visible).sorted { $0.focus && !$1.focus }
+        return visible.first { mode(of: $0.name) != .native }?.name
+    }
+
+    /// Every workspace WorkspaceMenu knows: running, configured and with stored settings.
+    var knownWorkspaces: [String] {
+        var names = spaces.map(\.name)
+        for name in config.workspaces + (modes.map { Array($0.settings.workspaces.keys) } ?? []) where !names.contains(name) {
+            names.append(name)
+        }
+        return names.sorted(by: WorkspaceConfig.workspaceOrder)
+    }
+
+    /// How many known workspaces follow the default.
+    var followingCount: Int { modes?.followingWorkspaces(known: knownWorkspaces).count ?? 0 }
+
+    /// How many workspaces have their own stored behaviour, including values equal to the default.
+    var overrideCount: Int { modes?.settings.workspaces.values.filter { $0.mode != nil }.count ?? 0 }
+
+    /// Workspaces with their own stored behaviour, in workspace order.
+    var overrides: [(workspace: String, mode: WindowMode)] {
+        (modes?.settings.overrides ?? [:]).sorted { WorkspaceConfig.workspaceOrder($0.key, $1.key) }
+            .map { (workspace: $0.key, mode: $0.value) }
+    }
+
+    /// Workspaces matching a search, optionally on one display (AeroSpace monitor number) and occupied only.
+    func filtered(_ query: String, screen: Int? = nil, occupiedOnly: Bool = false) -> [Workspace] {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return spaces.filter { space in
+            (screen == nil || screen == space.screen) && (!occupiedOnly || !space.apps.isEmpty)
+                && (term.isEmpty || ([space.name, space.display] + space.apps).contains {
+                    $0.localizedCaseInsensitiveContains(term)
+                })
+        }
+    }
+
+    // MARK: Window behaviour edits
+
+    /// Runs a settings change and returns the Stage Manager suffix it caused (§6).
+    func stageManagerSuffix(around change: () -> Void) -> String {
+        let before = stageManager?.overriding ?? false
+        change()
+        return L.stageManagerSuffix(before: before, after: stageManager?.overriding ?? false)
+    }
+
+    /// Stores a behaviour exactly as given; nil makes the workspace follow the default again [R3]. Used for
+    /// workspaces that are not running (a running one goes through perform(.windowMode(.setMode))).
+    func setOverride(_ mode: WindowMode?, _ workspace: String) {
+        guard let modes else { return needsBuiltIn() }
+        let previous = modes.storedMode(workspace)
+        let suffix = stageManagerSuffix { modes.setOverride(mode, for: workspace) }
+        let text: String
+        if let mode {
+            text = isRunning(workspace) ? L.modeChanged(workspace, mode) : L.willUse(workspace, mode)
+        } else {
+            text = L.nowFollowsDefault(workspace, modes.settings.defaultMode)
+        }
+        feedback.post(text + suffix, symbol: (mode ?? modes.settings.defaultMode).symbol, kind: .success,
+                      undo: { [weak self] in self?.modes?.setOverride(previous, for: workspace) })
+    }
+
+    /// Makes a workspace follow the default again. Undo restores the stored value.
+    func useDefault(_ workspace: String) { setOverride(nil, workspace) }
+
+    /// The Undo of a mode change: stores the previous value, nil included, and arranges a running
+    /// By layout workspace again.
+    func setOverrideLive(_ mode: WindowMode?, _ workspace: String) {
+        guard let modes else { return }
+        modes.setOverride(mode, for: workspace)
+        if isRunning(workspace), modes.settings.mode(for: workspace) == .onDemand {
+            Task { @MainActor in _ = await modes.trigger(.applyLayout(nil), workspace: workspace) }
+        }
+    }
+
+    /// Changes the default behaviour and says how many workspaces it affects [R3].
+    func setDefaultMode(_ mode: WindowMode) {
+        guard let modes else { return needsBuiltIn() }
+        let previous = modes.settings.defaultMode
+        guard previous != mode else { return }
+        let suffix = stageManagerSuffix { modes.setDefault(mode) }
+        feedback.post(L.defaultChanged(mode, following: followingCount, own: overrideCount) + suffix, symbol: mode.symbol,
+                      kind: .success, undo: { [weak self] in self?.modes?.setDefault(previous) })
+    }
+
+    /// Stores a By layout layout for a workspace; nil returns it to the default layout [R3].
+    func setPreferredLayout(_ id: String?, _ workspace: String) {
+        guard let modes else { return needsBuiltIn() }
+        let previous = modes.settings.workspaces[workspace]?.layout
+        modes.setPreferredLayout(id, for: workspace)
+        let title = id.flatMap { modes.layout($0)?.title }
+            ?? L.defaultLayoutChip(modes.layout(modes.settings.defaultLayout)?.title ?? modes.settings.defaultLayout)
+        feedback.post(L.layoutChosen(workspace, title), symbol: "rectangle.3.group", kind: .success,
+                      undo: { [weak self] in self?.modes?.setPreferredLayout(previous, for: workspace) })
+    }
+
+    /// Stores an Auto-tile shape for a workspace; nil returns it to the config's default shape.
+    func setPreferredTiling(_ layout: String?, _ workspace: String) {
+        guard let modes else { return needsBuiltIn() }
+        let previous = modes.settings.tiling(for: workspace)
+        modes.setPreferredTiling(layout, for: workspace)
+        feedback.post(L.layoutChosen(workspace, layout.map(LayoutSpec.tilingTitle) ?? L.configDefault),
+                      symbol: layout.map(LayoutSpec.tilingSymbol) ?? "rectangle.split.2x1", kind: .success,
+                      undo: { [weak self] in self?.modes?.setPreferredTiling(previous, for: workspace) })
+    }
+
+    func setDefaultLayout(_ id: String) {
+        guard let modes else { return needsBuiltIn() }
+        let previous = modes.settings.defaultLayout
+        guard previous != id, let layout = modes.layout(id) else { return }
+        modes.setDefaultLayout(id)
+        feedback.post(L.defaultLayoutChanged(layout.title), symbol: layout.symbol, kind: .success,
+                      undo: { [weak self] in self?.modes?.setDefaultLayout(previous) })
+    }
+
+    /// Clears a workspace's behaviour, layouts and display pins. Undo restores both.
+    func reset(_ workspace: String) {
+        let preference = modes?.settings.workspaces[workspace]
+        let pins = pinnedPatterns(workspace)
+        var configUndo: () -> Void = {}
+        var suffix = ""
+        if !pins.isEmpty {
+            guard let change = editConfig({ $0.assignments[workspace] = nil }) else { return }
+            configUndo = change.undo
+            suffix = change.created
+        }
+        let stage = stageManagerSuffix { modes?.forget(workspace) }
+        feedback.post(L.workspaceReset(workspace) + suffix + stage, symbol: "arrow.counterclockwise", kind: .success,
+                      undo: { [weak self] in
+                          configUndo()
+                          guard let self, let preference, let modes = self.modes else { return }
+                          modes.setOverride(preference.mode, for: workspace)
+                          modes.setPreferredLayout(preference.layout, for: workspace)
+                          modes.setPreferredTiling(preference.tiling, for: workspace)
+                      })
+    }
+
+    private func needsBuiltIn() {
+        feedback.post(L.needsBuiltInTiling, kind: .warning)
+    }
+
+    // MARK: Layouts
+
+    /// Saves the focused workspace's arrangement as a layout. Undo removes it.
+    func captureLayout(name: String, workspace: String) async {
+        guard let modes else { return needsBuiltIn() }
+        do {
+            let id = try await modes.captureLayout(name: name, workspace: workspace)
+            let title = modes.layout(id)?.title ?? name
+            feedback.post(tr("Saved “\(title)”", "已保存“\(title)”"), symbol: "rectangle.3.group", kind: .success,
+                          undo: { [weak self] in try? self?.modes?.removeCustomLayout(id) })
+        } catch {
+            feedback.post(error.localizedDescription, kind: .error)
+        }
+    }
+
+    /// Deletes a custom layout. Workspaces using it switch to the default; Undo adds it back.
+    func removeLayout(_ id: String) {
+        guard let modes, let entry = modes.customEntry(id) else { return }
+        let title = modes.layout(id)?.title ?? id
+        do {
+            try modes.removeCustomLayout(id)
+            feedback.post(tr("Deleted “\(title)”", "已删除“\(title)”"), symbol: "trash", kind: .success,
+                          undo: { [weak self] in try? self?.modes?.addCustomLayout(entry) })
+        } catch {
+            feedback.post(error.localizedDescription, kind: .error)
+        }
+    }
+
+    // MARK: Config edits
+
+    /// Runs one config change. On success returns its Undo and the "created" suffix when the change created
+    /// the config file. A failure is reported here, including one that happens when the change is saved.
+    func editConfig(path: Bool = true, _ edit: (inout WorkspaceConfig) -> Void) -> (undo: () -> Void, created: String)? {
+        let creates = config.state == .missing
+        var immediate: Error?
+        var returned = false
+        let undo = config.change(edit) { [weak self] result in
+            guard case .failure(let error) = result else { return }
+            if returned { self?.saveFailed(error) } else { immediate = error }
+        }
+        returned = true
+        if let immediate {
+            saveFailed(immediate)
+            return nil
+        }
+        let created = creates ? (path ? L.createdSuffix(HealthModel.abbreviated(config.newConfigFile)) : L.createdSettingsFileSuffix) : ""
+        return (undo, created)
+    }
+
+    private func saveFailed(_ error: Error) {
+        feedback.post(L.saveFailed(error.localizedDescription), kind: .error, details: .showWindow(.health, select: "config"))
+    }
+
+    /// Sets a workspace's display patterns, reports the resulting order, and offers Undo.
+    func assign(_ workspace: String, patterns: [String]) {
+        guard let change = editConfig({ $0.assignments[workspace] = patterns.isEmpty ? nil : patterns }) else { return }
+        let names = patterns.map(displayName(forPattern:))
+        feedback.post(L.orderSentence(workspace, names: names) + change.created, symbol: "display", kind: .success,
+                      undo: change.undo)
+    }
+
+    /// Pins a workspace to a display, or asks first when the pin would drop or reorder an entry [R3].
+    func requestPin(_ workspace: String, _ choice: MonitorChoice, origin: PinOrigin = .window) {
+        let current = pinnedPatterns(workspace)
+        let screens = screens()
+        switch Self.pinDecision(current: current, target: choice.patterns, connected: { Self.isConnected($0, screens) }) {
+        case .nothing:
+            break
+        case .already:
+            feedback.post(L.alreadyKeptThere, symbol: "lock", kind: .info)
+        case .apply(let patterns):
+            pinRequest = nil
+            assign(workspace, patterns: patterns)
+        case .ask(let options, let defaultIndex):
+            pinRequest = PinRequest(workspace: workspace, target: choice, current: current, options: options,
+                                    defaultIndex: defaultIndex, origin: origin)
+        }
+    }
+
+    /// Applies the chosen option of the pending pin request. nil cancels it; nothing is written until then.
+    func resolvePin(_ option: PinOption?) {
+        guard let request = pinRequest else { return }
+        pinRequest = nil
+        guard let option else { return }
+        assign(request.workspace, patterns: Self.pinResult(option, current: request.current, target: request.target.patterns))
+    }
+
+    /// Cancels a pending pin request that started on the given surface, when that surface closes.
+    func cancelPin(from origin: PinOrigin) {
+        if pinRequest?.origin == origin { pinRequest = nil }
+    }
+
+    enum PinDecision: Equatable {
+        case nothing, already
+        case apply([String])
+        case ask([PinOption], defaultIndex: Int)
+    }
+
+    /// The §7 rule. Applies at once only for an empty pin, or a single connected pin being replaced; asks
+    /// whenever there are two or more entries or any entry points to a display that is not connected.
+    nonisolated static func pinDecision(current: [String], target: [String], connected: (String) -> Bool) -> PinDecision {
+        let single = current.count == 1 && connected(current[0])
+        if target.isEmpty {
+            if current.isEmpty { return .nothing }
+            return single ? .apply([]) : .ask([.removeAll], defaultIndex: 0)
+        }
+        if current == target { return .already }
+        if current.isEmpty || single { return .apply(target) }
+        // Offer only options that change something; adding a fallback that is already there does not.
+        let options = [PinOption.addFallback, .makeFirst, .only].filter {
+            pinResult($0, current: current, target: target) != current
+        }
+        guard !options.isEmpty else { return .already }
+        let preferred: PinOption = connected(current[0]) ? .makeFirst : .addFallback
+        return .ask(options, defaultIndex: options.firstIndex(of: preferred) ?? 0)
+    }
+
+    nonisolated static func pinResult(_ option: PinOption, current: [String], target: [String]) -> [String] {
+        switch option {
+        case .addFallback: return current + target.filter { !current.contains($0) }
+        case .makeFirst: return target + current.filter { !target.contains($0) }
+        case .only: return target
+        case .removeAll: return []
+        }
+    }
+
+    /// The name of a pin target as a choice shows it.
+    func targetName(_ target: MonitorChoice) -> String {
+        target.patterns.isEmpty ? L.anyDisplay : target.patterns.map(displayName(forPattern:)).joined(separator: ", ")
+    }
+
+    /// The question, caption and options a surface shows for a pin request.
+    func choice(for request: PinRequest) -> (title: String, caption: String, options: [ChoiceOption], defaultIndex: Int) {
+        let target = targetName(request.target)
+        let current = request.current.map(displayName(forPattern:))
+        let options = request.options.map { option in
+            ChoiceOption(title: L.pinTitle(option, target: target),
+                         detail: L.pinDetail(option, target: target, current: current),
+                         role: option == .only || option == .removeAll ? .destructive : .normal) { [weak self] in
+                self?.resolvePin(option)
+            }
+        }
+        return (L.pinQuestion(request.workspace, target: request.target.patterns.isEmpty ? nil : target),
+                L.orderSentence(request.workspace, names: current), options, request.defaultIndex)
+    }
+
+    // MARK: App rules
+
+    /// The name of an app from its bundle id: the running app's name, else the installed app's.
+    func appName(_ bundleId: String) -> String {
+        if let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleId).first?.localizedName {
+            return running
+        }
+        var rule = WindowRule()
+        rule.appId = bundleId
+        return rule.appName
+    }
+
+    /// Adds a rule in front of every other rule, so it takes effect, and optionally applies it to the
+    /// matching open windows. Undo removes the rule and leaves the windows as they are.
+    func addRule(_ rule: WindowRule, applyNow: Bool) {
+        var rule = rule
+        rule.id = -1
+        guard let change = editConfig(path: false, { $0.rules.insert(rule, at: 0) }) else { return }
+        let summary = L.ruleSummary(app: rule.appId.map(appName) ?? "", title: rule.title, action: rule.action)
+        let post: (Int?) -> Void = { [weak self] applied in
+            self?.feedback.post(L.ruleAdded(summary, applied: applied) + change.created, symbol: "checkmark.circle",
+                                kind: .success, undo: change.undo, undoMessage: L.ruleRemovedNote)
+        }
+        if applyNow { applyRuleNow(rule, completion: post) } else { post(nil) }
+    }
+
+    func updateRule(_ rule: WindowRule) {
+        guard let index = index(of: rule) else { return }
+        guard let change = editConfig({ $0.rules[index] = rule }) else { return }
+        feedback.post(L.ruleUpdated + change.created, symbol: "checkmark.circle", kind: .success, undo: change.undo)
+    }
+
+    /// Moves a rule before another one, or to the end with nil.
+    func moveRule(_ rule: WindowRule, before other: WindowRule?) {
+        guard let from = index(of: rule) else { return }
+        let target = other.flatMap(index(of:))
+        guard let change = editConfig({ rules in
+            let moved = rules.rules.remove(at: from)
+            let at = target.map { $0 > from ? $0 - 1 : $0 } ?? rules.rules.count
+            rules.rules.insert(moved, at: at)
+        }) else { return }
+        feedback.post(L.ruleMoved, symbol: "arrow.up.arrow.down", kind: .success, undo: change.undo)
+    }
+
+    func removeRule(_ rule: WindowRule) {
+        guard let index = index(of: rule) else { return }
+        guard let change = editConfig({ $0.rules.remove(at: index) }) else { return }
+        feedback.post(L.ruleRemovedNote, symbol: "trash", kind: .success, undo: change.undo)
+    }
+
+    private func index(of rule: WindowRule) -> Int? {
+        let rules = config.config.rules
+        if rule.id >= 0, let index = rules.firstIndex(where: { $0.id == rule.id }) { return index }
+        return rules.firstIndex { $0.content == rule.content }
+    }
+
+    /// Applies a rule to the app's open windows that match it. Calls back with how many windows it changed.
+    func applyRuleNow(_ rule: WindowRule, completion: @escaping (Int) -> Void = { _ in }) {
+        guard let appId = rule.appId, let action = rule.action else { return completion(0) }
+        runCommand(["list-windows", "--all", "--app-bundle-id", appId, "--format", "%{window-id}%{tab}%{window-title}"]) {
+            [weak self] data in
+            let ids = Self.matchingWindows(data.map { String(decoding: $0, as: UTF8.self) } ?? "", title: rule.title)
+            self?.run(ids.map { Self.ruleCommand(action, window: $0) }, applied: 0, completion: completion)
+        }
+    }
+
+    private func run(_ commands: [[String]], applied: Int, completion: @escaping (Int) -> Void) {
+        guard let command = commands.first else { return completion(applied) }
+        runCommand(command) { [weak self] data in
+            guard let self else { return completion(applied) }
+            self.run(Array(commands.dropFirst()), applied: applied + (data == nil ? 0 : 1), completion: completion)
+        }
+    }
+
+    /// Window ids from `list-windows --format %{window-id}%{tab}%{window-title}` whose title contains the text,
+    /// ignoring case as the engine's title match does. No text matches every window.
+    nonisolated static func matchingWindows(_ output: String, title: String?) -> [String] {
+        output.split(whereSeparator: \.isNewline).compactMap { line in
+            let parts = line.split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: false)
+            let id = parts[0].trimmingCharacters(in: .whitespaces)
+            guard !id.isEmpty, id.allSatisfy(\.isNumber) else { return nil }
+            guard let title, !title.isEmpty else { return id }
+            let windowTitle = parts.count > 1 ? String(parts[1]) : ""
+            return windowTitle.range(of: title, options: .caseInsensitive) == nil ? nil : id
+        }
+    }
+
+    nonisolated static func ruleCommand(_ action: WindowRule.Action, window: String) -> [String] {
+        switch action {
+        case .float: return ["layout", "floating", "--window-id", window]
+        case .tile: return ["layout", "tiling", "--window-id", window]
+        case .workspace(let name): return ["move-node-to-workspace", "--window-id", window, name]
+        }
+    }
+
+    /// The titles of an app's open windows, for "Pick from open windows" [R3].
+    func openWindowTitles(appId: String) async -> [String] {
+        await withCheckedContinuation { continuation in
+            runCommand(["list-windows", "--all", "--app-bundle-id", appId, "--format", "%{window-title}"]) { data in
+                continuation.resume(returning: Self.windowTitles(data.map { String(decoding: $0, as: UTF8.self) } ?? ""))
+            }
+        }
+    }
+
+    /// Lines of window titles, deduplicated, without empty titles, at most 20.
+    nonisolated static func windowTitles(_ output: String) -> [String] {
+        var titles: [String] = []
+        for line in output.split(whereSeparator: \.isNewline) {
+            let title = line.trimmingCharacters(in: .whitespaces)
+            if !title.isEmpty, !titles.contains(title) { titles.append(title) }
+            if titles.count == 20 { break }
+        }
+        return titles
+    }
+
+    /// Remembers a window the user stopped arranging, for the Suggested section. Keeps the last three.
+    func recordFloated(_ info: FocusedWindowInfo) {
+        guard let bundleId = info.bundleId, !bundleId.isEmpty else { return }
+        let window = FloatedWindow(name: info.app ?? appName(bundleId), bundleId: bundleId, title: info.title ?? "")
+        floatedThisSession.removeAll { $0.id == window.id }
+        floatedThisSession.append(window)
+        if floatedThisSession.count > 3 { floatedThisSession.removeFirst(floatedThisSession.count - 3) }
+    }
+
+    /// The two rule follow-ups for a window that is no longer arranged [R3]. `applyNow` is false after a
+    /// toggle, because that window is already done.
+    func floatRuleFollowUps(_ info: FocusedWindowInfo, applyNow: Bool = false) -> [(String, () -> Void)] {
+        guard let bundleId = info.bundleId, !bundleId.isEmpty else { return [] }
+        var result: [(String, () -> Void)] = []
+        if let title = info.title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
+            result.append((L.windowsLikeThis, { [weak self] in
+                self?.addRule(.make(.float, appId: bundleId, title: title), applyNow: applyNow)
+            }))
+        }
+        let name = info.app ?? appName(bundleId)
+        result.append((L.everyAppWindow(name), { [weak self] in
+            self?.addRule(.make(.float, appId: bundleId), applyNow: applyNow)
+        }))
+        return result
+    }
+
+    // MARK: Spacing and Auto-tile defaults
+
+    /// Sets the gaps between windows and at screen edges. nil leaves a value as it is.
+    func setGap(inner: Int? = nil, outer: Int? = nil) {
+        guard inner != nil || outer != nil else { return }
+        guard let change = editConfig({ config in
+            if let inner { config.innerGap = inner }
+            if let outer { config.outerGap = outer }
+        }) else { return }
+        feedback.post(L.spacingChanged(inner ?? outer ?? 0) + change.created, symbol: "square.dashed", kind: .success,
+                      undo: change.undo)
+    }
+
+    /// Sets the Auto-tile shape ("tiles" or "accordion") and direction ("auto", "horizontal", "vertical")
+    /// for new workspaces. nil leaves a value as it is.
+    func setAutoTile(layout: String? = nil, orientation: String? = nil) {
+        guard layout != nil || orientation != nil else { return }
+        guard let change = editConfig({ config in
+            if let layout { config.layout = layout }
+            if let orientation { config.orientation = orientation }
+        }) else { return }
+        feedback.post(L.autoTileChanged + change.created, symbol: "square.grid.2x2", kind: .success, undo: change.undo)
+    }
+
+    // MARK: Shortcuts
+
+    /// Stores a shortcut, or clears it with nil. A combination another action held moves here; Undo restores
+    /// both.
+    func setShortcut(key: String, shortcut: Shortcut?) {
+        let previous = hotkeys.shortcuts
+        let registered = hotkeys.set(key, shortcut)
+        let undo = restoreShortcuts(previous)
+        if shortcut != nil, !registered {
+            feedback.post(tr("macOS or another app uses this", "系统或其他应用已占用"), symbol: "keyboard", kind: .warning,
+                          undo: undo)
+        } else {
+            feedback.post(shortcut == nil ? L.shortcutRemoved : L.shortcutSaved, symbol: "keyboard", kind: .success,
+                          undo: undo)
+        }
+    }
+
+    /// Fill ⌥1–⌥9: gives "Go to workspace 1…9" the shortcuts ⌥1…⌥9 where the workspace has none and the
+    /// combination is free. Returns how many it set.
+    @discardableResult
+    func addWorkspaceBindings() -> Int {
+        let previous = hotkeys.shortcuts
+        let reserved = Set(hotkeys.reserved())
+        var count = 0
+        for number in 1...9 {
+            let key = "workspace.go.\(number)"
+            guard hotkeys.shortcuts[key] == nil, let combo = Shortcut(aerospace: "alt-\(number)"),
+                  hotkeys.owner(of: combo) == nil, !reserved.contains(combo) else { continue }
+            hotkeys.set(key, combo)
+            count += 1
+        }
+        if count == 0 {
+            feedback.post(L.noFreeShortcuts, symbol: "keyboard", kind: .info)
+        } else {
+            feedback.post(L.shortcutsFilled(count), symbol: "keyboard", kind: .success, undo: restoreShortcuts(previous))
+        }
+        return count
+    }
+
+    /// With the separate AeroSpace app, only workspace and panel shortcuts register, and the config's own
+    /// bindings keep priority. Registration follows binding changes. The app starts the center when ready.
+    func configureSeparateAppHotkeys() {
+        hotkeys.isEnabled = { HotkeyCenter.worksWithSeparateApp($0) }
+        hotkeys.reserved = { [weak self] in
+            MainActor.assumeIsolated { self?.config.config.bindings.keys.compactMap(Shortcut.init(aerospace:)) ?? [] }
+        }
+        config.$config.map(\.bindings).removeDuplicates().dropFirst().sink { [weak self] _ in
+            MainActor.assumeIsolated { self?.hotkeys.refresh() }
+        }.store(in: &observers)
+    }
+
+    private func restoreShortcuts(_ previous: [String: Shortcut]) -> () -> Void {
+        { [weak self] in
+            guard let hotkeys = self?.hotkeys else { return }
+            for key in Set(previous.keys).union(hotkeys.shortcuts.keys) where hotkeys.shortcuts[key] != previous[key] {
+                hotkeys.set(key, previous[key])
+            }
+        }
+    }
+
+    // MARK: The focused window
+
+    func refreshFocusedWindowState() async {
+        focusedWindowState = await modes?.focusedWindowState() ?? FocusedWindowInfo.none
+    }
+
+    // MARK: Preferences
+
+    func setShowEmpty(_ value: Bool) { showEmpty = value }
+    func setShowModeTag(_ value: Bool) { showModeTag = value }
+    func setNumberClick(_ value: NumberClick) { numberClick = value }
+    func setOnboarded(_ value: Bool) { onboarded = value }
+
+    // MARK: Health
+
+    func healthContext() -> HealthContext {
+        let engineState: HealthContext.Engine
+        switch connection {
+        case .online: engineState = .running
+        case .paused: engineState = .paused
+        case .connecting: engineState = problem == .none ? .connecting : .problem(L.problemSentence(problem))
+        case .offline: engineState = .problem(L.status(.offline, engine: engine, problem: problem))
+        }
+        return HealthContext(integrated: integrated, accessibility: axTrusted, engine: engineState, config: config.state,
+                             configChangedOutside: config.changedOutside, stageManagerWorkspace: stageManagerReason)
+    }
+
+    /// The action behind a health row's fix. "Load changes" reloads the config, which also rereads the file.
+    func action(for fix: HealthFix) -> AppAction? {
+        switch fix {
+        case .openAccessibility: return .openAccessibilitySettings
+        case .reconnect: return .reconnect
+        case .resume: return .togglePause
+        case .createConfig: return .createConfigFile
+        case .revealConfigs: return .revealConfigFile
+        case .openConfig: return .openConfigFile
+        case .loadConfigChanges: return .reload
+        case .openDisplays: return .openDisplaysSettings
+        case .openGuide: return .openURL(ArrangementWarning.guide)
+        case .openGeneral: return .showWindow(.general)
+        case .enableDevice(let device): return .enableDevice(device)
+        case .openKarabinerConfig: return .openURL(InputDiagnostics.configFile)
+        }
+    }
+}

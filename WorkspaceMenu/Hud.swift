@@ -1,10 +1,17 @@
 import AppKit
 
-/// A brief, click-through confirmation for shortcut actions, shown on the display under the pointer.
+/// A brief, click-through heads-up for shortcut actions and for feedback while no WorkspaceMenu surface is
+/// open (spec §2.7). It sits under the pointer, 12% up from the bottom of that screen, shows for 1.6 s and
+/// fades over 0.2 s. It never shows Undo and never captures ⌘Z.
 @MainActor
 final class Hud {
     static let shared = Hud()
+    static let visible: TimeInterval = 1.6
+    static let fade: TimeInterval = 0.2
+
     private var panel: NSPanel?
+    private var image: NSImageView?
+    private var label: NSTextField?
     private var hide: DispatchWorkItem?
     /// Increments on every show, so a fade that started for an older message never hides a newer one.
     private var generation = 0
@@ -13,15 +20,11 @@ final class Hud {
         guard !message.isEmpty else { return }
         let panel = self.panel ?? make()
         self.panel = panel
-        guard let effect = panel.contentView as? NSVisualEffectView,
-            let stack = effect.subviews.first as? NSStackView,
-            let image = stack.arrangedSubviews.first as? NSImageView,
-            let label = stack.arrangedSubviews.last as? NSTextField
-        else { return }
+        guard let image, let label else { return }
         image.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-        image.contentTintColor = failed ? .systemOrange : .labelColor
+        image.contentTintColor = failed ? DS.NS.warn : .labelColor
         label.stringValue = message
-        let size = NSSize(width: min(520, max(200, label.intrinsicContentSize.width + 72)), height: 52)
+        let size = NSSize(width: min(520, max(180, label.intrinsicContentSize.width + 64)), height: 44)
         let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
         if let frame = screen?.visibleFrame {
             panel.setFrame(NSRect(x: frame.midX - size.width / 2, y: frame.minY + frame.height * 0.12,
@@ -41,7 +44,8 @@ final class Hud {
         let work = DispatchWorkItem { [weak self, weak panel] in
             MainActor.assumeIsolated {
                 guard self?.generation == shown else { return }
-                NSAnimationContext.runAnimationGroup({ $0.duration = 0.25; panel?.animator().alphaValue = 0 },
+                let reduce = DS.Motion.reduceMotion
+                NSAnimationContext.runAnimationGroup({ $0.duration = reduce ? 0 : Self.fade; panel?.animator().alphaValue = 0 },
                                                      completionHandler: {
                                                          MainActor.assumeIsolated {
                                                              if self?.generation == shown { panel?.orderOut(nil) }
@@ -50,38 +54,45 @@ final class Hud {
             }
         }
         hide = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.3, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.visible, execute: work)
     }
 
     private func make() -> NSPanel {
-        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 240, height: 52),
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 220, height: 44),
                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         panel.level = .statusBar
         panel.isOpaque = false
         panel.backgroundColor = .clear
+        panel.hasShadow = true
         panel.ignoresMouseEvents = true
         panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
         let effect = NSVisualEffectView()
         effect.material = .hudWindow
+        effect.blendingMode = .behindWindow
         effect.state = .active
         effect.wantsLayer = true
-        effect.layer?.cornerRadius = 14
+        effect.layer?.cornerRadius = DS.Radius.card
+        effect.layer?.masksToBounds = true
         let image = NSImageView()
-        image.symbolConfiguration = .init(pointSize: 18, weight: .semibold)
+        image.symbolConfiguration = .init(pointSize: 15, weight: .regular)
+        image.setContentHuggingPriority(.required, for: .horizontal)
         let label = NSTextField(labelWithString: "")
-        label.font = .systemFont(ofSize: 14, weight: .semibold)
+        label.font = .systemFont(ofSize: 13, weight: .medium)
+        label.textColor = .labelColor
         label.lineBreakMode = .byTruncatingTail
         let stack = NSStackView(views: [image, label])
-        stack.spacing = 10
+        stack.spacing = DS.Space.m
         stack.translatesAutoresizingMaskIntoConstraints = false
         effect.addSubview(stack)
         NSLayoutConstraint.activate([
             stack.centerXAnchor.constraint(equalTo: effect.centerXAnchor),
             stack.centerYAnchor.constraint(equalTo: effect.centerYAnchor),
-            stack.leadingAnchor.constraint(greaterThanOrEqualTo: effect.leadingAnchor, constant: 18),
+            stack.leadingAnchor.constraint(greaterThanOrEqualTo: effect.leadingAnchor, constant: DS.Space.xl),
         ])
         panel.contentView = effect
+        self.image = image
+        self.label = label
         return panel
     }
 }
