@@ -1,0 +1,156 @@
+import AppKit
+
+// Tests for the non-UI logic of the settings pages: binding sentences, shortcut decisions, rule shadowing
+// and the rule form, display helpers and small labels.
+
+private func checkPages(_ ok: Bool, _ message: String, line: UInt = #line) {
+    if !ok {
+        FileHandle.standardError.write(Data("tests/SettingsPagesTests.swift:\(line): \(message)\n".utf8))
+        exit(1)
+    }
+}
+
+@MainActor
+func testSettingsPages() {
+    let english = !(Locale.preferredLanguages.first?.hasPrefix("zh") ?? false)
+    testBindingText(english: english)
+    testShortcutDecisions()
+    testRuleShadows()
+    testRuleForm()
+    testDisplayHelpers()
+    testPageLabels(english: english)
+}
+
+@MainActor
+private func testBindingText(english: Bool) {
+    checkPages(BindingText.describe(["unknown-command --flag"]) == "unknown-command --flag", "Unknown commands stay as written")
+    checkPages(BindingText.describe(command: "") == "", "An empty command stays empty")
+    checkPages(BindingText.describe(["window-mode cycle"]) == ModeAction.cycleMode.title, "WorkspaceMenu's own commands use action titles")
+    checkPages(BindingText.describe(["arrange next"]) == ModeAction.nextLayout.title, "Arrange commands use action titles")
+    checkPages(BindingText.describe(["workspace 3"]) == L.goToWorkspace("3"), "Workspace switching")
+    checkPages(BindingText.describe(["workspace \"my desk\""]) == L.goToWorkspace("my desk"), "Quoted names stay together")
+    checkPages(BindingText.tokens("exec-and-forget open -a 'Google Chrome'") == ["exec-and-forget", "open", "-a", "Google Chrome"],
+               "Single quotes group words too")
+    checkPages(BindingText.describe(["mode service"]) == L.keys("service"), "Key modes use the Keys word")
+    guard english else { return }
+    checkPages(BindingText.describe(["move-node-to-workspace 3"]) == "Move window to workspace 3", "Moving a window")
+    checkPages(BindingText.describe(["move-node-to-workspace --focus-follows-window 3"]) == "Move window to workspace 3",
+               "Flags are skipped")
+    checkPages(BindingText.describe(["move-node-to-workspace 3", "workspace 3"])
+               == "Move window to workspace 3, then Go to workspace 3", "Several commands read in order")
+    checkPages(BindingText.describe(["focus left"]) == "Focus the window left", "Focus direction")
+    checkPages(BindingText.describe(["layout floating tiling"]) == "Float or tile window", "Float toggle")
+    checkPages(BindingText.describe(["layout accordion horizontal vertical"]) == "Focus layout",
+               "The accordion layout is called Focus")
+    checkPages(BindingText.describe(["mode main"]) == "Back to normal keys", "Leaving a key mode")
+    checkPages(BindingText.describe(["workspace next"]) == "Next workspace", "Next workspace")
+}
+
+@MainActor
+private func testShortcutDecisions() {
+    let optionT = Shortcut(keyCode: 17, modifiers: [.option, .shift])
+    let optionOne = Shortcut(keyCode: 18, modifiers: [.option])
+    checkPages(KeyRecorder.decide(optionT, for: "next", current: [:], reserved: []) == .save, "A free combination is saved")
+    checkPages(KeyRecorder.decide(optionT, for: "next", current: ["next": optionT], reserved: []) == .unchanged,
+               "Recording the same combination changes nothing")
+    checkPages(KeyRecorder.decide(optionT, for: "prev", current: ["next": optionT], reserved: []) == .move("next"),
+               "Taking another action's combination asks first")
+    checkPages(KeyRecorder.decide(optionOne, for: "workspace.go.1", current: [:], reserved: [optionOne]) == .reserved,
+               "The config's own bindings keep their keys")
+    checkPages(KeyRecorder.decide(optionT, for: "a", current: ["c": optionT, "b": optionT], reserved: []) == .move("b"),
+               "The owner is picked deterministically")
+    checkPages(ShortcutTitles.title(for: "workspace.go.3") == L.goToWorkspace("3"), "Go-to titles")
+    checkPages(ShortcutTitles.title(for: "next") == ModeAction.nextLayout.title, "Mode action titles")
+    checkPages(ShortcutTitles.title(for: "mystery") == "mystery", "Unknown keys stay as they are")
+}
+
+@MainActor
+private func testRuleShadows() {
+    let steamTile = WindowRule.make(.tile, appId: "com.valve.steam")
+    let steamFloat = WindowRule.make(.float, appId: "com.valve.steam")
+    let safariPip = WindowRule.make(.float, appId: "com.apple.Safari", title: "Picture in Picture")
+    let safariAll = WindowRule.make(.tile, appId: "com.apple.Safari")
+    var further = steamTile
+    further.checkFurther = true
+    checkPages(RulesPage.blocker(of: 1, in: [steamTile, steamFloat]) == 0, "An earlier rule for the same app shadows a later one")
+    checkPages(RulesPage.blocker(of: 0, in: [steamTile, steamFloat]) == nil, "The first rule is never shadowed")
+    checkPages(RulesPage.blocker(of: 1, in: [safariPip, safariAll]) == nil, "A title rule doesn't catch every window")
+    checkPages(RulesPage.blocker(of: 1, in: [safariAll, safariPip]) == 0, "An app-wide rule catches the title rule's windows")
+    checkPages(RulesPage.blocker(of: 1, in: [further, steamFloat]) == nil, "A rule that keeps checking shadows nothing")
+    checkPages(RulesPage.blocker(of: 2, in: [safariPip, steamTile, steamFloat]) == 1, "The nearest blocking rule is found")
+    checkPages(RulesPage.blocker(of: 5, in: [steamTile]) == nil, "Out of range is ignored")
+}
+
+@MainActor
+private func testRuleForm() {
+    var form = RuleForm()
+    checkPages(form.rule == nil, "No app, no rule")
+    form.appId = "com.apple.Safari"
+    checkPages(form.rule?.action == .float && form.rule?.title == nil, "Float every window by default")
+    form.some = true
+    checkPages(form.rule == nil, "Only some windows needs title text")
+    form.title = "  Picture in Picture "
+    checkPages(form.rule?.title == "Picture in Picture", "The title is trimmed")
+    form.some = false
+    checkPages(form.rule?.title == nil, "All its windows drops the title")
+    form.kind = .workspace
+    checkPages(form.rule == nil, "Open on workspace needs a name")
+    form.workspace = "3"
+    checkPages(form.rule?.action == .workspace("3"), "Open on workspace 3")
+    form.workspace = "-x"
+    checkPages(form.rule == nil, "A name that reads as a flag is refused")
+
+    let draft = RuleForm(draft: RuleDraft(appId: "com.apple.Safari", appName: "Safari", title: "Picture in Picture", action: .float))
+    checkPages(draft.some && draft.title == "Picture in Picture" && draft.kind == .float && draft.applyNow,
+               "A draft prefills the form and applies now by default")
+    var existing = WindowRule.make(.workspace("chat"), appId: "com.tinyspeck.slackmacgap")
+    existing.id = 42
+    existing.checkFurther = true
+    var edit = RuleForm(editing: existing)
+    checkPages(edit.kind == .workspace && edit.workspace == "chat", "Editing reads the rule")
+    edit.kind = .float
+    checkPages(edit.rule?.id == 42 && edit.rule?.checkFurther == true && edit.rule?.action == .float,
+               "An edit keeps the rule's place and its other settings")
+}
+
+@MainActor
+private func testDisplayHelpers() {
+    checkPages(DisplayPicker.isNumbered("DELL U2723QE (1)"), "Numbered display names")
+    checkPages(!DisplayPicker.isNumbered("DELL U2723QE"), "Plain display names")
+    checkPages(!DisplayPicker.isNumbered("Studio (Left)"), "Only numbers count")
+    checkPages(PatternFields.patterns(from: [" LG ", "", "LG", "main"]) == ["LG", "main"],
+               "Pattern fields are trimmed, deduplicated and empty ones dropped")
+
+    let built = DisplayInfo(id: "cg:1", screen: 1, name: "Built-in Retina Display", builtIn: true, portrait: false,
+                            main: true, connected: true, frame: CGRect(x: 0, y: 0, width: 1512, height: 982), pattern: "built-in")
+    let dell = DisplayInfo(id: "cg:2", screen: 2, name: "DELL U2723QE", builtIn: false, portrait: false, main: false,
+                           connected: true, frame: CGRect(x: 1512, y: 0, width: 2560, height: 1440), pattern: "DELL")
+    let displays = [built, dell]
+    checkPages(DisplaysPage.effectiveDisplay(["LG", "DELL"], displays: displays)?.id == "cg:2",
+               "The first connected entry decides")
+    checkPages(DisplaysPage.effectiveDisplay(["secondary"], displays: displays)?.id == "cg:2", "Secondary is not the main display")
+    checkPages(DisplaysPage.effectiveDisplay(["main"], displays: displays)?.id == "cg:1", "Main display")
+    checkPages(DisplaysPage.effectiveDisplay(["LG"], displays: displays) == nil, "Nothing connected matches")
+    checkPages(MenuBarPage.notchSpace([]) == nil, "No screens, no notch")
+}
+
+@MainActor
+private func testPageLabels(english: Bool) {
+    let known = BehaviourPage.shapes
+    checkPages(BehaviourPage.options(known, current: "tiles").count == known.count, "Known values add nothing")
+    checkPages(BehaviourPage.options(known, current: "weird").last?.0 == "weird", "Unknown config values show as an option")
+    checkPages(LayoutsPage.nextArrangementName(taken: []) == tr("Arrangement 1", "排列 1"), "First arrangement name")
+    checkPages(LayoutsPage.nextArrangementName(taken: [tr("Arrangement 1", "排列 1"), tr("Arrangement 2", "排列 2")])
+               == tr("Arrangement 3", "排列 3"), "Taken arrangement names are skipped")
+    checkPages(GeneralPage.caption(.integrated) != GeneralPage.caption(.companion), "Each engine has its own caption")
+    for title in [GeneralPage.title, MenuBarPage.title, BehaviourPage.title, DisplaysPage.title, LayoutsPage.title,
+                  RulesPage.title, ShortcutsPage.title, HealthPage.title, AdvancedPage.title] {
+        checkPages(!title.isEmpty, "Every page has a title")
+    }
+    checkPages(ShortcutsPage.searchKeywords.contains("hotkey") && RulesPage.searchKeywords.contains("PiP")
+               && BehaviourPage.searchKeywords.contains("间距") && DisplaysPage.searchKeywords.contains("monitor"),
+               "The §4.2 synonyms are searchable")
+    guard english else { return }
+    checkPages(AdvancedPage.backupCount(12) == "12 backups next to your config", "Backup count")
+    checkPages(AdvancedPage.backupCount(1) == "1 backup next to your config", "One backup")
+}
