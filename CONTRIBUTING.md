@@ -2,7 +2,7 @@
 
 [English README](README.md) · [简体中文说明](README.zh-CN.md)
 
-## Build 0.3.0 locally
+## Build 0.4.0 locally
 
 Use macOS 14 or later, Xcode with the macOS SDK, [Swift 6.4.2](.swift-version), and Python 3.11 or later as `python3`. Swift Package Manager downloads the versions pinned in [Package.resolved](Package.resolved) on the first build. No separate AeroSpace installation is required.
 

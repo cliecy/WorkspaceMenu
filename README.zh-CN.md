@@ -6,7 +6,7 @@
 
 [English](README.md) · [下载发布版](https://github.com/cliecy/WorkspaceMenu/releases) · [MIT 许可证](LICENSE)
 
-在 Mac 上自动平铺窗口，从菜单栏查看每块屏幕上的应用，点击即可切换工作区。**WorkspaceMenu 0.3.0** 将平铺引擎、菜单栏和 `aerospace` 命令行工具装进同一个应用。支持 macOS 14 及以上版本，无需另装 AeroSpace。
+在 Mac 上自动平铺窗口，从菜单栏查看每块屏幕上的应用，点击即可切换工作区。**WorkspaceMenu 0.4.0** 将平铺引擎、菜单栏和 `aerospace` 命令行工具装进同一个应用。支持 macOS 14 及以上版本，无需另装 AeroSpace。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/overview-dark-zh.png">
@@ -19,7 +19,7 @@
 
 更新前，请先退出正在运行的 WorkspaceMenu。如果你已有 AeroSpace 配置，选择内置平铺前请检查其中的启动命令。这些命令可以在你的 Mac 上执行脚本。
 
-**从[发布页](https://github.com/cliecy/WorkspaceMenu/releases)下载** · 选择 0.3.0 的 macOS 通用版 ZIP，支持 Apple 芯片和 Intel。解压后将整个 `WorkspaceMenu.app` 移到 `~/Applications`，再打开应用。发布版使用本地临时签名（ad hoc），未经 Apple 公证。如果 macOS 阻止打开，请从源码编译。
+**从[发布页](https://github.com/cliecy/WorkspaceMenu/releases)下载** · 选择 0.4.0 的 macOS 通用版 ZIP，支持 Apple 芯片和 Intel。解压后将整个 `WorkspaceMenu.app` 移到 `~/Applications`，再打开应用。发布版使用本地临时签名（ad hoc），未经 Apple 公证。如果 macOS 阻止打开，请从源码编译。
 
 **从源码安装** · 准备好 Xcode、macOS SDK 和 Swift 6.4.2。首次编译时，Swift 包管理器会联网下载依赖。
 
