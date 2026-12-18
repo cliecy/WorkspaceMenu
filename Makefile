@@ -1,4 +1,4 @@
-.PHONY: all build install run test package clean
+.PHONY: all build install run test package clean cheatsheet
 all: build
 
 build:
@@ -17,6 +17,9 @@ test:
 package:
 	@bash scripts/build.sh universal
 	@sh scripts/package.sh
+
+cheatsheet:
+	@python3 scripts/cheatsheet.py
 
 clean:
 	@rm -rf build
