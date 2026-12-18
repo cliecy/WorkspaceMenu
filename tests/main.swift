@@ -323,7 +323,8 @@ do {
         testEvents()
         try testDiagnostics()
         testArrangement()
-        print("PASS: CLI, workspace parsing, monitor cycling, layout, overview filters, subscription events, input diagnostics and monitor arrangement")
+        try testConfigEditor()
+        print("PASS: CLI, workspace parsing, monitor cycling, layout, overview filters, subscription events, input diagnostics, monitor arrangement and config editing")
     }
 } catch {
     fail("Unexpected test error: \(error)")

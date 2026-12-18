@@ -19,7 +19,7 @@ enum Density: String, CaseIterable {
 }
 
 enum MenuAction {
-    case select(String), toggle, reload, edit, launch, reconnect, about, quit, quitAeroSpace
+    case select(String), toggle, reload, edit, launch, reconnect, about, quit, quitAeroSpace, configure
     case style(Density), width(Int), engine(EngineMode), grab(InputDevice), open(URL)
 }
 
@@ -218,6 +218,9 @@ struct Overview: View {
             }
             NavButton(name: tr("Menu bar", "菜单栏外观"), symbol: "menubar.rectangle",
                       selected: model.settings) { model.settings = true }
+            NavButton(name: tr("Workspace settings", "工作区设置"), symbol: "slider.horizontal.3") {
+                model.perform(.configure)
+            }
             NavButton(name: tr("Open config", "打开配置文件"), symbol: "doc.text") { model.perform(.edit) }
             NavButton(name: tr("Reload config", "重新载入配置"), symbol: "arrow.clockwise") {
                 model.perform(.reload)

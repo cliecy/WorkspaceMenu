@@ -46,13 +46,27 @@ To switch to built-in tiling, click the paper plane → **Menu bar → Next laun
 
 - **Click a workspace** to switch. With the [default shortcuts](Vendor/AeroSpace/docs/config-examples/default-config.toml), press **⌥⇧2** to move the focused window to workspace 2, then **⌥2** to follow it.
 - **Left-click the paper plane** to browse by display. Search for an app or workspace and press Return to switch to the first match.
-- **Right-click the strip** to pause or resume tiling, open or reload the configuration, or choose **App icons**, **Numbers**, or **Visible only**. Adjust the maximum width under **Menu bar** in the main window.
+- **Right-click the strip** to pause or resume tiling, open or reload the configuration, change [workspace settings](#workspace-settings), or choose **App icons**, **Numbers**, or **Visible only**. Adjust the maximum width under **Menu bar** in the main window.
 
 The interface follows your system language and supports English and Simplified Chinese. [Move the strip closer to the clock](docs/position.md) or [add keyboard and mouse shortcuts](examples/README.md).
 
 ## Configuration and CLI
 
 Built-in tiling reads **one** AeroSpace config, either `~/.aerospace.toml` or `~/.config/aerospace/aerospace.toml`. A custom `XDG_CONFIG_HOME` replaces `~/.config`. Having both files causes a conflict. With neither file, the app uses its bundled defaults. **Open config** reveals the template in Finder so you can copy it to a user path before editing. Choose **Reload config** to apply edits. Restart the app for `after-startup-command`.
+
+### Workspace settings
+
+Right-click the strip and choose **Workspace settings…**, or click **Workspace settings** in the main window. Pick a display for each workspace, and set the layout, orientation, and gaps used by new workspaces. **Save and Reload** writes these to the config file the engine uses and reloads it.
+
+| Setting | Config key |
+| --- | --- |
+| Workspace → display | `[workspace-to-monitor-force-assignment]`. Choose a connected display, **Main display**, **Secondary display**, **Built-in display**, or **No assignment**. Displays named in the file but not connected stay listed, and fallback lists such as `['EV3895', 'main']` stay selectable as a whole. |
+| New workspace layout | `default-root-container-layout`: tiles or accordion |
+| Orientation | `default-root-container-orientation`: auto, horizontal, or vertical |
+| Gap between windows | `gaps.inner.horizontal` and `gaps.inner.vertical` |
+| Gap at display edges | `gaps.outer.left`, `bottom`, `top`, and `right` |
+
+Only the keys you change are rewritten. Comments, ordering, and everything else stay as they were. Before saving, WorkspaceMenu copies the file to `aerospace.toml.bak-YYYYMMDD-HHMMSS` beside it, checks the edited copy with `--check-config`, and then replaces the file in one step. If the check fails, the file is left unchanged. If the reload fails, the window shows the error and the backup path. Per-display gap values show as **Custom** and are kept unless you change them. For anything else, use **Open config**.
 
 To check a file before loading it, run the following command with its path. This parses the config without running scripts or managing windows.
 
