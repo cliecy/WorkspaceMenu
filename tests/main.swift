@@ -173,6 +173,12 @@ do {
         MainActor.assumeIsolated { testOverview(spaces) }
         testEvents()
         print("PASS: CLI, workspace parsing, monitor cycling, layout, overview filters and subscription events")
+        Task { @MainActor in
+            await testModes()
+            print("PASS: window modes, layout math, custom layouts, shortcuts and undo")
+            exit(0)
+        }
+        dispatchMain()
     }
 } catch {
     fail("Unexpected test error: \(error)")

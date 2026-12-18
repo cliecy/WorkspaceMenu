@@ -42,6 +42,8 @@ var experimentalNativeTabs: Bool { unsafe _experimentalNativeTabs == true }
             smartLayoutAtStartup()
             _ = await config.afterStartupCommand.run(.defaultEnv, .emptyStdin)
         }
+        workspaceMenuEngineReady = true // WorkspaceMenu: host sessions may start now
+        workspaceMenuOnReady?()
     }
 }
 

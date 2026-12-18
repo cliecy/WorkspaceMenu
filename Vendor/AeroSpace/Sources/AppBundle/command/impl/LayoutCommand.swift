@@ -40,6 +40,8 @@ struct LayoutCommand: Command {
 
         let targetDescription = args.toggleBetween.val.first(where: { !node.matchesDescription($0) })
             ?? args.toggleBetween.val.first.orDie()
+        // WorkspaceMenu: an explicit float request, even a no-op one, keeps the window floating in every mode.
+        if targetDescription == .floating, let window = target.windowOrNil, !args.root { recordExplicitFloating(window.windowId) }
         if node.matchesDescription(targetDescription) {
             switch args.failIfNoop {
                 case true: return .fail
@@ -72,8 +74,13 @@ struct LayoutCommand: Command {
                     case .tilingContainer:
                         return .succ // Nothing to do
                     case .floatingWindowsContainer(let container):
+                        if let workspace = container.nodeWorkspace, workspace.floatsByMode {
+                            return .fail(io.err("Workspace '\(workspace.name)' uses \(workspace.windowMode.rawValue) window management. " +
+                                "Switch it to automatic tiling to tile windows"))
+                        }
                         window.lastFloatingSize = (try? await window.getAxSize(.nonCancellable)) ?? window.lastFloatingSize
                         guard let workspace = container.nodeWorkspace else { return .fail(io.err(bugPrompt())) }
+                        recordExplicitTiling(window.windowId) // WorkspaceMenu
                         do {
                             _ = try await window.relayoutWindow(on: workspace, .nonCancellable, forceTile: true)
                         } catch {

@@ -250,6 +250,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
     private var spaces: [Workspace] = []
     private var strip: StatusStrip?
     private let engine = EngineSession()
+    private let modes = WindowModeController()
     private lazy var model = OverviewModel()
     private lazy var panel = OverviewPanel(model)
     private var visibility: NSKeyValueObservation?
@@ -269,7 +270,9 @@ final class MenuController: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
-        guard engine.begin() else { NSApp.terminate(nil); return }
+        guard engine.begin(modes: modes) else { NSApp.terminate(nil); return }
+        model.modes = modes
+        if engine.mode == .integrated { startWindowModes() }
         model.engine = engine.mode
         model.nextEngine = UserDefaults.standard.string(forKey: EngineMode.preference)
             .flatMap(EngineMode.init(rawValue:)) ?? engine.mode
@@ -304,7 +307,11 @@ final class MenuController: NSObject, NSApplicationDelegate {
         connect()
     }
 
+    /// A menu bar app keeps running when its overview, settings or message window closes.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
     func applicationWillTerminate(_ notification: Notification) {
+        HotkeyCenter.shared.stop()
         visibility?.invalidate()
         DistributedNotificationCenter.default().removeObserver(self)
         publishAvailability(false)
@@ -509,6 +516,88 @@ final class MenuController: NSObject, NSApplicationDelegate {
         }
     }
 
+    // MARK: - Window management modes
+
+    private func startWindowModes() {
+        modes.changed = { [weak self] in self?.modesChanged() }
+        modes.announce = { outcome in Hud.shared.show(outcome.message, symbol: outcome.symbol, failed: !outcome.ok) }
+        HotkeyCenter.shared.fire = { [weak self] key in
+            guard let action = ModeAction.bindable.first(where: { $0.key == key }) else { return }
+            self?.runModeAction(action, workspace: nil, hotkey: true)
+        }
+        // HotkeyCenter starts when the engine is ready; see EngineSession.begin.
+    }
+
+    private func modesChanged() {
+        model.modeRevision += 1
+        render()
+    }
+
+    private func runModeAction(_ action: ModeAction, workspace: String?, hotkey: Bool = false) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let outcome = await self.modes.trigger(action, workspace: workspace, hotkey: hotkey)
+            Hud.shared.show(outcome.message, symbol: outcome.symbol, failed: !outcome.ok)
+            self.refresh()
+        }
+    }
+
+    /// The badge menu: modes, layouts and configuration for the focused workspace.
+    private func fillModeMenu(_ menu: NSMenu) {
+        func add(_ name: String, _ symbol: String, _ action: MenuAction, checked: Bool = false, enabled: Bool = true,
+                 to parent: NSMenu? = nil) {
+            let row = (parent ?? menu).addItem(withTitle: name, action: enabled ? #selector(menuAction(_:)) : nil, keyEquivalent: "")
+            row.target = self
+            row.representedObject = action
+            row.state = checked ? .on : .off
+            row.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            if let shortcut = (action.modeKey).flatMap({ HotkeyCenter.shared.shortcuts[$0] }) {
+                row.toolTip = shortcut.display
+            }
+        }
+        guard let workspace = spaces.first(where: \.focus)?.name else {
+            menu.addItem(withTitle: tr("No focused workspace", "没有聚焦的工作区"), action: nil, keyEquivalent: "")
+            return
+        }
+        let current = modes.settings.mode(for: workspace)
+        menu.addItem(withTitle: tr("Workspace \(workspace)", "工作区 \(workspace)"), action: nil, keyEquivalent: "")
+        for mode in WindowMode.allCases {
+            add(mode.title, mode.symbol, .windowMode(.setMode(mode), workspace: workspace), checked: mode == current)
+        }
+        menu.addItem(.separator())
+        switch current {
+        case .onDemand:
+            let preferred = modes.preferredLayout(workspace).id
+            for layout in modes.layouts {
+                add(layout.title, layout.symbol, .windowMode(.applyLayout(layout.id), workspace: workspace),
+                    checked: layout.id == preferred)
+            }
+        case .automatic:
+            let preferred = modes.settings.tiling(for: workspace)
+            for layout in LayoutSpec.tiling {
+                add(LayoutSpec.tilingTitle(layout), "rectangle.split.2x2", .windowMode(.applyLayout(layout), workspace: workspace),
+                    checked: layout == preferred)
+            }
+        case .native:
+            add(tr("Native Floating does not arrange windows", "原生浮动模式不排列窗口"), "macwindow.on.rectangle",
+                .modeSettings, enabled: false)
+        }
+        if current != .native {
+            add(ModeAction.nextLayout.title, ModeAction.nextLayout.symbol, .windowMode(.nextLayout, workspace: workspace))
+            add(ModeAction.undoLayout.title, ModeAction.undoLayout.symbol, .windowMode(.undoLayout, workspace: workspace),
+                enabled: modes.canUndo(workspace))
+        }
+        add(current == .onDemand ? tr("Keep Focused Window Out of Layouts", "当前窗口不参与布局") : ModeAction.toggleFloating.title,
+            "pin", .windowMode(.toggleFloating, workspace: nil), enabled: current != .native)
+        menu.addItem(.separator())
+        let defaults = NSMenu()
+        menu.addItem(withTitle: tr("Default for other workspaces", "其他工作区默认模式"), action: nil, keyEquivalent: "").submenu = defaults
+        for mode in WindowMode.allCases {
+            add(mode.title, mode.symbol, .defaultMode(mode), checked: mode == modes.settings.defaultMode, to: defaults)
+        }
+        add(tr("Window Mode Settings…", "窗口管理模式设置…"), "gearshape", .modeSettings)
+    }
+
     // MARK: - Switching and menu actions
 
     private func advance() {
@@ -543,6 +632,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
 
     @objc private func showOverview() {
         model.settings = false
+        model.modesPage = false
         panel.makeKeyAndOrderFront(nil)
     }
 
@@ -641,6 +731,14 @@ final class MenuController: NSObject, NSApplicationDelegate {
             NSApp.orderFrontStandardAboutPanel(options: [
                 .applicationName: "WorkspaceMenu for AeroSpace", .applicationIcon: model.logo,
             ])
+        case .windowMode(let action, let workspace):
+            runModeAction(action, workspace: workspace)
+        case .defaultMode(let mode):
+            modes.setDefault(mode)
+        case .modeSettings:
+            model.settings = false
+            model.modesPage = true
+            panel.makeKeyAndOrderFront(nil)
         case .quit: NSApp.terminate(nil)
         case .quitAeroSpace:
             guard engine.mode == .companion else { return }
@@ -669,16 +767,25 @@ final class MenuController: NSObject, NSApplicationDelegate {
     }
 
     @objc private func click(_ button: NSStatusBarButton) {
+        let target = NSApp.currentEvent.flatMap { event in
+            strip.flatMap { $0.target(at: button.convert(event.locationInWindow, from: nil).x
+                                       - (button.bounds.width - $0.image.size.width) / 2) }
+        }
         if let event = NSApp.currentEvent, event.type == .leftMouseUp {
-            if let strip {
-                let x = button.convert(event.locationInWindow, from: nil).x
-                    - (button.bounds.width - strip.image.size.width) / 2
-                if let name = strip.target(at: x) {
-                    perform(.select(name))
-                    return
-                }
+            switch target {
+            case .workspace(let name)?:
+                perform(.select(name))
+            case .mode?:
+                perform(.windowMode(.cycleMode, workspace: spaces.first(where: \.focus)?.name))
+            case nil:
+                if panel.isVisible { panel.orderOut(nil) } else { showOverview() }
             }
-            if panel.isVisible { panel.orderOut(nil) } else { showOverview() }
+            return
+        }
+        if target == .mode {
+            let menu = NSMenu()
+            fillModeMenu(menu)
+            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height), in: button)
             return
         }
 
@@ -714,6 +821,14 @@ final class MenuController: NSObject, NSApplicationDelegate {
             }
             add(tr("Reconnect", "重新连接"), "arrow.triangle.2.circlepath", .reconnect)
         }
+        if engine.mode == .integrated && ready {
+            let list = NSMenu()
+            let current = spaces.first(where: \.focus).map { modes.settings.mode(for: $0.name) } ?? modes.settings.defaultMode
+            let parent = menu.addItem(withTitle: tr("Window mode · ", "窗口模式 · ") + current.title, action: nil, keyEquivalent: "")
+            parent.image = NSImage(systemSymbolName: current.symbol, accessibilityDescription: nil)
+            parent.submenu = list
+            fillModeMenu(list)
+        }
         add(tr("Open config", "打开配置文件"), "doc.text", .edit)
         if ready { add(tr("Reload config", "重新载入配置"), "arrow.clockwise", .reload) }
         let appearance = NSMenu()
@@ -742,13 +857,16 @@ final class MenuController: NSObject, NSApplicationDelegate {
         model.spaces = spaces
         model.connection = .online
         model.mode = stream.mode ?? "main"
+        let focused = spaces.first(where: \.focus)?.name
+        model.focusMode = engine.mode == .integrated ? focused.map { modes.settings.mode(for: $0) } : nil
         let rendered = StatusStrip(model)
         strip = rendered
         model.strip = rendered.image
         button.title = ""
         button.image = rendered.image
         button.imagePosition = .imageOnly
-        button.toolTip = (model.mode == "main" ? "" : "\(model.mode)\n") + spaces.map {
+        button.toolTip = (model.mode == "main" ? "" : "\(model.mode)\n")
+            + (model.focusMode.map { tr("Window mode: ", "窗口模式：") + $0.title + "\n" } ?? "") + spaces.map {
             ($0.focus ? "◆ " : $0.visible ? "● " : "") + $0.name + "  " + $0.apps.joined(separator: " · ")
         }.joined(separator: "\n")
         button.setAccessibilityLabel(tr("Workspaces ", "工作区 ") + spaces.map(\.name).joined(separator: " "))

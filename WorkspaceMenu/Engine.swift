@@ -46,7 +46,7 @@ final class EngineSession {
         return FileManager.default.isExecutableFile(atPath: Self.helper.path) ? Self.helper : nil
     }
 
-    func begin() -> Bool {
+    func begin(modes: WindowModeController) -> Bool {
         #if INTEGRATED
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("local.cliecy.WorkspaceMenu.lock")
         lock = open(url.path, O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0o600)
@@ -96,6 +96,22 @@ final class EngineSession {
                 }
             }
             guard !Self.externalRunning else { return false }
+            // Install saved window modes before the engine sees any window, so startup never tiles a window
+            // that belongs to an on-demand or native workspace.
+            modes.engine = EmbeddedWindowEngine()
+            modes.installModes()
+            workspaceMenuActionHandler = { [weak modes] command, action, workspace in
+                guard let modes else { return (false, "WorkspaceMenu is quitting") }
+                return await modes.handle(command: command, action: action, workspace: workspace)
+            }
+            // Host shortcuts start after the engine registered its own bindings, and yield to them.
+            HotkeyCenter.shared.reserved = {
+                workspaceMenuConfiguredShortcuts().map {
+                    Shortcut(keyCode: $0.keyCode, modifiers: NSEvent.ModifierFlags(rawValue: $0.modifiers))
+                }
+            }
+            workspaceMenuBindingsWillChange = { HotkeyCenter.shared.bindingsChanged() }
+            workspaceMenuOnReady = { HotkeyCenter.shared.start() }
             started = true
             initAppBundle()
         }
@@ -108,6 +124,10 @@ final class EngineSession {
         #if INTEGRATED
         if started {
             started = false
+            workspaceMenuActionHandler = nil
+            workspaceMenuOnReady = nil
+            workspaceMenuBindingsWillChange = nil
+            HotkeyCenter.shared.stop()
             workspaceMenuWillQuit()
         }
         #endif

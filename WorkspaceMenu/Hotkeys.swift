@@ -1,0 +1,199 @@
+import AppKit
+import Carbon.HIToolbox
+
+/// A global shortcut stored as a virtual key code and device-independent modifier flags.
+struct Shortcut: Codable, Hashable, Sendable {
+    var keyCode: UInt32
+    var modifiers: UInt
+
+    init(keyCode: UInt32, modifiers: NSEvent.ModifierFlags) {
+        self.keyCode = keyCode
+        self.modifiers = modifiers.intersection([.command, .option, .control, .shift]).rawValue
+    }
+
+    var flags: NSEvent.ModifierFlags { NSEvent.ModifierFlags(rawValue: modifiers) }
+
+    var carbonModifiers: UInt32 {
+        var result: UInt32 = 0
+        if flags.contains(.command) { result |= UInt32(cmdKey) }
+        if flags.contains(.option) { result |= UInt32(optionKey) }
+        if flags.contains(.control) { result |= UInt32(controlKey) }
+        if flags.contains(.shift) { result |= UInt32(shiftKey) }
+        return result
+    }
+
+    /// Global shortcuts need a modifier other than Shift, except for function keys.
+    var isAcceptable: Bool {
+        !flags.intersection([.command, .option, .control]).isEmpty || Self.functionKeys.contains(Int(keyCode))
+    }
+
+    private static let functionKeys: Set<Int> = [
+        kVK_F1, kVK_F2, kVK_F3, kVK_F4, kVK_F5, kVK_F6, kVK_F7, kVK_F8, kVK_F9, kVK_F10, kVK_F11, kVK_F12,
+        kVK_F13, kVK_F14, kVK_F15, kVK_F16, kVK_F17, kVK_F18, kVK_F19, kVK_F20,
+    ]
+
+    private static let names: [Int: String] = [
+        kVK_Return: "↩", kVK_Tab: "⇥", kVK_Space: "Space", kVK_Delete: "⌫", kVK_Escape: "⎋",
+        kVK_ForwardDelete: "⌦", kVK_LeftArrow: "←", kVK_RightArrow: "→", kVK_UpArrow: "↑", kVK_DownArrow: "↓",
+        kVK_Home: "↖", kVK_End: "↘", kVK_PageUp: "⇞", kVK_PageDown: "⇟",
+        kVK_F1: "F1", kVK_F2: "F2", kVK_F3: "F3", kVK_F4: "F4", kVK_F5: "F5", kVK_F6: "F6", kVK_F7: "F7",
+        kVK_F8: "F8", kVK_F9: "F9", kVK_F10: "F10", kVK_F11: "F11", kVK_F12: "F12", kVK_F13: "F13",
+        kVK_F14: "F14", kVK_F15: "F15", kVK_F16: "F16", kVK_F17: "F17", kVK_F18: "F18", kVK_F19: "F19", kVK_F20: "F20",
+    ]
+
+    var display: String {
+        var text = ""
+        if flags.contains(.control) { text += "⌃" }
+        if flags.contains(.option) { text += "⌥" }
+        if flags.contains(.shift) { text += "⇧" }
+        if flags.contains(.command) { text += "⌘" }
+        return text + (Self.names[Int(keyCode)] ?? Self.character(keyCode) ?? "#\(keyCode)")
+    }
+
+    /// The character the key produces on the current keyboard layout, without modifiers.
+    private static func character(_ keyCode: UInt32) -> String? {
+        guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
+            let pointer = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData)
+        else { return nil }
+        let data = Unmanaged<CFData>.fromOpaque(pointer).takeUnretainedValue() as Data
+        var deadKeys: UInt32 = 0
+        var length = 0
+        var chars = [UniChar](repeating: 0, count: 4)
+        let status = data.withUnsafeBytes { raw -> OSStatus in
+            guard let layout = raw.baseAddress?.assumingMemoryBound(to: UCKeyboardLayout.self) else { return -1 }
+            return UCKeyTranslate(layout, UInt16(keyCode), UInt16(kUCKeyActionDisplay), 0, UInt32(LMGetKbdType()),
+                                  OptionBits(kUCKeyTranslateNoDeadKeysBit), &deadKeys, chars.count, &length, &chars)
+        }
+        guard status == noErr, length > 0 else { return nil }
+        return String(utf16CodeUnits: chars, count: length).uppercased()
+    }
+}
+
+/// Registers WorkspaceMenu's own global shortcuts with Carbon. It uses its own signature, so it coexists
+/// with the engine's binding handler, which ignores events it did not register.
+@MainActor
+final class HotkeyCenter {
+    static let shared = HotkeyCenter()
+    static let preference = "workspaceMenu.shortcuts"
+
+    var fire: (String) -> Void = { _ in }
+    /// Key combinations the window manager configuration binds. They keep priority over these shortcuts.
+    var reserved: () -> [Shortcut] = { [] }
+    private(set) var shortcuts: [String: Shortcut]
+    /// Actions whose shortcut could not be registered, usually because another app or binding uses it.
+    private(set) var failed: Set<String> = []
+    /// Actions skipped because the configuration binds the same keys.
+    private(set) var conflicts: Set<String> = []
+    private var suspensions = 0
+    private var refs: [String: EventHotKeyRef] = [:]
+    private var ids: [UInt32: String] = [:]
+    private var nextId: UInt32 = 1
+    private var handler: EventHandlerRef?
+    private var active = false
+    private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        shortcuts = (defaults.data(forKey: Self.preference))
+            .flatMap { try? JSONDecoder().decode([String: Shortcut].self, from: $0) } ?? [:]
+    }
+
+    nonisolated static let signature: OSType = {
+        "WMhk".utf16.reduce(0) { ($0 << 8) + OSType($1) }
+    }()
+
+    func start() {
+        guard handler == nil else { return }
+        var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        InstallEventHandler(GetEventDispatcherTarget(), hotkeyEvent, 1, &spec, nil, &handler)
+        active = suspensions == 0
+        if active { registerAll() }
+    }
+
+    /// Re-registers when the configuration's bindings changed which shortcuts conflict. Runs before the
+    /// engine registers the new bindings, so a released key is free for them.
+    func bindingsChanged() {
+        guard active else { return }
+        let taken = Set(reserved())
+        if Set(shortcuts.filter { taken.contains($0.value) }.keys) != conflicts { registerAll() }
+    }
+
+    func stop() {
+        unregisterAll()
+        active = false
+        suspensions = 0
+        if let handler { RemoveEventHandler(handler) }
+        handler = nil
+    }
+
+    /// Pauses delivery while a shortcut is being recorded. Calls nest; each suspend needs one resume.
+    func suspend(_ suspended: Bool) {
+        suspensions = max(0, suspensions + (suspended ? 1 : -1))
+        guard handler != nil else { return }
+        let resume = suspensions == 0
+        guard resume != active else { return }
+        active = resume
+        if resume { registerAll() } else { unregisterAll() }
+    }
+
+    /// Stores a shortcut, or removes it with nil. Returns false if registration failed.
+    @discardableResult
+    func set(_ action: String, _ shortcut: Shortcut?) -> Bool {
+        shortcuts[action] = shortcut
+        if let shortcut {
+            for (other, existing) in shortcuts where other != action && existing == shortcut { shortcuts[other] = nil }
+        }
+        if let data = try? JSONEncoder().encode(shortcuts) { defaults.set(data, forKey: Self.preference) }
+        if active { registerAll() }
+        return !failed.contains(action)
+    }
+
+    private func registerAll() {
+        unregisterAll()
+        failed = []
+        conflicts = []
+        let taken = Set(reserved())
+        for (action, shortcut) in shortcuts.sorted(by: { $0.key < $1.key }) {
+            if taken.contains(shortcut) {
+                conflicts.insert(action)
+                failed.insert(action)
+                continue
+            }
+            let id = nextId
+            nextId &+= 1
+            var ref: EventHotKeyRef?
+            let status = RegisterEventHotKey(shortcut.keyCode, shortcut.carbonModifiers,
+                                             EventHotKeyID(signature: Self.signature, id: id),
+                                             GetEventDispatcherTarget(), 0, &ref)
+            if status == noErr, let ref {
+                refs[action] = ref
+                ids[id] = action
+            } else {
+                failed.insert(action)
+            }
+        }
+    }
+
+    private func unregisterAll() {
+        for ref in refs.values { UnregisterEventHotKey(ref) }
+        refs = [:]
+        ids = [:]
+    }
+
+    fileprivate func pressed(_ id: UInt32) {
+        guard active, let action = ids[id] else { return }
+        fire(action)
+    }
+}
+
+private func hotkeyEvent(_: EventHandlerCallRef?, event: EventRef?, _: UnsafeMutableRawPointer?) -> OSStatus {
+    guard let event else { return OSStatus(eventNotHandledErr) }
+    var key = EventHotKeyID()
+    let status = GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
+                                   nil, MemoryLayout<EventHotKeyID>.size, nil, &key)
+    guard status == noErr, key.signature == HotkeyCenter.signature else { return OSStatus(eventNotHandledErr) }
+    let id = key.id
+    // Carbon delivers hot key events on the main thread.
+    MainActor.assumeIsolated { HotkeyCenter.shared.pressed(id) }
+    return noErr
+}

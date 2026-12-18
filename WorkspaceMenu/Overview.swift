@@ -21,6 +21,7 @@ enum Density: String, CaseIterable {
 enum MenuAction {
     case select(String), toggle, reload, edit, launch, reconnect, about, quit, quitAeroSpace
     case style(Density), width(Int), engine(EngineMode)
+    case windowMode(ModeAction, workspace: String?), defaultMode(WindowMode), modeSettings
 }
 
 @MainActor
@@ -36,12 +37,25 @@ final class OverviewModel: ObservableObject {
     @Published var density = Density(rawValue: UserDefaults.standard.string(forKey: "density") ?? "") ?? .full
     @Published var width = [240, 340, 460].first { $0 == UserDefaults.standard.integer(forKey: "width") } ?? 340
     @Published var settings = false
+    @Published var modesPage = false
+    /// Changes whenever window mode settings change, so views reading `modes` refresh.
+    @Published var modeRevision = 0
+    /// The focused workspace's window mode. nil when modes are unavailable, as in companion mode.
+    @Published var focusMode: WindowMode?
+    var modes: WindowModeController?
     @Published var strip: NSImage?
     var perform: (MenuAction) -> Void = { _ in }
     var logo: NSImage = NSApp?.applicationIconImage ?? NSImage(size: NSSize(width: 22, height: 22))
     var icons: [Int32: NSImage] = [:]
 
     var connected: Bool { connection == .online }
+    /// True while the window lists workspaces rather than a settings page.
+    var browsing: Bool { !settings && !modesPage }
+
+    func mode(of workspace: String) -> WindowMode? {
+        guard engine == .integrated, let modes else { return nil }
+        return modes.settings.mode(for: workspace)
+    }
     var status: String {
         switch connection {
         case .online: return mode == "main" ? tr("Running", "运行中") : mode
@@ -151,6 +165,7 @@ struct Overview: View {
     private var results: [Workspace] { model.filtered(query, screen: selected, occupiedOnly: occupiedOnly) }
     private var title: String {
         if model.settings { return tr("Menu bar", "菜单栏") }
+        if model.modesPage { return tr("Window modes", "窗口管理模式") }
         if let selected, let screen = model.screens.first(where: { $0.screen == selected }) {
             return screen.display
         }
@@ -165,6 +180,8 @@ struct Overview: View {
                 header
                 if model.settings {
                     preferences
+                } else if model.modesPage {
+                    ModesView(model: model)
                 } else if !model.connected {
                     placeholder
                 } else if results.isEmpty {
@@ -188,6 +205,7 @@ struct Overview: View {
         selected = screen
         query = ""
         model.settings = false
+        model.modesPage = false
     }
 
     private var sidebar: some View {
@@ -201,14 +219,14 @@ struct Overview: View {
             }
             .padding(.leading, 6).padding(.top, 40).padding(.bottom, 23)
             NavButton(name: tr("All displays", "所有显示器"), symbol: "square.grid.2x2.fill",
-                      selected: selected == nil && !model.settings, trailing: "\(model.spaces.count)") {
+                      selected: selected == nil && model.browsing, trailing: "\(model.spaces.count)") {
                 navigate(to: nil)
             }
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(spacing: 3) {
                     ForEach(model.screens, id: \.screen) { screen in
                         NavButton(name: screen.display, symbol: screen.symbol,
-                                  selected: selected == screen.screen && !model.settings,
+                                  selected: selected == screen.screen && model.browsing,
                                   trailing: model.spaces.first { $0.screen == screen.screen && $0.visible }?.name ?? "") {
                             navigate(to: screen.screen)
                         }
@@ -216,7 +234,9 @@ struct Overview: View {
                 }
             }
             NavButton(name: tr("Menu bar", "菜单栏外观"), symbol: "menubar.rectangle",
-                      selected: model.settings) { model.settings = true }
+                      selected: model.settings) { model.settings = true; model.modesPage = false }
+            NavButton(name: tr("Window modes", "窗口管理模式"), symbol: model.focusMode?.symbol ?? WindowMode.automatic.symbol,
+                      selected: model.modesPage) { model.modesPage = true; model.settings = false }
             NavButton(name: tr("Open config", "打开配置文件"), symbol: "doc.text") { model.perform(.edit) }
             NavButton(name: tr("Reload config", "重新载入配置"), symbol: "arrow.clockwise") {
                 model.perform(.reload)
@@ -256,7 +276,7 @@ struct Overview: View {
         HStack(spacing: 12) {
             Text(title).font(.system(size: 25, weight: .bold, design: .rounded)).lineLimit(1)
             Spacer()
-            if model.connected && !model.settings {
+            if model.connected && model.browsing {
                 HStack(spacing: 7) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                     TextField(tr("Find an app or workspace", "搜索应用或工作区"), text: $query)
@@ -303,7 +323,9 @@ struct Overview: View {
                             }.font(.system(size: 13))
                             LazyVGrid(columns: [GridItem(.adaptive(minimum: 136), spacing: 11)], spacing: 11) {
                                 ForEach(matches, id: \.name) { space in
-                                    WorkspaceTile(space: space, icons: model.icons) { model.perform(.select(space.name)) }
+                                    WorkspaceTile(space: space, icons: model.icons, mode: model.mode(of: space.name)) {
+                                        model.perform(.select(space.name))
+                                    }
                                 }
                             }
                         }
@@ -320,7 +342,7 @@ struct Overview: View {
             HStack(spacing: 14) {
                 if !model.notice.isEmpty {
                     Text(model.notice).lineLimit(1).help(model.notice)
-                } else if model.connected && !model.settings {
+                } else if model.connected && model.browsing {
                     legend(.air, tr("Focused", "当前焦点"))
                     legend(.sea, tr("Visible", "其他屏幕可见"))
                     Spacer()
@@ -422,6 +444,7 @@ private extension Workspace {
 private struct WorkspaceTile: View {
     let space: Workspace
     let icons: [Int32: NSImage]
+    var mode: WindowMode?
     let select: () -> Void
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduced
@@ -448,6 +471,11 @@ private struct WorkspaceTile: View {
                     Text(space.name).font(.system(size: 19, weight: .semibold, design: .rounded))
                         .lineLimit(1).minimumScaleFactor(0.75)
                     Spacer(minLength: 3)
+                    if let mode {
+                        Image(systemName: mode.symbol).font(.system(size: 11))
+                            .foregroundStyle(space.focus ? Color.white.opacity(0.85) : Color.secondary)
+                            .help(mode.title).accessibilityLabel(mode.title)
+                    }
                     if space.focus {
                         Image(systemName: "scope").font(.system(size: 13, weight: .semibold))
                     } else if space.visible {
@@ -487,6 +515,7 @@ private struct WorkspaceTile: View {
             .animation(reduced ? nil : .easeOut(duration: 0.14), value: hover)
         }
         .buttonStyle(Press()).onHover { hover = $0 }
-        .help("\(space.name)   \(label)").accessibilityLabel("\(space.name), \(label)")
+        .help("\(space.name)   \(label)" + (mode.map { "\n" + $0.title } ?? ""))
+        .accessibilityLabel("\(space.name), \(label)" + (mode.map { ", " + $0.title } ?? ""))
     }
 }

@@ -1,6 +1,9 @@
 // FILE IS GENERATED FROM docs/aerospace-*.adoc files
 // TO REGENERATE THE FILE RUN generate.sh
 
+let arrange_help_generated = """
+    USAGE: arrange [-h|--help] [--workspace <workspace>] (next|prev|apply|undo|<layout-id>)
+    """
 let balance_sizes_help_generated = """
     USAGE: balance-sizes [-h|--help] [--workspace <workspace>]
     """
@@ -175,6 +178,9 @@ let volume_help_generated = """
     USAGE: volume [-h|--help] (up|down) [--no-gui]
        OR: volume [-h|--help] (mute-toggle|mute-off|mute-on) [--no-gui]
        OR: volume [-h|--help] set <number> [--no-gui]
+    """
+let window_mode_help_generated = """
+    USAGE: window-mode [-h|--help] [--workspace <workspace>] (automatic|on-demand|native|cycle|toggle|toggle-floating)
     """
 let workspace_back_and_forth_help_generated = """
     USAGE: workspace-back-and-forth [-h|--help]

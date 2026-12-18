@@ -161,6 +161,7 @@ private func layoutWorkspaces() async throws {
         }
         return
     }
+    try await enforceWorkspaceWindowModes() // WorkspaceMenu: apply per-workspace modes before any frame
     let monitors = globalUnsortedMonitorInfos
     var monitorToOptimalHideCorner: [Point: OptimalHideCorner] = [:]
     for monitor in monitors {

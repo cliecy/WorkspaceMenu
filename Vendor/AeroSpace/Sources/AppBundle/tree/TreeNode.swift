@@ -164,6 +164,7 @@ struct BindingData {
     let parent: NonLeafTreeNodeObject
     let adaptiveWeight: CGFloat
     let index: Int
+    var origin: NewWindowOrigin? = nil // WorkspaceMenu: why a window got this binding
 }
 
 final class NilTreeNode: TreeNode, NonLeafTreeNodeObject {

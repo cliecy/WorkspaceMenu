@@ -18,6 +18,11 @@ cp Vendor/AeroSpace/{LICENSE.txt,UPSTREAM.md} "$res/AeroSpace/"
 cp -R Vendor/AeroSpace/legal "$res/AeroSpace/"
 xcrun swift -module-cache-path "$PWD/build/modules" scripts/Icon.swift \
     assets/WorkspaceMenu.png "$res/WorkspaceMenu.icns"
+# Sign with the local identity from scripts/local-signing.sh when it exists, so privacy permissions
+# such as Accessibility survive rebuilds. WORKSPACEMENU_SIGN_IDENTITY overrides it; "-" is ad-hoc.
+identity=${WORKSPACEMENU_SIGN_IDENTITY:-$(security find-identity -p codesigning 2>/dev/null \
+    | awk '/"WorkspaceMenu Local Signing"/ { print $2; exit }')}
+identity=${identity:--}
 main="$contents/MacOS/WorkspaceMenu"
 cli="$contents/Helpers/aerospace"
 install -m 755 "$input/WorkspaceMenu" "$main"
@@ -37,13 +42,14 @@ for tool in "$main" "$cli"; do
                 done
             done
             [[ -f "$target" ]] || { echo "Missing Swift runtime $lib" >&2; exit 1; }
-            codesign --force --sign - --timestamp=none "$target"
+            codesign --force --sign "$identity" --timestamp=none "$target"
         fi
     done
 done
-codesign --force --sign - --timestamp=none "$cli"
-codesign --force --sign - --timestamp=none "$app"
+codesign --force --sign "$identity" --timestamp=none "$cli"
+codesign --force --sign "$identity" --timestamp=none "$app"
 codesign --verify --deep --strict --all-architectures "$app"
+[[ $identity == - ]] && echo "Signed ad-hoc. Run scripts/local-signing.sh once to keep permissions across rebuilds."
 bash scripts/check-app.sh "$app"
 rm -rf build/WorkspaceMenu.app
 mv "$app" build/

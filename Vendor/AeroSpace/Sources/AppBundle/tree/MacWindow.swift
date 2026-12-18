@@ -40,6 +40,7 @@ final class MacWindow: Window {
         if let existing = allWindowsMap[windowId] { return existing }
         let window = MacWindow(windowId, macApp, lastFloatingSize: rect?.size, parent: data.parent, adaptiveWeight: data.adaptiveWeight, index: data.index)
         allWindowsMap[windowId] = window
+        recordNewWindowOrigin(windowId, data.origin)
 
         try await debugWindowsIfRecording(window, .cancellable)
         if try await !restoreClosedWindowsCacheIfNeeded(newlyDetectedWindow: window) {
@@ -200,6 +201,9 @@ final class MacWindow: Window {
         self.prevUnhiddenProportionalPositionInsideWorkspaceRect = nil
     }
 
+    /// WorkspaceMenu: where a corner-hidden window will reappear, as a fraction of its monitor.
+    var hiddenProportionalPosition: Point? { prevUnhiddenProportionalPositionInsideWorkspaceRect }
+
     override var isHiddenInCorner: Bool {
         prevUnhiddenProportionalPositionInsideWorkspaceRect != nil
     }
@@ -220,11 +224,17 @@ final class MacWindow: Window {
 extension Window {
     @MainActor
     func relayoutWindow(on workspace: Workspace, _ cm: CancellationMode, forceTile: Bool = false) async throws -> ResOrTimeout<Void> {
+        if forceTile && workspace.floatsByMode {
+            // WorkspaceMenu: on-demand and native workspaces never tile.
+            floatKeepingGeometry(self, in: workspace, byMode: true)
+            return .succ(())
+        }
         let data: ResOrTimeout<BindingData> = forceTile
             ? .succ(unbindAndGetBindingDataForNewTilingWindow(workspace, window: self))
             : try await unbindAndGetBindingDataForNewWindow(self.asMacWindow().windowId, self.asMacWindow().macApp, workspace, window: self, cm)
         guard let data = data.valueOrNilIfTimeout else { return .timeout }
         bind(to: data.parent, adaptiveWeight: data.adaptiveWeight, index: data.index)
+        recordNewWindowOrigin(windowId, data.origin)
         return .succ(())
     }
 }
@@ -236,7 +246,10 @@ private func unbindAndGetBindingDataForNewWindow(_ windowId: OpaqueWindowId, _ m
     return try await macApp.getAxUiElementWindowType(windowId, windowLevel, cm).map { windowType in
         switch windowType {
             case .popup: BindingData(parent: macosPopupWindowsContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
-            case .dialog: BindingData(parent: workspace.floatingWindowsContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
+            case .dialog: BindingData(parent: workspace.floatingWindowsContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST, origin: .dialog)
+            // WorkspaceMenu: a window placed in an on-demand or native workspace floats from the start.
+            case .window where workspace.floatsByMode:
+                BindingData(parent: workspace.floatingWindowsContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST, origin: .modeFloat)
             case .window: unbindAndGetBindingDataForNewTilingWindow(workspace, window: window)
         }
     }

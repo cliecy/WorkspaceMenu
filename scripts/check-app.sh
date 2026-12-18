@@ -23,10 +23,24 @@ after-startup-command = ['exec-and-forget touch "$tmp/unexpected"']
 EOF
 "$main" --check-config "$tmp/validate-only.toml"
 test ! -e "$tmp/unexpected"
+# WorkspaceMenu's window-mode and arrange commands parse in bindings, and a missing action is rejected.
+cat > "$tmp/modes.toml" <<'TOML'
+[mode.main.binding]
+alt-shift-m = 'window-mode cycle'
+alt-shift-n = ['arrange next', 'arrange --workspace 2 undo', 'window-mode --workspace 3 native']
+TOML
+"$main" --check-config "$tmp/modes.toml"
+printf "[mode.main.binding]\nalt-shift-m = 'window-mode'\n" > "$tmp/no-action.toml"
+if "$main" --check-config "$tmp/no-action.toml" 2>/dev/null; then
+    echo "Expected window-mode without an action to be rejected." >&2
+    exit 1
+fi
+"$cli" window-mode --help | grep -q on-demand
+"$cli" arrange --help | grep -q undo
 status=0
 "$main" --check-config "$tmp/broken.toml" 2>"$tmp/errors" || status=$?
 test "$status" -eq 1 && grep -q ERROR "$tmp/errors" || {
     echo "Expected the embedded parser to reject invalid TOML." >&2
     exit 1
 }
-echo "Verified app signature, default and example configs, invalid input, CLI and license files."
+echo "Verified app signature, default and example configs, invalid input, window mode commands, CLI and license files."

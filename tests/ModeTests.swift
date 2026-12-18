@@ -1,0 +1,391 @@
+import AppKit
+
+// Window management modes: layout math, persistence, CLI parsing and the controller against a fake engine.
+
+@MainActor
+final class FakeEngine: WindowEngine {
+    var installed: (WindowMode, [String: WindowMode]) = (.automatic, [:])
+    var installedTiling: [String: String] = [:]
+    var focused = "1"
+    var spaces: [String: EngineWorkspace] = [:]
+    var applied: [[UInt64: CGRect]] = []
+    var paused = false
+    var sessions = 0
+    var toggle: FloatingToggle = .floated
+
+    func install(default mode: WindowMode, workspaces: [String: WindowMode], tiling: [String: String]) {
+        installed = (mode, workspaces)
+        installedTiling = tiling
+    }
+    func focusedWorkspace() -> String { focused }
+    func workspace(_ name: String) async -> EngineWorkspace? {
+        await Task.yield() // Like the AX reads, let other actions run in between
+        return spaces[name]
+    }
+
+    func setFrames(_ frames: [UInt64: CGRect], workspace: String) -> Int {
+        applied.append(frames)
+        guard var space = spaces[workspace] else { return 0 }
+        var moved = 0
+        space.windows = space.windows.map { window in
+            guard let frame = frames[window.id] else { return window }
+            moved += 1
+            return LayoutWindow(id: window.id, frame: frame, focused: window.focused)
+        }
+        spaces[workspace] = space
+        return moved
+    }
+
+    func setTiling(_ layout: String, workspace: String) -> Bool {
+        guard spaces[workspace] != nil, LayoutSpec.tiling.contains(layout) else { return false }
+        spaces[workspace]?.rootLayout = layout
+        return true
+    }
+
+    func toggleFloating() async -> FloatingToggle { toggle }
+
+    func session(hotkey: Bool, _ body: @MainActor () async -> (ok: Bool, message: String)) async -> (ok: Bool, message: String)? {
+        if paused { return nil }
+        sessions += 1
+        return await body()
+    }
+}
+
+private func checkModes(_ result: Bool, _ message: String, line: UInt = #line) {
+    if !result {
+        FileHandle.standardError.write(Data("tests/ModeTests.swift:\(line): \(message)\n".utf8))
+        exit(1)
+    }
+}
+
+private func testLayoutMath() {
+    let bounds = CGRect(x: 100, y: 50, width: 1000, height: 600)
+    func windows(_ count: Int, focus: Int = 0) -> [LayoutWindow] {
+        // Reverse x so ordering by position is observable.
+        (0..<count).map { LayoutWindow(id: UInt64($0 + 1), frame: CGRect(x: 900 - $0 * 100, y: 60, width: 50, height: 50),
+                                       focused: $0 == focus) }
+    }
+    let columns = LayoutMath.frames(LayoutSpec.builtIn[0], windows: windows(3), bounds: bounds, gapX: 10, gapY: 10)
+    checkModes(columns.count == 3, "Every window gets a frame")
+    let sorted = columns.sorted { $0.value.minX < $1.value.minX }.map(\.key)
+    checkModes(sorted == [3, 2, 1], "Columns keep the windows' left-to-right order")
+    let left = columns[3]!, middle = columns[2]!, right = columns[1]!
+    checkModes(left.minX == 100 && right.maxX == 1100, "Outer edges touch the outer gaps")
+    checkModes(middle.minX - left.maxX == 10 && right.minX - middle.maxX == 10, "One inner gap between neighbours")
+    checkModes(left.minY == 50 && left.height == 600, "Columns span the full height")
+
+    let main = LayoutMath.frames(LayoutSpec.builtIn[3], windows: windows(3, focus: 2), bounds: bounds, gapX: 0, gapY: 0)
+    checkModes(main[3] == CGRect(x: 100, y: 50, width: 600, height: 600), "The focused window takes the main slot")
+    checkModes(main[1]!.minX == 700 && main[2]!.minX == 700, "Others stack on the right")
+
+    let grid = LayoutMath.slots(LayoutSpec.builtIn[2], count: 5)
+    checkModes(grid.count == 5 && grid[3].width == 0.5 && grid[0].width < 0.34, "Grid fills the last row")
+    for kind in LayoutSpec.builtIn {
+        for n in 1...9 {
+            let frames = LayoutMath.frames(kind, windows: windows(n), bounds: bounds, gapX: 8, gapY: 8)
+            checkModes(frames.count == n, "\(kind.id) frames every one of \(n) windows")
+            checkModes(frames.values.allSatisfy { bounds.contains($0) && $0.width >= 1 && $0.height >= 1 },
+                       "\(kind.id) stays inside the workspace for \(n) windows")
+        }
+    }
+
+    let custom = LayoutSpec(id: "three", name: "Three", kind: .custom, columns: [1, 2, 1])
+    let three = LayoutMath.slots(custom, count: 3)
+    checkModes(three.map(\.width) == [0.25, 0.5, 0.25], "Custom column ratios")
+    checkModes(LayoutMath.slots(custom, count: 2).map(\.width) == [1.0 / 3, 2.0 / 3], "Fewer windows keep leading ratios")
+    let five = LayoutMath.slots(custom, count: 5)
+    checkModes(five.count == 5 && five[2...].allSatisfy { $0.minX == 0.75 && abs($0.height - 1.0 / 3) < 1e-9 },
+               "Extra windows share the last column")
+    let slots = LayoutSpec(id: "r", name: "R", kind: .custom, slots: [[0, 0, 0.6, 1], [0.6, 0, 0.4, 1]])
+    checkModes(LayoutMath.slots(slots, count: 1) == [CGRect(x: 0, y: 0, width: 0.6, height: 1)], "Free slots in order")
+    // Applying a layout to its own result changes nothing, so repeating it never swaps windows.
+    let nested = LayoutSpec(id: "nested", name: "Nested", kind: .custom, slots: [[0.25, 0.25, 0.5, 0.5], [0, 0, 1, 1]])
+    for kind in LayoutSpec.builtIn + [custom, slots, nested] {
+        for n in 1...7 {
+            for focus in [0, n - 1] {
+                let first = LayoutMath.frames(kind, windows: windows(n, focus: focus), bounds: bounds, gapX: 8, gapY: 8)
+                let placed = (0..<n).map { LayoutWindow(id: UInt64($0 + 1), frame: first[UInt64($0 + 1)]!, focused: $0 == focus) }
+                let second = LayoutMath.frames(kind, windows: placed, bounds: bounds, gapX: 8, gapY: 8)
+                checkModes(first == second, "\(kind.id) is stable when repeated with \(n) windows")
+            }
+        }
+    }
+    checkModes(LayoutMath.frames(custom, windows: [], bounds: bounds, gapX: 0, gapY: 0).isEmpty, "No windows, no frames")
+    checkModes(LayoutMath.frames(custom, windows: windows(2), bounds: .zero, gapX: 0, gapY: 0).isEmpty, "Ignore empty bounds")
+}
+
+private func testParsing() {
+    let json = """
+        {"layouts": [
+          {"id": "three-columns", "name": "Three", "columns": [1, 2, 1]},
+          {"id": "columns", "columns": [1]},
+          {"id": "bad slots", "slots": [[0, 0, 1, 1]]},
+          {"id": "offscreen", "slots": [[0.5, 0, 0.6, 1]]},
+          {"id": "both", "columns": [1], "slots": [[0, 0, 1, 1]]},
+          {"id": "three-columns", "columns": [1, 1]},
+          {"id": "reading", "slots": [[0, 0, 0.62, 1], [0.62, 0, 0.38, 0.5], [0.62, 0.5, 0.38, 0.5]]}
+        ]}
+        """
+    let (layouts, errors) = CustomLayoutFile.parse(Data(json.utf8))
+    checkModes(layouts.map(\.id) == ["three-columns", "reading"], "Keep valid custom layouts")
+    checkModes(errors.count == 5, "Report reserved, malformed, offscreen, ambiguous and duplicate layouts")
+    checkModes(CustomLayoutFile.parse(Data("[]".utf8)).errors.count == 1, "Reject the wrong top-level shape")
+    checkModes(CustomLayoutFile.ratios("1:2:1") == [1, 2, 1] && CustomLayoutFile.ratios("1, 1.5") == [1, 1.5],
+               "Parse column ratios")
+    checkModes(CustomLayoutFile.ratios("1:0") == nil && CustomLayoutFile.ratios("") == nil &&
+               CustomLayoutFile.ratios("a:b") == nil, "Reject invalid ratios")
+
+    checkModes(ModeAction.parse(command: "window-mode", action: "on-demand") == .setMode(.onDemand), "CLI mode")
+    checkModes(ModeAction.parse(command: "window-mode", action: "toggle") == .toggleAutomaticOnDemand, "CLI toggle")
+    checkModes(ModeAction.parse(command: "window-mode", action: "tiling") == nil, "Reject unknown modes")
+    checkModes(ModeAction.parse(command: "arrange", action: "prev") == .previousLayout, "CLI previous layout")
+    checkModes(ModeAction.parse(command: "arrange", action: "three-columns") == .applyLayout("three-columns"), "CLI layout id")
+    checkModes(ModeAction.parse(command: "arrange", action: "--help") == nil, "Reject flags as layout ids")
+    checkModes(Set(ModeAction.bindable.map(\.key)).count == ModeAction.bindable.count, "Shortcut keys are unique")
+    for action in ModeAction.bindable where action != .applyLayout(nil) {
+        let command = ["toggle", "cycle", "toggle-floating", "automatic", "on-demand", "native"].contains(action.key)
+            ? "window-mode" : "arrange"
+        checkModes(ModeAction.parse(command: command, action: action.key) == action, "Every shortcut action has a CLI form")
+    }
+    checkModes(WindowMode.automatic.next == .onDemand && WindowMode.native.next == .automatic, "Modes cycle")
+
+    let shortcut = Shortcut(keyCode: 0x11, modifiers: [.option, .command, .capsLock])
+    checkModes(shortcut.flags == [.option, .command] && shortcut.isAcceptable, "Keep only shortcut modifiers")
+    checkModes(!Shortcut(keyCode: 0x11, modifiers: .shift).isAcceptable, "Require a modifier other than Shift")
+    checkModes(Shortcut(keyCode: 0x7A, modifiers: []).isAcceptable && Shortcut(keyCode: 0x7A, modifiers: []).display == "F1",
+               "Allow bare function keys")
+    checkModes(Shortcut(keyCode: 0x7B, modifiers: [.control, .shift]).display == "⌃⇧←", "Name modifiers in macOS order")
+}
+
+@MainActor
+private func testController() async {
+    let suite = "WorkspaceMenu.tests.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("modes-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let file = folder.appendingPathComponent("layouts.json")
+
+    let modes = WindowModeController(defaults: defaults, layoutsFile: file)
+    let engine = FakeEngine()
+    modes.engine = engine
+    var changes = 0
+    modes.changed = { changes += 1 }
+    let bounds = CGRect(x: 0, y: 25, width: 1200, height: 775)
+    let windows = [LayoutWindow(id: 7, frame: CGRect(x: 600, y: 100, width: 300, height: 200), focused: true),
+                   LayoutWindow(id: 8, frame: CGRect(x: 10, y: 100, width: 300, height: 200), focused: false)]
+    engine.spaces["1"] = EngineWorkspace(name: "1", bounds: bounds, gapX: 0, gapY: 0, windows: windows, rootLayout: "h_tiles")
+    engine.spaces["2"] = EngineWorkspace(name: "2", bounds: bounds, gapX: 0, gapY: 0, windows: windows, rootLayout: "h_tiles")
+
+    // Automatic: layouts cycle the root container and can be undone.
+    var outcome = await modes.trigger(.nextLayout)
+    checkModes(outcome.ok && engine.spaces["1"]?.rootLayout == "v_tiles", "Automatic cycles the tiling layout")
+    outcome = await modes.trigger(.previousLayout)
+    checkModes(engine.spaces["1"]?.rootLayout == "h_tiles", "Previous tiling layout")
+    outcome = await modes.trigger(.undoLayout)
+    checkModes(outcome.ok && engine.spaces["1"]?.rootLayout == "v_tiles", "Undo restores the tiling layout")
+    outcome = await modes.trigger(.applyLayout("columns"))
+    checkModes(!outcome.ok && engine.applied.isEmpty, "Automatic refuses on-demand presets")
+
+    // Switching modes installs the table and clears history from the other mode.
+    outcome = await modes.trigger(.toggleAutomaticOnDemand)
+    checkModes(outcome.ok && modes.settings.mode(for: "1") == .onDemand, "Toggle to on-demand")
+    checkModes(engine.installed.1 == ["1": .onDemand] && engine.installed.0 == .automatic, "Install per-workspace overrides")
+    checkModes(!modes.canUndo("1"), "Mode switches start a fresh undo history")
+    checkModes(modes.settings.mode(for: "2") == .automatic, "Other workspaces keep the default")
+
+    // On-demand arranges once and remembers the layout per workspace.
+    outcome = await modes.trigger(.applyLayout(nil))
+    checkModes(outcome.ok && engine.applied.count == 1, "Arrange with the preferred layout")
+    checkModes(engine.spaces["1"]!.windows.first { $0.id == 8 }!.frame.minX == 0, "Leftmost window stays left")
+    checkModes(engine.spaces["1"]!.windows.first { $0.id == 7 }!.frame == CGRect(x: 600, y: 25, width: 600, height: 775),
+               "Columns split the workspace")
+    outcome = await modes.trigger(.nextLayout)
+    checkModes(outcome.ok && modes.settings.layout(for: "1") == "rows", "Next layout advances the preset")
+    outcome = await modes.trigger(.undoLayout)
+    checkModes(outcome.ok && modes.settings.layout(for: "1") == "columns", "Undo restores the previous preset name")
+    checkModes(engine.spaces["1"]!.windows.first { $0.id == 7 }!.frame.minX == 600, "Undo restores frames")
+    outcome = await modes.trigger(.undoLayout)
+    checkModes(engine.spaces["1"]!.windows.first { $0.id == 7 }!.frame == windows[0].frame, "Undo reaches the original frames")
+    outcome = await modes.trigger(.undoLayout)
+    checkModes(!outcome.ok, "Report an empty undo history")
+    outcome = await modes.trigger(.previousLayout)
+    checkModes(modes.settings.layout(for: "1") == LayoutSpec.builtIn.last!.id, "Previous layout wraps around")
+    outcome = await modes.trigger(.applyLayout("missing"))
+    checkModes(!outcome.ok, "Reject an unknown layout")
+    for _ in 0..<(WindowModeController.undoDepth + 5) { _ = await modes.trigger(.nextLayout) }
+    var undone = 0
+    while await modes.trigger(.undoLayout).ok { undone += 1 }
+    checkModes(undone == WindowModeController.undoDepth, "Bound the undo history")
+
+    // Native mode keeps windows as they are.
+    let before = engine.applied.count
+    outcome = await modes.trigger(.cycleMode)
+    checkModes(modes.settings.mode(for: "1") == .native, "Cycle from on-demand to native")
+    for action in [ModeAction.nextLayout, .previousLayout, .applyLayout(nil), .applyLayout("columns")] {
+        outcome = await modes.trigger(action)
+        checkModes(!outcome.ok, "Native mode refuses \(action.key)")
+    }
+    checkModes(engine.applied.count == before, "Native mode never sets frames")
+    engine.toggle = .unsupported
+    outcome = await modes.trigger(.toggleFloating)
+    checkModes(!outcome.ok, "Native mode has nothing to toggle")
+
+    // CLI requests name a workspace explicitly and already run in a session.
+    let sessions = engine.sessions
+    var announced: [WindowModeController.Outcome] = []
+    modes.announce = { announced.append($0) }
+    let cli = await modes.handle(command: "window-mode", action: "automatic", workspace: "2")
+    checkModes(cli.ok && modes.settings.mode(for: "2") == .automatic && engine.sessions == sessions,
+               "CLI actions run in the caller's session")
+    checkModes(announced.count == 1, "CLI actions are announced")
+    checkModes(await modes.handle(command: "arrange", action: "", workspace: "2").ok == false, "Reject an empty CLI action")
+
+    // Returning to automatic re-applies the preferred tiling layout.
+    _ = await modes.trigger(.setMode(.automatic))
+    checkModes(engine.spaces["1"]?.rootLayout == "v_tiles", "Automatic restores the workspace's tiling preference")
+
+    // Paused engine.
+    engine.paused = true
+    outcome = await modes.trigger(.cycleMode)
+    checkModes(!outcome.ok && modes.settings.mode(for: "1") == .automatic, "Do nothing while paused")
+    engine.paused = false
+
+    // Persistence survives a restart; defaults and per-workspace overrides are separate.
+    modes.setDefault(.native)
+    modes.setOverride(.onDemand, for: "4")
+    modes.setPreferredLayout("grid", for: "4")
+    let restored = WindowModeController(defaults: defaults, layoutsFile: file)
+    checkModes(restored.settings == modes.settings, "Restore settings after a restart")
+    checkModes(restored.settings.mode(for: "9") == .native && restored.settings.mode(for: "4") == .onDemand,
+               "Default and override")
+    restored.forget("4")
+    checkModes(restored.settings.workspaces["4"] == nil, "Forget a workspace's settings")
+    let empty = UserDefaults(suiteName: suite + ".empty")!
+    empty.set(Data("{".utf8), forKey: WindowModeSettings.key)
+    checkModes(WindowModeSettings.load(empty) == WindowModeSettings(), "Ignore corrupt settings")
+    empty.removePersistentDomain(forName: suite + ".empty")
+
+    // Custom layouts.
+    do {
+        let id = try modes.saveColumnLayout(name: "Three Columns", ratios: [1, 2, 1])
+        checkModes(id == "three-columns" && modes.layout(id)?.columns == [1, 2, 1], "Save a column layout")
+        let again = try modes.saveColumnLayout(name: "Columns", ratios: [1])
+        checkModes(again == "custom-columns", "Avoid built-in ids")
+        try modes.removeCustomLayout(id)
+        checkModes(modes.layout(id) == nil && modes.layout(again) != nil, "Remove one custom layout")
+        try FileManager.default.removeItem(at: file)
+        try modes.ensureLayoutsFile()
+        checkModes(modes.customLayouts.map(\.id) == ["three-columns", "reading"] && modes.layoutErrors.isEmpty,
+                   "The example file is valid")
+    } catch {
+        checkModes(false, "Custom layout file error: \(error)")
+    }
+    checkModes(changes > 0, "Report changes to the UI")
+
+    // Without the embedded engine nothing runs.
+    let detached = WindowModeController(defaults: defaults, layoutsFile: file)
+    checkModes(await detached.trigger(.cycleMode).ok == false, "Companion mode has no window modes")
+}
+
+@MainActor
+private func testControllerRules() async {
+    let suite = "WorkspaceMenu.tests.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("modes-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let file = folder.appendingPathComponent("layouts.json")
+    let modes = WindowModeController(defaults: defaults, layoutsFile: file)
+    let engine = FakeEngine()
+    modes.engine = engine
+    let bounds = CGRect(x: 0, y: 25, width: 1200, height: 775)
+    let windows = [LayoutWindow(id: 1, frame: CGRect(x: 10, y: 100, width: 300, height: 200), focused: true),
+                   LayoutWindow(id: 2, frame: CGRect(x: 600, y: 100, width: 300, height: 200), focused: false)]
+    engine.spaces["1"] = EngineWorkspace(name: "1", bounds: bounds, gapX: 0, gapY: 0, windows: windows, rootLayout: "h_tiles")
+    engine.spaces["5"] = EngineWorkspace(name: "5", bounds: bounds, gapX: 0, gapY: 0, windows: [], rootLayout: "h_tiles")
+
+    // Choosing the default stores no override, so the workspace follows later default changes.
+    modes.setOverride(.automatic, for: "1")
+    checkModes(modes.settings.workspaces["1"]?.mode == nil, "An override equal to the default is not stored")
+    modes.setDefault(.onDemand)
+    checkModes(modes.settings.mode(for: "1") == .onDemand, "Workspaces without an override follow the default")
+    _ = await modes.trigger(.applyLayout(modes.settings.defaultLayout))
+    checkModes(modes.settings.workspaces["1"]?.layout == nil, "The default layout is not stored as a preference")
+
+    // Repeating an arrangement that moves nothing adds no undo step.
+    _ = await modes.trigger(.applyLayout(nil))
+    checkModes(await modes.trigger(.undoLayout).ok, "Undo the first arrangement")
+    checkModes(engine.spaces["1"]!.windows == windows, "Undo returns to the frames before arranging")
+    checkModes(!modes.canUndo("1"), "The repeated arrangement added no step")
+
+    // An empty workspace keeps its layout preference.
+    engine.focused = "5"
+    checkModes(await modes.trigger(.nextLayout).ok == false, "Nothing to arrange on an empty workspace")
+    checkModes(modes.settings.workspaces["5"] == nil, "A failed arrangement saves no preference")
+    engine.focused = "1"
+
+    // Undo skips steps from a mode the workspace has left through a default change.
+    _ = await modes.trigger(.applyLayout("rows"))
+    modes.setDefault(.automatic)
+    checkModes(!modes.canUndo("1"), "Frame steps do not undo automatic tiling")
+    _ = await modes.trigger(.nextLayout)
+    checkModes(engine.installedTiling["1"] == "v_tiles", "The tiling preference reaches the engine")
+    modes.setDefault(.onDemand)
+    checkModes(modes.canUndo("1"), "Frame steps apply again in on-demand")
+    checkModes(await modes.trigger(.undoLayout).ok && engine.spaces["1"]!.windows == windows,
+               "Undo skips the tiling step and restores frames")
+    checkModes(engine.spaces["1"]?.rootLayout == "v_tiles", "The skipped tiling step changes nothing")
+
+    // Undoing a tiling step restores the earlier preference, including none.
+    modes.setDefault(.automatic)
+    checkModes(modes.settings.tiling(for: "1") == "v_tiles", "Cycling stores the tiling preference")
+    modes.forget("1")
+    _ = await modes.trigger(.nextLayout)
+    checkModes(await modes.trigger(.undoLayout).ok && modes.settings.tiling(for: "1") == nil,
+               "Undo returns to the configuration's tiling layout")
+
+    // Overlapping actions from the CLI and shortcuts run one at a time.
+    modes.setDefault(.onDemand)
+    let start = modes.preferredLayout("1").id
+    async let first = modes.handle(command: "arrange", action: "next", workspace: "1")
+    async let second = modes.trigger(.nextLayout, workspace: "1")
+    _ = await (first, second)
+    let ids = modes.layouts.map(\.id)
+    checkModes(modes.preferredLayout("1").id == ids[(ids.firstIndex(of: start)! + 2) % ids.count],
+               "Two concurrent next-layout actions advance two layouts")
+
+    // Custom layout ids avoid arrange keywords and existing ids.
+    do {
+        checkModes(try modes.saveColumnLayout(name: "Next", ratios: [1, 1]) == "custom-next", "Keywords get a prefix")
+        checkModes(try modes.saveColumnLayout(name: "Wide", ratios: [2, 1]) == "wide", "Plain ids")
+        checkModes(try modes.saveColumnLayout(name: "Wide", ratios: [3, 1]) == "wide-2", "Suffix a taken id")
+        checkModes(try modes.saveColumnLayout(name: "宽", ratios: [3, 1]) == "custom-layout", "Non-ASCII names get an ASCII id")
+        modes.setPreferredLayout("wide-2", for: "1")
+        try modes.removeCustomLayout("wide-2")
+        checkModes(modes.settings.workspaces["1"]?.layout == nil && modes.preferredLayout("1").id == modes.settings.defaultLayout,
+                   "Removing a layout clears references to it")
+    } catch {
+        checkModes(false, "Custom layout file error: \(error)")
+    }
+
+    // A file that does not decode is never overwritten.
+    let broken = Data("{\"layouts\": [".utf8)
+    try? broken.write(to: file)
+    modes.reloadLayouts()
+    checkModes(!modes.layoutErrors.isEmpty, "Report a broken layouts file")
+    checkModes((try? modes.saveColumnLayout(name: "Lost", ratios: [1, 1])) == nil, "Refuse to edit a broken file")
+    checkModes((try? modes.removeCustomLayout("wide")) == nil, "Refuse to remove from a broken file")
+    checkModes((try? Data(contentsOf: file)) == broken, "The broken file is left as it was")
+    try? FileManager.default.removeItem(at: file)
+    modes.reloadLayouts()
+    checkModes(modes.customLayouts.isEmpty && modes.layoutErrors.isEmpty, "A removed file means no custom layouts")
+}
+
+@MainActor
+func testModes() async {
+    testLayoutMath()
+    testParsing()
+    await testController()
+    await testControllerRules()
+}

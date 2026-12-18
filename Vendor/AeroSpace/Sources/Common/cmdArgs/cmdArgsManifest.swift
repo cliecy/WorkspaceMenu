@@ -1,6 +1,7 @@
 public enum CmdKind: String, CaseIterable, Equatable, Sendable {
     // Sorted
 
+    case arrange // WorkspaceMenu
     case balanceSizes = "balance-sizes"
     case close
     case closeAllWindowsButCurrent = "close-all-windows-but-current"
@@ -48,6 +49,7 @@ public enum CmdKind: String, CaseIterable, Equatable, Sendable {
     case _true = "true"
 
     case volume
+    case windowMode = "window-mode" // WorkspaceMenu
     case workspace
     case workspaceBackAndForth = "workspace-back-and-forth"
 }
@@ -56,6 +58,10 @@ func initSubcommands() -> [String: any SubCommandParserProtocol] {
     var result: [String: any SubCommandParserProtocol] = [:]
     for kind in CmdKind.allCases {
         switch kind {
+            case .arrange:
+                result[kind.rawValue] = SubCommandParser(ArrangeCmdArgs.init)
+            case .windowMode:
+                result[kind.rawValue] = SubCommandParser(WindowModeCmdArgs.init)
             case .balanceSizes:
                 result[kind.rawValue] = SubCommandParser(BalanceSizesCmdArgs.init)
             case .close:

@@ -1,0 +1,49 @@
+#if INTEGRATED
+import AppBundle
+import AppKit
+
+/// Connects the mode controller to the embedded AeroSpace engine in this process.
+@MainActor
+final class EmbeddedWindowEngine: WindowEngine {
+    func install(default mode: WindowMode, workspaces: [String: WindowMode], tiling: [String: String]) {
+        workspaceMenuSetWindowModes(default: Self.convert(mode), workspaces: workspaces.mapValues(Self.convert), tiling: tiling)
+    }
+
+    private static func convert(_ mode: WindowMode) -> WorkspaceMenuWindowMode {
+        WorkspaceMenuWindowMode(rawValue: mode.rawValue) ?? .automatic
+    }
+
+    func focusedWorkspace() -> String { workspaceMenuFocusedWorkspace() }
+
+    func workspace(_ name: String) async -> EngineWorkspace? {
+        guard let info = await workspaceMenuWorkspaceInfo(name) else { return nil }
+        return EngineWorkspace(
+            name: info.name, bounds: info.bounds, gapX: info.innerGapHorizontal, gapY: info.innerGapVertical,
+            windows: info.windows.map { LayoutWindow(id: $0.id, frame: $0.frame, focused: $0.isFocused) },
+            rootLayout: info.rootLayout)
+    }
+
+    func setFrames(_ frames: [UInt64: CGRect], workspace: String) -> Int {
+        workspaceMenuSetFrames(frames, workspace: workspace)
+    }
+
+    func setTiling(_ layout: String, workspace: String) -> Bool {
+        workspaceMenuSetRootLayout(layout, workspace: workspace)
+    }
+
+    func toggleFloating() async -> FloatingToggle {
+        switch await workspaceMenuToggleFocusedFloating() {
+        case .floated: return .floated
+        case .tiled: return .tiled
+        case .excluded: return .excluded
+        case .included: return .included
+        case .noWindow: return .noWindow
+        case .unsupported: return .unsupported
+        }
+    }
+
+    func session(hotkey: Bool, _ body: @MainActor () async -> (ok: Bool, message: String)) async -> (ok: Bool, message: String)? {
+        await workspaceMenuSession(hotkey: hotkey) { await body() }
+    }
+}
+#endif

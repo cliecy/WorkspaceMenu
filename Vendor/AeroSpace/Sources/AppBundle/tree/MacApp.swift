@@ -181,7 +181,9 @@ final class MacApp: AbstractApp {
     func setAxFrameForTermination(_ windowId: OpaqueWindowId, _ topLeft: Point?, _ size: CGSize?) {
         setFrameJobs.removeValue(forKey: windowId)?.cancel()
         let semaphore = DispatchSemaphore(value: 0)
-        let job = withWindowAsync(windowId, .nonCancellable) { [axApp] window, job in
+        // WorkspaceMenu: signal when the window is gone too, and never block quitting for longer than a
+        // second on one window. Without this, a window missing from the AX thread's map hangs quit forever.
+        let job = withWindowAsync(windowId, .nonCancellable, orElse: { semaphore.signal() }) { [axApp] window, job in
             try? disableAnimations(app: axApp.threadGuarded, job) {
                 try setFrame(window, topLeft, size, job)
             }
@@ -189,7 +191,7 @@ final class MacApp: AbstractApp {
         }
         switch job.isCancelled {
             case true: return
-            case false: semaphore.wait()
+            case false: _ = semaphore.wait(timeout: .now() + .seconds(1))
         }
     }
 
@@ -207,12 +209,12 @@ final class MacApp: AbstractApp {
 
     func getAxRectForTermination(_ windowId: OpaqueWindowId) -> Rect? {
         let future = CompletableFuture<Rect?>()
-        let job = withWindowAsync(windowId, .nonCancellable) { window, _ in
+        let job = withWindowAsync(windowId, .nonCancellable, orElse: { future.complete(nil) }) { window, _ in
             future.complete(AppBundle::getAxRect(window: window))
         }
         return switch job.isCancelled {
             case true: nil
-            case false: future.blockingGet()
+            case false: future.blockingGet(timeout: .seconds(1)) ?? nil // WorkspaceMenu: never hang quit
         }
     }
 
@@ -442,10 +444,15 @@ final class MacApp: AbstractApp {
         }
     }
 
-    private func withWindowAsync(_ windowId: OpaqueWindowId, _ cm: CancellationMode, _ body: @Sendable @escaping (AXUIElement, RunLoopJob) throws -> ()) -> RunLoopJob {
+    private func withWindowAsync(
+        _ windowId: OpaqueWindowId,
+        _ cm: CancellationMode,
+        orElse: (@Sendable () -> Void)? = nil, // WorkspaceMenu: runs when the window is not known to the AX thread
+        _ body: @Sendable @escaping (AXUIElement, RunLoopJob) throws -> (),
+    ) -> RunLoopJob {
         guard let nativeWindowId = nativeWindowId(of: windowId) else { return .cancelled }
         return thread?.runInLoopAsync(job: RunLoopJob(cm)) { [windows] job in
-            guard let window = windows.threadGuarded[nativeWindowId] else { return }
+            guard let window = windows.threadGuarded[nativeWindowId] else { orElse?(); return }
             try? body(window.ax, job)
         } ?? .cancelled
     }

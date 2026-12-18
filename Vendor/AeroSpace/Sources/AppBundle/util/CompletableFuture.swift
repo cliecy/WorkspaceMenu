@@ -14,4 +14,9 @@ final class CompletableFuture<T>: Sendable {
         semaphore.wait()
         return unsafe value.orDie("semaphore should have been signaled")
     }
+
+    /// WorkspaceMenu: nil when the value does not arrive in time.
+    func blockingGet(timeout: DispatchTimeInterval) -> T? {
+        semaphore.wait(timeout: .now() + timeout) == .success ? unsafe value : nil
+    }
 }

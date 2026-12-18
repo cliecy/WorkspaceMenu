@@ -4,18 +4,28 @@ import AppKit
 @MainActor
 struct StatusStrip {
     static let launcher: CGFloat = 24
+    static let badge: CGFloat = 26
     let layout: BarLayout
     let image: NSImage
+    /// Left edge of the window mode badge, when the focused workspace has a mode.
+    let badgeX: CGFloat?
 
-    func target(at x: CGFloat) -> String? { layout.workspace(at: x - Self.launcher) }
+    enum Target: Equatable { case workspace(String), mode }
+
+    func target(at x: CGFloat) -> Target? {
+        if let badgeX, x >= badgeX - 2, x < badgeX + Self.badge { return .mode }
+        return layout.workspace(at: x - Self.launcher).map(Target.workspace)
+    }
 
     init(_ model: OverviewModel) {
         let spaces = model.spaces.filter { model.density != .current || $0.visible }
         let icons = spaces.map { $0.pids.compactMap { model.icons[$0] } }
         let counts = icons.map { model.density == .full ? $0.count : 0 }
+        let mode = model.focusMode
         layout = BarLayout(spaces: spaces, iconCounts: counts,
-                           limit: CGFloat(model.width) - Self.launcher)
-        image = NSImage(size: NSSize(width: layout.width + Self.launcher, height: 22))
+                           limit: CGFloat(model.width) - Self.launcher - (mode == nil ? 0 : Self.badge))
+        badgeX = mode == nil ? nil : Self.launcher + layout.width + 4
+        image = NSImage(size: NSSize(width: layout.width + Self.launcher + (mode == nil ? 0 : Self.badge), height: 22))
         image.lockFocus()
         defer { image.unlockFocus() }
         NSGraphicsContext.current?.imageInterpolation = .high
@@ -71,6 +81,25 @@ struct StatusStrip {
             if model.density == .full && space.apps.count > count {
                 NSColor.systemOrange.setFill()
                 NSBezierPath(ovalIn: NSRect(x: rect.maxX - 5, y: 2, width: 3, height: 3)).fill()
+            }
+        }
+
+        // The mode badge is a separate control, so mode and workspace changes never share a click target.
+        if let mode, let badgeX {
+            let pill = NSBezierPath(roundedRect: NSRect(x: badgeX, y: 1, width: Self.badge - 4, height: 20),
+                                    xRadius: 6, yRadius: 6)
+            NSColor(srgbRed: 0.058, green: 0.075, blue: 0.14, alpha: 0.81).setFill()
+            pill.fill()
+            NSColor(white: 1, alpha: 0.16).setStroke()
+            pill.lineWidth = 0.5
+            pill.stroke()
+            let configuration = NSImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
+                .applying(.init(paletteColors: [.white]))
+            if let symbol = NSImage(systemSymbolName: mode.symbol, accessibilityDescription: mode.title)?
+                .withSymbolConfiguration(configuration) {
+                let size = symbol.size
+                symbol.draw(in: NSRect(x: badgeX + (Self.badge - 4 - size.width) / 2, y: 11 - size.height / 2,
+                                       width: size.width, height: size.height))
             }
         }
     }

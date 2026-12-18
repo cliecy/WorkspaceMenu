@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 plutil -lint WorkspaceMenu/Info.plist
 mkdir -p build/modules
 xcrun swiftc -D TESTING -module-cache-path "$PWD/build/modules" \
-    -import-objc-header WorkspaceMenu/Notify.h WorkspaceMenu/*.swift tests/main.swift \
+    -import-objc-header WorkspaceMenu/Notify.h WorkspaceMenu/*.swift tests/ModeTests.swift tests/main.swift \
     -o build/test-menu
 build/test-menu
 sh tests/handoff/check.sh

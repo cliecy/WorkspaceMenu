@@ -8,6 +8,10 @@ extension CmdArgs {
                 command = FalseCommand(args: self as! FalseCmdArgs)
             case ._true:
                 command = TrueCommand(args: self as! TrueCmdArgs)
+            case .arrange:
+                command = ArrangeCommand(args: self as! ArrangeCmdArgs)
+            case .windowMode:
+                command = WindowModeCommand(args: self as! WindowModeCmdArgs)
             case .balanceSizes:
                 command = BalanceSizesCommand(args: self as! BalanceSizesCmdArgs)
             case .close:
