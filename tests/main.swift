@@ -162,6 +162,44 @@ private func testOverview(_ spaces: [Workspace]) {
     check(model.connected, "Offer workspace actions when online")
 }
 
+private func testArrangement() {
+    func d(_ name: String, _ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> Display {
+        Display(name: name, frame: CGRect(x: x, y: y, width: w, height: h))
+    }
+    // The owner's case: the built-in display outside the main monitor's bottom-left and a
+    // portrait monitor outside its bottom-right.
+    let main = d("LG ULTRAFINE (2)", 0, 0, 1920, 1080)
+    let portrait = d("LG ULTRAFINE (1)", 1920, -473, 1080, 1920)
+    let builtIn = d("Built-in Retina Display", -1512, -500, 1512, 982)
+    let warnings = Arrangement.check([main, portrait, builtIn])
+    check(warnings.count == 1 && warnings[0].display == main.name, "Flag only the main monitor")
+    check(warnings[0].left == [builtIn.name] && warnings[0].right == [portrait.name], "Name both neighbours")
+    check(warnings[0].suggestion == .init(neighbour: portrait.name, raise: 582), "Suggest the smallest raise")
+    check(warnings[0].message.contains(main.name) && warnings[0].advice.contains("582"), "Explain the fix")
+    check(ArrangementWarning.guide.fragment == "proper-monitor-arrangement", "Link AeroSpace's guide")
+    // Applying the suggestion clears the warning.
+    check(Arrangement.check([main, d(portrait.name, 1920, 109, 1080, 1920), builtIn]).isEmpty, "Raised enough")
+    check(!Arrangement.check([main, d(portrait.name, 1920, 108, 1080, 1920), builtIn]).isEmpty, "One point short")
+    // The current two-monitor setup and a single monitor are fine.
+    check(Arrangement.check([main, portrait]).isEmpty, "One free corner is enough")
+    check(Arrangement.check([main]).isEmpty && Arrangement.check([]).isEmpty, "Nothing to collide with")
+    // Three bottom-aligned monitors in a row: the middle one has no free corner (AeroSpace figure 5).
+    let row = [d("A", -1920, 0, 1920, 1080), d("B", 0, 0, 1920, 1080), d("C", 1920, 0, 1920, 1080)]
+    check(Arrangement.check(row).map(\.display) == ["B"], "Middle of a bottom-aligned row")
+    // Neighbours above the bottom-corner probes do not count.
+    check(Arrangement.check([main, d("L", -1920, 200, 1920, 1080), d("R", 1920, 200, 1920, 1080)]).isEmpty,
+          "Side monitors raised above the corners")
+    // A wide monitor directly below covers both corners; raising it cannot help.
+    let below = Arrangement.check([main, d("Wide", -500, -1440, 3440, 1440)])
+    check(below.count == 1 && below[0].suggestion == nil && below[0].left == ["Wide"], "Monitor underneath")
+    check(below[0].advice.contains(main.name), "Generic advice still names the monitor")
+    // Stacked exactly on top, the upper monitor has the lower one under both corners
+    // (AeroSpace figure 7); shifting it sideways by more than 10% frees a corner.
+    let stacked = Arrangement.check([main, d("Top", 0, 1080, 1920, 1080)])
+    check(stacked.map(\.display) == ["Top"] && stacked[0].suggestion == nil, "Stacked vertically")
+    check(Arrangement.check([main, d("Top", 200, 1080, 1920, 1080)]).isEmpty, "Offset stack")
+}
+
 private let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("fixtures")
 
 private func testDiagnostics() throws {
@@ -284,7 +322,8 @@ do {
         MainActor.assumeIsolated { testOverview(spaces) }
         testEvents()
         try testDiagnostics()
-        print("PASS: CLI, workspace parsing, monitor cycling, layout, overview filters, subscription events and input diagnostics")
+        testArrangement()
+        print("PASS: CLI, workspace parsing, monitor cycling, layout, overview filters, subscription events, input diagnostics and monitor arrangement")
     }
 } catch {
     fail("Unexpected test error: \(error)")

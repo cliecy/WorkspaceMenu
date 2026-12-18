@@ -77,6 +77,8 @@ cli="$HOME/Applications/WorkspaceMenu.app/Contents/Helpers/aerospace"
 - `~/.config/karabiner/karabiner.json` 中没有任何已启用的设备专用鼠标按键规则匹配的鼠标。它的侧键将走兜底规则。
 - Karabiner 未接管的鼠标或键盘，例如同时报告指针设备且没有 `devices` 条目的键盘。**修复**会先把 `karabiner.json` 备份为 `karabiner.json.bak-YYYYMMDD-HHMMSS`，再添加 `"ignore": false` 的 `devices` 条目。Karabiner 会自动重新载入。
 
+AeroSpace 把隐藏的窗口放在所在显示器底角外侧，因此每块显示器都需要一个空闲的左下角或右下角（[指南](https://nikitabobko.github.io/AeroSpace/guide#proper-monitor-arrangement)）。WorkspaceMenu 在启动时和显示器排列变化时检查。若某块显示器两个底角外侧都有其他显示器，菜单会显示警告并指出该显示器，以及空出一个底角所需的最小移动。
+
 ## 退出与卸载
 
 右键点击工作区栏，选择**退出 WorkspaceMenu**。内置平铺会停止，受管理的窗口会重新显示。仅菜单栏模式下，独立版 AeroSpace 会继续运行。卸载时，先[撤回可选快捷键](examples/README.md#undo--恢复)，再将应用移到废纸篓。仍在使用的 AeroSpace 共享配置可以保留。

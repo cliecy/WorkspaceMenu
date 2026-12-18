@@ -6,6 +6,7 @@ import IOKit
 @MainActor
 final class DiagnosticsMonitor {
     private(set) var input = InputDiagnostics()
+    private(set) var arrangement: [ArrangementWarning] = []
     private let queue = DispatchQueue(label: "WorkspaceMenu.diagnostics", qos: .utility)
     private var port: IONotificationPortRef?
     private var iterators: [io_iterator_t] = []
@@ -15,7 +16,13 @@ final class DiagnosticsMonitor {
 
     func start() {
         watchDevices()
+        checkDisplays()
         refresh()
+    }
+
+    // Called on launch and whenever the display arrangement changes.
+    func checkDisplays() {
+        arrangement = Arrangement.check(NSScreen.screens.map { Display(name: $0.localizedName, frame: $0.frame) })
     }
 
     func stop() {
