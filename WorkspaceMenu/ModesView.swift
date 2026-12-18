@@ -54,8 +54,8 @@ struct ModesView: View {
                 Toggle(tr("Turn off Stage Manager in tiling workspaces", "在平铺工作区关闭台前调度"), isOn: Binding(
                     get: { stage.enabled },
                     set: { stage.enabled = $0; modes.changed() }))
-                Text(tr("Stage Manager is one switch for the whole Mac. WorkspaceMenu turns it off while the focused workspace uses Automatic or On-Demand Tiling, and puts your own setting back in Native Floating and when it quits.",
-                        "台前调度是整台 Mac 共用的开关。焦点工作区为自动平铺或按需平铺时，WorkspaceMenu 会关闭它；切到原生浮动或退出时恢复你原来的设置。"))
+                Text(tr("Stage Manager is one switch for the whole Mac. WorkspaceMenu turns it off while any visible workspace uses Automatic or On-Demand Tiling, and puts your own setting back when all are Native Floating and when it quits.",
+                        "台前调度是整台 Mac 共用的开关。只要有可见的工作区为自动平铺或按需平铺，WorkspaceMenu 就会关闭它；全部为原生浮动或退出时恢复你原来的设置。"))
                     .foregroundStyle(.secondary).font(.caption).fixedSize(horizontal: false, vertical: true)
             }
             Picker(tr("On-demand layout", "按需平铺布局"),

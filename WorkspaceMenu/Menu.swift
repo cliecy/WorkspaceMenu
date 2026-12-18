@@ -930,7 +930,10 @@ final class MenuController: NSObject, NSApplicationDelegate {
         model.mode = stream.mode ?? "main"
         let focused = spaces.first(where: \.focus)?.name
         model.focusMode = engine.mode == .integrated ? focused.map { modes.settings.mode(for: $0) } : nil
-        if engine.mode == .integrated, let mode = model.focusMode { stageManager.update(tiling: mode != .native) }
+        if engine.mode == .integrated {
+            // Stage Manager is one switch for all displays, so any visible tiling workspace needs it off.
+            stageManager.update(tiling: spaces.contains { $0.visible && modes.settings.mode(for: $0.name) != .native })
+        }
         let rendered = StatusStrip(model)
         strip = rendered
         model.strip = rendered.image

@@ -24,11 +24,11 @@ final class SystemStageManager: StageManagerSwitch {
     }
 }
 
-/// Keeps Stage Manager out of tiling workspaces. Stage Manager shrinks and stacks windows, which fights
-/// both tiling modes, so it is turned off while the focused workspace tiles (Automatic or On-Demand) and the
-/// user's own setting comes back in Native Floating, when the feature is turned off and when WorkspaceMenu
-/// stops managing windows. The switch is only touched when the focused workspace changes between tiling
-/// and native, so turning Stage Manager on by hand in a tiling workspace is respected until the next change.
+/// Keeps Stage Manager out of tiling workspaces. Stage Manager shrinks and stacks windows, which fights both
+/// tiling modes, and it is one switch for all displays. So it is turned off while any visible workspace tiles
+/// (Automatic or On-Demand), and the user's own setting comes back when every visible workspace is Native
+/// Floating, when the feature is turned off and when WorkspaceMenu stops managing windows. The switch is only
+/// touched when that answer changes, so turning Stage Manager on by hand is respected until the next change.
 @MainActor
 final class StageManagerGuard {
     static let enabledKey = "workspaceMenu.stageManager.follow"
@@ -55,7 +55,7 @@ final class StageManagerGuard {
     /// True while Stage Manager is off because of WorkspaceMenu.
     var overriding: Bool { defaults.object(forKey: Self.restoreKey) != nil }
 
-    /// `tiling` is whether the focused workspace tiles, or nil when WorkspaceMenu manages no windows.
+    /// `tiling` is whether any visible workspace tiles, or nil when WorkspaceMenu manages no windows.
     func update(tiling: Bool?) {
         let tiling = enabled ? tiling : nil
         guard last != .some(tiling) else { return }

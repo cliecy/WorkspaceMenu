@@ -66,10 +66,10 @@ In **Automatic Tiling**, layout actions cycle the workspace's root container thr
 ## Stage Manager
 
 Stage Manager shrinks windows and stacks them in a strip, which fights both tiling modes, but it is one
-switch for the whole Mac. WorkspaceMenu therefore turns it off while the focused workspace uses Automatic
-or On-Demand Tiling and puts your own setting back when you focus a Native Floating workspace, when
+switch for the whole Mac. WorkspaceMenu therefore turns it off while any visible workspace, on any display, uses Automatic
+or On-Demand Tiling and puts your own setting back when every visible workspace is Native Floating, when
 AeroSpace is disabled and when WorkspaceMenu quits. The setting is remembered across a crash and restored
-on the next launch. It only changes when the focused workspace moves between tiling and Native Floating,
+on the next launch. It only changes when that answer changes,
 so turning Stage Manager on by hand in a tiling workspace stays that way until the next such change. If
 Stage Manager is already off, it is never turned on. Turn this off with **Turn off Stage Manager in tiling
 workspaces** on the Window modes page; your setting comes back at once.
@@ -134,9 +134,9 @@ These come from how AeroSpace works and cannot be bypassed reliably:
 
 ### 台前调度
 
-台前调度会缩小窗口并堆在侧边栏里，和两种平铺模式冲突，但它是整台 Mac 共用的一个开关。因此焦点工作区为自动平铺或
-按需平铺时，WorkspaceMenu 会关闭台前调度；切到原生浮动工作区、停用 AeroSpace 或退出 WorkspaceMenu 时，恢复你
-原来的设置。即使 WorkspaceMenu 崩溃，下次启动也会恢复。只有焦点在平铺与原生浮动之间切换时才会改动，所以你在平铺
+台前调度会缩小窗口并堆在侧边栏里，和两种平铺模式冲突，但它是整台 Mac 共用的一个开关。因此只要任一显示器上可见的工作区为自动平铺或
+按需平铺，WorkspaceMenu 就会关闭台前调度；所有可见工作区都是原生浮动时、停用 AeroSpace 或退出 WorkspaceMenu 时，恢复你
+原来的设置。即使 WorkspaceMenu 崩溃，下次启动也会恢复。只有这一判断结果变化时才会改动，所以你在平铺
 工作区里手动打开台前调度，会一直保持到下一次这样的切换。台前调度原本是关的，就永远不会被打开。在“窗口管理模式”页
 关闭 **在平铺工作区关闭台前调度** 即可停用，你的设置会立即恢复。
 
