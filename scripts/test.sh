@@ -8,6 +8,8 @@ xcrun swiftc -D TESTING -module-cache-path "$PWD/build/modules" \
     -import-objc-header WorkspaceMenu/Notify.h WorkspaceMenu/*.swift tests/main.swift \
     -o build/test-menu
 build/test-menu
+# The engine needs the Swift toolchain from .swift-version (see CONTRIBUTING.md)
+"${SWIFT_EXECUTABLE:-swift}" test --scratch-path build/swiftpm-test
 sh tests/handoff/check.sh
 
 python3 -B -m unittest discover -s tests -v

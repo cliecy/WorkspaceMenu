@@ -10,12 +10,12 @@ Run commands from the repository root. If your default `swift` points to another
 
 | Command | Result |
 | --- | --- |
-| `make test` | Run Swift tests with a mock CLI, isolated handoff checks, and Python tests. Lint Karabiner rules when `karabiner_cli` is available. |
+| `make test` | Run Swift tests with a mock CLI, the embedded engine's own test suite, isolated handoff checks, and Python tests. Lint Karabiner rules when `karabiner_cli` is available. |
 | `make build` | Compile the integrated app and its matching CLI for your Mac in `build/WorkspaceMenu.app`. |
 | `make run` | Build and launch a local copy. Quit an installed copy first. |
 | `make package` | Build for Apple silicon and Intel, verify both executables, and produce a universal ZIP and SHA-256 checksum under `build/`. |
 
-The build runs [bundle checks](scripts/check-app.sh) for signatures, the CLI, configuration parsing, and license files. The release scripts use ad hoc signing. They do not notarize, install, or publish the ZIP. Run `make build` as well as `make test` for changes to the embedded engine. The isolated tests compile without the full engine.
+The build runs [bundle checks](scripts/check-app.sh) for signatures, the CLI, configuration parsing, and license files. The release scripts use ad hoc signing. They do not notarize, install, or publish the ZIP. Run `make build` as well as `make test` for changes to the embedded engine. The menu tests compile without the full engine. The engine tests live in `Vendor/AeroSpace/Sources/AppBundleTests` and run with `swift test`, without Accessibility access or a running window manager.
 
 ## Check a change
 

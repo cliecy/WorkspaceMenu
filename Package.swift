@@ -46,6 +46,10 @@ let package = Package(
             name: "Cli", dependencies: ["Common", "Macros"],
             path: engine + "Cli", swiftSettings: options
         ),
+        .testTarget(
+            name: "AppBundleTests", dependencies: ["AppBundle", "Macros"],
+            path: engine + "AppBundleTests", swiftSettings: options
+        ),
         .target(name: "NotifyCompat", path: "Sources/NotifyCompat"),
         .executableTarget(
             name: "WorkspaceMenu", dependencies: ["AppBundle", "NotifyCompat"],
