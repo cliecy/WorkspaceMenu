@@ -112,6 +112,13 @@ extension MonitorInfo {
     }
 }
 
+/// Tests swap monitor layouts of the same size (one "Landscape" monitor for the one default monitor), which
+/// gcMonitors() does not notice, so their setup rebuilds the monitors from the current infos every time.
+@MainActor func rearrangeMonitorsForTests() {
+    check(isUnitTest)
+    rearrangeMonitors()
+}
+
 @MainActor func gcMonitors() {
     if pointToMonitor.count != globalUnsortedMonitorInfos.count {
         rearrangeMonitors()

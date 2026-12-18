@@ -11,7 +11,7 @@ struct AutoRootOrientationTest {
     init() {
         setUpWorkspacesForTests()
         unsafe testMonitorInfos = [landscape, portrait]
-        gcMonitors()
+        rearrangeMonitorsForTests()
         config.defaultRootContainerOrientation = .auto
     }
 

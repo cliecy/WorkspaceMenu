@@ -328,9 +328,11 @@ do {
         Task { @MainActor in
             await testModes()
             await testModeEdges()
+            await testModeGaps()
             testHotkeyEdges()
+            testHotkeyGaps()
             testStageManager()
-            print("PASS: window modes, layout math, custom layouts, shortcuts, hotkeys, edge cases and undo")
+            print("PASS: window modes, layout math, custom layouts, shortcuts, hotkeys, Stage Manager, edge cases and undo")
             exit(0)
         }
         dispatchMain()

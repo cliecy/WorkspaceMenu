@@ -46,7 +46,7 @@ struct SerializedGloballyTrait: SuiteTrait, TestTrait, TestScoping {
 @MainActor
 func setUpWorkspacesForTests() {
     unsafe testMonitorInfos = defaultTestMonitorInfos
-    gcMonitors() // Moves workspaces of monitors added by previous tests back to the main monitor
+    rearrangeMonitorsForTests() // Moves workspaces of monitors added by previous tests back to the main monitor
     config = defaultConfig
     configUrl = defaultConfigUrl
     config.enableNormalizationFlattenContainers = false // Make layout tests more predictable
@@ -72,6 +72,10 @@ func setUpWorkspacesForTests() {
     TestApp.shared.windows = []
 
     global_layoutForNextDetectedWindow = nil
+
+    // WorkspaceMenu window modes are global too: a mode left over from another suite would float windows here.
+    workspaceMenuSetWindowModes(default: .automatic, workspaces: [:], tiling: [:])
+    workspaceMenuActionHandler = nil
 }
 
 extension ParsedCmd {
