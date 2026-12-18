@@ -77,6 +77,8 @@ Right-click the menu bar item and open **Diagnostics** when a mouse button or ke
 - each mouse that no enabled device-specific mouse-button rule in `~/.config/karabiner/karabiner.json` matches. Its side buttons fall through to the generic fallback rule.
 - each mouse or keyboard Karabiner does not grab, such as a keyboard that also reports a pointer and has no `devices` entry. **Fix** backs up `karabiner.json` as `karabiner.json.bak-YYYYMMDD-HHMMSS`, then adds a `devices` entry with `"ignore": false`. Karabiner reloads the file on its own.
 
+AeroSpace hides windows just outside a bottom corner of their monitor, so every monitor needs a free bottom-left or bottom-right corner ([guide](https://nikitabobko.github.io/AeroSpace/guide#proper-monitor-arrangement)). WorkspaceMenu checks the arrangement on launch and whenever it changes. If a monitor has another monitor outside both bottom corners, the menu shows a warning naming it, with the smallest move that frees a corner.
+
 ## Quit or uninstall
 
 Right-click the strip and choose **Quit WorkspaceMenu**. This stops built-in tiling and brings managed windows back into view. In companion mode, AeroSpace keeps running. To uninstall, [undo optional shortcuts](examples/README.md#undo--恢复) and move the app to the Trash. Keep any shared AeroSpace configuration you still use.

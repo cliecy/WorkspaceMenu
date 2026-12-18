@@ -20,7 +20,7 @@ enum Density: String, CaseIterable {
 
 enum MenuAction {
     case select(String), toggle, reload, edit, launch, reconnect, about, quit, quitAeroSpace
-    case style(Density), width(Int), engine(EngineMode), grab(InputDevice)
+    case style(Density), width(Int), engine(EngineMode), grab(InputDevice), open(URL)
 }
 
 @MainActor

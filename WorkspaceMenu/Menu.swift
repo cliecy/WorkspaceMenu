@@ -322,6 +322,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidChangeScreenParameters(_ notification: Notification) {
+        diagnostics.checkDisplays()
         refresh()
     }
 
@@ -679,6 +680,8 @@ final class MenuController: NSObject, NSApplicationDelegate {
             render()
         case .grab(let device):
             if let message = diagnostics.grab(device) { feedback(message) }
+        case .open(let url):
+            NSWorkspace.shared.open(url)
         }
     }
 
@@ -762,6 +765,19 @@ final class MenuController: NSObject, NSApplicationDelegate {
                 let item = list.addItem(withTitle: row.title, action: nil, keyEquivalent: "")
                 item.image = NSImage(systemSymbolName: row.symbol, accessibilityDescription: nil)
             }
+        }
+        for warning in diagnostics.arrangement {
+            let details = NSMenu()
+            details.autoenablesItems = false
+            details.addItem(withTitle: warning.message, action: nil, keyEquivalent: "")
+            details.addItem(withTitle: warning.advice, action: nil, keyEquivalent: "")
+            add(tr("AeroSpace guide: proper monitor arrangement", "AeroSpace 指南：正确的显示器排列"),
+                "safari", .open(ArrangementWarning.guide), details)
+            let row = menu.addItem(
+                withTitle: tr("\(warning.display) has no free bottom corner", "\(warning.display) 没有空闲的底角"),
+                action: nil, keyEquivalent: "")
+            row.image = NSImage(systemSymbolName: "exclamationmark.triangle", accessibilityDescription: nil)
+            row.submenu = details
         }
         let issues = diagnostics.issueCount
         let title = issues == 0 ? tr("Diagnostics", "诊断") : tr("Diagnostics (\(issues) issues)", "诊断（\(issues) 个问题）")
