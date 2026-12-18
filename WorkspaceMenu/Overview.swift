@@ -19,8 +19,8 @@ enum Density: String, CaseIterable {
 }
 
 enum MenuAction {
-    case select(String), toggle, reload, edit, launch, reconnect, about, quit, quitAeroSpace
-    case style(Density), width(Int), engine(EngineMode)
+    case select(String), toggle, reload, edit, launch, reconnect, about, quit, quitAeroSpace, configure
+    case style(Density), width(Int), engine(EngineMode), grab(InputDevice), open(URL)
     case windowMode(ModeAction, workspace: String?), defaultMode(WindowMode), modeSettings
 }
 
@@ -82,6 +82,7 @@ final class OverviewModel: ObservableObject {
 
 final class OverviewPanel: NSPanel {
     override var canBecomeKey: Bool { true }
+    override func performClose(_ sender: Any?) { orderOut(sender) }
     override func cancelOperation(_ sender: Any?) { orderOut(sender) }
 
     @MainActor init(_ model: OverviewModel) {
@@ -237,6 +238,9 @@ struct Overview: View {
                       selected: model.settings) { model.settings = true; model.modesPage = false }
             NavButton(name: tr("Window modes", "窗口管理模式"), symbol: model.focusMode?.symbol ?? WindowMode.automatic.symbol,
                       selected: model.modesPage) { model.modesPage = true; model.settings = false }
+            NavButton(name: tr("Workspace settings", "工作区设置"), symbol: "slider.horizontal.3") {
+                model.perform(.configure)
+            }
             NavButton(name: tr("Open config", "打开配置文件"), symbol: "doc.text") { model.perform(.edit) }
             NavButton(name: tr("Reload config", "重新载入配置"), symbol: "arrow.clockwise") {
                 model.perform(.reload)

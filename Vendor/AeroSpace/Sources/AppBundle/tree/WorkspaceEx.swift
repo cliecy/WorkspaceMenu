@@ -8,14 +8,34 @@ extension Workspace {
                 let orientation: Orientation = switch config.defaultRootContainerOrientation {
                     case .horizontal: .h
                     case .vertical: .v
-                    case .auto: workspaceMonitorInfo.then { $0.width >= $0.height } ? .h : .v
+                    case .auto: workspaceMonitorInfo.autoRootOrientation
                 }
+                rootOrientationMonitorShape = config.defaultRootContainerOrientation == .auto ? orientation : nil
                 return TilingContainer(parent: self, adaptiveWeight: 1, orientation, config.defaultRootContainerLayout, index: INDEX_BIND_LAST)
             case 1:
                 return containers.singleOrNil().orDie()
             default:
                 die("Workspace must contain zero or one tiling container as its child")
         }
+    }
+
+    /// `default-root-container-orientation = 'auto'` decides the root orientation when the root is created.
+    /// When the workspace later lands on a monitor of the other shape (force-assignment change + config reload,
+    /// monitor rearrangement, move-workspace-to-monitor), align the root with the new shape.
+    ///
+    /// Only a change of monitor shape triggers the flip, so a manual root orientation change (e.g. `layout`)
+    /// survives as long as the workspace stays on monitors of the same shape.
+    /// Nested containers are left alone (opposite-orientation normalization, if enabled, still applies to them).
+    @MainActor func alignAutoRootOrientationWithMonitorShape() {
+        guard config.defaultRootContainerOrientation == .auto, let monitor = nodeMonitorInfo else {
+            rootOrientationMonitorShape = nil
+            return
+        }
+        let shape = monitor.autoRootOrientation
+        defer { rootOrientationMonitorShape = shape }
+        guard let previousShape = rootOrientationMonitorShape, previousShape != shape else { return }
+        guard let root = children.filterIsInstance(of: TilingContainer.self).singleOrNil() else { return }
+        root.changeOrientation(shape) // For the root container, it only changes the root itself
     }
 
     @MainActor
@@ -64,4 +84,9 @@ extension Workspace {
             .compactMap { $0.resolveMonitorInfo(sortedMonitors: sortedMonitors) }
             .first
     }
+}
+
+extension MonitorInfo {
+    /// The orientation `default-root-container-orientation = 'auto'` picks for this monitor
+    var autoRootOrientation: Orientation { width >= height ? .h : .v }
 }

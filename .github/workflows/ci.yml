@@ -15,14 +15,16 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.12'
-      - name: Test with Xcode
-        run: make test
       - name: Install the Swift toolchain from .swift-version
         run: |
           HOMEBREW_DISABLE_LOAD_FORMULA=1 brew update
           brew install swiftly
           swiftly init --skip-install --assume-yes --no-modify-profile
           swiftly install --assume-yes
+      - name: Test
+        run: |
+          export SWIFT_EXECUTABLE="$(swiftly use --print-location)/usr/bin/swift"
+          make test
       - name: Package universal app
         run: |
           toolchain="$(swiftly use --print-location)"

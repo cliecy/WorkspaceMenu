@@ -5,9 +5,11 @@ cd "$(dirname "$0")/.."
 plutil -lint WorkspaceMenu/Info.plist
 mkdir -p build/modules
 xcrun swiftc -D TESTING -module-cache-path "$PWD/build/modules" \
-    -import-objc-header WorkspaceMenu/Notify.h WorkspaceMenu/*.swift tests/ModeTests.swift tests/main.swift \
+    -import-objc-header WorkspaceMenu/Notify.h WorkspaceMenu/*.swift tests/*.swift \
     -o build/test-menu
 build/test-menu
+# The engine needs the Swift toolchain from .swift-version (see CONTRIBUTING.md)
+"${SWIFT_EXECUTABLE:-swift}" test --scratch-path build/swiftpm-test
 sh tests/handoff/check.sh
 
 python3 -B -m unittest discover -s tests -v

@@ -251,8 +251,16 @@ final class MenuController: NSObject, NSApplicationDelegate {
     private var strip: StatusStrip?
     private let engine = EngineSession()
     private let modes = WindowModeController()
+    private let diagnostics = DiagnosticsMonitor()
     private lazy var model = OverviewModel()
     private lazy var panel = OverviewPanel(model)
+    private lazy var settings: ConfigSettingsWindow = {
+        let settings = ConfigSettingsModel()
+        settings.client = { [weak self] in self?.subscription?.executableURL ?? self?.engine.client }
+        settings.running = { [weak self] in self?.spaces.map(\.name) ?? [] }
+        settings.reloaded = { [weak self] in self?.refresh() }
+        return ConfigSettingsWindow(settings)
+    }()
     private var visibility: NSKeyValueObservation?
     private var cachedConfig: URL?
     private var clearNotice: DispatchWorkItem?
@@ -302,13 +310,13 @@ final class MenuController: NSObject, NSApplicationDelegate {
         DistributedNotificationCenter.default().addObserver(
             self, selector: #selector(reportAvailability), name: .init("local.cliecy.WorkspaceMenu.query"),
             object: nil, suspensionBehavior: .deliverImmediately)
+        center.addObserver(
+            self, selector: #selector(rediagnose), name: NSWorkspace.didWakeNotification, object: nil)
+        diagnostics.start()
         signal(false)
         showStatus(tr("Connecting to AeroSpace…", "正在连接 AeroSpace…"))
         connect()
     }
-
-    /// A menu bar app keeps running when its overview, settings or message window closes.
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationWillTerminate(_ notification: Notification) {
         HotkeyCenter.shared.stop()
@@ -318,13 +326,19 @@ final class MenuController: NSObject, NSApplicationDelegate {
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         if registered { notify_cancel(token) }
         disconnect()
+        diagnostics.stop()
         if ready { signal(false) }
         engine.stop()
         signals.sync {}
     }
 
     func applicationDidChangeScreenParameters(_ notification: Notification) {
+        diagnostics.checkDisplays()
         refresh()
+    }
+
+    @objc private func rediagnose() {
+        diagnostics.refresh(after: 2)
     }
 
     @objc private func appChanged(_ notification: Notification) {
@@ -625,6 +639,11 @@ final class MenuController: NSObject, NSApplicationDelegate {
         }
     }
 
+    // The status item and the tiling session outlive every window.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
+    }
+
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         showOverview()
         return true
@@ -726,6 +745,9 @@ final class MenuController: NSObject, NSApplicationDelegate {
                 Task { @MainActor in self?.reconnect() }
             }
         case .reconnect: reconnect()
+        case .configure:
+            panel.orderOut(nil)
+            settings.present()
         case .about:
             NSApp.activate(ignoringOtherApps: true)
             NSApp.orderFrontStandardAboutPanel(options: [
@@ -739,7 +761,9 @@ final class MenuController: NSObject, NSApplicationDelegate {
             model.settings = false
             model.modesPage = true
             panel.makeKeyAndOrderFront(nil)
-        case .quit: NSApp.terminate(nil)
+        case .quit:
+            NSLog("WorkspaceMenu: explicit quit action")
+            NSApp.terminate(nil)
         case .quitAeroSpace:
             guard engine.mode == .companion else { return }
             let alert = NSAlert()
@@ -759,6 +783,10 @@ final class MenuController: NSObject, NSApplicationDelegate {
             model.width = width
             UserDefaults.standard.set(width, forKey: "width")
             render()
+        case .grab(let device):
+            if let message = diagnostics.grab(device) { feedback(message) }
+        case .open(let url):
+            NSWorkspace.shared.open(url)
         }
     }
 
@@ -821,6 +849,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
             }
             add(tr("Reconnect", "重新连接"), "arrow.triangle.2.circlepath", .reconnect)
         }
+        add(tr("Workspace settings…", "工作区设置…"), "slider.horizontal.3", .configure)
         if engine.mode == .integrated && ready {
             let list = NSMenu()
             let current = spaces.first(where: \.focus).map { modes.settings.mode(for: $0.name) } ?? modes.settings.defaultMode
@@ -831,6 +860,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
         }
         add(tr("Open config", "打开配置文件"), "doc.text", .edit)
         if ready { add(tr("Reload config", "重新载入配置"), "arrow.clockwise", .reload) }
+        addDiagnostics(to: menu, add: add)
         let appearance = NSMenu()
         menu.addItem(withTitle: tr("Menu bar", "菜单栏外观"), action: nil, keyEquivalent: "").submenu = appearance
         for style in Density.allCases {
@@ -843,6 +873,43 @@ final class MenuController: NSObject, NSApplicationDelegate {
         }
         add(tr("Quit WorkspaceMenu", "退出 WorkspaceMenu"), "xmark.circle", .quit)
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height), in: button)
+    }
+
+    private func addDiagnostics(to menu: NSMenu, add: (String, String, MenuAction, NSMenu?) -> Void) {
+        let mode = MouseMode.resolve(
+            karabiner: AeroSpace.karabiner() != nil, sync: MouseMode.syncRunning(),
+            aerospaceEnabled: ready && stream.enabled)
+        let list = NSMenu()
+        list.autoenablesItems = false
+        for row in diagnostics.rows(mouseMode: mode) {
+            if let action = row.action {
+                add(row.title, row.symbol, action, list)
+            } else {
+                let item = list.addItem(withTitle: row.title, action: nil, keyEquivalent: "")
+                item.image = NSImage(systemSymbolName: row.symbol, accessibilityDescription: nil)
+            }
+        }
+        for warning in diagnostics.arrangement {
+            let details = NSMenu()
+            details.autoenablesItems = false
+            details.addItem(withTitle: warning.message, action: nil, keyEquivalent: "")
+            details.addItem(withTitle: warning.advice, action: nil, keyEquivalent: "")
+            add(tr("AeroSpace guide: proper monitor arrangement", "AeroSpace 指南：正确的显示器排列"),
+                "safari", .open(ArrangementWarning.guide), details)
+            let row = menu.addItem(
+                withTitle: tr("\(warning.display) has no free bottom corner", "\(warning.display) 没有空闲的底角"),
+                action: nil, keyEquivalent: "")
+            row.image = NSImage(systemSymbolName: "exclamationmark.triangle", accessibilityDescription: nil)
+            row.submenu = details
+        }
+        let issues = diagnostics.issueCount
+        let title = issues == 0 ? tr("Diagnostics", "诊断") : tr("Diagnostics (\(issues) issues)", "诊断（\(issues) 个问题）")
+        let parent = menu.addItem(withTitle: title, action: nil, keyEquivalent: "")
+        parent.image = NSImage(systemSymbolName: issues == 0 ? "stethoscope" : "exclamationmark.triangle",
+                               accessibilityDescription: nil)
+        parent.submenu = list
+        // Results for the next opening, in case a device changed without a notification.
+        diagnostics.refresh()
     }
 
     // MARK: - Rendering
