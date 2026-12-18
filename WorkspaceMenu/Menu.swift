@@ -250,6 +250,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
     private var spaces: [Workspace] = []
     private var strip: StatusStrip?
     private let engine = EngineSession()
+    private let diagnostics = DiagnosticsMonitor()
     private lazy var model = OverviewModel()
     private lazy var panel = OverviewPanel(model)
     private var visibility: NSKeyValueObservation?
@@ -299,6 +300,9 @@ final class MenuController: NSObject, NSApplicationDelegate {
         DistributedNotificationCenter.default().addObserver(
             self, selector: #selector(reportAvailability), name: .init("local.cliecy.WorkspaceMenu.query"),
             object: nil, suspensionBehavior: .deliverImmediately)
+        center.addObserver(
+            self, selector: #selector(rediagnose), name: NSWorkspace.didWakeNotification, object: nil)
+        diagnostics.start()
         signal(false)
         showStatus(tr("Connecting to AeroSpace…", "正在连接 AeroSpace…"))
         connect()
@@ -311,6 +315,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         if registered { notify_cancel(token) }
         disconnect()
+        diagnostics.stop()
         if ready { signal(false) }
         engine.stop()
         signals.sync {}
@@ -318,6 +323,10 @@ final class MenuController: NSObject, NSApplicationDelegate {
 
     func applicationDidChangeScreenParameters(_ notification: Notification) {
         refresh()
+    }
+
+    @objc private func rediagnose() {
+        diagnostics.refresh(after: 2)
     }
 
     @objc private func appChanged(_ notification: Notification) {
@@ -668,6 +677,8 @@ final class MenuController: NSObject, NSApplicationDelegate {
             model.width = width
             UserDefaults.standard.set(width, forKey: "width")
             render()
+        case .grab(let device):
+            if let message = diagnostics.grab(device) { feedback(message) }
         }
     }
 
@@ -723,6 +734,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
         }
         add(tr("Open config", "打开配置文件"), "doc.text", .edit)
         if ready { add(tr("Reload config", "重新载入配置"), "arrow.clockwise", .reload) }
+        addDiagnostics(to: menu, add: add)
         let appearance = NSMenu()
         menu.addItem(withTitle: tr("Menu bar", "菜单栏外观"), action: nil, keyEquivalent: "").submenu = appearance
         for style in Density.allCases {
@@ -735,6 +747,30 @@ final class MenuController: NSObject, NSApplicationDelegate {
         }
         add(tr("Quit WorkspaceMenu", "退出 WorkspaceMenu"), "xmark.circle", .quit)
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height), in: button)
+    }
+
+    private func addDiagnostics(to menu: NSMenu, add: (String, String, MenuAction, NSMenu?) -> Void) {
+        let mode = MouseMode.resolve(
+            karabiner: AeroSpace.karabiner() != nil, sync: MouseMode.syncRunning(),
+            aerospaceEnabled: ready && stream.enabled)
+        let list = NSMenu()
+        list.autoenablesItems = false
+        for row in diagnostics.rows(mouseMode: mode) {
+            if let action = row.action {
+                add(row.title, row.symbol, action, list)
+            } else {
+                let item = list.addItem(withTitle: row.title, action: nil, keyEquivalent: "")
+                item.image = NSImage(systemSymbolName: row.symbol, accessibilityDescription: nil)
+            }
+        }
+        let issues = diagnostics.issueCount
+        let title = issues == 0 ? tr("Diagnostics", "诊断") : tr("Diagnostics (\(issues) issues)", "诊断（\(issues) 个问题）")
+        let parent = menu.addItem(withTitle: title, action: nil, keyEquivalent: "")
+        parent.image = NSImage(systemSymbolName: issues == 0 ? "stethoscope" : "exclamationmark.triangle",
+                               accessibilityDescription: nil)
+        parent.submenu = list
+        // Results for the next opening, in case a device changed without a notification.
+        diagnostics.refresh()
     }
 
     // MARK: - Rendering

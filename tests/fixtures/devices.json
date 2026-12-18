@@ -1,0 +1,14 @@
+[
+    { "device_identifiers": { "is_keyboard": true }, "is_apple": true, "is_built_in_keyboard": true, "product": "Apple Internal Keyboard / Trackpad" },
+    { "device_identifiers": { "is_pointing_device": true }, "is_apple": true, "is_built_in_pointing_device": true, "product": "Apple Internal Keyboard / Trackpad" },
+    { "device_identifiers": { "is_consumer": true }, "is_apple": true, "product": "Headset" },
+    { "device_identifiers": { "is_keyboard": true, "is_virtual_device": true, "product_id": 591, "vendor_id": 1452 }, "product": "Karabiner DriverKit VirtualHIDKeyboard 1.8.0" },
+    { "device_identifiers": { "is_keyboard": true, "is_pointing_device": true, "product_id": 62771, "vendor_id": 13652 }, "manufacturer": "Manufacturer Name", "product": "LT95PRO-BT1" },
+    { "device_identifiers": { "is_keyboard": true, "product_id": 16433, "vendor_id": 14391 }, "product": "MCHOSE A7 V3 Pro", "location_id": 1114112 },
+    { "device_identifiers": { "is_pointing_device": true, "product_id": 16433, "vendor_id": 14391 }, "product": "MCHOSE A7 V3 Pro", "location_id": 1114112 },
+    { "device_identifiers": { "is_keyboard": true, "is_pointing_device": true, "product_id": 16424, "vendor_id": 14391 }, "product": "MCHOSE A7 V3 Pro" },
+    { "device_identifiers": { "is_pointing_device": true, "product_id": 62891, "vendor_id": 13652 }, "product": "MpandaMouse PRO" },
+    { "device_identifiers": { "is_pointing_device": true, "product_id": 50000, "vendor_id": 1133 }, "product": "" , "manufacturer": "Logitech" },
+    { "device_identifiers": { "is_pointing_device": true, "product_id": 613, "vendor_id": 76 }, "is_apple": true, "product": "Magic Trackpad" },
+    { "device_identifiers": { "is_keyboard": true, "product_id": 41169, "vendor_id": 1241 }, "product": "Varmilo Keyboard" }
+]
