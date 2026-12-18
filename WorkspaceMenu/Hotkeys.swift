@@ -82,6 +82,17 @@ struct Shortcut: Codable, Hashable, Sendable {
 final class HotkeyCenter {
     static let shared = HotkeyCenter()
     static let preference = "workspaceMenu.shortcuts"
+    static let defaultsSeededKey = "workspaceMenu.shortcuts.defaultsSeeded"
+
+    /// Default shortcuts for layout & window-behaviour actions (⌃⌥ chord avoids AeroSpace's ⌥ bindings
+    /// and standard macOS text-editing shortcuts). Never overwrites existing user or config bindings.
+    static let defaultShortcuts: [String: Shortcut] = [
+        ModeAction.nextLayout.key: Shortcut(keyCode: UInt32(kVK_ANSI_RightBracket), modifiers: [.control, .option]),
+        ModeAction.previousLayout.key: Shortcut(keyCode: UInt32(kVK_ANSI_LeftBracket), modifiers: [.control, .option]),
+        ModeAction.applyLayout(nil).key: Shortcut(keyCode: UInt32(kVK_ANSI_Backslash), modifiers: [.control, .option]),
+        ModeAction.undoLayout.key: Shortcut(keyCode: UInt32(kVK_ANSI_Z), modifiers: [.control, .option]),
+        ModeAction.toggleAutomaticOnDemand.key: Shortcut(keyCode: UInt32(kVK_ANSI_M), modifiers: [.control, .option]),
+    ]
 
     var fire: (String) -> Void = { _ in }
     /// Key combinations the window manager configuration binds. They keep priority over these shortcuts.
@@ -160,6 +171,35 @@ final class HotkeyCenter {
         guard resume != active else { return }
         active = resume
         if resume { registerAll() } else { unregisterAll() }
+    }
+
+    /// Seeds default layout and behaviour shortcuts once for a fresh user (or after upgrading from a version
+    /// without defaults). Respects existing user shortcuts and any keys bound in aerospace.toml.
+    @discardableResult
+    func seedDefaultsIfNeeded() -> Int {
+        guard !defaults.bool(forKey: Self.defaultsSeededKey) else { return 0 }
+        defaults.set(true, forKey: Self.defaultsSeededKey)
+        return applyDefaults(overwriteExisting: false)
+    }
+
+    /// Assigns the built-in default shortcuts for layout & behaviour actions where free from config bindings.
+    @discardableResult
+    func applyDefaults(overwriteExisting: Bool = true) -> Int {
+        let taken = Set(reserved())
+        var added = 0
+        for (action, shortcut) in Self.defaultShortcuts.sorted(by: { $0.key < $1.key }) {
+            if !overwriteExisting, shortcuts[action] != nil { continue }
+            if taken.contains(shortcut) { continue }
+            if let existingOwner = owner(of: shortcut), existingOwner != action { continue }
+            if shortcuts[action] == shortcut { continue }
+            shortcuts[action] = shortcut
+            added += 1
+        }
+        if added > 0 {
+            if let data = try? JSONEncoder().encode(shortcuts) { defaults.set(data, forKey: Self.preference) }
+            if active { registerAll() }
+        }
+        return added
     }
 
     /// Stores a shortcut, or removes it with nil. Returns false if registration failed.

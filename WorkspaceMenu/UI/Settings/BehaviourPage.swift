@@ -12,7 +12,7 @@ struct BehaviourPage: View, SettingsPageInfo {
     static var symbol: String { Page.behaviour.symbol }
     static var searchKeywords: [String] {
         ["gap", "间距", "spacing", "accordion", "focus", "手风琴", "聚焦", "manual", "手动", "auto", "tile", "tiling",
-         "default", "layout", "orientation", "自动", "平铺", "默认", "布局", "方向"]
+         "default", "layout", "orientation", "snap", "drag", "自动", "平铺", "默认", "布局", "方向", "吸附", "拖动"]
     }
 
     var body: some View {
@@ -83,6 +83,15 @@ struct BehaviourPage: View, SettingsPageInfo {
                 Text(tr("Workspaces that use Arrange by layout and haven't picked a layout use this one.",
                         "使用按布局排列且没有单独选择布局的工作区都使用此布局。"))
                     .dsCaption().fixedSize(horizontal: false, vertical: true)
+                DSDivider()
+                DSToggleRow(title: tr("Snap windows while dragging", "拖动窗口时自动吸附"),
+                            caption: tr("Drag a window to a screen edge to snap into the workspace's layout, or hold ⌥ while dragging to pick any slot.",
+                                        "将窗口拖到屏幕边缘即可吸附到本工作区的布局槽位，拖动时按住 ⌥ 可选任意布局槽位。"),
+                            isOn: Binding(get: { model.modes?.settings.dragSnap ?? true }, set: { model.setDragSnap($0) }))
+                DSToggleRow(title: tr("Auto-snap new windows to layout", "新窗口自动按布局吸附"),
+                            caption: tr("When a new window opens in an Arrange by layout workspace, snap it into that workspace's layout automatically. You can still move windows freely afterwards.",
+                                        "在按布局排列的工作区打开新窗口时，自动按该工作区设定的布局吸附就位；之后仍可自由拖动调整。"),
+                            isOn: Binding(get: { model.modes?.settings.autoSnap ?? true }, set: { model.setDefaultAutoSnap($0) }))
             }
             .settingsDisabled(model.builtInLockReason)
         }

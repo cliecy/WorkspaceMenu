@@ -199,6 +199,9 @@ struct InspectorView: View {
                 }
                 Text(hoveredLayout ?? (live ? L.clickLayoutToArrange : L.usedWhenYouGo))
                     .dsCaption().fixedSize(horizontal: false, vertical: true)
+                DSToggleRow(title: tr("Auto-snap new windows", "新窗口自动按布局吸附"),
+                            isOn: Binding(get: { modes?.settings.autoSnap(for: workspace) ?? true },
+                                          set: { model.setAutoSnap($0, for: workspace) }))
             case .native:
                 Text(L.manualNeverArranged).dsCaption().fixedSize(horizontal: false, vertical: true)
             }

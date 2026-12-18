@@ -100,17 +100,48 @@ struct WindowModeLayoutTest {
         assertTrue(window.isFloating)
     }
 
-    @Test func layoutFloatingTilingToggleFailsInOnDemand() async {
+    @Test func layoutFloatingTilingToggleExcludesAndIncludesInOnDemand() async {
         let ws = Workspace.get(byName: name)
         setMode(.onDemand, ws.name)
         let window = TestWindow.new(id: 1, parent: ws.floatingWindowsContainer)
         assertTrue(window.focusWindow())
 
-        let result = await run("layout floating tiling")
-        assertEquals(result.exitCode.rawValue, BinaryExitCode.fail.rawValue) // AeroSpace command failures exit with 2
-        assertEquals(result.stderr, ["Workspace '\(ws.name)' uses on-demand window management. Switch it to automatic tiling to tile windows"])
+        // First toggle excludes the focused window from Arrange-by-layout
+        let first = await run("layout floating tiling")
+        assertEquals(first.exitCode.rawValue, 0)
         assertTrue(window.isFloating)
         assertEquals(ws.rootTilingContainer.children.count, 0)
+        assertEquals(await workspaceMenuFocusedWindowState().state, .excluded)
+
+        // Second toggle includes it again
+        let second = await run("layout floating tiling")
+        assertEquals(second.exitCode.rawValue, 0)
+        assertEquals(await workspaceMenuFocusedWindowState().state, .arranged)
+    }
+
+    @Test func layoutTilingKeysCycleLayoutsInOnDemand() async {
+        let ws = Workspace.get(byName: name)
+        setMode(.onDemand, ws.name)
+        let window = TestWindow.new(id: 1, parent: ws.floatingWindowsContainer)
+        assertTrue(window.focusWindow())
+
+        var calls: [(String, String, String)] = []
+        workspaceMenuActionHandler = { cmd, act, workspace in
+            calls.append((cmd, act, workspace))
+            return (true, "ok")
+        }
+        defer { workspaceMenuActionHandler = nil }
+
+        assertEquals((await run("layout tiles accordion")).exitCode.rawValue, 0)
+        assertEquals((await run("layout horizontal vertical")).exitCode.rawValue, 0)
+        assertEquals((await run("layout floating tiling")).exitCode.rawValue, 0)
+        assertEquals(calls.count, 3)
+        assertEquals(calls[0].0, "arrange")
+        assertEquals(calls[0].1, "next")
+        assertEquals(calls[1].0, "arrange")
+        assertEquals(calls[1].1, "prev")
+        assertEquals(calls[2].0, "window-mode")
+        assertEquals(calls[2].1, "toggle-floating")
     }
 
     @Test func layoutTilingOnRootWindowInOnDemandIsNoop() async {
@@ -477,5 +508,40 @@ struct WindowModeLayoutTest {
         assertNotEquals(workspaceMenuFocusedWorkspace(), ws.name)
         assertTrue(ws.focusWorkspace())
         assertEquals(workspaceMenuFocusedWorkspace(), ws.name)
+    }
+
+    @Test func onDemandWindowAddedFiresOnlyForNewArrangeableWindows() async throws {
+        let ws = Workspace.get(byName: name)
+        setMode(.onDemand, ws.name)
+        assertTrue(ws.focusWorkspace())
+        assertTrue(ws.isVisible)
+
+        var notified: [String] = []
+        workspaceMenuOnDemandWindowAdded = { notified.append($0) }
+        defer { workspaceMenuOnDemandWindowAdded = nil }
+
+        // First window already present on first pass seeds tracking without triggering auto-snap.
+        _ = LayoutTestFrameWindow(id: 1, parent: ws.floatingWindowsContainer, rect: rect(0, 0, 400, 300))
+        try await enforceWorkspaceWindowModes()
+        assertEquals(notified, [])
+
+        // Same windows again: no notification.
+        try await enforceWorkspaceWindowModes()
+        assertEquals(notified, [])
+
+        // A newly opened dialog or pinned window does not trigger auto-snap.
+        _ = LayoutTestFrameWindow(id: 2, parent: ws.floatingWindowsContainer, rect: rect(50, 50, 200, 150))
+        recordNewWindowOrigin(2, .dialog)
+        _ = LayoutTestFrameWindow(id: 3, parent: ws.floatingWindowsContainer, rect: rect(80, 80, 200, 150))
+        recordExplicitFloating(3)
+        cacheClosedWindowIfNeeded()
+        try await enforceWorkspaceWindowModes()
+        assertEquals(notified, [])
+
+        // A new normal arrangeable window DOES trigger auto-snap.
+        _ = LayoutTestFrameWindow(id: 4, parent: ws.floatingWindowsContainer, rect: rect(120, 120, 400, 300))
+        cacheClosedWindowIfNeeded()
+        try await enforceWorkspaceWindowModes()
+        assertEquals(notified, [ws.name])
     }
 }

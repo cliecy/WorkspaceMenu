@@ -514,6 +514,31 @@ final class MenuBarStripHost {
     private var held: (screens: String, level: Int)?
     private var tooltips: [NSString] = []
     private var occlusionCheck: DispatchWorkItem?
+    private var lastRenderKey: RenderKey?
+
+    private struct RenderKey: Equatable {
+        struct SpaceKey: Equatable {
+            var name: String
+            var state: WorkspacePill.State
+            var apps: [String]
+            var tooltip: String
+            var iconCount: Int
+        }
+        struct GroupKey: Equatable {
+            var display: String
+            var glyph: String
+            var spaces: [SpaceKey]
+        }
+        var logo: StripContent.Logo
+        var status: String
+        var keyMode: String?
+        var groups: [GroupKey]
+        var tag: WindowMode?
+        var density: Density
+        var showEmpty: Bool
+        var level: Int
+        var dark: Bool
+    }
 
     init(model: AppModel) {
         self.model = model
@@ -529,6 +554,25 @@ final class MenuBarStripHost {
         var level = MenuBarStrip.level(budget: budget, current: self.level) { MenuBarStrip.measure(content, level: $0) }
         if let held, held.screens == Self.screenKey { level = max(level, held.level) }
         self.level = level
+        let dark = button.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let key = RenderKey(
+            logo: content.logo,
+            status: content.status,
+            keyMode: content.keyMode,
+            groups: content.groups.map { group in
+                RenderKey.GroupKey(display: group.display, glyph: group.glyph, spaces: group.spaces.map {
+                    RenderKey.SpaceKey(name: $0.name, state: $0.state, apps: $0.apps, tooltip: $0.tooltip,
+                                       iconCount: $0.icons.count)
+                })
+            },
+            tag: content.tag,
+            density: content.density,
+            showEmpty: content.showEmpty,
+            level: level,
+            dark: dark
+        )
+        if key == lastRenderKey, strip != nil { return }
+        lastRenderKey = key
         let strip = MenuBarStrip(content: content, appearance: button.effectiveAppearance, level: level)
         self.strip = strip
         button.title = ""
@@ -566,10 +610,33 @@ final class MenuBarStripHost {
         return strip.targets.first { $0.0.minX - 2 <= x && x < $0.0.maxX + 2 }?.1
     }
 
+    /// Resolves the click location in button coordinates. On macOS 27, MenuBarAgent delivers status-item
+    /// clicks via a synthetic one-shot event whose locationInWindow sits at the button's midpoint rather than
+    /// the real pointer position. Prefer NSEvent.mouseLocation whenever it falls inside the button's screen
+    /// rect, and fall back to event.locationInWindow for replicant windows or synthetic test events.
+    static func clickPoint(eventLocation: NSPoint, mouseLocation: NSPoint, buttonScreenRect: NSRect?,
+                           convertEvent: (NSPoint) -> NSPoint, convertScreen: (NSPoint) -> NSPoint) -> NSPoint {
+        if let rect = buttonScreenRect, rect.width > 0, rect.height > 0,
+           rect.insetBy(dx: -4, dy: -4).contains(mouseLocation) {
+            return convertScreen(mouseLocation)
+        }
+        return convertEvent(eventLocation)
+    }
+
     /// What the current click on the button does.
     func click(_ event: NSEvent, in button: NSStatusBarButton) -> StripClick {
         let secondary = event.type == .rightMouseUp || event.type == .rightMouseDown || event.modifierFlags.contains(.control)
-        let point = button.convert(event.locationInWindow, from: nil)
+        let screenRect = button.window.map { $0.convertToScreen(button.convert(button.bounds, to: nil)) }
+        let point = Self.clickPoint(
+            eventLocation: event.locationInWindow,
+            mouseLocation: NSEvent.mouseLocation,
+            buttonScreenRect: screenRect,
+            convertEvent: { button.convert($0, from: nil) },
+            convertScreen: { mouse in
+                guard let window = button.window else { return button.convert(event.locationInWindow, from: nil) }
+                return button.convert(window.convertPoint(fromScreen: mouse), from: nil)
+            }
+        )
         return MenuBarStrip.click(target(at: point, in: button), secondary: secondary, numberClick: model.numberClick)
     }
 

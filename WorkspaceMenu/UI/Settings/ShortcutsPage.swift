@@ -25,7 +25,7 @@ struct ShortcutsPage: View, SettingsPageInfo {
             workspacesCard
             if model.integrated {
                 group(L.windowBehaviour, Self.behaviourActions)
-                group(L.layout, Self.layoutActions)
+                layoutGroup
                 group(tr("Windows", "窗口"), [.toggleFloating])
             } else {
                 DSBanner(status: .info,
@@ -60,6 +60,22 @@ struct ShortcutsPage: View, SettingsPageInfo {
         DSCard(header: title, badge: .app) {
             VStack(alignment: .leading, spacing: DS.Space.xs) {
                 ForEach(actions, id: \.key) { action in row(action.title, key: action.key) }
+            }
+        }
+    }
+
+    private var layoutGroup: some View {
+        DSCard(header: L.layout, badge: .app) {
+            DSButton(tr("Restore defaults", "恢复默认")) { model.restoreDefaultLayoutShortcuts() }
+                .help(tr("Sets default shortcuts for layouts and mode toggle (⌃⌥[, ⌃⌥], ⌃⌥\\, ⌃⌥Z, ⌃⌥M) where free.",
+                         "恢复布局与模式切换的默认快捷键（⌃⌥[、⌃⌥]、⌃⌥\\、⌃⌥Z、⌃⌥M），自动避开配置文件已占用按键。"))
+        } content: {
+            VStack(alignment: .leading, spacing: DS.Space.xs) {
+                ForEach(Self.layoutActions, id: \.key) { action in row(action.title, key: action.key) }
+                Text(tr("Your config's tiling layout keys (such as layout tiles/horizontal and layout floating tiling) also cycle layouts and toggle window arrangement in Arrange by layout.",
+                        "配置文件中的平铺布局键（如 layout tiles/horizontal 与 layout floating tiling）在按布局排列工作区中也会直接切换布局和排除窗口。"))
+                    .dsCaption().fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, DS.Space.xs)
             }
         }
     }

@@ -57,16 +57,22 @@ struct WorkspacePreference: Codable, Equatable, Sendable {
     var layout: String?
     /// Preferred automatic root layout, such as h_tiles.
     var tiling: String?
+    /// nil follows the global autoSnap default for Arrange by layout workspaces.
+    var autoSnap: Bool? = nil
 
-    var isEmpty: Bool { mode == nil && layout == nil && tiling == nil }
+    var isEmpty: Bool { mode == nil && layout == nil && tiling == nil && autoSnap == nil }
 
-    enum CodingKeys: String, CodingKey { case mode, layout, tiling }
+    enum CodingKeys: String, CodingKey { case mode, layout, tiling, autoSnap }
 }
 
 struct WindowModeSettings: Codable, Equatable, Sendable {
     var defaultMode: WindowMode = .automatic
     var defaultLayout: String = LayoutSpec.builtIn[0].id
     var workspaces: [String: WorkspacePreference] = [:]
+    /// Moom-style edge / slot snap while dragging windows in Arrange by layout workspaces.
+    var dragSnap: Bool = true
+    /// Automatically arrange new windows into the workspace's chosen layout in Arrange by layout workspaces.
+    var autoSnap: Bool = true
 
     static let key = "workspaceMenu.windowModes"
 
@@ -77,6 +83,8 @@ struct WindowModeSettings: Codable, Equatable, Sendable {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         defaultMode = (try? values.decodeIfPresent(WindowMode.self, forKey: .defaultMode)) ?? .automatic
         defaultLayout = (try? values.decodeIfPresent(String.self, forKey: .defaultLayout)) ?? LayoutSpec.builtIn[0].id
+        dragSnap = (try? values.decodeIfPresent(Bool.self, forKey: .dragSnap)) ?? true
+        autoSnap = (try? values.decodeIfPresent(Bool.self, forKey: .autoSnap)) ?? true
         let stored = (try? values.decodeIfPresent([String: LenientPreference].self, forKey: .workspaces)) ?? [:]
         workspaces = stored.compactMapValues { $0.value.isEmpty ? nil : $0.value }
     }
@@ -89,13 +97,15 @@ struct WindowModeSettings: Codable, Equatable, Sendable {
             value = WorkspacePreference(
                 mode: try? values.decodeIfPresent(WindowMode.self, forKey: .mode),
                 layout: try? values.decodeIfPresent(String.self, forKey: .layout),
-                tiling: try? values.decodeIfPresent(String.self, forKey: .tiling))
+                tiling: try? values.decodeIfPresent(String.self, forKey: .tiling),
+                autoSnap: try? values.decodeIfPresent(Bool.self, forKey: .autoSnap))
         }
     }
 
     func mode(for workspace: String) -> WindowMode { workspaces[workspace]?.mode ?? defaultMode }
     func layout(for workspace: String) -> String { workspaces[workspace]?.layout ?? defaultLayout }
     func tiling(for workspace: String) -> String? { workspaces[workspace]?.tiling }
+    func autoSnap(for workspace: String) -> Bool { workspaces[workspace]?.autoSnap ?? autoSnap }
     var overrides: [String: WindowMode] { workspaces.compactMapValues(\.mode) }
 
     mutating func update(_ workspace: String, _ change: (inout WorkspacePreference) -> Void) {
@@ -658,6 +668,9 @@ final class WindowModeController {
     var changed: () -> Void = {}
     /// Shows the result of an action that did not come from WorkspaceMenu's own UI, such as a CLI binding.
     var announce: (Outcome) -> Void = { _ in }
+    /// Returns true while the user is actively drag-snapping a window, so auto-snap stays out of the way.
+    var suppressAutoSnap: () -> Bool = { false }
+    private var autoSnapWork: [String: DispatchWorkItem] = [:]
     private var undo: [String: [UndoEntry]] = [:]
     /// Counts every undo step ever recorded, so a caller can tell whether an action added one.
     private var undoSteps = 0
@@ -722,6 +735,72 @@ final class WindowModeController {
     func setPreferredTiling(_ layout: String?, for workspace: String) {
         settings.update(workspace) { $0.tiling = layout }
         commit()
+    }
+
+    func setDragSnap(_ on: Bool) {
+        settings.dragSnap = on
+        settings.save(defaults)
+        changed()
+    }
+
+    func setDefaultAutoSnap(_ on: Bool) {
+        settings.autoSnap = on
+        settings.save(defaults)
+        changed()
+    }
+
+    func setAutoSnap(_ on: Bool?, for workspace: String) {
+        settings.update(workspace) { $0.autoSnap = on }
+        settings.save(defaults)
+        changed()
+    }
+
+    /// Snaps a single floating window to a target frame (used by drag-to-snap) and records Undo.
+    func snapWindow(id: UInt64, to frame: CGRect, label: String, workspace: String, previousFrame: CGRect) async -> Outcome {
+        guard let engine else {
+            return Outcome(ok: false, message: Self.needsBuiltIn, symbol: "exclamationmark.triangle")
+        }
+        let steps = undoSteps
+        var moved = 0
+        let result = await engine.session(hotkey: false) {
+            moved = engine.setFrames([id: frame], workspace: workspace)
+            if moved > 0 {
+                self.push(.frames([id: previousFrame], layout: self.settings.workspaces[workspace]?.layout), workspace)
+                // Invalidate cached arrangement so a later Arrange now respects the newly snapped position.
+                self.arranged.removeValue(forKey: workspace)
+            }
+            return (moved > 0, label)
+        }
+        guard let result else {
+            return Outcome(ok: false, message: tr("Tiling is paused or still starting.", "平铺已暂停或仍在启动。"),
+                           symbol: "pause.circle")
+        }
+        return Outcome(ok: result.ok, message: result.ok ? tr("Snapped · \(label)", "已吸附 · \(label)") : label,
+                       symbol: "rectangle.3.group", recordedUndo: undoSteps != steps)
+    }
+
+    /// Schedules an automatic layout snap shortly after a new arrangeable window appears in an
+    /// Arrange-by-layout workspace. Coalesced so multi-window app launches settle in one pass.
+    func scheduleAutoSnap(workspace: String, delay: TimeInterval = 0.15) {
+        guard settings.mode(for: workspace) == .onDemand, settings.autoSnap(for: workspace), !suppressAutoSnap() else { return }
+        autoSnapWork[workspace]?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.autoSnapWork.removeValue(forKey: workspace)
+                guard self.settings.mode(for: workspace) == .onDemand,
+                      self.settings.autoSnap(for: workspace),
+                      !self.suppressAutoSnap() else { return }
+                let outcome = await self.trigger(.applyLayout(nil), workspace: workspace)
+                if outcome.ok, outcome.recordedUndo {
+                    self.announce(Outcome(ok: true,
+                                          message: tr("Snapped to \(outcome.message)", "已按\(outcome.message)自动吸附"),
+                                          symbol: outcome.symbol, recordedUndo: true))
+                }
+            }
+        }
+        autoSnapWork[workspace] = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     func forget(_ workspace: String) {

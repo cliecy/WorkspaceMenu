@@ -16,6 +16,31 @@ struct LayoutCommand: Command {
         }
         guard let target = args.resolveTargetOrReportError(env, io) else { return .fail }
 
+        // WorkspaceMenu: share familiar tiling bindings in Arrange-by-layout workspaces so users don't
+        // need a second muscle memory for `layout floating tiling` (e.g. ⌥T) or layout/orientation toggles
+        // (e.g. ⌥/, ⌥\, ⌥,). Single-target `layout tiling` / `layout floating` rules and `--root` keep
+        // their strict semantics.
+        if !args.root, target.workspace.windowMode == .onDemand {
+            let requested = args.toggleBetween.val
+            if requested.contains(.floating) && requested.contains(.tiling) {
+                if let handler = workspaceMenuActionHandler {
+                    let result = await handler("window-mode", "toggle-floating", target.workspace.name)
+                    return result.ok ? .succ : .fail(io.err(result.message))
+                }
+                switch await workspaceMenuToggleFocusedFloating() {
+                    case .excluded, .included: return .succ
+                    case .noWindow: return .fail(io.err(noWindowIsFocused))
+                    default: return .fail(io.err("This window can't be arranged"))
+                }
+            }
+            if !requested.contains(.floating), !requested.contains(.tiling), let handler = workspaceMenuActionHandler {
+                let hasTiles = requested.contains(.tiles) || requested.contains(.h_tiles) || requested.contains(.v_tiles)
+                let action = hasTiles ? "next" : "prev"
+                let result = await handler("arrange", action, target.workspace.name)
+                return result.ok ? .succ : .fail(io.err(result.message))
+            }
+        }
+
         let node: ConventionalWindowParentCases
         switch args.root ? nil : target.windowOrNil {
             case let window?:

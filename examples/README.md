@@ -1,8 +1,8 @@
 # Optional shortcuts and mouse buttons · 可选快捷键与鼠标侧键
 
-[WorkspaceMenu 0.5.0](../README.md) ([Getting Started](../docs/getting-started.md)) tiles windows without these helpers. Use only the shortcuts you want. The [full example](aerospace.toml) includes placeholder displays, app launch commands, and a startup entry for a separate AeroSpace installation. Review scripts before running them.
+[WorkspaceMenu 0.6.0](../README.md) ([Getting Started](../docs/getting-started.md)) tiles windows without these helpers. Use only the shortcuts you want. The [full example](aerospace.toml) includes placeholder displays, app launch commands, and a startup entry for a separate AeroSpace installation. Review scripts before running them.
 
-[WorkspaceMenu 0.5.0](../README.zh-CN.md)（[新手引导](../docs/getting-started.zh-CN.md)）自带平铺功能，以下操作均为可选项。[完整示例](aerospace.toml) 包含显示器占位名称、应用启动命令和独立版 AeroSpace 的启动条目。请按需合并，先检查脚本再使用。
+[WorkspaceMenu 0.6.0](../README.zh-CN.md)（[新手引导](../docs/getting-started.zh-CN.md)）自带平铺功能，以下操作均为可选项。[完整示例](aerospace.toml) 包含显示器占位名称、应用启动命令和独立版 AeroSpace 的启动条目。请按需合并，先检查脚本再使用。
 
 ## 1. Copy the helpers · 复制辅助文件
 

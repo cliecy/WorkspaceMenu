@@ -554,6 +554,37 @@ final class AppModel: ObservableObject {
                       undo: { [weak self] in self?.modes?.setDefaultLayout(previous) })
     }
 
+    func setDragSnap(_ on: Bool) {
+        guard let modes else { return needsBuiltIn() }
+        let previous = modes.settings.dragSnap
+        guard previous != on else { return }
+        modes.setDragSnap(on)
+        feedback.post(L.settingNow(tr("Snap windows while dragging", "拖动窗口时自动吸附"), L.onOff(on)),
+                      symbol: "rectangle.3.group", kind: .success,
+                      undo: { [weak self] in self?.modes?.setDragSnap(previous) })
+    }
+
+    func setDefaultAutoSnap(_ on: Bool) {
+        guard let modes else { return needsBuiltIn() }
+        let previous = modes.settings.autoSnap
+        guard previous != on else { return }
+        modes.setDefaultAutoSnap(on)
+        feedback.post(L.settingNow(tr("Auto-snap new windows to layout", "新窗口自动按布局吸附"), L.onOff(on)),
+                      symbol: "rectangle.3.group", kind: .success,
+                      undo: { [weak self] in self?.modes?.setDefaultAutoSnap(previous) })
+    }
+
+    func setAutoSnap(_ on: Bool, for workspace: String) {
+        guard let modes else { return needsBuiltIn() }
+        let previous = modes.settings.workspaces[workspace]?.autoSnap
+        let current = modes.settings.autoSnap(for: workspace)
+        guard current != on else { return }
+        modes.setAutoSnap(on, for: workspace)
+        feedback.post(L.settingNow(tr("Workspace \(workspace) auto-snap", "工作区 \(workspace) 自动吸附"), L.onOff(on)),
+                      symbol: "rectangle.3.group", kind: .success,
+                      undo: { [weak self] in self?.modes?.setAutoSnap(previous, for: workspace) })
+    }
+
     /// Clears a workspace's behaviour, layouts and display pins. Undo restores both.
     func reset(_ workspace: String) {
         let preference = modes?.settings.workspaces[workspace]
@@ -971,6 +1002,22 @@ final class AppModel: ObservableObject {
         if count == 0 {
             feedback.post(L.noFreeShortcuts, symbol: "keyboard", kind: .info)
         } else {
+            feedback.post(L.shortcutsFilled(count), symbol: "keyboard", kind: .success, undo: restoreShortcuts(previous))
+        }
+        return count
+    }
+
+    /// Restores the default layout and behaviour shortcuts (⌃⌥[, ⌃⌥], ⌃⌥\, ⌃⌥Z, ⌃⌥M) where free from
+    /// config bindings, with Undo.
+    @discardableResult
+    func restoreDefaultLayoutShortcuts() -> Int {
+        let previous = hotkeys.shortcuts
+        let count = hotkeys.applyDefaults(overwriteExisting: true)
+        if count == 0 {
+            feedback.post(tr("Default layout shortcuts are already set (or used by your config)",
+                             "默认布局快捷键已设置（或已被配置文件占用）"), symbol: "keyboard", kind: .info)
+        } else {
+            objectWillChange.send()
             feedback.post(L.shortcutsFilled(count), symbol: "keyboard", kind: .success, undo: restoreShortcuts(previous))
         }
         return count

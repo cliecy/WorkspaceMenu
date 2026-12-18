@@ -76,6 +76,7 @@ func setUpWorkspacesForTests() {
     // WorkspaceMenu window modes are global too: a mode left over from another suite would float windows here.
     workspaceMenuSetWindowModes(default: .automatic, workspaces: [:], tiling: [:])
     workspaceMenuActionHandler = nil
+    workspaceMenuOnDemandWindowAdded = nil
 }
 
 extension ParsedCmd {

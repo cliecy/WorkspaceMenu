@@ -34,6 +34,12 @@ public enum WorkspaceMenuWindowMode: String, Sendable, CaseIterable {
 /// Windows the user floated on purpose: toggle floating, `layout floating` or an on-window-detected rule.
 /// They stay floating in automatic mode and are not moved by on-demand layouts.
 @MainActor private var pinnedWindows: Set<OpaqueWindowId> = []
+/// Arrangeable floating windows already seen in each on-demand workspace, so startup and mode switches do
+/// not rearrange existing windows while newly opened or moved-in windows can auto-snap to the layout.
+@MainActor private var knownOnDemandWindows: [String: Set<OpaqueWindowId>] = [:]
+
+/// Called when a visible on-demand workspace gains a new arrangeable window. Installed by the host.
+@MainActor public var workspaceMenuOnDemandWindowAdded: (@MainActor (_ workspace: String) -> Void)? = nil
 
 private struct WeakTilingContainer {
     weak var value: TilingContainer?
@@ -49,6 +55,13 @@ private struct WeakTilingContainer {
     if mode != defaultWindowMode || workspaces != workspaceWindowModes {
         // A frozen world from before the change would restore windows into the old arrangement.
         resetClosedWindowsCache()
+        // Re-seed on-demand tracking so switching a workspace into on-demand keeps its windows where they are.
+        for name in Set(knownOnDemandWindows.keys).union(workspaces.keys) {
+            let before = workspaceWindowModes[name] ?? defaultWindowMode
+            let after = workspaces[name] ?? mode
+            if before != after { knownOnDemandWindows.removeValue(forKey: name) }
+        }
+        if mode != defaultWindowMode { knownOnDemandWindows = [:] }
     }
     defaultWindowMode = mode
     workspaceWindowModes = workspaces
@@ -107,6 +120,9 @@ enum NewWindowOrigin {
     dialogWindows = dialogWindows.filter(keep)
     pinnedWindows = pinnedWindows.filter(keep)
 
+    let activeOnDemand = Set(Workspace.all.filter { $0.windowMode == .onDemand }.map(\.name))
+    knownOnDemandWindows = knownOnDemandWindows.filter { activeOnDemand.contains($0.key) }
+
     for workspace in Workspace.all {
         if workspace.floatsByMode {
             let tiled = workspace.rootTilingContainer.allLeafWindowsRecursive
@@ -121,6 +137,23 @@ enum NewWindowOrigin {
             }
             // Rebinding marks each window most recent. Keep the user's focus memory.
             if !tiled.isEmpty { mru?.markAsMostRecentChild() }
+            if workspace.windowMode == .onDemand {
+                let current = Set(workspace.floatingWindows.compactMap { window -> OpaqueWindowId? in
+                    guard window.isFloating, !window.isFullscreen,
+                          !dialogWindows.contains(window.windowId), !pinnedWindows.contains(window.windowId),
+                          !((window as? MacWindow)?.isHiddenInCorner ?? false) else { return nil }
+                    return window.windowId
+                })
+                if let previous = knownOnDemandWindows[workspace.name] {
+                    knownOnDemandWindows[workspace.name] = current
+                    if workspace.isVisible, !current.subtracting(previous).isEmpty {
+                        workspaceMenuOnDemandWindowAdded?(workspace.name)
+                    }
+                } else {
+                    // First observation after startup or mode switch: seed without moving existing windows.
+                    knownOnDemandWindows[workspace.name] = current
+                }
+            }
             continue
         }
         applyPreferredTilingLayout(workspace)

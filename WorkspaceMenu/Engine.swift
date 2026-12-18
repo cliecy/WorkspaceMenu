@@ -103,6 +103,9 @@ final class EngineSession {
                 guard let modes else { return (false, "WorkspaceMenu is quitting") }
                 return await modes.handle(command: command, action: action, workspace: workspace)
             }
+            workspaceMenuOnDemandWindowAdded = { [weak modes] workspace in
+                modes?.scheduleAutoSnap(workspace: workspace)
+            }
             // Host shortcuts start after the engine registered its own bindings, and yield to them.
             HotkeyCenter.shared.reserved = {
                 workspaceMenuConfiguredShortcuts().map {
@@ -110,7 +113,10 @@ final class EngineSession {
                 }
             }
             workspaceMenuBindingsWillChange = { HotkeyCenter.shared.bindingsChanged() }
-            workspaceMenuOnReady = { HotkeyCenter.shared.start() }
+            workspaceMenuOnReady = {
+                HotkeyCenter.shared.seedDefaultsIfNeeded()
+                HotkeyCenter.shared.start()
+            }
             started = true
             initAppBundle()
         }
@@ -141,6 +147,7 @@ final class EngineSession {
         if started {
             started = false
             workspaceMenuActionHandler = nil
+            workspaceMenuOnDemandWindowAdded = nil
             workspaceMenuOnReady = nil
             workspaceMenuBindingsWillChange = nil
             HotkeyCenter.shared.stop()

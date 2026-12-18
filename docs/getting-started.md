@@ -104,7 +104,9 @@ With **Built-in tiling**, each workspace can behave differently — for example:
 ### Auto-tile shapes vs. Arrange-by-layout layouts
 
 - In **Auto-tile**, pick a **Shape** in the panel or inspector: **Side by side**, **Stacked**, **Focus, side by side**, **Focus, stacked** (focused window gets most of the screen while others show as thin edges), or **Config default**. Change the default shape and direction for new workspaces (plus window and screen-edge **Spacing**) under **Settings → Window behaviour**.
-- In **Arrange by layout**, pick any built-in **Layout** (*Columns*, *Rows*, *Grid*, *Main and stack*, *Centered main*, *Maximize all*, *Cascade*) to arrange windows once inside your gaps. Click **↶ Undo last arrangement** (or press **`⌘Z`**) to step back through up to 20 previous frames.
+- In **Arrange by layout**, pick any built-in **Layout** (*Columns*, *Rows*, *Grid*, *Main and stack*, *Centered main*, *Maximize all*, *Cascade*) to arrange windows inside your gaps. Click **↶ Undo last arrangement** (or press **`⌘Z`** / **`⌃⌥Z`**) to step back through up to 20 previous frames.
+  - **Moom-style drag-to-snap** (**Settings → Window behaviour → Snap windows while dragging**, on by default): drag a window to a screen edge or corner to snap straight into the matching slot of your workspace's layout (with a live preview), or **hold `⌥` while dragging** to display every slot of your workspace's layout and drop into any slot (including middle columns).
+  - **Auto-snap new windows** (**Auto-snap new windows** toggle in the Panel, Inspector, and **Settings → Window behaviour**, on by default): when a new window opens in an Arrange-by-layout workspace, WorkspaceMenu automatically snaps it into that workspace's chosen layout while still letting you move or resize windows freely afterwards.
 
 ### Save your own layouts
 
@@ -195,7 +197,13 @@ Open **Settings → Shortcuts**:
 
 1. **Workspaces:** Click **Fill ⌥1–⌥9** to assign free `⌥1`–`⌥9` keys to **Go to** workspace 1–9 in one click, or click **Record** on any **Go to** / **Move window here** cell.
    - Bindings already defined in your `aerospace.toml` show inline as **From config file** and always keep priority; if you try to record a key used by your config, WorkspaceMenu names the exact config binding.
-2. **Window behaviour, Layout, Windows, and Panel:** Record any shortcut with `⌘`, `⌥`, or `⌃` (or an F-key). Press `Esc` to cancel or `Delete` to clear.
+2. **Window behaviour, Layout, Windows, and Panel:** Built-in defaults are seeded automatically where free from your `aerospace.toml`:
+   - `⌃⌥[` / `⌃⌥]` — Previous / Next layout
+   - `⌃⌥\` — Arrange now
+   - `⌃⌥Z` — Undo last arrangement
+   - `⌃⌥M` — Switch between Auto-tile and Arrange by layout
+   - Click **Restore defaults** on the Layout card anytime, or record any combination with `⌘`, `⌥`, or `⌃` (or an F-key). Press `Esc` to cancel or `Delete` to clear.
+   - **Shared tiling keys:** Existing `aerospace.toml` bindings for `layout tiles`/`horizontal` (such as `⌥/`, `⌥\`, `⌥,`) and `layout floating tiling` (such as `⌥T`) automatically cycle layouts and toggle window arrangement in Arrange-by-layout workspaces too.
    - Tip: Bind **Open the panel** so you can toggle the menu bar panel from anywhere without reaching for the mouse.
    - Anywhere an action appears in the Panel without a shortcut, hover to reveal a **Set shortcut…** link that jumps straight to its recorder.
 

@@ -201,6 +201,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
     private var spaces: [Workspace] = []
     private let engine = EngineSession()
     private let modes = WindowModeController()
+    private lazy var dragSnap = DragSnapController(modes: modes)
     private let stageManager = StageManagerGuard()
     private let feedback = FeedbackCenter()
     private lazy var model = AppModel(config: ConfigService(), health: HealthModel(), feedback: feedback)
@@ -212,6 +213,9 @@ final class MenuController: NSObject, NSApplicationDelegate {
     private var observers: Set<AnyCancellable> = []
     private var visibility: NSKeyValueObservation?
     private var appearance: NSKeyValueObservation?
+    /// Tracks light vs. dark so replicant redraws on macOS 27 that touch effectiveAppearance do not loop.
+    private var lastAppearanceDark: Bool?
+    private var appearanceCheckScheduled = false
     private var renderScheduled = false
     private var cycle = WorkspaceCycle()
     private var subscription: Process?
@@ -245,9 +249,25 @@ final class MenuController: NSObject, NSApplicationDelegate {
         visibility = item.observe(\.isVisible, options: [.new]) { [weak self] _, _ in
             Task { @MainActor in self?.reportAvailability() }
         }
-        // The Strip is drawn for one appearance; redraw it when the menu bar turns light or dark.
+        // The Strip is drawn for one appearance. On macOS 27, _redrawReplicantSnapshot temporarily flips
+        // button.effectiveAppearance synchronously while capturing a replicant snapshot and restores it
+        // before returning to the run loop. Checking asynchronously after the call stack unwinds ignores
+        // transient snapshot flips and only redraws when the menu bar appearance genuinely changes.
+        lastAppearanceDark = button.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         appearance = button.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
-            Task { @MainActor in self?.scheduleRender() }
+            DispatchQueue.main.async {
+                guard let self, !self.appearanceCheckScheduled else { return }
+                self.appearanceCheckScheduled = true
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.appearanceCheckScheduled = false
+                    guard let button = self.item.button else { return }
+                    let dark = button.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                    guard self.lastAppearanceDark != dark else { return }
+                    self.lastAppearanceDark = dark
+                    self.scheduleRender()
+                }
+            }
         }
         button.target = self
         button.action = #selector(click(_:))
@@ -314,6 +334,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        dragSnap.stop()
         HotkeyCenter.shared.stop()
         visibility?.invalidate()
         appearance?.invalidate()
@@ -598,6 +619,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
     /// Draws the Strip from the model. The level is measured on every render; there are no timers.
     private func render() {
         guard let button = item.button else { return }
+        lastAppearanceDark = button.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         stripHost.render(button: button)
     }
 
@@ -622,6 +644,22 @@ final class MenuController: NSObject, NSApplicationDelegate {
         modes.announce = { [weak self] outcome in
             self?.feedback.post(outcome.message, symbol: outcome.symbol, kind: outcome.ok ? .success : .warning)
         }
+        modes.suppressAutoSnap = { [weak self] in self?.dragSnap.isDragging ?? false }
+        dragSnap.start(
+            enabled: { [weak self] in
+                guard let self else { return false }
+                return self.engine.mode == .integrated && self.ready && self.model.connection == .online
+            },
+            onSnap: { [weak self] outcome, workspace in
+                guard let self else { return }
+                let undo: (() -> Void)? = outcome.ok && outcome.recordedUndo
+                    ? { [weak self] in self?.silently(.undoLayout, workspace: workspace) }
+                    : nil
+                self.feedback.post(outcome.message, symbol: outcome.symbol,
+                                   kind: outcome.ok ? .success : .warning, undo: undo)
+                self.refresh()
+            }
+        )
     }
 
     private func modesChanged() {

@@ -6,7 +6,7 @@
 
 [简体中文](README.zh-CN.md) · [Getting Started Guide](docs/getting-started.md) · [Window Behaviour](docs/window-modes.md) · [Releases](https://github.com/cliecy/WorkspaceMenu/releases) · [MIT](LICENSE)
 
-Tile Mac windows, see which apps are open on each display, and switch workspaces from the menu bar. **WorkspaceMenu 0.5.0** bundles the tiling engine, menu bar, panel, main window, and `aerospace` command-line tool in one app. It runs on macOS 14 or later with no separate AeroSpace installation required.
+Tile Mac windows, see which apps are open on each display, and switch workspaces from the menu bar. **WorkspaceMenu 0.6.0** bundles the tiling engine, menu bar, panel, main window, and `aerospace` command-line tool in one app. It runs on macOS 14 or later with no separate AeroSpace installation required.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/overview-dark.png">
@@ -30,7 +30,7 @@ Quit any running copy of WorkspaceMenu before updating. If you already have an A
 
 ### From [Releases](https://github.com/cliecy/WorkspaceMenu/releases)
 
-1. Download the `WorkspaceMenu-0.5.0-macOS-universal.zip` archive (Apple silicon and Intel).
+1. Download the `WorkspaceMenu-0.6.0-macOS-universal.zip` archive (Apple silicon and Intel).
 2. Unzip it and move the entire `WorkspaceMenu.app` to `~/Applications`.
 3. Open `WorkspaceMenu.app` from `~/Applications`.
 
@@ -104,7 +104,7 @@ With **Built-in tiling**, every workspace has one of three behaviours (saved by 
 | Behaviour | Tag | What happens |
 | --- | --- | --- |
 | **Auto-tile** | `Auto` | New windows fill the screen side by side automatically and reflow when windows open, close, or move. Choose from four **Shapes** (*Side by side*, *Stacked*, *Focus, side by side*, *Focus, stacked*) or *Config default*. |
-| **Arrange by layout** | `By layout` | Windows stay where you put them until you pick a **Layout** (*Columns*, *Rows*, *Grid*, *Main and stack*, *Centered main*, *Maximize all*, *Cascade*, or your own). **Undo (`⌘Z`)** restores previous frames (up to 20 steps). |
+| **Arrange by layout** | `By layout` | Windows float freely and can snap to your workspace's **Layout** (*Columns*, *Rows*, *Grid*, *Main and stack*, *Centered main*, *Maximize all*, *Cascade*, or your own) — automatically when new windows open (**Auto-snap new windows**), when dragging to screen edges or holding `⌥` (**Snap windows while dragging**), or on demand via shortcuts. **Undo (`⌘Z`)** restores up to 20 steps. |
 | **Manual** | `Manual` | Ordinary macOS windows. Nothing is arranged for you, while workspaces, display pins, and shortcuts keep working. |
 
 - **Default vs. per-workspace settings:** **Default for workspaces** (**Settings → Window behaviour**) applies to every workspace that **Follows the default**. Picking a behaviour or layout for a specific workspace stores it explicitly (**Set for this workspace**), *even if it matches the current default*, so changing the default later won't overwrite it. Click **Use default** to follow the default again, or **Reset workspace…** to clear its behaviour, layout, and display pin.
@@ -136,7 +136,7 @@ Pin workspaces to specific displays in the **Inspector**, by dragging tiles on t
 **Settings → Shortcuts** manages global shortcuts saved by WorkspaceMenu alongside a readable overview of bindings from your `aerospace.toml`:
 
 - **Workspaces** (both engines): Record **Go to** and **Move window here** shortcuts per workspace, or click **Fill ⌥1–⌥9** to bind free `⌥1`–`⌥9` keys in one click. Workspace bindings already defined in `aerospace.toml` appear inline as **From config file**; config bindings always take priority and conflict messages name the exact config binding.
-- **Window behaviour, Layout, Windows** (built-in tiling) & **Open the panel** (both engines): Assign any combination with `⌘`, `⌥`, or `⌃`, or a function key (`Esc` cancels, `Delete` clears). Any action without a shortcut shows a **Set shortcut…** link on hover.
+- **Window behaviour, Layout, Windows** (built-in tiling) & **Open the panel** (both engines): Default shortcuts are seeded where free (`⌃⌥[` Previous layout, `⌃⌥]` Next layout, `⌃⌥\` Arrange now, `⌃⌥Z` Undo last arrangement, `⌃⌥M` Switch between Auto-tile and Arrange by layout; click **Restore defaults** anytime). Your `aerospace.toml` tiling bindings (`layout tiles`/`horizontal` and `layout floating tiling`) also cycle layouts and toggle window arrangement in **Arrange by layout**. Any action without a shortcut shows a **Set shortcut…** link on hover.
 - For optional Karabiner mouse side buttons, Varmilo remapping, and extra shell bindings, see [examples/README.md](examples/README.md).
 
 ## Configuration and CLI

@@ -629,6 +629,9 @@ private struct ThisWorkspaceCard: View {
                     .padding(.trailing, DS.Space.xs)
                 }
                 Text(hoveredLayout ?? L.clickLayoutToArrange).dsCaption()
+                DSToggleRow(title: tr("Auto-snap new windows", "新窗口自动按布局吸附"),
+                            isOn: Binding(get: { model.modes?.settings.autoSnap(for: workspace) ?? true },
+                                          set: { model.setAutoSnap($0, for: workspace) }))
             case .native:
                 Text(L.manualNeverArranged).dsCaption()
             }
