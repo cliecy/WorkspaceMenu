@@ -7,7 +7,9 @@ mkdir -p build/modules
 xcrun swiftc -D TESTING -module-cache-path "$PWD/build/modules" \
     -import-objc-header WorkspaceMenu/Notify.h WorkspaceMenu/*.swift tests/main.swift \
     -o build/test-menu
+swift test --scratch-path build/swiftpm-test
 build/test-menu
+swift test --scratch-path build/swiftpm-test
 sh tests/handoff/check.sh
 
 python3 -B -m unittest discover -s tests -v
