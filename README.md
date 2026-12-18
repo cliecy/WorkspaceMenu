@@ -6,7 +6,7 @@
 
 [简体中文](README.zh-CN.md) · [Releases](https://github.com/cliecy/WorkspaceMenu/releases) · [MIT](LICENSE)
 
-Tile Mac windows, see which apps are open on each display, and switch workspaces from the menu bar. **WorkspaceMenu 0.2.0** bundles the tiling engine, menu bar, and `aerospace` command-line tool in one app. It runs on macOS 14 or later without a separate AeroSpace installation.
+Tile Mac windows, see which apps are open on each display, and switch workspaces from the menu bar. **WorkspaceMenu 0.3.0** bundles the tiling engine, menu bar, and `aerospace` command-line tool in one app. It runs on macOS 14 or later without a separate AeroSpace installation.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/overview-dark.png">
@@ -19,7 +19,7 @@ Tile Mac windows, see which apps are open on each display, and switch workspaces
 
 Quit any running copy of WorkspaceMenu before updating. If you have an AeroSpace configuration, review its startup commands before choosing built-in tiling. They can run scripts on your Mac.
 
-**From [Releases](https://github.com/cliecy/WorkspaceMenu/releases)** · Download the 0.2.0 universal ZIP for Apple silicon and Intel. Unzip it and move the entire `WorkspaceMenu.app` to `~/Applications`. Open the app there. The build uses an ad hoc signature and has no Apple notarization. If macOS blocks it, build from source.
+**From [Releases](https://github.com/cliecy/WorkspaceMenu/releases)** · Download the 0.3.0 universal ZIP for Apple silicon and Intel. Unzip it and move the entire `WorkspaceMenu.app` to `~/Applications`. Open the app there. The build uses an ad hoc signature and has no Apple notarization. If macOS blocks it, build from source.
 
 **From source** · Use Xcode with the macOS SDK and Swift 6.4.2. Swift Package Manager fetches dependencies on the first build.
 
