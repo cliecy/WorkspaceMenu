@@ -21,11 +21,11 @@ cp -n examples/karabiner/workspace.json "$rules/"
 
 For the optional Chinese [shortcut reference](cheatsheet.html), copy it with `cp -n examples/cheatsheet.html "$aero/"` and merge the Option–G binding below. The full example includes launch shortcuts for cmux, Ghostty, Chrome and other apps. Adapt those entries to the software you use.
 
-The cheatsheet's workspace-to-monitor note is generated from `[workspace-to-monitor-force-assignment]`. After changing your assignments, run `python3 scripts/cheatsheet.py --config "$aero/aerospace.toml" --html "$aero/cheatsheet.html"` from this repository to refresh your copy. Run it without arguments (or `make cheatsheet`) to refresh this example; `make test` fails while the example is stale.
+The cheatsheet's workspace-to-monitor note is generated from `[workspace-to-monitor-force-assignment]`. After changing your assignments, by hand or in **Workspace settings**, run `python3 scripts/cheatsheet.py --config "$aero/aerospace.toml" --html "$aero/cheatsheet.html"` from this repository to refresh your copy. Run it without arguments (or `make cheatsheet`) to refresh this example; `make test` fails while the example is stale.
 
 需要[中文快捷键手册](cheatsheet.html)时，执行 `cp -n examples/cheatsheet.html "$aero/"`，再合并下方的 ⌥ G 快捷键。完整示例中的 cmux、Ghostty、Chrome 等启动命令请按已安装的软件调整。
 
-手册中「工作区与显示器」一段由 `[workspace-to-monitor-force-assignment]` 生成。修改分配后，在本仓库中执行 `python3 scripts/cheatsheet.py --config "$aero/aerospace.toml" --html "$aero/cheatsheet.html"` 更新本机副本。不带参数执行（或 `make cheatsheet`）则更新本示例；示例过期时 `make test` 会失败。
+手册中「工作区与显示器」一段由 `[workspace-to-monitor-force-assignment]` 生成。手动或在**工作区设置**中修改分配后，在本仓库中执行 `python3 scripts/cheatsheet.py --config "$aero/aerospace.toml" --html "$aero/cheatsheet.html"` 更新本机副本。不带参数执行（或 `make cheatsheet`）则更新本示例；示例过期时 `make test` 会失败。
 
 ### Choose the CLI · 选择命令行工具
 

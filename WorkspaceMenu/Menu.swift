@@ -253,6 +253,13 @@ final class MenuController: NSObject, NSApplicationDelegate {
     private let diagnostics = DiagnosticsMonitor()
     private lazy var model = OverviewModel()
     private lazy var panel = OverviewPanel(model)
+    private lazy var settings: ConfigSettingsWindow = {
+        let settings = ConfigSettingsModel()
+        settings.client = { [weak self] in self?.subscription?.executableURL ?? self?.engine.client }
+        settings.running = { [weak self] in self?.spaces.map(\.name) ?? [] }
+        settings.reloaded = { [weak self] in self?.refresh() }
+        return ConfigSettingsWindow(settings)
+    }()
     private var visibility: NSKeyValueObservation?
     private var cachedConfig: URL?
     private var clearNotice: DispatchWorkItem?
@@ -651,6 +658,9 @@ final class MenuController: NSObject, NSApplicationDelegate {
                 Task { @MainActor in self?.reconnect() }
             }
         case .reconnect: reconnect()
+        case .configure:
+            panel.orderOut(nil)
+            settings.present()
         case .about:
             NSApp.activate(ignoringOtherApps: true)
             NSApp.orderFrontStandardAboutPanel(options: [
@@ -735,6 +745,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
             }
             add(tr("Reconnect", "重新连接"), "arrow.triangle.2.circlepath", .reconnect)
         }
+        add(tr("Workspace settings…", "工作区设置…"), "slider.horizontal.3", .configure)
         add(tr("Open config", "打开配置文件"), "doc.text", .edit)
         if ready { add(tr("Reload config", "重新载入配置"), "arrow.clockwise", .reload) }
         addDiagnostics(to: menu, add: add)
