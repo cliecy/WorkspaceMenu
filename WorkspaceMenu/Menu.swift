@@ -536,6 +536,11 @@ final class MenuController: NSObject, NSApplicationDelegate {
         }
     }
 
+    // The status item and the tiling session outlive every window.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
+    }
+
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         showOverview()
         return true
@@ -641,7 +646,9 @@ final class MenuController: NSObject, NSApplicationDelegate {
             NSApp.orderFrontStandardAboutPanel(options: [
                 .applicationName: "WorkspaceMenu for AeroSpace", .applicationIcon: model.logo,
             ])
-        case .quit: NSApp.terminate(nil)
+        case .quit:
+            NSLog("WorkspaceMenu: explicit quit action")
+            NSApp.terminate(nil)
         case .quitAeroSpace:
             guard engine.mode == .companion else { return }
             let alert = NSAlert()

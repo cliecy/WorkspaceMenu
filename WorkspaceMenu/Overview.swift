@@ -68,6 +68,7 @@ final class OverviewModel: ObservableObject {
 
 final class OverviewPanel: NSPanel {
     override var canBecomeKey: Bool { true }
+    override func performClose(_ sender: Any?) { orderOut(sender) }
     override func cancelOperation(_ sender: Any?) { orderOut(sender) }
 
     @MainActor init(_ model: OverviewModel) {
