@@ -84,12 +84,14 @@ struct StatusBarView: View {
     private var engine: some View {
         HStack(spacing: DS.Space.s) {
             StatusDot(model.connection.status)
-            Text(L.engineLine(model.engine, model.connection, keyMode: model.keyMode))
+            // What the workspaces on screen do comes first; the engine line is the detail.
+            Text(model.connection == .online && model.integrated ? model.liveStatus(stageManager: false)
+                 : L.engineLine(model.engine, model.connection, keyMode: model.keyMode))
                 .font(DS.Font.caption).foregroundStyle(DS.textMuted).lineLimit(1)
         }
         .fixedSize()
         .help(model.keyMode == "main" || model.keyMode.isEmpty
-              ? L.status(model.connection, engine: model.engine, problem: model.problem)
+              ? L.engineLine(model.engine, model.connection, keyMode: model.keyMode)
               : L.keysExplanation(model.keyMode))
         .accessibilityElement(children: .combine)
     }

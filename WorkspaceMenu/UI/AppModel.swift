@@ -437,6 +437,20 @@ final class AppModel: ObservableObject {
 
     var issueCount: Int { health.issueCount(healthContext()) }
 
+    /// The status sentence for the Panel header, the logo tooltip and the status bar.
+    /// While running with built-in tiling it says what the workspaces on screen actually do,
+    /// so "running" is never read as "tiling" when every visible workspace is Manual.
+    var liveStatus: String { liveStatus(stageManager: true) }
+
+    /// `stageManager: false` leaves out the Stage Manager part for surfaces that show it separately.
+    func liveStatus(stageManager: Bool) -> String {
+        guard connection == .online, integrated else { return L.status(connection, engine: engine, problem: problem) }
+        let visible = spaces.filter(\.visible).sorted { $0.focus && !$1.focus }
+        guard !visible.isEmpty else { return L.status(connection, engine: engine, problem: problem) }
+        return L.liveStatus(visible.map { ($0.name, mode(of: $0.name) ?? defaultMode) },
+                            stageManagerOff: stageManager && stageManagerReason != nil)
+    }
+
     /// The tiling workspace that keeps Stage Manager off, or nil when the user's own setting applies.
     var stageManagerReason: String? {
         guard integrated, let stageManager, stageManager.overriding else { return nil }

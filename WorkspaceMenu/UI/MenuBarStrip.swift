@@ -172,7 +172,7 @@ struct MenuBarStrip {
     @MainActor
     static func content(_ model: AppModel) -> StripContent {
         var content = StripContent()
-        content.status = L.status(model.connection, engine: model.engine, problem: model.problem)
+        content.status = model.liveStatus
         if model.integrated && (!model.axTrusted || model.problem == .accessibility) {
             content.logo = .needsAccess
         } else {

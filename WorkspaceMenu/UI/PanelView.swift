@@ -296,7 +296,7 @@ private struct PanelHeader: View {
             HStack(alignment: .center, spacing: DS.Space.m) {
                 StatusDot(model.connection.status)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(L.status(model.connection, engine: model.engine, problem: model.problem))
+                    Text(model.liveStatus)
                         .font(DS.Font.bodyStrong).foregroundStyle(DS.text)
                         .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                     Text(model.engine.title).dsCaption()

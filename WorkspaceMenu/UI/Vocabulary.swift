@@ -296,6 +296,16 @@ enum L {
 
     static var connecting: String { tr("Connecting…", "正在连接…") }
 
+    /// "Workspace 1 · Manual" or "Workspace 1 · Manual, 11 · Auto-tile", plus the Stage Manager state when it was turned off.
+    static func liveStatus(_ visible: [(name: String, mode: WindowMode)], stageManagerOff: Bool) -> String {
+        let parts = visible.enumerated().map { index, item in
+            (index == 0 ? tr("Workspace \(shortName(item.name))", "工作区 \(shortName(item.name))") : shortName(item.name))
+                + " · " + item.mode.title
+        }
+        let line = parts.joined(separator: tr(", ", "，"))
+        return stageManagerOff ? line + tr(" · Stage Manager off", " · 台前调度已关闭") : line
+    }
+
     static func problemSentence(_ problem: Problem) -> String {
         switch problem {
         case .none: return ""

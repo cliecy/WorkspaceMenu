@@ -25,6 +25,12 @@ private func testVocabulary() {
     checkFoundation(L.shortName("123456789") == "1234567…", "Cut longer names to 7 characters and an ellipsis")
     checkFoundation(L.shortName("工作区一二三四五六") == "工作区一二三四…", "Count characters, not bytes")
     let english = !(Locale.preferredLanguages.first?.hasPrefix("zh") ?? false)
+    // The live status names what each visible workspace does, so "running" never reads as "tiling".
+    let manual = L.liveStatus([("1", .native)], stageManagerOff: false)
+    checkFoundation(manual == tr("Workspace 1 · Manual", "工作区 1 · 手动摆放"), "Live status says the visible workspace is Manual: \(manual)")
+    let mixed = L.liveStatus([("1", .native), ("11", .automatic)], stageManagerOff: true)
+    checkFoundation(mixed == tr("Workspace 1 · Manual, 11 · Auto-tile · Stage Manager off", "工作区 1 · 手动摆放，11 · 自动平铺 · 台前调度已关闭"),
+                    "Live status lists every visible workspace and the Stage Manager change: \(mixed)")
     if english {
         checkFoundation(L.orderSentence("chat", names: ["LG ULTRAFINE", "DELL U2723QE", "Main display"])
                         == "Workspace chat opens on LG ULTRAFINE, then DELL U2723QE, then Main display.",
