@@ -50,6 +50,14 @@ struct ModesView: View {
                 }
             }.pickerStyle(.segmented).labelsHidden()
             Text(modes.settings.defaultMode.summary).foregroundStyle(.secondary).font(.caption)
+            if let stage = model.stageManager {
+                Toggle(tr("Turn off Stage Manager in tiling workspaces", "在平铺工作区关闭台前调度"), isOn: Binding(
+                    get: { stage.enabled },
+                    set: { stage.enabled = $0; modes.changed() }))
+                Text(tr("Stage Manager is one switch for the whole Mac. WorkspaceMenu turns it off while the focused workspace uses Automatic or On-Demand Tiling, and puts your own setting back in Native Floating and when it quits.",
+                        "台前调度是整台 Mac 共用的开关。焦点工作区为自动平铺或按需平铺时，WorkspaceMenu 会关闭它；切到原生浮动或退出时恢复你原来的设置。"))
+                    .foregroundStyle(.secondary).font(.caption).fixedSize(horizontal: false, vertical: true)
+            }
             Picker(tr("On-demand layout", "按需平铺布局"),
                    selection: Binding(get: { modes.settings.defaultLayout }, set: { modes.setDefaultLayout($0) })) {
                 ForEach(modes.layouts, id: \.id) { Label($0.title, systemImage: $0.symbol).tag($0.id) }

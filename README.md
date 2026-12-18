@@ -47,7 +47,7 @@ To switch to built-in tiling, click the paper plane → **Menu bar → Next laun
 - **Click a workspace** to switch. With the [default shortcuts](Vendor/AeroSpace/docs/config-examples/default-config.toml), press **⌥⇧2** to move the focused window to workspace 2, then **⌥2** to follow it.
 - **Left-click the paper plane** to browse by display. Search for an app or workspace and press Return to switch to the first match.
 - **Right-click the strip** to pause or resume tiling, open or reload the configuration, change [workspace settings](#workspace-settings), or choose **App icons**, **Numbers**, or **Visible only**. Adjust the maximum width under **Menu bar** in the main window.
-- **Choose a window mode per workspace** with built-in tiling: **Automatic Tiling**, **On-Demand Tiling** (windows float and are arranged only when you pick a layout, with undo), or **Native Floating**. Click the badge after the strip to cycle modes, or right-click it for layouts. Modes switch at runtime, persist per workspace, and can have global shortcuts. See [window modes](docs/window-modes.md).
+- **Choose a window mode per workspace** with built-in tiling: **Automatic Tiling**, **On-Demand Tiling** (windows float and are arranged only when you pick a layout, with undo), or **Native Floating**. Click the badge after the strip to cycle modes, or right-click it for layouts. Modes switch at runtime, persist per workspace, and can have global shortcuts. Stage Manager is turned off in tiling workspaces and restored in Native Floating. See [window modes](docs/window-modes.md).
 
 The interface follows your system language and supports English and Simplified Chinese. [Move the strip closer to the clock](docs/position.md) or [add keyboard and mouse shortcuts](examples/README.md).
 

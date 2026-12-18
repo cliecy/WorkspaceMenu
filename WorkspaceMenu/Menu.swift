@@ -251,6 +251,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
     private var strip: StatusStrip?
     private let engine = EngineSession()
     private let modes = WindowModeController()
+    private let stageManager = StageManagerGuard()
     private let diagnostics = DiagnosticsMonitor()
     private lazy var model = OverviewModel()
     private lazy var panel = OverviewPanel(model)
@@ -280,6 +281,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.accessory)
         guard engine.begin(modes: modes) else { NSApp.terminate(nil); return }
         model.modes = modes
+        model.stageManager = stageManager
         if engine.mode == .integrated { startWindowModes() }
         model.engine = engine.mode
         model.nextEngine = UserDefaults.standard.string(forKey: EngineMode.preference)
@@ -328,6 +330,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
         disconnect()
         diagnostics.stop()
         if ready { signal(false) }
+        stageManager.update(tiling: nil)
         engine.stop()
         signals.sync {}
     }
@@ -465,6 +468,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
                     self.refresh()
                 } else {
                     // Remain subscribed so enabling AeroSpace resumes immediately.
+                    self.stageManager.update(tiling: nil)
                     self.clearWorkspaces(tr("AeroSpace is disabled. Enable it to show workspaces.", "恢复 AeroSpace 后即可再次查看工作区。"))
                 }
             }
@@ -926,6 +930,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
         model.mode = stream.mode ?? "main"
         let focused = spaces.first(where: \.focus)?.name
         model.focusMode = engine.mode == .integrated ? focused.map { modes.settings.mode(for: $0) } : nil
+        if engine.mode == .integrated, let mode = model.focusMode { stageManager.update(tiling: mode != .native) }
         let rendered = StatusStrip(model)
         strip = rendered
         model.strip = rendered.image

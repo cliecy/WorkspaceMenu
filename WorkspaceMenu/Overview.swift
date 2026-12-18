@@ -43,6 +43,7 @@ final class OverviewModel: ObservableObject {
     /// The focused workspace's window mode. nil when modes are unavailable, as in companion mode.
     @Published var focusMode: WindowMode?
     var modes: WindowModeController?
+    var stageManager: StageManagerGuard?
     @Published var strip: NSImage?
     var perform: (MenuAction) -> Void = { _ in }
     var logo: NSImage = NSApp?.applicationIconImage ?? NSImage(size: NSSize(width: 22, height: 22))

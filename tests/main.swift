@@ -329,6 +329,7 @@ do {
             await testModes()
             await testModeEdges()
             testHotkeyEdges()
+            testStageManager()
             print("PASS: window modes, layout math, custom layouts, shortcuts, hotkeys, edge cases and undo")
             exit(0)
         }

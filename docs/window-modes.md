@@ -63,6 +63,17 @@ In **Automatic Tiling**, layout actions cycle the workspace's root container thr
 - A `layout floating` command or `on-window-detected` rule has the same effect as keeping a window out: the window stays floating in Automatic Tiling and on-demand layouts leave it alone. `layout tiling` in an automatic workspace clears it.
 - **Native:** every window already floats, so nothing changes.
 
+## Stage Manager
+
+Stage Manager shrinks windows and stacks them in a strip, which fights both tiling modes, but it is one
+switch for the whole Mac. WorkspaceMenu therefore turns it off while the focused workspace uses Automatic
+or On-Demand Tiling and puts your own setting back when you focus a Native Floating workspace, when
+AeroSpace is disabled and when WorkspaceMenu quits. The setting is remembered across a crash and restored
+on the next launch. It only changes when the focused workspace moves between tiling and Native Floating,
+so turning Stage Manager on by hand in a tiling workspace stays that way until the next such change. If
+Stage Manager is already off, it is never turned on. Turn this off with **Turn off Stage Manager in tiling
+workspaces** on the Window modes page; your setting comes back at once.
+
 ## How switching stays safe
 
 One engine places every window. On-demand and native workspaces keep normal windows in AeroSpace's floating container, which AeroSpace never resizes. WorkspaceMenu only sets frames once when you choose a layout. No second layout engine runs.
@@ -120,6 +131,14 @@ These come from how AeroSpace works and cannot be bypassed reliably:
 - **按需平铺：** 让当前窗口不参与布局，或重新参与布局。窗口始终保持浮动，切回自动平铺后也仍然浮动。
 - 通过 `layout floating` 命令或 `on-window-detected` 规则设为浮动的窗口效果相同：在自动平铺中保持浮动，按需布局也不移动它。在自动平铺工作区执行 `layout tiling` 可取消。
 - **原生浮动：** 所有窗口已经浮动，不做改变。
+
+### 台前调度
+
+台前调度会缩小窗口并堆在侧边栏里，和两种平铺模式冲突，但它是整台 Mac 共用的一个开关。因此焦点工作区为自动平铺或
+按需平铺时，WorkspaceMenu 会关闭台前调度；切到原生浮动工作区、停用 AeroSpace 或退出 WorkspaceMenu 时，恢复你
+原来的设置。即使 WorkspaceMenu 崩溃，下次启动也会恢复。只有焦点在平铺与原生浮动之间切换时才会改动，所以你在平铺
+工作区里手动打开台前调度，会一直保持到下一次这样的切换。台前调度原本是关的，就永远不会被打开。在“窗口管理模式”页
+关闭 **在平铺工作区关闭台前调度** 即可停用，你的设置会立即恢复。
 
 ### 安全切换
 
