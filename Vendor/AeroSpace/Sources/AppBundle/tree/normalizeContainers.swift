@@ -2,6 +2,7 @@ extension Workspace {
     @MainActor func normalizeContainers() {
         let root = rootTilingContainer
         root.unbindEmptyAndFlattenContainersRecursive()
+        alignAutoRootOrientationWithMonitorShape()
         // rootTilingContainer.deriveAxLifeStatusRecursive()
         if config.enableNormalizationOppositeOrientationForNestedContainers {
             root.normalizeOppositeOrientationForNestedContainersRecursive(parentOrientation: nil)
