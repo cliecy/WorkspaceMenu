@@ -281,7 +281,7 @@ public func workspaceMenuSetFrames(_ frames: [UInt64: CGRect], workspace name: S
 @MainActor @discardableResult
 public func workspaceMenuSetRootLayout(_ layout: String, workspace name: String) -> Bool {
     guard let workspace = Workspace.all.first(where: { $0.name == name }) else { return false }
-    let parts = layout.split(separator: "_")
+    let parts = layout.split(separator: "_", omittingEmptySubsequences: false) // "h__tiles" is not a layout
     guard parts.count == 2, let kind = Layout(rawValue: String(parts[1])) else { return false }
     let orientation: Orientation
     switch parts[0] {

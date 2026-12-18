@@ -11,6 +11,13 @@ struct Shortcut: Codable, Hashable, Sendable {
         self.modifiers = modifiers.intersection([.command, .option, .control, .shift]).rawValue
     }
 
+    /// Stored shortcuts go through the same filter, so stray flags in edited defaults cannot hide a match.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(keyCode: try container.decode(UInt32.self, forKey: .keyCode),
+                  modifiers: NSEvent.ModifierFlags(rawValue: try container.decode(UInt.self, forKey: .modifiers)))
+    }
+
     var flags: NSEvent.ModifierFlags { NSEvent.ModifierFlags(rawValue: modifiers) }
 
     var carbonModifiers: UInt32 {

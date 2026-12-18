@@ -261,7 +261,8 @@ enum LayoutMath {
     /// layouts put the focused window in the main slot.
     static func frames(_ spec: LayoutSpec, windows: [LayoutWindow], bounds: CGRect,
                        gapX: CGFloat, gapY: CGFloat) -> [UInt64: CGRect] {
-        guard !windows.isEmpty, bounds.width > 0, bounds.height > 0 else { return [:] }
+        // CGRect.width is never negative, so check the raw size: a negative size is as empty as zero.
+        guard !windows.isEmpty, bounds.size.width > 0, bounds.size.height > 0 else { return [:] }
         var ordered = windows.sorted {
             spec.kind == .rows ? ($0.frame.minY, $0.frame.minX, $0.id) < ($1.frame.minY, $1.frame.minX, $1.id)
                 : ($0.frame.minX, $0.frame.minY, $0.id) < ($1.frame.minX, $1.frame.minY, $1.id)
