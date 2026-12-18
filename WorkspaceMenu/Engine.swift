@@ -91,6 +91,7 @@ final class EngineSession {
             observer = NSWorkspace.shared.observe(\.runningApplications, options: [.new]) { [weak self] _, _ in
                 Task { @MainActor in
                     if self?.started == true, EngineSession.externalRunning {
+                        NSLog("WorkspaceMenu: yielding to standalone AeroSpace")
                         NSApp.terminate(nil)
                     }
                 }
