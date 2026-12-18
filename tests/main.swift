@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 private func fail(_ message: String, line: UInt = #line) -> Never {
     FileHandle.standardError.write(Data("tests/main.swift:\(line): \(message)\n".utf8))
@@ -110,22 +110,58 @@ private func testCycle(_ spaces: [Workspace]) {
     )
 }
 
-private func testLayout(_ spaces: [Workspace]) {
-    let icons = Array(repeating: 8, count: spaces.count)
-    let wide = BarLayout(spaces: spaces, iconCounts: icons, limit: 800)
-    check(wide.counts.allSatisfy { $0 == 4 }, "Cap each workspace at four app icons")
-    for (rect, space) in zip(wide.rects, spaces) {
-        check(wide.workspace(at: rect.midX) == space.name, "Hit-test workspace \(space.name)")
+// The Strip as the app builds it from parsed workspaces: one group per display, the level choice with
+// hysteresis, short names and the "+N" overflow.
+@MainActor
+private func testStrip(_ spaces: [Workspace]) {
+    let suite = "MainTests.strip.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let model = AppModel(config: ConfigService(), health: HealthModel(), feedback: FeedbackCenter(), defaults: defaults)
+    model.engine = .companion
+    model.screens = {
+        (0..<3).map { ScreenSnapshot(number: UInt32($0 + 1), index: $0, name: "Display | \($0 + 1)",
+                                     frame: CGRect(x: CGFloat($0) * 2000, y: 0, width: 1920, height: 1080), builtIn: false) }
     }
-    check(wide.workspace(at: wide.rects[0].maxX) == "3", "Place shared edges in the next workspace")
-    check(wide.workspace(at: wide.rects[2].maxX + 1) == nil, "Leave monitor gaps unassigned")
-    check(wide.workspace(at: -1) == nil && wide.workspace(at: wide.width) == nil, "Ignore outside clicks")
-    let narrow = BarLayout(spaces: spaces, iconCounts: icons, limit: 150)
-    check(narrow.counts == spaces.map { $0.visible ? 1 : 0 }, "Prioritize visible workspaces")
-    let tiny = BarLayout(spaces: spaces, iconCounts: icons, limit: 70)
-    check(tiny.width <= 70 && tiny.counts.allSatisfy { $0 == 0 }, "Fit labels within a narrow menu bar")
-    let empty = BarLayout(spaces: [], iconCounts: [])
-    check(empty.width == 0 && empty.workspace(at: 0) == nil, "Handle an empty layout")
+    let icon = NSImage(size: NSSize(width: 14, height: 14))
+    var crowded = Workspace(screen: 1, name: "chat-room-long", visible: false, focus: false, display: "Display | 1")
+    crowded.apps = ["A", "B", "C", "D", "E"]
+    crowded.pids = [2001, 2002, 2003, 2004, 2005]
+    model.icons = Dictionary((spaces.flatMap(\.pids) + crowded.pids).map { ($0, icon) }, uniquingKeysWith: { first, _ in first })
+    model.spaces = spaces + [crowded]
+    model.connection = .online
+
+    let content = MenuBarStrip.content(model)
+    check(content.groups.map(\.display) == ["Display | 1", "Display | 2", "Display | 3"], "One Strip group per display")
+    func pills(_ level: Int) -> [(name: String, icons: Int, extra: Int)] {
+        MenuBarStrip.layout(content, level: level).compactMap { item in
+            if case .pill(let space, let icons, let extra) = item.kind { return (space.name, icons, extra) }
+            return nil
+        }
+    }
+    let l0 = pills(0)
+    check(!l0.map(\.name).contains("9") && l0.map(\.name).contains("5") && l0.map(\.name).contains("8"),
+          "Empty workspaces hide, but focused and shown ones stay")
+    check(l0.first { $0.name == "chat-room-long" }.map { $0.icons == 3 && $0.extra == 2 } == true, "3 icons, then +N")
+    check(L.shortName("chat-room-long") == "chat-ro…", "Names shorten through L.shortName")
+    check(MenuBarStrip.pillWidth("chat-room-long", icons: 0, extra: 0) == MenuBarStrip.pillWidth("chat-ro…", icons: 0, extra: 0),
+          "Pills draw the short name")
+
+    let measure = { MenuBarStrip.measure(content, level: $0) }
+    check(MenuBarStrip.level(budget: measure(0), current: 0, measure: measure) == 0, "Everything fits at L0")
+    check(MenuBarStrip.level(budget: measure(2), current: 0, measure: measure) == 2, "Use the lowest level that fits")
+    check(MenuBarStrip.level(budget: measure(1) + 10, current: 2, measure: measure) == 2, "Hysteresis keeps the level")
+    check(MenuBarStrip.level(budget: measure(1) + 24, current: 2, measure: measure) == 1, "Step back with 24 pt to spare")
+    check(MenuBarStrip.level(model: model, budget: 1, current: 0) == MenuBarStrip.maxLevel, "Nothing fits: the last level")
+
+    let counts = MenuBarStrip.layout(content, level: 4).compactMap { item -> Int? in
+        if case .count(let n) = item.kind { return n }
+        return nil
+    }
+    check(pills(4).map(\.name) == ["S", "5", "8"], "L4 keeps each display's shown workspace")
+    check(counts == [3, 1, 1], "L4 counts the other occupied workspaces as +N")
+    let host = MenuBarStripHost(model: model)
+    check(host.level == 0 && host.strip == nil, "The host renders only when asked")
 }
 
 private func testEvents() {
@@ -140,26 +176,133 @@ private func testEvents() {
 }
 
 @MainActor
-private func testOverview(_ spaces: [Workspace]) {
-    check(EngineMode.resolve(preference: nil, externalRunning: false) == nil, "First launch asks for a mode")
+private func testAppModel(_ spaces: [Workspace]) {
+    check(EngineMode.launchMode(preference: nil, externalRunning: false) == .integrated,
+          "A first launch uses built-in tiling without asking")
     for preference in [nil, EngineMode.companion, EngineMode.integrated] {
         check(EngineMode.resolve(preference: preference, externalRunning: true) == .companion,
               "External AeroSpace wins on launch")
         check(EngineMode.resolve(preference: preference, externalRunning: false) == preference,
               "Honor a saved choice on the next launch")
     }
-    let model = OverviewModel()
+    let suite = "MainTests.model.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let model = AppModel(config: ConfigService(), health: HealthModel(), feedback: FeedbackCenter(), defaults: defaults)
+    model.screens = {
+        (0..<3).map { ScreenSnapshot(number: UInt32($0 + 1), index: $0, name: "Display | \($0 + 1)",
+                                     frame: CGRect(x: CGFloat($0) * 2000, y: 0, width: 1920, height: 1080), builtIn: false) }
+    }
     model.spaces = spaces
-    check(model.screens.map(\.screen) == [1, 2, 3], "One group per display")
-    check(model.filtered(" texT|edit ", screen: nil, occupiedOnly: true).map(\.name) == ["1"], "Find apps")
-    check(model.filtered("新規", screen: 2, occupiedOnly: false).isEmpty, "Respect the display filter")
-    check(model.filtered("Display | 2", screen: nil, occupiedOnly: true).map(\.name) == ["7"], "Hide empty spaces")
-    check(model.filtered("1", screen: 3, occupiedOnly: false).map(\.name) == ["10"], "Find workspaces")
-    check(model.filtered("", screen: 3, occupiedOnly: false).count == 3, "Reset search")
+    check(model.displays.map(\.screen) == [1, 2, 3], "One display per screen")
+    check(model.displays.map { model.spaces(on: $0).count } == [3, 2, 3], "Workspaces sit on their display")
+    check(model.focused?.name == "5", "The focused workspace")
+    check(model.filtered(" texT|edit ", occupiedOnly: true).map(\.name) == ["1"], "Find apps")
+    check(model.filtered("新規", screen: 2).isEmpty, "Respect the display filter")
+    check(model.filtered("Display | 2", occupiedOnly: true).map(\.name) == ["7"], "Hide empty spaces")
+    check(model.filtered("1", screen: 3).map(\.name) == ["10"], "Find workspaces")
+    check(model.filtered("", screen: 3).count == 3, "Reset search")
     model.connection = .paused
     check(!model.connected, "Allow resume while paused")
     model.connection = .online
     check(model.connected, "Offer workspace actions when online")
+    check(Density.allCases.map(\.rawValue) == ["full", "numbers", "current"], "Density keeps its stored values")
+
+    // The shortcut key of an action, for KeyHints.
+    check(AppAction.windowMode(.nextLayout, workspace: nil).modeKey == "next", "Bindable actions have a key")
+    check(AppAction.windowMode(.setMode(.native), workspace: "3").modeKey == "native", "Mode picks have a key")
+    check(AppAction.windowMode(.applyLayout("columns"), workspace: nil).modeKey == nil, "A named layout has no shortcut")
+    check(AppAction.select("1").modeKey == nil, "Other actions have no key")
+}
+
+// Explicit choices, Use default and the pin rule [R3], end to end against a temporary config.
+@MainActor
+private func testModelEdits() async throws {
+    let files = FileManager.default
+    let home = files.temporaryDirectory.appendingPathComponent("Main model \(UUID().uuidString)")
+    try files.createDirectory(at: home, withIntermediateDirectories: false)
+    defer { try? files.removeItem(at: home) }
+    let template = home.appendingPathComponent("default-config.toml")
+    try Data("# defaults\n".utf8).write(to: template)
+    let suite = "MainTests.edits.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+
+    let config = ConfigService()
+    config.environment = [:]
+    config.home = home
+    config.template = template
+    config.coalesce = 0.01
+    config.validate = { _ in nil }
+    config.loadNow()
+    let feedback = FeedbackCenter()
+    feedback.surface = { .window }
+    let model = AppModel(config: config, health: HealthModel(), feedback: feedback, defaults: defaults)
+    model.modes = WindowModeController(defaults: defaults, layoutsFile: home.appendingPathComponent("layouts.json"))
+    model.screens = {
+        [ScreenSnapshot(number: 1, index: 0, name: "Built-in Retina Display", frame: CGRect(x: 0, y: 0, width: 1512, height: 982),
+                        builtIn: true),
+         ScreenSnapshot(number: 2, index: 1, name: "DELL U2723QE", frame: CGRect(x: 1512, y: 0, width: 2560, height: 1440),
+                        builtIn: false)]
+    }
+    func settle() async {
+        try? await Task.sleep(nanoseconds: 150_000_000)
+    }
+    func choice(_ pattern: String) -> MonitorChoice { MonitorChoice(patterns: [pattern], title: pattern, detail: "") }
+
+    // An explicit pick equal to the default is stored; Use default clears it; Undo restores it.
+    let defaultMode = model.defaultMode
+    model.setOverride(defaultMode, "4")
+    check(model.storedMode("4") == defaultMode && !model.followsDefault("4"), "A pick equal to the default is stored")
+    model.useDefault("4")
+    check(model.storedMode("4") == nil && model.followsDefault("4"), "Use default clears the stored behaviour")
+    check(feedback.performUndo() && model.storedMode("4") == defaultMode, "Undo restores the stored behaviour")
+
+    // An empty pin applies at once.
+    model.requestPin("chat", choice("DELL U2723QE"))
+    check(model.pinRequest == nil && model.pinnedPatterns("chat") == ["DELL U2723QE"], "An empty pin applies at once")
+    await settle()
+    // A single connected pin moves at once.
+    model.requestPin("chat", choice("Built-in Retina Display"))
+    check(model.pinRequest == nil && model.pinnedPatterns("chat") == ["Built-in Retina Display"],
+          "A single connected pin moves at once")
+    await settle()
+    // A single pin to a display that is not connected asks, with Add as a fallback first.
+    model.assign("lab", patterns: ["LG ULTRAFINE"])
+    await settle()
+    model.requestPin("lab", choice("DELL U2723QE"))
+    guard let request = model.pinRequest else { fail("A pin to an unplugged display asks first") }
+    check(request.options.first == .addFallback && request.options[request.defaultIndex] == .addFallback,
+          "The fallback is the default when the first display is not connected")
+    check(model.pinnedPatterns("lab") == ["LG ULTRAFINE"], "Nothing is written before a choice")
+    model.resolvePin(.addFallback)
+    check(model.pinnedPatterns("lab") == ["LG ULTRAFINE", "DELL U2723QE"], "Add as a fallback appends")
+    await settle()
+    check(feedback.performUndo() && model.pinnedPatterns("lab") == ["LG ULTRAFINE"], "Undo restores the previous order")
+    await settle()
+
+    // Two or more entries ask, with Make first as the default when the first display is connected.
+    model.assign("mail", patterns: ["Built-in Retina Display", "LG ULTRAFINE"])
+    await settle()
+    model.requestPin("mail", choice("DELL U2723QE"))
+    guard let several = model.pinRequest else { fail("Two entries ask first") }
+    check(several.options[several.defaultIndex] == .makeFirst, "Make first is the default with a connected first display")
+    model.resolvePin(.makeFirst)
+    check(model.pinnedPatterns("mail") == ["DELL U2723QE", "Built-in Retina Display", "LG ULTRAFINE"], "Make first")
+    await settle()
+    model.requestPin("mail", choice("LG ULTRAFINE"))
+    model.resolvePin(.only)
+    check(model.pinnedPatterns("mail") == ["LG ULTRAFINE"], "Only keeps one display")
+    await settle()
+    model.requestPin("mail", MonitorChoice(patterns: [], title: L.anyDisplay, detail: ""))
+    check(model.pinRequest?.options == [.removeAll], "Any display with an unplugged pin asks")
+    model.resolvePin(.removeAll)
+    check(model.pinnedPatterns("mail").isEmpty, "Remove all")
+    await settle()
+    check(feedback.performUndo() && model.pinnedPatterns("mail") == ["LG ULTRAFINE"], "Undo restores the pins")
+    await settle()
+    check(AppModel.pinResult(.makeFirst, current: ["A", "B", "C"], target: ["B"]) == ["B", "A", "C"],
+          "Make first moves an existing entry to the front")
 }
 
 private func testArrangement() {
@@ -318,13 +461,15 @@ do {
         let spaces = try testCLI()
         try testParsing(spaces)
         testCycle(spaces)
-        testLayout(spaces)
-        MainActor.assumeIsolated { testOverview(spaces) }
+        MainActor.assumeIsolated {
+            testStrip(spaces)
+            testAppModel(spaces)
+        }
         testEvents()
         try testDiagnostics()
         testArrangement()
         try testConfigEditor()
-        print("PASS: CLI, workspace parsing, monitor cycling, layout, overview filters, subscription events, input diagnostics, monitor arrangement and config editing")
+        print("PASS: CLI, workspace parsing, monitor cycling, the Strip, the app model, subscription events, input diagnostics, monitor arrangement and config editing")
         Task { @MainActor in
             await testModes()
             await testModeEdges()
@@ -332,7 +477,16 @@ do {
             testHotkeyEdges()
             testHotkeyGaps()
             testStageManager()
-            print("PASS: window modes, layout math, custom layouts, shortcuts, hotkeys, Stage Manager, edge cases and undo")
+            do {
+                try await testModelEdits()
+                try await testFoundation()
+            } catch {
+                fail("Unexpected test error: \(error)")
+            }
+            testMenuBar()
+            testSettingsPages()
+            testMainWindow()
+            print("PASS: window modes, layout math, custom layouts, shortcuts, hotkeys, Stage Manager, edge cases, undo, pinning and the UI 2.0 surfaces")
             exit(0)
         }
         dispatchMain()

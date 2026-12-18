@@ -1,4 +1,6 @@
 import AppKit
+import UniformTypeIdentifiers
+import Combine
 import Darwin
 #if INTEGRATED && !LOCAL_BUILD
 import NotifyCompat
@@ -114,61 +116,6 @@ struct SubscriptionEvents {
     }
 }
 
-// MARK: - Menu bar layout
-
-struct BarLayout {
-    static let iconWidth: CGFloat = 14
-    let width: CGFloat
-    let counts: [Int]
-    let rects: [NSRect]
-    private let names: [String]
-
-    init(spaces: [Workspace], iconCounts: [Int], limit: CGFloat = 340) {
-        names = spaces.map(\.name)
-        let gaps = CGFloat(max(0, Set(spaces.map(\.screen)).count - 1))
-        var spacing: CGFloat = 5
-        var widths = spaces.map { CGFloat($0.name.count > 1 ? 19 : 13) }
-        var total = widths.reduce(0, +) + gaps * spacing
-        if total + CGFloat(iconCounts.filter { $0 > 0 }.count) * Self.iconWidth > limit {
-            widths = spaces.map { CGFloat($0.name.count > 1 ? 17 : 11) }
-            total = widths.reduce(0, +) + gaps * spacing
-        }
-        if total > limit && total > 0 {
-            let scale = max(0, limit) / total
-            widths = widths.map { $0 * scale }
-            spacing *= scale
-            total = max(0, limit)
-        }
-
-        // Give visible workspaces their first icon before allocating additional icons.
-        let order = spaces.indices.sorted {
-            (spaces[$0].visible ? 0 : 1, $0) < (spaces[$1].visible ? 0 : 1, $1)
-        }
-        var counts = Array(repeating: 0, count: spaces.count)
-        for slot in 0..<4 {
-            for i in order where iconCounts.indices.contains(i) && iconCounts[i] > slot {
-                guard total + Self.iconWidth <= limit else { break }
-                counts[i] += 1
-                widths[i] += Self.iconWidth
-                total += Self.iconWidth
-            }
-        }
-        self.counts = counts
-        width = total
-        var x: CGFloat = 0
-        rects = spaces.indices.map { i in
-            if i > 0 && spaces[i].screen != spaces[i - 1].screen { x += spacing }
-            defer { x += widths[i] }
-            return NSRect(x: x, y: 0, width: widths[i], height: 20)
-        }
-    }
-
-    func workspace(at x: CGFloat) -> String? {
-        guard let i = rects.firstIndex(where: { $0.minX <= x && x < $0.maxX }) else { return nil }
-        return names[i]
-    }
-}
-
 // MARK: - Command line clients
 
 enum AeroSpace {
@@ -236,8 +183,12 @@ enum AeroSpace {
     }
 }
 
+
 // MARK: - App lifecycle and event subscription
 
+/// Owns the status item, the AeroSpace subscription and every surface: the Strip, the Panel and the main
+/// window. Surfaces ask for work through AppAction; this controller performs it and reports results only
+/// through FeedbackCenter (spec §0 P4, §9).
 @MainActor
 final class MenuController: NSObject, NSApplicationDelegate {
     // The first and only item keeps AppKit's default Item-0 identity across launches.
@@ -248,23 +199,20 @@ final class MenuController: NSObject, NSApplicationDelegate {
     private var registered = false
     private var ready = false
     private var spaces: [Workspace] = []
-    private var strip: StatusStrip?
     private let engine = EngineSession()
     private let modes = WindowModeController()
     private let stageManager = StageManagerGuard()
-    private let diagnostics = DiagnosticsMonitor()
-    private lazy var model = OverviewModel()
-    private lazy var panel = OverviewPanel(model)
-    private lazy var settings: ConfigSettingsWindow = {
-        let settings = ConfigSettingsModel()
-        settings.client = { [weak self] in self?.subscription?.executableURL ?? self?.engine.client }
-        settings.running = { [weak self] in self?.spaces.map(\.name) ?? [] }
-        settings.reloaded = { [weak self] in self?.refresh() }
-        return ConfigSettingsWindow(settings)
-    }()
+    private let feedback = FeedbackCenter()
+    private lazy var model = AppModel(config: ConfigService(), health: HealthModel(), feedback: feedback)
+    private lazy var stripHost = MenuBarStripHost(model: model)
+    private lazy var panel = MenuPanelController(model: model)
+    private lazy var mainWindow = MainWindowController(model: model)
+    private var panelVisible = false
+    private var windowKey = false
+    private var observers: Set<AnyCancellable> = []
     private var visibility: NSKeyValueObservation?
-    private var cachedConfig: URL?
-    private var clearNotice: DispatchWorkItem?
+    private var appearance: NSKeyValueObservation?
+    private var renderScheduled = false
     private var cycle = WorkspaceCycle()
     private var subscription: Process?
     private var stream = SubscriptionEvents()
@@ -276,20 +224,30 @@ final class MenuController: NSObject, NSApplicationDelegate {
     private var pending = false
     private var events = 0
     private var changes = 0
+    private var hotkeysStarted = false
+    /// Post "Connected" (or "Permission granted") the next time the workspaces load.
+    private var announceConnection = false
+    /// Set while resuming, so "Tiling resumed" can name the Stage Manager change once workspaces load.
+    private var resuming: (stageManager: Bool, timeout: DispatchWorkItem)?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         guard engine.begin(modes: modes) else { NSApp.terminate(nil); return }
-        model.modes = modes
-        model.stageManager = stageManager
+        setUpModel()
         if engine.mode == .integrated { startWindowModes() }
-        model.engine = engine.mode
-        model.nextEngine = UserDefaults.standard.string(forKey: EngineMode.preference)
-            .flatMap(EngineMode.init(rawValue:)) ?? engine.mode
+        setUpHotkeys()
         guard let button = item.button else { return }
-        model.perform = { [weak self] action in self?.perform(action) }
+        stripHost.handle = { [weak self] click in self?.handle(click) }
+        stripHost.debugExtra = { [weak self] in
+            guard let self else { return "" }
+            return "events=\(self.events) changes=\(self.changes) visible=\(self.item.isVisible)"
+        }
         visibility = item.observe(\.isVisible, options: [.new]) { [weak self] _, _ in
             Task { @MainActor in self?.reportAvailability() }
+        }
+        // The Strip is drawn for one appearance; redraw it when the menu bar turns light or dark.
+        appearance = button.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
+            Task { @MainActor in self?.scheduleRender() }
         }
         button.target = self
         button.action = #selector(click(_:))
@@ -314,21 +272,52 @@ final class MenuController: NSObject, NSApplicationDelegate {
             object: nil, suspensionBehavior: .deliverImmediately)
         center.addObserver(
             self, selector: #selector(rediagnose), name: NSWorkspace.didWakeNotification, object: nil)
-        diagnostics.start()
+        model.health.start()
+        model.config.load()
         signal(false)
-        showStatus(tr("Connecting to AeroSpace…", "正在连接 AeroSpace…"))
+        render()
         connect()
+        // A fresh install shows the setup card once; the Strip alone would not explain anything.
+        if !model.onboarded { mainWindow.show(page: .workspaces(display: nil)) }
+    }
+
+    private func setUpModel() {
+        model.engine = engine.mode
+        model.nextEngine = UserDefaults.standard.string(forKey: EngineMode.preference)
+            .flatMap(EngineMode.init(rawValue:)) ?? engine.mode
+        model.modes = modes
+        model.stageManager = stageManager
+        model.perform = { [weak self] action in self?.perform(action) }
+        model.runCommand = { [weak self] arguments, done in
+            guard let self else { return done(nil) }
+            self.command(arguments) { data in done(data) }
+        }
+        model.config.client = { [weak self] in self?.subscription?.executableURL ?? self?.engine.client }
+        model.config.running = { [weak self] in self?.spaces.map(\.name) ?? [] }
+        model.config.reloaded = { [weak self] in self?.refresh() }
+        feedback.surface = { [weak self] in
+            guard let self else { return .none }
+            return self.panelVisible ? .panel : self.windowKey ? .window : .none
+        }
+        panel.onVisibilityChange = { [weak self] visible in self?.panelVisible = visible }
+        mainWindow.onKeyChange = { [weak self] key in self?.windowKey = key }
+        // Every published change can alter the Strip: settings, displays, workspaces, the key mode.
+        model.objectWillChange.sink { [weak self] _ in
+            MainActor.assumeIsolated { self?.scheduleRender() }
+        }.store(in: &observers)
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         HotkeyCenter.shared.stop()
         visibility?.invalidate()
+        appearance?.invalidate()
         DistributedNotificationCenter.default().removeObserver(self)
         publishAvailability(false)
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         if registered { notify_cancel(token) }
         disconnect()
-        diagnostics.stop()
+        model.health.stop()
+        model.config.flush()
         if ready { signal(false) }
         stageManager.update(tiling: nil)
         engine.stop()
@@ -336,12 +325,14 @@ final class MenuController: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidChangeScreenParameters(_ notification: Notification) {
-        diagnostics.checkDisplays()
+        model.health.checkDisplays()
         refresh()
+        scheduleRender()
+        if let button = item.button { stripHost.screenParametersChanged(button: button) }
     }
 
     @objc private func rediagnose() {
-        diagnostics.refresh(after: 2)
+        model.health.refresh(after: 2)
     }
 
     @objc private func appChanged(_ notification: Notification) {
@@ -368,11 +359,14 @@ final class MenuController: NSObject, NSApplicationDelegate {
         publishAvailability(engine.mode == .companion && item.isVisible && (ready || (subscription != nil && !stream.enabled)))
     }
 
+    // The Karabiner variable name is part of the shipped examples; it is never shown to the user.
     private func signal(_ active: Bool) {
         guard let cli = AeroSpace.karabiner() else { return }
         let variables = "{\"mpanda_menu\":\(active ? 1 : 0)}"
         signals.async { _ = AeroSpace.run(cli, ["--set-variables", variables]) }
     }
+
+    // MARK: - Connection
 
     @objc private func reconnect() {
         disconnect()
@@ -393,58 +387,70 @@ final class MenuController: NSObject, NSApplicationDelegate {
         pending = false
     }
 
-    private func unavailable(_ message: String) {
+    /// The connection failed or ended. Shows why and tries again with a growing delay.
+    private func unavailable(_ problem: Problem) {
         if subscription != nil && ProcessInfo.processInfo.systemUptime - connectedAt >= 30 {
             retryDelay = 2
         }
         disconnect()
-        clearWorkspaces(message)
+        if ready { announceConnection = true }
+        clearWorkspaces()
+        set(problem == .none ? .connecting : .offline, problem: problem)
         let retry = DispatchWorkItem { [weak self] in self?.connect() }
         self.retry = retry
+        model.retryAt = Date().addingTimeInterval(retryDelay)
         DispatchQueue.main.asyncAfter(deadline: .now() + retryDelay, execute: retry)
         retryDelay = min(60, retryDelay * 2)
     }
 
-    private func clearWorkspaces(_ message: String) {
+    private func clearWorkspaces() {
         if ready { signal(false) }
         ready = false
         spaces = []
-        strip = nil
-        model.strip = nil
+        if !model.spaces.isEmpty { model.spaces = [] }
         model.icons = [:]
-        model.spaces = []
         cycle = WorkspaceCycle()
-        showStatus(message)
         reportAvailability()
     }
 
-    private func showStatus(_ message: String) {
-        let paused = subscription != nil && !stream.enabled
-        model.connection = paused ? .paused : subscription == nil ? .offline : .connecting
-        model.detail = message
-        let image = model.logo.copy() as? NSImage
-        image?.size = NSSize(width: 20, height: 20)
-        item.button?.image = image
-        item.button?.imagePosition = .imageLeading
-        item.button?.title = paused ? "Ⅱ" : "…"
-        item.button?.toolTip = message
-        item.button?.setAccessibilityLabel(message)
+    private func set(_ connection: AppModel.Connection, problem: Problem) {
+        if model.connection != connection { model.connection = connection }
+        if model.problem != problem { model.problem = problem }
+        let trusted = AXIsProcessTrusted()
+        if model.axTrusted != trusted { model.axTrusted = trusted }
+    }
+
+    /// Why the separate AeroSpace app can't be reached.
+    private var companionProblem: Problem {
+        if NSWorkspace.shared.urlForApplication(withBundleIdentifier: "bobko.aerospace") == nil,
+           AeroSpace.executable() == nil {
+            return .aeroSpaceNotInstalled
+        }
+        return EngineSession.externalRunning ? .none : .aeroSpaceNotRunning
     }
 
     private func connect() {
         guard subscription == nil else { return }
         if engine.mode == .integrated && !AXIsProcessTrusted() {
-            unavailable(tr("Allow WorkspaceMenu in System Settings → Privacy & Security → Accessibility.",
-                           "请在系统设置 → 隐私与安全性 → 辅助功能中允许 WorkspaceMenu。"))
-            retry?.cancel()
+            // Poll the permission every 2 s, so granting it starts tiling without a relaunch.
+            announceConnection = true
+            didWaitForPermission = true
+            disconnect()
+            clearWorkspaces()
+            set(.offline, problem: .accessibility)
             let check = DispatchWorkItem { [weak self] in self?.connect() }
             retry = check
+            model.retryAt = Date().addingTimeInterval(2)
             DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: check)
             return
         }
         guard let cli = engine.client else {
-            unavailable(tr("AeroSpace CLI not found. Install it or set AEROSPACE_CLI to its absolute path.", "未找到命令行程序。请安装或设置 AEROSPACE_CLI 绝对路径。"))
+            unavailable(engine.mode == .companion && companionProblem == .aeroSpaceNotInstalled
+                        ? .aeroSpaceNotInstalled : .cliMissing)
             return
+        }
+        if model.problem == .accessibility || model.connection == .offline {
+            set(.connecting, problem: model.problem == .accessibility ? .none : model.problem)
         }
         let process = Process()
         let pipe = Pipe()
@@ -467,9 +473,14 @@ final class MenuController: NSObject, NSApplicationDelegate {
                 if self.stream.enabled {
                     self.refresh()
                 } else {
-                    // Remain subscribed so enabling AeroSpace resumes immediately.
+                    // Remain subscribed so enabling AeroSpace resumes immediately. The last workspaces stay
+                    // listed so the window and the Panel remain usable while paused.
                     self.stageManager.update(tiling: nil)
-                    self.clearWorkspaces(tr("AeroSpace is disabled. Enable it to show workspaces.", "恢复 AeroSpace 后即可再次查看工作区。"))
+                    if self.ready { self.signal(false) }
+                    self.ready = false
+                    self.set(.paused, problem: .none)
+                    self.model.retryAt = nil
+                    self.reportAvailability()
                 }
             }
         }
@@ -477,7 +488,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
             pipe.fileHandleForReading.readabilityHandler = nil
             Task { @MainActor in
                 guard let self, self.subscription === finished else { return }
-                self.unavailable(tr("Waiting for AeroSpace. Start AeroSpace to reconnect.", "等待 AeroSpace 启动。"))
+                self.unavailable(self.engine.mode == .companion ? self.companionProblem : .none)
             }
         }
         do {
@@ -487,7 +498,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
             refresh()
         } catch {
             pipe.fileHandleForReading.readabilityHandler = nil
-            unavailable(tr("Could not launch the AeroSpace CLI. Check its path and permissions.", "无法启动 AeroSpace 命令行程序，请检查路径和权限。"))
+            unavailable(.cliFailed)
         }
     }
 
@@ -514,18 +525,10 @@ final class MenuController: NSObject, NSApplicationDelegate {
                 self.refreshing = false
                 guard self.stream.enabled else { return }
                 guard let result, !result.isEmpty else {
-                    self.unavailable(tr("Cannot read workspaces. Check that AeroSpace is running and enabled.", "暂时无法读取工作区，请检查 AeroSpace 是否正在运行。"))
+                    self.unavailable(.unreadable)
                     return
                 }
-                if self.spaces != result || !self.ready || self.model.mode != self.stream.mode {
-                    self.spaces = result
-                    self.render()
-                }
-                if !self.ready {
-                    self.ready = true
-                    self.reportAvailability()
-                    if self.registered { self.signal(true) }
-                }
+                self.loaded(result)
                 if self.pending {
                     self.pending = false
                     self.refresh()
@@ -534,89 +537,176 @@ final class MenuController: NSObject, NSApplicationDelegate {
         }
     }
 
-    // MARK: - Window management modes
+    private func loaded(_ result: [Workspace]) {
+        let keyMode = stream.mode ?? "main"
+        let first = !ready
+        // Online first: the Stage Manager update below skips a paused engine.
+        set(.online, problem: .none)
+        if spaces != result || first || model.keyMode != keyMode {
+            spaces = result
+            var icons: [Int32: NSImage] = [:]
+            for pid in Set(result.flatMap(\.pids)) {
+                icons[pid] = model.icons[pid] ?? NSRunningApplication(processIdentifier: pid)?.icon
+            }
+            model.icons = icons
+            if model.spaces != result { model.spaces = result }
+            if model.keyMode != keyMode { model.keyMode = keyMode }
+            updateFocusMode()
+            updateStageManager()
+        }
+        if model.retryAt != nil { model.retryAt = nil }
+        guard first else { return }
+        ready = true
+        reportAvailability()
+        if registered { signal(true) }
+        startHotkeysIfNeeded()
+        if model.config.state == .loading || model.config.configFile == nil { model.config.load() }
+        if let resuming {
+            resuming.timeout.cancel()
+            self.resuming = nil
+            feedback.post(L.tilingResumed + L.stageManagerSuffix(before: resuming.stageManager, after: stageManager.overriding),
+                          symbol: "play.circle", kind: .success)
+        } else if announceConnection {
+            feedback.post(didWaitForPermission ? L.permissionGranted : L.connected, symbol: "checkmark.circle",
+                          kind: .success)
+        }
+        announceConnection = false
+        didWaitForPermission = false
+    }
+
+    /// Set while the app waited for Accessibility permission, so the next connection says it was granted.
+    private var didWaitForPermission = false
+
+    // MARK: - Rendering
+
+    private func scheduleRender() {
+        guard !renderScheduled else { return }
+        renderScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.renderScheduled = false
+            self.render()
+        }
+    }
+
+    /// Draws the Strip from the model. The level is measured on every render; there are no timers.
+    private func render() {
+        guard let button = item.button else { return }
+        stripHost.render(button: button)
+    }
+
+    /// Stage Manager is one switch for all displays, so any visible tiling workspace needs it off.
+    /// Runs synchronously, so an edit can compare `overriding` before and after (§6).
+    private func updateStageManager() {
+        guard engine.mode == .integrated, ready || !spaces.isEmpty, model.connection != .paused else { return }
+        stageManager.update(tiling: spaces.contains { $0.visible && modes.settings.mode(for: $0.name) != .native })
+    }
+
+    private func updateFocusMode() {
+        let focused = spaces.first(where: \.focus)?.name
+        let mode = engine.mode == .integrated ? focused.map { modes.settings.mode(for: $0) } : nil
+        if model.focusMode != mode { model.focusMode = mode }
+    }
+
+    // MARK: - Window behaviour
 
     private func startWindowModes() {
         modes.changed = { [weak self] in self?.modesChanged() }
-        modes.announce = { outcome in Hud.shared.show(outcome.message, symbol: outcome.symbol, failed: !outcome.ok) }
-        HotkeyCenter.shared.fire = { [weak self] key in
-            guard let action = ModeAction.bindable.first(where: { $0.key == key }) else { return }
-            self?.runModeAction(action, workspace: nil, hotkey: true)
+        // Results of CLI bindings and other actions WorkspaceMenu did not start itself.
+        modes.announce = { [weak self] outcome in
+            self?.feedback.post(outcome.message, symbol: outcome.symbol, kind: outcome.ok ? .success : .warning)
         }
-        // HotkeyCenter starts when the engine is ready; see EngineSession.begin.
     }
 
     private func modesChanged() {
         model.modeRevision += 1
-        render()
+        updateFocusMode()
+        updateStageManager()
+        scheduleRender()
     }
 
+    /// Runs a window behaviour action and reports it with the §6 Undo recipe.
     private func runModeAction(_ action: ModeAction, workspace: String?, hotkey: Bool = false) {
+        let target = workspace ?? spaces.first(where: \.focus)?.name
+        // The stored value, nil included, so Undo can make the workspace follow the default again.
+        let previous = target.flatMap { modes.settings.workspaces[$0]?.mode }
+        let stageBefore = stageManager.overriding
         Task { @MainActor [weak self] in
             guard let self else { return }
             let outcome = await self.modes.trigger(action, workspace: workspace, hotkey: hotkey)
-            Hud.shared.show(outcome.message, symbol: outcome.symbol, failed: !outcome.ok)
+            self.updateStageManager()
+            let suffix = outcome.ok ? L.stageManagerSuffix(before: stageBefore, after: self.stageManager.overriding) : ""
+            var text = outcome.message
+            var followUps: [(String, () -> Void)] = []
+            if action == .toggleFloating, outcome.toggled == .floated || outcome.toggled == .excluded {
+                let info = await self.modes.focusedWindowState()
+                self.model.recordFloated(info)
+                followUps = self.model.floatRuleFollowUps(info)
+                if !followUps.isEmpty { text = L.doThisEveryTime }
+            }
+            let undo = outcome.ok ? self.undo(for: action, workspace: target, previous: previous) : nil
+            self.feedback.post(text + suffix, symbol: outcome.symbol, kind: outcome.ok ? .success : .warning,
+                               undo: undo, followUps: followUps)
+            if action == .toggleFloating { await self.model.refreshFocusedWindowState() }
             self.refresh()
         }
     }
 
-    /// The badge menu: modes, layouts and configuration for the focused workspace.
-    private func fillModeMenu(_ menu: NSMenu) {
-        func add(_ name: String, _ symbol: String, _ action: MenuAction, checked: Bool = false, enabled: Bool = true,
-                 to parent: NSMenu? = nil) {
-            let row = (parent ?? menu).addItem(withTitle: name, action: enabled ? #selector(menuAction(_:)) : nil, keyEquivalent: "")
-            row.target = self
-            row.representedObject = action
-            row.state = checked ? .on : .off
-            row.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-            if let shortcut = (action.modeKey).flatMap({ HotkeyCenter.shared.shortcuts[$0] }) {
-                row.toolTip = shortcut.display
-            }
+    private func undo(for action: ModeAction, workspace: String?, previous: WindowMode?) -> (() -> Void)? {
+        switch action {
+        case .setMode, .cycleMode, .toggleAutomaticOnDemand:
+            guard let workspace else { return nil }
+            return { [weak self] in self?.model.setOverrideLive(previous, workspace) }
+        case .applyLayout, .nextLayout, .previousLayout:
+            guard let workspace else { return nil }
+            return { [weak self] in self?.silently(.undoLayout, workspace: workspace) }
+        case .toggleFloating:
+            return { [weak self] in self?.silently(.toggleFloating, workspace: nil) }
+        case .undoLayout:
+            return nil
         }
-        guard let workspace = spaces.first(where: \.focus)?.name else {
-            menu.addItem(withTitle: tr("No focused workspace", "没有聚焦的工作区"), action: nil, keyEquivalent: "")
-            return
-        }
-        let current = modes.settings.mode(for: workspace)
-        menu.addItem(withTitle: tr("Workspace \(workspace)", "工作区 \(workspace)"), action: nil, keyEquivalent: "")
-        for mode in WindowMode.allCases {
-            add(mode.title, mode.symbol, .windowMode(.setMode(mode), workspace: workspace), checked: mode == current)
-        }
-        menu.addItem(.separator())
-        switch current {
-        case .onDemand:
-            let preferred = modes.preferredLayout(workspace).id
-            for layout in modes.layouts {
-                add(layout.title, layout.symbol, .windowMode(.applyLayout(layout.id), workspace: workspace),
-                    checked: layout.id == preferred)
-            }
-        case .automatic:
-            let preferred = modes.settings.tiling(for: workspace)
-            for layout in LayoutSpec.tiling {
-                add(LayoutSpec.tilingTitle(layout), "rectangle.split.2x2", .windowMode(.applyLayout(layout), workspace: workspace),
-                    checked: layout == preferred)
-            }
-        case .native:
-            add(tr("Native Floating does not arrange windows", "原生浮动模式不排列窗口"), "macwindow.on.rectangle",
-                .modeSettings, enabled: false)
-        }
-        if current != .native {
-            add(ModeAction.nextLayout.title, ModeAction.nextLayout.symbol, .windowMode(.nextLayout, workspace: workspace))
-            add(ModeAction.undoLayout.title, ModeAction.undoLayout.symbol, .windowMode(.undoLayout, workspace: workspace),
-                enabled: modes.canUndo(workspace))
-        }
-        add(current == .onDemand ? tr("Keep Focused Window Out of Layouts", "当前窗口不参与布局") : ModeAction.toggleFloating.title,
-            "pin", .windowMode(.toggleFloating, workspace: nil), enabled: current != .native)
-        menu.addItem(.separator())
-        let defaults = NSMenu()
-        menu.addItem(withTitle: tr("Default for other workspaces", "其他工作区默认模式"), action: nil, keyEquivalent: "").submenu = defaults
-        for mode in WindowMode.allCases {
-            add(mode.title, mode.symbol, .defaultMode(mode), checked: mode == modes.settings.defaultMode, to: defaults)
-        }
-        add(tr("Window Mode Settings…", "窗口管理模式设置…"), "gearshape", .modeSettings)
     }
 
-    // MARK: - Switching and menu actions
+    /// Runs an action whose result the Undo message already reports.
+    private func silently(_ action: ModeAction, workspace: String?) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            _ = await self.modes.trigger(action, workspace: workspace)
+            if action == .toggleFloating { await self.model.refreshFocusedWindowState() }
+            self.refresh()
+        }
+    }
+
+    // MARK: - Shortcuts
+
+    private func setUpHotkeys() {
+        HotkeyCenter.shared.fire = { [weak self] key in self?.hotkey(key) }
+        if engine.mode == .companion {
+            // Only workspace and panel shortcuts register, and the config's own bindings keep priority.
+            model.configureSeparateAppHotkeys()
+        }
+        // With built-in tiling the engine starts the center once it registered its bindings (EngineSession).
+    }
+
+    private func startHotkeysIfNeeded() {
+        guard engine.mode == .companion, !hotkeysStarted else { return }
+        hotkeysStarted = true
+        HotkeyCenter.shared.start()
+    }
+
+    private func hotkey(_ key: String) {
+        if key == "panel" {
+            panel.toggle(relativeTo: item.button)
+        } else if key.hasPrefix("workspace.go.") {
+            go(String(key.dropFirst("workspace.go.".count)))
+        } else if key.hasPrefix("workspace.move.") {
+            moveWindow(to: String(key.dropFirst("workspace.move.".count)))
+        } else if let action = ModeAction.bindable.first(where: { $0.key == key }) {
+            runModeAction(action, workspace: nil, hotkey: true)
+        }
+    }
+
+    // MARK: - Switching
 
     private func advance() {
         guard ready,
@@ -628,7 +718,10 @@ final class MenuController: NSObject, NSApplicationDelegate {
     }
 
     private func go(_ name: String) {
-        guard ready, let process = subscription, let cli = process.executableURL else { return }
+        guard ready, let process = subscription, let cli = process.executableURL else {
+            feedback.post(L.switchFailed(name), kind: .warning)
+            return
+        }
         changes += 1
         commands.async { [weak self] in
             let switched = AeroSpace.run(cli, ["workspace", "--", name]) != nil
@@ -636,10 +729,23 @@ final class MenuController: NSObject, NSApplicationDelegate {
                 guard let self, self.subscription === process else { return }
                 if !switched {
                     self.cycle = WorkspaceCycle()
-                    self.feedback(tr("Could not switch workspace.", "切换失败，请检查 AeroSpace。"))
+                    self.feedback.post(L.switchFailed(name), kind: .error)
                 }
                 self.refresh()
             }
+        }
+    }
+
+    private func moveWindow(to name: String) {
+        command(["move-node-to-workspace", "--", name]) { [weak self] result in
+            guard let self else { return }
+            if result == nil {
+                self.feedback.post(tr("Couldn't move the window to workspace \(name)", "无法把窗口移到工作区 \(name)"),
+                                   kind: .error)
+            } else {
+                self.feedback.post(L.movedWindow(name), symbol: "macwindow", kind: .success)
+            }
+            self.refresh()
         }
     }
 
@@ -649,23 +755,8 @@ final class MenuController: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        showOverview()
+        mainWindow.show()
         return true
-    }
-
-    @objc private func showOverview() {
-        model.settings = false
-        model.modesPage = false
-        panel.makeKeyAndOrderFront(nil)
-    }
-
-    private func feedback(_ message: String) {
-        clearNotice?.cancel()
-        model.notice = message
-        if !panel.isVisible { panel.makeKeyAndOrderFront(nil) }
-        let task = DispatchWorkItem { [weak self] in self?.model.notice = "" }
-        clearNotice = task
-        DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: task)
     }
 
     private func command(_ arguments: [String], completion: @escaping @MainActor @Sendable (Data?) -> Void) {
@@ -679,279 +770,215 @@ final class MenuController: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func editConfig(_ data: Data?) {
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        let path = data.map { String(decoding: $0, as: UTF8.self).trimmingCharacters(in: .newlines) }
-        let userConfig = [home.appendingPathComponent(".aerospace.toml"),
-                          home.appendingPathComponent(".config/aerospace/aerospace.toml")]
-        let file = path.flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0) : nil }
-        guard let url = file ?? cachedConfig ?? userConfig.first(where: {
-            FileManager.default.isReadableFile(atPath: $0.path)
-        }), url.pathExtension == "toml" else {
-            feedback(tr("No configuration found.", "未找到配置文件。"))
-            return
-        }
-        if url.path.contains(".app/Contents/Resources/") {
-            NSWorkspace.shared.activateFileViewerSelecting([url])
-            feedback(tr("Using the built-in template. Copy it before editing.", "正在使用内置模板，请先复制到用户目录再编辑。"))
-            return
-        }
-        cachedConfig = url
-        let editor = URL(fileURLWithPath: "/System/Applications/TextEdit.app")
-        NSWorkspace.shared.open([url], withApplicationAt: editor, configuration: .init()) {
-            [weak self] _, error in
-            if error != nil {
-                Task { @MainActor in self?.feedback(tr("Cannot open config.", "无法打开配置文件。")) }
-            }
+    // MARK: - Clicks
+
+    @objc private func click(_ button: NSStatusBarButton) {
+        guard let event = NSApp.currentEvent else { return }
+        handle(stripHost.click(event, in: button))
+    }
+
+    private func handle(_ click: StripClick) {
+        switch click {
+        case .select(let name): perform(.select(name))
+        case .togglePanel(let focus): panel.toggle(relativeTo: item.button, focus: focus)
         }
     }
 
-    private func perform(_ action: MenuAction) {
+    // MARK: - Actions (§9)
+
+    private func perform(_ action: AppAction) {
         switch action {
         case .select(let name):
-            panel.orderOut(nil)
             go(name)
-        case .toggle:
-            let enable = !stream.enabled
-            command(["enable", enable ? "on" : "off"]) { [weak self] result in
-                if result == nil { self?.feedback(tr("AeroSpace did not respond.", "AeroSpace 没有响应。")) }
-            }
+        case .moveWindow(let name):
+            moveWindow(to: name)
+        case .togglePause:
+            togglePause()
         case .reload:
-            command(["reload-config"]) { [weak self] result in
-                self?.feedback(result == nil ? tr("Reload failed. Check your config.", "重载失败，请检查配置。") :
-                                   tr("Configuration reloaded.", "已重新载入配置。"))
-                self?.refresh()
-            }
-        case .edit:
-            if ready {
-                command(["config", "--config-path"]) { [weak self] data in self?.editConfig(data) }
-            } else {
-                editConfig(nil)
-            }
-        case .engine(let selected):
-            model.nextEngine = selected
-            UserDefaults.standard.set(selected.rawValue, forKey: EngineMode.preference)
-        case .launch:
-            if engine.mode == .integrated {
-                if !AXIsProcessTrusted(),
-                   let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-                    NSWorkspace.shared.open(url)
-                } else {
-                    reconnect()
-                }
-                return
-            }
-            guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "bobko.aerospace") else {
-                feedback(tr("Install AeroSpace first.", "请先安装 AeroSpace。"))
-                return
-            }
-            NSWorkspace.shared.openApplication(at: url, configuration: .init()) { [weak self] _, _ in
-                Task { @MainActor in self?.reconnect() }
-            }
-        case .reconnect: reconnect()
-        case .configure:
-            panel.orderOut(nil)
-            settings.present()
-        case .about:
-            NSApp.activate(ignoringOtherApps: true)
-            NSApp.orderFrontStandardAboutPanel(options: [
-                .applicationName: "WorkspaceMenu for AeroSpace", .applicationIcon: model.logo,
-            ])
-        case .windowMode(let action, let workspace):
-            runModeAction(action, workspace: workspace)
-        case .defaultMode(let mode):
-            modes.setDefault(mode)
-        case .modeSettings:
-            model.settings = false
-            model.modesPage = true
-            panel.makeKeyAndOrderFront(nil)
+            reloadConfig()
+        case .reconnect:
+            announceConnection = true
+            reconnect()
         case .quit:
             NSLog("WorkspaceMenu: explicit quit action")
             NSApp.terminate(nil)
         case .quitAeroSpace:
+            // The surfaces confirm inline before they send this.
             guard engine.mode == .companion else { return }
-            let alert = NSAlert()
-            alert.messageText = tr("Quit AeroSpace?", "退出 AeroSpace？")
-            alert.informativeText = tr("Window tiling will stop. WorkspaceMenu will stay open.",
-                                      "窗口平铺将停止，WorkspaceMenu 会继续运行。")
-            alert.addButton(withTitle: tr("Cancel", "取消"))
-            alert.addButton(withTitle: tr("Quit AeroSpace", "退出 AeroSpace"))
-            if alert.runModal() == .alertSecondButtonReturn {
-                NSRunningApplication.runningApplications(withBundleIdentifier: "bobko.aerospace").first?.terminate()
-            }
-        case .style(let style):
-            model.density = style
-            UserDefaults.standard.set(style.rawValue, forKey: "density")
-            render()
-        case .width(let width):
+            NSRunningApplication.runningApplications(withBundleIdentifier: "bobko.aerospace").first?.terminate()
+        case .relaunch:
+            EngineSession.relaunch()
+        case .openConfigFile:
+            openConfigFile()
+        case .revealConfigFile:
+            revealConfigFile()
+        case .createConfigFile:
+            createConfigFile()
+        case .openAccessibilitySettings:
+            openURL("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
+        case .openDisplaysSettings:
+            openURL("x-apple.systempreferences:com.apple.Displays-Settings.extension")
+        case .launchAeroSpace:
+            launchAeroSpace()
+        case .setEngine(let selected):
+            let previous = model.nextEngine
+            guard previous != selected else { return }
+            setNextEngine(selected)
+            feedback.post(tr("\(selected.title) after a relaunch", "重新启动后使用\(selected.title)"), symbol: "arrow.clockwise",
+                          kind: .success, undo: { [weak self] in self?.setNextEngine(previous) })
+        case .setDensity(let density):
+            model.density = density
+        case .setWidth(let width):
             model.width = width
-            UserDefaults.standard.set(width, forKey: "width")
-            render()
-        case .grab(let device):
-            if let message = diagnostics.grab(device) { feedback(message) }
-        case .open(let url):
+        case .windowMode(let action, let workspace):
+            runModeAction(action, workspace: workspace)
+        case .setDefaultMode(let mode):
+            model.setDefaultMode(mode)
+        case .enableDevice(let device):
+            enable(device)
+        case .openURL(let url):
             NSWorkspace.shared.open(url)
+        case .showWindow:
+            mainWindow.show(action)
+        case .editRule(let draft):
+            model.ruleDraft = draft
+            mainWindow.show(action)
+        case .showPanel(let focus):
+            panel.show(relativeTo: item.button, focus: focus)
         }
     }
 
-    @objc private func menuAction(_ sender: NSMenuItem) {
-        if let action = sender.representedObject as? MenuAction { perform(action) }
+    private func setNextEngine(_ engine: EngineMode) {
+        model.nextEngine = engine
+        UserDefaults.standard.set(engine.rawValue, forKey: EngineMode.preference)
     }
 
-    @objc private func click(_ button: NSStatusBarButton) {
-        let target = NSApp.currentEvent.flatMap { event in
-            strip.flatMap { $0.target(at: button.convert(event.locationInWindow, from: nil).x
-                                       - (button.bounds.width - $0.image.size.width) / 2) }
-        }
-        if let event = NSApp.currentEvent, event.type == .leftMouseUp {
-            switch target {
-            case .workspace(let name)?:
-                perform(.select(name))
-            case .mode?:
-                perform(.windowMode(.cycleMode, workspace: spaces.first(where: \.focus)?.name))
-            case nil:
-                if panel.isVisible { panel.orderOut(nil) } else { showOverview() }
+    private func togglePause() {
+        let enable = !stream.enabled
+        let stageBefore = stageManager.overriding
+        command(["enable", enable ? "on" : "off"]) { [weak self] result in
+            guard let self else { return }
+            guard result != nil else {
+                self.feedback.post(L.noResponse(self.engine.mode), kind: .error,
+                                   details: .showWindow(.health, select: "engine"))
+                return
             }
-            return
-        }
-        if target == .mode {
-            let menu = NSMenu()
-            fillModeMenu(menu)
-            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height), in: button)
-            return
-        }
-
-        let menu = NSMenu()
-        func add(_ name: String, _ symbol: String, _ action: MenuAction, to parent: NSMenu? = nil) {
-            let row = (parent ?? menu).addItem(withTitle: name, action: #selector(menuAction(_:)), keyEquivalent: "")
-            row.target = self
-            row.representedObject = action
-            row.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-        }
-        let open = menu.addItem(withTitle: tr("Show workspaces", "打开工作区窗口"),
-                                action: #selector(showOverview), keyEquivalent: "")
-        open.target = self
-        open.image = NSImage(systemSymbolName: "square.grid.2x2", accessibilityDescription: nil)
-        for screen in model.screens {
-            let list = NSMenu()
-            let parent = menu.addItem(withTitle: screen.display, action: nil, keyEquivalent: "")
-            parent.submenu = list
-            for space in spaces where space.screen == screen.screen {
-                let label = String((space.name + "    " + space.apps.joined(separator: " · ")).prefix(65))
-                add(label, space.visible ? "checkmark.circle.fill" : "circle", .select(space.name), to: list)
-            }
-        }
-        menu.addItem(.separator())
-        if ready || !stream.enabled {
-            add(ready ? tr("Pause AeroSpace", "暂停 AeroSpace") : tr("Resume AeroSpace", "恢复 AeroSpace"),
-                ready ? "pause.circle" : "play.circle", .toggle)
-        } else {
-            if engine.mode == .companion {
-                add(tr("Launch AeroSpace", "启动 AeroSpace"), "play.circle", .launch)
-            } else if !AXIsProcessTrusted() {
-                add(tr("Accessibility settings", "辅助功能设置"), "hand.raised", .launch)
-            }
-            add(tr("Reconnect", "重新连接"), "arrow.triangle.2.circlepath", .reconnect)
-        }
-        add(tr("Workspace settings…", "工作区设置…"), "slider.horizontal.3", .configure)
-        if engine.mode == .integrated && ready {
-            let list = NSMenu()
-            let current = spaces.first(where: \.focus).map { modes.settings.mode(for: $0.name) } ?? modes.settings.defaultMode
-            let parent = menu.addItem(withTitle: tr("Window mode · ", "窗口模式 · ") + current.title, action: nil, keyEquivalent: "")
-            parent.image = NSImage(systemSymbolName: current.symbol, accessibilityDescription: nil)
-            parent.submenu = list
-            fillModeMenu(list)
-        }
-        add(tr("Open config", "打开配置文件"), "doc.text", .edit)
-        if ready { add(tr("Reload config", "重新载入配置"), "arrow.clockwise", .reload) }
-        addDiagnostics(to: menu, add: add)
-        let appearance = NSMenu()
-        menu.addItem(withTitle: tr("Menu bar", "菜单栏外观"), action: nil, keyEquivalent: "").submenu = appearance
-        for style in Density.allCases {
-            add(style.label, style == model.density ? "checkmark" : "circle", .style(style), to: appearance)
-        }
-        menu.addItem(.separator())
-        add(tr("About WorkspaceMenu", "关于 WorkspaceMenu"), "info.circle", .about)
-        if engine.mode == .companion && (ready || !stream.enabled) {
-            add(tr("Quit AeroSpace…", "退出 AeroSpace…"), "power", .quitAeroSpace)
-        }
-        add(tr("Quit WorkspaceMenu", "退出 WorkspaceMenu"), "xmark.circle", .quit)
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height), in: button)
-    }
-
-    private func addDiagnostics(to menu: NSMenu, add: (String, String, MenuAction, NSMenu?) -> Void) {
-        let mode = MouseMode.resolve(
-            karabiner: AeroSpace.karabiner() != nil, sync: MouseMode.syncRunning(),
-            aerospaceEnabled: ready && stream.enabled)
-        let list = NSMenu()
-        list.autoenablesItems = false
-        for row in diagnostics.rows(mouseMode: mode) {
-            if let action = row.action {
-                add(row.title, row.symbol, action, list)
+            if enable {
+                // Report once the workspaces load, so the message can name the Stage Manager change.
+                let timeout = DispatchWorkItem { [weak self] in
+                    guard let self, self.resuming != nil else { return }
+                    self.resuming = nil
+                    self.feedback.post(L.tilingResumed, symbol: "play.circle", kind: .success)
+                }
+                self.resuming = (stageBefore, timeout)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: timeout)
+                self.refresh()
             } else {
-                let item = list.addItem(withTitle: row.title, action: nil, keyEquivalent: "")
-                item.image = NSImage(systemSymbolName: row.symbol, accessibilityDescription: nil)
+                self.stageManager.update(tiling: nil)
+                self.feedback.post(L.tilingPaused + L.stageManagerSuffix(before: stageBefore, after: self.stageManager.overriding),
+                                   symbol: "pause.circle", kind: .success)
             }
         }
-        for warning in diagnostics.arrangement {
-            let details = NSMenu()
-            details.autoenablesItems = false
-            details.addItem(withTitle: warning.message, action: nil, keyEquivalent: "")
-            details.addItem(withTitle: warning.advice, action: nil, keyEquivalent: "")
-            add(tr("AeroSpace guide: proper monitor arrangement", "AeroSpace 指南：正确的显示器排列"),
-                "safari", .open(ArrangementWarning.guide), details)
-            let row = menu.addItem(
-                withTitle: tr("\(warning.display) has no free bottom corner", "\(warning.display) 没有空闲的底角"),
-                action: nil, keyEquivalent: "")
-            row.image = NSImage(systemSymbolName: "exclamationmark.triangle", accessibilityDescription: nil)
-            row.submenu = details
-        }
-        let issues = diagnostics.issueCount
-        let title = issues == 0 ? tr("Diagnostics", "诊断") : tr("Diagnostics (\(issues) issues)", "诊断（\(issues) 个问题）")
-        let parent = menu.addItem(withTitle: title, action: nil, keyEquivalent: "")
-        parent.image = NSImage(systemSymbolName: issues == 0 ? "stethoscope" : "exclamationmark.triangle",
-                               accessibilityDescription: nil)
-        parent.submenu = list
-        // Results for the next opening, in case a device changed without a notification.
-        diagnostics.refresh()
     }
 
-    // MARK: - Rendering
+    private func reloadConfig() {
+        command(["reload-config"]) { [weak self] result in
+            guard let self else { return }
+            self.model.config.load()
+            if result == nil {
+                self.feedback.post(L.configReloadFailed, kind: .error, details: .showWindow(.health, select: "config"))
+            } else {
+                self.feedback.post(L.configReloaded, symbol: "arrow.clockwise", kind: .success)
+            }
+            self.refresh()
+        }
+    }
 
-    private func render() {
-        guard let button = item.button, !spaces.isEmpty else { return }
-        var icons: [Int32: NSImage] = [:]
-        for pid in Set(spaces.flatMap(\.pids)) {
-            icons[pid] = model.icons[pid] ?? NSRunningApplication(processIdentifier: pid)?.icon
+    private func openURL(_ string: String) {
+        if let url = URL(string: string) { NSWorkspace.shared.open(url) }
+    }
+
+    private var missingConfigFollowUp: [(String, () -> Void)] {
+        [(L.createConfigFile, { [weak self] in self?.createConfigFile() })]
+    }
+
+    /// Opens the config file in the app the user picked for it, else in their default text editor.
+    private func openConfigFile() {
+        guard let url = model.config.configFile else {
+            feedback.post(tr("There's no config file yet", "还没有配置文件"), kind: .info, followUps: missingConfigFollowUp)
+            return
         }
-        model.icons = icons
-        model.spaces = spaces
-        model.connection = .online
-        model.mode = stream.mode ?? "main"
-        let focused = spaces.first(where: \.focus)?.name
-        model.focusMode = engine.mode == .integrated ? focused.map { modes.settings.mode(for: $0) } : nil
+        openInEditor(url)
+    }
+
+    private func openInEditor(_ url: URL) {
+        let workspace = NSWorkspace.shared
+        guard let app = workspace.urlForApplication(toOpen: url) ?? workspace.urlForApplication(toOpen: .plainText) else {
+            workspace.activateFileViewerSelecting([url])
+            return
+        }
+        workspace.open([url], withApplicationAt: app, configuration: .init()) { [weak self] _, error in
+            guard let error else { return }
+            Task { @MainActor in
+                self?.feedback.post(tr("Couldn't open the config file: \(error.localizedDescription)",
+                                       "无法打开配置文件：\(error.localizedDescription)"), kind: .error)
+            }
+        }
+    }
+
+    private func revealConfigFile() {
+        switch model.config.state {
+        case .duplicate(let urls):
+            NSWorkspace.shared.activateFileViewerSelecting(urls)
+        case .ready(let url), .broken(let url, _):
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        case .missing, .loading:
+            feedback.post(tr("There's no config file yet", "还没有配置文件"), kind: .info, followUps: missingConfigFollowUp)
+        }
+    }
+
+    private func createConfigFile() {
+        do {
+            let url = try model.config.createConfigFile()
+            model.config.load()
+            feedback.post(tr("Created \(HealthModel.abbreviated(url))", "已创建 \(HealthModel.abbreviated(url))"),
+                          symbol: "doc.badge.plus", kind: .success,
+                          followUps: [(L.openInEditor, { [weak self] in self?.openInEditor(url) })])
+        } catch {
+            feedback.post(error.localizedDescription, kind: .error)
+        }
+    }
+
+    private func launchAeroSpace() {
         if engine.mode == .integrated {
-            // Stage Manager is one switch for all displays, so any visible tiling workspace needs it off.
-            stageManager.update(tiling: spaces.contains { $0.visible && modes.settings.mode(for: $0.name) != .native })
+            if !AXIsProcessTrusted() {
+                perform(.openAccessibilitySettings)
+            } else {
+                announceConnection = true
+                reconnect()
+            }
+            return
         }
-        let rendered = StatusStrip(model)
-        strip = rendered
-        model.strip = rendered.image
-        button.title = ""
-        button.image = rendered.image
-        button.imagePosition = .imageOnly
-        button.toolTip = (model.mode == "main" ? "" : "\(model.mode)\n")
-            + (model.focusMode.map { tr("Window mode: ", "窗口模式：") + $0.title + "\n" } ?? "") + spaces.map {
-            ($0.focus ? "◆ " : $0.visible ? "● " : "") + $0.name + "  " + $0.apps.joined(separator: " · ")
-        }.joined(separator: "\n")
-        button.setAccessibilityLabel(tr("Workspaces ", "工作区 ") + spaces.map(\.name).joined(separator: " "))
-        let rightInset =
-            button.window.flatMap { window in window.screen.map { $0.frame.maxX - window.frame.maxX } } ?? -1
-        let status =
-            "screens=\(model.screens.count) workspaces=\(spaces.count) "
-            + "icons=\(rendered.layout.counts.reduce(0, +)) events=\(events) changes=\(changes) "
-            + "visible=\(item.isVisible) width=\(rendered.image.size.width) rightInset=\(rightInset)"
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("WorkspaceMenu-status.txt")
-        try? status.write(to: file, atomically: true, encoding: .utf8)
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "bobko.aerospace") else {
+            feedback.post(L.problemSentence(.aeroSpaceNotInstalled), kind: .warning,
+                          followUps: [(L.getAeroSpace, { NSWorkspace.shared.open(PanelView.aeroSpaceURL) })])
+            return
+        }
+        announceConnection = true
+        NSWorkspace.shared.openApplication(at: url, configuration: .init()) { [weak self] _, _ in
+            Task { @MainActor in self?.reconnect() }
+        }
+    }
+
+    /// Lets Karabiner handle a device. The surface that sends this has already confirmed inline.
+    private func enable(_ device: InputDevice) {
+        switch model.health.enable(device) {
+        case .success(let backup):
+            feedback.post(tr("Karabiner now handles \(device.name) · backup kept", "Karabiner 已接管 \(device.name) · 已保留备份"),
+                          symbol: "computermouse", kind: .success,
+                          followUps: [(tr("Show backup", "显示备份"), { NSWorkspace.shared.activateFileViewerSelecting([backup]) })])
+        case .failure(let error):
+            feedback.post(error.localizedDescription, kind: .error, details: .showWindow(.health))
+        }
     }
 }
