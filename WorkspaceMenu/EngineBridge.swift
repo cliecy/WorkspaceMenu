@@ -42,6 +42,21 @@ final class EmbeddedWindowEngine: WindowEngine {
         }
     }
 
+    func focusedWindowState() async -> FocusedWindowInfo {
+        let info = await workspaceMenuFocusedWindowState()
+        let state: FocusedWindowState
+        switch info.state {
+        case .none: state = .none
+        case .tiled: state = .tiled
+        case .floating: state = .floating
+        case .excluded: state = .excluded
+        case .arranged: state = .arranged
+        case .unsupported: state = .unsupported
+        }
+        return FocusedWindowInfo(state: state, app: info.app, bundleId: info.bundleId,
+                                 title: info.title.flatMap { $0.isEmpty ? nil : $0 })
+    }
+
     func session(hotkey: Bool, _ body: @MainActor () async -> (ok: Bool, message: String)) async -> (ok: Bool, message: String)? {
         await workspaceMenuSession(hotkey: hotkey) { await body() }
     }

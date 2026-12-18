@@ -12,7 +12,7 @@ enum EngineMode: String, CaseIterable {
     var title: String {
         switch self {
         case .integrated: return tr("Built-in tiling", "内置平铺")
-        case .companion: return tr("Companion only", "仅菜单栏")
+        case .companion: return tr("Separate AeroSpace app", "独立 AeroSpace 应用")
         }
     }
 
@@ -22,6 +22,15 @@ enum EngineMode: String, CaseIterable {
     static func resolve(preference: EngineMode?, externalRunning: Bool) -> EngineMode? {
         externalRunning ? .companion : preference
     }
+
+    /// The mode for this launch. A first launch picks built-in tiling, or the separate app when it runs,
+    /// without asking; the setup card in the main window explains the choice and offers a change.
+    static func launchMode(preference: EngineMode?, externalRunning: Bool) -> EngineMode {
+        resolve(preference: preference, externalRunning: externalRunning) ?? .integrated
+    }
+
+    /// Whether the first-run setup card has been completed.
+    static let onboardedKey = "workspaceMenu.onboarded"
 }
 
 @MainActor
@@ -54,24 +63,12 @@ final class EngineSession {
 
         let defaults = UserDefaults.standard
         let saved = defaults.string(forKey: EngineMode.preference).flatMap(EngineMode.init(rawValue:))
-        if let automatic = EngineMode.resolve(preference: saved, externalRunning: Self.externalRunning) {
-            mode = automatic
-        } else {
-            let alert = NSAlert()
-            alert.messageText = tr("How should WorkspaceMenu manage windows?", "选择窗口管理方式")
-            alert.informativeText = tr(
-                "Built-in tiling uses your AeroSpace configuration, including its startup commands, and needs Accessibility access. Companion mode connects to a separate AeroSpace app. You can change this in Menu bar settings.",
-                "内置平铺会读取现有 AeroSpace 配置并执行其中的启动命令，需要辅助功能权限。仅菜单栏模式连接独立运行的 AeroSpace。之后可在菜单栏设置中更改。")
-            alert.addButton(withTitle: EngineMode.integrated.title)
-            alert.addButton(withTitle: EngineMode.companion.title)
-            alert.addButton(withTitle: tr("Quit", "退出"))
-            NSApp.activate(ignoringOtherApps: true)
-            switch alert.runModal() {
-            case .alertFirstButtonReturn: mode = .integrated
-            case .alertSecondButtonReturn: mode = .companion
-            default: return false
-            }
-            defaults.set(mode.rawValue, forKey: EngineMode.preference)
+        mode = EngineMode.launchMode(preference: saved, externalRunning: Self.externalRunning)
+        if saved == nil {
+            // A fresh install: no question at launch. The setup card shows until the user finishes it.
+            // While a separate AeroSpace runs, nothing is stored, so a later launch without it tiles.
+            if !Self.externalRunning { defaults.set(mode.rawValue, forKey: EngineMode.preference) }
+            if defaults.object(forKey: EngineMode.onboardedKey) == nil { defaults.set(false, forKey: EngineMode.onboardedKey) }
         }
 
         if Self.externalRunning { mode = .companion }
@@ -118,6 +115,23 @@ final class EngineSession {
         }
         #endif
         return true
+    }
+
+    /// Starts a new copy of the app once this one has exited, then quits. The new copy takes the engine
+    /// lock after this process releases it.
+    static func relaunch() {
+        let path = Bundle.main.bundleURL.path
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", "while /bin/kill -0 \"$1\" 2>/dev/null; do /bin/sleep 0.1; done; /usr/bin/open -n \"$2\"",
+                             "relaunch", String(ProcessInfo.processInfo.processIdentifier), path]
+        do {
+            try process.run()
+        } catch {
+            NSLog("WorkspaceMenu: relaunch failed: \(error.localizedDescription)")
+            return
+        }
+        NSApp.terminate(nil)
     }
 
     func stop() {

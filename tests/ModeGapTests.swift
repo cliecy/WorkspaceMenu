@@ -58,14 +58,18 @@ private func testGapNoOpArrangement() async {
         checkModeGap(await modes.trigger(.undoLayout).ok == false, "Undo has nothing to restore")
     }
 
-    // The same, with the default layout named explicitly: the stored name stays nil.
+    // The same, with the default layout named explicitly: the pick is stored, and undo restores the
+    // earlier state of following the default layout.
     await withModeGapController { modes, engine in
         let inPlace = [LayoutWindow(id: 1, frame: CGRect(x: 0, y: 25, width: 600, height: 775), focused: true),
                        LayoutWindow(id: 2, frame: CGRect(x: 600, y: 25, width: 600, height: 775), focused: false)]
         addModeGapSpace(engine, "1", inPlace)
         modes.setDefault(.onDemand)
         checkModeGap(await modes.trigger(.applyLayout("columns")).ok, "Arrange with the named default layout")
-        checkModeGap(modes.settings.workspaces["1"] == nil && !modes.canUndo("1"), "No preference and no undo step")
+        checkModeGap(modes.settings.workspaces["1"]?.layout == "columns" && modes.canUndo("1"),
+                     "The explicit pick is stored and is a step")
+        checkModeGap(await modes.trigger(.undoLayout).ok && modes.settings.workspaces["1"] == nil,
+                     "Undo returns to following the default layout")
     }
 
     // Moving nothing but changing the layout name still adds a step, so undo restores the name.

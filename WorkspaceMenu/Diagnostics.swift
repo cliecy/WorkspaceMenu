@@ -210,12 +210,30 @@ enum KarabinerFix {
         return out
     }
 
-    static func backupName(_ file: URL, at date: Date) -> URL {
+    /// The file already lets Karabiner handle the device, so nothing was written.
+    struct AlreadyHandled: LocalizedError {
+        var errorDescription: String? {
+            tr("Karabiner already handles this device.", "Karabiner 已在接管此设备。")
+        }
+    }
+
+    // A timestamped name next to the file. A taken name gets "-1", "-2" and so on, so two fixes in
+    // the same second never overwrite a backup.
+    static func backupName(_ file: URL, at date: Date, exists: (URL) -> Bool = { FileManager.default.fileExists(atPath: $0.path) })
+        -> URL
+    {
         let format = DateFormatter()
         format.locale = Locale(identifier: "en_US_POSIX")
         format.dateFormat = "yyyyMMdd-HHmmss"
-        return file.deletingLastPathComponent()
-            .appendingPathComponent(file.lastPathComponent + ".bak-" + format.string(from: date))
+        let base = file.lastPathComponent + ".bak-" + format.string(from: date)
+        let folder = file.deletingLastPathComponent()
+        var candidate = folder.appendingPathComponent(base)
+        var suffix = 1
+        while exists(candidate) {
+            candidate = folder.appendingPathComponent(base + "-\(suffix)")
+            suffix += 1
+        }
+        return candidate
     }
 
     // Copies the original next to it, then replaces the real file (following a symlink)
@@ -226,6 +244,7 @@ enum KarabinerFix {
         let original = try Data(contentsOf: target)
         let updated = try enable(device, in: original)
         guard (try? JSONSerialization.jsonObject(with: updated)) != nil else { throw Failure.malformed }
+        guard updated != original else { throw AlreadyHandled() }
         let backup = backupName(target, at: now)
         try FileManager.default.copyItem(at: target, to: backup)
         try updated.write(to: target, options: .atomic)
@@ -239,12 +258,18 @@ enum KarabinerFix {
 // it: karabiner-sync.sh holds its shlock file while subscribed and writes 1 only while
 // AeroSpace is enabled, and 0 when AeroSpace pauses or the script exits.
 enum MouseMode: Equatable {
-    case workspaceMenu
-    case fallback(reason: String)
+    enum Reason: Equatable {
+        case karabinerMissing
+        case helperNotRunning
+        case tilingOff
+    }
 
-    static func syncRunning(lock: URL = FileManager.default.temporaryDirectory
-        .appendingPathComponent("mpanda-workspaces-\(getuid()).lock")) -> Bool
-    {
+    case workspaceMenu
+    case fallback(reason: Reason)
+
+    static let lockFile = FileManager.default.temporaryDirectory.appendingPathComponent("mpanda-workspaces-\(getuid()).lock")
+
+    static func syncRunning(lock: URL = lockFile) -> Bool {
         guard let text = try? String(contentsOf: lock, encoding: .utf8),
             let pid = Int32(text.trimmingCharacters(in: .whitespacesAndNewlines)), pid > 0
         else { return false }
@@ -252,27 +277,42 @@ enum MouseMode: Equatable {
     }
 
     static func resolve(karabiner: Bool, sync: Bool, aerospaceEnabled: Bool) -> MouseMode {
-        if !karabiner {
-            return .fallback(reason: tr("Karabiner-Elements is not installed", "未安装 Karabiner-Elements"))
-        }
-        if !sync {
-            return .fallback(reason: tr("karabiner-sync.sh is not running", "karabiner-sync.sh 未运行"))
-        }
-        if !aerospaceEnabled {
-            return .fallback(reason: tr("AeroSpace is paused or offline", "AeroSpace 已暂停或未连接"))
-        }
+        if !karabiner { return .fallback(reason: .karabinerMissing) }
+        if !sync { return .fallback(reason: .helperNotRunning) }
+        if !aerospaceEnabled { return .fallback(reason: .tilingOff) }
         return .workspaceMenu
     }
 
+    /// What the mouse side buttons do right now, in plain words.
     var title: String {
         switch self {
         case .workspaceMenu:
-            return tr("Side buttons: WorkspaceMenu mapping (mpanda_aero = 1)",
-                      "侧键：WorkspaceMenu 映射（mpanda_aero = 1）")
-        case .fallback(let reason):
-            return tr("Side buttons: fallback, ⌃←/⌃→ switch Spaces (mpanda_aero = 0): \(reason)",
-                      "侧键：兜底，⌃←/⌃→ 切换桌面（mpanda_aero = 0）：\(reason)")
+            return tr("Switch workspaces through WorkspaceMenu", "通过 WorkspaceMenu 切换工作区")
+        case .fallback(.karabinerMissing):
+            return tr("Optional: install Karabiner-Elements to switch workspaces with mouse side buttons.",
+                      "可选：安装 Karabiner-Elements 即可用鼠标侧键切换工作区。")
+        case .fallback(.helperNotRunning):
+            return tr("Switch macOS Spaces instead, because the Karabiner helper script isn't running",
+                      "改为切换 macOS 桌面，因为 Karabiner 辅助脚本未运行")
+        case .fallback(.tilingOff):
+            return tr("Switch macOS Spaces instead, because tiling is paused or not connected",
+                      "改为切换 macOS 桌面，因为平铺已暂停或未连接")
         }
+    }
+
+    /// The technical background: the Karabiner variable, the helper's lock file and the script.
+    var details: String {
+        let value = self == .workspaceMenu ? 1 : 0
+        let running = MouseMode.syncRunning()
+        return tr("""
+            Karabiner variable mpanda_aero = \(value) (1 sends side buttons to WorkspaceMenu, 0 to macOS Spaces).
+            Lock file: \(MouseMode.lockFile.path)
+            karabiner-sync.sh: \(running ? "running" : "not running")
+            """, """
+            Karabiner 变量 mpanda_aero = \(value)（1 表示侧键交给 WorkspaceMenu，0 表示切换 macOS 桌面）。
+            锁文件：\(MouseMode.lockFile.path)
+            karabiner-sync.sh：\(running ? "运行中" : "未运行")
+            """)
     }
 }
 
@@ -292,13 +332,13 @@ struct InputDiagnostics: Equatable {
         guard let data = AeroSpace.run(cli, ["--list-connected-devices"]),
             let devices = try? InputDevice.parse(data)
         else {
-            result.configError = tr("Could not list devices from karabiner_cli", "无法通过 karabiner_cli 列出设备")
+            result.configError = tr("Karabiner couldn't list the connected devices.", "Karabiner 无法列出已连接的设备。")
             return result
         }
         let profile: KarabinerProfile
         if let text = try? Data(contentsOf: config) {
             guard let parsed = try? KarabinerProfile(text) else {
-                result.configError = tr("karabiner.json is not valid JSON", "karabiner.json 不是有效的 JSON")
+                result.configError = tr("karabiner.json can't be read.", "无法读取 karabiner.json。")
                 return result
             }
             profile = parsed
@@ -309,18 +349,18 @@ struct InputDiagnostics: Equatable {
         return result
     }
 
+    /// The device's name and IDs followed by the plain sentence.
     static func message(_ report: DeviceReport, _ issue: DeviceReport.Issue) -> String {
-        let name = report.device.label
+        report.device.label + ": " + sentence(issue)
+    }
+
+    /// What is wrong with a device, in plain words.
+    static func sentence(_ issue: DeviceReport.Issue) -> String {
         switch issue {
         case .unrecognizedMouse:
-            return tr("Mouse \(name) is not recognized; side buttons use the fallback",
-                      "鼠标 \(name) 未被识别，侧键将走兜底")
+            return tr("Not recognised as a mouse, so side buttons use the fallback.", "未识别为鼠标，侧键使用备用方式。")
         case .ungrabbed:
-            return report.role == "mouse"
-                ? tr("Karabiner does not grab mouse \(name); its buttons skip every rule",
-                     "Karabiner 未接管鼠标 \(name)，按键不会经过任何规则")
-                : tr("Karabiner does not grab keyboard \(name); its keys skip every rule",
-                     "Karabiner 未接管键盘 \(name)，按键不会经过任何规则")
+            return tr("Karabiner ignores this device, so its buttons skip every rule.", "Karabiner 未接管此设备，按键不会经过任何规则。")
         }
     }
 }

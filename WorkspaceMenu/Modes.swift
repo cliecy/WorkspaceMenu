@@ -10,33 +10,37 @@ enum WindowMode: String, CaseIterable, Codable, Sendable {
 
     var title: String {
         switch self {
-        case .automatic: return tr("Automatic Tiling", "自动平铺")
-        case .onDemand: return tr("On-Demand Tiling", "按需平铺")
-        case .native: return tr("Native Floating", "原生浮动")
+        case .automatic: return tr("Auto-tile", "自动平铺")
+        case .onDemand: return tr("Arrange by layout", "按布局排列")
+        case .native: return tr("Manual", "手动摆放")
+        }
+    }
+
+    /// The compact name for segmented controls and the menu bar tag.
+    var shortTitle: String {
+        switch self {
+        case .automatic: return tr("Auto", "自动")
+        case .onDemand: return tr("By layout", "按布局")
+        case .native: return tr("Manual", "手动")
         }
     }
 
     var summary: String {
         switch self {
         case .automatic:
-            return tr("AeroSpace tiles every window and reflows when windows open, close or move.",
-                      "AeroSpace 自动平铺所有窗口，新建、关闭或移动窗口时重新排列。")
+            return tr("New windows fill the screen side by side automatically.", "新窗口自动并排铺满屏幕。")
         case .onDemand:
-            return tr("Windows float freely. They are arranged only when you choose a layout.",
-                      "窗口自由浮动，仅在选择布局时排列一次。")
+            return tr("Windows stay where you put them until you pick a layout.", "窗口保持原位，选择布局时才排列。")
         case .native:
-            return tr("Windows behave as in macOS. Workspaces and navigation still work.",
-                      "保留 macOS 原生窗口行为，工作区切换与导航照常可用。")
+            return tr("Ordinary macOS windows. Nothing is arranged for you.", "普通 macOS 窗口，不会自动排列。")
         }
     }
 
-    /// One icon family: a filled grid tiles all the time, an outlined grid tiles on request,
-    /// and overlapping windows are left alone.
     var symbol: String {
         switch self {
-        case .automatic: return "rectangle.split.2x2.fill"
-        case .onDemand: return "rectangle.split.2x2"
-        case .native: return "macwindow.on.rectangle"
+        case .automatic: return "square.grid.2x2.fill"
+        case .onDemand: return "rectangle.3.group"
+        case .native: return "hand.point.up.left"
         }
     }
 
@@ -47,7 +51,7 @@ enum WindowMode: String, CaseIterable, Codable, Sendable {
 }
 
 struct WorkspacePreference: Codable, Equatable, Sendable {
-    /// nil follows the global default.
+    /// nil follows the global default. A stored value is an explicit choice, even when it equals the default.
     var mode: WindowMode?
     /// Preferred on-demand layout id.
     var layout: String?
@@ -171,32 +175,54 @@ struct LayoutSpec: Codable, Equatable, Sendable {
 
     static func tilingTitle(_ layout: String) -> String {
         switch layout {
-        case "h_tiles": return tr("Tiles side by side", "左右平铺")
-        case "v_tiles": return tr("Tiles stacked", "上下平铺")
-        case "h_accordion": return tr("Accordion side by side", "左右手风琴")
-        case "v_accordion": return tr("Accordion stacked", "上下手风琴")
+        case "h_tiles": return tr("Side by side", "左右并排")
+        case "v_tiles": return tr("Stacked", "上下堆叠")
+        case "h_accordion": return tr("Focus, side by side", "聚焦·左右")
+        case "v_accordion": return tr("Focus, stacked", "聚焦·上下")
         default: return layout
         }
     }
 
+    static func tilingSymbol(_ layout: String) -> String {
+        switch layout {
+        case "h_tiles": return "rectangle.split.2x1"
+        case "v_tiles": return "rectangle.split.1x2"
+        case "h_accordion": return "rectangle.stack"
+        case "v_accordion": return "square.stack"
+        default: return WindowMode.automatic.symbol
+        }
+    }
+
+    /// Explains the two focus shapes, which show the focused window large and the others as edges.
+    static var focusSummary: String {
+        tr("The focused window gets most of the space; the others show as thin edges.",
+           "当前窗口占据大部分空间，其他窗口只露出边缘。")
+    }
+
     /// Validates a custom layout. Returns a message for the first problem.
     func problem() -> String? {
-        if id.isEmpty || id.contains(where: { $0.isWhitespace }) { return "id must be non-empty without spaces" }
-        if LayoutSpec.reserved.contains(id) || id.hasPrefix("-") { return "id '\(id)' is reserved" }
+        if id.isEmpty || id.contains(where: { $0.isWhitespace }) {
+            return tr("The id must not be empty or contain spaces.", "id 不能为空，也不能包含空格。")
+        }
+        if LayoutSpec.reserved.contains(id) || id.hasPrefix("-") {
+            return tr("The id “\(id)” is reserved.", "id“\(id)”是保留名称。")
+        }
         switch (columns, slots) {
         case (let weights?, nil):
             if weights.isEmpty || weights.count > 12 || weights.contains(where: { !($0 > 0) || !$0.isFinite }) {
-                return "columns needs 1 to 12 positive weights"
+                return tr("columns needs 1 to 12 positive numbers.", "columns 需要 1–12 个正数。")
             }
         case (nil, let slots?):
-            if slots.isEmpty || slots.count > 24 { return "slots needs 1 to 24 entries" }
+            if slots.isEmpty || slots.count > 24 { return tr("slots needs 1 to 24 entries.", "slots 需要 1–24 项。") }
             for slot in slots {
                 guard slot.count == 4, slot.allSatisfy({ $0.isFinite }), slot[0] >= 0, slot[1] >= 0,
                     slot[2] > 0, slot[3] > 0, slot[0] + slot[2] <= 1.0001, slot[1] + slot[3] <= 1.0001
-                else { return "each slot is [x, y, width, height] inside 0...1" }
+                else {
+                    return tr("Each slot is [x, y, width, height] inside 0…1.", "每个 slot 都是 0…1 范围内的 [x, y, 宽, 高]。")
+                }
             }
         default:
-            return "give either columns or slots"
+            return tr("Give either columns or slots.", "请只提供 columns 或 slots 之一。")
         }
         return nil
     }
@@ -221,7 +247,8 @@ struct CustomLayoutFile: Codable {
     /// Parses the file, keeping valid layouts and reporting the rest.
     static func parse(_ data: Data) -> (layouts: [LayoutSpec], errors: [String]) {
         guard let file = try? JSONDecoder().decode(CustomLayoutFile.self, from: data) else {
-            return ([], ["layouts.json is not valid JSON in the form {\"layouts\": [...]}"])
+            return ([], [tr("layouts.json is not valid JSON in the form {\"layouts\": [...]}.",
+                            "layouts.json 不是 {\"layouts\": [...]} 形式的有效 JSON。")])
         }
         var result: [LayoutSpec] = []
         var errors: [String] = []
@@ -231,7 +258,7 @@ struct CustomLayoutFile: Codable {
             if let problem = spec.problem() {
                 errors.append("\(entry.id): \(problem)")
             } else if result.contains(where: { $0.id == spec.id }) {
-                errors.append("\(entry.id): duplicate id")
+                errors.append("\(entry.id): " + tr("this id is used twice.", "此 id 重复。"))
             } else {
                 result.append(spec)
             }
@@ -334,6 +361,23 @@ enum LayoutMath {
         var result = [Int](repeating: 0, count: n)
         for j in 1...n where match[j] > 0 { result[match[j] - 1] = j - 1 }
         return result
+    }
+
+    /// Window frames as unit slots relative to the bounds, clamped to 0...1, in reading order, at most 24.
+    /// The result passes LayoutSpec.problem(), so it can be saved as a custom slot layout.
+    static func unitSlots(_ windows: [LayoutWindow], bounds: CGRect) -> [[Double]] {
+        guard bounds.size.width > 0, bounds.size.height > 0 else { return [] }
+        let ordered = windows.sorted { ($0.frame.minX, $0.frame.minY, $0.id) < ($1.frame.minX, $1.frame.minY, $1.id) }
+        func unit(_ value: CGFloat) -> Double { (Double(value) * 10_000).rounded() / 10_000 }
+        let minimum = 0.01
+        return ordered.prefix(24).map { window in
+            let f = window.frame
+            let x = min(max(unit((f.minX - bounds.minX) / bounds.width), 0), 1 - minimum)
+            let y = min(max(unit((f.minY - bounds.minY) / bounds.height), 0), 1 - minimum)
+            let right = min(max(unit((f.maxX - bounds.minX) / bounds.width), x + minimum), 1)
+            let bottom = min(max(unit((f.maxY - bounds.minY) / bounds.height), y + minimum), 1)
+            return [x, y, unit(CGFloat(right - x)), unit(CGFloat(bottom - y))]
+        }
     }
 
     /// Unit slots for `count` windows.
@@ -456,16 +500,17 @@ enum ModeAction: Equatable, Sendable {
 
     var title: String {
         switch self {
-        case .toggleAutomaticOnDemand: return tr("Toggle Automatic / On-Demand Tiling", "切换自动 / 按需平铺")
-        case .cycleMode: return tr("Cycle Window Management Mode", "循环切换窗口管理模式")
-        case .setMode(.automatic): return tr("Switch to Automatic Tiling", "切换到自动平铺")
-        case .setMode(.onDemand): return tr("Switch to On-Demand Tiling", "切换到按需平铺")
-        case .setMode(.native): return tr("Switch to Native Floating", "切换到原生浮动")
-        case .nextLayout: return tr("Cycle Next Layout", "下一个布局")
-        case .previousLayout: return tr("Cycle Previous Layout", "上一个布局")
-        case .toggleFloating: return tr("Toggle Focused Window Floating", "切换当前窗口浮动")
-        case .undoLayout: return tr("Undo Last Layout", "撤销上次布局")
-        case .applyLayout: return tr("Arrange Windows Now", "立即排列窗口")
+        case .toggleAutomaticOnDemand:
+            return tr("Switch between Auto-tile and Arrange by layout", "在自动平铺与按布局排列之间切换")
+        case .cycleMode: return tr("Next window behaviour", "下一种窗口行为")
+        case .setMode(.automatic): return tr("Use Auto-tile", "使用自动平铺")
+        case .setMode(.onDemand): return tr("Use Arrange by layout", "使用按布局排列")
+        case .setMode(.native): return tr("Use Manual", "使用手动摆放")
+        case .nextLayout: return tr("Next layout", "下一个布局")
+        case .previousLayout: return tr("Previous layout", "上一个布局")
+        case .toggleFloating: return tr("Don't arrange / arrange the focused window", "不排列/排列当前窗口")
+        case .undoLayout: return tr("Undo last arrangement", "撤销上次排列")
+        case .applyLayout: return tr("Arrange now", "立即排列")
         }
     }
 
@@ -511,6 +556,54 @@ struct EngineWorkspace: Sendable {
 }
 
 enum FloatingToggle: Sendable { case floated, tiled, excluded, included, noWindow, unsupported }
+/// The name the UI 2.0 spec uses for the result of a floating toggle.
+typealias WindowEngineFloatingToggle = FloatingToggle
+
+/// How the engine treats the focused window right now. Read-only; mirrors the floating toggle's cases.
+enum FocusedWindowState: Equatable, Sendable {
+    /// No window is focused.
+    case none
+    /// Auto-tile: the window is in the tiling tree.
+    case tiled
+    /// Auto-tile: the window floats.
+    case floating
+    /// Arrange by layout: the window is left out of layouts.
+    case excluded
+    /// Arrange by layout: the window joins layouts.
+    case arranged
+    /// Manual workspaces, dialogs and windows the engine cannot toggle.
+    case unsupported
+
+    /// True when the window takes part in arrangement, so the toggle reads "Don't arrange this window".
+    var isArranged: Bool { self == .tiled || self == .arranged }
+
+    /// The state phrase after "<App> · ", or nil when there is no window to describe.
+    var phrase: String? {
+        switch self {
+        case .tiled: return tr("this window is tiled", "此窗口正在平铺")
+        case .floating: return tr("this window floats", "此窗口浮动")
+        case .excluded: return tr("this window is left out of layouts", "此窗口不参与布局")
+        case .arranged: return tr("this window joins layouts", "此窗口参与布局")
+        case .none, .unsupported: return nil
+        }
+    }
+}
+
+struct FocusedWindowInfo: Equatable, Sendable {
+    var state: FocusedWindowState
+    var app: String?
+    var bundleId: String?
+    var title: String?
+
+    init(state: FocusedWindowState, app: String? = nil, bundleId: String? = nil, title: String? = nil) {
+        self.state = state
+        self.app = app
+        self.bundleId = bundleId
+        self.title = title
+    }
+
+    static let none = FocusedWindowInfo(state: .none)
+}
 
 /// What the controller needs from the window manager. The embedded engine implements it. Tests use a fake.
 @MainActor
@@ -522,6 +615,8 @@ protocol WindowEngine: AnyObject {
     @discardableResult func setFrames(_ frames: [UInt64: CGRect], workspace: String) -> Int
     @discardableResult func setTiling(_ layout: String, workspace: String) -> Bool
     func toggleFloating() async -> FloatingToggle
+    /// Reads the focused window's state without changing anything.
+    func focusedWindowState() async -> FocusedWindowInfo
     /// Runs body in one engine session. Returns nil while the engine is paused.
     func session(hotkey: Bool, _ body: @MainActor () async -> (ok: Bool, message: String)) async -> (ok: Bool, message: String)?
 }
@@ -534,6 +629,8 @@ final class WindowModeController {
         var ok: Bool
         var message: String
         var symbol: String
+        /// What a toggleFloating action did, so the UI can offer a rule after .floated or .excluded.
+        var toggled: FloatingToggle? = nil
     }
 
     enum UndoEntry: Equatable {
@@ -592,18 +689,30 @@ final class WindowModeController {
         commit()
     }
 
-    /// nil returns the workspace to the default mode.
+    /// Stores the mode exactly as given, even when it equals the default. nil returns the workspace to
+    /// following the default.
     func setOverride(_ mode: WindowMode?, for workspace: String) {
-        let stored = mode == settings.defaultMode ? nil : mode
-        settings.update(workspace) { $0.mode = stored }
+        settings.update(workspace) { $0.mode = mode }
         undo[workspace] = nil
         commit()
     }
 
+    /// Stores the layout exactly as given. nil returns the workspace to the default layout.
     func setPreferredLayout(_ id: String?, for workspace: String) {
-        let stored = id == settings.defaultLayout ? nil : id
-        settings.update(workspace) { $0.layout = stored }
+        settings.update(workspace) { $0.layout = id }
         commit()
+    }
+
+    /// True when the workspace has no stored mode and so follows the default.
+    func followsDefault(_ workspace: String) -> Bool { settings.workspaces[workspace]?.mode == nil }
+
+    /// The explicitly stored mode, or nil when the workspace follows the default.
+    func storedMode(_ workspace: String) -> WindowMode? { settings.workspaces[workspace]?.mode }
+
+    /// The known workspaces that follow the default, in workspace order.
+    func followingWorkspaces(known: [String]) -> [String] {
+        var seen: Set<String> = []
+        return known.filter { followsDefault($0) && seen.insert($0).inserted }.sorted(by: WorkspaceConfig.workspaceOrder)
     }
 
     func setPreferredTiling(_ layout: String?, for workspace: String) {
@@ -656,18 +765,79 @@ final class WindowModeController {
     /// Adds or replaces a column layout in layouts.json, keeping other entries.
     func saveColumnLayout(name: String, ratios: [Double]) throws -> String {
         var file = try readLayoutsForEditing()
+        let id = Self.newLayoutId(name: name, taken: Set(file.layouts.map(\.id)))
+        file.layouts.append(.init(id: id, name: name, columns: ratios, slots: nil))
+        try writeLayouts(file)
+        return id
+    }
+
+    /// An ASCII id derived from the name that avoids reserved words and ids already in the file.
+    static func newLayoutId(name: String, taken: Set<String>) -> String {
         let base = name.lowercased().map { $0.isASCII && ($0.isLetter || $0.isNumber) ? $0 : "-" }
         var stem = String(base).split(separator: "-").joined(separator: "-")
         if stem.isEmpty || LayoutSpec.reserved.contains(stem) { stem = "custom-" + (stem.isEmpty ? "layout" : stem) }
         var id = stem
         var suffix = 2
-        while file.layouts.contains(where: { $0.id == id }) {
+        while taken.contains(id) {
             id = "\(stem)-\(suffix)"
             suffix += 1
         }
-        file.layouts.append(.init(id: id, name: name, columns: ratios, slots: nil))
+        return id
+    }
+
+    /// Saves the current window arrangement of a workspace as a slot layout. WorkspaceMenu's own windows
+    /// never reach this list, because the engine does not manage them.
+    func captureLayout(name: String, workspace: String) async throws -> String {
+        guard let engine else { throw CaptureError(message: Self.needsBuiltIn) }
+        guard let state = await engine.workspace(workspace) else {
+            throw CaptureError(message: tr("Workspace \(workspace) is not available", "工作区 \(workspace) 不可用"))
+        }
+        let slots = LayoutMath.unitSlots(state.windows, bounds: state.bounds)
+        guard !slots.isEmpty else {
+            throw CaptureError(message: tr("Workspace \(workspace) has no windows to save.", "工作区 \(workspace) 中没有可保存的窗口。"))
+        }
+        var file = try readLayoutsForEditing()
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = trimmed.isEmpty ? tr("Arrangement", "排列") : trimmed
+        let id = Self.newLayoutId(name: title, taken: Set(file.layouts.map(\.id)))
+        file.layouts.append(.init(id: id, name: title, columns: nil, slots: slots))
         try writeLayouts(file)
         return id
+    }
+
+    struct CaptureError: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
+    }
+
+    /// Renames a custom layout. The id, and so every workspace that uses it, stays the same.
+    func renameCustomLayout(_ id: String, to name: String) throws {
+        var file = try readLayoutsForEditing()
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let index = file.layouts.firstIndex(where: { $0.id == id }) else { return }
+        file.layouts[index].name = trimmed
+        try writeLayouts(file)
+    }
+
+    /// The custom layout's entry as written in layouts.json, for example to undo a removal.
+    func customEntry(_ id: String) -> CustomLayoutFile.CustomLayout? {
+        (try? readLayoutsForEditing())?.layouts.first { $0.id == id }
+    }
+
+    /// Adds an entry, replacing one with the same id. Used to undo a removal.
+    func addCustomLayout(_ entry: CustomLayoutFile.CustomLayout) throws {
+        var file = try readLayoutsForEditing()
+        if let index = file.layouts.firstIndex(where: { $0.id == entry.id }) {
+            file.layouts[index] = entry
+        } else {
+            file.layouts.append(entry)
+        }
+        try writeLayouts(file)
+    }
+
+    /// Workspaces that store this layout as their own choice, in workspace order.
+    func usage(of id: String) -> [String] {
+        settings.workspaces.filter { $0.value.layout == id }.map(\.key).sorted(by: WorkspaceConfig.workspaceOrder)
     }
 
     func removeCustomLayout(_ id: String) throws {
@@ -678,8 +848,7 @@ final class WindowModeController {
 
     struct LayoutsFileError: LocalizedError {
         var errorDescription: String? {
-            tr("layouts.json has errors. Fix or remove it before changing layouts here.",
-               "layouts.json 有错误，请先修正或删除该文件。")
+            tr("Your layouts file has an error. Fix it to change layouts here.", "布局文件有错误，修复后才能在此修改。")
         }
     }
 
@@ -726,20 +895,21 @@ final class WindowModeController {
     /// unless a workspace is given.
     func trigger(_ action: ModeAction, workspace: String? = nil, hotkey: Bool = false) async -> Outcome {
         guard let engine else {
-            return Outcome(ok: false, message: tr("Window modes need built-in tiling.", "窗口管理模式需要内置平铺。"),
-                           symbol: "exclamationmark.triangle")
+            return Outcome(ok: false, message: Self.needsBuiltIn, symbol: "exclamationmark.triangle")
         }
         var symbol = action.symbol
+        var toggled: FloatingToggle?
         let result = await engine.session(hotkey: hotkey) {
             let outcome = await self.execute(action, workspace: workspace ?? engine.focusedWorkspace())
             symbol = outcome.symbol
+            toggled = outcome.toggled
             return (outcome.ok, outcome.message)
         }
         guard let result else {
-            return Outcome(ok: false, message: tr("The window manager is paused or still starting.", "窗口管理已暂停或仍在启动。"),
+            return Outcome(ok: false, message: tr("Tiling is paused or still starting.", "平铺已暂停或仍在启动。"),
                            symbol: "pause.circle")
         }
-        return Outcome(ok: result.ok, message: result.message, symbol: symbol)
+        return Outcome(ok: result.ok, message: result.message, symbol: symbol, toggled: toggled)
     }
 
     /// Entry point for the `window-mode` and `arrange` CLI commands, which already run in a session.
@@ -799,24 +969,26 @@ final class WindowModeController {
             case .automatic:
                 if let id, LayoutSpec.tiling.contains(id) { return await setTiling(workspace, id) }
                 if id == nil, let preferred = settings.tiling(for: workspace) { return await setTiling(workspace, preferred) }
-                return Outcome(ok: false, message: tr("Automatic tiling arranges windows already. Switch to On-Demand Tiling to use presets.",
-                                                      "自动平铺已在排列窗口。切换到按需平铺后可使用预设布局。"),
+                return Outcome(ok: false, message: tr("Auto-tile arranges windows already. Switch to Arrange by layout to use these layouts.",
+                                                      "自动平铺已在排列窗口。切到按布局排列后才能使用这些布局。"),
                                symbol: WindowMode.automatic.symbol)
             case .onDemand:
-                return await arrange(workspace, layoutId: id ?? preferredLayout(workspace).id)
+                // A named layout is an explicit pick and is stored; "Arrange now" keeps the stored choice.
+                return await arrange(workspace, layoutId: id ?? preferredLayout(workspace).id, store: id != nil)
             }
         }
     }
 
     private func nativeHasNoLayouts() -> Outcome {
-        Outcome(ok: false, message: tr("Native Floating does not arrange windows.", "原生浮动模式不排列窗口。"),
+        Outcome(ok: false, message: tr("Manual workspaces are never arranged.", "手动摆放的工作区不会被排列。"),
                 symbol: WindowMode.native.symbol)
     }
 
+    /// Every explicit pick is stored as given, even when it equals the default, so a later default change
+    /// leaves this workspace alone.
     private func switchMode(to target: WindowMode, workspace: String) -> Outcome {
         let previous = settings.mode(for: workspace)
-        let stored = target == settings.defaultMode ? nil : target
-        settings.update(workspace) { $0.mode = stored }
+        settings.update(workspace) { $0.mode = target }
         undo[workspace] = nil // Frames and tree snapshots from another mode cannot be restored meaningfully
         settings.save(defaults)
         installModes()
@@ -824,23 +996,36 @@ final class WindowModeController {
             engine?.setTiling(tiling, workspace: workspace)
         }
         changed()
-        return Outcome(ok: true, message: tr("Workspace \(workspace): ", "工作区 \(workspace)：") + target.title,
+        return Outcome(ok: true, message: tr("Workspace \(workspace) now uses \(target.title)", "工作区 \(workspace) 已改为\(target.title)"),
                        symbol: target.symbol)
     }
 
     private func toggleFloating(_ mode: WindowMode) async -> Outcome {
-        guard let engine else { return Outcome(ok: false, message: "", symbol: "pin") }
-        switch await engine.toggleFloating() {
-        case .floated: return Outcome(ok: true, message: tr("Window floats", "窗口已浮动"), symbol: "pin")
-        case .tiled: return Outcome(ok: true, message: tr("Window tiles", "窗口已平铺"), symbol: "pin.slash")
-        case .excluded: return Outcome(ok: true, message: tr("Window kept out of layouts", "该窗口不参与布局"), symbol: "pin")
-        case .included: return Outcome(ok: true, message: tr("Window joins layouts", "该窗口参与布局"), symbol: "pin.slash")
-        case .noWindow: return Outcome(ok: false, message: tr("No focused window", "没有聚焦的窗口"), symbol: "pin")
+        guard let engine else { return Outcome(ok: false, message: Self.needsBuiltIn, symbol: "pin") }
+        let result = await engine.toggleFloating()
+        var outcome: Outcome
+        switch result {
+        case .floated, .excluded:
+            outcome = Outcome(ok: true, message: tr("Window no longer arranged", "窗口不再参与排列"), symbol: "pin")
+        case .tiled, .included:
+            outcome = Outcome(ok: true, message: tr("Window arranged again", "窗口重新参与排列"), symbol: "pin.slash")
+        case .noWindow:
+            outcome = Outcome(ok: false, message: tr("No window is focused", "没有聚焦的窗口"), symbol: "pin")
         case .unsupported:
-            return Outcome(ok: false, message: mode == .native
-                           ? tr("Every window floats in Native Floating.", "原生浮动模式下所有窗口均已浮动。")
-                           : tr("This window cannot be toggled.", "无法切换此窗口。"), symbol: "pin")
+            outcome = Outcome(ok: false, message: mode == .native
+                              ? tr("Manual workspaces don't arrange any window.", "手动摆放的工作区不会排列任何窗口。")
+                              : tr("This window can't be arranged", "无法排列此窗口"), symbol: "pin")
         }
+        outcome.toggled = result
+        return outcome
+    }
+
+    static var needsBuiltIn: String { tr("Window behaviour needs built-in tiling.", "窗口行为需要内置平铺。") }
+
+    /// The focused window's state for the per-window action. No engine means no window to describe.
+    func focusedWindowState() async -> FocusedWindowInfo {
+        guard let engine else { return .none }
+        return await engine.focusedWindowState()
     }
 
     private func cycleTiling(_ workspace: String, step: Int) async -> Outcome {
@@ -863,7 +1048,7 @@ final class WindowModeController {
         return Outcome(ok: true, message: LayoutSpec.tilingTitle(layout), symbol: WindowMode.automatic.symbol)
     }
 
-    private func arrange(_ workspace: String, layoutId: String) async -> Outcome {
+    private func arrange(_ workspace: String, layoutId: String, store: Bool = true) async -> Outcome {
         guard let spec = layout(layoutId) else {
             return Outcome(ok: false, message: tr("Unknown layout \(layoutId)", "未知布局 \(layoutId)"), symbol: "questionmark")
         }
@@ -872,10 +1057,11 @@ final class WindowModeController {
             return Outcome(ok: false, message: tr("No windows to arrange", "没有可排列的窗口"), symbol: spec.symbol)
         }
         let previous = settings.workspaces[workspace]?.layout
-        let stored = spec.id == settings.defaultLayout ? nil : spec.id
-        settings.update(workspace) { $0.layout = stored }
-        settings.save(defaults)
-        changed()
+        if store {
+            settings.update(workspace) { $0.layout = spec.id } // An explicit pick, even when it is the default
+            settings.save(defaults)
+            changed()
+        }
         let before = Dictionary(uniqueKeysWithValues: state.windows.map { ($0.id, $0.frame) })
         let key = ArrangementKey(layout: spec.id, windows: Set(before.keys), bounds: state.bounds,
                                  gapX: state.gapX, gapY: state.gapY)
@@ -970,6 +1156,8 @@ final class WindowModeController {
     }
 }
 
+// The legacy menu (Menu.swift) still reads this. It goes when the integration unit replaces MenuAction
+// with AppAction, which carries its own modeKey.
 extension MenuAction {
     /// The shortcut key of a bindable window mode action, if any.
     var modeKey: String? {

@@ -141,14 +141,14 @@ private func testEdgeLayoutValidation() {
 
     // problemIdRules
     for id in ["", "a b", "a\tb"] {
-        checkEdge(spec(id, columns: [1]).problem() == "id must be non-empty without spaces", "Invalid id '\(id)'")
+        checkEdge(spec(id, columns: [1]).problem() == tr("The id must not be empty or contain spaces.", "id 不能为空，也不能包含空格。"), "Invalid id '\(id)'")
     }
     for id in ["-x", "apply", "h_tiles", "grid"] {
-        checkEdge(spec(id, columns: [1]).problem() == "id '\(id)' is reserved", "Reserved id '\(id)'")
+        checkEdge(spec(id, columns: [1]).problem() == tr("The id “\(id)” is reserved.", "id“\(id)”是保留名称。"), "Reserved id '\(id)'")
     }
 
     // problemColumns
-    let columnsError = "columns needs 1 to 12 positive weights"
+    let columnsError = tr("columns needs 1 to 12 positive numbers.", "columns 需要 1–12 个正数。")
     for weights: [Double] in [[], Array(repeating: 1, count: 13), [0], [-1], [.nan], [.infinity]] {
         checkEdge(spec(columns: weights).problem() == columnsError, "Reject columns \(weights)")
     }
@@ -157,18 +157,20 @@ private func testEdgeLayoutValidation() {
 
     // problemSlots
     let full: [Double] = [0, 0, 1, 1]
-    checkEdge(spec(slots: []).problem() == "slots needs 1 to 24 entries", "Reject no slots")
-    checkEdge(spec(slots: Array(repeating: full, count: 25)).problem() == "slots needs 1 to 24 entries", "Reject 25 slots")
+    let slotsCount = tr("slots needs 1 to 24 entries.", "slots 需要 1–24 项。")
+    let either = tr("Give either columns or slots.", "请只提供 columns 或 slots 之一。")
+    checkEdge(spec(slots: []).problem() == slotsCount, "Reject no slots")
+    checkEdge(spec(slots: Array(repeating: full, count: 25)).problem() == slotsCount, "Reject 25 slots")
     checkEdge(spec(slots: Array(repeating: full, count: 24)).problem() == nil, "24 slots are fine")
-    let slotError = "each slot is [x, y, width, height] inside 0...1"
+    let slotError = tr("Each slot is [x, y, width, height] inside 0…1.", "每个 slot 都是 0…1 范围内的 [x, y, 宽, 高]。")
     for slot: [Double] in [[0, 0, 1], [-0.1, 0, 0.5, 1], [0, 0, 0, 1], [0, 0, 1, .nan], [0.5, 0, 0.5011, 1]] {
         checkEdge(spec(slots: [slot]).problem() == slotError, "Reject slot \(slot)")
     }
     checkEdge(spec(slots: [[0.5, 0, 0.50005, 1]]).problem() == nil, "Slots may overshoot by the tolerance")
 
     // problemNeitherOrBoth
-    checkEdge(spec().problem() == "give either columns or slots", "Neither columns nor slots")
-    checkEdge(spec(columns: [1], slots: [full]).problem() == "give either columns or slots", "Both columns and slots")
+    checkEdge(spec().problem() == either, "Neither columns nor slots")
+    checkEdge(spec(columns: [1], slots: [full]).problem() == either, "Both columns and slots")
 
     // customFileEdgeCases
     let emptyList = CustomLayoutFile.parse(Data(#"{"layouts":[]}"#.utf8))
@@ -187,7 +189,8 @@ private func testEdgeLayoutValidation() {
     checkEdge(mixed.layouts.map(\.id) == ["plain", "dup"], "Unknown keys are ignored")
     checkEdge(mixed.layouts.first?.name == "plain" && mixed.layouts.first?.kind == .custom, "A missing name uses the id")
     checkEdge(mixed.layouts.last?.columns == [1, 2] && mixed.layouts.last?.name == "First", "Duplicates keep the first entry")
-    checkEdge(mixed.errors == ["columns: id 'columns' is reserved", "dup: duplicate id"], "Errors: \(mixed.errors)")
+    checkEdge(mixed.errors == ["columns: " + tr("The id “columns” is reserved.", "id“columns”是保留名称。"),
+                              "dup: " + tr("this id is used twice.", "此 id 重复。")], "Errors: \(mixed.errors)")
 
     // ratiosEdgeCases
     checkEdge(CustomLayoutFile.ratios("1/2") == [1, 2], "Slash separates ratios")
@@ -239,10 +242,9 @@ private func testEdgeActions() {
         checkEdge(!mode.title.isEmpty && !mode.summary.isEmpty && !mode.symbol.isEmpty, "\(mode) metadata")
     }
 
-    // menuActionModeKey
-    checkEdge(MenuAction.windowMode(.nextLayout, workspace: nil).modeKey == "next", "Bindable menu action key")
-    checkEdge(MenuAction.windowMode(.applyLayout("grid"), workspace: "1").modeKey == nil, "Named layouts are not bindable")
-    checkEdge(MenuAction.quit.modeKey == nil, "Other menu actions have no mode key")
+    // modeActionBindableKeys: shortcut keys of the bindable actions, which the UI maps actions to.
+    checkEdge(ModeAction.bindable.contains(.nextLayout) && ModeAction.nextLayout.key == "next", "Bindable action key")
+    checkEdge(!ModeAction.bindable.contains(.applyLayout("grid")), "Named layouts are not bindable")
 }
 
 // MARK: - Layout math
@@ -301,7 +303,7 @@ private func testEdgeController() async {
         let engine = engine!
         addEdgeSpace(engine, "1")
         var outcome = await modes.trigger(.setMode(.automatic))
-        checkEdge(outcome.ok && modes.settings.workspaces["1"] == nil, "Choosing the default stores nothing")
+        checkEdge(outcome.ok && modes.storedMode("1") == .automatic, "Choosing the default stores it explicitly")
         outcome = await modes.trigger(.applyLayout(nil))
         checkEdge(!outcome.ok && outcome.symbol == WindowMode.automatic.symbol && engine.applied.isEmpty,
                   "Automatic without a tiling preference refuses to arrange")
@@ -444,7 +446,9 @@ private func testEdgeController() async {
         modes.setDefaultLayout("grid")
         checkEdge(modes.settings.defaultLayout == "grid", "Set the default layout")
         modes.setPreferredLayout("grid", for: "3")
-        checkEdge(modes.settings.workspaces["3"] == nil, "The default layout is not stored per workspace")
+        checkEdge(modes.settings.workspaces["3"]?.layout == "grid", "The default layout picked explicitly is stored")
+        modes.setPreferredLayout(nil, for: "3")
+        checkEdge(modes.settings.workspaces["3"] == nil, "nil returns to the default layout")
         modes.setPreferredTiling("v_tiles", for: "3")
         checkEdge(engine!.installedTiling == ["3": "v_tiles"], "Tiling preferences are installed")
         modes.setPreferredTiling(nil, for: "3")

@@ -218,6 +218,26 @@ private func gapStopResetsSuspensions() {
     }
 }
 
+/// isEnabled keeps a stored shortcut unregistered until it allows the action again, and owner(of:) finds
+/// the action that holds a combination.
+@MainActor
+private func gapEnabledAndOwner() {
+    withGapCenter { center in
+        center.set("workspace.go.1", gapA)
+        center.set("next", gapB)
+        checkHotkeyGap(center.owner(of: gapA) == "workspace.go.1" && center.owner(of: gapB) == "next"
+                       && center.owner(of: gapC) == nil, "owner(of:) names the holder")
+        center.isEnabled = { $0.hasPrefix("workspace.") || $0 == "panel" }
+        center.start()
+        checkHotkeyGap(gapHeld(gapA) && !gapHeld(gapB), "Only enabled actions register")
+        checkHotkeyGap(!center.failed.contains("next") && center.shortcuts["next"] == gapB,
+                       "A disabled action keeps its shortcut and is not reported as failed")
+        center.isEnabled = { _ in true }
+        center.refresh()
+        checkHotkeyGap(gapHeld(gapA) && gapHeld(gapB), "refresh() registers actions enabled again")
+    }
+}
+
 /// Nil when global hot keys work here and the test keys are free, else why the suite is skipped
 /// (a CI runner may have no window-server session, or another app may hold a test key).
 private func gapUnavailable() -> String? {
@@ -245,4 +265,5 @@ func testHotkeyGaps() {
     gapUnbalancedResumeIsClamped()
     gapNestedSuspend()
     gapStopResetsSuspensions()
+    gapEnabledAndOwner()
 }

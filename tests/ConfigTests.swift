@@ -225,6 +225,8 @@ func testConfigEditor() throws {
 
     try testConfigStore()
     try testMonitorChoices()
+    try testRules()
+    try testBackupPruning()
 }
 
 private func testConfigStore() throws {
@@ -277,14 +279,38 @@ private func testConfigStore() throws {
           "Keep file permissions")
     check(tomllib(file) == nil, "The saved file parses")
 
-    // A second save in the same second gets a distinct backup.
+    check(saved.written, "Report the write")
+
+    // Within the backup interval a save writes but keeps the earlier backup as the restore point.
     var again = WorkspaceConfig(try TOMLDocument(written))
     let before = again
     again.layout = "accordion"
-    let second = try store.save(original: written, from: before, to: again)
+    let throttled = try store.save(original: written, from: before, to: again)
+    check(throttled.written && throttled.backup == nil, "Throttle backups within the interval")
+    check(ConfigStore.backups(for: link).map(\.lastPathComponent) == ["aerospace.toml.bak-20261218-130433"],
+          "Only the first backup exists")
+
+    // A second save in the same second, with no throttle, gets a distinct backup.
+    store.backupInterval = 0
+    var third = WorkspaceConfig(try TOMLDocument(try String(contentsOf: file, encoding: .utf8)))
+    let beforeThird = third
+    third.orientation = "vertical"
+    let second = try store.save(original: try String(contentsOf: file, encoding: .utf8), from: beforeThird, to: third)
     check(second.backup?.lastPathComponent == "aerospace.toml.bak-20261218-130433-1", "Never overwrite a backup")
-    check(try store.save(original: try String(contentsOf: file, encoding: .utf8), from: again, to: again).backup == nil,
-          "Skip the backup when nothing changes")
+    let unchanged = try store.save(original: try String(contentsOf: file, encoding: .utf8), from: third, to: third)
+    check(unchanged.backup == nil && !unchanged.written, "Skip the backup when nothing changes")
+    check(ConfigStore.backups(for: file).map(\.lastPathComponent)
+          == ["aerospace.toml.bak-20261218-130433-1", "aerospace.toml.bak-20261218-130433"], "List backups newest first")
+    check(ConfigStore.backupDate(second.backup!) == date, "Read a backup's date from its name")
+
+    // After the interval a new backup is made again.
+    var later = store
+    later.backupInterval = 600
+    later.now = { date.addingTimeInterval(601) }
+    var fourth = third
+    fourth.innerGap = 2
+    let afterInterval = try later.save(original: try String(contentsOf: file, encoding: .utf8), from: third, to: fourth)
+    check(afterInterval.backup?.lastPathComponent == "aerospace.toml.bak-20261218-131434", "Back up again after the interval")
 
     // An invalid file on disk is refused and left exactly as it was.
     let broken = "start-at-login = false\n[gaps\ninner.horizontal = 1\n"
@@ -344,4 +370,436 @@ private func testMonitorChoices() throws {
     check(patterns.filter { $0 == ["EV3895", #"LG ULTRAFINE \(2\)"#, "main"] }.count == 1, "Offer each fallback list once")
     check(Set(patterns).count == patterns.count, "No duplicate choices")
     check(MonitorChoice.matches("dell", "DELL U2718Q") && !MonitorChoice.matches("[", "x"), "Match like AeroSpace")
+}
+
+// MARK: - Window rules, bindings and key notation
+
+private let rulesSample = #"""
+# rules: comments must survive
+start-at-login = false
+
+[mode.main.binding]
+alt-1 = 'workspace 1'   # go to 1
+alt-shift-1 = ['move-node-to-workspace 1', 'workspace 1']
+
+# Steam floats
+[[on-window-detected]]
+if.app-id = 'com.valvesoftware.steam'
+run = 'layout floating'   # keep me
+
+[[on-window-detected]]
+if.app-id = 'com.apple.Safari'
+if.window-title-regex-substring = 'Picture in Picture'
+check-further-callbacks = true
+run = ['layout floating']
+
+# custom: kept as written
+[[on-window-detected]]
+if.app-name-regex-substring = 'zoom'
+run = ['layout floating', 'move-node-to-workspace Z']
+
+[[on-window-detected]]
+if.app-id = 'com.tinyspeck.slackmacgap'
+run = 'move-node-to-workspace S'
+"""#
+
+private func editRules(_ text: String, _ change: (inout [WindowRule]) -> Void) throws -> String {
+    var document = try TOMLDocument(text)
+    let old = WorkspaceConfig(document)
+    var new = old
+    change(&new.rules)
+    try WorkspaceConfig.apply(from: old, to: new, in: &document)
+    check(parses(document.text), "Edited rules parse as TOML:\n\(document.text)")
+    let actual = WorkspaceConfig(try TOMLDocument(document.text)).comparable
+    let expected = old.merging(old, new).comparable
+    check(actual == expected, "Rules read back as requested:\n\(document.text)")
+    return document.text
+}
+
+private func testRules() throws {
+    check(parses(rulesSample), "The rules sample is valid TOML")
+    let config = WorkspaceConfig(try TOMLDocument(rulesSample))
+    let rules = config.rules
+    check(rules.count == 4, "Read every [[on-window-detected]]")
+    check(rules[0].editable && rules[0].appId == "com.valvesoftware.steam" && rules[0].action == .float,
+          "An app rule is editable")
+    check(rules[1].editable && rules[1].title == "Picture in Picture" && rules[1].checkFurther,
+          "Read a title condition and check-further-callbacks")
+    check(!rules[2].editable && rules[2].otherConditions == ["if.app-name-regex-substring = 'zoom'"]
+          && rules[2].summary.contains("zoom"), "An app-name pattern rule is custom and read-only")
+    check(rules[3].action == .workspace("S"), "Read a workspace rule")
+    check(config.bindings == ["alt-1": ["workspace 1"], "alt-shift-1": ["move-node-to-workspace 1", "workspace 1"]],
+          "Read main-mode bindings")
+
+    // Insert first: the new rule goes above the first rule and its comment, everything else stays.
+    let pip = WindowRule.make(.float, appId: "com.google.Chrome", title: "Picture in Picture (1)")
+    var text = try editRules(rulesSample) { $0.insert(pip, at: 0) }
+    var diff = changes(rulesSample, text)
+    check(diff.removed.isEmpty, "Inserting removes nothing: \(diff)")
+    check(diff.added == ["[[on-window-detected]]", "if.app-id = 'com.google.Chrome'",
+                         #"if.window-title-regex-substring = 'Picture in Picture \(1\)'"#, "run = 'layout floating'", ""],
+          "Insert one rule with an escaped title: \(diff)")
+    check(text.contains("run = 'layout floating'\n\n# Steam floats\n[[on-window-detected]]\nif.app-id = 'com.valvesoftware.steam'"),
+          "The new rule sits above the first rule's comment:\n\(text)")
+    let readBack = WorkspaceConfig(try TOMLDocument(text)).rules[0]
+    check(readBack.title == "Picture in Picture (1)" && readBack.editable, "An escaped title reads back as plain text")
+
+    // A title that is a real pattern is not editable.
+    let pattern = WorkspaceConfig(try TOMLDocument("[[on-window-detected]]\nif.app-id = 'a'\nif.window-title-regex-substring = 'a.*b'\nrun = 'layout floating'\n")).rules[0]
+    check(!pattern.editable && pattern.titlePattern == "a.*b" && pattern.title == nil, "A regex title is read-only")
+    check(WindowRule.unescapeTitle(#"x \(y\)"#) == "x (y)" && WindowRule.unescapeTitle("a.b") == nil
+          && WindowRule.unescapeTitle(#"a\"#) == nil, "Un-escape only clean titles")
+
+    // Move: the moved table keeps its bytes, including its comment line.
+    text = try editRules(rulesSample) { $0.insert($0.remove(at: 0), at: 2) }
+    check(text.contains("run = 'layout floating'   # keep me"), "A moved rule keeps its inline comment")
+    var reread = WorkspaceConfig(try TOMLDocument(text)).rules
+    check(reread.map(\.appId) == ["com.apple.Safari", nil, "com.valvesoftware.steam", "com.tinyspeck.slackmacgap"],
+          "Move a rule down:\n\(text)")
+    check(text.contains("# rules: comments must survive") && text.contains("# custom: kept as written")
+          && text.contains("# Steam floats"), "Comments stay")
+    // Move to the end.
+    text = try editRules(rulesSample) { $0.append($0.remove(at: 0)) }
+    reread = WorkspaceConfig(try TOMLDocument(text)).rules
+    check(reread.last?.appId == "com.valvesoftware.steam" && reread.count == 4, "Move a rule to the end:\n\(text)")
+    // Moving the custom rule is allowed; it is copied byte for byte.
+    text = try editRules(rulesSample) { $0.insert($0.remove(at: 2), at: 0) }
+    check(text.contains("if.app-name-regex-substring = 'zoom'\nrun = ['layout floating', 'move-node-to-workspace Z']"),
+          "A custom rule moves verbatim")
+
+    // Remove: only that table goes.
+    text = try editRules(rulesSample) { $0.remove(at: 1) }
+    diff = changes(rulesSample, text)
+    check(diff.added.isEmpty && diff.removed.count == 6 && !text.contains("Safari"), "Remove one rule: \(diff)")
+    check(text.contains("# custom: kept as written"), "Removing keeps the next rule's comment")
+    text = try editRules(rulesSample) { $0.removeLast() }
+    check(!text.contains("slackmacgap") && text.hasSuffix("move-node-to-workspace Z']\n"), "Remove the last rule:\n\(text)")
+
+    // Edit in place: same keys, only the value changes and the comment stays.
+    text = try editRules(rulesSample) { $0[0].action = .tile }
+    diff = changes(rulesSample, text)
+    check(diff.removed == ["run = 'layout floating'   # keep me"] && diff.added == ["run = 'layout tiling'   # keep me"],
+          "Edit a rule's action in place: \(diff)")
+    // Edit with a new key: the table is written again in place.
+    text = try editRules(rulesSample) { $0[3].title = "Huddle" }
+    check(text.contains("[[on-window-detected]]\nif.app-id = 'com.tinyspeck.slackmacgap'\nif.window-title-regex-substring = 'Huddle'\nrun = 'move-node-to-workspace S'\n"),
+          "Add a title to a rule:\n\(text)")
+    // A custom rule cannot be edited.
+    do {
+        _ = try editRules(rulesSample) { $0[2].commands = ["layout tiling"] }
+        fail("Refuse to rewrite a custom rule")
+    } catch is TOMLEditError {}
+
+    // No rules yet: a new rule is appended at the end.
+    text = try editRules("start-at-login = false\n") { $0.append(.make(.workspace("web dev"), appId: "com.x")) }
+    check(text == "start-at-login = false\n\n[[on-window-detected]]\nif.app-id = 'com.x'\nrun = 'move-node-to-workspace \"web dev\"'\n",
+          "Append the first rule:\n\(text)")
+    check(WorkspaceConfig(try TOMLDocument(text)).rules[0].action == .workspace("web dev"), "Quoted workspace names read back")
+    check(try editRules(rulesSample) { _ in } == rulesSample, "Unchanged rules are byte-for-byte identical")
+
+    // Low-level array table operations.
+    var document = try TOMLDocument(rulesSample)
+    let tables = document.arrayTables
+    check(tables.count == 4 && tables.allSatisfy { $0.path == WindowRule.table }, "List array tables")
+    try document.moveArrayTable(startingAt: tables[3].lineStart, before: tables[0].lineStart)
+    check(WindowRule.parse(document).first?.appId == "com.tinyspeck.slackmacgap", "moveArrayTable before another")
+    try document.moveArrayTable(startingAt: document.arrayTables[0].lineStart, before: nil)
+    check(WindowRule.parse(document).last?.appId == "com.tinyspeck.slackmacgap", "moveArrayTable to the end")
+    try document.insertArrayTable(WindowRule.table, entries: [(["if", "app-id"], .string("first")), (["run"], .string("layout tiling"))],
+                                  before: document.arrayTables[0].lineStart)
+    try document.appendArrayTable(WindowRule.table, entries: [(["if", "app-id"], .string("last")), (["run"], .string("layout tiling"))])
+    check(WindowRule.parse(document).map(\.appId).first == "first" && WindowRule.parse(document).last?.appId == "last",
+          "insertArrayTable and appendArrayTable")
+    try document.removeArrayTable(startingAt: document.arrayTables[0].lineStart)
+    check(document.arrayTables.count == 5 && parses(document.text), "removeArrayTable")
+    do {
+        try document.removeArrayTable(startingAt: 1)
+        fail("Refuse an unknown table")
+    } catch let error as TOMLEditError {
+        check(error.changedOnDisk, "An unknown table means the file changed")
+    }
+
+    // Shadowing.
+    let steam = WindowRule.make(.float, appId: "com.valvesoftware.steam")
+    let steamTile = WindowRule.make(.tile, appId: "com.valvesoftware.steam")
+    let steamTitled = WindowRule.make(.tile, appId: "com.valvesoftware.steam", title: "Friends")
+    var everything = WindowRule()
+    everything.commands = ["layout floating"]
+    var further = steam
+    further.checkFurther = true
+    check(steamTile.shadowed(by: steam) && steamTitled.shadowed(by: steam), "Same app without a title shadows")
+    check(!steamTile.shadowed(by: steamTitled), "A title condition does not catch every window")
+    check(!steamTile.shadowed(by: further), "check-further-callbacks lets later rules run")
+    check(steamTile.shadowed(by: everything), "A rule without conditions shadows everything")
+    check(!steamTile.shadowed(by: .make(.float, appId: "other")), "Another app does not shadow")
+    check(!steamTile.shadowed(by: rules[2]), "A custom condition does not catch every window")
+
+    // Merging rules by content after positions changed, as undo does.
+    let before = config
+    var after = config
+    after.rules.insert(pip, at: 0)
+    let saved = WorkspaceConfig(try TOMLDocument(try editRules(rulesSample) { $0.insert(pip, at: 0) }))
+    let undone = saved.merging(after, before)
+    check(undone.rules.map(\.content) == before.rules.map(\.content), "Undo removes the added rule by content")
+    let redone = undone.merging(before, after)
+    check(redone.rules.map(\.content) == after.rules.map(\.content), "Redo inserts it again in place")
+    var moved = config
+    moved.rules.swapAt(0, 1)
+    check(saved.merging(config, moved).rules.map(\.appId)
+          == ["com.google.Chrome", "com.apple.Safari", "com.valvesoftware.steam", nil, "com.tinyspeck.slackmacgap"],
+          "A reorder carries over to a newer file")
+
+    // Bindings: change, add, remove; written through mode.main.binding.
+    var bindingsDocument = try TOMLDocument(rulesSample)
+    var newBindings = config
+    newBindings.bindings["alt-1"] = ["workspace one"]
+    newBindings.bindings["alt-2"] = ["workspace 2"]
+    newBindings.bindings["alt-shift-1"] = nil
+    try WorkspaceConfig.apply(from: config, to: newBindings, in: &bindingsDocument)
+    diff = changes(rulesSample, bindingsDocument.text)
+    check(Set(diff.removed) == ["alt-1 = 'workspace 1'   # go to 1", "alt-shift-1 = ['move-node-to-workspace 1', 'workspace 1']"]
+          && Set(diff.added) == ["alt-1 = 'workspace one'   # go to 1", "alt-2 = 'workspace 2'"], "Edit bindings in place: \(diff)")
+    check(WorkspaceConfig(bindingsDocument).bindings == newBindings.bindings, "Bindings read back")
+    var fresh = try TOMLDocument("start-at-login = false\n")
+    var withBinding = WorkspaceConfig(fresh)
+    withBinding.bindings["alt-3"] = ["workspace 3"]
+    try WorkspaceConfig.apply(from: WorkspaceConfig(fresh), to: withBinding, in: &fresh)
+    check(fresh.text == "start-at-login = false\n\n[mode.main.binding]\nalt-3 = 'workspace 3'\n", "Create the binding table:\n\(fresh.text)")
+
+    // AeroSpace key notation.
+    check(Shortcut(aerospace: "alt-1") == Shortcut(keyCode: 0x12, modifiers: .option), "alt-1")
+    check(Shortcut(aerospace: "cmd-alt-ctrl-shift-leftSquareBracket")
+          == Shortcut(keyCode: 0x21, modifiers: [.command, .option, .control, .shift]), "All modifiers and a named key")
+    check(Shortcut(aerospace: "alt-f5")?.keyCode == 0x60 && Shortcut(aerospace: "ctrl-enter")?.keyCode == 0x24, "Function keys")
+    check(Shortcut(aerospace: "hyper-1") == nil && Shortcut(aerospace: "alt-") == nil && Shortcut(aerospace: "alt-nope") == nil,
+          "Reject unknown notation")
+    check(Shortcut(keyCode: 0x12, modifiers: [.shift, .option]).aerospace == "alt-shift-1", "Write AeroSpace notation")
+    for notation in ["alt-1", "ctrl-cmd-slash", "alt-shift-tab", "f12", "alt-keypadPlus"] {
+        check(Shortcut(aerospace: notation)?.aerospace.flatMap { Shortcut(aerospace: $0) } == Shortcut(aerospace: notation),
+              "Round-trip \(notation)")
+    }
+}
+
+private func testBackupPruning() throws {
+    let files = FileManager.default
+    let folder = files.temporaryDirectory.appendingPathComponent("Backup tests \(UUID().uuidString)")
+    try files.createDirectory(at: folder, withIntermediateDirectories: false)
+    defer { try? files.removeItem(at: folder) }
+    let file = folder.appendingPathComponent("aerospace.toml")
+    try Data("a = 1\n".utf8).write(to: file)
+    for minute in 0..<25 {
+        try Data().write(to: folder.appendingPathComponent(String(format: "aerospace.toml.bak-20260101-10%02d00", minute)))
+    }
+    try Data().write(to: folder.appendingPathComponent("other.toml.bak-20260101-100000"))
+    var discarded: [String] = []
+    var store = ConfigStore(file: file, validate: { _ in nil }, now: {
+        DateComponents(calendar: Calendar.current, year: 2026, month: 12, day: 18, hour: 9).date!
+    })
+    store.discard = { url in
+        discarded.append(url.lastPathComponent)
+        try? FileManager.default.removeItem(at: url)
+    }
+    let saved = try store.save(original: "a = 1\n", from: WorkspaceConfig(), to: WorkspaceConfig().with { $0.layout = "accordion" })
+    check(saved.backup?.lastPathComponent == "aerospace.toml.bak-20261218-090000", "Back up after a long pause")
+    let kept = ConfigStore.backups(for: file)
+    check(kept.count == 20 && kept.first == saved.backup, "Keep the 20 newest backups")
+    check(discarded.count == 6 && discarded.contains("aerospace.toml.bak-20260101-100000")
+          && !discarded.contains("other.toml.bak-20260101-100000"), "Discard the oldest backups of this file only")
+}
+
+private extension WorkspaceConfig {
+    func with(_ change: (inout WorkspaceConfig) -> Void) -> WorkspaceConfig {
+        var copy = self
+        change(&copy)
+        return copy
+    }
+}
+
+// MARK: - Karabiner backups
+
+func testKarabinerBackupSuffix() throws {
+    let files = FileManager.default
+    let folder = files.temporaryDirectory.appendingPathComponent("Karabiner backups \(UUID().uuidString)")
+    try files.createDirectory(at: folder, withIntermediateDirectories: false)
+    defer { try? files.removeItem(at: folder) }
+    let file = folder.appendingPathComponent("karabiner.json")
+    let date = DateComponents(calendar: Calendar.current, year: 2026, month: 12, day: 18, hour: 13, minute: 7, second: 9).date!
+    check(KarabinerFix.backupName(file, at: date).lastPathComponent == "karabiner.json.bak-20261218-130709", "Plain name")
+    try Data().write(to: folder.appendingPathComponent("karabiner.json.bak-20261218-130709"))
+    check(KarabinerFix.backupName(file, at: date).lastPathComponent == "karabiner.json.bak-20261218-130709-1",
+          "A taken name gets a suffix")
+    try Data().write(to: folder.appendingPathComponent("karabiner.json.bak-20261218-130709-1"))
+    check(KarabinerFix.backupName(file, at: date).lastPathComponent == "karabiner.json.bak-20261218-130709-2",
+          "The suffix counts up")
+}
+
+// MARK: - ConfigService
+
+@MainActor
+private func changed(_ service: ConfigService, _ edit: (inout WorkspaceConfig) -> Void) async
+    -> (Result<ConfigService.Change, Error>, () -> Void)
+{
+    var undo: () -> Void = {}
+    let result = await withCheckedContinuation { continuation in
+        undo = service.change(edit) { continuation.resume(returning: $0) }
+    }
+    return (result, undo)
+}
+
+@MainActor
+func testConfigService() async throws {
+    let files = FileManager.default
+    let home = files.temporaryDirectory.appendingPathComponent("ConfigService \(UUID().uuidString)")
+    try files.createDirectory(at: home, withIntermediateDirectories: false)
+    defer { try? files.removeItem(at: home) }
+    let template = home.appendingPathComponent("default-config.toml")
+    try Data("# defaults\nstart-at-login = false\n".utf8).write(to: template)
+
+    let service = ConfigService()
+    service.environment = [:]
+    service.home = home
+    service.template = template
+    service.coalesce = 0.05
+    service.validate = { url in (try? TOMLDocument(String(contentsOf: url, encoding: .utf8))) == nil ? "invalid" : nil }
+    service.loadNow()
+    check(service.state == .missing && service.editable, "No config file: missing, still editable")
+
+    // The first change creates the file from the defaults and says so.
+    let file = home.appendingPathComponent(".config/aerospace/aerospace.toml")
+    var (result, undo) = await changed(service) { $0.assignments["1"] = ["main"] }
+    guard case .success(let first) = result else { fail("First change failed: \(result)") }
+    check(first.created && first.written && service.state == .ready(file), "Create the config on the first change")
+    var text = try String(contentsOf: file, encoding: .utf8)
+    check(text.hasPrefix("# defaults\nstart-at-login = false\n") && text.contains("1 = 'main'"), "Write the change:\n\(text)")
+    check(service.config.assignments["1"] == ["main"], "The loaded config has the change")
+
+    // Changes made together are saved together.
+    async let a = changed(service) { $0.assignments["2"] = ["secondary"] }
+    async let b = changed(service) { $0.layout = "accordion" }
+    let (ra, rb) = await (a, b)
+    guard case .success(let second) = ra.0, case .success(let third) = rb.0 else { fail("Coalesced changes failed") }
+    check(second == third && !second.created, "Coalesced changes share one save")
+    text = try String(contentsOf: file, encoding: .utf8)
+    check(text.contains("2 = 'secondary'") && text.contains("default-root-container-layout = 'accordion'"), "Both changes saved")
+
+    // A file changed outside is rebased onto: the outside edit and the new edit both survive.
+    try Data((text + "# edited elsewhere\n").utf8).write(to: file)
+    (result, _) = await changed(service) { $0.assignments["3"] = ["main"] }
+    guard case .success = result else { fail("Replay after an outside change failed: \(result)") }
+    text = try String(contentsOf: file, encoding: .utf8)
+    check(text.contains("# edited elsewhere") && text.contains("3 = 'main'"), "Replay once after the file changed:\n\(text)")
+
+    // Undo reverts only its own change.
+    undo()
+    try await Task.sleep(nanoseconds: 400_000_000)
+    text = try String(contentsOf: file, encoding: .utf8)
+    check(!text.contains("1 = 'main'") && text.contains("3 = 'main'") && text.contains("2 = 'secondary'"),
+          "Undo removes only the first change:\n\(text)")
+
+    // An edit that changes nothing completes at once.
+    (result, _) = await changed(service) { _ in }
+    guard case .success(let none) = result, !none.written else { fail("A no-op change writes nothing") }
+
+    // Rules go through the service too.
+    (result, undo) = await changed(service) { $0.rules.insert(.make(.float, appId: "com.x", title: "PiP"), at: 0) }
+    check(service.config.rules.first?.title == "PiP" && service.config.rules.first!.id >= 0, "Add a rule")
+    undo()
+    try await Task.sleep(nanoseconds: 400_000_000)
+    let afterUndo = try String(contentsOf: file, encoding: .utf8)
+    check(service.config.rules.isEmpty && !afterUndo.contains("com.x"), "Undo a rule")
+
+    // Outside changes with nothing pending reload silently.
+    service.reloadIfChangedOnDisk()
+    try Data("start-at-login = false\ndefault-root-container-orientation = 'vertical'\n".utf8).write(to: file)
+    try files.setAttributes([.modificationDate: Date().addingTimeInterval(5)], ofItemAtPath: file.path)
+    service.reloadIfChangedOnDisk()
+    try await Task.sleep(nanoseconds: 200_000_000)
+    check(service.config.orientation == "vertical" && !service.changedOutside, "Reload an outside change")
+
+    // Restore a backup; the current file is backed up first.
+    let backups = ConfigStore.backups(for: file)
+    check(!backups.isEmpty, "Saving kept a backup")
+    let restored = await withCheckedContinuation { continuation in
+        service.restore(backups.last!) { continuation.resume(returning: $0) }
+    }
+    guard case .success(let safety) = restored else { fail("Restore failed: \(restored)") }
+    check(try Data(contentsOf: file) == Data(contentsOf: backups.last!), "Restore the backup's bytes")
+    check(try String(contentsOf: safety, encoding: .utf8).contains("vertical"), "Back up the replaced file")
+
+    // An existing file is never overwritten when creating one.
+    let other = home.appendingPathComponent("other")
+    try files.createDirectory(at: other, withIntermediateDirectories: false)
+    let existing = other.appendingPathComponent(".aerospace.toml")
+    try Data("mine = 1\n".utf8).write(to: existing)
+    check(try ConfigService.createConfigFile(template: template, environment: [:], home: other) == existing,
+          "Return the existing file")
+    check(try String(contentsOf: existing, encoding: .utf8) == "mine = 1\n"
+          && !files.fileExists(atPath: other.appendingPathComponent(".config/aerospace/aerospace.toml").path),
+          "Never overwrite or add a config")
+
+    // Duplicate and broken files block config changes.
+    let blocked = ConfigService()
+    blocked.environment = [:]
+    blocked.home = other
+    blocked.template = template
+    let secondFile = other.appendingPathComponent(".config/aerospace/aerospace.toml")
+    try files.createDirectory(at: secondFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data().write(to: secondFile)
+    blocked.loadNow()
+    guard case .duplicate(let urls) = blocked.state, urls.count == 2, !blocked.editable else { fail("Report two files") }
+    (result, _) = await changed(blocked) { $0.layout = "accordion" }
+    guard case .failure = result else { fail("Refuse to change a duplicate config") }
+    try files.removeItem(at: existing)
+    try Data("ok = 1\na = [1,\n".utf8).write(to: secondFile)
+    blocked.loadNow()
+    guard case .broken(let url, let message) = blocked.state, url == secondFile, message.contains("3") else {
+        fail("Report a broken file with its line: \(blocked.state)")
+    }
+    (result, _) = await changed(blocked) { $0.layout = "accordion" }
+    guard case .failure = result else { fail("Refuse to change a broken config") }
+    check(try String(contentsOf: secondFile, encoding: .utf8) == "ok = 1\na = [1,\n", "Leave a broken file alone")
+}
+
+// MARK: - Health checks
+
+@MainActor
+func testHealthChecks() {
+    let health = HealthModel()
+    let file = URL(fileURLWithPath: "/tmp/aerospace.toml")
+    var context = HealthContext(integrated: true, accessibility: true, engine: .running, config: .ready(file),
+                                configChangedOutside: false, stageManagerWorkspace: nil)
+    var rows = health.checks(context)
+    check(rows.map(\.id) == ["accessibility", "engine", "config", "arrangement", "stageManager", "mouse"],
+          "Rows in order: \(rows.map(\.id))")
+    check(rows.prefix(5).allSatisfy { $0.status == .ok } && rows.allSatisfy { $0.fix == nil || $0.fixTitle != nil },
+          "A healthy setup is all ok, and every fix has a title")
+    check(health.issueCount(context) == 1 && rows[5].status == .warn, "Side buttons fall back without the helper")
+
+    context.accessibility = false
+    context.engine = .problem("AeroSpace isn't running.")
+    context.config = .broken(file, "Line 12: Invalid value")
+    context.stageManagerWorkspace = "6"
+    rows = health.checks(context)
+    check(rows[0].status == .error && rows[0].fix == .openAccessibility, "Missing permission is an error with a fix")
+    check(rows[1].status == .error && rows[1].detail == "AeroSpace isn't running." && rows[1].fix == .reconnect,
+          "Engine problems show the sentence")
+    check(rows[2].status == .error && rows[2].detail == "Line 12: Invalid value" && rows[2].fix == .openConfig,
+          "A broken config opens in the editor")
+    check(rows[4].status == .info && rows[4].detail.contains("6"), "Stage Manager names the tiling workspace")
+
+    context.engine = .paused
+    context.config = .missing
+    rows = health.checks(context)
+    check(rows[1].status == .idle && rows[1].fix == .resume, "Paused offers resume")
+    check(rows[2].status == .warn && rows[2].fix == .createConfig, "A missing config offers to create one")
+    context.config = .duplicate([file, file])
+    check(health.checks(context)[2].fix == .revealConfigs([file, file]), "Duplicates reveal both files")
+    context.config = .ready(file)
+    context.configChangedOutside = true
+    check(health.checks(context)[2].fix == .loadConfigChanges, "An outside change offers to load it")
+
+    context.integrated = false
+    rows = health.checks(context)
+    check(rows[0].status == .idle && rows[4].status == .idle && rows[1].fixTitle != nil,
+          "Companion mode needs no permission and has no Stage Manager guard")
 }

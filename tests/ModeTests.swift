@@ -50,6 +50,9 @@ final class FakeEngine: WindowEngine {
 
     func toggleFloating() async -> FloatingToggle { toggle }
 
+    var focusedState = FocusedWindowInfo.none
+    func focusedWindowState() async -> FocusedWindowInfo { focusedState }
+
     func session(hotkey: Bool, _ body: @MainActor () async -> (ok: Bool, message: String)) async -> (ok: Bool, message: String)? {
         if paused { return nil }
         sessions += 1
@@ -319,13 +322,20 @@ private func testControllerRules() async {
     engine.spaces["1"] = EngineWorkspace(name: "1", bounds: bounds, gapX: 0, gapY: 0, windows: windows, rootLayout: "h_tiles")
     engine.spaces["5"] = EngineWorkspace(name: "5", bounds: bounds, gapX: 0, gapY: 0, windows: [], rootLayout: "h_tiles")
 
-    // Choosing the default stores no override, so the workspace follows later default changes.
+    // An explicit pick is stored even when it equals the default, so a later default change leaves it alone.
     modes.setOverride(.automatic, for: "1")
-    checkModes(modes.settings.workspaces["1"]?.mode == nil, "An override equal to the default is not stored")
+    checkModes(modes.storedMode("1") == .automatic && !modes.followsDefault("1"), "An override equal to the default is stored")
+    checkModes(engine.installed.1 == ["1": .automatic], "installModes passes overrides that equal the default")
     modes.setDefault(.onDemand)
-    checkModes(modes.settings.mode(for: "1") == .onDemand, "Workspaces without an override follow the default")
+    checkModes(modes.settings.mode(for: "1") == .automatic, "An explicit pick equal to the old default survives setDefault")
+    checkModes(modes.followingWorkspaces(known: ["9", "1", "5", "5"]) == ["5", "9"], "List the workspaces that follow")
+    // Use default: nil returns the workspace to following the default.
+    modes.setOverride(nil, for: "1")
+    checkModes(modes.followsDefault("1") && modes.settings.mode(for: "1") == .onDemand && engine.installed.1["1"] == nil,
+               "setOverride(nil) follows the default again")
     _ = await modes.trigger(.applyLayout(modes.settings.defaultLayout))
-    checkModes(modes.settings.workspaces["1"]?.layout == nil, "The default layout is not stored as a preference")
+    checkModes(modes.settings.workspaces["1"]?.layout == modes.settings.defaultLayout,
+               "A layout picked explicitly is stored even when it is the default")
 
     // Repeating an arrangement that moves nothing adds no undo step.
     _ = await modes.trigger(.applyLayout(nil))
@@ -415,9 +425,125 @@ private func testControllerRules() async {
 }
 
 @MainActor
+private func testVocabulary() {
+    func either(_ value: String, _ english: String, _ chinese: String) -> Bool { value == english || value == chinese }
+    checkModes(either(WindowMode.automatic.title, "Auto-tile", "自动平铺") && either(WindowMode.onDemand.title, "Arrange by layout", "按布局排列")
+               && either(WindowMode.native.title, "Manual", "手动摆放"), "Mode titles")
+    checkModes(either(WindowMode.automatic.shortTitle, "Auto", "自动") && either(WindowMode.onDemand.shortTitle, "By layout", "按布局")
+               && either(WindowMode.native.shortTitle, "Manual", "手动"), "Short titles")
+    checkModes(WindowMode.allCases.map(\.symbol) == ["square.grid.2x2.fill", "rectangle.3.group", "hand.point.up.left"],
+               "Mode symbols")
+    checkModes(either(LayoutSpec.tilingTitle("h_tiles"), "Side by side", "左右并排")
+               && either(LayoutSpec.tilingTitle("v_accordion"), "Focus, stacked", "聚焦·上下"), "Tiling titles")
+    checkModes(LayoutSpec.tiling.map(LayoutSpec.tilingSymbol) == ["rectangle.split.2x1", "rectangle.split.1x2", "rectangle.stack", "square.stack"],
+               "Tiling symbols")
+    checkModes(!LayoutSpec.focusSummary.isEmpty, "Focus summary")
+    for title in WindowMode.allCases.map(\.title) + LayoutSpec.tiling.map(LayoutSpec.tilingTitle) {
+        for banned in ["Float", "float", "Accordion", "accordion", "On-Demand", "Native"] {
+            checkModes(!title.contains(banned), "\(title) avoids \(banned)")
+        }
+    }
+    checkModes(FocusedWindowState.tiled.isArranged && FocusedWindowState.arranged.isArranged
+               && !FocusedWindowState.floating.isArranged && FocusedWindowState.none.phrase == nil, "Window states")
+}
+
+@MainActor
+private func testCaptureAndLayoutFile() async {
+    // Frames relative to the bounds, clamped, in reading order.
+    let bounds = CGRect(x: 100, y: 50, width: 1000, height: 500)
+    let windows = [LayoutWindow(id: 2, frame: CGRect(x: 600, y: 50, width: 500, height: 250), focused: false),
+                   LayoutWindow(id: 1, frame: CGRect(x: 100, y: 50, width: 500, height: 500), focused: true),
+                   LayoutWindow(id: 3, frame: CGRect(x: 600, y: 300, width: 700, height: 400), focused: false),
+                   LayoutWindow(id: 4, frame: CGRect(x: -400, y: 0, width: 300, height: 300), focused: false)]
+    let slots = LayoutMath.unitSlots(windows, bounds: bounds)
+    checkModes(slots.count == 4, "One slot per window")
+    checkModes(slots[0] == [0, 0, 0.01, 0.5], "A window left of the bounds is clamped to a tiny slot: \(slots[0])")
+    checkModes(slots[1] == [0, 0, 0.5, 1] && slots[2] == [0.5, 0, 0.5, 0.5], "Slots relative to the bounds: \(slots)")
+    checkModes(slots[3] == [0.5, 0.5, 0.5, 0.5], "Overhanging windows are clamped to the bounds: \(slots[3])")
+    let many = (0..<30).map { LayoutWindow(id: UInt64($0), frame: CGRect(x: 100 + $0 * 10, y: 60, width: 100, height: 100), focused: false) }
+    checkModes(LayoutMath.unitSlots(many, bounds: bounds).count == 24, "At most 24 slots")
+    checkModes(LayoutMath.unitSlots(windows, bounds: .zero).isEmpty, "Empty bounds give no slots")
+    let spec = LayoutSpec(id: "captured", name: "C", kind: .custom, slots: slots)
+    checkModes(spec.problem() == nil, "Captured slots are a valid layout")
+
+    let suite = "WorkspaceMenu.tests.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("capture-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let modes = WindowModeController(defaults: defaults, layoutsFile: folder.appendingPathComponent("layouts.json"))
+    do {
+        _ = try await modes.captureLayout(name: "X", workspace: "1")
+        checkModes(false, "Capturing needs the engine")
+    } catch {
+        checkModes(!error.localizedDescription.isEmpty, "A localized error without the engine")
+    }
+    let engine = FakeEngine()
+    modes.engine = engine
+    engine.spaces["1"] = EngineWorkspace(name: "1", bounds: bounds, gapX: 0, gapY: 0, windows: windows, rootLayout: "h_tiles")
+    engine.spaces["2"] = EngineWorkspace(name: "2", bounds: bounds, gapX: 0, gapY: 0, windows: [], rootLayout: "h_tiles")
+    do {
+        let id = try await modes.captureLayout(name: "Arrangement 1", workspace: "1")
+        checkModes(id == "arrangement-1" && modes.layout(id)?.slots == slots, "Save the captured slots")
+        checkModes(try await modes.captureLayout(name: "Arrangement 1", workspace: "1") == "arrangement-1-2", "Unique ids")
+        checkModes(try await modes.captureLayout(name: "Grid", workspace: "1") == "custom-grid", "Reserved ids get a prefix")
+        do {
+            _ = try await modes.captureLayout(name: "Empty", workspace: "2")
+            checkModes(false, "An empty workspace has nothing to capture")
+        } catch {}
+        do {
+            _ = try await modes.captureLayout(name: "Gone", workspace: "9")
+            checkModes(false, "A missing workspace cannot be captured")
+        } catch {}
+
+        // Rename, usage, remove and re-add.
+        try modes.renameCustomLayout(id, to: "  Desk  ")
+        checkModes(modes.layout(id)?.title == "Desk", "Rename keeps the id")
+        modes.setPreferredLayout(id, for: "9")
+        modes.setPreferredLayout(id, for: "10")
+        modes.setPreferredLayout("grid", for: "3")
+        checkModes(modes.usage(of: id) == ["9", "10"], "List the workspaces that use a layout")
+        let entry = modes.customEntry(id)
+        checkModes(entry?.name == "Desk" && entry?.slots == slots, "Read the file entry")
+        try modes.removeCustomLayout(id)
+        checkModes(modes.layout(id) == nil && modes.usage(of: id).isEmpty, "Removing clears its users")
+        try modes.addCustomLayout(entry!)
+        checkModes(modes.layout(id)?.title == "Desk", "Re-add a removed layout")
+        try modes.addCustomLayout(.init(id: id, name: "Desk 2", columns: [1, 1], slots: nil))
+        checkModes(modes.layout(id)?.columns == [1, 1] && modes.customLayouts.filter { $0.id == id }.count == 1,
+                   "Adding an existing id replaces it")
+    } catch {
+        checkModes(false, "Layout file error: \(error)")
+    }
+
+    // The focused window state comes from the engine, and nothing without one.
+    engine.focusedState = FocusedWindowInfo(state: .floating, app: "Safari", bundleId: "com.apple.Safari", title: "PiP")
+    checkModes(await modes.focusedWindowState() == engine.focusedState, "Read the focused window state")
+    let detached = WindowModeController(defaults: defaults, layoutsFile: folder.appendingPathComponent("layouts.json"))
+    checkModes(await detached.focusedWindowState() == .none, "No engine, no window")
+
+    // Toggle outcomes report what happened.
+    for toggle in [FloatingToggle.floated, .excluded, .tiled, .included, .noWindow, .unsupported] {
+        engine.toggle = toggle
+        let outcome = await modes.trigger(.toggleFloating)
+        checkModes(outcome.toggled == toggle, "The outcome carries \(toggle)")
+        checkModes(outcome.ok == [.floated, .excluded, .tiled, .included].contains(toggle), "ok for \(toggle)")
+    }
+}
+
+@MainActor
 func testModes() async {
     testLayoutMath()
     testParsing()
+    testVocabulary()
     await testController()
     await testControllerRules()
+    await testCaptureAndLayoutFile()
+    do {
+        try testKarabinerBackupSuffix()
+        testHealthChecks()
+        try await testConfigService()
+    } catch {
+        checkModes(false, "Config service error: \(error)")
+    }
 }

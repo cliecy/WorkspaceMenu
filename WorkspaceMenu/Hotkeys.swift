@@ -86,6 +86,9 @@ final class HotkeyCenter {
     var fire: (String) -> Void = { _ in }
     /// Key combinations the window manager configuration binds. They keep priority over these shortcuts.
     var reserved: () -> [Shortcut] = { [] }
+    /// Actions that may register right now. Disabled actions keep their stored shortcut but are not
+    /// registered, for example the window behaviour actions while a separate AeroSpace app runs.
+    var isEnabled: (String) -> Bool = { _ in true }
     private(set) var shortcuts: [String: Shortcut]
     /// Actions whose shortcut could not be registered, usually because another app or binding uses it.
     private(set) var failed: Set<String> = []
@@ -122,7 +125,7 @@ final class HotkeyCenter {
     func bindingsChanged() {
         guard active else { return }
         let taken = Set(reserved())
-        if Set(shortcuts.filter { taken.contains($0.value) }.keys) != conflicts { registerAll() }
+        if Set(shortcuts.filter { taken.contains($0.value) && isEnabled($0.key) }.keys) != conflicts { registerAll() }
     }
 
     func stop() {
@@ -131,6 +134,22 @@ final class HotkeyCenter {
         suspensions = 0
         if let handler { RemoveEventHandler(handler) }
         handler = nil
+    }
+
+    /// Actions that work while a separate AeroSpace app arranges windows: workspace switching and moving,
+    /// and opening the panel. Window behaviour and layout actions need built-in tiling.
+    static func worksWithSeparateApp(_ action: String) -> Bool {
+        action.hasPrefix("workspace.") || action == "panel"
+    }
+
+    /// The action that holds this shortcut, if any.
+    func owner(of shortcut: Shortcut) -> String? {
+        shortcuts.filter { $0.value == shortcut }.map(\.key).min()
+    }
+
+    /// Registers again after isEnabled or reserved changed.
+    func refresh() {
+        if active { registerAll() }
     }
 
     /// Pauses delivery while a shortcut is being recorded. Calls nest; each suspend needs one resume.
@@ -160,7 +179,7 @@ final class HotkeyCenter {
         failed = []
         conflicts = []
         let taken = Set(reserved())
-        for (action, shortcut) in shortcuts.sorted(by: { $0.key < $1.key }) {
+        for (action, shortcut) in shortcuts.sorted(by: { $0.key < $1.key }) where isEnabled(action) {
             if taken.contains(shortcut) {
                 conflicts.insert(action)
                 failed.insert(action)

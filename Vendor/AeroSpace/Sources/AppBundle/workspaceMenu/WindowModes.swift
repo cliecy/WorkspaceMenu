@@ -332,6 +332,40 @@ public enum WorkspaceMenuFloatingToggle: Sendable {
     }
 }
 
+public enum WorkspaceMenuFocusedWindowState: Sendable {
+    case none, tiled, floating, excluded, arranged, unsupported
+}
+
+/// Reads what workspaceMenuToggleFocusedFloating would act on, without changing anything. Mirrors its
+/// branches: native is unsupported; on-demand dialogs and non-floating windows are unsupported, pinned
+/// windows are excluded and the rest are arranged; automatic windows are tiled or floating by parent.
+@MainActor public func workspaceMenuFocusedWindowState() async
+    -> (state: WorkspaceMenuFocusedWindowState, app: String?, bundleId: String?, title: String?)
+{
+    guard let window = globalFocus.windowOrNil, let workspace = window.nodeWorkspace else { return (.none, nil, nil, nil) }
+    let state: WorkspaceMenuFocusedWindowState
+    switch workspace.windowMode {
+        case .native:
+            state = .unsupported
+        case .onDemand:
+            if !window.isFloating || dialogWindows.contains(window.windowId) {
+                state = .unsupported
+            } else {
+                state = pinnedWindows.contains(window.windowId) ? .excluded : .arranged
+            }
+        case .automatic:
+            switch window.windowParentCases {
+                case .tilingContainer: state = .tiled
+                case .floatingWindowsContainer: state = .floating
+                default: state = .unsupported
+            }
+    }
+    let app = window.app.name
+    let bundleId = window.app.rawAppBundleId
+    let title = try? await window.getTitle(.cancellable)
+    return (state, app, bundleId, title)
+}
+
 /// Used on quit, where the tree may be inconsistent and parents must not be read.
 @MainActor func keepsGeometryOnQuit(_ id: OpaqueWindowId) -> Bool {
     modeFloatedWindows.contains(id) || pinnedWindows.contains(id)

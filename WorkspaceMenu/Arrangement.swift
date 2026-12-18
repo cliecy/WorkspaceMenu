@@ -25,19 +25,17 @@ struct ArrangementWarning: Equatable {
     static let guide = URL(string: "https://nikitabobko.github.io/AeroSpace/guide#proper-monitor-arrangement")!
 
     var message: String {
-        let l = left.joined(separator: ", "), r = right.joined(separator: ", ")
-        return tr(
-            "\(display): both bottom corners touch another monitor (bottom-left: \(l); bottom-right: \(r)). Hidden windows will peek out.",
-            "\(display) 的两个底角都挨着其他显示器（左下：\(l)；右下：\(r)），被隐藏的窗口会露到邻屏。")
+        tr("Windows from other workspaces can peek out at the bottom of \(display).",
+           "其他工作区的窗口可能会从 \(display) 底部露出。")
     }
 
     var advice: String {
         guard let suggestion else {
-            return tr("In System Settings → Displays → Arrange, move a monitor so that nothing sits below-left or below-right of \(display).",
-                      "在系统设置 → 显示器 → 排列中移动显示器，让 \(display) 的左下或右下外侧不再有其他显示器。")
+            return tr("In Displays settings, move a display so nothing sits below-left or below-right of \(display).",
+                      "在显示器设置中移动显示器，让 \(display) 的左下方或右下方不再有其他显示器。")
         }
-        return tr("In System Settings → Displays → Arrange, move \(suggestion.neighbour) up by at least \(suggestion.raise) pt, or move \(display) so one bottom corner is free.",
-           "在系统设置 → 显示器 → 排列中，把 \(suggestion.neighbour) 至少上移 \(suggestion.raise) pt，或移动 \(display) 让一个底角空出来。")
+        return tr("In Displays settings, move \(suggestion.neighbour) up by at least \(suggestion.raise) pt, or move \(display) so one bottom corner is free.",
+                  "在显示器设置中把 \(suggestion.neighbour) 至少上移 \(suggestion.raise) pt，或移动 \(display) 让一个底角空出来。")
     }
 }
 
