@@ -49,7 +49,10 @@ P9 Keyboard:
 - The Panel and the Window are fully navigable by keyboard.
 - Every icon-only control has an accessibilityLabel equal to its tooltip.
 
-P10 Names are shortened the same way on every surface, through L.shortName.
+P10 Names are shortened the same way on every surface of one kind:
+- L.shortName (8 characters) in the Strip, compact pills and the sidebar.
+- L.mediumName (16 characters) in non-compact pills: Panel rows, tiles, and the Panel header's "Showing" caption.
+- Built-in displays show as "Built-in display" / "内建显示器" (DisplayInfo.label) where width is tight (sidebar, Inspector caption), with the full name in the tooltip. Other sidebar names wrap to two lines instead of truncating.
 
 P11 [R3] An explicit choice is stored explicitly.
 - Picking a mode or layout for a workspace stores that value, even when it equals the current default.
@@ -99,13 +102,17 @@ Per-window action (one state-aware pair):
 - "Every <App> window" / "所有 <App> 窗口"
 - "Edit in App rules…" / "在应用规则中编辑…"
 
-Layout / 布局:
+Shape / 形状 (Auto-tile only; "Layout" / "布局" is kept for Arrange by layout):
+- In Auto-tile the Panel and the Inspector title the thumbs row "Shape" / "形状". Both offer the same five choices: the four shapes and "Config default" / "配置默认".
 - Auto-tile shapes (LayoutSpec.tilingTitle and tilingSymbol):
   - h_tiles: "Side by side" / "左右并排" (rectangle.split.2x1)
   - v_tiles: "Stacked" / "上下堆叠" (rectangle.split.1x2)
   - h_accordion: "Focus, side by side" / "聚焦·左右" (rectangle.stack)
   - v_accordion: "Focus, stacked" / "聚焦·上下" (square.stack)
 - Focus summary: "The focused window gets most of the space; the others show as thin edges." / "当前窗口占据大部分空间，其他窗口只露出边缘。"
+- The Behaviour page's config-wide segment uses the same words without the direction: "Side by side" / "并排" | "Focus" / "聚焦". Under it, the hovered or chosen shape's description (never the mode summary).
+Layout / 布局 (Arrange by layout):
+- Cascade is drawn as offset, outlined, overlapping rectangles, so it never looks like Maximize all.
 - Layouts for Arrange by layout: Columns 等宽分列, Rows 等高分行, Grid 网格, Main and stack 主窗口与堆叠, Centered main 居中主窗口, Maximize all 全部最大化, Cascade 层叠.
 
 Names: L.shortName(name)
@@ -121,7 +128,10 @@ Displays:
 - Main display / 主显示器
 - Secondary display / 副显示器, with the caption "Any display except the main one" / "除主显示器外的任一显示器"
 - Built-in display / 内建显示器
-- "<name> (not connected)" / "<name>（未连接）"
+- "<name> (not connected)" / "<name>（未连接）". A name that already ends in a bracket gets "<name> · not connected" / "<name> · 未连接".
+- [R3] A workspace belongs to an unplugged display only when that display is its first choice (AppModel.firstChoice/kept(for:)): the first entry of its pin list, before any connected one. The workspaces card, the Panel note and the sidebar all use this rule. Their sentence: "Workspaces 1–5 prefer EV3895, then LG ULTRAFINE (2); now on Built-in Retina Display." / "工作区 1–5 首选 EV3895，其次 LG ULTRAFINE (2)；现在在 Built-in Retina Display 上。" (bare names, runs of numbers joined by L.nameList).
+- On a connected display, a workspace that is there only as a fallback shows an arrow (arrow.turn.down.right) instead of the lock, with that sentence as its tooltip.
+- In Chinese sentences a Latin display name is followed by a space before the next Chinese character (L.zhName).
 - [R3] Order sentence: "Workspace chat opens on LG ULTRAFINE, then DELL U2723QE, then Main display." / "工作区 chat 依次在 LG ULTRAFINE、DELL U2723QE、主显示器上打开。"
 
 Engine:
@@ -149,7 +159,7 @@ Status sentences (L.status):
   - unreadable: "Can't read workspaces right now." / "暂时无法读取工作区。"
 - Retry caption: "Retrying in 8 s" / "8 秒后重试"
 
-Storage badges:
+Storage badges (icon only in card headers, with the text as tooltip and accessibility label; full text only in the Inspector):
 - "Saved by WorkspaceMenu" / "由 WorkspaceMenu 保存"
 - "Saved in aerospace.toml" / "保存在 aerospace.toml"
 
@@ -246,7 +256,7 @@ No other hues, gradients or per-display tints. App icons are the only full-colou
 
 2.5 Components (exact APIs; views use only these plus Text and Image)
 - `DSCard(header:trailing:badge:content)`: card fill, radius 10, 1 px hairline border, optional 24 pt header.
-- `enum StorageBadge { case app, config }`: caption plus a symbol (internaldrive / doc.text).
+- `enum StorageBadge { case app, config }`: caption plus a symbol (internaldrive / doc.text). DSCard headers show `badge.iconOnly` (the symbol, with the caption as tooltip and accessibility label); the Inspector, where both stores sit side by side, shows the full badge.
 - `DSSection(_:trailing:content)`
 - `DSRow(icon:title:subtitle:selected:trailing:action)`: 32 pt, inset 6, radius 8, hover and selected fills.
 - `DSButton(_:symbol:kind:shortcut:action)`: kinds .primary, .secondary, .plain, .destructive. Height 26.
@@ -377,15 +387,16 @@ A. HEADER (40 pt)
 - If keyMode ≠ main, a second line shows StatusPill(info, keyboard, "Keys: service") with the explanation as its tooltip.
 
 B. NEEDS ATTENTION (only when model.attention is non-empty)
-- Title: "Needs attention · N" / "需要处理 · N".
+- Title: "Needs attention · N" / "需要处理 · N". The status bar and the sidebar badge tooltip say "Needs attention: N" / "需要处理 N 项".
+- Only real issues: an expected state (no config file yet; side buttons without the side-button rule in karabiner.json) is .info and is neither listed nor counted.
 - At most 2 DSBanners, ordered accessibility > config > arrangement > devices. Each has a fix button and Details (→ Window › Health with that row selected).
 - Then "N more in Health" / "状态检查中还有 N 项".
 
 C. DISPLAYS (scrollable; one block per connected display, in physical order)
-- Header: glyph, name, then "· built-in" / "· 内建" or "· portrait" / "· 竖屏". Trailing: "Showing 6" / "显示 6".
+- Header: glyph, name, then "· built-in" / "· 内建" or "· portrait" / "· 竖屏". Trailing: "Showing 6" / "正在显示 6".
 - Occupied rows (32 pt): WorkspacePill, AppIconStack (max 4, 16 pt), app names as a caption, and a trailing mode symbol when a value is stored.
 - An "Empty" / "空闲" wrap row of compact pills.
-- Not-connected note: "2 workspaces are kept for LG ULTRAFINE (not connected)." / "有 2 个工作区固定在 LG ULTRAFINE（未连接）。"
+- Not-connected note: the §1 first-choice sentence, e.g. "Workspaces 1–5 prefer EV3895, then LG ULTRAFINE (2); now on Built-in Retina Display." / "工作区 1–5 首选 EV3895，其次 LG ULTRAFINE (2)；现在在 Built-in Retina Display 上。"
 - Click or Return: .select(name).
 - Right-click menu:
   - "Go to workspace 6" / "前往工作区 6"
@@ -518,8 +529,8 @@ PANEL STATES (C and D are replaced by a DSEmptyState):
 Left to right:
 - InlineNotice slot. A pending PinRequest from the Window shows here as an InlineChoice when it starts outside a card.
 - StatusDot + "Built-in tiling · running" / "内置平铺 · 运行中". The suffix also reads paused, connecting or not connected. " · Keys: service" is appended when relevant.
-- "3 of 12 workspaces in use · 2 displays" / "12 个工作区中 3 个在用 · 2 台显示器". Hidden below 900 pt.
-- Issue pill → Health.
+- "· 3 of 12 workspaces in use · 2 displays" / "· 12 个工作区中 3 个在用 · 2 台显示器", joined to the engine line with " · ". Hidden below 900 pt.
+- Issue pill "Needs attention: N" / "需要处理 N 项" → Health.
 - "Stage Manager off" / "台前调度已关闭" pill → General.
 - Pause/resume button.
 - ⋯ menu: Reload config ⌘R, Open config file…, Show config in Finder, Shortcuts…, About WorkspaceMenu, Quit WorkspaceMenu ⌘Q.
@@ -531,6 +542,7 @@ First-run setup card (shown when !onboarded): "Set up WorkspaceMenu" / "设置 W
 1. "Allow Accessibility" / "允许辅助功能". Companion caption: "Not needed with the separate AeroSpace app" / "使用独立 AeroSpace 应用时不需要".
 2. "Pick how windows behave by default" / "选择默认的窗口行为". A segmented control → .setDefaultMode, with the hovered summary below.
 3. "Try it: click a number in the menu bar" / "试一试：点击菜单栏中的编号".
+The header counter reads "1 of 3 done" / "已完成 1/3".
 Then "Done" / "完成", plus an engine caption with "Change…" / "更改…".
 
 Body:
@@ -539,12 +551,15 @@ Body:
 - WorkspaceTile (88 pt):
   - pill
   - "Focused" / "当前" or "Showing" / "显示中"
-  - lock.fill when the workspace is pinned to this display. Tooltip: the §1 order sentence, then "Drag it to another display to change that." / "拖到其他显示器即可更改。"
+  - lock.fill when the workspace is pinned to this display. Tooltip: the §1 order sentence, then "Drag it to another display to change that." / "拖到其他显示器即可更改。" A fallback shows arrow.turn.down.right instead (§1).
+  - On hover (not on the focused one): a plain "Go" / "前往" button.
   - AppIconStack (5, 18 pt)
   - app names (2 lines)
   - behaviour caption, e.g. "Auto-tile · Side by side", or with "(default)" / "（默认）" when following
 - Empty row of compact pills.
-- Dashed cards for not-connected displays.
+- Dashed cards for not-connected displays, listing the workspaces whose first choice they are (§1).
+- Above the cards, a one-line legend: filled "Focused" / "当前", outlined "Showing on its display" / "在其显示器上显示中", "Double-click to go" / "双击前往". The sidebar's All displays count has the tooltip "3 in use" / "3 个在用".
+- Sidebar icons: All displays square.grid.2x2; Window behaviour macwindow.on.rectangle.
 
 Interactions:
 - Click: select (opens the inspector).
@@ -556,7 +571,7 @@ Drag and drop [R3: fallback-safe]:
 - Tiles and pills are draggable(name). Display cards, not-connected cards and an "Any display" zone (shown while dragging) are drop targets.
 - The target shows a 1.5 pt ring and "Keep workspace 3 on DELL U2723QE" / "将工作区 3 固定到 DELL U2723QE".
 - On drop: model.requestPin(ws, choice).
-  - Applied immediately (with Undo) when the workspace has no pin, or exactly one entry and that entry points to a connected display (a plain move).
+  - Applied immediately (with Undo) when the workspace has no pin. A drop of a workspace with exactly one connected entry asks "Replace" / "替换" (default) or "Add as a fallback" / "添加为备选". Menu picks of a single connected entry still apply at once.
   - Otherwise it returns a PinRequest, shown as an InlineChoice anchored in the target card. Ask whenever there are 2 or more entries, or any current entry is not connected. Options:
     1. "Add as a fallback" / "添加为备选". Detail: "Keep LG ULTRAFINE first, then DELL U2723QE" / "仍优先 LG ULTRAFINE，其次 DELL U2723QE". Appends the pattern if absent. This is the default option when the current first entry is not connected.
     2. "Make DELL U2723QE the first choice" / "将 DELL U2723QE 设为首选". Detail: "Then LG ULTRAFINE" / "其次 LG ULTRAFINE". Moves or inserts it at index 0 and keeps the rest. Default otherwise.
@@ -618,24 +633,26 @@ Footer: InlineConfirm "Reset workspace 6" / "重置工作区 6".
 - Undo restores both.
 
 4.7 PAGE: GENERAL / 通用
-Tiling engine / 平铺引擎: a segmented control.
-- Integrated caption: "WorkspaceMenu arranges windows itself. Window behaviour, layouts and shortcuts are available." / "由 WorkspaceMenu 自行排列窗口，可使用窗口行为、布局和快捷键。"
-- Companion caption: "Use your installed AeroSpace app. WorkspaceMenu shows your workspaces and edits your config." / "使用已安装的 AeroSpace 应用，WorkspaceMenu 显示工作区并编辑配置。"
+Cards in order: Startup and heads-up, Stage Manager, Tiling engine, About.
+
+Startup and heads-up / 启动与提示:
+- "Open WorkspaceMenu when you log in" / "登录时打开 WorkspaceMenu" (SMAppService.mainApp).
+- "Show a heads-up for shortcut actions" / "使用快捷键时显示提示" (key "workspaceMenu.hud", default true).
+
+Stage Manager / 台前调度:
+- Toggle: "Turn off Stage Manager while a workspace tiles" / "工作区平铺时关闭台前调度".
+- Caption: "Stage Manager turns off while a visible workspace on any display tiles. Your setting comes back when every visible workspace is Manual, when you pause, and when you quit." / "只要任一显示器上可见的工作区在平铺，台前调度就会关闭；所有可见工作区都是手动摆放、暂停或退出时恢复你的设置。"
+- Live status: "Right now: off because workspace 6 tiles" / "当前：已关闭（工作区 6 正在平铺）", or "Right now: left alone (your system setting applies)" / "当前：未干预（使用你的系统设置）".
+- Integrated only. Otherwise: "Only with built-in tiling" / "仅适用于内置平铺".
+
+Tiling engine / 平铺引擎: a segmented control. The caption describes the hovered option, else the chosen one.
+- Integrated caption: "WorkspaceMenu arranges windows itself. Everything is available, including window behaviour and layouts." / "由 WorkspaceMenu 自行排列窗口，所有功能都可使用，包括窗口行为和布局。"
+- Companion caption: "Use your installed AeroSpace app. WorkspaceMenu shows your workspaces, edits your config and keeps workspace shortcuts. Not available: window behaviour, layouts, behaviour and layout shortcuts." / "使用已安装的 AeroSpace 应用，WorkspaceMenu 显示工作区、编辑配置，工作区快捷键照常可用。不可用：窗口行为、布局、行为与布局快捷键。"
 - If the choice differs from the running engine: banner "Takes effect after a relaunch" / "重新启动后生效" with "Relaunch now" / "立即重新启动".
 - If an external AeroSpace is running: the integrated option is disabled with "AeroSpace is running, so WorkspaceMenu works with it." / "AeroSpace 正在运行，WorkspaceMenu 将配合它使用。", and InlineConfirm "Quit AeroSpace" / "退出 AeroSpace".
 - Companion only: the row "Keep AeroSpace from tiling WorkspaceMenu's window" / "让 AeroSpace 不平铺 WorkspaceMenu 窗口".
   - Button "Add rule" / "添加规则" → addRule(.make(.float, appId: Bundle.main.bundleIdentifier!), applyNow: true).
   - Afterwards it shows "Rule added" / "已添加规则" with a link to App rules.
-
-Open at login / 登录时打开: SMAppService.mainApp.
-
-Stage Manager / 台前调度:
-- Toggle: "Turn off Stage Manager while a workspace tiles" / "工作区平铺时关闭台前调度".
-- Caption: "Stage Manager fights tiling. Your setting comes back in Manual workspaces, when you pause, and when you quit." / "台前调度会干扰平铺。切到手动摆放的工作区、暂停或退出时会恢复你的设置。"
-- Live status: "Right now: off because workspace 6 tiles" / "当前：已关闭（工作区 6 正在平铺）", or "Right now: your own setting" / "当前：保持你的设置".
-- Integrated only. Otherwise: "Only with built-in tiling" / "仅适用于内置平铺".
-
-Heads-up / 提示: toggle "Show a heads-up for shortcut actions" / "使用快捷键时显示提示" (key "workspaceMenu.hud", default true).
 
 About / 关于:
 - 48 pt icon, "WorkspaceMenu", "Version X (build)".
@@ -648,7 +665,7 @@ About / 关于:
 - "Show empty workspaces" / "显示空工作区".
 - "Show window behaviour" / "显示窗口行为标签".
 - Maximum width / 最大宽度: Narrow / 窄 240, Medium / 中 340, Wide / 宽 460.
-  - Caption: "If space runs out, app icons go first, then empty workspaces; at the end each display shows its current workspace and a count of the rest. Names are never cut shorter." / "空间不足时依次隐藏应用图标和空工作区，最后每台显示器只显示当前工作区和其余数量。名称不会被进一步截短。"
+  - Caption: "If space runs out, app icons go first, then empty workspaces; at the end each display shows its current workspace and a count of the rest. Names show up to 8 characters; the tooltip has the full name." / "空间不足时依次隐藏应用图标和空工作区，最后每台显示器只显示当前工作区和其余数量。名称最多显示 8 个字符，完整名称见提示。"
   - Live readout: "Using 312 pt next to the notch" / "刘海旁可用 312 pt".
 - Clicking a number / 点击编号时: "Switches to it" / "切换到该工作区" | "Opens the panel" / "打开面板".
 - How it works / 用法:
@@ -664,10 +681,10 @@ Card "Default for workspaces" / "工作区默认行为" (badge .app; integrated 
 - Caption: "Workspaces that follow the default use this, including the current one if it follows. Workspaces you set yourself keep their setting." / "跟随默认的工作区（包括当前工作区，如果它跟随默认）都使用此项；你单独设置过的工作区保持不变。"
 - List "Workspaces with their own setting" / "单独设置的工作区": rows such as "3 · Manual", including values equal to the default, each with a "Use default" button. Empty: "None" / "无".
 
-Card "Default layout for Arrange by layout" / "按布局排列的默认布局" (badge .app): thumbs.
+Card "Default layout for Arrange by layout" / "按布局排列的默认布局" (badge .app): thumbs, each with its title underneath.
 
 Card "Auto-tile in new workspaces" / "新工作区的自动平铺" (badge .config):
-- Shape / 形状: "Tiles" / "平铺" | "Focus" / "聚焦".
+- Shape / 形状: "Side by side" / "并排" | "Focus" / "聚焦", with the hovered or chosen shape's description below.
 - Direction / 方向: "Match display shape" / "随显示器方向" | "Left to right" / "从左到右" | "Top to bottom" / "从上到下".
 - Unknown values found in the config appear as an extra option.
 
@@ -677,21 +694,22 @@ Card "Spacing" / "间距" (badge .config):
 
 4.10 PAGE: DISPLAYS / 显示器
 - A scaled map keyed by CGDirectDisplayID. Each display card shows its pinned workspaces with a lock and is a drop target with the §4.5 rules, using model.requestPin.
-- An "Any display" tray.
+- An "Any display" tray that lists the unpinned workspaces (configured or running), so they can be dragged onto a display.
+- Pills wrap with PillFlow and are sized to their content.
 - A "Not connected" row of dashed cards. These are also drop targets, so a home display can be added as a fallback while at the lab.
 - Arrangement banners with "Open Displays Settings" / "打开显示器设置".
-- Table "Where each workspace opens" / "各工作区的显示器" (badge .config): one DisplayPicker per row, plus the order sentence as the row caption.
+- Table "Where each workspace opens" / "各工作区的显示器" (badge .config): one DisplayPicker per row; the picker takes the free width and its tooltip is the order sentence, which is also the row caption. The expanded "Try in order" box does not repeat it.
 - More options › "Match rules" / "匹配规则".
 - When no config exists: "Your first change creates ~/.config/aerospace/aerospace.toml from the built-in defaults." / "第一次更改时会以内置默认设置创建 ~/.config/aerospace/aerospace.toml。"
 
 4.11 PAGE: LAYOUTS / 布局
 Header command "Save current arrangement…" / "保存当前排列…":
 - Enabled when the engine is integrated and the focused workspace runs onDemand with at least one window.
-- Otherwise its tooltip reads "Switch the current workspace to Arrange by layout first" / "请先把当前工作区切到按布局排列".
+- Otherwise the instruction "Switch the current workspace to Arrange by layout first" / "请先把当前工作区切到按布局排列" shows once, inline next to the disabled button, with a "Switch workspace 6 to Arrange by layout" / "把工作区 6 切到按布局排列" button.
 - Caption: "Captures the windows in workspace 6. WorkspaceMenu's own windows are never included." / "保存工作区 6 中的窗口排列，不包括 WorkspaceMenu 自身的窗口。"
 - Clicking shows an inline name field with the default "Arrangement 1" / "排列 1", then Save → captureLayout, with Undo.
 
-"Built-in" / "内置": a grid of layouts.
+"Built-in" / "内置": a catalogue of layouts at full contrast, each titled. Clicking applies a layout only while the current workspace uses Arrange by layout. The column-layout preview shows a dashed placeholder while the widths field is empty or invalid.
 
 "Your layouts" / "我的布局" (badge .app):
 - Inline rename.
@@ -734,12 +752,13 @@ Shadow warning:
 - Button: "Move above it" / "移到它上面".
 
 "Add rule" / "添加规则" form (inline):
-- App: running regular apps, or "Choose app…" / "选择应用…" (NSOpenPanel; reads the bundle id).
+- App: "Any app" / "任意应用" first (no if.app-id; a title is required), then running regular apps, or "Choose app…" / "选择应用…" (NSOpenPanel; reads the bundle id).
 - [R3] Which windows / 哪些窗口 (visible, not under More options): segmented "All its windows" / "所有窗口" | "Only some windows" / "部分窗口".
   - "Only some windows" shows:
     - the field "Title contains" / "标题包含"
     - the menu "Pick from open windows" / "从已打开的窗口中选择", which lists that app's open window titles from model.openWindowTitles(appId:) and fills the field
-  - Caption: "Use part of the title that only those windows have, e.g. “Picture in Picture”." / "填写只有这些窗口才有的标题文字，例如“Picture in Picture”。"
+  - Caption: "Matches anywhere in the title, ignoring case. For example, “picture” matches both “Picture in Picture” and “Picture-in-Picture”." / "不区分大小写，标题中任意位置包含即可匹配。例如“picture”可同时匹配“Picture in Picture”和“Picture-in-Picture”。"
+- More options shows the TOML the rule is written as.
   - The text is regex-escaped and written as if.window-title-regex-substring.
 - Action:
   - "Always float (never arranged)" / "总是浮动（不排列）"
@@ -770,7 +789,7 @@ Toggle follow-up [R3]:
 4.13 PAGE: SHORTCUTS / 快捷键
 Group "Workspaces" / "工作区" (both engines; keys "workspace.go.<name>" and "workspace.move.<name>"):
 - One row per workspace in config.workspaces, in workspaceOrder.
-- Each row has two recorders: "Go to" / "切换到" and "Move window here" / "把窗口移到此处". Row title "Workspace 3" / "工作区 3" (L.shortName).
+- Each row has two recorders: "Go to" / "切换到" and "Move window here" / "把窗口移到此处". When the config binds `workspace <name>` or `move-node-to-workspace <name>` and WorkspaceMenu has no shortcut for it, the cell shows that key read-only with "From config file" / "来自配置文件" and "Edit in config file…" instead of the recorder. Row title "Workspace 3" / "工作区 3" (L.shortName).
 - go → .select(name). move → .moveWindow(to: name), which runs `move-node-to-workspace <name>` with feedback "Moved window to workspace 3" / "已把窗口移到工作区 3".
 - "Fill ⌥1–⌥9" / "一键设为 ⌥1–⌥9" sets Go-to 1–9 to ⌥1…⌥9 where those are free, with Undo.
 
@@ -786,7 +805,7 @@ KeyRecorder:
 - "Record" / "录制" → "Press keys…" / "请按键…".
 - Hint: "Esc cancels · Delete clears · needs ⌘, ⌥ or ⌃ (or an F-key)" / "Esc 取消 · Delete 清除 · 需包含 ⌘、⌥ 或 ⌃（或 F 键）".
 - Conflicts:
-  - "Used by your config file" / "已被配置文件占用"
+  - "⌥3 is used in your config file for workspace 3" / "⌥3 已在配置文件中用于 workspace 3" (or "Used by your config file" / "已被配置文件占用" when the binding can't be named)
   - "macOS or another app uses this" / "系统或其他应用已占用"
 - Taking a combo from another action asks inline: "Move ⌥⇧T from Next layout?" / "把 ⌥⇧T 从“下一个布局”移过来？", with Move / 移过来 and Cancel.
 - record:key focuses that recorder and starts recording.
@@ -804,17 +823,17 @@ Each row has a StatusDot, a title, a detail, at most one fix, and a Details disc
    - error: the problem sentence → "Reconnect" / "重新连接"
 3. Config file / 配置文件
    - ok: "Using <path>" / "正在使用 <路径>"
-   - warn missing: "No config file. Built-in defaults are in use. One is created when you first change a setting that lives there." / "没有配置文件，正在使用内置默认设置。首次更改相关设置时会自动创建。" → "Create config file" / "创建配置文件"
+   - info missing (not an issue): "No config file. Built-in defaults are in use. One is created when you first change a setting that lives there." / "没有配置文件，正在使用内置默认设置。首次更改相关设置时会自动创建。" → "Create config file" / "创建配置文件"
    - error duplicate: "Two config files exist. Keep only one." / "存在两个配置文件，请只保留一个。" → Show in Finder
    - error broken: "Line 12: <message>" → Open in editor
    - warn changed: "The config file changed outside WorkspaceMenu." / "配置文件已在外部修改。" → "Load changes" / "载入更改"
 4. Display arrangement / 显示器排列
    - warn: "Windows from other workspaces can peek out at the bottom of <display>." / "其他工作区的窗口可能会从 <display> 底部露出。" Detail: plain advice. Actions: Open Displays Settings and Learn why.
    - ok: "Every display has a free bottom corner" / "每台显示器都有空闲的底角"
-5. Stage Manager / 台前调度: "Off while workspace 6 tiles" / "工作区 6 平铺时已关闭", or "Your own setting" / "保持你的设置" → Settings…
+5. Stage Manager / 台前调度: "Off while workspace 6 tiles" / "工作区 6 平铺时已关闭", or "Left alone (your system setting applies)" / "未干预（使用你的系统设置）" → Settings…
 6. Mouse side buttons / 鼠标侧键
    - ok: "Switch workspaces through WorkspaceMenu" / "通过 WorkspaceMenu 切换工作区"
-   - warn: "Switch macOS Spaces instead, because the Karabiner helper script isn't running" / "改为切换 macOS 桌面，因为 Karabiner 辅助脚本未运行", or "…because tiling is paused or not connected" / "…因为平铺已暂停或未连接"
+   - warn (only when karabiner.json has the side-button rule, otherwise info): "Switch macOS Spaces instead, because the Karabiner helper script isn't running" / "改为切换 macOS 桌面，因为 Karabiner 辅助脚本未运行", or "…because tiling is paused or not connected" / "…因为平铺已暂停或未连接"
    - info, when Karabiner is absent: "Optional: install Karabiner-Elements to switch workspaces with mouse side buttons." / "可选：安装 Karabiner-Elements 即可用鼠标侧键切换工作区。"
    - Details: mpanda_aero, the lock file, karabiner-sync.sh
 7. karabiner.json: "karabiner.json can't be read." / "无法读取 karabiner.json。" → Open in editor
@@ -826,7 +845,8 @@ Each row has a StatusDot, a title, a detail, at most one fix, and a Details disc
 
 4.15 PAGE: ADVANCED / 高级
 Config file / 配置文件:
-- Path in mono, with Open in editor, Show in Finder and Reload config.
+- Path in mono (~ for the home folder), with Open in editor, Show in Finder and Reload config.
+- Caption: "WorkspaceMenu changes only the lines it needs and keeps your comments and formatting. It backs the file up before saving." / "只改动相关行，保留注释和格式；保存前自动备份。"
 - Banners: missing ("Create config file"), duplicate, and changed outside ("Load changes").
 
 Backups / 备份:

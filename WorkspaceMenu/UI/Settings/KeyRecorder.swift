@@ -93,6 +93,15 @@ struct KeyRecorder: View {
     }
 
     static var usedByConfig: String { tr("Used by your config file", "已被配置文件占用") }
+    /// Why a combination is refused: "⌥3 is used in your config file for workspace 3".
+    static func reservedMessage(_ shortcut: Shortcut, bindings: [String: [String]]) -> String {
+        guard let command = bindings.filter({ Shortcut(aerospace: $0.key) == shortcut }).sorted(by: { $0.key < $1.key })
+            .first?.value.joined(separator: "; ")
+        else { return usedByConfig }
+        return tr("\(shortcut.display) is used in your config file for \(command)",
+                  "\(shortcut.display) 已在配置文件中用于 \(command)")
+    }
+
     static var usedElsewhere: String { tr("macOS or another app uses this", "系统或其他应用已占用") }
 
     private func warning(_ text: String) -> some View {
@@ -141,7 +150,7 @@ struct KeyRecorder: View {
         case .unchanged:
             break
         case .reserved:
-            message = Self.usedByConfig
+            message = Self.reservedMessage(shortcut, bindings: model.config.config.bindings)
         case .move(let owner):
             pendingMove = (shortcut, owner)
         case .save:

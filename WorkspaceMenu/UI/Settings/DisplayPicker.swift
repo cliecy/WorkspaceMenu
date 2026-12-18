@@ -18,23 +18,25 @@ struct DisplayPicker: View {
         self.rowTitle = rowTitle
     }
 
+    /// The width of the workspace column on the Displays page, so the picker takes the rest of the row.
+    static let rowTitleWidth: CGFloat = 110
+
     private var patterns: [String] { model.pinnedPatterns(workspace) }
     private var showsOrder: Bool { severalChosen || patterns.count > 1 }
 
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Space.s) {
             if let rowTitle {
-                HStack(alignment: .top, spacing: DS.Space.l) {
-                    VStack(alignment: .leading, spacing: DS.Space.xxs) {
-                        Text(rowTitle).dsBody().lineLimit(1).truncationMode(.middle).help(L.workspace(workspace))
-                        Text(model.orderSentence(workspace)).dsCaption().fixedSize(horizontal: false, vertical: true)
-                    }
-                    Spacer(minLength: DS.Space.m)
-                    menu.frame(width: 220)
+                HStack(alignment: .center, spacing: DS.Space.l) {
+                    Text(rowTitle).dsBody().lineLimit(1).truncationMode(.middle).help(L.workspace(workspace))
+                        .frame(width: Self.rowTitleWidth, alignment: .leading)
+                    menu.frame(maxWidth: .infinity, alignment: .leading)
                 }
+                Text(model.orderSentence(workspace)).dsCaption().fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, Self.rowTitleWidth + DS.Space.l)
             } else {
                 menu
-                if !showsOrder { Text(model.orderSentence(workspace)).dsCaption().fixedSize(horizontal: false, vertical: true) }
+                Text(model.orderSentence(workspace)).dsCaption().fixedSize(horizontal: false, vertical: true)
             }
             if let request = model.pinRequest, request.workspace == workspace, PinAnchors.shared.owns(anchor, request) {
                 PinChoiceView(model: model, request: request)
@@ -85,10 +87,12 @@ struct DisplayPicker: View {
             HStack(spacing: DS.Space.xs) {
                 Image(systemName: patterns.isEmpty ? "display" : "lock.fill").font(.system(size: DS.Icon.caption))
                 Text(summary).lineLimit(1).truncationMode(.middle)
+                    .frame(maxWidth: rowTitle == nil ? nil : .infinity, alignment: .leading)
             }
         }
         .menuStyle(.borderlessButton)
         .fixedSize(horizontal: rowTitle == nil, vertical: false)
+        .frame(maxWidth: rowTitle == nil ? nil : .infinity, alignment: .leading)
         .padding(.horizontal, DS.Space.m)
         .frame(height: DS.Height.button)
         .background(RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous).fill(DS.card))
@@ -130,7 +134,6 @@ struct DisplayPicker: View {
             .menuStyle(.borderlessButton)
             .fixedSize()
             .font(DS.Font.body)
-            if showsOrder { Text(model.orderSentence(workspace)).dsCaption().fixedSize(horizontal: false, vertical: true) }
         }
         .padding(DS.Space.m)
         .background(RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous).fill(DS.muted))

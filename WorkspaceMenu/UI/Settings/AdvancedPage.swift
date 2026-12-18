@@ -41,7 +41,7 @@ struct AdvancedPage: View, SettingsPageInfo {
             VStack(alignment: .leading, spacing: DS.Space.m) {
                 switch model.config.state {
                 case .missing:
-                    DSBanner(status: .warn,
+                    DSBanner(status: .info,
                              title: tr("No config file. Built-in defaults are in use. One is created when you first change a setting that lives there.",
                                        "没有配置文件，正在使用内置默认设置。首次更改相关设置时会自动创建。"),
                              primary: (L.createConfigFile, { model.perform(.createConfigFile) }))
@@ -60,6 +60,9 @@ struct AdvancedPage: View, SettingsPageInfo {
                 Text(HealthModel.abbreviated(model.config.configFile ?? model.config.newConfigFile))
                     .font(DS.Font.mono).foregroundStyle(model.config.configFile == nil ? DS.textMuted : DS.text)
                     .textSelection(.enabled)
+                Text(tr("WorkspaceMenu changes only the lines it needs and keeps your comments and formatting. It backs the file up before saving.",
+                        "只改动相关行，保留注释和格式；保存前自动备份。"))
+                    .dsCaption().fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: DS.Space.s) {
                     DSButton(L.openInEditor) { model.perform(.openConfigFile) }
                     DSButton(L.showInFinder) {

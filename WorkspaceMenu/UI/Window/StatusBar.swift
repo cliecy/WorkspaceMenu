@@ -39,6 +39,7 @@ struct StatusBarView: View {
                 Spacer(minLength: DS.Space.m)
                 engine
                 if state.width >= Self.usageMinWidth {
+                    Text("·").font(DS.Font.caption).foregroundStyle(DS.textMuted).accessibilityHidden(true)
                     Text(usage).font(DS.Font.caption).foregroundStyle(DS.textMuted).lineLimit(1)
                         .fixedSize()
                 }
@@ -98,9 +99,7 @@ struct StatusBarView: View {
                 displays: model.displays.filter(\.connected).count)
     }
 
-    static func issues(_ count: Int) -> String {
-        count == 1 ? tr("1 issue", "1 个问题") : tr("\(count) issues", "\(count) 个问题")
-    }
+    static func issues(_ count: Int) -> String { L.needsAttentionCount(count) }
 
     @ViewBuilder
     private var pause: some View {

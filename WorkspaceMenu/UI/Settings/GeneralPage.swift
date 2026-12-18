@@ -103,13 +103,14 @@ struct BuiltInOnlyBanner: View {
 
 // MARK: - General
 
-/// Settings › General (§4.7): the tiling engine, opening at login, Stage Manager, the heads-up and About.
+/// Settings › General (§4.7): startup and the heads-up, Stage Manager, the tiling engine and About.
 struct GeneralPage: View, SettingsPageInfo {
     @ObservedObject var model: AppModel
     @AppStorage(FeedbackCenter.hudKey) private var hud = true
     @State private var loginEnabled = SMAppService.mainApp.status == .enabled
     @State private var loginNeedsApproval = SMAppService.mainApp.status == .requiresApproval
     @State private var externalRunning = EngineSession.externalRunning
+    @State private var hoveredEngine: EngineMode?
 
     static var title: String { Page.general.title }
     static var symbol: String { Page.general.symbol }
@@ -122,22 +123,22 @@ struct GeneralPage: View, SettingsPageInfo {
 
     var body: some View {
         SettingsPageScroll {
-            engineCard
-            DSCard(header: tr("Open at login", "登录时打开")) {
-                DSToggleRow(title: tr("Open WorkspaceMenu when you log in", "登录时打开 WorkspaceMenu"),
-                            caption: loginNeedsApproval
-                                ? tr("Allow WorkspaceMenu in System Settings › General › Login Items.",
-                                     "请在“系统设置 › 通用 › 登录项”中允许 WorkspaceMenu。") : nil,
-                            isOn: Binding(get: { loginEnabled }, set: setLogin))
+            DSCard(header: tr("Startup and heads-up", "启动与提示")) {
+                VStack(alignment: .leading, spacing: DS.Space.s) {
+                    DSToggleRow(title: tr("Open WorkspaceMenu when you log in", "登录时打开 WorkspaceMenu"),
+                                caption: loginNeedsApproval
+                                    ? tr("Allow WorkspaceMenu in System Settings › General › Login Items.",
+                                         "请在“系统设置 › 通用 › 登录项”中允许 WorkspaceMenu。") : nil,
+                                isOn: Binding(get: { loginEnabled }, set: setLogin))
+                    DSToggleRow(title: tr("Show a heads-up for shortcut actions", "使用快捷键时显示提示"),
+                                caption: tr("Errors always show.", "错误信息始终显示。"),
+                                isOn: Binding(get: { hud }, set: {
+                                    model.setFlag(FeedbackCenter.hudKey, $0, default: true, title: tr("Heads-up", "提示"))
+                                }))
+                }
             }
             stageManagerCard
-            DSCard(header: tr("Heads-up", "提示")) {
-                DSToggleRow(title: tr("Show a heads-up for shortcut actions", "使用快捷键时显示提示"),
-                            caption: tr("Errors always show.", "错误信息始终显示。"),
-                            isOn: Binding(get: { hud }, set: {
-                                model.setFlag(FeedbackCenter.hudKey, $0, default: true, title: tr("Heads-up", "提示"))
-                            }))
-            }
+            engineCard
             aboutCard
         }
         .onAppear(perform: refresh)
@@ -160,9 +161,10 @@ struct GeneralPage: View, SettingsPageInfo {
                     guard engine != model.nextEngine, !(externalRunning && engine == .integrated) else { return }
                     model.perform(.setEngine(engine))
                 }), options: EngineMode.allCases.map { ($0, $0.title, $0 == .integrated ? "square.grid.2x2" : "app.badge") },
+                onHover: { hoveredEngine = $0 },
                 disabled: externalRunning ? [.integrated: Self.externalSentence] : [:])
                 .frame(maxWidth: 420)
-                Text(Self.caption(model.nextEngine)).dsCaption().fixedSize(horizontal: false, vertical: true)
+                Text(Self.caption(hoveredEngine ?? model.nextEngine)).dsCaption().fixedSize(horizontal: false, vertical: true)
                 // Built-in tiling can't start while AeroSpace runs, so a relaunch would not bring it.
                 if model.nextEngine != model.engine, !(externalRunning && model.nextEngine == .integrated) {
                     DSBanner(status: .info, title: tr("Takes effect after a relaunch", "重新启动后生效"),
@@ -195,11 +197,11 @@ struct GeneralPage: View, SettingsPageInfo {
     static func caption(_ engine: EngineMode) -> String {
         switch engine {
         case .integrated:
-            return tr("WorkspaceMenu arranges windows itself. Window behaviour, layouts and shortcuts are available.",
-                      "由 WorkspaceMenu 自行排列窗口，可使用窗口行为、布局和快捷键。")
+            return tr("WorkspaceMenu arranges windows itself. Everything is available, including window behaviour and layouts.",
+                      "由 WorkspaceMenu 自行排列窗口，所有功能都可使用，包括窗口行为和布局。")
         case .companion:
-            return tr("Use your installed AeroSpace app. WorkspaceMenu shows your workspaces and edits your config.",
-                      "使用已安装的 AeroSpace 应用，WorkspaceMenu 显示工作区并编辑配置。")
+            return tr("Use your installed AeroSpace app. WorkspaceMenu shows your workspaces, edits your config and keeps workspace shortcuts. Not available: window behaviour, layouts, behaviour and layout shortcuts.",
+                      "使用已安装的 AeroSpace 应用，WorkspaceMenu 显示工作区、编辑配置，工作区快捷键照常可用。不可用：窗口行为、布局、行为与布局快捷键。")
         }
     }
 
@@ -255,8 +257,7 @@ struct GeneralPage: View, SettingsPageInfo {
         DSCard(header: tr("Stage Manager", "台前调度")) {
             VStack(alignment: .leading, spacing: DS.Space.s) {
                 DSToggleRow(title: tr("Turn off Stage Manager while a workspace tiles", "工作区平铺时关闭台前调度"),
-                            caption: tr("Stage Manager fights tiling. Your setting comes back in Manual workspaces, when you pause, and when you quit.",
-                                        "台前调度会干扰平铺。切到手动摆放的工作区、暂停或退出时会恢复你的设置。"),
+                            caption: Self.stageManagerCaption,
                             isOn: Binding(get: { stageManagerEnabled }, set: setStageManager))
                     .settingsDisabled(model.integrated ? nil : tr("Only with built-in tiling", "仅适用于内置平铺"))
                 HStack(spacing: DS.Space.s) {
@@ -272,7 +273,13 @@ struct GeneralPage: View, SettingsPageInfo {
         if let workspace = model.stageManagerReason {
             return tr("Right now: off because workspace \(workspace) tiles", "当前：已关闭（工作区 \(workspace) 正在平铺）")
         }
-        return tr("Right now: your own setting", "当前：保持你的设置")
+        return tr("Right now: left alone (your system setting applies)", "当前：未干预（使用你的系统设置）")
+    }
+
+    /// Stage Manager stays off while any visible workspace on any display tiles.
+    static var stageManagerCaption: String {
+        tr("Stage Manager turns off while a visible workspace on any display tiles. Your setting comes back when every visible workspace is Manual, when you pause, and when you quit.",
+           "只要任一显示器上可见的工作区在平铺，台前调度就会关闭；所有可见工作区都是手动摆放、暂停或退出时恢复你的设置。")
     }
 
     private func setStageManager(_ on: Bool) {

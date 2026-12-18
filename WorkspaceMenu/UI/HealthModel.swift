@@ -231,18 +231,12 @@ final class HealthModel: ObservableObject {
                                     fix: .openGeneral, fixTitle: tr("Settings…", "设置…")))
         } else {
             rows.append(HealthCheck(id: "stageManager", status: .ok, title: stage,
-                                    detail: tr("Your own setting", "保持你的设置"), fix: .openGeneral,
+                                    detail: tr("Left alone (your system setting applies)", "未干预（使用你的系统设置）"), fix: .openGeneral,
                                     fixTitle: tr("Settings…", "设置…")))
         }
 
         let mouse = mouseMode(context)
-        let status: HealthStatus
-        switch mouse {
-        case .workspaceMenu: status = .ok
-        case .fallback(.karabinerMissing): status = .info
-        case .fallback: status = .warn
-        }
-        rows.append(HealthCheck(id: "mouse", status: status, title: tr("Mouse side buttons", "鼠标侧键"),
+        rows.append(HealthCheck(id: "mouse", status: Self.mouseStatus(mouse, sideButtonRule: input.sideButtonRule), title: tr("Mouse side buttons", "鼠标侧键"),
                                 detail: mouse.title, details: mouse.details))
 
         guard input.karabinerInstalled else { return rows }
@@ -267,6 +261,16 @@ final class HealthModel: ObservableObject {
         return rows
     }
 
+    /// The mouse row is a warning only when side-button switching was set up (karabiner.json has the rule)
+    /// and does not work. Without the rule, Karabiner simply isn't used for it, which needs nothing.
+    nonisolated static func mouseStatus(_ mode: MouseMode, sideButtonRule: Bool) -> HealthStatus {
+        switch mode {
+        case .workspaceMenu: return .ok
+        case .fallback(.karabinerMissing): return .info
+        case .fallback: return sideButtonRule ? .warn : .info
+        }
+    }
+
     private func configCheck(_ context: HealthContext) -> HealthCheck {
         let title = tr("Config file", "配置文件")
         switch context.config {
@@ -282,7 +286,8 @@ final class HealthModel: ObservableObject {
                                detail: tr("Using \(Self.abbreviated(url))", "正在使用 \(Self.abbreviated(url))"),
                                details: url.path)
         case .missing:
-            return HealthCheck(id: "config", status: .warn, title: title,
+            // Expected before the first change: informational, so it is not counted as an issue.
+            return HealthCheck(id: "config", status: .info, title: title,
                                detail: tr("No config file. Built-in defaults are in use. One is created when you first change a setting that lives there.",
                                           "没有配置文件，正在使用内置默认设置。首次更改相关设置时会自动创建。"),
                                fix: .createConfig, fixTitle: tr("Create config file", "创建配置文件"))

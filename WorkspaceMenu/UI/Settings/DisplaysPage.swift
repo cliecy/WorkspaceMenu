@@ -77,7 +77,9 @@ struct DisplaysPage: View, SettingsPageInfo {
             }
             .help(display.name)
             Text(display.connected ? (display.main ? L.mainDisplay : "") : L.notConnectedLabel).dsCaption().lineLimit(1)
-            FlowPills(names: pinned, locked: true)
+            FlowPills(names: pinned, locked: true,
+                      fallback: display.connected ? Dictionary(uniqueKeysWithValues: pinned.filter(model.isFallback)
+                          .map { ($0, model.fallbackTooltip($0)) }) : [:])
             Spacer(minLength: 0)
         }
         .padding(DS.Space.s)
@@ -90,7 +92,7 @@ struct DisplaysPage: View, SettingsPageInfo {
     }
 
     private var anyTray: some View {
-        let free = model.config.workspaces.filter { model.pinnedPatterns($0).isEmpty }
+        let free = allWorkspaces.filter { model.pinnedPatterns($0).isEmpty }
         return VStack(alignment: .leading, spacing: DS.Space.xs) {
             HStack(spacing: DS.Space.xs) {
                 Image(systemName: "rectangle.on.rectangle").font(.system(size: DS.Icon.caption)).foregroundStyle(DS.textMuted)
@@ -108,15 +110,20 @@ struct DisplaysPage: View, SettingsPageInfo {
         .background(RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous).fill(DS.muted))
     }
 
+    /// Every workspace the page can show: configured, pinned and running ones.
+    private var allWorkspaces: [String] {
+        var names = model.config.workspaces
+        for name in model.spaces.map(\.name) where !names.contains(name) { names.append(name) }
+        return names.sorted(by: WorkspaceConfig.workspaceOrder)
+    }
+
     /// The workspaces kept on a display: for a connected display, those whose first connected entry points
-    /// to it; for one that is not connected, those that list it anywhere.
+    /// to it; for one that is not connected, those whose first choice it is (as on the Workspaces page).
     private func pinnedWorkspaces(_ display: DisplayInfo) -> [String] {
-        model.config.workspaces.filter { workspace in
+        if !display.connected { return model.kept(for: display) }
+        return model.config.workspaces.filter { workspace in
             let patterns = model.pinnedPatterns(workspace)
             guard !patterns.isEmpty else { return false }
-            if !display.connected {
-                return patterns.contains { $0 == display.pattern || model.displayName(forPattern: $0) == display.name }
-            }
             return Self.effectiveDisplay(patterns, displays: connected)?.id == display.id
         }
     }
@@ -202,20 +209,29 @@ private struct DisplayMap<Card: View>: View {
     }
 }
 
-/// Compact workspace pills that wrap, each draggable to another display.
+/// Compact workspace pills that wrap, each draggable to another display. Workspaces that are on a display
+/// only because their first choice is not connected show an arrow instead of the lock.
 private struct FlowPills: View {
     let names: [String]
     let locked: Bool
+    /// Fallback workspaces with their tooltip.
+    var fallback: [String: String] = [:]
 
     var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 34), spacing: DS.Space.xs)], alignment: .leading, spacing: DS.Space.xs) {
+        PillFlow(spacing: DS.Space.xs) {
             ForEach(names, id: \.self) { name in
                 HStack(spacing: 2) {
-                    if locked { Image(systemName: "lock.fill").font(.system(size: 8)).foregroundStyle(DS.textMuted) }
+                    if let note = fallback[name] {
+                        Image(systemName: "arrow.turn.down.right").font(.system(size: 8)).foregroundStyle(DS.textMuted)
+                            .accessibilityLabel(note)
+                    } else if locked {
+                        Image(systemName: "lock.fill").font(.system(size: 8)).foregroundStyle(DS.textMuted)
+                    }
                     WorkspacePill(name: name, state: .occupied, compact: true)
                 }
+                .fixedSize()
                 .workspaceDraggable(name)
-                .help(L.workspace(name) + "\n" + L.dragToChange)
+                .help((fallback[name] ?? L.workspace(name)) + "\n" + L.dragToChange)
             }
         }
     }

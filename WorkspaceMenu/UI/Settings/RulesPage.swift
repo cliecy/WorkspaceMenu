@@ -64,7 +64,7 @@ struct RulesPage: View, SettingsPageInfo {
 
     private func sentence(_ rule: WindowRule) -> String {
         guard rule.editable else { return L.customRule }
-        return L.ruleSentence(app: rule.appId.map(model.appName) ?? "", title: rule.title, action: rule.action)
+        return L.ruleSentence(app: rule.appId.map(model.appName) ?? L.anyApp, title: rule.title, action: rule.action)
     }
 
     private func row(_ rule: WindowRule, index: Int) -> some View {
@@ -171,6 +171,8 @@ struct RuleForm: Equatable {
     var editing: WindowRule?
     var appId = ""
     var appName = ""
+    /// "Any app": the rule has no app condition and matches by title only.
+    var anyApp = false
     /// "Only some windows": match by title.
     var some = false
     var title = ""
@@ -194,6 +196,7 @@ struct RuleForm: Equatable {
         editing = rule
         appId = rule.appId ?? ""
         appName = rule.appName
+        anyApp = rule.appId == nil
         if let title = rule.title {
             some = true
             self.title = title
@@ -227,6 +230,16 @@ struct RuleForm: Equatable {
     var rule: WindowRule? {
         let app = appId.trimmingCharacters(in: .whitespaces)
         let text = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if anyApp {
+            // A rule for every app needs a title, or it would catch every window.
+            guard let action, !text.isEmpty else { return nil }
+            var rule = WindowRule.make(action, appId: nil, title: text)
+            if let editing {
+                rule.id = editing.id
+                rule.checkFurther = editing.checkFurther
+            }
+            return rule
+        }
         guard !app.isEmpty, let action, !some || !text.isEmpty else { return nil }
         var rule = WindowRule.make(action, appId: app, title: some ? text : nil)
         if let editing {
@@ -257,7 +270,7 @@ private struct RuleFormCard: View {
             }
         }
         .task(id: "\(form.appId)|\(form.some)") {
-            guard form.some, !form.appId.isEmpty else { return titles = [] }
+            guard form.some, !form.anyApp, !form.appId.isEmpty else { return titles = [] }
             titles = await model.openWindowTitles(appId: form.appId)
         }
     }
@@ -266,12 +279,14 @@ private struct RuleFormCard: View {
         VStack(alignment: .leading, spacing: DS.Space.m) {
             DSPickerRow(title: tr("App", "应用")) { appMenu }
             VStack(alignment: .leading, spacing: DS.Space.s) {
-                DSPickerRow(title: tr("Which windows", "哪些窗口")) {
-                    DSSegmented(selection: $form.some, options: [(false, tr("All its windows", "所有窗口"), ""),
-                                                                (true, tr("Only some windows", "部分窗口"), "")])
-                        .frame(width: 260)
+                if !form.anyApp {
+                    DSPickerRow(title: tr("Which windows", "哪些窗口")) {
+                        DSSegmented(selection: $form.some, options: [(false, tr("All its windows", "所有窗口"), ""),
+                                                                    (true, tr("Only some windows", "部分窗口"), "")])
+                            .frame(width: 260)
+                    }
                 }
-                if form.some {
+                if form.some || form.anyApp {
                     HStack(spacing: DS.Space.s) {
                         TextField(tr("Title contains", "标题包含"), text: $form.title)
                             .textFieldStyle(.roundedBorder)
@@ -285,11 +300,9 @@ private struct RuleFormCard: View {
                         }
                         .menuStyle(.borderlessButton)
                         .fixedSize()
-                        .disabled(form.appId.isEmpty)
+                        .disabled(form.appId.isEmpty || form.anyApp)
                     }
-                    Text(tr("Use part of the title that only those windows have, e.g. “Picture in Picture”.",
-                            "填写只有这些窗口才有的标题文字，例如“Picture in Picture”。"))
-                        .dsCaption().fixedSize(horizontal: false, vertical: true)
+                    Text(Self.titleHint(anyApp: form.anyApp)).dsCaption().fixedSize(horizontal: false, vertical: true)
                 }
             }
             DSPickerRow(title: tr("Action", "操作")) {
@@ -322,7 +335,25 @@ private struct RuleFormCard: View {
                         "新规则排在最前面以确保生效；如需让已有规则优先，可移动顺序。"))
                     .dsCaption().fixedSize(horizontal: false, vertical: true)
             }
+            if let rule = form.rule {
+                Disclosure(id: "rules.tomlLine") {
+                    VStack(alignment: .leading, spacing: DS.Space.xs) {
+                        Text(tr("Written to the config file as:", "在配置文件中写作：")).dsCaption()
+                        Text(rule.summary).font(DS.Font.mono).foregroundStyle(DS.textMuted).textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
         }
+    }
+
+    /// How title matching works, with an example that covers both spellings browsers use.
+    static func titleHint(anyApp: Bool) -> String {
+        let how = tr("Matches anywhere in the title, ignoring case. For example, “picture” matches both “Picture in Picture” and “Picture-in-Picture”.",
+                     "不区分大小写，标题中任意位置包含即可匹配。例如“picture”可同时匹配“Picture in Picture”和“Picture-in-Picture”。")
+        return anyApp
+            ? how + tr(" With Any app, the rule applies to windows of every app with that title.", "选择“任意应用”时，规则作用于所有应用中标题匹配的窗口。")
+            : how
     }
 
     private func submit() {
@@ -340,8 +371,18 @@ private struct RuleFormCard: View {
 
     private var appMenu: some View {
         Menu {
+            Button {
+                form.anyApp = true
+                form.appId = ""
+                form.appName = ""
+            } label: {
+                Text(L.anyApp)
+                Text(tr("Match windows of every app by title", "按标题匹配所有应用的窗口"))
+            }
+            Divider()
             ForEach(Self.runningApps(), id: \.id) { app in
                 Button(app.name) {
+                    form.anyApp = false
                     form.appId = app.id
                     form.appName = app.name
                 }
@@ -349,7 +390,8 @@ private struct RuleFormCard: View {
             Divider()
             Button(tr("Choose app…", "选择应用…"), action: chooseApp)
         } label: {
-            Text(form.appId.isEmpty ? tr("Choose an app", "选择一个应用") : (form.appName.isEmpty ? form.appId : form.appName))
+            Text(form.anyApp ? L.anyApp
+                 : form.appId.isEmpty ? tr("Choose an app", "选择一个应用") : (form.appName.isEmpty ? form.appId : form.appName))
                 .lineLimit(1)
         }
         .menuStyle(.borderlessButton)
@@ -375,6 +417,7 @@ private struct RuleFormCard: View {
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
         guard panel.runModal() == .OK, let url = panel.url, let id = Bundle(url: url)?.bundleIdentifier else { return }
+        form.anyApp = false
         form.appId = id
         form.appName = FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
     }

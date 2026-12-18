@@ -26,9 +26,9 @@ final class PinAnchors {
     func isAnchored(_ request: PinRequest) -> Bool { owners[request.id] != nil }
 
     /// Asks for a pin and, when that leaves a question pending, anchors it in the asking view.
-    func requestPin(_ model: AppModel, _ workspace: String, _ choice: MonitorChoice, anchor: String) {
+    func requestPin(_ model: AppModel, _ workspace: String, _ choice: MonitorChoice, anchor: String, dropped: Bool = false) {
         let before = model.pinRequest?.id
-        model.requestPin(workspace, choice, origin: .window)
+        model.requestPin(workspace, choice, origin: .window, dropped: dropped)
         if let request = model.pinRequest, request.id != before, request.workspace == workspace {
             claim(request, for: anchor)
         }
@@ -108,7 +108,7 @@ private struct WorkspaceDropTarget: ViewModifier {
                 .onDrop(of: [.text], delegate: PinDropDelegate(targeted: $targeted) { workspace in
                     PinAnchors.shared.dragging = nil
                     guard let workspace, !workspace.isEmpty else { return }
-                    PinAnchors.shared.requestPin(model, workspace, choice, anchor: anchor)
+                    PinAnchors.shared.requestPin(model, workspace, choice, anchor: anchor, dropped: true)
                 })
                 .accessibilityHint(L.keepOnDisplay)
             if sharedAnchor == nil, let request = model.pinRequest, PinAnchors.shared.owns(anchor, request) {

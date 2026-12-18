@@ -12,6 +12,12 @@ enum L {
         name.count <= 8 ? name : String(name.prefix(7)) + "…"
     }
 
+    /// A longer form for non-compact pills in Panel rows, tiles and the Displays map (P10): up to 16
+    /// characters, otherwise the first 15 followed by "…".
+    static func mediumName(_ name: String) -> String {
+        name.count <= 16 ? name : String(name.prefix(15)) + "…"
+    }
+
     /// "Workspace 6" / "工作区 6", with the full name.
     static func workspace(_ name: String) -> String { tr("Workspace \(name)", "工作区 \(name)") }
 
@@ -22,6 +28,8 @@ enum L {
 
     static var windowBehaviour: String { tr("Window behaviour", "窗口行为") }
     static var layout: String { tr("Layout", "布局") }
+    /// The Auto-tile shape (§1): "Layout" stays with Arrange by layout.
+    static var shape: String { tr("Shape", "形状") }
 
     /// Follow line when nothing is stored: "Follows the default (Auto-tile)".
     static func followsDefault(_ mode: WindowMode) -> String {
@@ -108,6 +116,9 @@ enum L {
     static var configDefault: String { tr("Config default", "配置默认") }
     /// The By layout chip that returns a workspace to the default layout: "Default (Columns)".
     static func defaultLayoutChip(_ title: String) -> String { tr("Default (\(title))", "默认（\(title)）") }
+    static var switchToByLayoutFirst: String {
+        tr("Switch the current workspace to Arrange by layout first", "请先把当前工作区切到按布局排列")
+    }
     static var usedWhenYouGo: String { tr("Used when you go to this workspace.", "前往该工作区时使用。") }
 
     // MARK: Displays
@@ -119,7 +130,13 @@ enum L {
     static var secondaryDisplay: String { tr("Secondary display", "副显示器") }
     static var secondaryCaption: String { tr("Any display except the main one", "除主显示器外的任一显示器") }
     static var builtInDisplay: String { tr("Built-in display", "内建显示器") }
-    static func notConnected(_ name: String) -> String { tr("\(name) (not connected)", "\(name)（未连接）") }
+    /// "LG (not connected)"; a name that already ends in a bracket gets "· not connected" instead, so two
+    /// bracket pairs never sit side by side.
+    static func notConnected(_ name: String) -> String {
+        name.hasSuffix(")") || name.hasSuffix("）")
+            ? tr("\(name) · not connected", "\(name) · 未连接")
+            : tr("\(name) (not connected)", "\(name)（未连接）")
+    }
     static var notRunning: String { tr("Not running", "未运行") }
     static var notRunningCardCaption: String {
         tr("These workspaces have their own settings but aren't open. Select one to see or reset them.",
@@ -132,17 +149,52 @@ enum L {
     static var allDisplays: String { tr("All displays", "所有显示器") }
     static var builtInSuffix: String { tr(" · built-in", " · 内建") }
     static var portraitSuffix: String { tr(" · portrait", " · 竖屏") }
-    static func showing(_ name: String) -> String { tr("Showing \(name)", "显示 \(name)") }
+    static func showing(_ name: String) -> String { tr("Showing \(name)", "正在显示 \(name)") }
     static func inUse(_ count: Int) -> String { tr(" · \(count) in use", " · \(count) 个在用") }
     static var focusedTag: String { tr("Focused", "当前") }
     static var showingTag: String { tr("Showing", "显示中") }
     static var noAppsOnDisplay: String { tr("No apps open on this display yet.", "这台显示器上还没有打开的应用。") }
 
-    /// "2 workspaces are kept for LG ULTRAFINE (not connected)."
-    static func keptForUnplugged(_ count: Int, _ name: String) -> String {
-        count == 1
-            ? tr("1 workspace is kept for \(name) (not connected).", "有 1 个工作区固定在 \(name)（未连接）。")
-            : tr("\(count) workspaces are kept for \(name) (not connected).", "有 \(count) 个工作区固定在 \(name)（未连接）。")
+    /// Workspace names as a short list, with runs of 3 or more consecutive numbers joined: "1–5, web".
+    static func nameList(_ names: [String]) -> String {
+        var parts: [String] = []
+        var index = 0
+        while index < names.count {
+            var end = index
+            if let start = Int(names[index]) {
+                while end + 1 < names.count, Int(names[end + 1]) == start + (end + 1 - index) { end += 1 }
+            }
+            if end - index >= 2 {
+                parts.append("\(names[index])–\(names[end])")
+            } else {
+                parts.append(contentsOf: names[index...end])
+            }
+            index = end + 1
+        }
+        return parts.joined(separator: tr(", ", "、"))
+    }
+
+    /// A display name inside a Chinese sentence: a name that ends in a Latin letter, digit or bracket gets a
+    /// space before the next Chinese character ("在 LG ULTRAFINE 上"), others do not ("在 主显示器上").
+    static func zhName(_ name: String) -> String {
+        guard let last = name.unicodeScalars.last, last.isASCII, !CharacterSet.whitespaces.contains(last) else { return name }
+        return name + " "
+    }
+
+    /// The pin order of workspaces whose first choice is not connected, and where they are now [R3]:
+    /// "Workspaces 1–5 prefer EV3895, then LG ULTRAFINE (2); now on Built-in Retina Display."
+    static func preferenceSentence(_ names: String, first: String, then: [String], now: String?, running: Bool) -> String {
+        let plural = names.contains("–") || names.contains(",") || names.contains("、")
+        let subject = plural ? tr("Workspaces \(names) prefer", "工作区 \(names) 首选") : tr("Workspace \(names) prefers", "工作区 \(names) 首选")
+        let order = then.isEmpty ? "" : tr(", then \(then.joined(separator: ", then "))", "，其次 \(then.joined(separator: "、"))")
+        let place: String
+        switch (now, running) {
+        case (let now?, true): place = tr("now on \(now).", "现在在 \(zhName(now))上。")
+        case (let now?, false): place = tr("for now it opens on \(now).", "目前会在 \(zhName(now))上打开。")
+        case (nil, true): place = tr("now on another display.", "现在在其他显示器上。")
+        case (nil, false): place = tr("until then it can open on any display.", "在此之前可在任意显示器上打开。")
+        }
+        return tr("\(subject) \(first)\(order); \(place)", "\(subject) \(first)\(order)；\(place)")
     }
 
     /// "Keep workspace 3 on DELL U2723QE", shown on a drop target.
@@ -159,10 +211,10 @@ enum L {
         case 0:
             return tr("Workspace \(workspace) can open on any display.", "工作区 \(workspace) 可在任意显示器上打开。")
         case 1:
-            return tr("Workspace \(workspace) opens on \(names[0]).", "工作区 \(workspace) 在 \(names[0])上打开。")
+            return tr("Workspace \(workspace) opens on \(names[0]).", "工作区 \(workspace) 在 \(zhName(names[0]))上打开。")
         default:
             return tr("Workspace \(workspace) opens on \(names.joined(separator: ", then ")).",
-                      "工作区 \(workspace) 依次在 \(names.joined(separator: "、"))上打开。")
+                      "工作区 \(workspace) 依次在 \(zhName(names.joined(separator: "、")))上打开。")
         }
     }
 
@@ -184,6 +236,7 @@ enum L {
         case .makeFirst: return tr("Make \(target) the first choice", "将 \(target) 设为首选")
         case .only: return tr("Only \(target)", "仅使用 \(target)")
         case .removeAll: return tr("Remove all display pins", "移除所有显示器固定")
+        case .replace: return tr("Replace", "替换")
         }
     }
 
@@ -197,6 +250,10 @@ enum L {
         case .makeFirst:
             guard !others.isEmpty else { return nil }
             return tr("Then \(others.joined(separator: ", "))", "其次 \(others.joined(separator: "、"))")
+        case .replace:
+            guard !others.isEmpty else { return nil }
+            return tr("Keep it only on \(target), instead of \(others.joined(separator: ", "))",
+                      "只固定在 \(target)，不再使用 \(others.joined(separator: "、"))")
         case .only:
             guard !others.isEmpty else { return nil }
             return others.count == 1
@@ -318,6 +375,10 @@ enum L {
     static var aboutWorkspaceMenu: String { tr("About WorkspaceMenu", "关于 WorkspaceMenu") }
     static var needsAttentionTitle: String { tr("Needs attention", "需要处理") }
     static func needsAttention(_ count: Int) -> String { tr("Needs attention · \(count)", "需要处理 · \(count)") }
+    /// "Needs attention: 2" / "需要处理 2 项", for the status bar and the sidebar badge.
+    static func needsAttentionCount(_ count: Int) -> String {
+        tr("Needs attention: \(count)", "需要处理 \(count) 项")
+    }
     static func moreInHealth(_ count: Int) -> String { tr("\(count) more in Health", "状态检查中还有 \(count) 项") }
     static var empty: String { tr("Empty", "空闲") }
     static var moreOptions: String { tr("More options", "更多选项") }
@@ -361,7 +422,8 @@ enum L {
 
     /// Inspector caption: "On Built-in Retina Display · focused".
     static func onDisplay(_ display: String, focused: Bool) -> String {
-        focused ? tr("On \(display) · focused", "在 \(display) 上 · 当前") : tr("On \(display) · showing", "在 \(display) 上 · 显示中")
+        focused ? tr("On \(display) · focused", "在 \(zhName(display))上 · 当前")
+            : tr("On \(display) · showing", "在 \(zhName(display))上 · 显示中")
     }
 
     /// Strip tag tooltip: "Window behaviour: Auto-tile · click to change".
@@ -457,6 +519,9 @@ enum L {
         return tr("When \(app) opens\(condition) → \(ruleRowAction(action))",
                   "打开 \(app) 时\(condition) → \(ruleRowAction(action))")
     }
+
+    /// The app of a rule that matches windows of every app by title.
+    static var anyApp: String { tr("Any app", "任意应用") }
 
     static var customRule: String { tr("Custom rule (edit in config file)", "自定义规则（请在配置文件中编辑）") }
 
@@ -589,7 +654,7 @@ extension Page {
         case .workspaces: return "square.grid.2x2"
         case .general: return "gearshape"
         case .menuBar: return "menubar.rectangle"
-        case .behaviour: return "square.grid.2x2"
+        case .behaviour: return "macwindow.on.rectangle"
         case .displays: return "display.2"
         case .layouts: return "rectangle.3.group"
         case .rules: return "list.bullet.rectangle"

@@ -773,7 +773,12 @@ func testHealthChecks() {
           "Rows in order: \(rows.map(\.id))")
     check(rows.prefix(5).allSatisfy { $0.status == .ok } && rows.allSatisfy { $0.fix == nil || $0.fixTitle != nil },
           "A healthy setup is all ok, and every fix has a title")
-    check(health.issueCount(context) == 1 && rows[5].status == .warn, "Side buttons fall back without the helper")
+    check(health.issueCount(context) == 0 && rows[5].status == .info,
+          "Side buttons without the helper are not an issue until the user sets up the rule")
+    check(HealthModel.mouseStatus(.fallback(reason: .helperNotRunning), sideButtonRule: true) == .warn,
+          "With the side-button rule in karabiner.json, a missing helper is a warning")
+    check(HealthModel.mouseStatus(.fallback(reason: .karabinerMissing), sideButtonRule: true) == .info
+          && HealthModel.mouseStatus(.workspaceMenu, sideButtonRule: false) == .ok, "Other side-button states")
 
     context.accessibility = false
     context.engine = .problem("AeroSpace isn't running.")
@@ -791,7 +796,8 @@ func testHealthChecks() {
     context.config = .missing
     rows = health.checks(context)
     check(rows[1].status == .idle && rows[1].fix == .resume, "Paused offers resume")
-    check(rows[2].status == .warn && rows[2].fix == .createConfig, "A missing config offers to create one")
+    check(rows[2].status == .info && !rows[2].status.isIssue && rows[2].fix == .createConfig,
+          "A missing config is expected: information with a create button, not an issue")
     context.config = .duplicate([file, file])
     check(health.checks(context)[2].fix == .revealConfigs([file, file]), "Duplicates reveal both files")
     context.config = .ready(file)

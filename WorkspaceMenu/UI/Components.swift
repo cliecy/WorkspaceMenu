@@ -93,6 +93,14 @@ enum StorageBadge: View {
         .help(title)
         .accessibilityElement(children: .combine)
     }
+
+    /// Icon only, with the text in the tooltip and the accessibility label (§2.5): what card headers show.
+    /// The Inspector, where both stores sit side by side, keeps the full badge.
+    var iconOnly: some View {
+        Image(systemName: symbol).font(.system(size: DS.Icon.caption)).foregroundStyle(DS.textMuted)
+            .help(title)
+            .accessibilityLabel(title)
+    }
 }
 
 /// A card: the card fill, radius 10, a hairline border and an optional 24 pt header.
@@ -117,7 +125,7 @@ struct DSCard<Trailing: View, Content: View>: View {
             if header != nil || badge != nil {
                 HStack(spacing: DS.Space.m) {
                     if let header { Text(header).dsSection().lineLimit(1).truncationMode(.middle) }
-                    if let badge { badge }
+                    if let badge { badge.iconOnly }
                     Spacer(minLength: DS.Space.m)
                     trailing
                 }
@@ -207,7 +215,7 @@ struct DSRow<Trailing: View>: View {
                 }
                 VStack(alignment: .leading, spacing: 0) {
                     Text(title).font(selected ? DS.Font.bodyStrong : DS.Font.body).foregroundStyle(DS.text)
-                        .lineLimit(1).truncationMode(.middle)
+                        .lineLimit(2).truncationMode(.middle).fixedSize(horizontal: false, vertical: true)
                     if let subtitle { Text(subtitle).dsCaption().lineLimit(1) }
                 }
                 Spacer(minLength: DS.Space.s)
@@ -480,7 +488,7 @@ struct WorkspacePill: View {
     var body: some View {
         let height = compact ? DS.Height.compactPill : DS.Height.pill
         let shape = RoundedRectangle(cornerRadius: DS.Radius.pill, style: .continuous)
-        let label = Text(L.shortName(name))
+        let label = Text(compact ? L.shortName(name) : L.mediumName(name))
             .font(compact ? .system(size: 11, weight: .semibold).monospacedDigit() : DS.Font.number)
             .lineLimit(1)
             .foregroundStyle(state == .focused ? DS.onPrimary : state == .empty ? DS.textMuted : DS.text)
@@ -540,17 +548,26 @@ struct LayoutThumb: View {
     let kind: Kind
     var chosen = false
     var enabled = true
+    /// Shows the title in a caption under the drawing (galleries where every layout should be named).
+    var showsTitle = false
     var onHover: ((Bool) -> Void)?
     let action: () -> Void
     @State private var hovering = false
 
-    init(kind: Kind, chosen: Bool = false, enabled: Bool = true, onHover: ((Bool) -> Void)? = nil,
-         action: @escaping () -> Void) {
+    init(kind: Kind, chosen: Bool = false, enabled: Bool = true, showsTitle: Bool = false,
+         onHover: ((Bool) -> Void)? = nil, action: @escaping () -> Void) {
         self.kind = kind
         self.chosen = chosen
         self.enabled = enabled
+        self.showsTitle = showsTitle
         self.onHover = onHover
         self.action = action
+    }
+
+    /// Cascade windows overlap, so its drawing is offset rectangles with outlines.
+    var overlapping: Bool {
+        if case .spec(let spec) = kind { return spec.kind == .cascade }
+        return false
     }
 
     var title: String {
@@ -563,6 +580,8 @@ struct LayoutThumb: View {
     /// Slots in unit coordinates with a top-left origin.
     var slots: [CGRect] {
         switch kind {
+        case .spec(let spec) where spec.kind == .cascade:
+            return (0..<3).map { CGRect(x: 0.15 * CGFloat($0), y: 0.18 * CGFloat($0), width: 0.7, height: 0.64) }
         case .spec(let spec): return LayoutMath.slots(spec, count: 3)
         case .tiling(let id):
             switch id {
@@ -580,6 +599,20 @@ struct LayoutThumb: View {
     }
 
     var body: some View {
+        if showsTitle {
+            VStack(spacing: DS.Space.xxs) {
+                thumb
+                Text(title).font(DS.Font.caption).foregroundStyle(chosen ? DS.text : DS.textMuted)
+                    .lineLimit(2).multilineTextAlignment(.center).frame(width: 64)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityHidden(true)
+            }
+        } else {
+            thumb
+        }
+    }
+
+    private var thumb: some View {
         Button(action: action) {
             ZStack(alignment: .topTrailing) {
                 GeometryReader { proxy in
@@ -590,10 +623,14 @@ struct LayoutThumb: View {
                         let rect = CGRect(x: area.minX + slot.minX * area.width, y: area.minY + slot.minY * area.height,
                                           width: slot.width * area.width, height: slot.height * area.height)
                             .insetBy(dx: 0.75, dy: 0.75)
-                        RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                            .fill(chosen ? DS.text.opacity(0.55) : DS.textMuted.opacity(hovering ? 0.5 : 0.35))
-                            .frame(width: max(0, rect.width), height: max(0, rect.height))
-                            .position(x: rect.midX, y: rect.midY)
+                        let shape = RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                        ZStack {
+                            if overlapping { shape.fill(DS.muted) }
+                            shape.fill(chosen ? DS.text.opacity(0.55) : DS.textMuted.opacity(hovering ? 0.5 : 0.35))
+                            if overlapping { shape.strokeBorder(DS.card, lineWidth: 0.75) }
+                        }
+                        .frame(width: max(0, rect.width), height: max(0, rect.height))
+                        .position(x: rect.midX, y: rect.midY)
                     }
                 }
                 if chosen {
@@ -617,6 +654,37 @@ struct LayoutThumb: View {
             withDSAnimation(DS.Motion.quick) { hovering = inside }
             onHover?(inside)
         }
+        .help(title)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(chosen ? .isSelected : [])
+    }
+}
+
+/// A chip that sits next to layout thumbs: "Config default", "Default (Columns)". Chosen when the workspace
+/// follows that default.
+struct Chip: View {
+    let title: String
+    let chosen: Bool
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: DS.Space.xs) {
+                if chosen { Image(systemName: "checkmark").font(.system(size: 9, weight: .semibold)) }
+                Text(title).font(DS.Font.caption).lineLimit(1)
+            }
+            .foregroundStyle(chosen ? DS.text : DS.textMuted)
+            .padding(.horizontal, DS.Space.m)
+            .frame(height: 28)
+            .background(RoundedRectangle(cornerRadius: DS.Radius.keyCap + 1, style: .continuous)
+                .fill(chosen ? DS.selected : hovering ? DS.hover : DS.muted))
+            .overlay(RoundedRectangle(cornerRadius: DS.Radius.keyCap + 1, style: .continuous)
+                .strokeBorder(chosen ? DS.text : DS.hairline, lineWidth: chosen ? 1.5 : DS.hairlineWidth))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
         .help(title)
         .accessibilityLabel(title)
         .accessibilityAddTraits(chosen ? .isSelected : [])

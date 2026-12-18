@@ -63,8 +63,9 @@ struct SidebarView: View {
         return places + SidebarSearch.settings(matching: query)
     }
 
+    /// How many workspaces prefer this display first (see `AppModel.kept(for:)`).
     static func pinCount(_ model: AppModel, _ display: DisplayInfo) -> Int {
-        model.config.config.assignments.values.filter { $0.contains(display.pattern) }.count
+        display.connected ? 0 : model.kept(for: display).count
     }
 
     var body: some View {
@@ -97,15 +98,18 @@ struct SidebarView: View {
     private var workspaces: some View {
         Text(tr("Workspaces", "工作区")).dsSection().padding(.horizontal, DS.Space.s).frame(height: DS.Height.cardHeader)
         let occupied = model.spaces.filter { !$0.apps.isEmpty }.count
-        DSRow(icon: "square.grid.2x2", title: L.allDisplays, selected: model.page == .workspaces(display: nil)) {
-            if occupied > 0 { Text("\(occupied)").font(DS.Font.caption.monospacedDigit()).foregroundStyle(DS.textMuted) }
+        DSRow(icon: Page.workspaces(display: nil).symbol, title: L.allDisplays, selected: model.page == .workspaces(display: nil)) {
+            if occupied > 0 {
+                Text("\(occupied)").font(DS.Font.caption.monospacedDigit()).foregroundStyle(DS.textMuted)
+                    .help(tr("\(occupied) in use", "\(occupied) 个在用"))
+            }
         } action: {
             navigate(.workspaces(display: nil))
         }
         .help(L.allDisplays + " (⌘0)")
         ForEach(model.displays.filter(\.connected)) { display in
             let shown = model.spaces(on: display).first(where: \.visible)
-            DSRow(icon: display.glyph, title: display.name, selected: model.page == .workspaces(display: display.id)) {
+            DSRow(icon: display.glyph, title: display.label, selected: model.page == .workspaces(display: display.id)) {
                 if let shown {
                     WorkspacePill(name: shown.name, state: shown.focus ? .focused : .shown, compact: true)
                 }
@@ -142,7 +146,7 @@ struct SidebarView: View {
                         .padding(.horizontal, DS.Space.s)
                         .frame(height: 18)
                         .background(Capsule().fill(DS.statusTint(DS.warn)))
-                        .help(tr("\(model.issueCount) need attention", "\(model.issueCount) 项需要处理"))
+                        .help(L.needsAttentionCount(model.issueCount))
                 }
             } action: {
                 navigate(page)

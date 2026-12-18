@@ -320,6 +320,9 @@ struct InputDiagnostics: Equatable {
     var karabinerInstalled = true
     var configError: String?
     var reports: [DeviceReport] = []
+    /// Whether karabiner.json has the side-button rule (it reads the mpanda_aero variable), so the user has
+    /// set up switching workspaces with the mouse side buttons.
+    var sideButtonRule = false
 
     var issueCount: Int { (configError == nil ? 0 : 1) + reports.reduce(0) { $0 + $1.issues.count } }
 
@@ -329,6 +332,8 @@ struct InputDiagnostics: Equatable {
     static func collect(cli: URL?, config: URL = configFile) -> InputDiagnostics {
         guard let cli else { return InputDiagnostics(karabinerInstalled: false) }
         var result = InputDiagnostics()
+        let text = try? Data(contentsOf: config)
+        result.sideButtonRule = text.map { hasSideButtonRule($0) } ?? false
         guard let data = AeroSpace.run(cli, ["--list-connected-devices"]),
             let devices = try? InputDevice.parse(data)
         else {
@@ -336,7 +341,7 @@ struct InputDiagnostics: Equatable {
             return result
         }
         let profile: KarabinerProfile
-        if let text = try? Data(contentsOf: config) {
+        if let text {
             guard let parsed = try? KarabinerProfile(text) else {
                 result.configError = tr("karabiner.json can't be read.", "无法读取 karabiner.json。")
                 return result
@@ -347,6 +352,11 @@ struct InputDiagnostics: Equatable {
         }
         result.reports = DeviceReport.analyze(devices, profile)
         return result
+    }
+
+    /// Whether a karabiner.json uses the variable the side-button rule sets.
+    static func hasSideButtonRule(_ data: Data) -> Bool {
+        String(decoding: data, as: UTF8.self).contains("\"mpanda_aero\"")
     }
 
     /// The device's name and IDs followed by the plain sentence.

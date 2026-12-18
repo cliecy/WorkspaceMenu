@@ -82,22 +82,44 @@ struct LayoutsPage: View, SettingsPageInfo {
         return focused
     }
 
+    /// Why the current arrangement can't be saved, or nil when it can.
+    private var saveBlocker: String? {
+        guard capturable == nil else { return nil }
+        guard model.integrated, let focused = model.focused else { return L.switchToByLayoutFirst }
+        if model.mode(of: focused.name) == .onDemand {
+            return tr("Workspace \(focused.name) has no windows to save yet.", "工作区 \(focused.name) 还没有可保存的窗口。")
+        }
+        return L.switchToByLayoutFirst
+    }
+
+    /// The focused workspace when switching it to Arrange by layout would make saving possible.
+    private var switchable: Workspace? {
+        guard model.integrated, let focused = model.focused, model.mode(of: focused.name) != .onDemand else { return nil }
+        return focused
+    }
+
     private var saveRow: some View {
         VStack(alignment: .leading, spacing: DS.Space.s) {
             HStack(spacing: DS.Space.m) {
                 Text(capturable.map {
                     tr("Captures the windows in workspace \($0.name). WorkspaceMenu's own windows are never included.",
                        "保存工作区 \($0.name) 中的窗口排列，不包括 WorkspaceMenu 自身的窗口。")
-                } ?? tr("Switch the current workspace to Arrange by layout first", "请先把当前工作区切到按布局排列"))
+                } ?? saveBlocker ?? "")
                 .dsCaption().fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: DS.Space.m)
+                if let workspace = switchable {
+                    DSButton(tr("Switch workspace \(L.shortName(workspace.name)) to Arrange by layout",
+                                "把工作区 \(L.shortName(workspace.name)) 切到按布局排列")) {
+                        model.perform(.windowMode(.setMode(.onDemand), workspace: workspace.name))
+                    }
+                    .help(L.workspace(workspace.name))
+                }
                 DSButton(tr("Save current arrangement…", "保存当前排列…"), symbol: "square.and.arrow.down") {
                     arrangementName = Self.nextArrangementName(taken: Set(modes?.customLayouts.map(\.name) ?? []))
                     naming = true
                 }
                 .disabled(capturable == nil || fileBroken)
-                .help(capturable == nil ? tr("Switch the current workspace to Arrange by layout first", "请先把当前工作区切到按布局排列")
-                      : tr("Save current arrangement…", "保存当前排列…"))
+                .help(saveBlocker ?? tr("Save current arrangement…", "保存当前排列…"))
             }
             if naming, let workspace = capturable {
                 HStack(spacing: DS.Space.s) {
@@ -138,20 +160,19 @@ struct LayoutsPage: View, SettingsPageInfo {
         let chosen = focused.flatMap { applies ? modes?.preferredLayout($0.name).id : nil }
         return DSCard(header: tr("Built-in", "内置")) {
             VStack(alignment: .leading, spacing: DS.Space.s) {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: DS.Space.m)], alignment: .leading,
+                // A catalogue at full contrast; clicking arranges only while the current workspace uses
+                // Arrange by layout.
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 72), spacing: DS.Space.m, alignment: .top)], alignment: .leading,
                           spacing: DS.Space.m) {
                     ForEach(LayoutSpec.builtIn, id: \.id) { layout in
-                        VStack(spacing: DS.Space.xs) {
-                            LayoutThumb(kind: .spec(layout), chosen: layout.id == chosen, enabled: applies,
-                                        onHover: { hovered = $0 ? layout.title : nil }) {
-                                model.perform(.windowMode(.applyLayout(layout.id), workspace: nil))
-                            }
-                            Text(layout.title).dsCaption().lineLimit(1)
+                        LayoutThumb(kind: .spec(layout), chosen: layout.id == chosen, showsTitle: true,
+                                    onHover: { hovered = $0 ? layout.title : nil }) {
+                            if applies { model.perform(.windowMode(.applyLayout(layout.id), workspace: nil)) }
                         }
                     }
                 }
                 Text(applies ? (hovered ?? L.clickLayoutToArrange)
-                     : tr("Switch the current workspace to Arrange by layout first", "请先把当前工作区切到按布局排列"))
+                     : tr("Workspaces that use Arrange by layout can use any of these.", "使用按布局排列的工作区都可以使用这些布局。"))
                     .dsCaption()
             }
         }
@@ -249,10 +270,18 @@ private struct NewColumnLayoutCard: View {
                             .onSubmit(add)
                     }
                     .frame(maxWidth: 300)
-                    LayoutThumb(kind: .spec(LayoutSpec(id: "preview", name: name, kind: .custom,
-                                                       columns: ratios ?? [1], slots: nil)), enabled: true) {}
-                        .allowsHitTesting(false)
-                        .opacity(ratios == nil ? 0.4 : 1)
+                    if let ratios {
+                        LayoutThumb(kind: .spec(LayoutSpec(id: "preview", name: name, kind: .custom,
+                                                           columns: ratios, slots: nil)), enabled: true) {}
+                            .allowsHitTesting(false)
+                    } else {
+                        // Nothing to draw yet: a dashed placeholder, so it never looks like Rows.
+                        RoundedRectangle(cornerRadius: DS.Radius.keyCap + 1, style: .continuous)
+                            .strokeBorder(DS.input, style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
+                            .frame(width: 44, height: 28)
+                            .help(tr("Enter column widths to see a preview", "输入列宽比例即可预览"))
+                            .accessibilityHidden(true)
+                    }
                     Spacer(minLength: 0)
                     DSButton(tr("Add", "添加"), symbol: "plus", action: add)
                         .disabled(ratios == nil || name.trimmingCharacters(in: .whitespaces).isEmpty)

@@ -66,10 +66,30 @@ struct WorkspacesPage: View {
         return model.displays.filter { !$0.connected && SidebarView.pinCount(model, $0) > 0 }
     }
 
+    /// What filled and outlined pills mean, and how to go to a workspace.
+    private var legend: some View {
+        HStack(spacing: DS.Space.m) {
+            HStack(spacing: DS.Space.xs) {
+                RoundedRectangle(cornerRadius: 3, style: .continuous).fill(DS.primary).frame(width: 12, height: 12)
+                Text(L.focusedTag).dsCaption()
+            }
+            HStack(spacing: DS.Space.xs) {
+                RoundedRectangle(cornerRadius: 3, style: .continuous).strokeBorder(DS.text, lineWidth: 1)
+                    .frame(width: 12, height: 12)
+                Text(tr("Showing on its display", "在其显示器上显示中")).dsCaption()
+            }
+            Text("·").dsCaption()
+            Text(tr("Double-click to go", "双击前往")).dsCaption()
+            Spacer(minLength: 0)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
     @ViewBuilder
     private func cards(width: CGFloat) -> some View {
         let displays = shownDisplays
         let connected = displays.filter(\.connected)
+        legend
         if Self.sideBySide(displays: connected.count, width: width) {
             HStack(alignment: .top, spacing: DS.Space.l) {
                 ForEach(connected) { display in
@@ -87,9 +107,7 @@ struct WorkspacesPage: View {
         }
         if displayId == nil {
             let names = Self.notRunning(known: model.knownWorkspaces, running: model.spaces.map(\.name),
-                                        shownElsewhere: unplugged.flatMap { display in
-                                            model.config.config.assignments.filter { $0.value.contains(display.pattern) }.keys
-                                        })
+                                        shownElsewhere: unplugged.flatMap { model.kept(for: $0) })
             if !names.isEmpty { NotRunningCard(model: model, state: state, names: names) }
         }
         if state.dragging != nil {
@@ -222,7 +240,7 @@ private struct DisplayCard: View {
                         .frame(height: DS.Height.compactPill)
                     PillFlow(spacing: DS.Space.xs) {
                         ForEach(split.empty, id: \.name) { space in
-                            EmptyPill(model: model, state: state, name: space.name)
+                            EmptyPill(model: model, state: state, name: space.name, fallback: model.isFallback(space.name))
                         }
                     }
                 }
@@ -244,8 +262,7 @@ private struct UnpluggedCard: View {
     let display: DisplayInfo
 
     var body: some View {
-        let kept = model.config.config.assignments.filter { $0.value.contains(display.pattern) }.keys
-            .sorted(by: WorkspaceConfig.workspaceOrder)
+        let kept = model.kept(for: display)
         VStack(alignment: .leading, spacing: DS.Space.m) {
             HStack(spacing: DS.Space.s) {
                 Image(systemName: "display.trianglebadge.exclamationmark").font(.system(size: DS.Icon.caption))
@@ -257,7 +274,7 @@ private struct UnpluggedCard: View {
             if kept.isEmpty {
                 Text(L.noAppsOnDisplay).dsCaption()
             } else {
-                Text(L.keptForUnplugged(kept.count, display.name)).dsCaption().fixedSize(horizontal: false, vertical: true)
+                Text(model.unpluggedNote(for: display)).dsCaption().fixedSize(horizontal: false, vertical: true)
                 PillFlow(spacing: DS.Space.xs) {
                     ForEach(kept, id: \.self) { name in
                         EmptyPill(model: model, state: state, name: name)
@@ -432,7 +449,17 @@ private struct WorkspaceTileView: View {
                 Text(L.showingTag).dsCaption()
             }
             Spacer(minLength: 0)
-            if keptHere {
+            if hovering && !space.focus {
+                DSButton(L.go, kind: .plain) { model.perform(.select(space.name)) }
+                    .help(L.goToWorkspace(space.name))
+                    .transition(.opacity)
+            }
+            if model.isFallback(space.name) {
+                let sentence = model.fallbackTooltip(space.name)
+                Image(systemName: "arrow.turn.down.right").font(.system(size: DS.Icon.caption)).foregroundStyle(DS.textMuted)
+                    .help(sentence + " " + L.dragToChange)
+                    .accessibilityLabel(sentence)
+            } else if keptHere {
                 let sentence = model.orderSentence(space.name)
                 Image(systemName: "lock.fill").font(.system(size: DS.Icon.caption)).foregroundStyle(DS.textMuted)
                     .help(sentence + " " + L.dragToChange)
@@ -461,12 +488,21 @@ private struct EmptyPill: View {
     @ObservedObject var model: AppModel
     @ObservedObject var state: WindowState
     let name: String
+    /// On a connected display only because its first choice is not connected: shows an arrow and the order.
+    var fallback = false
 
     var body: some View {
         let selected = model.selection == name
-        WorkspacePill(name: name, state: .empty, compact: true)
+        HStack(spacing: 2) {
+            WorkspacePill(name: name, state: .empty, compact: true)
+            if fallback {
+                Image(systemName: "arrow.turn.down.right").font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(DS.textMuted).padding(.trailing, DS.Space.xs)
+            }
+        }
             .overlay(RoundedRectangle(cornerRadius: DS.Radius.pill, style: .continuous)
                 .strokeBorder(selected ? DS.text : .clear, lineWidth: 1))
+            .help(fallback ? model.fallbackTooltip(name) : L.workspace(name))
             .contentShape(Rectangle())
             .workspaceClicks(name, model: model)
             .windowWorkspaceDrag(name, state: state)

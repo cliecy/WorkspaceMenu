@@ -39,8 +39,8 @@ struct MenuBarPage: View, SettingsPageInfo {
                     DSSegmented(selection: Binding(get: { model.width }, set: { model.perform(.setWidth($0)) }),
                                 options: Self.widths)
                         .frame(maxWidth: 360)
-                    Text(tr("If space runs out, app icons go first, then empty workspaces; at the end each display shows its current workspace and a count of the rest. Names are never cut shorter.",
-                            "空间不足时依次隐藏应用图标和空工作区，最后每台显示器只显示当前工作区和其余数量。名称不会被进一步截短。"))
+                    Text(tr("If space runs out, app icons go first, then empty workspaces; at the end each display shows its current workspace and a count of the rest. Names show up to 8 characters; the tooltip has the full name.",
+                            "空间不足时依次隐藏应用图标和空工作区，最后每台显示器只显示当前工作区和其余数量。名称最多显示 8 个字符，完整名称见提示。"))
                         .dsCaption().fixedSize(horizontal: false, vertical: true)
                     if let readout { Text(readout).font(DS.Font.caption.weight(.medium)).foregroundStyle(DS.text) }
                 }

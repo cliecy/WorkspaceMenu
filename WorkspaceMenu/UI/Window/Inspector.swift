@@ -35,7 +35,7 @@ struct InspectorView: View {
         guard let space else { return L.notRunningCaption }
         let name = display ?? space.display
         if space.focus || space.visible { return L.onDisplay(name, focused: space.focus) }
-        return tr("On \(name)", "在 \(name) 上")
+        return tr("On \(name)", "在 \(L.zhName(name))上")
     }
 
     var body: some View {
@@ -80,8 +80,10 @@ struct InspectorView: View {
                     .lineLimit(1).truncationMode(.middle)
                     .help(L.workspace(workspace))
                     .accessibilityAddTraits(.isHeader)
-                Text(Self.caption(space, display: model.display(of: workspace)?.name)).dsCaption()
+                let shownOn = model.display(of: workspace)
+                Text(Self.caption(space, display: shownOn?.label)).dsCaption()
                     .lineLimit(1).truncationMode(.middle)
+                    .help(Self.caption(space, display: shownOn?.name))
             }
             Spacer(minLength: DS.Space.s)
             DSButton(L.go, kind: .primary, shortcut: "↩") { model.perform(.select(workspace)) }
@@ -153,7 +155,7 @@ struct InspectorView: View {
         let mode = model.mode(of: workspace) ?? model.defaultMode
         VStack(alignment: .leading, spacing: DS.Space.s) {
             HStack(spacing: DS.Space.m) {
-                Text(L.layout).dsSection()
+                Text(mode == .automatic ? L.shape : L.layout).dsSection()
                 Spacer(minLength: DS.Space.s)
                 StorageBadge.app
             }
@@ -302,33 +304,3 @@ struct TextLink: View {
     }
 }
 
-/// A chip that sits next to layout thumbs: "Config default", "Default (Columns)". Chosen when the workspace
-/// follows that default.
-private struct Chip: View {
-    let title: String
-    let chosen: Bool
-    let action: () -> Void
-    @State private var hovering = false
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: DS.Space.xs) {
-                if chosen { Image(systemName: "checkmark").font(.system(size: 9, weight: .semibold)) }
-                Text(title).font(DS.Font.caption).lineLimit(1)
-            }
-            .foregroundStyle(chosen ? DS.text : DS.textMuted)
-            .padding(.horizontal, DS.Space.m)
-            .frame(height: 28)
-            .background(RoundedRectangle(cornerRadius: DS.Radius.keyCap + 1, style: .continuous)
-                .fill(chosen ? DS.selected : hovering ? DS.hover : DS.muted))
-            .overlay(RoundedRectangle(cornerRadius: DS.Radius.keyCap + 1, style: .continuous)
-                .strokeBorder(chosen ? DS.text : DS.hairline, lineWidth: chosen ? 1.5 : DS.hairlineWidth))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-        .help(title)
-        .accessibilityLabel(title)
-        .accessibilityAddTraits(chosen ? .isSelected : [])
-    }
-}

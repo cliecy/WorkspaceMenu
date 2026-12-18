@@ -39,7 +39,7 @@ struct SetupCard: View {
     var body: some View {
         let progress = progress
         DSCard(header: tr("Set up WorkspaceMenu", "设置 WorkspaceMenu")) {
-            Text(tr("\(progress.done) of 3", "\(progress.done)/3")).dsCaption()
+            Text(tr("\(progress.done) of 3 done", "已完成 \(progress.done)/3")).dsCaption()
         } content: {
             VStack(alignment: .leading, spacing: DS.Space.l) {
                 step(1, done: progress.accessibility, title: tr("Allow Accessibility", "允许辅助功能"),

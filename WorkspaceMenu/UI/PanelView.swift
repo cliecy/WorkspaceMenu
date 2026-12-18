@@ -370,13 +370,13 @@ private struct DisplaysSection: View {
                 DisplayBlock(model: model, state: state, display: display, highlighted: $highlighted)
             }
             ForEach(displays.filter { !$0.connected }) { display in
-                let count = model.config.config.assignments.values.filter { $0.contains(display.pattern) }.count
-                if count > 0 {
-                    HStack(spacing: DS.Space.s) {
+                if !model.kept(for: display).isEmpty {
+                    HStack(alignment: .firstTextBaseline, spacing: DS.Space.s) {
                         Image(systemName: "display.trianglebadge.exclamationmark").font(.system(size: DS.Icon.caption))
                             .foregroundStyle(DS.textMuted).accessibilityHidden(true)
-                        Text(L.keptForUnplugged(count, display.name)).dsCaption().fixedSize(horizontal: false, vertical: true)
+                        Text(model.unpluggedNote(for: display)).dsCaption().fixedSize(horizontal: false, vertical: true)
                     }
+                    .help(L.notConnected(display.name))
                 }
             }
         }
@@ -401,7 +401,7 @@ private struct DisplayBlock: View {
                     .dsSection().lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: DS.Space.s)
                 if let shown = spaces.first(where: \.visible) {
-                    Text(L.showing(L.shortName(shown.name))).dsCaption().help(L.workspace(shown.name))
+                    Text(L.showing(L.mediumName(shown.name))).dsCaption().help(L.workspace(shown.name))
                 }
             }
             .frame(height: DS.Height.cardHeader)
@@ -597,17 +597,18 @@ private struct ThisWorkspaceCard: View {
     private func layout(_ workspace: String) -> some View {
         let mode = model.mode(of: workspace) ?? model.defaultMode
         VStack(alignment: .leading, spacing: DS.Space.s) {
-            Text(L.layout).dsSection()
+            Text(mode == .automatic ? L.shape : L.layout).dsSection()
             switch mode {
             case .automatic:
                 let tiling = model.modes?.settings.tiling(for: workspace)
-                HStack(spacing: DS.Space.s) {
+                PillFlow(spacing: DS.Space.s) {
                     ForEach(LayoutSpec.tiling, id: \.self) { id in
                         LayoutThumb(kind: .tiling(id), chosen: tiling == id,
                                     onHover: { hoveredLayout = $0 ? LayoutSpec.tilingTitle(id) : nil }) {
                             state.perform(.windowMode(.applyLayout(id), workspace: workspace))
                         }
                     }
+                    Chip(title: L.configDefault, chosen: tiling == nil) { model.setPreferredTiling(nil, workspace) }
                 }
                 Text(hoveredLayout ?? (tiling == nil ? L.usingConfigShape : L.clickLayoutToArrange)).dsCaption()
             case .onDemand:

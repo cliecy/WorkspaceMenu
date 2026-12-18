@@ -481,6 +481,7 @@ do {
                 try await testModelEdits()
                 try await testFoundation()
                 try await testReviewFixes()
+                try await testUsabilityFixes()
             } catch {
                 fail("Unexpected test error: \(error)")
             }

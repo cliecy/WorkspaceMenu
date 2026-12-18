@@ -6,7 +6,7 @@ import SwiftUI
 struct BehaviourPage: View, SettingsPageInfo {
     @ObservedObject var model: AppModel
     @State private var hoveredMode: WindowMode?
-    @State private var hoveredLayout: String?
+    @State private var hoveredShape: String?
 
     static var title: String { Page.behaviour.title }
     static var symbol: String { Page.behaviour.symbol }
@@ -71,16 +71,15 @@ struct BehaviourPage: View, SettingsPageInfo {
             VStack(alignment: .leading, spacing: DS.Space.s) {
                 let layouts = model.modes?.layouts ?? LayoutSpec.builtIn
                 let chosen = model.modes?.settings.defaultLayout ?? LayoutSpec.builtIn[0].id
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 52), spacing: DS.Space.m)], alignment: .leading,
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 64), spacing: DS.Space.m, alignment: .top)], alignment: .leading,
                           spacing: DS.Space.m) {
                     ForEach(layouts, id: \.id) { layout in
                         LayoutThumb(kind: .spec(layout), chosen: layout.id == chosen, enabled: model.integrated,
-                                    onHover: { hoveredLayout = $0 ? layout.title : nil }) {
+                                    showsTitle: true) {
                             model.setDefaultLayout(layout.id)
                         }
                     }
                 }
-                Text(hoveredLayout ?? layouts.first { $0.id == chosen }?.title ?? "").dsCaption()
                 Text(tr("Workspaces that use Arrange by layout and haven't picked a layout use this one.",
                         "使用按布局排列且没有单独选择布局的工作区都使用此布局。"))
                     .dsCaption().fixedSize(horizontal: false, vertical: true)
@@ -95,9 +94,10 @@ struct BehaviourPage: View, SettingsPageInfo {
         let config = model.config.config
         return DSCard(header: tr("Auto-tile in new workspaces", "新工作区的自动平铺"), badge: .config) {
             VStack(alignment: .leading, spacing: DS.Space.m) {
-                DSPickerRow(title: tr("Shape", "形状")) {
+                DSPickerRow(title: L.shape) {
                     DSSegmented(selection: Binding(get: { config.layout }, set: { model.setAutoTile(layout: $0) }),
-                                options: Self.options(Self.shapes, current: config.layout))
+                                options: Self.options(Self.shapes, current: config.layout),
+                                onHover: { hoveredShape = $0 })
                         .frame(width: 260)
                 }
                 DSPickerRow(title: tr("Direction", "方向")) {
@@ -105,16 +105,26 @@ struct BehaviourPage: View, SettingsPageInfo {
                                 options: Self.options(Self.directions, current: config.orientation))
                         .frame(width: 380)
                 }
-                Text(config.layout == "accordion" ? LayoutSpec.focusSummary
-                     : tr("New windows fill the screen side by side automatically.", "新窗口自动并排铺满屏幕。"))
+                Text(Self.shapeSummary(hoveredShape ?? config.layout))
                     .dsCaption().fixedSize(horizontal: false, vertical: true)
             }
             .settingsDisabled(model.configLockReason)
         }
     }
 
+    /// The §1 shape names: "Side by side" and "Focus" (the direction comes from the row below).
     static var shapes: [(String, String, String)] {
-        [("tiles", tr("Tiles", "平铺"), "rectangle.split.2x1"), ("accordion", tr("Focus", "聚焦"), "rectangle.stack")]
+        [("tiles", tr("Side by side", "并排"), "rectangle.split.2x1"), ("accordion", tr("Focus", "聚焦"), "rectangle.stack")]
+    }
+
+    /// What a shape does, under the segment: the hovered one, else the chosen one.
+    static func shapeSummary(_ shape: String) -> String {
+        switch shape {
+        case "accordion": return LayoutSpec.focusSummary
+        case "tiles":
+            return tr("Each window gets an equal share of the screen, in a row or a column.", "每个窗口按行或列平分屏幕。")
+        default: return tr("Set in your config file as “\(shape)”.", "配置文件中设为“\(shape)”。")
+        }
     }
 
     static var directions: [(String, String, String)] {

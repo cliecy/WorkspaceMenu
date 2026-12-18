@@ -664,7 +664,8 @@ struct WindowRule: Equatable {
         return appId
     }
 
-    static func make(_ action: Action, appId: String, title: String? = nil) -> WindowRule {
+    /// A rule for one app, or with `appId` nil for every app (then it should match a title).
+    static func make(_ action: Action, appId: String?, title: String? = nil) -> WindowRule {
         var rule = WindowRule()
         rule.appId = appId
         let trimmed = title?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -758,7 +759,7 @@ struct WindowRule: Equatable {
                 if entry.key.first == "if" { otherConditions.append(written) } else { otherKeys.append(written) }
             }
         }
-        editable = commandsFound && appId != nil && titlePattern == nil && otherConditions.isEmpty && otherKeys.isEmpty
+        editable = commandsFound && (appId != nil || title != nil) && titlePattern == nil && otherConditions.isEmpty && otherKeys.isEmpty
             && action != nil
     }
 

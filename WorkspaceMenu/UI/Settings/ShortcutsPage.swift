@@ -87,16 +87,47 @@ struct ShortcutsPage: View, SettingsPageInfo {
                     HStack(alignment: .top, spacing: DS.Space.l) {
                         Text(L.workspaceShort(name)).dsBody().frame(width: 120, height: 22, alignment: .leading)
                             .help(L.workspace(name))
-                        KeyRecorder(model: model, key: "workspace.go.\(name)").frame(width: 130, alignment: .leading)
-                            .id("workspace.go.\(name)")
-                        KeyRecorder(model: model, key: "workspace.move.\(name)").frame(width: 130, alignment: .leading)
-                            .id("workspace.move.\(name)")
+                        workspaceKey(name, verb: "workspace", key: "workspace.go.\(name)")
+                        workspaceKey(name, verb: "move-node-to-workspace", key: "workspace.move.\(name)")
                         Spacer(minLength: 0)
                     }
                     .frame(minHeight: DS.Height.row)
                 }
             }
         }
+    }
+
+    /// A workspace action's shortcut: the config file's binding for it, read-only, when the file has one and
+    /// WorkspaceMenu does not; otherwise the recorder.
+    @ViewBuilder
+    private func workspaceKey(_ name: String, verb: String, key: String) -> some View {
+        let fromConfig = Self.configKeys(verb: verb, workspace: name, in: model.config.config.bindings)
+        Group {
+            if !fromConfig.isEmpty, model.hotkeys.shortcuts[key] == nil {
+                VStack(alignment: .leading, spacing: DS.Space.xxs) {
+                    HStack(spacing: DS.Space.xs) {
+                        ForEach(fromConfig, id: \.self) { binding in
+                            KeyHint(Shortcut(aerospace: binding)?.display ?? binding).help(binding)
+                        }
+                        Text(tr("From config file", "来自配置文件")).dsCaption().lineLimit(1)
+                    }
+                    .frame(minHeight: 22)
+                    Button(tr("Edit in config file…", "在配置文件中编辑…")) { model.perform(.openConfigFile) }
+                        .buttonStyle(.plain).font(DS.Font.caption).foregroundStyle(DS.textMuted)
+                }
+                .accessibilityElement(children: .combine)
+            } else {
+                KeyRecorder(model: model, key: key)
+            }
+        }
+        .frame(width: 130, alignment: .leading)
+        .id(key)
+    }
+
+    /// The config's key bindings whose whole value is `<verb> <workspace>`, such as alt-3 = 'workspace 3'.
+    static func configKeys(verb: String, workspace: String, in bindings: [String: [String]]) -> [String] {
+        bindings.filter { $0.value.count == 1 && BindingText.tokens($0.value[0]) == [verb, workspace] }
+            .map(\.key).sorted()
     }
 
     // MARK: From your config file

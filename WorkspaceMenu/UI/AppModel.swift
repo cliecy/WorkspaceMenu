@@ -42,6 +42,10 @@ struct DisplayInfo: Identifiable, Hashable {
     /// The pin choice for this display.
     var choice: MonitorChoice { MonitorChoice(patterns: [pattern], title: name, detail: connected ? "" : L.notConnectedLabel) }
 
+    /// The name where width is tight (sidebar, Inspector caption): "Built-in display" for the built-in one,
+    /// whose long system name otherwise gets cut. The full name goes in the tooltip.
+    var label: String { builtIn ? L.builtInDisplay : name }
+
     /// The glyph the strip, the Panel and the sidebar show for this display.
     var glyph: String { builtIn ? "laptopcomputer" : portrait ? "rectangle.portrait" : "display" }
 }
@@ -74,6 +78,8 @@ struct PinRequest: Identifiable {
 
 enum PinOption: Equatable {
     case addFallback, makeFirst, only, removeAll
+    /// A drop that moves a workspace kept on one connected display to another one.
+    case replace
 }
 
 enum PinOrigin: Equatable {
@@ -316,6 +322,73 @@ final class AppModel: ObservableObject {
     /// The order sentence for a workspace's pins: "Workspace chat opens on LG ULTRAFINE, then Main display."
     func orderSentence(_ workspace: String) -> String {
         L.orderSentence(workspace, names: pinnedPatterns(workspace).map(displayName(forPattern:)))
+    }
+
+    /// The display a pin list prefers but cannot use right now: the first entry, when it names a display that
+    /// is not connected. Nil when the first usable entry is connected (or the list is empty). Keywords that
+    /// cannot match ("secondary" with one display) are skipped, as AeroSpace skips them.
+    nonisolated static func firstChoice(_ patterns: [String], connected: (String) -> Bool) -> String? {
+        for pattern in patterns {
+            if connected(pattern) { return nil }
+            if MonitorChoice.keywords.contains(pattern) { continue }
+            return pattern
+        }
+        return nil
+    }
+
+    /// The not-connected display a workspace prefers, or nil when it is on its first choice.
+    func firstChoice(for workspace: String) -> String? {
+        let screens = screens()
+        return Self.firstChoice(pinnedPatterns(workspace)) { Self.isConnected($0, screens) }
+    }
+
+    /// Whether a pattern names this display (by pattern, or by the name the pattern resolves to).
+    func names(_ display: DisplayInfo, _ pattern: String) -> Bool {
+        pattern == display.pattern || displayName(forPattern: pattern) == display.name
+    }
+
+    /// Workspaces that prefer a display which is not connected: only those whose first choice it is, so a
+    /// workspace pinned to several unplugged displays is listed once.
+    func kept(for display: DisplayInfo) -> [String] {
+        guard !display.connected else { return [] }
+        return config.config.assignments.keys
+            .filter { name in firstChoice(for: name).map { names(display, $0) } ?? false }
+            .sorted(by: WorkspaceConfig.workspaceOrder)
+    }
+
+    /// Whether a running workspace is on a display only because its first choice is not connected.
+    func isFallback(_ workspace: String) -> Bool { firstChoice(for: workspace) != nil }
+
+    /// The sentence under an unplugged display: "1–5 prefer EV3895, then LG ULTRAFINE (2); now on Built-in
+    /// Retina Display." Workspaces with the same order and the same current display share one sentence.
+    func unpluggedNote(for display: DisplayInfo) -> String {
+        let connected = displays.filter(\.connected)
+        var groups: [(names: [String], rest: [String], now: String?, running: Bool)] = []
+        for name in kept(for: display) {
+            let patterns = pinnedPatterns(name)
+            let rest = patterns.dropFirst().map(displayName(forPattern:))
+            let running = isRunning(name)
+            let now = running ? self.display(of: name)?.name
+                : DisplaysPage.effectiveDisplay(patterns, displays: connected)?.name
+            if let index = groups.firstIndex(where: { $0.rest == rest && $0.now == now && $0.running == running }) {
+                groups[index].names.append(name)
+            } else {
+                groups.append(([name], rest, now, running))
+            }
+        }
+        return groups.map {
+            L.preferenceSentence(L.nameList($0.names), first: display.name, then: $0.rest, now: $0.now, running: $0.running)
+        }.joined(separator: " ")
+    }
+
+    /// The tooltip of a workspace that is on a display only as a fallback.
+    func fallbackTooltip(_ workspace: String) -> String {
+        let patterns = pinnedPatterns(workspace)
+        let now = display(of: workspace)?.name
+            ?? DisplaysPage.effectiveDisplay(patterns, displays: displays.filter(\.connected))?.name
+        return L.preferenceSentence(workspace, first: patterns.first.map(displayName(forPattern:)) ?? "",
+                                    then: patterns.dropFirst().map(displayName(forPattern:)), now: now,
+                                    running: isRunning(workspace))
     }
 
     /// Whether a pattern points to a connected display. "main" always does; "secondary" needs two displays.
@@ -592,10 +665,13 @@ final class AppModel: ObservableObject {
     }
 
     /// Pins a workspace to a display, or asks first when the pin would drop or reorder an entry [R3].
-    func requestPin(_ workspace: String, _ choice: MonitorChoice, origin: PinOrigin = .window) {
+    /// `dropped` is true for a drag onto a display: then even a single pin asks whether to replace it or add
+    /// the display as a fallback, since a drop cannot say which the user meant.
+    func requestPin(_ workspace: String, _ choice: MonitorChoice, origin: PinOrigin = .window, dropped: Bool = false) {
         let current = pinnedPatterns(workspace)
         let screens = screens()
-        switch Self.pinDecision(current: current, target: choice.patterns, connected: { Self.isConnected($0, screens) }) {
+        switch Self.pinDecision(current: current, target: choice.patterns, connected: { Self.isConnected($0, screens) },
+                                dropped: dropped) {
         case .nothing:
             break
         case .already:
@@ -630,13 +706,16 @@ final class AppModel: ObservableObject {
 
     /// The §7 rule. Applies at once only for an empty pin, or a single connected pin being replaced; asks
     /// whenever there are two or more entries or any entry points to a display that is not connected.
-    nonisolated static func pinDecision(current: [String], target: [String], connected: (String) -> Bool) -> PinDecision {
+    /// A drop (`dropped`) onto another display with a single connected pin asks Replace / Add as a fallback.
+    nonisolated static func pinDecision(current: [String], target: [String], connected: (String) -> Bool,
+                                        dropped: Bool = false) -> PinDecision {
         let single = current.count == 1 && connected(current[0])
         if target.isEmpty {
             if current.isEmpty { return .nothing }
             return single ? .apply([]) : .ask([.removeAll], defaultIndex: 0)
         }
         if current == target { return .already }
+        if single && dropped { return .ask([.replace, .addFallback], defaultIndex: 0) }
         if current.isEmpty || single { return .apply(target) }
         // Offer only options that change something; adding a fallback that is already there does not.
         let options = [PinOption.addFallback, .makeFirst, .only].filter {
@@ -651,7 +730,7 @@ final class AppModel: ObservableObject {
         switch option {
         case .addFallback: return current + target.filter { !current.contains($0) }
         case .makeFirst: return target + current.filter { !target.contains($0) }
-        case .only: return target
+        case .only, .replace: return target
         case .removeAll: return []
         }
     }
@@ -694,7 +773,7 @@ final class AppModel: ObservableObject {
         var rule = rule
         rule.id = -1
         guard let change = editConfig(path: false, { $0.rules.insert(rule, at: 0) }) else { return }
-        let summary = L.ruleSummary(app: rule.appId.map(appName) ?? "", title: rule.title, action: rule.action)
+        let summary = L.ruleSummary(app: rule.appId.map(appName) ?? L.anyApp, title: rule.title, action: rule.action)
         let post: (Int?) -> Void = { [weak self] applied in
             self?.feedback.post(L.ruleAdded(summary, applied: applied) + change.created, symbol: "checkmark.circle",
                                 kind: .success, undo: change.undo, undoMessage: L.ruleRemovedNote)
@@ -747,8 +826,9 @@ final class AppModel: ObservableObject {
 
     /// Applies a rule to the app's open windows that match it. Calls back with how many windows it changed.
     func applyRuleNow(_ rule: WindowRule, completion: @escaping (Int) -> Void = { _ in }) {
-        guard let appId = rule.appId, let action = rule.action else { return completion(0) }
-        runCommand(["list-windows", "--all", "--app-bundle-id", appId, "--format", "%{window-id}%{tab}%{window-title}"]) {
+        guard let action = rule.action, rule.appId != nil || rule.title != nil else { return completion(0) }
+        let app = rule.appId.map { ["--app-bundle-id", $0] } ?? []
+        runCommand(["list-windows", "--all"] + app + ["--format", "%{window-id}%{tab}%{window-title}"]) {
             [weak self] data in
             let ids = Self.matchingWindows(data.map { String(decoding: $0, as: UTF8.self) } ?? "", title: rule.title)
             self?.run(ids.map { Self.ruleCommand(action, window: $0) }, applied: 0, completion: completion)
