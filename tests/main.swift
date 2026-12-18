@@ -480,6 +480,7 @@ do {
             do {
                 try await testModelEdits()
                 try await testFoundation()
+                try await testReviewFixes()
             } catch {
                 fail("Unexpected test error: \(error)")
             }

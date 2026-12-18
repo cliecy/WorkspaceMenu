@@ -295,6 +295,12 @@ final class MenuController: NSObject, NSApplicationDelegate {
         model.config.client = { [weak self] in self?.subscription?.executableURL ?? self?.engine.client }
         model.config.running = { [weak self] in self?.spaces.map(\.name) ?? [] }
         model.config.reloaded = { [weak self] in self?.refresh() }
+        #if INTEGRATED
+        EngineMessages.report = { [weak self] in
+            self?.model.config.load()
+            self?.feedback.post(L.configReloadFailed, kind: .error, details: .showWindow(.health, select: "config"))
+        }
+        #endif
         feedback.surface = { [weak self] in
             guard let self else { return .none }
             return self.panelVisible ? .panel : self.windowKey ? .window : .none
@@ -317,7 +323,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
         if registered { notify_cancel(token) }
         disconnect()
         model.health.stop()
-        model.config.flush()
+        model.config.flushNow()
         if ready { signal(false) }
         stageManager.update(tiling: nil)
         engine.stop()
@@ -638,13 +644,22 @@ final class MenuController: NSObject, NSApplicationDelegate {
             let suffix = outcome.ok ? L.stageManagerSuffix(before: stageBefore, after: self.stageManager.overriding) : ""
             var text = outcome.message
             var followUps: [(String, () -> Void)] = []
-            if action == .toggleFloating, outcome.toggled == .floated || outcome.toggled == .excluded {
+            var toggledWindow: FocusedWindowInfo?
+            if action == .toggleFloating, outcome.ok {
                 let info = await self.modes.focusedWindowState()
-                self.model.recordFloated(info)
-                followUps = self.model.floatRuleFollowUps(info)
-                if !followUps.isEmpty { text = L.doThisEveryTime }
+                toggledWindow = info
+                if outcome.toggled == .floated || outcome.toggled == .excluded {
+                    self.model.recordFloated(info)
+                    // The question needs its buttons, which only the Panel and the window show.
+                    if self.feedback.surface() != .none {
+                        followUps = self.model.floatRuleFollowUps(info)
+                        if !followUps.isEmpty { text = L.doThisEveryTime }
+                    }
+                }
             }
-            let undo = outcome.ok ? self.undo(for: action, workspace: target, previous: previous) : nil
+            let undo = outcome.ok
+                ? self.undo(for: action, workspace: target, previous: previous, outcome: outcome, window: toggledWindow)
+                : nil
             self.feedback.post(text + suffix, symbol: outcome.symbol, kind: outcome.ok ? .success : .warning,
                                undo: undo, followUps: followUps)
             if action == .toggleFloating { await self.model.refreshFocusedWindowState() }
@@ -652,26 +667,41 @@ final class MenuController: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func undo(for action: ModeAction, workspace: String?, previous: WindowMode?) -> (() -> Void)? {
+    private func undo(for action: ModeAction, workspace: String?, previous: WindowMode?, outcome: WindowModeController.Outcome,
+                      window: FocusedWindowInfo?) -> (() -> Void)? {
         switch action {
         case .setMode, .cycleMode, .toggleAutomaticOnDemand:
             guard let workspace else { return nil }
             return { [weak self] in self?.model.setOverrideLive(previous, workspace) }
         case .applyLayout, .nextLayout, .previousLayout:
-            guard let workspace else { return nil }
+            // Only an action that recorded a step can be undone; otherwise Undo would revert an earlier one.
+            guard let workspace, outcome.recordedUndo else { return nil }
             return { [weak self] in self?.silently(.undoLayout, workspace: workspace) }
         case .toggleFloating:
-            return { [weak self] in self?.silently(.toggleFloating, workspace: nil) }
+            // The engine toggles the focused window, so Undo runs only while that same window is focused.
+            guard let window, let bundleId = window.bundleId, !bundleId.isEmpty else { return nil }
+            return { [weak self] in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    let now = await self.modes.focusedWindowState()
+                    guard now.bundleId == bundleId, now.title == window.title, now.app == window.app else {
+                        self.feedback.post(L.toggledWindowNotFocused, kind: .warning)
+                        return
+                    }
+                    self.silently(.toggleFloating, workspace: nil)
+                }
+            }
         case .undoLayout:
             return nil
         }
     }
 
-    /// Runs an action whose result the Undo message already reports.
+    /// Runs an action whose result the Undo message already reports. A failure is reported instead.
     private func silently(_ action: ModeAction, workspace: String?) {
         Task { @MainActor [weak self] in
             guard let self else { return }
-            _ = await self.modes.trigger(action, workspace: workspace)
+            let outcome = await self.modes.trigger(action, workspace: workspace)
+            if !outcome.ok { self.feedback.post(outcome.message, symbol: outcome.symbol, kind: .warning) }
             if action == .toggleFloating { await self.model.refreshFocusedWindowState() }
             self.refresh()
         }
@@ -827,9 +857,9 @@ final class MenuController: NSObject, NSApplicationDelegate {
             feedback.post(tr("\(selected.title) after a relaunch", "重新启动后使用\(selected.title)"), symbol: "arrow.clockwise",
                           kind: .success, undo: { [weak self] in self?.setNextEngine(previous) })
         case .setDensity(let density):
-            model.density = density
+            model.setDensity(density)
         case .setWidth(let width):
-            model.width = width
+            model.setWidth(width)
         case .windowMode(let action, let workspace):
             runModeAction(action, workspace: workspace)
         case .setDefaultMode(let mode):
@@ -882,7 +912,8 @@ final class MenuController: NSObject, NSApplicationDelegate {
     }
 
     private func reloadConfig() {
-        command(["reload-config"]) { [weak self] result in
+        // --no-gui: the engine reports problems here, never in a window of its own (P1, P4).
+        command(["reload-config", "--no-gui"]) { [weak self] result in
             guard let self else { return }
             self.model.config.load()
             if result == nil {

@@ -96,7 +96,8 @@ final class FeedbackCenter: ObservableObject {
         guard let message = current, let undo = message.undo else { return false }
         clear()
         undo()
-        post(message.undoMessage ?? L.undone, symbol: "arrow.uturn.backward", kind: .info)
+        // An Undo that failed reports why itself; "Undone" would hide it.
+        if current == nil { post(message.undoMessage ?? L.undone, symbol: "arrow.uturn.backward", kind: .info) }
         return true
     }
 

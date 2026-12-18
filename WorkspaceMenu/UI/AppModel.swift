@@ -212,6 +212,7 @@ final class AppModel: ObservableObject {
                 MainActor.assumeIsolated { self?.objectWillChange.send() }
             }.store(in: &observers)
         }
+        config.undoCompletion = { [weak self] result in self?.configSaved(result) }
     }
 
     convenience init() {
@@ -525,10 +526,23 @@ final class AppModel: ObservableObject {
     func removeLayout(_ id: String) {
         guard let modes, let entry = modes.customEntry(id) else { return }
         let title = modes.layout(id)?.title ?? id
+        // Deleting clears the workspaces and the default that used it; Undo puts those back too.
+        let users = modes.usage(of: id)
+        let wasDefault = modes.settings.defaultLayout == id
         do {
             try modes.removeCustomLayout(id)
             feedback.post(tr("Deleted “\(title)”", "已删除“\(title)”"), symbol: "trash", kind: .success,
-                          undo: { [weak self] in try? self?.modes?.addCustomLayout(entry) })
+                          undo: { [weak self] in
+                              guard let modes = self?.modes else { return }
+                              do {
+                                  try modes.addCustomLayout(entry)
+                              } catch {
+                                  self?.feedback.post(error.localizedDescription, kind: .error)
+                                  return
+                              }
+                              for workspace in users { modes.setPreferredLayout(id, for: workspace) }
+                              if wasDefault { modes.setDefaultLayout(id) }
+                          })
         } catch {
             feedback.post(error.localizedDescription, kind: .error)
         }
@@ -543,8 +557,7 @@ final class AppModel: ObservableObject {
         var immediate: Error?
         var returned = false
         let undo = config.change(edit) { [weak self] result in
-            guard case .failure(let error) = result else { return }
-            if returned { self?.saveFailed(error) } else { immediate = error }
+            if case .failure(let error) = result, !returned { immediate = error } else { self?.configSaved(result) }
         }
         returned = true
         if let immediate {
@@ -553,6 +566,17 @@ final class AppModel: ObservableObject {
         }
         let created = creates ? (path ? L.createdSuffix(HealthModel.abbreviated(config.newConfigFile)) : L.createdSettingsFileSuffix) : ""
         return (undo, created)
+    }
+
+    /// Reports a saved change that went wrong: a failed save, or a file the engine would not reload.
+    private func configSaved(_ result: Result<ConfigService.Change, Error>) {
+        switch result {
+        case .failure(let error):
+            saveFailed(error)
+        case .success(let change):
+            guard change.reloadError != nil else { return }
+            feedback.post(L.savedButNotReloaded, kind: .warning, details: .showWindow(.health, select: "config"))
+        }
     }
 
     private func saveFailed(_ error: Error) {
@@ -678,8 +702,15 @@ final class AppModel: ObservableObject {
         if applyNow { applyRuleNow(rule, completion: post) } else { post(nil) }
     }
 
-    func updateRule(_ rule: WindowRule) {
-        guard let index = index(of: rule) else { return }
+    /// Replaces the rule as it was when the form opened. Rule ids are file offsets that change with every
+    /// save, so the original is found by its content; the id only breaks ties between identical rules.
+    func updateRule(original: WindowRule, with rule: WindowRule) {
+        guard let index = Self.ruleIndex(of: original, in: config.config.rules) else {
+            feedback.post(L.ruleChangedMeanwhile, kind: .error)
+            return
+        }
+        var rule = rule
+        rule.id = config.config.rules[index].id
         guard let change = editConfig({ $0.rules[index] = rule }) else { return }
         feedback.post(L.ruleUpdated + change.created, symbol: "checkmark.circle", kind: .success, undo: change.undo)
     }
@@ -700,6 +731,12 @@ final class AppModel: ObservableObject {
         guard let index = index(of: rule) else { return }
         guard let change = editConfig({ $0.rules.remove(at: index) }) else { return }
         feedback.post(L.ruleRemovedNote, symbol: "trash", kind: .success, undo: change.undo)
+    }
+
+    /// The rule with the same content, preferring the one at the same id when several match.
+    nonisolated static func ruleIndex(of rule: WindowRule, in rules: [WindowRule]) -> Int? {
+        let matches = rules.indices.filter { rules[$0].content == rule.content }
+        return matches.first { rules[$0].id == rule.id } ?? matches.first
     }
 
     private func index(of rule: WindowRule) -> Int? {
@@ -798,12 +835,15 @@ final class AppModel: ObservableObject {
     /// Sets the gaps between windows and at screen edges. nil leaves a value as it is.
     func setGap(inner: Int? = nil, outer: Int? = nil) {
         guard inner != nil || outer != nil else { return }
+        // Different values per side or display read as nil. One number replaces them, and Undo could not
+        // write them back, so it is not offered; the backup keeps them.
+        let mixed = (inner != nil && config.config.innerGap == nil) || (outer != nil && config.config.outerGap == nil)
         guard let change = editConfig({ config in
             if let inner { config.innerGap = inner }
             if let outer { config.outerGap = outer }
         }) else { return }
-        feedback.post(L.spacingChanged(inner ?? outer ?? 0) + change.created, symbol: "square.dashed", kind: .success,
-                      undo: change.undo)
+        feedback.post(L.spacingChanged(inner ?? outer ?? 0) + (mixed ? L.mixedGapsReplaced : "") + change.created,
+                      symbol: "square.dashed", kind: .success, undo: mixed ? nil : change.undo)
     }
 
     /// Sets the Auto-tile shape ("tiles" or "accordion") and direction ("auto", "horizontal", "vertical")
@@ -885,9 +925,45 @@ final class AppModel: ObservableObject {
 
     // MARK: Preferences
 
-    func setShowEmpty(_ value: Bool) { showEmpty = value }
-    func setShowModeTag(_ value: Bool) { showModeTag = value }
-    func setNumberClick(_ value: NumberClick) { numberClick = value }
+    func setShowEmpty(_ value: Bool) {
+        setPreference(\.showEmpty, value, L.settingNow(tr("Show empty workspaces", "显示空工作区"), L.onOff(value)))
+    }
+
+    func setShowModeTag(_ value: Bool) {
+        setPreference(\.showModeTag, value, L.settingNow(tr("Show window behaviour", "显示窗口行为标签"), L.onOff(value)))
+    }
+
+    func setNumberClick(_ value: NumberClick) {
+        let title = value == .switchWorkspace ? tr("Switches to it", "切换到该工作区") : tr("Opens the panel", "打开面板")
+        setPreference(\.numberClick, value, L.settingNow(tr("Clicking a number", "点击编号时"), title))
+    }
+
+    func setDensity(_ value: Density) {
+        setPreference(\.density, value, L.settingNow(tr("Menu bar shows", "菜单栏显示"), value.label))
+    }
+
+    func setWidth(_ value: Int) {
+        let title = MenuBarPage.widths.first { $0.0 == value }?.1 ?? "\(value)"
+        setPreference(\.width, value, L.settingNow(tr("Maximum width", "最大宽度"), title))
+    }
+
+    /// Changes one stored preference and reports it in one line with Undo (P3).
+    private func setPreference<T: Equatable>(_ path: ReferenceWritableKeyPath<AppModel, T>, _ value: T, _ summary: String) {
+        let previous = self[keyPath: path]
+        guard previous != value else { return }
+        self[keyPath: path] = value
+        feedback.post(summary, symbol: "slider.horizontal.3", kind: .success,
+                      undo: { [weak self] in self?[keyPath: path] = previous })
+    }
+
+    /// Changes an on/off preference that views read with @AppStorage, and reports it with Undo.
+    func setFlag(_ key: String, _ value: Bool, default fallback: Bool, title: String) {
+        let previous = defaults.object(forKey: key) as? Bool ?? fallback
+        guard previous != value else { return }
+        defaults.set(value, forKey: key)
+        feedback.post(L.settingNow(title, L.onOff(value)), symbol: "slider.horizontal.3", kind: .success,
+                      undo: { [weak self] in self?.defaults.set(previous, forKey: key) })
+    }
     func setOnboarded(_ value: Bool) { onboarded = value }
 
     // MARK: Health

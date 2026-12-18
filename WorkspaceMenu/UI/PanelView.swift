@@ -348,6 +348,10 @@ private struct AttentionSection: View {
 
     private func fix(_ check: HealthCheck) -> (String, () -> Void)? {
         guard let fix = check.fix, let action = model.action(for: fix) else { return nil }
+        // Editing karabiner.json needs the Health row's inline confirmation, so it is never run from here.
+        if case .enableDevice = fix {
+            return (check.fixTitle ?? L.go, { state.perform(.showWindow(.health, select: check.id)) })
+        }
         return (check.fixTitle ?? L.go, { state.perform(action) })
     }
 }

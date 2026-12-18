@@ -85,6 +85,13 @@ struct WorkspacesPage: View {
         ForEach(displays.filter { !$0.connected } + unplugged) { display in
             UnpluggedCard(model: model, state: state, display: display)
         }
+        if displayId == nil {
+            let names = Self.notRunning(known: model.knownWorkspaces, running: model.spaces.map(\.name),
+                                        shownElsewhere: unplugged.flatMap { display in
+                                            model.config.config.assignments.filter { $0.value.contains(display.pattern) }.keys
+                                        })
+            if !names.isEmpty { NotRunningCard(model: model, state: state, names: names) }
+        }
         if state.dragging != nil {
             AnyDisplayZone()
                 .anyDisplayDropTarget(model: model)
@@ -109,6 +116,13 @@ struct WorkspacesPage: View {
                 }
             }
         }
+    }
+
+    /// Workspaces with saved settings or config entries that are not running and no unplugged card shows,
+    /// so their Inspector stays reachable.
+    static func notRunning(known: [String], running: [String], shownElsewhere: [String]) -> [String] {
+        let hidden = Set(running).union(shownElsewhere)
+        return known.filter { !hidden.contains($0) }
     }
 
     static var grid: [GridItem] {
@@ -257,6 +271,31 @@ private struct UnpluggedCard: View {
         .workspaceDropTarget(model: model, choice: display.choice, name: display.name)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(L.notConnected(display.name))
+    }
+}
+
+/// Workspaces that are not running but have saved settings. Selecting one opens its Inspector.
+private struct NotRunningCard: View {
+    @ObservedObject var model: AppModel
+    @ObservedObject var state: WindowState
+    let names: [String]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: DS.Space.m) {
+            Text(L.notRunning).dsSection().frame(height: DS.Height.cardHeader)
+            Text(L.notRunningCardCaption).dsCaption().fixedSize(horizontal: false, vertical: true)
+            PillFlow(spacing: DS.Space.xs) {
+                ForEach(names, id: \.self) { name in
+                    EmptyPill(model: model, state: state, name: name)
+                }
+            }
+        }
+        .padding(DS.Space.l)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous)
+            .strokeBorder(DS.divider, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(L.notRunning)
     }
 }
 

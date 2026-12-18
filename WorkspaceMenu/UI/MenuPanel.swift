@@ -39,10 +39,13 @@ final class PanelState: ObservableObject {
 
     func shown() { showing += 1 }
 
-    /// Whether an action takes the user somewhere else, so the Panel closes first.
-    static func leavesPanel(_ action: AppAction) -> Bool {
+    /// Whether an action takes the user somewhere else, so the Panel closes first. Without a config file,
+    /// opening or revealing it only offers to create one, so the Panel stays to show that offer.
+    static func leavesPanel(_ action: AppAction, configExists: Bool = true) -> Bool {
         switch action {
-        case .showWindow, .editRule, .quit, .openConfigFile, .revealConfigFile, .openAccessibilitySettings,
+        case .openConfigFile, .revealConfigFile:
+            return configExists
+        case .showWindow, .editRule, .quit, .openAccessibilitySettings,
              .openDisplaysSettings, .launchAeroSpace, .openURL, .relaunch:
             return true
         default:
@@ -122,7 +125,7 @@ final class MenuPanelController: NSObject {
         state.resize = { [weak self] height in self?.resize(to: height) }
         state.perform = { [weak self] action in
             guard let self else { return }
-            if PanelState.leavesPanel(action) { self.hide() }
+            if PanelState.leavesPanel(action, configExists: self.model.config.configFile != nil) { self.hide() }
             self.model.perform(action)
         }
         state.hide = { [weak self] in self?.hide() }

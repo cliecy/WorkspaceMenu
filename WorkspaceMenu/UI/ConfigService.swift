@@ -44,6 +44,8 @@ final class ConfigService: ObservableObject {
     var running: () -> [String] = { [] }
     /// Called after the engine reloaded the config.
     var reloaded: () -> Void = {}
+    /// Reports how an Undo returned by change() went, so a failed Undo is never shown as done.
+    var undoCompletion: (Result<Change, Error>) -> Void = { _ in }
 
     // Injectable for tests.
     var environment = ProcessInfo.processInfo.environment
@@ -117,18 +119,34 @@ final class ConfigService: ObservableObject {
         }
     }
 
-    /// Reads the file now, without asking the engine. Used before a change and by tests.
+    /// Reads the file now, without asking the engine. Used before a change and by tests. A file already
+    /// known, such as one the engine reported for --config-path, is read again; the lookup runs only when
+    /// there is none.
     func loadNow() {
-        loaded(Self.read(cli: nil, environment: environment, home: home))
+        if let file = knownFile, FileManager.default.fileExists(atPath: file.path) {
+            loaded(Self.read(url: file))
+        } else {
+            loaded(Self.read(cli: nil, environment: environment, home: home))
+        }
+    }
+
+    /// The file in use or being repaired; nil while it is missing, ambiguous or not read yet.
+    private var knownFile: URL? {
+        switch state {
+        case .ready(let url), .broken(let url, _): return url
+        case .loading, .missing, .duplicate: return nil
+        }
     }
 
     private func loaded(_ result: ReadResult) {
+        let previous = loaded
         state = result.state
         source = result.text
         loaded = result.config
         modified = result.modified
         changedOutside = false
-        config = result.config
+        // Edits still being saved stay on top of what was read; they are saved onto the new file.
+        config = pending.isEmpty && !saving ? result.config : result.config.merging(previous, config)
         refreshBackups()
         refreshMonitors()
     }
@@ -157,6 +175,11 @@ final class ConfigService: ObservableObject {
             }
         }
         guard let url else { return ReadResult(state: .missing) }
+        return read(url: url)
+    }
+
+    /// Reads one config file.
+    nonisolated static func read(url: URL) -> ReadResult {
         let modified = modificationDate(url)
         do {
             let text = try String(contentsOf: url, encoding: .utf8)
@@ -269,7 +292,9 @@ final class ConfigService: ObservableObject {
         pending.append(Pending(created: created, completion: completion))
         refreshMonitors()
         schedule()
-        return { [weak self] in self?.change { $0 = $0.merging(after, before) } }
+        return { [weak self] in
+            self?.change({ $0 = $0.merging(after, before) }, completion: { self?.undoCompletion($0) })
+        }
     }
 
     /// Saves pending edits now instead of after the pause.
@@ -277,6 +302,26 @@ final class ConfigService: ObservableObject {
         timer?.cancel()
         timer = nil
         save(replayed: false)
+    }
+
+    /// Saves pending edits before the app quits: waits for a save already running, then writes the rest
+    /// and has the engine reload it, all before returning.
+    func flushNow() {
+        timer?.cancel()
+        timer = nil
+        work.sync {}
+        guard !pending.isEmpty, let file = knownFile, case .ready = state else { return }
+        let fresh = Self.read(url: file)
+        guard case .ready = fresh.state else { return }
+        // A save that finished meanwhile is already in the file; replaying it there changes nothing.
+        let target = fresh.config.merging(loaded, config)
+        let (store, cli) = (makeStore(file), client())
+        pending = []
+        work.sync {
+            if let saved = try? store.save(original: fresh.text, from: fresh.config, to: target), saved.written, let cli {
+                _ = ConfigStore.run(cli, ["reload-config", "--no-gui"])
+            }
+        }
     }
 
     private func schedule() {

@@ -536,7 +536,9 @@ private struct ContentHeader: View {
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: DS.Space.m)
             if case .workspaces = model.page {
-                ChipToggle(title: L.showEmpty, isOn: $showEmpty)
+                ChipToggle(title: L.showEmpty, isOn: Binding(get: { showEmpty }, set: {
+                    model.setFlag(WorkspacesPage.showEmptyKey, $0, default: false, title: L.showEmpty)
+                }))
                 DSIconButton(symbol: "sidebar.right",
                              help: (inspectorShown ? tr("Hide inspector", "隐藏检查器") : tr("Show inspector", "显示检查器")) + " (⌥⌘I)") {
                     withDSAnimation(DS.Motion.reveal) {

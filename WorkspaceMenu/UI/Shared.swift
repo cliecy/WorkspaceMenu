@@ -18,9 +18,3 @@ enum Density: String, CaseIterable {
         }
     }
 }
-
-/// The legacy menu's action type is gone; surfaces use AppAction. This empty stand-in exists only because
-/// Modes.swift (owned by another unit) still extends it, and is removed together with that extension.
-enum MenuAction {
-    case windowMode(ModeAction, workspace: String?)
-}

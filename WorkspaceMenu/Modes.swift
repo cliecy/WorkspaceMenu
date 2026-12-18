@@ -631,6 +631,8 @@ final class WindowModeController {
         var symbol: String
         /// What a toggleFloating action did, so the UI can offer a rule after .floated or .excluded.
         var toggled: FloatingToggle? = nil
+        /// The action added a step that undoLayout can revert.
+        var recordedUndo = false
     }
 
     enum UndoEntry: Equatable {
@@ -657,6 +659,8 @@ final class WindowModeController {
     /// Shows the result of an action that did not come from WorkspaceMenu's own UI, such as a CLI binding.
     var announce: (Outcome) -> Void = { _ in }
     private var undo: [String: [UndoEntry]] = [:]
+    /// Counts every undo step ever recorded, so a caller can tell whether an action added one.
+    private var undoSteps = 0
     static let undoDepth = 20
 
     init(defaults: UserDefaults = .standard, layoutsFile: URL? = nil) {
@@ -899,6 +903,7 @@ final class WindowModeController {
         }
         var symbol = action.symbol
         var toggled: FloatingToggle?
+        let steps = undoSteps
         let result = await engine.session(hotkey: hotkey) {
             let outcome = await self.execute(action, workspace: workspace ?? engine.focusedWorkspace())
             symbol = outcome.symbol
@@ -909,7 +914,8 @@ final class WindowModeController {
             return Outcome(ok: false, message: tr("Tiling is paused or still starting.", "平铺已暂停或仍在启动。"),
                            symbol: "pause.circle")
         }
-        return Outcome(ok: result.ok, message: result.message, symbol: symbol, toggled: toggled)
+        return Outcome(ok: result.ok, message: result.message, symbol: symbol, toggled: toggled,
+                       recordedUndo: undoSteps != steps)
     }
 
     /// Entry point for the `window-mode` and `arrange` CLI commands, which already run in a session.
@@ -1151,17 +1157,8 @@ final class WindowModeController {
     private func push(_ entry: UndoEntry, _ workspace: String) {
         var stack = undo[workspace] ?? []
         stack.append(entry)
+        undoSteps += 1
         if stack.count > Self.undoDepth { stack.removeFirst(stack.count - Self.undoDepth) }
         undo[workspace] = stack
-    }
-}
-
-// The legacy menu (Menu.swift) still reads this. It goes when the integration unit replaces MenuAction
-// with AppAction, which carries its own modeKey.
-extension MenuAction {
-    /// The shortcut key of a bindable window mode action, if any.
-    var modeKey: String? {
-        if case .windowMode(let action, _) = self, ModeAction.bindable.contains(action) { return action.key }
-        return nil
     }
 }

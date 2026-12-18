@@ -134,7 +134,9 @@ struct GeneralPage: View, SettingsPageInfo {
             DSCard(header: tr("Heads-up", "提示")) {
                 DSToggleRow(title: tr("Show a heads-up for shortcut actions", "使用快捷键时显示提示"),
                             caption: tr("Errors always show.", "错误信息始终显示。"),
-                            isOn: $hud)
+                            isOn: Binding(get: { hud }, set: {
+                                model.setFlag(FeedbackCenter.hudKey, $0, default: true, title: tr("Heads-up", "提示"))
+                            }))
             }
             aboutCard
         }
@@ -157,11 +159,12 @@ struct GeneralPage: View, SettingsPageInfo {
                 DSSegmented(selection: Binding(get: { model.nextEngine }, set: { engine in
                     guard engine != model.nextEngine, !(externalRunning && engine == .integrated) else { return }
                     model.perform(.setEngine(engine))
-                }), options: EngineMode.allCases.map { ($0, $0.title, $0 == .integrated ? "square.grid.2x2" : "app.badge") })
+                }), options: EngineMode.allCases.map { ($0, $0.title, $0 == .integrated ? "square.grid.2x2" : "app.badge") },
+                disabled: externalRunning ? [.integrated: Self.externalSentence] : [:])
                 .frame(maxWidth: 420)
-                .settingsDisabled(externalRunning ? Self.externalSentence : nil)
                 Text(Self.caption(model.nextEngine)).dsCaption().fixedSize(horizontal: false, vertical: true)
-                if model.nextEngine != model.engine {
+                // Built-in tiling can't start while AeroSpace runs, so a relaunch would not bring it.
+                if model.nextEngine != model.engine, !(externalRunning && model.nextEngine == .integrated) {
                     DSBanner(status: .info, title: tr("Takes effect after a relaunch", "重新启动后生效"),
                              caption: tr("Now: \(model.engine.title)", "当前：\(model.engine.title)"),
                              primary: (tr("Relaunch now", "立即重新启动"), { EngineSession.relaunch() }))

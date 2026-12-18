@@ -2,6 +2,7 @@ import AppKit
 import Darwin
 #if INTEGRATED
 import AppBundle
+import Combine
 import SwiftUI
 #endif
 
@@ -179,16 +180,33 @@ enum WorkspaceMenuEntry {
 
 struct WorkspaceMenuApp: App {
     @NSApplicationDelegateAdaptor(MenuController.self) private var menu
-    @StateObject private var messages = MessageModel.shared
-    @Environment(\.openWindow) private var openWindow
+
+    init() { EngineMessages.start() }
 
     var body: some Scene {
-        // AppKit owns the sole status item. Keep the config error window secondary.
+        // AppKit owns the sole status item. The engine's own config message window is never opened (P1, P4).
         MenuBarExtra("WorkspaceMenu", isInserted: .constant(false)) { EmptyView() }
-        getMessageWindow(messageModel: messages)
-            .onChangeCompat(of: messages.message) { message in
-                if message != nil { openWindow(id: messageWindowId) }
+    }
+}
+
+/// Config problems the engine reports, for example from a `reload-config` binding in the user's config, go to
+/// the one feedback line with Details on Health › config instead of a window of their own.
+@MainActor
+enum EngineMessages {
+    static var report: () -> Void = {}
+    private static var subscription: AnyCancellable?
+
+    static func start() {
+        guard subscription == nil else { return }
+        subscription = MessageModel.shared.$message.sink { message in
+            guard message != nil else { return }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    MessageModel.shared.message = nil
+                    report()
+                }
             }
+        }
     }
 }
 #endif

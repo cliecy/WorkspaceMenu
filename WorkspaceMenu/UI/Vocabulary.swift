@@ -91,6 +91,9 @@ enum L {
     static var doThisEveryTime: String {
         tr("Window no longer arranged. Do this every time?", "窗口不再参与排列。以后都这样？")
     }
+    static var toggledWindowNotFocused: String {
+        tr("Focus that window again to undo", "请先重新聚焦那个窗口再撤销")
+    }
     static var wantTilingBack: String { tr("Want tiling back? Pick Auto above.", "想恢复平铺？请在上方选择“自动”。") }
 
     // MARK: Layouts
@@ -117,6 +120,11 @@ enum L {
     static var secondaryCaption: String { tr("Any display except the main one", "除主显示器外的任一显示器") }
     static var builtInDisplay: String { tr("Built-in display", "内建显示器") }
     static func notConnected(_ name: String) -> String { tr("\(name) (not connected)", "\(name)（未连接）") }
+    static var notRunning: String { tr("Not running", "未运行") }
+    static var notRunningCardCaption: String {
+        tr("These workspaces have their own settings but aren't open. Select one to see or reset them.",
+           "这些工作区有自己的设置，但目前没有打开。选中一个即可查看或重置。")
+    }
     static var notConnectedLabel: String { tr("Not connected", "未连接") }
     static var severalInOrder: String { tr("Several, in order…", "按顺序尝试多个…") }
     static var tryInOrder: String { tr("Try in order", "依次尝试") }
@@ -467,6 +475,10 @@ enum L {
 
     static var ruleRemovedNote: String { tr("Rule removed; open windows stay as they are", "已移除规则，已打开的窗口保持不变") }
     static var ruleUpdated: String { tr("Rule updated", "已更新规则") }
+    static var ruleChangedMeanwhile: String {
+        tr("This rule changed or was removed meanwhile, so the edit was not saved",
+           "此规则已被修改或移除，未保存这次编辑")
+    }
     static var ruleMoved: String { tr("Rule moved", "已移动规则") }
     static var ruleRemoved: String { tr("Rule removed", "已移除规则") }
 
@@ -503,6 +515,15 @@ enum L {
             : tr("AeroSpace didn't respond", "AeroSpace 没有响应")
     }
     static var undone: String { tr("Undone", "已撤销") }
+    /// "Show empty workspaces: On".
+    static func settingNow(_ setting: String, _ value: String) -> String { tr("\(setting): \(value)", "\(setting)：\(value)") }
+    static func onOff(_ on: Bool) -> String { on ? tr("On", "开") : tr("Off", "关") }
+    static var savedButNotReloaded: String {
+        tr("Saved, but the tiling engine didn't load the change", "已保存，但平铺引擎未载入此更改")
+    }
+    static var mixedGapsReplaced: String {
+        tr(" · replaced the different values per side (a backup has them)", " · 已替换各边不同的数值（备份中保留原值）")
+    }
     static var connected: String { tr("Connected", "已连接") }
     static var permissionGranted: String { tr("Permission granted. Tiling is on.", "已授权，平铺已开启。") }
     static var shortcutSaved: String { tr("Shortcut saved", "已保存快捷键") }

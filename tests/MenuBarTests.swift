@@ -178,7 +178,9 @@ private func testPanelBody() {
                  && PanelState.leavesPanel(.editRule(RuleDraft(appId: "a", appName: "A", title: nil, action: .float))),
                  "Opening the window or quitting closes the Panel")
     checkMenuBar(!PanelState.leavesPanel(.select("2")) && !PanelState.leavesPanel(.reload)
-                 && !PanelState.leavesPanel(.windowMode(.nextLayout, workspace: nil)),
+                 && !PanelState.leavesPanel(.windowMode(.nextLayout, workspace: nil))
+                 && PanelState.leavesPanel(.openConfigFile) && !PanelState.leavesPanel(.openConfigFile, configExists: false)
+                 && !PanelState.leavesPanel(.revealConfigFile, configExists: false),
                  "Switching and arranging keep the Panel open")
 }
 

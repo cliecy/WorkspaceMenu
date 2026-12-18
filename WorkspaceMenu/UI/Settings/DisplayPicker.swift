@@ -168,7 +168,7 @@ struct PatternFields: View {
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Space.xs) {
             ForEach(texts.indices, id: \.self) { index in
-                TextField(index < patterns.count ? "" : tr("Add a pattern", "添加匹配文字"), text: binding(index))
+                TextField(index < patterns.count ? "" : tr("Add match text", "添加匹配文字"), text: binding(index))
                     .textFieldStyle(.roundedBorder)
                     .font(DS.Font.mono)
                     .onSubmit(commit)

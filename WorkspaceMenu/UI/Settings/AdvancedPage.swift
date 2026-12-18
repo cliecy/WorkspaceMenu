@@ -5,7 +5,7 @@ import SwiftUI
 /// integrations and debugging.
 struct AdvancedPage: View, SettingsPageInfo {
     @ObservedObject var model: AppModel
-    @AppStorage("workspaceMenu.debugStatusFile") private var debugStatusFile = false
+    @AppStorage(MenuBarStripHost.debugStatusKey) private var debugStatusFile = false
 
     static var title: String { Page.advanced.title }
     static var symbol: String { Page.advanced.symbol }
@@ -25,7 +25,10 @@ struct AdvancedPage: View, SettingsPageInfo {
             integrationsCard
             DSCard(header: tr("Debug", "调试")) {
                 DSToggleRow(title: tr("Write a status file for debugging", "写入调试状态文件"),
-                            caption: HealthModel.abbreviated(Self.statusFile), isOn: $debugStatusFile)
+                            caption: HealthModel.abbreviated(Self.statusFile), isOn: Binding(get: { debugStatusFile }, set: {
+                                model.setFlag(MenuBarStripHost.debugStatusKey, $0, default: false,
+                                              title: tr("Write a status file for debugging", "写入调试状态文件"))
+                            }))
             }
         }
         .onAppear { model.config.reloadIfChangedOnDisk() }

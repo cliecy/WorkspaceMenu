@@ -393,12 +393,16 @@ struct DSSegmented<T: Hashable>: View {
     /// (value, title, SF Symbol name or "").
     let options: [(T, String, String)]
     var onHover: ((T?) -> Void)?
+    /// Options that can't be chosen right now, with the reason shown as their tooltip.
+    var disabled: [T: String] = [:]
     @FocusState private var focused: Bool
 
-    init(selection: Binding<T>, options: [(T, String, String)], onHover: ((T?) -> Void)? = nil) {
+    init(selection: Binding<T>, options: [(T, String, String)], onHover: ((T?) -> Void)? = nil,
+         disabled: [T: String] = [:]) {
         _selection = selection
         self.options = options
         self.onHover = onHover
+        self.disabled = disabled
     }
 
     var body: some View {
@@ -424,8 +428,10 @@ struct DSSegmented<T: Hashable>: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .disabled(disabled[value] != nil)
+                .opacity(disabled[value] != nil && !chosen ? 0.5 : 1)
                 .onHover { inside in onHover?(inside ? value : nil) }
-                .help(title)
+                .help(disabled[value] ?? title)
                 .accessibilityLabel(title)
                 .accessibilityAddTraits(chosen ? .isSelected : [])
             }
@@ -445,7 +451,7 @@ struct DSSegmented<T: Hashable>: View {
     private func step(_ delta: Int) -> KeyPress.Result {
         guard let index = options.firstIndex(where: { $0.0 == selection }) else { return .ignored }
         let next = index + delta
-        guard options.indices.contains(next) else { return .handled }
+        guard options.indices.contains(next), disabled[options[next].0] == nil else { return .handled }
         selection = options[next].0
         return .handled
     }

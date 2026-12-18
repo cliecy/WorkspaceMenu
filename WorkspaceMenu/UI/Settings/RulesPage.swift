@@ -330,7 +330,7 @@ private struct RuleFormCard: View {
         if form.editing == nil {
             model.addRule(rule, applyNow: form.applyNow)
         } else {
-            model.updateRule(rule)
+            if let original = form.editing { model.updateRule(original: original, with: rule) }
             if form.applyNow { model.applyRuleNow(rule) }
         }
         close()
