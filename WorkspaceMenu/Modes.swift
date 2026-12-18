@@ -279,17 +279,18 @@ enum LayoutMath {
             windows.removeFirst()
             free.removeFirst()
         }
-        // Assign slots with the smallest total squared distance between window and slot centres and sizes. The
-        // cost is strictly convex, so windows in a row keep their order, and a window already in a slot
-        // stays there: applying the current layout again changes nothing. Ties follow reading order.
+        // Assign slots with the smallest total squared distance between window and slot top-left corners.
+        // macOS always honours a window's position but may refuse a size below the app's minimum, so the
+        // corner is where an arranged window really is. The cost is strictly convex, so windows in a row
+        // keep their order, and a window already in a slot stays there: applying the current layout again
+        // changes nothing. A small size term separates slots that share a corner; ties follow reading order.
         let cost = windows.enumerated().map { w, window in
             free.enumerated().map { s, slot -> Double in
-                // Size counts too, so slots that share a centre (a custom layout may nest them) stay apart.
-                let dx = Double(window.frame.midX - targets[slot].midX)
-                let dy = Double(window.frame.midY - targets[slot].midY)
+                let dx = Double(window.frame.minX - targets[slot].minX)
+                let dy = Double(window.frame.minY - targets[slot].minY)
                 let dw = Double(window.frame.width - targets[slot].width)
                 let dh = Double(window.frame.height - targets[slot].height)
-                return dx * dx + dy * dy + dw * dw + dh * dh + 1e-3 * Double((w - s) * (w - s))
+                return dx * dx + dy * dy + 1e-2 * (dw * dw + dh * dh) + 1e-3 * Double((w - s) * (w - s))
             }
         }
         for (w, s) in assignment(cost).enumerated() { result[windows[w].id] = targets[free[s]] }
@@ -874,17 +875,53 @@ final class WindowModeController {
         settings.update(workspace) { $0.layout = stored }
         settings.save(defaults)
         changed()
-        let frames = LayoutMath.frames(spec, windows: state.windows, bounds: state.bounds, gapX: state.gapX, gapY: state.gapY)
         let before = Dictionary(uniqueKeysWithValues: state.windows.map { ($0.id, $0.frame) })
-        let moves = frames.contains { id, frame in
-            guard let old = before[id] else { return false }
-            return abs(old.minX - frame.minX) > 1 || abs(old.minY - frame.minY) > 1 ||
-                abs(old.width - frame.width) > 1 || abs(old.height - frame.height) > 1
+        let key = ArrangementKey(layout: spec.id, windows: Set(before.keys), bounds: state.bounds,
+                                 gapX: state.gapX, gapY: state.gapY)
+        // Applying the same layout to the same windows again keeps every window in its slot. Apps may refuse
+        // a size or macOS may push a window back on screen, so the frames that actually resulted can differ
+        // from the slots, and fresh matching would shuffle windows.
+        let last = arranged[workspace].flatMap { $0.key == key ? $0 : nil }
+        if let last, Self.same(before, last.result) {
+            return Outcome(ok: true, message: spec.title, symbol: spec.symbol) // Already arranged; nothing moves
         }
+        let frames = last?.targets
+            ?? LayoutMath.frames(spec, windows: state.windows, bounds: state.bounds, gapX: state.gapX, gapY: state.gapY)
         // Undo restores the frames and the layout name; an arrangement that moves nothing adds no step.
-        if moves || previous != settings.workspaces[workspace]?.layout { push(.frames(before, layout: previous), workspace) }
+        if !Self.same(before, frames) || previous != settings.workspaces[workspace]?.layout {
+            push(.frames(before, layout: previous), workspace)
+        }
         engine?.setFrames(frames, workspace: workspace)
+        // Reads queue behind the frame changes on each app's accessibility thread, so this sees the result.
+        let result = await engine?.workspace(workspace).map { Dictionary(uniqueKeysWithValues: $0.windows.map { ($0.id, $0.frame) }) }
+        arranged[workspace] = Arrangement(key: key, targets: frames, result: result ?? frames)
         return Outcome(ok: true, message: spec.title, symbol: spec.symbol)
+    }
+
+    private struct ArrangementKey: Equatable {
+        var layout: String
+        var windows: Set<UInt64>
+        var bounds: CGRect
+        var gapX: CGFloat
+        var gapY: CGFloat
+    }
+
+    private struct Arrangement {
+        var key: ArrangementKey
+        var targets: [UInt64: CGRect]
+        var result: [UInt64: CGRect]
+    }
+
+    /// The last arrangement per workspace, so the same layout reapplied keeps windows in their slots.
+    private var arranged: [String: Arrangement] = [:]
+
+    /// Same windows within a point of the same frames.
+    private static func same(_ a: [UInt64: CGRect], _ b: [UInt64: CGRect]) -> Bool {
+        a.count == b.count && a.allSatisfy { id, frame in
+            guard let other = b[id] else { return false }
+            return abs(frame.minX - other.minX) <= 1 && abs(frame.minY - other.minY) <= 1 &&
+                abs(frame.width - other.width) <= 1 && abs(frame.height - other.height) <= 1
+        }
     }
 
     private func undoLast(_ workspace: String) async -> Outcome {

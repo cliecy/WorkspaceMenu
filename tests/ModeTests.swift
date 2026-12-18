@@ -12,6 +12,8 @@ final class FakeEngine: WindowEngine {
     var paused = false
     var sessions = 0
     var toggle: FloatingToggle = .floated
+    /// Like an app with a minimum width: wider than requested, and pushed back inside x 0...1200.
+    var minWidth: CGFloat = 0
 
     func install(default mode: WindowMode, workspaces: [String: WindowMode], tiling: [String: String]) {
         installed = (mode, workspaces)
@@ -28,7 +30,11 @@ final class FakeEngine: WindowEngine {
         guard var space = spaces[workspace] else { return 0 }
         var moved = 0
         space.windows = space.windows.map { window in
-            guard let frame = frames[window.id] else { return window }
+            guard var frame = frames[window.id] else { return window }
+            if frame.width < minWidth {
+                frame.size.width = minWidth
+                if frame.maxX > 1200 { frame.origin.x = 0 }
+            }
             moved += 1
             return LayoutWindow(id: window.id, frame: frame, focused: window.focused)
         }
@@ -107,6 +113,14 @@ private func testLayoutMath() {
                 let placed = (0..<n).map { LayoutWindow(id: UInt64($0 + 1), frame: first[UInt64($0 + 1)]!, focused: $0 == focus) }
                 let second = LayoutMath.frames(kind, windows: placed, bounds: bounds, gapX: 8, gapY: 8)
                 checkModes(first == second, "\(kind.id) is stable when repeated with \(n) windows")
+                // Apps may refuse sizes below their minimum; the window keeps its position but stays larger.
+                let clamped = (0..<n).map { i -> LayoutWindow in
+                    let frame = first[UInt64(i + 1)]!
+                    return LayoutWindow(id: UInt64(i + 1), frame: CGRect(origin: frame.origin, size: CGSize(
+                        width: max(frame.width, 581), height: max(frame.height, 300))), focused: i == focus)
+                }
+                let third = LayoutMath.frames(kind, windows: clamped, bounds: bounds, gapX: 8, gapY: 8)
+                checkModes(first == third, "\(kind.id) is stable for \(n) windows that keep a minimum size")
             }
         }
     }
@@ -336,6 +350,24 @@ private func testControllerRules() async {
     checkModes(await modes.trigger(.undoLayout).ok && engine.spaces["1"]!.windows == windows,
                "Undo skips the tiling step and restores frames")
     checkModes(engine.spaces["1"]?.rootLayout == "v_tiles", "The skipped tiling step changes nothing")
+
+    // Reapplying a layout keeps windows in their slots even when apps refuse the size.
+    let crowd = (1...6).map { LayoutWindow(id: UInt64(100 + $0), frame: CGRect(x: $0 * 150, y: 60, width: 200, height: 200), focused: $0 == 1) }
+    engine.spaces["7"] = EngineWorkspace(name: "7", bounds: bounds, gapX: 0, gapY: 0, windows: crowd, rootLayout: "h_tiles")
+    engine.minWidth = 500
+    modes.setOverride(.onDemand, for: "7")
+    _ = await modes.trigger(.applyLayout("columns"), workspace: "7")
+    let firstPass = engine.spaces["7"]!.windows
+    let applied = engine.applied.count
+    _ = await modes.trigger(.applyLayout("columns"), workspace: "7")
+    checkModes(engine.applied.count == applied && engine.spaces["7"]!.windows == firstPass,
+               "An arranged workspace is left alone when the same layout is applied again")
+    var moved = firstPass
+    moved[2] = LayoutWindow(id: moved[2].id, frame: CGRect(x: 900, y: 400, width: 500, height: 200), focused: false)
+    engine.spaces["7"]!.windows = moved
+    _ = await modes.trigger(.applyLayout("columns"), workspace: "7")
+    checkModes(engine.spaces["7"]!.windows == firstPass, "A moved window returns to its own slot")
+    engine.minWidth = 0
 
     // Undoing a tiling step restores the earlier preference, including none.
     modes.setDefault(.automatic)

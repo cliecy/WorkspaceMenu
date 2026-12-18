@@ -39,7 +39,7 @@ In **On-Demand Tiling**, layouts arrange the floating windows of the workspace o
 
 Columns · Rows · Grid · Main and stack · Centered main · Maximize all · Cascade, plus your custom layouts.
 
-Each window goes to the slot nearest to it (the smallest total movement), so windows keep their left-to-right order and applying the same layout again moves nothing. **Main and stack** and **Centered main** put the focused window in the main slot. Dialogs and windows you kept out of layouts are not moved. **Cycle Next / Previous Layout** applies the next preset and remembers it for the workspace; on an empty workspace it does nothing. **Undo Last Layout** restores the frames from before the last arrangement, up to 20 steps per workspace. An arrangement that moves nothing adds no step. Steps from another mode are skipped, and switching a workspace's mode clears its history.
+Each window goes to the slot nearest to it (the smallest total movement), so windows keep their left-to-right order. Applying the same layout again to the same windows keeps each window in its slot: nothing moves if the windows are where the layout left them, and a window you moved returns to its own slot. Some apps refuse sizes below their minimum (Finder will not go narrower than about 580 points), so with many windows some slots overlap or reach past the screen edge, where macOS pushes the window back. **Main and stack** and **Centered main** put the focused window in the main slot. Dialogs and windows you kept out of layouts are not moved. **Cycle Next / Previous Layout** applies the next preset and remembers it for the workspace; on an empty workspace it does nothing. **Undo Last Layout** restores the frames from before the last arrangement, up to 20 steps per workspace. An arrangement that moves nothing adds no step. Steps from another mode are skipped, and switching a workspace's mode clears its history.
 
 In **Automatic Tiling**, layout actions cycle the workspace's root container through tiles and accordion, side by side or stacked, and undo restores the previous one. In **Native Floating**, layout actions do nothing and say so.
 
@@ -81,6 +81,7 @@ These come from how AeroSpace works and cannot be bypassed reliably:
 - **Native Floating is native within a workspace.** AeroSpace implements workspaces by moving windows of hidden workspaces to a screen corner and moving them back later. Positions come back proportionally and are clamped to the screen. A floating window that ends up on another display's visible workspace is moved back to its own workspace's display. Dragging a window to another display moves it to that display's workspace. When a window closes, focus moves to the workspace's most recent window.
 - **Navigation in all-floating workspaces.** `focus left/right/up/down` treats floating windows as if they were tiled along the root orientation only, and `focus dfs-next/dfs-prev` does not visit floating windows.
 - **Restarts.** AeroSpace does not remember which workspace a window was on. After WorkspaceMenu starts, existing windows join each display's visible workspace, which then uses its saved mode.
+- **`fullscreen` on floating windows.** In on-demand and native workspaces, AeroSpace's `fullscreen` fills the workspace once instead of keeping a fullscreen state, so a later layout arranges that window like the others. macOS native fullscreen windows are left alone.
 - **Configuration rules.** `on-window-detected` rules that run `layout tiling` fail in on-demand and native workspaces. The window keeps floating.
 - **Names.** Settings follow workspace names. A different workspace with the same name gets the same settings.
 
@@ -107,7 +108,7 @@ These come from how AeroSpace works and cannot be bypassed reliably:
 
 ### 布局
 
-**按需平铺**下的布局会在 AeroSpace 间距内排列当前工作区的浮动窗口，只排列一次：等宽分列、等高分行、网格、主窗口与堆叠、居中主窗口、全部最大化、层叠，以及你的自定义布局。每个窗口进入离它最近的槽位（总移动量最小），因此窗口保持从左到右的顺序，重复应用同一布局不会移动窗口。“主窗口与堆叠”和“居中主窗口”会把当前窗口放在主位置。对话框和设为“不参与布局”的窗口不会移动。“下一个布局 / 上一个布局”会应用相邻预设并记住它，工作区没有窗口时不做任何事。“撤销上次布局”会恢复排列前的窗口位置，每个工作区最多保留 20 步。没有移动窗口的排列不计入撤销；其他模式下的步骤会被跳过，切换工作区模式会清空撤销记录。
+**按需平铺**下的布局会在 AeroSpace 间距内排列当前工作区的浮动窗口，只排列一次：等宽分列、等高分行、网格、主窗口与堆叠、居中主窗口、全部最大化、层叠，以及你的自定义布局。每个窗口进入离它最近的槽位（总移动量最小），因此窗口保持从左到右的顺序。对同一组窗口再次应用同一布局时，每个窗口留在自己的槽位：窗口没动过就什么都不变，被你移动过的窗口会回到原来的槽位。有些应用不接受小于其最小尺寸的大小（访达宽度不小于约 580 点），窗口很多时部分槽位会重叠或超出屏幕边缘，macOS 会把窗口推回屏幕内。“主窗口与堆叠”和“居中主窗口”会把当前窗口放在主位置。对话框和设为“不参与布局”的窗口不会移动。“下一个布局 / 上一个布局”会应用相邻预设并记住它，工作区没有窗口时不做任何事。“撤销上次布局”会恢复排列前的窗口位置，每个工作区最多保留 20 步。没有移动窗口的排列不计入撤销；其他模式下的步骤会被跳过，切换工作区模式会清空撤销记录。
 
 **自动平铺**下，布局操作在左右平铺、上下平铺、左右手风琴、上下手风琴之间循环，撤销会恢复上一个布局。**原生浮动**下布局操作不会执行，并给出提示。
 
@@ -138,5 +139,6 @@ These come from how AeroSpace works and cannot be bypassed reliably:
 - **原生浮动仅在工作区内是原生的。** AeroSpace 通过把隐藏工作区的窗口移到屏幕角落来实现工作区，切回时按比例恢复位置，并限制在屏幕范围内。浮动窗口如果落在其他显示器的可见工作区上，会被移回所属工作区的显示器。把窗口拖到其他显示器会使它归入该显示器的工作区。关闭窗口后，焦点移到该工作区最近使用的窗口。
 - **全浮动工作区的导航：** `focus left/right/up/down` 只沿根容器方向识别浮动窗口，`focus dfs-next/dfs-prev` 不经过浮动窗口。
 - **重新启动：** AeroSpace 不会记住窗口原来所在的工作区。WorkspaceMenu 启动后，现有窗口会归入各显示器当前可见的工作区，并使用该工作区保存的模式。
+- **浮动窗口的 `fullscreen`：** 在按需平铺和原生浮动工作区中，AeroSpace 的 `fullscreen` 只会让窗口填满工作区一次，不保持全屏状态，之后的布局会像其他窗口一样排列它。macOS 原生全屏窗口不受影响。
 - **配置规则：** 在按需平铺和原生浮动工作区中，执行 `layout tiling` 的 `on-window-detected` 规则会失败，窗口保持浮动。
 - **名称：** 设置按工作区名称保存，同名的其他工作区会沿用相同设置。
