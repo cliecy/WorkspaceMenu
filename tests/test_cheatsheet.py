@@ -51,6 +51,14 @@ class Cheatsheet(unittest.TestCase):
         with self.assertRaises(SystemExit):
             cheatsheet.render("<p>no markers</p>", config)
 
+    def test_render_adjacent_markers(self):
+        # The error message tells people to add the two marker lines; they work with nothing between them.
+        page = f"<div>\n    {cheatsheet.BEGIN}\n    {cheatsheet.END}\n</div>\n"
+        config = {"workspace-to-monitor-force-assignment": {"1": "main"}}
+        once = cheatsheet.render(page, config)
+        self.assertEqual(once, f"<div>\n    {cheatsheet.BEGIN}\n    {cheatsheet.note(config)}\n    {cheatsheet.END}\n</div>\n")
+        self.assertEqual(cheatsheet.render(once, config), once)
+
     def test_check_and_write(self):
         with tempfile.TemporaryDirectory() as folder:
             toml, page = Path(folder, "a.toml"), Path(folder, "c.html")
