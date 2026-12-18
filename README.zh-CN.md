@@ -69,6 +69,14 @@ cli="$HOME/Applications/WorkspaceMenu.app/Contents/Helpers/aerospace"
 
 使用仅菜单栏模式时，可用独立版 AeroSpace 的命令行工具，或运行 `WORKSPACEMENU_EXTERNAL=1 "$cli" list-workspaces --all`。这个变量只指定本次命令的连接目标。应用的运行方式请在“下次启动”中选择。外部脚本如何设置 `AEROSPACE_CLI`，请看[脚本示例](examples/README.md)。
 
+## 诊断
+
+鼠标按键或键盘按键与 Karabiner 规则不符时，右键菜单栏图标并打开**诊断**。它通过 `karabiner_cli --list-connected-devices` 列出已连接的鼠标和键盘，并显示：
+
+- 侧键当前走 WorkspaceMenu 映射还是 ⌃←/⌃→ 兜底。Karabiner 无法读回变量，因此应用根据设置 `mpanda_aero` 的条件推断：AeroSpace 已启用，且 `karabiner-sync.sh` 持有其锁文件。
+- `~/.config/karabiner/karabiner.json` 中没有任何已启用的设备专用鼠标按键规则匹配的鼠标。它的侧键将走兜底规则。
+- Karabiner 未接管的鼠标或键盘，例如同时报告指针设备且没有 `devices` 条目的键盘。**修复**会先把 `karabiner.json` 备份为 `karabiner.json.bak-YYYYMMDD-HHMMSS`，再添加 `"ignore": false` 的 `devices` 条目。Karabiner 会自动重新载入。
+
 ## 退出与卸载
 
 右键点击工作区栏，选择**退出 WorkspaceMenu**。内置平铺会停止，受管理的窗口会重新显示。仅菜单栏模式下，独立版 AeroSpace 会继续运行。卸载时，先[撤回可选快捷键](examples/README.md#undo--恢复)，再将应用移到废纸篓。仍在使用的 AeroSpace 共享配置可以保留。
