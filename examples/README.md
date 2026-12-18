@@ -1,8 +1,8 @@
 # Optional shortcuts and mouse buttons · 可选快捷键与鼠标侧键
 
-[WorkspaceMenu 0.4.0](../README.md) tiles windows without these helpers. Use only the shortcuts you want. The [full example](aerospace.toml) includes placeholder displays, app launch commands, and a startup entry for a separate AeroSpace installation. Review scripts before running them.
+[WorkspaceMenu 0.5.0](../README.md) ([Getting Started](../docs/getting-started.md)) tiles windows without these helpers. Use only the shortcuts you want. The [full example](aerospace.toml) includes placeholder displays, app launch commands, and a startup entry for a separate AeroSpace installation. Review scripts before running them.
 
-[WorkspaceMenu 0.4.0](../README.zh-CN.md) 自带平铺功能，以下操作均为可选项。[完整示例](aerospace.toml) 包含显示器占位名称、应用启动命令和独立版 AeroSpace 的启动条目。请按需合并，先检查脚本再使用。
+[WorkspaceMenu 0.5.0](../README.zh-CN.md)（[新手引导](../docs/getting-started.zh-CN.md)）自带平铺功能，以下操作均为可选项。[完整示例](aerospace.toml) 包含显示器占位名称、应用启动命令和独立版 AeroSpace 的启动条目。请按需合并，先检查脚本再使用。
 
 ## 1. Copy the helpers · 复制辅助文件
 
@@ -21,11 +21,11 @@ cp -n examples/karabiner/workspace.json "$rules/"
 
 For the optional Chinese [shortcut reference](cheatsheet.html), copy it with `cp -n examples/cheatsheet.html "$aero/"` and merge the Option–G binding below. The full example includes launch shortcuts for cmux, Ghostty, Chrome and other apps. Adapt those entries to the software you use.
 
-The cheatsheet's workspace-to-monitor note is generated from `[workspace-to-monitor-force-assignment]`. After changing your assignments, by hand or in **Workspace settings**, run `python3 scripts/cheatsheet.py --config "$aero/aerospace.toml" --html "$aero/cheatsheet.html"` from this repository to refresh your copy. Run it without arguments (or `make cheatsheet`) to refresh this example; `make test` fails while the example is stale.
+The cheatsheet's workspace-to-monitor note is generated from `[workspace-to-monitor-force-assignment]`. After changing your assignments, by hand or in **Settings → Displays**, run `python3 scripts/cheatsheet.py --config "$aero/aerospace.toml" --html "$aero/cheatsheet.html"` from this repository to refresh your copy. Run it without arguments (or `make cheatsheet`) to refresh this example; `make test` fails while the example is stale.
 
 需要[中文快捷键手册](cheatsheet.html)时，执行 `cp -n examples/cheatsheet.html "$aero/"`，再合并下方的 ⌥ G 快捷键。完整示例中的 cmux、Ghostty、Chrome 等启动命令请按已安装的软件调整。
 
-手册中「工作区与显示器」一段由 `[workspace-to-monitor-force-assignment]` 生成。手动或在**工作区设置**中修改分配后，在本仓库中执行 `python3 scripts/cheatsheet.py --config "$aero/aerospace.toml" --html "$aero/cheatsheet.html"` 更新本机副本。不带参数执行（或 `make cheatsheet`）则更新本示例；示例过期时 `make test` 会失败。
+手册中「工作区与显示器」一段由 `[workspace-to-monitor-force-assignment]` 生成。手动或在**设置 → 显示器**中修改分配后，在本仓库中执行 `python3 scripts/cheatsheet.py --config "$aero/aerospace.toml" --html "$aero/cheatsheet.html"` 更新本机副本。不带参数执行（或 `make cheatsheet`）则更新本示例；示例过期时 `make test` 会失败。
 
 ### Choose the CLI · 选择命令行工具
 
@@ -42,9 +42,9 @@ unset WORKSPACEMENU_EXTERNAL
 export AEROSPACE_CLI="$HOME/Applications/WorkspaceMenu.app/Contents/Helpers/aerospace"
 ```
 
-**Companion only** uses the separate AeroSpace server. The scripts look for `aerospace` on `PATH`, including both Homebrew prefixes. If using the bundled helper with this mode, keep the `AEROSPACE_CLI` path above and replace `unset WORKSPACEMENU_EXTERNAL` with `export WORKSPACEMENU_EXTERNAL=1`. Keep the setting local to those scripts.
+**Separate AeroSpace app** uses the separate AeroSpace server. The scripts look for `aerospace` on `PATH`, including both Homebrew prefixes. If using the bundled helper with this mode, keep the `AEROSPACE_CLI` path above and replace `unset WORKSPACEMENU_EXTERNAL` with `export WORKSPACEMENU_EXTERNAL=1`. Keep the setting local to those scripts.
 
-**仅菜单栏**模式连接独立版 AeroSpace。脚本会在 `PATH` 中查找 `aerospace`，兼容两种 Homebrew 默认路径。若此模式也使用自带命令行工具，请保留上述 `AEROSPACE_CLI` 路径，将第一行改为 `export WORKSPACEMENU_EXTERNAL=1`，只在相关脚本中设置。
+**独立 AeroSpace 应用**模式连接独立版 AeroSpace。脚本会在 `PATH` 中查找 `aerospace`，兼容两种 Homebrew 默认路径。若此模式也使用自带命令行工具，请保留上述 `AEROSPACE_CLI` 路径，将第一行改为 `export WORKSPACEMENU_EXTERNAL=1`，只在相关脚本中设置。
 
 ## 2. Merge into your configuration · 合并至现有配置
 
@@ -62,9 +62,9 @@ after-startup-command = [
 ]
 ```
 
-**Companion only** · To open WorkspaceMenu automatically when the separate AeroSpace app starts, merge the following entry into the same array. Keep a single `after-startup-command` key.
+**Separate AeroSpace app** · To open WorkspaceMenu automatically when the separate AeroSpace app starts, merge the following entry into the same array. Keep a single `after-startup-command` key.
 
-**仅菜单栏** · 如果希望独立版 AeroSpace 启动时自动打开 WorkspaceMenu，请将下列条目合并到同一数组中。只保留一个 `after-startup-command` 键。
+**独立 AeroSpace 应用** · 如果希望独立版 AeroSpace 启动时自动打开 WorkspaceMenu，请将下列条目合并到同一数组中。只保留一个 `after-startup-command` 键。
 
 ```toml
 after-startup-command = [
@@ -83,9 +83,9 @@ alt-g = 'exec-and-forget open ~/.config/aerospace/cheatsheet.html'
 alt-i = 'exec-and-forget /bin/bash "$HOME/.config/aerospace/karabiner/workspace.sh" overview'
 ```
 
-Reload the config to apply key bindings. To run new startup commands, restart **WorkspaceMenu** for built-in tiling or **AeroSpace** for companion mode. For a custom Karabiner installation, set `KARABINER_CLI` to the executable’s absolute path in the sync script.
+Reload the config to apply key bindings. To run new startup commands, restart **WorkspaceMenu** for built-in tiling or **AeroSpace** when using a separate AeroSpace app. For a custom Karabiner installation, set `KARABINER_CLI` to the executable’s absolute path in the sync script.
 
-重新载入配置即可应用快捷键。要执行新的启动命令，内置平铺模式请重启 **WorkspaceMenu**，仅菜单栏模式请重启独立版 **AeroSpace**。如果 Karabiner 安装在其他位置，请在同步脚本中将 `KARABINER_CLI` 指向其可执行文件的绝对路径。
+重新载入配置即可应用快捷键。要执行新的启动命令，内置平铺模式请重启 **WorkspaceMenu**，使用独立 AeroSpace 应用时请重启 **AeroSpace**。如果 Karabiner 安装在其他位置，请在同步脚本中将 `KARABINER_CLI` 指向其可执行文件的绝对路径。
 
 ## 3. Choose devices · 选择设备
 

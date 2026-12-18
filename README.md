@@ -4,123 +4,197 @@
 
 # WorkspaceMenu
 
-[简体中文](README.zh-CN.md) · [Releases](https://github.com/cliecy/WorkspaceMenu/releases) · [MIT](LICENSE)
+[简体中文](README.zh-CN.md) · [Getting Started Guide](docs/getting-started.md) · [Window Behaviour](docs/window-modes.md) · [Releases](https://github.com/cliecy/WorkspaceMenu/releases) · [MIT](LICENSE)
 
-Tile Mac windows, see which apps are open on each display, and switch workspaces from the menu bar. **WorkspaceMenu 0.4.0** bundles the tiling engine, menu bar, and `aerospace` command-line tool in one app. It runs on macOS 14 or later without a separate AeroSpace installation.
+Tile Mac windows, see which apps are open on each display, and switch workspaces from the menu bar. **WorkspaceMenu 0.5.0** bundles the tiling engine, menu bar, panel, main window, and `aerospace` command-line tool in one app. It runs on macOS 14 or later with no separate AeroSpace installation required.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/overview-dark.png">
   <img src="assets/overview-light.png" width="964" alt="WorkspaceMenu showing 11 sample workspaces across three displays">
 </picture>
 
-*Interface example using sample data. The screenshot predates the 0.5 redesign described below.*
+*Interface example using sample data from an earlier release; the 0.5.0 unified panel and window redesign is described below.*
+
+## Highlights
+
+- **All-in-one tiling & menu bar.** Runs its own built-in AeroSpace-based engine out of the box, or works automatically with a separate AeroSpace app if one is already running.
+- **Three window behaviours per workspace.** Mix **Auto-tile**, **Arrange by layout** (one-shot layouts with 20-step undo), and **Manual** across workspaces without restarting your apps.
+- **Two surfaces, zero clutter.** Quick switching and current-workspace controls live in the menu bar **panel**; multi-display mapping, workspace inspection, and all settings live in one **main window** — no Save buttons, instant **Undo (⌘Z)** everywhere.
+- **Multi-display & laptop friendly.** Drag workspaces onto displays to pin them with ordered fallback chains (e.g. home monitor → office monitor → Main display), with clear indicators when a display is unplugged.
+- **Lossless config & built-in Health checks.** Edits `aerospace.toml` in place while keeping your comments and formatting, backs up automatically before saving, and explains permission, monitor-corner, config, or Karabiner issues in plain language.
+- **Bilingual interface.** Follows your macOS language automatically in English and Simplified Chinese.
 
 ## Install
 
-Quit any running copy of WorkspaceMenu before updating. If you have an AeroSpace configuration, review its startup commands before choosing built-in tiling. They can run scripts on your Mac.
+Quit any running copy of WorkspaceMenu before updating. If you already have an AeroSpace configuration, review its `after-startup-command` entries before choosing built-in tiling — they can run shell scripts on your Mac.
 
-**From [Releases](https://github.com/cliecy/WorkspaceMenu/releases)** · Download the 0.4.0 universal ZIP for Apple silicon and Intel. Unzip it and move the entire `WorkspaceMenu.app` to `~/Applications`. Open the app there. The build uses an ad hoc signature and has no Apple notarization. If macOS blocks it, build from source.
+### From [Releases](https://github.com/cliecy/WorkspaceMenu/releases)
 
-**From source** · Use Xcode with the macOS SDK and Swift 6.4.2. Swift Package Manager fetches dependencies on the first build.
+1. Download the `WorkspaceMenu-0.5.0-macOS-universal.zip` archive (Apple silicon and Intel).
+2. Unzip it and move the entire `WorkspaceMenu.app` to `~/Applications`.
+3. Open `WorkspaceMenu.app` from `~/Applications`.
+
+The release build uses an ad hoc signature and is not notarized by Apple. If macOS blocks opening it, build from source below.
+
+### From source
+
+Requires macOS 14+, Xcode with the macOS SDK, and [Swift 6.4.2](.swift-version). Swift Package Manager fetches pinned dependencies on the first build.
 
 ```sh
-git clone --branch integrated-engine https://github.com/cliecy/WorkspaceMenu.git
+git clone https://github.com/cliecy/WorkspaceMenu.git
 cd WorkspaceMenu
 make install
 ```
 
-This builds for your Mac, installs `~/Applications/WorkspaceMenu.app`, and opens it. The installer keeps a dated backup when replacing a previous build.
+This builds for your Mac, installs `~/Applications/WorkspaceMenu.app` (keeping a timestamped backup if replacing a previous build), and opens it.
 
-## First launch
+> **Tip for source builders:** Run `./scripts/local-signing.sh` once per Mac to create a local `"WorkspaceMenu Local Signing"` certificate in your login keychain. Future rebuilds will use it automatically so macOS keeps your Accessibility permission across updates.
 
-WorkspaceMenu starts with **Built-in tiling** and opens its window once with a short setup card:
+## Quick start & first launch
 
-1. **Allow Accessibility.** Allow **WorkspaceMenu** in System Settings → Privacy & Security → Accessibility. WorkspaceMenu notices the permission within two seconds and says *Permission granted. Tiling is on.*
-2. **Pick how windows behave by default** (see below).
-3. **Try it:** click a number in the menu bar.
+> New to WorkspaceMenu or tiling window managers? Follow the step-by-step **[Getting Started Guide](docs/getting-started.md)** — it covers first-time setup, daily workflows, multi-display fallback pinning, app rules, shortcuts, and migrating from standalone AeroSpace.
 
-If a separate [AeroSpace 0.22.1-Beta](https://github.com/nikitabobko/AeroSpace/releases/tag/v0.22.1-Beta) or compatible app is already running, WorkspaceMenu uses it for that launch (**Separate AeroSpace app**). It then adds the menu bar, the panel and the window without needing its own Accessibility permission. Starting AeroSpace while built-in tiling is active causes WorkspaceMenu to quit. Change the engine under **Settings → General → Tiling engine**; **Relaunch now** applies it.
+WorkspaceMenu starts with **Built-in tiling** and opens its main window once with a **Set up WorkspaceMenu** card whose three steps check themselves off as you go:
 
-## Menu bar
+1. **Allow Accessibility.** Click **Open Accessibility Settings** and enable **WorkspaceMenu** under *System Settings → Privacy & Security → Accessibility*. WorkspaceMenu detects the permission within two seconds and reports *Permission granted. Tiling is on.*
+2. **Pick how windows behave by default.** Choose **Auto-tile**, **Arrange by layout**, or **Manual** — hover any option to preview what it does. You can still set any individual workspace differently later.
+3. **Try it: click a number in the menu bar.** Click another workspace pill in the menu bar strip to switch, then click **Done** to dismiss the setup card.
 
-The menu bar shows one group per display, in the order the displays stand on your desk, each starting with a small display glyph. The focused workspace is solid, the workspace shown on another display is outlined, and workspaces with windows are plain. Long names are shortened to eight characters on every surface; the full name is in the tooltip.
+Optional next steps once you are running:
 
-- **Click a number** to go to that workspace. Under **Settings → Menu bar** you can make a number click open the panel instead.
-- **Click anywhere else, or right-click,** to open the **panel**: the status of the engine, anything that needs attention, every display with its workspaces, and a card for the focused workspace. Workspaces are listed even while tiling is paused.
-- After the numbers, a tag shows the focused workspace's **window behaviour** (Auto, By layout or Manual). Clicking it opens the panel at that card; it never changes anything by itself.
-- When space runs out (for example next to the notch), app icons go first, then empty workspaces; at the end each display shows its current workspace and a count of the rest. Names are never cut shorter.
-- **Open WorkspaceMenu** (⌘O in the panel) opens the main window: the workspace map on the left, an inspector for the selected workspace, and all settings in the sidebar. Search finds workspaces, apps and settings.
+- **Launch at login:** Turn on **Open WorkspaceMenu when you log in** under **Settings → General**.
+- **Set up keyboard shortcuts:** Open **Settings → Shortcuts** and click **Fill ⌥1–⌥9** for instant workspace switching, or keep using any bindings in your `aerospace.toml`.
+- **Using a separate AeroSpace app:** If [AeroSpace 0.22.1-Beta](https://github.com/nikitabobko/AeroSpace/releases/tag/v0.22.1-Beta) or a compatible app is already running when WorkspaceMenu launches, WorkspaceMenu attaches to it automatically (**Separate AeroSpace app**) and needs no Accessibility permission of its own. Starting standalone AeroSpace while built-in tiling is active causes WorkspaceMenu to quit. Switch engines anytime under **Settings → General → Tiling engine** and click **Relaunch now**.
 
-Every change applies at once and is reported in one line with **Undo** (⌘Z). There is no Save button. When neither the panel nor the window is open, a short heads-up appears instead (you can turn it off under **General**).
+## Menu bar, panel, and main window
 
-The interface follows your system language and supports English and Simplified Chinese. [Move the item closer to the clock](docs/position.md) or [add keyboard and mouse shortcuts](examples/README.md).
+### Menu bar
+
+The menu bar strip shows one group per display in physical desk order, each starting with a display glyph (laptop, landscape, or portrait):
+
+- **Solid pill** = focused workspace · **Outlined pill** = showing on another display · **Plain pill** = has windows · **Faint pill** = empty (optional).
+- **Click a number** to switch to that workspace (under **Settings → Menu bar**, you can change number clicks to open the panel instead).
+- **Click anywhere else, or right-click,** to open the **panel**.
+- After the workspace numbers, a **behaviour tag** (`Auto`, `By layout`, or `Manual`) shows the focused workspace's effective behaviour. Clicking it opens the panel at the **This workspace** card; it never changes anything on its own.
+- When menu bar space runs low (for example next to a MacBook notch), app icons hide first, then empty workspaces; at the tightest fit, each display shows its current workspace plus a `+N` count of the rest. Workspace names show up to 8 characters in the strip, compact pills, and sidebar (up to 16 characters in panel rows and tiles), with the full name in the tooltip.
+- Customize density, empty workspaces, behaviour tag, maximum width (`Narrow` / `Medium` / `Wide`), and preview light/dark styles under **Settings → Menu bar**.
+
+### Panel
+
+The popover panel keeps everyday actions one click away:
+
+- **Header:** Engine status, **Pause tiling / Resume tiling**, and a key-mode pill if a non-`main` AeroSpace key mode is active.
+- **Needs attention:** Surfaces real issues (permissions, config errors, blocked display corners, Karabiner issues) with direct fix buttons.
+- **Displays:** Every connected display with its occupied and empty workspaces, plus a note for unplugged displays that keep pinned workspaces. Navigate by keyboard (`↑`/`↓`, `Return`, `1–9`/`0`, or the first letter of a workspace name), or right-click any workspace for **Window behaviour ▸** and **Keep on display ▸**.
+- **This workspace:** Switch behaviour, click an Auto-tile **Shape** or By-layout **Layout** thumbnail, run **Previous / Next / Arrange now**, or toggle **Don't arrange this window** / **Arrange this window** and **Always do this…** on the focused window.
+- **Feedback & Undo:** Every change applies immediately and appears in one line with **Undo (`⌘Z`)**. When neither the panel nor the window is open, a brief heads-up appears instead (toggleable in **Settings → General**).
+
+### Main window
+
+Press **`⌘O`** in the panel (or click **Open WorkspaceMenu**) to open the unified main window:
+
+- **Sidebar:** Search workspaces, apps, and settings (`⌘F`, with multilingual keyword synonyms), switch between **All displays (`⌘0`)**, individual connected or unplugged displays, and all 9 **Settings** pages (**General**, **Menu bar**, **Window behaviour**, **Displays**, **Layouts**, **App rules**, **Shortcuts**, **Health**, **Advanced**).
+- **Workspaces map & Inspector:** Click a workspace tile to inspect and configure its behaviour, shape/layout, and display pin in the right-hand **Inspector** (`⌥⌘I`). Double-click, press `Return`, or click hover **Go** to switch to it. Drag any tile or pill onto another display card (or the **Any display** zone) to change where it opens.
+- **Keyboard shortcuts:** `⌘F` search · `⌘0` All displays · `⌘,` General · `⌥⌘I` Inspector · `⌘R` Reload config · `⌘Z` Undo · `⌘W` hide window · `⌘Q` quit · `Esc` steps back (cancel choice → close Inspector → clear search → hide window).
 
 ## Window behaviour
 
-With built-in tiling, every workspace has one of three behaviours. See [window behaviour](docs/window-modes.md) for the details.
+With **Built-in tiling**, every workspace has one of three behaviours (saved by WorkspaceMenu, not in `aerospace.toml`). See [Window behaviour](docs/window-modes.md) for full details and CLI commands.
 
-| Behaviour | What happens |
-| --- | --- |
-| **Auto-tile** | New windows fill the screen side by side automatically. |
-| **Arrange by layout** | Windows stay where you put them until you pick a layout (Columns, Grid, Main and stack, your own…). **Undo** puts them back. |
-| **Manual** | Ordinary macOS windows. Nothing is arranged for you. |
-
-- **Default for workspaces** (Settings → Window behaviour) applies to every workspace that **follows the default**.
-- Picking a behaviour or a layout for one workspace is stored for that workspace, **even when it equals the current default**, so it keeps that behaviour when you change the default later. **Use default** makes it follow the default again; **Reset workspace…** clears its behaviour, layouts and display.
-- **Don't arrange this window** / **Arrange this window** in the panel acts on the focused window. While a window is left out, **Always do this…** adds an [app rule](#app-rules) for **windows like this one** (same title text), for **every window of that app**, or opens **App rules** to fine-tune it. The same two choices appear for ten seconds after you leave a window out.
-- Stage Manager is turned off while any visible workspace tiles and restored afterwards; each change caused by an action is named in its message.
-
-## Configuration and CLI
-
-Built-in tiling reads **one** AeroSpace config, either `~/.aerospace.toml` or `~/.config/aerospace/aerospace.toml`. A custom `XDG_CONFIG_HOME` replaces `~/.config`. Having both files causes a conflict, which **Settings → Health** explains. With neither file, the app uses its bundled defaults, and the first setting you change creates `~/.config/aerospace/aerospace.toml` and says so.
-
-These settings are saved in the config file the engine uses:
-
-| Setting | Where | Config key |
+| Behaviour | Tag | What happens |
 | --- | --- | --- |
-| Keep a workspace on a display | Inspector › Display, **Displays** (drag a workspace onto a display) | `[workspace-to-monitor-force-assignment]` |
-| Auto-tile in new workspaces: shape and direction | **Window behaviour** | `default-root-container-layout`, `default-root-container-orientation` |
-| Spacing | **Window behaviour** | `gaps.inner.*`, `gaps.outer.*` |
-| App rules | **App rules** | `[[on-window-detected]]` |
+| **Auto-tile** | `Auto` | New windows fill the screen side by side automatically and reflow when windows open, close, or move. Choose from four **Shapes** (*Side by side*, *Stacked*, *Focus, side by side*, *Focus, stacked*) or *Config default*. |
+| **Arrange by layout** | `By layout` | Windows stay where you put them until you pick a **Layout** (*Columns*, *Rows*, *Grid*, *Main and stack*, *Centered main*, *Maximize all*, *Cascade*, or your own). **Undo (`⌘Z`)** restores previous frames (up to 20 steps). |
+| **Manual** | `Manual` | Ordinary macOS windows. Nothing is arranged for you, while workspaces, display pins, and shortcuts keep working. |
 
-A workspace can try several displays in order, for example *Workspace chat opens on LG ULTRAFINE, then DELL U2723QE, then Main display.* Picking or dropping onto one display applies at once when nothing would be lost. When the workspace already lists several displays, or its display is not connected right now, WorkspaceMenu asks first: **Add as a fallback**, **Make DELL the first choice**, or **Only DELL**. So a workspace pinned to your home display keeps that pin when you drop it onto a display at work. Raw text patterns are under **More options**.
+- **Default vs. per-workspace settings:** **Default for workspaces** (**Settings → Window behaviour**) applies to every workspace that **Follows the default**. Picking a behaviour or layout for a specific workspace stores it explicitly (**Set for this workspace**), *even if it matches the current default*, so changing the default later won't overwrite it. Click **Use default** to follow the default again, or **Reset workspace…** to clear its behaviour, layout, and display pin.
+- **Custom layouts:** In **Settings → Layouts**, click **Save current arrangement…** to capture a By-layout workspace's window positions, create a **New column layout** with ratios such as `1:2:1`, or edit `~/Library/Application Support/WorkspaceMenu/layouts.json` directly (live-reloaded while the page is open).
+- **Leave one window out:** Use **Don't arrange this window** / **Arrange this window** in the panel (or a shortcut) on the focused window. While a window is left out, **Always do this…** lets you create an [app rule](#app-rules) for **Windows like this one** (matching its title), **Every `<App>` window**, or **Edit in App rules…**. The same two quick actions appear in the feedback line for 10 seconds right after leaving a window out.
+- **Stage Manager:** Turned off automatically while any visible workspace on any display uses Auto-tile or Arrange by layout, and restored when every visible workspace is Manual, when tiling is paused, or on quit (and recovered after a crash). Every change caused by an action is noted in its feedback message. Disable this under **Settings → General → Turn off Stage Manager while a workspace tiles**.
 
-Edits are saved a moment after you make them, together with any edits made at the same time. Only the lines you change are rewritten; comments, ordering and everything else stay as they were. Before writing, WorkspaceMenu keeps a backup beside the file (`aerospace.toml.bak-YYYYMMDD-HHMMSS`, at most one every ten minutes, the newest 20 kept), checks the edited copy with `--check-config`, replaces the file in one step and reloads the engine. If the file changed on disk in the meantime, it reloads it and applies your edit again. **Settings → Advanced** lists backups with **Restore**. **Open config file…** opens the file in your default editor; **Reload config** (⌘R) applies edits made there. Restart the app for `after-startup-command`.
+## Displays, app rules, and shortcuts
+
+### Displays
+
+Pin workspaces to specific displays in the **Inspector**, by dragging tiles on the **Workspaces** map, or on **Settings → Displays** (which includes a scaled physical map of your displays, unplugged display cards, and an **Any display** tray).
+
+- A workspace can list an ordered fallback chain — for example, *Workspace chat opens on LG ULTRAFINE, then DELL U2723QE, then Main display.*
+- **Fallback-safe pinning:** Dragging an unpinned workspace onto a display applies immediately. Dragging a workspace already pinned to one connected display asks **Replace** or **Add as a fallback**. When a workspace already lists multiple displays or its preferred display is unplugged, WorkspaceMenu asks **Add as a fallback**, **Make `<display>` the first choice**, or **Only `<display>`** — so dropping a home workspace onto an office monitor never wipes your home pin.
+- Workspaces sitting on a connected display only as a fallback display a fallback arrow (`↳`) instead of a lock (`🔒`), and unplugged display cards show where their workspaces currently open. Raw regex patterns are available under **More options**.
 
 ### App rules
 
-**Settings → App rules** lists your `on-window-detected` rules as sentences, such as *When Safari opens, title contains “Picture in Picture” → float (never arranged)*. Rules run top to bottom; a rule that can never run because an earlier one catches the same windows is marked, with **Move above it**. New rules go first and can apply to the windows that are already open. Rules the form cannot express stay as they are, shown read-only.
+**Settings → App rules** displays your `[[on-window-detected]]` rules as plain sentences — for example, *When Safari opens, title contains “Picture in Picture” → float (never arranged)*.
 
-To check a file before loading it, run the following command with its path. This parses the config without running scripts or managing windows.
+- Match a specific app (running apps or **Choose app…**) or **Any app** by title, choosing **All its windows** or **Only some windows** (**Title contains**, with **Pick from open windows** to copy a live title).
+- Actions: **Always float (never arranged)**, **Always tile**, or **Always open on workspace…**, with **Apply to open windows now** enabled by default.
+- Rules run top to bottom; new rules go first so they take effect. Any rule shadowed by an earlier rule is flagged with a one-click **Move above it** button. Complex rules the form cannot represent stay untouched and read-only.
+- **Suggested** lists the last three windows you stopped arranging during this session for one-click rule creation.
+
+### Shortcuts
+
+**Settings → Shortcuts** manages global shortcuts saved by WorkspaceMenu alongside a readable overview of bindings from your `aerospace.toml`:
+
+- **Workspaces** (both engines): Record **Go to** and **Move window here** shortcuts per workspace, or click **Fill ⌥1–⌥9** to bind free `⌥1`–`⌥9` keys in one click. Workspace bindings already defined in `aerospace.toml` appear inline as **From config file**; config bindings always take priority and conflict messages name the exact config binding.
+- **Window behaviour, Layout, Windows** (built-in tiling) & **Open the panel** (both engines): Assign any combination with `⌘`, `⌥`, or `⌃`, or a function key (`Esc` cancels, `Delete` clears). Any action without a shortcut shows a **Set shortcut…** link on hover.
+- For optional Karabiner mouse side buttons, Varmilo remapping, and extra shell bindings, see [examples/README.md](examples/README.md).
+
+## Configuration and CLI
+
+Built-in tiling reads **one** AeroSpace config file: either `~/.aerospace.toml` or `~/.config/aerospace/aerospace.toml` (`XDG_CONFIG_HOME` replaces `~/.config`). Having both files causes a conflict flagged in **Settings → Health**. With neither file, WorkspaceMenu uses its bundled defaults; the first config-backed setting you change creates `~/.config/aerospace/aerospace.toml` and lets you know.
+
+| Setting | Where in WorkspaceMenu | Config key in `aerospace.toml` |
+| --- | --- | --- |
+| Keep a workspace on a display | Inspector › Display, **Settings → Displays** | `[workspace-to-monitor-force-assignment]` |
+| Auto-tile shape & direction in new workspaces | **Settings → Window behaviour** | `default-root-container-layout`, `default-root-container-orientation` |
+| Window & screen-edge spacing | **Settings → Window behaviour** | `gaps.inner.*`, `gaps.outer.*` |
+| App rules | **Settings → App rules** | `[[on-window-detected]]` |
+
+- **Safe, lossless saving:** Edits coalesce briefly and rewrite only the changed lines — comments, ordering, and unrelated keys remain untouched. Before writing, WorkspaceMenu creates a backup beside the file (`aerospace.toml.bak-YYYYMMDD-HHMMSS`, at most one per 10 minutes, newest 20 kept), validates with `--check-config`, replaces the file atomically, and reloads the engine. If the file changed on disk meanwhile, WorkspaceMenu reloads and replays your edit cleanly.
+- **Settings → Advanced** shows your config path, recent backups with one-click **Restore** (with Undo), **Delete backups older than 30 days**, your `layouts.json` path, the bundled CLI reference, integrations info, and a debug status-file toggle.
+- Use **Open config file…** to edit in your default editor and **Reload config (`⌘R`)** to apply edits. Restart WorkspaceMenu to re-run `after-startup-command`.
+
+Validate a config file before loading it (parses without running scripts or managing windows):
 
 ```sh
 "$HOME/Applications/WorkspaceMenu.app/Contents/MacOS/WorkspaceMenu" --check-config "$HOME/.aerospace.toml"
 ```
 
-The bundled CLI connects to WorkspaceMenu’s own local socket by default. With built-in tiling running, try this in Terminal.
+The bundled `aerospace` CLI talks to WorkspaceMenu's own local socket by default and supports every AeroSpace command plus `window-mode` and `arrange`:
 
 ```sh
 cli="$HOME/Applications/WorkspaceMenu.app/Contents/Helpers/aerospace"
 "$cli" list-workspaces --all
+"$cli" window-mode cycle
+"$cli" arrange next
 ```
 
-With the separate AeroSpace app, use its CLI or run `WORKSPACEMENU_EXTERNAL=1 "$cli" list-workspaces --all`. This variable selects the CLI destination for that command. See the [script examples](examples/README.md) for `AEROSPACE_CLI`.
+With a **Separate AeroSpace app**, use its CLI or set `WORKSPACEMENU_EXTERNAL=1 "$cli" list-workspaces --all`. See [examples/README.md](examples/README.md) for configuring `AEROSPACE_CLI` in external scripts.
 
 ## Health
 
-**Settings → Health** checks, in plain words: Accessibility permission, the tiling engine, the config file, the display arrangement, Stage Manager, the mouse side buttons, `karabiner.json` and each connected mouse and keyboard. Anything that needs you also shows under **Needs attention** in the panel, with its fix. Raw values (device ids, Karabiner variables) are under **Details**.
+**Settings → Health** checks everything in plain language: Accessibility permission, tiling engine status, config file state, display arrangement, Stage Manager, mouse side buttons, `karabiner.json`, and each connected mouse and keyboard. Only genuine issues are counted and surfaced under **Needs attention** in the panel (expected states, such as having no config file yet or not using Karabiner side-button rules, stay informational). Technical values live under **Details**.
 
-- **Mouse side buttons** says whether they go to WorkspaceMenu or fall back to ⌃←/⌃→. Karabiner cannot report a variable back, so the app infers it from what sets it: `karabiner-sync.sh` holding its lock file while tiling is on.
-- A mouse that no enabled device-specific rule in `~/.config/karabiner/karabiner.json` matches is listed; its side buttons fall through to the generic rule.
-- A mouse or keyboard Karabiner does not handle, such as a keyboard that also reports a pointer, has a **Let Karabiner handle it** fix. After you confirm, it backs up `karabiner.json` as `karabiner.json.bak-YYYYMMDD-HHMMSS` and adds a `devices` entry with `"ignore": false`. Karabiner reloads the file on its own.
-- AeroSpace hides windows just outside a bottom corner of their monitor, so every monitor needs a free bottom-left or bottom-right corner ([guide](https://nikitabobko.github.io/AeroSpace/guide#proper-monitor-arrangement)). If a monitor has another monitor outside both bottom corners, Health names it with the smallest move that frees a corner.
+- **Display arrangement:** AeroSpace hides windows just outside a bottom corner of their monitor, so each display needs a free bottom-left or bottom-right corner ([upstream guide](https://nikitabobko.github.io/AeroSpace/guide#proper-monitor-arrangement)). If another display blocks both bottom corners, Health names the monitor and the smallest adjustment that frees a corner.
+- **Mouse side buttons & Karabiner:** Infers whether side buttons route to WorkspaceMenu or fall back to `⌃←`/`⌃→` (`karabiner-sync.sh` holding its lock file while tiling is on), lists unmatched mice, and offers **Let Karabiner handle it** for ungrabbed devices (backing up `karabiner.json` as `karabiner.json.bak-YYYYMMDD-HHMMSS` before adding `"ignore": false`).
 
 ## Quit or uninstall
 
-Choose **Quit** in the panel footer, or press ⌘Q in the panel or the window. This stops built-in tiling and brings managed windows back into view. With the separate AeroSpace app, AeroSpace keeps running; **⋯ → Quit AeroSpace…** in the panel stops it after you confirm. To uninstall, [undo optional shortcuts](examples/README.md#undo--恢复) and move the app to the Trash. Keep any shared AeroSpace configuration you still use.
+Click **Quit** in the panel footer, or press **`⌘Q`** in the panel or main window. Built-in tiling stops and all managed windows return into view (Stage Manager is restored if WorkspaceMenu turned it off). With a **Separate AeroSpace app**, AeroSpace keeps running unless you choose **⋯ → Quit AeroSpace…** in the panel and confirm.
+
+To uninstall, [undo any optional shortcuts](examples/README.md#undo--恢复) and move `WorkspaceMenu.app` to the Trash. Keep your `aerospace.toml` if you still use standalone AeroSpace.
+
+## Guides & documentation
+
+| Guide | Description |
+| --- | --- |
+| **[Getting Started Guide](docs/getting-started.md)** ([简体中文](docs/getting-started.zh-CN.md)) | Step-by-step onboarding from first launch to multi-display layouts, app rules, shortcuts, and troubleshooting |
+| **[Window Behaviour](docs/window-modes.md)** ([简体中文](docs/window-modes.md#简体中文)) | Deep dive into Auto-tile, Arrange by layout, Manual, custom `layouts.json`, Stage Manager, and CLI commands |
+| **[Optional Shortcuts & Mouse Side Buttons](examples/README.md)** | Karabiner side-button cycling, `workspace.sh`, example `aerospace.toml`, and HTML cheatsheet |
+| **[Move Menu Bar Item Closer to the Clock](docs/position.md)** | `⌘`-drag tips and macOS 27 position helper script |
+| **[Two-App Menu Bar Handoff Patch](integrations/README.md)** | Optional patch if compiling a separate AeroSpace build |
+| **[Contributing & Local Tests](CONTRIBUTING.md)** | Build commands, local signing, verification checklist, and architecture notes |
 
 ## Credits
 
-WorkspaceMenu is an independent [MIT-licensed project](LICENSE). The engine and CLI build on Nikita Bobko’s [AeroSpace v0.22.1-Beta](https://github.com/nikitabobko/AeroSpace/releases/tag/v0.22.1-Beta) with changes from [PR #2411](https://github.com/nikitabobko/AeroSpace/pull/2411). See the [AeroSpace MIT license](Vendor/AeroSpace/LICENSE.txt), [third-party notices](Vendor/AeroSpace/legal/third-party-license/), and [integration notes](Vendor/AeroSpace/UPSTREAM.md).
-
-[Contributing and tests](CONTRIBUTING.md) · [Optional menu handoff for a custom, separate AeroSpace build](integrations/README.md)
+WorkspaceMenu is an independent [MIT-licensed project](LICENSE). Its embedded tiling engine and CLI build on Nikita Bobko's [AeroSpace v0.22.1-Beta](https://github.com/nikitabobko/AeroSpace/releases/tag/v0.22.1-Beta) with changes from [PR #2411](https://github.com/nikitabobko/AeroSpace/pull/2411). See the [AeroSpace MIT license](Vendor/AeroSpace/LICENSE.txt), [third-party notices](Vendor/AeroSpace/legal/third-party-license/), and [integration notes](Vendor/AeroSpace/UPSTREAM.md).

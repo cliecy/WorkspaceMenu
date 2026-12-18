@@ -1,8 +1,8 @@
 # Optional handoff for two apps · 双应用菜单栏接管（可选）
 
-[WorkspaceMenu 0.4.0](../README.md) includes a tiling engine and a single menu bar item. **Built-in tiling needs no patch.** This page is for people who compile a separate AeroSpace app and want its native menu to disappear while WorkspaceMenu is connected in **Companion only** mode.
+[WorkspaceMenu 0.5.0](../README.md) includes a tiling engine and a single menu bar item. **Built-in tiling needs no patch.** This page is for people who compile a separate AeroSpace app and want its native menu to disappear while WorkspaceMenu is connected in **Separate AeroSpace app** mode.
 
-[WorkspaceMenu 0.4.0](../README.zh-CN.md) 已内置平铺引擎，只有一个菜单栏项目。**内置平铺无需补丁。** 本页仅适用于自行编译独立版 AeroSpace、希望在 WorkspaceMenu 的**仅菜单栏**模式连接后自动隐藏原菜单的用户。
+[WorkspaceMenu 0.5.0](../README.zh-CN.md) 已内置平铺引擎，只有一个菜单栏项目。**内置平铺无需补丁。** 本页仅适用于自行编译独立版 AeroSpace、希望在 WorkspaceMenu 的**独立 AeroSpace 应用**模式连接后自动隐藏原菜单的用户。
 
 Leave AeroSpace enabled in System Settings → Menu Bar. Turning it off on stock 0.22.1-Beta can quit the window manager. Stock 0.22.1-Beta and WorkspaceMenu’s embedded engine do not support the `show-menu-bar-icon` key.
 
@@ -44,9 +44,9 @@ Keep copies of the previous app and CLI. Quit both apps, install the matching `.
 
 ## Verification · 验证
 
-Run `make test` in WorkspaceMenu for the isolated bridge tests. On a Mac, launch AeroSpace first and check its native menu. Open WorkspaceMenu. It automatically enters **Companion only** mode. Wait for the workspace strip. Pause and resume through the strip. Quit WorkspaceMenu and confirm the native menu returns.
+Run `make test` in WorkspaceMenu for the isolated bridge tests. On a Mac, launch AeroSpace first and check its native menu. Open WorkspaceMenu. It automatically uses **Separate AeroSpace app** mode. Wait for the workspace strip. Pause and resume through the panel. Quit WorkspaceMenu and confirm the native menu returns.
 
-在 WorkspaceMenu 仓库执行 `make test` 可运行隔离测试。实机验证时，先启动 AeroSpace，确认原菜单可见。再打开 WorkspaceMenu，它会自动使用**仅菜单栏**模式。检查原图标是否隐藏，再通过工作区栏暂停和恢复。退出 WorkspaceMenu 后，确认原菜单重新出现。
+在 WorkspaceMenu 仓库执行 `make test` 可运行隔离测试。实机验证时，先启动 AeroSpace，确认原菜单可见。再打开 WorkspaceMenu，它会自动使用**独立 AeroSpace 应用**模式。检查原图标是否隐藏，再通过面板暂停和恢复。退出 WorkspaceMenu 后，确认原菜单重新出现。
 
 ## Static icon setting in other builds · 其他版本的固定隐藏选项
 

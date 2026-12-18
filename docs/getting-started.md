@@ -1,0 +1,267 @@
+# Getting Started with WorkspaceMenu
+
+[简体中文](getting-started.zh-CN.md) · [README](../README.md) · [Window Behaviour](window-modes.md)
+
+This guide walks you from first launch to a comfortable daily setup — whether you are trying macOS window tiling for the first time, switching between multiple monitors, or bringing over an existing AeroSpace configuration.
+
+---
+
+## Before you start: choose your engine
+
+WorkspaceMenu supports two engines, selectable anytime under **Settings → General → Tiling engine**:
+
+| Engine | Best for | What is available |
+| --- | --- | --- |
+| **Built-in tiling** *(default)* | Most users — no separate AeroSpace app needed | Everything: menu bar, panel, main window, per-workspace **Window behaviour** (Auto-tile, Arrange by layout, Manual), custom layouts, Stage Manager cooperation, display pinning, app rules, and shortcuts. |
+| **Separate AeroSpace app** | Users already running AeroSpace 0.22.1-Beta (or a custom AeroSpace build) | Menu bar, panel, main window, display pinning, spacing, app rules, workspace shortcuts, and the panel shortcut. Window behaviour, layouts, and behaviour/layout shortcuts require built-in tiling. |
+
+- If a separate AeroSpace app is **already running** when you open WorkspaceMenu, WorkspaceMenu attaches to it automatically for that launch.
+- If you already have `~/.aerospace.toml` or `~/.config/aerospace/aerospace.toml`, review its `after-startup-command` entries before launching with built-in tiling — those commands run shell scripts on your Mac.
+
+---
+
+## Step 1: Complete the first-launch setup card
+
+On your first launch, WorkspaceMenu opens its main window with the **Set up WorkspaceMenu** card at the top. Each step ticks itself off automatically as you finish it:
+
+1. **Allow Accessibility.**
+   - Click **Open Accessibility Settings** to open *System Settings → Privacy & Security → Accessibility*, then toggle **WorkspaceMenu** on.
+   - WorkspaceMenu checks every two seconds and announces *Permission granted. Tiling is on.* as soon as macOS grants access.
+   - *(Not needed when using the separate AeroSpace app.)*
+2. **Pick how windows behave by default.**
+   - Choose the behaviour that matches how you want most workspaces to feel (hover any segment to read its summary):
+     - **Auto-tile** — Best if you want every new window automatically tiled side by side.
+     - **Arrange by layout** — Best if you like ordinary floating windows most of the time, with one-click layout arrangement (and undo) whenever your screen gets cluttered.
+     - **Manual** — Best if you want to ease in gradually and turn tiling on only for specific workspaces (for example, your coding workspace).
+   - You can change the default or override any workspace later without restarting apps.
+3. **Try it: click a number in the menu bar.**
+   - Look at the top menu bar, click a workspace number, and watch the focus move.
+   - Click **Done** on the setup card to dismiss it.
+
+**Recommended right after setup:** Open **Settings → General** and turn on **Open WorkspaceMenu when you log in**.
+
+> **Rebuilding from source?** macOS ties Accessibility permission to an app's code signature. Run `./scripts/local-signing.sh` once from the repository root to create a local `"WorkspaceMenu Local Signing"` certificate in your login keychain so future rebuilds keep their permission automatically.
+
+---
+
+## Step 2: Learn the two surfaces
+
+WorkspaceMenu has just **two surfaces**, designed so everyday controls stay one click away while advanced tools stay neatly organized:
+
+### 1. Menu bar & Panel (everyday switching and current workspace)
+
+In the **menu bar**, displays appear in physical left-to-right desk order, each with a small display glyph (`laptop`, `landscape`, or `portrait`):
+
+- **Solid pill** — The focused workspace.
+- **Outlined pill** — Visible on another display.
+- **Plain pill** — Occupied workspace on that display.
+- **Faint pill** — Empty workspace (shown only if **Show empty workspaces** is enabled under **Settings → Menu bar**).
+- **Behaviour tag** (`Auto`, `By layout`, or `Manual`) — Shows the focused workspace's effective behaviour. Clicking it opens the panel at **This workspace** without changing anything on its own.
+
+How to interact with the menu bar:
+
+- **Click a workspace number** to switch to it (configurable under **Settings → Menu bar → Clicking a number**).
+- **Click anywhere else on the item, or right-click,** to open the **Panel**.
+- **Hold `⌘` and drag** to reposition WorkspaceMenu in your menu bar (for tips on keeping it next to the clock on macOS 27, see [docs/position.md](position.md)).
+- When space gets tight near a MacBook notch, app icons hide first, then empty workspaces, and finally each display compacts to its current workspace plus `+N`. Hover any pill or `+N` badge to see full names.
+
+Inside the **Panel**:
+
+- **Pause / Resume tiling** in the header lets windows stay put whenever you need a break (and restores Stage Manager if WorkspaceMenu turned it off).
+- **Click or use the keyboard** (`↑`/`↓`, `Return`, digits `1–9`/`0`, or the first letter of a workspace name) to switch workspaces.
+- **Right-click any workspace** to change its **Window behaviour ▸** or **Keep on display ▸**, or open it in the main window.
+- Use **This workspace** to switch behaviour, apply a shape or layout, or exclude the focused window from arrangement.
+
+### 2. Main window (`⌘O`, overview & all settings)
+
+Click **Open WorkspaceMenu** in the panel footer (or press **`⌘O`**) to open the main window:
+
+- **Sidebar:**
+  - Press **`⌘F`** to search workspaces, open apps, and settings (search matches common synonyms in both English and Chinese, such as `gap` / `间距`, `PiP` / `画中画`, `focus` / `聚焦`, `display` / `显示器`).
+  - Switch between **All displays (`⌘0`)**, individual connected displays, unplugged displays that keep pinned workspaces, and all 9 **Settings** pages.
+- **Workspaces map & Inspector:**
+  - **Single-click** any workspace tile (or compact empty pill, or a not-running workspace) to inspect and configure it in the right-hand **Inspector** (`⌥⌘I`).
+  - **Double-click**, press **`Return`**, or click the hover **Go** button to switch to it.
+  - **Drag** any workspace onto another display card (or onto the **Any display** zone) to change where it opens.
+- **Instant apply & Undo:** There is **no Save button** anywhere. Every change applies immediately and appears in one line with **Undo (`⌘Z`)**. Destructive actions and multi-display pin changes ask for confirmation inline before writing anything.
+
+---
+
+## Step 3: Mix window behaviours and create layouts
+
+With **Built-in tiling**, each workspace can behave differently — for example:
+
+- **Workspace 1 (Coding):** **Auto-tile** (*Side by side* or *Focus, side by side*).
+- **Workspace 2 (Reading & Docs):** **Arrange by layout** (float freely, then apply *Columns* or a custom `1:2:1` layout when needed).
+- **Workspace 3 (Chat & Notes):** **Manual** (ordinary macOS windows).
+
+### Default vs. per-workspace settings
+
+- Every workspace starts by **Following the default** set in **Settings → Window behaviour**.
+- Once you choose a behaviour or layout for a specific workspace (in the panel, inspector, context menu, shortcut, or CLI), WorkspaceMenu stores it explicitly (**Set for this workspace**), *even if it equals the current default*. Changing the global default later will leave your custom workspaces untouched.
+- Click **Use default** to make a workspace follow the default again, or **Reset workspace…** (in the inspector footer or right-click menu) to clear its behaviour, layout, and display pin at once.
+
+### Auto-tile shapes vs. Arrange-by-layout layouts
+
+- In **Auto-tile**, pick a **Shape** in the panel or inspector: **Side by side**, **Stacked**, **Focus, side by side**, **Focus, stacked** (focused window gets most of the screen while others show as thin edges), or **Config default**. Change the default shape and direction for new workspaces (plus window and screen-edge **Spacing**) under **Settings → Window behaviour**.
+- In **Arrange by layout**, pick any built-in **Layout** (*Columns*, *Rows*, *Grid*, *Main and stack*, *Centered main*, *Maximize all*, *Cascade*) to arrange windows once inside your gaps. Click **↶ Undo last arrangement** (or press **`⌘Z`**) to step back through up to 20 previous frames.
+
+### Save your own layouts
+
+Open **Settings → Layouts**:
+
+- **Capture a live arrangement:** Arrange your windows by hand on an **Arrange by layout** workspace, then click **Save current arrangement…** and give it a name. WorkspaceMenu's own windows are never captured.
+- **Create a proportional column layout:** Under **New column layout**, enter a name and colon-separated weights such as `1:2:1` (1–12 numbers) with a live thumbnail preview.
+- **Edit JSON directly:** Expand **More options** to open `~/Library/Application Support/WorkspaceMenu/layouts.json`. Changes reload automatically while the Layouts page is open.
+
+### Stage Manager cooperation
+
+macOS Stage Manager is a system-wide toggle that conflicts with tiled layouts. By default (**Settings → General → Turn off Stage Manager while a workspace tiles**), WorkspaceMenu turns Stage Manager off whenever *any visible workspace on any display* uses **Auto-tile** or **Arrange by layout**, and restores your setting when every visible workspace is **Manual**, when you pause tiling, or when you quit.
+
+For deep technical details and CLI usage, see [Window Behaviour](window-modes.md).
+
+---
+
+## Step 4: Pin workspaces to displays (multi-display & laptop workflow)
+
+If you use external monitors — or carry your MacBook between home and work — you can tell each workspace which display it prefers, with automatic fallbacks when monitors are unplugged.
+
+1. **Quick drag-to-pin:** Open the **Workspaces** page or **Settings → Displays** and drag a workspace pill onto any display card.
+2. **Ordered fallback chains:** In the **Inspector** or **Settings → Displays → Where each workspace opens**, pick **Several, in order…** to build a priority list — for example:
+   > *Workspace 1 opens on EV3895, then LG ULTRAFINE (2), then Main display.*
+3. **Safe choices when dragging:**
+   - Dropping an unpinned workspace onto a display applies immediately.
+   - Dropping a workspace already pinned to one connected display asks **Replace** or **Add as a fallback**.
+   - Dropping a workspace that already lists multiple displays, or whose preferred display is currently unplugged, asks **Add as a fallback**, **Make `<display>` the first choice**, or **Only `<display>`** — so pinning at the office never erases your home monitor.
+   - Dropping onto the **Any display** zone removes display pins (asking first if multiple or unplugged entries exist).
+4. **Reading fallback indicators:**
+   - A **lock icon (`🔒`)** means the workspace is pinned to its current display.
+   - A **fallback arrow (`↳`)** means its first-choice display is unplugged, so it is temporarily open on a fallback display (hover to see the full priority chain).
+   - **Dashed unplugged display cards** group the workspaces whose first choice is currently disconnected.
+
+> **Tip for identical monitor models:** macOS numbers identical monitors such as `DELL U2723QE (1)` and `DELL U2723QE (2)`, and those numbers can swap after replugging. Add the other display (or **Main display**) as a fallback in **Try in order** so workspaces always land cleanly.
+
+---
+
+## Step 5: Leave a window out — or create an App rule
+
+Some windows (Picture-in-Picture players, floating utilities, Steam overlays, login popups) should never be tiled.
+
+### One-off for the current window
+
+1. Focus the window.
+2. Open the **Panel** and click **Don't arrange this window** (or trigger your shortcut).
+   - In **Auto-tile**, the window floats in place.
+   - In **Arrange by layout**, future layouts skip it.
+3. Click **Arrange this window** later to bring it back.
+
+### Make it permanent in one click
+
+Right after you click **Don't arrange this window**, the feedback bar offers two buttons for 10 seconds — and **Always do this…** stays next to the button in the panel while the window remains excluded:
+
+- **Windows like this one** — Floats only windows of that app whose title contains this window's title (for example, Safari's *Picture in Picture* without floating every Safari browser window).
+- **Every `<App>` window** — Floats all windows of that app.
+- **Edit in App rules…** — Opens **Settings → App rules** with the form prefilled so you can refine the title text or action.
+
+### Managing all rules in Settings → App rules
+
+- Add rules for a specific app (running apps or **Choose app…**) or **Any app** (matches windows of every app by title — for example, title contains `"picture"` matches both *Picture in Picture* and *Picture-in-Picture*, ignoring case).
+- Choose **Only some windows** and use **Pick from open windows** to grab an exact window title without typing.
+- Pick **Always float (never arranged)**, **Always tile**, or **Always open on workspace…**, and leave **Apply to open windows now** checked to apply immediately.
+- Rules run top to bottom, and new rules are inserted at the top. If an earlier rule already catches the same windows, WorkspaceMenu warns you and offers **Move above it**.
+- Check **Suggested** at the bottom of the page for the last three windows you stopped arranging during this session.
+
+---
+
+## Step 6: Set up keyboard shortcuts (and optional mouse buttons)
+
+### Built-in AeroSpace shortcuts (default config)
+
+If you use the bundled default config (no custom `aerospace.toml` yet), these AeroSpace bindings work right away:
+
+| Keys | Action |
+| --- | --- |
+| `⌥1`–`⌥9` (and `⌥A`–`⌥Z`) | Switch to workspace |
+| `⌥⇧1`–`⌥⇧9` | Move focused window to workspace |
+| `⌥H` / `⌥J` / `⌥K` / `⌥L` | Focus window left / down / up / right |
+| `⌥⇧H` / `⌥⇧J` / `⌥⇧K` / `⌥⇧L` | Move window left / down / up / right |
+| `⌥Tab` | Back to previous workspace |
+| `⌥⇧Tab` | Move workspace to next display |
+| `⌥/` / `⌥,` | Switch tile / focus (accordion) orientation |
+
+### Recording shortcuts in WorkspaceMenu
+
+Open **Settings → Shortcuts**:
+
+1. **Workspaces:** Click **Fill ⌥1–⌥9** to assign free `⌥1`–`⌥9` keys to **Go to** workspace 1–9 in one click, or click **Record** on any **Go to** / **Move window here** cell.
+   - Bindings already defined in your `aerospace.toml` show inline as **From config file** and always keep priority; if you try to record a key used by your config, WorkspaceMenu names the exact config binding.
+2. **Window behaviour, Layout, Windows, and Panel:** Record any shortcut with `⌘`, `⌥`, or `⌃` (or an F-key). Press `Esc` to cancel or `Delete` to clear.
+   - Tip: Bind **Open the panel** so you can toggle the menu bar panel from anywhere without reaching for the mouse.
+   - Anywhere an action appears in the Panel without a shortcut, hover to reveal a **Set shortcut…** link that jumps straight to its recorder.
+
+### Optional Karabiner mouse side buttons
+
+If you use Karabiner-Elements and want your mouse Forward/Back buttons to step through occupied workspaces on the display under your pointer (falling back to macOS Spaces `⌃←`/`⌃→` when tiling is paused), see [examples/README.md](../examples/README.md).
+
+---
+
+## Step 7: Troubleshoot with Health
+
+Whenever something feels off, open **Settings → Health** (or click any banner under **Needs attention** in the panel). Everything is checked automatically and explained in plain language:
+
+| Symptom | Where to check | Fix |
+| --- | --- | --- |
+| Windows don't tile or move | **Health → Accessibility permission** | Click **Open Accessibility Settings** and enable **WorkspaceMenu**. If you rebuild from source often, run `./scripts/local-signing.sh` once. |
+| Windows from hidden workspaces peek out at a monitor's bottom edge | **Health → Display arrangement** | AeroSpace hides off-workspace windows just outside a bottom corner of each monitor. Click **Open Displays Settings** and apply the smallest move Health suggests so every display has at least one free bottom corner. |
+| Stage Manager stayed on even though tiling is running | **Settings → General → Stage Manager** or **Health → Stage Manager** | Stage Manager turns off only while *at least one visible workspace* uses **Auto-tile** or **Arrange by layout**. If all visible workspaces are set to **Manual**, WorkspaceMenu intentionally keeps your macOS Stage Manager setting. |
+| Two config files conflict, or a syntax error blocks saving | **Health → Config file** or **Settings → Advanced** | Keep only one of `~/.aerospace.toml` or `~/.config/aerospace/aerospace.toml` (**Show in Finder**), fix syntax errors (**Open in editor**), or click **Restore** on any automatic backup under **Settings → Advanced**. |
+| Config was edited in a text editor and hasn't applied | **Health → Config file** or Panel **⋯** | Click **Load changes** or press **`⌘R`** (**Reload config**). Restart WorkspaceMenu to re-run `after-startup-command`. |
+| Mouse side buttons or a keyboard aren't picked up by Karabiner | **Health → Mouse side buttons** / device rows | Click **Let Karabiner handle it** on the flagged device (backs up `karabiner.json` automatically before enabling it). |
+
+---
+
+## Migrating from standalone AeroSpace
+
+Already using AeroSpace with your own `~/.aerospace.toml` or `~/.config/aerospace/aerospace.toml`?
+
+1. **Test your config safely first** (parses without running startup scripts):
+   ```sh
+   "$HOME/Applications/WorkspaceMenu.app/Contents/MacOS/WorkspaceMenu" --check-config ~/.config/aerospace/aerospace.toml
+   ```
+2. **Review `after-startup-command`:** If you had an entry that opens `WorkspaceMenu.app` when AeroSpace starts, remove that line before switching to built-in tiling.
+3. **Disable standalone AeroSpace auto-launch** (e.g. `start-at-login = false` or macOS Login Items) so the two engines don't race at login.
+4. **Quit AeroSpace**, open **WorkspaceMenu → Settings → General → Tiling engine**, choose **Built-in tiling**, and click **Relaunch now**.
+5. **Your file stays yours:** WorkspaceMenu rewrites only the exact lines you edit from the UI, preserves all comments and bindings, and stores automatic backups beside the file (accessible under **Settings → Advanced**).
+
+Prefer to keep running standalone AeroSpace? WorkspaceMenu works alongside it automatically; under **Settings → General**, click **Add rule** next to **Keep AeroSpace from tiling WorkspaceMenu's window** so the main window always floats cleanly.
+
+---
+
+## Keyboard reference
+
+### Inside the Panel
+
+| Shortcut | Action |
+| --- | --- |
+| `↑` / `↓`, `Return` | Select and switch to a workspace |
+| `1`–`9`, `0`, `A`–`Z` | Jump to a workspace by number or starting letter |
+| `⌘O` | Open WorkspaceMenu main window |
+| `⌘,` | Open **Settings → General** |
+| `⌘R` | Reload config |
+| `⌘Z` | Undo last action |
+| `⌘Q` | Quit WorkspaceMenu |
+| `Esc` | Close the panel |
+
+### Inside the Main Window
+
+| Shortcut | Action |
+| --- | --- |
+| `⌘F` | Search workspaces, apps, and settings |
+| `⌘0` | Go to **All displays** |
+| `⌘,` | Go to **Settings → General** |
+| `⌥⌘I` | Show or hide the **Inspector** |
+| `⌘R` | Reload config |
+| `⌘Z` | Undo last action |
+| `⌘W` | Hide the main window (WorkspaceMenu keeps running in the menu bar) |
+| `⌘Q` | Quit WorkspaceMenu |
+| `Esc` | Step back: cancel inline choice → close Inspector → clear search → hide window |
