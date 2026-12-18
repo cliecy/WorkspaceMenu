@@ -1,0 +1,132 @@
+import AppKit
+
+// Tests for the main-window unit: Esc steps, command keys, sidebar search with its synonyms, the Workspaces
+// page's tiles, Empty row, layout and arrow keys, setup progress, and the header, caption and status texts.
+
+private func checkWindow(_ ok: Bool, _ message: String, line: UInt = #line) {
+    if !ok {
+        FileHandle.standardError.write(Data("tests/MainWindowTests.swift:\(line): \(message)\n".utf8))
+        exit(1)
+    }
+}
+
+@MainActor
+func testMainWindow() {
+    testWindowKeys()
+    testSidebarSearch()
+    testWorkspaceTiles()
+    testSetupProgress()
+    testWindowTexts()
+}
+
+@MainActor
+private func testWindowKeys() {
+    checkWindow(WindowEscape.step(pendingChoice: true, pendingReset: true, inspectorOpen: true, searching: true)
+                == .cancelChoice, "Esc cancels a pending choice first")
+    checkWindow(WindowEscape.step(pendingChoice: false, pendingReset: true, inspectorOpen: true, searching: true)
+                == .cancelReset, "Then a pending reset confirmation")
+    checkWindow(WindowEscape.step(pendingChoice: false, pendingReset: false, inspectorOpen: true, searching: true)
+                == .closeInspector, "Then it closes the Inspector")
+    checkWindow(WindowEscape.step(pendingChoice: false, pendingReset: false, inspectorOpen: false, searching: true)
+                == .clearSearch, "Then it clears the search")
+    checkWindow(WindowEscape.step(pendingChoice: false, pendingReset: false, inspectorOpen: false, searching: false)
+                == .hide, "Finally it hides the window")
+
+    func key(_ key: String, option: Bool = false, shift: Bool = false) -> WindowCommand? {
+        WindowCommand.of(key: key, command: true, option: option, shift: shift, control: false)
+    }
+    checkWindow(key("f") == .search && key("0") == .allDisplays && key(",") == .general, "⌘F, ⌘0 and ⌘,")
+    checkWindow(key("i", option: true) == .toggleInspector && key("i") == nil, "⌥⌘I toggles the Inspector; ⌘I is not ours")
+    checkWindow(key("r") == .reload && key("z") == .undo && key("w") == .hide && key("q") == .quit, "⌘R, ⌘Z, ⌘W and ⌘Q")
+    checkWindow(key("z", shift: true) == nil, "⇧⌘Z is left to text fields")
+    checkWindow(WindowCommand.of(key: "f", command: false, option: false, shift: false, control: false) == nil,
+                "Plain keys are not commands")
+}
+
+@MainActor
+private func testSidebarSearch() {
+    checkWindow(SidebarSearch.settings(matching: "").count == 9, "An empty search lists every settings page")
+    checkWindow(SidebarSearch.settings(matching: "gap").contains(.behaviour), "gap finds Window behaviour")
+    checkWindow(SidebarSearch.settings(matching: "间距").contains(.behaviour), "间距 finds Window behaviour")
+    checkWindow(SidebarSearch.settings(matching: "Accordion").contains(.behaviour), "Search ignores case")
+    checkWindow(SidebarSearch.settings(matching: "手风琴").contains(.behaviour), "手风琴 finds Window behaviour")
+    checkWindow(SidebarSearch.settings(matching: "manual").contains(.behaviour), "manual finds Window behaviour")
+    checkWindow(SidebarSearch.settings(matching: "monitor").contains(.displays), "monitor finds Displays")
+    checkWindow(SidebarSearch.settings(matching: "显示器").contains(.displays), "显示器 finds Displays")
+    checkWindow(SidebarSearch.settings(matching: "hotkey").contains(.shortcuts), "hotkey finds Shortcuts")
+    checkWindow(SidebarSearch.settings(matching: "快捷键").contains(.shortcuts), "快捷键 finds Shortcuts")
+    checkWindow(SidebarSearch.settings(matching: "pip").contains(.rules), "PiP finds App rules")
+    checkWindow(SidebarSearch.settings(matching: "画中画").contains(.rules), "画中画 finds App rules")
+    checkWindow(SidebarSearch.settings(matching: "float title").contains(.rules), "Every word must match")
+    checkWindow(SidebarSearch.settings(matching: "zzzz-nothing").isEmpty, "Nonsense matches nothing")
+    checkWindow(SidebarSearch.matches("men", title: "Menu bar", keywords: []), "Titles match by substring")
+}
+
+private func space(_ name: String, screen: Int = 1, apps: [String] = [], visible: Bool = false, focus: Bool = false) -> Workspace {
+    var space = Workspace(screen: screen, name: name, visible: visible, focus: focus, display: "Display \(screen)")
+    space.apps = apps
+    space.pids = apps.indices.map { Int32($0 + 100) }
+    return space
+}
+
+@MainActor
+private func testWorkspaceTiles() {
+    let spaces = [space("1", apps: ["Safari"], visible: true, focus: true), space("2"), space("3", apps: ["Mail"]),
+                  space("4", visible: true)]
+    let hidden = WorkspacesPage.split(spaces, showEmpty: false)
+    checkWindow(hidden.tiles.map(\.name) == ["1", "3", "4"], "Occupied, focused and shown workspaces are tiles")
+    checkWindow(hidden.empty.map(\.name) == ["2"], "Other empty workspaces go in the Empty row")
+    let shown = WorkspacesPage.split(spaces, showEmpty: true)
+    checkWindow(shown.tiles.count == 4 && shown.empty.isEmpty, "Show empty makes every workspace a tile")
+
+    checkWindow(WorkspacesPage.sideBySide(displays: 2, width: 600), "Two displays sit side by side at 600 pt")
+    checkWindow(!WorkspacesPage.sideBySide(displays: 2, width: 599), "Narrower content stacks the cards")
+    checkWindow(!WorkspacesPage.sideBySide(displays: 1, width: 1200), "One display is one card")
+    checkWindow(WorkspacesPage.columns(980, inspector: true) >= 1, "At least one column")
+    checkWindow(WorkspacesPage.columns(1600, inspector: false) > WorkspacesPage.columns(980, inspector: true),
+                "A wider window fits more tiles in a row")
+
+    let order = ["1", "2", "3"]
+    checkWindow(WorkspacesPage.step(order, from: nil, by: 1) == "1", "→ with nothing selected starts at the first")
+    checkWindow(WorkspacesPage.step(order, from: nil, by: -1) == "3", "← with nothing selected starts at the last")
+    checkWindow(WorkspacesPage.step(order, from: "2", by: 1) == "3", "→ moves to the next workspace")
+    checkWindow(WorkspacesPage.step(order, from: "3", by: 4) == "3", "Moves stop at the end")
+    checkWindow(WorkspacesPage.step(order, from: "2", by: -4) == "1", "Moves stop at the start")
+    checkWindow(WorkspacesPage.step([], from: "2", by: 1) == nil, "Nothing to move through")
+}
+
+@MainActor
+private func testSetupProgress() {
+    let fresh = SetupProgress.of(integrated: true, axTrusted: false, picked: false, tried: false)
+    checkWindow(fresh.done == 0 && !fresh.complete, "A fresh install has done nothing")
+    let granted = SetupProgress.of(integrated: true, axTrusted: true, picked: true, tried: false)
+    checkWindow(granted.accessibility && granted.pickedDefault && granted.done == 2, "Steps tick off as they happen")
+    let companion = SetupProgress.of(integrated: false, axTrusted: false, picked: false, tried: true)
+    checkWindow(companion.complete, "The separate app needs neither permission nor a default behaviour")
+}
+
+@MainActor
+private func testWindowTexts() {
+    let displays = [
+        DisplayInfo(id: "cg:1", screen: 1, name: "Built-in Retina Display", builtIn: true, portrait: false, main: true,
+                    connected: true, frame: CGRect(x: 0, y: 0, width: 1512, height: 982), pattern: "Built-in"),
+        DisplayInfo(id: "name:LG", screen: nil, name: "LG", builtIn: false, portrait: false, main: false,
+                    connected: false, frame: nil, pattern: "LG"),
+    ]
+    checkWindow(MainView.title(of: .workspaces(display: nil), displays: displays) == L.allDisplays, "All displays title")
+    checkWindow(MainView.title(of: .workspaces(display: "cg:1"), displays: displays) == "Built-in Retina Display",
+                "A display page is titled with the display's name, not its id")
+    checkWindow(MainView.title(of: .workspaces(display: "cg:9"), displays: displays) == L.allDisplays,
+                "An unknown display falls back to All displays")
+    checkWindow(MainView.title(of: .rules, displays: displays) == Page.rules.title, "Settings pages use their title")
+
+    checkWindow(InspectorView.caption(nil, display: nil) == L.notRunningCaption, "A workspace that is not running")
+    checkWindow(InspectorView.caption(space("6", visible: true, focus: true), display: "Built-in")
+                == L.onDisplay("Built-in", focused: true), "A focused workspace")
+    checkWindow(InspectorView.caption(space("6", visible: true), display: "Built-in")
+                == L.onDisplay("Built-in", focused: false), "A shown workspace")
+    checkWindow(InspectorView.caption(space("6"), display: nil).contains("Display 1"),
+                "A hidden workspace names the display the engine reports")
+
+    checkWindow(StatusBarView.issues(1) != StatusBarView.issues(2), "The issue pill counts in words")
+}
