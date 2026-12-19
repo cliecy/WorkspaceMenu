@@ -129,8 +129,12 @@ struct WorkspacesPage: View {
                          primary: (L.clearSearch, { state.search = "" }))
         } else {
             LazyVGrid(columns: Self.grid, alignment: .leading, spacing: DS.Space.gutter) {
-                ForEach(matches, id: \.name) { space in
-                    WorkspaceTileView(model: model, state: state, space: space, display: model.display(of: space.name))
+                ForEach(matches, id: \.target) { space in
+                    if case .fullscreen(let full) = space.kind {
+                        FullscreenTile(model: model, space: full)
+                    } else {
+                        WorkspaceTileView(model: model, state: state, space: space, display: model.display(of: space.name))
+                    }
                 }
             }
         }
@@ -169,24 +173,24 @@ struct WorkspacesPage: View {
         return (tiles, empty)
     }
 
-    /// Workspace names in the order the page shows them, for the arrow keys.
-    static func order(model: AppModel, state: WindowState) -> [String] {
+    /// Typed targets in the order the page shows them, for the arrow keys.
+    static func order(model: AppModel, state: WindowState) -> [SwitchTarget] {
         let query = state.search.trimmingCharacters(in: .whitespacesAndNewlines)
         guard case .workspaces(let displayId) = model.page else { return [] }
         let displays = model.displays.filter { $0.connected && (displayId == nil || $0.id == displayId) }
         if !query.isEmpty {
             let screens = Set(displays.compactMap(\.screen))
-            return model.filtered(query).filter { displayId == nil || screens.contains($0.screen) }.map(\.name)
+            return model.filtered(query).filter { displayId == nil || screens.contains($0.screen) }.map(\.target)
         }
         let showEmpty = UserDefaults.standard.bool(forKey: showEmptyKey)
-        return displays.flatMap { display -> [String] in
-            let split = split(model.spaces(on: display), showEmpty: showEmpty)
-            return split.tiles.map(\.name) + split.empty.map(\.name)
+        return displays.flatMap { display -> [SwitchTarget] in
+            let split = split(model.entries(on: display), showEmpty: showEmpty)
+            return split.tiles.map(\.target) + split.empty.map(\.target)
         }
     }
 
     /// The next selection when moving by `delta` through `order`. With nothing selected, it starts at an end.
-    static func step(_ order: [String], from current: String?, by delta: Int) -> String? {
+    static func step<T: Equatable>(_ order: [T], from current: T?, by delta: Int) -> T? {
         guard !order.isEmpty, delta != 0 else { return nil }
         guard let current, let index = order.firstIndex(of: current) else {
             return delta > 0 ? order.first : order.last
@@ -204,7 +208,7 @@ private struct DisplayCard: View {
     let showEmpty: Bool
 
     var body: some View {
-        let spaces = model.spaces(on: display)
+        let spaces = model.entries(on: display)
         let split = WorkspacesPage.split(spaces, showEmpty: showEmpty)
         let inUse = spaces.filter { !$0.apps.isEmpty }.count
         VStack(alignment: .leading, spacing: DS.Space.m) {
@@ -226,8 +230,12 @@ private struct DisplayCard: View {
             }
             if !split.tiles.isEmpty {
                 LazyVGrid(columns: WorkspacesPage.grid, alignment: .leading, spacing: DS.Space.gutter) {
-                    ForEach(split.tiles, id: \.name) { space in
-                        WorkspaceTileView(model: model, state: state, space: space, display: display)
+                    ForEach(split.tiles, id: \.target) { space in
+                        if case .fullscreen(let full) = space.kind {
+                            FullscreenTile(model: model, space: full)
+                        } else {
+                            WorkspaceTileView(model: model, state: state, space: space, display: display)
+                        }
                     }
                 }
             }
@@ -639,5 +647,39 @@ struct PillFlow: Layout {
             x += size.width + spacing
             line = max(line, size.height)
         }
+    }
+}
+
+private struct FullscreenTile: View {
+    @ObservedObject var model: AppModel
+    let space: FullscreenSpace
+    private var target: SwitchTarget { .fullscreen(space.windowId) }
+    private func go() { model.perform(.switchTo(target)) }
+
+    var body: some View {
+        let selected = model.selectedTarget == target
+        let shape = RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous)
+        VStack(alignment: .leading, spacing: DS.Space.s) {
+            FullscreenLabel(model: model, space: space)
+            Text(space.originLabel).dsCaption().lineLimit(2)
+        }
+        .padding(DS.Space.m)
+        .frame(maxWidth: .infinity, minHeight: 88, alignment: .topLeading)
+        .background(shape.fill(selected ? DS.selected : .clear))
+        .overlay(shape.strokeBorder(selected ? DS.input : DS.hairline, lineWidth: selected ? 1 : DS.hairlineWidth))
+        .contentShape(shape)
+        .onTapGesture(count: 2, perform: go)
+        .onTapGesture {
+            model.selectedTarget = target
+            model.inspectorVisible = true
+        }
+        .contextMenu {
+            Button(tr("Go to Fullscreen Space", "前往原生全屏空间"), action: go)
+            Button(FullscreenSpace.exitTitle) { model.perform(.exitFullscreen(space.windowId)) }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { go() }
+        .id(target)
     }
 }

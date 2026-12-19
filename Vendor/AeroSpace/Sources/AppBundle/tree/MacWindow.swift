@@ -76,10 +76,6 @@ final class MacWindow: Window {
         try await macApp.getWindowLevel(windowId, cm)
     }
 
-    func setNativeFullscreen(_ value: Bool) {
-        macApp.setNativeFullscreen(windowId, value)
-    }
-
     func setNativeMinimized(_ value: Bool) {
         macApp.setNativeMinimized(windowId, value)
     }
@@ -127,7 +123,7 @@ final class MacWindow: Window {
     }
 
     @MainActor override func nativeFocus() {
-        macApp.nativeFocus(windowId)
+        macApp.nativeFocus(windowId, forceRaise: inNativeSpace)
     }
 
     override func closeAxWindow() {
@@ -140,6 +136,7 @@ final class MacWindow: Window {
     }
 
     override func setAxFrame(_ topLeft: Point?, _ size: CGSize?) {
+        guard !inNativeSpace else { return }
         macApp.setAxFrame(windowId, topLeft, size)
     }
 

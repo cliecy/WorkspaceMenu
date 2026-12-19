@@ -9,7 +9,7 @@ enum Page: Hashable {
     case general, menuBar, behaviour, displays, layouts, rules, shortcuts, health, advanced, guide
 }
 
-/// What clicking a number in the menu bar does.
+/// What clicking a workspace in the menu bar does.
 enum NumberClick: String, CaseIterable {
     case switchWorkspace, openPanel
 }
@@ -98,6 +98,7 @@ struct RuleDraft: Equatable {
 
 /// Everything a surface can ask the app to do. The app controller performs these.
 enum AppAction {
+    case switchTo(SwitchTarget), exitFullscreen(UInt64)
     case select(String), moveWindow(to: String), togglePause, reload, reconnect, quit, quitAeroSpace, relaunch
     case openConfigFile, revealConfigFile, createConfigFile, openAccessibilitySettings, openDisplaysSettings, launchAeroSpace
     case setEngine(EngineMode), setDensity(Density), setWidth(Int)
@@ -147,7 +148,34 @@ final class AppModel: ObservableObject {
     @Published var engine = EngineMode.integrated
     /// The engine the next launch uses.
     @Published var nextEngine = EngineMode.integrated
+    // Only desktops participate in configuration, pins, setup and layout history.
     @Published var spaces: [Workspace] = []
+    @Published var fullscreenSpaces: [FullscreenSpace] = [] {
+        didSet { discardMissingFullscreenSelection() }
+    }
+    private func discardMissingFullscreenSelection() {
+        if case .fullscreen = selectedTarget, selectedFullscreen == nil { selectedTarget = nil }
+    }
+    @Published var revealUpdates = false
+    static let showFullscreenSpacesKey = "workspaceMenu.showFullscreenSpaces"
+    static let mouseIncludeFullscreenSpacesKey = "workspaceMenu.mouseIncludeFullscreenSpaces"
+    @Published var showFullscreenSpaces: Bool {
+        didSet {
+            defaults.set(showFullscreenSpaces, forKey: Self.showFullscreenSpacesKey)
+            discardMissingFullscreenSelection()
+        }
+    }
+    @Published var mouseIncludeFullscreenSpaces: Bool {
+        didSet { defaults.set(mouseIncludeFullscreenSpaces, forKey: Self.mouseIncludeFullscreenSpacesKey) }
+    }
+    var entries: [Workspace] {
+        Workspace.entries(spaces, fullscreen: presentedFullscreen)
+    }
+    func fullscreenTitle(_ id: UInt64) async -> String {
+        guard integrated && showFullscreenSpaces && fullscreenSpaces.contains(where: { $0.windowId == id }) else { return "" }
+        return await NativeSpaces.title(id)
+    }
+    var focusedEntry: Workspace? { entries.first(where: \.focus) }
     @Published var connection: Connection = .connecting
     @Published var problem: Problem = .none
     /// When the next connection attempt runs, for "Retrying in 8 s".
@@ -174,7 +202,33 @@ final class AppModel: ObservableObject {
 
     @Published var page: Page = .workspaces(display: nil)
     /// The selected workspace in the main window.
-    @Published var selection: String?
+    @Published var selectedTarget: SwitchTarget?
+    var selection: String? {
+        get {
+            if case .workspace(let name) = selectedTarget { return name }
+            return nil
+        }
+        set { selectedTarget = newValue.map(SwitchTarget.workspace) }
+    }
+    var selectedFullscreen: FullscreenSpace? {
+        guard case .fullscreen(let id) = selectedTarget else { return nil }
+        return presentedFullscreen.first { $0.windowId == id }
+    }
+    var presentedFullscreen: [FullscreenSpace] { integrated && showFullscreenSpaces ? fullscreenSpaces : [] }
+    var fullscreenMouseLock: String? {
+        if !integrated { return L.needsBuiltInTiling }
+        if !showFullscreenSpaces { return tr("Enable Fullscreen Spaces in Menu bar first.", "请先在菜单栏设置中显示全屏空间。") }
+        if mouseSideButtons == .off { return tr("Enable mouse side buttons first.", "请先启用鼠标侧键。") }
+        return nil
+    }
+    var mouseIncludesFullscreen: Bool {
+        integrated && showFullscreenSpaces && mouseSideButtons != .off && mouseIncludeFullscreenSpaces
+    }
+    var focusedFullscreen: FullscreenSpace? { presentedFullscreen.first(where: \.focused) }
+
+    func entries(on display: DisplayInfo) -> [Workspace] {
+        entries.filter { $0.screen == display.screen }
+    }
     @Published var inspectorVisible = true
     /// The app that was in front when the Panel opened.
     @Published var frontmostApp: FrontmostApp?
@@ -193,6 +247,7 @@ final class AppModel: ObservableObject {
     var stageManager: StageManagerGuard?
     let config: ConfigService
     let health: HealthModel
+    let updates: UpdateChecker
     let feedback: FeedbackCenter
     let defaults: UserDefaults
     var hotkeys: HotkeyCenter = .shared
@@ -208,10 +263,13 @@ final class AppModel: ObservableObject {
     init(config: ConfigService, health: HealthModel, feedback: FeedbackCenter, defaults: UserDefaults = .standard) {
         self.config = config
         self.health = health
+        updates = UpdateChecker(defaults: defaults)
         self.feedback = feedback
         self.defaults = defaults
         density = Density(rawValue: defaults.string(forKey: Self.densityKey) ?? "") ?? .full
         width = Self.widths.first { $0 == defaults.integer(forKey: Self.widthKey) } ?? 340
+        showFullscreenSpaces = defaults.object(forKey: Self.showFullscreenSpacesKey) as? Bool ?? true
+        mouseIncludeFullscreenSpaces = defaults.bool(forKey: Self.mouseIncludeFullscreenSpacesKey)
         showEmpty = defaults.object(forKey: Self.showEmptyKey) as? Bool ?? false
         showModeTag = defaults.object(forKey: Self.showModeTagKey) as? Bool ?? true
         numberClick = defaults.string(forKey: Self.numberClickKey).flatMap(NumberClick.init(rawValue:)) ?? .switchWorkspace
@@ -220,7 +278,7 @@ final class AppModel: ObservableObject {
         // Missing means an install from before the setup card, which needs no setup.
         onboarded = defaults.object(forKey: EngineMode.onboardedKey) as? Bool ?? true
         // Views observe the model only; changes in its services refresh them too.
-        for publisher in [config.objectWillChange.eraseToAnyPublisher(), health.objectWillChange.eraseToAnyPublisher(),
+        for publisher in [updates.objectWillChange.eraseToAnyPublisher(), config.objectWillChange.eraseToAnyPublisher(), health.objectWillChange.eraseToAnyPublisher(),
                           feedback.objectWillChange.eraseToAnyPublisher()] {
             publisher.sink { [weak self] _ in
                 MainActor.assumeIsolated { self?.objectWillChange.send() }
@@ -245,7 +303,10 @@ final class AppModel: ObservableObject {
 
     var connected: Bool { connection == .online }
     var integrated: Bool { engine == .integrated }
-    var focused: Workspace? { spaces.first(where: \.focus) }
+    var focused: Workspace? {
+        guard let entry = focusedEntry, !entry.isFullscreenSpace else { return nil }
+        return entry
+    }
     var defaultMode: WindowMode { modes?.settings.defaultMode ?? .automatic }
 
     /// Connected displays in physical order (left to right, then top to bottom), then displays that only a
@@ -453,7 +514,8 @@ final class AppModel: ObservableObject {
     /// `stageManager: false` leaves out the Stage Manager part for surfaces that show it separately.
     func liveStatus(stageManager: Bool) -> String {
         guard connection == .online, integrated else { return L.status(connection, engine: engine, problem: problem) }
-        let visible = spaces.filter(\.visible).sorted { $0.focus && !$1.focus }
+        if let full = focusedFullscreen { return full.label }
+        let visible = entries.filter { !$0.isFullscreenSpace && $0.visible }.sorted { $0.focus && !$1.focus }
         guard !visible.isEmpty else { return L.status(connection, engine: engine, problem: problem) }
         return L.liveStatus(visible.map { ($0.name, mode(of: $0.name) ?? defaultMode) },
                             stageManagerOff: stageManager && stageManagerReason != nil)
@@ -490,7 +552,7 @@ final class AppModel: ObservableObject {
     /// Workspaces matching a search, optionally on one display (AeroSpace monitor number) and occupied only.
     func filtered(_ query: String, screen: Int? = nil, occupiedOnly: Bool = false) -> [Workspace] {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        return spaces.filter { space in
+        return entries.filter { space in
             (screen == nil || screen == space.screen) && (!occupiedOnly || !space.apps.isEmpty)
                 && (term.isEmpty || ([space.name, space.display] + space.apps).contains {
                     $0.localizedCaseInsensitiveContains(term)
@@ -1100,7 +1162,7 @@ final class AppModel: ObservableObject {
 
     func setNumberClick(_ value: NumberClick) {
         let title = value == .switchWorkspace ? tr("Switches to it", "切换到该工作区") : tr("Opens the panel", "打开面板")
-        setPreference(\.numberClick, value, L.settingNow(tr("Clicking a number", "点击编号时"), title))
+        setPreference(\.numberClick, value, L.settingNow(tr("Clicking a workspace", "点击工作区时"), title))
     }
 
     func setDensity(_ value: Density) {
@@ -1147,7 +1209,9 @@ final class AppModel: ObservableObject {
         }
         return HealthContext(integrated: integrated, accessibility: axTrusted, engine: engineState, config: config.state,
                              configChangedOutside: config.changedOutside, stageManagerWorkspace: stageManagerReason,
-                             mouseSideButtons: mouseSideButtons, mouseButtonsActive: mouseButtonsActive)
+                             mouseSideButtons: mouseSideButtons, mouseButtonsActive: mouseButtonsActive,
+                             showFullscreen: integrated && showFullscreenSpaces, mouseFullscreen: mouseIncludesFullscreen,
+                             fullscreenCount: presentedFullscreen.count, autoUpdates: updates.autoCheckUpdates)
     }
 
     /// The action behind a health row's fix. "Load changes" reloads the config, which also rereads the file.

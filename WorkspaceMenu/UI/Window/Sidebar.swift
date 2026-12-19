@@ -99,7 +99,7 @@ struct SidebarView: View {
     @ViewBuilder
     private var workspaces: some View {
         Text(tr("Workspaces", "工作区")).dsSection().padding(.horizontal, DS.Space.s).frame(height: DS.Height.cardHeader)
-        let occupied = model.spaces.filter { !$0.apps.isEmpty }.count
+        let occupied = model.entries.filter { !$0.apps.isEmpty }.count
         DSRow(icon: Page.workspaces(display: nil).symbol, title: L.allDisplays, selected: model.page == .workspaces(display: nil)) {
             if occupied > 0 {
                 Text("\(occupied)").font(DS.Font.caption.monospacedDigit()).foregroundStyle(DS.textMuted)
@@ -110,9 +110,12 @@ struct SidebarView: View {
         }
         .help(L.allDisplays + " (⌘0)")
         ForEach(model.displays.filter(\.connected)) { display in
-            let shown = model.spaces(on: display).first(where: \.visible)
+            let group = model.entries(on: display)
+            let shown = group.first(where: \.focus) ?? group.first(where: \.visible)
             DSRow(icon: display.glyph, title: display.label, selected: model.page == .workspaces(display: display.id)) {
-                if let shown {
+                if case .fullscreen(let full) = shown?.kind {
+                    Image(systemName: FullscreenSpace.symbol).help(full.label).accessibilityLabel(full.label)
+                } else if let shown {
                     WorkspacePill(name: shown.name, state: shown.focus ? .focused : .shown, compact: true)
                 }
             } action: {
@@ -141,6 +144,9 @@ struct SidebarView: View {
         }
         ForEach(pages, id: \.self) { page in
             DSRow(icon: page.symbol, title: page.title, selected: model.page == page) {
+                if page == .general, let update = model.updates.availableRelease {
+                    Text("v" + update.version).dsCaption().help(tr("Update available", "有可用更新"))
+                }
                 if page == .health, model.issueCount > 0 {
                     Text("\(model.issueCount)")
                         .font(DS.Font.caption.weight(.semibold).monospacedDigit())

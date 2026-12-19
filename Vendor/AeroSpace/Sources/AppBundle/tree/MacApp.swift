@@ -139,13 +139,13 @@ final class MacApp: AbstractApp {
         return try await MacWindow.getOrRegister(windowId: getOrRegisterOpaqueWindowId(nativeWindowId), macApp: self)
     }
 
-    @MainActor func nativeFocus(_ windowId: OpaqueWindowId) {
+    @MainActor func nativeFocus(_ windowId: OpaqueWindowId, forceRaise: Bool = false) {
         if serverArgs.isReadOnly { return }
         MacApp.focusJob?.cancel()
         // Performance optimization. If possible avoid doing AX requests
         // (important for apps which are slow at responding even such basic AX requests. E.g. Godot)
         // Beware of the macOS bug: https://github.com/nikitabobko/AeroSpace/issues/101
-        if (!NSScreen.screensHaveSeparateSpaces || globalUnsortedMonitorInfos.count == 1) &&
+        if !forceRaise && (!NSScreen.screensHaveSeparateSpaces || globalUnsortedMonitorInfos.count == 1) &&
             (lastFocusedNativeWindowOpaqueId == windowId || windowsCount == 1)
         {
             if #available(macOS 14, *) {
@@ -236,11 +236,12 @@ final class MacApp: AbstractApp {
         } ?? .succ(false)
     }
 
-    func setNativeFullscreen(_ windowId: OpaqueWindowId, _ value: Bool) {
+    func setNativeFullscreen(_ windowId: OpaqueWindowId, _ value: Bool) async throws -> Bool {
         setFrameJobs.removeValue(forKey: windowId)?.cancel()
-        setFrameJobs[windowId] = withWindowAsync(windowId, .cancellable) { window, job in
+        // Finish the AX write before a subsequent layout can enqueue a frame change.
+        return try await withWindow(windowId, .nonCancellable) { window, _ in
             window.set(Ax.isFullscreenAttr, value)
-        }
+        } == true
     }
 
     func setNativeMinimized(_ windowId: OpaqueWindowId, _ value: Bool) {

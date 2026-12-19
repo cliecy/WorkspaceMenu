@@ -64,6 +64,14 @@ extension TreeNode {
         }
     }
 
+    // Structural MRU also contains native Spaces and tombstones. Desktop selection must not.
+    var desktopMRU: Window? {
+        if let window = self as? Window {
+            return window.lifeStatus.isInhabited && (parent is TilingContainer || parent is FloatingWindowsContainer) ? window : nil
+        }
+        return _mruChildren.lazy.compactMap(\.desktopMRU).first
+    }
+
     var mostRecentWindowRecursive: Window? {
         self as? Window ?? _mruChildren.lazy.compactMap(\.mostRecentWindowRecursive).first
     }

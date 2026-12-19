@@ -419,6 +419,8 @@ do {
             do {
                 try await testModelEdits()
                 try await testCleanInstall()
+                try testFullscreenSpaces()
+                try await testUpdates()
                 try await testFoundation()
                 try await testReviewFixes()
                 try await testUsabilityFixes()

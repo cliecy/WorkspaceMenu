@@ -42,6 +42,8 @@ WorkspaceMenu combines an embedded AeroSpace tiling engine, a native macOS menu 
 | Moom-style drag-to-snap & Auto-snap new windows | Yes | No |
 | Custom `layouts.json` & 20-step layout Undo | Yes | No |
 | Automatic Stage Manager cooperation | Yes | No |
+| Native fullscreen entries and optional mouse cycling through them | Yes | No |
+| GitHub update checks | Yes | Yes |
 | Accessibility permission for WorkspaceMenu | Required | Required only for built-in mouse buttons |
 
 Switch engines anytime under **Settings → General → Tiling engine** and click **Relaunch now**.
@@ -58,35 +60,45 @@ Displays appear in physical left-to-right desk order, each prefixed by its displ
        └─ Solid pill = focused workspace
 ```
 
-- **Click a workspace number** to switch to it (configurable under **Settings → Menu bar → Clicking a number**).
-- **Click anywhere else on the strip, or right-click,** to open the **Panel**.
+- **Click a workspace number or fullscreen icon** to switch. Change this to open the panel in **Settings → Menu bar → Clicking a workspace**.
+- **Click the logo or right-click the strip** to open the panel.
 - **Click the behaviour tag** (`Auto`, `By layout`, `Manual`) to open the Panel scrolled directly to **This workspace** (clicking the tag never mutates state on its own).
 - **Near a MacBook notch:** When horizontal space runs low, WorkspaceMenu compacts gracefully — hiding app icons first, then empty workspaces, and finally showing each display's current workspace plus `+N`. Hover any pill or `+N` badge for full names.
 
-### Two surfaces, zero Save buttons
+### Panel and main window
 
 1. **Panel** (click the menu bar): Everyday workspace switching (`↑`/`↓`, `Return`, digits `1–9`/`0`, or first letter), pause/resume, Needs attention banners, and **This workspace** controls.
 2. **Main window** (**`⌘O`** from the panel, or click **Open WorkspaceMenu**): Multi-display map, right-hand **Inspector (`⌥⌘I`)**, and all 10 **Settings** pages (**General**, **Menu bar**, **Window behaviour**, **Displays**, **Layouts**, **App rules**, **Shortcuts**, **Health**, **Advanced**, **Quick guide**).
-3. **Instant apply & Undo (`⌘Z`):** Every edit takes effect immediately with a single-line status message and an **Undo** button — there are no Save buttons anywhere.
+3. Settings apply immediately. Reversible changes offer **Undo (`⌘Z`)**.
 
 ### Where each setting is stored
 
 Every settings card displays a small icon showing where its values live:
 
-- **Saved by WorkspaceMenu (`UserDefaults` & Application Support):** Menu bar style, per-workspace Window behaviour (`Auto-tile` / `Arrange by layout` / `Manual`), preferred layouts, drag-to-snap & auto-snap toggles, WorkspaceMenu global shortcuts, Stage Manager toggle, and `~/Library/Application Support/WorkspaceMenu/layouts.json`.
+- **Saved by WorkspaceMenu (`UserDefaults` & Application Support):** Menu bar style, fullscreen visibility, mouse cycling, automatic update checks, per-workspace Window behaviour (`Auto-tile` / `Arrange by layout` / `Manual`), preferred layouts, drag-to-snap & auto-snap toggles, WorkspaceMenu global shortcuts, Stage Manager toggle, and `~/Library/Application Support/WorkspaceMenu/layouts.json`.
 - **Saved in `aerospace.toml`:** Display pins (`[workspace-to-monitor-force-assignment]`), Auto-tile default shape/direction, inner/outer gaps, App rules (`[[on-window-detected]]`), and your `aerospace.toml` key bindings.
+
+### macOS Fullscreen Spaces
+
+With **Built-in tiling**, use the green window button, `⌃⌘F` in supported apps, or a `macos-native-fullscreen` binding. Each native fullscreen window gets an entry on its display in the menu bar strip, panel and main window. The status bar identifies the focused window’s app. Split View shows one entry per window. Both can be visible, but only one has focus. The bundled `⌥F` fills a window on its desktop without creating a macOS Space.
+
+- **Go** by clicking a fullscreen icon in the strip or its row in the panel. In the main window, double-click the tile or select it and click **Go** in the Inspector. macOS controls the slide animation and may hide the menu bar until you move the pointer to the top edge.
+- **Return to the desktop** by switching to a desktop workspace. The fullscreen app stays fullscreen. For an empty workspace, WorkspaceMenu tries to activate an invisible window placed on that display’s desktop using public AppKit APIs. If no desktop anchor was ready, for example after launching in fullscreen, or macOS declines the switch, swipe back or use Mission Control.
+- Choose **Exit fullscreen** in the panel’s current-window card or the Inspector to restore the window to its original workspace. Fullscreen entries have no tiling, pinning or reset controls. Stage Manager still follows the underlying desktop workspaces.
+
+**Settings → Menu bar → Show macOS Fullscreen Spaces as workspaces** is on by default. No entries appear until you use native fullscreen. **Separate AeroSpace app** keeps its existing workspace list.
 
 ---
 
 ## 2. Three Window Behaviours & Mode-Aware Shortcuts
 
-With **Built-in tiling**, every workspace independently runs one of three behaviours — switchable live without restarting apps:
+With **Built-in tiling**, every desktop workspace independently runs one of three behaviours — switchable live without restarting apps:
 
 | Behaviour | Tag | Best for | Core feel |
 | --- | --- | --- | --- |
 | **Auto-tile** | `Auto` | Coding, terminals, writing | Every window automatically divides the screen with zero overlap. Reflows live as windows open, close, or move. |
 | **Arrange by layout** | `By layout` | Browsers, research, chat, Moom-style desks | Floating windows stay where you place them; snap into your workspace's layout automatically on open (optional), by dragging to edges or holding `⌥`, or via keyboard shortcuts. |
-| **Manual** | `Manual` | Design (Figma/Sketch), video editing, Stage Manager | Pure macOS windows. Zero automatic rearranging; Stage Manager returns automatically when every visible workspace is Manual. |
+| **Manual** | `Manual` | Design (Figma/Sketch), video editing, Stage Manager | Pure macOS windows. Zero automatic rearranging; Stage Manager returns automatically when every visible desktop workspace is Manual. |
 
 ### Complete mode-aware shortcut matrix (zero contradictions)
 
@@ -107,7 +119,7 @@ The table shows the bundled keys unless marked custom. Your own `aerospace.toml`
 
 ### Default vs. per-workspace choices
 
-- Every workspace starts as **Follows the default** (controlled under **Settings → Window behaviour**).
+- Every desktop workspace starts as **Follows the default** (controlled under **Settings → Window behaviour**).
 - Picking a behaviour or layout for a specific workspace stores it explicitly (**Set for this workspace**), *even if it equals the current default*, so changing the global default later will not overwrite your tailored workspaces.
 - Click **Use default** to follow the default again, or **Reset workspace…** (in the Inspector or right-click menu) to clear its behaviour, layout, and display pin together.
 
@@ -276,7 +288,7 @@ Click **Restore defaults** on **Settings → Shortcuts** anytime to fill only th
 
 Mouse switching is **off on a new install**. Upgrades keep your setting. Under **Settings → Shortcuts → Mouse side buttons**, choose **Switch workspaces** for Back and Forward or **Forward only** to keep Back in your browser. Grant Accessibility to WorkspaceMenu, even with a separate AeroSpace app. No Karabiner or helper script is required.
 
-Clicks go to the active app when the display under the pointer has **fewer than two numbered workspaces with windows**, when tiling is paused or offline, or when you hold `⌘`. Middle click is untouched.
+By default, side buttons cycle occupied numbered workspaces on the pointer’s display. With built-in tiling and fullscreen entries visible, **Settings → Shortcuts → Mouse side buttons → Include macOS Fullscreen Spaces** adds fullscreen windows after the numbered workspaces. This option is off by default. With **fewer than two eligible targets** on that display, while paused or offline, or while holding `⌘`, clicks go to the app. Middle click is untouched.
 
 ### Inside WorkspaceMenu (Panel & Main Window)
 
@@ -302,7 +314,7 @@ Clicks go to the active app when the display under the pointer has **fewer than 
 
 ### Ordered fallback chains
 
-In the **Inspector** or **Settings → Displays**, every workspace can hold an ordered list of displays rather than a single rigid monitor:
+In the **Inspector** or **Settings → Displays**, every desktop workspace can hold an ordered list of displays rather than a single rigid monitor:
 
 ```text
 Workspace 1:  EV3895 (Home)  →  DELL U2723QE (Office)  →  Main display
@@ -317,7 +329,7 @@ Workspace 1:  EV3895 (Home)  →  DELL U2723QE (Office)  →  Main display
 
 ### The Free Bottom Corner rule (preventing window peeking)
 
-AeroSpace hides windows of inactive workspaces just off one bottom corner of their display. Every display therefore needs **at least one bottom corner** (bottom-left or bottom-right) that does not touch another display:
+AeroSpace hides ordinary windows of inactive desktop workspaces just off one bottom corner of their display. Every display therefore needs **at least one bottom corner** (bottom-left or bottom-right) that does not touch another display:
 
 ```text
   Good: bottom-right of Left display is free      Bad: both bottom corners blocked
@@ -394,13 +406,21 @@ cli="$HOME/Applications/WorkspaceMenu.app/Contents/Helpers/aerospace"
 
 ### Stage Manager cooperation
 
-Stage Manager is a system-wide macOS switch that fights tiled layouts. When **Settings → General → Turn off Stage Manager while a workspace tiles** is enabled (default), WorkspaceMenu turns Stage Manager off whenever *any visible workspace on any display* uses **Auto-tile** or **Arrange by layout**, and restores your original Stage Manager state when every visible workspace is **Manual**, when you pause tiling, or when you quit (and recovers safely even after a crash).
+Stage Manager is a system-wide macOS switch that fights tiled layouts. When **Settings → General → Turn off Stage Manager while a workspace tiles** is enabled (default), WorkspaceMenu turns Stage Manager off whenever *any visible desktop workspace on any display* uses **Auto-tile** or **Arrange by layout**, and restores your original Stage Manager state when every visible desktop workspace is **Manual**, when you pause tiling, or when you quit (and recovers safely even after a crash).
 
 ---
 
 ## 9. Troubleshooting & FAQ
 
-For a bug report, choose **Settings → Health → Copy diagnostic report**. It includes versions, display geometry, permissions, engine and mouse status, config state and Health summaries. It omits names, paths, window titles and config contents. Review the text before pasting it into an issue.
+### Check for updates
+
+Open **Settings → General → About → Check for updates** or choose **Check for updates…** in the panel or status bar **⋯** menu. **Check for updates automatically** is on by default. It quietly checks [GitHub Releases](https://github.com/cliecy/WorkspaceMenu/releases) at most once every 24 hours, starting about 15 seconds after launch. Disable it in About to check only on demand. Requests include the app version and send no telemetry.
+
+When a stable update is available, look for the version beside **General** in the sidebar or in either **⋯** menu. **Release notes** opens GitHub. **Download ZIP** opens the universal archive or the release page if the archive is missing. WorkspaceMenu checks that links point to this project’s GitHub releases. You download, verify the SHA-256 checksum and install the update yourself.
+
+### Diagnostics
+
+For a bug report, choose **Settings → Health → Copy diagnostic report**. It includes versions, display geometry, permissions, engine and mouse status, fullscreen settings and count, automatic update preference, config state and Health summaries. It omits names, paths, window titles and config contents. Review the text before pasting it into an issue.
 
 | Symptom | Cause & Fix |
 | --- | --- |
@@ -411,6 +431,6 @@ For a bug report, choose **Settings → Health → Copy diagnostic report**. It 
 | **Drag-to-snap overlay doesn't appear** | Confirm: (1) the current workspace uses **Arrange by layout** (not Auto-tile or Manual); (2) **Settings → Window behaviour → Snap windows while dragging** is ON; (3) Accessibility permission is granted; (4) you are dragging the window's titlebar (resizing an edge intentionally never activates snap). |
 | **A shortcut doesn't fire or shows a yellow warning in Settings → Shortcuts** | Either your `aerospace.toml` already binds that key (config bindings always take priority) or macOS / another app reserved it globally. Open **Settings → Shortcuts** — the warning banner names the exact conflicting binding so you can record another key or edit your config. |
 | **Menu bar item gets hidden behind the MacBook notch** | Lower **Settings → Menu bar → Maximum width** (e.g. `Narrow`), set **Density** to `Compact`, or hold `⌘` and drag WorkspaceMenu closer to the clock (see [docs/position.md](position.md)). |
-| **Stage Manager didn't turn back on when switching one workspace to Manual** | Stage Manager is macOS-wide and only returns when *every visible workspace across all displays* is **Manual** (or when tiling is paused). Check **Settings → General → Stage Manager** to see which visible workspace is keeping it off. |
+| **Stage Manager didn't turn back on when switching one workspace to Manual** | Stage Manager is macOS-wide and only returns when *every visible desktop workspace across all displays* is **Manual** (or when tiling is paused). Check **Settings → General → Stage Manager** to see which visible desktop workspace is keeping it off. |
 | **Two config files conflict** | WorkspaceMenu found both `~/.aerospace.toml` and `~/.config/aerospace/aerospace.toml`. Open **Settings → Health → Config file**, click **Show in Finder**, and keep only one file. |
-| **Mouse side buttons don't switch workspaces** | Make sure at least two numbered workspaces on the pointer’s display contain windows. Open **Settings → Shortcuts → Mouse side buttons** and confirm it is set to **Switch workspaces** or **Forward only**, Accessibility permission is granted, and tiling is not paused. (Note: if another remapping tool already remapped your mouse side buttons to keyboard keys before macOS sees them, WorkspaceMenu simply honours whatever keys arrive.) |
+| **Mouse side buttons don't switch workspaces** | Make sure the pointer’s display has at least two eligible targets. Open **Settings → Shortcuts → Mouse side buttons** and confirm it is set to **Switch workspaces** or **Forward only**, Accessibility permission is granted, and tiling is not paused. (Note: if another remapping tool already remapped your mouse side buttons to keyboard keys before macOS sees them, WorkspaceMenu simply honours whatever keys arrive.) |

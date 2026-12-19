@@ -4,9 +4,9 @@ The [example config](aerospace.toml) includes display assignments, app launch sh
 
 [示例配置](aerospace.toml) 包含显示器分配、应用启动快捷键和原生 ⌥ Tab 工作区循环，不运行启动脚本。合并前请调整显示器名称和应用。也可从更精简的[内置模板](../WorkspaceMenu/default-config.toml)开始。
 
-Enable **Settings → Shortcuts → Mouse side buttons → Switch workspaces** to cycle occupied numbered workspaces on the pointer’s display. With fewer than two, clicks go to the app. No scripts are needed.
+Enable **Settings → Shortcuts → Mouse side buttons → Switch workspaces** to cycle occupied numbered workspaces on the pointer’s display. With built-in tiling and fullscreen entries enabled, **Include macOS Fullscreen Spaces** optionally adds fullscreen windows to the cycle. With fewer than two eligible targets, clicks go to the app. No scripts are needed.
 
-在**设置 → 快捷键 → 鼠标侧键 → 切换工作区**开启内置切换，无需脚本。指针所在屏幕上有窗口的数字工作区不足两个时，侧键仍交给原应用。
+在**设置 → 快捷键 → 鼠标侧键 → 切换工作区**开启内置切换，无需脚本。默认循环切换指针所在屏幕的在用数字工作区。内置平铺显示全屏入口时，可选“侧键循环包含 macOS 原生全屏空间”。可切换目标不足两个时，侧键交给原应用。
 
 ## Legacy Karabiner setup for standalone AeroSpace · 独立 AeroSpace 的旧版 Karabiner 配置
 

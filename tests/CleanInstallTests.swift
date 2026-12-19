@@ -133,11 +133,11 @@ private func testMouseRouting() async {
     precondition(mouse.handle(type: .otherMouseDown, event: event) != nil)
     precondition(mouse.handle(type: .otherMouseUp, event: event) != nil)
     event.location = CGPoint(x: -5, y: -40)
-    var selected: [String] = []
+    var selected: [SwitchTarget] = []
     mouse.onSelect = { selected.append($0) }
     precondition(mouse.handle(type: .otherMouseDown, event: event) == nil)
     event.location = .zero
     precondition(mouse.handle(type: .otherMouseUp, event: event) == nil)
     await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } }
-    precondition(selected == ["3"])
+    precondition(selected == [.workspace("3")])
 }

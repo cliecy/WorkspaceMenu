@@ -45,6 +45,10 @@ private func testWindowKeys() {
 
 @MainActor
 private func testSidebarSearch() {
+    for term in ["fullscreen", "space", "update", "全屏", "空间", "更新"] {
+        let pages = SidebarSearch.settings(matching: term)
+        checkWindow([Page.general, .guide, .menuBar, .shortcuts].allSatisfy(pages.contains), "Discover controls by \(term)")
+    }
     checkWindow(SidebarSearch.settings(matching: "").count == 10, "An empty search lists every settings page")
     checkWindow(SidebarSearch.settings(matching: "guide").contains(.guide), "guide finds Quick guide")
     checkWindow(SidebarSearch.settings(matching: "手册").contains(.guide), "手册 finds Quick guide")

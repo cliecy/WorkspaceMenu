@@ -83,7 +83,10 @@ struct LayoutsPage: View, SettingsPageInfo {
     }
 
     /// Why the current arrangement can't be saved, or nil when it can.
-    private var saveBlocker: String? {
+    var saveBlocker: String? {
+        if model.focusedFullscreen != nil {
+            return tr("Switch to a desktop workspace to save an arrangement.", "请切换到桌面工作区再保存排列。")
+        }
         guard capturable == nil else { return nil }
         guard model.integrated, let focused = model.focused else { return L.switchToByLayoutFirst }
         if model.mode(of: focused.name) == .onDemand {

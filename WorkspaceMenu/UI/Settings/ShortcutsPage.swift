@@ -9,8 +9,9 @@ struct ShortcutsPage: View, SettingsPageInfo {
     static var title: String { Page.shortcuts.title }
     static var symbol: String { Page.shortcuts.symbol }
     static var searchKeywords: [String] {
-        ["shortcut", "hotkey", "key", "keyboard", "binding", "record", "mouse", "side button",
-         "快捷键", "按键", "键盘", "绑定", "录制", "鼠标", "侧键"]
+        ["fullscreen", "全屏", "shortcut", "hotkey", "key", "keyboard", "binding", "record",
+         "mouse", "side button", "快捷键", "按键", "键盘", "绑定", "录制", "鼠标",
+         "侧键", "space", "update", "空间", "更新"]
     }
 
     static let coreActions: [ModeAction] = [
@@ -126,8 +127,14 @@ struct ShortcutsPage: View, SettingsPageInfo {
                     options: MouseSideButtonsMode.allCases.map { ($0, $0.title, $0.symbol) }
                 )
                 .frame(maxWidth: 440)
-                Text(tr("With fewer than two occupied numbered workspaces on this display, clicks go to your app.",
-                        "当前屏幕上有窗口的数字工作区不足两个时，侧键仍交给应用处理。")).dsCaption()
+                DSToggleRow(title: tr("Include macOS Fullscreen Spaces", "侧键循环包含 macOS 原生全屏空间"),
+                            caption: model.fullscreenMouseLock, isOn: $model.mouseIncludeFullscreenSpaces)
+                    .settingsDisabled(model.fullscreenMouseLock)
+                Text(model.mouseIncludesFullscreen
+                     ? tr("Cycles occupied numbered workspaces, then fullscreen windows. With fewer than two targets, clicks go to your app.",
+                          "依次切换有窗口的数字工作区和全屏窗口。当前屏幕可切换目标不足两个时，点击交给应用。")
+                     : tr("With fewer than two occupied numbered workspaces on this display, clicks go to your app.",
+                          "当前屏幕上有窗口的数字工作区不足两个时，侧键仍交给应用处理。")).dsCaption()
                 Text(model.mouseSideButtons.summary).dsCaption().fixedSize(horizontal: false, vertical: true)
                 Text(tr("Built-in — works with any 5-button mouse with no third-party tools or helper scripts.",
                         "内置支持 — 任意带侧键鼠标即插即用，无需安装第三方软件或外部脚本。"))

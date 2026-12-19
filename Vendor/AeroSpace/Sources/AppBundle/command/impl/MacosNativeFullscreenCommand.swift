@@ -29,12 +29,29 @@ struct MacosNativeFullscreenCommand: Command {
                             "Tip: use --fail-if-noop to exit with non-zero exit code"))
             }
         }
-        window.asMacWindow().setNativeFullscreen(newState)
         guard let workspace = window.visualWorkspace else {
             return .fail(io.err(windowIsntPartOfTree(window)))
         }
+        guard let mac = window as? MacWindow,
+              (try? await mac.macApp.setNativeFullscreen(window.windowId, newState)) == true else {
+            return .fail(io.err("macOS rejected the fullscreen change"))
+        }
+        // Keep the original parent until AX confirms the transition. Late changes
+        // are reconciled by normalizeLayoutReason after the Space notification.
+        var confirmed = false
+        for _ in 0..<12 {
+            if (try? await mac.macApp.isMacosNativeFullscreen(window.windowId, .nonCancellable)) == newState {
+                confirmed = true
+                break
+            }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        guard confirmed, window.visualWorkspace === workspace, Window.get(byId: window.windowId) === window else {
+            return .fail(io.err("Could not confirm the fullscreen transition"))
+        }
+        if window.inNativeSpace == newState { return .succ }
         if newState { // Enter fullscreen
-            window.bind(to: workspace.macOsNativeFullscreenWindowsContainer, adaptiveWeight: 1, index: INDEX_BIND_LAST)
+            window.enterNativeSpace(on: workspace)
         } else { // Exit fullscreen
             switch window.layoutReason {
                 case .macos(let prevParentKind):

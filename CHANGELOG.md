@@ -4,6 +4,12 @@
 
 ## English
 
+### v1.1.0
+
+- **Native Fullscreen Spaces.** Built-in tiling shows each fullscreen window on its display in the menu bar, panel and main window. Split View gets two entries. Use the Inspector to go there or exit fullscreen. A desktop anchor helps return to empty workspaces. Mouse cycling can include fullscreen windows if enabled in Shortcuts.
+- **GitHub Releases.** Check manually in General → About or keep quiet daily checks enabled. The built-in checker compares stable versions numerically, validates GitHub release and universal ZIP links, adds no dependencies and sends no telemetry. Installation stays manual.
+- **Switching and diagnostics.** Desktop focus skips native fullscreen windows, which are never parked in screen corners. Space changes refresh the active entry. Health reports include fullscreen flags, a count and the automatic update preference without window titles or IDs.
+
 ### v1.0.0
 
 - Start with nine workspaces and one set of shortcuts. The bundled engine and Quick guide (`⌘/`) use the same defaults until you supply a config. Existing bindings take priority.
@@ -20,6 +26,12 @@
 - **0.4.0** introduced per-workspace window behaviours and Stage Manager coordination.
 
 ## 简体中文
+
+### v1.1.0 中文
+
+- **原生全屏空间。** 内置平铺在菜单栏、面板和主窗口中按显示器列出全屏窗口，分屏浏览时每个窗口各一项。检查器支持前往和退出全屏，桌面锚点帮助切回空工作区。在快捷键设置中可让侧键循环包含全屏窗口。
+- **GitHub 版本检查。** 在“通用 → 关于”手动检查，或保留默认的每日静默检查。按数字比较稳定版版本号，校验 GitHub 发布页和通用版 ZIP 链接，无新增依赖，不发送遥测数据。安装仍由你操作。
+- **切换与诊断。** 桌面工作区选取最近聚焦窗口时跳过原生全屏窗口，也不会把它们移到屏幕角落。切换空间后刷新当前入口。诊断报告增加全屏设置、数量及自动检查更新开关，不含窗口标题或 ID。
 
 ### v1.0.0 中文
 

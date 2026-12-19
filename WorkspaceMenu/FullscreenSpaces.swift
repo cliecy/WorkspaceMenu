@@ -1,0 +1,280 @@
+import AppKit
+#if INTEGRATED
+import AppBundle
+#endif
+
+enum SwitchTarget: Hashable, Sendable {
+    case workspace(String)
+    case fullscreen(UInt64)
+}
+
+enum WorkspaceKind: Equatable, Sendable {
+    case normal
+    case fullscreen(FullscreenSpace)
+}
+
+struct FullscreenSpace: Equatable, Sendable {
+    let windowId: UInt64
+    let nativeWindowId: UInt32?
+    let originWorkspace: String
+    var title: String
+    var screen: Int
+    let appName: String
+    let pid: Int32
+    var visible = false
+    var focused = false
+
+    static func resolve(_ windows: [Self], frames: [WindowKey: CGRect], screens: [CGRect],
+                        focusedID: UInt64?, panelActive: Bool, previous: UInt64?) -> [Self] {
+        let focus = panelActive ? previous : focusedID
+        return windows.sorted { $0.windowId < $1.windowId }.map { window in
+            var result = window
+            result.visible = false
+            if let id = window.nativeWindowId, let frame = frames[WindowKey(pid: window.pid, id: id)] {
+                var best: CGFloat = 0
+                for (index, screen) in screens.enumerated() {
+                    let overlap = screen.intersection(frame)
+                    guard !overlap.isNull, overlap.width * overlap.height > best else { continue }
+                    best = overlap.width * overlap.height
+                    result.screen = index + 1
+                    result.visible = true
+                }
+            }
+            result.focused = result.visible && window.windowId == focus
+            return result
+        }
+    }
+}
+
+extension Workspace {
+    static func entries(_ desktops: [Self], fullscreen: [FullscreenSpace]) -> [Self] {
+        guard !fullscreen.isEmpty else { return desktops }
+        let covered = Set(fullscreen.filter(\.visible).map(\.screen))
+        let hasFocus = fullscreen.contains(where: \.focused)
+        let normal = desktops.map { desktop in
+            Workspace(screen: desktop.screen, name: desktop.name,
+                      visible: desktop.visible && !covered.contains(desktop.screen),
+                      focus: desktop.focus && !hasFocus && !covered.contains(desktop.screen),
+                      display: desktop.display, apps: desktop.apps, pids: desktop.pids)
+        }
+        // The label is for presentation only. Identity and routing use SwitchTarget.
+        return normal + fullscreen.map { space in
+            Workspace(screen: space.screen, name: space.appName, visible: space.visible, focus: space.focused,
+                      display: desktops.first { $0.screen == space.screen }?.display ?? "",
+                      apps: [space.appName], pids: [space.pid], kind: .fullscreen(space))
+        }
+    }
+}
+
+struct WindowKey: Hashable {
+    let pid: Int32
+    let id: UInt32
+
+    static func onScreen() -> [Self: CGRect]? {
+        guard let list = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] else { return nil }
+        var result = [Self: CGRect]()
+        for row in list {
+            guard let pid = row[kCGWindowOwnerPID as String] as? Int32,
+                  let id = row[kCGWindowNumber as String] as? UInt32,
+                  let bounds = row[kCGWindowBounds as String] as? NSDictionary,
+                  let frame = CGRect(dictionaryRepresentation: bounds) else { continue }
+            result[Self(pid: pid, id: id)] = frame
+        }
+        return result
+    }
+}
+
+private final class DesktopWindow: NSWindow {
+    override var canBecomeKey: Bool { true }
+}
+
+/// An anchor belongs to a desktop before the slide starts. Creating one during
+/// the slide could attach it to the very Space we are trying to leave.
+@MainActor final class DesktopSpaceAnchor {
+    private var windows: [CGDirectDisplayID: DesktopWindow] = [:]
+    private var pending: Task<Void, Never>?
+    private var active: DesktopWindow?
+    var failed: () -> Void = {}
+
+    private func display(_ screen: NSScreen) -> CGDirectDisplayID? {
+        screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
+    }
+
+    func cancel() {
+        pending?.cancel()
+        pending = nil
+        active?.orderBack(nil)
+        active = nil
+    }
+
+    func reset() {
+        cancel()
+        windows.values.forEach { $0.orderOut(nil) }
+        windows.removeAll()
+    }
+
+    func prepare(covered: Set<Int>) {
+        let screens = NSScreen.screens
+        let connected = Set(screens.compactMap(display))
+        for id in windows.keys where !connected.contains(id) {
+            windows.removeValue(forKey: id)?.orderOut(nil)
+        }
+        for (index, screen) in screens.enumerated() {
+            guard !covered.contains(index + 1), let id = display(screen), windows[id] == nil else { continue }
+            let rect = NSRect(x: screen.frame.midX, y: screen.frame.midY, width: 1, height: 1)
+            let window = DesktopWindow(contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
+            window.alphaValue = 0
+            window.level = .normal
+            window.ignoresMouseEvents = true
+            window.collectionBehavior = []
+            window.isExcludedFromWindowsMenu = true
+            window.isReleasedWhenClosed = false
+            window.orderBack(nil)
+            windows[id] = window
+        }
+    }
+
+    func returnToDesktop(screen: Int, leaving: Set<WindowKey>) {
+        cancel()
+        guard !leaving.isEmpty else { return }
+        let screens = NSScreen.screens
+        guard screens.indices.contains(screen - 1), let id = display(screens[screen - 1]),
+              let window = windows[id], window.screen.flatMap(display) == id else { failed(); return }
+        active = window
+        NSApp.activate()
+        window.makeKeyAndOrderFront(nil)
+        pending = Task { @MainActor [weak self] in
+            defer {
+                if !Task.isCancelled {
+                    window.orderBack(nil)
+                    self?.active = nil
+                }
+            }
+            for _ in 0..<12 {
+                do { try await Task.sleep(nanoseconds: 50_000_000) } catch { return }
+                guard !Task.isCancelled else { return }
+                if window.isOnActiveSpace, let live = WindowKey.onScreen(), !live.isEmpty,
+                   leaving.isDisjoint(with: live.keys) { return }
+            }
+            self?.failed()
+        }
+    }
+}
+
+@MainActor final class NativeSpaces {
+    let anchor = DesktopSpaceAnchor()
+    private var previous: UInt64?
+    private var switching: Task<Void, Never>?
+    private(set) var latest: [FullscreenSpace] = []
+
+    func cancel() {
+        switching?.cancel()
+        switching = nil
+        anchor.cancel()
+    }
+
+    func reset() {
+        cancel()
+        previous = nil
+        latest = []
+        anchor.reset()
+    }
+
+    func install(changed: @escaping @MainActor @Sendable () -> Void) {
+        #if INTEGRATED
+        workspaceMenuSpacesChanged = changed
+        workspaceMenuSwitchRequested = { [weak self] screen in
+            self?.cancel()
+            if let screen { self?.emptyDesktop(screen) }
+        }
+        #endif
+    }
+
+    static func title(_ id: UInt64) async -> String {
+        #if INTEGRATED
+        return await workspaceMenuNativeTitle(id) ?? ""
+        #else
+        return ""
+        #endif
+    }
+
+    private func resolve(_ windows: [FullscreenSpace], frames: [WindowKey: CGRect],
+                         focus: UInt64? = nil, panel: Bool = false) -> [FullscreenSpace] {
+        let screens = NSScreen.screens
+        let top = screens.first?.frame.maxY ?? 0
+        let bounds = screens.map { CGRect(x: $0.frame.minX, y: top - $0.frame.maxY,
+                                          width: $0.frame.width, height: $0.frame.height) }
+        return FullscreenSpace.resolve(windows, frames: frames, screens: bounds, focusedID: focus,
+                                       panelActive: panel, previous: previous)
+    }
+
+    #if INTEGRATED
+    private func candidates() -> [FullscreenSpace] {
+        workspaceMenuNativeSpaces().map { item in
+            FullscreenSpace(windowId: item.id, nativeWindowId: item.nativeID, originWorkspace: item.origin,
+                            title: "", screen: item.screen, appName: item.app, pid: item.pid)
+        }
+    }
+    #endif
+
+    func capture() async -> [FullscreenSpace] {
+        #if INTEGRATED
+        let native = candidates()
+        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let own = front == ProcessInfo.processInfo.processIdentifier
+        let focus = native.isEmpty || own ? nil : await workspaceMenuNativeFocus()
+        guard !Task.isCancelled else { return [] }
+        let current = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let windows = native.isEmpty || own ? native : candidates()
+        let frames = windows.isEmpty ? [:] : WindowKey.onScreen()
+        latest = resolve(windows, frames: frames ?? [:], focus: front == current ? focus : nil,
+                         panel: current == ProcessInfo.processInfo.processIdentifier)
+        previous = latest.first(where: \.focused)?.windowId
+        if frames != nil && !windows.contains(where: { $0.nativeWindowId == nil }) {
+            anchor.prepare(covered: Set(latest.filter(\.visible).map(\.screen)))
+        }
+        #endif
+        return latest
+    }
+
+    func emptyDesktop(_ screen: Int) {
+        #if INTEGRATED
+        // Hotkeys can arrive before the host has received its first Space notification.
+        let windows = candidates()
+        guard !windows.isEmpty else { return }
+        guard let frames = WindowKey.onScreen(), !frames.isEmpty else { anchor.failed(); return }
+        let leaving = resolve(windows, frames: frames).filter { $0.visible && $0.screen == screen }.compactMap { space in
+            space.nativeWindowId.map { WindowKey(pid: space.pid, id: $0) }
+        }
+        if leaving.isEmpty && windows.contains(where: { $0.screen == screen && $0.nativeWindowId == nil }) {
+            anchor.failed()
+            return
+        }
+        anchor.returnToDesktop(screen: screen, leaving: Set(leaving))
+        #endif
+    }
+
+    func raise(_ space: FullscreenSpace, completion: @escaping (Bool) -> Void) {
+        cancel()
+        #if INTEGRATED
+        let initialPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        switching = Task { @MainActor in
+            for _ in 0..<2 {
+                guard !Task.isCancelled, workspaceMenuRaiseSpace(space.windowId, pid: space.pid,
+                                                                  nativeID: space.nativeWindowId) else { break }
+                do { try await Task.sleep(nanoseconds: 350_000_000) } catch { return }
+                let focus = await workspaceMenuNativeFocus()
+                guard !Task.isCancelled else { return }
+                let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier
+                if pid != initialPID && pid != space.pid { return }
+                if focus == space.windowId, let id = space.nativeWindowId,
+                   WindowKey.onScreen()?[WindowKey(pid: space.pid, id: id)] != nil {
+                    completion(true)
+                    return
+                }
+            }
+            if !Task.isCancelled { completion(false) }
+        }
+        #endif
+    }
+}

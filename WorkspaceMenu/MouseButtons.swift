@@ -4,8 +4,8 @@ import ApplicationServices
 // Built-in mouse side-button workspace switching using a native macOS CGEventTap.
 // Works with any 5-button mouse out of the box — no Karabiner-Elements, VID/PID rules, or helper scripts.
 //
-// - Button 3 (Back)    -> Previous occupied workspace on the display under the pointer (in `.workspaces` mode)
-// - Button 4 (Forward) -> Next occupied workspace on the display under the pointer (in `.workspaces` / `.forwardOnly`)
+// - Button 3 (Back)    -> Previous eligible entry on the display under the pointer (in `.workspaces` mode)
+// - Button 4 (Forward) -> Next eligible entry on the display under the pointer (in `.workspaces` / `.forwardOnly`)
 // - Button 2 (Middle)  -> Never intercepted
 // - Hold ⌘ while clicking -> Passes straight through to apps as normal Back / Forward
 // - While tiling is paused or offline -> Passes straight through untouched
@@ -26,11 +26,11 @@ enum MouseSideButtonsMode: String, CaseIterable, Codable, Sendable {
     var summary: String {
         switch self {
         case .workspaces:
-            return tr("Back and Forward step through occupied workspaces on the display under your pointer. Hold ⌘ while clicking to pass through to apps; passes through automatically when tiling is paused.",
-                      "鼠标后退/前进侧键切换指针所在屏幕上有窗口的工作区。点击时按住 ⌘ 可透传给应用（浏览器前进/后退）；暂停平铺时自动恢复默认。")
+            return tr("Back and Forward cycle on the display under the pointer. Hold ⌘ to pass clicks through. Pausing tiling also restores normal clicks.",
+                      "后退和前进侧键在指针所在屏幕上循环切换。按住 ⌘ 或暂停平铺时，侧键交给应用。")
         case .forwardOnly:
-            return tr("Forward cycles occupied workspaces on the display under your pointer; Back stays normal browser/app Back. Hold ⌘ to pass through; passes through when paused.",
-                      "鼠标前进侧键循环切换指针所在屏幕上有窗口的工作区，后退键保留为应用默认后退。按住 ⌘ 可透传；暂停平铺时自动恢复默认。")
+            return tr("Forward cycles on the display under the pointer. Back keeps its normal action. Hold ⌘ or pause tiling to pass Forward through.",
+                      "前进侧键在指针所在屏幕上循环切换，后退键保留原功能。按住 ⌘ 或暂停平铺时，前进键交给应用。")
         case .off:
             return tr("Side buttons stay normal Back and Forward in every app.",
                       "鼠标侧键保持所有应用的默认前进/后退行为。")
@@ -80,8 +80,8 @@ enum MouseSideButtons {
 /// Stops completely (zero overhead, zero hook) when `mode == .off` or Accessibility is missing.
 @MainActor
 final class MouseButtonsController {
-    var resolveTarget: @MainActor (MouseSideButtonAction, CGPoint) -> String? = { _, _ in nil }
-    var onSelect: @MainActor (String) -> Void = { _ in }
+    var resolveTarget: @MainActor (MouseSideButtonAction, CGPoint) -> SwitchTarget? = { _, _ in nil }
+    var onSelect: @MainActor (SwitchTarget) -> Void = { _ in }
     var onStateChange: @MainActor () -> Void = {}
 
     private(set) var mode: MouseSideButtonsMode = .workspaces

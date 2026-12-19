@@ -37,8 +37,13 @@ private func testDiagnosticReport() {
                                             context: context, connection: .offline, settings: WindowModeSettings(),
                                             displays: [CGRect(x: -1440, y: 20, width: 1440, height: 900)], checks: checks)
     }
+    context.showFullscreen = true
+    context.mouseFullscreen = true
+    context.fullscreenCount = 2
+    context.autoUpdates = false
     let text = report()
     for field in ["WorkspaceMenu 1.2 (build 42)", "macOS 14.5 | arm64", "integrated", "offline", "accessibility: true",
+                  "Fullscreen spaces: on | mouse: on | active: 2", "Auto-check updates: false",
                   "Mouse: off", "tap active: false", "Default: automatic", "drag-snap: true", "auto-snap: true",
                   "1440x900 at (-1440, 20)", "config [error] Config file: broken", "arrangement [warn]"] {
         checkPages(text.contains(field), "Diagnostic report missing \(field)")

@@ -47,6 +47,7 @@ func runHeavyCompleteRefreshSession(
             updateTrayText()
             SecureInputPanel.shared.refresh()
             try await normalizeLayoutReason()
+            publishNativeSpaceChanges()
             if shouldLayoutWorkspaces { try await layoutWorkspaces() }
         }
     }
@@ -73,7 +74,8 @@ func runLightSession<T>(
         let focusBefore = globalFocus.windowOrNil
 
         await refreshModel_nonCancellable()
-        let result = try await body()
+        let intent = SwitchIntent()
+        let result = try await SwitchIntent.$current.withValue(intent) { try await body() }
         await refreshModel_nonCancellable()
 
         let focusAfter = globalFocus.windowOrNil
@@ -81,7 +83,13 @@ func runLightSession<T>(
         updateTrayText()
         SecureInputPanel.shared.refresh()
         if !event.isFocusFollowsMouse { try await layoutWorkspaces() }
-        if focusBefore != focusAfter {
+        if intent.desktop != nil || intent.fullscreen != nil {
+            let empty = intent.desktop == globalFocus.workspace.name && focusAfter == nil
+            workspaceMenuSwitchRequested?(empty ? globalFocus.workspace.workspaceMonitorInfo.monitorAppKitNsScreenScreensId : nil)
+        }
+        if let window = focusAfter as? MacWindow, intent.desktop != nil && focusBefore?.inNativeSpace == true {
+            window.macApp.nativeFocus(window.windowId, forceRaise: true)
+        } else if focusBefore != focusAfter || (intent.fullscreen != nil && intent.fullscreen == focusAfter?.windowId) {
             focusAfter?.nativeFocus() // syncFocusToMacOs
         }
         if !event.isFocusFollowsMouse { scheduleCancellableCompleteRefreshSession(event) }
@@ -156,7 +164,7 @@ enum OptimalHideCorner {
 private func layoutWorkspaces() async throws {
     if !TrayMenuModel.shared.isEnabled {
         for workspace in Workspace.all {
-            workspace.allLeafWindowsRecursive.forEach { $0.unhideFromCorner() }
+            for window in workspace.allLeafWindowsRecursive where !window.inNativeSpace { window.unhideFromCorner() }
             try await workspace.layoutWorkspace() // Unhide tiling windows from corner
         }
         return
@@ -191,7 +199,7 @@ private func layoutWorkspaces() async throws {
     // to reduce flicker, first unhide visible workspaces, then hide invisible ones
     for monitor in monitors {
         let workspace = monitor.visibleWorkspace
-        workspace.allLeafWindowsRecursive.forEach { $0.unhideFromCorner() }
+        for window in workspace.allLeafWindowsRecursive where !window.inNativeSpace { window.unhideFromCorner() }
         try await workspace.layoutWorkspace()
     }
     for workspace in Workspace.all where !workspace.isVisible {
@@ -201,7 +209,7 @@ private func layoutWorkspaces() async throws {
         guard let monitorInfo = workspace.nodeMonitorInfo else { continue }
 
         let corner = monitorToOptimalHideCorner[monitorInfo.rect.topLeftCorner] ?? .bottomRightCorner
-        for window in workspace.allLeafWindowsRecursive {
+        for window in workspace.allLeafWindowsRecursive where !window.inNativeSpace {
             try await window.hideInCorner(corner)
         }
     }

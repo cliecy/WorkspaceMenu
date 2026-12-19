@@ -2,6 +2,7 @@ import AppKit
 import Common
 
 enum GlobalObserver {
+    @MainActor private static var settled: Task<Void, Never>?
     private static func onNotif(_ notification: Notification) {
         // Third line of defence against lock screen window. See: closedWindowsCache
         // Second and third lines of defence are technically needed only to avoid potential flickering
@@ -11,6 +12,14 @@ enum GlobalObserver {
         let notifName = notification.name.rawValue
         Task.startUnstructured { @MainActor in
             if !TrayMenuModel.shared.isEnabled { return }
+            if notifName == NSWorkspace.activeSpaceDidChangeNotification.rawValue {
+                settled?.cancel()
+                settled = Task { @MainActor in
+                    do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
+                    guard TrayMenuModel.shared.isEnabled else { return }
+                    scheduleCancellableCompleteRefreshSession(.globalObserver(notifName))
+                }
+            }
             if notifName == NSWorkspace.didActivateApplicationNotification.rawValue {
                 scheduleCancellableCompleteRefreshSession(.globalObserver(notifName), optimisticallyPreLayoutWorkspaces: true)
             } else {

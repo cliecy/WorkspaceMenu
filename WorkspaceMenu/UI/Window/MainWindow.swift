@@ -34,7 +34,7 @@ final class WindowState: ObservableObject {
         model.cancelPin(from: .window)
         resetRequest = nil
         let keep: Bool
-        if case .workspaces = page, let selection = model.selection, model.knownWorkspaces.contains(selection) {
+        if case .workspaces = page, model.selectedFullscreen != nil || model.selection.map(model.knownWorkspaces.contains) == true {
             keep = true
         } else {
             keep = false
@@ -265,7 +265,7 @@ final class MainWindowController: NSObject, NSWindowDelegate {
     }
 
     private var inspectorOpen: Bool {
-        onWorkspacesPage && model.inspectorVisible && model.selection != nil
+        onWorkspacesPage && model.inspectorVisible && model.selectedTarget != nil
     }
 
     private func run(_ command: WindowCommand) -> Bool {
@@ -309,9 +309,9 @@ final class MainWindowController: NSObject, NSWindowDelegate {
 
     /// Return goes to the selected workspace, unless a choice is pending (its default option takes Return).
     private func returnKey() -> Bool {
-        guard model.pinRequest == nil, state.resetRequest == nil, onWorkspacesPage, let selection = model.selection
+        guard model.pinRequest == nil, state.resetRequest == nil, onWorkspacesPage, let selection = model.selectedTarget
         else { return false }
-        model.perform(.select(selection))
+        model.perform(.switchTo(selection))
         return true
     }
 
@@ -422,7 +422,7 @@ struct MainView: View {
     }
 
     private var inspectorShown: Bool {
-        onWorkspaces && model.inspectorVisible && model.selection != nil
+        onWorkspaces && model.inspectorVisible && model.selectedTarget != nil
     }
 
     var body: some View {
@@ -438,8 +438,23 @@ struct MainView: View {
                     .onKeyPress(.tab, phases: .down) { cycle(from: .sidebar, back: $0.modifiers.contains(.shift)) }
                 HStack(spacing: DS.Space.gutter) {
                     contentCard
-                    if inspectorShown, let selection = model.selection {
-                        InspectorView(model: model, state: state, workspace: selection)
+                    if inspectorShown {
+                        Group {
+                            if let full = model.selectedFullscreen {
+                                VStack {
+                                    HStack {
+                                        Spacer()
+                                        Button { model.selectedTarget = nil } label: { Image(systemName: "xmark") }
+                                            .buttonStyle(.plain).help(tr("Close Inspector", "关闭检查器"))
+                                    }
+                                    FullscreenCard(model: model, space: full, inspector: true, perform: model.perform)
+                                    Spacer()
+                                }
+                                .padding(DS.Space.m)
+                            } else if let selection = model.selection {
+                                InspectorView(model: model, state: state, workspace: selection)
+                            }
+                        }
                             .frame(width: DS.Width.inspector)
                             .focusable()
                             .focusEffectDisabled()
@@ -515,9 +530,9 @@ struct MainView: View {
     private func moveSelection(_ delta: Int) -> KeyPress.Result {
         guard onWorkspaces else { return .ignored }
         let order = WorkspacesPage.order(model: model, state: state)
-        guard let next = WorkspacesPage.step(order, from: model.selection, by: delta) else { return .ignored }
+        guard let next = WorkspacesPage.step(order, from: model.selectedTarget, by: delta) else { return .ignored }
         withDSAnimation(DS.Motion.reveal) {
-            model.selection = next
+            model.selectedTarget = next
             model.inspectorVisible = true
         }
         return .handled
@@ -553,15 +568,15 @@ private struct ContentHeader: View {
                 DSIconButton(symbol: "sidebar.right",
                              help: (inspectorShown ? tr("Hide inspector", "隐藏检查器") : tr("Show inspector", "显示检查器")) + " (⌥⌘I)") {
                     withDSAnimation(DS.Motion.reveal) {
-                        if model.selection == nil {
-                            model.selection = model.focused?.name
+                        if model.selectedTarget == nil {
+                            model.selectedTarget = model.focusedEntry?.target
                             model.inspectorVisible = true
                         } else {
                             model.inspectorVisible.toggle()
                         }
                     }
                 }
-                .disabled(model.selection == nil && model.focused == nil)
+                .disabled(model.selectedTarget == nil && model.focusedEntry == nil)
             }
         }
         .padding(.horizontal, DS.Space.l)

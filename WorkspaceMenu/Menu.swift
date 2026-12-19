@@ -13,6 +13,12 @@ struct Workspace: Equatable, Sendable {
     let display: String
     var apps: [String] = []
     var pids: [Int32] = []
+    var kind: WorkspaceKind = .normal
+    var isFullscreenSpace: Bool { kind != .normal }
+    var target: SwitchTarget {
+        if case .fullscreen(let space) = kind { return .fullscreen(space.windowId) }
+        return .workspace(name)
+    }
 
     private struct Row: Decodable {
         let screen: Int
@@ -34,20 +40,22 @@ struct Workspace: Equatable, Sendable {
         let workspace: String
         let app: String
         let pid: Int32
+        let id: UInt64?
 
         enum CodingKeys: String, CodingKey {
             case workspace
             case app = "app-name"
             case pid = "app-pid"
+            case id = "window-id"
         }
     }
 
     // JSON preserves names containing pipes, spaces, quotes and newlines.
-    static func parse(workspaces: Data, windows: Data) throws -> [Workspace] {
+    static func parse(workspaces: Data, windows: Data, excluding: Set<UInt64> = []) throws -> [Workspace] {
         let decoder = JSONDecoder()
         let rows = try decoder.decode([Row].self, from: workspaces)
         let windows = try decoder.decode([Window].self, from: windows)
-        let grouped = Dictionary(grouping: windows, by: \.workspace)
+        let grouped = Dictionary(grouping: windows.filter { $0.id.map(excluding.contains) != true }, by: \.workspace)
 
         return rows.map { row in
             var space = Workspace(
@@ -70,49 +78,53 @@ struct Workspace: Equatable, Sendable {
 
 struct WorkspaceCycle {
     // The next/previous button can arrive before the previous workspace change is visible.
-    private var requested: [Int: (name: String, time: TimeInterval)] = [:]
+    private var requested: [Int: (target: SwitchTarget, time: TimeInterval)] = [:]
 
-    /// CGEvent coordinates share the primary display's top-left origin, even for stacked screens.
     mutating func mouseTarget(_ action: MouseSideButtonAction, location: CGPoint, frames: [CGRect],
-                              spaces: [Workspace], now: TimeInterval) -> String? {
+                              spaces: [Workspace], now: TimeInterval, includeFullscreen: Bool = false) -> SwitchTarget? {
         guard let primary = frames.first, let index = frames.firstIndex(where: { frame in
             CGRect(x: frame.minX, y: primary.maxY - frame.maxY, width: frame.width, height: frame.height)
                 .contains(location)
         }) else { return nil }
-        let screen = index + 1
-        guard spaces.lazy.filter({ $0.screen == screen && !$0.apps.isEmpty && Int($0.name) != nil })
-            .prefix(2).count == 2 else { return nil }
-        return step(action == .next ? 1 : -1, in: spaces, screen: screen, now: now)
+        return step(action == .next ? 1 : -1, in: spaces, screen: index + 1, now: now,
+                    includeFullscreen: includeFullscreen, minimum: 2)
     }
 
     mutating func next(in spaces: [Workspace], screen: Int, now: TimeInterval) -> String? {
-        step(1, in: spaces, screen: screen, now: now)
+        if case .workspace(let name) = step(1, in: spaces, screen: screen, now: now) { return name }
+        return nil
     }
 
     mutating func previous(in spaces: [Workspace], screen: Int, now: TimeInterval) -> String? {
-        step(-1, in: spaces, screen: screen, now: now)
+        if case .workspace(let name) = step(-1, in: spaces, screen: screen, now: now) { return name }
+        return nil
     }
 
-    private mutating func step(_ direction: Int, in spaces: [Workspace], screen: Int, now: TimeInterval) -> String? {
-        let group = spaces.filter { $0.screen == screen }
-        let occupied = group.filter { !$0.apps.isEmpty && Int($0.name) != nil }
-        guard let first = occupied.first, let last = occupied.last else { return nil }
-
-        var current = group.first(where: \.visible)?.name
-        if let lastRequest = requested[screen], now - lastRequest.time < 0.45 {
-            current = lastRequest.name
+    private mutating func step(_ direction: Int, in spaces: [Workspace], screen: Int, now: TimeInterval,
+                               includeFullscreen: Bool = false, minimum: Int = 1) -> SwitchTarget? {
+        let group = spaces.filter { $0.screen == screen && (includeFullscreen || !$0.isFullscreenSpace) }
+        // Keep an empty current desktop in the order as a starting point only.
+        let ordered = group.sorted { a, b in
+            switch (a.target, b.target) {
+            case (.fullscreen(let x), .fullscreen(let y)): return x < y
+            case (.workspace(let x), .workspace(let y)): return (Int(x) ?? Int.min, x) < (Int(y) ?? Int.min, y)
+            case (.workspace, .fullscreen): return true
+            case (.fullscreen, .workspace): return false
+            }
         }
-        let target: Workspace
-        if direction >= 0 {
-            let number = current.flatMap(Int.init) ?? Int.min
-            target = occupied.first { (Int($0.name) ?? Int.min) > number } ?? first
-        } else {
-            let number = current.flatMap(Int.init) ?? Int.max
-            target = occupied.last { (Int($0.name) ?? Int.max) < number } ?? last
+        func eligible(_ item: Workspace) -> Bool {
+            item.isFullscreenSpace || (!item.apps.isEmpty && Int(item.name) != nil)
         }
-        guard target.name != current else { return nil }
-        requested[screen] = (target.name, now)
-        return target.name
+        guard ordered.lazy.filter(eligible).prefix(minimum).count == minimum else { return nil }
+        var current = (group.first(where: { $0.visible && $0.focus }) ?? group.first(where: \.visible))?.target
+        if let pending = requested[screen], now - pending.time < 0.45,
+           group.contains(where: { $0.target == pending.target }) { current = pending.target }
+        let sequence = direction > 0 ? ordered : Array(ordered.reversed())
+        let after = sequence.firstIndex { $0.target == current }.map { $0 + 1 } ?? 0
+        let rotated = sequence.dropFirst(after) + sequence.prefix(after)
+        guard let target = rotated.first(where: { $0.target != current && eligible($0) })?.target else { return nil }
+        requested[screen] = (target, now)
+        return target
     }
 }
 
@@ -183,15 +195,15 @@ enum AeroSpace {
         return process.terminationStatus == 0 ? (data ?? Data()) : nil
     }
 
-    static func snapshot(_ cli: URL) -> [Workspace]? {
+    static func snapshot(_ cli: URL, excluding: Set<UInt64> = []) -> [Workspace]? {
         let fields =
             "%{monitor-appkit-nsscreen-screens-id} %{workspace} %{workspace-is-visible} "
             + "%{workspace-is-focused} %{monitor-name}"
-        let apps = "%{workspace} %{app-name} %{app-pid}"
+        let apps = "%{workspace} %{app-name} %{app-pid}" + (excluding.isEmpty ? "" : " %{window-id}")
         guard let workspaces = run(cli, ["list-workspaces", "--all", "--json", "--format", fields]),
             let windows = run(cli, ["list-windows", "--all", "--json", "--format", apps])
         else { return nil }
-        return try? Workspace.parse(workspaces: workspaces, windows: windows)
+        return try? Workspace.parse(workspaces: workspaces, windows: windows, excluding: excluding)
     }
 }
 
@@ -209,6 +221,9 @@ final class MenuController: NSObject, NSApplicationDelegate {
     private var ready = false
     private var spaces: [Workspace] = []
     private let engine = EngineSession()
+    private let nativeSpaces = NativeSpaces()
+    private var settled: DispatchWorkItem?
+    private var capturing: Task<Void, Never>?
     private let modes = WindowModeController()
     private lazy var dragSnap = DragSnapController(modes: modes)
     private let mouseButtons = MouseButtonsController()
@@ -248,6 +263,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.accessory)
         guard engine.begin(modes: modes) else { NSApp.terminate(nil); return }
         setUpModel()
+        model.updates.schedule()
         if engine.mode == .integrated { startWindowModes() }
         setUpHotkeys()
         guard let button = item.button else { return }
@@ -285,7 +301,9 @@ final class MenuController: NSObject, NSApplicationDelegate {
         mouseButtons.resolveTarget = { [weak self] action, point in
             guard let self, self.ready, self.model.connection == .online else { return nil }
             return self.cycle.mouseTarget(action, location: point, frames: NSScreen.screens.map(\.frame),
-                                          spaces: self.spaces, now: ProcessInfo.processInfo.systemUptime)
+                                          spaces: self.model.mouseIncludesFullscreen ? self.model.entries : self.spaces,
+                                          now: ProcessInfo.processInfo.systemUptime,
+                                          includeFullscreen: self.model.mouseIncludesFullscreen)
         }
         mouseButtons.onSelect = { [weak self] target in self?.go(target) }
         mouseButtons.onStateChange = { [weak self] in
@@ -322,6 +340,16 @@ final class MenuController: NSObject, NSApplicationDelegate {
 
     private func setUpModel() {
         model.engine = engine.mode
+        if model.integrated {
+            nativeSpaces.install { [weak self] in self?.spaceChanged() }
+            nativeSpaces.anchor.failed = { [weak self] in
+                self?.feedback.post(tr("Swipe back to the desktop or use Mission Control.",
+                                       "请滑回桌面，或使用调度中心返回桌面。"), kind: .warning)
+            }
+            for name in [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.didWakeNotification] {
+                NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(spaceChanged), name: name, object: nil)
+            }
+        }
         model.config.useTemplateFallback = engine.mode == .integrated
         if model.config.useTemplateFallback { model.config.loadNow() }
         model.nextEngine = UserDefaults.standard.string(forKey: EngineMode.preference)
@@ -352,6 +380,13 @@ final class MenuController: NSObject, NSApplicationDelegate {
         model.objectWillChange.sink { [weak self] _ in
             MainActor.assumeIsolated { self?.scheduleRender() }
         }.store(in: &observers)
+        model.$showFullscreenSpaces.combineLatest(model.$mouseIncludeFullscreenSpaces).dropFirst().sink { [weak self] _ in
+            DispatchQueue.main.async {
+                self?.cycle = WorkspaceCycle()
+                self?.nativeSpaces.cancel()
+                self?.refresh()
+            }
+        }.store(in: &observers)
         model.$mouseSideButtons.dropFirst().sink { [weak self] _ in
             DispatchQueue.main.async { self?.syncMouseButtons() }
         }.store(in: &observers)
@@ -380,6 +415,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        model.updates.cancel()
         mouseButtons.stop()
         dragSnap.stop()
         HotkeyCenter.shared.stop()
@@ -390,15 +426,25 @@ final class MenuController: NSObject, NSApplicationDelegate {
         publishAvailability(false)
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         disconnect()
+        nativeSpaces.reset()
         model.health.stop()
         model.config.flushNow()
         stageManager.update(tiling: nil)
         engine.stop()
     }
 
+    @objc private func spaceChanged() {
+        refresh()
+        guard model.integrated else { return }
+        settled?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.refresh() }
+        settled = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: work)
+    }
+
     func applicationDidChangeScreenParameters(_ notification: Notification) {
         model.health.checkDisplays()
-        refresh()
+        spaceChanged()
         scheduleRender()
         if let button = item.button { stripHost.screenParametersChanged(button: button) }
     }
@@ -446,6 +492,9 @@ final class MenuController: NSObject, NSApplicationDelegate {
     }
 
     private func disconnect() {
+        settled?.cancel()
+        capturing?.cancel()
+        nativeSpaces.cancel()
         retry?.cancel()
         retry = nil
         scheduled?.cancel()
@@ -478,6 +527,8 @@ final class MenuController: NSObject, NSApplicationDelegate {
         ready = false
         syncMouseButtons()
         spaces = []
+        nativeSpaces.reset()
+        model.fullscreenSpaces = []
         if !model.spaces.isEmpty { model.spaces = [] }
         model.icons = [:]
         cycle = WorkspaceCycle()
@@ -547,6 +598,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
                     // Remain subscribed so enabling AeroSpace resumes immediately. The last workspaces stay
                     // listed so the window and the Panel remain usable while paused.
                     self.stageManager.update(tiling: nil)
+                    self.nativeSpaces.cancel()
                     self.ready = false
                     self.set(.paused, problem: .none)
                     self.syncMouseButtons()
@@ -589,8 +641,17 @@ final class MenuController: NSObject, NSApplicationDelegate {
         scheduled = nil
         guard let process = subscription, stream.enabled, let cli = process.executableURL else { return }
         refreshing = true
+        capturing = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let native = self.model.integrated ? await self.nativeSpaces.capture() : []
+            guard !Task.isCancelled, self.subscription === process else { return }
+            self.readSnapshot(process, cli: cli, native: self.model.showFullscreenSpaces ? native : [])
+        }
+    }
+
+    private func readSnapshot(_ process: Process, cli: URL, native: [FullscreenSpace]) {
         commands.async { [weak self] in
-            let result = AeroSpace.snapshot(cli)
+            let result = AeroSpace.snapshot(cli, excluding: Set(native.map(\.windowId)))
             DispatchQueue.main.async {
                 guard let self, self.subscription === process else { return }
                 self.refreshing = false
@@ -599,7 +660,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
                     self.unavailable(.unreadable)
                     return
                 }
-                self.loaded(result)
+                self.loaded(result, native: native)
                 if self.pending {
                     self.pending = false
                     self.refresh()
@@ -608,15 +669,16 @@ final class MenuController: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func loaded(_ result: [Workspace]) {
+    private func loaded(_ result: [Workspace], native: [FullscreenSpace]) {
         let keyMode = stream.mode ?? "main"
         let first = !ready
         // Online first: the Stage Manager update below skips a paused engine.
         set(.online, problem: .none)
-        if spaces != result || first || model.keyMode != keyMode {
+        if spaces != result || model.fullscreenSpaces != native || first || model.keyMode != keyMode {
             spaces = result
+            model.fullscreenSpaces = native
             var icons: [Int32: NSImage] = [:]
-            for pid in Set(result.flatMap(\.pids)) {
+            for pid in Set(result.flatMap(\.pids) + native.map(\.pid)) {
                 icons[pid] = model.icons[pid] ?? NSRunningApplication(processIdentifier: pid)?.icon
             }
             model.icons = icons
@@ -675,7 +737,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
     }
 
     private func updateFocusMode() {
-        let focused = spaces.first(where: \.focus)?.name
+        let focused = model.focused?.name
         let mode = engine.mode == .integrated ? focused.map { modes.settings.mode(for: $0) } : nil
         if model.focusMode != mode { model.focusMode = mode }
     }
@@ -692,7 +754,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
         dragSnap.start(
             enabled: { [weak self] in
                 guard let self else { return false }
-                return self.engine.mode == .integrated && self.ready && self.model.connection == .online
+                return self.engine.mode == .integrated && self.ready && self.model.connection == .online && self.model.focusedFullscreen == nil
             },
             onSnap: { [weak self] outcome, workspace in
                 guard let self else { return }
@@ -715,7 +777,11 @@ final class MenuController: NSObject, NSApplicationDelegate {
 
     /// Runs a window behaviour action and reports it with the §6 Undo recipe.
     private func runModeAction(_ action: ModeAction, workspace: String?, hotkey: Bool = false) {
-        let target = workspace ?? spaces.first(where: \.focus)?.name
+        if workspace == nil, model.focusedFullscreen != nil {
+            feedback.post(tr("Switch to a desktop workspace first.", "请先切换到桌面工作区。"), kind: .warning)
+            return
+        }
+        let target = workspace ?? model.focused?.name
         // The stored value, nil included, so Undo can make the workspace follow the default again.
         let previous = target.flatMap { modes.settings.workspaces[$0]?.mode }
         let stageBefore = stageManager.overriding
@@ -837,7 +903,25 @@ final class MenuController: NSObject, NSApplicationDelegate {
 
     // MARK: - Switching
 
+    private func go(_ target: SwitchTarget) {
+        switch target {
+        case .workspace(let name): go(name)
+        case .fullscreen(let id):
+            guard ready, model.integrated, model.showFullscreenSpaces,
+                  let space = model.fullscreenSpaces.first(where: { $0.windowId == id }) else { return }
+            nativeSpaces.raise(space) { [weak self] ok in
+                if !ok {
+                    self?.cycle = WorkspaceCycle()
+                    self?.feedback.post(tr("Could not enter fullscreen. Try Mission Control.",
+                                           "未能进入全屏，请尝试调度中心。"), kind: .warning)
+                }
+                self?.spaceChanged()
+            }
+        }
+    }
+
     private func go(_ name: String) {
+        nativeSpaces.cancel()
         guard ready, let process = subscription, let cli = process.executableURL else {
             feedback.post(L.switchFailed(name), kind: .warning)
             return
@@ -899,6 +983,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
 
     private func handle(_ click: StripClick) {
         switch click {
+        case .fullscreen(let id): perform(.switchTo(.fullscreen(id)))
         case .select(let name): perform(.select(name))
         case .togglePanel(let focus): panel.toggle(relativeTo: item.button, focus: focus)
         }
@@ -908,6 +993,15 @@ final class MenuController: NSObject, NSApplicationDelegate {
 
     private func perform(_ action: AppAction) {
         switch action {
+        case .switchTo(let target): go(target)
+        case .exitFullscreen(let id):
+            guard ready, model.integrated, model.showFullscreenSpaces,
+                  nativeSpaces.latest.contains(where: { $0.windowId == id }) else { return }
+            nativeSpaces.cancel()
+            command(["macos-native-fullscreen", "--window-id", String(id), "off"]) { [weak self] data in
+                if data == nil { self?.feedback.post(tr("Could not exit fullscreen", "未能退出全屏"), kind: .warning) }
+                self?.spaceChanged()
+            }
         case .select(let name):
             go(name)
         case .moveWindow(let name):

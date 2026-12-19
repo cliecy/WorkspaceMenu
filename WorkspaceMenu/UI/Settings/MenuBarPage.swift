@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// Settings › Menu bar (§4.8): a live preview on light and dark samples, what the strip shows, its maximum
-/// width with the space actually used next to the notch, what clicking a number does, and how it works.
+/// width with the space actually used next to the notch, what clicking a workspace does, and how it works.
 struct MenuBarPage: View, SettingsPageInfo {
     @ObservedObject var model: AppModel
     @State private var previewWidth: CGFloat = 0
@@ -10,8 +10,9 @@ struct MenuBarPage: View, SettingsPageInfo {
     static var title: String { Page.menuBar.title }
     static var symbol: String { Page.menuBar.symbol }
     static var searchKeywords: [String] {
-        ["strip", "icons", "numbers", "width", "notch", "empty", "click", "menu bar", "status",
-         "图标", "编号", "宽度", "刘海", "空工作区", "点击", "状态栏"]
+        ["fullscreen", "全屏", "strip", "icons", "numbers", "width", "notch", "empty",
+         "click", "menu bar", "status", "图标", "编号", "宽度", "刘海", "空工作区",
+         "点击", "状态栏", "space", "update", "空间", "更新"]
     }
 
     var body: some View {
@@ -28,6 +29,12 @@ struct MenuBarPage: View, SettingsPageInfo {
                                 options: Self.densities)
                     DSToggleRow(title: tr("Show empty workspaces", "显示空工作区"),
                                 isOn: Binding(get: { model.showEmpty }, set: { model.setShowEmpty($0) }))
+                    DSToggleRow(title: tr("Show macOS Fullscreen Spaces as workspaces", "将 macOS 原生全屏空间显示为工作区"),
+                                caption: model.integrated
+                                    ? tr("One entry per fullscreen window, including each side of Split View.", "每个全屏窗口单独显示，分屏浏览的两侧各占一项。")
+                                    : tr("Separate AeroSpace keeps its own workspace list. Fullscreen entries require built-in tiling.", "独立 AeroSpace 保留原有工作区列表。全屏入口需要内置平铺。"),
+                                isOn: $model.showFullscreenSpaces)
+                        .settingsDisabled(model.builtInLockReason)
                     DSToggleRow(title: tr("Show window behaviour", "显示窗口行为标签"),
                                 caption: model.integrated ? nil : tr("Only with built-in tiling", "仅适用于内置平铺"),
                                 isOn: Binding(get: { model.showModeTag }, set: { model.setShowModeTag($0) }))
@@ -45,7 +52,7 @@ struct MenuBarPage: View, SettingsPageInfo {
                     if let readout { Text(readout).font(DS.Font.caption.weight(.medium)).foregroundStyle(DS.text) }
                 }
             }
-            DSCard(header: tr("Clicking a number", "点击编号时")) {
+            DSCard(header: tr("Clicking a workspace", "点击工作区时")) {
                 DSSegmented(selection: Binding(get: { model.numberClick }, set: { model.setNumberClick($0) }),
                             options: [(.switchWorkspace, tr("Switches to it", "切换到该工作区"), ""),
                                       (.openPanel, tr("Opens the panel", "打开面板"), "")])
@@ -53,11 +60,11 @@ struct MenuBarPage: View, SettingsPageInfo {
             }
             DSCard(header: tr("How it works", "用法")) {
                 VStack(alignment: .leading, spacing: DS.Space.s) {
-                    howTo("cursorarrow.click", tr("Click a number to go to that workspace.", "点击编号切换工作区。"))
-                    howTo("contextualmenu.and.cursorarrow", tr("Click anywhere else, or right-click, to open the panel.", "点击其他位置或右键打开面板。"))
+                    howTo("cursorarrow.click", tr("The click setting applies to workspace numbers and fullscreen icons.", "点击设置同时适用于工作区编号和全屏图标。"))
+                    howTo("contextualmenu.and.cursorarrow", tr("Click the logo or right-click anywhere on the strip to open the panel.", "点击标志或右键点击菜单栏条目打开面板。"))
                     howTo("hand.draw", tr("Hold ⌘ and drag to move the item in the menu bar.", "按住 ⌘ 拖动可移动它在菜单栏中的位置。"))
-                    howTo("computermouse", tr("Mouse side buttons step through occupied workspaces on the display under your pointer (Settings › Shortcuts).",
-                                              "鼠标侧键可直接切换指针所在屏幕上有窗口的工作区（可在“设置 › 快捷键”中调整）。"))
+                    howTo("computermouse", tr("In Shortcuts, choose whether side buttons also cycle fullscreen windows on the display under the pointer.",
+                                              "在快捷键设置中，可选择让侧键循环切换指针所在屏幕的全屏窗口。"))
                 }
             }
         }
@@ -152,7 +159,7 @@ private struct StripPreview: View {
     }
 
     private func group(_ display: DisplayInfo) -> some View {
-        let spaces = model.spaces(on: display).filter { space in
+        let spaces = model.entries(on: display).filter { space in
             switch model.density {
             case .current: return space.visible || space.focus
             case .full, .numbers: return space.focus || space.visible || !space.apps.isEmpty || model.showEmpty
@@ -160,11 +167,11 @@ private struct StripPreview: View {
         }
         return HStack(spacing: 4) {
             Image(systemName: display.glyph).font(.system(size: 11)).foregroundStyle(ink.opacity(0.55))
-            ForEach(spaces, id: \.name) { space in
-                Button { model.perform(.select(space.name)) } label: { pill(space) }
+            ForEach(spaces, id: \.target) { space in
+                Button { model.perform(.switchTo(space.target)) } label: { pill(space) }
                     .buttonStyle(.plain)
-                    .help(L.workspace(space.name))
-                    .accessibilityLabel(L.workspace(space.name))
+                    .help(space.entryLabel)
+                    .accessibilityLabel(space.entryLabel)
             }
         }
     }
@@ -173,7 +180,11 @@ private struct StripPreview: View {
         let shape = RoundedRectangle(cornerRadius: 5, style: .continuous)
         let empty = space.apps.isEmpty && !space.focus && !space.visible
         return HStack(spacing: 3) {
-            Text(L.shortName(space.name)).font(.system(size: 11, weight: .semibold).monospacedDigit())
+            if space.isFullscreenSpace {
+                Image(systemName: FullscreenSpace.symbol).font(.system(size: 11))
+            } else {
+                Text(L.shortName(space.name)).font(.system(size: 11, weight: .semibold).monospacedDigit())
+            }
             if model.density == .full {
                 let icons = space.pids.compactMap { model.icons[$0] }
                 ForEach(Array(icons.prefix(3).enumerated()), id: \.offset) { _, icon in

@@ -88,10 +88,14 @@ extension Window {
     @MainActor func toLiveFocusOrNil() -> LiveFocus? { visualWorkspace.map { LiveFocus(windowOrNil: self, workspace: $0) } }
 }
 extension Workspace {
-    @MainActor func focusWorkspace() -> Bool { setFocus(to: toLiveFocus()) }
+    @MainActor func focusWorkspace(explicit: Bool = false) -> Bool {
+        let selected = setFocus(to: toLiveFocus())
+        if selected && explicit { SwitchIntent.current?.desktop = name }
+        return selected
+    }
 
     func toLiveFocus() -> LiveFocus {
-        if let wd = mostRecentWindowRecursive {
+        if let wd = desktopMRU {
             LiveFocus(windowOrNil: wd, workspace: self)
         } else {
             LiveFocus(windowOrNil: nil, workspace: self) // emptyWorkspace

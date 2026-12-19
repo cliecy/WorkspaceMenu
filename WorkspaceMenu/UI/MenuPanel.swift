@@ -45,7 +45,7 @@ final class PanelState: ObservableObject {
         switch action {
         case .openConfigFile, .revealConfigFile:
             return configExists
-        case .showWindow, .editRule, .quit, .openAccessibilitySettings,
+        case .switchTo(.fullscreen), .exitFullscreen, .showWindow, .editRule, .quit, .openAccessibilitySettings,
              .openDisplaysSettings, .launchAeroSpace, .openURL, .relaunch:
             return true
         default:

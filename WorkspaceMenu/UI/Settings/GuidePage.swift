@@ -9,9 +9,10 @@ struct GuidePage: View, SettingsPageInfo {
     static var title: String { Page.guide.title }
     static var symbol: String { Page.guide.symbol }
     static var searchKeywords: [String] {
-        ["guide", "help", "manual", "quickstart", "cheatsheet", "tips", "snap", "drag", "moom",
-         "fullscreen", "modes", "setup", "checklist", "shortcuts", "tutorial",
-         "指南", "帮助", "手册", "上手", "教程", "速查", "吸附", "拖动", "全屏", "模式", "引导", "快捷键"]
+        ["guide", "help", "manual", "quickstart", "cheatsheet", "tips", "snap", "drag",
+         "moom", "fullscreen", "modes", "setup", "checklist", "shortcuts", "tutorial", "指南",
+         "帮助", "手册", "上手", "教程", "速查", "吸附", "拖动", "全屏",
+         "模式", "引导", "快捷键", "space", "update", "空间", "更新"]
     }
 
     static var manualURL: URL {
@@ -29,9 +30,22 @@ struct GuidePage: View, SettingsPageInfo {
     var body: some View {
         SettingsPageScroll {
             checklistCard
+            DSCard(header: tr("macOS Fullscreen Spaces", "macOS 原生全屏空间")) {
+                Text(tr("Use the green window button to enter fullscreen. With built-in tiling, select its icon to return or choose Exit fullscreen to restore the window. Split View shows one entry per window.",
+                        "点击窗口绿色按钮进入全屏。内置平铺下，点击图标可返回该全屏空间，选择退出全屏可还原窗口。分屏浏览的两个窗口分别显示。")).dsBody()
+                DSButton(tr("Menu bar settings", "菜单栏设置")) { model.perform(.showWindow(.menuBar)) }
+            }
             behavioursCard
             snapCard
             cheatsheetCard
+            DSCard(header: tr("Check for updates", "检查更新")) {
+                Text(tr("Open General → About to check GitHub Releases or turn off daily checks. You choose when to download and install.",
+                        "在通用 → 关于中检查 GitHub 发布版本或关闭每日检查。下载和安装由你决定。")).dsBody()
+                DSButton(Page.general.title) {
+                    model.revealUpdates = true
+                    model.perform(.showWindow(.general))
+                }
+            }
             resourcesCard
         }
     }
@@ -334,6 +348,11 @@ struct GuidePage: View, SettingsPageInfo {
             DSButton(tr("Customize…", "自定义…"), kind: .plain) { model.perform(.showWindow(.shortcuts)) }
         } content: {
             VStack(alignment: .leading, spacing: DS.Space.m) {
+                Text(!model.integrated || !model.showFullscreenSpaces
+                     ? tr("Fullscreen entries are hidden.", "原生全屏入口已隐藏。")
+                     : model.mouseIncludesFullscreen
+                        ? tr("Fullscreen entries are visible and included in mouse cycling.", "已显示原生全屏入口，侧键循环包含全屏窗口。")
+                        : tr("Fullscreen entries are visible. Mouse cycling skips them.", "已显示原生全屏入口，侧键循环跳过全屏窗口。")).dsCaption()
                 ForEach(Array(sections.enumerated()), id: \.element.id) { index, section in
                     if index > 0 { DSDivider() }
                     VStack(alignment: .leading, spacing: DS.Space.xs) {

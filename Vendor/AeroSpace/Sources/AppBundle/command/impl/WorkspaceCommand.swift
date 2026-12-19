@@ -9,6 +9,7 @@ struct WorkspaceCommand: Command {
     func run(_ env: CmdEnv, _ io: CmdIo) -> BinaryExitCode { // todo refactor
         guard let target = args.resolveTargetOrReportError(env, io) else { return .fail }
         let focusedWs = target.workspace
+        let returning = target.windowOrNil?.inNativeSpace == true
         let workspaceName: String
         switch args.target.val {
             case .relative(let nextPrev):
@@ -23,18 +24,18 @@ struct WorkspaceCommand: Command {
                 workspaceName = workspace.name
             case .direct(let name):
                 workspaceName = name.raw
-                if args.autoBackAndForth && focusedWs.name == workspaceName {
+                if args.autoBackAndForth && focusedWs.name == workspaceName && !returning {
                     return WorkspaceBackAndForthCommand(args: WorkspaceBackAndForthCmdArgs(rawArgs: [])).run(env, io)
                 }
         }
-        if focusedWs.name == workspaceName {
+        if focusedWs.name == workspaceName && !returning {
             return switch args.failIfNoop {
                 case true: .fail
                 case false:
                     .succ(io.err("Workspace '\(workspaceName)' is already focused. Tip: use --fail-if-noop to exit with non-zero code"))
             }
         } else {
-            return .from(bool: Workspace.get(byName: workspaceName).focusWorkspace())
+            return .from(bool: Workspace.get(byName: workspaceName).focusWorkspace(explicit: true))
         }
     }
 }

@@ -49,6 +49,10 @@ struct HealthContext {
     var stageManagerWorkspace: String?
     var mouseSideButtons: MouseSideButtonsMode = .workspaces
     var mouseButtonsActive: Bool = false
+    var showFullscreen = false
+    var mouseFullscreen = false
+    var fullscreenCount = 0
+    var autoUpdates = true
 }
 
 /// Keeps the latest display arrangement diagnostics. Updates automatically when screens change.
@@ -211,11 +215,14 @@ final class HealthModel: ObservableObject {
                     fixTitle: tr("Settings…", "设置…")
                 )
             }
+            let targets = context.mouseFullscreen
+                ? tr("occupied numbered workspaces and fullscreen windows", "在用数字工作区和全屏窗口")
+                : tr("occupied numbered workspaces", "在用数字工作区")
             let detail = context.mouseSideButtons == .workspaces
-                ? tr("Built-in · Back & Forward switch occupied workspaces on the pointer's display (hold ⌘ to pass through).",
-                     "内置生效 · 后退/前进键切换指针所在屏幕的在用工作区（按住 ⌘ 透传给应用）。")
-                : tr("Built-in · Forward cycles occupied workspaces; Back stays normal (hold ⌘ to pass through).",
-                     "内置生效 · 前进键循环切换工作区，后退键保持默认（按住 ⌘ 透传给应用）。")
+                ? tr("Back and Forward cycle \(targets) on the pointer’s display. Hold ⌘ to pass through.",
+                     "后退和前进键循环切换指针所在屏幕的\(targets)。按住 ⌘ 透传。")
+                : tr("Forward cycles \(targets). Back stays normal. Hold ⌘ to pass through.",
+                     "前进键循环切换\(targets)，后退键保持默认。按住 ⌘ 透传。")
             return HealthCheck(
                 id: "mouse",
                 status: .ok,
@@ -278,6 +285,8 @@ final class HealthModel: ObservableObject {
             "macOS \(macOS) | \(architecture)",
             "Engine: \(engine) | connection: \(connection) | accessibility: \(context.accessibility)",
             "Mouse: \(mouse) | tap active: \(context.mouseButtonsActive)",
+            "Fullscreen spaces: \(context.showFullscreen ? "on" : "off") | mouse: \(context.mouseFullscreen ? "on" : "off") | active: \(context.fullscreenCount)",
+            "Auto-check updates: \(context.autoUpdates)",
             "Default: \(settings.defaultMode.rawValue) | drag-snap: \(settings.dragSnap) | auto-snap: \(settings.autoSnap)",
             "Config: \(config) | changed outside: \(context.configChangedOutside)",
             "Displays: \(displays.count) (AppKit points)",

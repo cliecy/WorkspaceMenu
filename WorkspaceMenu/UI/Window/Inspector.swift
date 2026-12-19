@@ -307,3 +307,72 @@ struct TextLink: View {
     }
 }
 
+
+extension FullscreenSpace {
+    static var symbol: String { "arrow.up.left.and.arrow.down.right" }
+    static var exitTitle: String { tr("Exit fullscreen", "退出全屏") }
+    var label: String { tr("\(appName) · Fullscreen Space", "\(appName) · 原生全屏空间") }
+    var originLabel: String {
+        tr("Returns to Workspace \(originWorkspace) on exit", "退出后返回工作区 \(originWorkspace)")
+    }
+}
+
+struct FullscreenLabel: View {
+    @ObservedObject var model: AppModel
+    let space: FullscreenSpace
+    var body: some View {
+        HStack(spacing: DS.Space.s) {
+            Image(systemName: FullscreenSpace.symbol).foregroundStyle(space.focused ? DS.text : DS.textMuted)
+            if let icon = model.icons[space.pid] {
+                Image(nsImage: icon).resizable().frame(width: 18, height: 18)
+            }
+            Text(verbatim: space.appName).dsBody().lineLimit(1)
+            if space.focused { Text(L.focusedTag).dsCaption() }
+            else if space.visible { Image(systemName: "eye").foregroundStyle(DS.textMuted) }
+        }
+        .help(space.label)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(space.label + (space.focused ? ", " + L.focusedTag : ""))
+    }
+}
+
+/// Both the Inspector and Panel resolve the title only while the card is mounted.
+struct FullscreenCard: View {
+    @ObservedObject var model: AppModel
+    let space: FullscreenSpace
+    var inspector = false
+    let perform: (AppAction) -> Void
+    @State private var title = ""
+
+    var body: some View {
+        DSCard(header: tr("macOS Fullscreen Space", "macOS 原生全屏空间")) {
+            VStack(alignment: .leading, spacing: DS.Space.m) {
+                FullscreenLabel(model: model, space: space)
+                if !title.isEmpty { Text(verbatim: title).dsCaption().lineLimit(3).textSelection(.enabled) }
+                if inspector, let display = model.displays.first(where: { $0.screen == space.screen }) {
+                    Label(display.name, systemImage: display.glyph).font(DS.Font.caption)
+                }
+                Text(space.originLabel).dsCaption()
+                HStack {
+                    if inspector {
+                        DSButton(L.go, kind: .primary) { perform(.switchTo(.fullscreen(space.windowId))) }
+                    }
+                    DSButton(FullscreenSpace.exitTitle) { perform(.exitFullscreen(space.windowId)) }
+                }
+                .disabled(!model.connected)
+            }
+        }
+        .task(id: space.windowId) {
+            title = space.title
+            let loaded = await model.fullscreenTitle(space.windowId)
+            if !Task.isCancelled && !loaded.isEmpty { title = loaded }
+        }
+    }
+}
+
+extension Workspace {
+    var entryLabel: String {
+        if case .fullscreen(let full) = kind { return full.label }
+        return L.workspace(name)
+    }
+}

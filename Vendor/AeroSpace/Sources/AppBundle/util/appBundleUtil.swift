@@ -33,7 +33,7 @@ private struct AppServerTerminationHandler: TerminationHandler {
     @MainActor
     func beforeTermination() {
         // Make all windows fullscreen before Quit
-        for window in MacWindow.allWindowsMap.values {
+        for window in MacWindow.allWindowsMap.values where !window.inNativeSpace {
             // WorkspaceMenu: a visible window that floats because of its workspace's window mode already has
             // the geometry the user chose. Leave it where it is.
             if !window.isHiddenInCorner && keepsGeometryOnQuit(window.windowId) { continue }

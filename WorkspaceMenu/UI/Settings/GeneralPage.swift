@@ -115,14 +115,15 @@ struct GeneralPage: View, SettingsPageInfo {
     static var title: String { Page.general.title }
     static var symbol: String { Page.general.symbol }
     static var searchKeywords: [String] {
-        ["engine", "aerospace", "login", "startup", "stage manager", "heads-up", "hud", "about", "version",
-         "引擎", "登录", "台前调度", "提示", "关于", "版本"]
+        ["engine", "aerospace", "login", "startup", "stage manager", "heads-up", "hud", "about",
+         "version", "update", "更新", "引擎", "登录", "台前调度", "提示", "关于",
+         "版本", "fullscreen", "space", "全屏", "空间"]
     }
 
     private static var bundleId: String { Bundle.main.bundleIdentifier ?? "local.cliecy.WorkspaceMenu" }
 
     var body: some View {
-        SettingsPageScroll {
+        SettingsPageScroll { proxy in
             DSCard(header: tr("Startup and heads-up", "启动与提示")) {
                 VStack(alignment: .leading, spacing: DS.Space.s) {
                     DSToggleRow(title: tr("Open WorkspaceMenu when you log in", "登录时打开 WorkspaceMenu"),
@@ -140,6 +141,14 @@ struct GeneralPage: View, SettingsPageInfo {
             stageManagerCard
             engineCard
             aboutCard
+                .id("updates")
+                .onChange(of: model.revealUpdates, initial: true) { _, requested in
+                    guard requested else { return }
+                    DispatchQueue.main.async {
+                        proxy.scrollTo("updates", anchor: .top)
+                        model.revealUpdates = false
+                    }
+                }
         }
         .onAppear(perform: refresh)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in refresh() }
@@ -276,10 +285,10 @@ struct GeneralPage: View, SettingsPageInfo {
         return tr("Right now: left alone (your system setting applies)", "当前：未干预（使用你的系统设置）")
     }
 
-    /// Stage Manager stays off while any visible workspace on any display tiles.
+    /// Stage Manager stays off while any visible desktop workspace on any display tiles.
     static var stageManagerCaption: String {
-        tr("Stage Manager turns off while a visible workspace on any display tiles. Your setting comes back when every visible workspace is Manual, when you pause, and when you quit.",
-           "只要任一显示器上可见的工作区在平铺，台前调度就会关闭；所有可见工作区都是手动摆放、暂停或退出时恢复你的设置。")
+        tr("Stage Manager turns off while a visible desktop workspace on any display tiles. Your setting comes back when every visible desktop workspace is Manual, when you pause, and when you quit.",
+           "只要任一显示器上可见的桌面工作区在平铺，台前调度就会关闭。所有可见桌面工作区都是手动摆放、暂停或退出时恢复你的设置。")
     }
 
     private func setStageManager(_ on: Bool) {
@@ -323,6 +332,7 @@ struct GeneralPage: View, SettingsPageInfo {
                 }
                 Spacer(minLength: 0)
             }
+            UpdateControls(model: model, updates: model.updates)
         }
     }
 
@@ -340,5 +350,59 @@ struct GeneralPage: View, SettingsPageInfo {
         guard let resources = Bundle.main.resourceURL else { return [] }
         return [resources.appendingPathComponent("LICENSE"), resources.appendingPathComponent("AeroSpace")]
             .filter { FileManager.default.fileExists(atPath: $0.path) }
+    }
+}
+
+private struct UpdateControls: View {
+    @ObservedObject var model: AppModel
+    @ObservedObject var updates: UpdateChecker
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: DS.Space.m) {
+            DSDivider()
+            DSToggleRow(title: tr("Check for updates automatically", "自动检查更新"),
+                        caption: tr("Checks GitHub Releases quietly once a day. No analytics or tracking.",
+                                    "每天静默检查一次 GitHub Releases，不含任何统计或追踪。"),
+                        isOn: $updates.autoCheckUpdates)
+            HStack {
+                DSButton(tr("Check for updates", "检查更新")) { updates.checkNow() }
+                    .disabled(updates.state == .checking)
+                if updates.state == .checking { ProgressView().controlSize(.small) }
+            }
+            switch updates.state {
+            case .idle, .checking: EmptyView()
+            case .upToDate(let current, _):
+                Text(tr("You’re up to date (v\(current))", "已是最新版本（v\(current)）")).dsCaption()
+            case .failed(let message): Text(message).dsCaption().foregroundStyle(DS.warn)
+            case .available(let release):
+                DSBanner(status: .info,
+                         title: tr("WorkspaceMenu \(release.version) is available", "发现新版本 WorkspaceMenu \(release.version)"),
+                         caption: release.notesPreview.isEmpty ? nil : release.notesPreview,
+                         primary: (tr("Download ZIP", "下载安装包"), {
+                             model.perform(.openURL(release.downloadURL ?? release.releaseURL))
+                         }))
+                DSButton(tr("Release notes", "查看更新说明"), kind: .plain) {
+                    model.perform(.openURL(release.releaseURL))
+                }
+            }
+        }
+    }
+}
+
+struct UpdateMenuItems: View {
+    @ObservedObject var model: AppModel
+    let perform: (AppAction) -> Void
+    var body: some View {
+        if let release = model.updates.availableRelease {
+            Button(tr("Update available · \(release.version)", "发现新版本 · \(release.version)")) {
+                model.revealUpdates = true
+                perform(.showWindow(.general))
+            }
+        }
+        Button(tr("Check for updates…", "检查更新…")) {
+            model.revealUpdates = true
+            perform(.showWindow(.general))
+            model.updates.checkNow()
+        }
     }
 }

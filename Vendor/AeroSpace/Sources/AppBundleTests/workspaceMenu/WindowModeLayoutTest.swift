@@ -62,6 +62,51 @@ struct WindowModeLayoutTest {
         try await enforceWorkspaceWindowModes()
     }
 
+    @Test func nativeSpaceClearsRecentUnhideAndRestoresFloatingParent() async throws {
+        let ws = Workspace.get(byName: "B")
+        let window = LayoutTestFrameWindow(id: 1, parent: ws.floatingWindowsContainer, rect: rect(20, 30, 600, 400))
+        try await window.hideInCorner(.bottomLeftCorner)
+        let parked = try #require(window.rect)
+        window.unhideFromCorner(now: 1)
+        window.enterNativeSpace(on: ws)
+        #expect(window.cornerSafeRect(parked, now: 1.1)?.topLeftCorner == parked.topLeftCorner)
+        guard case .macos(let kind) = window.layoutReason else {
+            Issue.record("Missing original parent")
+            return
+        }
+        try await exitMacOsNativeUnconventionalState(window: window, prevParentKind: kind, workspace: ws, .nonCancellable)
+        #expect(window.nodeWorkspace === ws)
+        #expect(window.isFloating)
+    }
+
+    @Test func nativeSpaceIsNotADesktopTarget() async throws {
+        let ws = Workspace.get(byName: "A")
+        let full = LayoutTestFrameWindow(id: 1, parent: ws.floatingWindowsContainer, rect: rect(100, 100, 640, 480))
+        try await full.hideInCorner(.bottomRightCorner)
+        #expect(full.isHiddenInCorner)
+        full.enterNativeSpace(on: ws)
+        #expect(!full.isHiddenInCorner)
+        let writes = full.frames.count
+        try await full.hideInCorner(.bottomLeftCorner)
+        full.unhideFromCorner()
+        #expect(full.frames.count == writes)
+        #expect(ws.toLiveFocus().windowOrNil == nil)
+        for flags in ["--fail-if-noop", "--auto-back-and-forth"] {
+            #expect(full.focusWindow())
+            #expect(globalFocus.windowOrNil == full)
+            let result = await parseCommand("workspace \(flags) A").cmdOrDie.run(.defaultEnv, .emptyStdin)
+            #expect(result.exitCode.rawValue == 0)
+            #expect(globalFocus.workspace == ws)
+            #expect(globalFocus.windowOrNil == nil)
+        }
+        let normal = LayoutTestFrameWindow(id: 2, parent: ws.rootTilingContainer, rect: rect(0, 0, 800, 600))
+        #expect(full.focusWindow())
+        #expect(ws.toLiveFocus().windowOrNil == normal)
+        #expect(ws.allLeafWindowsRecursive.count == 2)
+        normal.lifeStatus = .dead
+        #expect(ws.toLiveFocus().windowOrNil == nil)
+    }
+
     private func setMode(_ mode: WorkspaceMenuWindowMode, _ ws: String, tiling: [String: String] = [:]) {
         workspaceMenuSetWindowModes(default: .automatic, workspaces: [ws: mode], tiling: tiling)
     }

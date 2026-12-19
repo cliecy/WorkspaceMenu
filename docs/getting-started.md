@@ -64,8 +64,8 @@ In the **menu bar**, displays appear in physical left-to-right desk order, each 
 
 How to interact with the menu bar:
 
-- **Click a workspace number** to switch to it (configurable under **Settings → Menu bar → Clicking a number**).
-- **Click anywhere else on the item, or right-click,** to open the **Panel**.
+- **Click a workspace number or fullscreen icon** to switch. Change this to open the panel in **Settings → Menu bar → Clicking a workspace**.
+- **Click the logo or right-click the strip** to open the panel.
 - **Hold `⌘` and drag** to reposition WorkspaceMenu in your menu bar (for tips on keeping it next to the clock on macOS 27, see [docs/position.md](position.md)).
 - When space gets tight near a MacBook notch, app icons hide first, then empty workspaces, and finally each display compacts to its current workspace plus `+N`. Hover any pill or `+N` badge to see full names.
 
@@ -73,8 +73,8 @@ Inside the **Panel**:
 
 - **Pause / Resume tiling** in the header lets windows stay put whenever you need a break (and restores Stage Manager if WorkspaceMenu turned it off).
 - **Click or use the keyboard** (`↑`/`↓`, `Return`, digits `1–9`/`0`, or the first letter of a workspace name) to switch workspaces.
-- **Right-click any workspace** to change its **Window behaviour ▸** or **Keep on display ▸**, or open it in the main window.
-- Use **This workspace** to switch behaviour, apply a shape or layout, or exclude the focused window from arrangement.
+- **Right-click any desktop workspace** to change its **Window behaviour ▸** or **Keep on display ▸**, or open it in the main window.
+- On a desktop workspace, use **This workspace** to switch behaviour, apply a shape or layout, or exclude the focused window from arrangement.
 
 ### 2. Main window (`⌘O`, overview & all settings)
 
@@ -84,16 +84,26 @@ Click **Open WorkspaceMenu** in the panel footer (or press **`⌘O`**) to open t
   - Press **`⌘F`** to search workspaces, open apps, and settings (search matches common synonyms in both English and Chinese, such as `gap` / `间距`, `PiP` / `画中画`, `focus` / `聚焦`, `display` / `显示器`).
   - Switch between **All displays (`⌘0`)**, individual connected displays, unplugged displays that keep pinned workspaces, and all 10 **Settings** pages (including the interactive **Quick guide (`⌘/`)**).
 - **Workspaces map & Inspector:**
-  - **Single-click** any workspace tile (or compact empty pill, or a not-running workspace) to inspect and configure it in the right-hand **Inspector** (`⌥⌘I`).
+  - **Single-click** any desktop workspace tile (or compact empty pill, or a not-running workspace) to inspect and configure it in the right-hand **Inspector** (`⌥⌘I`).
   - **Double-click**, press **`Return`**, or click the hover **Go** button to switch to it.
-  - **Drag** any workspace onto another display card (or onto the **Any display** zone) to change where it opens.
-- **Instant apply & Undo:** There is **no Save button** anywhere. Every change applies immediately and appears in one line with **Undo (`⌘Z`)**. Destructive actions and multi-display pin changes ask for confirmation inline before writing anything.
+  - **Drag** any desktop workspace onto another display card (or onto the **Any display** zone) to change where it opens.
+- Settings apply immediately. Reversible changes offer **Undo (`⌘Z`)**.
+
+### macOS Fullscreen Spaces
+
+With **Built-in tiling**, use the green window button, `⌃⌘F` in supported apps, or a `macos-native-fullscreen` binding. Each native fullscreen window gets an entry on its display in the menu bar strip, panel and main window. The status bar identifies the focused window’s app. Split View shows one entry per window. Both can be visible, but only one has focus. The bundled `⌥F` fills a window on its desktop without creating a macOS Space.
+
+- **Go** by clicking a fullscreen icon in the strip or its row in the panel. In the main window, double-click the tile or select it and click **Go** in the Inspector. macOS controls the slide animation and may hide the menu bar until you move the pointer to the top edge.
+- **Return to the desktop** by switching to a desktop workspace. The fullscreen app stays fullscreen. For an empty workspace, WorkspaceMenu tries to activate an invisible window placed on that display’s desktop using public AppKit APIs. If no desktop anchor was ready, for example after launching in fullscreen, or macOS declines the switch, swipe back or use Mission Control.
+- Choose **Exit fullscreen** in the panel’s current-window card or the Inspector to restore the window to its original workspace. Fullscreen entries have no tiling, pinning or reset controls. Stage Manager still follows the underlying desktop workspaces.
+
+**Settings → Menu bar → Show macOS Fullscreen Spaces as workspaces** is on by default. No entries appear until you use native fullscreen. **Separate AeroSpace app** keeps its existing workspace list.
 
 ---
 
 ## Step 3: Mix window behaviours and create layouts
 
-With **Built-in tiling**, each workspace can behave differently — for example:
+With **Built-in tiling**, each desktop workspace can behave differently — for example:
 
 - **Workspace 1 (Coding):** **Auto-tile** (*Side by side* or *Focus, side by side*).
 - **Workspace 2 (Reading & Docs):** **Arrange by layout** (float freely, then apply *Columns* or a custom `1:2:1` layout when needed).
@@ -101,7 +111,7 @@ With **Built-in tiling**, each workspace can behave differently — for example:
 
 ### Default vs. per-workspace settings
 
-- Every workspace starts by **Following the default** set in **Settings → Window behaviour**.
+- Every desktop workspace starts by **Following the default** set in **Settings → Window behaviour**.
 - Once you choose a behaviour or layout for a specific workspace (in the panel, inspector, context menu, shortcut, or CLI), WorkspaceMenu stores it explicitly (**Set for this workspace**), *even if it equals the current default*. Changing the global default later will leave your custom workspaces untouched.
 - Click **Use default** to make a workspace follow the default again, or **Reset workspace…** (in the inspector footer or right-click menu) to clear its behaviour, layout, and display pin at once.
 
@@ -124,7 +134,7 @@ Open **Settings → Layouts**:
 
 ### Stage Manager cooperation
 
-macOS Stage Manager is a system-wide toggle that conflicts with tiled layouts. By default (**Settings → General → Turn off Stage Manager while a workspace tiles**), WorkspaceMenu turns Stage Manager off whenever *any visible workspace on any display* uses **Auto-tile** or **Arrange by layout**, and restores your setting when every visible workspace is **Manual**, when you pause tiling, or when you quit.
+macOS Stage Manager is a system-wide toggle that conflicts with tiled layouts. By default (**Settings → General → Turn off Stage Manager while a workspace tiles**), WorkspaceMenu turns Stage Manager off whenever *any visible desktop workspace on any display* uses **Auto-tile** or **Arrange by layout**, and restores your setting when every visible desktop workspace is **Manual**, when you pause tiling, or when you quit.
 
 For deep technical details and CLI usage, see [Window Behaviour](window-modes.md).
 
@@ -219,24 +229,32 @@ Open **Settings → Shortcuts**:
 
 Mouse switching is **off on a new install**. Upgrades keep your setting. Under **Settings → Shortcuts → Mouse side buttons**, choose **Switch workspaces** for Back and Forward or **Forward only** to keep Back in your browser. Grant Accessibility to WorkspaceMenu, even with a separate AeroSpace app. No Karabiner or helper script is required.
 
-Clicks go to the active app when the display under the pointer has **fewer than two numbered workspaces with windows**, when tiling is paused or offline, or when you hold `⌘`. Middle click is untouched.
+By default, side buttons cycle occupied numbered workspaces on the pointer’s display. With built-in tiling and fullscreen entries visible, **Settings → Shortcuts → Mouse side buttons → Include macOS Fullscreen Spaces** adds fullscreen windows after the numbered workspaces. This option is off by default. With **fewer than two eligible targets** on that display, while paused or offline, or while holding `⌘`, clicks go to the app. Middle click is untouched.
 
 ---
 
 ## Step 7: Troubleshoot with Health
 
-For a bug report, choose **Settings → Health → Copy diagnostic report**. It includes versions, display geometry, permissions, engine and mouse status, config state and Health summaries. It omits names, paths, window titles and config contents. Review the text before pasting it into an issue.
+### Check for updates
+
+Open **Settings → General → About → Check for updates** or choose **Check for updates…** in the panel or status bar **⋯** menu. **Check for updates automatically** is on by default. It quietly checks [GitHub Releases](https://github.com/cliecy/WorkspaceMenu/releases) at most once every 24 hours, starting about 15 seconds after launch. Disable it in About to check only on demand. Requests include the app version and send no telemetry.
+
+When a stable update is available, look for the version beside **General** in the sidebar or in either **⋯** menu. **Release notes** opens GitHub. **Download ZIP** opens the universal archive or the release page if the archive is missing. WorkspaceMenu checks that links point to this project’s GitHub releases. You download, verify the SHA-256 checksum and install the update yourself.
+
+### Diagnostics
+
+For a bug report, choose **Settings → Health → Copy diagnostic report**. It includes versions, display geometry, permissions, engine and mouse status, fullscreen settings and count, automatic update preference, config state and Health summaries. It omits names, paths, window titles and config contents. Review the text before pasting it into an issue.
 
 Whenever something feels off, open **Settings → Health** (or click any banner under **Needs attention** in the panel). Everything is checked automatically and explained in plain language:
 
 | Symptom | Where to check | Fix |
 | --- | --- | --- |
 | Windows don't tile or move | **Health → Accessibility permission** | Click **Open Accessibility Settings** and enable **WorkspaceMenu**. If you rebuild from source often, run `./scripts/local-signing.sh` once. |
-| Windows from hidden workspaces peek out at a monitor's bottom edge | **Health → Display arrangement** | AeroSpace hides off-workspace windows just outside a bottom corner of each monitor. Click **Open Displays Settings** and apply the smallest move Health suggests so every display has at least one free bottom corner. |
-| Stage Manager stayed on even though tiling is running | **Settings → General → Stage Manager** or **Health → Stage Manager** | Stage Manager turns off only while *at least one visible workspace* uses **Auto-tile** or **Arrange by layout**. If all visible workspaces are set to **Manual**, WorkspaceMenu intentionally keeps your macOS Stage Manager setting. |
+| Windows from hidden workspaces peek out at a monitor's bottom edge | **Health → Display arrangement** | AeroSpace hides ordinary windows from inactive desktop workspaces just outside a bottom corner of each monitor. Click **Open Displays Settings** and apply the smallest move Health suggests so every display has at least one free bottom corner. |
+| Stage Manager stayed on even though tiling is running | **Settings → General → Stage Manager** or **Health → Stage Manager** | Stage Manager turns off only while *at least one visible desktop workspace* uses **Auto-tile** or **Arrange by layout**. If all visible desktop workspaces are set to **Manual**, WorkspaceMenu intentionally keeps your macOS Stage Manager setting. |
 | Two config files conflict, or a syntax error blocks saving | **Health → Config file** or **Settings → Advanced** | Keep only one of `~/.aerospace.toml` or `~/.config/aerospace/aerospace.toml` (**Show in Finder**), fix syntax errors (**Open in editor**), or click **Restore** on any automatic backup under **Settings → Advanced**. |
 | Config was edited in a text editor and hasn't applied | **Health → Config file** or Panel **⋯** | Click **Load changes** or press **`⌘R`** (**Reload config**). Restart WorkspaceMenu to re-run `after-startup-command`. |
-| Mouse side buttons don't switch workspaces | **Health → Mouse side buttons** / **Settings → Shortcuts** | Check that the pointer’s display has at least two numbered workspaces with windows, **Mouse side buttons** is set to **Switch workspaces** or **Forward only**, Accessibility permission is granted, and tiling is not paused. Hold `⌘` only when you want normal browser Back/Forward. |
+| Mouse side buttons don't switch workspaces | **Health → Mouse side buttons** / **Settings → Shortcuts** | Check that the pointer’s display has at least two eligible targets, **Mouse side buttons** is set to **Switch workspaces** or **Forward only**, Accessibility permission is granted, and tiling is not paused. Hold `⌘` only when you want normal browser Back/Forward. |
 
 ---
 

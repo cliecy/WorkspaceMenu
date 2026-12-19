@@ -96,9 +96,11 @@ struct StatusBarView: View {
         .accessibilityElement(children: .combine)
     }
 
-    private var usage: String {
-        L.usage(occupied: model.spaces.filter { !$0.apps.isEmpty }.count, total: model.spaces.count,
+    var usage: String {
+        let count = model.presentedFullscreen.count
+        return L.usage(occupied: model.spaces.filter { !$0.apps.isEmpty }.count, total: model.spaces.count,
                 displays: model.displays.filter(\.connected).count)
+            + (count > 0 ? tr(" · \(count) fullscreen", " · \(count) 个全屏空间") : "")
     }
 
     static func issues(_ count: Int) -> String { L.needsAttentionCount(count) }
@@ -134,6 +136,7 @@ struct StatusBarView: View {
             Button(tr("Quick guide & shortcuts…", "使用指南与快捷键…")) { model.perform(.showWindow(.guide)) }
             Button(L.shortcutsEllipsis) { model.perform(.showWindow(.shortcuts)) }
             Divider()
+            UpdateMenuItems(model: model, perform: model.perform)
             Button(L.aboutWorkspaceMenu) { model.perform(.showWindow(.general)) }
             Button(L.quitWorkspaceMenu) { model.perform(.quit) }
                 .keyboardShortcut("q", modifiers: .command)
