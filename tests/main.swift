@@ -418,6 +418,7 @@ do {
             testStageManager()
             do {
                 try await testModelEdits()
+                try await testCleanInstall()
                 try await testFoundation()
                 try await testReviewFixes()
                 try await testUsabilityFixes()

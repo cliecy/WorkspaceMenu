@@ -1007,20 +1007,27 @@ final class AppModel: ObservableObject {
         }
     }
 
+    var fillableWorkspaceBindings: [(String, Shortcut)] {
+        let bindings = config.config.bindings
+        let reserved = Set(hotkeys.reserved()).union(bindings.keys.compactMap(Shortcut.init(aerospace:)))
+        return (1...9).compactMap { number in
+            let key = "workspace.go.\(number)"
+            guard hotkeys.shortcuts[key] == nil,
+                  ShortcutsPage.configKeys(verb: "workspace", workspace: String(number), in: bindings).isEmpty,
+                  let combo = Shortcut(aerospace: "alt-\(number)"),
+                  hotkeys.owner(of: combo) == nil, !reserved.contains(combo) else { return nil }
+            return (key, combo)
+        }
+    }
+
     /// Fill ⌥1–⌥9: gives "Go to workspace 1…9" the shortcuts ⌥1…⌥9 where the workspace has none and the
     /// combination is free. Returns how many it set.
     @discardableResult
     func addWorkspaceBindings() -> Int {
         let previous = hotkeys.shortcuts
-        let reserved = Set(hotkeys.reserved())
-        var count = 0
-        for number in 1...9 {
-            let key = "workspace.go.\(number)"
-            guard hotkeys.shortcuts[key] == nil, let combo = Shortcut(aerospace: "alt-\(number)"),
-                  hotkeys.owner(of: combo) == nil, !reserved.contains(combo) else { continue }
-            hotkeys.set(key, combo)
-            count += 1
-        }
+        let fillable = fillableWorkspaceBindings
+        let count = fillable.count
+        for (key, combo) in fillable { hotkeys.set(key, combo) }
         if count == 0 {
             feedback.post(L.noFreeShortcuts, symbol: "keyboard", kind: .info)
         } else {

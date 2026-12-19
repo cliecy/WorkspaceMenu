@@ -13,7 +13,7 @@ mkdir -p "$contents"/{MacOS,Helpers,Frameworks} "$res/AeroSpace"
 cp WorkspaceMenu/Info.plist "$contents/"
 plutil -lint "$contents/Info.plist"
 cp LICENSE "$res/"
-cp Vendor/AeroSpace/docs/config-examples/default-config.toml "$res/"
+cp WorkspaceMenu/default-config.toml "$res/"
 cp Vendor/AeroSpace/{LICENSE.txt,UPSTREAM.md} "$res/AeroSpace/"
 cp -R Vendor/AeroSpace/legal "$res/AeroSpace/"
 xcrun swift -module-cache-path "$PWD/build/modules" scripts/Icon.swift \

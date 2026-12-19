@@ -638,6 +638,8 @@ protocol WindowEngine: AnyObject {
     func install(default mode: WindowMode, workspaces: [String: WindowMode], tiling: [String: String])
     func focusedWorkspace() -> String
     func workspace(_ name: String) async -> EngineWorkspace?
+    /// True when restoring these frames must wait for the original workspace to become visible.
+    func framesHidden(_ ids: Set<UInt64>, workspace: String) -> Bool
     @discardableResult func setFrames(_ frames: [UInt64: CGRect], workspace: String) -> Int
     @discardableResult func setTiling(_ layout: String, workspace: String) -> Bool
     func toggleFloating() async -> FloatingToggle
@@ -779,6 +781,10 @@ final class WindowModeController {
         let steps = undoSteps
         var moved = 0
         let result = await engine.session(hotkey: false) {
+            guard engine.focusedWorkspace() == workspace, self.settings.mode(for: workspace) == .onDemand,
+                  !engine.framesHidden([id], workspace: workspace) else {
+                return (false, tr("Snap cancelled", "已取消吸附"))
+            }
             moved = engine.setFrames([id: frame], workspace: workspace)
             if moved > 0 {
                 self.push(.frames([id: previousFrame], layout: self.settings.workspaces[workspace]?.layout), workspace)
@@ -1258,6 +1264,13 @@ final class WindowModeController {
         var stack = undo[workspace] ?? []
         // Steps recorded in another mode cannot be replayed here; drop them.
         while let last = stack.last, !last.applies(to: mode) { stack.removeLast() }
+        // Visibility and the frame write must be checked in the same synchronous engine turn.
+        if case .frames(let frames, _) = stack.last,
+           engine?.framesHidden(Set(frames.keys), workspace: workspace) == true {
+            return Outcome(ok: false, message: tr("Switch to workspace \(workspace) to undo its layout",
+                                                   "请先切回工作区 \(workspace) 再撤销布局"),
+                           symbol: "arrow.uturn.backward")
+        }
         guard let entry = stack.popLast() else {
             undo[workspace] = stack
             return nothingToUndo()
@@ -1266,11 +1279,14 @@ final class WindowModeController {
         switch entry {
         case .frames(let frames, let layout):
             let moved = engine?.setFrames(frames, workspace: workspace) ?? 0
+            guard moved > 0 else {
+                return Outcome(ok: false, message: tr("Those windows are gone", "相关窗口已关闭"),
+                               symbol: "arrow.uturn.backward")
+            }
             settings.update(workspace) { $0.layout = layout }
             settings.save(defaults)
             changed()
-            return Outcome(ok: moved > 0, message: moved > 0 ? tr("Layout undone", "已撤销布局") :
-                            tr("Those windows are gone", "相关窗口已关闭"), symbol: "arrow.uturn.backward")
+            return Outcome(ok: true, message: tr("Layout undone", "已撤销布局"), symbol: "arrow.uturn.backward")
         case .tiling(let layout, let preference):
             guard engine?.setTiling(layout, workspace: workspace) == true else { return nothingToUndo() }
             settings.update(workspace) { $0.tiling = preference }

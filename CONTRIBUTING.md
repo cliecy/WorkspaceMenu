@@ -2,7 +2,7 @@
 
 [English README](README.md) · [简体中文说明](README.zh-CN.md) · [Getting Started](docs/getting-started.md)
 
-## Build 0.7.0 locally
+## Build 1.0.0 locally
 
 Use macOS 14 or later, Xcode with the macOS SDK, [Swift 6.4.2](.swift-version), and Python 3.11 or later as `python3`. Swift Package Manager downloads the versions pinned in [Package.resolved](Package.resolved) on the first build. No separate AeroSpace installation is required.
 
@@ -31,6 +31,6 @@ The build runs [bundle checks](scripts/check-app.sh) for signatures, the CLI, co
 
 ## Issues and pull requests
 
-For a [bug report](https://github.com/cliecy/WorkspaceMenu/issues), describe the mode, a minimal sequence of actions, the expected result, and what happened. Use fictional app and workspace names if a sample is useful. Please keep personal configuration files, logs, and system reports private.
+For a [bug report](https://github.com/cliecy/WorkspaceMenu/issues), describe the mode, a minimal sequence of actions, the expected result, and what happened. Use fictional app and workspace names if a sample is useful. You can include the sanitized text from **Settings → Health → Copy diagnostic report** after reviewing it. Please keep personal configuration files, logs, and system reports private.
 
 Keep each pull request focused. Add a regression test where practical, describe the checks you ran, and keep the two READMEs in sync. Leave generated builds and local settings out of commits. Preserve the [project license](LICENSE), [AeroSpace license](Vendor/AeroSpace/LICENSE.txt), and [dependency notices](Vendor/AeroSpace/legal/third-party-license/).

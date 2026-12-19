@@ -27,6 +27,10 @@ private final class SnapFakeEngine: WindowEngine {
         let list = windows.map { w in LayoutWindow(id: w.id, frame: frames[w.id] ?? w.frame, focused: w.focused) }
         return EngineWorkspace(name: name, bounds: bounds, gapX: gapX, gapY: gapY, windows: list, rootLayout: "h_tiles")
     }
+    func framesHidden(_ ids: Set<UInt64>, workspace: String) -> Bool {
+        false
+    }
+
     func setFrames(_ newFrames: [UInt64: CGRect], workspace: String) -> Int {
         appliedCalls.append(newFrames)
         for (id, rect) in newFrames { frames[id] = rect }
@@ -42,6 +46,18 @@ private final class SnapFakeEngine: WindowEngine {
 
 @MainActor
 func testSnapAndFixes() async {
+    let display = CGRect(x: 0, y: 0, width: 1200, height: 800)
+    func release(_ x: CGFloat, option: Bool = false) -> SnapMath.Target? {
+        SnapMath.dragPreview(point: CGPoint(x: x, y: 400), source: display, primaryHeight: 800,
+                             bounds: display, spec: LayoutSpec.builtIn[0], windowCount: 2,
+                             gapX: 8, gapY: 8, optionHeld: option)?.active
+    }
+    checkSnap(SnapMath.containsPointer(CGPoint(x: 100, y: 800), in: display) &&
+              !SnapMath.containsPointer(CGPoint(x: 100, y: 0), in: display), "Stacked displays share only one top edge")
+    checkSnap(release(1199) != nil && release(340) == nil, "Fast drag away from an edge cancels the drop")
+    checkSnap(release(340, option: true) != nil, "Option is sampled again at release")
+    checkSnap(release(1200) == nil && release(-1, option: true) == nil, "Even edge overshoot cannot cross displays")
+    checkSnap(release(1) != nil, "Returning to the verified display restores previews")
     testMenuBarClickPoint()
     testDefaultLayoutShortcuts()
     testSnapMathCoordinates()

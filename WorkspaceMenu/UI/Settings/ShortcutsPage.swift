@@ -101,10 +101,10 @@ struct ShortcutsPage: View, SettingsPageInfo {
                         ForEach(fromConfig, id: \.self) { binding in
                             KeyHint(Shortcut(aerospace: binding)?.display ?? binding).help(binding)
                         }
-                        Text(tr("From config file", "来自配置文件")).dsCaption().lineLimit(1)
+                        Text(usingDefaults ? tr("Built-in", "内置") : tr("From config file", "来自配置文件")).dsCaption().lineLimit(1)
                     }
                     .frame(minHeight: 22)
-                    Button(tr("Edit in config file…", "在配置文件中编辑…")) { model.perform(.openConfigFile) }
+                    Button(configActionTitle) { editConfig() }
                         .buttonStyle(.plain).font(DS.Font.caption).foregroundStyle(DS.textMuted)
                 }
                 .accessibilityElement(children: .combine)
@@ -126,6 +126,8 @@ struct ShortcutsPage: View, SettingsPageInfo {
                     options: MouseSideButtonsMode.allCases.map { ($0, $0.title, $0.symbol) }
                 )
                 .frame(maxWidth: 440)
+                Text(tr("With fewer than two occupied numbered workspaces on this display, clicks go to your app.",
+                        "当前屏幕上有窗口的数字工作区不足两个时，侧键仍交给应用处理。")).dsCaption()
                 Text(model.mouseSideButtons.summary).dsCaption().fixedSize(horizontal: false, vertical: true)
                 Text(tr("Built-in — works with any 5-button mouse with no third-party tools or helper scripts.",
                         "内置支持 — 任意带侧键鼠标即插即用，无需安装第三方软件或外部脚本。"))
@@ -301,9 +303,13 @@ struct ShortcutsPage: View, SettingsPageInfo {
     // MARK: Workspaces
 
     private var workspacesCard: some View {
-        DSCard(header: tr("Workspaces", "工作区"), badge: .app) {
+        let count = model.fillableWorkspaceBindings.count
+        return DSCard(header: tr("Workspaces", "工作区"), badge: .app) {
             DSButton(tr("Fill ⌥1–⌥9", "一键设为 ⌥1–⌥9")) { model.addWorkspaceBindings() }
-                .help(tr("Gives Go to workspace 1–9 the shortcuts ⌥1–⌥9 where they are free.",
+                .disabled(count == 0)
+                .help(count == 0 ? tr("Workspaces 1–9 already have shortcuts or the keys are in use.",
+                                      "工作区 1–9 已有快捷键或对应按键已被占用。")
+                      : tr("Gives Go to workspace 1–9 the shortcuts ⌥1–⌥9 where they are free.",
                          "为“切换到工作区 1–9”设置空闲的 ⌥1–⌥9。"))
         } content: {
             VStack(alignment: .leading, spacing: DS.Space.xs) {
@@ -343,10 +349,10 @@ struct ShortcutsPage: View, SettingsPageInfo {
                         ForEach(fromConfig, id: \.self) { binding in
                             KeyHint(Shortcut(aerospace: binding)?.display ?? binding).help(binding)
                         }
-                        Text(tr("From config file", "来自配置文件")).dsCaption().lineLimit(1)
+                        Text(usingDefaults ? tr("Built-in", "内置") : tr("From config file", "来自配置文件")).dsCaption().lineLimit(1)
                     }
                     .frame(minHeight: 22)
-                    Button(tr("Edit in config file…", "在配置文件中编辑…")) { model.perform(.openConfigFile) }
+                    Button(configActionTitle) { editConfig() }
                         .buttonStyle(.plain).font(DS.Font.caption).foregroundStyle(DS.textMuted)
                 }
                 .accessibilityElement(children: .combine)
@@ -360,15 +366,30 @@ struct ShortcutsPage: View, SettingsPageInfo {
 
     /// The config's key bindings whose whole value is `<verb> <workspace>`, such as alt-3 = 'workspace 3'.
     static func configKeys(verb: String, workspace: String, in bindings: [String: [String]]) -> [String] {
-        bindings.filter { $0.value.count == 1 && BindingText.tokens($0.value[0]) == [verb, workspace] }
+        bindings.filter { binding in
+            guard binding.value.count == 1 else { return false }
+            let tokens = BindingText.tokens(binding.value[0])
+            return tokens == [verb, workspace] || (verb == "move-node-to-workspace"
+                && tokens == [verb, "--focus-follows-window", workspace])
+        }
             .map(\.key).sorted()
     }
 
     // MARK: From your config file
 
+    private var usingDefaults: Bool { model.config.useTemplateFallback && model.config.state == .missing }
+
+    private var configActionTitle: String {
+        usingDefaults ? L.createConfigFile : tr("Edit in config file…", "在配置文件中编辑…")
+    }
+
+    private func editConfig() {
+        model.perform(usingDefaults ? .createConfigFile : .openConfigFile)
+    }
+
     private var configCard: some View {
         let bindings = model.config.config.bindings.sorted { $0.key < $1.key }
-        return DSCard(header: tr("From your config file", "来自配置文件"), badge: .config) {
+        return DSCard(header: usingDefaults ? tr("Built-in shortcuts", "内置快捷键") : tr("From your config file", "来自配置文件"), badge: .config) {
             VStack(alignment: .leading, spacing: DS.Space.xs) {
                 if bindings.isEmpty {
                     Text(tr("Your config file has no key bindings.", "配置文件中没有按键绑定。")).dsCaption()
@@ -385,7 +406,7 @@ struct ShortcutsPage: View, SettingsPageInfo {
                     .frame(minHeight: 24)
                 }
                 HStack {
-                    DSButton(tr("Edit in config file…", "在配置文件中编辑…"), kind: .plain) { model.perform(.openConfigFile) }
+                    DSButton(configActionTitle, kind: .plain) { editConfig() }
                     Spacer()
                 }
                 .padding(.top, DS.Space.xs)

@@ -182,7 +182,7 @@ enum NewWindowOrigin {
         // Tile in reading order so the new tree resembles the floating arrangement.
         var ordered: [(window: Window, x: CGFloat, y: CGFloat, index: Int)] = []
         for (index, window) in candidates.enumerated() {
-            if let hidden = (window as? MacWindow)?.hiddenProportionalPosition {
+            if let hidden = window.hiddenProportionalPosition {
                 // A hidden window sits in a screen corner. Use where it will reappear.
                 ordered.append((window, hidden.x, hidden.y, index))
             } else {
@@ -312,6 +312,14 @@ public struct WorkspaceMenuWorkspaceInfo: Sendable {
         && !dialogWindows.contains(window.windowId) && !pinnedWindows.contains(window.windowId)
 }
 
+/// Distinguish a hidden target from closed or relocated windows without requesting AX frames.
+@MainActor public func workspaceMenuFramesHidden(_ ids: Set<UInt64>, workspace name: String) -> Bool {
+    guard let workspace = Workspace.all.first(where: { $0.name == name }) else { return false }
+    return workspace.floatingWindows.contains {
+        ids.contains($0.windowId.rawId) && (!workspace.isVisible || $0.isHiddenInCorner)
+    }
+}
+
 /// Applies frames to floating windows of one workspace. Each window gets one combined position and size
 /// request. Windows that changed workspace or stopped floating are skipped. Returns the number moved.
 @MainActor @discardableResult
@@ -320,6 +328,7 @@ public func workspaceMenuSetFrames(_ frames: [UInt64: CGRect], workspace name: S
     var moved = 0
     for window in workspace.floatingWindows {
         guard let frame = frames[window.windowId.rawId], !window.isHiddenInCorner else { continue }
+        window.clearCornerRestore()
         window.setAxFrame(Point(x: frame.minX, y: frame.minY), CGSize(width: frame.width, height: frame.height))
         window.lastFloatingSize = frame.size
         floatingFullscreenRestoreFrames.removeValue(forKey: window.windowId)

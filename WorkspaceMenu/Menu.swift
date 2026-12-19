@@ -72,6 +72,19 @@ struct WorkspaceCycle {
     // The next/previous button can arrive before the previous workspace change is visible.
     private var requested: [Int: (name: String, time: TimeInterval)] = [:]
 
+    /// CGEvent coordinates share the primary display's top-left origin, even for stacked screens.
+    mutating func mouseTarget(_ action: MouseSideButtonAction, location: CGPoint, frames: [CGRect],
+                              spaces: [Workspace], now: TimeInterval) -> String? {
+        guard let primary = frames.first, let index = frames.firstIndex(where: { frame in
+            CGRect(x: frame.minX, y: primary.maxY - frame.maxY, width: frame.width, height: frame.height)
+                .contains(location)
+        }) else { return nil }
+        let screen = index + 1
+        guard spaces.lazy.filter({ $0.screen == screen && !$0.apps.isEmpty && Int($0.name) != nil })
+            .prefix(2).count == 2 else { return nil }
+        return step(action == .next ? 1 : -1, in: spaces, screen: screen, now: now)
+    }
+
     mutating func next(in spaces: [Workspace], screen: Int, now: TimeInterval) -> String? {
         step(1, in: spaces, screen: screen, now: now)
     }
@@ -269,7 +282,12 @@ final class MenuController: NSObject, NSApplicationDelegate {
         button.target = self
         button.action = #selector(click(_:))
         button.sendAction(on: [.leftMouseUp, .rightMouseUp])
-        mouseButtons.onAction = { [weak self] action in self?.stepWorkspace(action) }
+        mouseButtons.resolveTarget = { [weak self] action, point in
+            guard let self, self.ready, self.model.connection == .online else { return nil }
+            return self.cycle.mouseTarget(action, location: point, frames: NSScreen.screens.map(\.frame),
+                                          spaces: self.spaces, now: ProcessInfo.processInfo.systemUptime)
+        }
+        mouseButtons.onSelect = { [weak self] target in self?.go(target) }
         mouseButtons.onStateChange = { [weak self] in
             guard let self else { return }
             if self.model.mouseButtonsActive != self.mouseButtons.isRunning {
@@ -304,6 +322,8 @@ final class MenuController: NSObject, NSApplicationDelegate {
 
     private func setUpModel() {
         model.engine = engine.mode
+        model.config.useTemplateFallback = engine.mode == .integrated
+        if model.config.useTemplateFallback { model.config.loadNow() }
         model.nextEngine = UserDefaults.standard.string(forKey: EngineMode.preference)
             .flatMap(EngineMode.init(rawValue:)) ?? engine.mode
         model.modes = modes
@@ -777,11 +797,12 @@ final class MenuController: NSObject, NSApplicationDelegate {
             MainActor.assumeIsolated {
                 guard let self else { return [] }
                 let bindings: [String: [String]]
-                if case .loading = self.model.config.state {
+                if self.model.config.state == .loading || self.model.config.state == .missing {
                     bindings = ConfigService.read(
                         cli: nil,
                         environment: self.model.config.environment,
-                        home: self.model.config.home
+                        home: self.model.config.home,
+                        fallbackTemplate: self.model.config.fallbackTemplate
                     ).config.bindings
                 } else {
                     bindings = self.model.config.config.bindings
@@ -815,18 +836,6 @@ final class MenuController: NSObject, NSApplicationDelegate {
     }
 
     // MARK: - Switching
-
-    private func stepWorkspace(_ action: MouseSideButtonAction) {
-        guard ready,
-            let index = NSScreen.screens.firstIndex(where: { $0.frame.contains(NSEvent.mouseLocation) })
-        else { return }
-        let now = ProcessInfo.processInfo.systemUptime
-        let target: String? = switch action {
-        case .next: cycle.next(in: spaces, screen: index + 1, now: now)
-        case .previous: cycle.previous(in: spaces, screen: index + 1, now: now)
-        }
-        if let target { go(target) }
-    }
 
     private func go(_ name: String) {
         guard ready, let process = subscription, let cli = process.executableURL else {

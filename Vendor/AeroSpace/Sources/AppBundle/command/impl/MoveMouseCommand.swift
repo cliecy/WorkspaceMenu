@@ -55,19 +55,36 @@ private func moveMouse(_ io: CmdIo, _ point: Point) -> BinaryExitCode {
 
 @MainActor
 private func windowSubjectRectOrReportError(_ target: LiveFocus, _ io: CmdIo) async -> Rect? {
-    // todo bug it's bad that we operate on the "ax physical" state directly. command seq won't work correctly
-    //      focus <direction> command has the similar problem
-    if let window: Window = target.windowOrNil {
-        if let rect = window.lastAppliedLayoutPhysicalRect {
-            return rect
-        } else if let rect = try? await window.getAxRect(.nonCancellable) {
-            return rect
-        } else {
-            io.err("Failed to get rect of window '\(window.windowId)'")
-            return nil
-        }
-    } else {
+    guard let window = target.windowOrNil else {
         io.err(noWindowIsFocused)
         return nil
     }
+    guard let rect = await mouseTargetRect(window) else {
+        io.err("Failed to get rect of window '\(window.windowId)'")
+        return nil
+    }
+    return rect
+}
+
+/// Both window centering commands can run from focus callbacks before layoutWorkspaces.
+/// Never use a parked AX origin, even when an AX read suspends across a workspace switch.
+@MainActor
+func mouseTargetRect(_ window: Window) async -> Rect? {
+    if !window.isFloating, let tile = window.lastAppliedLayoutPhysicalRect { return tile }
+    if window.isHiddenInCorner {
+        guard window.isFloating else { return nil }
+        if window.lastFloatingSize == nil {
+            let size = try? await window.getAxSize(.nonCancellable)
+            if window.isHiddenInCorner, window.isFloating, window.lastFloatingSize == nil {
+                window.lastFloatingSize = size
+            }
+        }
+        if window.isHiddenInCorner {
+            guard window.isFloating, let position = window.hiddenProportionalPosition,
+                  let size = window.lastFloatingSize, let workspace = window.nodeWorkspace else { return nil }
+            return workspace.workspaceMonitorInfo.rect.restoredFrame(position: position, size: size)
+        }
+    }
+    guard let live = try? await window.getAxRect(.nonCancellable), !window.isHiddenInCorner else { return nil }
+    return window.cornerSafeRect(live)
 }

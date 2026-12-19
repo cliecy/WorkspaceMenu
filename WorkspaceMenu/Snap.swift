@@ -192,6 +192,22 @@ enum SnapMath {
         tr("\(layout.title) · Slot \(index + 1)", "\(layout.title) · 槽位 \(index + 1)")
     }
 
+    /// Quartz includes the top and left boundaries, excluding the bottom and right.
+    static func containsPointer(_ point: CGPoint, in frame: CGRect) -> Bool {
+        point.x >= frame.minX && point.x < frame.maxX && point.y > frame.minY && point.y <= frame.maxY
+    }
+
+    /// The engine only established ownership on the starting display. Never extend an edge's
+    /// overshoot or Option's nearest slot onto another display, even for a one-pixel crossing.
+    static func dragPreview(point: CGPoint, source: CGRect, primaryHeight: CGFloat, bounds: CGRect,
+                            spec: LayoutSpec, windowCount: Int, gapX: CGFloat, gapY: CGFloat,
+                            optionHeld: Bool) -> Preview? {
+        guard containsPointer(point, in: source) else { return nil }
+        return resolve(cursor: axPoint(fromAppKit: point, primaryHeight: primaryHeight),
+                       bounds: bounds, spec: spec, windowCount: windowCount,
+                       gapX: gapX, gapY: gapY, showAllSlots: optionHeld)
+    }
+
     /// Computes the snap preview for the current cursor position while dragging a window.
     static func resolve(cursor: CGPoint, bounds: CGRect, spec: LayoutSpec, windowCount: Int,
                         gapX: CGFloat, gapY: CGFloat, showAllSlots: Bool) -> Preview? {
@@ -561,6 +577,8 @@ final class DragSnapController {
         var lastPreview: SnapMath.Preview?
     }
 
+    private var sourceScreen: NSScreen?
+    private var generation = 0
     private var armed = false
     private var candidate: DragCandidate?
     private var active: ActiveDrag?
@@ -576,18 +594,18 @@ final class DragSnapController {
         self.enabledCheck = enabled
         self.onSnap = onSnap
         let down = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { [weak self] _ in
-            Task { @MainActor in self?.mouseDown() }
+            MainActor.assumeIsolated { self?.mouseDown() }
         }
         let drag = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDragged) { [weak self] event in
             let option = event.modifierFlags.contains(.option)
-            Task { @MainActor in self?.mouseDragged(optionHeld: option) }
+            MainActor.assumeIsolated { self?.mouseDragged(optionHeld: option) }
         }
         let up = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { [weak self] _ in
-            Task { @MainActor in self?.mouseUp() }
+            MainActor.assumeIsolated { self?.mouseUp() }
         }
         let flags = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
             let option = event.modifierFlags.contains(.option)
-            Task { @MainActor in
+            MainActor.assumeIsolated {
                 guard let self, self.active != nil else { return }
                 self.updateOverlay(optionHeld: option)
             }
@@ -602,6 +620,8 @@ final class DragSnapController {
     }
 
     private func reset() {
+        generation += 1
+        sourceScreen = nil
         armed = false
         loading = false
         isDragging = false
@@ -613,6 +633,8 @@ final class DragSnapController {
     private func mouseDown() {
         reset()
         guard enabledCheck(), modes.settings.dragSnap, AXIsProcessTrusted() else { return }
+        let point = NSEvent.mouseLocation
+        sourceScreen = NSScreen.screens.first { SnapMath.containsPointer(point, in: $0.frame) }
         armed = true
         candidate = readFocusedWindow()
     }
@@ -650,13 +672,15 @@ final class DragSnapController {
         loading = true
         isDragging = true
         let initialFrame = CGRect(origin: start.initialOrigin, size: start.initialSize)
+        let token = generation
         Task { @MainActor [weak self] in
-            await self?.beginDrag(initialFrame: initialFrame, optionHeld: optionHeld)
+            await self?.beginDrag(token: token, initialFrame: initialFrame, optionHeld: optionHeld)
         }
     }
 
-    private func beginDrag(initialFrame: CGRect, optionHeld: Bool) async {
-        defer { loading = false }
+    private func beginDrag(token: Int, initialFrame: CGRect, optionHeld: Bool) async {
+        guard token == generation else { return }
+        defer { if token == generation { loading = false } }
         guard armed, let engine = modes.engine else {
             reset()
             return
@@ -665,12 +689,16 @@ final class DragSnapController {
         guard modes.settings.mode(for: ws) == .onDemand,
               let state = await engine.workspace(ws),
               let focused = state.windows.first(where: \.focused) else {
+            if token == generation { reset() }
+            return
+        }
+        guard token == generation, let sourceScreen, let primaryHeight = NSScreen.screens.first?.frame.height else { return }
+        let screenFrame = sourceScreen.frame
+        let bounds = SnapMath.appKitRect(fromAX: state.bounds, primaryHeight: primaryHeight)
+        guard screenFrame.contains(CGPoint(x: bounds.midX, y: bounds.midY)) else {
             reset()
             return
         }
-        guard armed else { return } // User may have released mouse while awaiting.
-        let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
-        let screenFrame = screenFor(axBounds: state.bounds, primaryHeight: primaryHeight)
         active = ActiveDrag(
             workspace: ws,
             windowId: focused.id,
@@ -687,18 +715,20 @@ final class DragSnapController {
         updateOverlay(optionHeld: optionHeld)
     }
 
+    private func preview(_ drag: ActiveDrag, optionHeld: Bool) -> SnapMath.Preview? {
+        guard enabledCheck(), modes.settings.dragSnap, modes.settings.mode(for: drag.workspace) == .onDemand,
+              modes.engine?.focusedWorkspace() == drag.workspace, let sourceScreen,
+              NSScreen.screens.contains(sourceScreen), sourceScreen.frame == drag.screenFrame,
+              NSScreen.screens.first?.frame.height == drag.primaryHeight else { return nil }
+        return SnapMath.dragPreview(point: NSEvent.mouseLocation, source: drag.screenFrame,
+                                    primaryHeight: drag.primaryHeight, bounds: drag.bounds, spec: drag.spec,
+                                    windowCount: drag.windowCount, gapX: drag.gapX, gapY: drag.gapY,
+                                    optionHeld: optionHeld)
+    }
+
     private func updateOverlay(optionHeld: Bool) {
         guard var drag = active else { return }
-        let cursor = SnapMath.axPoint(fromAppKit: NSEvent.mouseLocation, primaryHeight: drag.primaryHeight)
-        let preview = SnapMath.resolve(
-            cursor: cursor,
-            bounds: drag.bounds,
-            spec: drag.spec,
-            windowCount: drag.windowCount,
-            gapX: drag.gapX,
-            gapY: drag.gapY,
-            showAllSlots: optionHeld
-        )
+        let preview = preview(drag, optionHeld: optionHeld)
         guard preview != drag.lastPreview else { return }
         drag.lastPreview = preview
         active = drag
@@ -710,9 +740,10 @@ final class DragSnapController {
     }
 
     private func mouseUp() {
-        let drop = active
-        reset()
-        guard let drop, let target = drop.lastPreview?.active else { return }
+        // lastPreview is only a drawing cache. A release can beat the next throttled drag event.
+        defer { reset() }
+        guard let drop = active,
+              let target = preview(drop, optionHeld: NSEvent.modifierFlags.contains(.option))?.active else { return }
         Task { @MainActor [weak self] in
             guard let self else { return }
             let outcome = await self.modes.snapWindow(
@@ -724,12 +755,6 @@ final class DragSnapController {
             )
             self.onSnap(outcome, drop.workspace)
         }
-    }
-
-    private func screenFor(axBounds: CGRect, primaryHeight: CGFloat) -> NSRect {
-        let appKit = SnapMath.appKitRect(fromAX: axBounds, primaryHeight: primaryHeight)
-        let center = CGPoint(x: appKit.midX, y: appKit.midY)
-        return NSScreen.screens.first { $0.frame.contains(center) }?.frame ?? appKit
     }
 
     private func readFocusedWindow() -> DragCandidate? {

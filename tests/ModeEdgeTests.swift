@@ -350,8 +350,8 @@ private func testEdgeController() async {
         checkEdge(outcome.ok && modes.canUndo("1"), "Arrange with rows")
         engine.spaces["1"]?.windows = []
         outcome = await modes.trigger(.undoLayout)
-        checkEdge(!outcome.ok && modes.settings.workspaces["1"]?.layout == "grid",
-                  "Undo with the windows gone still restores the layout name")
+        checkEdge(!outcome.ok && !modes.canUndo("1") && modes.settings.workspaces["1"]?.layout == "rows",
+                  "Undo with no remaining windows discards expired frames and keeps the current layout")
     }
 
     // controllerNativeMatrix
@@ -438,6 +438,27 @@ private func testEdgeController() async {
         checkEdge(modes.canUndo("1") && modes.canUndo("2"), "Both workspaces can undo")
         checkEdge(await modes.trigger(.undoLayout, workspace: "2").ok, "Undo workspace 2")
         checkEdge(modes.canUndo("1") && !modes.canUndo("2"), "Undo history is per workspace")
+    }
+
+    await withEdgeController { modes, engine, _, _ in
+        let engine = engine!
+        addEdgeSpace(engine, "2")
+        modes.setDefault(.onDemand)
+        _ = await modes.trigger(.applyLayout("rows"), workspace: "2")
+        engine.hidden.insert("2")
+        let calls = engine.applied.count
+        let blocked = await modes.trigger(.undoLayout, workspace: "2")
+        checkEdge(!blocked.ok && blocked.message == tr("Switch to workspace 2 to undo its layout",
+                  "请先切回工作区 2 再撤销布局"), "Explain background undo")
+        checkEdge(modes.canUndo("2") && engine.applied.count == calls &&
+                  modes.settings.workspaces["2"]?.layout == "rows", "Keep hidden frames and preferences")
+        engine.hidden.remove("2")
+        checkEdge(await modes.trigger(.undoLayout, workspace: "2").ok, "Retry when visible")
+        _ = await modes.trigger(.applyLayout("grid"), workspace: "2")
+        engine.spaces["2"]?.windows = []
+        let gone = await modes.trigger(.undoLayout, workspace: "2")
+        checkEdge(!gone.ok && !modes.canUndo("2") && modes.settings.workspaces["2"]?.layout == "grid",
+                  "Expired frames cannot change a saved layout")
     }
 
     // controllerSettingsSetters

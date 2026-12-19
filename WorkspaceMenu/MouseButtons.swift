@@ -80,7 +80,8 @@ enum MouseSideButtons {
 /// Stops completely (zero overhead, zero hook) when `mode == .off` or Accessibility is missing.
 @MainActor
 final class MouseButtonsController {
-    var onAction: @MainActor (MouseSideButtonAction) -> Void = { _ in }
+    var resolveTarget: @MainActor (MouseSideButtonAction, CGPoint) -> String? = { _, _ in nil }
+    var onSelect: @MainActor (String) -> Void = { _ in }
     var onStateChange: @MainActor () -> Void = {}
 
     private(set) var mode: MouseSideButtonsMode = .workspaces
@@ -160,7 +161,7 @@ final class MouseButtonsController {
         onStateChange()
     }
 
-    private func handle(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
+    func handle(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
             suppressedButtons.removeAll()
@@ -175,11 +176,11 @@ final class MouseButtonsController {
                 mode: mode,
                 modifiers: event.flags,
                 enabled: canIntercept
-            ) {
+            ), let target = resolveTarget(action, event.location) {
                 suppressedButtons.insert(button)
                 // Dispatch asynchronously so the event tap returns immediately and never stalls input.
                 DispatchQueue.main.async { [weak self] in
-                    self?.onAction(action)
+                    self?.onSelect(target)
                 }
                 return nil
             }

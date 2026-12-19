@@ -24,13 +24,30 @@ struct SetupProgress: Equatable {
     var complete: Bool { done == 3 }
 }
 
+struct SetupSwitch {
+    private(set) var start: String?
+
+    mutating func observe(_ name: String?) -> Bool {
+        guard let name else { return false }
+        if start == nil { start = name }
+        return name != start
+    }
+
+    func target(current: String?, available: [String]) -> String? {
+        guard let start, let current else { return nil }
+        if current != start { return available.contains(start) ? start : nil }
+        if start != "2", available.contains("2") { return "2" }
+        return available.first { $0 != start }
+    }
+}
+
 struct SetupCard: View {
     @ObservedObject var model: AppModel
     @AppStorage(SetupProgress.pickedKey) private var picked = false
     @AppStorage(SetupProgress.triedKey) private var tried = false
     @State private var hoveredMode: WindowMode?
     /// The focused workspace when the card appeared; a different one later means the user switched.
-    @State private var startFocus: String??
+    @State private var switching = SetupSwitch()
 
     private var progress: SetupProgress {
         SetupProgress.of(integrated: model.integrated, axTrusted: model.axTrusted, picked: picked, tried: tried)
@@ -45,6 +62,9 @@ struct SetupCard: View {
                 step(1, done: progress.accessibility, title: tr("Allow Accessibility", "允许辅助功能"),
                      caption: model.integrated ? nil : tr("Not needed with the separate AeroSpace app", "使用独立 AeroSpace 应用时不需要")) {
                     if model.integrated && !model.axTrusted {
+                        Text(tr("Before granting access, you can choose Manual below to leave windows in place, or Arrange by layout to snap new windows without tiling existing ones.",
+                                "授权前可在下方选择「手动摆放」保留窗口位置，或选择「按布局排列」吸附新窗口，已有窗口不会被强制平铺。"))
+                            .dsCaption().fixedSize(horizontal: false, vertical: true)
                         DSButton(L.openAccessibilitySettings) { model.perform(.openAccessibilitySettings) }
                     }
                 }
@@ -64,8 +84,18 @@ struct SetupCard: View {
                     }
                 }
                 step(3, done: progress.triedSwitching,
-                     title: tr("Try it: click a number in the menu bar", "试一试：点击菜单栏中的编号"), caption: nil) {
-                    EmptyView()
+                     title: tr("Try switching workspaces", "试一试：切换工作区"), caption: nil) {
+                    if let target = switching.target(current: model.focused?.name, available: model.spaces.map(\.name)) {
+                        DSButton(target == switching.start
+                                 ? tr("Return to Workspace \(target)", "返回工作区 \(target)")
+                                 : tr("Try Workspace \(target)", "试用工作区 \(target)")) {
+                            model.perform(.select(target))
+                        }
+                        .disabled(model.connection != .online)
+                    } else {
+                        Text(tr("Switch from the menu bar when another workspace is available.",
+                                "有其他工作区可用时，可从菜单栏切换。")).dsCaption()
+                    }
                 }
                 DSDivider()
                 HStack(spacing: DS.Space.m) {
@@ -79,9 +109,8 @@ struct SetupCard: View {
                 }
             }
         }
-        .onAppear { startFocus = .some(model.focused?.name) }
-        .onChange(of: model.focused?.name) { _, name in
-            if let start = startFocus, name != nil, name != start { tried = true }
+        .onChange(of: model.focused?.name, initial: true) { _, name in
+            if switching.observe(name) { tried = true }
         }
     }
 

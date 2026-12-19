@@ -38,7 +38,7 @@ extension TreeNode {
                 for (window, windowRect) in zip(windows, rects) {
                     window.lastAppliedLayoutPhysicalRect = nil
                     window.lastAppliedLayoutVirtualRect = nil
-                    window.layoutFloatingWindow(context, windowRect)
+                    window.layoutFloatingWindow(context, windowRect.flatMap { window.cornerSafeRect($0) })
                 }
             case .window(let window):
                 if window.windowId != currentlyManipulatedWithMouseWindowId {
@@ -90,15 +90,8 @@ extension Window {
             let yProportion = (windowTopLeftCorner.y - currentMonitor.visibleRect.topLeftY) / currentMonitor.visibleRect.height
 
             let workspaceRect = workspace.workspaceMonitorInfo.visibleRect
-            var newX = workspaceRect.topLeftX + xProportion * workspaceRect.width
-            var newY = workspaceRect.topLeftY + yProportion * workspaceRect.height
-
-            let windowWidth = windowRect.width
-            let windowHeight = windowRect.height
-            newX = newX.coerce(in: workspaceRect.minX ... max(workspaceRect.minX, workspaceRect.maxX - windowWidth))
-            newY = newY.coerce(in: workspaceRect.minY ... max(workspaceRect.minY, workspaceRect.maxY - windowHeight))
-
-            setAxFrame(Point(x: newX, y: newY), nil)
+            let frame = workspaceRect.restoredFrame(position: Point(x: xProportion, y: yProportion), size: windowRect.size)
+            setAxFrame(frame.topLeftCorner, nil)
         }
         if isFullscreen {
             layoutFullscreen(context)

@@ -10,7 +10,19 @@ With **built-in tiling**, each workspace has one of three window behaviours. You
 | **Arrange by layout** | By layout | Windows float freely and stay where you put them, with optional auto-snap for new windows, Moom-style drag-to-snap (edges, corners, or hold `⌥` for all slots), and keyboard layouts/slot moves. |
 | **Manual** | Manual | Ordinary macOS windows. Nothing is arranged for you. Workspaces, the panel and workspace navigation keep working. |
 
+## First launch
+
+[Install WorkspaceMenu](../README.md#install) on macOS 14 or later. Verify the ZIP against its SHA-256 file before extracting it. For an unverified developer warning on a trusted download, follow [Apple’s Open Anyway instructions](https://support.apple.com/en-us/102445) in **System Settings → Privacy & Security**. Stop if the checksum fails or macOS reports damage or malware.
+
+Before granting Accessibility, choose **Manual** to leave windows in place or **Arrange by layout** to snap new windows without tiling existing ones. Once connected, click **Try Workspace 2** on the setup card and use the return button to switch back. The buttons adapt to your starting workspace.
+
 ## Change the behaviour
+
+With built-in tiling and no existing config, the [starter bindings](../WorkspaceMenu/default-config.toml) work immediately. `⌥1–9` switches workspaces, `⌥⇧1–9` moves the window and follows it, and `⌥Tab` switches back. Use `⌥F` to maximize or restore, `⌥T` to float or exclude, `⌥H/J/K/L` to focus, `⌥⇧H/J/K/L` to move, `⌥-` / `⌥=` to resize, and `⌥/` / `⌥\` to change layout or orientation. `⌥⇧;` enters service mode. Press `Esc` to reload and return. Existing configurations take priority. Check `⌘/` in the main window for your actual bindings.
+
+Mouse switching is **off on a new install**. Upgrades keep your setting. Under **Settings → Shortcuts → Mouse side buttons**, choose **Switch workspaces** for Back and Forward or **Forward only** to keep Back in your browser. Grant Accessibility to WorkspaceMenu, even with a separate AeroSpace app. No Karabiner or helper script is required.
+
+Clicks go to the active app when the display under the pointer has **fewer than two numbered workspaces with windows**, when tiling is paused or offline, or when you hold `⌘`. Middle click is untouched.
 
 - **Panel.** Click anywhere on the menu bar item except a number, or click the behaviour tag after the numbers, and use the **This workspace** card: the behaviour, the **Shape** (Auto-tile) or **Layout** (Arrange by layout) thumbnails, **Previous**, **Next** and **Arrange now**, and the focused window's **Don't arrange this window** / **Arrange this window**. Right-click any workspace in the panel for **Window behaviour ▸** and **Keep on display ▸**. Clicking the tag never changes anything by itself.
 - **Main window.** Select a workspace to open its inspector: behaviour, shape or layout, display and **Reset workspace…**. Workspaces that are not running can be set too; the choice is used when you go to them. **Settings → Window behaviour** holds the **Default for workspaces**, the list of workspaces that keep their own setting, the default layout, the Auto-tile shape (**Side by side** or **Focus**) and direction for new workspaces, and spacing. **Settings → Layouts** manages your own layouts.
@@ -54,6 +66,8 @@ Each window goes to the slot nearest to it (the smallest total movement), so win
 In **Auto-tile**, the **Shape** row in the panel and inspector offers five choices: **Side by side**, **Stacked**, **Focus, side by side**, **Focus, stacked** (the focused window gets most of the space; the others show as thin edges), and **Config default** (uses the shape from your config file). Next and Previous cycle through the four shapes, and undo restores the previous one. In **Manual**, layout actions do nothing and say so.
 
 - **Drag-to-snap & Auto-snap.** In **Arrange by layout**, dragging a window to a screen edge or corner shows a preview and snaps it into the matching slot of the workspace's layout (or halves/quarters/maximize for Maximize and Cascade); holding **⌥** while dragging reveals every slot of the workspace's layout so you can drop directly into any slot. Both snaps record an Undo step. With **Auto-snap new windows** enabled (default on, configurable globally under **Settings → Window behaviour** or per workspace in the Panel and Inspector), newly opened windows in a visible Arrange-by-layout workspace automatically snap into that workspace's layout while leaving later manual moves untouched.
+
+Release over the highlighted slot on the display where you started dragging. Moving away from the target or releasing on another display cancels the snap. To snap on the other display, start a new drag there. If a workspace is hidden, switch back to it to undo. The undo step stays available. If all its windows have closed, undo leaves the current layout choice intact.
 
 **Your layouts** live in `~/Library/Application Support/WorkspaceMenu/layouts.json`. On **Settings → Layouts**, **Save current arrangement…** turns the windows of the focused workspace into a layout (WorkspaceMenu's own windows are never included), **New column layout** takes ratios such as `1:2:1`, and layouts can be renamed or deleted with Undo. You can also edit the file; it is reloaded while the page is open:
 
@@ -110,6 +124,8 @@ Every layout pass applies each workspace's behaviour first. A window that moves 
 
 ## Limitations
 
+For a bug report, choose **Settings → Health → Copy diagnostic report**. It includes versions, display geometry, permissions, engine and mouse status, config state and Health summaries. It omits names, paths, window titles and config contents. Review the text before pasting it into an issue.
+
 These come from how AeroSpace works and cannot be bypassed reliably:
 
 - **The separate AeroSpace app** has no window behaviours. It tiles new windows before an outside client can react, and its `layout floating` command resizes windows to an older size. There is no command to read or set a floating window's frame. Use built-in tiling for window behaviours; the panel and the settings pages show **Switch…** where they need it. Display pins, spacing, App rules and workspace shortcuts still work.
@@ -131,7 +147,19 @@ These come from how AeroSpace works and cannot be bypassed reliably:
 | **按布局排列** | 按布局 | 窗口保持浮动可自由拖动，同时支持新窗口自动吸附（可选）、Moom 风格边缘/角落/`⌥` 全槽位拖拽吸附，以及快捷键切布局与移动槽位。 |
 | **手动摆放** | 手动 | 普通 macOS 窗口，不会自动排列。工作区、面板和工作区导航照常可用。 |
 
+### 首次使用
+
+在 macOS 14 或更高版本上[安装 WorkspaceMenu](../README.zh-CN.md#安装)。解压前用配套 SHA-256 文件校验压缩包。若来源可信且仅提示无法验证开发者，可按 [Apple 官方说明](https://support.apple.com/en-us/102445)在**系统设置 → 隐私与安全性**中选择**仍要打开**。校验失败或系统提示损坏、恶意软件时请停止。
+
+授权辅助功能前，可选**手动摆放**保留窗口位置，或选**按布局排列**吸附新窗口，已有窗口不会被强制平铺。连接后，在引导卡片点击**试用工作区 2**，再点返回按钮切回。按钮会根据起始工作区调整。
+
 ### 更改方式
+
+使用内置平铺且没有现有配置时，[初始快捷键](../WorkspaceMenu/default-config.toml)可直接使用。`⌥1–9` 切换工作区，`⌥⇧1–9` 移动窗口并跟随，`⌥Tab` 返回上一个工作区。`⌥F` 最大化或还原，`⌥T` 让窗口浮动或排除窗口，`⌥H/J/K/L` 聚焦，`⌥⇧H/J/K/L` 移动，`⌥-` / `⌥=` 调整大小，`⌥/` / `⌥\` 切换布局或方向。`⌥⇧;` 进入服务模式，按 `Esc` 重载配置并返回。已有配置优先，在主窗口按 `⌘/` 查看实际生效的按键。
+
+全新安装时鼠标侧键切换**默认关闭**，升级保留原设置。在**设置 → 快捷键 → 鼠标侧键**选择**切换工作区**，后退和前进键就能切换工作区。选**仅前进键**可保留浏览器的后退功能。即使使用独立 AeroSpace，也要为 WorkspaceMenu 授予辅助功能权限。无需 Karabiner 或辅助脚本。
+
+当指针所在屏幕上**有窗口的数字工作区不足两个**、平铺暂停、引擎离线或按住 `⌘` 时，侧键仍交给当前应用处理。中键不受影响。
 
 - **面板：** 点击菜单栏项目中编号以外的位置，或点击编号后面的行为标签，在当前工作区卡片中可以选择行为、点击**形状**（自动平铺）或**布局**（按布局排列）缩略图、**上一个**、**下一个**和**立即排列**，以及对当前窗口使用**不排列此窗口** / **排列此窗口**。在面板中右键任一工作区，可使用**窗口行为 ▸**和**固定到显示器 ▸**。点击标签本身不会更改任何设置。
 - **主窗口：** 选中工作区即可打开检查器，设置行为、形状或布局、显示器，或**重置工作区…**。未运行的工作区也可以设置，前往时生效。**设置 → 窗口行为**中有**工作区默认行为**、单独设置的工作区列表、默认布局、新工作区的自动平铺形状（**并排**或**聚焦**）与方向，以及间距。**设置 → 布局**管理你自己的布局。
@@ -160,6 +188,8 @@ These come from how AeroSpace works and cannot be bypassed reliably:
 - **拖拽吸附与新窗口自动吸附：** 在**按布局排列**下，将窗口拖到屏幕边缘或角落会显示预览并吸附到当前工作区对应的布局槽位（全部最大化与层叠布局回退为常规半屏/四分屏/最大化）；拖动时按住 **⌥** 可显示当前工作区布局的全部槽位并直接拖入任意槽位，且每次吸附均可撤销。开启**新窗口自动按布局吸附**（默认开启，可在**设置 → 窗口行为**全局设置，或在面板与检查器中按工作区单独开关）后，在可见的按布局排列工作区中打开新窗口会自动按该工作区布局吸附就位，之后的手动拖动仍完全自由。
 
 **你的布局**保存在 `~/Library/Application Support/WorkspaceMenu/layouts.json`，格式见上文。在**设置 → 布局**中，**保存当前排列…**会把当前工作区的窗口保存为布局（不包括 WorkspaceMenu 自己的窗口），**新建分栏布局**接受 `1:2:1` 这样的比例，布局可以重命名或删除，均可撤销。也可以直接编辑文件，页面打开时会自动重新读取。`columns` 为 1 至 12 个权重，`slots` 为最多 24 个 `[x, y, 宽, 高]` 比例矩形，以左上角为原点。窗口少于列数时，前几列按比例占满宽度，多出的窗口共享最后一个槽位并纵向排列。无效条目会在布局页列出并被跳过。文件有错误时 WorkspaceMenu 不会改写它，在修正之前无法添加或删除布局。布局 id 只含 ASCII 字符；与 `arrange` 关键字或内置布局重名时会加上 `custom-` 前缀，id 已存在时会追加数字。工作区使用的布局被删除后，会改用默认布局。
+
+在开始拖动的屏幕上，对准高亮槽位松手。移出吸附区域或跨屏松手会取消吸附。要在另一块屏幕吸附，请在那块屏幕上重新拖动。工作区隐藏时，撤销记录会保留，切回后即可重试。若相关窗口都已关闭，撤销不会更改当前布局选择。
 
 ### 不排列此窗口
 
@@ -199,6 +229,8 @@ These come from how AeroSpace works and cannot be bypassed reliably:
 每次布局前都会先应用各工作区的行为。通过命令、鼠标或配置规则移到其他工作区的窗口，会遵循目标工作区的行为。退出时，按布局排列和手动摆放工作区中可见的窗口保持原位，隐藏的窗口会恢复显示。
 
 ### 限制
+
+反馈问题时，点击**设置 → 状态检查 → 复制诊断报告**。报告包含版本、屏幕尺寸与位置、权限、引擎和侧键状态、配置状态及检查摘要，省略名称、路径、窗口标题和配置内容。粘贴到议题前请先检查。
 
 以下限制源于 AeroSpace 的工作方式，无法可靠绕过：
 

@@ -46,12 +46,97 @@ open class Window: TreeNode, Hashable {
         return .normal
     }
 
-    var isHiddenInCorner: Bool { die("Not implemented") }
+    fileprivate(set) var hiddenProportionalPosition: Point?
+    fileprivate var hiddenCornerOrigin: Point?
+    fileprivate var recentUnhide: (origin: Point, restored: Rect?, time: TimeInterval)?
+    var isHiddenInCorner: Bool { hiddenProportionalPosition != nil }
     @MainActor func nativeFocus() { die("Not implemented") }
     func getAxRect(_ cm: CancellationMode) async throws -> Rect? { die("Not implemented") }
     func getCenter(_ cm: CancellationMode) async throws -> Point? { try await getAxRect(cm)?.center }
 
     func setAxFrame(_ topLeft: Point?, _ size: CGSize?) { die("Not implemented") }
+}
+
+extension Rect {
+    /// Project a window's saved position onto this monitor, keeping its origin on screen even
+    /// when the window is larger than the destination display.
+    func restoredFrame(position: Point, size: CGSize) -> Rect {
+        let x = (minX + width * position.x).coerce(in: minX ... max(minX, maxX - size.width))
+        let y = (minY + height * position.y).coerce(in: minY ... max(minY, maxY - size.height))
+        return Rect(topLeftX: x, topLeftY: y, width: size.width, height: size.height)
+    }
+}
+
+@MainActor
+extension Window {
+    func hideInCorner(_ corner: OptimalHideCorner) async throws {
+        guard let nodeMonitorInfo else { return }
+        // Don't accidentally override prevUnhiddenEmulationPosition in case of subsequent `hideInCorner` calls
+        if !isHiddenInCorner {
+            guard let live = try await getAxRect(.cancellable),
+                  let windowRect = cornerSafeRect(live) else { return }
+            noAwait {
+                // Check for isHiddenInCorner for the second time because of the suspension point above
+                if isHiddenInCorner { return }
+                let topLeftCorner = windowRect.topLeftCorner
+                let monitorRect = windowRect.center.monitorApproximation.rect // Similar to layoutFloatingWindow. Non idempotent
+                let absolutePoint = topLeftCorner - monitorRect.topLeftCorner
+                hiddenProportionalPosition =
+                    Point(x: absolutePoint.x / monitorRect.width, y: absolutePoint.y / monitorRect.height)
+                if isFloating {
+                    lastFloatingSize = windowRect.size
+                }
+            }
+        }
+        let p: Point
+        switch corner {
+            case .bottomLeftCorner:
+                guard let s = try await getAxSize(.cancellable) else { fallthrough }
+                // Zoom will jump off if you do one pixel offset https://github.com/nikitabobko/AeroSpace/issues/527
+                // todo this ad hoc won't be necessary once I implement optimization suggested by Zalim
+                let onePixelOffset = (app as? MacApp)?.appId == .zoom ? .zero : Point(x: 1, y: -1)
+                p = nodeMonitorInfo.visibleRect.bottomLeftCorner + onePixelOffset + Point(x: -s.width, y: 0)
+            case .bottomRightCorner:
+                // Zoom will jump off if you do one pixel offset https://github.com/nikitabobko/AeroSpace/issues/527
+                // todo this ad hoc won't be necessary once I implement optimization suggested by Zalim
+                let onePixelOffset = (app as? MacApp)?.appId == .zoom ? .zero : Point(x: 1, y: 1)
+                p = nodeMonitorInfo.visibleRect.bottomRightCorner - onePixelOffset
+        }
+        // A bottom-left size read may have suspended across an unhide.
+        guard isHiddenInCorner else { return }
+        recentUnhide = nil
+        hiddenCornerOrigin = p
+        setAxFrame(p, nil)
+    }
+
+    func unhideFromCorner(now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        guard let position = hiddenProportionalPosition, let nodeWorkspace, parent != nil else { return }
+        // Tiled windows are positioned by layoutRecursive. Until then a nil target is safer
+        // than centering the pointer on a parked AX window.
+        let restored = isFloating
+            ? nodeWorkspace.workspaceMonitorInfo.rect.restoredFrame(position: position, size: lastFloatingSize ?? .zero)
+            : nil
+        if let restored { setAxFrame(restored.topLeftCorner, nil) }
+        if let origin = hiddenCornerOrigin { recentUnhide = (origin, restored, now) }
+        hiddenCornerOrigin = nil
+        hiddenProportionalPosition = nil
+    }
+
+    func clearCornerRestore() { recentUnhide = nil }
+
+    /// AX writes are asynchronous. Only substitute for the exact parked origin (allowing
+    /// one point of rounding), and stop at the first live frame or after half a second.
+    func cornerSafeRect(_ live: Rect, now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Rect? {
+        guard let recent = recentUnhide else { return live }
+        guard now - recent.time < 0.5, abs(live.minX - recent.origin.x) <= 1,
+              abs(live.minY - recent.origin.y) <= 1 else {
+            recentUnhide = nil
+            return live
+        }
+        guard let restored = recent.restored else { return nil }
+        if restored.size != .zero { return restored }
+        return Rect(topLeftX: restored.minX, topLeftY: restored.minY, width: live.width, height: live.height)
+    }
 }
 
 enum MacosWindowNativeState: Sendable {

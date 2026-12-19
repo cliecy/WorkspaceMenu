@@ -25,6 +25,11 @@ final class FakeEngine: WindowEngine {
         return spaces[name]
     }
 
+    var hidden: Set<String> = []
+    func framesHidden(_ ids: Set<UInt64>, workspace: String) -> Bool {
+        hidden.contains(workspace) && spaces[workspace]?.windows.contains { ids.contains($0.id) } == true
+    }
+
     func setFrames(_ frames: [UInt64: CGRect], workspace: String) -> Int {
         applied.append(frames)
         guard var space = spaces[workspace] else { return 0 }

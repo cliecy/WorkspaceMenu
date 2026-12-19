@@ -4,25 +4,26 @@
 
 # WorkspaceMenu
 
-[简体中文](README.zh-CN.md) · [Getting Started](docs/getting-started.md) · [User Manual](docs/manual.md) · [Window Behaviour](docs/window-modes.md) · [Releases](https://github.com/cliecy/WorkspaceMenu/releases) · [MIT](LICENSE)
+[简体中文](README.zh-CN.md) · [Getting Started](docs/getting-started.md) · [User Manual](docs/manual.md) · [Window Behaviour](docs/window-modes.md) · [Releases](https://github.com/cliecy/WorkspaceMenu/releases) · [Changelog](CHANGELOG.md) · [MIT](LICENSE)
 
-Tile Mac windows, see which apps are open on each display, and switch workspaces from the menu bar. **WorkspaceMenu 0.7.0** bundles the tiling engine, menu bar, panel, main window, and `aerospace` command-line tool in one app. It runs on macOS 14 or later with no separate AeroSpace installation required.
+**Find your apps and switch workspaces from the Mac menu bar.** See what’s open on each display, then jump straight to the workspace you need. Open the panel for the full list.
+
+Let **Auto-tile** keep code and terminals side by side. Give browsers and chat their own **Arrange by layout** workspace with Moom-style drag-to-snap and optional auto-snap. Choose **Manual** for design work or Stage Manager.
+
+**WorkspaceMenu 1.0.0** runs on macOS 14+ and bundles AeroSpace. No separate installation or config file is required. Start with `⌥1–9`, `⌥F`, `⌥T` and `⌥H/J/K/L`. One set of shortcuts adapts to each workspace, with your config taking priority. Press `⌘/` in the main window for the interactive **Quick guide** or enable mouse side buttons in Settings.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/overview-dark.png">
-  <img src="assets/overview-light.png" width="964" alt="WorkspaceMenu showing 11 sample workspaces across three displays">
+  <img src="assets/overview-light.png" width="964" alt="WorkspaceMenu 1.0 main window with workspaces grouped by display and the workspace inspector">
 </picture>
 
-*Interface example using sample data from an earlier release; the 0.5.0 unified panel and window redesign is described below.*
+## Why WorkspaceMenu?
 
-## Highlights
-
-- **All-in-one tiling & menu bar.** Runs its own built-in AeroSpace-based engine out of the box, or works automatically with a separate AeroSpace app if one is already running.
-- **Three window behaviours per workspace & conflict-free shortcuts.** Mix **Auto-tile**, **Arrange by layout** (Moom-style drag-to-snap, optional auto-snap for new windows, 20-step undo), and **Manual** across workspaces without restarting apps. Familiar `aerospace.toml` shortcuts (`⌥F` maximize/restore, 2D `⌥H/J/K/L` focus, `⌥⇧H/J/K/L` move/swap slot, `⌥-`/`⌥=` resize, `⌥/`/`⌥\` layout cycle, `⌥T` float/exclude) adapt coherently to each mode without fighting each other.
-- **Two surfaces, built-in Quick guide (`⌘/`), zero clutter.** Quick switching and current-workspace controls live in the menu bar **panel**; multi-display mapping, workspace inspection, the interactive **Quick guide & live shortcut cheatsheet**, and all settings live in one **main window** — no Save buttons, instant **Undo (⌘Z)** everywhere.
-- **Multi-display & laptop friendly.** Drag workspaces onto displays to pin them with ordered fallback chains (e.g. home monitor → office monitor → Main display), with clear indicators when a display is unplugged.
-- **Lossless config & built-in Health checks.** Edits `aerospace.toml` in place while keeping your comments and formatting, backs up automatically before saving, and explains permission, monitor-corner, config, or mouse-button status in plain language.
-- **Bilingual interface.** Follows your macOS language automatically in English and Simplified Chinese.
+| If you use… | What you may want from WorkspaceMenu |
+| --- | --- |
+| [macOS Spaces](https://support.apple.com/guide/mac-help/work-in-multiple-spaces-mh14112/mac) for separate desktops | A persistent menu bar map of apps across displays. AeroSpace workspaces are separate from Mission Control desktops. |
+| [Rectangle](https://rectangleapp.com/) for snapping or [Moom](https://manytricks.com/moom/) for saved layouts | Keep drag-to-snap on one workspace and let another automatically tile as windows open and close. |
+| [Standalone AeroSpace](https://nikitabobko.github.io/AeroSpace/guide) for keyboard tiling | Keep your config and add a visual workspace map, display pinning and rules editor. Per-workspace behaviours require the bundled engine. |
 
 ## Install
 
@@ -30,11 +31,18 @@ Quit any running copy of WorkspaceMenu before updating. If you already have an A
 
 ### From [Releases](https://github.com/cliecy/WorkspaceMenu/releases)
 
-1. Download the `WorkspaceMenu-0.7.0-macOS-universal.zip` archive (Apple silicon and Intel).
-2. Unzip it and move the entire `WorkspaceMenu.app` to `~/Applications`.
-3. Open `WorkspaceMenu.app` from `~/Applications`.
+1. Download `WorkspaceMenu-1.0.0-macOS-universal.zip` and its matching `.sha256` file from the same release. Keep both in Downloads. The ZIP supports Apple silicon and Intel.
+2. In Terminal, verify the archive before unzipping it. Continue only if you see `OK`.
 
-The release build uses an ad hoc signature and is not notarized by Apple. If macOS blocks opening it, build from source below.
+   ```sh
+   cd "$HOME/Downloads"
+   shasum -a 256 -c WorkspaceMenu-1.0.0-macOS-universal.zip.sha256
+   ```
+
+3. Unzip the archive, drag the entire `WorkspaceMenu.app` into `/Applications` or `~/Applications`, and open it there. The command examples below assume `~/Applications`.
+4. The release is **ad hoc signed and not notarized by Apple**. If macOS can’t verify the developer, close the warning. Only if you trust the download, open **System Settings → Privacy & Security**, scroll to **Open Anyway** for WorkspaceMenu and confirm **Open**. See [Apple’s instructions](https://support.apple.com/en-us/102445).
+
+**Stop** if the checksum fails or macOS reports damage or malicious software. Don’t override that warning. Download again from the official release and recheck the checksum, or build from reviewed source.
 
 ### From source
 
@@ -54,17 +62,17 @@ This builds for your Mac, installs `~/Applications/WorkspaceMenu.app` (keeping a
 
 > New to WorkspaceMenu or tiling window managers? Follow the step-by-step **[Getting Started Guide](docs/getting-started.md)** — it covers first-time setup, daily workflows, multi-display fallback pinning, app rules, shortcuts, and migrating from standalone AeroSpace.
 
-WorkspaceMenu starts with **Built-in tiling** and opens its main window once with a **Set up WorkspaceMenu** card whose three steps check themselves off as you go:
+On first launch, the main window shows **Set up WorkspaceMenu**. Built-in tiling starts in **Auto-tile** by default. To keep existing windows in place, choose **Manual** or **Arrange by layout** on the card before granting access. The latter can snap new windows.
 
-1. **Allow Accessibility.** Click **Open Accessibility Settings** and enable **WorkspaceMenu** under *System Settings → Privacy & Security → Accessibility*. WorkspaceMenu detects the permission within two seconds and reports *Permission granted. Tiling is on.*
-2. **Pick how windows behave by default.** Choose **Auto-tile**, **Arrange by layout**, or **Manual** — hover any option to preview what it does. You can still set any individual workspace differently later.
-3. **Try it: click a number in the menu bar.** Click another workspace pill in the menu bar strip to switch, then click **Done** to dismiss the setup card.
+1. Click **Open Accessibility Settings** and enable **WorkspaceMenu** in **System Settings → Privacy & Security → Accessibility**. The app checks for access every two seconds.
+2. Pick the default behaviour for your workspaces if you haven’t already. You can change individual workspaces later.
+3. Click **Try Workspace 2**, then **Return to Workspace 1**. The numbers adapt to your starting workspace. Switching from the menu bar or with `⌥2` also counts. Click **Done**.
 
 Optional next steps once you are running:
 
 - **Launch at login:** Turn on **Open WorkspaceMenu when you log in** under **Settings → General**.
-- **Set up keyboard shortcuts:** Open **Settings → Shortcuts** and click **Fill ⌥1–⌥9** for instant workspace switching, or keep using any bindings in your `aerospace.toml`.
-- **Using a separate AeroSpace app:** If [AeroSpace 0.22.1-Beta](https://github.com/nikitabobko/AeroSpace/releases/tag/v0.22.1-Beta) or a compatible app is already running when WorkspaceMenu launches, WorkspaceMenu attaches to it automatically (**Separate AeroSpace app**) and needs no Accessibility permission of its own. Starting standalone AeroSpace while built-in tiling is active causes WorkspaceMenu to quit. Switch engines anytime under **Settings → General → Tiling engine** and click **Relaunch now**.
+- **See your shortcuts:** Press `⌘/`. The [starter config](WorkspaceMenu/default-config.toml) already binds `⌥1–9`. **Fill ⌥1–⌥9** is disabled when there are no free assignments.
+- **Using a separate AeroSpace app:** If [AeroSpace 0.22.1-Beta](https://github.com/nikitabobko/AeroSpace/releases/tag/v0.22.1-Beta) or a compatible app is already running when WorkspaceMenu launches, WorkspaceMenu attaches to it automatically (**Separate AeroSpace app**) and only needs its own Accessibility permission for optional mouse buttons. Starting standalone AeroSpace while built-in tiling is active causes WorkspaceMenu to quit. Switch engines anytime under **Settings → General → Tiling engine** and click **Relaunch now**.
 
 ## Menu bar, panel, and main window
 
@@ -107,6 +115,8 @@ With **Built-in tiling**, every workspace has one of three behaviours (saved by 
 | **Arrange by layout** | `By layout` | Windows float freely and can snap to your workspace's **Layout** (*Columns*, *Rows*, *Grid*, *Main and stack*, *Centered main*, *Maximize all*, *Cascade*, or your own) — automatically when new windows open (**Auto-snap new windows**), when dragging to screen edges or holding `⌥` (**Snap windows while dragging**), or on demand via shortcuts. **Undo (`⌘Z`)** restores up to 20 steps. |
 | **Manual** | `Manual` | Ordinary macOS windows. Nothing is arranged for you, while workspaces, display pins, and shortcuts keep working. |
 
+Release over the highlighted slot on the display where you started dragging. Moving away from the target or releasing on another display cancels the snap. To snap on the other display, start a new drag there. If a workspace is hidden, switch back to it to undo. The undo step stays available. If all its windows have closed, undo leaves the current layout choice intact.
+
 - **Default vs. per-workspace settings:** **Default for workspaces** (**Settings → Window behaviour**) applies to every workspace that **Follows the default**. Picking a behaviour or layout for a specific workspace stores it explicitly (**Set for this workspace**), *even if it matches the current default*, so changing the default later won't overwrite it. Click **Use default** to follow the default again, or **Reset workspace…** to clear its behaviour, layout, and display pin.
 - **Custom layouts:** In **Settings → Layouts**, click **Save current arrangement…** to capture a By-layout workspace's window positions, create a **New column layout** with ratios such as `1:2:1`, or edit `~/Library/Application Support/WorkspaceMenu/layouts.json` directly (live-reloaded while the page is open).
 - **Leave one window out:** Use **Don't arrange this window** / **Arrange this window** in the panel (or a shortcut) on the focused window. While a window is left out, **Always do this…** lets you create an [app rule](#app-rules) for **Windows like this one** (matching its title), **Every `<App>` window**, or **Edit in App rules…**. The same two quick actions appear in the feedback line for 10 seconds right after leaving a window out.
@@ -135,10 +145,14 @@ Pin workspaces to specific displays in the **Inspector**, by dragging tiles on t
 
 **Settings → Shortcuts** manages global shortcuts saved by WorkspaceMenu alongside a readable overview of bindings from your `aerospace.toml`:
 
-- **Workspaces** (both engines): Record **Go to** and **Move window here** shortcuts per workspace, or click **Fill ⌥1–⌥9** to bind free `⌥1`–`⌥9` keys in one click. Workspace bindings already defined in `aerospace.toml` appear inline as **From config file**; config bindings always take priority and conflict messages name the exact config binding.
-- **Quick arrange & window behaviour** (built-in tiling) & **Open the panel** (both engines): **One key per action, config first.** Your `aerospace.toml` bindings (`⌥F` maximize/restore, `⌥H/J/K/L` 2D focus, `⌥⇧H/J/K/L` move/swap slot, `⌥-`/`⌥=` resize, `⌥/` next layout, `⌥\` previous layout, `⌥T` float/exclude, `flatten-workspace-tree`/`balance-sizes`) are reused directly across all three modes — WorkspaceMenu never seeds duplicate layout shortcuts on top of them. Built-in defaults are only added for actions your config doesn't already cover (`⌃⌥M` switch Auto-tile ↔ Arrange by layout, `⌃⌥\` arrange now, `⌃⌥Z` undo last arrangement — plus `⌃⌥[`/`⌃⌥]` only if your config has no layout keys). See the live table inside **Settings → Shortcuts** or the **[User Manual](docs/manual.md#2-three-window-behaviours--mode-aware-shortcuts)**.
-- **Built-in mouse side buttons (zero external tools):** Any 5-button mouse switches occupied workspaces on the display under your pointer out of the box (Back = previous, Forward = next; hold `⌘` to pass through to apps; passes through automatically when paused). Switch between **Switch workspaces**, **Forward only**, and **Off** under **Settings → Shortcuts → Mouse side buttons** — no Karabiner or helper scripts required.
-- For optional example `aerospace.toml`, `workspace.sh`, and HTML cheatsheet, see [examples/README.md](examples/README.md).
+- **Workspace and panel shortcuts** work with either engine. Record a key for an unbound action or fill free number keys. Existing config bindings take priority.
+- **Window shortcuts** adapt to the active workspace. For example, `⌥/` and `⌥\` cycle layouts in **Arrange by layout**. WorkspaceMenu adds `⌃⌥M` to switch behaviours, `⌃⌥\` to arrange and `⌃⌥Z` to undo only when those actions lack config bindings. Check `⌘/` for your keys and the [manual](docs/manual.md#2-three-window-behaviours--mode-aware-shortcuts) for the full table.
+
+Mouse switching is **off on a new install**. Upgrades keep your setting. Under **Settings → Shortcuts → Mouse side buttons**, choose **Switch workspaces** for Back and Forward or **Forward only** to keep Back in your browser. Grant Accessibility to WorkspaceMenu, even with a separate AeroSpace app. No Karabiner or helper script is required.
+
+Clicks go to the active app when the display under the pointer has **fewer than two numbered workspaces with windows**, when tiling is paused or offline, or when you hold `⌘`. Middle click is untouched.
+
+See the [example config and legacy scripts](examples/README.md).
 
 ## Configuration and CLI
 
@@ -178,6 +192,10 @@ With a **Separate AeroSpace app**, use its CLI or set `WORKSPACEMENU_EXTERNAL=1 
 
 - **Display arrangement:** AeroSpace hides windows just outside a bottom corner of their monitor, so each display needs a free bottom-left or bottom-right corner ([upstream guide](https://nikitabobko.github.io/AeroSpace/guide#proper-monitor-arrangement)). If another display blocks both bottom corners, Health names the monitor and the smallest adjustment that frees a corner.
 - **Mouse side buttons:** Shows whether the built-in mouse listener is active, paused, or turned off, with a one-click jump to **Settings → Shortcuts**.
+
+For a bug report, choose **Settings → Health → Copy diagnostic report**. It includes versions, display geometry, permissions, engine and mouse status, config state and Health summaries. It omits names, paths, window titles and config contents. Review the text before pasting it into an issue.
+
+Check [GitHub Releases](https://github.com/cliecy/WorkspaceMenu/releases) manually for updates. WorkspaceMenu has no background updater or telemetry.
 
 ## Quit or uninstall
 

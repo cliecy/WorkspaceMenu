@@ -1,0 +1,143 @@
+import AppKit
+
+@MainActor
+func testCleanInstall() async throws {
+    let files = FileManager.default
+    let suite = "CleanInstall-\(UUID())"
+    let home = files.temporaryDirectory.appendingPathComponent(suite)
+    let defaults = UserDefaults(suiteName: suite)!
+    defer {
+        defaults.removePersistentDomain(forName: suite)
+        try? files.removeItem(at: home)
+    }
+
+    let template = URL(fileURLWithPath: "WorkspaceMenu/default-config.toml")
+    let document = try TOMLDocument(String(contentsOf: template, encoding: .utf8))
+    let expected = WorkspaceConfig(document)
+    precondition(document.value(["config-version"])?.integer == 2)
+    precondition(document.value(["after-startup-command"]) == nil)
+    precondition(expected.innerGap == 8 && expected.outerGap == 8)
+    precondition(expected.workspaces == (1...9).map(String.init))
+    let bindings = expected.bindings
+    for n in 1...9 {
+        precondition(bindings["alt-\(n)"] == ["workspace \(n)"])
+        precondition(bindings["alt-shift-\(n)"] == ["move-node-to-workspace --focus-follows-window \(n)"])
+        precondition(ShortcutsPage.configKeys(verb: "move-node-to-workspace", workspace: "\(n)", in: bindings)
+                     == ["alt-shift-\(n)"])
+    }
+    precondition(bindings["alt-f"] == ["fullscreen"] && bindings["alt-t"] == ["layout floating tiling"])
+    precondition(bindings["alt-slash"] == ["layout tiles accordion"])
+    precondition(bindings["alt-backslash"] == ["layout horizontal vertical"])
+    precondition(document.value(["mode", "service", "binding", "esc"])?.strings == ["reload-config", "mode main"])
+    let covered = ConfigActionMap.coveredActionKeys(in: bindings)
+    precondition(covered.contains(ModeAction.nextLayout.key) && covered.contains(ModeAction.previousLayout.key))
+
+    let service = ConfigService()
+    service.environment = [:]
+    service.home = home
+    service.template = template
+    service.validate = { _ in nil }
+    service.coalesce = 0.01
+    service.loadNow()
+    precondition(service.state == .missing && service.config.bindings.isEmpty, "Separate engine has its own defaults")
+    service.useTemplateFallback = true
+    service.load()
+    for _ in 0..<200 where service.config != expected {
+        try await Task.sleep(for: .milliseconds(5))
+    }
+    precondition(service.state == .missing && service.config == expected)
+    service.loadNow()
+    precondition(service.state == .missing && service.config == expected && !files.fileExists(atPath: home.path))
+    let model = AppModel(config: service, health: HealthModel(), feedback: FeedbackCenter(), defaults: defaults)
+    model.feedback.surface = { .window }
+    model.hotkeys = HotkeyCenter(defaults: defaults)
+    precondition(model.fillableWorkspaceBindings.isEmpty)
+
+    // An outstanding background lookup cannot displace the first write.
+    service.load()
+    precondition(service.state == .missing && service.config == expected)
+    let result: Result<ConfigService.Change, Error> = await withCheckedContinuation { continuation in
+        service.change({ $0.innerGap = 13 }) { continuation.resume(returning: $0) }
+    }
+    let change = try result.get()
+    let file = service.newConfigFile
+    precondition(change.created && change.written && service.state == .ready(file))
+    let saved = try TOMLDocument(String(contentsOf: file, encoding: .utf8))
+    precondition(WorkspaceConfig(saved).innerGap == 13 && WorkspaceConfig(saved).bindings == bindings)
+    precondition(saved.value(["mode", "service", "binding", "r"])?.strings == ["flatten-workspace-tree", "mode main"])
+
+    try Data("[mode.main.binding]\nalt-a = 'workspace 1'\nalt-2 = 'fullscreen'\n".utf8).write(to: file)
+    service.loadNow()
+    precondition(service.config.bindings.count == 2 && service.config.bindings["alt-f"] == nil)
+    model.hotkeys.reserved = { [Shortcut(aerospace: "alt-3")!] }
+    model.hotkeys.set("workspace.go.4", Shortcut(aerospace: "alt-b"))
+    model.hotkeys.set("panel", Shortcut(aerospace: "alt-5"))
+    precondition(model.fillableWorkspaceBindings.map(\.0) == (6...9).map { "workspace.go.\($0)" })
+    precondition(model.addWorkspaceBindings() == 4 && model.fillableWorkspaceBindings.isEmpty)
+    let undo = Shortcut(aerospace: "ctrl-alt-u")!
+    let hints = GuidePage.KeyHints(bindings: service.config.bindings, shortcuts: [ModeAction.undoLayout.key: undo])
+    precondition(hints.label("undo", "Undo").contains(undo.display))
+    precondition(hints.label("fullscreen", "Maximize").contains(Shortcut(aerospace: "alt-2")!.display))
+    precondition(hints.label("focus", "Focus") == "Focus")
+    try Data("broken = [".utf8).write(to: file)
+    service.loadNow()
+    guard case .broken = service.state else { fatalError("Template masked broken file") }
+    precondition(!service.editable && service.config.bindings.isEmpty)
+    try Data().write(to: home.appendingPathComponent(".aerospace.toml"))
+    let duplicate = ConfigService.read(cli: nil, environment: [:], home: home, fallbackTemplate: template)
+    guard case .duplicate = duplicate.state else { fatalError("Template masked duplicate files") }
+    precondition(duplicate.config.bindings.isEmpty)
+
+    var trial = SetupSwitch()
+    precondition(!trial.observe(nil) && !trial.observe("1") && !trial.observe(nil))
+    precondition(trial.target(current: "1", available: ["1", "3", "2"]) == "2")
+    precondition(trial.observe("2") && trial.target(current: "2", available: ["1", "2"]) == "1")
+    var second = SetupSwitch()
+    precondition(!second.observe("2") && second.target(current: "2", available: ["1", "2"]) == "1")
+    precondition(second.target(current: "2", available: ["2"]) == nil)
+
+    let key = AppModel.mouseSideButtonsKey
+    defaults.set(EngineMode.integrated.rawValue, forKey: EngineMode.preference)
+    EngineMode.seedMousePreference(defaults)
+    precondition(defaults.object(forKey: key) == nil && model.mouseSideButtons == .workspaces)
+    defaults.removeObject(forKey: EngineMode.preference)
+    defaults.set(false, forKey: EngineMode.onboardedKey)
+    EngineMode.seedMousePreference(defaults)
+    precondition(defaults.object(forKey: key) == nil)
+    defaults.removeObject(forKey: EngineMode.onboardedKey)
+    EngineMode.seedMousePreference(defaults)
+    precondition(defaults.string(forKey: key) == MouseSideButtonsMode.off.rawValue)
+    defaults.set(MouseSideButtonsMode.forwardOnly.rawValue, forKey: key)
+    EngineMode.seedMousePreference(defaults)
+    precondition(defaults.string(forKey: key) == MouseSideButtonsMode.forwardOnly.rawValue)
+    await testMouseRouting()
+}
+
+@MainActor
+private func testMouseRouting() async {
+    let frames = [CGRect(x: 0, y: 0, width: 100, height: 100), CGRect(x: -10, y: 100, width: 100, height: 100)]
+    let spaces = [(1, "1"), (1, "A"), (2, "2"), (2, "3")].map { screen, name in
+        Workspace(screen: screen, name: name, visible: name == "2", focus: name == "2", display: "", apps: ["Safari"])
+    }
+    var cycle = WorkspaceCycle()
+    let mouse = MouseButtonsController()
+    // Drive the callback directly without installing a system tap.
+    mouse.sync(mode: .workspaces, canIntercept: true, axTrusted: false)
+    mouse.resolveTarget = { action, point in
+        cycle.mouseTarget(action, location: point, frames: frames, spaces: spaces, now: 1)
+    }
+    let event = CGEvent(mouseEventSource: nil, mouseType: .otherMouseDown, mouseCursorPosition: .zero, mouseButton: .center)!
+    event.flags = []
+    event.setIntegerValueField(.mouseEventButtonNumber, value: MouseSideButtons.forwardButton)
+    event.location = CGPoint(x: 30, y: 40)
+    precondition(mouse.handle(type: .otherMouseDown, event: event) != nil)
+    precondition(mouse.handle(type: .otherMouseUp, event: event) != nil)
+    event.location = CGPoint(x: -5, y: -40)
+    var selected: [String] = []
+    mouse.onSelect = { selected.append($0) }
+    precondition(mouse.handle(type: .otherMouseDown, event: event) == nil)
+    event.location = .zero
+    precondition(mouse.handle(type: .otherMouseUp, event: event) == nil)
+    await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } }
+    precondition(selected == ["3"])
+}

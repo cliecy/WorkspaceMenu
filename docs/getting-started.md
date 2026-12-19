@@ -4,6 +4,8 @@
 
 This guide walks you from first launch to a comfortable daily setup — whether you are trying macOS window tiling for the first time, switching between multiple monitors, or bringing over an existing AeroSpace configuration.
 
+[Install WorkspaceMenu](../README.md#install) on macOS 14 or later. Verify the ZIP against its SHA-256 file before extracting it. For an unverified developer warning on a trusted download, follow [Apple’s Open Anyway instructions](https://support.apple.com/en-us/102445) in **System Settings → Privacy & Security**. Stop if the checksum fails or macOS reports damage or malware.
+
 ---
 
 ## Before you start: choose your engine
@@ -24,19 +26,21 @@ WorkspaceMenu supports two engines, selectable anytime under **Settings → Gene
 
 On your first launch, WorkspaceMenu opens its main window with the **Set up WorkspaceMenu** card at the top. Each step ticks itself off automatically as you finish it:
 
+**Want to keep open windows in place?** Choose **Manual** in step 2 before granting access in step 1. **Arrange by layout** also leaves existing windows out of the tiling tree and can snap new windows.
+
 1. **Allow Accessibility.**
    - Click **Open Accessibility Settings** to open *System Settings → Privacy & Security → Accessibility*, then toggle **WorkspaceMenu** on.
    - WorkspaceMenu checks every two seconds and announces *Permission granted. Tiling is on.* as soon as macOS grants access.
-   - *(Not needed when using the separate AeroSpace app.)*
+   - A separate AeroSpace app handles its own tiling permission. WorkspaceMenu still needs access if you enable its mouse buttons.
 2. **Pick how windows behave by default.**
    - Choose the behaviour that matches how you want most workspaces to feel (hover any segment to read its summary):
      - **Auto-tile** — Best if you want every new window automatically tiled side by side.
      - **Arrange by layout** — Best if you like ordinary floating windows most of the time, with one-click layout arrangement (and undo) whenever your screen gets cluttered.
      - **Manual** — Best if you want to ease in gradually and turn tiling on only for specific workspaces (for example, your coding workspace).
    - You can change the default or override any workspace later without restarting apps.
-3. **Try it: click a number in the menu bar.**
-   - Look at the top menu bar, click a workspace number, and watch the focus move.
-   - Click **Done** on the setup card to dismiss it.
+3. **Try switching workspaces.**
+   - Once connected, click **Try Workspace 2**, then **Return to Workspace 1**. The numbers depend on your starting workspace. The buttons work even if empty workspaces are hidden in the menu bar.
+   - Switching with `⌥2` or a different menu bar number also completes this step. Click **Done** when ready.
 
 **Recommended right after setup:** Open **Settings → General** and turn on **Open WorkspaceMenu when you log in**.
 
@@ -107,6 +111,8 @@ With **Built-in tiling**, each workspace can behave differently — for example:
 - In **Arrange by layout**, pick any built-in **Layout** (*Columns*, *Rows*, *Grid*, *Main and stack*, *Centered main*, *Maximize all*, *Cascade*) to arrange windows inside your gaps. Click **↶ Undo last arrangement** (or press **`⌘Z`** / **`⌃⌥Z`**) to step back through up to 20 previous frames.
   - **Moom-style drag-to-snap** (**Settings → Window behaviour → Snap windows while dragging**, on by default): drag a window to a screen edge or corner to snap straight into the matching slot of your workspace's layout (with a live preview), or **hold `⌥` while dragging** to display every slot of your workspace's layout and drop into any slot (including middle columns).
   - **Auto-snap new windows** (**Auto-snap new windows** toggle in the Panel, Inspector, and **Settings → Window behaviour**, on by default): when a new window opens in an Arrange-by-layout workspace, WorkspaceMenu automatically snaps it into that workspace's chosen layout while still letting you move or resize windows freely afterwards.
+
+Release over the highlighted slot on the display where you started dragging. Moving away from the target or releasing on another display cancels the snap. To snap on the other display, start a new drag there. If a workspace is hidden, switch back to it to undo. The undo step stays available. If all its windows have closed, undo leaves the current layout choice intact.
 
 ### Save your own layouts
 
@@ -179,23 +185,25 @@ Right after you click **Don't arrange this window**, the feedback bar offers two
 
 ### Built-in AeroSpace shortcuts (default config)
 
-If you use the bundled default config (no custom `aerospace.toml` yet), these AeroSpace bindings work right away:
+With built-in tiling and no user config, the [starter template](../WorkspaceMenu/default-config.toml) supplies nine persistent workspaces and eight-point gaps. No file is written until you edit a config-backed setting or explicitly create a config.
 
 | Keys | Action |
 | --- | --- |
-| `⌥1`–`⌥9` (and `⌥A`–`⌥Z`) | Switch to workspace |
-| `⌥⇧1`–`⌥⇧9` | Move focused window to workspace |
+| `⌥1`–`⌥9` | Switch workspaces |
+| `⌥⇧1`–`⌥⇧9` | Move the focused window and follow it |
 | `⌥H` / `⌥J` / `⌥K` / `⌥L` | Focus window left / down / up / right |
 | `⌥⇧H` / `⌥⇧J` / `⌥⇧K` / `⌥⇧L` | Move window left / down / up / right |
 | `⌥Tab` | Back to previous workspace |
-| `⌥⇧Tab` | Move workspace to next display |
-| `⌥/` / `⌥,` | Switch tile / focus (accordion) orientation |
+| `⌥F` / `⌥T` | Maximize or restore / toggle floating or inclusion in layouts |
+| `⌥/` / `⌥\` | Cycle tiling style / direction, or next / previous layout in Arrange by layout |
+| `⌥-` / `⌥=` | Shrink / grow the focused window |
+| `⌥⇧;` | Enter service mode. `Esc` reloads, `R` flattens the tree, `F` toggles floating. Each returns to main mode. |
 
 ### Recording shortcuts in WorkspaceMenu
 
 Open **Settings → Shortcuts**:
 
-1. **Workspaces:** Click **Fill ⌥1–⌥9** to assign free `⌥1`–`⌥9` keys to **Go to** workspace 1–9 in one click, or click **Record** on any **Go to** / **Move window here** cell.
+1. **Workspaces.** The starter template already assigns `⌥1–9`. **Fill ⌥1–⌥9** only fills gaps and is disabled when no eligible keys are free. You can also record a shortcut for an unbound action.
    - Bindings already defined in your `aerospace.toml` show inline as **From config file** and always keep priority; if you try to record a key used by your config, WorkspaceMenu names the exact config binding.
 2. **Quick arrange, window behaviour, and Panel (single shortcut set, config first):**
    - **Existing `aerospace.toml` keys are reused directly — never duplicated:** `⌥/` (`layout tiles accordion`) switches to the next layout, `⌥\` (`layout horizontal vertical`) switches to the previous layout, `⌥T` (`layout floating tiling`) excludes/includes the focused window, `⌥F` maximizes & restores without auto-snap pull-back, `⌥H/J/K/L` focuses in 2D space, `⌥⇧H/J/K/L` moves or swaps layout slots (undoable), and `⌥-`/`⌥=` resizes directly.
@@ -209,16 +217,15 @@ Open **Settings → Shortcuts**:
 
 ### Built-in mouse side buttons (no Karabiner needed)
 
-Any 5-button mouse works out of the box once Accessibility permission is granted — no third-party software or helper scripts needed:
+Mouse switching is **off on a new install**. Upgrades keep your setting. Under **Settings → Shortcuts → Mouse side buttons**, choose **Switch workspaces** for Back and Forward or **Forward only** to keep Back in your browser. Grant Accessibility to WorkspaceMenu, even with a separate AeroSpace app. No Karabiner or helper script is required.
 
-- **Switch workspaces** *(default)*: Back steps to the previous occupied workspace and Forward steps to the next occupied workspace on the display under your pointer.
-- **Forward only**: Forward cycles occupied workspaces; Back stays normal browser/app Back.
-- **Off**: Side buttons keep normal Back / Forward in all apps.
-- **Pass-through anytime:** Hold **`⌘`** while clicking a side button to pass it straight through to your browser or app; side buttons also pass through automatically whenever tiling is paused. Change this anytime under **Settings → Shortcuts → Mouse side buttons**.
+Clicks go to the active app when the display under the pointer has **fewer than two numbered workspaces with windows**, when tiling is paused or offline, or when you hold `⌘`. Middle click is untouched.
 
 ---
 
 ## Step 7: Troubleshoot with Health
+
+For a bug report, choose **Settings → Health → Copy diagnostic report**. It includes versions, display geometry, permissions, engine and mouse status, config state and Health summaries. It omits names, paths, window titles and config contents. Review the text before pasting it into an issue.
 
 Whenever something feels off, open **Settings → Health** (or click any banner under **Needs attention** in the panel). Everything is checked automatically and explained in plain language:
 
@@ -229,7 +236,7 @@ Whenever something feels off, open **Settings → Health** (or click any banner 
 | Stage Manager stayed on even though tiling is running | **Settings → General → Stage Manager** or **Health → Stage Manager** | Stage Manager turns off only while *at least one visible workspace* uses **Auto-tile** or **Arrange by layout**. If all visible workspaces are set to **Manual**, WorkspaceMenu intentionally keeps your macOS Stage Manager setting. |
 | Two config files conflict, or a syntax error blocks saving | **Health → Config file** or **Settings → Advanced** | Keep only one of `~/.aerospace.toml` or `~/.config/aerospace/aerospace.toml` (**Show in Finder**), fix syntax errors (**Open in editor**), or click **Restore** on any automatic backup under **Settings → Advanced**. |
 | Config was edited in a text editor and hasn't applied | **Health → Config file** or Panel **⋯** | Click **Load changes** or press **`⌘R`** (**Reload config**). Restart WorkspaceMenu to re-run `after-startup-command`. |
-| Mouse side buttons don't switch workspaces | **Health → Mouse side buttons** / **Settings → Shortcuts** | Check that **Mouse side buttons** is set to **Switch workspaces** or **Forward only**, Accessibility permission is granted, and tiling is not paused. Hold `⌘` only when you want normal browser Back/Forward. |
+| Mouse side buttons don't switch workspaces | **Health → Mouse side buttons** / **Settings → Shortcuts** | Check that the pointer’s display has at least two numbered workspaces with windows, **Mouse side buttons** is set to **Switch workspaces** or **Forward only**, Accessibility permission is granted, and tiling is not paused. Hold `⌘` only when you want normal browser Back/Forward. |
 
 ---
 

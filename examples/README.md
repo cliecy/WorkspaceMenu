@@ -1,12 +1,18 @@
 # Optional scripts & example configuration · 可选脚本与示例配置
 
-> **Built-in mouse side buttons:** WorkspaceMenu now supports mouse side buttons natively out of the box (**Settings → Shortcuts → Mouse side buttons** — works with any 5-button mouse, no Karabiner-Elements or `karabiner-sync.sh` required). The legacy Karabiner files below are kept only as personal reference examples.
->
-> **内置鼠标侧键：** WorkspaceMenu 现已原生内置鼠标侧键切工作区（**设置 → 快捷键 → 鼠标侧键**，任意带侧键鼠标开箱即用，无需安装 Karabiner-Elements 或运行 `karabiner-sync.sh`）。下方旧版 Karabiner 文件仅作个人参考留存。
+The [example config](aerospace.toml) includes display assignments, app launch shortcuts and native Option–Tab cycling. It runs no startup scripts. Adapt display names and apps before merging. The [built-in template](../WorkspaceMenu/default-config.toml) is a smaller starting point.
 
-[WorkspaceMenu](../README.md) ([Getting Started](../docs/getting-started.md)) tiles windows without these helpers. Use only the shortcuts you want. The [full example](aerospace.toml) includes placeholder displays, app launch commands, and a startup entry for a separate AeroSpace installation. Review scripts before running them.
+[示例配置](aerospace.toml) 包含显示器分配、应用启动快捷键和原生 ⌥ Tab 工作区循环，不运行启动脚本。合并前请调整显示器名称和应用。也可从更精简的[内置模板](../WorkspaceMenu/default-config.toml)开始。
 
-[WorkspaceMenu](../README.zh-CN.md)（[新手引导](../docs/getting-started.zh-CN.md)）自带平铺功能，以下操作均为可选项。[完整示例](aerospace.toml) 包含显示器占位名称、应用启动命令和独立版 AeroSpace 的启动条目。请按需合并，先检查脚本再使用。
+Enable **Settings → Shortcuts → Mouse side buttons → Switch workspaces** to cycle occupied numbered workspaces on the pointer’s display. With fewer than two, clicks go to the app. No scripts are needed.
+
+在**设置 → 快捷键 → 鼠标侧键 → 切换工作区**开启内置切换，无需脚本。指针所在屏幕上有窗口的数字工作区不足两个时，侧键仍交给原应用。
+
+## Legacy Karabiner setup for standalone AeroSpace · 独立 AeroSpace 的旧版 Karabiner 配置
+
+Use the following only to maintain legacy mappings. Disable built-in side buttons first to avoid conflicts.
+
+仅在维护旧版映射时使用以下步骤。请先关闭内置侧键切换以免冲突。
 
 ## 1. Copy the helpers · 复制辅助文件
 
@@ -33,22 +39,9 @@ The cheatsheet's workspace-to-monitor note is generated from `[workspace-to-moni
 
 ### Choose the CLI · 选择命令行工具
 
-**Built-in tiling** supplies `AEROSPACE_CLI` to configuration hooks by default and puts the bundled helper first on `PATH`. Custom `exec.env-vars` and `exec.inherit-env-vars = false` can override this. Scripts launched separately, including the Karabiner fallback, need their own CLI path.
+The scripts use standalone AeroSpace on PATH. For a custom install, set AEROSPACE_CLI in the scripts.
 
-**内置平铺**默认给配置中的脚本传入 `AEROSPACE_CLI`，并把自带命令行工具所在目录放在 `PATH` 最前面。自定义 `exec.env-vars` 或设置 `exec.inherit-env-vars = false` 会影响这些默认值。从外部启动的脚本（包括 Karabiner 的备用切换命令）需要单独指定工具路径。
-
-For built-in tiling, add these lines before `aero=...` in your **local copy** of `workspace.sh`. Use the same lines in `karabiner-sync.sh` if you launch it outside WorkspaceMenu. Adjust the app path if needed. A Terminal export alone will not reach Karabiner.
-
-使用内置平铺时，在**复制到本机的** `workspace.sh` 中找到 `aero=...`，将下面两行加在它之前。从外部启动 `karabiner-sync.sh` 时也需同样设置。应用装在其他目录时请调整路径。仅在终端设置环境变量不会传给 Karabiner。
-
-```sh
-unset WORKSPACEMENU_EXTERNAL
-export AEROSPACE_CLI="$HOME/Applications/WorkspaceMenu.app/Contents/Helpers/aerospace"
-```
-
-**Separate AeroSpace app** uses the separate AeroSpace server. The scripts look for `aerospace` on `PATH`, including both Homebrew prefixes. If using the bundled helper with this mode, keep the `AEROSPACE_CLI` path above and replace `unset WORKSPACEMENU_EXTERNAL` with `export WORKSPACEMENU_EXTERNAL=1`. Keep the setting local to those scripts.
-
-**独立 AeroSpace 应用**模式连接独立版 AeroSpace。脚本会在 `PATH` 中查找 `aerospace`，兼容两种 Homebrew 默认路径。若此模式也使用自带命令行工具，请保留上述 `AEROSPACE_CLI` 路径，将第一行改为 `export WORKSPACEMENU_EXTERNAL=1`，只在相关脚本中设置。
+脚本通过 PATH 查找独立 AeroSpace。自定义安装时，请在脚本中指定 AEROSPACE_CLI。
 
 ## 2. Merge into your configuration · 合并至现有配置
 
@@ -56,9 +49,9 @@ Use one config, normally `~/.aerospace.toml` or `~/.config/aerospace/aerospace.t
 
 通常只需使用 `~/.aerospace.toml` 或 `~/.config/aerospace/aerospace.toml` 中的一份。尚无配置时，将[默认模板](../Vendor/AeroSpace/docs/config-examples/default-config.toml)复制到其中一处。无论配置放在哪，上面的脚本均可保留在 `~/.config/aerospace`。
 
-For **mouse buttons**, merge the sync command into the existing top-level `after-startup-command` array before the first TOML section. Built-in tiling starts with WorkspaceMenu itself. Omit the `open` command from the full example in that mode.
+Only for legacy Karabiner mouse mappings, merge this entry into the top-level startup array.
 
-如需**鼠标侧键**，把同步命令加入第一个 TOML 分区前的顶层 `after-startup-command` 数组。内置平铺随 WorkspaceMenu 启动，无需完整示例中打开 WorkspaceMenu 的 `open` 命令。
+仅使用旧版 Karabiner 鼠标规则时，将下列命令合并到顶层启动数组。
 
 ```toml
 after-startup-command = [
@@ -66,19 +59,9 @@ after-startup-command = [
 ]
 ```
 
-**Separate AeroSpace app** · To open WorkspaceMenu automatically when the separate AeroSpace app starts, merge the following entry into the same array. Keep a single `after-startup-command` key.
+For legacy keyboard navigation, replace any colliding entries under [mode.main.binding]. Option–Tab cycles occupied numbered workspaces on the pointer’s display. Shift reverses direction. Option–I opens a text overview.
 
-**独立 AeroSpace 应用** · 如果希望独立版 AeroSpace 启动时自动打开 WorkspaceMenu，请将下列条目合并到同一数组中。只保留一个 `after-startup-command` 键。
-
-```toml
-after-startup-command = [
-    'exec-and-forget /usr/bin/open "$HOME/Applications/WorkspaceMenu.app"',
-]
-```
-
-The default `[mode.main.binding]` already defines these four keys. Replace only the bindings you want or choose unused keys. Option–Tab cycles through occupied numeric workspaces on the display under the pointer. Shift reverses direction. Option–I opens a text overview.
-
-默认配置的 `[mode.main.binding]` 已占用下列四个快捷键，请按需替换原条目或换用空闲按键。⌥ Tab 循环切换鼠标所在显示器上有窗口的数字工作区，加 ⇧ 反向切换。⌥ I 打开文字概览。
+若需旧版键盘导航，请替换 [mode.main.binding] 中的冲突条目。⌥ Tab 循环切换鼠标所在屏幕上有窗口的数字工作区，加 ⇧ 反向切换。⌥ I 打开文字概览。
 
 ```toml
 alt-tab = 'exec-and-forget /bin/bash "$HOME/.config/aerospace/karabiner/workspace.sh" next'
@@ -87,9 +70,9 @@ alt-g = 'exec-and-forget open ~/.config/aerospace/cheatsheet.html'
 alt-i = 'exec-and-forget /bin/bash "$HOME/.config/aerospace/karabiner/workspace.sh" overview'
 ```
 
-Reload the config to apply key bindings. To run new startup commands, restart **WorkspaceMenu** for built-in tiling or **AeroSpace** when using a separate AeroSpace app. For a custom Karabiner installation, set `KARABINER_CLI` to the executable’s absolute path in the sync script.
+Reload the config to apply key bindings. To run new startup commands, restart standalone **AeroSpace**. For a custom Karabiner installation, set `KARABINER_CLI` to the executable’s absolute path in the sync script.
 
-重新载入配置即可应用快捷键。要执行新的启动命令，内置平铺模式请重启 **WorkspaceMenu**，使用独立 AeroSpace 应用时请重启 **AeroSpace**。如果 Karabiner 安装在其他位置，请在同步脚本中将 `KARABINER_CLI` 指向其可执行文件的绝对路径。
+重新载入配置即可应用快捷键。要执行新的启动命令，请重启独立版 **AeroSpace**。如果 Karabiner 安装在其他位置，请在同步脚本中将 `KARABINER_CLI` 指向其可执行文件的绝对路径。
 
 ## 3. Choose devices · 选择设备
 

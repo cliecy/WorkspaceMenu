@@ -92,7 +92,9 @@ struct GuidePage: View, SettingsPageInfo {
                         ? tr("Off — side buttons stay normal Back / Forward.", "已关闭 — 鼠标侧键保持默认前进/后退。")
                         : tr("\(model.mouseSideButtons.title) — works with any 5-button mouse, zero third-party tools needed (hold ⌘ to pass through).",
                              "\(model.mouseSideButtons.title) — 任意带侧键鼠标开箱即用，无需第三方工具（按住 ⌘ 透传给应用）。"),
-                    button: (Page.shortcuts.title, { model.perform(.showWindow(.shortcuts)) })
+                    button: model.mouseSideButtons == .off
+                        ? (tr("Enable switching", "开启切换"), { model.setMouseSideButtons(.workspaces) })
+                        : (Page.shortcuts.title, { model.perform(.showWindow(.shortcuts)) })
                 )
                 DSDivider()
                 checklistRow(
@@ -131,8 +133,30 @@ struct GuidePage: View, SettingsPageInfo {
 
     // MARK: 2. Three window behaviours
 
+    struct KeyHints {
+        let keys: [String: [String]]
+
+        init(bindings: [String: [String]], shortcuts: [String: Shortcut]) {
+            let rows = ShortcutsPage.modeAdaptationRows(bindings: bindings, appShortcuts: shortcuts)
+            var result = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0.keys) })
+            result["undo"] = ConfigActionMap.effectiveKeys(for: .undoLayout, appShortcuts: shortcuts,
+                                                          configBindings: bindings)
+            keys = result
+        }
+
+        func label(_ id: String, _ title: String) -> String {
+            guard let active = keys[id], !active.isEmpty else { return title }
+            return title + " (" + active.joined(separator: " / ") + ")"
+        }
+    }
+
+    private var hints: KeyHints {
+        KeyHints(bindings: model.config.config.bindings, shortcuts: model.hotkeys.shortcuts)
+    }
+
     private var behavioursCard: some View {
-        DSCard(header: tr("Three window behaviours — pick per workspace", "三种窗口行为 — 可按工作区自由混搭")) {
+        let keys = hints
+        return DSCard(header: tr("Three window behaviours — pick per workspace", "三种窗口行为 — 可按工作区自由混搭")) {
             VStack(alignment: .leading, spacing: DS.Space.m) {
                 HStack(alignment: .top, spacing: DS.Space.m) {
                     modeColumn(
@@ -140,8 +164,9 @@ struct GuidePage: View, SettingsPageInfo {
                         bestFor: tr("Coding, terminals, writing", "写代码、终端、写作"),
                         bullets: [
                             tr("New windows divide the screen automatically", "新窗口自动切分屏幕，无遮挡"),
-                            tr("⌥H/J/K/L focus, ⌥⇧H/J/K/L swap tiles", "⌥H/J/K/L 聚焦，⌥⇧H/J/K/L 交换位置"),
-                            tr("⌥F fills screen & restores tile cleanly", "⌥F 铺满屏幕并可一键还原"),
+                            keys.label("focus", tr("Focus a tile", "聚焦窗口")),
+                            keys.label("move", tr("Move or swap tiles", "移动或交换窗口")),
+                            keys.label("fullscreen", tr("Maximize and restore a tile", "铺满屏幕并还原")),
                         ]
                     )
                     modeColumn(
@@ -150,7 +175,7 @@ struct GuidePage: View, SettingsPageInfo {
                         bullets: [
                             tr("Auto-snap new windows or drag to edges", "可自动吸附新窗口，也可拖动吸附"),
                             tr("Hold ⌥ while dragging to pick any slot", "拖动时按住 ⌥ 显示全部槽位并直投"),
-                            tr("⌥F maximizes & restores without pull-back", "⌥F 自由最大化/还原，不会被拉回"),
+                            keys.label("fullscreen", tr("Maximize and restore freely", "自由最大化和还原")),
                         ]
                     )
                     modeColumn(
@@ -159,7 +184,9 @@ struct GuidePage: View, SettingsPageInfo {
                         bullets: [
                             tr("Standard macOS windows, zero rearranging", "原生 macOS 窗口体验，绝不打扰"),
                             tr("Stage Manager returns automatically here", "切到手动工作区时自动恢复台前调度"),
-                            tr("⌥F maximize, ⌥H/J/K/L & ⌥-/= still work", "⌥F 最大化、方向聚焦与缩放仍可用"),
+                            keys.label("fullscreen", tr("Maximize", "最大化")),
+                            keys.label("focus", tr("Focus a window", "聚焦窗口")),
+                            keys.label("resize", tr("Resize", "调整大小")),
                         ]
                     )
                 }
@@ -206,14 +233,15 @@ struct GuidePage: View, SettingsPageInfo {
                     DSDivider()
                     DSToggleRow(
                         title: tr("Snap windows while dragging", "拖动窗口时自动吸附"),
-                        caption: tr("Move a window to any edge or corner in an Arrange by layout workspace; release to snap (undoable with ⌃⌥Z).",
-                                    "在「按布局排列」工作区把窗口拖到边缘或角落即可吸附（可用 ⌃⌥Z 撤销）。"),
+                        caption: tr("Drag to an edge or corner and release to snap. ", "拖至边缘或角落后松开即可吸附。")
+                            + hints.label("undo", tr("Undo arrangement", "撤销排列")),
                         isOn: Binding(get: { model.modes?.settings.dragSnap ?? true }, set: { model.setDragSnap($0) })
                     )
                     DSToggleRow(
                         title: tr("Auto-snap new windows to layout", "新窗口自动按布局吸附"),
-                        caption: tr("New windows automatically fit into the workspace's chosen layout. Maximizing with ⌥F or moving freely stays untouched.",
-                                    "打开新窗口时自动按当前工作区布局排好；之后按 ⌥F 最大化或自由拖动都不会被拉回。"),
+                        caption: tr("New windows fit the chosen layout. You can still move them freely. ",
+                                    "新窗口自动按所选布局排列，之后仍可自由移动。")
+                            + hints.label("fullscreen", tr("Maximize and restore", "最大化和还原")),
                         isOn: Binding(get: { model.modes?.settings.autoSnap ?? true }, set: { model.setDefaultAutoSnap($0) })
                     )
                 }

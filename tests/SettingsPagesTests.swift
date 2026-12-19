@@ -14,11 +14,43 @@ private func checkPages(_ ok: Bool, _ message: String, line: UInt = #line) {
 func testSettingsPages() {
     let english = !(Locale.preferredLanguages.first?.hasPrefix("zh") ?? false)
     testBindingText(english: english)
+    testDiagnosticReport()
     testShortcutDecisions()
     testRuleShadows()
     testRuleForm()
     testDisplayHelpers()
     testPageLabels(english: english)
+}
+
+@MainActor
+private func testDiagnosticReport() {
+    let secret = "/Users/private/Documents/window-title exec-and-forget org.example.private"
+    let url = URL(fileURLWithPath: secret)
+    var context = HealthContext(integrated: true, accessibility: true, engine: .problem(secret),
+                                config: .broken(url, secret), configChangedOutside: false,
+                                stageManagerWorkspace: secret, mouseSideButtons: .off)
+    func report() -> String {
+        let checks = HealthModel().checks(context) + ["arrangement." + secret, secret].map {
+            HealthCheck(id: $0, status: .warn, title: secret, detail: secret, details: secret)
+        }
+        return HealthModel.diagnosticReport(version: "1.2", build: "42", macOS: "14.5", architecture: "arm64",
+                                            context: context, connection: .offline, settings: WindowModeSettings(),
+                                            displays: [CGRect(x: -1440, y: 20, width: 1440, height: 900)], checks: checks)
+    }
+    let text = report()
+    for field in ["WorkspaceMenu 1.2 (build 42)", "macOS 14.5 | arm64", "integrated", "offline", "accessibility: true",
+                  "Mouse: off", "tap active: false", "Default: automatic", "drag-snap: true", "auto-snap: true",
+                  "1440x900 at (-1440, 20)", "config [error] Config file: broken", "arrangement [warn]"] {
+        checkPages(text.contains(field), "Diagnostic report missing \(field)")
+    }
+    checkPages(text == report(), "Deterministic report")
+    for state in [ConfigService.State.ready(url), .broken(url, secret), .duplicate([url]), .missing] {
+        context.config = state
+        let output = report()
+        for token in ["/Users", "private", "window-title", "exec-and-forget", "org.example"] {
+            checkPages(!output.contains(token), "Diagnostic report leaked \(token)")
+        }
+    }
 }
 
 @MainActor

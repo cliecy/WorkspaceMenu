@@ -23,6 +23,10 @@ final class EmbeddedWindowEngine: WindowEngine {
             rootLayout: info.rootLayout)
     }
 
+    func framesHidden(_ ids: Set<UInt64>, workspace: String) -> Bool {
+        workspaceMenuFramesHidden(ids, workspace: workspace)
+    }
+
     func setFrames(_ frames: [UInt64: CGRect], workspace: String) -> Int {
         workspaceMenuSetFrames(frames, workspace: workspace)
     }

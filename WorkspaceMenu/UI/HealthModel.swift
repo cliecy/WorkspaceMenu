@@ -258,6 +258,55 @@ final class HealthModel: ObservableObject {
         }
     }
 
+    /// Export only typed state and known labels. UI strings (even IDs after "arrangement.")
+    /// can include monitor names, workspace names, config paths, parser input or command output.
+    nonisolated static func diagnosticReport(version: String, build: String, macOS: String, architecture: String,
+                                             context: HealthContext, connection: AppModel.Connection,
+                                             settings: WindowModeSettings, displays: [CGRect],
+                                             checks: [HealthCheck]) -> String {
+        let config: String = switch context.config {
+        case .ready: "ready"
+        case .missing: "missing"
+        case .broken: "broken"
+        case .duplicate: "duplicate"
+        case .loading: "loading"
+        }
+        let engine = context.integrated ? "integrated" : "companion"
+        let mouse = context.mouseSideButtons.rawValue
+        var lines = [
+            "WorkspaceMenu \(version) (build \(build))",
+            "macOS \(macOS) | \(architecture)",
+            "Engine: \(engine) | connection: \(connection) | accessibility: \(context.accessibility)",
+            "Mouse: \(mouse) | tap active: \(context.mouseButtonsActive)",
+            "Default: \(settings.defaultMode.rawValue) | drag-snap: \(settings.dragSnap) | auto-snap: \(settings.autoSnap)",
+            "Config: \(config) | changed outside: \(context.configChangedOutside)",
+            "Displays: \(displays.count) (AppKit points)",
+        ]
+        for (index, frame) in displays.enumerated() {
+            lines.append("  \(index + 1): \(Int(frame.width))x\(Int(frame.height)) at (\(Int(frame.minX)), \(Int(frame.minY)))")
+        }
+        lines.append("Health:")
+        for check in checks {
+            let id = check.id.hasPrefix("arrangement.") ? "arrangement" : check.id
+            let summary: String
+            switch id {
+            case "accessibility": summary = "Accessibility permission: " + (context.accessibility ? "granted" : "not granted")
+            case "engine": summary = "Tiling engine: \(engine), \(connection)"
+            case "mouse": summary = "Mouse side buttons: \(mouse), tap active: \(context.mouseButtonsActive)"
+            case "config": summary = "Config file: \(config)" + (context.configChangedOutside ? " (external changes)" : "")
+            case "arrangement": summary = "Display arrangement: " + (check.status.isIssue ? "check display corners" : "clear")
+            case "stageManager":
+                let state = context.stageManagerWorkspace == nil ? "system preference" : "overridden"
+                summary = "Stage Manager: " + (context.integrated ? state : "not managed")
+            default:
+                lines.append("  other [\(check.status)] Additional check: details omitted")
+                continue
+            }
+            lines.append("  \(id) [\(check.status)] \(summary)")
+        }
+        return lines.joined(separator: "\n")
+    }
+
     /// A path with the home folder shown as ~.
     static func abbreviated(_ url: URL) -> String {
         (url.path as NSString).abbreviatingWithTildeInPath

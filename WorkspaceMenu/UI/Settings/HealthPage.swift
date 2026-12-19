@@ -38,6 +38,9 @@ struct HealthPage: View, SettingsPageInfo {
                 if model.health.refreshing {
                     ProgressView().controlSize(.small).accessibilityLabel(tr("Checking…", "正在检查…"))
                 }
+                DSButton(tr("Copy diagnostic report", "复制诊断报告"), symbol: "doc.on.doc", action: copyReport)
+                    .help(tr("Includes display geometry and health status. Omits names, paths and config contents.",
+                             "包含显示器布局和健康状态，省略名称、路径和配置内容。"))
                 DSButton(tr("Check again", "重新检查"), symbol: "arrow.clockwise", action: refresh)
                     .disabled(model.health.refreshing)
             }
@@ -55,6 +58,31 @@ struct HealthPage: View, SettingsPageInfo {
                     DispatchQueue.main.async { proxy.scrollTo(id, anchor: .center) }
                 }
             }
+        }
+    }
+
+    private func copyReport() {
+        #if arch(arm64)
+        let architecture = "arm64"
+        #elseif arch(x86_64)
+        let architecture = "x86_64"
+        #else
+        let architecture = "unknown"
+        #endif
+        let context = model.healthContext()
+        let bundle = Bundle.main
+        let text = HealthModel.diagnosticReport(
+            version: bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?",
+            build: bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?",
+            macOS: ProcessInfo.processInfo.operatingSystemVersionString, architecture: architecture,
+            context: context, connection: model.connection, settings: model.modes?.settings ?? WindowModeSettings(),
+            displays: model.screens().map(\.frame), checks: model.health.checks(context))
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        if pasteboard.setString(text, forType: .string) {
+            model.feedback.post(tr("Diagnostic report copied", "已复制诊断报告"), kind: .success)
+        } else {
+            model.feedback.post(tr("Couldn’t copy diagnostic report", "无法复制诊断报告"), kind: .error)
         }
     }
 

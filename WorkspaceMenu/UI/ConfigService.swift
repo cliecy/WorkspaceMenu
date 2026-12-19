@@ -50,6 +50,9 @@ final class ConfigService: ObservableObject {
     // Injectable for tests.
     var environment = ProcessInfo.processInfo.environment
     var home = FileManager.default.homeDirectoryForCurrentUser
+    var useTemplateFallback = false
+    var fallbackTemplate: URL? { useTemplateFallback ? template : nil }
+    private var readGeneration = 0
     var template = Bundle.main.url(forResource: "default-config", withExtension: "toml")
     var coalesce: TimeInterval = 0.6
     var validate: (URL) -> String? = ConfigService.engineValidation
@@ -111,11 +114,21 @@ final class ConfigService: ObservableObject {
 
     /// Reads the file the engine uses, off the main thread.
     func load() {
-        if case .ready = state {} else { state = .loading }
+        readGeneration += 1
+        let generation = readGeneration
+        let fallback = fallbackTemplate
+        // Keep the currently effective defaults visible while querying the engine.
+        switch state {
+        case .missing, .ready: break
+        default: state = .loading
+        }
         let (cli, environment, home) = (client(), environment, home)
         work.async { [weak self] in
-            let result = ConfigService.read(cli: cli, environment: environment, home: home)
-            DispatchQueue.main.async { self?.loaded(result) }
+            let result = ConfigService.read(cli: cli, environment: environment, home: home, fallbackTemplate: fallback)
+            DispatchQueue.main.async {
+                guard let self, self.readGeneration == generation else { return }
+                self.loaded(result)
+            }
         }
     }
 
@@ -123,10 +136,11 @@ final class ConfigService: ObservableObject {
     /// known, such as one the engine reported for --config-path, is read again; the lookup runs only when
     /// there is none.
     func loadNow() {
+        readGeneration += 1 // A queued read must never replace a newer edit or newly created file.
         if let file = knownFile, FileManager.default.fileExists(atPath: file.path) {
             loaded(Self.read(url: file))
         } else {
-            loaded(Self.read(cli: nil, environment: environment, home: home))
+            loaded(Self.read(cli: nil, environment: environment, home: home, fallbackTemplate: fallbackTemplate))
         }
     }
 
@@ -158,7 +172,7 @@ final class ConfigService: ObservableObject {
         var modified: Date?
     }
 
-    nonisolated static func read(cli: URL?, environment: [String: String], home: URL) -> ReadResult {
+    nonisolated static func read(cli: URL?, environment: [String: String], home: URL, fallbackTemplate: URL? = nil) -> ReadResult {
         var url: URL?
         // Ask the engine which file it loaded; fall back to the same lookup it uses.
         if let cli, case .success(let path) = ConfigStore.run(cli, ["config", "--config-path"]),
@@ -169,7 +183,10 @@ final class ConfigService: ObservableObject {
         if url == nil {
             let existing = ConfigLocation.existing(environment: environment, home: home)
             switch existing.count {
-            case 0: return ReadResult(state: .missing)
+            case 0:
+                var result = ReadResult(state: .missing)
+                if let fallbackTemplate { result.config = read(url: fallbackTemplate).config }
+                return result
             case 1: url = existing[0]
             default: return ReadResult(state: .duplicate(existing))
             }

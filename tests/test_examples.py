@@ -42,8 +42,9 @@ def matches(device, key, aero=1, menu=1, selected=None):
     return output
 
 
-def command(binding):
-    return keys[binding].removeprefix("exec-and-forget ")
+def legacy_command(binding):
+    action = {"alt-tab": "next", "alt-shift-tab": "prev", "alt-i": "overview"}[binding]
+    return f'/bin/bash "$HOME/.config/aerospace/karabiner/workspace.sh" {action}'
 
 
 class Mapping(unittest.TestCase):
@@ -81,7 +82,7 @@ class Mapping(unittest.TestCase):
                                      [{"consumer_key_code": "ac_desktop_show_all_windows"}])
                 self.assertEqual(matches(device, "button4", 1, menu), [{"key_code": "left_option"}])
                 self.assertEqual(matches(device, "button5", 1, menu),
-                                 [{"shell_command": notify if menu else command("alt-tab")}])
+                                 [{"shell_command": notify if menu else legacy_command("alt-tab")}])
                 for key, direction in [("button4", "right"), ("button5", "left")]:
                     self.assertEqual(matches(device, key, 0, menu),
                                      [{"key_code": direction + "_arrow", "modifiers": ["left_control"]}])
@@ -118,10 +119,10 @@ class Mapping(unittest.TestCase):
     def test_startup(self):
         self.assertTrue(cfg["start-at-login"] and cfg["auto-reload-config"])
         self.assertEqual(cfg["gaps"]["outer"], dict.fromkeys(["top", "bottom", "left", "right"], 10))
-        self.assertEqual(cfg["after-startup-command"], [
-            'exec-and-forget /usr/bin/open "$HOME/Applications/WorkspaceMenu.app"',
-            'exec-and-forget /bin/bash "$HOME/.config/aerospace/karabiner-sync.sh"',
-        ])
+        self.assertEqual(cfg["after-startup-command"], [])
+        self.assertEqual(keys["alt-tab"], "workspace --wrap-around next")
+        self.assertEqual(keys["alt-shift-tab"], "workspace --wrap-around prev")
+        self.assertNotIn("karabiner/", str(keys))
         for script in ["karabiner-sync.sh", "karabiner/workspace.sh"]:
             sp.run(["/bin/bash", "-n", root / script], check=True)
         for value in [*keys.values(), *cfg["after-startup-command"]]:
@@ -170,7 +171,7 @@ esac
                                text=True, timeout=5).strip()
 
     def test_sync(self):
-        sync = cfg["after-startup-command"][1].removeprefix("exec-and-forget ")
+        sync = '/bin/bash "$HOME/.config/aerospace/karabiner-sync.sh"'
         events = [
             '{"_event":"mode-changed","mode":"main"}',
             '{"_event":"mode-changed","mode":"service"}',
@@ -193,13 +194,13 @@ esac
         ]:
             for binding, answer in [("alt-tab", forward), ("alt-shift-tab", backward)]:
                 with self.subTest(binding=binding, current=current, occupied=occupied):
-                    value = self.run_command(command(binding), CURRENT=current,
+                    value = self.run_command(legacy_command(binding), CURRENT=current,
                                              OCCUPIED="\n".join(occupied.split() + ["S", "notes"]))
                     self.assertEqual(value, answer)
-        self.assertEqual(self.run_command(command("alt-tab"), MONITOR=""), "")
+        self.assertEqual(self.run_command(legacy_command("alt-tab"), MONITOR=""), "")
 
     def test_overview(self):
-        result = self.run_command(command("alt-i"), WINDOWS="A|6|cmux\nA|6|cmux\nA|6|Finder",
+        result = self.run_command(legacy_command("alt-i"), WINDOWS="A|6|cmux\nA|6|cmux\nA|6|Finder",
                                   SPACES="W|2|6|true|true|Display B\nW|1|1|true|false|Display A\nW|2|5|false|false|Display B")
         self.assertEqual(result, "Display A\n● 1   —\n\nDisplay B\n    5   —\n◆ 6   cmux · Finder")
 

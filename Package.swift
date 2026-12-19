@@ -52,7 +52,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "WorkspaceMenu", dependencies: ["AppBundle"],
-            path: "WorkspaceMenu", exclude: ["Info.plist"],
+            path: "WorkspaceMenu", exclude: ["Info.plist", "default-config.toml"],
             swiftSettings: [.define("INTEGRATED"), .swiftLanguageMode(.v5)]
         ),
     ]
