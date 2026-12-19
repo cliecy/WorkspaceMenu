@@ -14,6 +14,32 @@ struct FocusCommand: Command {
         ) {
             return .fail
         }
+        // WorkspaceMenu: in Arrange-by-layout and Manual workspaces, windows live in 2D space (Grid,
+        // Main-and-stack, Rows, or free-floating). Use true 2D spatial focus for directional focus so
+        // focus up/down works cleanly alongside left/right, then fall back to monitor boundaries.
+        if args.floatingAsTiling,
+           case .direction(let direction) = args.target,
+           target.workspace.floatsByMode,
+           target.workspace.rootTilingContainer.allInhabitedLeafWindowsRecursive.isEmpty
+        {
+            let hasRelativeMonitor: Bool = if args.boundaries == .allMonitorsOuterFrame,
+                let (monitors, index) = target.workspace.workspaceMonitorInfo.findRelativeMonitor(inDirection: direction)
+            {
+                monitors.indices.contains(index)
+            } else {
+                false
+            }
+            let wrap = !hasRelativeMonitor && args.boundariesAction == .wrapAroundTheWorkspace
+            if let next = await workspaceMenuSpatialFocusFloating(
+                workspace: target.workspace,
+                focused: target.windowOrNil,
+                direction: direction,
+                wrapAroundWorkspace: wrap,
+            ) {
+                return .from(bool: next.focusWindow())
+            }
+            return hitWorkspaceBoundaries(target, io, args, direction)
+        }
         // todo bug: floating windows break mru
         let floatingWindows = args.floatingAsTiling ? await makeFloatingWindowsSeenAsTiling(workspace: target.workspace) : []
         defer {

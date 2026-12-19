@@ -1,5 +1,4 @@
 import AppKit
-import IOKit
 
 // MARK: - Health checks
 
@@ -13,11 +12,11 @@ enum HealthStatus: Equatable {
 /// The one action a health row offers. The app model maps each to an AppAction.
 enum HealthFix: Equatable {
     case openAccessibility, reconnect, resume, createConfig, revealConfigs([URL]), openConfig, loadConfigChanges
-    case openDisplays, openGuide, openGeneral, enableDevice(InputDevice), openKarabinerConfig
+    case openDisplays, openGuide, openGeneral, openShortcuts
 }
 
 struct HealthCheck: Identifiable, Equatable {
-    /// Stable across refreshes, so a row can be selected from elsewhere, for example "config" or "device.<id>".
+    /// Stable across refreshes, so a row can be selected from elsewhere, for example "config" or "arrangement".
     let id: String
     let status: HealthStatus
     let title: String
@@ -48,28 +47,20 @@ struct HealthContext {
     var configChangedOutside: Bool
     /// The tiling workspace that keeps Stage Manager off, or nil when the user's own setting applies.
     var stageManagerWorkspace: String?
+    var mouseSideButtons: MouseSideButtonsMode = .workspaces
+    var mouseButtonsActive: Bool = false
 }
 
-/// Keeps the latest device and display diagnostics. Devices refresh off the main thread whenever an input
-/// device appears or disappears, so the Health page and the Panel open with current results.
+/// Keeps the latest display arrangement diagnostics. Updates automatically when screens change.
 @MainActor
 final class HealthModel: ObservableObject {
-    @Published private(set) var input = InputDiagnostics()
     @Published private(set) var arrangement: [ArrangementWarning] = []
-    /// Whether karabiner-sync.sh held its lock at the last refresh.
-    @Published private(set) var helperRunning = false
     @Published private(set) var refreshing = false
 
-    private let queue = DispatchQueue(label: "WorkspaceMenu.health", qos: .utility)
-    private var port: IONotificationPortRef?
-    private var iterators: [io_iterator_t] = []
     private var scheduled: DispatchWorkItem?
-    private var running = false
-    private var pending = false
     private var observer: NSObjectProtocol?
 
     func start() {
-        watchDevices()
         checkDisplays()
         if observer == nil {
             observer = NotificationCenter.default.addObserver(
@@ -88,92 +79,30 @@ final class HealthModel: ObservableObject {
 
     func stop() {
         scheduled?.cancel()
-        for iterator in iterators { IOObjectRelease(iterator) }
-        iterators = []
-        if let port { IONotificationPortDestroy(port) }
-        port = nil
         if let observer { NotificationCenter.default.removeObserver(observer) }
         observer = nil
     }
 
-    /// Karabiner needs a moment to observe a newly connected device.
     func refresh(after delay: TimeInterval = 0) {
         scheduled?.cancel()
+        if delay <= 0 {
+            checkDisplays()
+            return
+        }
         let work = DispatchWorkItem { [weak self] in
-            MainActor.assumeIsolated { self?.collect() }
+            MainActor.assumeIsolated {
+                self?.scheduled = nil
+                self?.checkDisplays()
+            }
         }
         scheduled = work
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
-    }
-
-    private func collect() {
-        scheduled = nil
-        helperRunning = MouseMode.syncRunning()
-        checkDisplays()
-        if running {
-            pending = true
-            return
-        }
-        running = true
-        refreshing = true
-        let cli = AeroSpace.karabiner()
-        queue.async { [weak self] in
-            let result = InputDiagnostics.collect(cli: cli)
-            DispatchQueue.main.async {
-                guard let self else { return }
-                self.input = result
-                self.running = false
-                self.refreshing = false
-                if self.pending {
-                    self.pending = false
-                    self.collect()
-                }
-            }
-        }
-    }
-
-    // Service matching needs no Input Monitoring permission, unlike IOHIDManager.
-    private func watchDevices() {
-        guard port == nil, let port = IONotificationPortCreate(kIOMainPortDefault) else { return }
-        self.port = port
-        IONotificationPortSetDispatchQueue(port, .main)
-        let context = Unmanaged.passUnretained(self).toOpaque()
-        let callback: IOServiceMatchingCallback = { context, iterator in
-            while case let service = IOIteratorNext(iterator), service != 0 { IOObjectRelease(service) }
-            guard let context else { return }
-            let model = Unmanaged<HealthModel>.fromOpaque(context).takeUnretainedValue()
-            MainActor.assumeIsolated { model.refresh(after: 1.5) }
-        }
-        for type in [kIOFirstMatchNotification, kIOTerminatedNotification] {
-            var iterator: io_iterator_t = 0
-            guard IOServiceAddMatchingNotification(
-                port, type, IOServiceMatching("IOHIDDevice"), callback, context, &iterator) == KERN_SUCCESS
-            else { continue }
-            // Arm the notification by draining the devices that already exist.
-            while case let service = IOIteratorNext(iterator), service != 0 { IOObjectRelease(service) }
-            iterators.append(iterator)
-        }
-    }
-
-    // MARK: Fixes
-
-    /// Lets Karabiner handle a device: backs up karabiner.json, then adds a devices entry. The caller asks
-    /// first with an inline confirmation. Returns the backup.
-    func enable(_ device: InputDevice) -> Result<URL, Error> {
-        let result = Result { try KarabinerFix.apply(device, to: InputDiagnostics.configFile) }
-        refresh(after: 1)
-        return result
     }
 
     // MARK: Rows
 
     func issueCount(_ context: HealthContext) -> Int {
         checks(context).filter(\.status.isIssue).count
-    }
-
-    func mouseMode(_ context: HealthContext) -> MouseMode {
-        MouseMode.resolve(karabiner: input.karabinerInstalled, sync: helperRunning,
-                          aerospaceEnabled: context.engine == .running)
     }
 
     /// Every check, in the order the Health page shows them.
@@ -235,39 +164,66 @@ final class HealthModel: ObservableObject {
                                     fixTitle: tr("Settings…", "设置…")))
         }
 
-        let mouse = mouseMode(context)
-        rows.append(HealthCheck(id: "mouse", status: Self.mouseStatus(mouse, sideButtonRule: input.sideButtonRule), title: tr("Mouse side buttons", "鼠标侧键"),
-                                detail: mouse.title, details: mouse.details))
-
-        guard input.karabinerInstalled else { return rows }
-        if let error = input.configError {
-            rows.append(HealthCheck(id: "karabiner", status: .warn, title: "karabiner.json", detail: error,
-                                    fix: .openKarabinerConfig, fixTitle: tr("Open in editor", "在编辑器中打开"),
-                                    details: InputDiagnostics.configFile.path))
-        }
-        for report in input.reports {
-            for issue in report.issues {
-                let device = report.device
-                var row = HealthCheck(id: "device.\(device.vendor):\(device.product).\(device.keyboard).\(issue)",
-                                      status: .warn, title: device.name, detail: InputDiagnostics.sentence(issue),
-                                      details: "\(device.vendor):\(device.product)")
-                if issue == .ungrabbed {
-                    row.fix = .enableDevice(device)
-                    row.fixTitle = tr("Let Karabiner handle it", "让 Karabiner 接管")
-                }
-                rows.append(row)
-            }
-        }
+        rows.append(Self.mouseCheck(context))
         return rows
     }
 
-    /// The mouse row is a warning only when side-button switching was set up (karabiner.json has the rule)
-    /// and does not work. Without the rule, Karabiner simply isn't used for it, which needs nothing.
-    nonisolated static func mouseStatus(_ mode: MouseMode, sideButtonRule: Bool) -> HealthStatus {
-        switch mode {
-        case .workspaceMenu: return .ok
-        case .fallback(.karabinerMissing): return .info
-        case .fallback: return sideButtonRule ? .warn : .info
+    nonisolated static func mouseCheck(_ context: HealthContext) -> HealthCheck {
+        let title = tr("Mouse side buttons", "鼠标侧键")
+        switch context.mouseSideButtons {
+        case .off:
+            return HealthCheck(
+                id: "mouse",
+                status: .idle,
+                title: title,
+                detail: tr("Off — side buttons keep normal Back and Forward.", "已关闭 — 鼠标侧键保持默认前进/后退。"),
+                fix: .openShortcuts,
+                fixTitle: tr("Settings…", "设置…")
+            )
+        case .workspaces, .forwardOnly:
+            if !context.accessibility {
+                return HealthCheck(
+                    id: "mouse",
+                    status: context.integrated ? .idle : .warn,
+                    title: title,
+                    detail: tr("Needs Accessibility permission to listen for mouse side buttons.",
+                               "需要辅助功能权限才能监听鼠标侧键。"),
+                    fix: .openAccessibility,
+                    fixTitle: tr("Open Accessibility Settings", "打开辅助功能设置")
+                )
+            }
+            if context.engine != .running {
+                return HealthCheck(
+                    id: "mouse",
+                    status: .idle,
+                    title: title,
+                    detail: tr("Paused — side buttons pass through to apps while tiling is paused or offline.",
+                               "已暂停 — 平铺暂停或未连接时，侧键自动恢复应用默认行为。")
+                )
+            }
+            if !context.mouseButtonsActive {
+                return HealthCheck(
+                    id: "mouse",
+                    status: .info,
+                    title: title,
+                    detail: tr("Built-in mouse listener is starting…", "内置鼠标监听正在启动…"),
+                    fix: .openShortcuts,
+                    fixTitle: tr("Settings…", "设置…")
+                )
+            }
+            let detail = context.mouseSideButtons == .workspaces
+                ? tr("Built-in · Back & Forward switch occupied workspaces on the pointer's display (hold ⌘ to pass through).",
+                     "内置生效 · 后退/前进键切换指针所在屏幕的在用工作区（按住 ⌘ 透传给应用）。")
+                : tr("Built-in · Forward cycles occupied workspaces; Back stays normal (hold ⌘ to pass through).",
+                     "内置生效 · 前进键循环切换工作区，后退键保持默认（按住 ⌘ 透传给应用）。")
+            return HealthCheck(
+                id: "mouse",
+                status: .ok,
+                title: title,
+                detail: detail,
+                fix: .openShortcuts,
+                fixTitle: tr("Settings…", "设置…")
+            )
         }
     }
 
@@ -295,7 +251,7 @@ final class HealthModel: ObservableObject {
             return HealthCheck(id: "config", status: .error, title: title,
                                detail: tr("Two config files exist. Keep only one.", "存在两个配置文件，请只保留一个。"),
                                fix: .revealConfigs(urls), fixTitle: tr("Show in Finder", "在 Finder 中显示"),
-                               details: urls.map(\.path).joined(separator: "\n"))
+                               details: urls.map(Self.abbreviated).joined(separator: "\n"))
         case .broken(let url, let message):
             return HealthCheck(id: "config", status: .error, title: title, detail: message, fix: .openConfig,
                                fixTitle: tr("Open in editor", "在编辑器中打开"), details: url.path)

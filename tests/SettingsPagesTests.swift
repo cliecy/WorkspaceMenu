@@ -144,12 +144,51 @@ private func testPageLabels(english: Bool) {
                == tr("Arrangement 3", "排列 3"), "Taken arrangement names are skipped")
     checkPages(GeneralPage.caption(.integrated) != GeneralPage.caption(.companion), "Each engine has its own caption")
     for title in [GeneralPage.title, MenuBarPage.title, BehaviourPage.title, DisplaysPage.title, LayoutsPage.title,
-                  RulesPage.title, ShortcutsPage.title, HealthPage.title, AdvancedPage.title] {
+                  RulesPage.title, ShortcutsPage.title, HealthPage.title, AdvancedPage.title, GuidePage.title] {
         checkPages(!title.isEmpty, "Every page has a title")
     }
     checkPages(ShortcutsPage.searchKeywords.contains("hotkey") && RulesPage.searchKeywords.contains("PiP")
-               && BehaviourPage.searchKeywords.contains("间距") && DisplaysPage.searchKeywords.contains("monitor"),
-               "The §4.2 synonyms are searchable")
+               && BehaviourPage.searchKeywords.contains("间距") && DisplaysPage.searchKeywords.contains("monitor")
+               && GuidePage.searchKeywords.contains("manual") && GuidePage.searchKeywords.contains("手册"),
+               "The §4.2 synonyms and Guide keywords are searchable")
+    let sampleBindings: [String: [String]] = [
+        "alt-f": ["fullscreen"],
+        "alt-h": ["focus left"],
+        "alt-shift-l": ["move right"],
+        "alt-equal": ["resize smart +50"],
+        "alt-slash": ["layout tiles accordion"],
+        "alt-backslash": ["layout horizontal vertical"],
+        "alt-t": ["layout floating tiling"],
+    ]
+    let nonDuplicateAppShortcuts: [String: Shortcut] = [
+        ModeAction.toggleAutomaticOnDemand.key: HotkeyCenter.defaultShortcuts[ModeAction.toggleAutomaticOnDemand.key]!,
+        ModeAction.applyLayout(nil).key: HotkeyCenter.defaultShortcuts[ModeAction.applyLayout(nil).key]!,
+        ModeAction.undoLayout.key: HotkeyCenter.defaultShortcuts[ModeAction.undoLayout.key]!,
+    ]
+    let adapted = ShortcutsPage.modeAdaptationRows(bindings: sampleBindings, appShortcuts: nonDuplicateAppShortcuts)
+    checkPages(adapted.count == 8 && adapted.allSatisfy { !$0.keys.isEmpty },
+               "Mode adaptation table maps all 8 categories without missing keys")
+    checkPages(adapted.first { $0.id == "next-layout" }?.keys == ["⌥/"]
+               && adapted.first { $0.id == "prev-layout" }?.keys == ["⌥\\"],
+               "Next/previous layout rows map distinctly to ⌥/ and ⌥\\")
+    checkPages(adapted.first { $0.id == "reset" }?.keys == ["⌃⌥\\"],
+               "Reset / Arrange now row resolves app shortcut ⌃⌥\\ instead of showing unbound")
+    let sections = GuidePage.cheatsheetSections(
+        appShortcuts: nonDuplicateAppShortcuts,
+        configBindings: sampleBindings,
+        mouseSideButtons: .forwardOnly
+    )
+    checkPages(sections.count == 4 && sections[0].items.allSatisfy { !$0.keys.isEmpty },
+               "Guide live cheatsheet populates all sections from single unified shortcut set")
+    checkPages(sections[0].items.first { $0.id == "next" }?.keys == ["⌥/"]
+               && sections[0].items.first { $0.id == "prev" }?.keys == ["⌥\\"],
+               "Guide cheatsheet shows config ⌥/ and ⌥\\ without duplicate ⌃⌥[/⌃⌥]")
+    checkPages(sections[1].items.count == 5
+               && !sections[1].items.contains { $0.id == "next-layout" || $0.id == "prev-layout" || $0.id == "reset" },
+               "Guide window section does not duplicate layout or arrange actions")
+    checkPages(sections[2].items.first { $0.id == "ws-mouse" }?.keys.first?.contains("Forward") == true
+               || sections[2].items.first { $0.id == "ws-mouse" }?.keys.first?.contains("前进键") == true,
+               "Guide mouse side button row reflects live mouseSideButtons mode")
     guard english else { return }
     checkPages(AdvancedPage.backupCount(12) == "12 backups next to your config", "Backup count")
     checkPages(AdvancedPage.backupCount(1) == "1 backup next to your config", "One backup")

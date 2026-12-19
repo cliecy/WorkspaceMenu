@@ -74,8 +74,6 @@ class Mapping(unittest.TestCase):
 
     def test_mouse(self):
         notify = "/usr/bin/notifyutil -p local.cliecy.WorkspaceMenu.next"
-        self.assertIn(notify.split()[-1], src)
-        self.assertIn("mpanda_menu", src)
         for device in mice:
             for menu in (0, 1):
                 for aero in (0, 1):

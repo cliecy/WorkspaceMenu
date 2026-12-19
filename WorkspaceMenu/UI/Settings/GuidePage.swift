@@ -1,0 +1,460 @@
+import AppKit
+import SwiftUI
+
+/// Settings › Quick guide (⌘/): interactive checklist, three-behaviour guide, Moom-style drag-to-snap visual
+/// diagram, live shortcut cheatsheet, and direct links to the bilingual user manual.
+struct GuidePage: View, SettingsPageInfo {
+    @ObservedObject var model: AppModel
+
+    static var title: String { Page.guide.title }
+    static var symbol: String { Page.guide.symbol }
+    static var searchKeywords: [String] {
+        ["guide", "help", "manual", "quickstart", "cheatsheet", "tips", "snap", "drag", "moom",
+         "fullscreen", "modes", "setup", "checklist", "shortcuts", "tutorial",
+         "指南", "帮助", "手册", "上手", "教程", "速查", "吸附", "拖动", "全屏", "模式", "引导", "快捷键"]
+    }
+
+    static var manualURL: URL {
+        let isZh = Locale.preferredLanguages.first?.hasPrefix("zh") ?? false
+        let path = isZh ? "docs/manual.zh-CN.md" : "docs/manual.md"
+        return URL(string: "https://github.com/cliecy/WorkspaceMenu/blob/main/\(path)")!
+    }
+
+    static var gettingStartedURL: URL {
+        let isZh = Locale.preferredLanguages.first?.hasPrefix("zh") ?? false
+        let path = isZh ? "docs/getting-started.zh-CN.md" : "docs/getting-started.md"
+        return URL(string: "https://github.com/cliecy/WorkspaceMenu/blob/main/\(path)")!
+    }
+
+    var body: some View {
+        SettingsPageScroll {
+            checklistCard
+            behavioursCard
+            snapCard
+            cheatsheetCard
+            resourcesCard
+        }
+    }
+
+    // MARK: 1. Interactive checklist
+
+    private var checklistCard: some View {
+        let hasConflicts = !model.hotkeys.conflicts.isEmpty || !model.hotkeys.failed.isEmpty
+        let dragSnapOn = model.modes?.settings.dragSnap ?? true
+        let autoSnapOn = model.modes?.settings.autoSnap ?? true
+        let activeAppShortcuts = model.hotkeys.shortcuts.count
+        let configBindings = model.config.config.bindings.count
+
+        return DSCard(header: tr("Quick setup & status", "快速上手与状态检查")) {
+            if model.onboarded {
+                DSButton(tr("Show welcome checklist", "重新显示欢迎引导"), kind: .plain) {
+                    model.setOnboarded(false)
+                    model.perform(.showWindow(.workspaces(display: nil)))
+                }
+            }
+        } content: {
+            VStack(alignment: .leading, spacing: DS.Space.s) {
+                checklistRow(
+                    status: !model.integrated || model.axTrusted ? .ok : .warn,
+                    title: tr("Accessibility permission", "辅助功能权限"),
+                    detail: !model.integrated
+                        ? tr("Handled by the separate AeroSpace app.", "由独立 AeroSpace 应用处理。")
+                        : model.axTrusted
+                            ? tr("Granted — WorkspaceMenu can arrange and snap windows.", "已授权 — WorkspaceMenu 可排列与吸附窗口。")
+                            : tr("Needed before WorkspaceMenu can move or snap windows.", "授权后 WorkspaceMenu 才能移动与吸附窗口。"),
+                    button: model.integrated && !model.axTrusted
+                        ? (L.openAccessibilitySettings, { model.perform(.openAccessibilitySettings) })
+                        : nil
+                )
+                DSDivider()
+                checklistRow(
+                    status: .ok,
+                    title: tr("Default window behaviour", "默认窗口行为"),
+                    detail: tr("Currently \(model.defaultMode.title). Mix any mode per workspace whenever you like.",
+                               "当前为「\(model.defaultMode.title)」。你也可以给任意工作区单独指定不同模式。"),
+                    button: (L.changeEllipsis, { model.perform(.showWindow(.behaviour)) })
+                )
+                if model.integrated {
+                    DSDivider()
+                    checklistRow(
+                        status: dragSnapOn || autoSnapOn ? .ok : .idle,
+                        title: tr("Drag-to-snap & Auto-snap", "拖动吸附与新窗口自动吸附"),
+                        detail: tr("Drag snap: \(L.onOff(dragSnapOn)) · Auto-snap new windows: \(L.onOff(autoSnapOn))",
+                                   "拖动吸附：\(L.onOff(dragSnapOn)) · 新窗口自动吸附：\(L.onOff(autoSnapOn))"),
+                        button: (L.settings, { model.perform(.showWindow(.behaviour)) })
+                    )
+                }
+                DSDivider()
+                checklistRow(
+                    status: model.mouseSideButtons == .off ? .idle : (model.mouseButtonsActive ? .ok : .info),
+                    title: tr("Built-in mouse side buttons", "内置鼠标侧键切换"),
+                    detail: model.mouseSideButtons == .off
+                        ? tr("Off — side buttons stay normal Back / Forward.", "已关闭 — 鼠标侧键保持默认前进/后退。")
+                        : tr("\(model.mouseSideButtons.title) — works with any 5-button mouse, zero third-party tools needed (hold ⌘ to pass through).",
+                             "\(model.mouseSideButtons.title) — 任意带侧键鼠标开箱即用，无需第三方工具（按住 ⌘ 透传给应用）。"),
+                    button: (Page.shortcuts.title, { model.perform(.showWindow(.shortcuts)) })
+                )
+                DSDivider()
+                checklistRow(
+                    status: hasConflicts ? .warn : .ok,
+                    title: tr("Shortcuts", "快捷键"),
+                    detail: hasConflicts
+                        ? tr("Some shortcuts conflict with your config file or macOS — review them in Shortcuts.",
+                             "部分快捷键与配置文件或系统冲突，请在快捷键页面查看。")
+                        : tr("\(activeAppShortcuts) app shortcuts · \(configBindings) config bindings active.",
+                             "\(activeAppShortcuts) 个应用快捷键 · \(configBindings) 个配置文件绑定生效中。"),
+                    button: (Page.shortcuts.title, { model.perform(.showWindow(.shortcuts)) })
+                )
+            }
+        }
+    }
+
+    private func checklistRow(
+        status: HealthStatus,
+        title: String,
+        detail: String,
+        button: (String, () -> Void)?
+    ) -> some View {
+        HStack(alignment: .center, spacing: DS.Space.m) {
+            StatusDot(status)
+            VStack(alignment: .leading, spacing: DS.Space.xxs) {
+                Text(title).font(DS.Font.bodyStrong).foregroundStyle(DS.text)
+                Text(detail).dsCaption().fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: DS.Space.m)
+            if let (label, action) = button {
+                DSButton(label, action: action)
+            }
+        }
+        .padding(.vertical, DS.Space.xxs)
+    }
+
+    // MARK: 2. Three window behaviours
+
+    private var behavioursCard: some View {
+        DSCard(header: tr("Three window behaviours — pick per workspace", "三种窗口行为 — 可按工作区自由混搭")) {
+            VStack(alignment: .leading, spacing: DS.Space.m) {
+                HStack(alignment: .top, spacing: DS.Space.m) {
+                    modeColumn(
+                        mode: .automatic,
+                        bestFor: tr("Coding, terminals, writing", "写代码、终端、写作"),
+                        bullets: [
+                            tr("New windows divide the screen automatically", "新窗口自动切分屏幕，无遮挡"),
+                            tr("⌥H/J/K/L focus, ⌥⇧H/J/K/L swap tiles", "⌥H/J/K/L 聚焦，⌥⇧H/J/K/L 交换位置"),
+                            tr("⌥F fills screen & restores tile cleanly", "⌥F 铺满屏幕并可一键还原"),
+                        ]
+                    )
+                    modeColumn(
+                        mode: .onDemand,
+                        bestFor: tr("Browsers, chat, Moom-style desks", "浏览器、聊天、Moom 风格桌面"),
+                        bullets: [
+                            tr("Auto-snap new windows or drag to edges", "可自动吸附新窗口，也可拖动吸附"),
+                            tr("Hold ⌥ while dragging to pick any slot", "拖动时按住 ⌥ 显示全部槽位并直投"),
+                            tr("⌥F maximizes & restores without pull-back", "⌥F 自由最大化/还原，不会被拉回"),
+                        ]
+                    )
+                    modeColumn(
+                        mode: .native,
+                        bestFor: tr("Design, video, Stage Manager", "设计、剪辑、台前调度"),
+                        bullets: [
+                            tr("Standard macOS windows, zero rearranging", "原生 macOS 窗口体验，绝不打扰"),
+                            tr("Stage Manager returns automatically here", "切到手动工作区时自动恢复台前调度"),
+                            tr("⌥F maximize, ⌥H/J/K/L & ⌥-/= still work", "⌥F 最大化、方向聚焦与缩放仍可用"),
+                        ]
+                    )
+                }
+                Text(tr("Tip: Mix modes freely — e.g. keep workspaces 1–3 on Auto-tile for code, workspace 4 on Arrange by layout for browser & chat, and workspace 5 on Manual for Figma.",
+                        "小技巧：你可以自由混搭——例如 1–3 号工作区用「自动平铺」写代码，4 号用「按布局排列」放浏览器和聊天，5 号用「手动摆放」做设计。"))
+                    .dsCaption().fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func modeColumn(mode: WindowMode, bestFor: String, bullets: [String]) -> some View {
+        VStack(alignment: .leading, spacing: DS.Space.s) {
+            HStack(spacing: DS.Space.s) {
+                Image(systemName: mode.symbol).symbolRenderingMode(.hierarchical)
+                    .font(.system(size: DS.Icon.row)).foregroundStyle(DS.text)
+                Text(mode.title).font(DS.Font.bodyStrong).foregroundStyle(DS.text)
+            }
+            Text(bestFor).font(DS.Font.caption).foregroundStyle(DS.info)
+            ForEach(bullets, id: \.self) { bullet in
+                HStack(alignment: .top, spacing: DS.Space.xs) {
+                    Text("·").dsCaption()
+                    Text(bullet).dsCaption().fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .padding(DS.Space.m)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous).fill(DS.muted))
+        .dsHairline(radius: DS.Radius.control)
+    }
+
+    // MARK: 3. Drag-to-snap visual guide
+
+    private var snapCard: some View {
+        DSCard(header: tr("Moom-style drag-to-snap & auto-snap", "Moom 风格拖动吸附与自动吸附")) {
+            DSButton(Page.layouts.title, kind: .plain) { model.perform(.showWindow(.layouts)) }
+        } content: {
+            VStack(alignment: .leading, spacing: DS.Space.m) {
+                HStack(alignment: .top, spacing: DS.Space.l) {
+                    snapEdgeDiagram
+                    snapAllSlotsDiagram
+                }
+                if model.integrated {
+                    DSDivider()
+                    DSToggleRow(
+                        title: tr("Snap windows while dragging", "拖动窗口时自动吸附"),
+                        caption: tr("Move a window to any edge or corner in an Arrange by layout workspace; release to snap (undoable with ⌃⌥Z).",
+                                    "在「按布局排列」工作区把窗口拖到边缘或角落即可吸附（可用 ⌃⌥Z 撤销）。"),
+                        isOn: Binding(get: { model.modes?.settings.dragSnap ?? true }, set: { model.setDragSnap($0) })
+                    )
+                    DSToggleRow(
+                        title: tr("Auto-snap new windows to layout", "新窗口自动按布局吸附"),
+                        caption: tr("New windows automatically fit into the workspace's chosen layout. Maximizing with ⌥F or moving freely stays untouched.",
+                                    "打开新窗口时自动按当前工作区布局排好；之后按 ⌥F 最大化或自由拖动都不会被拉回。"),
+                        isOn: Binding(get: { model.modes?.settings.autoSnap ?? true }, set: { model.setDefaultAutoSnap($0) })
+                    )
+                }
+            }
+        }
+    }
+
+    private var snapEdgeDiagram: some View {
+        VStack(alignment: .leading, spacing: DS.Space.s) {
+            ZStack {
+                RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous)
+                    .fill(DS.muted)
+                    .dsHairline(radius: DS.Radius.control)
+                VStack(spacing: 4) {
+                    // Top edge = maximize
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(DS.statusTint(DS.info))
+                        .overlay(Text(tr("Top edge → Maximize", "顶部边缘 → 最大化")).font(DS.Font.caption).foregroundStyle(DS.info))
+                        .frame(height: 22)
+                    HStack(spacing: 4) {
+                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            .fill(DS.statusTint(DS.info))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                    .strokeBorder(DS.info.opacity(0.6), lineWidth: 1)
+                            )
+                            .overlay(Text(tr("Left / Corner", "左侧 / 角落")).font(DS.Font.caption).foregroundStyle(DS.info))
+                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            .strokeBorder(DS.divider, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                            .overlay(Text(tr("Right / Corner", "右侧 / 角落")).dsCaption())
+                    }
+                }
+                .padding(8)
+            }
+            .frame(height: 102)
+            Text(tr("1. Drag to screen edge or corner", "1. 拖到屏幕边缘或角落")).font(DS.Font.bodyStrong).foregroundStyle(DS.text)
+            Text(tr("Snaps into the nearest slot of this workspace's active layout (respecting your gaps).",
+                    "自动贴合当前工作区布局的对应槽位，并保留你设置的窗口间距。"))
+                .dsCaption().fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var snapAllSlotsDiagram: some View {
+        VStack(alignment: .leading, spacing: DS.Space.s) {
+            ZStack {
+                RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous)
+                    .fill(DS.muted)
+                    .dsHairline(radius: DS.Radius.control)
+                HStack(spacing: 4) {
+                    slotBox("1", highlighted: false)
+                    slotBox("2", highlighted: true)
+                    VStack(spacing: 4) {
+                        slotBox("3", highlighted: false)
+                        slotBox("4", highlighted: false)
+                    }
+                }
+                .padding(8)
+            }
+            .frame(height: 102)
+            Text(tr("2. Hold ⌥ while dragging", "2. 拖动时按住 ⌥ (Option)")).font(DS.Font.bodyStrong).foregroundStyle(DS.text)
+            Text(tr("Reveals every numbered slot of your layout — including custom 3-column or saved layouts — drop straight into any slot.",
+                    "立即显示当前布局的全部编号槽位（包括三列或自定义布局），松手即精准落位。"))
+                .dsCaption().fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func slotBox(_ number: String, highlighted: Bool) -> some View {
+        RoundedRectangle(cornerRadius: 4, style: .continuous)
+            .fill(highlighted ? DS.statusTint(DS.info) : DS.card.opacity(0.6))
+            .overlay(
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .strokeBorder(highlighted ? DS.info : DS.divider, lineWidth: highlighted ? 1.5 : 1)
+            )
+            .overlay(
+                Text(number).font(DS.Font.number).foregroundStyle(highlighted ? DS.info : DS.textMuted)
+            )
+    }
+
+    // MARK: 4. Live shortcut cheatsheet
+
+    private var cheatsheetCard: some View {
+        let sections = Self.cheatsheetSections(
+            appShortcuts: model.hotkeys.shortcuts,
+            configBindings: model.config.config.bindings,
+            mouseSideButtons: model.mouseSideButtons
+        )
+        return DSCard(header: tr("Your live shortcut cheatsheet", "你的快捷键速查表")) {
+            DSButton(tr("Customize…", "自定义…"), kind: .plain) { model.perform(.showWindow(.shortcuts)) }
+        } content: {
+            VStack(alignment: .leading, spacing: DS.Space.m) {
+                ForEach(Array(sections.enumerated()), id: \.element.id) { index, section in
+                    if index > 0 { DSDivider() }
+                    VStack(alignment: .leading, spacing: DS.Space.xs) {
+                        Text(section.title).dsSection()
+                        ForEach(section.items) { item in
+                            HStack(alignment: .center, spacing: DS.Space.m) {
+                                Text(item.label).dsBody()
+                                Spacer(minLength: DS.Space.m)
+                                if item.keys.isEmpty {
+                                    Text(tr("Unassigned", "未设置")).dsCaption()
+                                } else {
+                                    HStack(spacing: DS.Space.xs) {
+                                        ForEach(item.keys.prefix(4), id: \.self) { KeyHint($0) }
+                                    }
+                                }
+                            }
+                            .frame(minHeight: 24)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    struct CheatsheetItem: Identifiable, Equatable {
+        let id: String
+        let label: String
+        let keys: [String]
+    }
+
+    struct CheatsheetSection: Identifiable, Equatable {
+        let id: String
+        let title: String
+        let items: [CheatsheetItem]
+    }
+
+    /// Builds a clean, grouped, deduplicated live shortcut summary from the user's current shortcuts.
+    /// Every action appears once with its single active key (explicit app shortcut or reused config key).
+    static func cheatsheetSections(
+        appShortcuts: [String: Shortcut],
+        configBindings: [String: [String]],
+        mouseSideButtons: MouseSideButtonsMode = .workspaces
+    ) -> [CheatsheetSection] {
+        func resolved(_ action: ModeAction) -> [String] {
+            ConfigActionMap.effectiveKeys(for: action, appShortcuts: appShortcuts, configBindings: configBindings)
+        }
+        func configKeys(matching predicate: ([String]) -> Bool) -> [String] {
+            configBindings
+                .filter { _, cmds in cmds.contains { predicate(BindingText.tokens($0)) } }
+                .keys.sorted()
+                .map { Shortcut(aerospace: $0)?.display ?? $0 }
+        }
+
+        let wsGoCount = configKeys { $0.first == "workspace" && $0.count >= 2 && $0[1] != "next" && $0[1] != "prev" }.count
+            + appShortcuts.keys.filter { $0.hasPrefix("workspace.go.") }.count
+        let wsMoveCount = configKeys { $0.first == "move-node-to-workspace" }.count
+            + appShortcuts.keys.filter { $0.hasPrefix("workspace.move.") }.count
+        let backAndForth = configKeys { $0.first == "workspace-back-and-forth" }
+
+        let layoutsSection = CheatsheetSection(
+            id: "layouts",
+            title: tr("Quick arrange & window behaviour", "快速排列与窗口行为"),
+            items: [
+                CheatsheetItem(id: "toggle", label: ModeAction.toggleAutomaticOnDemand.title, keys: resolved(.toggleAutomaticOnDemand)),
+                CheatsheetItem(id: "next", label: ModeAction.nextLayout.title, keys: resolved(.nextLayout)),
+                CheatsheetItem(id: "prev", label: ModeAction.previousLayout.title, keys: resolved(.previousLayout)),
+                CheatsheetItem(id: "apply", label: ModeAction.applyLayout(nil).title, keys: resolved(.applyLayout(nil))),
+                CheatsheetItem(id: "undo", label: ModeAction.undoLayout.title, keys: resolved(.undoLayout)),
+            ]
+        )
+
+        let windowRowIds: Set<String> = ["fullscreen", "focus", "move", "resize", "toggle-float"]
+        let adapted = ShortcutsPage.modeAdaptationRows(bindings: configBindings, appShortcuts: appShortcuts)
+            .filter { windowRowIds.contains($0.id) }
+        let windowSection = CheatsheetSection(
+            id: "window",
+            title: tr("Window control (adapts to every mode)", "窗口控制（自动适配三种模式）"),
+            items: adapted.map { CheatsheetItem(id: $0.id, label: $0.action, keys: $0.keys) }
+        )
+
+        let mouseLabel: [String] = switch mouseSideButtons {
+        case .workspaces: [tr("Back / Forward (hold ⌘ to pass through)", "后退 / 前进（按住 ⌘ 透传）")]
+        case .forwardOnly: [tr("Forward button (hold ⌘ to pass through)", "前进键（按住 ⌘ 透传）")]
+        case .off: [tr("Off", "已关闭")]
+        }
+
+        let workspaceSection = CheatsheetSection(
+            id: "workspaces",
+            title: tr("Workspaces", "工作区切换"),
+            items: [
+                CheatsheetItem(
+                    id: "ws-go",
+                    label: tr("Switch workspace", "切换工作区"),
+                    keys: wsGoCount > 0 ? [tr("\(wsGoCount) keys configured", "已配置 \(wsGoCount) 个快捷键")] : []
+                ),
+                CheatsheetItem(
+                    id: "ws-move",
+                    label: tr("Move window to workspace", "把窗口移到工作区"),
+                    keys: wsMoveCount > 0 ? [tr("\(wsMoveCount) keys configured", "已配置 \(wsMoveCount) 个快捷键")] : []
+                ),
+                CheatsheetItem(
+                    id: "ws-back",
+                    label: tr("Back to previous workspace", "返回上一个工作区"),
+                    keys: backAndForth
+                ),
+                CheatsheetItem(
+                    id: "ws-mouse",
+                    label: tr("Mouse side buttons (pointer's display)", "鼠标侧键（切换指针所在屏幕工作区）"),
+                    keys: mouseLabel
+                ),
+            ]
+        )
+
+        let appSection = CheatsheetSection(
+            id: "app",
+            title: tr("Inside WorkspaceMenu", "WorkspaceMenu 窗口内"),
+            items: [
+                CheatsheetItem(id: "app-search", label: tr("Search workspaces & settings", "搜索工作区与设置"), keys: ["⌘F"]),
+                CheatsheetItem(id: "app-all", label: L.allDisplays, keys: ["⌘0"]),
+                CheatsheetItem(id: "app-settings", label: Page.general.title, keys: ["⌘,"]),
+                CheatsheetItem(id: "app-guide", label: Page.guide.title, keys: ["⌘/"]),
+                CheatsheetItem(id: "app-inspector", label: tr("Toggle inspector", "显示 / 隐藏检查器"), keys: ["⌥⌘I"]),
+                CheatsheetItem(id: "app-reload", label: L.reloadConfig, keys: ["⌘R"]),
+                CheatsheetItem(id: "app-undo", label: tr("Undo last change", "撤销上次修改"), keys: ["⌘Z"]),
+            ]
+        )
+
+        return [layoutsSection, windowSection, workspaceSection, appSection]
+    }
+
+    // MARK: 5. Full documentation & quick links
+
+    private var resourcesCard: some View {
+        DSCard(header: tr("Handbook & troubleshooting", "完整手册与排查")) {
+            VStack(alignment: .leading, spacing: DS.Space.m) {
+                Text(tr("Read the full bilingual handbook for custom layouts.json templates, multi-display commuter setups, app rules cookbooks, and troubleshooting.",
+                        "完整中英双语手册包含自定义 layouts.json 模板、多屏通勤方案、常用应用规则配方和详尽排查指南。"))
+                    .dsCaption().fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: DS.Space.s) {
+                    DSButton(tr("Open full manual", "打开完整手册"), kind: .primary) {
+                        model.perform(.openURL(Self.manualURL))
+                    }
+                    DSButton(tr("Getting started", "新手引导")) {
+                        model.perform(.openURL(Self.gettingStartedURL))
+                    }
+                    DSButton(Page.rules.title) { model.perform(.showWindow(.rules)) }
+                    DSButton(Page.health.title) { model.perform(.showWindow(.health)) }
+                }
+            }
+        }
+    }
+}

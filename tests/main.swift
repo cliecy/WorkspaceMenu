@@ -108,6 +108,21 @@ private func testCycle(_ spaces: [Workspace]) {
     check(
         cycle.next(in: spaces.filter { $0.name == "S" }, screen: 1, now: 2) == nil, "Ignore named-only groups"
     )
+
+    // Backward stepping mirrors next(): wraps cleanly, skips empty/named workspaces, and tracks rapid clicks.
+    var backCycle = WorkspaceCycle()
+    check(backCycle.previous(in: spaces, screen: 1, now: 0) == "3", "From non-numeric S, previous lands on last occupied number")
+    check(backCycle.previous(in: spaces, screen: 1, now: 0.1) == "1", "Rapid previous steps to lower occupied number")
+    check(backCycle.previous(in: spaces, screen: 1, now: 0.2) == "3", "Previous wraps around from first to last")
+    check(backCycle.previous(in: spaces, screen: 2, now: 0.05) == "7", "Previous skips empty focused workspace")
+    check(backCycle.previous(in: spaces, screen: 3, now: 1) == "10", "Previous wraps from 8 to 10 on display 3")
+    check(backCycle.previous(in: spaces, screen: 4, now: 1) == nil, "Previous ignores unknown monitor")
+
+    // Alternating next then previous within 0.45s reverses cleanly off the pending request.
+    var altCycle = WorkspaceCycle()
+    check(altCycle.next(in: spaces, screen: 1, now: 0) == "1", "Alt cycle step 1 -> 1")
+    check(altCycle.next(in: spaces, screen: 1, now: 0.1) == "3", "Alt cycle step 2 -> 3")
+    check(altCycle.previous(in: spaces, screen: 1, now: 0.2) == "1", "Alt cycle immediate previous steps back to 1")
 }
 
 // The Strip as the app builds it from parsed workspaces: one group per display, the level choice with
@@ -343,115 +358,39 @@ private func testArrangement() {
     check(Arrangement.check([main, d("Top", 200, 1080, 1920, 1080)]).isEmpty, "Offset stack")
 }
 
-private let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("fixtures")
+private func testMouseSideButtons() {
+    // Back (3) and Forward (4) in `.workspaces` mode step previous / next.
+    check(MouseSideButtons.action(buttonNumber: 3, mode: .workspaces, modifiers: [], enabled: true) == .previous,
+          "Back button steps previous in workspaces mode")
+    check(MouseSideButtons.action(buttonNumber: 4, mode: .workspaces, modifiers: [], enabled: true) == .next,
+          "Forward button steps next in workspaces mode")
 
-private func testDiagnostics() throws {
-    let devices = try InputDevice.parse(Data(contentsOf: fixtures.appendingPathComponent("devices.json")))
-    let config = try Data(contentsOf: fixtures.appendingPathComponent("karabiner.json"))
-    let profile = try KarabinerProfile(config)
-    check(profile.mouseRules.count == 3, "Collect device_if identifiers from enabled mouse-button rules only")
-    let reports = DeviceReport.analyze(devices, profile)
-    func issues(_ vendor: Int, _ product: Int, keyboard: Bool? = nil) -> [DeviceReport.Issue]? {
-        reports.first {
-            $0.device.vendor == vendor && $0.device.product == product
-                && (keyboard == nil || $0.device.keyboard == keyboard)
-        }?.issues
-    }
-    check(reports.count == 10, "List physical keyboards and pointers, not virtual or consumer-only devices")
-    check(reports.filter(\.device.builtIn).allSatisfy(\.issues.isEmpty), "Never flag built-in devices")
-    check(issues(14391, 16433, keyboard: false) == [], "A mapped mouse with a devices entry is fine")
-    check(issues(14391, 16433, keyboard: true) == [], "Respect a deliberate ignore entry")
-    check(issues(14391, 16424) == [.unrecognizedMouse, .ungrabbed],
-          "A known mouse in an unmapped connection mode falls through to the fallback")
-    check(issues(13652, 62771) == [.ungrabbed], "Flag a keyboard that also reports a pointer")
-    check(reports.first { $0.device.product == 62771 }?.role == "keyboard", "LT95PRO is a keyboard, not a mouse")
-    check(issues(13652, 62891) == [], "A deliberate ignore entry is not reported as ungrabbed")
-    check(issues(1133, 50000) == [.unrecognizedMouse, .ungrabbed], "A disabled rule does not recognize a mouse")
-    check(reports.first { $0.device.vendor == 1133 }?.device.name == "Logitech", "Fall back to the manufacturer")
-    check(issues(76, 613) == [], "Apple pointers have no side buttons to map")
-    check(issues(1241, 41169) == [], "Karabiner grabs plain keyboards without an entry")
-    let lt95 = devices.first { $0.product == 62771 }!
-    let mouse = devices.first { $0.product == 16424 }!
-    let message = InputDiagnostics.message(reports.first { $0.device == mouse }!, .unrecognizedMouse)
-    check(message.contains("MCHOSE A7 V3 Pro (14391:16424)"), "Name the device and its IDs")
+    // `.forwardOnly` leaves Back untouched and maps Forward to next.
+    check(MouseSideButtons.action(buttonNumber: 3, mode: .forwardOnly, modifiers: [], enabled: true) == nil,
+          "Back button passes through in forwardOnly mode")
+    check(MouseSideButtons.action(buttonNumber: 4, mode: .forwardOnly, modifiers: [], enabled: true) == .next,
+          "Forward button steps next in forwardOnly mode")
 
-    // The one-click fix: add a devices entry and touch nothing else.
-    let fixed = try KarabinerFix.enable(lt95, in: config)
-    let root = try JSONSerialization.jsonObject(with: fixed) as! [String: Any]
-    let original = try JSONSerialization.jsonObject(with: config) as! [String: Any]
-    let before = (original["profiles"] as! [[String: Any]])[1]
-    let after = (root["profiles"] as! [[String: Any]])[1]
-    let entries = after["devices"] as! [[String: Any]]
-    check(entries.count == 6, "Append exactly one devices entry")
-    let added = entries.last!
-    check(added["ignore"] as? Bool == false, "The new entry grabs the device")
-    check(NSDictionary(dictionary: added["identifiers"] as! [String: Any]).isEqual(to: [
-        "vendor_id": 13652, "product_id": 62771, "is_keyboard": true, "is_pointing_device": true,
-    ]), "Identify the combo device by both flags")
-    check(NSArray(array: Array(entries.prefix(5))).isEqual(to: before["devices"] as! [Any]), "Keep existing entries")
-    for key in ["complex_modifications", "virtual_hid_keyboard", "name", "selected"] {
-        check((after[key] as! NSObject).isEqual(before[key]), "Preserve \(key)")
-    }
-    check(NSArray(array: [(root["profiles"] as! [Any])[0]]).isEqual(to: [(original["profiles"] as! [Any])[0]]),
-          "Leave other profiles alone")
-    let text = String(decoding: fixed, as: UTF8.self)
-    check(text.contains("\"mouse_motion_to_scroll.speed\" : 0.25"), "Keep fractional parameters exact")
-    check(text.contains("\"selected\" : true") && text.hasSuffix("}\n"), "Write booleans and a final newline")
-    let fixedProfile = try KarabinerProfile(fixed)
-    check(DeviceReport.analyze([lt95], fixedProfile)[0].issues.isEmpty, "The fix resolves the issue")
-    check(try KarabinerFix.enable(lt95, in: fixed) == KarabinerFix.enable(lt95, in: fixed)
-          && (try KarabinerProfile(KarabinerFix.enable(lt95, in: fixed))).devices.count == 6, "Idempotent")
-    let mpanda = devices.first { $0.product == 62891 }!
-    let reenabled = try KarabinerProfile(KarabinerFix.enable(mpanda, in: config))
-    check(reenabled.devices.count == 5, "Re-enable an existing entry instead of adding a duplicate")
-    check(reenabled.entry(for: mpanda)?["ignore"] as? Bool == false
-          && reenabled.entry(for: mpanda)?["simple_modifications"] != nil, "Keep the entry's other settings")
-    let bare = try KarabinerProfile(KarabinerFix.enable(lt95, in: Data(#"{"profiles":[{"name":"P"}]}"#.utf8)))
-    check(bare.devices.count == 1, "Create the devices list when missing")
-    for bad in ["[]", "{\"profiles\":[]}", "not json"] {
-        do {
-            _ = try KarabinerFix.enable(lt95, in: Data(bad.utf8))
-            fail("Reject \(bad)")
-        } catch is KarabinerFix.Failure {}
-    }
+    // `.off` passes everything through.
+    check(MouseSideButtons.action(buttonNumber: 3, mode: .off, modifiers: [], enabled: true) == nil
+          && MouseSideButtons.action(buttonNumber: 4, mode: .off, modifiers: [], enabled: true) == nil,
+          "Off mode never intercepts side buttons")
 
-    // Backup and write on a temporary copy, through a symlink like a dotfiles checkout.
-    let files = FileManager.default
-    let folder = files.temporaryDirectory.appendingPathComponent("Diagnostics \(UUID().uuidString)")
-    try files.createDirectory(at: folder, withIntermediateDirectories: false)
-    defer { try? files.removeItem(at: folder) }
-    let real = folder.appendingPathComponent("karabiner.json")
-    let link = folder.appendingPathComponent("link.json")
-    try config.write(to: real)
-    try files.createSymbolicLink(at: link, withDestinationURL: real)
-    var parts = DateComponents()
-    (parts.year, parts.month, parts.day, parts.hour, parts.minute, parts.second) = (2026, 12, 18, 13, 7, 9)
-    let date = Calendar.current.date(from: parts)!
-    let backup = try KarabinerFix.apply(lt95, to: link, now: date)
-    check(backup.lastPathComponent == "karabiner.json.bak-20261218-130709", "Use the owner's backup naming")
-    check(try Data(contentsOf: backup) == config, "Back up the original bytes")
-    check(try Data(contentsOf: real) == fixed, "Write the fixed JSON to the real file")
-    check((try? files.destinationOfSymbolicLink(atPath: link.path)) != nil, "Keep the symlink")
-    do {
-        try KarabinerFix.apply(lt95, to: link, now: date)
-        fail("Never overwrite an existing backup")
-    } catch is KarabinerFix.Failure { fail("Wrong error") } catch {}
+    // Holding ⌘ passes through to browsers/apps.
+    check(MouseSideButtons.action(buttonNumber: 3, mode: .workspaces, modifiers: .maskCommand, enabled: true) == nil
+          && MouseSideButtons.action(buttonNumber: 4, mode: .workspaces, modifiers: .maskCommand, enabled: true) == nil,
+          "Command modifier passes side buttons through")
 
-    // Side-button mode.
-    let lock = folder.appendingPathComponent("sync.lock")
-    check(!MouseMode.syncRunning(lock: lock), "No lock file means no sync script")
-    try "\(getpid())\n".write(to: lock, atomically: true, encoding: .utf8)
-    check(MouseMode.syncRunning(lock: lock), "A live lock holder means the sync script runs")
-    try "999999\n".write(to: lock, atomically: true, encoding: .utf8)
-    check(!MouseMode.syncRunning(lock: lock), "Ignore a stale lock")
-    check(MouseMode.resolve(karabiner: true, sync: true, aerospaceEnabled: true) == .workspaceMenu, "Mapping")
-    for (k, s, a) in [(false, true, true), (true, false, true), (true, true, false)] {
-        guard case .fallback = MouseMode.resolve(karabiner: k, sync: s, aerospaceEnabled: a) else {
-            fail("Fallback when any link is missing")
-        }
+    // Paused / offline (`enabled: false`) passes everything through.
+    check(MouseSideButtons.action(buttonNumber: 3, mode: .workspaces, modifiers: [], enabled: false) == nil
+          && MouseSideButtons.action(buttonNumber: 4, mode: .workspaces, modifiers: [], enabled: false) == nil,
+          "Paused or offline never intercepts side buttons")
+
+    // Left (0), Right (1), Middle (2), and extra buttons (5) are never intercepted.
+    for button: Int64 in [0, 1, 2, 5] {
+        check(MouseSideButtons.action(buttonNumber: button, mode: .workspaces, modifiers: [], enabled: true) == nil,
+              "Button \(button) is never intercepted")
     }
-    check(InputDiagnostics.collect(cli: nil) == InputDiagnostics(karabinerInstalled: false),
-          "Handle Karabiner not being installed")
 }
 
 do {
@@ -466,10 +405,10 @@ do {
             testAppModel(spaces)
         }
         testEvents()
-        try testDiagnostics()
+        testMouseSideButtons()
         testArrangement()
         try testConfigEditor()
-        print("PASS: CLI, workspace parsing, monitor cycling, the Strip, the app model, subscription events, input diagnostics, monitor arrangement and config editing")
+        print("PASS: CLI, workspace parsing, monitor cycling, the Strip, the app model, subscription events, built-in mouse buttons, monitor arrangement and config editing")
         Task { @MainActor in
             await testModes()
             await testModeEdges()

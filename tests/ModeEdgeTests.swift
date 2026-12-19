@@ -129,10 +129,11 @@ private func testEdgeSettings() {
 private func testEdgeLayoutValidation() {
     // reservedIds
     let reserved = LayoutSpec.reserved
-    checkEdge(reserved.count == 16, "16 reserved ids, got \(reserved.count)")
+    checkEdge(reserved.count == 20, "20 reserved ids, got \(reserved.count)")
     checkEdge(LayoutSpec.builtIn.allSatisfy { reserved.contains($0.id) }, "Built-in ids are reserved")
     checkEdge(LayoutSpec.tiling.allSatisfy { reserved.contains($0) }, "Tiling layouts are reserved")
-    checkEdge(["next", "prev", "previous", "undo", "apply"].allSatisfy { reserved.contains($0) }, "Keywords are reserved")
+    checkEdge(["next", "prev", "previous", "undo", "apply", "move-left", "move-right", "move-up", "move-down"]
+        .allSatisfy { reserved.contains($0) }, "Keywords are reserved")
     checkEdge(!reserved.contains("automatic") && !reserved.contains("custom"), "Mode names are not reserved")
 
     func spec(_ id: String = "ok", columns: [Double]? = nil, slots: [[Double]]? = nil) -> LayoutSpec {

@@ -540,7 +540,6 @@ func testModes() async {
     await testControllerRules()
     await testCaptureAndLayoutFile()
     do {
-        try testKarabinerBackupSuffix()
         testHealthChecks()
         try await testConfigService()
     } catch {

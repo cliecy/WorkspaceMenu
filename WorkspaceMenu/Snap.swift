@@ -17,6 +17,16 @@ enum SnapMath {
         case topLeft, topRight, bottomLeft, bottomRight
     }
 
+    enum Direction: String, Equatable, Sendable {
+        case left, right, up, down
+    }
+
+    struct MoveResult: Equatable {
+        var frames: [UInt64: CGRect]
+        var label: String
+        var swapped: Bool
+    }
+
     struct Target: Equatable {
         var rect: CGRect
         var title: String
@@ -215,6 +225,161 @@ enum SnapMath {
         }
         let target = classicTarget(for: zone, bounds: bounds, gapX: gapX, gapY: gapY)
         return Preview(slots: workspaceSlots, active: target, allSlotsMode: false)
+    }
+
+    /// Moves or swaps the focused window in `direction` across the workspace's layout slots.
+    /// Returns nil when the focused window is already at the edge slot in that direction.
+    static func moveSlot(direction: Direction, windows: [LayoutWindow], bounds: CGRect,
+                         spec: LayoutSpec, gapX: CGFloat, gapY: CGFloat) -> MoveResult? {
+        guard bounds.size.width > 0, bounds.size.height > 0,
+              let focused = windows.first(where: \.focused) else { return nil }
+
+        let workspaceSlots = layoutSlots(spec, windowCount: windows.count, bounds: bounds, gapX: gapX, gapY: gapY)
+        if workspaceSlots.isEmpty {
+            // Maximize / Cascade fallback: snap focused window to the directional half.
+            let unit: CGRect
+            let label: String
+            switch direction {
+            case .left:
+                unit = CGRect(x: 0, y: 0, width: 0.5, height: 1)
+                label = tr("Left half", "左半屏")
+            case .right:
+                unit = CGRect(x: 0.5, y: 0, width: 0.5, height: 1)
+                label = tr("Right half", "右半屏")
+            case .up:
+                unit = CGRect(x: 0, y: 0, width: 1, height: 0.5)
+                label = tr("Top half", "上半屏")
+            case .down:
+                unit = CGRect(x: 0, y: 0.5, width: 1, height: 0.5)
+                label = tr("Bottom half", "下半屏")
+            }
+            let target = LayoutMath.place(unit, in: bounds, gapX: gapX, gapY: gapY)
+            if approximatelySame(focused.frame, target) { return nil }
+            return MoveResult(frames: [focused.id: target], label: label, swapped: false)
+        }
+
+        let currentSlot = matchingSlot(for: focused.frame, in: workspaceSlots, bounds: bounds)
+        let originRect = currentSlot.map { workspaceSlots[$0] } ?? focused.frame
+        let origin = CGPoint(x: originRect.midX, y: originRect.midY)
+
+        var overlapping: [(index: Int, score: CGFloat)] = []
+        var anyInDirection: [(index: Int, score: CGFloat)] = []
+        for (index, slot) in workspaceSlots.enumerated() where index != currentSlot {
+            let primary: CGFloat
+            let cross: CGFloat
+            let perpOverlap: Bool
+            switch direction {
+            case .left:
+                primary = origin.x - slot.midX
+                cross = abs(slot.midY - origin.y)
+                perpOverlap = min(originRect.maxY, slot.maxY) > max(originRect.minY, slot.minY)
+            case .right:
+                primary = slot.midX - origin.x
+                cross = abs(slot.midY - origin.y)
+                perpOverlap = min(originRect.maxY, slot.maxY) > max(originRect.minY, slot.minY)
+            case .up:
+                primary = origin.y - slot.midY
+                cross = abs(slot.midX - origin.x)
+                perpOverlap = min(originRect.maxX, slot.maxX) > max(originRect.minX, slot.minX)
+            case .down:
+                primary = slot.midY - origin.y
+                cross = abs(slot.midX - origin.x)
+                perpOverlap = min(originRect.maxX, slot.maxX) > max(originRect.minX, slot.minX)
+            }
+            guard primary > 4 else { continue }
+            let score = primary + 2.5 * cross
+            anyInDirection.append((index, score))
+            if perpOverlap { overlapping.append((index, score)) }
+        }
+
+        let targetIndex: Int?
+        if let best = (overlapping.isEmpty ? anyInDirection : overlapping).min(by: { $0.score < $1.score }) {
+            targetIndex = best.index
+        } else if currentSlot == nil {
+            // Unaligned window (e.g. maximized or free-dragged): snap into the edge slot in `direction`.
+            targetIndex = workspaceSlots.indices.min { a, b in
+                edgeOrder(workspaceSlots[a], direction: direction, reference: origin)
+                    < edgeOrder(workspaceSlots[b], direction: direction, reference: origin)
+            }
+        } else {
+            return nil
+        }
+
+        guard let target = targetIndex else { return nil }
+        let targetRect = workspaceSlots[target]
+        if let current = currentSlot, current != target,
+           let occupant = windows.first(where: { other in
+               other.id != focused.id
+                   && (matchingSlot(for: other.frame, in: workspaceSlots, bounds: bounds)
+                       ?? nearestSlot(for: other.frame, in: workspaceSlots)) == target
+           })
+        {
+            return MoveResult(
+                frames: [focused.id: targetRect, occupant.id: workspaceSlots[current]],
+                label: slotTitle(layout: spec, index: target),
+                swapped: true
+            )
+        }
+        if approximatelySame(focused.frame, targetRect) { return nil }
+        return MoveResult(
+            frames: [focused.id: targetRect],
+            label: slotTitle(layout: spec, index: target),
+            swapped: false
+        )
+    }
+
+    private static func approximatelySame(_ a: CGRect, _ b: CGRect) -> Bool {
+        abs(a.minX - b.minX) <= 12 && abs(a.minY - b.minY) <= 12
+            && abs(a.width - b.width) <= 24 && abs(a.height - b.height) <= 24
+    }
+
+    private static func matchingSlot(for frame: CGRect, in slots: [CGRect], bounds: CGRect) -> Int? {
+        let center = CGPoint(x: frame.midX, y: frame.midY)
+        let exact = slots.indices.compactMap { index -> (Int, CGFloat)? in
+            let slot = slots[index]
+            let wTol = max(48, slot.width * 0.25)
+            let hTol = max(48, slot.height * 0.25)
+            guard slot.contains(center),
+                  abs(frame.width - slot.width) <= wTol,
+                  abs(frame.height - slot.height) <= hTol else { return nil }
+            let dx = center.x - slot.midX
+            let dy = center.y - slot.midY
+            return (index, dx * dx + dy * dy)
+        }.min(by: { $0.1 < $1.1 })?.0
+        if let exact { return exact }
+
+        // Apps with large minimum widths/heights (e.g. Finder ~580pt in a narrow column) still sit anchored
+        // at their slot's top-left corner; match by top-left corner unless the window fills the full workspace
+        // along an axis where the slot does not (so a maximized window isn't mistaken for Slot 1).
+        return slots.indices.compactMap { index -> (Int, CGFloat)? in
+            let slot = slots[index]
+            let fillsFullW = frame.width >= bounds.width - 48 && slot.width < bounds.width - 48
+            let fillsFullH = frame.height >= bounds.height - 48 && slot.height < bounds.height - 48
+            guard !fillsFullW, !fillsFullH else { return nil }
+            let dx = frame.minX - slot.minX
+            let dy = frame.minY - slot.minY
+            guard abs(dx) <= 24, abs(dy) <= 24 else { return nil }
+            return (index, dx * dx + dy * dy)
+        }.min(by: { $0.1 < $1.1 })?.0
+    }
+
+    private static func nearestSlot(for frame: CGRect, in slots: [CGRect]) -> Int? {
+        let center = CGPoint(x: frame.midX, y: frame.midY)
+        guard let index = slots.indices.min(by: { a, b in
+            let da = hypot(center.x - slots[a].midX, center.y - slots[a].midY)
+            let db = hypot(center.x - slots[b].midX, center.y - slots[b].midY)
+            return da < db
+        }) else { return nil }
+        return slots[index].contains(center) ? index : nil
+    }
+
+    private static func edgeOrder(_ slot: CGRect, direction: Direction, reference: CGPoint) -> (CGFloat, CGFloat) {
+        switch direction {
+        case .left: return (slot.midX, abs(slot.midY - reference.y))
+        case .right: return (-slot.midX, abs(slot.midY - reference.y))
+        case .up: return (slot.midY, abs(slot.midX - reference.x))
+        case .down: return (-slot.midY, abs(slot.midX - reference.x))
+        }
     }
 }
 

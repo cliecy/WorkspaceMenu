@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 plutil -lint WorkspaceMenu/Info.plist
 mkdir -p build/modules
 xcrun swiftc -D TESTING -module-cache-path "$PWD/build/modules" \
-    -import-objc-header WorkspaceMenu/Notify.h $(find WorkspaceMenu -name '*.swift') tests/*.swift \
+    $(find WorkspaceMenu -name '*.swift') tests/*.swift \
     -o build/test-menu
 build/test-menu
 # The engine needs the Swift toolchain from .swift-version (see CONTRIBUTING.md)

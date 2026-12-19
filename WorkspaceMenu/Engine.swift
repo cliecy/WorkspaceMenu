@@ -115,6 +115,7 @@ final class EngineSession {
             workspaceMenuBindingsWillChange = { HotkeyCenter.shared.bindingsChanged() }
             workspaceMenuOnReady = {
                 HotkeyCenter.shared.seedDefaultsIfNeeded()
+                HotkeyCenter.shared.deduplicateDefaultsAgainstConfig()
                 HotkeyCenter.shared.start()
             }
             started = true

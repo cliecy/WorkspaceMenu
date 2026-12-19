@@ -47,6 +47,7 @@ func testSnapAndFixes() async {
     testSnapMathCoordinates()
     testSnapMathEdgeAndSlotResolution()
     await testSnapWindowAndSettings()
+    await testMoveSlotAndControllerUndo()
 }
 
 // MARK: - macOS 27 MenuBarAgent click fix
@@ -119,6 +120,45 @@ private func testDefaultLayoutShortcuts() {
     let restored = center.applyDefaults(overwriteExisting: true)
     checkSnap(restored == 1 && center.shortcuts[ModeAction.nextLayout.key] != nil, "Restore defaults restores cleared key")
     checkSnap(center.shortcuts[ModeAction.undoLayout.key] == nil, "Restore defaults still skips config-reserved keys")
+
+    // Single source of truth: when aerospace.toml already binds layout keys (⌥/, ⌥\, ⌥T),
+    // seeding and Restore defaults must NOT add duplicate ⌃⌥[/⌃⌥], and deduplication removes stale defaults
+    // while keeping any custom user-recorded shortcut intact.
+    let configBindings: [String: [String]] = [
+        "alt-slash": ["layout tiles accordion"],
+        "alt-backslash": ["layout horizontal vertical"],
+        "alt-t": ["layout floating tiling"],
+        "alt-x": ["layout floating"],
+        "alt-r": ["layout --root tiles accordion"],
+    ]
+    let covered = ConfigActionMap.coveredActionKeys(in: configBindings)
+    checkSnap(covered.contains(ModeAction.nextLayout.key), "layout tiles accordion covers nextLayout")
+    checkSnap(covered.contains(ModeAction.previousLayout.key), "layout horizontal vertical covers previousLayout")
+    checkSnap(covered.contains(ModeAction.toggleFloating.key), "layout floating tiling covers toggleFloating")
+    checkSnap(!covered.contains(ModeAction.applyLayout(nil).key), "Unbound applyLayout is not covered")
+    checkSnap(ConfigActionMap.rawKeys(for: .nextLayout, in: configBindings) == ["alt-slash"],
+              "layout --root is ignored when matching nextLayout")
+    checkSnap(ConfigActionMap.rawKeys(for: .previousLayout, in: configBindings) == ["alt-backslash"],
+              "Single-target layout floating is ignored when matching previousLayout")
+
+    // Upgrade migration: previously seeded default ⌃⌥[ / ⌃⌥] are removed once covered by config,
+    // whereas a user's custom shortcut on previousLayout is preserved.
+    let customPrev = Shortcut(keyCode: 45, modifiers: [.command, .shift]) // ⇧⌘N
+    center.set(ModeAction.previousLayout.key, customPrev)
+    center.coveredActions = { covered }
+    let removed = center.deduplicateDefaultsAgainstConfig()
+    checkSnap(removed == 1, "Deduplication removes untouched default nextLayout (⌃⌥]), got \(removed)")
+    checkSnap(center.shortcuts[ModeAction.nextLayout.key] == nil, "Default ⌃⌥] removed when ⌥/ covers nextLayout")
+    checkSnap(center.shortcuts[ModeAction.previousLayout.key] == customPrev,
+              "Custom user-recorded shortcut is never removed by deduplication")
+    // Restore defaults does not re-add covered nextLayout.
+    let afterRestore = center.applyDefaults(overwriteExisting: true)
+    checkSnap(afterRestore == 0 && center.shortcuts[ModeAction.nextLayout.key] == nil,
+              "Restore defaults skips config-covered nextLayout")
+    checkSnap(ConfigActionMap.effectiveKeys(for: .nextLayout, appShortcuts: center.shortcuts, configBindings: configBindings) == ["⌥/"],
+              "Effective key for nextLayout resolves cleanly to config ⌥/")
+    checkSnap(ConfigActionMap.effectiveKeys(for: .previousLayout, appShortcuts: center.shortcuts, configBindings: configBindings) == [customPrev.display],
+              "Effective key respects explicit user override")
 }
 
 // MARK: - SnapMath
@@ -240,4 +280,113 @@ private func testSnapWindowAndSettings() async {
 
     let undone = await controller.trigger(.undoLayout, workspace: "2")
     checkSnap(undone.ok && engine.frames[10] == prev, "Undo restores pre-drag frame after snapWindow")
+}
+
+// MARK: - Directional slot moves & swaps
+
+@MainActor
+private func testMoveSlotAndControllerUndo() async {
+    let bounds = CGRect(x: 10, y: 42, width: 1492, height: 930)
+    let columns = LayoutSpec.builtIn.first { $0.id == "columns" }!
+    let mainLeft = LayoutSpec.builtIn.first { $0.id == "main-left" }!
+
+    // ModeAction parses directional slot actions and reserves their names.
+    checkSnap(ModeAction.parse(command: "arrange", action: "move-left") == .moveSlot(.left), "Parses arrange move-left")
+    checkSnap(ModeAction.parse(command: "arrange", action: "move-right") == .moveSlot(.right), "Parses arrange move-right")
+    checkSnap(ModeAction.parse(command: "arrange", action: "move-up") == .moveSlot(.up), "Parses arrange move-up")
+    checkSnap(ModeAction.parse(command: "arrange", action: "move-down") == .moveSlot(.down), "Parses arrange move-down")
+    checkSnap(LayoutSpec.reserved.contains("move-left"), "move-left is reserved")
+
+    // Two windows in Columns: moving left window right swaps them cleanly.
+    let colSlots = SnapMath.layoutSlots(columns, windowCount: 2, bounds: bounds, gapX: 10, gapY: 10)
+    let w1 = LayoutWindow(id: 1, frame: colSlots[0], focused: true)
+    let w2 = LayoutWindow(id: 2, frame: colSlots[1], focused: false)
+    let swapped = SnapMath.moveSlot(direction: .right, windows: [w1, w2], bounds: bounds, spec: columns, gapX: 10, gapY: 10)
+    checkSnap(swapped?.swapped == true && swapped?.frames[1] == colSlots[1] && swapped?.frames[2] == colSlots[0],
+              "move right swaps left and right windows in Columns")
+
+    // Already at left edge in Columns: returns nil (clean noop).
+    let atEdge = SnapMath.moveSlot(direction: .left, windows: [w1, w2], bounds: bounds, spec: columns, gapX: 10, gapY: 10)
+    checkSnap(atEdge == nil, "Moving past edge slot returns nil")
+
+    // Main-and-stack with 3 windows: top-right moving down swaps with bottom-right; moving left swaps with main.
+    let mainSlots = SnapMath.layoutSlots(mainLeft, windowCount: 3, bounds: bounds, gapX: 10, gapY: 10)
+    let m1 = LayoutWindow(id: 1, frame: mainSlots[0], focused: false)
+    let m2 = LayoutWindow(id: 2, frame: mainSlots[1], focused: true)
+    let m3 = LayoutWindow(id: 3, frame: mainSlots[2], focused: false)
+    let downSwap = SnapMath.moveSlot(direction: .down, windows: [m1, m2, m3], bounds: bounds, spec: mainLeft, gapX: 10, gapY: 10)
+    checkSnap(downSwap?.swapped == true && downSwap?.frames[2] == mainSlots[2] && downSwap?.frames[3] == mainSlots[1],
+              "move down swaps stacked right windows in Main and stack")
+    let leftSwap = SnapMath.moveSlot(direction: .left, windows: [m1, m2, m3], bounds: bounds, spec: mainLeft, gapX: 10, gapY: 10)
+    checkSnap(leftSwap?.swapped == true && leftSwap?.frames[2] == mainSlots[0] && leftSwap?.frames[1] == mainSlots[1],
+              "move left swaps stacked window into Main slot")
+
+    // Unaligned maximized window snaps into left slot on move-left.
+    let maxWin = LayoutWindow(id: 9, frame: bounds, focused: true)
+    let snappedLeft = SnapMath.moveSlot(direction: .left, windows: [maxWin], bounds: bounds, spec: columns, gapX: 10, gapY: 10)
+    checkSnap(snappedLeft?.swapped == false && snappedLeft?.frames[9] == colSlots[0],
+              "Unaligned maximized window snaps into leftmost slot on move-left")
+
+    // WindowModeController executes moveSlot and Undo restores both swapped frames.
+    let suite = "WorkspaceMenuMoveSlotTests.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suite)!
+    defaults.removePersistentDomain(forName: suite)
+    defer { defaults.removePersistentDomain(forName: suite) }
+
+    let controller = WindowModeController(defaults: defaults, layoutsFile: FileManager.default.temporaryDirectory
+        .appendingPathComponent("move-slot-\(UUID().uuidString).json"))
+    controller.setDefault(.onDemand)
+    controller.setDefaultLayout("columns")
+    let engine = SnapFakeEngine()
+    engine.bounds = bounds
+    engine.windows = [w1, w2]
+    engine.frames = [1: colSlots[0], 2: colSlots[1]]
+    controller.engine = engine
+
+    let result = await controller.handle(command: "arrange", action: "move-right", workspace: "2")
+    checkSnap(result.ok && engine.frames[1] == colSlots[1] && engine.frames[2] == colSlots[0],
+              "Controller handles arrange move-right swap")
+    checkSnap(controller.canUndo("2"), "Swap records Undo step")
+
+    let undone = await controller.trigger(.undoLayout, workspace: "2")
+    checkSnap(undone.ok && engine.frames[1] == colSlots[0] && engine.frames[2] == colSlots[1],
+              "Undo restores both swapped windows")
+
+    // Finder-like min-width-clamped window (580pt in a 365pt 4-column slot) still matches by top-left and swaps cleanly.
+    let fourCols = SnapMath.layoutSlots(columns, windowCount: 4, bounds: bounds, gapX: 10, gapY: 10)
+    let finderFrame = CGRect(x: fourCols[0].minX, y: fourCols[0].minY, width: 580, height: fourCols[0].height)
+    let f1 = LayoutWindow(id: 21, frame: finderFrame, focused: true)
+    let f2 = LayoutWindow(id: 22, frame: fourCols[1], focused: false)
+    let f3 = LayoutWindow(id: 23, frame: fourCols[2], focused: false)
+    let f4 = LayoutWindow(id: 24, frame: fourCols[3], focused: false)
+    let finderSwap = SnapMath.moveSlot(direction: .right, windows: [f1, f2, f3, f4], bounds: bounds, spec: columns, gapX: 10, gapY: 10)
+    checkSnap(finderSwap?.swapped == true && finderSwap?.frames[21] == fourCols[1] && finderSwap?.frames[22] == fourCols[0],
+              "Min-width-clamped window swaps cleanly with neighbor slot")
+
+    // Maximize layout fallback: left/right/up/down snap to halves, and repeating same direction returns nil.
+    let maximize = LayoutSpec.builtIn.first { $0.id == "maximize" }!
+    let freeWin = LayoutWindow(id: 30, frame: CGRect(x: 200, y: 200, width: 600, height: 400), focused: true)
+    let maxUp = SnapMath.moveSlot(direction: .up, windows: [freeWin], bounds: bounds, spec: maximize, gapX: 10, gapY: 10)
+    checkSnap(maxUp?.swapped == false && (maxUp?.frames[30]?.height ?? 0) < bounds.height * 0.55,
+              "Maximize fallback snaps to top half on move-up")
+    if let topHalf = maxUp?.frames[30] {
+        let repeatUp = SnapMath.moveSlot(direction: .up, windows: [LayoutWindow(id: 30, frame: topHalf, focused: true)],
+                                         bounds: bounds, spec: maximize, gapX: 10, gapY: 10)
+        checkSnap(repeatUp == nil, "Repeating move-up when already at top half returns nil")
+    }
+
+    // AppModel mouseSideButtons preference persists across reload and supports instant Undo.
+    let prefSuite = "WorkspaceMenuMousePrefTests.\(UUID().uuidString)"
+    let prefDefaults = UserDefaults(suiteName: prefSuite)!
+    prefDefaults.removePersistentDomain(forName: prefSuite)
+    defer { prefDefaults.removePersistentDomain(forName: prefSuite) }
+    let feedback = FeedbackCenter()
+    feedback.surface = { .window }
+    let model = AppModel(config: ConfigService(), health: HealthModel(), feedback: feedback, defaults: prefDefaults)
+    checkSnap(model.mouseSideButtons == .workspaces, "Default mouseSideButtons mode is .workspaces")
+    model.setMouseSideButtons(.forwardOnly)
+    checkSnap(model.mouseSideButtons == .forwardOnly, "setMouseSideButtons updates mode")
+    let reloadedModel = AppModel(config: ConfigService(), health: HealthModel(), feedback: FeedbackCenter(), defaults: prefDefaults)
+    checkSnap(reloadedModel.mouseSideButtons == .forwardOnly, "mouseSideButtons persists in UserDefaults")
+    checkSnap(model.feedback.performUndo() && model.mouseSideButtons == .workspaces, "Undo restores previous mouseSideButtons mode")
 }

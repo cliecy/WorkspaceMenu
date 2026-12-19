@@ -72,6 +72,7 @@ struct SetupCard: View {
                     Text(model.engine.title).dsCaption()
                     TextLink(L.changeEllipsis) { model.perform(.showWindow(.general)) }
                     Spacer(minLength: DS.Space.m)
+                    DSButton(Page.guide.title, kind: .plain) { model.perform(.showWindow(.guide)) }
                     DSButton(L.done, kind: progress.complete ? .primary : .secondary) {
                         withDSAnimation(DS.Motion.reveal) { model.setOnboarded(true) }
                     }

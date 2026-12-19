@@ -37,6 +37,9 @@ public enum WorkspaceMenuWindowMode: String, Sendable, CaseIterable {
 /// Arrangeable floating windows already seen in each on-demand workspace, so startup and mode switches do
 /// not rearrange existing windows while newly opened or moved-in windows can auto-snap to the layout.
 @MainActor private var knownOnDemandWindows: [String: Set<OpaqueWindowId>] = [:]
+/// Pre-fullscreen frames for floating windows toggled with `fullscreen` (e.g. Option+F), so pressing
+/// fullscreen a second time restores the window cleanly without triggering on-demand auto-snap.
+@MainActor private var floatingFullscreenRestoreFrames: [OpaqueWindowId: CGRect] = [:]
 
 /// Called when a visible on-demand workspace gains a new arrangeable window. Installed by the host.
 @MainActor public var workspaceMenuOnDemandWindowAdded: (@MainActor (_ workspace: String) -> Void)? = nil
@@ -119,6 +122,7 @@ enum NewWindowOrigin {
     modeFloatedWindows = modeFloatedWindows.filter(keep)
     dialogWindows = dialogWindows.filter(keep)
     pinnedWindows = pinnedWindows.filter(keep)
+    floatingFullscreenRestoreFrames = floatingFullscreenRestoreFrames.filter { keep($0.key) }
 
     let activeOnDemand = Set(Workspace.all.filter { $0.windowMode == .onDemand }.map(\.name))
     knownOnDemandWindows = knownOnDemandWindows.filter { activeOnDemand.contains($0.key) }
@@ -138,20 +142,33 @@ enum NewWindowOrigin {
             // Rebinding marks each window most recent. Keep the user's focus memory.
             if !tiled.isEmpty { mru?.markAsMostRecentChild() }
             if workspace.windowMode == .onDemand {
-                let current = Set(workspace.floatingWindows.compactMap { window -> OpaqueWindowId? in
+                // Keep tracking windows that temporarily leave the visible floating set (hidden in corner on
+                // workspace switch, macOS native fullscreen, or minimized) so returning to the workspace or
+                // exiting fullscreen never falsely re-triggers auto-snap.
+                let presentInWorkspace = Set(workspace.allLeafWindowsRecursive.map(\.windowId))
+                let arrangeableVisible = Set(workspace.floatingWindows.compactMap { window -> OpaqueWindowId? in
                     guard window.isFloating, !window.isFullscreen,
                           !dialogWindows.contains(window.windowId), !pinnedWindows.contains(window.windowId),
                           !((window as? MacWindow)?.isHiddenInCorner ?? false) else { return nil }
                     return window.windowId
                 })
                 if let previous = knownOnDemandWindows[workspace.name] {
-                    knownOnDemandWindows[workspace.name] = current
-                    if workspace.isVisible, !current.subtracting(previous).isEmpty {
+                    let retained = previous.intersection(presentInWorkspace)
+                    let added = arrangeableVisible.subtracting(retained)
+                    knownOnDemandWindows[workspace.name] = retained.union(arrangeableVisible)
+                    if workspace.isVisible, !added.isEmpty {
                         workspaceMenuOnDemandWindowAdded?(workspace.name)
                     }
                 } else {
-                    // First observation after startup or mode switch: seed without moving existing windows.
-                    knownOnDemandWindows[workspace.name] = current
+                    // First observation after startup or mode switch: seed all eligible windows on this
+                    // workspace (including ones hidden in a corner on inactive workspaces) so switching to
+                    // the workspace later does not rearrange existing windows.
+                    let seeded = Set(workspace.floatingWindows.compactMap { window -> OpaqueWindowId? in
+                        guard !dialogWindows.contains(window.windowId),
+                              !pinnedWindows.contains(window.windowId) else { return nil }
+                        return window.windowId
+                    })
+                    knownOnDemandWindows[workspace.name] = seeded
                 }
             }
             continue
@@ -305,6 +322,7 @@ public func workspaceMenuSetFrames(_ frames: [UInt64: CGRect], workspace name: S
         guard let frame = frames[window.windowId.rawId], !window.isHiddenInCorner else { continue }
         window.setAxFrame(Point(x: frame.minX, y: frame.minY), CGSize(width: frame.width, height: frame.height))
         window.lastFloatingSize = frame.size
+        floatingFullscreenRestoreFrames.removeValue(forKey: window.windowId)
         moved += 1
     }
     return moved
@@ -402,4 +420,221 @@ public enum WorkspaceMenuFocusedWindowState: Sendable {
 /// Used on quit, where the tree may be inconsistent and parents must not be read.
 @MainActor func keepsGeometryOnQuit(_ id: OpaqueWindowId) -> Bool {
     modeFloatedWindows.contains(id) || pinnedWindows.contains(id)
+}
+
+// MARK: - Mode-aware floating window helpers
+
+enum FloatingFullscreenOutcome: Equatable {
+    case maximized
+    case restored
+    case noop(Bool)
+}
+
+/// Toggles maximize/restore on a floating window (used by `fullscreen` in Arrange-by-layout, Manual, and
+/// floating windows in Auto-tile). Saves the pre-fullscreen frame and never flips `window.isFullscreen`,
+/// so on-demand `autoSnap` never fights the user's maximize request and pressing fullscreen again restores.
+@MainActor func workspaceMenuToggleFloatingFullscreen(
+    window: Window,
+    workspace: Workspace,
+    noOuterGaps: Bool,
+    toggle: ToggleEnum,
+) async -> FloatingFullscreenOutcome {
+    let monitor = workspace.workspaceMonitorInfo
+    let target = noOuterGaps ? monitor.visibleRect : monitor.visibleRectPaddedByOuterGaps
+    let targetFrame = CGRect(x: target.topLeftX, y: target.topLeftY, width: target.width, height: target.height)
+    let currentRect = try? await window.getAxRect(.nonCancellable)
+
+    func approximatelyMatches(_ rect: Rect, _ expected: CGRect) -> Bool {
+        // Apps with character-cell or aspect-ratio size increments can sit slightly smaller than target.
+        abs(rect.topLeftX - expected.minX) <= 24
+            && abs(rect.topLeftY - expected.minY) <= 24
+            && abs(rect.width - expected.width) <= 48
+            && abs(rect.height - expected.height) <= 48
+    }
+
+    let alreadyFull = currentRect.map { approximatelyMatches($0, targetFrame) } ?? false
+    let hasRestoreFrame = floatingFullscreenRestoreFrames[window.windowId] != nil
+    let currentlyMaximized: Bool = if hasRestoreFrame {
+        // If the user manually dragged or resized the window away, treat it as no longer maximized so
+        // pressing fullscreen maximizes from its new spot rather than jumping back to a stale frame.
+        currentRect.map { approximatelyMatches($0, targetFrame) } ?? true
+    } else {
+        // A window already filling the workspace (e.g. Maximize all, 1-window Columns, or top-edge snap)
+        // is already maximized, so toggling fullscreen should un-maximize cleanly instead of looping no-op.
+        alreadyFull
+    }
+
+    let wantMaximize: Bool = switch toggle {
+        case .on: true
+        case .off: false
+        case .toggle: !currentlyMaximized
+    }
+
+    if wantMaximize == currentlyMaximized {
+        return .noop(wantMaximize)
+    }
+
+    if wantMaximize {
+        if let rect = currentRect, !approximatelyMatches(rect, targetFrame) {
+            floatingFullscreenRestoreFrames[window.windowId] = CGRect(
+                x: rect.topLeftX, y: rect.topLeftY, width: rect.width, height: rect.height,
+            )
+        } else if !hasRestoreFrame, let size = window.lastFloatingSize,
+                  abs(size.width - targetFrame.width) > 48 || abs(size.height - targetFrame.height) > 48
+        {
+            let x = targetFrame.minX + max(0, (targetFrame.width - size.width) / 2)
+            let y = targetFrame.minY + max(0, (targetFrame.height - size.height) / 2)
+            floatingFullscreenRestoreFrames[window.windowId] = CGRect(x: x.rounded(), y: y.rounded(), width: size.width, height: size.height)
+        }
+        window.isFullscreen = false
+        window.setAxFrame(target.topLeftCorner, target.size)
+        window.lastFloatingSize = target.size
+        window.markAsMostRecentChild()
+        return .maximized
+    } else {
+        let saved = floatingFullscreenRestoreFrames.removeValue(forKey: window.windowId)
+        window.isFullscreen = false
+        let monitorRect = CGRect(
+            x: monitor.visibleRect.topLeftX,
+            y: monitor.visibleRect.topLeftY,
+            width: monitor.visibleRect.width,
+            height: monitor.visibleRect.height,
+        )
+        let restore: CGRect
+        if let saved, monitorRect.intersects(saved),
+           abs(saved.width - targetFrame.width) > 48 || abs(saved.height - targetFrame.height) > 48
+        {
+            restore = saved
+        } else {
+            // Fallback un-maximize frame when window started full-screen or moved to another display.
+            let w = max(min(CGFloat(240), targetFrame.width), (targetFrame.width * 0.76).rounded())
+            let h = max(min(CGFloat(180), targetFrame.height), (targetFrame.height * 0.82).rounded())
+            let x = (targetFrame.minX + (targetFrame.width - w) / 2).rounded()
+            let y = (targetFrame.minY + (targetFrame.height - h) / 2).rounded()
+            restore = CGRect(x: x, y: y, width: w, height: h)
+        }
+        window.setAxFrame(Point(x: restore.minX, y: restore.minY), restore.size)
+        window.lastFloatingSize = restore.size
+        window.markAsMostRecentChild()
+        return .restored
+    }
+}
+
+/// Resizes a floating window directly inside its monitor's padded visible rect.
+/// Smart resizing follows the window's free axis (height when nearly full-width, otherwise width).
+@MainActor func workspaceMenuResizeFloatingWindow(
+    _ window: Window,
+    workspace: Workspace,
+    dimension: ResizeCmdArgs.Dimension,
+    units: ResizeCmdArgs.Units,
+) async -> Bool {
+    guard let rect = try? await window.getAxRect(.nonCancellable) else { return false }
+    let bounds = workspace.workspaceMonitorInfo.visibleRectPaddedByOuterGaps
+    guard bounds.width > 0, bounds.height > 0 else { return false }
+
+    let nearlyFullWidth = rect.width >= bounds.width - 24 && rect.height < bounds.height - 24
+    let resizeHeight: Bool = switch dimension {
+        case .width: false
+        case .height: true
+        case .smart: nearlyFullWidth
+        case .smartOpposite: !nearlyFullWidth
+    }
+
+    let minWidth = min(CGFloat(240), bounds.width)
+    let minHeight = min(CGFloat(180), bounds.height)
+    let currentSize = resizeHeight ? rect.height : rect.width
+    let targetSize: CGFloat = switch units {
+        case .set(let value): CGFloat(value)
+        case .add(let value): currentSize + CGFloat(value)
+        case .subtract(let value): currentSize - CGFloat(value)
+    }
+
+    let newWidth = resizeHeight ? rect.width : min(max(targetSize, minWidth), bounds.width)
+    let newHeight = resizeHeight ? min(max(targetSize, minHeight), bounds.height) : rect.height
+    var newX = rect.topLeftX - (newWidth - rect.width) / 2
+    var newY = rect.topLeftY - (newHeight - rect.height) / 2
+    newX = min(max(newX, bounds.minX), max(bounds.minX, bounds.maxX - newWidth))
+    newY = min(max(newY, bounds.minY), max(bounds.minY, bounds.maxY - newHeight))
+
+    let finalSize = CGSize(width: newWidth.rounded(), height: newHeight.rounded())
+    window.setAxFrame(Point(x: newX.rounded(), y: newY.rounded()), finalSize)
+    window.lastFloatingSize = finalSize
+    floatingFullscreenRestoreFrames.removeValue(forKey: window.windowId)
+    return true
+}
+
+/// True 2D spatial focus across visible floating windows in a workspace (works cleanly in Grid,
+/// Main-and-stack, Rows, Columns, and Manual workspaces where 1D root projection fails for up/down).
+@MainActor func workspaceMenuSpatialFocusFloating(
+    workspace: Workspace,
+    focused: Window?,
+    direction: CardinalDirection,
+    wrapAroundWorkspace: Bool,
+) async -> Window? {
+    var items: [(window: Window, rect: Rect)] = []
+    for window in workspace.floatingWindows {
+        guard window.lifeStatus.isInhabited, !((window as? MacWindow)?.isHiddenInCorner ?? false) else { continue }
+        guard let rect = try? await window.getAxRect(.nonCancellable) else { continue }
+        items.append((window, rect))
+    }
+    guard !items.isEmpty else { return nil }
+    guard let focused, let current = items.first(where: { $0.window == focused }) else {
+        return items.first?.window
+    }
+
+    let origin = current.rect.center
+    var overlapping: [(window: Window, score: CGFloat)] = []
+    var anyInDirection: [(window: Window, score: CGFloat)] = []
+
+    for item in items where item.window != focused {
+        let center = item.rect.center
+        let primary: CGFloat
+        let cross: CGFloat
+        let perpOverlap: Bool
+        switch direction {
+            case .left:
+                primary = origin.x - center.x
+                cross = abs(center.y - origin.y)
+                perpOverlap = min(current.rect.maxY, item.rect.maxY) > max(current.rect.minY, item.rect.minY)
+            case .right:
+                primary = center.x - origin.x
+                cross = abs(center.y - origin.y)
+                perpOverlap = min(current.rect.maxY, item.rect.maxY) > max(current.rect.minY, item.rect.minY)
+            case .up:
+                primary = origin.y - center.y
+                cross = abs(center.x - origin.x)
+                perpOverlap = min(current.rect.maxX, item.rect.maxX) > max(current.rect.minX, item.rect.minX)
+            case .down:
+                primary = center.y - origin.y
+                cross = abs(center.x - origin.x)
+                perpOverlap = min(current.rect.maxX, item.rect.maxX) > max(current.rect.minX, item.rect.minX)
+        }
+        guard primary > 1 else { continue }
+        let score = primary + 2.5 * cross
+        anyInDirection.append((item.window, score))
+        if perpOverlap { overlapping.append((item.window, score)) }
+    }
+
+    if let best = (overlapping.isEmpty ? anyInDirection : overlapping).min(by: { $0.score < $1.score }) {
+        return best.window
+    }
+
+    // Co-located / stacked windows (e.g. Maximize all): cycle deterministically instead of deadlocking focus.
+    let colocated = items
+        .filter { hypot($0.rect.center.x - origin.x, $0.rect.center.y - origin.y) <= 8 }
+        .sorted { $0.window.windowId.rawId < $1.window.windowId.rawId }
+    if colocated.count > 1, let idx = colocated.firstIndex(where: { $0.window == focused }) {
+        let step = (direction == .right || direction == .down) ? 1 : -1
+        let nextIdx = (idx + step + colocated.count) % colocated.count
+        return colocated[nextIdx].window
+    }
+
+    guard wrapAroundWorkspace, items.count > 1 else { return nil }
+    let others = items.filter { $0.window != focused }
+    switch direction {
+        case .left: return others.max(by: { $0.rect.center.x < $1.rect.center.x })?.window
+        case .right: return others.min(by: { $0.rect.center.x < $1.rect.center.x })?.window
+        case .up: return others.max(by: { $0.rect.center.y < $1.rect.center.y })?.window
+        case .down: return others.min(by: { $0.rect.center.y < $1.rect.center.y })?.window
+    }
 }

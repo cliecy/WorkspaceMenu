@@ -9,24 +9,27 @@ struct ShortcutsPage: View, SettingsPageInfo {
     static var title: String { Page.shortcuts.title }
     static var symbol: String { Page.shortcuts.symbol }
     static var searchKeywords: [String] {
-        ["shortcut", "hotkey", "key", "keyboard", "binding", "record", "快捷键", "按键", "键盘", "绑定", "录制"]
+        ["shortcut", "hotkey", "key", "keyboard", "binding", "record", "mouse", "side button",
+         "快捷键", "按键", "键盘", "绑定", "录制", "鼠标", "侧键"]
     }
 
-    static let behaviourActions: [ModeAction] = [
-        .toggleAutomaticOnDemand, .cycleMode, .setMode(.automatic), .setMode(.onDemand), .setMode(.native),
+    static let coreActions: [ModeAction] = [
+        .toggleAutomaticOnDemand, .nextLayout, .previousLayout, .applyLayout(nil), .undoLayout, .toggleFloating,
     ]
-    static let layoutActions: [ModeAction] = [.previousLayout, .nextLayout, .applyLayout(nil), .undoLayout]
+    static let extraModeActions: [ModeAction] = [
+        .cycleMode, .setMode(.automatic), .setMode(.onDemand), .setMode(.native),
+    ]
 
     var body: some View {
         SettingsPageScroll { proxy in
             Color.clear.frame(height: 0)
                 .onAppear { scroll(proxy) }
                 .onChange(of: model.recordingKey) { _, _ in scroll(proxy) }
+            conflictBanner
             workspacesCard
             if model.integrated {
-                group(L.windowBehaviour, Self.behaviourActions)
-                layoutGroup
-                group(tr("Windows", "窗口"), [.toggleFloating])
+                quickArrangeCard
+                modeAdaptationCard
             } else {
                 DSBanner(status: .info,
                          title: tr("Window behaviour and layout shortcuts need built-in tiling.", "窗口行为和布局快捷键需要内置平铺。"),
@@ -34,6 +37,7 @@ struct ShortcutsPage: View, SettingsPageInfo {
                                      "工作区快捷键和面板快捷键在使用独立 AeroSpace 应用时仍可使用。"),
                          primary: (L.switchEllipsis, { model.perform(.showWindow(.general)) }))
             }
+            mouseSideButtonsCard
             DSCard(header: "WorkspaceMenu") {
                 row(tr("Open the panel", "打开面板"), key: "panel")
             }
@@ -56,28 +60,242 @@ struct ShortcutsPage: View, SettingsPageInfo {
         .id(key)
     }
 
-    private func group(_ title: String, _ actions: [ModeAction]) -> some View {
-        DSCard(header: title, badge: .app) {
+    private var quickArrangeCard: some View {
+        DSCard(header: tr("Quick arrange & window behaviour", "快速排列与窗口行为"), badge: .app) {
+            DSButton(tr("Restore defaults", "恢复默认")) { model.restoreDefaultLayoutShortcuts() }
+                .help(tr("Fills defaults only for actions not already covered by aerospace.toml (⌃⌥M, ⌃⌥\\, ⌃⌥Z — and ⌃⌥[/⌃⌥] only if your config has no layout keys).",
+                         "仅给 aerospace.toml 未覆盖的操作补齐默认键（⌃⌥M、⌃⌥\\、⌃⌥Z；若配置里没有布局键才补 ⌃⌥[/⌃⌥]），避免两套快捷键重复。"))
+        } content: {
             VStack(alignment: .leading, spacing: DS.Space.xs) {
-                ForEach(actions, id: \.key) { action in row(action.title, key: action.key) }
+                Text(tr("Actions already bound in aerospace.toml reuse those keys directly — one key per action, no duplicate set.",
+                        "凡是 aerospace.toml 已绑定的平铺键会直接复用，每个操作只保留唯一一套快捷键。"))
+                    .dsCaption().fixedSize(horizontal: false, vertical: true)
+                    .padding(.bottom, DS.Space.xs)
+                ForEach(Self.coreActions, id: \.key) { action in
+                    modeActionRow(action)
+                }
+                Disclosure(id: "shortcuts.moreModes",
+                           title: tr("Direct mode shortcuts", "更多模式快捷键")) {
+                    VStack(alignment: .leading, spacing: DS.Space.xs) {
+                        ForEach(Self.extraModeActions, id: \.key) { action in
+                            modeActionRow(action)
+                        }
+                    }
+                    .padding(.top, DS.Space.xs)
+                }
+                .padding(.top, DS.Space.xs)
             }
         }
     }
 
-    private var layoutGroup: some View {
-        DSCard(header: L.layout, badge: .app) {
-            DSButton(tr("Restore defaults", "恢复默认")) { model.restoreDefaultLayoutShortcuts() }
-                .help(tr("Sets default shortcuts for layouts and mode toggle (⌃⌥[, ⌃⌥], ⌃⌥\\, ⌃⌥Z, ⌃⌥M) where free.",
-                         "恢复布局与模式切换的默认快捷键（⌃⌥[、⌃⌥]、⌃⌥\\、⌃⌥Z、⌃⌥M），自动避开配置文件已占用按键。"))
-        } content: {
-            VStack(alignment: .leading, spacing: DS.Space.xs) {
-                ForEach(Self.layoutActions, id: \.key) { action in row(action.title, key: action.key) }
-                Text(tr("Your config's tiling layout keys (such as layout tiles/horizontal and layout floating tiling) also cycle layouts and toggle window arrangement in Arrange by layout.",
-                        "配置文件中的平铺布局键（如 layout tiles/horizontal 与 layout floating tiling）在按布局排列工作区中也会直接切换布局和排除窗口。"))
-                    .dsCaption().fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, DS.Space.xs)
+    /// Shows an action's single active shortcut: its `aerospace.toml` key read-only when already covered
+    /// there (matching how Workspaces works), or the recorder otherwise.
+    private func modeActionRow(_ action: ModeAction) -> some View {
+        let fromConfig = ConfigActionMap.rawKeys(for: action, in: model.config.config.bindings)
+        return HStack(alignment: .top, spacing: DS.Space.l) {
+            Text(action.title).dsBody().frame(minHeight: 22)
+            Spacer(minLength: DS.Space.m)
+            if !fromConfig.isEmpty, model.hotkeys.shortcuts[action.key] == nil, model.recordingKey != action.key {
+                VStack(alignment: .trailing, spacing: DS.Space.xxs) {
+                    HStack(spacing: DS.Space.xs) {
+                        ForEach(fromConfig, id: \.self) { binding in
+                            KeyHint(Shortcut(aerospace: binding)?.display ?? binding).help(binding)
+                        }
+                        Text(tr("From config file", "来自配置文件")).dsCaption().lineLimit(1)
+                    }
+                    .frame(minHeight: 22)
+                    Button(tr("Edit in config file…", "在配置文件中编辑…")) { model.perform(.openConfigFile) }
+                        .buttonStyle(.plain).font(DS.Font.caption).foregroundStyle(DS.textMuted)
+                }
+                .accessibilityElement(children: .combine)
+            } else {
+                KeyRecorder(model: model, key: action.key)
             }
         }
+        .frame(minHeight: DS.Height.row)
+        .id(action.key)
+    }
+
+    // MARK: Mouse side buttons
+
+    private var mouseSideButtonsCard: some View {
+        DSCard(header: tr("Mouse side buttons", "鼠标侧键"), badge: .app) {
+            VStack(alignment: .leading, spacing: DS.Space.m) {
+                DSSegmented(
+                    selection: Binding(get: { model.mouseSideButtons }, set: { model.setMouseSideButtons($0) }),
+                    options: MouseSideButtonsMode.allCases.map { ($0, $0.title, $0.symbol) }
+                )
+                .frame(maxWidth: 440)
+                Text(model.mouseSideButtons.summary).dsCaption().fixedSize(horizontal: false, vertical: true)
+                Text(tr("Built-in — works with any 5-button mouse with no third-party tools or helper scripts.",
+                        "内置支持 — 任意带侧键鼠标即插即用，无需安装第三方软件或外部脚本。"))
+                    .dsCaption().fixedSize(horizontal: false, vertical: true)
+                if model.mouseSideButtons != .off && !model.axTrusted {
+                    DSBanner(
+                        status: .warn,
+                        title: tr("Allow Accessibility so WorkspaceMenu can listen for mouse side buttons.",
+                                  "请先授予辅助功能权限，WorkspaceMenu 才能监听鼠标侧键。"),
+                        primary: (L.openAccessibilitySettings, { model.perform(.openAccessibilitySettings) })
+                    )
+                }
+            }
+        }
+    }
+
+    // MARK: Conflict banner & mode adaptation
+
+    @ViewBuilder
+    private var conflictBanner: some View {
+        let conflicts = model.hotkeys.conflicts
+        let failed = model.hotkeys.failed.subtracting(conflicts)
+        if !conflicts.isEmpty || !failed.isEmpty {
+            let names = (conflicts.union(failed)).sorted().map(ShortcutTitles.title(for:)).joined(separator: tr(", ", "、"))
+            let title = !conflicts.isEmpty
+                ? tr("Some WorkspaceMenu shortcuts are already used in your config file.",
+                     "部分 WorkspaceMenu 快捷键已被你的配置文件占用。")
+                : tr("Some shortcuts could not be registered because macOS or another app uses them.",
+                     "部分快捷键已被系统或其他应用占用，未能生效。")
+            DSBanner(status: .warn,
+                     title: title,
+                     caption: tr("Affected: \(names). Your config file always keeps priority; record another key below or edit your config.",
+                                 "受影响项：\(names)。配置文件绑定始终优先，你可以在下方改录其他按键或编辑配置文件。"),
+                     primary: (tr("Open config file…", "打开配置文件…"), { model.perform(.openConfigFile) }))
+        }
+    }
+
+    private var modeAdaptationCard: some View {
+        let rows = Self.modeAdaptationRows(
+            bindings: model.config.config.bindings,
+            appShortcuts: model.hotkeys.shortcuts
+        )
+        return DSCard(header: tr("Same keys, adapted to each window behaviour", "同一套快捷键，自动适配三种窗口行为"), badge: .config) {
+            VStack(alignment: .leading, spacing: DS.Space.s) {
+                Text(tr("Your aerospace.toml shortcuts automatically adapt to the current workspace's behaviour — no duplicate muscle memory and no fighting between modes.",
+                        "你的 aerospace.toml 快捷键会自动适配当前工作区的窗口行为，无需记忆两套按键，也不会在不同模式间互相打架。"))
+                    .dsCaption().fixedSize(horizontal: false, vertical: true)
+                DSDivider()
+                HStack(alignment: .firstTextBaseline, spacing: DS.Space.m) {
+                    Text(tr("Your keys", "你的按键")).dsSection().frame(width: 112, alignment: .leading)
+                    Text(WindowMode.automatic.shortTitle).dsSection().frame(maxWidth: .infinity, alignment: .leading)
+                    Text(WindowMode.onDemand.shortTitle).dsSection().frame(maxWidth: .infinity, alignment: .leading)
+                    Text(WindowMode.native.shortTitle).dsSection().frame(maxWidth: .infinity, alignment: .leading)
+                }
+                ForEach(rows) { item in
+                    DSDivider()
+                    HStack(alignment: .top, spacing: DS.Space.m) {
+                        VStack(alignment: .leading, spacing: DS.Space.xxs) {
+                            Text(item.action).font(DS.Font.bodyStrong).foregroundStyle(DS.text)
+                            if item.keys.isEmpty {
+                                Text(tr("Not bound", "未绑定")).dsCaption()
+                            } else {
+                                HStack(spacing: DS.Space.xxs) {
+                                    ForEach(item.keys.prefix(4), id: \.self) { key in
+                                        KeyHint(key)
+                                    }
+                                }
+                            }
+                        }
+                        .frame(width: 112, alignment: .leading)
+                        Text(item.automatic).dsCaption().fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Text(item.onDemand).dsCaption().fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Text(item.native).dsCaption().fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .padding(.vertical, DS.Space.xxs)
+                }
+            }
+        }
+    }
+
+    struct ModeAdaptationRow: Identifiable, Equatable {
+        let id: String
+        let action: String
+        let keys: [String]
+        let automatic: String
+        let onDemand: String
+        let native: String
+    }
+
+    /// Maps the user's live `aerospace.toml` bindings (plus app fallbacks where config doesn't bind one)
+    /// onto the 8 mode-aware actions so every row shows the exact single key active in WorkspaceMenu.
+    static func modeAdaptationRows(
+        bindings: [String: [String]],
+        appShortcuts: [String: Shortcut] = [:]
+    ) -> [ModeAdaptationRow] {
+        func keys(matching predicate: ([String]) -> Bool) -> [String] {
+            bindings
+                .filter { _, commands in commands.contains { predicate(BindingText.tokens($0)) } }
+                .keys.sorted()
+                .map { Shortcut(aerospace: $0)?.display ?? $0 }
+        }
+        return [
+            ModeAdaptationRow(
+                id: "fullscreen",
+                action: tr("Maximize / Fullscreen", "最大化 / 全屏"),
+                keys: keys { $0.first == "fullscreen" },
+                automatic: tr("Fill screen & restore tile", "铺满屏幕 / 恢复平铺"),
+                onDemand: tr("Maximize & restore (auto-snap won't pull it back)", "最大化 / 恢复原位（不会被自动吸附拉回）"),
+                native: tr("Maximize & restore window", "最大化 / 恢复原位")
+            ),
+            ModeAdaptationRow(
+                id: "focus",
+                action: tr("Focus direction", "方向聚焦"),
+                keys: keys { $0.first == "focus" && $0.contains { ["left", "right", "up", "down"].contains($0) } },
+                automatic: tr("Focus adjacent tile", "聚焦相邻平铺窗口"),
+                onDemand: tr("2D spatial focus across slots", "按屏幕 2D 位置聚焦上下左右窗口"),
+                native: tr("2D spatial focus across windows", "按屏幕 2D 位置聚焦上下左右窗口")
+            ),
+            ModeAdaptationRow(
+                id: "move",
+                action: tr("Move / Swap", "移动 / 交换"),
+                keys: keys { $0.first == "move" || $0.first == "swap" },
+                automatic: tr("Move or swap in tiling tree", "在平铺树中移动或交换"),
+                onDemand: tr("Move or swap layout slot (undoable)", "移到或交换相邻布局槽位（可撤销）"),
+                native: tr("Drag freely with mouse", "鼠标自由拖动")
+            ),
+            ModeAdaptationRow(
+                id: "resize",
+                action: tr("Resize", "调整大小"),
+                keys: keys { $0.first == "resize" },
+                automatic: tr("Resize tile share", "调整平铺比例"),
+                onDemand: tr("Resize focused window directly", "直接缩放当前窗口尺寸"),
+                native: tr("Resize focused window directly", "直接缩放当前窗口尺寸")
+            ),
+            ModeAdaptationRow(
+                id: "next-layout",
+                action: tr("Next layout", "下一个布局"),
+                keys: ConfigActionMap.effectiveKeys(for: .nextLayout, appShortcuts: appShortcuts, configBindings: bindings),
+                automatic: tr("Switch tiling / focus layout", "切换平铺 / 叠放布局"),
+                onDemand: tr("Next arrangement layout", "切换到下一个预设布局"),
+                native: tr("No auto-layout", "不参与自动排列")
+            ),
+            ModeAdaptationRow(
+                id: "prev-layout",
+                action: tr("Previous layout", "上一个布局"),
+                keys: ConfigActionMap.effectiveKeys(for: .previousLayout, appShortcuts: appShortcuts, configBindings: bindings),
+                automatic: tr("Switch horizontal / vertical", "切换水平 / 垂直方向"),
+                onDemand: tr("Previous arrangement layout", "切换到上一个预设布局"),
+                native: tr("No auto-layout", "不参与自动排列")
+            ),
+            ModeAdaptationRow(
+                id: "toggle-float",
+                action: tr("Float / Exclude", "浮动 / 排除"),
+                keys: ConfigActionMap.effectiveKeys(for: .toggleFloating, appShortcuts: appShortcuts, configBindings: bindings),
+                automatic: tr("Toggle floating vs tiled", "切换浮动 / 平铺"),
+                onDemand: tr("Exclude / include in layouts", "排除出布局 / 重新参与布局"),
+                native: tr("All windows already float", "窗口本就全部自由浮动")
+            ),
+            ModeAdaptationRow(
+                id: "reset",
+                action: tr("Reset / Arrange now", "重置 / 立即重排"),
+                keys: ConfigActionMap.effectiveKeys(for: .applyLayout(nil), appShortcuts: appShortcuts, configBindings: bindings),
+                automatic: tr("Flatten tree or equalize sizes", "展平平铺树或均分尺寸"),
+                onDemand: tr("Re-apply workspace layout now", "立即按工作区布局重新对齐"),
+                native: tr("No auto-layout", "不参与自动排列")
+            ),
+        ]
     }
 
     // MARK: Workspaces
@@ -274,28 +492,7 @@ enum BindingText {
     }
 
     /// Words of a command, keeping quoted names such as "my desk" together and without their quotes.
-    static func tokens(_ command: String) -> [String] {
-        var words: [String] = []
-        var word = ""
-        var quote: Character?
-        var started = false
-        for character in command {
-            if let open = quote {
-                if character == open { quote = nil } else { word.append(character) }
-            } else if character == "\"" || character == "'" {
-                quote = character
-                started = true
-            } else if character.isWhitespace {
-                if started || !word.isEmpty { words.append(word) }
-                word = ""
-                started = false
-            } else {
-                word.append(character)
-            }
-        }
-        if started || !word.isEmpty { words.append(word) }
-        return words
-    }
+    static func tokens(_ command: String) -> [String] { ConfigActionMap.tokens(command) }
 
     /// The commands WorkspaceMenu adds to the command-line tool, with what they do.
     static var terminalCommands: [(command: String, title: String)] {
@@ -309,6 +506,7 @@ enum BindingText {
          ("arrange prev", ModeAction.previousLayout.title),
          ("arrange undo", ModeAction.undoLayout.title),
          ("arrange apply", ModeAction.applyLayout(nil).title),
+         ("arrange move-left|right|up|down", tr("Move or swap focused window across layout slots", "沿方向移动或交换当前窗口的布局槽位")),
          ("arrange <layout-id>", tr("Arrange with that layout", "按该布局排列"))]
     }
 }

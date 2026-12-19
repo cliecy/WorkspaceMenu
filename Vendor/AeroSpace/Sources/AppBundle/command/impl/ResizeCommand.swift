@@ -5,7 +5,7 @@ struct ResizeCommand: Command {
     let args: ResizeCmdArgs
     /*conforms*/ let shouldResetClosedWindowsCache = true
 
-    func run(_ env: CmdEnv, _ io: CmdIo) -> BinaryExitCode {
+    func run(_ env: CmdEnv, _ io: CmdIo) async -> BinaryExitCode {
         guard let target = args.resolveTargetOrReportError(env, io) else { return .fail }
 
         let candidates = target.windowOrNil?.parentsWithSelf
@@ -41,6 +41,17 @@ struct ResizeCommand: Command {
                 parent = node?.parent as? TilingContainer
         }
         guard let parent else {
+            // WorkspaceMenu: allow resizing floating windows directly across Auto-tile, Arrange-by-layout,
+            // and Manual workspaces instead of rejecting resize bindings.
+            if let window = target.windowOrNil, window.isFloating {
+                let ok = await workspaceMenuResizeFloatingWindow(
+                    window,
+                    workspace: target.workspace,
+                    dimension: args.dimension.val,
+                    units: args.units.val,
+                )
+                return ok ? .succ : .fail(io.err("Can't resize floating window"))
+            }
             return .fail(io.err("resize command doesn't support floating windows yet https://github.com/nikitabobko/AeroSpace/issues/9"))
         }
         guard let orientation else { return .fail }

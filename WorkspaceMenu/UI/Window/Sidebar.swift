@@ -17,6 +17,7 @@ enum SidebarSearch {
             (.shortcuts, ShortcutsPage.title, ShortcutsPage.searchKeywords),
             (.health, HealthPage.title, HealthPage.searchKeywords),
             (.advanced, AdvancedPage.title, AdvancedPage.searchKeywords),
+            (.guide, GuidePage.title, GuidePage.searchKeywords),
         ]
     }
 
@@ -26,6 +27,7 @@ enum SidebarSearch {
         .displays: ["monitor", "display", "显示器"],
         .shortcuts: ["shortcut", "hotkey", "key", "快捷键"],
         .rules: ["float", "tile", "rule", "window", "title", "PiP", "浮动", "平铺", "规则", "画中画"],
+        .guide: ["guide", "help", "manual", "tips", "snap", "指南", "帮助", "手册", "教程", "吸附"],
     ]
 
     /// True when every word of the query appears in the title or a keyword (case- and width-insensitive).
@@ -151,7 +153,7 @@ struct SidebarView: View {
             } action: {
                 navigate(page)
             }
-            .help(page.title + (page == .general ? " (⌘,)" : ""))
+            .help(page.title + (page == .general ? " (⌘,)" : page == .guide ? " (⌘/)" : ""))
         }
     }
 

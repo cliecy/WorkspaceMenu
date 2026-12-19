@@ -131,6 +131,7 @@ struct StatusBarView: View {
                 .keyboardShortcut("r", modifiers: .command)
             Button(L.openConfigFile) { model.perform(.openConfigFile) }
             Button(L.showConfigInFinder) { model.perform(.revealConfigFile) }
+            Button(tr("Quick guide & shortcuts…", "使用指南与快捷键…")) { model.perform(.showWindow(.guide)) }
             Button(L.shortcutsEllipsis) { model.perform(.showWindow(.shortcuts)) }
             Divider()
             Button(L.aboutWorkspaceMenu) { model.perform(.showWindow(.general)) }

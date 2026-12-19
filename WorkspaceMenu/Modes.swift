@@ -178,7 +178,9 @@ struct LayoutSpec: Codable, Equatable, Sendable {
     ]
 
     /// Ids that a custom layout cannot use: built-in layouts, tiling layouts and `arrange` keywords.
-    static let reserved: Set<String> = Set(builtIn.map(\.id) + tiling + ["next", "prev", "previous", "undo", "apply"])
+    static let reserved: Set<String> = Set(
+        builtIn.map(\.id) + tiling + ["next", "prev", "previous", "undo", "apply",
+                                      "move-left", "move-right", "move-up", "move-down"])
 
     /// Root container layouts that automatic tiling cycles through.
     static let tiling = ["h_tiles", "v_tiles", "h_accordion", "v_accordion"]
@@ -488,6 +490,7 @@ enum ModeAction: Equatable, Sendable {
     case toggleAutomaticOnDemand, cycleMode, setMode(WindowMode)
     case nextLayout, previousLayout, toggleFloating, undoLayout
     case applyLayout(String?) // nil applies the workspace's preferred layout
+    case moveSlot(SnapMath.Direction)
 
     /// Actions offered for global shortcuts, in display order.
     static let bindable: [ModeAction] = [
@@ -505,6 +508,7 @@ enum ModeAction: Equatable, Sendable {
         case .toggleFloating: return "toggle-floating"
         case .undoLayout: return "undo"
         case .applyLayout(let id): return id ?? "apply"
+        case .moveSlot(let direction): return "move-\(direction.rawValue)"
         }
     }
 
@@ -521,6 +525,10 @@ enum ModeAction: Equatable, Sendable {
         case .toggleFloating: return tr("Don't arrange / arrange the focused window", "不排列/排列当前窗口")
         case .undoLayout: return tr("Undo last arrangement", "撤销上次排列")
         case .applyLayout: return tr("Arrange now", "立即排列")
+        case .moveSlot(.left): return tr("Move to left slot", "移到左侧槽位")
+        case .moveSlot(.right): return tr("Move to right slot", "移到右侧槽位")
+        case .moveSlot(.up): return tr("Move to upper slot", "移到上方槽位")
+        case .moveSlot(.down): return tr("Move to lower slot", "移到下方槽位")
         }
     }
 
@@ -534,6 +542,10 @@ enum ModeAction: Equatable, Sendable {
         case .toggleFloating: return "pin"
         case .undoLayout: return "arrow.uturn.backward"
         case .applyLayout: return "wand.and.rays"
+        case .moveSlot(.left): return "arrow.left"
+        case .moveSlot(.right): return "arrow.right"
+        case .moveSlot(.up): return "arrow.up"
+        case .moveSlot(.down): return "arrow.down"
         }
     }
 
@@ -548,6 +560,10 @@ enum ModeAction: Equatable, Sendable {
         case ("arrange", "prev"), ("arrange", "previous"): return .previousLayout
         case ("arrange", "undo"): return .undoLayout
         case ("arrange", "apply"): return .applyLayout(nil)
+        case ("arrange", "move-left"): return .moveSlot(.left)
+        case ("arrange", "move-right"): return .moveSlot(.right)
+        case ("arrange", "move-up"): return .moveSlot(.up)
+        case ("arrange", "move-down"): return .moveSlot(.down)
         case ("arrange", let id) where !id.isEmpty && !id.hasPrefix("-"): return .applyLayout(id)
         default: return nil
         }
@@ -1003,7 +1019,7 @@ final class WindowModeController {
             return (false, "Unknown action '\(raw)'")
         }
         let outcome = await execute(action, workspace: workspace)
-        announce(outcome)
+        if !outcome.message.isEmpty { announce(outcome) }
         return (outcome.ok, outcome.message)
     }
 
@@ -1061,6 +1077,8 @@ final class WindowModeController {
                 // A named layout is an explicit pick and is stored; "Arrange now" keeps the stored choice.
                 return await arrange(workspace, layoutId: id ?? preferredLayout(workspace).id, store: id != nil)
             }
+        case .moveSlot(let direction):
+            return await moveFocusedSlot(direction, workspace: workspace)
         }
     }
 
@@ -1168,6 +1186,45 @@ final class WindowModeController {
         let result = await engine?.workspace(workspace).map { Dictionary(uniqueKeysWithValues: $0.windows.map { ($0.id, $0.frame) }) }
         arranged[workspace] = Arrangement(key: key, targets: frames, result: result ?? frames)
         return Outcome(ok: true, message: spec.title, symbol: spec.symbol)
+    }
+
+    private func moveFocusedSlot(_ direction: SnapMath.Direction, workspace: String) async -> Outcome {
+        let mode = settings.mode(for: workspace)
+        guard mode == .onDemand else {
+            return mode == .native
+                ? nativeHasNoLayouts()
+                : Outcome(ok: false, message: tr("Auto-tile already moves windows directly.", "自动平铺下已可直接移动窗口。"),
+                          symbol: WindowMode.automatic.symbol)
+        }
+        guard let state = await engine?.workspace(workspace) else { return missing(workspace) }
+        guard !state.windows.isEmpty else {
+            return Outcome(ok: false, message: tr("No windows to arrange", "没有可排列的窗口"), symbol: "rectangle.3.group")
+        }
+        let spec = preferredLayout(workspace)
+        guard let result = SnapMath.moveSlot(
+            direction: direction,
+            windows: state.windows,
+            bounds: state.bounds,
+            spec: spec,
+            gapX: state.gapX,
+            gapY: state.gapY
+        ) else {
+            // Already at the edge in this direction: succeed quietly without polluting Undo or spamming toasts.
+            return Outcome(ok: true, message: "", symbol: ModeAction.moveSlot(direction).symbol)
+        }
+        var before: [UInt64: CGRect] = [:]
+        for window in state.windows where result.frames[window.id] != nil {
+            before[window.id] = window.frame
+        }
+        let moved = engine?.setFrames(result.frames, workspace: workspace) ?? 0
+        if moved > 0 {
+            push(.frames(before, layout: settings.workspaces[workspace]?.layout), workspace)
+            arranged.removeValue(forKey: workspace)
+        }
+        let message = result.swapped
+            ? tr("Swapped · \(result.label)", "已交换 · \(result.label)")
+            : tr("Moved · \(result.label)", "已移至 · \(result.label)")
+        return Outcome(ok: moved > 0, message: moved > 0 ? message : "", symbol: ModeAction.moveSlot(direction).symbol)
     }
 
     private struct ArrangementKey: Equatable {

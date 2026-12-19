@@ -97,6 +97,9 @@ final class HotkeyCenter {
     var fire: (String) -> Void = { _ in }
     /// Key combinations the window manager configuration binds. They keep priority over these shortcuts.
     var reserved: () -> [Shortcut] = { [] }
+    /// Action keys already handled by `aerospace.toml` (directly or via shared tiling bindings such as
+    /// `layout tiles accordion`). Seeding and Restore defaults skip these to avoid duplicate shortcut sets.
+    var coveredActions: () -> Set<String> = { [] }
     /// Actions that may register right now. Disabled actions keep their stored shortcut but are not
     /// registered, for example the window behaviour actions while a separate AeroSpace app runs.
     var isEnabled: (String) -> Bool = { _ in true }
@@ -182,24 +185,52 @@ final class HotkeyCenter {
         return applyDefaults(overwriteExisting: false)
     }
 
-    /// Assigns the built-in default shortcuts for layout & behaviour actions where free from config bindings.
+    /// Assigns the built-in default shortcuts for layout & behaviour actions where neither bound in
+    /// `aerospace.toml` nor already covered by a shared config binding (e.g. `layout tiles` / `horizontal`).
     @discardableResult
     func applyDefaults(overwriteExisting: Bool = true) -> Int {
         let taken = Set(reserved())
-        var added = 0
+        let covered = coveredActions()
+        var changed = 0
         for (action, shortcut) in Self.defaultShortcuts.sorted(by: { $0.key < $1.key }) {
+            if covered.contains(action) {
+                if shortcuts[action] == shortcut {
+                    shortcuts[action] = nil
+                    changed += 1
+                }
+                continue
+            }
             if !overwriteExisting, shortcuts[action] != nil { continue }
             if taken.contains(shortcut) { continue }
             if let existingOwner = owner(of: shortcut), existingOwner != action { continue }
             if shortcuts[action] == shortcut { continue }
             shortcuts[action] = shortcut
-            added += 1
+            changed += 1
         }
-        if added > 0 {
+        if changed > 0 {
             if let data = try? JSONEncoder().encode(shortcuts) { defaults.set(data, forKey: Self.preference) }
             if active { registerAll() }
         }
-        return added
+        return changed
+    }
+
+    /// Removes untouched built-in defaults (such as ⌃⌥[ / ⌃⌥]) whose action is already covered by a
+    /// binding in `aerospace.toml` (such as ⌥\ / ⌥/). Never removes custom user-recorded shortcuts.
+    @discardableResult
+    func deduplicateDefaultsAgainstConfig() -> Int {
+        let covered = coveredActions()
+        var removed = 0
+        for (action, defaultShortcut) in Self.defaultShortcuts where covered.contains(action) {
+            if shortcuts[action] == defaultShortcut {
+                shortcuts[action] = nil
+                removed += 1
+            }
+        }
+        if removed > 0 {
+            if let data = try? JSONEncoder().encode(shortcuts) { defaults.set(data, forKey: Self.preference) }
+            if active { registerAll() }
+        }
+        return removed
     }
 
     /// Stores a shortcut, or removes it with nil. Returns false if registration failed.
@@ -262,4 +293,107 @@ private func hotkeyEvent(_: EventHandlerCallRef?, event: EventRef?, _: UnsafeMut
     // Carbon delivers hot key events on the main thread.
     MainActor.assumeIsolated { HotkeyCenter.shared.pressed(id) }
     return noErr
+}
+
+/// Single source of truth mapping `aerospace.toml` main-mode bindings onto the `ModeAction`s they already
+/// cover — either directly (`window-mode` / `arrange`) or by reusing familiar tiling keys in Arrange by
+/// layout (`layout tiles`, `layout horizontal`, `layout floating tiling`, `flatten-workspace-tree`,
+/// `balance-sizes`). Shared by `HotkeyCenter`, `ShortcutsPage`, `GuidePage`, `PanelView`, and `Inspector`
+/// so every surface displays the exact same single shortcut with zero contradictions.
+enum ConfigActionMap {
+    /// Words of a command, keeping quoted names such as `"my desk"` together without their quotes.
+    static func tokens(_ command: String) -> [String] {
+        var words: [String] = []
+        var word = ""
+        var quote: Character?
+        var started = false
+        for character in command {
+            if let open = quote {
+                if character == open { quote = nil } else { word.append(character) }
+            } else if character == "\"" || character == "'" {
+                quote = character
+                started = true
+            } else if character.isWhitespace {
+                if started || !word.isEmpty { words.append(word) }
+                word = ""
+                started = false
+            } else {
+                word.append(character)
+            }
+        }
+        if started || !word.isEmpty { words.append(word) }
+        return words
+    }
+
+    /// Raw `aerospace.toml` binding keys (e.g. `"alt-slash"`) that cover `action`.
+    static func rawKeys(for action: ModeAction, in bindings: [String: [String]]) -> [String] {
+        bindings.filter { _, commands in
+            commands.contains { commandCovers(tokens($0), action: action) }
+        }
+        .map(\.key)
+        .sorted()
+    }
+
+    /// Formatted display labels (e.g. `"⌥/"`) of config keys that cover `action`.
+    static func displayKeys(for action: ModeAction, in bindings: [String: [String]]) -> [String] {
+        rawKeys(for: action, in: bindings).map { Shortcut(aerospace: $0)?.display ?? $0 }
+    }
+
+    /// Action keys (e.g. `ModeAction.nextLayout.key`) already handled by `bindings`.
+    static func coveredActionKeys(in bindings: [String: [String]]) -> Set<String> {
+        var covered: Set<String> = []
+        for action in ModeAction.bindable where !rawKeys(for: action, in: bindings).isEmpty {
+            covered.insert(action.key)
+        }
+        return covered
+    }
+
+    /// Single resolved display keys for `action`: the user's explicit app shortcut if set, otherwise
+    /// the config binding(s) that already perform this action.
+    static func effectiveKeys(
+        for action: ModeAction,
+        appShortcuts: [String: Shortcut],
+        configBindings: [String: [String]]
+    ) -> [String] {
+        if let app = appShortcuts[action.key] { return [app.display] }
+        return displayKeys(for: action, in: configBindings)
+    }
+
+    /// True when a single parsed command in `aerospace.toml` already performs `action`.
+    /// Must stay aligned with `LayoutCommand.swift`, `FlattenWorkspaceTreeCommand.swift`, and
+    /// `BalanceSizesCommand.swift`.
+    static func commandCovers(_ words: [String], action: ModeAction) -> Bool {
+        guard let verb = words.first else { return false }
+        let rest = Array(words.dropFirst())
+        let flags = Set(rest.filter { $0.hasPrefix("-") })
+        let positional = rest.filter { !$0.hasPrefix("-") }
+
+        if (verb == "window-mode" || verb == "arrange"),
+           let arg = positional.first,
+           ModeAction.parse(command: verb, action: arg) == action {
+            return true
+        }
+
+        let isRoot = flags.contains("--root")
+        let forNextDetected = flags.contains("--for-next-detected-window")
+        switch action {
+        case .toggleFloating:
+            return verb == "layout" && !isRoot && !forNextDetected
+                && positional.contains("floating") && positional.contains("tiling")
+        case .nextLayout:
+            guard verb == "layout", !isRoot, !forNextDetected,
+                  !positional.contains("floating"), !positional.contains("tiling") else { return false }
+            return positional.contains("tiles") || positional.contains("h_tiles") || positional.contains("v_tiles")
+        case .previousLayout:
+            guard verb == "layout", !isRoot, !forNextDetected,
+                  !positional.contains("floating"), !positional.contains("tiling"),
+                  !positional.isEmpty else { return false }
+            let hasTiles = positional.contains("tiles") || positional.contains("h_tiles") || positional.contains("v_tiles")
+            return !hasTiles
+        case .applyLayout(nil):
+            return verb == "flatten-workspace-tree" || verb == "balance-sizes"
+        default:
+            return false
+        }
+    }
 }

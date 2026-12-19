@@ -80,7 +80,7 @@ enum WindowEscape: Equatable {
 
 /// The window's command keys (§4.16). Returns nil for keys the window does not own.
 enum WindowCommand: Equatable {
-    case search, allDisplays, general, toggleInspector, reload, undo, hide, quit
+    case search, allDisplays, general, guide, toggleInspector, reload, undo, hide, quit
 
     static func of(key: String, command: Bool, option: Bool, shift: Bool, control: Bool) -> WindowCommand? {
         guard command, !control, !shift else { return nil }
@@ -88,6 +88,7 @@ enum WindowCommand: Equatable {
         case ("f", false): return .search
         case ("0", false): return .allDisplays
         case (",", false): return .general
+        case ("/", false): return .guide
         case ("i", true): return .toggleInspector
         case ("r", false): return .reload
         case ("z", false): return .undo
@@ -275,6 +276,8 @@ final class MainWindowController: NSObject, NSWindowDelegate {
             navigate(to: .workspaces(display: nil))
         case .general:
             navigate(to: .general)
+        case .guide:
+            navigate(to: .guide)
         case .toggleInspector:
             guard onWorkspacesPage else { return false }
             withDSAnimation(DS.Motion.reveal) { model.inspectorVisible.toggle() }
@@ -349,6 +352,12 @@ final class MainWindowController: NSObject, NSWindowDelegate {
         windowItem.submenu = windowMenu
         main.addItem(windowItem)
 
+        let helpItem = NSMenuItem()
+        let helpMenu = NSMenu(title: tr("Help", "帮助"))
+        helpMenu.addItem(item(tr("Quick guide & shortcuts", "使用指南与快捷键"), #selector(showGuide), "/"))
+        helpItem.submenu = helpMenu
+        main.addItem(helpItem)
+
         NSApp.mainMenu = main
     }
 
@@ -360,6 +369,7 @@ final class MainWindowController: NSObject, NSWindowDelegate {
 
     @objc private func showAbout() { show(page: .general) }
     @objc private func showSettings() { navigate(to: .general); show() }
+    @objc private func showGuide() { navigate(to: .guide); show() }
     @objc private func quitApp() { model.perform(.quit) }
     @objc private func closeWindow() { hide() }
 
@@ -488,6 +498,7 @@ struct MainView: View {
         case .shortcuts: ShortcutsPage(model: model)
         case .health: HealthPage(model: model)
         case .advanced: AdvancedPage(model: model)
+        case .guide: GuidePage(model: model)
         }
     }
 

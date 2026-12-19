@@ -50,10 +50,9 @@ let package = Package(
             name: "AppBundleTests", dependencies: ["AppBundle", "Macros"],
             path: engine + "AppBundleTests", swiftSettings: options
         ),
-        .target(name: "NotifyCompat", path: "Sources/NotifyCompat"),
         .executableTarget(
-            name: "WorkspaceMenu", dependencies: ["AppBundle", "NotifyCompat"],
-            path: "WorkspaceMenu", exclude: ["Info.plist", "Notify.h"],
+            name: "WorkspaceMenu", dependencies: ["AppBundle"],
+            path: "WorkspaceMenu", exclude: ["Info.plist"],
             swiftSettings: [.define("INTEGRATED"), .swiftLanguageMode(.v5)]
         ),
     ]

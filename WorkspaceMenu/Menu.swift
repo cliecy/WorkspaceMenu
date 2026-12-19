@@ -2,9 +2,6 @@ import AppKit
 import UniformTypeIdentifiers
 import Combine
 import Darwin
-#if INTEGRATED && !LOCAL_BUILD
-import NotifyCompat
-#endif
 
 // MARK: - AeroSpace data
 
@@ -72,20 +69,34 @@ struct Workspace: Equatable, Sendable {
 }
 
 struct WorkspaceCycle {
-    // The next button can arrive before the previous workspace change is visible.
+    // The next/previous button can arrive before the previous workspace change is visible.
     private var requested: [Int: (name: String, time: TimeInterval)] = [:]
 
     mutating func next(in spaces: [Workspace], screen: Int, now: TimeInterval) -> String? {
+        step(1, in: spaces, screen: screen, now: now)
+    }
+
+    mutating func previous(in spaces: [Workspace], screen: Int, now: TimeInterval) -> String? {
+        step(-1, in: spaces, screen: screen, now: now)
+    }
+
+    private mutating func step(_ direction: Int, in spaces: [Workspace], screen: Int, now: TimeInterval) -> String? {
         let group = spaces.filter { $0.screen == screen }
         let occupied = group.filter { !$0.apps.isEmpty && Int($0.name) != nil }
-        guard let first = occupied.first else { return nil }
+        guard let first = occupied.first, let last = occupied.last else { return nil }
 
         var current = group.first(where: \.visible)?.name
-        if let last = requested[screen], now - last.time < 0.45 {
-            current = last.name
+        if let lastRequest = requested[screen], now - lastRequest.time < 0.45 {
+            current = lastRequest.name
         }
-        let number = current.flatMap(Int.init) ?? Int.min
-        let target = occupied.first { (Int($0.name) ?? Int.min) > number } ?? first
+        let target: Workspace
+        if direction >= 0 {
+            let number = current.flatMap(Int.init) ?? Int.min
+            target = occupied.first { (Int($0.name) ?? Int.min) > number } ?? first
+        } else {
+            let number = current.flatMap(Int.init) ?? Int.max
+            target = occupied.last { (Int($0.name) ?? Int.max) < number } ?? last
+        }
         guard target.name != current else { return nil }
         requested[screen] = (target.name, now)
         return target.name
@@ -137,18 +148,6 @@ enum AeroSpace {
         return nil
     }
 
-    static func karabiner() -> URL? {
-        let environment = ProcessInfo.processInfo.environment
-        if let override = environment["KARABINER_CLI"] { return executable(at: override) }
-        if let cli = executable(at: "/Applications/Karabiner-Elements.app/Contents/Helpers/karabiner_cli") {
-            return cli
-        }
-        for directory in (environment["PATH"] ?? "").split(separator: ":") {
-            if let url = executable(at: String(directory) + "/karabiner_cli") { return url }
-        }
-        return nil
-    }
-
     // Run short-lived requests off the main thread, never through a shell.
     static func run(_ executable: URL, _ args: [String]) -> Data? {
         let process = Process()
@@ -194,14 +193,12 @@ final class MenuController: NSObject, NSApplicationDelegate {
     // The first and only item keeps AppKit's default Item-0 identity across launches.
     private lazy var item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let commands = DispatchQueue(label: "WorkspaceMenu.commands", qos: .userInitiated)
-    private let signals = DispatchQueue(label: "WorkspaceMenu.karabiner")
-    private var token: Int32 = 0
-    private var registered = false
     private var ready = false
     private var spaces: [Workspace] = []
     private let engine = EngineSession()
     private let modes = WindowModeController()
     private lazy var dragSnap = DragSnapController(modes: modes)
+    private let mouseButtons = MouseButtonsController()
     private let stageManager = StageManagerGuard()
     private let feedback = FeedbackCenter()
     private lazy var model = AppModel(config: ConfigService(), health: HealthModel(), feedback: feedback)
@@ -272,11 +269,14 @@ final class MenuController: NSObject, NSApplicationDelegate {
         button.target = self
         button.action = #selector(click(_:))
         button.sendAction(on: [.leftMouseUp, .rightMouseUp])
-        registered =
-            notify_register_dispatch("local.cliecy.WorkspaceMenu.next", &token, .main) {
-                [weak self] _ in
-                Task { @MainActor in self?.advance() }
-            } == NOTIFY_STATUS_OK
+        mouseButtons.onAction = { [weak self] action in self?.stepWorkspace(action) }
+        mouseButtons.onStateChange = { [weak self] in
+            guard let self else { return }
+            if self.model.mouseButtonsActive != self.mouseButtons.isRunning {
+                self.model.mouseButtonsActive = self.mouseButtons.isRunning
+            }
+        }
+        syncMouseButtons()
 
         let center = NSWorkspace.shared.notificationCenter
         center.addObserver(
@@ -292,9 +292,10 @@ final class MenuController: NSObject, NSApplicationDelegate {
             object: nil, suspensionBehavior: .deliverImmediately)
         center.addObserver(
             self, selector: #selector(rediagnose), name: NSWorkspace.didWakeNotification, object: nil)
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(appDidBecomeActive), name: NSApplication.didBecomeActiveNotification, object: nil)
         model.health.start()
         model.config.load()
-        signal(false)
         render()
         connect()
         // A fresh install shows the setup card once; the Strip alone would not explain anything.
@@ -331,24 +332,48 @@ final class MenuController: NSObject, NSApplicationDelegate {
         model.objectWillChange.sink { [weak self] _ in
             MainActor.assumeIsolated { self?.scheduleRender() }
         }.store(in: &observers)
+        model.$mouseSideButtons.dropFirst().sink { [weak self] _ in
+            DispatchQueue.main.async { self?.syncMouseButtons() }
+        }.store(in: &observers)
+        model.$connection.dropFirst().sink { [weak self] _ in
+            DispatchQueue.main.async { self?.syncMouseButtons() }
+        }.store(in: &observers)
+        model.$axTrusted.dropFirst().sink { [weak self] _ in
+            DispatchQueue.main.async { self?.syncMouseButtons() }
+        }.store(in: &observers)
+        model.config.$config.map(\.bindings).removeDuplicates().dropFirst().sink { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.engine.mode == .integrated else { return }
+                if HotkeyCenter.shared.deduplicateDefaultsAgainstConfig() > 0 {
+                    self.model.objectWillChange.send()
+                }
+            }
+        }.store(in: &observers)
+    }
+
+    private func syncMouseButtons() {
+        mouseButtons.sync(mode: model.mouseSideButtons, canIntercept: ready && model.connection == .online,
+                          axTrusted: AXIsProcessTrusted())
+        if model.mouseButtonsActive != mouseButtons.isRunning {
+            model.mouseButtonsActive = mouseButtons.isRunning
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        mouseButtons.stop()
         dragSnap.stop()
         HotkeyCenter.shared.stop()
         visibility?.invalidate()
         appearance?.invalidate()
         DistributedNotificationCenter.default().removeObserver(self)
+        NotificationCenter.default.removeObserver(self)
         publishAvailability(false)
         NSWorkspace.shared.notificationCenter.removeObserver(self)
-        if registered { notify_cancel(token) }
         disconnect()
         model.health.stop()
         model.config.flushNow()
-        if ready { signal(false) }
         stageManager.update(tiling: nil)
         engine.stop()
-        signals.sync {}
     }
 
     func applicationDidChangeScreenParameters(_ notification: Notification) {
@@ -360,6 +385,12 @@ final class MenuController: NSObject, NSApplicationDelegate {
 
     @objc private func rediagnose() {
         model.health.refresh(after: 2)
+    }
+
+    @objc private func appDidBecomeActive() {
+        let trusted = AXIsProcessTrusted()
+        if model.axTrusted != trusted { model.axTrusted = trusted }
+        syncMouseButtons()
     }
 
     @objc private func appChanged(_ notification: Notification) {
@@ -384,13 +415,6 @@ final class MenuController: NSObject, NSApplicationDelegate {
 
     @objc private func reportAvailability() {
         publishAvailability(engine.mode == .companion && item.isVisible && (ready || (subscription != nil && !stream.enabled)))
-    }
-
-    // The Karabiner variable name is part of the shipped examples; it is never shown to the user.
-    private func signal(_ active: Bool) {
-        guard let cli = AeroSpace.karabiner() else { return }
-        let variables = "{\"mpanda_menu\":\(active ? 1 : 0)}"
-        signals.async { _ = AeroSpace.run(cli, ["--set-variables", variables]) }
     }
 
     // MARK: - Connection
@@ -431,8 +455,8 @@ final class MenuController: NSObject, NSApplicationDelegate {
     }
 
     private func clearWorkspaces() {
-        if ready { signal(false) }
         ready = false
+        syncMouseButtons()
         spaces = []
         if !model.spaces.isEmpty { model.spaces = [] }
         model.icons = [:]
@@ -503,9 +527,9 @@ final class MenuController: NSObject, NSApplicationDelegate {
                     // Remain subscribed so enabling AeroSpace resumes immediately. The last workspaces stay
                     // listed so the window and the Panel remain usable while paused.
                     self.stageManager.update(tiling: nil)
-                    if self.ready { self.signal(false) }
                     self.ready = false
                     self.set(.paused, problem: .none)
+                    self.syncMouseButtons()
                     self.model.retryAt = nil
                     self.reportAvailability()
                 }
@@ -584,8 +608,8 @@ final class MenuController: NSObject, NSApplicationDelegate {
         if model.retryAt != nil { model.retryAt = nil }
         guard first else { return }
         ready = true
+        syncMouseButtons()
         reportAvailability()
-        if registered { signal(true) }
         startHotkeysIfNeeded()
         if model.config.state == .loading || model.config.configFile == nil { model.config.load() }
         if let resuming {
@@ -711,7 +735,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
         case .setMode, .cycleMode, .toggleAutomaticOnDemand:
             guard let workspace else { return nil }
             return { [weak self] in self?.model.setOverrideLive(previous, workspace) }
-        case .applyLayout, .nextLayout, .previousLayout:
+        case .applyLayout, .nextLayout, .previousLayout, .moveSlot:
             // Only an action that recorded a step can be undone; otherwise Undo would revert an earlier one.
             guard let workspace, outcome.recordedUndo else { return nil }
             return { [weak self] in self?.silently(.undoLayout, workspace: workspace) }
@@ -749,6 +773,22 @@ final class MenuController: NSObject, NSApplicationDelegate {
 
     private func setUpHotkeys() {
         HotkeyCenter.shared.fire = { [weak self] key in self?.hotkey(key) }
+        HotkeyCenter.shared.coveredActions = { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return [] }
+                let bindings: [String: [String]]
+                if case .loading = self.model.config.state {
+                    bindings = ConfigService.read(
+                        cli: nil,
+                        environment: self.model.config.environment,
+                        home: self.model.config.home
+                    ).config.bindings
+                } else {
+                    bindings = self.model.config.config.bindings
+                }
+                return ConfigActionMap.coveredActionKeys(in: bindings)
+            }
+        }
         if engine.mode == .companion {
             // Only workspace and panel shortcuts register, and the config's own bindings keep priority.
             model.configureSeparateAppHotkeys()
@@ -776,13 +816,16 @@ final class MenuController: NSObject, NSApplicationDelegate {
 
     // MARK: - Switching
 
-    private func advance() {
+    private func stepWorkspace(_ action: MouseSideButtonAction) {
         guard ready,
             let index = NSScreen.screens.firstIndex(where: { $0.frame.contains(NSEvent.mouseLocation) })
         else { return }
-        if let name = cycle.next(in: spaces, screen: index + 1, now: ProcessInfo.processInfo.systemUptime) {
-            go(name)
+        let now = ProcessInfo.processInfo.systemUptime
+        let target: String? = switch action {
+        case .next: cycle.next(in: spaces, screen: index + 1, now: now)
+        case .previous: cycle.previous(in: spaces, screen: index + 1, now: now)
         }
+        if let target { go(target) }
     }
 
     private func go(_ name: String) {
@@ -902,8 +945,6 @@ final class MenuController: NSObject, NSApplicationDelegate {
             runModeAction(action, workspace: workspace)
         case .setDefaultMode(let mode):
             model.setDefaultMode(mode)
-        case .enableDevice(let device):
-            enable(device)
         case .openURL(let url):
             NSWorkspace.shared.open(url)
         case .showWindow:
@@ -1036,18 +1077,6 @@ final class MenuController: NSObject, NSApplicationDelegate {
         announceConnection = true
         NSWorkspace.shared.openApplication(at: url, configuration: .init()) { [weak self] _, _ in
             Task { @MainActor in self?.reconnect() }
-        }
-    }
-
-    /// Lets Karabiner handle a device. The surface that sends this has already confirmed inline.
-    private func enable(_ device: InputDevice) {
-        switch model.health.enable(device) {
-        case .success(let backup):
-            feedback.post(tr("Karabiner now handles \(device.name) · backup kept", "Karabiner 已接管 \(device.name) · 已保留备份"),
-                          symbol: "computermouse", kind: .success,
-                          followUps: [(tr("Show backup", "显示备份"), { NSWorkspace.shared.activateFileViewerSelecting([backup]) })])
-        case .failure(let error):
-            feedback.post(error.localizedDescription, kind: .error, details: .showWindow(.health))
         }
     }
 }

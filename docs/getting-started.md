@@ -1,6 +1,6 @@
 # Getting Started with WorkspaceMenu
 
-[简体中文](getting-started.zh-CN.md) · [README](../README.md) · [Window Behaviour](window-modes.md)
+[简体中文](getting-started.zh-CN.md) · [README](../README.md) · [Full User Manual](manual.md) · [Window Behaviour](window-modes.md)
 
 This guide walks you from first launch to a comfortable daily setup — whether you are trying macOS window tiling for the first time, switching between multiple monitors, or bringing over an existing AeroSpace configuration.
 
@@ -78,7 +78,7 @@ Click **Open WorkspaceMenu** in the panel footer (or press **`⌘O`**) to open t
 
 - **Sidebar:**
   - Press **`⌘F`** to search workspaces, open apps, and settings (search matches common synonyms in both English and Chinese, such as `gap` / `间距`, `PiP` / `画中画`, `focus` / `聚焦`, `display` / `显示器`).
-  - Switch between **All displays (`⌘0`)**, individual connected displays, unplugged displays that keep pinned workspaces, and all 9 **Settings** pages.
+  - Switch between **All displays (`⌘0`)**, individual connected displays, unplugged displays that keep pinned workspaces, and all 10 **Settings** pages (including the interactive **Quick guide (`⌘/`)**).
 - **Workspaces map & Inspector:**
   - **Single-click** any workspace tile (or compact empty pill, or a not-running workspace) to inspect and configure it in the right-hand **Inspector** (`⌥⌘I`).
   - **Double-click**, press **`Return`**, or click the hover **Go** button to switch to it.
@@ -197,19 +197,24 @@ Open **Settings → Shortcuts**:
 
 1. **Workspaces:** Click **Fill ⌥1–⌥9** to assign free `⌥1`–`⌥9` keys to **Go to** workspace 1–9 in one click, or click **Record** on any **Go to** / **Move window here** cell.
    - Bindings already defined in your `aerospace.toml` show inline as **From config file** and always keep priority; if you try to record a key used by your config, WorkspaceMenu names the exact config binding.
-2. **Window behaviour, Layout, Windows, and Panel:** Built-in defaults are seeded automatically where free from your `aerospace.toml`:
-   - `⌃⌥[` / `⌃⌥]` — Previous / Next layout
-   - `⌃⌥\` — Arrange now
-   - `⌃⌥Z` — Undo last arrangement
-   - `⌃⌥M` — Switch between Auto-tile and Arrange by layout
-   - Click **Restore defaults** on the Layout card anytime, or record any combination with `⌘`, `⌥`, or `⌃` (or an F-key). Press `Esc` to cancel or `Delete` to clear.
-   - **Shared tiling keys:** Existing `aerospace.toml` bindings for `layout tiles`/`horizontal` (such as `⌥/`, `⌥\`, `⌥,`) and `layout floating tiling` (such as `⌥T`) automatically cycle layouts and toggle window arrangement in Arrange-by-layout workspaces too.
+2. **Quick arrange, window behaviour, and Panel (single shortcut set, config first):**
+   - **Existing `aerospace.toml` keys are reused directly — never duplicated:** `⌥/` (`layout tiles accordion`) switches to the next layout, `⌥\` (`layout horizontal vertical`) switches to the previous layout, `⌥T` (`layout floating tiling`) excludes/includes the focused window, `⌥F` maximizes & restores without auto-snap pull-back, `⌥H/J/K/L` focuses in 2D space, `⌥⇧H/J/K/L` moves or swaps layout slots (undoable), and `⌥-`/`⌥=` resizes directly.
+   - **Defaults only for actions your config doesn't already cover:**
+     - `⌃⌥M` — Switch between Auto-tile and Arrange by layout
+     - `⌃⌥\` — Arrange now *(skipped if main mode already binds `flatten-workspace-tree` / `balance-sizes`)*
+     - `⌃⌥Z` — Undo last arrangement
+     - *(Only if your `aerospace.toml` has no layout keys at all, `⌃⌥[` / `⌃⌥]` are seeded as fallbacks for Previous / Next layout.)*
+   - Click **Restore defaults** anytime, or record any combination with `⌘`, `⌥`, or `⌃` (or an F-key). Press `Esc` to cancel or `Delete` to clear. See the full matrix in the **[User Manual](manual.md#2-three-window-behaviours--mode-aware-shortcuts)** or press **`⌘/`** in the app.
    - Tip: Bind **Open the panel** so you can toggle the menu bar panel from anywhere without reaching for the mouse.
-   - Anywhere an action appears in the Panel without a shortcut, hover to reveal a **Set shortcut…** link that jumps straight to its recorder.
 
-### Optional Karabiner mouse side buttons
+### Built-in mouse side buttons (no Karabiner needed)
 
-If you use Karabiner-Elements and want your mouse Forward/Back buttons to step through occupied workspaces on the display under your pointer (falling back to macOS Spaces `⌃←`/`⌃→` when tiling is paused), see [examples/README.md](../examples/README.md).
+Any 5-button mouse works out of the box once Accessibility permission is granted — no third-party software or helper scripts needed:
+
+- **Switch workspaces** *(default)*: Back steps to the previous occupied workspace and Forward steps to the next occupied workspace on the display under your pointer.
+- **Forward only**: Forward cycles occupied workspaces; Back stays normal browser/app Back.
+- **Off**: Side buttons keep normal Back / Forward in all apps.
+- **Pass-through anytime:** Hold **`⌘`** while clicking a side button to pass it straight through to your browser or app; side buttons also pass through automatically whenever tiling is paused. Change this anytime under **Settings → Shortcuts → Mouse side buttons**.
 
 ---
 
@@ -224,7 +229,7 @@ Whenever something feels off, open **Settings → Health** (or click any banner 
 | Stage Manager stayed on even though tiling is running | **Settings → General → Stage Manager** or **Health → Stage Manager** | Stage Manager turns off only while *at least one visible workspace* uses **Auto-tile** or **Arrange by layout**. If all visible workspaces are set to **Manual**, WorkspaceMenu intentionally keeps your macOS Stage Manager setting. |
 | Two config files conflict, or a syntax error blocks saving | **Health → Config file** or **Settings → Advanced** | Keep only one of `~/.aerospace.toml` or `~/.config/aerospace/aerospace.toml` (**Show in Finder**), fix syntax errors (**Open in editor**), or click **Restore** on any automatic backup under **Settings → Advanced**. |
 | Config was edited in a text editor and hasn't applied | **Health → Config file** or Panel **⋯** | Click **Load changes** or press **`⌘R`** (**Reload config**). Restart WorkspaceMenu to re-run `after-startup-command`. |
-| Mouse side buttons or a keyboard aren't picked up by Karabiner | **Health → Mouse side buttons** / device rows | Click **Let Karabiner handle it** on the flagged device (backs up `karabiner.json` automatically before enabling it). |
+| Mouse side buttons don't switch workspaces | **Health → Mouse side buttons** / **Settings → Shortcuts** | Check that **Mouse side buttons** is set to **Switch workspaces** or **Forward only**, Accessibility permission is granted, and tiling is not paused. Hold `⌘` only when you want normal browser Back/Forward. |
 
 ---
 
@@ -267,6 +272,7 @@ Prefer to keep running standalone AeroSpace? WorkspaceMenu works alongside it au
 | `⌘F` | Search workspaces, apps, and settings |
 | `⌘0` | Go to **All displays** |
 | `⌘,` | Go to **Settings → General** |
+| `⌘/` | Open **Quick guide & live shortcut cheatsheet** |
 | `⌥⌘I` | Show or hide the **Inspector** |
 | `⌘R` | Reload config |
 | `⌘Z` | Undo last action |

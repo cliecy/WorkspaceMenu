@@ -225,12 +225,12 @@ struct InspectorView: View {
     }
 
     private func actionButton(_ title: String, symbol: String, _ action: ModeAction) -> some View {
-        let shortcut = HotkeyCenter.shared.shortcuts[action.key]
+        let display = model.effectiveShortcutDisplay(for: action)
         return VStack(alignment: .leading, spacing: DS.Space.xxs) {
-            DSButton(title, symbol: symbol, shortcut: shortcut?.display) {
+            DSButton(title, symbol: symbol, shortcut: display) {
                 model.perform(.windowMode(action, workspace: workspace))
             }
-            if shortcut == nil {
+            if display == nil {
                 SetShortcutLink(key: action.key).environment(\.dsRowHovered, actionsHovered)
             }
         }

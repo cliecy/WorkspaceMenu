@@ -734,15 +734,19 @@ struct SetShortcutLink: View {
     }
 }
 
-/// The P8 rule in one view: a KeyHint when the action has a global shortcut, otherwise "Set shortcut…".
+/// The P8 rule in one view: a KeyHint when the action has a global or config shortcut, otherwise "Set shortcut…".
 struct ShortcutHint: View {
     let key: String
+    var fallback: String? = nil
 
-    init(key: String) { self.key = key }
+    init(key: String, fallback: String? = nil) {
+        self.key = key
+        self.fallback = fallback
+    }
 
     var body: some View {
-        if let shortcut = HotkeyCenter.shared.shortcuts[key] {
-            KeyHint(shortcut.display)
+        if let display = HotkeyCenter.shared.shortcuts[key]?.display ?? fallback {
+            KeyHint(display)
         } else {
             SetShortcutLink(key: key)
         }

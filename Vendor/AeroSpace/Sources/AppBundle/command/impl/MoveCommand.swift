@@ -37,6 +37,12 @@ struct MoveCommand: Command {
                     return moveOut(tilingWindow: currentWindow, direction: direction, io, args, env)
                 }
             case .floatingWindowsContainer: // floating window
+                if let workspace = currentWindow.nodeWorkspace, workspace.windowMode == .onDemand,
+                   let handler = workspaceMenuActionHandler
+                {
+                    let result = await handler("arrange", "move-\(direction.rawValue)", workspace.name)
+                    return result.ok ? .succ : .fail(io.err(result.message))
+                }
                 return .fail(io.err("moving floating windows isn't yet supported")) // todo
             case .macosMinimizedWindowsContainer, .macosFullscreenWindowsContainer, .macosHiddenAppsWindowsContainer:
                 return .fail(io.err(moveOutMacosUnconventionalWindow))

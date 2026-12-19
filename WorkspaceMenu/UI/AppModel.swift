@@ -6,7 +6,7 @@ import Combine
 /// A place in the main window. Settings pages are places too; commands never are.
 enum Page: Hashable {
     case workspaces(display: String?)
-    case general, menuBar, behaviour, displays, layouts, rules, shortcuts, health, advanced
+    case general, menuBar, behaviour, displays, layouts, rules, shortcuts, health, advanced, guide
 }
 
 /// What clicking a number in the menu bar does.
@@ -102,7 +102,7 @@ enum AppAction {
     case openConfigFile, revealConfigFile, createConfigFile, openAccessibilitySettings, openDisplaysSettings, launchAeroSpace
     case setEngine(EngineMode), setDensity(Density), setWidth(Int)
     case windowMode(ModeAction, workspace: String?), setDefaultMode(WindowMode)
-    case enableDevice(InputDevice), openURL(URL)
+    case openURL(URL)
     case showWindow(Page?, select: String? = nil, record: String? = nil), showPanel(PanelFocus?)
     /// Opens App rules with the add form prefilled.
     case editRule(RuleDraft)
@@ -142,6 +142,7 @@ final class AppModel: ObservableObject {
     static let showEmptyKey = "workspaceMenu.strip.showEmpty"
     static let showModeTagKey = "workspaceMenu.strip.showModeTag"
     static let numberClickKey = "workspaceMenu.strip.numberClick"
+    static let mouseSideButtonsKey = "workspaceMenu.mouseSideButtons"
 
     @Published var engine = EngineMode.integrated
     /// The engine the next launch uses.
@@ -158,12 +159,17 @@ final class AppModel: ObservableObject {
     /// Changes whenever window behaviour settings change, so views reading `modes` refresh.
     @Published var modeRevision = 0
     @Published var axTrusted = AXIsProcessTrusted()
+    /// True while the built-in CGEventTap for mouse side buttons is active.
+    @Published var mouseButtonsActive = false
 
     @Published var density: Density { didSet { defaults.set(density.rawValue, forKey: Self.densityKey) } }
     @Published var width: Int { didSet { defaults.set(width, forKey: Self.widthKey) } }
     @Published var showEmpty: Bool { didSet { defaults.set(showEmpty, forKey: Self.showEmptyKey) } }
     @Published var showModeTag: Bool { didSet { defaults.set(showModeTag, forKey: Self.showModeTagKey) } }
     @Published var numberClick: NumberClick { didSet { defaults.set(numberClick.rawValue, forKey: Self.numberClickKey) } }
+    @Published var mouseSideButtons: MouseSideButtonsMode {
+        didSet { defaults.set(mouseSideButtons.rawValue, forKey: Self.mouseSideButtonsKey) }
+    }
     @Published var onboarded: Bool { didSet { defaults.set(onboarded, forKey: EngineMode.onboardedKey) } }
 
     @Published var page: Page = .workspaces(display: nil)
@@ -209,6 +215,8 @@ final class AppModel: ObservableObject {
         showEmpty = defaults.object(forKey: Self.showEmptyKey) as? Bool ?? false
         showModeTag = defaults.object(forKey: Self.showModeTagKey) as? Bool ?? true
         numberClick = defaults.string(forKey: Self.numberClickKey).flatMap(NumberClick.init(rawValue:)) ?? .switchWorkspace
+        mouseSideButtons = defaults.string(forKey: Self.mouseSideButtonsKey)
+            .flatMap(MouseSideButtonsMode.init(rawValue:)) ?? .workspaces
         // Missing means an install from before the setup card, which needs no setup.
         onboarded = defaults.object(forKey: EngineMode.onboardedKey) as? Bool ?? true
         // Views observe the model only; changes in its services refresh them too.
@@ -1021,15 +1029,24 @@ final class AppModel: ObservableObject {
         return count
     }
 
-    /// Restores the default layout and behaviour shortcuts (⌃⌥[, ⌃⌥], ⌃⌥\, ⌃⌥Z, ⌃⌥M) where free from
-    /// config bindings, with Undo.
+    /// Single active shortcut label for `action` (explicit app shortcut if set, else matching config binding).
+    func effectiveShortcutDisplay(for action: ModeAction) -> String? {
+        ConfigActionMap.effectiveKeys(
+            for: action,
+            appShortcuts: hotkeys.shortcuts,
+            configBindings: config.config.bindings
+        ).first
+    }
+
+    /// Restores default shortcuts only for actions not already covered by `aerospace.toml` bindings,
+    /// removing any redundant built-in duplicates, with Undo.
     @discardableResult
     func restoreDefaultLayoutShortcuts() -> Int {
         let previous = hotkeys.shortcuts
         let count = hotkeys.applyDefaults(overwriteExisting: true)
         if count == 0 {
-            feedback.post(tr("Default layout shortcuts are already set (or used by your config)",
-                             "默认布局快捷键已设置（或已被配置文件占用）"), symbol: "keyboard", kind: .info)
+            feedback.post(tr("Default shortcuts are already set (or covered by your config)",
+                             "默认快捷键已设置（或已复用配置文件按键）"), symbol: "keyboard", kind: .info)
         } else {
             objectWillChange.send()
             feedback.post(L.shortcutsFilled(count), symbol: "keyboard", kind: .success, undo: restoreShortcuts(previous))
@@ -1088,6 +1105,10 @@ final class AppModel: ObservableObject {
         setPreference(\.width, value, L.settingNow(tr("Maximum width", "最大宽度"), title))
     }
 
+    func setMouseSideButtons(_ value: MouseSideButtonsMode) {
+        setPreference(\.mouseSideButtons, value, L.settingNow(tr("Mouse side buttons", "鼠标侧键"), value.title))
+    }
+
     /// Changes one stored preference and reports it in one line with Undo (P3).
     private func setPreference<T: Equatable>(_ path: ReferenceWritableKeyPath<AppModel, T>, _ value: T, _ summary: String) {
         let previous = self[keyPath: path]
@@ -1118,7 +1139,8 @@ final class AppModel: ObservableObject {
         case .offline: engineState = .problem(L.status(.offline, engine: engine, problem: problem))
         }
         return HealthContext(integrated: integrated, accessibility: axTrusted, engine: engineState, config: config.state,
-                             configChangedOutside: config.changedOutside, stageManagerWorkspace: stageManagerReason)
+                             configChangedOutside: config.changedOutside, stageManagerWorkspace: stageManagerReason,
+                             mouseSideButtons: mouseSideButtons, mouseButtonsActive: mouseButtonsActive)
     }
 
     /// The action behind a health row's fix. "Load changes" reloads the config, which also rereads the file.
@@ -1134,8 +1156,7 @@ final class AppModel: ObservableObject {
         case .openDisplays: return .openDisplaysSettings
         case .openGuide: return .openURL(ArrangementWarning.guide)
         case .openGeneral: return .showWindow(.general)
-        case .enableDevice(let device): return .enableDevice(device)
-        case .openKarabinerConfig: return .openURL(InputDiagnostics.configFile)
+        case .openShortcuts: return .showWindow(.shortcuts)
         }
     }
 }

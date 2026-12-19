@@ -6,8 +6,12 @@ struct BalanceSizesCommand: Command {
     let args: BalanceSizesCmdArgs
     /*conforms*/ let shouldResetClosedWindowsCache = false
 
-    func run(_ env: CmdEnv, _ io: CmdIo) -> BinaryExitCode {
+    func run(_ env: CmdEnv, _ io: CmdIo) async -> BinaryExitCode {
         guard let target = args.resolveTargetOrReportError(env, io) else { return .fail }
+        if target.workspace.windowMode == .onDemand, let handler = workspaceMenuActionHandler {
+            let result = await handler("arrange", "apply", target.workspace.name)
+            return result.ok ? .succ : .fail(io.err(result.message))
+        }
         balance(target.workspace.rootTilingContainer)
         return .succ
     }

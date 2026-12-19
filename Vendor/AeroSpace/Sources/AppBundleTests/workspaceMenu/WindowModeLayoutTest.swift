@@ -544,4 +544,232 @@ struct WindowModeLayoutTest {
         try await enforceWorkspaceWindowModes()
         assertEquals(notified, [ws.name])
     }
+
+    @Test func fullscreenTogglesMaximizeAndRestoreWithoutAutoSnapInOnDemand() async throws {
+        let ws = Workspace.get(byName: name)
+        setMode(.onDemand, ws.name)
+        assertTrue(ws.focusWorkspace())
+        assertTrue(ws.isVisible)
+
+        var notified: [String] = []
+        workspaceMenuOnDemandWindowAdded = { notified.append($0) }
+        defer { workspaceMenuOnDemandWindowAdded = nil }
+
+        let initial = rect(100, 120, 600, 420)
+        let window = LayoutTestFrameWindow(id: 1, parent: ws.floatingWindowsContainer, rect: initial)
+        assertTrue(window.focusWindow())
+        try await enforceWorkspaceWindowModes()
+        assertEquals(notified, [])
+
+        // First fullscreen maximizes to workspace monitor bounds and NEVER triggers auto-snap.
+        let maxResult = await run("fullscreen")
+        assertEquals(maxResult.exitCode.rawValue, 0)
+        let padded = ws.workspaceMonitorInfo.visibleRectPaddedByOuterGaps
+        assertEquals(window.rect?.topLeftCorner, padded.topLeftCorner)
+        assertEquals(window.rect?.size, padded.size)
+        assertFalse(window.isFullscreen)
+
+        cacheClosedWindowIfNeeded()
+        try await enforceWorkspaceWindowModes()
+        assertEquals(notified, [])
+
+        // `fullscreen on --fail-if-noop` reports noop while maximized.
+        assertEquals((await run("fullscreen on --fail-if-noop")).exitCode.rawValue, 2)
+
+        // Second fullscreen restores the exact prior frame without triggering auto-snap.
+        let restoreResult = await run("fullscreen")
+        assertEquals(restoreResult.exitCode.rawValue, 0)
+        assertEquals(window.rect?.topLeftCorner, initial.topLeftCorner)
+        assertEquals(window.rect?.size, initial.size)
+
+        cacheClosedWindowIfNeeded()
+        try await enforceWorkspaceWindowModes()
+        assertEquals(notified, [])
+
+        // If user maximizes then drags/resizes window away manually, next toggle maximizes cleanly from new spot.
+        assertEquals((await run("fullscreen")).exitCode.rawValue, 0)
+        let dragged = rect(240, 200, 500, 360)
+        window.rect = dragged
+        assertEquals((await run("fullscreen")).exitCode.rawValue, 0)
+        assertEquals(window.rect?.size, padded.size)
+        assertEquals((await run("fullscreen")).exitCode.rawValue, 0)
+        assertEquals(window.rect?.topLeftCorner, dragged.topLeftCorner)
+        assertEquals(window.rect?.size, dragged.size)
+    }
+
+    @Test func onDemandKnownWindowsSurviveTemporaryFullscreenAndCornerHide() async throws {
+        let ws = Workspace.get(byName: name)
+        setMode(.onDemand, ws.name)
+        assertTrue(ws.focusWorkspace())
+
+        var notified: [String] = []
+        workspaceMenuOnDemandWindowAdded = { notified.append($0) }
+        defer { workspaceMenuOnDemandWindowAdded = nil }
+
+        let window = LayoutTestFrameWindow(id: 1, parent: ws.floatingWindowsContainer, rect: rect(40, 40, 500, 400))
+        try await enforceWorkspaceWindowModes()
+        assertEquals(notified, [])
+
+        // Simulate window entering macOS native fullscreen container (still owned by ws) and returning.
+        window.bind(to: ws.macOsNativeFullscreenWindowsContainer, adaptiveWeight: 1, index: INDEX_BIND_LAST)
+        cacheClosedWindowIfNeeded()
+        try await enforceWorkspaceWindowModes()
+        assertEquals(notified, [])
+
+        window.bindAsFloatingWindow(to: ws)
+        cacheClosedWindowIfNeeded()
+        try await enforceWorkspaceWindowModes()
+        assertEquals(notified, [])
+    }
+
+    @Test func moveSwapBalanceAndFlattenForwardInOnDemand() async {
+        let ws = Workspace.get(byName: name)
+        setMode(.onDemand, ws.name)
+        let window = TestWindow.new(id: 1, parent: ws.floatingWindowsContainer)
+        assertTrue(window.focusWindow())
+
+        var calls: [(String, String, String)] = []
+        workspaceMenuActionHandler = { cmd, act, workspace in
+            calls.append((cmd, act, workspace))
+            return (true, "ok")
+        }
+        defer { workspaceMenuActionHandler = nil }
+
+        assertEquals((await run("move left")).exitCode.rawValue, 0)
+        assertEquals((await run("move down")).exitCode.rawValue, 0)
+        assertEquals((await run("swap right")).exitCode.rawValue, 0)
+        assertEquals((await run("balance-sizes")).exitCode.rawValue, 0)
+        assertEquals((await run("flatten-workspace-tree")).exitCode.rawValue, 0)
+
+        assertEquals(calls.count, 5)
+        assertEquals(calls[0].0, "arrange")
+        assertEquals(calls[0].1, "move-left")
+        assertEquals(calls[1].1, "move-down")
+        assertEquals(calls[2].1, "move-right")
+        assertEquals(calls[3].1, "apply")
+        assertEquals(calls[4].1, "apply")
+    }
+
+    @Test func resizeWorksOnFloatingWindowsInOnDemandAndNative() async {
+        let ws = Workspace.get(byName: name)
+        setMode(.onDemand, ws.name)
+        let window = LayoutTestFrameWindow(id: 1, parent: ws.floatingWindowsContainer, rect: rect(200, 150, 500, 400))
+        assertTrue(window.focusWindow())
+
+        assertEquals((await run("resize width +100")).exitCode.rawValue, 0)
+        assertEquals(window.rect?.width, 600)
+        assertEquals(window.rect?.height, 400)
+
+        assertEquals((await run("resize height -50")).exitCode.rawValue, 0)
+        assertEquals(window.rect?.width, 600)
+        assertEquals(window.rect?.height, 350)
+
+        // Works in Manual (native) mode too.
+        setMode(.native, ws.name)
+        assertEquals((await run("resize smart +40")).exitCode.rawValue, 0)
+        assertEquals(window.rect?.width, 640)
+    }
+
+    @Test func spatial2DFocusWorksInOnDemandGrid() async {
+        let ws = Workspace.get(byName: name)
+        setMode(.onDemand, ws.name)
+        let tl = LayoutTestFrameWindow(id: 1, parent: ws.floatingWindowsContainer, rect: rect(0, 0, 400, 300))
+        _ = LayoutTestFrameWindow(id: 2, parent: ws.floatingWindowsContainer, rect: rect(420, 0, 400, 300))
+        _ = LayoutTestFrameWindow(id: 3, parent: ws.floatingWindowsContainer, rect: rect(0, 320, 400, 300))
+        _ = LayoutTestFrameWindow(id: 4, parent: ws.floatingWindowsContainer, rect: rect(420, 320, 400, 300))
+        assertTrue(tl.focusWindow())
+
+        assertEquals((await run("focus right")).exitCode.rawValue, 0)
+        assertEquals(globalFocus.windowOrNil?.windowId, 2)
+
+        assertEquals((await run("focus down")).exitCode.rawValue, 0)
+        assertEquals(globalFocus.windowOrNil?.windowId, 4)
+
+        assertEquals((await run("focus left")).exitCode.rawValue, 0)
+        assertEquals(globalFocus.windowOrNil?.windowId, 3)
+
+        assertEquals((await run("focus up")).exitCode.rawValue, 0)
+        assertEquals(globalFocus.windowOrNil?.windowId, 1)
+
+        // Wrap-around across workspace boundary works cleanly in 2D too.
+        assertEquals((await run("focus --boundaries workspace --boundaries-action wrap-around-the-workspace left")).exitCode.rawValue, 0)
+        assertEquals(globalFocus.windowOrNil?.windowId, 2)
+    }
+
+    @Test func fullscreenUnmaximizesAlreadyMaximizedWindowAndSupportsNativeAndNoOuterGaps() async {
+        let ws = Workspace.get(byName: name)
+        setMode(.native, ws.name)
+        let padded = ws.workspaceMonitorInfo.visibleRectPaddedByOuterGaps
+        let fullVisible = ws.workspaceMonitorInfo.visibleRect
+
+        // Window that ALREADY fills the screen (e.g. Maximize all or 1-window Columns) toggles down cleanly.
+        let alreadyFull = LayoutTestFrameWindow(id: 1, parent: ws.floatingWindowsContainer, rect: padded)
+        assertTrue(alreadyFull.focusWindow())
+        assertEquals((await run("fullscreen")).exitCode.rawValue, 0)
+        assertTrue((alreadyFull.rect?.width ?? 0) < padded.width - 50)
+        assertTrue((alreadyFull.rect?.height ?? 0) < padded.height - 50)
+
+        // Pressing fullscreen again maximizes back to padded bounds.
+        let unmaxed = alreadyFull.rect
+        assertEquals((await run("fullscreen")).exitCode.rawValue, 0)
+        assertEquals(alreadyFull.rect?.size, padded.size)
+        // Pressing fullscreen off restores the unmaxed frame.
+        assertEquals((await run("fullscreen off")).exitCode.rawValue, 0)
+        assertEquals(alreadyFull.rect?.size, unmaxed?.size)
+
+        // `--no-outer-gaps` uses monitor.visibleRect cleanly.
+        config.gaps.outer.left = .constant(20)
+        config.gaps.outer.right = .constant(20)
+        config.gaps.outer.top = .constant(20)
+        config.gaps.outer.bottom = .constant(20)
+        assertEquals((await run("fullscreen --no-outer-gaps on")).exitCode.rawValue, 0)
+        assertEquals(alreadyFull.rect?.topLeftCorner, fullVisible.topLeftCorner)
+        assertEquals(alreadyFull.rect?.size, fullVisible.size)
+    }
+
+    @Test func spatial2DFocusCyclesOverlappingMaximizedWindowsAndSkipsHidden() async {
+        let ws = Workspace.get(byName: name)
+        setMode(.onDemand, ws.name)
+        let padded = ws.workspaceMonitorInfo.visibleRectPaddedByOuterGaps
+        let w1 = LayoutTestFrameWindow(id: 1, parent: ws.floatingWindowsContainer, rect: padded)
+        _ = LayoutTestFrameWindow(id: 2, parent: ws.floatingWindowsContainer, rect: padded)
+        _ = LayoutTestFrameWindow(id: 3, parent: ws.floatingWindowsContainer, rect: padded)
+        assertTrue(w1.focusWindow())
+
+        // In Maximize-all (overlapping identical centers), right/left cycle cleanly across all windows.
+        assertEquals((await run("focus right")).exitCode.rawValue, 0)
+        assertEquals(globalFocus.windowOrNil?.windowId, 2)
+        assertEquals((await run("focus right")).exitCode.rawValue, 0)
+        assertEquals(globalFocus.windowOrNil?.windowId, 3)
+        assertEquals((await run("focus right")).exitCode.rawValue, 0)
+        assertEquals(globalFocus.windowOrNil?.windowId, 1)
+        assertEquals((await run("focus left")).exitCode.rawValue, 0)
+        assertEquals(globalFocus.windowOrNil?.windowId, 3)
+    }
+
+    @Test func resizeClampsToMinSizeMonitorBoundsAndSmartFlipsForFullWidthRows() async {
+        let ws = Workspace.get(byName: name)
+        setMode(.onDemand, ws.name)
+        let bounds = ws.workspaceMonitorInfo.visibleRectPaddedByOuterGaps
+
+        // Shrinking below minimum clamps at 240x180 and stays inside bounds.
+        let small = LayoutTestFrameWindow(id: 1, parent: ws.floatingWindowsContainer, rect: rect(bounds.minX + 10, bounds.minY + 10, 300, 220))
+        assertTrue(small.focusWindow())
+        assertEquals((await run("resize width -500")).exitCode.rawValue, 0)
+        assertEquals(small.rect?.width, min(240, bounds.width))
+        assertEquals((await run("resize height -500")).exitCode.rawValue, 0)
+        assertEquals(small.rect?.height, min(180, bounds.height))
+
+        // Growing past monitor width clamps to bounds.width and keeps top-left inside bounds.
+        assertEquals((await run("resize width +9999")).exitCode.rawValue, 0)
+        assertEquals(small.rect?.width, bounds.width)
+        assertEquals(small.rect?.topLeftX, bounds.minX)
+
+        // A full-width Row window uses `smart` to resize HEIGHT instead of width!
+        let rowWin = LayoutTestFrameWindow(id: 2, parent: ws.floatingWindowsContainer, rect: rect(bounds.minX, bounds.minY, bounds.width, 300))
+        assertTrue(rowWin.focusWindow())
+        assertEquals((await run("resize smart +80")).exitCode.rawValue, 0)
+        assertEquals(rowWin.rect?.width, bounds.width)
+        assertEquals(rowWin.rect?.height, 380)
+    }
 }

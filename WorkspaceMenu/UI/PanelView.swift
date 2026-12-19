@@ -348,10 +348,6 @@ private struct AttentionSection: View {
 
     private func fix(_ check: HealthCheck) -> (String, () -> Void)? {
         guard let fix = check.fix, let action = model.action(for: fix) else { return nil }
-        // Editing karabiner.json needs the Health row's inline confirmation, so it is never run from here.
-        if case .enableDevice = fix {
-            return (check.fixTitle ?? L.go, { state.perform(.showWindow(.health, select: check.id)) })
-        }
         return (check.fixTitle ?? L.go, { state.perform(action) })
     }
 }
@@ -632,6 +628,9 @@ private struct ThisWorkspaceCard: View {
                 DSToggleRow(title: tr("Auto-snap new windows", "新窗口自动按布局吸附"),
                             isOn: Binding(get: { model.modes?.settings.autoSnap(for: workspace) ?? true },
                                           set: { model.setAutoSnap($0, for: workspace) }))
+                Text(tr("Tip: Drag a window to an edge to snap · Hold ⌥ for all slots · ⌥F maximizes & restores.",
+                        "提示：拖到屏幕边缘吸附 · 拖动时按住 ⌥ 选任意槽位 · ⌥F 自由最大化与还原。"))
+                    .dsCaption().fixedSize(horizontal: false, vertical: true)
             case .native:
                 Text(L.manualNeverArranged).dsCaption()
             }
@@ -652,12 +651,12 @@ private struct ThisWorkspaceCard: View {
     }
 
     private func actionButton(_ title: String, symbol: String, _ action: ModeAction, _ workspace: String) -> some View {
-        let shortcut = HotkeyCenter.shared.shortcuts[action.key]
+        let display = model.effectiveShortcutDisplay(for: action)
         return VStack(spacing: DS.Space.xxs) {
-            DSButton(title, symbol: symbol, shortcut: shortcut?.display) {
+            DSButton(title, symbol: symbol, shortcut: display) {
                 state.perform(.windowMode(action, workspace: workspace))
             }
-            if shortcut == nil {
+            if display == nil {
                 SetShortcutLink(key: action.key).environment(\.dsRowHovered, actionsHovered)
             }
         }
@@ -679,7 +678,9 @@ private struct ThisWorkspaceCard: View {
                     }
                 }
                 .disabled(!L.windowToggleEnabled(info, mode: mode))
-                ShortcutHint(key: ModeAction.toggleFloating.key).environment(\.dsRowHovered, windowRowHovered)
+                ShortcutHint(key: ModeAction.toggleFloating.key,
+                             fallback: model.effectiveShortcutDisplay(for: .toggleFloating))
+                    .environment(\.dsRowHovered, windowRowHovered)
                 Spacer(minLength: DS.Space.xs)
                 if mode != .native, let info, info.state == .floating || info.state == .excluded,
                    let bundleId = info.bundleId, !bundleId.isEmpty {
@@ -776,6 +777,7 @@ private struct PanelFooter: View {
             DSButton(L.quit, kind: .plain) { state.perform(.quit) }
                 .help(L.quitWorkspaceMenu + " (⌘Q)")
             Menu {
+                Button(tr("Quick guide & shortcuts…", "使用指南与快捷键…")) { state.perform(.showWindow(.guide)) }
                 Button(L.shortcutsEllipsis) { state.perform(.showWindow(.shortcuts)) }
                 Button(L.reloadConfig) { state.perform(.reload) }
                     .keyboardShortcut("r", modifiers: .command)

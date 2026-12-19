@@ -656,6 +656,7 @@ extension Page {
         case .shortcuts: return tr("Shortcuts", "快捷键")
         case .health: return tr("Health", "状态检查")
         case .advanced: return tr("Advanced", "高级")
+        case .guide: return tr("Quick guide", "使用指南")
         }
     }
 
@@ -671,9 +672,10 @@ extension Page {
         case .shortcuts: return "keyboard"
         case .health: return "heart.text.square"
         case .advanced: return "wrench.and.screwdriver"
+        case .guide: return "book.pages"
         }
     }
 
     /// The settings pages in sidebar order.
-    static let settings: [Page] = [.general, .menuBar, .behaviour, .displays, .layouts, .rules, .shortcuts, .health, .advanced]
+    static let settings: [Page] = [.general, .menuBar, .behaviour, .displays, .layouts, .rules, .shortcuts, .health, .advanced, .guide]
 }

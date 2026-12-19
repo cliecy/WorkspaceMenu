@@ -1,8 +1,12 @@
-# Optional shortcuts and mouse buttons · 可选快捷键与鼠标侧键
+# Optional scripts & example configuration · 可选脚本与示例配置
 
-[WorkspaceMenu 0.6.0](../README.md) ([Getting Started](../docs/getting-started.md)) tiles windows without these helpers. Use only the shortcuts you want. The [full example](aerospace.toml) includes placeholder displays, app launch commands, and a startup entry for a separate AeroSpace installation. Review scripts before running them.
+> **Built-in mouse side buttons:** WorkspaceMenu now supports mouse side buttons natively out of the box (**Settings → Shortcuts → Mouse side buttons** — works with any 5-button mouse, no Karabiner-Elements or `karabiner-sync.sh` required). The legacy Karabiner files below are kept only as personal reference examples.
+>
+> **内置鼠标侧键：** WorkspaceMenu 现已原生内置鼠标侧键切工作区（**设置 → 快捷键 → 鼠标侧键**，任意带侧键鼠标开箱即用，无需安装 Karabiner-Elements 或运行 `karabiner-sync.sh`）。下方旧版 Karabiner 文件仅作个人参考留存。
 
-[WorkspaceMenu 0.6.0](../README.zh-CN.md)（[新手引导](../docs/getting-started.zh-CN.md)）自带平铺功能，以下操作均为可选项。[完整示例](aerospace.toml) 包含显示器占位名称、应用启动命令和独立版 AeroSpace 的启动条目。请按需合并，先检查脚本再使用。
+[WorkspaceMenu](../README.md) ([Getting Started](../docs/getting-started.md)) tiles windows without these helpers. Use only the shortcuts you want. The [full example](aerospace.toml) includes placeholder displays, app launch commands, and a startup entry for a separate AeroSpace installation. Review scripts before running them.
+
+[WorkspaceMenu](../README.zh-CN.md)（[新手引导](../docs/getting-started.zh-CN.md)）自带平铺功能，以下操作均为可选项。[完整示例](aerospace.toml) 包含显示器占位名称、应用启动命令和独立版 AeroSpace 的启动条目。请按需合并，先检查脚本再使用。
 
 ## 1. Copy the helpers · 复制辅助文件
 

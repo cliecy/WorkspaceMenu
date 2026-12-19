@@ -615,24 +615,6 @@ private extension WorkspaceConfig {
     }
 }
 
-// MARK: - Karabiner backups
-
-func testKarabinerBackupSuffix() throws {
-    let files = FileManager.default
-    let folder = files.temporaryDirectory.appendingPathComponent("Karabiner backups \(UUID().uuidString)")
-    try files.createDirectory(at: folder, withIntermediateDirectories: false)
-    defer { try? files.removeItem(at: folder) }
-    let file = folder.appendingPathComponent("karabiner.json")
-    let date = DateComponents(calendar: Calendar.current, year: 2026, month: 12, day: 18, hour: 13, minute: 7, second: 9).date!
-    check(KarabinerFix.backupName(file, at: date).lastPathComponent == "karabiner.json.bak-20261218-130709", "Plain name")
-    try Data().write(to: folder.appendingPathComponent("karabiner.json.bak-20261218-130709"))
-    check(KarabinerFix.backupName(file, at: date).lastPathComponent == "karabiner.json.bak-20261218-130709-1",
-          "A taken name gets a suffix")
-    try Data().write(to: folder.appendingPathComponent("karabiner.json.bak-20261218-130709-1"))
-    check(KarabinerFix.backupName(file, at: date).lastPathComponent == "karabiner.json.bak-20261218-130709-2",
-          "The suffix counts up")
-}
-
 // MARK: - ConfigService
 
 @MainActor
@@ -767,18 +749,31 @@ func testHealthChecks() {
     let health = HealthModel()
     let file = URL(fileURLWithPath: "/tmp/aerospace.toml")
     var context = HealthContext(integrated: true, accessibility: true, engine: .running, config: .ready(file),
-                                configChangedOutside: false, stageManagerWorkspace: nil)
+                                configChangedOutside: false, stageManagerWorkspace: nil,
+                                mouseSideButtons: .workspaces, mouseButtonsActive: true)
     var rows = health.checks(context)
     check(rows.map(\.id) == ["accessibility", "engine", "config", "arrangement", "stageManager", "mouse"],
           "Rows in order: \(rows.map(\.id))")
-    check(rows.prefix(5).allSatisfy { $0.status == .ok } && rows.allSatisfy { $0.fix == nil || $0.fixTitle != nil },
+    check(rows.allSatisfy { $0.status == .ok } && rows.allSatisfy { $0.fix == nil || $0.fixTitle != nil },
           "A healthy setup is all ok, and every fix has a title")
-    check(health.issueCount(context) == 0 && rows[5].status == .info,
-          "Side buttons without the helper are not an issue until the user sets up the rule")
-    check(HealthModel.mouseStatus(.fallback(reason: .helperNotRunning), sideButtonRule: true) == .warn,
-          "With the side-button rule in karabiner.json, a missing helper is a warning")
-    check(HealthModel.mouseStatus(.fallback(reason: .karabinerMissing), sideButtonRule: true) == .info
-          && HealthModel.mouseStatus(.workspaceMenu, sideButtonRule: false) == .ok, "Other side-button states")
+    check(health.issueCount(context) == 0, "Healthy setup has zero issues")
+
+    // Built-in mouse side buttons health states: off, paused, missing Accessibility, active.
+    var offContext = context
+    offContext.mouseSideButtons = .off
+    let offRow = HealthModel.mouseCheck(offContext)
+    check(offRow.status == .idle && offRow.fix == .openShortcuts, "Off mouse side buttons is idle with Shortcuts link")
+
+    var pausedMouse = context
+    pausedMouse.engine = .paused
+    check(HealthModel.mouseCheck(pausedMouse).status == .idle, "Paused tiling sets mouse row to idle")
+
+    var companionNoAx = context
+    companionNoAx.integrated = false
+    companionNoAx.accessibility = false
+    let companionMouse = HealthModel.mouseCheck(companionNoAx)
+    check(companionMouse.status == .warn && companionMouse.fix == .openAccessibility,
+          "Companion mode with mouse buttons on flags missing Accessibility")
 
     context.accessibility = false
     context.engine = .problem("AeroSpace isn't running.")

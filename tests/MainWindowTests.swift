@@ -35,7 +35,7 @@ private func testWindowKeys() {
     func key(_ key: String, option: Bool = false, shift: Bool = false) -> WindowCommand? {
         WindowCommand.of(key: key, command: true, option: option, shift: shift, control: false)
     }
-    checkWindow(key("f") == .search && key("0") == .allDisplays && key(",") == .general, "⌘F, ⌘0 and ⌘,")
+    checkWindow(key("f") == .search && key("0") == .allDisplays && key(",") == .general && key("/") == .guide, "⌘F, ⌘0, ⌘, and ⌘/")
     checkWindow(key("i", option: true) == .toggleInspector && key("i") == nil, "⌥⌘I toggles the Inspector; ⌘I is not ours")
     checkWindow(key("r") == .reload && key("z") == .undo && key("w") == .hide && key("q") == .quit, "⌘R, ⌘Z, ⌘W and ⌘Q")
     checkWindow(key("z", shift: true) == nil, "⇧⌘Z is left to text fields")
@@ -45,7 +45,10 @@ private func testWindowKeys() {
 
 @MainActor
 private func testSidebarSearch() {
-    checkWindow(SidebarSearch.settings(matching: "").count == 9, "An empty search lists every settings page")
+    checkWindow(SidebarSearch.settings(matching: "").count == 10, "An empty search lists every settings page")
+    checkWindow(SidebarSearch.settings(matching: "guide").contains(.guide), "guide finds Quick guide")
+    checkWindow(SidebarSearch.settings(matching: "手册").contains(.guide), "手册 finds Quick guide")
+    checkWindow(SidebarSearch.settings(matching: "吸附").contains(.guide), "吸附 finds Quick guide")
     checkWindow(SidebarSearch.settings(matching: "gap").contains(.behaviour), "gap finds Window behaviour")
     checkWindow(SidebarSearch.settings(matching: "间距").contains(.behaviour), "间距 finds Window behaviour")
     checkWindow(SidebarSearch.settings(matching: "Accordion").contains(.behaviour), "Search ignores case")

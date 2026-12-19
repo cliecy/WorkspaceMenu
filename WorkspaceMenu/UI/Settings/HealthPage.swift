@@ -10,7 +10,7 @@ struct HealthPage: View, SettingsPageInfo {
     static var title: String { Page.health.title }
     static var symbol: String { Page.health.symbol }
     static var searchKeywords: [String] {
-        ["diagnostics", "problem", "accessibility", "permission", "karabiner", "mouse", "side buttons", "config",
+        ["diagnostics", "problem", "accessibility", "permission", "mouse", "side buttons", "config",
          "arrangement", "status", "诊断", "问题", "辅助功能", "权限", "鼠标", "侧键", "配置", "排列", "状态"]
     }
 
@@ -89,13 +89,7 @@ private struct HealthRow: View {
                 DSButton(title, kind: .plain) { run(link) }
             }
             if let fix = check.fix, let title = check.fixTitle {
-                if case .enableDevice(let device) = fix {
-                    InlineConfirm(title, confirmTitle: title,
-                                  explanation: tr("Edits karabiner.json; a backup is kept.", "将修改 karabiner.json，并保留备份。"),
-                                  role: .normal) { enable(device) }
-                } else {
-                    DSButton(title) { run(fix) }
-                }
+                DSButton(title) { run(fix) }
             }
         }
         .padding(DS.Space.s)
@@ -117,21 +111,8 @@ private struct HealthRow: View {
         case .loadConfigChanges:
             model.config.load()
             model.perform(.reload)
-        case .enableDevice(let device):
-            enable(device)
         default:
             if let action = model.action(for: fix) { model.perform(action) }
-        }
-    }
-
-    private func enable(_ device: InputDevice) {
-        switch model.health.enable(device) {
-        case .success(let backup):
-            model.feedback.post(tr("Karabiner now handles \(device.name) · backup kept", "Karabiner 已接管 \(device.name) · 已保留备份"),
-                                symbol: "computermouse", kind: .success,
-                                followUps: [(tr("Show backup", "显示备份"), { revealInFinder([backup]) })])
-        case .failure(let error):
-            model.feedback.post(error.localizedDescription, kind: .error)
         }
     }
 }

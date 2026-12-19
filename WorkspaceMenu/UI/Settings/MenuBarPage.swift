@@ -56,8 +56,8 @@ struct MenuBarPage: View, SettingsPageInfo {
                     howTo("cursorarrow.click", tr("Click a number to go to that workspace.", "点击编号切换工作区。"))
                     howTo("contextualmenu.and.cursorarrow", tr("Click anywhere else, or right-click, to open the panel.", "点击其他位置或右键打开面板。"))
                     howTo("hand.draw", tr("Hold ⌘ and drag to move the item in the menu bar.", "按住 ⌘ 拖动可移动它在菜单栏中的位置。"))
-                    howTo("computermouse", tr("With Karabiner, mouse side buttons step through numbered workspaces that have windows.",
-                                              "配合 Karabiner 时，鼠标侧键会在有窗口的编号工作区之间切换。"))
+                    howTo("computermouse", tr("Mouse side buttons step through occupied workspaces on the display under your pointer (Settings › Shortcuts).",
+                                              "鼠标侧键可直接切换指针所在屏幕上有窗口的工作区（可在“设置 › 快捷键”中调整）。"))
                 }
             }
         }

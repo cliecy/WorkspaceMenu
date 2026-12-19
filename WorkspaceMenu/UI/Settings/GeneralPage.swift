@@ -308,11 +308,18 @@ struct GeneralPage: View, SettingsPageInfo {
                     Text(Self.version).dsCaption().textSelection(.enabled)
                     Text(tr("Built on AeroSpace by Nikita Bobko.", "基于 Nikita Bobko 的 AeroSpace。")).dsCaption()
                     HStack(spacing: DS.Space.s) {
-                        DSButton(tr("Documentation", "文档")) { model.perform(.openURL(Self.documentation)) }
+                        DSButton(Page.guide.title) { model.perform(.showWindow(.guide)) }
+                        DSButton(tr("Documentation", "文档")) { model.perform(.openURL(GuidePage.manualURL)) }
                         DSButton(tr("Licenses", "许可证")) { revealInFinder(Self.licenses) }
                             .disabled(Self.licenses.isEmpty)
                     }
                     .padding(.top, DS.Space.xs)
+                    if model.onboarded {
+                        DSButton(tr("Show welcome checklist again", "重新显示首次设置引导"), kind: .plain) {
+                            model.setOnboarded(false)
+                            model.perform(.showWindow(.workspaces(display: nil)))
+                        }
+                    }
                 }
                 Spacer(minLength: 0)
             }

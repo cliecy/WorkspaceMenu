@@ -17,6 +17,12 @@ struct SwapCommand: Command {
         let targetWindow: Window?
         switch args.target.val {
             case .direction(let direction):
+                if currentWindow.isFloating, target.workspace.windowMode == .onDemand,
+                   let handler = workspaceMenuActionHandler
+                {
+                    let result = await handler("arrange", "move-\(direction.rawValue)", target.workspace.name)
+                    return result.ok ? .succ : .fail(io.err(result.message))
+                }
                 switch currentWindow.closestParent(hasInhabitedChildrenInDirection: direction, withLayout: nil) {
                     case let (parent, _, neighborIndex)?:
                         targetWindow = parent.children[neighborIndex].findInhabitedLeafWindowRecursive(snappedTo: direction.opposite)

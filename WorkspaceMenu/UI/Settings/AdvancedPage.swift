@@ -10,7 +10,7 @@ struct AdvancedPage: View, SettingsPageInfo {
     static var title: String { Page.advanced.title }
     static var symbol: String { Page.advanced.symbol }
     static var searchKeywords: [String] {
-        ["config", "aerospace.toml", "backup", "restore", "CLI", "command line", "terminal", "karabiner", "debug",
+        ["config", "aerospace.toml", "backup", "restore", "CLI", "command line", "terminal", "debug",
          "integration", "layouts.json", "配置", "备份", "恢复", "命令行", "终端", "调试", "集成"]
     }
 
@@ -206,12 +206,6 @@ struct AdvancedPage: View, SettingsPageInfo {
     private var integrationsCard: some View {
         DSCard(header: tr("Integrations", "集成")) {
             VStack(alignment: .leading, spacing: DS.Space.m) {
-                integration(tr("Mouse side buttons", "鼠标侧键"),
-                            tr("With Karabiner-Elements, karabiner-sync.sh sets the variable mpanda_aero to 1 while WorkspaceMenu can switch workspaces, so the side buttons step through numbered workspaces; otherwise they switch macOS Spaces.",
-                               "配合 Karabiner-Elements 时，karabiner-sync.sh 会在 WorkspaceMenu 可以切换工作区时把变量 mpanda_aero 设为 1，侧键便在编号工作区之间切换；否则侧键切换 macOS 桌面。"))
-                integration(tr("Menu signal", "菜单信号"),
-                            tr("While WorkspaceMenu can read your workspaces, it sets the Karabiner variable mpanda_menu to 1, so side-button rules send the buttons to WorkspaceMenu instead of the workspace.sh script. It goes back to 0 when WorkspaceMenu stops.",
-                               "WorkspaceMenu 能读取工作区时，会把 Karabiner 变量 mpanda_menu 设为 1，侧键规则便把按键交给 WorkspaceMenu，而不是 workspace.sh 脚本。WorkspaceMenu 停止时会恢复为 0。"))
                 integration(tr("AeroSpace menu", "AeroSpace 菜单"),
                             tr("With the separate AeroSpace app, WorkspaceMenu announces local.cliecy.WorkspaceMenu.ready, so compatible AeroSpace builds hide their own menu bar item while this one is shown. It carries only that bit and accepts no commands.",
                                "使用独立 AeroSpace 应用时，WorkspaceMenu 会广播 local.cliecy.WorkspaceMenu.ready，兼容的 AeroSpace 版本据此隐藏自己的菜单栏图标。它只传递这一状态，不接受任何命令。"))
