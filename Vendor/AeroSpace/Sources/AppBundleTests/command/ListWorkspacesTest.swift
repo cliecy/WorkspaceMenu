@@ -49,6 +49,36 @@ struct ListWorkspacesTest {
         assertEquals(result.stdout, ["a", "b"])
     }
 
+    @Test func desktopOccupancyAndHistory() async throws {
+        let a = Workspace.get(byName: "a")
+        let b = Workspace.get(byName: "b")
+        let full = TestWindow.new(id: 1, parent: a.floatingWindowsContainer)
+        full.enterNativeSpace(on: a)
+        let partner = TestWindow.new(id: 2, parent: b.floatingWindowsContainer)
+        partner.enterNativeSpace(on: b)
+        TestWindow.new(id: 3, parent: b.rootTilingContainer)
+        #expect(!a.isEffectivelyEmpty)
+        for flag in ["yes", "no"] {
+            let result = await parseCommand("list-workspaces --monitor all --empty \(flag)").cmdOrDie.run(.defaultEnv, .emptyStdin)
+            #expect(result.stdout.contains("a") == (flag == "yes"))
+            #expect(result.stdout.contains("b") == (flag == "no"))
+        }
+        let c = Workspace.get(byName: "c")
+        for ws in [c, b] {
+            _ = ws.focusWorkspace()
+            await checkOnFocusChangedCallbacks_nonCancellable()
+        }
+        _ = full.focusWindow()
+        await checkOnFocusChangedCallbacks_nonCancellable()
+        _ = b.focusWorkspace()
+        await checkOnFocusChangedCallbacks_nonCancellable()
+        #expect(prevFocusedWorkspace === c)
+        guard case .macos(let parent) = full.layoutReason else { Issue.record("Lost parent"); return }
+        try await exitMacOsNativeUnconventionalState(window: full, prevParentKind: parent, workspace: a, .nonCancellable)
+        let result = await parseCommand("list-workspaces --monitor all --empty no").cmdOrDie.run(.defaultEnv, .emptyStdin)
+        #expect(result.stdout.contains("a"))
+    }
+
     @Test func testRunEmpty() async {
         TestWindow.new(id: 1, parent: Workspace.get(byName: "a").rootTilingContainer)
         _ = Workspace.get(byName: "b") // empty (no windows)

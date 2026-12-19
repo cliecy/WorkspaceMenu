@@ -105,6 +105,9 @@ extension Workspace {
 
 @MainActor private var _lastKnownFocus: FrozenFocus = _focus
 
+// Keep desktop history independent of the origin workspace of a native Space.
+@MainActor private var lastDesktop = _lastKnownFocus.workspaceName
+
 // Used by workspace-back-and-forth
 @MainActor var _prevFocusedWorkspaceName: String? = nil {
     didSet {
@@ -127,16 +130,17 @@ extension Workspace {
     let focus = globalFocus
     let frozenFocus = focus.frozen
     var hasFocusChanged = false
-    var hasFocusedWorkspaceChanged = false
     var hasFocusedMonitorChanged = false
     if frozenFocus != _lastKnownFocus {
         _prevFocus = _lastKnownFocus
         hasFocusChanged = true
     }
-    if frozenFocus.workspaceName != _lastKnownFocus.workspaceName {
-        _prevFocusedWorkspaceName = _lastKnownFocus.workspaceName
-        hasFocusedWorkspaceChanged = true
+    let previousName = _lastKnownFocus.workspaceName
+    if focus.windowOrNil?.inNativeSpace != true, frozenFocus.workspaceName != lastDesktop {
+        _prevFocusedWorkspaceName = lastDesktop
+        lastDesktop = frozenFocus.workspaceName
     }
+    let hasFocusedWorkspaceChanged = frozenFocus.workspaceName != previousName
     if frozenFocus.monitorId_oneBased != _lastKnownFocus.monitorId_oneBased {
         hasFocusedMonitorChanged = true
     }
@@ -148,8 +152,8 @@ extension Workspace {
     if hasFocusChanged {
         _ = await onFocusChanged(.defaultEnv, CmdIoImpl.emptyStdinIgnoringOut, focus)
     }
-    if let _prevFocusedWorkspaceName, hasFocusedWorkspaceChanged {
-        onWorkspaceChanged(_prevFocusedWorkspaceName, frozenFocus.workspaceName, focus)
+    if hasFocusedWorkspaceChanged {
+        onWorkspaceChanged(previousName, frozenFocus.workspaceName, focus)
     }
     if hasFocusedMonitorChanged {
         _ = await onFocusedMonitorChanged(.defaultEnv, CmdIoImpl.emptyStdinIgnoringOut, focus)

@@ -127,7 +127,7 @@ struct PanelView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var state: PanelState
     @State private var heights: [String: CGFloat] = [:]
-    @State private var highlighted: SwitchTarget?
+    @State private var highlighted: String?
     @FocusState private var listFocused: Bool
 
     private var body_: PanelBody {
@@ -197,10 +197,10 @@ struct PanelView: View {
             state.resize(chrome + max(80, min(content, state.maxHeight - chrome)))
         }
         .onChange(of: order) { _, newOrder in
-            if let highlighted, !newOrder.contains(highlighted) { self.highlighted = model.focusedEntry?.target }
+            if let highlighted, !newOrder.contains(highlighted) { self.highlighted = model.focused?.name }
         }
         .onChange(of: state.showing) { _, _ in
-            highlighted = model.focusedEntry?.target
+            highlighted = model.focused?.name
             listFocused = body_ == .normal
         }
     }
@@ -212,6 +212,10 @@ struct PanelView: View {
         if model.connection == .paused && body == .normal {
             DSBanner(status: .info, title: L.status(.paused, engine: model.engine, problem: .none),
                      primary: (L.resume(model.engine), { state.perform(.togglePause) }))
+        }
+        if model.showsFullscreenBar {
+            FullscreenEscapeBar(model: model, perform: state.perform)
+                .id(state.showing)
         }
         switch body {
         case .normal:
@@ -225,15 +229,17 @@ struct PanelView: View {
                 .onKeyPress(.rightArrow) { move(1) }
                 .onKeyPress(.return) {
                     guard let highlighted else { return .ignored }
-                    state.perform(.switchTo(highlighted))
+                    state.perform(.select(highlighted))
                     return .handled
                 }
                 .onKeyPress(characters: .alphanumerics, phases: .down) { press in
                     guard press.modifiers.isDisjoint(with: [.command, .control, .option]) else { return .ignored }
                     return jump(press.characters)
                 }
-            ThisWorkspaceCard(model: model, state: state)
-                .id("thisWorkspace")
+            if model.showsDesktopControls {
+                ThisWorkspaceCard(model: model, state: state)
+                    .id("thisWorkspace")
+            }
         case .connecting:
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 DSEmptyState(symbol: "hourglass", title: L.connecting,
@@ -264,10 +270,10 @@ struct PanelView: View {
     // MARK: Keyboard in Displays
 
     /// Typed targets in the order the Displays section shows them.
-    var order: [SwitchTarget] {
-        model.displays.filter(\.connected).flatMap { display -> [SwitchTarget] in
-            let spaces = model.entries(on: display)
-            return spaces.filter { !$0.apps.isEmpty }.map(\.target) + spaces.filter { $0.apps.isEmpty }.map(\.target)
+    var order: [String] {
+        model.displays.filter(\.connected).flatMap { display -> [String] in
+            let spaces = model.spaces(on: display)
+            return spaces.filter { !$0.apps.isEmpty }.map(\.name) + spaces.filter { $0.apps.isEmpty }.map(\.name)
         }
     }
 
@@ -284,7 +290,7 @@ struct PanelView: View {
         guard let first = characters.first else { return .ignored }
         let order = order
         let key = String(first).lowercased()
-        let names = Dictionary(uniqueKeysWithValues: model.entries.map { ($0.target, $0.name.lowercased()) })
+        let names = Dictionary(uniqueKeysWithValues: model.spaces.map { ($0.name, $0.name.lowercased()) })
         let match = order.first { names[$0] == key } ?? order.first { names[$0]?.hasPrefix(key) == true }
         guard let match else { return .ignored }
         highlighted = match
@@ -364,7 +370,7 @@ private struct AttentionSection: View {
 private struct DisplaysSection: View {
     @ObservedObject var model: AppModel
     @ObservedObject var state: PanelState
-    @Binding var highlighted: SwitchTarget?
+    @Binding var highlighted: String?
 
     var body: some View {
         let displays = model.displays
@@ -390,10 +396,10 @@ private struct DisplayBlock: View {
     @ObservedObject var model: AppModel
     @ObservedObject var state: PanelState
     let display: DisplayInfo
-    @Binding var highlighted: SwitchTarget?
+    @Binding var highlighted: String?
 
     var body: some View {
-        let spaces = model.entries(on: display)
+        let spaces = model.spaces(on: display)
         let occupied = spaces.filter { !$0.apps.isEmpty }
         let empty = spaces.filter { $0.apps.isEmpty }
         VStack(alignment: .leading, spacing: DS.Space.xxs) {
@@ -404,28 +410,12 @@ private struct DisplayBlock: View {
                     .dsSection().lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: DS.Space.s)
                 if let shown = spaces.first(where: \.focus) ?? spaces.first(where: \.visible) {
-                    if case .fullscreen(let full) = shown.kind {
-                        Text(full.label).dsCaption().lineLimit(1)
-                    } else {
                     Text(L.showing(L.mediumName(shown.name))).dsCaption().help(L.workspace(shown.name))
-                    }
                 }
             }
             .frame(height: DS.Height.cardHeader)
-            ForEach(occupied, id: \.target) { space in
-                if case .fullscreen(let full) = space.kind {
-                    Button { state.perform(.switchTo(space.target)) } label: {
-                        FullscreenLabel(model: model, space: full)
-                            .frame(maxWidth: .infinity, alignment: .leading).padding(DS.Space.s)
-                            .background(highlighted == space.target ? DS.selected : .clear)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .id(space.target)
-                    .accessibilityAddTraits(highlighted == space.target ? .isSelected : [])
-                } else {
-                    WorkspaceRow(model: model, state: state, space: space, highlighted: highlighted == space.target)
-                }
+            ForEach(occupied, id: \.name) { space in
+                WorkspaceRow(model: model, state: state, space: space, highlighted: highlighted == space.name)
             }
             if !empty.isEmpty {
                 HStack(alignment: .firstTextBaseline, spacing: DS.Space.m) {
@@ -435,9 +425,9 @@ private struct DisplayBlock: View {
                             WorkspacePill(name: space.name, state: pillState(space), compact: true) {
                                 state.perform(.select(space.name))
                             }
-                            .id(space.target)
+                            .id(space.name)
                             .overlay(RoundedRectangle(cornerRadius: DS.Radius.pill, style: .continuous)
-                                .strokeBorder(highlighted == space.target ? DS.textMuted : .clear, lineWidth: 1))
+                                .strokeBorder(highlighted == space.name ? DS.textMuted : .clear, lineWidth: 1))
                             .contextMenu { WorkspaceMenuItems(model: model, state: state, workspace: space.name) }
                         }
                     }
@@ -493,7 +483,7 @@ private struct WorkspaceRow: View {
         .accessibilityLabel(L.workspace(space.name) + (space.apps.isEmpty ? "" : ", " + space.apps.joined(separator: ", ")))
         .accessibilityAddTraits(highlighted ? .isSelected : [])
         .contextMenu { WorkspaceMenuItems(model: model, state: state, workspace: space.name) }
-        .id(space.target)
+        .id(space.name)
     }
 }
 
@@ -508,9 +498,8 @@ private struct WorkspaceMenuItems: View {
         if model.integrated {
             let effective = model.mode(of: workspace)
             Menu(L.windowBehaviour) {
-                ForEach(WindowMode.allCases, id: \.self) { mode in
+                ForEach(WindowMode.progressiveOrder, id: \.self) { mode in
                     Toggle(mode.title, isOn: Binding(get: { effective == mode }, set: { _ in
-                        if mode == .native && workspace == model.focused?.name { state.manualFrom = workspace }
                         state.perform(.windowMode(.setMode(mode), workspace: workspace))
                     }))
                 }
@@ -544,9 +533,7 @@ private struct ThisWorkspaceCard: View {
     @State private var windowRowHovered = false
 
     var body: some View {
-        if let full = model.focusedFullscreen {
-            FullscreenCard(model: model, space: full, perform: state.perform)
-        } else if let space = model.focused {
+        if let space = model.focused {
             let display = model.display(of: space.name)?.name ?? space.display
             DSCard(header: L.workspaceOnDisplay(space.name, display)) {
                 PanelLink(L.detailsEllipsis) {
@@ -590,7 +577,6 @@ private struct ThisWorkspaceCard: View {
     }
 
     private func setMode(_ mode: WindowMode, _ workspace: String) {
-        state.manualFrom = mode == .native ? workspace : nil
         state.perform(.windowMode(.setMode(mode), workspace: workspace))
     }
 
@@ -600,7 +586,7 @@ private struct ThisWorkspaceCard: View {
         let mode = model.mode(of: workspace) ?? model.defaultMode
         VStack(alignment: .leading, spacing: DS.Space.s) {
             DSSegmented(selection: Binding(get: { mode }, set: { setMode($0, workspace) }),
-                        options: WindowMode.allCases.map { ($0, $0.shortTitle, $0.symbol) },
+                        options: WindowMode.progressiveOrder.map { ($0, $0.shortTitle, $0.symbol) },
                         onHover: { hoveredMode = $0 })
             Text((hoveredMode ?? mode).summary).dsCaption().fixedSize(horizontal: false, vertical: true)
             HStack(spacing: DS.Space.s) {
@@ -654,8 +640,8 @@ private struct ThisWorkspaceCard: View {
                 DSToggleRow(title: tr("Auto-snap new windows", "新窗口自动按布局吸附"),
                             isOn: Binding(get: { model.modes?.settings.autoSnap(for: workspace) ?? true },
                                           set: { model.setAutoSnap($0, for: workspace) }))
-                Text(tr("Tip: Drag a window to an edge to snap · Hold ⌥ for all slots · ⌥F maximizes & restores.",
-                        "提示：拖到屏幕边缘吸附 · 拖动时按住 ⌥ 选任意槽位 · ⌥F 自由最大化与还原。"))
+                Text(tr("Drag to an edge to snap or hold ⌥ to choose any slot.",
+                        "拖到边缘即可吸附，按住 ⌥ 可选择任意槽位。"))
                     .dsCaption().fixedSize(horizontal: false, vertical: true)
             case .native:
                 Text(L.manualNeverArranged).dsCaption()
@@ -712,9 +698,6 @@ private struct ThisWorkspaceCard: View {
                    let bundleId = info.bundleId, !bundleId.isEmpty {
                     alwaysMenu(info, bundleId: bundleId)
                 }
-            }
-            if state.manualFrom == workspace && mode == .native {
-                Text(L.wantTilingBack).dsCaption()
             }
         }
         .onHover { windowRowHovered = $0 }

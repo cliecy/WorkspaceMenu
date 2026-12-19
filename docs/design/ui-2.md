@@ -145,7 +145,7 @@ Keys:
 
 Status sentences (L.status):
 - Online:
-  - integrated: "Tiling is on" / "平铺已开启"
+  - integrated: "WorkspaceMenu is on" / "WorkspaceMenu 已开启"
   - companion: "AeroSpace is on" / "AeroSpace 已开启"
 - Paused: "Tiling is paused. Windows stay where they are." / "平铺已暂停，窗口保持原位。"
   - companion: "AeroSpace is paused. Windows stay where they are." / "AeroSpace 已暂停，窗口保持原位。"
@@ -448,7 +448,6 @@ d) Window row
   - "Every <App> window" → model.addRule(.make(.float, appId:), applyNow: true)
   - "Edit in App rules…" → showWindow(.rules) with the add form prefilled (app and title)
 - Disabled cases (Manual, no window, unsupported) use the §1 captions.
-- If the user just switched this workspace to Manual from this Panel, add: "Want tiling back? Pick Auto above." / "想恢复平铺？请在上方选择“自动”。"
 
 E. FEEDBACK ROW (24 pt, grows to fit an InlineChoice)
 - If model.pinRequest is set: show its InlineChoice.
@@ -477,7 +476,7 @@ PANEL STATES (C and D are replaced by a DSEmptyState):
   - Message: "macOS needs your permission first. This updates by itself once you allow it." / "macOS 需要你先授权。授权后这里会自动更新。"
   - Button: "Open Accessibility Settings" / "打开辅助功能设置".
   - Live caption: "Waiting for permission…" / "等待授权…".
-  - When granted, feedback: "Permission granted. Tiling is on." / "已授权，平铺已开启。"
+  - When granted, feedback: "Permission granted. Workspace switching is ready." / "已授权，可以切换工作区。"
 - Companion, not running: "Open AeroSpace" / "打开 AeroSpace", and "Use built-in tiling instead…" / "改用内置平铺…".
 - Not installed: "Use built-in tiling instead…", and "Get AeroSpace" / "获取 AeroSpace".
 - cliMissing, cliFailed, unreadable: the sentence, "Try again now", and Details.
@@ -539,9 +538,9 @@ Left to right:
 Title: "All displays" / "所有显示器", or the display name.
 
 First-run setup card (shown when !onboarded): "Set up WorkspaceMenu" / "设置 WorkspaceMenu". Steps tick themselves off:
-1. "Allow Accessibility" / "允许辅助功能". Companion caption: "Not needed with the separate AeroSpace app" / "使用独立 AeroSpace 应用时不需要".
-2. "Pick how windows behave by default" / "选择默认的窗口行为". A segmented control → .setDefaultMode, with the hovered summary below.
-3. "Try it: click a number in the menu bar" / "试一试：点击菜单栏中的编号".
+1. "Choose how windows start" / "选择起步方式". Manual → By layout → Auto. Start in Manual on fresh installs without a user config.
+2. "Allow Accessibility" / "允许辅助功能". Companion caption: "Not needed with the separate AeroSpace app" / "使用独立 AeroSpace 应用时不需要".
+3. "Try switching workspaces" / "试一试：切换工作区". Offer a switch and return button.
 The header counter reads "1 of 3 done" / "已完成 1/3".
 Then "Done" / "完成", plus an engine caption with "Change…" / "更改…".
 
@@ -886,7 +885,7 @@ Debug / 调试: "Write a status file for debugging" / "写入调试状态文件"
 - No Accessibility:
   - Strip: "!".
   - Panel and Window: the empty state, plus setup step 1.
-  - The 2 s poll reconnects and posts "Permission granted. Tiling is on."
+  - The 2 s poll reconnects and posts "Permission granted. Workspace switching is ready."
 - Companion online:
   - No tag in the strip. Panel D shows "needs built-in tiling · Switch…".
   - The Window behaviour and Layouts pages and the mode/layout shortcut groups show a banner with their controls disabled.

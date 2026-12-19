@@ -15,7 +15,7 @@ public struct ListWorkspacesCmdArgs: CmdArgs {
 
             // Filtering flags
             "--visible": boolFlag(\.filteringFlags.visible),
-            "--empty": boolFlag(\.filteringFlags.empty),
+            "--empty": boolFlag(\.filteringFlags.empty, allowYes: true),
             "--monitor": ArgParser(\.filteringFlags.onMonitors, parseMonitorIds),
 
             // Formatting flags

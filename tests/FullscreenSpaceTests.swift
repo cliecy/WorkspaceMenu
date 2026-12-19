@@ -1,13 +1,12 @@
 import AppKit
 
-@MainActor func testFullscreenSpaces() throws {
+@MainActor func testFullscreenSpaces() async throws {
     let suite = "Spaces-\(UUID())"
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     let config = ConfigService()
     let model = AppModel(config: config, health: HealthModel(), feedback: FeedbackCenter(), defaults: defaults)
     model.engine = .integrated
-    precondition(model.showFullscreenSpaces && !model.mouseIncludeFullscreenSpaces)
     let screens = [CGRect(x: 0, y: 0, width: 100, height: 100), CGRect(x: 100, y: 0, width: 200, height: 100)]
     let keys = [WindowKey(pid: 5, id: 11): CGRect(x: 95, y: 0, width: 105, height: 100),
                 WindowKey(pid: 5, id: 12): CGRect(x: 200, y: 0, width: 100, height: 100)]
@@ -28,46 +27,48 @@ import AppKit
     let rows = Data(#"[{"monitor-appkit-nsscreen-screens-id":2,"workspace":"1","workspace-is-visible":true,"workspace-is-focused":true,"monitor-name":"External"}]"#.utf8)
     let apps = Data(#"[{"workspace":"1","app-name":"Safari","app-pid":5,"window-id":1},{"workspace":"1","app-name":"Safari","app-pid":5,"window-id":2}]"#.utf8)
     model.spaces = try Workspace.parse(workspaces: rows, windows: apps, excluding: [1, 2])
+    precondition(!model.showsFullscreenBar && model.showsDesktopControls)
     model.fullscreenSpaces = spaces
     config.running = { [weak model] in model?.spaces.map(\.name) ?? [] }
     precondition(model.spaces[0].apps.isEmpty && model.spaces[0].visible)
-    precondition(model.entries.count == 3 && !model.entries[0].visible && !model.entries[0].focus)
-    precondition(model.focusedEntry?.target == .fullscreen(2))
+    precondition(model.showsFullscreenBar && !model.showsDesktopControls)
+    precondition(model.collectionTargets(preferredScreen: nil) == model.spaces)
+    precondition(model.collectionTargets(preferredScreen: 1).isEmpty)
+    let other = Workspace(screen: 1, name: "3", visible: true, focus: false, display: "Built-in")
+    model.spaces.append(other)
+    precondition(model.collectionTargets(preferredScreen: nil).count == 2)
+    precondition(model.collectionTargets(preferredScreen: 1) == [other])
+    model.spaces.append(Workspace(screen: 1, name: "4", visible: true, focus: false, display: "Built-in"))
+    precondition(model.collectionTargets(preferredScreen: 1).isEmpty)
+    model.spaces.removeLast(2)
     model.connection = .online
     model.screens = { [ScreenSnapshot(number: 2, index: 1, name: "External", frame: screens[1], builtIn: false)] }
     model.icons = [5: NSImage(size: NSSize(width: 14, height: 14))]
     let content = MenuBarStrip.content(model)
-    precondition(content.tag == nil && content.accessibilityLabel.contains("Safari"))
-    var width = CGFloat.infinity
+    precondition(content.groups.flatMap(\.spaces).allSatisfy { $0.name == "1" && $0.apps.isEmpty })
     for level in 0...MenuBarStrip.maxLevel {
-        let items = MenuBarStrip.layout(content, level: level)
-        let pill = items.first { $0.target == .fullscreen(2) }!
-        precondition(pill.tooltip?.contains(spaces[1].label) == true)
-        guard case .pill(let entry, let icons, _) = pill.kind else { preconditionFailure() }
-        precondition(entry.state == .focused && icons == (level <= 1 ? 1 : 0))
-        let measured = MenuBarStrip.measure(content, level: level)
-        precondition(measured <= width && measured >= pill.width)
-        width = measured
+        for item in MenuBarStrip.layout(content, level: level) {
+            if case .workspace(let name) = item.target { precondition(name == "1") }
+        }
     }
-    precondition(MenuBarStrip.click(.fullscreen(2), secondary: false, numberClick: .switchWorkspace) == .fullscreen(2))
-    precondition(MenuBarStrip.click(.fullscreen(2), secondary: true, numberClick: .switchWorkspace) == .togglePanel(nil))
-    precondition(MenuBarStrip.click(.fullscreen(2), secondary: false, numberClick: .openPanel) == .togglePanel(nil))
     precondition(model.focused == nil && model.liveStatus == spaces[1].label)
     let state = WindowState()
     precondition(StatusBarView(model: model, state: state).usage.contains("2"))
-    precondition(PanelView(model: model, state: PanelState()).order == [.fullscreen(1), .fullscreen(2), .workspace("1")])
+    precondition(PanelView(model: model, state: PanelState()).order == ["1"])
     precondition(PanelState.leavesPanel(.switchTo(.fullscreen(1))))
-    precondition(WorkspacesPage.order(model: model, state: state).contains(.fullscreen(2)))
-    model.selectedTarget = .fullscreen(2)
-    precondition(model.selection == nil && model.selectedFullscreen == spaces[1])
+    precondition(!PanelState.leavesPanel(.exitAllFullscreen(targetWorkspace: "1")))
+    model.fullscreenSpaces = off
+    precondition(model.showsFullscreenBar && model.showsDesktopControls)
+    model.fullscreenSpaces = spaces
+    precondition(WorkspacesPage.order(model: model, state: state) == ["1"])
     model.selection = "1"
-    precondition(model.selectedFullscreen == nil && model.selectedTarget == .workspace("1"))
+    precondition(model.selection == "1")
     precondition(LayoutsPage(model: model).saveBlocker != nil)
     let context = model.healthContext()
     let report = HealthModel.diagnosticReport(version: "1", build: "2", macOS: "14", architecture: "arm64",
                                               context: context, connection: .online, settings: WindowModeSettings(),
                                               displays: screens, checks: model.health.checks(context))
-    precondition(report.contains("Fullscreen spaces: on | mouse: off | active: 2"))
+    precondition(report.contains("Fullscreen windows: 2"))
     precondition(report.contains("Auto-check updates: true"))
     for secret in ["Safari", "private", "/Users/", "windowId", "window-id", "External"] {
         precondition(!report.contains(secret))
@@ -79,27 +80,64 @@ import AppKit
     let mixed = try Workspace.parse(workspaces: rows, windows: apps, excluding: [1])
     precondition(mixed[0].apps == ["Safari"])
     var cycle = WorkspaceCycle()
-    func step(_ time: Double, _ include: Bool, _ entries: [Workspace]) -> SwitchTarget? {
-        cycle.mouseTarget(.next, location: CGPoint(x: 150, y: 50), frames: screens, spaces: entries,
-                          now: time, includeFullscreen: include)
-    }
-    precondition(step(0, false, mixed + Array(model.entries.dropFirst())) == nil)
-    precondition(step(1, true, model.entries) == .fullscreen(1))
-    precondition(step(1.1, true, model.entries) == .fullscreen(2))
+    precondition(cycle.mouseTarget(.next, location: CGPoint(x: 150, y: 50), frames: screens,
+                                   spaces: mixed, now: 0) == nil)
     model.spaces = mixed
-    precondition(step(2, true, model.entries) == .workspace("1"))
-    precondition(step(2.1, true, model.entries) == .fullscreen(1))
-    model.selectedTarget = .fullscreen(2)
-    model.mouseIncludeFullscreenSpaces = true
-    model.mouseSideButtons = .off
-    precondition(!model.mouseIncludesFullscreen && model.fullscreenMouseLock != nil)
-    model.mouseSideButtons = .workspaces
-    precondition(model.mouseIncludesFullscreen && model.fullscreenMouseLock == nil)
-    model.showFullscreenSpaces = false
-    precondition(model.selectedTarget == nil && !model.mouseIncludesFullscreen)
-    model.spaces = try Workspace.parse(workspaces: rows, windows: apps)
-    precondition(model.entries == mixed)
-    model.showFullscreenSpaces = true
+    precondition(model.beginFullscreenExit("missing") == nil)
+    precondition(model.beginFullscreenExit("1") == 2)
+    precondition(model.beginFullscreenExit("1") == nil)
+    model.endFullscreenExit()
+    precondition(!model.exitingAllFullscreen)
+    await testCollection(defaults)
     model.engine = .companion
-    precondition(model.entries == mixed)
+    precondition(!model.showsFullscreenBar && model.showsDesktopControls && model.spaces == mixed)
+}
+
+@MainActor private func testCollection(_ defaults: UserDefaults) async {
+    var requests = [UInt64]()
+    var moves = [UInt64]()
+    var passes = 0
+    var restored = Set<UInt64>()
+    let batch = FullscreenCollection(valid: { true }, state: { id in
+        if id == 4 { return .restoring }
+        return restored.contains(id) ? .desktop : .fullscreen
+    }, requestExit: { id in
+        requests.append(id)
+        if id == 2 { restored.formUnion([1, 2]) } // Both Split View partners leave.
+    }, move: { moves.append($0); return true }, contains: { moves.contains($0) },
+       finish: { ids in
+           precondition(ids == [1, 2])
+           passes += 1
+           return true
+       }, wait: {})
+    let partial = await batch.run(ids: [1, 2, 3, 4], focused: 2)
+    precondition(partial == .init(moved: 2, exitedOnly: 1, failed: 1))
+    precondition(requests == [2, 3] && moves == [2, 1] && passes == 1)
+    let complete = await batch.run(ids: [1, 2], focused: nil)
+    precondition(complete.success && complete.moved == 2 && passes == 2)
+
+    var attempted = false
+    let invalidated = FullscreenCollection(valid: { !attempted }, state: { _ in .fullscreen },
+        requestExit: { _ in attempted = true }, move: { _ in preconditionFailure() },
+        contains: { _ in false }, finish: { _ in preconditionFailure() }, wait: {})
+    let aborted = await invalidated.run(ids: [1, 2], focused: nil)
+    precondition(attempted && aborted.failed == 2 && !aborted.success)
+
+    let controller = WindowModeController(defaults: defaults)
+    let fake = FakeEngine()
+    controller.engine = fake
+    let frame = CGRect(x: -500, y: 500, width: 150, height: 120)
+    let bounds = CGRect(x: 200, y: -50, width: 600, height: 400)
+    fake.spaces["1"] = EngineWorkspace(name: "1", bounds: bounds, gapX: 0, gapY: 0,
+        windows: [LayoutWindow(id: 1, frame: frame, focused: true)], rootLayout: "h_tiles")
+    for mode in [WindowMode.automatic, .native, .onDemand] {
+        controller.setDefault(mode)
+        let ok = await controller.finishCollection("1", ids: [1], valid: { true })
+        precondition(ok)
+        switch mode {
+        case .automatic: precondition(fake.applied.isEmpty)
+        case .native: precondition(fake.applied == [[1: CGRect(x: 200, y: 230, width: 150, height: 120)]])
+        case .onDemand: precondition(fake.applied.count == 2)
+        }
+    }
 }

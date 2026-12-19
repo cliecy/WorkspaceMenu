@@ -8,14 +8,12 @@ import AppKit
 /// What a click on part of the Strip reaches.
 enum StripTarget: Equatable {
     case workspace(String)
-    case fullscreen(UInt64)
     case panel(PanelFocus?)
 }
 
 /// What a click on the Strip should do.
 enum StripClick: Equatable {
     case select(String)
-    case fullscreen(UInt64)
     case togglePanel(PanelFocus?)
 }
 
@@ -31,7 +29,6 @@ struct StripContent {
         var apps: [String] = []
         /// "Workspace 6 · Built-in Retina Display · Claude, Safari · Auto-tile".
         var tooltip: String = ""
-        var fullscreenID: UInt64?
     }
 
     struct Group {
@@ -161,8 +158,6 @@ struct MenuBarStrip {
     static func click(_ target: StripTarget?, secondary: Bool, numberClick: NumberClick) -> StripClick {
         if secondary { return .togglePanel(nil) }
         switch target {
-        case .fullscreen(let id)?:
-            return numberClick == .switchWorkspace ? .fullscreen(id) : .togglePanel(nil)
         case .workspace(let name)?:
             return numberClick == .switchWorkspace ? .select(name) : .togglePanel(nil)
         case .panel(let focus)?:
@@ -192,14 +187,10 @@ struct MenuBarStrip {
         content.showEmpty = model.showEmpty
 
         let displays = model.displays.filter(\.connected)
-        var placed: Set<SwitchTarget> = []
+        var placed: Set<String> = []
         func space(_ workspace: Workspace, display: String) -> StripContent.Space {
             let state: WorkspacePill.State = workspace.focus ? .focused : workspace.visible ? .shown
                 : workspace.apps.isEmpty ? .empty : .occupied
-            if case .fullscreen(let full) = workspace.kind {
-                return StripContent.Space(name: "⛶", state: state, icons: workspace.pids.compactMap { model.icons[$0] },
-                                          apps: workspace.apps, tooltip: full.label + " · " + display, fullscreenID: full.windowId)
-            }
             var parts = [L.workspace(workspace.name), display]
             if !workspace.apps.isEmpty { parts.append(workspace.apps.joined(separator: ", ")) }
             if let mode = model.mode(of: workspace.name) { parts.append(mode.title) }
@@ -209,15 +200,15 @@ struct MenuBarStrip {
                                       tooltip: parts.joined(separator: " · "))
         }
         for display in displays {
-            let spaces = model.entries(on: display)
-            placed.formUnion(spaces.map(\.target))
+            let spaces = model.spaces(on: display)
+            placed.formUnion(spaces.map(\.name))
             content.groups.append(StripContent.Group(display: display.name, glyph: display.glyph,
                                                      spaces: spaces.map { space($0, display: display.name) }))
         }
         // Workspaces on a screen the display list does not know yet, so nothing goes missing.
         var orphans: [String: [Workspace]] = [:]
         var order: [String] = []
-        for workspace in model.entries where !placed.contains(workspace.target) {
+        for workspace in model.spaces where !placed.contains(workspace.name) {
             if orphans[workspace.display] == nil { order.append(workspace.display) }
             orphans[workspace.display, default: []].append(workspace)
         }
@@ -335,7 +326,7 @@ struct MenuBarStrip {
             let extra = iconsAllowed ? max(0, space.icons.count - maxIcons) : 0
             return StripItem(kind: .pill(space, icons: count, extra: extra),
                              width: pillWidth(space.name, icons: count, extra: extra),
-                             target: space.fullscreenID.map(StripTarget.fullscreen) ?? .workspace(space.name), tooltip: space.tooltip)
+                             target: .workspace(space.name), tooltip: space.tooltip)
         }
 
         if level >= 4 {
@@ -346,7 +337,7 @@ struct MenuBarStrip {
                 let text = "+\(others.count)"
                 items.append(StripItem(kind: .count(others.count), width: max(pillHeight, textWidth(text, labelFont) + 10),
                                        target: .panel(nil),
-                                       tooltip: L.alsoOn(group.display, names: others.map { $0.fullscreenID == nil ? $0.name : $0.tooltip })))
+                                       tooltip: L.alsoOn(group.display, names: others.map(\.name))))
             }
             return items
         }
@@ -439,11 +430,7 @@ struct MenuBarStrip {
         let name = L.shortName(space.name)
         let labelRect = NSRect(x: rect.minX + 5, y: rect.minY, width: textWidth(name, labelFont), height: rect.height)
         func drawLabel(_ color: NSColor) {
-            if space.fullscreenID != nil, let glyph = symbol(FullscreenSpace.symbol, size: 10, weight: .semibold, color: color) {
-                drawCentered(glyph, in: labelRect)
-            } else {
-                drawText(name, font: labelFont, color: color, centeredIn: labelRect)
-            }
+            drawText(name, font: labelFont, color: color, centeredIn: labelRect)
         }
         switch space.state {
         case .focused:
@@ -541,7 +528,6 @@ final class MenuBarStripHost {
             var apps: [String]
             var tooltip: String
             var iconCount: Int
-            var fullscreenID: UInt64?
         }
         struct GroupKey: Equatable {
             var display: String
@@ -581,7 +567,7 @@ final class MenuBarStripHost {
             groups: content.groups.map { group in
                 RenderKey.GroupKey(display: group.display, glyph: group.glyph, spaces: group.spaces.map {
                     RenderKey.SpaceKey(name: $0.name, state: $0.state, apps: $0.apps, tooltip: $0.tooltip,
-                                       iconCount: $0.icons.count, fullscreenID: $0.fullscreenID)
+                                       iconCount: $0.icons.count)
                 })
             },
             tag: content.tag,

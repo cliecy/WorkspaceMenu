@@ -13,12 +13,7 @@ struct Workspace: Equatable, Sendable {
     let display: String
     var apps: [String] = []
     var pids: [Int32] = []
-    var kind: WorkspaceKind = .normal
-    var isFullscreenSpace: Bool { kind != .normal }
-    var target: SwitchTarget {
-        if case .fullscreen(let space) = kind { return .fullscreen(space.windowId) }
-        return .workspace(name)
-    }
+    var target: SwitchTarget { .workspace(name) }
 
     private struct Row: Decodable {
         let screen: Int
@@ -81,13 +76,13 @@ struct WorkspaceCycle {
     private var requested: [Int: (target: SwitchTarget, time: TimeInterval)] = [:]
 
     mutating func mouseTarget(_ action: MouseSideButtonAction, location: CGPoint, frames: [CGRect],
-                              spaces: [Workspace], now: TimeInterval, includeFullscreen: Bool = false) -> SwitchTarget? {
+                              spaces: [Workspace], now: TimeInterval) -> SwitchTarget? {
         guard let primary = frames.first, let index = frames.firstIndex(where: { frame in
             CGRect(x: frame.minX, y: primary.maxY - frame.maxY, width: frame.width, height: frame.height)
                 .contains(location)
         }) else { return nil }
         return step(action == .next ? 1 : -1, in: spaces, screen: index + 1, now: now,
-                    includeFullscreen: includeFullscreen, minimum: 2)
+                    minimum: 2)
     }
 
     mutating func next(in spaces: [Workspace], screen: Int, now: TimeInterval) -> String? {
@@ -101,20 +96,11 @@ struct WorkspaceCycle {
     }
 
     private mutating func step(_ direction: Int, in spaces: [Workspace], screen: Int, now: TimeInterval,
-                               includeFullscreen: Bool = false, minimum: Int = 1) -> SwitchTarget? {
-        let group = spaces.filter { $0.screen == screen && (includeFullscreen || !$0.isFullscreenSpace) }
+                               minimum: Int = 1) -> SwitchTarget? {
+        let group = spaces.filter { $0.screen == screen }
         // Keep an empty current desktop in the order as a starting point only.
-        let ordered = group.sorted { a, b in
-            switch (a.target, b.target) {
-            case (.fullscreen(let x), .fullscreen(let y)): return x < y
-            case (.workspace(let x), .workspace(let y)): return (Int(x) ?? Int.min, x) < (Int(y) ?? Int.min, y)
-            case (.workspace, .fullscreen): return true
-            case (.fullscreen, .workspace): return false
-            }
-        }
-        func eligible(_ item: Workspace) -> Bool {
-            item.isFullscreenSpace || (!item.apps.isEmpty && Int(item.name) != nil)
-        }
+        let ordered = group.sorted { (Int($0.name) ?? Int.min, $0.name) < (Int($1.name) ?? Int.min, $1.name) }
+        func eligible(_ item: Workspace) -> Bool { !item.apps.isEmpty && Int(item.name) != nil }
         guard ordered.lazy.filter(eligible).prefix(minimum).count == minimum else { return nil }
         var current = (group.first(where: { $0.visible && $0.focus }) ?? group.first(where: \.visible))?.target
         if let pending = requested[screen], now - pending.time < 0.45,
@@ -222,6 +208,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
     private var spaces: [Workspace] = []
     private let engine = EngineSession()
     private let nativeSpaces = NativeSpaces()
+    private var collectionTask: Task<Void, Never>?
     private var settled: DispatchWorkItem?
     private var capturing: Task<Void, Never>?
     private let modes = WindowModeController()
@@ -301,9 +288,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
         mouseButtons.resolveTarget = { [weak self] action, point in
             guard let self, self.ready, self.model.connection == .online else { return nil }
             return self.cycle.mouseTarget(action, location: point, frames: NSScreen.screens.map(\.frame),
-                                          spaces: self.model.mouseIncludesFullscreen ? self.model.entries : self.spaces,
-                                          now: ProcessInfo.processInfo.systemUptime,
-                                          includeFullscreen: self.model.mouseIncludesFullscreen)
+                                          spaces: self.spaces, now: ProcessInfo.processInfo.systemUptime)
         }
         mouseButtons.onSelect = { [weak self] target in self?.go(target) }
         mouseButtons.onStateChange = { [weak self] in
@@ -380,13 +365,6 @@ final class MenuController: NSObject, NSApplicationDelegate {
         model.objectWillChange.sink { [weak self] _ in
             MainActor.assumeIsolated { self?.scheduleRender() }
         }.store(in: &observers)
-        model.$showFullscreenSpaces.combineLatest(model.$mouseIncludeFullscreenSpaces).dropFirst().sink { [weak self] _ in
-            DispatchQueue.main.async {
-                self?.cycle = WorkspaceCycle()
-                self?.nativeSpaces.cancel()
-                self?.refresh()
-            }
-        }.store(in: &observers)
         model.$mouseSideButtons.dropFirst().sink { [weak self] _ in
             DispatchQueue.main.async { self?.syncMouseButtons() }
         }.store(in: &observers)
@@ -426,6 +404,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
         publishAvailability(false)
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         disconnect()
+        collectionTask?.cancel()
         nativeSpaces.reset()
         model.health.stop()
         model.config.flushNow()
@@ -527,6 +506,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
         ready = false
         syncMouseButtons()
         spaces = []
+        collectionTask?.cancel()
         nativeSpaces.reset()
         model.fullscreenSpaces = []
         if !model.spaces.isEmpty { model.spaces = [] }
@@ -645,7 +625,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
             guard let self else { return }
             let native = self.model.integrated ? await self.nativeSpaces.capture() : []
             guard !Task.isCancelled, self.subscription === process else { return }
-            self.readSnapshot(process, cli: cli, native: self.model.showFullscreenSpaces ? native : [])
+            self.readSnapshot(process, cli: cli, native: native)
         }
     }
 
@@ -750,7 +730,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
         modes.announce = { [weak self] outcome in
             self?.feedback.post(outcome.message, symbol: outcome.symbol, kind: outcome.ok ? .success : .warning)
         }
-        modes.suppressAutoSnap = { [weak self] in self?.dragSnap.isDragging ?? false }
+        modes.suppressAutoSnap = { [weak self] in self?.dragSnap.isDragging == true || self?.model.exitingAllFullscreen == true }
         dragSnap.start(
             enabled: { [weak self] in
                 guard let self else { return false }
@@ -907,7 +887,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
         switch target {
         case .workspace(let name): go(name)
         case .fullscreen(let id):
-            guard ready, model.integrated, model.showFullscreenSpaces,
+            guard ready, model.integrated, !model.exitingAllFullscreen,
                   let space = model.fullscreenSpaces.first(where: { $0.windowId == id }) else { return }
             nativeSpaces.raise(space) { [weak self] ok in
                 if !ok {
@@ -983,7 +963,6 @@ final class MenuController: NSObject, NSApplicationDelegate {
 
     private func handle(_ click: StripClick) {
         switch click {
-        case .fullscreen(let id): perform(.switchTo(.fullscreen(id)))
         case .select(let name): perform(.select(name))
         case .togglePanel(let focus): panel.toggle(relativeTo: item.button, focus: focus)
         }
@@ -994,8 +973,30 @@ final class MenuController: NSObject, NSApplicationDelegate {
     private func perform(_ action: AppAction) {
         switch action {
         case .switchTo(let target): go(target)
+        case .exitAllFullscreen(let name):
+            #if INTEGRATED
+            guard !model.exitingAllFullscreen else { return }
+            guard ready, let screen = model.beginFullscreenExit(name) else {
+                feedback.post(tr("Choose a visible desktop workspace.", "请选择可见的桌面工作区。"), kind: .warning)
+                return
+            }
+            collectionTask = Task { @MainActor in
+                defer {
+                    model.endFullscreenExit()
+                    collectionTask = nil
+                    spaceChanged()
+                }
+                guard let result = await nativeSpaces.collect(name: name, screen: screen, modes: modes) else {
+                    feedback.post(tr("No fullscreen windows or destination unavailable.", "没有全屏窗口或目标工作区不可用。"), kind: .warning)
+                    return
+                }
+                feedback.post(result.message(name), kind: result.success ? .success : .warning)
+            }
+            #else
+            break
+            #endif
         case .exitFullscreen(let id):
-            guard ready, model.integrated, model.showFullscreenSpaces,
+            guard ready, model.integrated, !model.exitingAllFullscreen,
                   nativeSpaces.latest.contains(where: { $0.windowId == id }) else { return }
             nativeSpaces.cancel()
             command(["macos-native-fullscreen", "--window-id", String(id), "off"]) { [weak self] data in
@@ -1029,6 +1030,11 @@ final class MenuController: NSObject, NSApplicationDelegate {
         case .createConfigFile:
             createConfigFile()
         case .openAccessibilitySettings:
+            if model.integrated && !AXIsProcessTrusted() {
+                // Register the app in the privacy pane only after the user asks.
+                let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+                _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
+            }
             openURL("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
         case .openDisplaysSettings:
             openURL("x-apple.systempreferences:com.apple.Displays-Settings.extension")

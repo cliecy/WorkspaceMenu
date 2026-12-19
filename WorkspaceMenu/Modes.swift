@@ -8,6 +8,8 @@ enum WindowMode: String, CaseIterable, Codable, Sendable {
     case onDemand = "on-demand"
     case native
 
+    static let progressiveOrder: [Self] = [.native, .onDemand, .automatic]
+
     var title: String {
         switch self {
         case .automatic: return tr("Auto-tile", "自动平铺")
@@ -28,11 +30,13 @@ enum WindowMode: String, CaseIterable, Codable, Sendable {
     var summary: String {
         switch self {
         case .automatic:
-            return tr("New windows fill the screen side by side automatically.", "新窗口自动并排铺满屏幕。")
+            return tr("New tiles automatically share the screen without overlapping.", "新窗口自动分配屏幕空间，平铺窗口互不遮挡。")
         case .onDemand:
-            return tr("Windows stay where you put them until you pick a layout.", "窗口保持原位，选择布局时才排列。")
+            return tr("Drag to an edge or hold ⌥ to choose a slot. Optionally snap new windows and undo up to 20 steps.",
+                      "拖到边缘吸附，按住 ⌥ 可选择任意槽位。可开启新窗口自动吸附，支持撤销 20 步。")
         case .native:
-            return tr("Ordinary macOS windows. Nothing is arranged for you.", "普通 macOS 窗口，不会自动排列。")
+            return tr("Place windows yourself. Switch instantly, maximize, resize or focus by direction. Your Stage Manager setting returns when all visible workspaces use Manual.",
+                      "窗口由你摆放，仍可瞬切工作区、最大化、调整大小和按方向聚焦。所有可见工作区均为手动摆放时，自动恢复台前调度原设置。")
         }
     }
 
@@ -803,6 +807,33 @@ final class WindowModeController {
 
     /// Schedules an automatic layout snap shortly after a new arrangeable window appears in an
     /// Arrange-by-layout workspace. Coalesced so multi-window app launches settle in one pass.
+    func finishCollection(_ workspace: String, ids: Set<UInt64>, valid: () -> Bool) async -> Bool {
+        autoSnapWork.removeValue(forKey: workspace)?.cancel()
+        guard valid(), !ids.isEmpty, let engine else { return false }
+        switch settings.mode(for: workspace) {
+        case .automatic:
+            // The final engine session already enforced the workspace tiling policy.
+            return true
+        case .onDemand:
+            return await arrange(workspace, layoutId: preferredLayout(workspace).id, store: false,
+                                 valid: { valid() && settings.mode(for: workspace) == .onDemand }).ok
+        case .native:
+            guard let space = await engine.workspace(workspace), valid(),
+                  settings.mode(for: workspace) == .native else { return false }
+            var frames: [UInt64: CGRect] = [:]
+            for window in space.windows where ids.contains(window.id) {
+                var frame = window.frame
+                let bounds = space.bounds
+                frame.origin.x = max(bounds.minX, min(frame.minX, bounds.maxX - frame.width))
+                frame.origin.y = max(bounds.minY, min(frame.minY, bounds.maxY - frame.height))
+                if frame != window.frame { frames[window.id] = frame }
+            }
+            let complete = ids.isSubset(of: Set(space.windows.map(\.id)))
+            let count = frames.isEmpty ? 0 : engine.setFrames(frames, workspace: workspace)
+            return complete && count == frames.count
+        }
+    }
+
     func scheduleAutoSnap(workspace: String, delay: TimeInterval = 0.15) {
         guard settings.mode(for: workspace) == .onDemand, settings.autoSnap(for: workspace), !suppressAutoSnap() else { return }
         autoSnapWork[workspace]?.cancel()
@@ -1157,7 +1188,7 @@ final class WindowModeController {
         return Outcome(ok: true, message: LayoutSpec.tilingTitle(layout), symbol: WindowMode.automatic.symbol)
     }
 
-    private func arrange(_ workspace: String, layoutId: String, store: Bool = true) async -> Outcome {
+    private func arrange(_ workspace: String, layoutId: String, store: Bool = true, valid: () -> Bool = { true }) async -> Outcome {
         guard let spec = layout(layoutId) else {
             return Outcome(ok: false, message: tr("Unknown layout \(layoutId)", "未知布局 \(layoutId)"), symbol: "questionmark")
         }
@@ -1165,6 +1196,7 @@ final class WindowModeController {
         guard !state.windows.isEmpty else {
             return Outcome(ok: false, message: tr("No windows to arrange", "没有可排列的窗口"), symbol: spec.symbol)
         }
+        guard valid() else { return missing(workspace) }
         let previous = settings.workspaces[workspace]?.layout
         if store {
             settings.update(workspace) { $0.layout = spec.id } // An explicit pick, even when it is the default

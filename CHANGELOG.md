@@ -4,6 +4,13 @@
 
 ## English
 
+### v1.2.0
+
+- **Start in Manual.** Fresh installs without an AeroSpace config keep your window positions and Stage Manager setting. Existing users and configs keep their behaviour. Choose a mode first, click to request Accessibility, then try switching.
+- **Add automation one workspace at a time.** Setup, Window behaviour, the panel, Inspector, menus, shortcut table and Quick guide now progress from Manual to Arrange by layout to Auto-tile. Expand **Auto-tile defaults** for fine tuning. Switching to Manual no longer suggests switching back.
+- **Upgrade note.** Native fullscreen pills and both fullscreen preferences are retired. The strip, starter `⌥Tab` and side buttons stay on the desktop. Side buttons cycle occupied numbered desktops only. `list-workspaces --empty no` and `--empty yes` now test complementary desktop occupancy, so occupied-only cycles skip fullscreen-only origins.
+- **Collect fullscreen windows.** With built-in tiling, the panel and Workspaces show **Exit all & bring to Workspace X** only when needed. The app checks each exit through Accessibility, handles Split View partners and applies the destination’s behaviour. Expand **Show windows** for **Go** or **Exit fullscreen**. Health reports include `Fullscreen windows: N`. Stage Manager guidance now covers all visible desktops.
+
 ### v1.1.0
 
 - **Native Fullscreen Spaces.** Built-in tiling shows each fullscreen window on its display in the menu bar, panel and main window. Split View gets two entries. Use the Inspector to go there or exit fullscreen. A desktop anchor helps return to empty workspaces. Mouse cycling can include fullscreen windows if enabled in Shortcuts.
@@ -26,6 +33,13 @@
 - **0.4.0** introduced per-workspace window behaviours and Stage Manager coordination.
 
 ## 简体中文
+
+### v1.2.0 中文
+
+- **从手动摆放开始。** 全新安装且没有 AeroSpace 配置时，保留现有窗口位置和台前调度设置。升级用户与已有配置的用户沿用原行为。先选起步方式，主动点击后再请求辅助功能权限，最后试切工作区。
+- **按需增加自动化。** 引导卡片、窗口行为设置、面板、检查器、右键菜单、快捷键表和使用指南均按「手动摆放 → 按布局排列 → 自动平铺」展示。展开「自动平铺默认选项」可微调形状和方向。选择手动后不再提示切回平铺。
+- **升级提示。** 移除原生全屏工作区条目和两个相关开关。菜单栏条、初始 `⌥Tab` 和侧键只切换桌面工作区。侧键只轮换有窗口的数字桌面。`list-workspaces --empty no` 和 `--empty yes` 仅按桌面窗口判断，结果互补，按占用轮换时跳过仅有原生全屏窗口的来源工作区。
+- **一键收回全屏窗口。** 内置平铺下，有全屏窗口时面板和工作区页才显示「全部退出全屏并移至工作区 X」。通过辅助功能逐窗确认退出，处理分屏联动并按目标工作区的行为整理。展开「查看窗口」可单独「前往」或「退出全屏」。诊断报告记录 `Fullscreen windows: N`，台前调度提示说明了所有可见桌面的影响。
 
 ### v1.1.0 中文
 

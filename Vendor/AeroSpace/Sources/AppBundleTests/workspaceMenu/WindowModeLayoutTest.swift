@@ -79,6 +79,23 @@ struct WindowModeLayoutTest {
         #expect(window.isFloating)
     }
 
+    @Test func collectionRequiresDesktopParentAndRespectsMode() {
+        let origin = Workspace.get(byName: "origin")
+        let target = Workspace.get(byName: "target")
+        let window = TestWindow.new(id: 1, parent: origin.floatingWindowsContainer)
+        let full = TestWindow.new(id: 2, parent: origin.floatingWindowsContainer)
+        full.enterNativeSpace(on: origin)
+        collectDesktopWindow(full, onto: target)
+        #expect(full.nodeWorkspace === origin)
+        #expect(full.inNativeSpace)
+        for mode in [WorkspaceMenuWindowMode.automatic, .onDemand, .native] {
+            setMode(mode, target.name)
+            collectDesktopWindow(window, onto: target)
+            #expect(window.nodeWorkspace === target)
+            #expect(window.isFloating == (mode != .automatic))
+        }
+    }
+
     @Test func nativeSpaceIsNotADesktopTarget() async throws {
         let ws = Workspace.get(byName: "A")
         let full = LayoutTestFrameWindow(id: 1, parent: ws.floatingWindowsContainer, rect: rect(100, 100, 640, 480))

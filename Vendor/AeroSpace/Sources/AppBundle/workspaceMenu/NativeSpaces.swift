@@ -60,3 +60,76 @@ public struct NativeSpaceWindow: Sendable {
     window.nativeFocus()
     return true
 }
+
+/// A short-lived capability for one visible desktop. Never recreate a vanished
+/// workspace by name, or accept a recycled window ID after an AX suspension.
+@MainActor public final class DesktopCollection {
+    private let target: Workspace
+    private let screen: Int
+    private let displayID: CGDirectDisplayID
+    public let windows: [NativeSpaceWindow]
+
+    public init?(name: String, screen: Int) {
+        guard let ws = Workspace.all.first(where: { $0.name == name }),
+              let displayID = Self.displayID(screen) else { return nil }
+        self.displayID = displayID
+        target = ws
+        self.screen = screen
+        windows = workspaceMenuNativeSpaces()
+        guard valid else { return nil }
+    }
+
+    private static func displayID(_ screen: Int) -> CGDirectDisplayID? {
+        let screens = NSScreen.screens
+        guard screen > 0, screen <= screens.count else { return nil }
+        return (screens[screen - 1].deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
+    }
+
+    public var valid: Bool {
+        workspaceMenuEngineReady && TrayMenuModel.shared.isEnabled && target.isVisible &&
+        Self.displayID(screen) == displayID && target.nodeMonitorInfo?.monitorAppKitNsScreenScreensId == screen &&
+        Workspace.all.contains { $0 === target }
+    }
+
+    private func resolve(_ item: NativeSpaceWindow) -> MacWindow? {
+        guard let window = MacWindow.allWindowsMap[OpaqueWindowId(item.id)],
+              window.lifeStatus != .dead, window.macApp.pid == item.pid,
+              window.macApp.nativeWindowId(of: window.windowId) == item.nativeID else { return nil }
+        return window
+    }
+
+    public enum State: Sendable { case fullscreen, restoring, desktop, unknown }
+
+    public func state(_ item: NativeSpaceWindow) async -> State {
+        guard let window = resolve(item),
+              let full = try? await window.macApp.isMacosNativeFullscreen(window.windowId, .nonCancellable),
+              resolve(item) === window else { return .unknown }
+        if full { return .fullscreen }
+        return window.desktopMRU != nil ? .desktop : .restoring
+    }
+
+    public func requestExit(_ item: NativeSpaceWindow) async {
+        guard valid, let window = resolve(item), window.inNativeSpace else { return }
+        // A write may time out even when macOS accepts it. Only a later AX read counts.
+        _ = try? await window.macApp.setNativeFullscreen(window.windowId, false)
+        scheduleCancellableCompleteRefreshSession(.menuBarButton)
+    }
+
+    public func move(_ item: NativeSpaceWindow) -> Bool {
+        guard valid, let window = resolve(item), window.desktopMRU != nil else { return false }
+        collectDesktopWindow(window, onto: target)
+        return contains(item)
+    }
+
+    public func contains(_ item: NativeSpaceWindow) -> Bool {
+        guard let window = resolve(item) else { return false }
+        return window.nodeWorkspace === target && window.desktopMRU != nil
+    }
+
+    public func finish() async -> Bool {
+        await workspaceMenuSession {
+            guard self.valid else { return false }
+            return self.target.focusWorkspace(explicit: true)
+        } == true
+    }
+}

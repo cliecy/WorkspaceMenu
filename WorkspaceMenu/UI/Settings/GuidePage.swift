@@ -30,12 +30,14 @@ struct GuidePage: View, SettingsPageInfo {
     var body: some View {
         SettingsPageScroll {
             checklistCard
-            DSCard(header: tr("macOS Fullscreen Spaces", "macOS 原生全屏空间")) {
-                Text(tr("Use the green window button to enter fullscreen. With built-in tiling, select its icon to return or choose Exit fullscreen to restore the window. Split View shows one entry per window.",
-                        "点击窗口绿色按钮进入全屏。内置平铺下，点击图标可返回该全屏空间，选择退出全屏可还原窗口。分屏浏览的两个窗口分别显示。")).dsBody()
-                DSButton(tr("Menu bar settings", "菜单栏设置")) { model.perform(.showWindow(.menuBar)) }
-            }
             behavioursCard
+            if model.integrated {
+                DSCard(header: tr("macOS Fullscreen", "系统原生全屏")) {
+                    Text(model.fullscreenTip).dsBody()
+                    Text(tr("When windows are fullscreen, open the panel or Workspaces to exit all and bring them to one desktop. Expand Show windows to visit or exit just one.",
+                            "有原生全屏窗口时，可在面板或工作区页一键全部退出全屏并移至同一桌面。展开「查看窗口」可单独前往或退出。")).dsCaption()
+                }
+            }
             snapCard
             cheatsheetCard
             DSCard(header: tr("Check for updates", "检查更新")) {
@@ -68,25 +70,27 @@ struct GuidePage: View, SettingsPageInfo {
             }
         } content: {
             VStack(alignment: .leading, spacing: DS.Space.s) {
+                if model.integrated {
+                    checklistRow(
+                        status: .ok,
+                        title: tr("Default window behaviour", "默认窗口行为"),
+                        detail: tr("Currently \(model.defaultMode.title). You can change each workspace independently.",
+                                   "当前为「\(model.defaultMode.title)」。你可以单独调整每个工作区。"),
+                        button: (L.changeEllipsis, { model.perform(.showWindow(.behaviour)) })
+                    )
+                    DSDivider()
+                }
                 checklistRow(
                     status: !model.integrated || model.axTrusted ? .ok : .warn,
                     title: tr("Accessibility permission", "辅助功能权限"),
                     detail: !model.integrated
                         ? tr("Handled by the separate AeroSpace app.", "由独立 AeroSpace 应用处理。")
                         : model.axTrusted
-                            ? tr("Granted — WorkspaceMenu can arrange and snap windows.", "已授权 — WorkspaceMenu 可排列与吸附窗口。")
-                            : tr("Needed before WorkspaceMenu can move or snap windows.", "授权后 WorkspaceMenu 才能移动与吸附窗口。"),
+                            ? tr("Granted. You can switch workspaces.", "已授权，可以切换工作区。")
+                            : tr("Required to switch workspaces.", "切换工作区需要授权。"),
                     button: model.integrated && !model.axTrusted
                         ? (L.openAccessibilitySettings, { model.perform(.openAccessibilitySettings) })
                         : nil
-                )
-                DSDivider()
-                checklistRow(
-                    status: .ok,
-                    title: tr("Default window behaviour", "默认窗口行为"),
-                    detail: tr("Currently \(model.defaultMode.title). Mix any mode per workspace whenever you like.",
-                               "当前为「\(model.defaultMode.title)」。你也可以给任意工作区单独指定不同模式。"),
-                    button: (L.changeEllipsis, { model.perform(.showWindow(.behaviour)) })
                 )
                 if model.integrated {
                     DSDivider()
@@ -170,22 +174,23 @@ struct GuidePage: View, SettingsPageInfo {
 
     private var behavioursCard: some View {
         let keys = hints
-        return DSCard(header: tr("Three window behaviours — pick per workspace", "三种窗口行为 — 可按工作区自由混搭")) {
+        return DSCard(header: tr("Three levels of window management", "三种窗口行为，逐级自动化")) {
             VStack(alignment: .leading, spacing: DS.Space.m) {
                 HStack(alignment: .top, spacing: DS.Space.m) {
                     modeColumn(
-                        mode: .automatic,
-                        bestFor: tr("Coding, terminals, writing", "写代码、终端、写作"),
+                        mode: .native,
+                        bestFor: tr("1 · Start here with macOS and Stage Manager", "1 · 从原生 macOS 和台前调度开始"),
                         bullets: [
-                            tr("New windows divide the screen automatically", "新窗口自动切分屏幕，无遮挡"),
-                            keys.label("focus", tr("Focus a tile", "聚焦窗口")),
-                            keys.label("move", tr("Move or swap tiles", "移动或交换窗口")),
-                            keys.label("fullscreen", tr("Maximize and restore a tile", "铺满屏幕并还原")),
+                            tr("Standard macOS windows, zero rearranging", "原生 macOS 窗口体验，绝不打扰"),
+                            tr("Your Stage Manager setting returns when every visible workspace uses Manual", "所有可见工作区均为手动摆放时，自动恢复台前调度原设置"),
+                            keys.label("fullscreen", tr("Maximize", "最大化")),
+                            keys.label("focus", tr("Focus a window", "聚焦窗口")),
+                            keys.label("resize", tr("Resize", "调整大小")),
                         ]
                     )
                     modeColumn(
                         mode: .onDemand,
-                        bestFor: tr("Browsers, chat, Moom-style desks", "浏览器、聊天、Moom 风格桌面"),
+                        bestFor: tr("2 · Rectangle / Moom-style snapping", "2 · Rectangle / Moom 式吸附与布局"),
                         bullets: [
                             tr("Auto-snap new windows or drag to edges", "可自动吸附新窗口，也可拖动吸附"),
                             tr("Hold ⌥ while dragging to pick any slot", "拖动时按住 ⌥ 显示全部槽位并直投"),
@@ -193,19 +198,18 @@ struct GuidePage: View, SettingsPageInfo {
                         ]
                     )
                     modeColumn(
-                        mode: .native,
-                        bestFor: tr("Design, video, Stage Manager", "设计、剪辑、台前调度"),
+                        mode: .automatic,
+                        bestFor: tr("3 · Code and terminals without overlap", "3 · 编程和终端，互不遮挡"),
                         bullets: [
-                            tr("Standard macOS windows, zero rearranging", "原生 macOS 窗口体验，绝不打扰"),
-                            tr("Stage Manager returns automatically here", "切到手动工作区时自动恢复台前调度"),
-                            keys.label("fullscreen", tr("Maximize", "最大化")),
-                            keys.label("focus", tr("Focus a window", "聚焦窗口")),
-                            keys.label("resize", tr("Resize", "调整大小")),
+                            tr("New windows divide the screen automatically", "新窗口自动切分屏幕，无遮挡"),
+                            keys.label("focus", tr("Focus a tile", "聚焦窗口")),
+                            keys.label("move", tr("Move or swap tiles", "移动或交换窗口")),
+                            keys.label("fullscreen", tr("Maximize and restore a tile", "铺满屏幕并还原")),
                         ]
                     )
                 }
-                Text(tr("Tip: Mix modes freely — e.g. keep workspaces 1–3 on Auto-tile for code, workspace 4 on Arrange by layout for browser & chat, and workspace 5 on Manual for Figma.",
-                        "小技巧：你可以自由混搭——例如 1–3 号工作区用「自动平铺」写代码，4 号用「按布局排列」放浏览器和聊天，5 号用「手动摆放」做设计。"))
+                Text(tr("Keep your first workspace manual. Try layouts for chat on Workspace 2 and auto-tiling for code on Workspace 3.",
+                        "第一个工作区保留手动摆放，工作区 2 可按布局排列聊天窗口，工作区 3 可自动平铺代码窗口。"))
                     .dsCaption().fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -348,11 +352,6 @@ struct GuidePage: View, SettingsPageInfo {
             DSButton(tr("Customize…", "自定义…"), kind: .plain) { model.perform(.showWindow(.shortcuts)) }
         } content: {
             VStack(alignment: .leading, spacing: DS.Space.m) {
-                Text(!model.integrated || !model.showFullscreenSpaces
-                     ? tr("Fullscreen entries are hidden.", "原生全屏入口已隐藏。")
-                     : model.mouseIncludesFullscreen
-                        ? tr("Fullscreen entries are visible and included in mouse cycling.", "已显示原生全屏入口，侧键循环包含全屏窗口。")
-                        : tr("Fullscreen entries are visible. Mouse cycling skips them.", "已显示原生全屏入口，侧键循环跳过全屏窗口。")).dsCaption()
                 ForEach(Array(sections.enumerated()), id: \.element.id) { index, section in
                     if index > 0 { DSDivider() }
                     VStack(alignment: .leading, spacing: DS.Space.xs) {

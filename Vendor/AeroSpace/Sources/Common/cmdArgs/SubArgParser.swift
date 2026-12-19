@@ -15,8 +15,11 @@ func falseBoolFlag<T>(_ keyPath: SendableWritableKeyPath<T, Bool>) -> SubArgPars
     ArgParser(keyPath, constSubArgParserFun(false))
 }
 
-func boolFlag<T>(_ keyPath: SendableWritableKeyPath<T, Bool?>) -> SubArgParser<T, Bool?> {
-    ArgParser(keyPath) { input in input.argOrNil == "no" ? .succ(false, advanceBy: 1) : .succ(true, advanceBy: 0) }
+func boolFlag<T>(_ keyPath: SendableWritableKeyPath<T, Bool?>, allowYes: Bool = false) -> SubArgParser<T, Bool?> {
+    ArgParser(keyPath) { input in
+        if input.argOrNil == "no" { return .succ(false, advanceBy: 1) }
+        return .succ(true, advanceBy: allowYes && input.argOrNil == "yes" ? 1 : 0)
+    }
 }
 
 func singleValueSubArgParser<Root, Value>(

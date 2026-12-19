@@ -8,11 +8,6 @@ enum SwitchTarget: Hashable, Sendable {
     case fullscreen(UInt64)
 }
 
-enum WorkspaceKind: Equatable, Sendable {
-    case normal
-    case fullscreen(FullscreenSpace)
-}
-
 struct FullscreenSpace: Equatable, Sendable {
     let windowId: UInt64
     let nativeWindowId: UInt32?
@@ -23,6 +18,8 @@ struct FullscreenSpace: Equatable, Sendable {
     let pid: Int32
     var visible = false
     var focused = false
+
+    var label: String { tr("\(appName) · macOS Fullscreen", "\(appName) · 系统原生全屏") }
 
     static func resolve(_ windows: [Self], frames: [WindowKey: CGRect], screens: [CGRect],
                         focusedID: UInt64?, panelActive: Bool, previous: UInt64?) -> [Self] {
@@ -42,26 +39,6 @@ struct FullscreenSpace: Equatable, Sendable {
             }
             result.focused = result.visible && window.windowId == focus
             return result
-        }
-    }
-}
-
-extension Workspace {
-    static func entries(_ desktops: [Self], fullscreen: [FullscreenSpace]) -> [Self] {
-        guard !fullscreen.isEmpty else { return desktops }
-        let covered = Set(fullscreen.filter(\.visible).map(\.screen))
-        let hasFocus = fullscreen.contains(where: \.focused)
-        let normal = desktops.map { desktop in
-            Workspace(screen: desktop.screen, name: desktop.name,
-                      visible: desktop.visible && !covered.contains(desktop.screen),
-                      focus: desktop.focus && !hasFocus && !covered.contains(desktop.screen),
-                      display: desktop.display, apps: desktop.apps, pids: desktop.pids)
-        }
-        // The label is for presentation only. Identity and routing use SwitchTarget.
-        return normal + fullscreen.map { space in
-            Workspace(screen: space.screen, name: space.appName, visible: space.visible, focus: space.focused,
-                      display: desktops.first { $0.screen == space.screen }?.display ?? "",
-                      apps: [space.appName], pids: [space.pid], kind: .fullscreen(space))
         }
     }
 }
@@ -278,3 +255,110 @@ private final class DesktopWindow: NSWindow {
         #endif
     }
 }
+
+/// AX writes request a transition. Only an explicit false plus a normal
+/// desktop parent permits a move. Split View can restore the next item early.
+@MainActor
+struct FullscreenCollection {
+    enum State { case fullscreen, restoring, desktop, unknown }
+    struct Result: Equatable {
+        var moved = 0
+        var exitedOnly = 0
+        var failed = 0
+        var layoutFailed = false
+        var success: Bool { exitedOnly == 0 && failed == 0 && !layoutFailed }
+
+        func message(_ name: String) -> String {
+            if success {
+                return tr("Brought \(moved) fullscreen windows to Workspace \(name)",
+                          "已将 \(moved) 个全屏窗口退出全屏并移至工作区 \(name)")
+            }
+            let counts = tr("Moved \(moved), exited only \(exitedOnly), unconfirmed \(failed).",
+                            "已移入 \(moved) 个，仅退出全屏 \(exitedOnly) 个，未确认 \(failed) 个。")
+            return counts + (layoutFailed ? tr(" Check the desktop layout.", "请检查桌面布局。")
+                                          : tr(" Check the remaining windows and retry.", "请检查剩余窗口后重试。"))
+        }
+    }
+
+    let valid: () -> Bool
+    let state: (UInt64) async -> State
+    let requestExit: (UInt64) async -> Void
+    let move: (UInt64) -> Bool
+    let contains: (UInt64) -> Bool
+    let finish: (Set<UInt64>) async -> Bool
+    var wait: () async -> Void = { try? await Task.sleep(for: .milliseconds(75)) }
+
+    func run(ids: [UInt64], focused: UInt64?) async -> Result {
+        var moved = Set<UInt64>()
+        let order = ids.filter { $0 == focused } + ids.filter { $0 != focused }
+        for id in order {
+            guard valid(), !Task.isCancelled else { break }
+            let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+            var requested = false
+            var desktopReads = 0
+            for _ in 0..<28 {
+                let current = await state(id)
+                guard valid(), !Task.isCancelled, ContinuousClock.now < deadline else { break }
+                switch current {
+                case .fullscreen:
+                    if !requested {
+                        requested = true
+                        await requestExit(id)
+                    }
+                case .restoring, .desktop, .unknown: break
+                }
+                // Allow AX notifications and parent normalization to settle between reads.
+                desktopReads = current == .desktop ? desktopReads + 1 : 0
+                if desktopReads >= 3 {
+                    if move(id) { moved.insert(id) }
+                    break
+                }
+                await wait()
+            }
+        }
+        moved = moved.filter(contains)
+        var layoutFailed = false
+        if !moved.isEmpty && valid() && !Task.isCancelled {
+            layoutFailed = !(await finish(moved))
+        }
+        // A late exit may have completed after its deadline. Count it without
+        // performing a belated move. Never infer a successful exit from nil AX.
+        var exited = Set<UInt64>()
+        for id in ids where !Task.isCancelled {
+            let final = await state(id)
+            if final == .desktop || final == .restoring { exited.insert(id) }
+            if final != .desktop || !contains(id) { moved.remove(id) }
+        }
+        moved.formIntersection(exited)
+        return Result(moved: moved.count, exitedOnly: exited.count - moved.count,
+                      failed: ids.count - exited.count, layoutFailed: layoutFailed)
+    }
+}
+
+#if INTEGRATED
+extension NativeSpaces {
+    func collect(name: String, screen: Int, modes: WindowModeController) async -> FullscreenCollection.Result? {
+        cancel()
+        guard let batch = DesktopCollection(name: name, screen: screen), !batch.windows.isEmpty else { return nil }
+        let items = Dictionary(uniqueKeysWithValues: batch.windows.map { ($0.id, $0) })
+        let active = await workspaceMenuNativeFocus()
+        let focused = active.flatMap { items[$0]?.id } ?? latest.first(where: \.focused)?.windowId
+        let collection = FullscreenCollection(valid: { batch.valid }, state: { id in
+            switch await batch.state(items[id]!) {
+            case .desktop: return .desktop
+            case .restoring: return .restoring
+            case .fullscreen: return .fullscreen
+            case .unknown: return .unknown
+            }
+        }, requestExit: { await batch.requestExit(items[$0]!) },
+           move: { batch.move(items[$0]!) }, contains: { batch.contains(items[$0]!) },
+           finish: { ids in
+               guard await batch.finish(), batch.valid else { return false }
+               let members = ids.filter { batch.contains(items[$0]!) }
+               guard !members.isEmpty else { return false }
+               return await modes.finishCollection(name, ids: members, valid: { batch.valid })
+           })
+        return await collection.run(ids: batch.windows.map(\.id).sorted(), focused: focused)
+    }
+}
+#endif

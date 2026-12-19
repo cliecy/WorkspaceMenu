@@ -117,7 +117,7 @@ struct GeneralPage: View, SettingsPageInfo {
     static var searchKeywords: [String] {
         ["engine", "aerospace", "login", "startup", "stage manager", "heads-up", "hud", "about",
          "version", "update", "更新", "引擎", "登录", "台前调度", "提示", "关于",
-         "版本", "fullscreen", "space", "全屏", "空间"]
+         "版本"]
     }
 
     private static var bundleId: String { Bundle.main.bundleIdentifier ?? "local.cliecy.WorkspaceMenu" }

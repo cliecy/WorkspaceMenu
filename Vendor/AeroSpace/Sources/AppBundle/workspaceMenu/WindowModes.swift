@@ -90,6 +90,16 @@ enum NewWindowOrigin {
     }
 }
 
+/// A collection honors explicit floating exceptions, including dialogs.
+/// Bind without activating individual apps while the batch is in progress.
+@MainActor func collectDesktopWindow(_ window: Window, onto target: Workspace) {
+    guard window.desktopMRU != nil else { return }
+    let floating = target.floatsByMode || dialogWindows.contains(window.windowId) || pinnedWindows.contains(window.windowId)
+    if window.nodeWorkspace === target && floating == window.isFloating { return }
+    let parent: NonLeafTreeNodeObject = floating ? target.floatingWindowsContainer : target.rootTilingContainer
+    window.bind(to: parent, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
+}
+
 /// An explicit float request (`layout floating`, a config rule or toggle floating) wins over the mode.
 @MainActor func recordExplicitFloating(_ id: OpaqueWindowId) {
     modeFloatedWindows.remove(id)
@@ -284,7 +294,8 @@ public struct WorkspaceMenuWorkspaceInfo: Sendable {
     let gaps = ResolvedGaps(gaps: config.gaps, monitor: monitor)
     let focused = globalFocus.windowOrNil
     var windows: [WorkspaceMenuWindowInfo] = []
-    for window in workspace.floatingWindows where isArrangeable(window) {
+    for window in workspace.floatingWindows where isArrangeable(window) ||
+        (workspace.windowMode == .native && !window.isHiddenInCorner && !window.isFullscreen) {
         guard let frame = try? await window.getAxRect(.cancellable) else { continue }
         // Recheck after the suspension point.
         guard window.parent === workspace.floatingWindowsContainer else { continue }

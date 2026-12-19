@@ -2,7 +2,7 @@
 
 [English README](README.md) · [简体中文说明](README.zh-CN.md) · [Getting Started](docs/getting-started.md)
 
-## Build 1.1.0 locally
+## Build 1.2.0 locally
 
 Use macOS 14 or later, Xcode with the macOS SDK, [Swift 6.4.2](.swift-version), and Python 3.11 or later as `python3`. Swift Package Manager downloads the versions pinned in [Package.resolved](Package.resolved) on the first build. No separate AeroSpace installation is required.
 
@@ -23,7 +23,9 @@ The build runs [bundle checks](scripts/check-app.sh) for signatures, the CLI, co
 - **Signing.** Builds are signed ad-hoc unless `scripts/local-signing.sh` has created the "WorkspaceMenu Local Signing" identity in your login keychain. With it, macOS keeps the Accessibility permission across rebuilds. Set `WORKSPACEMENU_SIGN_IDENTITY` to use another identity, or `-` for ad-hoc.
 - **Built-in tiling.** Review any existing AeroSpace configuration before launching the app. Its startup commands can run scripts. Quit standalone AeroSpace, ensure **Built-in tiling** is selected under **Settings → General**, and allow Accessibility for WorkspaceMenu. Try moving a window, switching workspaces, pausing and resuming, then quitting normally. Managed windows should return to view.
 - **Separate AeroSpace app.** If testing with a separate AeroSpace installation, start it first. WorkspaceMenu should attach automatically without starting its own engine. Quitting WorkspaceMenu should leave AeroSpace running. If AeroSpace starts during built-in tiling, WorkspaceMenu should exit.
-- **Window behaviour.** With built-in tiling, put a few windows on a workspace and switch it from Auto-tile to Arrange by layout. Windows should keep their frames. Apply a layout, move a window, open a new one, then undo. Nothing should rearrange except the layout you chose. Switch to Manual, then back to Auto-tile, and check that windows re-tile. Move a window to a workspace with another behaviour. Record a shortcut, restart the app and check that behaviours and shortcuts return. `make test` covers the layout math and controller with a fake engine. The engine hooks need a real session.
+- **First launch.** In a fresh profile without a config, verify Manual is selected before the Accessibility request. Grant access from setup, then switch to an empty workspace and back. Check an upgrade and a profile with a config separately.
+- **Window behaviour.** Start with Manual, try edge snapping and a saved layout in Arrange by layout, then switch to Auto-tile. Check undo, **Auto-tile defaults** and per-workspace overrides after restarting. Stage Manager should return to its previous setting when every visible desktop is Manual, on pause or on quit.
+- **Native fullscreen.** Check the panel and Workspaces with zero, one and multiple fullscreen windows, including Split View. Verify desktop-only cycling, individual Go and Exit actions, and collection to each mode across displays. Check failures and retries. The report should show `Fullscreen windows: N` without titles or IDs. Test real Space transitions separately from the mock engine.
 - **Config editing.** Work on a copy of your config: start the app with `XDG_CONFIG_HOME` pointing at a temporary folder and no `~/.aerospace.toml`. Change a display pin, a gap, or an app rule (edits auto-save without a Save button), and compare the file with its `.bak-` copy. Only the edited lines should differ. Unplug a display or edit the copy to name a missing one; it should still be listed as not connected.
 - **UI changes.** Check the menu bar strip, panel, and main window (including the Inspector and Settings pages) in English and Simplified Chinese. Try a narrow menu bar, a sidebar search, and a switch to a workspace on another display if one is available.
 

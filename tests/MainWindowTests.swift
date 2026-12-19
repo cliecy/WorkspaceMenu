@@ -45,9 +45,18 @@ private func testWindowKeys() {
 
 @MainActor
 private func testSidebarSearch() {
-    for term in ["fullscreen", "space", "update", "全屏", "空间", "更新"] {
+    for term in ["fullscreen", "全屏"] {
         let pages = SidebarSearch.settings(matching: term)
-        checkWindow([Page.general, .guide, .menuBar, .shortcuts].allSatisfy(pages.contains), "Discover controls by \(term)")
+        checkWindow(pages.contains(.guide) && pages.contains(.shortcuts), "Find maximize and fullscreen guidance by \(term)")
+        checkWindow(!pages.contains(.menuBar) && !pages.contains(.general), "No retired fullscreen controls for \(term)")
+    }
+    for term in ["space", "空间"] {
+        checkWindow(SidebarSearch.settings(matching: term).contains(.guide), "Find Spaces guidance by \(term)")
+    }
+    for term in ["update", "更新"] {
+        let pages = SidebarSearch.settings(matching: term)
+        checkWindow(pages.contains(.general) && pages.contains(.guide), "Find update controls by \(term)")
+        checkWindow(!pages.contains(.menuBar) && !pages.contains(.shortcuts), "No unrelated update matches for \(term)")
     }
     checkWindow(SidebarSearch.settings(matching: "").count == 10, "An empty search lists every settings page")
     checkWindow(SidebarSearch.settings(matching: "guide").contains(.guide), "guide finds Quick guide")
@@ -104,6 +113,9 @@ private func testWorkspaceTiles() {
 
 @MainActor
 private func testSetupProgress() {
+    checkWindow(SetupProgress.Step.allCases == [.behaviour, .accessibility, .switching], "Choose before granting access")
+    let manual = SetupProgress.of(integrated: true, axTrusted: true, picked: false, tried: true, current: .native)
+    checkWindow(manual.complete, "Keeping the preselected Manual option completes setup")
     let fresh = SetupProgress.of(integrated: true, axTrusted: false, picked: false, tried: false)
     checkWindow(fresh.done == 0 && !fresh.complete, "A fresh install has done nothing")
     let granted = SetupProgress.of(integrated: true, axTrusted: true, picked: true, tried: false)

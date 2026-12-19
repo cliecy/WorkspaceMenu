@@ -30,6 +30,17 @@ enum EngineMode: String, CaseIterable {
         resolve(preference: preference, externalRunning: externalRunning) ?? .integrated
     }
 
+    @discardableResult
+    static func seedFreshWindowMode(_ defaults: UserDefaults, hasUserConfig: Bool) -> Bool {
+        guard !hasUserConfig, defaults.object(forKey: preference) == nil,
+              defaults.object(forKey: onboardedKey) == nil,
+              defaults.object(forKey: WindowModeSettings.key) == nil else { return false }
+        var settings = WindowModeSettings()
+        settings.defaultMode = .native
+        settings.save(defaults)
+        return true
+    }
+
     @MainActor static func seedMousePreference(_ defaults: UserDefaults) {
         // Companion-only launches can leave the engine preference unset even after onboarding.
         guard defaults.object(forKey: preference) == nil,
@@ -71,6 +82,12 @@ final class EngineSession {
         guard lock >= 0, flock(lock, LOCK_EX | LOCK_NB) == 0 else { return false }
 
         let defaults = UserDefaults.standard
+        let configs = ConfigLocation.existing(environment: ProcessInfo.processInfo.environment,
+                                              home: FileManager.default.homeDirectoryForCurrentUser)
+        if EngineMode.seedFreshWindowMode(defaults, hasUserConfig: !configs.isEmpty) {
+            // The controller predates begin(). Install the seeded value before the first AX session.
+            modes.setDefault(.native)
+        }
         EngineMode.seedMousePreference(defaults)
         let saved = defaults.string(forKey: EngineMode.preference).flatMap(EngineMode.init(rawValue:))
         mode = EngineMode.launchMode(preference: saved, externalRunning: Self.externalRunning)
@@ -128,7 +145,7 @@ final class EngineSession {
                 HotkeyCenter.shared.start()
             }
             started = true
-            initAppBundle()
+            initAppBundle(promptForAccessibility: defaults.bool(forKey: EngineMode.onboardedKey))
         }
         #endif
         return true

@@ -99,6 +99,7 @@ struct RuleDraft: Equatable {
 /// Everything a surface can ask the app to do. The app controller performs these.
 enum AppAction {
     case switchTo(SwitchTarget), exitFullscreen(UInt64)
+    case exitAllFullscreen(targetWorkspace: String)
     case select(String), moveWindow(to: String), togglePause, reload, reconnect, quit, quitAeroSpace, relaunch
     case openConfigFile, revealConfigFile, createConfigFile, openAccessibilitySettings, openDisplaysSettings, launchAeroSpace
     case setEngine(EngineMode), setDensity(Density), setWidth(Int)
@@ -150,32 +151,26 @@ final class AppModel: ObservableObject {
     @Published var nextEngine = EngineMode.integrated
     // Only desktops participate in configuration, pins, setup and layout history.
     @Published var spaces: [Workspace] = []
-    @Published var fullscreenSpaces: [FullscreenSpace] = [] {
-        didSet { discardMissingFullscreenSelection() }
-    }
-    private func discardMissingFullscreenSelection() {
-        if case .fullscreen = selectedTarget, selectedFullscreen == nil { selectedTarget = nil }
-    }
+    @Published var fullscreenSpaces: [FullscreenSpace] = []
     @Published var revealUpdates = false
-    static let showFullscreenSpacesKey = "workspaceMenu.showFullscreenSpaces"
-    static let mouseIncludeFullscreenSpacesKey = "workspaceMenu.mouseIncludeFullscreenSpaces"
-    @Published var showFullscreenSpaces: Bool {
-        didSet {
-            defaults.set(showFullscreenSpaces, forKey: Self.showFullscreenSpacesKey)
-            discardMissingFullscreenSelection()
-        }
+    @Published private(set) var exitingAllFullscreen = false
+    func beginFullscreenExit(_ name: String) -> Int? {
+        guard integrated, connected, !exitingAllFullscreen,
+              let screen = spaces.first(where: { $0.name == name })?.screen,
+              desktopTarget(screen: screen) == name else { return nil }
+        exitingAllFullscreen = true
+        return screen
     }
-    @Published var mouseIncludeFullscreenSpaces: Bool {
-        didSet { defaults.set(mouseIncludeFullscreenSpaces, forKey: Self.mouseIncludeFullscreenSpacesKey) }
-    }
-    var entries: [Workspace] {
-        Workspace.entries(spaces, fullscreen: presentedFullscreen)
+    func endFullscreenExit() { exitingAllFullscreen = false }
+
+    func desktopTarget(screen: Int) -> String? {
+        let matches = spaces.filter { $0.visible && $0.screen == screen }
+        return matches.count == 1 ? matches[0].name : nil
     }
     func fullscreenTitle(_ id: UInt64) async -> String {
-        guard integrated && showFullscreenSpaces && fullscreenSpaces.contains(where: { $0.windowId == id }) else { return "" }
+        guard integrated && fullscreenSpaces.contains(where: { $0.windowId == id }) else { return "" }
         return await NativeSpaces.title(id)
     }
-    var focusedEntry: Workspace? { entries.first(where: \.focus) }
     @Published var connection: Connection = .connecting
     @Published var problem: Problem = .none
     /// When the next connection attempt runs, for "Retrying in 8 s".
@@ -202,33 +197,10 @@ final class AppModel: ObservableObject {
 
     @Published var page: Page = .workspaces(display: nil)
     /// The selected workspace in the main window.
-    @Published var selectedTarget: SwitchTarget?
-    var selection: String? {
-        get {
-            if case .workspace(let name) = selectedTarget { return name }
-            return nil
-        }
-        set { selectedTarget = newValue.map(SwitchTarget.workspace) }
-    }
-    var selectedFullscreen: FullscreenSpace? {
-        guard case .fullscreen(let id) = selectedTarget else { return nil }
-        return presentedFullscreen.first { $0.windowId == id }
-    }
-    var presentedFullscreen: [FullscreenSpace] { integrated && showFullscreenSpaces ? fullscreenSpaces : [] }
-    var fullscreenMouseLock: String? {
-        if !integrated { return L.needsBuiltInTiling }
-        if !showFullscreenSpaces { return tr("Enable Fullscreen Spaces in Menu bar first.", "请先在菜单栏设置中显示全屏空间。") }
-        if mouseSideButtons == .off { return tr("Enable mouse side buttons first.", "请先启用鼠标侧键。") }
-        return nil
-    }
-    var mouseIncludesFullscreen: Bool {
-        integrated && showFullscreenSpaces && mouseSideButtons != .off && mouseIncludeFullscreenSpaces
-    }
+    @Published var selection: String?
+    var presentedFullscreen: [FullscreenSpace] { integrated ? fullscreenSpaces : [] }
     var focusedFullscreen: FullscreenSpace? { presentedFullscreen.first(where: \.focused) }
 
-    func entries(on display: DisplayInfo) -> [Workspace] {
-        entries.filter { $0.screen == display.screen }
-    }
     @Published var inspectorVisible = true
     /// The app that was in front when the Panel opened.
     @Published var frontmostApp: FrontmostApp?
@@ -268,8 +240,6 @@ final class AppModel: ObservableObject {
         self.defaults = defaults
         density = Density(rawValue: defaults.string(forKey: Self.densityKey) ?? "") ?? .full
         width = Self.widths.first { $0 == defaults.integer(forKey: Self.widthKey) } ?? 340
-        showFullscreenSpaces = defaults.object(forKey: Self.showFullscreenSpacesKey) as? Bool ?? true
-        mouseIncludeFullscreenSpaces = defaults.bool(forKey: Self.mouseIncludeFullscreenSpacesKey)
         showEmpty = defaults.object(forKey: Self.showEmptyKey) as? Bool ?? false
         showModeTag = defaults.object(forKey: Self.showModeTagKey) as? Bool ?? true
         numberClick = defaults.string(forKey: Self.numberClickKey).flatMap(NumberClick.init(rawValue:)) ?? .switchWorkspace
@@ -304,8 +274,7 @@ final class AppModel: ObservableObject {
     var connected: Bool { connection == .online }
     var integrated: Bool { engine == .integrated }
     var focused: Workspace? {
-        guard let entry = focusedEntry, !entry.isFullscreenSpace else { return nil }
-        return entry
+        focusedFullscreen == nil ? spaces.first(where: \.focus) : nil
     }
     var defaultMode: WindowMode { modes?.settings.defaultMode ?? .automatic }
 
@@ -515,7 +484,7 @@ final class AppModel: ObservableObject {
     func liveStatus(stageManager: Bool) -> String {
         guard connection == .online, integrated else { return L.status(connection, engine: engine, problem: problem) }
         if let full = focusedFullscreen { return full.label }
-        let visible = entries.filter { !$0.isFullscreenSpace && $0.visible }.sorted { $0.focus && !$1.focus }
+        let visible = spaces.filter(\.visible).sorted { $0.focus && !$1.focus }
         guard !visible.isEmpty else { return L.status(connection, engine: engine, problem: problem) }
         return L.liveStatus(visible.map { ($0.name, mode(of: $0.name) ?? defaultMode) },
                             stageManagerOff: stageManager && stageManagerReason != nil)
@@ -552,7 +521,7 @@ final class AppModel: ObservableObject {
     /// Workspaces matching a search, optionally on one display (AeroSpace monitor number) and occupied only.
     func filtered(_ query: String, screen: Int? = nil, occupiedOnly: Bool = false) -> [Workspace] {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        return entries.filter { space in
+        return spaces.filter { space in
             (screen == nil || screen == space.screen) && (!occupiedOnly || !space.apps.isEmpty)
                 && (term.isEmpty || ([space.name, space.display] + space.apps).contains {
                     $0.localizedCaseInsensitiveContains(term)
@@ -1210,7 +1179,6 @@ final class AppModel: ObservableObject {
         return HealthContext(integrated: integrated, accessibility: axTrusted, engine: engineState, config: config.state,
                              configChangedOutside: config.changedOutside, stageManagerWorkspace: stageManagerReason,
                              mouseSideButtons: mouseSideButtons, mouseButtonsActive: mouseButtonsActive,
-                             showFullscreen: integrated && showFullscreenSpaces, mouseFullscreen: mouseIncludesFullscreen,
                              fullscreenCount: presentedFullscreen.count, autoUpdates: updates.autoCheckUpdates)
     }
 

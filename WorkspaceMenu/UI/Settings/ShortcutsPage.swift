@@ -11,14 +11,14 @@ struct ShortcutsPage: View, SettingsPageInfo {
     static var searchKeywords: [String] {
         ["fullscreen", "全屏", "shortcut", "hotkey", "key", "keyboard", "binding", "record",
          "mouse", "side button", "快捷键", "按键", "键盘", "绑定", "录制", "鼠标",
-         "侧键", "space", "update", "空间", "更新"]
+         "侧键", "workspace", "工作区"]
     }
 
     static let coreActions: [ModeAction] = [
         .toggleAutomaticOnDemand, .nextLayout, .previousLayout, .applyLayout(nil), .undoLayout, .toggleFloating,
     ]
     static let extraModeActions: [ModeAction] = [
-        .cycleMode, .setMode(.automatic), .setMode(.onDemand), .setMode(.native),
+        .cycleMode, .setMode(.native), .setMode(.onDemand), .setMode(.automatic),
     ]
 
     var body: some View {
@@ -127,13 +127,7 @@ struct ShortcutsPage: View, SettingsPageInfo {
                     options: MouseSideButtonsMode.allCases.map { ($0, $0.title, $0.symbol) }
                 )
                 .frame(maxWidth: 440)
-                DSToggleRow(title: tr("Include macOS Fullscreen Spaces", "侧键循环包含 macOS 原生全屏空间"),
-                            caption: model.fullscreenMouseLock, isOn: $model.mouseIncludeFullscreenSpaces)
-                    .settingsDisabled(model.fullscreenMouseLock)
-                Text(model.mouseIncludesFullscreen
-                     ? tr("Cycles occupied numbered workspaces, then fullscreen windows. With fewer than two targets, clicks go to your app.",
-                          "依次切换有窗口的数字工作区和全屏窗口。当前屏幕可切换目标不足两个时，点击交给应用。")
-                     : tr("With fewer than two occupied numbered workspaces on this display, clicks go to your app.",
+                Text(tr("With fewer than two occupied numbered workspaces on this display, clicks go to your app.",
                           "当前屏幕上有窗口的数字工作区不足两个时，侧键仍交给应用处理。")).dsCaption()
                 Text(model.mouseSideButtons.summary).dsCaption().fixedSize(horizontal: false, vertical: true)
                 Text(tr("Built-in — works with any 5-button mouse with no third-party tools or helper scripts.",
@@ -185,9 +179,9 @@ struct ShortcutsPage: View, SettingsPageInfo {
                 DSDivider()
                 HStack(alignment: .firstTextBaseline, spacing: DS.Space.m) {
                     Text(tr("Your keys", "你的按键")).dsSection().frame(width: 112, alignment: .leading)
-                    Text(WindowMode.automatic.shortTitle).dsSection().frame(maxWidth: .infinity, alignment: .leading)
-                    Text(WindowMode.onDemand.shortTitle).dsSection().frame(maxWidth: .infinity, alignment: .leading)
-                    Text(WindowMode.native.shortTitle).dsSection().frame(maxWidth: .infinity, alignment: .leading)
+                    ForEach(WindowMode.progressiveOrder, id: \.self) { mode in
+                        Text(mode.shortTitle).dsSection().frame(maxWidth: .infinity, alignment: .leading)
+                    }
                 }
                 ForEach(rows) { item in
                     DSDivider()
@@ -205,11 +199,11 @@ struct ShortcutsPage: View, SettingsPageInfo {
                             }
                         }
                         .frame(width: 112, alignment: .leading)
-                        Text(item.automatic).dsCaption().fixedSize(horizontal: false, vertical: true)
+                        Text(item.native).dsCaption().fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         Text(item.onDemand).dsCaption().fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                        Text(item.native).dsCaption().fixedSize(horizontal: false, vertical: true)
+                        Text(item.automatic).dsCaption().fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .padding(.vertical, DS.Space.xxs)
@@ -526,9 +520,9 @@ enum BindingText {
     static var terminalCommands: [(command: String, title: String)] {
         [("window-mode toggle", ModeAction.toggleAutomaticOnDemand.title),
          ("window-mode cycle", ModeAction.cycleMode.title),
-         ("window-mode automatic", ModeAction.setMode(.automatic).title),
-         ("window-mode on-demand", ModeAction.setMode(.onDemand).title),
          ("window-mode native", ModeAction.setMode(.native).title),
+         ("window-mode on-demand", ModeAction.setMode(.onDemand).title),
+         ("window-mode automatic", ModeAction.setMode(.automatic).title),
          ("window-mode toggle-floating", ModeAction.toggleFloating.title),
          ("arrange next", ModeAction.nextLayout.title),
          ("arrange prev", ModeAction.previousLayout.title),

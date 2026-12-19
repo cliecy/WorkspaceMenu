@@ -102,13 +102,12 @@ enum L {
     static var toggledWindowNotFocused: String {
         tr("Focus that window again to undo", "请先重新聚焦那个窗口再撤销")
     }
-    static var wantTilingBack: String { tr("Want tiling back? Pick Auto above.", "想恢复平铺？请在上方选择“自动”。") }
 
     // MARK: Layouts
 
     static var usingConfigShape: String { tr("Using your config's default shape", "使用配置中的默认形状") }
     static var clickLayoutToArrange: String { tr("Click a layout to arrange windows now.", "点击布局即可立即排列窗口。") }
-    static var manualNeverArranged: String { tr("Manual workspaces are never arranged.", "手动摆放的工作区不会被排列。") }
+    static var manualNeverArranged: String { tr("Place windows anywhere. Your shortcuts still work.", "自由摆放窗口，快捷键照常可用。") }
     static var previousLayout: String { tr("Previous", "上一个") }
     static var nextLayout: String { tr("Next", "下一个") }
     static var arrangeNow: String { tr("Arrange now", "立即排列") }
@@ -282,7 +281,7 @@ enum L {
     static func status(_ connection: AppModel.Connection, engine: EngineMode, problem: Problem) -> String {
         switch connection {
         case .online:
-            return engine == .integrated ? tr("Tiling is on", "平铺已开启") : tr("AeroSpace is on", "AeroSpace 已开启")
+            return engine == .integrated ? tr("WorkspaceMenu is on", "WorkspaceMenu 已开启") : tr("AeroSpace is on", "AeroSpace 已开启")
         case .paused:
             return engine == .integrated
                 ? tr("Tiling is paused. Windows stay where they are.", "平铺已暂停，窗口保持原位。")
@@ -600,7 +599,7 @@ enum L {
         tr(" · replaced the different values per side (a backup has them)", " · 已替换各边不同的数值（备份中保留原值）")
     }
     static var connected: String { tr("Connected", "已连接") }
-    static var permissionGranted: String { tr("Permission granted. Tiling is on.", "已授权，平铺已开启。") }
+    static var permissionGranted: String { tr("Permission granted. Workspace switching is ready.", "已授权，可以切换工作区。") }
     static var shortcutSaved: String { tr("Shortcut saved", "已保存快捷键") }
     static var shortcutRemoved: String { tr("Shortcut removed", "已移除快捷键") }
     static func shortcutsFilled(_ count: Int) -> String {

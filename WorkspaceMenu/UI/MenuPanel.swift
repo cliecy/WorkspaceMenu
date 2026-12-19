@@ -17,8 +17,6 @@ final class PanelState: ObservableObject {
     /// Where to scroll; the token changes with every request.
     @Published private(set) var scrollTarget: PanelFocus?
     @Published private(set) var scrollToken = 0
-    /// The workspace the user just switched to Manual from this Panel, for "Want tiling back?".
-    @Published var manualFrom: String?
     /// The idle hint for this showing, if any.
     @Published var hint: Hint?
     /// "Quit AeroSpace…" was picked and waits for its confirmation.
@@ -150,7 +148,6 @@ final class MenuPanelController: NSObject {
         model.health.refresh(after: 0)
         model.config.reloadIfChangedOnDisk()
 
-        state.manualFrom = nil
         state.confirmingQuitAeroSpace = false
         state.hint = nil
         if model.pinRequest?.origin != .panel, model.feedback.current == nil, !canUndoArrangement,

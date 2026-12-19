@@ -21,7 +21,9 @@ struct BehaviourPage: View, SettingsPageInfo {
             defaultCard
             defaultLayoutCard
             ConfigLockBanner(model: model)
-            autoTileCard
+            Disclosure(id: "behaviour.autoTile", title: tr("Auto-tile defaults", "自动平铺默认选项")) {
+                autoTileCard
+            }
             SpacingCard(model: model)
         }
     }
@@ -32,7 +34,7 @@ struct BehaviourPage: View, SettingsPageInfo {
         DSCard(header: tr("Default for workspaces", "工作区默认行为"), badge: .app) {
             VStack(alignment: .leading, spacing: DS.Space.m) {
                 DSSegmented(selection: Binding(get: { model.defaultMode }, set: { model.setDefaultMode($0) }),
-                            options: WindowMode.allCases.map { ($0, $0.title, $0.symbol) },
+                            options: WindowMode.progressiveOrder.map { ($0, $0.title, $0.symbol) },
                             onHover: { hoveredMode = $0 })
                 Text((hoveredMode ?? model.defaultMode).summary).dsCaption().fixedSize(horizontal: false, vertical: true)
                 Text(tr("Workspaces that follow the default use this, including the current one if it follows. Workspaces you set yourself keep their setting.",

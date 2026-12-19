@@ -11,6 +11,17 @@ func testCleanInstall() async throws {
         try? files.removeItem(at: home)
     }
 
+    precondition(!EngineMode.seedFreshWindowMode(defaults, hasUserConfig: true))
+    precondition(WindowModeSettings.load(defaults).defaultMode == .automatic)
+    for key in [EngineMode.preference, EngineMode.onboardedKey, WindowModeSettings.key] {
+        defaults.set(false, forKey: key)
+        precondition(!EngineMode.seedFreshWindowMode(defaults, hasUserConfig: false))
+        defaults.removeObject(forKey: key)
+    }
+    precondition(EngineMode.seedFreshWindowMode(defaults, hasUserConfig: false))
+    precondition(WindowModeSettings.load(defaults).defaultMode == .native)
+    defaults.removeObject(forKey: WindowModeSettings.key)
+
     let template = URL(fileURLWithPath: "WorkspaceMenu/default-config.toml")
     let document = try TOMLDocument(String(contentsOf: template, encoding: .utf8))
     let expected = WorkspaceConfig(document)
@@ -51,6 +62,7 @@ func testCleanInstall() async throws {
     let model = AppModel(config: service, health: HealthModel(), feedback: FeedbackCenter(), defaults: defaults)
     model.feedback.surface = { .window }
     model.hotkeys = HotkeyCenter(defaults: defaults)
+    precondition(model.fullscreenTip.contains(Shortcut(aerospace: "alt-f")!.display))
     precondition(model.fillableWorkspaceBindings.isEmpty)
 
     // An outstanding background lookup cannot displace the first write.
@@ -69,6 +81,8 @@ func testCleanInstall() async throws {
     try Data("[mode.main.binding]\nalt-a = 'workspace 1'\nalt-2 = 'fullscreen'\n".utf8).write(to: file)
     service.loadNow()
     precondition(service.config.bindings.count == 2 && service.config.bindings["alt-f"] == nil)
+    precondition(model.fullscreenTip.contains(Shortcut(aerospace: "alt-2")!.display))
+    precondition(!model.fullscreenTip.contains(Shortcut(aerospace: "alt-f")!.display))
     model.hotkeys.reserved = { [Shortcut(aerospace: "alt-3")!] }
     model.hotkeys.set("workspace.go.4", Shortcut(aerospace: "alt-b"))
     model.hotkeys.set("panel", Shortcut(aerospace: "alt-5"))

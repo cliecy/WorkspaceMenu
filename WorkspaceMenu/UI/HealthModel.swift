@@ -49,8 +49,6 @@ struct HealthContext {
     var stageManagerWorkspace: String?
     var mouseSideButtons: MouseSideButtonsMode = .workspaces
     var mouseButtonsActive: Bool = false
-    var showFullscreen = false
-    var mouseFullscreen = false
     var fullscreenCount = 0
     var autoUpdates = true
 }
@@ -215,9 +213,7 @@ final class HealthModel: ObservableObject {
                     fixTitle: tr("Settings…", "设置…")
                 )
             }
-            let targets = context.mouseFullscreen
-                ? tr("occupied numbered workspaces and fullscreen windows", "在用数字工作区和全屏窗口")
-                : tr("occupied numbered workspaces", "在用数字工作区")
+            let targets = tr("occupied numbered workspaces", "在用数字工作区")
             let detail = context.mouseSideButtons == .workspaces
                 ? tr("Back and Forward cycle \(targets) on the pointer’s display. Hold ⌘ to pass through.",
                      "后退和前进键循环切换指针所在屏幕的\(targets)。按住 ⌘ 透传。")
@@ -285,7 +281,7 @@ final class HealthModel: ObservableObject {
             "macOS \(macOS) | \(architecture)",
             "Engine: \(engine) | connection: \(connection) | accessibility: \(context.accessibility)",
             "Mouse: \(mouse) | tap active: \(context.mouseButtonsActive)",
-            "Fullscreen spaces: \(context.showFullscreen ? "on" : "off") | mouse: \(context.mouseFullscreen ? "on" : "off") | active: \(context.fullscreenCount)",
+            "Fullscreen windows: \(context.fullscreenCount)",
             "Auto-check updates: \(context.autoUpdates)",
             "Default: \(settings.defaultMode.rawValue) | drag-snap: \(settings.dragSnap) | auto-snap: \(settings.autoSnap)",
             "Config: \(config) | changed outside: \(context.configChangedOutside)",

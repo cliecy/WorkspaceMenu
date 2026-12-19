@@ -4,9 +4,13 @@ The [example config](aerospace.toml) includes display assignments, app launch sh
 
 [示例配置](aerospace.toml) 包含显示器分配、应用启动快捷键和原生 ⌥ Tab 工作区循环，不运行启动脚本。合并前请调整显示器名称和应用。也可从更精简的[内置模板](../WorkspaceMenu/default-config.toml)开始。
 
-Enable **Settings → Shortcuts → Mouse side buttons → Switch workspaces** to cycle occupied numbered workspaces on the pointer’s display. With built-in tiling and fullscreen entries enabled, **Include macOS Fullscreen Spaces** optionally adds fullscreen windows to the cycle. With fewer than two eligible targets, clicks go to the app. No scripts are needed.
+**Start gently.** A new install without an existing config starts in Manual. Upgrades and existing configs keep their settings. The starter `⌥Tab` returns to the previous desktop. The example uses next/previous instead. For an occupied-only cycle, use `list-workspaces --monitor all --empty no` with the bundled CLI. Its complement is `--empty yes`.
 
-在**设置 → 快捷键 → 鼠标侧键 → 切换工作区**开启内置切换，无需脚本。默认循环切换指针所在屏幕的在用数字工作区。内置平铺显示全屏入口时，可选“侧键循环包含 macOS 原生全屏空间”。可切换目标不足两个时，侧键交给原应用。
+Enable **Settings → Shortcuts → Mouse side buttons → Switch workspaces** to cycle occupied numbered desktops on the pointer’s display. Fewer than two pass clicks through. Native fullscreen windows stay separate. With built-in tiling, open the panel or Workspaces to collect them on a visible desktop or expand **Show windows** to visit or exit one.
+
+**温和起步。** 首次安装且没有配置时默认手动摆放，升级或已有配置时沿用原设置。初始 `⌥Tab` 返回上一个桌面工作区，示例配置则前后轮换。仅轮换在用桌面时，请用内置 CLI 的 `list-workspaces --monitor all --empty no`，反向筛选用 `--empty yes`。
+
+在**设置 → 快捷键 → 鼠标侧键 → 切换工作区**开启侧键切换。只轮换指针所在屏幕上有桌面窗口的数字工作区，不足两个时透传。原生全屏窗口单独管理。内置平铺下可在面板或工作区页全部收回，也可展开**查看窗口**单独前往或退出。
 
 ## Legacy Karabiner setup for standalone AeroSpace · 独立 AeroSpace 的旧版 Karabiner 配置
 

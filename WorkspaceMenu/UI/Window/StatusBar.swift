@@ -100,7 +100,7 @@ struct StatusBarView: View {
         let count = model.presentedFullscreen.count
         return L.usage(occupied: model.spaces.filter { !$0.apps.isEmpty }.count, total: model.spaces.count,
                 displays: model.displays.filter(\.connected).count)
-            + (count > 0 ? tr(" · \(count) fullscreen", " · \(count) 个全屏空间") : "")
+            + (count > 0 ? tr(" · \(count) in macOS Fullscreen", " · \(count) 个原生全屏") : "")
     }
 
     static func issues(_ count: Int) -> String { L.needsAttentionCount(count) }

@@ -13,10 +13,10 @@ struct SetupProgress: Equatable {
     static let pickedKey = "workspaceMenu.setup.pickedDefault"
     static let triedKey = "workspaceMenu.setup.triedSwitching"
 
-    /// Step 1 is done once permission is granted; the separate AeroSpace app does not need it. Step 2 is done
-    /// once a default is picked; the separate app has no window behaviour, so there is nothing to pick.
-    static func of(integrated: Bool, axTrusted: Bool, picked: Bool, tried: Bool) -> SetupProgress {
-        SetupProgress(accessibility: !integrated || axTrusted, pickedDefault: !integrated || picked,
+    enum Step: Int, CaseIterable { case behaviour = 1, accessibility, switching }
+
+    static func of(integrated: Bool, axTrusted: Bool, picked: Bool, tried: Bool, current: WindowMode? = nil) -> SetupProgress {
+        SetupProgress(accessibility: !integrated || axTrusted, pickedDefault: !integrated || picked || current == .native,
                       triedSwitching: tried)
     }
 
@@ -50,7 +50,7 @@ struct SetupCard: View {
     @State private var switching = SetupSwitch()
 
     private var progress: SetupProgress {
-        SetupProgress.of(integrated: model.integrated, axTrusted: model.axTrusted, picked: picked, tried: tried)
+        SetupProgress.of(integrated: model.integrated, axTrusted: model.axTrusted, picked: picked, tried: tried, current: model.defaultMode)
     }
 
     var body: some View {
@@ -59,23 +59,17 @@ struct SetupCard: View {
             Text(tr("\(progress.done) of 3 done", "已完成 \(progress.done)/3")).dsCaption()
         } content: {
             VStack(alignment: .leading, spacing: DS.Space.l) {
-                step(1, done: progress.accessibility, title: tr("Allow Accessibility", "允许辅助功能"),
-                     caption: model.integrated ? nil : tr("Not needed with the separate AeroSpace app", "使用独立 AeroSpace 应用时不需要")) {
-                    if model.integrated && !model.axTrusted {
-                        Text(tr("Before granting access, you can choose Manual below to leave windows in place, or Arrange by layout to snap new windows without tiling existing ones.",
-                                "授权前可在下方选择「手动摆放」保留窗口位置，或选择「按布局排列」吸附新窗口，已有窗口不会被强制平铺。"))
-                            .dsCaption().fixedSize(horizontal: false, vertical: true)
-                        DSButton(L.openAccessibilitySettings) { model.perform(.openAccessibilitySettings) }
-                    }
-                }
-                step(2, done: progress.pickedDefault, title: tr("Pick how windows behave by default", "选择默认的窗口行为"),
+                step(.behaviour, done: progress.pickedDefault, title: tr("Choose how windows start", "选择起步方式"),
                      caption: model.integrated ? nil : L.needsBuiltInTiling) {
                     if model.integrated {
                         VStack(alignment: .leading, spacing: DS.Space.s) {
+                            Text(tr("Start with Manual for familiar macOS windows, menu bar switching and shortcuts. Try layouts or auto-tiling on any workspace later.",
+                                    "从手动摆放开始，保留熟悉的 macOS 窗口体验，用菜单栏和快捷键切换。随时可以让某个工作区按布局排列或自动平铺。"))
+                                .dsCaption().fixedSize(horizontal: false, vertical: true)
                             DSSegmented(selection: Binding(get: { model.defaultMode }, set: { mode in
                                 picked = true
                                 model.perform(.setDefaultMode(mode))
-                            }), options: WindowMode.allCases.map { ($0, $0.shortTitle, $0.symbol) },
+                            }), options: WindowMode.progressiveOrder.map { ($0, $0.shortTitle, $0.symbol) },
                                         onHover: { hoveredMode = $0 })
                             .frame(maxWidth: 360)
                             Text((hoveredMode ?? model.defaultMode).summary).dsCaption()
@@ -83,7 +77,16 @@ struct SetupCard: View {
                         }
                     }
                 }
-                step(3, done: progress.triedSwitching,
+                step(.accessibility, done: progress.accessibility, title: tr("Allow Accessibility", "允许辅助功能"),
+                     caption: model.integrated ? nil : tr("Not needed with the separate AeroSpace app", "使用独立 AeroSpace 应用时不需要")) {
+                    if model.integrated && !model.axTrusted {
+                        Text(tr("Accessibility lets you switch workspaces. In Manual, granting access leaves existing windows in place.",
+                                "辅助功能权限用于切换工作区。选择手动摆放时，授权不会重新排列已有窗口。"))
+                            .dsCaption().fixedSize(horizontal: false, vertical: true)
+                        DSButton(L.openAccessibilitySettings) { model.perform(.openAccessibilitySettings) }
+                    }
+                }
+                step(.switching, done: progress.triedSwitching,
                      title: tr("Try switching workspaces", "试一试：切换工作区"), caption: nil) {
                     if let target = switching.target(current: model.focused?.name, available: model.spaces.map(\.name)) {
                         DSButton(target == switching.start
@@ -114,7 +117,7 @@ struct SetupCard: View {
         }
     }
 
-    private func step<Content: View>(_ number: Int, done: Bool, title: String, caption: String?,
+    private func step<Content: View>(_ step: SetupProgress.Step, done: Bool, title: String, caption: String?,
                                      @ViewBuilder content: () -> Content) -> some View {
         HStack(alignment: .top, spacing: DS.Space.m) {
             ZStack {
@@ -123,7 +126,7 @@ struct SetupCard: View {
                 if done {
                     Image(systemName: "checkmark").font(.system(size: 9, weight: .bold)).foregroundStyle(DS.ok)
                 } else {
-                    Text("\(number)").font(.system(size: 10, weight: .semibold).monospacedDigit())
+                    Text("\(step.rawValue)").font(.system(size: 10, weight: .semibold).monospacedDigit())
                         .foregroundStyle(DS.textMuted)
                 }
             }
