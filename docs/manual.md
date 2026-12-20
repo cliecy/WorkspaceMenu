@@ -74,7 +74,7 @@ Displays appear in physical left-to-right desk order, each prefixed by its displ
 
 1. **Panel** (click the strip): a problem row that appears only when something needs you (permission, engine, paused, a Health issue); an overview of your displays drawn where they really are, each workspace a chip with app icons and a window behaviour letter; the selected workspace with its window behaviour (Auto-tile / Arrange by layout / Manual, **Make it the default for all workspaces**), layout thumbnails for Arrange by layout, the **⇆** side by side ⇄ stacked toggle and its windows; a feedback line with **Undo** right after an action; and **Pause tiling**, **Settings** and **Quit**. It has no menus, and nothing in it switches workspaces or moves focus.
    - **Click a chip to look:** it shows on its display while focus and the pointer stay put (on the focused display it is only selected). `↑`/`↓`/`←`/`→`, digits `1–9`/`0` or a first letter pick and look; `Return` or `Esc` closes the panel.
-   - **Click a window** in the list to look at its workspace, like clicking its chip; hover it for **Float** and **Always here** (an app rule for that app).
+   - **Click a window** in the list to look at its workspace, like clicking its chip; hover it for **Float** (Auto-tile and Manual only; in Arrange by layout it would have to focus the window, so use `⌥T` on the focused window instead) and **Always here** (an app rule for that app).
    - **Drag a workspace onto another display** to keep it there (that display first, the others as fallbacks); **drag an app icon onto another workspace** to move that window.
 2. **Main window** (**Settings** or `⌘,` in the panel): Multi-display map, right-hand **Inspector (`⌥⌘I`)**, and all 10 **Settings** pages (**General**, **Menu bar**, **Window behaviour**, **Displays**, **Layouts**, **App rules**, **Shortcuts**, **Health**, **Advanced**, **Quick guide**). Shape options, display pin details, rules, config reload and updates live here.
 3. Settings apply immediately. Reversible changes offer **Undo (`⌘Z`)**.
@@ -98,12 +98,12 @@ Every settings card displays a small icon showing where its values live:
 
 ### macOS Fullscreen Spaces
 
-With **Built-in tiling**, the menu bar strip, starter `⌥Tab` and mouse side buttons switch between desktop workspaces without a macOS Space animation. For a bigger window that stays on your desktop, use **Maximize** (`⌥F` in the starter config). The green button or `⌃⌘F` in supported apps opens a separate macOS Space. Entering or leaving that Space can still animate.
+With **Built-in tiling**, workspace shortcuts, starter `⌥Tab` and mouse side buttons switch between desktop workspaces without a macOS Space animation. For a bigger window that stays on your desktop, use **Maximize** (`⌥F` in the starter config). The green button or `⌃⌘F` in supported apps opens a separate macOS Space. Entering or leaving that Space can still animate.
 
 When at least one window is in native fullscreen, the **panel** and **Workspaces** page show **N in macOS Fullscreen**. Split View counts each window. While a fullscreen window has focus, the panel hides controls for the desktop behind it. Move the pointer to the top edge if macOS hides the menu bar.
 
 - **Exit all & bring to Workspace X** collects windows from all displays. If there are several destinations, choose a visible desktop from the menu. WorkspaceMenu processes windows one at a time, confirms each exit through Accessibility and checks desktop membership before moving it. Manual keeps restored sizes on screen, Arrange by layout applies the saved layout once and Auto-tile tiles eligible windows. If an app refuses, review the counts and retry.
-- **Show windows** loads titles only when expanded. Choose **Go** to visit one window or **Exit fullscreen** to restore it on its original workspace.
+- **Show windows** loads titles only when expanded. **Exit fullscreen** restores one window on its original workspace; macOS may bring that app to the front as the window leaves fullscreen. **Go**, which visits one fullscreen window, is only on the Workspaces page: in the panel it would switch to that window's Space, so use `⌘Tab`, Mission Control or a trackpad swipe instead.
 - To leave an app fullscreen, switch to a desktop workspace instead. For an empty desktop, WorkspaceMenu tries a hidden AppKit window anchored to that display. If you launched in fullscreen or macOS cannot switch, swipe back or use Mission Control.
 
 The separate AeroSpace app handles fullscreen independently.

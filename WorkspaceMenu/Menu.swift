@@ -901,7 +901,8 @@ final class MenuController: NSObject, NSApplicationDelegate {
 
     private func hotkey(_ key: String) {
         if key == "panel" {
-            panel.toggle(relativeTo: item.button)
+            // The panel shortcut and a mouse button set to open the panel: on the display under the pointer.
+            panel.toggle(relativeTo: item.button, pointer: NSEvent.mouseLocation)
         } else if key.hasPrefix("workspace.go.") {
             go(String(key.dropFirst("workspace.go.".count)))
         } else if key.hasPrefix("workspace.move.") {
@@ -972,29 +973,15 @@ final class MenuController: NSObject, NSApplicationDelegate {
         #endif
     }
 
-    /// Floats or tiles one window from the Panel's window list. Auto-tile toggles it in place by id. Arrange by
-    /// layout keeps its "left out" state per focused window, so the window is focused first.
+    /// Floats or tiles one window from the Panel's window list, in place by id, without moving focus. Arrange by
+    /// layout would need the window focused first, so the Panel never offers it there (PanelWindowActions).
     private func toggleFloating(_ id: UInt64, workspace: String) {
-        switch model.mode(of: workspace) {
-        case .onDemand?:
-            // Focusing a window on another workspace would move focus, and the pointer with it; the Panel only
-            // offers Float there for the focused workspace.
-            guard PanelWindowActions.canFloat(mode: .onDemand, workspace: workspace, focused: model.focused?.name) else { return }
-            command(["focus", "--window-id", String(id)]) { [weak self] result in
-                guard let self else { return }
-                guard result != nil else {
-                    self.feedback.post(L.windowGone, kind: .warning)
-                    return
-                }
-                self.model.perform(.windowMode(.toggleFloating, workspace: workspace))
-            }
-        default:
-            command(["layout", "floating", "tiling", "--window-id", String(id)]) { [weak self] result in
-                guard let self else { return }
-                if result == nil { self.feedback.post(L.windowGone, kind: .warning) }
-                else { self.feedback.post(L.toggledFloating, symbol: "macwindow.on.rectangle", kind: .success) }
-                self.refresh()
-            }
+        guard PanelWindowActions.canFloat(mode: model.mode(of: workspace)) else { return }
+        command(["layout", "floating", "tiling", "--window-id", String(id)]) { [weak self] result in
+            guard let self else { return }
+            if result == nil { self.feedback.post(L.windowGone, kind: .warning) }
+            else { self.feedback.post(L.toggledFloating, symbol: "macwindow.on.rectangle", kind: .success) }
+            self.refresh()
         }
     }
 

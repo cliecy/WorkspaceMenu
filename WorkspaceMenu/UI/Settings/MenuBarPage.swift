@@ -75,8 +75,9 @@ struct MenuBarPage: View, SettingsPageInfo {
 }
 
 /// The strip as the current options draw it, drawn by the menu bar's own code on fixed light or dark
-/// appearances, always in its widest form. The workspaces switch when clicked.
-private struct StripPreview: View {
+/// appearances, always in its widest form. It is display only: a workspace shows its name on hover and a
+/// click does nothing (`StripPreview.action(for:)` is always nil).
+struct StripPreview: View {
     @ObservedObject var model: AppModel
     let dark: Bool
 
@@ -89,15 +90,19 @@ private struct StripPreview: View {
             .overlay(alignment: .topLeading) {
                 ForEach(Array(strip.targets.enumerated()), id: \.offset) { _, entry in
                     if case .workspace(let name) = entry.1 {
-                        Button { model.perform(.switchTo(.workspace(name))) } label: {
-                            Color.clear.frame(width: entry.0.width, height: entry.0.height).contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .help(L.workspace(name))
-                        .accessibilityLabel(L.workspace(name))
-                        .offset(x: entry.0.minX)
+                        Color.clear.frame(width: entry.0.width, height: entry.0.height)
+                            .contentShape(Rectangle())
+                            .onTapGesture { if let action = Self.action(for: entry.1) { model.perform(action) } }
+                            .help(L.workspace(name))
+                            .accessibilityElement()
+                            .accessibilityLabel(L.workspace(name))
+                            .accessibilityAddTraits(.isStaticText)
+                            .offset(x: entry.0.minX)
                     }
                 }
             }
     }
+
+    /// What clicking a preview target does: nothing. Nothing in the menu bar or its preview switches workspaces.
+    static func action(for target: StripTarget) -> AppAction? { nil }
 }

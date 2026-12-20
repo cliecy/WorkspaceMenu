@@ -128,7 +128,7 @@ struct PanelView: View {
                 DSDivider()
             }
             if model.showsFullscreenBar {
-                FullscreenEscapeBar(model: model, perform: state.perform)
+                FullscreenEscapeBar(model: model, inPanel: true, perform: state.perform)
                     .id(state.showing)
                     .padding(DS.Space.m)
                 DSDivider()
@@ -743,12 +743,13 @@ enum PanelClicks {
 
 /// Which window-list actions the Panel offers.
 enum PanelWindowActions {
-    /// Float works by window id in Auto-tile. Arrange by layout keeps its "left out" state per focused window,
-    /// so the window must be focused first; that is only offered on the focused workspace, where focusing one
-    /// of its windows never moves focus to another workspace or display (and never moves the pointer).
-    static func canFloat(mode: WindowMode?, workspace: String, focused: String?) -> Bool {
+    /// Float works by window id in Auto-tile and Manual (and the separate app). Arrange by layout keeps its
+    /// "left out" state per focused window, so floating there would focus the window first, and an
+    /// on-focus-changed callback can then move the pointer. Nothing in the menu bar moves focus, so the Panel
+    /// never offers it there, not even on the focused workspace; ⌥T floats the focused window instead.
+    static func canFloat(mode: WindowMode?) -> Bool {
         switch mode {
-        case .onDemand?: return workspace == focused
+        case .onDemand?: return false
         case .automatic?, .native?, nil: return true
         }
     }
@@ -783,8 +784,7 @@ private struct WindowRow: View {
             .buttonStyle(.plain)
             .help(tr("Show its workspace without moving focus", "显示它所在的工作区，焦点不动"))
             if hovering {
-                if PanelWindowActions.canFloat(mode: model.mode(of: workspace), workspace: workspace,
-                                               focused: model.focused?.name) {
+                if PanelWindowActions.canFloat(mode: model.mode(of: workspace)) {
                     small(tr("Float", "浮动"), help: tr("Float or tile this window", "让这个窗口浮动或回到平铺")) {
                         state.perform(.toggleWindowFloating(window.id, workspace: workspace))
                     }

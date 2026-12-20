@@ -17,7 +17,7 @@ With **Built-in tiling**, workspace shortcuts, starter `⌥Tab` and mouse side b
 When at least one window is in native fullscreen, the **panel** and **Workspaces** page show **N in macOS Fullscreen**. Split View counts each window. While a fullscreen window has focus, the panel hides controls for the desktop behind it. Move the pointer to the top edge if macOS hides the menu bar.
 
 - **Exit all & bring to Workspace X** collects windows from all displays. If there are several destinations, choose a visible desktop from the menu. WorkspaceMenu processes windows one at a time, confirms each exit through Accessibility and checks desktop membership before moving it. Manual keeps restored sizes on screen, Arrange by layout applies the saved layout once and Auto-tile tiles eligible windows. If an app refuses, review the counts and retry.
-- **Show windows** loads titles only when expanded. Choose **Go** to visit one window or **Exit fullscreen** to restore it on its original workspace.
+- **Show windows** loads titles only when expanded. **Exit fullscreen** restores one window on its original workspace; macOS may bring that app to the front as the window leaves fullscreen. **Go**, which visits one fullscreen window, is only on the Workspaces page: in the panel it would switch to that window's Space, so use `⌘Tab`, Mission Control or a trackpad swipe instead.
 - To leave an app fullscreen, switch to a desktop workspace instead. For an empty desktop, WorkspaceMenu tries a hidden AppKit window anchored to that display. If you launched in fullscreen or macOS cannot switch, swipe back or use Mission Control.
 
 The separate AeroSpace app handles fullscreen independently.
@@ -177,7 +177,7 @@ These come from how AeroSpace works and cannot be bypassed reliably:
 有原生全屏窗口时，**面板**和**工作区**页才会显示 **N 个系统原生全屏窗口**。分屏浏览的两个窗口分别计数。全屏窗口聚焦时，面板隐藏背后桌面的控制项。若菜单栏自动隐藏，请将指针移到屏幕顶部。
 
 - **全部退出全屏并移至工作区 X** 会收回所有显示器上的全屏窗口。有多个目标时，从菜单选择可见的桌面工作区。应用逐窗请求退出，通过辅助功能确认已退出并恢复普通桌面归属后再移动。手动摆放保留还原尺寸并将窗口移入屏幕，按布局排列套用一次已选布局，自动平铺会排列可平铺的窗口。若应用拒绝退出，请核对结果计数并重试。
-- 展开**查看窗口**才会读取窗口标题。点击**前往**访问单个窗口，或选**退出全屏**将其还原到原工作区。
+- 展开**查看窗口**才会读取窗口标题。**退出全屏**把单个窗口还原到原工作区；macOS 让窗口退出全屏时，可能会把那个应用带到前台。访问单个全屏窗口的**前往**只在工作区页提供：在面板里它会切到那个窗口所在的空间，要去那里请用 `⌘Tab`、调度中心或在触控板上滑动。
 - 只想切回桌面并保留应用全屏时，直接切换桌面工作区。若目标为空，WorkspaceMenu 会尝试激活预先锚定在该屏桌面的隐形 AppKit 窗口。若启动时已在全屏空间，或系统无法切换，请滑回桌面或使用调度中心。
 
 独立 AeroSpace 应用沿用自身的全屏处理方式。

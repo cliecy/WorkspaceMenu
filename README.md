@@ -102,7 +102,7 @@ The panel is an overview of your displays plus the controls for one workspace. I
   - **Auto-tile / Arrange by layout / Manual** switches its window behaviour in one click; **Use default** returns it to the default and **Make it the default for all workspaces** changes the default.
   - On Arrange by layout, layout thumbnails: built-in layouts, then your custom ones, at most two rows; **Custom…** opens Settings → Layouts.
   - **⇆ Side by side ⇄ stacked** (on the focused workspace) flips like `⌥\`: on Auto-tile it flips the shape and keeps the direction on every display; on Arrange by layout it swaps *Columns* ⇄ *Rows* and *Main and stack* ⇄ *Main on top* and saves the choice for that workspace.
-  - **Its windows:** click one to look at its workspace. Hover for **Float** (float or tile it) and **Always here** (adds an app rule that sends the app's new windows to this workspace).
+  - **Its windows:** click one to look at its workspace. Hover for **Float** (float or tile it; Auto-tile and Manual only, since in Arrange by layout it would have to focus the window, so use `⌥T` there) and **Always here** (adds an app rule that sends the app's new windows to this workspace).
 - **Pause tiling**, **Settings (`⌘,`)** and **Quit (`⌘Q`)** at the bottom. Right after an action, a feedback line offers **Undo (`⌘Z`)**. `Esc` or `Return` closes the panel.
 - Nothing in the panel switches workspaces or moves focus; switching is for your shortcuts and mouse buttons.
 - Everything else (shape options, display pin details, app rules, reload or open the config, the Quick guide, updates) lives in the main window.
@@ -117,12 +117,12 @@ Click **Settings** in the panel (`⌘,`) to open the unified main window:
 
 ### macOS Fullscreen Spaces
 
-With **Built-in tiling**, the menu bar strip, starter `⌥Tab` and mouse side buttons switch between desktop workspaces without a macOS Space animation. For a bigger window that stays on your desktop, use **Maximize** (`⌥F` in the starter config). The green button or `⌃⌘F` in supported apps opens a separate macOS Space. Entering or leaving that Space can still animate.
+With **Built-in tiling**, workspace shortcuts, starter `⌥Tab` and mouse side buttons switch between desktop workspaces without a macOS Space animation. For a bigger window that stays on your desktop, use **Maximize** (`⌥F` in the starter config). The green button or `⌃⌘F` in supported apps opens a separate macOS Space. Entering or leaving that Space can still animate.
 
 When at least one window is in native fullscreen, the **panel** and **Workspaces** page show **N in macOS Fullscreen**. Split View counts each window. While a fullscreen window has focus, the panel hides controls for the desktop behind it. Move the pointer to the top edge if macOS hides the menu bar.
 
 - **Exit all & bring to Workspace X** collects windows from all displays. If there are several destinations, click the button for a visible desktop. WorkspaceMenu processes windows one at a time, confirms each exit through Accessibility and checks desktop membership before moving it. Manual keeps restored sizes on screen, Arrange by layout applies the saved layout once and Auto-tile tiles eligible windows. If an app refuses, review the counts and retry.
-- **Show windows** loads titles only when expanded. Choose **Go** to visit one window or **Exit fullscreen** to restore it on its original workspace.
+- **Show windows** loads titles only when expanded. **Exit fullscreen** restores one window on its original workspace; macOS may bring that app to the front as the window leaves fullscreen. **Go**, which visits one fullscreen window, is only on the Workspaces page: in the panel it would switch to that window's Space, so use `⌘Tab`, Mission Control or a trackpad swipe instead.
 - To leave an app fullscreen, switch to a desktop workspace instead. For an empty desktop, WorkspaceMenu tries a hidden AppKit window anchored to that display. If you launched in fullscreen or macOS cannot switch, swipe back or use Mission Control.
 
 The separate AeroSpace app handles fullscreen independently.

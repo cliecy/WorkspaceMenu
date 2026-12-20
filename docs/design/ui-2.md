@@ -357,7 +357,7 @@ Clicks (nothing in the menu bar switches workspaces or moves focus; switching is
 - Every click, left, right or ctrl, returns StripClick.togglePanel(select:). On a number it carries that name, so the Panel opens with it selected (PanelState.shown(select:)); no look, no go, no engine command.
 - The Panel opens on the display under NSEvent.mouseLocation, under the clicked copy of the status item (PanelPlacement.place: the home button on its own screen, otherwise its estimated copy at the same offset from the clicked screen's top-right corner, otherwise under the pointer x), clamped to that screen.
 - A mouse-down on another display's copy first hits the global outside-click monitor; a toggle within 0.5 s of that hide stays closed (MenuPanelController.closedByThisClick).
-- Global shortcut key "panel" (unbound by default): toggles the Panel under the status button on its own screen.
+- Global shortcut key "panel" (unbound by default) and a mouse button set to open the panel: toggle the Panel on the display under NSEvent.mouseLocation, under that display's copy of the status item (PanelPlacement.place(pointer:)). Only without a pointer position (VoiceOver pressing the strip) does it open under the button on its own screen.
 
 The debug status file is written only when "workspaceMenu.debugStatusFile" is true.
 
@@ -382,7 +382,7 @@ A. PROBLEM ROW (`PanelProblem.of(model)`, only when something needs the user; on
 - Paused: L.status(.paused) with L.resume.
 - Otherwise the first model.attention check other than engine and accessibility, with its fix and Details, then "N more in Health" / "状态检查中还有 N 项".
 
-B. MACOS FULLSCREEN (only when native fullscreen windows exist): FullscreenEscapeBar. Several destinations are buttons, never a menu.
+B. MACOS FULLSCREEN (only when native fullscreen windows exist): FullscreenEscapeBar(inPanel: true). Several destinations are buttons, never a menu. Window rows offer Exit fullscreen only (macOS may bring the app to the front as it leaves fullscreen); Go would switch to that window's Space, so only the Workspaces page offers it.
 
 C. OVERVIEW (`Overview`)
 - Every connected display drawn where it really is: DisplayInfo.frame scaled to the Panel's inner width (Overview.boxes). When a box is too short for its chips, every box grows taller by the same factor. Displays without a frame stack below.
@@ -399,7 +399,7 @@ D. SELECTED WORKSPACE (`WorkspaceDetail`; PanelState.selected, else the focused 
 - Integrated only: DSSegmented Auto-tile / Arrange by layout / Manual (InspectorView.setMode), the follow line with Use default, and "Make it the default for all workspaces" (.setDefaultMode) when the mode differs from the default.
 - Arrange by layout: LayoutThumb grid, 5 columns, at most two rows: built-in layouts, then custom ones, the last cell "Custom…" opens Layouts. Click applies (.applyLayout(id)) or, for a workspace that is not running, stores it.
 - On the focused workspace: the DirectionToggle.
-- Window list (Workspace.windows from list-windows: id, app, pid, bundle id, title; titles stay in memory): click → selects its workspace and .look(name), like a chip; it never focuses the window. Hover: Float (.toggleWindowFloating: `layout floating tiling --window-id`; in Arrange by layout the window is focused first, because that mode keeps its left-out state per focused window) and Always here (AppModel.ruleForWindow, an app rule with action workspace N; hidden without a bundle id). The icon drags the window. At most 8 rows, then "N more".
+- Window list (Workspace.windows from list-windows: id, app, pid, bundle id, title; titles stay in memory): click → selects its workspace and .look(name), like a chip; it never focuses the window. Hover: Float (.toggleWindowFloating: `layout floating tiling --window-id`; only in Auto-tile, Manual and the separate app, via PanelWindowActions.canFloat. Arrange by layout keeps its left-out state per focused window, so floating there would focus the window and an on-focus-changed callback could move the pointer; the Panel never offers it there, and ⌥T floats the focused window) and Always here (AppModel.ruleForWindow, an app rule with action workspace N; hidden without a bundle id). The icon drags the window. At most 8 rows, then "N more".
 
 DirectionToggle ("▯ Side by side ⇆" / "▯ 左右排 ⇆"), ModeAction.flipOrientation, like ⌥\:
 - Auto-tile: flips the root with LayoutSpec.flipped (h_tiles ⇄ v_tiles, h_accordion ⇄ v_accordion) through setTiling, which records undo, stores settings.tiling and calls workspaceMenuSetRootLayout. The engine then treats the orientation as the user's (TilingContainer.autoRootOrientation = nil), so 'auto' never turns it back on a monitor of the other shape.
@@ -594,7 +594,7 @@ About / 关于:
 - Documentation / 文档, Licenses / 许可证.
 
 4.8 PAGE: MENU BAR / 菜单栏
-- Live preview on a light (#F5F5F5) and a dark (#1F1F23) sample. The numbers in it are clickable.
+- Live preview on a light (#F5F5F5) and a dark (#1F1F23) sample. It is display only: hovering a number shows its name, and clicking does nothing (StripPreview.action(for:) is nil).
 - Show / 显示: "Show empty workspaces" / "显示空工作区" (disabled while the next one is on) and "Show only the current workspace" / "只显示当前工作区".
 - Caption: "Clicking anywhere in the strip opens the panel on that display; clicking a workspace selects it there. Switch with your shortcuts or mouse buttons. If the menu bar runs out of room, each display shows its current workspace and a dot for every other one with windows. The tooltip has the full name." / "单击菜单栏条任意位置都在那块屏上打开面板，单击工作区会在面板里选中它。切换工作区请用快捷键或鼠标侧键。菜单栏空间不够时，每块屏只显示当前工作区，其余有窗口的工作区各用一个圆点表示。完整名称见提示。"
 - No width, density, behaviour tag or click setting; their old UserDefaults keys are ignored.

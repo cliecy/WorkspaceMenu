@@ -125,7 +125,10 @@ final class MenuPanelController: NSObject {
 
     /// `click` is the pointer location of the click that asked for the Panel (screen coordinates), so it
     /// opens on that display; `select` is the workspace clicked in the Strip.
-    func toggle(relativeTo button: NSStatusBarButton?, click: NSPoint? = nil, select: String? = nil) {
+    /// `click` is where a click on the status item happened; `pointer` is the mouse location for the panel
+    /// shortcut and mouse buttons. Without either (VoiceOver, .showPanel) the Panel opens under the button.
+    func toggle(relativeTo button: NSStatusBarButton?, click: NSPoint? = nil, pointer: NSPoint? = nil,
+                select: String? = nil) {
         if isVisible {
             hide()
         } else if click != nil, Self.closedByThisClick(hiddenAt: hiddenByOutsideClick, now: ProcessInfo.processInfo.systemUptime) {
@@ -133,7 +136,7 @@ final class MenuPanelController: NSObject {
             // the Panel as a click outside it; its mouse-up must not open it again.
             hiddenByOutsideClick = nil
         } else {
-            show(relativeTo: button, click: click, select: select)
+            show(relativeTo: button, click: click, pointer: pointer, select: select)
         }
     }
 
@@ -143,7 +146,8 @@ final class MenuPanelController: NSObject {
         return now - hiddenAt < 0.5
     }
 
-    func show(relativeTo button: NSStatusBarButton?, click: NSPoint? = nil, select: String? = nil) {
+    func show(relativeTo button: NSStatusBarButton?, click: NSPoint? = nil, pointer: NSPoint? = nil,
+              select: String? = nil) {
         if let button { anchor = button }
         if isVisible { return }
         if let app = NSWorkspace.shared.frontmostApplication, app != NSRunningApplication.current {
@@ -153,7 +157,7 @@ final class MenuPanelController: NSObject {
         model.health.refresh(after: 0)
         model.config.reloadIfChangedOnDisk()
 
-        place(click: click)
+        place(click: click, pointer: pointer)
         state.shown(select: select)
         panel.makeKeyAndOrderFront(nil)
         startMonitors()
@@ -187,10 +191,12 @@ final class MenuPanelController: NSObject {
         return NSRect(x: x, y: y, width: width, height: height)
     }
 
-    private func place(click: NSPoint?) {
+    private func place(click: NSPoint?, pointer: NSPoint?) {
         let screens = NSScreen.screens.map { PanelPlacement.Screen(frame: $0.frame, visible: $0.visibleFrame) }
         let home = anchor?.window?.screen.map { PanelPlacement.Screen(frame: $0.frame, visible: $0.visibleFrame) }
-        let placed = PanelPlacement.place(click: click, button: anchorFrame, home: home, screens: screens)
+        let placed = click != nil
+            ? PanelPlacement.place(click: click, button: anchorFrame, home: home, screens: screens)
+            : PanelPlacement.place(pointer: pointer, button: anchorFrame, home: home, screens: screens)
         visible = placed.screen?.visible ?? NSScreen.main?.visibleFrame ?? visible
         let frame = Self.frame(anchor: placed.anchor, screen: visible, height: height)
         top = frame.maxY
@@ -309,5 +315,19 @@ enum PanelPlacement {
         }
         // Under the pointer: the Panel's right edge a little to the right of it, its top under the menu bar.
         return (NSRect(x: click.x - 10, y: clicked.visible.maxY, width: 20, height: 0), clicked)
+    }
+
+    /// For the panel shortcut and mouse buttons: the screen under the pointer, under its copy of the status
+    /// item (the button itself on its home screen). Without a pointer position (VoiceOver), the button's screen.
+    static func place(pointer: NSPoint?, button: NSRect?, home: Screen?, screens: [Screen]) -> (anchor: NSRect?, screen: Screen?) {
+        guard let pointer, let under = screens.first(where: { NSPointInRect(pointer, $0.frame) })
+                ?? screens.first(where: { $0.frame.insetBy(dx: -1, dy: -1).contains(pointer) }) else {
+            return (button, home ?? screens.first)
+        }
+        if let button, let home {
+            if home.frame == under.frame { return (button, under) }
+            return (replicant(of: button, home: home.frame, on: under.frame), under)
+        }
+        return (NSRect(x: pointer.x - 10, y: under.visible.maxY, width: 20, height: 0), under)
     }
 }

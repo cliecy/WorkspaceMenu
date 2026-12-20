@@ -50,14 +50,19 @@ private func testPanelOverview() {
     checkMenuBar(crowded.height > layout.height, "The overview grows with it")
     checkMenuBar(Overview.boxes(frames: [], chips: [:], width: width).boxes.isEmpty, "No frames, no boxes")
 
-    // Float in Arrange by layout focuses the window first, so it is offered only on the focused workspace.
-    checkMenuBar(PanelWindowActions.canFloat(mode: .onDemand, workspace: "1", focused: "1"),
-                 "Arrange by layout: Float on the focused workspace")
-    checkMenuBar(!PanelWindowActions.canFloat(mode: .onDemand, workspace: "6", focused: "1"),
-                 "Arrange by layout: no Float on another workspace, so focus never jumps")
-    checkMenuBar(PanelWindowActions.canFloat(mode: .automatic, workspace: "6", focused: "1")
-                 && PanelWindowActions.canFloat(mode: nil, workspace: "6", focused: "1"),
-                 "Auto-tile and the separate app float by window id anywhere")
+    // The Settings preview is display only, and the Panel's fullscreen rows have no Go.
+    checkMenuBar(StripPreview.action(for: .workspace("2")) == nil && StripPreview.action(for: .panel) == nil,
+                 "Clicking the Settings → Menu bar preview does nothing")
+    checkMenuBar(FullscreenEscapeBar.rowButtons(inPanel: true) == [.exit],
+                 "The Panel's fullscreen row offers Exit fullscreen but no Go")
+    checkMenuBar(FullscreenEscapeBar.rowButtons(inPanel: false) == [.go, .exit], "The main window keeps Go")
+
+    // Float in Arrange by layout would focus the window first, so the Panel never offers it there.
+    checkMenuBar(!PanelWindowActions.canFloat(mode: .onDemand),
+                 "Arrange by layout: no Float in the Panel, not even on the focused workspace")
+    checkMenuBar(PanelWindowActions.canFloat(mode: .automatic) && PanelWindowActions.canFloat(mode: .native)
+                 && PanelWindowActions.canFloat(mode: nil),
+                 "Auto-tile, Manual and the separate app float by window id anywhere")
 }
 
 @MainActor
@@ -353,7 +358,26 @@ private func testPanelPlacement() {
                  && elsewhere.0.maxX <= portrait.visible.maxX - 4 && elsewhere.0.maxY == portrait.visible.maxY - 4,
                  "Off the copy, it opens under the pointer in that menu bar, kept on the display")
     let noClick = place(nil)
-    checkMenuBar(noClick.1 == main && noClick.0.maxX == home.maxX, "A shortcut opens under the button")
+    checkMenuBar(noClick.1 == main && noClick.0.maxX == home.maxX, "Without a click (VoiceOver) it opens under the button")
+
+    // The panel shortcut and mouse buttons: the display under the pointer, under its copy of the status item.
+    func placeByPointer(_ pointer: NSPoint?) -> (NSRect, PanelPlacement.Screen?) {
+        let placed = PanelPlacement.place(pointer: pointer, button: home, home: main, screens: screens)
+        let visible = placed.screen?.visible ?? main.visible
+        return (MenuPanelController.frame(anchor: placed.anchor, screen: visible, height: 700), placed.screen)
+    }
+    let keyOnPortrait = placeByPointer(NSPoint(x: 2400, y: 0))
+    checkMenuBar(keyOnPortrait.1 == portrait && keyOnPortrait.0.maxX == copy.maxX
+                 && keyOnPortrait.0.maxY == portrait.visible.maxY - 4 && portrait.visible.contains(keyOnPortrait.0),
+                 "The panel shortcut with the pointer on the portrait display opens under that display's copy")
+    let keyOnMain = placeByPointer(NSPoint(x: 300, y: 300))
+    checkMenuBar(keyOnMain.1 == main && keyOnMain.0.maxX == home.maxX && keyOnMain.0.maxY == home.minY - 4,
+                 "The panel shortcut with the pointer on the main display opens under the button")
+    let keyNoPointer = placeByPointer(nil)
+    checkMenuBar(keyNoPointer.1 == main && keyNoPointer.0.maxX == home.maxX,
+                 "Without a pointer position (VoiceOver) the shortcut uses the button's display")
+    let keyNoButton = PanelPlacement.place(pointer: NSPoint(x: 2400, y: 0), button: nil, home: nil, screens: screens)
+    checkMenuBar(keyNoButton.screen == portrait, "Without a button frame it still picks the pointer's display")
     let small = PanelPlacement.Screen(frame: NSRect(x: -1280, y: 0, width: 1280, height: 720),
                                       visible: NSRect(x: -1280, y: 0, width: 1280, height: 695))
     let placedSmall = PanelPlacement.place(click: NSPoint(x: -600, y: 710), button: home, home: main, screens: screens + [small])
