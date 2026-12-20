@@ -59,6 +59,12 @@ struct Workspace: Equatable, Sendable {
         }
     }
 
+    /// The engine writes "NULL-APP-BUNDLE-ID" when an app has no bundle id; read that, and an empty value, as none.
+    static func bundleId(_ raw: String?) -> String? {
+        guard let raw, !raw.isEmpty, raw != "NULL-APP-BUNDLE-ID" else { return nil }
+        return raw
+    }
+
     // JSON preserves names containing pipes, spaces, quotes and newlines.
     static func parse(workspaces: Data, windows: Data, excluding: Set<UInt64> = []) throws -> [Workspace] {
         let decoder = JSONDecoder()
@@ -73,7 +79,7 @@ struct Workspace: Equatable, Sendable {
             var seen = Set<String>()
             for window in grouped[row.name, default: []] {
                 if let id = window.id {
-                    space.windows.append(WindowEntry(id: id, app: window.app, pid: window.pid, bundleId: window.bundleId.flatMap { $0.isEmpty ? nil : $0 },
+                    space.windows.append(WindowEntry(id: id, app: window.app, pid: window.pid, bundleId: Self.bundleId(window.bundleId),
                                                      title: window.title ?? ""))
                 }
                 guard seen.insert(window.app).inserted else { continue }
@@ -971,6 +977,9 @@ final class MenuController: NSObject, NSApplicationDelegate {
     private func toggleFloating(_ id: UInt64, workspace: String) {
         switch model.mode(of: workspace) {
         case .onDemand?:
+            // Focusing a window on another workspace would move focus, and the pointer with it; the Panel only
+            // offers Float there for the focused workspace.
+            guard PanelWindowActions.canFloat(mode: .onDemand, workspace: workspace, focused: model.focused?.name) else { return }
             command(["focus", "--window-id", String(id)]) { [weak self] result in
                 guard let self else { return }
                 guard result != nil else {

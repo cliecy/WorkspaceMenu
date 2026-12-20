@@ -35,7 +35,6 @@ alt-f = 'fullscreen'
 alt-t = 'layout floating tiling'
 alt-slash = 'layout tiles accordion'
 alt-backslash = 'layout horizontal vertical'
-alt-shift-slash = 'arrange prev'
 
 alt-h = 'focus left'
 alt-j = 'focus down'

@@ -203,7 +203,6 @@ With built-in tiling and no user config, the [starter template](../WorkspaceMenu
 | `⌥Tab` | Back to previous workspace |
 | `⌥F` / `⌥T` | Maximize or restore / toggle floating or inclusion in layouts outside Manual |
 | `⌥/` / `⌥\` | Cycle tiling style, or next layout in Arrange by layout / flip the direction (side by side ⇄ stacked) in every mode |
-| `⌥⇧/` | Previous layout in Arrange by layout |
 | `⌥-` / `⌥=` | Shrink / grow the focused window |
 | `⌥⇧;` | Enter service mode. `Esc` reloads, `R` flattens the tree, `F` toggles floating. Each returns to main mode. |
 
@@ -214,12 +213,12 @@ Open **Settings → Shortcuts**:
 1. **Workspaces.** The starter template already assigns `⌥1–9`. **Fill ⌥1–⌥9** only fills gaps and is disabled when no eligible keys are free. You can also record a shortcut for an unbound action.
    - Bindings already defined in your `aerospace.toml` show inline as **From config file** and always keep priority; if you try to record a key used by your config, WorkspaceMenu names the exact config binding.
 2. **Quick arrange, window behaviour, and Panel (single shortcut set, config first):**
-   - **Existing `aerospace.toml` keys are reused directly — never duplicated:** `⌥/` (`layout tiles accordion`) switches to the next layout, `⌥\` (`layout horizontal vertical`) flips the direction (*Columns* ⇄ *Rows*, *Main and stack* ⇄ *Main on top*), `⌥⇧/` (`arrange prev` in the starter config) switches to the previous layout, `⌥T` (`layout floating tiling`) excludes/includes the focused window, `⌥F` maximizes & restores without auto-snap pull-back, `⌥H/J/K/L` focuses in 2D space, `⌥⇧H/J/K/L` moves or swaps layout slots (undoable), and `⌥-`/`⌥=` resizes directly.
+   - **Existing `aerospace.toml` keys are reused directly — never duplicated:** `⌥/` (`layout tiles accordion`) switches to the next layout, `⌥\` (`layout horizontal vertical`) flips the direction (*Columns* ⇄ *Rows*, *Main and stack* ⇄ *Main on top*), previous layout (`arrange prev`) has no default key but can be recorded in Settings → Shortcuts, `⌥T` (`layout floating tiling`) excludes/includes the focused window, `⌥F` maximizes & restores without auto-snap pull-back, `⌥H/J/K/L` focuses in 2D space, `⌥⇧H/J/K/L` moves or swaps layout slots (undoable), and `⌥-`/`⌥=` resizes directly.
    - **Defaults only for actions your config doesn't already cover:**
      - `⌃⌥M` — Switch between Auto-tile and Arrange by layout
      - `⌃⌥\` — Arrange now *(skipped if main mode already binds `flatten-workspace-tree` / `balance-sizes`)*
      - `⌃⌥Z` — Undo last arrangement
-     - *(Only if your `aerospace.toml` has no layout keys at all, `⌃⌥[` / `⌃⌥]` are seeded as fallbacks for Previous / Next layout.)*
+     - *(Only if your `aerospace.toml` has no layout keys at all, `⌃⌥]` is seeded as a fallback for Next layout. Previous layout has no default key.)*
    - Click **Restore defaults** anytime, or record any combination with `⌘`, `⌥`, or `⌃` (or an F-key). Press `Esc` to cancel or `Delete` to clear. See the full matrix in the **[User Manual](manual.md#2-three-window-behaviours--mode-aware-shortcuts)** or press **`⌘/`** in the app.
    - Tip: Bind **Open the panel** so you can toggle the menu bar panel from anywhere without reaching for the mouse.
 

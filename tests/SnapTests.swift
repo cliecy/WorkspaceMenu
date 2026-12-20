@@ -123,8 +123,8 @@ private func testDefaultLayoutShortcuts() {
               "Seeds all non-reserved default layout shortcuts, got \(seeded)")
     checkSnap(center.shortcuts[ModeAction.nextLayout.key] == HotkeyCenter.defaultShortcuts[ModeAction.nextLayout.key],
               "Next layout default is seeded")
-    checkSnap(center.shortcuts[ModeAction.previousLayout.key] == HotkeyCenter.defaultShortcuts[ModeAction.previousLayout.key],
-              "Previous layout default is seeded")
+    checkSnap(HotkeyCenter.defaultShortcuts[ModeAction.previousLayout.key] == nil
+              && center.shortcuts[ModeAction.previousLayout.key] == nil, "Previous layout has no default shortcut")
     checkSnap(center.shortcuts[ModeAction.undoLayout.key] == nil, "Config-reserved default is skipped")
 
     // Clearing a shortcut and calling seedDefaultsIfNeeded again must respect the user's deletion.

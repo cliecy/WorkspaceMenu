@@ -41,7 +41,10 @@ func testCleanInstall() async throws {
     precondition(bindings["alt-backslash"] == ["layout horizontal vertical"])
     precondition(document.value(["mode", "service", "binding", "esc"])?.strings == ["reload-config", "mode main"])
     let covered = ConfigActionMap.coveredActionKeys(in: bindings)
-    precondition(covered.contains(ModeAction.nextLayout.key) && covered.contains(ModeAction.previousLayout.key))
+    precondition(covered.contains(ModeAction.nextLayout.key) && covered.contains(ModeAction.flipOrientation.key))
+    // Previous layout has no default key: not in the starter config, and not seeded by the app.
+    precondition(!covered.contains(ModeAction.previousLayout.key) && bindings["alt-shift-slash"] == nil)
+    precondition(HotkeyCenter.defaultShortcuts[ModeAction.previousLayout.key] == nil)
 
     let service = ConfigService()
     service.environment = [:]

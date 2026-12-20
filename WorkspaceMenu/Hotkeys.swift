@@ -86,9 +86,10 @@ final class HotkeyCenter {
 
     /// Default shortcuts for layout & window-behaviour actions (⌃⌥ chord avoids AeroSpace's ⌥ bindings
     /// and standard macOS text-editing shortcuts). Never overwrites existing user or config bindings.
+    /// Previous layout has no default: it is rarely used, the Panel picks layouts directly and Next layout
+    /// cycles; record one in Settings → Shortcuts or bind `arrange prev` in the config.
     static let defaultShortcuts: [String: Shortcut] = [
         ModeAction.nextLayout.key: Shortcut(keyCode: UInt32(kVK_ANSI_RightBracket), modifiers: [.control, .option]),
-        ModeAction.previousLayout.key: Shortcut(keyCode: UInt32(kVK_ANSI_LeftBracket), modifiers: [.control, .option]),
         ModeAction.applyLayout(nil).key: Shortcut(keyCode: UInt32(kVK_ANSI_Backslash), modifiers: [.control, .option]),
         ModeAction.undoLayout.key: Shortcut(keyCode: UInt32(kVK_ANSI_Z), modifiers: [.control, .option]),
         ModeAction.toggleAutomaticOnDemand.key: Shortcut(keyCode: UInt32(kVK_ANSI_M), modifiers: [.control, .option]),
@@ -214,7 +215,7 @@ final class HotkeyCenter {
         return changed
     }
 
-    /// Removes untouched built-in defaults (such as ⌃⌥[ / ⌃⌥]) whose action is already covered by a
+    /// Removes untouched built-in defaults (such as ⌃⌥]) whose action is already covered by a
     /// binding in `aerospace.toml` (such as ⌥\ / ⌥/). Never removes custom user-recorded shortcuts.
     @discardableResult
     func deduplicateDefaultsAgainstConfig() -> Int {

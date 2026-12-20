@@ -736,6 +736,19 @@ private struct WindowList: View {
     }
 }
 
+/// Which window-list actions the Panel offers.
+enum PanelWindowActions {
+    /// Float works by window id in Auto-tile. Arrange by layout keeps its "left out" state per focused window,
+    /// so the window must be focused first; that is only offered on the focused workspace, where focusing one
+    /// of its windows never moves focus to another workspace or display (and never moves the pointer).
+    static func canFloat(mode: WindowMode?, workspace: String, focused: String?) -> Bool {
+        switch mode {
+        case .onDemand?: return workspace == focused
+        case .automatic?, .native?, nil: return true
+        }
+    }
+}
+
 private struct WindowRow: View {
     @ObservedObject var model: AppModel
     @ObservedObject var state: PanelState
@@ -762,8 +775,11 @@ private struct WindowRow: View {
             .buttonStyle(.plain)
             .help(tr("Go to this window", "切换到这个窗口"))
             if hovering {
-                small(tr("Float", "浮动"), help: tr("Float or tile this window", "让这个窗口浮动或回到平铺")) {
-                    state.perform(.toggleWindowFloating(window.id, workspace: workspace))
+                if PanelWindowActions.canFloat(mode: model.mode(of: workspace), workspace: workspace,
+                                               focused: model.focused?.name) {
+                    small(tr("Float", "浮动"), help: tr("Float or tile this window", "让这个窗口浮动或回到平铺")) {
+                        state.perform(.toggleWindowFloating(window.id, workspace: workspace))
+                    }
                 }
                 if window.bundleId != nil {
                     small(tr("Always here", "以后都放这里"),

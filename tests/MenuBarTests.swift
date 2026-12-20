@@ -49,6 +49,15 @@ private func testPanelOverview() {
     checkMenuBar(grown.width == a.width && grown.height > a.height, "A crowded box grows taller, not wider")
     checkMenuBar(crowded.height > layout.height, "The overview grows with it")
     checkMenuBar(Overview.boxes(frames: [], chips: [:], width: width).boxes.isEmpty, "No frames, no boxes")
+
+    // Float in Arrange by layout focuses the window first, so it is offered only on the focused workspace.
+    checkMenuBar(PanelWindowActions.canFloat(mode: .onDemand, workspace: "1", focused: "1"),
+                 "Arrange by layout: Float on the focused workspace")
+    checkMenuBar(!PanelWindowActions.canFloat(mode: .onDemand, workspace: "6", focused: "1"),
+                 "Arrange by layout: no Float on another workspace, so focus never jumps")
+    checkMenuBar(PanelWindowActions.canFloat(mode: .automatic, workspace: "6", focused: "1")
+                 && PanelWindowActions.canFloat(mode: nil, workspace: "6", focused: "1"),
+                 "Auto-tile and the separate app float by window id anywhere")
 }
 
 @MainActor

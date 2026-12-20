@@ -134,7 +134,7 @@ WorkspaceMenu 将内置 AeroSpace 平铺引擎、原生 macOS 菜单栏工作区
 | `resize smart / width / height`（`⌥-` / `⌥=`） | **直接缩放当前窗口尺寸**并贴合屏幕边界 | **直接缩放当前窗口尺寸**并贴合屏幕边界（`smart` 自动识别可缩放轴） | 调整平铺容器中的权重比例 |
 | `layout tiles …`（`⌥/`） | 不自动排列 | 工作区的**下一个布局** | 切换平铺形状 |
 | `layout horizontal vertical`（`⌥\`） | 不自动排列 | 换成另一个方向（*等宽分列* ⇄ *等高分行*，*主窗口与堆叠* ⇄ *主窗口在上*），和 **⇆** 一样 | 切换水平/垂直方向 |
-| 其他单个 `layout …` 键；`arrange prev`（起步配置里的 `⌥⇧/`） | 不自动排列 | **上一个布局** | 切换平铺形状 |
+| 其他单个 `layout …` 键；`arrange prev`（没有默认键） | 不自动排列 | **上一个布局** | 切换平铺形状 |
 | `layout floating tiling`（`⌥T`） | 所有窗口本就自由浮动 | 切换当前窗口**排除出布局 / 重新参与布局** | 切换当前窗口浮动 / 平铺 |
 | `flatten-workspace-tree`（`⌥⇧; → R`）/ `balance-sizes` | 不自动排列 | **立即按当前工作区布局重新对齐** | 展平平铺树 / 均分平铺尺寸 |
 | `macos-native-fullscreen`（需自行绑定） | macOS 原生全屏 | macOS 原生全屏（退出时不会误触发自动吸附） | macOS 原生全屏空间 |
@@ -307,7 +307,7 @@ WorkspaceMenu 将内置 AeroSpace 平铺引擎、原生 macOS 菜单栏工作区
 | `⌃⌥M` | 切换自动平铺 ↔ 按布局排列 | `aerospace.toml` 未单独绑定时 |
 | `⌃⌥\` | 立即排列 | 主模式未绑定 `flatten-workspace-tree` / `balance-sizes` / `arrange apply` 时 |
 | `⌃⌥Z` | 撤销上次排列 | `aerospace.toml` 未单独绑定时 |
-| `⌃⌥[` / `⌃⌥]` | 上一个 / 下一个布局 *（仅无配置兜底）* | **仅当** `aerospace.toml` 里没有任何布局键时启用（已有 `⌥\` / `⌥/` 时自动复用配置键） |
+| `⌃⌥]` | 下一个布局 *（仅无配置兜底）* | **仅当** `aerospace.toml` 里没有「下一个布局」键时启用（已有 `⌥/` 时自动复用配置键）。「上一个布局」没有默认键。 |
 
 随时可在**设置 → 快捷键**中点击**恢复默认**，仅会补齐配置文件未覆盖的操作，绝不会与 `aerospace.toml` 重复。
 

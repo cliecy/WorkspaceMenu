@@ -134,7 +134,7 @@ The table shows the bundled keys unless marked custom. Your own `aerospace.toml`
 | `resize smart / width / height` (`⌥-` / `⌥=`) | **Directly resizes** the focused window inside monitor bounds | **Directly resizes** the focused window inside monitor bounds (smart picks free axis) | Resizes tile weight in parent container |
 | `layout tiles …` (`⌥/`) | No auto-layout | **Next layout** in the workspace | Switches tiling shape |
 | `layout horizontal vertical` (`⌥\`) | No auto-layout | Swaps to the other direction (*Columns* ⇄ *Rows*, *Main and stack* ⇄ *Main on top*), like **⇆** | Switches split direction |
-| other single `layout …` keys; `arrange prev` (`⌥⇧/` in the starter config) | No auto-layout | **Previous layout** | Switches tiling shape |
+| other single `layout …` keys; `arrange prev` (no default key) | No auto-layout | **Previous layout** | Switches tiling shape |
 | `layout floating tiling` (`⌥T`) | All windows already float | **Excludes / re-includes** focused window from workspace layouts | Toggles focused window between floating & tiled |
 | `flatten-workspace-tree` (`⌥⇧; → R`) / `balance-sizes` | No auto-layout | **Re-arranges** workspace immediately to its chosen layout | Flattens tiling tree / equalizes tile sizes |
 | `macos-native-fullscreen` (custom binding) | macOS native fullscreen | macOS native fullscreen (exiting never triggers spurious Auto-snap) | macOS native fullscreen space |
@@ -307,7 +307,7 @@ The starter template already binds `⌥1–9`. **Fill ⌥1–⌥9** is disabled 
 | `⌃⌥M` | Switch Auto-tile ↔ Arrange by layout | When not bound in `aerospace.toml` |
 | `⌃⌥\` | Arrange now | When main mode doesn't bind `flatten-workspace-tree` / `balance-sizes` / `arrange apply` |
 | `⌃⌥Z` | Undo last arrangement | When not bound in `aerospace.toml` |
-| `⌃⌥[` / `⌃⌥]` | Previous / Next layout *(fallback only)* | **Only** when `aerospace.toml` has no layout keys (otherwise `⌥\` / `⌥/` are reused directly) |
+| `⌃⌥]` | Next layout *(fallback only)* | **Only** when `aerospace.toml` has no next-layout key (otherwise `⌥/` is reused directly). Previous layout has no default key. |
 
 Click **Restore defaults** on **Settings → Shortcuts** anytime to fill only the un-covered actions without duplicating your `aerospace.toml` bindings.
 

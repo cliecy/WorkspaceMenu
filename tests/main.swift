@@ -45,7 +45,7 @@ private func mockCLI(_ args: [String]) throws {
         ].enumerated().map { index, row in
             var row = row
             row["window-id"] = 500 + index
-            row["app-bundle-id"] = index == 2 ? "" : "test.app.\(row["app-pid"] ?? 0)"
+            row["app-bundle-id"] = index == 2 ? "" : index == 1 ? "NULL-APP-BUNDLE-ID" : "test.app.\(row["app-pid"] ?? 0)"
             row["window-title"] = "Window \(index)"
             return row
         }
@@ -88,6 +88,9 @@ private func testParsing(_ spaces: [Workspace]) throws {
     check(spaces[0].windows.map(\.title) == ["Window 0", "Window 1", "Window 2"], "Keep window titles in memory")
     check(spaces[0].windows[0].bundleId == "test.app.1001", "Keep the bundle id for rules")
     check(spaces[0].windows[2].bundleId == nil, "Read an empty bundle id as none")
+    check(spaces[0].windows[1].bundleId == nil, "Read the engine's NULL-APP-BUNDLE-ID as none")
+    check(Workspace.bundleId("NULL-APP-BUNDLE-ID") == nil && Workspace.bundleId("") == nil && Workspace.bundleId(nil) == nil
+          && Workspace.bundleId("com.example.app") == "com.example.app", "Only real bundle ids are kept")
     check(spaces[0].apps == ["Text|Edit", "新規\n\"Test\""], "Group app names and preserve special characters")
     check(spaces[0].pids == [1001, 1003], "Keep the first PID for each app")
     check(spaces[1].apps == ["Notes"] && spaces[2].apps == ["Notes"], "Group apps per workspace")
