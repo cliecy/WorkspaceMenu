@@ -1,0 +1,135 @@
+# Maintaining WorkspaceMenu
+
+Rules for agents that maintain this repository. [CONTRIBUTING.md](CONTRIBUTING.md) has the toolchain and manual test checklists. [Vendor/AeroSpace/UPSTREAM.md](Vendor/AeroSpace/UPSTREAM.md) records the embedded AeroSpace engine.
+
+The owner's standing instructions are:
+
+- Release a small version once upstream changes add up to one, and always write the changes up properly.
+- When people raise something in an issue or PR, merge what should be merged, ask the owner about anything uncertain, and reply where a reply is due.
+- Release as soon as there is enough for a release. Don't wait a long time between releases.
+
+## Never do these
+
+- Never run the WorkspaceMenu or AeroSpace programs. This includes `make run`, `make install`, `open build/WorkspaceMenu.app`, `build/WorkspaceMenu.app/Contents/MacOS/WorkspaceMenu` and the bundled `aerospace` CLI. The owner uses WorkspaceMenu as their live window manager, and a second engine instance takes over their windows. Leave the manual checks in CONTRIBUTING.md to the owner.
+- Never rewrite the history of `main` or force-push it. Never force-push a branch someone else owns.
+- Never change [LICENSE](LICENSE), [Vendor/AeroSpace/LICENSE.txt](Vendor/AeroSpace/LICENSE.txt) or the [dependency notices](Vendor/AeroSpace/legal/third-party-license/).
+- Never delete, rename, transfer or archive the repository, and never change whether it is public or private.
+
+## Build and test
+
+Run these from the repository root. Use the Swift version in [.swift-version](.swift-version). If the default `swift` points to another toolchain, set `SWIFT_EXECUTABLE`.
+
+```sh
+bash scripts/build.sh native   # same as `make build`: integrated app + CLI in build/WorkspaceMenu.app, then scripts/check-app.sh
+make test                      # scripts/test.sh
+```
+
+`make test` runs the following, in this order:
+
+1. `plutil -lint WorkspaceMenu/Info.plist`.
+2. Host tests. `swiftc -D TESTING` compiles `WorkspaceMenu/*.swift` with `tests/*.swift` into `build/test-menu`, then runs that binary. It uses a mock engine and never starts the window manager.
+3. Engine tests. `swift test --scratch-path build/swiftpm-test` runs `Vendor/AeroSpace/Sources/AppBundleTests` (about 546 tests). They don't need Accessibility access or a running window manager.
+4. Handoff checks. `tests/handoff/check.sh` checks the optional `integrations/aerospace-menu.patch` bridge against mocks.
+5. Python tests. `python3 -B -m unittest discover -s tests` covers the cheatsheet, examples and position script.
+6. Karabiner lint of `examples/karabiner/workspace.json`, if `karabiner_cli` is installed.
+
+Every PR needs both `bash scripts/build.sh native` and `make test` to pass locally. Changes under `Vendor/AeroSpace` especially need both, because the host tests don't compile the engine. CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs `make test` and `make package` on every push and pull request.
+
+## Upstream sync (nikitabobko/AeroSpace)
+
+[Vendor/AeroSpace/UPSTREAM.md](Vendor/AeroSpace/UPSTREAM.md) is the only record of the upstream base and our local patches. Read it before touching `Vendor/AeroSpace`, and update it in the same PR as every sync or engine patch. Don't keep a second copy of that information anywhere else, this file included.
+
+### Check whether upstream moved
+
+The last reviewed upstream point is `1bca9751bc9ba24da7b7e068231ef4a54f89965f` (main, 2026-12-15). The latest upstream release at that point was `v0.22.2-Beta`, which is `fe2dc612e3`. When you review further, update this SHA here.
+
+```sh
+gh api repos/nikitabobko/AeroSpace/compare/1bca9751bc9ba24da7b7e068231ef4a54f89965f...main \
+  --jq '.ahead_by, (.commits[] | .sha[0:10] + " " + (.commit.message | split("\n")[0]))'
+gh release list -R nikitabobko/AeroSpace --limit 3 --json tagName,publishedAt
+gh pr view 2411 -R nikitabobko/AeroSpace --json state,mergedAt   # our base carries this PR's two commits
+```
+
+Sort the new commits into bug fixes, macOS accessibility changes, features, refactors, and config or behaviour changes that users would notice. Sync when they add up to something worth a patch release, as the owner asked. Prefer a release tag over `main` unless a needed fix exists only on `main`.
+
+### Sync procedure
+
+1. Clone upstream outside this repository, for example `git clone https://github.com/nikitabobko/AeroSpace /tmp/aerospace-upstream`.
+2. In the clone, rebuild our base exactly as UPSTREAM.md describes: the base commit plus the listed upstream PR commits. Commit our current `Vendor/AeroSpace/Sources` on top of it with `rsync -a --delete <repo>/Vendor/AeroSpace/Sources/ Sources/`. Before you continue, check that `git diff` between the rebuilt base and that commit matches the local patches UPSTREAM.md lists.
+3. Merge the target tag into that branch. When resolving conflicts, keep our local patches and adapt upstream code around them. Never drop a patch UPSTREAM.md lists unless the owner agrees.
+4. In this repository, branch from the latest `origin/main`, for example `sync/aerospace-<tag>`. Copy the result back with `rsync -a --delete --exclude AeroSpaceApp`. Copy `axDumps`, `LICENSE.txt` and `legal/` too if they changed upstream.
+5. Run `bash scripts/build.sh native` and `make test`. Both must pass. Don't run the app.
+6. Update UPSTREAM.md: the new base tag, commit and date, any upstream PR commits still carried, and one line for each local patch you added, changed or dropped. Update the reviewed SHA above. Add a CHANGELOG entry.
+7. Open a PR that lists the upstream commits, the conflicts and how you resolved them, and the test results.
+
+### Known pending work
+
+v0.22.2-Beta (`fe2dc612`, "Adopt to macOS 27.3 ax changes") changes how the engine checks the Accessibility permission on macOS 27.3. It passes `kAXTrustedCheckOptionTargetBundleIdentifier = kAXTrustedCheckTargetAllApplications`, and it shows its own prompt because 27.3 no longer shows one. Taking only the engine part fixes half the problem.
+
+- The host's own `AXIsProcessTrusted()` and `AXIsProcessTrustedWithOptions` calls need the same option on 27.3. They are in `WorkspaceMenu/Menu.swift`, `UI/AppModel.swift`, `Snap.swift`, `MouseButtons.swift` and `UI/Settings/HealthPage.swift`.
+- The engine's prompt text uses `aeroSpaceAppName` ("AeroSpace"). It must say WorkspaceMenu and must not compete with the host's onboarding prompt.
+- In the trial merge, the only conflicts were `initAppBundle.swift` and `util/accessibility.swift`. Keep our removal of the `tccutil reset`.
+
+Do this together with the next sync, either before the owner installs macOS 27.3 or when upstream has more changes worth taking, whichever comes first.
+
+### Talking to upstream
+
+Upstream doesn't accept issues and uses [GitHub Discussions](https://github.com/nikitabobko/AeroSpace/discussions) instead. Before posting anything upstream (a discussion, comment or PR), search the existing discussions, issues and PRs for the same report. Ask the owner before posting.
+
+## Releases
+
+### Version and semver
+
+- The version lives in [WorkspaceMenu/Info.plist](WorkspaceMenu/Info.plist). Bump `CFBundleShortVersionString` (for example `1.2.0` → `1.2.1`) and increment `CFBundleVersion` by one.
+- Upstream syncs and bug fixes get a patch release. New user-facing features get a minor release. Breaking changes to config, CLI or defaults need the owner's decision.
+- Also update the version shown in `README.md`, `README.zh-CN.md`, `CONTRIBUTING.md` ("Build X locally") and `integrations/README.md`. Find them with `git grep -n "<old version>" -- ':!CHANGELOG.md' ':!Vendor'`. Leave the fixed version numbers in `tests/UpdateTests.swift` alone.
+
+### When to release
+
+Release a small version as soon as merged changes are worth one, such as an upstream sync, a user-visible fix or a feature. Don't batch them for weeks. A release needs green CI on `main`.
+
+### How to release
+
+There is no separate release workflow. `ci.yml` runs on every push, including tag pushes, and its `make package` step uploads `WorkspaceMenu-<version>-macOS-universal.zip` and `.zip.sha256` as the `WorkspaceMenu-universal` artifact. The GitHub release itself is created by hand.
+
+1. Open a release PR that bumps the version, moves the CHANGELOG `Unreleased` entries under the new version in both languages, and updates the README versions. Merge it once CI is green.
+2. Tag the merge commit on `main` and push the tag: `git tag vX.Y.Z <sha> && git push origin vX.Y.Z`.
+3. Wait for the tag's CI run to pass, then download its artifact: `gh run list --branch vX.Y.Z --limit 1` and `gh run download <run-id> -n WorkspaceMenu-universal -D build/release`. Check it with `cd build/release && shasum -a 256 -c WorkspaceMenu-X.Y.Z-macOS-universal.zip.sha256`.
+4. Run `gh release create vX.Y.Z build/release/WorkspaceMenu-X.Y.Z-macOS-universal.zip build/release/WorkspaceMenu-X.Y.Z-macOS-universal.zip.sha256 --title "WorkspaceMenu X.Y.Z" --notes-file <notes.md>`.
+
+The built-in update checker (`WorkspaceMenu/UpdateChecker.swift`) compares stable version tags and expects exactly this ZIP name in the release. Don't rename the assets.
+
+### Release notes
+
+Write the notes in both English and Simplified Chinese, following the format of the [v1.2.0 release](https://github.com/cliecy/WorkspaceMenu/releases/tag/v1.2.0):
+
+- One bullet for each change a user can notice, saying what changed for them rather than how the code changed.
+- An **Upgrade notes** section. Always say that the app is ad-hoc signed and not notarized, so each new version may need Accessibility re-enabled (remove and re-add WorkspaceMenu under System Settings → Privacy & Security → Accessibility) and a first launch through **Open Anyway**. Also mention changed defaults, removed settings and any macOS version caveats.
+- For an upstream sync, name the AeroSpace version and the fixes users will notice.
+- The install and checksum steps, as in the previous release.
+- A short verification note that lists which checks ran.
+
+### CHANGELOG
+
+[CHANGELOG.md](CHANGELOG.md) has an English and a Simplified Chinese part. Each starts with an `Unreleased` section (`未发布` in the Chinese part). Every merged PR that users would notice adds one line to both `Unreleased` sections, in the PR itself. When you release, rename `Unreleased` to the version and start a new empty `Unreleased`.
+
+## Issues and pull requests
+
+Check open items with `gh issue list --state open` and `gh pr list --state open`. Reply in the language the person wrote in.
+
+Triage:
+
+- **Merge** an external PR that meets the bar below. Squash-merge it and add its CHANGELOG line if the author didn't.
+- **Ask the owner** about feature requests that change defaults or scope, anything involving security, signing or licensing, and anything you are not sure about. Use the coordinator or the issue itself, and wait before acting.
+- **Reply** to questions, duplicates (link the original) and reports that need more information. Ask for the steps in CONTRIBUTING.md and the sanitized report from Settings → Health. Don't ask for personal configs or logs. Close an issue only when the fix is released or the reporter confirms.
+- Engine bugs that also exist upstream: fix them here if they are small, and point to an existing upstream discussion if there is one.
+
+An external PR can be merged when all of these hold:
+
+- CI is green.
+- The change is clear, focused and within the project's scope: a menu bar workspace manager with the embedded engine.
+- It doesn't touch the LICENSE files, the dependency notices, `.github/workflows/`, `scripts/package.sh` or the signing scripts.
+- It doesn't bundle unrelated changes, generated builds or local settings.
+- Engine changes come with an UPSTREAM.md update. User-visible changes come with CHANGELOG lines and keep the two READMEs in sync.
+
+If a PR meets everything except a small fix, ask the author to make it. Don't push to their branch without asking.
