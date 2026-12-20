@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 // Tests for the non-UI logic of the settings pages: binding sentences, shortcut decisions, rule shadowing
 // and the rule form, display helpers and small labels.
@@ -20,6 +21,7 @@ func testSettingsPages() {
     testShortcutDecisions()
     testRuleShadows()
     testRuleForm()
+    testUnwrappingBinding()
     testDisplayHelpers()
     testPageLabels(english: english)
 }
@@ -116,6 +118,27 @@ private func testRuleShadows() {
     checkPages(RulesPage.blocker(of: 1, in: [further, steamFloat]) == nil, "A rule that keeps checking shadows nothing")
     checkPages(RulesPage.blocker(of: 2, in: [safariPip, steamTile, steamFloat]) == 1, "The nearest blocking rule is found")
     checkPages(RulesPage.blocker(of: 5, in: [steamTile]) == nil, "Out of range is ignored")
+}
+
+/// Closing the rule form sets it to nil while its controls may still read their bindings once more.
+/// `Binding($form)` traps there (the 2026-12-20 crash); `.unwrapping` must not, and must not reopen it.
+@MainActor
+private func testUnwrappingBinding() {
+    final class Box { var form: RuleForm? = RuleForm() }
+    let box = Box()
+    let base = Binding(get: { box.form }, set: { box.form = $0 })
+    var open = RuleForm()
+    open.title = "Picture"
+    box.form = open
+    let form: Binding<RuleForm> = .unwrapping(base, fallback: open)
+    let field: Binding<String> = form.title
+    checkPages(field.wrappedValue == "Picture", "Reads the open form")
+    field.wrappedValue = "Picture in Picture"
+    checkPages(box.form?.title == "Picture in Picture", "Writes through while the form is open")
+    box.form = nil
+    checkPages(field.wrappedValue == "Picture", "Reads the last value instead of trapping once closed")
+    field.wrappedValue = "late commit"
+    checkPages(box.form == nil, "A late write doesn't reopen the closed form")
 }
 
 @MainActor
