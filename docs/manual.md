@@ -4,7 +4,7 @@
 
 The complete handbook for **WorkspaceMenu** — covering all three window behaviours, conflict-free mode-aware shortcuts, Moom-style drag-to-snap and auto-snap, custom `layouts.json` recipes, multi-display fallback chains, app rules, CLI automation, and troubleshooting.
 
-> **Tip inside the app:** Press **`⌘/`** anytime in WorkspaceMenu's main window (or click **⋯ → Quick guide & shortcuts…** in the menu bar panel) to open the interactive **Quick guide** with a live status checklist, drag-to-snap diagram, and your personal shortcut cheatsheet.
+> **Tip inside the app:** Press **`⌘/`** anytime in WorkspaceMenu's main window (or open **Settings → Quick guide** from the menu bar panel) to open the interactive **Quick guide** with a live status checklist, drag-to-snap diagram, and your personal shortcut cheatsheet.
 
 [Install WorkspaceMenu](../README.md#install) on macOS 14 or later. Verify the ZIP against its SHA-256 file before extracting it. For an unverified developer warning on a trusted download, follow [Apple’s Open Anyway instructions](https://support.apple.com/en-us/102445) in **System Settings → Privacy & Security**. Stop if the checksum fails or macOS reports damage or malware.
 
@@ -54,26 +54,37 @@ Switch engines anytime under **Settings → General → Tiling engine** and clic
 
 ### Menu bar strip anatomy
 
-Displays appear in physical left-to-right desk order, each prefixed by its display icon (laptop, landscape, or portrait):
+Displays appear in physical left-to-right desk order, each prefixed by its display icon (laptop, landscape, or portrait). The strip shows numbers only, and every number is the same width:
 
 ```text
-[💻]  (1)  [2]   3   ·  [🖥]  [4]   5   6   │  By layout
-       │    │    │             │                 └─ Focused workspace's behaviour tag
-       │    │    └─ Occupied workspace              (click to open Panel at This workspace)
-       │    └─ Outlined pill = visible on another display
-       └─ Solid pill = focused workspace
+✈︎  [💻]  (1)  [2]   3   │  [▯]  [4]   5   6
+│         │    │    │              └─ Outlined = visible on another display
+│         │    │    └─ Plain = has windows
+│         │    └─ Solid = focused workspace
+│         └─ Display glyph
+└─ Logo: click for the panel; a badge shows paused (⏸), connecting (…) or needs you (!)
 ```
 
-- **Click a workspace number** to switch. Change this to open the panel in **Settings → Menu bar → Clicking a workspace**.
-- **Click the logo or right-click the strip** to open the panel.
-- **Click the behaviour tag** (`Auto`, `By layout`, `Manual`) to open the Panel scrolled directly to **This workspace** (clicking the tag never mutates state on its own).
-- **Near a MacBook notch:** When horizontal space runs low, WorkspaceMenu compacts gracefully — hiding app icons first, then empty workspaces, and finally showing each display's current workspace plus `+N`. Hover any pill or `+N` badge for full names.
+- **Click a workspace number** to switch. **Click the logo or right-click the strip** to open the panel.
+- **Width:** The strip only changes width when a workspace gains its first window or loses its last one. App icons live in the panel, not in the strip, and names show up to 2 characters (hover for the full name).
+- **Near a MacBook notch:** If the full strip does not fit, it switches to its one compact form: each display's current number plus one dot per other workspace with windows (hover the dots for their names). It goes back once the full strip fits with 24 pt to spare.
+- **Settings → Menu bar:** preview, **Show empty workspaces**, **Show only the current workspace**.
 
 ### Panel and main window
 
-1. **Panel** (click the menu bar): Everyday workspace switching (`↑`/`↓`, `Return`, digits `1–9`/`0`, or first letter), pause/resume, Needs attention banners, and **This workspace** controls.
-2. **Main window** (**`⌘O`** from the panel, or click **Open WorkspaceMenu**): Multi-display map, right-hand **Inspector (`⌥⌘I`)**, and all 10 **Settings** pages (**General**, **Menu bar**, **Window behaviour**, **Displays**, **Layouts**, **App rules**, **Shortcuts**, **Health**, **Advanced**, **Quick guide**).
+1. **Panel** (click the logo): a problem row that appears only when something needs you (permission, engine, paused, a Health issue), each display's workspaces as tiles with app icons (`↑`/`↓`/`←`/`→`, `Return`, digits `1–9`/`0`, or first letter), the **⇆** side by side ⇄ stacked toggle next to the current display, a feedback line with **Undo** right after an action, and **Pause tiling**, **Settings** and **Quit**. It has no menus and never scrolls.
+2. **Main window** (**Settings** or `⌘,` in the panel): Multi-display map, right-hand **Inspector (`⌥⌘I`)**, and all 10 **Settings** pages (**General**, **Menu bar**, **Window behaviour**, **Displays**, **Layouts**, **App rules**, **Shortcuts**, **Health**, **Advanced**, **Quick guide**). Window behaviour, layouts, display pins, rules, config reload and updates live here.
 3. Settings apply immediately. Reversible changes offer **Undo (`⌘Z`)**.
+
+#### ⇆ Side by side ⇄ stacked
+
+**⇆** works on the focused workspace, like `⌥\`:
+
+- **Auto-tile:** flips the root between side by side and stacked (*Focus* shapes stay *Focus*). The choice counts as yours: with `default-root-container-orientation = 'auto'` it is kept when the workspace moves to a display of the other shape. Undo with `⌘Z`.
+- **Arrange by layout:** swaps *Columns* ⇄ *Rows* and *Main and stack* ⇄ *Main on top*, arranges once and saves the layout for that workspace, so a later change of the default layout leaves it alone. Layouts with no other direction (*Grid*, *Centered main*, *Maximize all*, *Cascade*, custom layouts) show the button dimmed.
+- **Manual:** not shown.
+- **Separate AeroSpace app:** runs `layout horizontal vertical` on the focused window's container.
+- From the CLI: `aerospace arrange flip`.
 
 ### Where each setting is stored
 
@@ -172,7 +183,7 @@ Release over the highlighted slot on the display where you started dragging. Mov
 
 ### Auto-snap new windows
 
-Enable globally under **Settings → Window behaviour → Auto-snap new windows to layout**, or toggle per workspace in the **Panel** and **Inspector**:
+Enable globally under **Settings → Window behaviour → Auto-snap new windows to layout**, or toggle per workspace in the **Inspector**:
 
 - When a new normal window opens in (or moves into) a visible **Arrange by layout** workspace, WorkspaceMenu briefly coalesces multi-window launches (`150 ms`) and snaps windows cleanly into that workspace's chosen layout.
 - **Dialogs** and windows you marked **Don't arrange this window** (`⌥T`) are never snapped.
@@ -273,7 +284,7 @@ You can create custom layouts three ways under **Settings → Layouts**:
 }
 ```
 
-Apply any custom layout from the Panel, Inspector, your layout shortcut (e.g. **`⌥/`** / **`⌥\`**), or CLI (`aerospace arrange reading-notes`).
+Apply any custom layout from the Inspector, your layout shortcut (e.g. **`⌥/`** / **`⌥\`**), or CLI (`aerospace arrange reading-notes`).
 
 ---
 
@@ -305,18 +316,18 @@ Side buttons cycle only occupied numbered desktop workspaces on the pointer’s 
 
 | Shortcut | Where | Action |
 | --- | --- | --- |
-| `↑` / `↓`, `Return` | Panel | Navigate and switch workspace |
+| Arrow keys, `Return` | Panel | Navigate and switch workspace |
 | `1–9`, `0`, `A–Z` | Panel | Jump to workspace by number or starting letter |
-| `⌘O` | Panel | Open main window |
 | `⌘F` | Main window | Focus sidebar search (matches EN + ZH synonyms) |
 | `⌘0` | Main window | Jump to **All displays** |
 | `⌘,` | Panel & Main window | Open **Settings → General** |
 | `⌘/` | Main window | Open **Quick guide & live shortcut cheatsheet** |
 | `⌥⌘I` | Main window | Toggle right-hand **Inspector** |
-| `⌘R` | Panel & Main window | Reload `aerospace.toml` |
+| `⌘R` | Main window | Reload `aerospace.toml` |
 | `⌘Z` | Panel & Main window | Undo last setting or layout change |
 | `⌘W` | Main window | Hide window (keeps running in menu bar) |
 | `⌘Q` | Panel & Main window | Quit WorkspaceMenu |
+| `Esc` | Panel | Close the panel |
 | `Esc` | Main window | Step back: cancel inline prompt → close Inspector → clear search → hide window |
 
 ---
@@ -365,11 +376,11 @@ If macOS's Display Arrangement blocks both bottom corners of any screen, **Setti
 | --- | --- | --- |
 | **Picture-in-Picture (all browsers)** | App: **Any app** · Title contains: `Picture` · Action: **Always float** | `[[on-window-detected]]`<br>`if.window-title-regex-substring = 'Picture'`<br>`run = 'layout floating'` |
 | **System Settings & Calculator** | App: **System Settings** · All windows · **Always float** | `if.app-id = 'com.apple.systempreferences'`<br>`run = 'layout floating'` |
-| **WeChat / Slack mini popups** | Focus popup → Panel **Don't arrange this window** → **Always do this… → Windows like this one** | Matches `app-id` + exact escaped title substring → `layout floating` |
+| **WeChat / Slack mini popups** | Focus popup → `⌥T` → **Windows like this one** in the feedback line | Matches `app-id` + exact escaped title substring → `layout floating` |
 | **Always open Slack/Mail on workspace `4`** | App: **Slack** · All windows · **Always open on workspace `4`** | `if.app-id = 'com.tinyspeck.slackmacgap'`<br>`run = 'move-node-to-workspace 4'` |
 | **Float WorkspaceMenu with separate AeroSpace** | **Settings → General → Add rule** | `if.app-id = 'local.cliecy.WorkspaceMenu'`<br>`run = 'layout floating'` |
 
-> **One-click capture from any window:** When an annoying popup gets tiled, focus it, press `⌥T` (or click **Don't arrange this window** in the Panel), then click **Always do this…** within the panel or the 10-second feedback banner. **Settings → App rules → Suggested** also remembers the last three windows you excluded during the current session.
+> **One-click capture from any window:** When an annoying popup gets tiled, focus it, press `⌥T`, then pick **Windows like this one** or **Every `<App>` window** in the 10-second feedback line. **Settings → App rules → Suggested** also remembers the last three windows you excluded during the current session.
 
 ---
 
@@ -425,7 +436,7 @@ Stage Manager is a system-wide macOS switch that fights tiled layouts. When **Se
 
 ### Check for updates
 
-Open **Settings → General → About → Check for updates** or choose **Check for updates…** in the panel or status bar **⋯** menu. **Check for updates automatically** is on by default. It quietly checks [GitHub Releases](https://github.com/cliecy/WorkspaceMenu/releases) at most once every 24 hours, starting about 15 seconds after launch. Disable it in About to check only on demand. Requests include the app version and send no telemetry.
+Open **Settings → General → About → Check for updates** or choose **Check for updates…** in the main window's status bar **⋯** menu. **Check for updates automatically** is on by default. It quietly checks [GitHub Releases](https://github.com/cliecy/WorkspaceMenu/releases) at most once every 24 hours, starting about 15 seconds after launch. Disable it in About to check only on demand. Requests include the app version and send no telemetry.
 
 When a stable update is available, look for the version beside **General** in the sidebar or in either **⋯** menu. **Release notes** opens GitHub. **Download ZIP** opens the universal archive or the release page if the archive is missing. WorkspaceMenu checks that links point to this project’s GitHub releases. You download, verify the SHA-256 checksum and install the update yourself.
 
@@ -438,10 +449,10 @@ For a bug report, choose **Settings → Health → Copy diagnostic report**. It 
 | **Pressing `⌥F` in Arrange by layout used to snap back or couldn't restore** | Fixed: `fullscreen` now cleanly toggles maximize/restore on floating windows without triggering Auto-snap. Press `⌥F` once to fill the screen, and `⌥F` again to restore the exact prior frame. |
 | **Windows stop moving after rebuilding from source** | macOS binds Accessibility permission to the app's code signature. Run `./scripts/local-signing.sh` once per Mac to create `"WorkspaceMenu Local Signing"` in your login keychain, then rebuild with `make install` so permissions persist across updates. |
 | **A hidden workspace's window peeks out at a monitor's bottom edge** | Both bottom corners of that display are blocked by another monitor in macOS Display Arrangement. Open **Settings → Health → Display arrangement** for the smallest adjustment that frees a bottom corner. |
-| **A newly opened window wasn't auto-snapped in Arrange by layout** | Check three things: (1) **Auto-snap new windows** is enabled globally (**Settings → Window behaviour**) and for that workspace (Panel/Inspector); (2) the window isn't a dialog or excluded via **Don't arrange this window**; (3) the workspace is currently visible. |
+| **A newly opened window wasn't auto-snapped in Arrange by layout** | Check three things: (1) **Auto-snap new windows** is enabled globally (**Settings → Window behaviour**) and for that workspace (Inspector); (2) the window isn't a dialog or excluded via **Don't arrange this window**; (3) the workspace is currently visible. |
 | **Drag-to-snap overlay doesn't appear** | Confirm: (1) the current workspace uses **Arrange by layout** (not Auto-tile or Manual); (2) **Settings → Window behaviour → Snap windows while dragging** is ON; (3) Accessibility permission is granted; (4) you are dragging the window's titlebar (resizing an edge intentionally never activates snap). |
 | **A shortcut doesn't fire or shows a yellow warning in Settings → Shortcuts** | Either your `aerospace.toml` already binds that key (config bindings always take priority) or macOS / another app reserved it globally. Open **Settings → Shortcuts** — the warning banner names the exact conflicting binding so you can record another key or edit your config. |
-| **Menu bar item gets hidden behind the MacBook notch** | Lower **Settings → Menu bar → Maximum width** (e.g. `Narrow`), set **Density** to `Compact`, or hold `⌘` and drag WorkspaceMenu closer to the clock (see [docs/position.md](position.md)). |
+| **Menu bar item gets hidden behind the MacBook notch** | The strip switches to its compact form by itself when it does not fit. To save more room, turn on **Settings → Menu bar → Show only the current workspace**, or hold `⌘` and drag WorkspaceMenu closer to the clock (see [docs/position.md](position.md)). |
 | **Stage Manager didn't turn back on when switching one workspace to Manual** | Stage Manager is macOS-wide and only returns when *every visible desktop workspace across all displays* is **Manual** (or when tiling is paused). Check **Settings → General → Stage Manager** to see which visible desktop workspace is keeping it off. |
 | **Two config files conflict** | WorkspaceMenu found both `~/.aerospace.toml` and `~/.config/aerospace/aerospace.toml`. Open **Settings → Health → Config file**, click **Show in Finder**, and keep only one file. |
 | **Mouse side buttons don't switch workspaces** | Make sure the pointer’s display has at least two eligible targets. Open **Settings → Shortcuts → Mouse buttons** and confirm it is set to **Switch workspaces** or **Forward only**, Accessibility permission is granted, and tiling is not paused. (Note: if another remapping tool already remapped your mouse side buttons to keyboard keys before macOS sees them, WorkspaceMenu simply honours whatever keys arrive.) |

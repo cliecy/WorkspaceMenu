@@ -11,6 +11,7 @@
 - **Your split direction stays put.** With `default-root-container-orientation = 'auto'`, a split direction you set yourself (for example with `layout horizontal vertical`) is now kept when a workspace moves between landscape and portrait displays, including after closing the lid, sleep or unplugging a display. Directions that 'auto' picked still follow the display's shape.
 - **Pick what each mouse button does.** Settings → Shortcuts → Mouse buttons now has a menu for the Back, Forward and Middle buttons: previous or next workspace on the pointer’s display, open the panel, any window behaviour or layout action, or the normal click. Choices that match a preset select it; anything else is **Custom**. Holding `⌘`, pausing tiling or going offline still passes clicks through.
 - **iPhone Mirroring no longer flickers in the screen corner.** Hidden-workspace windows that move themselves back next to the screen corner, such as iPhone Mirroring, are left there instead of being parked again on every refresh.
+- **A leaner menu bar.** The strip shows numbers only, every number the same width, so it no longer grows and shrinks as windows open; when it does not fit it switches to one compact form (current number plus dots), and a badge on the logo shows paused or problems. The panel keeps only workspace tiles with app icons, a **⇆** side by side ⇄ stacked button, Pause, Settings and Quit, plus a row that appears only when something needs fixing; it has no menus and never scrolls. **⇆** works like `⌥\` on Auto-tile (the direction is kept on every display) and on Arrange by layout (*Columns* ⇄ *Rows*, *Main and stack* ⇄ the new *Main on top*, saved per workspace). Window behaviour, layouts, display pins, config and update actions moved to the main window. The menu bar settings for width, density, behaviour tag and number click are removed.
 
 ### v1.2.0
 
@@ -49,6 +50,7 @@
 - **手动设定的分割方向不再被翻回去。** 使用 `default-root-container-orientation = 'auto'` 时，你自己设定的分割方向（例如用 `layout horizontal vertical`）在工作区于横屏和竖屏之间移动时会保留，合盖、睡眠唤醒或拔插显示器后也一样。由 auto 自动选定的方向仍随屏幕形状变化。
 - **自由设置每个鼠标按键。** 设置 → 快捷键 → 鼠标按键 现在为侧后键、侧前键和中键各提供一个菜单：切到指针所在屏幕的上一个或下一个工作区、打开面板、任意窗口行为或布局操作，或保持原功能。与预设一致时自动选中该预设，否则为**自定义**。按住 `⌘`、暂停平铺或离线时，点击仍交给应用。
 - **iPhone 镜像不再在屏幕角落闪烁。** 隐藏工作区里会自己挪回屏幕角落附近的窗口（如 iPhone 镜像）会静止留在那里，不再每次刷新都被推回去、来回跳动。
+- **更精简的菜单栏。** 菜单栏条只显示编号，每个编号一样宽，不会再随窗口开关忽宽忽窄；放不下时换成唯一的紧凑形态（当前编号加圆点），暂停或出问题时在标志上显示角标。面板只留带应用图标的工作区格子、**⇆** 左右排 ⇄ 上下排按钮、暂停、设置和退出，以及只在出问题时出现的一行；没有下拉菜单，也不会滚动。**⇆** 和 `⌥\` 一样，自动平铺时切换方向并在每块屏上保持，按布局排列时在*等宽分列* ⇄ *等高分行*、*主窗口与堆叠* ⇄ 新增的*主窗口在上*之间切换并按工作区保存。窗口行为、布局、固定到显示器、配置文件和检查更新移到主窗口。删除了菜单栏的宽度、显示密度、行为标签和点击编号设置。
 
 ### v1.2.0 中文
 

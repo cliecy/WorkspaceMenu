@@ -281,6 +281,23 @@ struct AutoRootOrientationMonitorChangesTest {
         check(workspace, on: builtInName, .v)
     }
 
+    /// The menu bar panel's ⇆ button flips h_tiles ⇄ v_tiles through workspaceMenuSetRootLayout, so its
+    /// choice counts as manual like ⌥\\ and survives every monitor change.
+    @Test func testPanelFlipIsKeptLikeAltBackslash() {
+        let workspace = workspace9(on: [lg2, lg1])
+        check(workspace, on: "LG ULTRAFINE (1)", .v)
+        #expect(workspaceMenuSetRootLayout("h_tiles", workspace: "9")) // ⇆ on the portrait display
+        check(workspace, on: "LG ULTRAFINE (1)", .h)
+        #expect(workspace.rootTilingContainer.autoRootOrientation == nil)
+        displaysChanged(to: [lg2])
+        check(workspace, on: "LG ULTRAFINE (2)", .h)
+        displaysChanged(to: [lg2, lg1])
+        check(workspace, on: "LG ULTRAFINE (1)", .h)
+        #expect(workspaceMenuSetRootLayout("v_tiles", workspace: "9")) // ⇆ again
+        displaysChanged(to: [builtIn(), lg2, lg1])
+        check(workspace, on: builtInName, .v)
+    }
+
     @Test func testLayoutWithoutOrientationKeepsAutoOrientation() async throws {
         let workspace = workspace9(on: [lg2, lg1])
         #expect(workspace.rootTilingContainer.children.first.flatMap { $0 as? Window }?.focusWindow() == true)

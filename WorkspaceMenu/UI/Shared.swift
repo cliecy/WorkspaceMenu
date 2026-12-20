@@ -5,16 +5,3 @@ func tr(_ english: String, _ chinese: String) -> String {
     Locale.preferredLanguages.first?.hasPrefix("zh") == true ? chinese : english
 }
 
-/// What the menu bar Strip shows for each workspace (spec §4.8). The raw values are stored under the
-/// "density" key and must not change.
-enum Density: String, CaseIterable {
-    case full, numbers, current
-
-    var label: String {
-        switch self {
-        case .full: return tr("Numbers and app icons", "编号和应用图标")
-        case .numbers: return tr("Numbers", "仅编号")
-        case .current: return tr("Current workspace only", "仅当前工作区")
-        }
-    }
-}

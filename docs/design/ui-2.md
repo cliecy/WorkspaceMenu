@@ -32,7 +32,6 @@ P4 One feedback channel: FeedbackCenter.post.
 - Nothing ever opens a window to show a message.
 
 P5 No silent one-click change to persistent or global state.
-- Clicking the mode tag opens the Panel. It never cycles the mode.
 - These use InlineConfirm: delete, reset, restore backup, editing karabiner.json, quitting AeroSpace, and taking a shortcut that belongs to another action.
 - [R3] Any pin change that would drop or reorder an existing display entry uses InlineChoice.
 - Every Stage Manager change caused by a user action is named in the feedback.
@@ -50,8 +49,9 @@ P9 Keyboard:
 - Every icon-only control has an accessibilityLabel equal to its tooltip.
 
 P10 Names are shortened the same way on every surface of one kind:
-- L.shortName (8 characters) in the Strip, compact pills and the sidebar.
-- L.mediumName (16 characters) in non-compact pills: Panel rows, tiles, and the Panel header's "Showing" caption.
+- L.stripName (2 characters) in the Strip and the Panel's tiles, where every number has the same width.
+- L.shortName (8 characters) in compact pills and the sidebar.
+- L.mediumName (16 characters) in non-compact pills and the main window's tiles.
 - Built-in displays show as "Built-in display" / "内建显示器" (DisplayInfo.label) where width is tight (sidebar, Inspector caption), with the full name in the tooltip. Other sidebar names wrap to two lines instead of truncating.
 
 P11 [R3] An explicit choice is stored explicitly.
@@ -103,7 +103,7 @@ Per-window action (one state-aware pair):
 - "Edit in App rules…" / "在应用规则中编辑…"
 
 Shape / 形状 (Auto-tile only; "Layout" / "布局" is kept for Arrange by layout):
-- In Auto-tile the Panel and the Inspector title the thumbs row "Shape" / "形状". Both offer the same five choices: the four shapes and "Config default" / "配置默认".
+- In Auto-tile the Inspector titles the thumbs row "Shape" / "形状". It offers five choices: the four shapes and "Config default" / "配置默认".
 - Auto-tile shapes (LayoutSpec.tilingTitle and tilingSymbol):
   - h_tiles: "Side by side" / "左右并排" (rectangle.split.2x1)
   - v_tiles: "Stacked" / "上下堆叠" (rectangle.split.1x2)
@@ -113,7 +113,7 @@ Shape / 形状 (Auto-tile only; "Layout" / "布局" is kept for Arrange by layou
 - The Behaviour page's config-wide segment uses the same words without the direction: "Side by side" / "并排" | "Focus" / "聚焦". Under it, the hovered or chosen shape's description (never the mode summary).
 Layout / 布局 (Arrange by layout):
 - Cascade is drawn as offset, outlined, overlapping rectangles, so it never looks like Maximize all.
-- Layouts for Arrange by layout: Columns 等宽分列, Rows 等高分行, Grid 网格, Main and stack 主窗口与堆叠, Centered main 居中主窗口, Maximize all 全部最大化, Cascade 层叠.
+- Layouts for Arrange by layout: Columns 等宽分列, Rows 等高分行, Grid 网格, Main and stack 主窗口与堆叠, Main on top 主窗口在上, Centered main 居中主窗口, Maximize all 全部最大化, Cascade 层叠.
 
 Names: L.shortName(name)
 - Returns the whole name if name.count ≤ 8, otherwise the first 7 characters followed by "…".
@@ -244,7 +244,7 @@ No other hues, gradients or per-display tints. App icons are the only full-colou
 - Spacing: 2/4/6/8/12/16/24. gutter = 6.
 - Radii: card 10, control 8, pill 6, keyCap 4.
 - Heights: windowHeader 36, row 32, pill 26, statusBar 24, cardHeader 24, segmented 26, panelRow 32.
-- Widths: sidebar 220, inspector 300, panel 360.
+- Widths: sidebar 220, inspector 300, panel 320.
 - Window: default 980×640, minimum 760×500.
 - Icons: SF Symbols at 13 in rows and 11 in captions, hierarchical style, textMuted unless selected.
 
@@ -305,60 +305,56 @@ No other hues, gradients or per-display tints. App icons are the only full-colou
 ====================================================================
 3. MENU BAR: STRIP + PANEL
 ====================================================================
+The menu bar budget in AGENTS.md limits what the Strip and the Panel may hold.
+
 3.1 STRIP (UI/MenuBarStrip.swift, `struct MenuBarStrip`)
 API:
-- `init(model:, appearance:, budget: CGFloat, level: Int)`
-- Properties: `image`, `targets: [(NSRect, StripTarget)]`, `tooltips`, `accessibilityItems`, `width`
-- `static func measure(model:, level:) -> CGFloat`
-- `static func budget(for screen: NSScreen?, width: Int) -> CGFloat`
-- `static func level(model:, budget:, current: Int) -> Int`
-- `enum StripTarget: Equatable { case workspace(String), panel(PanelFocus?) }`
+- `init(content:, appearance:, form: StripForm)`; `static func content(_ model:) -> StripContent`
+- Properties: `image`, `targets: [(NSRect, StripTarget)]`, `tooltips`, `accessibilityItems`, `width`, `form`
+- `static func measure(_ content:, form:) -> CGFloat`
+- `static func budget(for screen: NSScreen?) -> CGFloat`
+- `static func form(budget:, current:, measure:) -> StripForm`
+- `enum StripForm { case full, compact }`, `enum StripTarget: Equatable { case workspace(String), panel }`
 
 Contents, left to right:
-1. Logo: paperplane.fill at 13 pt in a 22 pt zone. State marks:
-   - paused: "Paused" / "已暂停" at 11 pt medium
-   - connecting or offline: the logo at 35% plus "…"
-   - no Accessibility (integrated): "!" at 11 pt bold in DS warn
-   - key mode ≠ main: a capsule with a keyboard glyph and the mode name
+1. Logo: paperplane.fill at 13 pt in a fixed 26 pt zone, with a badge in its top-right corner. The zone never changes width.
+   - paused: a pause.fill badge
+   - connecting or offline: the logo at 35% plus a "…" badge
+   - no Accessibility (integrated): a "!" badge in DS warn
+   - key mode ≠ main: a capsule with a keyboard glyph and the mode name after the logo
 2. Display groups, in physical order (NSScreen frame.minX, then maxY descending).
    - Each group starts with a glyph at labelColor 55%: laptopcomputer when CGDisplayIsBuiltin, rectangle.portrait when h > w, otherwise display.
-   - Pills: 18 pt, radius 5, 4 pt apart, label L.shortName in 11 pt semibold monospacedDigit.
+   - Numbers: every one 20×18 pt, radius 5, 3 pt apart, label L.stripName (2 characters) in 11 pt semibold monospacedDigit, shrunk to fit when two wide characters do not.
      - focused: knocked out
      - shown: 1 px stroke
      - occupied: plain
-     - empty: hidden unless showEmpty is on, then drawn at 45%. The focused workspace is always drawn.
-   - Density .full: up to 3 icons at 14 pt, then "+N" at 9 pt.
+     - empty: hidden unless showEmpty is on, then drawn at 45%.
+   - No app icons and no behaviour tag. App icons are in the Panel.
    - Groups are separated by a 1×12 divider at 25% with 6 pt of space on each side.
-3. Behaviour tag: integrated engine, showModeTag on, and a workspace focused. A capsule with the symbol and shortTitle of the focused workspace's effective mode. Target .panel(.thisWorkspace).
+   - currentOnly: each display shows only its focused or shown workspace.
 
 Fit:
-- budget = min(model.width, notch), where notch = screen.auxiliaryTopRightArea.map { $0.width − 160 } ?? .infinity.
-- Levels:
-  - L0: as configured
-  - L1: icons only on shown and focused workspaces
-  - L2: no icons
-  - L3: the tag shows its glyph only, and empty workspaces are hidden
-  - L4: each display shows its shown workspace plus a "+N" pill, where N is the number of other occupied workspaces on that display. The pill targets .panel(nil), and its tooltip lists the names.
-- Names are never shortened beyond L.shortName, and pills are never scaled.
-- level() returns the lowest level whose measure ≤ budget.
-- Hysteresis: from the current level c, the strip only moves to c−1 if measure(c−1) ≤ budget − 24.
-- The level is recomputed from measurements on every render. No timers and no probing.
-- On applicationDidChangeScreenParameters, run one occlusion check after 0.5 s. If occlusionState lacks .visible, hold level max(level+1, 3) for that screen configuration.
+- budget = min(460, notch), where notch = screen.auxiliaryTopRightArea.map { $0.width − 160 } ?? .infinity. There is no width setting.
+- The width only depends on how many numbers show, so it changes only when a workspace gains its first window or loses its last one.
+- Two forms:
+  - full: as configured
+  - compact: each display shows its focused or shown number plus one 4 pt dot per other occupied workspace (at most 5). The dots target .panel and their tooltip lists the names.
+- form() returns full when measure(full) ≤ budget; coming back from compact it needs 24 pt to spare.
+- On applicationDidChangeScreenParameters, run one occlusion check after 0.5 s. If occlusionState lacks .visible, hold compact for that screen configuration.
 
 Tooltips:
-- pill: "Workspace 6 · Built-in Retina Display · Claude, Safari · Auto-tile"
+- number: "Workspace 6 · Built-in Retina Display · Claude, Safari"
 - logo: the status sentence
-- tag: "Window behaviour: Auto-tile · click to change" / "窗口行为：自动平铺 · 点击更改"
 - key chip: the Keys explanation
-- count pill: "Also on LG ULTRAFINE: 2, 5, chat" / "LG ULTRAFINE 上还有：2、5、chat"
+- dots: "Also on LG ULTRAFINE: 2, 5, chat" / "LG ULTRAFINE 上还有：2、5、chat"
 
 Accessibility:
 - `final class StripElement: NSAccessibilityElement` (role button, label, frame, press).
-- button.accessibilityLabel = "WorkspaceMenu, workspace 6 focused, Auto-tile".
+- button.accessibilityLabel = "WorkspaceMenu, workspace 6 focused".
 
 Clicks:
-- Pill: .select(name) when numberClick == .switchWorkspace. Otherwise toggles the Panel.
-- Anywhere else: toggles the Panel. The tag opens it with focus .thisWorkspace.
+- Number: .select(name).
+- Anywhere else: toggles the Panel.
 - Right-click or ctrl-click: toggles the Panel.
 - Global shortcut key "panel" (unbound by default): toggles the Panel.
 
@@ -368,119 +364,47 @@ The debug status file is written only when "workspaceMenu.debugStatusFile" is tr
 Window:
 - NSPanel subclass, styleMask [.borderless,.nonactivatingPanel], canBecomeKey, level .popUpMenu, collectionBehavior [.canJoinAllSpaces,.fullScreenAuxiliary,.transient].
 - Radius 10, 1 px hairline, .popover material (`raised` under Reduce Transparency).
-- Width 360. Height fits the content, up to 75% of visibleFrame.
+- Width 320. Height fits the content. No ScrollView and no Menu anywhere in it.
 - Placed 4 pt below the status button, right-aligned to it, clamped to the screen.
-- API: show(relativeTo:focus:), hide(), toggle(relativeTo:focus:), isVisible, onVisibilityChange. `enum PanelFocus { case thisWorkspace, attention }`.
-- Closes on Esc, a mouse-down outside (global and local monitors), and the ⌘O and ⌘, actions. Stays open after a switch made from inside it.
+- API: show(relativeTo:), hide(), toggle(relativeTo:), isVisible, onVisibilityChange.
+- Closes on Esc, a mouse-down outside (global and local monitors), and the ⌘, action. Stays open after a switch made from inside it.
 - On show:
   - capture model.frontmostApp
-  - Task { await model.refreshFocusedWindowState() }
+  - Task { await model.refreshFocusedWindowState() } (also reads model.focusedRootLayout)
   - health.refresh(after: 0)
   - config.reloadIfChangedOnDisk()
 
-Sections, top to bottom (padding 12, gap 8):
+Sections, top to bottom:
 
-A. HEADER (40 pt)
-- Left: StatusDot, L.status, and an engine caption.
-- Right: a secondary L.pause / L.resume button.
-  - Pause tooltip: "Windows stay where they are; Stage Manager goes back to your setting." / "窗口保持原位，台前调度恢复为你的设置。"
-- If keyMode ≠ main, a second line shows StatusPill(info, keyboard, "Keys: service") with the explanation as its tooltip.
+A. PROBLEM ROW (`PanelProblem.of(model)`, only when something needs the user; one DSBanner)
+- Engine or permission (PanelBody ≠ normal): the sentence and the one action that helps (Open Accessibility Settings, Try again now with the retry caption, Open AeroSpace, Get AeroSpace), plus Details where useful. The tiles are hidden.
+- Paused: L.status(.paused) with L.resume.
+- Otherwise the first model.attention check other than engine and accessibility, with its fix and Details, then "N more in Health" / "状态检查中还有 N 项".
 
-B. NEEDS ATTENTION (only when model.attention is non-empty)
-- Title: "Needs attention · N" / "需要处理 · N". The status bar and the sidebar badge tooltip say "Needs attention: N" / "需要处理 N 项".
-- Only real issues: an expected state (no config file yet; side buttons without the side-button rule in karabiner.json) is .info and is neither listed nor counted.
-- At most 2 DSBanners, ordered accessibility > config > arrangement > devices. Each has a fix button and Details (→ Window › Health with that row selected).
-- Then "N more in Health" / "状态检查中还有 N 项".
+B. MACOS FULLSCREEN (only when native fullscreen windows exist): FullscreenEscapeBar. Several destinations are buttons, never a menu.
 
-C. DISPLAYS (scrollable; one block per connected display, in physical order)
-- Header: glyph, name, then "· built-in" / "· 内建" or "· portrait" / "· 竖屏". Trailing: "Showing 6" / "正在显示 6".
-- Occupied rows (32 pt): WorkspacePill, AppIconStack (max 4, 16 pt), app names as a caption, and a trailing mode symbol when a value is stored.
-- An "Empty" / "空闲" wrap row of compact pills.
-- Not-connected note: the §1 first-choice sentence, e.g. "Workspaces 1–5 prefer EV3895, then LG ULTRAFINE (2); now on Built-in Retina Display." / "工作区 1–5 首选 EV3895，其次 LG ULTRAFINE (2)；现在在 Built-in Retina Display 上。"
+C. WORKSPACES (one block per connected display, in physical order)
+- Header: glyph and name. On the display of the focused workspace, the trailing DirectionToggle.
+- Tiles in a wrapping row: 56×46 (34 wide when empty, dashed), name (L.stripName), a dot when shown on another display, and up to 3 app icons at 14 pt. Focused is filled with primary.
+- Not-connected note: the §1 first-choice sentence.
 - Click or Return: .select(name).
-- Right-click menu:
-  - "Go to workspace 6" / "前往工作区 6"
-  - Window behaviour ▸: three titles with a check on the effective one, plus "Use default (Auto-tile)" / "跟随默认（自动平铺）" (→ model.useDefault(ws)). Picking a title stores it explicitly [R3].
-  - Keep on display ▸: §1 options. Picking one calls model.requestPin(ws, choice) [R3]. If that returns a PinRequest, the Panel shows the InlineChoice in place of section E and scrolls to it.
-  - "Show in WorkspaceMenu" / "在 WorkspaceMenu 中查看"
-- Keyboard: arrows move, Return switches, digits 1–9 and 0 jump, a letter jumps to the first name starting with it.
+- Keyboard: arrows move, Return switches, digits 1–9 and 0 jump, a letter jumps to the first name starting with it. The highlight is a 2 pt info ring.
 
-D. THIS WORKSPACE (DSCard)
-- Header: "Workspace 6 · Built-in Retina Display" / "工作区 6 · Built-in Retina Display". Trailing: "Details…" / "详细设置…" → showWindow(.workspaces(nil), select: ws).
-- Variants:
-  - Companion: "Window behaviour needs built-in tiling." / "窗口行为需要内置平铺。" with "Switch…" / "切换…" → General.
-  - No focus: "Pick a workspace above to manage it." / "在上方选择一个工作区进行管理。"
-  - Paused: dimmed to 50%, with "Resume tiling to change how windows behave." / "恢复平铺后才能更改窗口行为。"
+DirectionToggle ("▯ Side by side ⇆" / "▯ 左右排 ⇆"), ModeAction.flipOrientation, like ⌥\:
+- Auto-tile: flips the root with LayoutSpec.flipped (h_tiles ⇄ v_tiles, h_accordion ⇄ v_accordion) through setTiling, which records undo, stores settings.tiling and calls workspaceMenuSetRootLayout. The engine then treats the orientation as the user's (TilingContainer.autoRootOrientation = nil), so 'auto' never turns it back on a monitor of the other shape.
+- Arrange by layout: LayoutSpec.counterpart (directionPairs: columns ⇄ rows, main-left ⇄ main-top) arranged and stored as the workspace's layout [R3], the same place Next layout stores it. Layouts without a counterpart show the button dimmed with "<Layout> has no side-by-side or stacked version".
+- Manual: hidden. Paused: dimmed.
+- Separate AeroSpace app: the bundled CLI runs `layout horizontal vertical` on the focused window's container.
+- CLI: `arrange flip`.
 
-a) Behaviour
-- DSSegmented over WindowMode (shortTitle + symbol).
-- The caption shows the summary of the hovered segment, or of the selected one.
-- Follow line as in §1.
-- Choosing a segment: perform(.windowMode(.setMode(m), ws)).
-  - [R3] This always stores m, so the follow line reads "Set for this workspace".
-  - Feedback: "Workspace 6 now uses Manual" / "工作区 6 已改为手动摆放", plus the Stage Manager suffix and Undo.
-- "Use default" → model.useDefault(ws).
-  - This is setOverride(nil).
-  - Feedback: "Workspace 6 now follows the default (Auto-tile)" / "工作区 6 已改为跟随默认（自动平铺）".
-  - Undo restores the previous stored value.
+D. FEEDBACK ROW (only while feedback.current is set): InlineNotice with Undo.
 
-b) Layout
-- Auto-tile: 4 tiling thumbs.
-  - chosen = settings.tiling(for: ws). If nil, there is no ring and the caption reads "Using your config's default shape" / "使用配置中的默认形状".
-  - A click sends .windowMode(.applyLayout(id), ws). In Automatic mode, WindowModeController.perform routes LayoutSpec.tiling ids to setTiling (Modes.swift, `case .applyLayout`). That changes the root layout, records undo and stores the preference.
-- By layout: thumbs for modes.layouts in a horizontal ScrollView, plus a "+" button → Layouts.
-  - chosen = preferredLayout(ws).id.
-  - A click applies the layout and stores it explicitly [R3].
-- Manual: "Manual workspaces are never arranged." / "手动摆放的工作区不会被排列。"
-- Caption: the title of the hovered thumb, otherwise "Click a layout to arrange windows now." / "点击布局即可立即排列窗口。"
+E. FOOTER (40 pt)
+- Left: "Pause tiling" while online.
+- Right: "Settings ⌘," and "Quit ⌘Q".
+- Panel-local keys: ⌘, (comma), ⌘Q, ⌘Z (feedback.performUndo), Esc.
 
-c) Action row (hidden in Manual)
-- Previous / 上一个 (.previousLayout)
-- Next / 下一个 (.nextLayout)
-- By layout only: Arrange now / 立即排列 (.applyLayout(nil))
-- Each shows a KeyHint or a SetShortcutLink.
-
-d) Window row
-- Caption: "<App> · <state>" from model.focusedWindowState.
-- Secondary button with the state-aware label, sending .windowMode(.toggleFloating, nil). Shows a KeyHint or a SetShortcutLink.
-- [R3] While the state is .floating or .excluded and the app has a bundle id, a plain menu button "Always do this…" / "以后总是这样…" sits next to it with the §1 items:
-  - "Windows like this one" → model.addRule(.make(.float, appId:, title: state.title), applyNow: true)
-  - "Every <App> window" → model.addRule(.make(.float, appId:), applyNow: true)
-  - "Edit in App rules…" → showWindow(.rules) with the add form prefilled (app and title)
-- Disabled cases (Manual, no window, unsupported) use the §1 captions.
-
-E. FEEDBACK ROW (24 pt, grows to fit an InlineChoice)
-- If model.pinRequest is set: show its InlineChoice.
-- Else if there is a feedback message: show InlineNotice(feedback.current).
-- Else if canUndo: "↶ Undo last arrangement" / "↶ 撤销上次排列".
-- Else a rotating hint, each retired after 3 showings (key "workspaceMenu.hints"):
-  - "Right-click a workspace for more options." / "右键点击工作区可查看更多选项。"
-  - "Drag a workspace onto a display in WorkspaceMenu to keep it there." / "在 WorkspaceMenu 中把工作区拖到显示器上即可固定。"
-  - "Give each workspace its own shortcut in Settings › Shortcuts." / "可在“设置 › 快捷键”中为每个工作区设置快捷键。"
-
-F. FOOTER (32 pt)
-- Left: "Open WorkspaceMenu" and "Settings".
-- Right: "Quit" / "退出" and a ⋯ menu:
-  - "Shortcuts…"
-  - "Reload config ⌘R"
-  - "Open config file…"
-  - "About WorkspaceMenu" (→ General)
-  - Companion only: "Quit AeroSpace…", an InlineConfirm: "Tiling stops; WorkspaceMenu stays open." / "平铺将停止，WorkspaceMenu 继续运行。"
-- Panel-local keys: ⌘O, ⌘, (comma), ⌘R, ⌘Q, ⌘Z (feedback.performUndo), Esc.
-
-PANEL STATES (C and D are replaced by a DSEmptyState):
-- Connecting: hourglass, "Connecting…", the retry caption, and "Try again now" / "立即重试".
-- No Accessibility:
-  - Symbol: hand.raised.
-  - Title: "Allow WorkspaceMenu to arrange windows" / "允许 WorkspaceMenu 排列窗口".
-  - Message: "macOS needs your permission first. This updates by itself once you allow it." / "macOS 需要你先授权。授权后这里会自动更新。"
-  - Button: "Open Accessibility Settings" / "打开辅助功能设置".
-  - Live caption: "Waiting for permission…" / "等待授权…".
-  - When granted, feedback: "Permission granted. Workspace switching is ready." / "已授权，可以切换工作区。"
-- Companion, not running: "Open AeroSpace" / "打开 AeroSpace", and "Use built-in tiling instead…" / "改用内置平铺…".
-- Not installed: "Use built-in tiling instead…", and "Get AeroSpace" / "获取 AeroSpace".
-- cliMissing, cliFailed, unreadable: the sentence, "Try again now", and Details.
-- Paused: C stays, D is dimmed, and a banner offers L.resume.
+Moved to the main window: window behaviour, layouts and Auto-snap (Inspector, Window behaviour), Keep on display (Inspector, Displays), Always do this… (feedback follow-ups, App rules), reload and open config (Advanced, status bar ⋯), Quick guide and Shortcuts, updates and About (General, status bar ⋯), Quit AeroSpace (General). Don't arrange this window and Previous / Next / Arrange now stay on their shortcuts.
 
 ====================================================================
 4. MAIN WINDOW (UI/Window/*)
@@ -659,19 +583,10 @@ About / 关于:
 - Documentation / 文档, Licenses / 许可证.
 
 4.8 PAGE: MENU BAR / 菜单栏
-- Live preview on a light (#F5F5F5) and a dark (#1F1F23) sample. The pills in it are clickable.
-- Show / 显示: "Numbers and app icons" / "编号和应用图标", "Numbers" / "仅编号", "Current workspace only" / "仅当前工作区".
-- "Show empty workspaces" / "显示空工作区".
-- "Show window behaviour" / "显示窗口行为标签".
-- Maximum width / 最大宽度: Narrow / 窄 240, Medium / 中 340, Wide / 宽 460.
-  - Caption: "If space runs out, app icons go first, then empty workspaces; at the end each display shows its current workspace and a count of the rest. Names show up to 8 characters; the tooltip has the full name." / "空间不足时依次隐藏应用图标和空工作区，最后每台显示器只显示当前工作区和其余数量。名称最多显示 8 个字符，完整名称见提示。"
-  - Live readout: "Using 312 pt next to the notch" / "刘海旁可用 312 pt".
-- Clicking a number / 点击编号时: "Switches to it" / "切换到该工作区" | "Opens the panel" / "打开面板".
-- How it works / 用法:
-  - "Click a number to go to that workspace." / "点击编号切换工作区。"
-  - "Click anywhere else, or right-click, to open the panel." / "点击其他位置或右键打开面板。"
-  - "Hold ⌘ and drag to move the item in the menu bar." / "按住 ⌘ 拖动可移动它在菜单栏中的位置。"
-  - "With Karabiner, mouse side buttons step through numbered workspaces that have windows." / "配合 Karabiner 时，鼠标侧键会在有窗口的编号工作区之间切换。"
+- Live preview on a light (#F5F5F5) and a dark (#1F1F23) sample. The numbers in it are clickable.
+- Show / 显示: "Show empty workspaces" / "显示空工作区" (disabled while the next one is on) and "Show only the current workspace" / "只显示当前工作区".
+- Caption: "Click a number to switch to it; click the logo for the panel. If the menu bar runs out of room, each display shows its current workspace and a dot for every other one with windows. The tooltip has the full name." / "点数字切换到该工作区，点标志打开面板。菜单栏空间不够时，每块屏只显示当前工作区，其余有窗口的工作区各用一个圆点表示。完整名称见提示。"
+- No width, density, behaviour tag or click setting; their old UserDefaults keys are ignored.
 
 4.9 PAGE: WINDOW BEHAVIOUR / 窗口行为
 Card "Default for workspaces" / "工作区默认行为" (badge .app; integrated only, otherwise a banner and disabled controls):
@@ -957,8 +872,8 @@ enum AppAction {
 @MainActor final class AppModel: ObservableObject {
   enum Connection { connecting, online, paused, offline }
   @Published engine, nextEngine, spaces, connection, problem, retryAt, keyMode = "main", focusMode, modeRevision, axTrusted
-  @Published density ("density"), width ("width" 240/340/460, default 340), showEmpty ("workspaceMenu.strip.showEmpty", false),
-    showModeTag ("workspaceMenu.strip.showModeTag", true), numberClick ("workspaceMenu.strip.numberClick"),
+  @Published showEmpty ("workspaceMenu.strip.showEmpty", false), currentOnly ("workspaceMenu.strip.currentOnly", false),
+    focusedRootLayout: String?,
     page, selection, inspectorVisible, onboarded ("workspaceMenu.onboarded"), frontmostApp: (name, bundleId?)?,
     focusedWindowState: FocusedWindowInfo?, recordingKey: String?, ruleDraft: RuleDraft? [R3],
     floatedThisSession: [(name: String, bundleId: String, title: String)] [R3], pinRequest: PinRequest? [R3]

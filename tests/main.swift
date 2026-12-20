@@ -125,8 +125,8 @@ private func testCycle(_ spaces: [Workspace]) {
     check(altCycle.previous(in: spaces, screen: 1, now: 0.2) == "1", "Alt cycle immediate previous steps back to 1")
 }
 
-// The Strip as the app builds it from parsed workspaces: one group per display, the level choice with
-// hysteresis, short names and the "+N" overflow.
+// The Strip as the app builds it from parsed workspaces: one group per display, the form choice with
+// hysteresis, short names and the compact dots.
 @MainActor
 private func testStrip(_ spaces: [Workspace]) {
     let suite = "MainTests.strip.\(UUID().uuidString)"
@@ -148,35 +148,31 @@ private func testStrip(_ spaces: [Workspace]) {
 
     let content = MenuBarStrip.content(model)
     check(content.groups.map(\.display) == ["Display | 1", "Display | 2", "Display | 3"], "One Strip group per display")
-    func pills(_ level: Int) -> [(name: String, icons: Int, extra: Int)] {
-        MenuBarStrip.layout(content, level: level).compactMap { item in
-            if case .pill(let space, let icons, let extra) = item.kind { return (space.name, icons, extra) }
+    func pills(_ form: StripForm) -> [String] {
+        MenuBarStrip.layout(content, form: form).compactMap { item in
+            if case .pill(let space) = item.kind { return space.name }
             return nil
         }
     }
-    let l0 = pills(0)
-    check(!l0.map(\.name).contains("9") && l0.map(\.name).contains("5") && l0.map(\.name).contains("8"),
+    let full = pills(.full)
+    check(!full.contains("9") && full.contains("5") && full.contains("8"),
           "Empty workspaces hide, but focused and shown ones stay")
-    check(l0.first { $0.name == "chat-room-long" }.map { $0.icons == 3 && $0.extra == 2 } == true, "3 icons, then +N")
-    check(L.shortName("chat-room-long") == "chat-ro…", "Names shorten through L.shortName")
-    check(MenuBarStrip.pillWidth("chat-room-long", icons: 0, extra: 0) == MenuBarStrip.pillWidth("chat-ro…", icons: 0, extra: 0),
-          "Pills draw the short name")
+    check(full.contains("chat-room-long") && L.stripName("chat-room-long") == "ch", "Names shorten to 2 characters")
 
-    let measure = { MenuBarStrip.measure(content, level: $0) }
-    check(MenuBarStrip.level(budget: measure(0), current: 0, measure: measure) == 0, "Everything fits at L0")
-    check(MenuBarStrip.level(budget: measure(2), current: 0, measure: measure) == 2, "Use the lowest level that fits")
-    check(MenuBarStrip.level(budget: measure(1) + 10, current: 2, measure: measure) == 2, "Hysteresis keeps the level")
-    check(MenuBarStrip.level(budget: measure(1) + 24, current: 2, measure: measure) == 1, "Step back with 24 pt to spare")
-    check(MenuBarStrip.level(model: model, budget: 1, current: 0) == MenuBarStrip.maxLevel, "Nothing fits: the last level")
+    let measure = { MenuBarStrip.measure(content, form: $0) }
+    check(MenuBarStrip.form(budget: measure(.full), current: .full, measure: measure) == .full, "Everything fits")
+    check(MenuBarStrip.form(budget: measure(.full) - 1, current: .full, measure: measure) == .compact, "Compact when it does not fit")
+    check(MenuBarStrip.form(budget: measure(.full) + 10, current: .compact, measure: measure) == .compact, "Hysteresis keeps compact")
+    check(MenuBarStrip.form(budget: measure(.full) + 24, current: .compact, measure: measure) == .full, "Back with 24 pt to spare")
 
-    let counts = MenuBarStrip.layout(content, level: 4).compactMap { item -> Int? in
-        if case .count(let n) = item.kind { return n }
+    let dots = MenuBarStrip.layout(content, form: .compact).compactMap { item -> Int? in
+        if case .dots(let n) = item.kind { return n }
         return nil
     }
-    check(pills(4).map(\.name) == ["S", "5", "8"], "L4 keeps each display's shown workspace")
-    check(counts == [3, 1, 1], "L4 counts the other occupied workspaces as +N")
+    check(pills(.compact) == ["S", "5", "8"], "Compact keeps each display's shown workspace")
+    check(dots == [3, 1, 1], "Compact counts the other occupied workspaces as dots")
     let host = MenuBarStripHost(model: model)
-    check(host.level == 0 && host.strip == nil, "The host renders only when asked")
+    check(host.form == .full && host.strip == nil, "The host renders only when asked")
 }
 
 private func testEvents() {
@@ -221,7 +217,6 @@ private func testAppModel(_ spaces: [Workspace]) {
     check(!model.connected, "Allow resume while paused")
     model.connection = .online
     check(model.connected, "Offer workspace actions when online")
-    check(Density.allCases.map(\.rawValue) == ["full", "numbers", "current"], "Density keeps its stored values")
 
     // The shortcut key of an action, for KeyHints.
     check(AppAction.windowMode(.nextLayout, workspace: nil).modeKey == "next", "Bindable actions have a key")

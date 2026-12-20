@@ -80,28 +80,27 @@ Optional next steps once you are running:
 
 ### Menu bar
 
-The menu bar strip shows one group per display in physical desk order, each starting with a display glyph (laptop, landscape, or portrait):
+The menu bar strip shows one group of workspace numbers per display in physical desk order, each starting with a display glyph (laptop, landscape, or portrait). It shows numbers only, no app icons, and every number is the same width, so the strip only changes width when a workspace gets its first window or loses its last one:
 
-- **Solid pill** = focused workspace · **Outlined pill** = showing on another display · **Plain pill** = has windows · **Faint pill** = empty (optional).
-- **Click a workspace number** to switch. Change this to open the panel in **Settings → Menu bar → Clicking a workspace**.
-- **Click the logo or right-click the strip** to open the panel.
-- After the workspace numbers, a **behaviour tag** (`Manual`, `By layout`, or `Auto`) shows the focused workspace's effective behaviour. Clicking it opens the panel at the **This workspace** card; it never changes anything on its own.
-- When menu bar space runs low (for example next to a MacBook notch), app icons hide first, then empty workspaces; at the tightest fit, each display shows its current workspace plus a `+N` count of the rest. Workspace names show up to 8 characters in the strip, compact pills, and sidebar (up to 16 characters in panel rows and tiles), with the full name in the tooltip.
-- Customize density, empty workspaces, behaviour tag, maximum width (`Narrow` / `Medium` / `Wide`), and preview light/dark styles under **Settings → Menu bar**.
+- **Solid number** = focused workspace · **Outlined number** = showing on another display · **Plain number** = has windows · **Faint number** = empty (optional).
+- **Click a number** to switch. **Click the logo or right-click the strip** to open the panel.
+- A small badge on the logo shows when tiling is paused (⏸), still connecting (…) or needs you (!).
+- If the menu bar runs out of room (for example next to a MacBook notch), the strip switches to its one compact form: each display's current number plus a dot for every other workspace with windows. Names show up to 2 characters in the strip; the tooltip has the full name.
+- **Settings → Menu bar** has a light/dark preview, **Show empty workspaces** and **Show only the current workspace**.
 
 ### Panel
 
-The popover panel keeps everyday actions one click away:
+The panel holds only what you use every day. It has no menus and never scrolls:
 
-- **Header:** Engine status, **Pause tiling / Resume tiling**, and a key-mode pill if a non-`main` AeroSpace key mode is active.
-- **Needs attention:** Surfaces real issues (permissions, config errors, blocked display corners) with direct fix buttons.
-- **Displays:** Every connected display with its occupied and empty workspaces, plus a note for unplugged displays that keep pinned workspaces. Navigate by keyboard (`↑`/`↓`, `Return`, `1–9`/`0`, or the first letter of a workspace name), or right-click any desktop workspace for **Window behaviour ▸** and **Keep on display ▸**.
-- **This workspace:** On a desktop workspace, switch behaviour, click an Auto-tile **Shape** or By-layout **Layout** thumbnail, run **Previous / Next / Arrange now**, or toggle **Don't arrange this window** / **Arrange this window** and **Always do this…** on the focused window.
-- Settings apply immediately. Reversible changes offer **Undo (`⌘Z`)**. Enable heads-up feedback in **Settings → General** for use when both surfaces are closed.
+- **A problem row, only when something needs you:** no Accessibility permission, the engine is offline or not installed, tiling is paused (with **Resume**), or a [Health](#health) issue with its fix. Otherwise it is not there.
+- **Workspaces:** Every connected display with its workspaces as tiles showing up to three app icons. Click a tile to switch. Keyboard: arrow keys move, `Return` switches, `1–9`/`0` or a workspace's first letter jumps.
+- **Side by side ⇄ stacked:** Next to the current display's name, **⇆** flips the focused workspace like `⌥\`. On Auto-tile it flips the shape and keeps the direction on every display; on Arrange by layout it swaps *Columns* ⇄ *Rows* and *Main and stack* ⇄ *Main on top* and saves the choice for that workspace. Layouts without another direction (such as *Grid*) show it dimmed; Manual workspaces don't show it.
+- **Pause tiling**, **Settings (`⌘,`)** and **Quit (`⌘Q`)** at the bottom. Right after an action, a feedback line offers **Undo (`⌘Z`)**. `Esc` closes the panel.
+- Everything else (window behaviour, layouts, display pins, app rules, reload or open the config, the Quick guide, updates) lives in the main window.
 
 ### Main window
 
-Press **`⌘O`** in the panel (or click **Open WorkspaceMenu**) to open the unified main window:
+Click **Settings** in the panel (`⌘,`) to open the unified main window:
 
 - **Sidebar:** Search workspaces, apps, and settings (`⌘F`, with multilingual keyword synonyms), switch between **All displays (`⌘0`)**, individual connected or unplugged displays, and all 10 **Settings** pages (**General**, **Menu bar**, **Window behaviour**, **Displays**, **Layouts**, **App rules**, **Shortcuts**, **Health**, **Advanced**, **Quick guide**).
 - **Workspaces map & Inspector:** Click a desktop workspace tile to inspect and configure its behaviour, shape/layout, and display pin in the right-hand **Inspector** (`⌥⌘I`). Double-click, press `Return`, or click hover **Go** to switch to it. Drag any desktop workspace tile or pill onto another display card (or the **Any display** zone) to change where it opens.
@@ -113,7 +112,7 @@ With **Built-in tiling**, the menu bar strip, starter `⌥Tab` and mouse side bu
 
 When at least one window is in native fullscreen, the **panel** and **Workspaces** page show **N in macOS Fullscreen**. Split View counts each window. While a fullscreen window has focus, the panel hides controls for the desktop behind it. Move the pointer to the top edge if macOS hides the menu bar.
 
-- **Exit all & bring to Workspace X** collects windows from all displays. If there are several destinations, choose a visible desktop from the menu. WorkspaceMenu processes windows one at a time, confirms each exit through Accessibility and checks desktop membership before moving it. Manual keeps restored sizes on screen, Arrange by layout applies the saved layout once and Auto-tile tiles eligible windows. If an app refuses, review the counts and retry.
+- **Exit all & bring to Workspace X** collects windows from all displays. If there are several destinations, click the button for a visible desktop. WorkspaceMenu processes windows one at a time, confirms each exit through Accessibility and checks desktop membership before moving it. Manual keeps restored sizes on screen, Arrange by layout applies the saved layout once and Auto-tile tiles eligible windows. If an app refuses, review the counts and retry.
 - **Show windows** loads titles only when expanded. Choose **Go** to visit one window or **Exit fullscreen** to restore it on its original workspace.
 - To leave an app fullscreen, switch to a desktop workspace instead. For an empty desktop, WorkspaceMenu tries a hidden AppKit window anchored to that display. If you launched in fullscreen or macOS cannot switch, swipe back or use Mission Control.
 
@@ -137,7 +136,7 @@ Release over the highlighted slot on the display where you started dragging. Mov
 
 - **Default vs. per-workspace settings:** **Default for workspaces** (**Settings → Window behaviour**) applies to every workspace that **Follows the default**. Picking a behaviour or layout for a specific workspace stores it explicitly (**Set for this workspace**), *even if it matches the current default*, so changing the default later won't overwrite it. Click **Use default** to follow the default again, or **Reset workspace…** to clear its behaviour, layout, and display pin.
 - **Custom layouts:** In **Settings → Layouts**, click **Save current arrangement…** to capture a By-layout workspace's window positions, create a **New column layout** with ratios such as `1:2:1`, or edit `~/Library/Application Support/WorkspaceMenu/layouts.json` directly (live-reloaded while the page is open).
-- **Leave one window out:** Use **Don't arrange this window** / **Arrange this window** in the panel (or a shortcut) on the focused window. While a window is left out, **Always do this…** lets you create an [app rule](#app-rules) for **Windows like this one** (matching its title), **Every `<App>` window**, or **Edit in App rules…**. The same two quick actions appear in the feedback line for 10 seconds right after leaving a window out.
+- **Leave one window out:** Press the **Don't arrange / arrange the focused window** shortcut (`⌥T` in the starter config). For 10 seconds afterwards the feedback line offers an [app rule](#app-rules) for **Windows like this one** (matching its title) or **Every `<App>` window**.
 - **Stage Manager:** Turned off automatically while any visible desktop workspace on any display uses Auto-tile or Arrange by layout, and restored when every visible desktop workspace is Manual, when tiling is paused, or on quit (and recovered after a crash). Every change caused by an action is noted in its feedback message. Disable this under **Settings → General → Turn off Stage Manager while a workspace tiles**.
 
 ## Displays, app rules, and shortcuts
@@ -206,7 +205,7 @@ With a **Separate AeroSpace app**, use its CLI or set `WORKSPACEMENU_EXTERNAL=1 
 
 ## Health
 
-**Settings → Health** checks everything in plain language: Accessibility permission, tiling engine status, config file state, display arrangement, Stage Manager, and built-in mouse side buttons. Only genuine issues are counted and surfaced under **Needs attention** in the panel (expected states, such as having no config file yet, stay informational). Technical values live under **Details**.
+**Settings → Health** checks everything in plain language: Accessibility permission, tiling engine status, config file state, display arrangement, Stage Manager, and built-in mouse side buttons. Only genuine issues are counted and surfaced in the panel's problem row (expected states, such as having no config file yet, stay informational). Technical values live under **Details**.
 
 - **Display arrangement:** AeroSpace hides ordinary desktop windows just outside a bottom corner of their monitor, so each display needs a free bottom-left or bottom-right corner ([upstream guide](https://nikitabobko.github.io/AeroSpace/guide#proper-monitor-arrangement)). If another display blocks both bottom corners, Health names the monitor and the smallest adjustment that frees a corner.
 - **Mouse side buttons:** Shows whether the built-in mouse listener is active, paused, or turned off, with a one-click jump to **Settings → Shortcuts**.
@@ -215,13 +214,13 @@ For a bug report, choose **Settings → Health → Copy diagnostic report**. It 
 
 ## Check for updates
 
-Open **Settings → General → About → Check for updates** or choose **Check for updates…** in the panel or status bar **⋯** menu. **Check for updates automatically** is on by default. It quietly checks [GitHub Releases](https://github.com/cliecy/WorkspaceMenu/releases) at most once every 24 hours, starting about 15 seconds after launch. Disable it in About to check only on demand. Requests include the app version and send no telemetry.
+Open **Settings → General → About → Check for updates** or choose **Check for updates…** in the main window's status bar **⋯** menu. **Check for updates automatically** is on by default. It quietly checks [GitHub Releases](https://github.com/cliecy/WorkspaceMenu/releases) at most once every 24 hours, starting about 15 seconds after launch. Disable it in About to check only on demand. Requests include the app version and send no telemetry.
 
 When a stable update is available, look for the version beside **General** in the sidebar or in either **⋯** menu. **Release notes** opens GitHub. **Download ZIP** opens the universal archive or the release page if the archive is missing. WorkspaceMenu checks that links point to this project’s GitHub releases. You download, verify the SHA-256 checksum and install the update yourself.
 
 ## Quit or uninstall
 
-Click **Quit** in the panel footer, or press **`⌘Q`** in the panel or main window. Built-in tiling stops and all managed windows return into view (Stage Manager is restored if WorkspaceMenu turned it off). With a **Separate AeroSpace app**, AeroSpace keeps running unless you choose **⋯ → Quit AeroSpace…** in the panel and confirm.
+Click **Quit** in the panel, or press **`⌘Q`** in the panel or main window. Built-in tiling stops and all managed windows return into view (Stage Manager is restored if WorkspaceMenu turned it off). With a **Separate AeroSpace app**, AeroSpace keeps running unless you choose **Quit AeroSpace…** in **Settings → General** and confirm.
 
 To uninstall, [undo any optional shortcuts](examples/README.md#undo--恢复) and move `WorkspaceMenu.app` to the Trash. Keep your `aerospace.toml` if you still use standalone AeroSpace.
 

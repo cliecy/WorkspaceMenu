@@ -538,6 +538,60 @@ private func testCaptureAndLayoutFile() async {
     }
 }
 
+/// ⇆: Auto-tile flips the root through the engine's root layout call (which marks the orientation as the
+/// user's, see Vendor/AeroSpace/UPSTREAM.md); Arrange by layout swaps to the layout's other direction and
+/// stores it as the workspace's own choice.
+@MainActor
+private func testFlipOrientation() async {
+    let suite = "WorkspaceMenu.tests.flip.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("flip-\(UUID().uuidString)/layouts.json")
+    let modes = WindowModeController(defaults: defaults, layoutsFile: file)
+    let engine = FakeEngine()
+    modes.engine = engine
+    let bounds = CGRect(x: 0, y: 25, width: 1200, height: 775)
+    let windows = [LayoutWindow(id: 7, frame: CGRect(x: 600, y: 100, width: 300, height: 200), focused: true),
+                   LayoutWindow(id: 8, frame: CGRect(x: 10, y: 100, width: 300, height: 200), focused: false)]
+    engine.spaces["1"] = EngineWorkspace(name: "1", bounds: bounds, gapX: 0, gapY: 0, windows: windows, rootLayout: "h_accordion")
+    engine.spaces["9"] = EngineWorkspace(name: "9", bounds: bounds, gapX: 0, gapY: 0, windows: windows, rootLayout: "h_tiles")
+
+    var outcome = await modes.trigger(.flipOrientation, workspace: "1")
+    checkModes(outcome.ok && engine.spaces["1"]?.rootLayout == "v_accordion", "⇆ flips the root and keeps focus")
+    checkModes(modes.settings.tiling(for: "1") == "v_accordion", "The flipped root is the workspace's chosen layout")
+    checkModes(await modes.rootLayout("1") == "v_accordion", "The panel reads the root layout")
+    outcome = await modes.trigger(.undoLayout, workspace: "1")
+    checkModes(outcome.ok && engine.spaces["1"]?.rootLayout == "h_accordion", "⇆ can be undone")
+
+    // Arrange by layout: workspace 9 uses the default Main and stack; ⇆ stores Main on top for it alone.
+    _ = await modes.trigger(.setMode(.onDemand), workspace: "9")
+    modes.setDefaultLayout("main-left")
+    outcome = await modes.trigger(.flipOrientation, workspace: "9")
+    checkModes(outcome.ok && modes.settings.workspaces["9"]?.layout == "main-top", "⇆ stores Main on top for the workspace")
+    let top = engine.spaces["9"]!.windows.first { $0.id == 7 }!.frame
+    let below = engine.spaces["9"]!.windows.first { $0.id == 8 }!.frame
+    checkModes(top.minY == 25 && top.width == 1200 && below.minY > 25,
+               "Main on top: the focused window across the top, the other below")
+    outcome = await modes.trigger(.flipOrientation, workspace: "9")
+    checkModes(outcome.ok && modes.settings.workspaces["9"]?.layout == "main-left", "⇆ again goes back to Main and stack")
+    modes.setDefaultLayout("columns")
+    checkModes(modes.settings.layout(for: "9") == "main-left", "A changed default does not override the ⇆ choice")
+    // A workspace that follows the screen shows Main on top on a portrait display; ⇆ flips from that.
+    engine.spaces["8"] = EngineWorkspace(name: "8", bounds: CGRect(x: 0, y: 25, width: 800, height: 1200),
+                                         gapX: 0, gapY: 0, windows: windows, rootLayout: "h_tiles")
+    _ = await modes.trigger(.setMode(.onDemand), workspace: "8")
+    modes.setDefaultLayout(LayoutSpec.followScreen)
+    outcome = await modes.trigger(.flipOrientation, workspace: "8")
+    checkModes(outcome.ok && modes.settings.workspaces["8"]?.layout == "main-left",
+               "⇆ on a portrait follow-screen workspace goes from Main on top to Main and stack")
+    modes.setDefaultLayout("columns")
+    _ = await modes.trigger(.applyLayout("grid"), workspace: "9")
+    outcome = await modes.trigger(.flipOrientation, workspace: "9")
+    checkModes(!outcome.ok && modes.settings.layout(for: "9") == "grid", "Grid has no other direction")
+    _ = await modes.trigger(.setMode(.native), workspace: "9")
+    checkModes(await modes.trigger(.flipOrientation, workspace: "9").ok == false, "Manual has no direction")
+}
+
 @MainActor
 func testModes() async {
     testLayoutMath()
@@ -546,6 +600,7 @@ func testModes() async {
     await testController()
     await testControllerRules()
     await testCaptureAndLayoutFile()
+    await testFlipOrientation()
     do {
         testHealthChecks()
         try await testConfigService()
