@@ -6,6 +6,7 @@
 
 ### Unreleased
 
+- **No more crash when closing the app rule form.** Adding, saving or cancelling a rule in Settings → App rules, especially with quick clicks, could make WorkspaceMenu quit unexpectedly. The form now closes safely.
 - **Arrange by layout follows the screen.** The new factory default layout, **Follow screen**, uses Main and stack on landscape displays and the new **Main on top** layout on portrait ones, and switches when a workspace moves to a display of the other shape. Workspaces with a layout of their own keep it. Upgrades keep a default layout you picked; the old factory default, Columns, becomes Follow screen. Pick a fixed default in Settings → Window behaviour.
 - Added maintainer rules for agents in [AGENTS.md](AGENTS.md).
 - **Your split direction stays put.** With `default-root-container-orientation = 'auto'`, a split direction you set yourself (for example with `layout horizontal vertical`) is now kept when a workspace moves between landscape and portrait displays, including after closing the lid, sleep or unplugging a display. Directions that 'auto' picked still follow the display's shape.
@@ -48,6 +49,7 @@
 
 ### 未发布
 
+- **关闭应用规则表单不再崩溃。** 在设置 → 应用规则里添加、保存或取消规则时（尤其是连续快速点击），WorkspaceMenu 可能意外退出。现在表单可以安全关闭。
 - **按布局排列跟随屏幕。** 新的出厂默认布局「跟随屏幕」在横屏上用主窗口与堆叠，在竖屏上用新增的「主窗口在上」，工作区搬到形状不同的屏幕时自动切换。单独选过布局的工作区保持不变。升级时保留你选过的默认布局；旧的出厂默认「等宽分列」改为跟随屏幕。可在设置 → 窗口行为中改选固定的默认布局。
 - 新增面向维护 agent 的规则文档 [AGENTS.md](AGENTS.md)。
 - **手动设定的分割方向不再被翻回去。** 使用 `default-root-container-orientation = 'auto'` 时，你自己设定的分割方向（例如用 `layout horizontal vertical`）在工作区于横屏和竖屏之间移动时会保留，合盖、睡眠唤醒或拔插显示器后也一样。由 auto 自动选定的方向仍随屏幕形状变化。

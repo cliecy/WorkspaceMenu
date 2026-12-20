@@ -21,8 +21,9 @@ struct RulesPage: View, SettingsPageInfo {
                     "窗口打开时从上到下执行规则。匹配的规则会阻止下方规则，除非设置了继续检查。"))
                 .dsCaption().fixedSize(horizontal: false, vertical: true)
             ConfigLockBanner(model: model)
-            if let binding = Binding($form) {
-                RuleFormCard(model: model, form: binding) { form = nil }
+            if let current = form {
+                // Not `Binding($form)`: that force-unwraps, and closing the form crashed the app.
+                RuleFormCard(model: model, form: .unwrapping($form, fallback: current)) { form = nil }
             }
             rulesCard
             if !model.floatedThisSession.isEmpty { suggestedCard }
