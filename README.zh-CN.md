@@ -73,15 +73,7 @@ make install
 
 ### 界面语言
 
-WorkspaceMenu 没有语言设置。**系统设置 → 通用 → 语言与地区 → 首选语言**里排第一的是中文（简体或繁体）时显示中文（都用简体文字），其他语言一律显示英文。只想给 WorkspaceMenu 换语言时，先退出它，在终端里运行下面其中一行，再重新打开：
-
-```sh
-defaults write local.cliecy.WorkspaceMenu AppleLanguages -array en        # 英文
-defaults write local.cliecy.WorkspaceMenu AppleLanguages -array zh-Hans   # 简体中文
-defaults delete local.cliecy.WorkspaceMenu AppleLanguages                 # 恢复跟随系统
-```
-
-WorkspaceMenu 不会出现在**语言与地区 → 应用程序**列表里，所以请用上面的命令。
+在**设置 → 通用 → 语言 · Language**里选择界面语言：**跟随系统**（默认）、**English** 或 **简体中文**。切换立即生效，不用重新打开；每个选项都用它自己的语言写，在哪种界面下都找得到。**跟随系统**时，**系统设置 → 通用 → 语言与地区 → 首选语言**排第一的是中文（简体或繁体，都显示简体文字）就显示中文，否则显示英文。万一打不开设置，也可以在 WorkspaceMenu 启动前运行 `defaults write local.cliecy.WorkspaceMenu workspaceMenu.language zh-Hans`（或 `en`），效果相同。
 
 ## 菜单栏、面板与主窗口
 

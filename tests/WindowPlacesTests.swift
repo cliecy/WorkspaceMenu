@@ -481,23 +481,31 @@ private final class SignalLog: @unchecked Sendable {
 @MainActor
 private func testQuitSignals() {
     // The main thread hangs: the quit it was asked for never happens, and the process still ends in time
+    // The waits poll with generous deadlines and the grace is long compared with them, so a busy CI machine
+    // that delivers the signal late can't make the checks misjudge. Thread.sleep blocks the main thread, like a hang.
+    func wait(_ seconds: TimeInterval, until done: () -> Bool) {
+        let deadline = Date().addingTimeInterval(seconds)
+        while !done() && Date() < deadline { Thread.sleep(forTimeInterval: 0.01) }
+    }
     let hung = SignalLog()
-    let signals = QuitSignals(grace: 0.3, quit: { hung.quit() }, force: { hung.force($0) })
+    let signals = QuitSignals(grace: 3, quit: { hung.quit() }, force: { hung.force($0) })
     signals.install([SIGUSR1])
+    let sent = Date()
     kill(getpid(), SIGUSR1)
-    Thread.sleep(forTimeInterval: 0.15) // blocks the main thread, like a hang
-    checkPlaces(hung.state.quits == 1 && hung.state.forced.isEmpty, "First a normal quit is asked for: \(hung.state)")
-    Thread.sleep(forTimeInterval: 0.4)
+    wait(2) { hung.state.quits == 1 }
+    checkPlaces(hung.state.quits == 1 && (hung.state.forced.isEmpty || Date().timeIntervalSince(sent) >= 3),
+                "First a normal quit is asked for: \(hung.state)")
+    wait(15) { !hung.state.forced.isEmpty }
     checkPlaces(hung.state.forced == [SIGUSR1], "Ended anyway while the main thread was stuck: \(hung.state)")
 
     // A second signal ends it at once
     let twice = SignalLog()
-    let impatient = QuitSignals(grace: 60, quit: { twice.quit() }, force: { twice.force($0) })
+    let impatient = QuitSignals(grace: 600, quit: { twice.quit() }, force: { twice.force($0) })
     impatient.install([SIGUSR2])
     kill(getpid(), SIGUSR2)
-    Thread.sleep(forTimeInterval: 0.15)
+    wait(10) { twice.state.quits == 1 }
     kill(getpid(), SIGUSR2)
-    Thread.sleep(forTimeInterval: 0.15)
+    wait(10) { !twice.state.forced.isEmpty }
     checkPlaces(twice.state.quits == 1 && twice.state.forced == [SIGUSR2], "Second signal ends it: \(twice.state)")
     signal(SIGUSR1, SIG_DFL)
     signal(SIGUSR2, SIG_DFL)

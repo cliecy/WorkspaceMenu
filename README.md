@@ -73,15 +73,7 @@ Optional next steps once you are running:
 
 ### Language
 
-WorkspaceMenu has no language setting. It shows Simplified or Traditional Chinese text (both use the Simplified Chinese wording) when the first language in **System Settings → General → Language & Region → Preferred Languages** is Chinese, and English for every other language. To use another language for WorkspaceMenu alone, quit it, run one of these in Terminal and open it again:
-
-```sh
-defaults write local.cliecy.WorkspaceMenu AppleLanguages -array en        # English
-defaults write local.cliecy.WorkspaceMenu AppleLanguages -array zh-Hans   # Simplified Chinese
-defaults delete local.cliecy.WorkspaceMenu AppleLanguages                 # follow the system again
-```
-
-WorkspaceMenu is not listed under **Language & Region → Applications**, so use the commands above instead.
+Choose the interface language under **Settings → General → Language · 语言**: **Follow system** (the default), **English** or **简体中文**. It switches at once, without a relaunch, and the choices are written in their own language so you can find yours in either interface. **Follow system** shows Chinese when the first language in **System Settings → General → Language & Region → Preferred Languages** is Chinese (Simplified or Traditional; both get the Simplified text) and English otherwise. If you can't reach Settings, `defaults write local.cliecy.WorkspaceMenu workspaceMenu.language en` (or `zh-Hans`) sets the same option before WorkspaceMenu starts.
 
 ## Menu bar, panel, and main window
 
