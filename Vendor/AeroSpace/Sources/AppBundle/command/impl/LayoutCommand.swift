@@ -35,7 +35,9 @@ struct LayoutCommand: Command {
             }
             if !requested.contains(.floating), !requested.contains(.tiling), let handler = workspaceMenuActionHandler {
                 let hasTiles = requested.contains(.tiles) || requested.contains(.h_tiles) || requested.contains(.v_tiles)
-                let action = hasTiles ? "next" : "prev"
+                // `layout horizontal vertical` (⌥\) flips the direction here too, like it does in Auto-tile.
+                let flips = !hasTiles && (requested.contains(.horizontal) || requested.contains(.vertical))
+                let action = hasTiles ? "next" : flips ? "flip" : "prev"
                 let result = await handler("arrange", action, target.workspace.name)
                 return result.ok ? .succ : .fail(io.err(result.message))
             }

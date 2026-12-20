@@ -54,18 +54,19 @@ In the **menu bar**, displays appear in physical left-to-right desk order, each 
 - **Faint number** — Empty workspace (shown only if **Show empty workspaces** is enabled under **Settings → Menu bar**).
 - **Badge on the logo** — Paused (⏸), connecting (…) or something needs you (!).
 
-The strip shows numbers only, all the same width, so it doesn't grow or shrink as windows open. How to interact with it:
+Each workspace with windows also shows up to two app icons, then "+n" (Settings → Menu bar: off, 1, 2 or 3). How to interact with it:
 
-- **Click a workspace number** to switch.
+- **Click a workspace** to switch.
 - **Click the logo or right-click the strip** to open the panel.
 - **Hold `⌘` and drag** to reposition WorkspaceMenu in your menu bar (for tips on keeping it next to the clock on macOS 27, see [docs/position.md](position.md)).
-- If it doesn't fit (for example next to a MacBook notch), each display shows its current number plus a dot for every other workspace with windows. Hover for full names.
+- If it doesn't fit (for example next to a MacBook notch), it shows numbers only, and if that still doesn't fit, each display shows its current number plus a dot for every other workspace with windows. Hover for full names.
 
-Inside the **Panel** (no menus, no scrolling):
+Inside the **Panel** (no menus):
 
 - A row at the top appears **only when something needs you**: permission, engine, paused (with **Resume**), a Health issue, or an available update.
-- **Click a workspace tile** (it shows up to three app icons), or use the keyboard (arrow keys, `Return`, digits `1–9`/`0`, or the first letter of a workspace name).
-- **⇆** next to the current display flips the focused workspace between side by side and stacked, like `⌥\`.
+- An **overview** of your displays where they really are. **Click a workspace to look** at it (focus and the pointer stay put); **Go to N**, `Return` or clicking one of its windows switches. Arrow keys, digits `1–9`/`0` or a first letter pick.
+- Below it, the selected workspace: **Auto-tile / Arrange by layout / Manual** in one click, layout thumbnails, **⇆** side by side ⇄ stacked (like `⌥\`), and its windows with **Float** and **Always here**.
+- **Drag a workspace onto another display** to keep it there; **drag an app icon onto another workspace** to move that window.
 - **Pause tiling**, **Settings** and **Quit** sit at the bottom.
 
 ### 2. Main window (overview & all settings)
@@ -201,7 +202,8 @@ With built-in tiling and no user config, the [starter template](../WorkspaceMenu
 | `⌥⇧H` / `⌥⇧J` / `⌥⇧K` / `⌥⇧L` | Move left / down / up / right (drag in Manual) |
 | `⌥Tab` | Back to previous workspace |
 | `⌥F` / `⌥T` | Maximize or restore / toggle floating or inclusion in layouts outside Manual |
-| `⌥/` / `⌥\` | Cycle tiling style / direction, or next / previous layout in Arrange by layout |
+| `⌥/` / `⌥\` | Cycle tiling style, or next layout in Arrange by layout / flip the direction (side by side ⇄ stacked) in every mode |
+| `⌥⇧/` | Previous layout in Arrange by layout |
 | `⌥-` / `⌥=` | Shrink / grow the focused window |
 | `⌥⇧;` | Enter service mode. `Esc` reloads, `R` flattens the tree, `F` toggles floating. Each returns to main mode. |
 
@@ -212,7 +214,7 @@ Open **Settings → Shortcuts**:
 1. **Workspaces.** The starter template already assigns `⌥1–9`. **Fill ⌥1–⌥9** only fills gaps and is disabled when no eligible keys are free. You can also record a shortcut for an unbound action.
    - Bindings already defined in your `aerospace.toml` show inline as **From config file** and always keep priority; if you try to record a key used by your config, WorkspaceMenu names the exact config binding.
 2. **Quick arrange, window behaviour, and Panel (single shortcut set, config first):**
-   - **Existing `aerospace.toml` keys are reused directly — never duplicated:** `⌥/` (`layout tiles accordion`) switches to the next layout, `⌥\` (`layout horizontal vertical`) switches to the previous layout, `⌥T` (`layout floating tiling`) excludes/includes the focused window, `⌥F` maximizes & restores without auto-snap pull-back, `⌥H/J/K/L` focuses in 2D space, `⌥⇧H/J/K/L` moves or swaps layout slots (undoable), and `⌥-`/`⌥=` resizes directly.
+   - **Existing `aerospace.toml` keys are reused directly — never duplicated:** `⌥/` (`layout tiles accordion`) switches to the next layout, `⌥\` (`layout horizontal vertical`) flips the direction (*Columns* ⇄ *Rows*, *Main and stack* ⇄ *Main on top*), `⌥⇧/` (`arrange prev` in the starter config) switches to the previous layout, `⌥T` (`layout floating tiling`) excludes/includes the focused window, `⌥F` maximizes & restores without auto-snap pull-back, `⌥H/J/K/L` focuses in 2D space, `⌥⇧H/J/K/L` moves or swaps layout slots (undoable), and `⌥-`/`⌥=` resizes directly.
    - **Defaults only for actions your config doesn't already cover:**
      - `⌃⌥M` — Switch between Auto-tile and Arrange by layout
      - `⌃⌥\` — Arrange now *(skipped if main mode already binds `flatten-workspace-tree` / `balance-sizes`)*

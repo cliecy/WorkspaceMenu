@@ -13,7 +13,17 @@ struct Workspace: Equatable, Sendable {
     let display: String
     var apps: [String] = []
     var pids: [Int32] = []
+    /// Every window, for the Panel's window list. Titles stay in memory only.
+    var windows: [WindowEntry] = []
     var target: SwitchTarget { .workspace(name) }
+
+    struct WindowEntry: Equatable, Sendable, Identifiable {
+        let id: UInt64
+        let app: String
+        let pid: Int32
+        var bundleId: String?
+        var title: String = ""
+    }
 
     private struct Row: Decodable {
         let screen: Int
@@ -36,12 +46,16 @@ struct Workspace: Equatable, Sendable {
         let app: String
         let pid: Int32
         let id: UInt64?
+        let bundleId: String?
+        let title: String?
 
         enum CodingKeys: String, CodingKey {
             case workspace
             case app = "app-name"
             case pid = "app-pid"
             case id = "window-id"
+            case bundleId = "app-bundle-id"
+            case title = "window-title"
         }
     }
 
@@ -57,7 +71,12 @@ struct Workspace: Equatable, Sendable {
                 screen: row.screen, name: row.name, visible: row.visible,
                 focus: row.focus, display: row.display)
             var seen = Set<String>()
-            for window in grouped[row.name, default: []] where seen.insert(window.app).inserted {
+            for window in grouped[row.name, default: []] {
+                if let id = window.id {
+                    space.windows.append(WindowEntry(id: id, app: window.app, pid: window.pid, bundleId: window.bundleId.flatMap { $0.isEmpty ? nil : $0 },
+                                                     title: window.title ?? ""))
+                }
+                guard seen.insert(window.app).inserted else { continue }
                 space.apps.append(window.app)
                 space.pids.append(window.pid)
             }
@@ -185,7 +204,7 @@ enum AeroSpace {
         let fields =
             "%{monitor-appkit-nsscreen-screens-id} %{workspace} %{workspace-is-visible} "
             + "%{workspace-is-focused} %{monitor-name}"
-        let apps = "%{workspace} %{app-name} %{app-pid}" + (excluding.isEmpty ? "" : " %{window-id}")
+        let apps = "%{workspace} %{app-name} %{app-pid} %{window-id} %{app-bundle-id} %{window-title}"
         guard let workspaces = run(cli, ["list-workspaces", "--all", "--json", "--format", fields]),
             let windows = run(cli, ["list-windows", "--all", "--json", "--format", apps])
         else { return nil }
@@ -925,6 +944,51 @@ final class MenuController: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Shows a workspace on its own display and leaves focus and the pointer where they are. A workspace on the
+    /// focused display cannot be shown without hiding the focused one, which would be a switch, so nothing
+    /// happens and the Panel only selects it (Go switches). The separate AeroSpace app has no way to do this
+    /// either: the Panel only shows the workspace's details there.
+    private func look(_ name: String) {
+        guard ready, model.integrated else { return }
+        #if INTEGRATED
+        Task { @MainActor [weak self] in
+            let outcome = await EmbeddedShow.show(name)
+            guard let self else { return }
+            switch outcome {
+            case .shown, .alreadyVisible: self.refresh()
+            // Showing it would mean switching, and a click in the overview never moves focus: the Panel
+            // only selects it and offers Go.
+            case .focusedDisplay: break
+            case .notAllowed: self.feedback.post(L.cannotShowThere(name), kind: .warning)
+            case .paused: break
+            }
+        }
+        #endif
+    }
+
+    /// Floats or tiles one window from the Panel's window list. Auto-tile toggles it in place by id. Arrange by
+    /// layout keeps its "left out" state per focused window, so the window is focused first.
+    private func toggleFloating(_ id: UInt64, workspace: String) {
+        switch model.mode(of: workspace) {
+        case .onDemand?:
+            command(["focus", "--window-id", String(id)]) { [weak self] result in
+                guard let self else { return }
+                guard result != nil else {
+                    self.feedback.post(L.windowGone, kind: .warning)
+                    return
+                }
+                self.model.perform(.windowMode(.toggleFloating, workspace: workspace))
+            }
+        default:
+            command(["layout", "floating", "tiling", "--window-id", String(id)]) { [weak self] result in
+                guard let self else { return }
+                if result == nil { self.feedback.post(L.windowGone, kind: .warning) }
+                else { self.feedback.post(L.toggledFloating, symbol: "macwindow.on.rectangle", kind: .success) }
+                self.refresh()
+            }
+        }
+    }
+
     private func moveWindow(to name: String) {
         command(["move-node-to-workspace", "--", name]) { [weak self] result in
             guard let self else { return }
@@ -1010,6 +1074,26 @@ final class MenuController: NSObject, NSApplicationDelegate {
             }
         case .select(let name):
             go(name)
+        case .look(let name):
+            look(name)
+        case .focusWindow(let id):
+            command(["focus", "--window-id", String(id)]) { [weak self] result in
+                if result == nil { self?.feedback.post(L.windowGone, kind: .warning) }
+                self?.refresh()
+            }
+        case .moveWindowById(let id, let name):
+            command(["move-node-to-workspace", "--window-id", String(id), "--", name]) { [weak self] result in
+                guard let self else { return }
+                if result == nil {
+                    self.feedback.post(tr("Couldn't move the window to workspace \(name)", "无法把窗口移到工作区 \(name)"),
+                                       kind: .error)
+                } else {
+                    self.feedback.post(L.movedWindow(name), symbol: "macwindow", kind: .success)
+                }
+                self.refresh()
+            }
+        case .toggleWindowFloating(let id, let workspace):
+            toggleFloating(id, workspace: workspace)
         case .moveWindow(let name):
             moveWindow(to: name)
         case .togglePause:

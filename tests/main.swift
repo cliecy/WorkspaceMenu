@@ -42,7 +42,13 @@ private func mockCLI(_ args: [String]) throws {
             ["workspace": "10", "app-name": "Notes", "app-pid": 1004],
             ["workspace": "7", "app-name": "Notes", "app-pid": 1004],
             ["workspace": "NULL-WORKSPACE", "app-name": "Ignored", "app-pid": 1005],
-        ]
+        ].enumerated().map { index, row in
+            var row = row
+            row["window-id"] = 500 + index
+            row["app-bundle-id"] = index == 2 ? "" : "test.app.\(row["app-pid"] ?? 0)"
+            row["window-title"] = "Window \(index)"
+            return row
+        }
     default:
         exit(2)
     }
@@ -78,6 +84,10 @@ private func testParsing(_ spaces: [Workspace]) throws {
     check(spaces.filter(\.visible).map(\.name) == ["S", "5", "8"], "Keep one visible workspace per screen")
     check(spaces.filter(\.focus).map(\.name) == ["5"], "Preserve global focus separately")
     check(spaces[0].display == "Display | 1", "Preserve monitor names")
+    check(spaces[0].windows.map(\.id) == [500, 501, 502], "Keep every window of a workspace for the Panel")
+    check(spaces[0].windows.map(\.title) == ["Window 0", "Window 1", "Window 2"], "Keep window titles in memory")
+    check(spaces[0].windows[0].bundleId == "test.app.1001", "Keep the bundle id for rules")
+    check(spaces[0].windows[2].bundleId == nil, "Read an empty bundle id as none")
     check(spaces[0].apps == ["Text|Edit", "新規\n\"Test\""], "Group app names and preserve special characters")
     check(spaces[0].pids == [1001, 1003], "Keep the first PID for each app")
     check(spaces[1].apps == ["Notes"] && spaces[2].apps == ["Notes"], "Group apps per workspace")
@@ -159,11 +169,43 @@ private func testStrip(_ spaces: [Workspace]) {
           "Empty workspaces hide, but focused and shown ones stay")
     check(full.contains("chat-room-long") && L.stripName("chat-room-long") == "ch", "Names shorten to 2 characters")
 
+    // App icons: two per workspace by default, then +n; none in the numbers-only form.
+    check(model.stripIcons == 2 && content.icons == 2, "Two app icons per workspace by default")
+    let chat = content.groups[0].spaces.first { $0.name == "chat-room-long" }
+    check(chat?.iconPids == [2001, 2002] && chat?.moreApps == 3, "Two icons, then +3 for the other apps")
+    let one = content.groups[0].spaces.first { $0.name == "1" }
+    check(one?.iconPids == [1001, 1003] && one?.moreApps == 0, "Icons are per app, not per window")
+    check(content.groups[1].spaces.first { $0.name == "5" }?.iconPids == [], "An empty workspace has no icons")
+    let chatSpace = chat ?? StripContent.Space(name: "", state: .empty)
+    check(MenuBarStrip.pillWidth(chatSpace, form: .numbers) == MenuBarStrip.pillWidth, "Numbers only: fixed width")
+    check(MenuBarStrip.pillWidth(chatSpace, form: .full) > MenuBarStrip.pillWidth + 2 * MenuBarStrip.iconSize - 2,
+          "Icons widen the workspace")
+    model.setStripIcons(0)
+    let bare = MenuBarStrip.content(model)
+    check(bare.groups.flatMap(\.spaces).allSatisfy { $0.iconPids.isEmpty && $0.moreApps == 0 },
+          "Icons off draws numbers only")
+    check(MenuBarStrip.measure(bare, form: .full) == MenuBarStrip.measure(bare, form: .numbers),
+          "With icons off the full form is the numbers form")
+    model.setStripIcons(3)
+    check(MenuBarStrip.content(model).groups[0].spaces.first { $0.name == "chat-room-long" }?.iconPids.count == 3,
+          "Up to three icons when chosen")
+    model.setStripIcons(2)
+
     let measure = { MenuBarStrip.measure(content, form: $0) }
+    check(measure(.full) > measure(.numbers) && measure(.numbers) > measure(.compact), "Each form is narrower")
     check(MenuBarStrip.form(budget: measure(.full), current: .full, measure: measure) == .full, "Everything fits")
-    check(MenuBarStrip.form(budget: measure(.full) - 1, current: .full, measure: measure) == .compact, "Compact when it does not fit")
-    check(MenuBarStrip.form(budget: measure(.full) + 10, current: .compact, measure: measure) == .compact, "Hysteresis keeps compact")
-    check(MenuBarStrip.form(budget: measure(.full) + 24, current: .compact, measure: measure) == .full, "Back with 24 pt to spare")
+    check(MenuBarStrip.form(budget: measure(.full) - 1, current: .full, measure: measure) == .numbers,
+          "Numbers only when icons do not fit")
+    check(MenuBarStrip.form(budget: measure(.numbers) - 1, current: .full, measure: measure) == .compact,
+          "Compact when numbers do not fit")
+    check(MenuBarStrip.form(budget: measure(.full) + 10, current: .numbers, measure: measure) == .numbers,
+          "Hysteresis keeps numbers only")
+    check(MenuBarStrip.form(budget: measure(.full) + 24, current: .numbers, measure: measure) == .full,
+          "Icons come back with 24 pt to spare")
+    check(MenuBarStrip.form(budget: measure(.numbers) + 10, current: .compact, measure: measure) == .compact,
+          "Hysteresis keeps compact")
+    check(MenuBarStrip.form(budget: measure(.numbers) + 24, current: .compact, measure: measure) == .numbers,
+          "Back to numbers with 24 pt to spare")
 
     let dots = MenuBarStrip.layout(content, form: .compact).compactMap { item -> Int? in
         if case .dots(let n) = item.kind { return n }

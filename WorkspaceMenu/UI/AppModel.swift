@@ -91,6 +91,10 @@ enum AppAction {
     case switchTo(SwitchTarget), exitFullscreen(UInt64)
     case exitAllFullscreen(targetWorkspace: String)
     case select(String), moveWindow(to: String), togglePause, reload, reconnect, quit, quitAeroSpace, relaunch
+    /// Shows a workspace on its own display without moving focus (the Panel's "look, don't go").
+    case look(String)
+    /// Window-list actions in the Panel, by window id.
+    case focusWindow(UInt64), moveWindowById(UInt64, to: String), toggleWindowFloating(UInt64, workspace: String)
     case openConfigFile, revealConfigFile, createConfigFile, openAccessibilitySettings, openDisplaysSettings, launchAeroSpace
     case setEngine(EngineMode)
     case windowMode(ModeAction, workspace: String?), setDefaultMode(WindowMode)
@@ -130,6 +134,9 @@ final class AppModel: ObservableObject {
 
     static let showEmptyKey = "workspaceMenu.strip.showEmpty"
     static let currentOnlyKey = "workspaceMenu.strip.currentOnly"
+    static let stripIconsKey = "workspaceMenu.strip.icons"
+    /// App icons per workspace in the Strip: 0 (numbers only) to 3.
+    static let stripIconChoices = [0, 1, 2, 3]
     static let mouseSideButtonsKey = "workspaceMenu.mouseSideButtons"
     /// The Custom choice for each mouse button, kept while a preset is selected.
     static let mouseButtonsKey = "workspaceMenu.mouseButtons"
@@ -176,6 +183,8 @@ final class AppModel: ObservableObject {
     @Published var showEmpty: Bool { didSet { defaults.set(showEmpty, forKey: Self.showEmptyKey) } }
     /// The Strip shows only each display's current workspace.
     @Published var currentOnly: Bool { didSet { defaults.set(currentOnly, forKey: Self.currentOnlyKey) } }
+    /// App icons next to each number in the Strip, 0 to 3. Default 2.
+    @Published var stripIcons: Int { didSet { defaults.set(stripIcons, forKey: Self.stripIconsKey) } }
     @Published var mouseSideButtons: MouseSideButtonsMode {
         didSet { defaults.set(mouseSideButtons.rawValue, forKey: Self.mouseSideButtonsKey) }
     }
@@ -237,6 +246,7 @@ final class AppModel: ObservableObject {
         // The old density, width, mode tag and number click preferences are ignored.
         showEmpty = defaults.object(forKey: Self.showEmptyKey) as? Bool ?? false
         currentOnly = defaults.object(forKey: Self.currentOnlyKey) as? Bool ?? false
+        stripIcons = min(3, max(0, defaults.object(forKey: Self.stripIconsKey) as? Int ?? 2))
         mouseSideButtons = defaults.string(forKey: Self.mouseSideButtonsKey)
             .flatMap(MouseSideButtonsMode.init(rawValue:)) ?? .workspaces
         customMouseButtons = defaults.data(forKey: Self.mouseButtonsKey)
@@ -779,6 +789,39 @@ final class AppModel: ObservableObject {
         assign(request.workspace, patterns: Self.pinResult(option, current: request.current, target: request.target.patterns))
     }
 
+    /// A workspace dropped on a display in the Panel: that display goes first and the others stay as fallbacks.
+    /// It asks first, with the same inline question, only when a current entry points to a display that is not
+    /// connected, since the user may not remember it is there.
+    func requestPanelPin(_ workspace: String, _ display: DisplayInfo) {
+        let current = pinnedPatterns(workspace)
+        let target = [display.pattern]
+        if current.first == display.pattern {
+            feedback.post(L.alreadyKeptThere, symbol: "lock", kind: .info)
+            return
+        }
+        let screens = screens()
+        let result = Self.pinResult(.makeFirst, current: current, target: target)
+        if current.contains(where: { !Self.isConnected($0, screens) }) {
+            pinRequest = PinRequest(workspace: workspace, target: display.choice, current: current,
+                                    options: [.makeFirst, .only], defaultIndex: 0, origin: .panel)
+            return
+        }
+        pinRequest = nil
+        assign(workspace, patterns: result)
+    }
+
+    /// "Put it here from now on": an app rule that moves this app's new windows to the workspace.
+    func ruleForWindow(_ window: Workspace.WindowEntry, workspace: String) {
+        guard let bundleId = window.bundleId, !bundleId.isEmpty else {
+            feedback.post(L.noBundleForRule(window.app), kind: .warning)
+            return
+        }
+        var rule = WindowRule()
+        rule.appId = bundleId
+        rule.action = .workspace(workspace)
+        addRule(rule, applyNow: false)
+    }
+
     /// Cancels a pending pin request that started on the given surface, when that surface closes.
     func cancelPin(from origin: PinOrigin) {
         if pinRequest?.origin == origin { pinRequest = nil }
@@ -1130,6 +1173,11 @@ final class AppModel: ObservableObject {
 
     func setCurrentOnly(_ value: Bool) {
         setPreference(\.currentOnly, value, L.settingNow(L.currentWorkspaceOnly, L.onOff(value)))
+    }
+
+    func setStripIcons(_ value: Int) {
+        let value = min(3, max(0, value))
+        setPreference(\.stripIcons, value, L.settingNow(L.stripIconsTitle, L.stripIconsValue(value)))
     }
 
     func setMouseSideButtons(_ value: MouseSideButtonsMode) {

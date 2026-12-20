@@ -204,6 +204,12 @@ private func testModelEdits() async throws {
     model.setCurrentOnly(true)
     checkFoundation(defaults.bool(forKey: AppModel.showEmptyKey) && defaults.bool(forKey: AppModel.currentOnlyKey),
                     "Preferences are stored")
+    checkFoundation(model.stripIcons == 2, "Two app icons per workspace by default")
+    model.setStripIcons(9)
+    checkFoundation(model.stripIcons == 3 && defaults.integer(forKey: AppModel.stripIconsKey) == 3,
+                    "The icon count is clamped to 3 and stored")
+    model.setStripIcons(0)
+    checkFoundation(defaults.object(forKey: AppModel.stripIconsKey) as? Int == 0, "Icons off is stored as 0")
     // The removed menu bar preferences are ignored, not migrated.
     let oldSuite = "FoundationTests.old.\(UUID().uuidString)"
     let old = UserDefaults(suiteName: oldSuite)!
@@ -257,6 +263,41 @@ private func testModelEdits() async throws {
     model.requestPin("chat", dell)
     model.resolvePin(nil)
     checkFoundation(model.pinRequest == nil && model.pinnedPatterns("chat") == ["LG ULTRAFINE"], "Cancel writes nothing")
+
+    // A workspace dropped on a display in the Panel: that display first, the others stay as fallbacks. It asks
+    // only when a current entry is not connected.
+    model.requestPanelPin("chat", displays[1])
+    guard let panelRequest = model.pinRequest else { return checkFoundation(false, "Ask when a pin is unplugged") }
+    checkFoundation(panelRequest.options == [.makeFirst, .only] && panelRequest.defaultIndex == 0
+                    && panelRequest.origin == .panel, "The Panel asks with Make first as the default")
+    model.resolvePin(.makeFirst)
+    checkFoundation(model.pinnedPatterns("chat") == [displays[1].pattern, "LG ULTRAFINE"], "Make first keeps LG as a fallback")
+    await settle()
+    feedback.performUndo()
+    await settle()
+    model.requestPanelPin("web", displays[0])
+    checkFoundation(model.pinRequest == nil && model.pinnedPatterns("web") == [displays[0].pattern],
+                    "A first Panel drop applies at once")
+    await settle()
+    model.requestPanelPin("web", displays[1])
+    checkFoundation(model.pinRequest == nil && model.pinnedPatterns("web") == [displays[1].pattern, displays[0].pattern],
+                    "With every display connected the drop applies at once, the old display as a fallback")
+    await settle()
+    model.requestPanelPin("web", displays[1])
+    checkFoundation(feedback.current?.text == L.alreadyKeptThere, "Dropping on the first display changes nothing")
+
+    // "Always put it here": an app rule for the window's app.
+    let window = Workspace.WindowEntry(id: 9, app: "Safari", pid: 1, bundleId: "com.apple.Safari", title: "Main")
+    model.ruleForWindow(window, workspace: "web")
+    checkFoundation(config.config.rules.first?.appId == "com.apple.Safari" && config.config.rules.first?.action == .workspace("web"),
+                    "A rule moves the app's new windows to the workspace")
+    await settle()
+    feedback.performUndo()
+    await settle()
+    checkFoundation(config.config.rules.isEmpty, "Undo removes the window rule")
+    model.ruleForWindow(Workspace.WindowEntry(id: 10, app: "Helper", pid: 2), workspace: "web")
+    checkFoundation(config.config.rules.isEmpty && feedback.current?.text == L.noBundleForRule("Helper"),
+                    "No rule without a bundle id")
 
     // Rules go first, apply to matching open windows, and Undo removes them.
     model.addRule(.make(.float, appId: "com.apple.Safari", title: "Picture in Picture"), applyNow: true)

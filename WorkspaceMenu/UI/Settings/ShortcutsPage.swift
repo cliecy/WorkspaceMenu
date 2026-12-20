@@ -315,8 +315,17 @@ struct ShortcutsPage: View, SettingsPageInfo {
                 id: "prev-layout",
                 action: tr("Previous layout", "上一个布局"),
                 keys: ConfigActionMap.effectiveKeys(for: .previousLayout, appShortcuts: appShortcuts, configBindings: bindings),
-                automatic: tr("Switch horizontal / vertical", "切换水平 / 垂直方向"),
+                automatic: tr("Previous tiling shape", "切换到上一个平铺形状"),
                 onDemand: tr("Previous arrangement layout", "切换到上一个预设布局"),
+                native: tr("No auto-layout", "不参与自动排列")
+            ),
+            ModeAdaptationRow(
+                id: "flip",
+                action: ModeAction.flipOrientation.title,
+                keys: ConfigActionMap.effectiveKeys(for: .flipOrientation, appShortcuts: appShortcuts, configBindings: bindings),
+                automatic: tr("Switch horizontal / vertical", "切换水平 / 垂直方向"),
+                onDemand: tr("Swap to the other direction (Columns ⇄ Rows, Main and stack ⇄ Main on top)",
+                             "换成另一个方向（左右分栏 ⇄ 上下分栏，主窗口在左 ⇄ 在上）"),
                 native: tr("No auto-layout", "不参与自动排列")
             ),
             ModeAdaptationRow(

@@ -244,7 +244,7 @@ No other hues, gradients or per-display tints. App icons are the only full-colou
 - Spacing: 2/4/6/8/12/16/24. gutter = 6.
 - Radii: card 10, control 8, pill 6, keyCap 4.
 - Heights: windowHeader 36, row 32, pill 26, statusBar 24, cardHeader 24, segmented 26, panelRow 32.
-- Widths: sidebar 220, inspector 300, panel 320.
+- Widths: sidebar 220, inspector 300, panel 400.
 - Window: default 980×640, minimum 760×500.
 - Icons: SF Symbols at 13 in rows and 11 in captions, hierarchical style, textMuted unless selected.
 
@@ -309,12 +309,12 @@ The menu bar budget in AGENTS.md limits what the Strip and the Panel may hold.
 
 3.1 STRIP (UI/MenuBarStrip.swift, `struct MenuBarStrip`)
 API:
-- `init(content:, appearance:, form: StripForm)`; `static func content(_ model:) -> StripContent`
+- `init(content:, appearance:, form: StripForm, icons: [Int32: NSImage])`; `static func content(_ model:) -> StripContent`
 - Properties: `image`, `targets: [(NSRect, StripTarget)]`, `tooltips`, `accessibilityItems`, `width`, `form`
 - `static func measure(_ content:, form:) -> CGFloat`
 - `static func budget(for screen: NSScreen?) -> CGFloat`
 - `static func form(budget:, current:, measure:) -> StripForm`
-- `enum StripForm { case full, compact }`, `enum StripTarget: Equatable { case workspace(String), panel }`
+- `enum StripForm: CaseIterable { case full, numbers, compact }`, `enum StripTarget: Equatable { case workspace(String), panel }`
 
 Contents, left to right:
 1. Logo: paperplane.fill at 13 pt in a fixed 26 pt zone, with a badge in its top-right corner. The zone never changes width.
@@ -329,17 +329,18 @@ Contents, left to right:
      - shown: 1 px stroke
      - occupied: plain
      - empty: hidden unless showEmpty is on, then drawn at 45%.
-   - No app icons and no behaviour tag. App icons are in the Panel.
+   - App icons (full form only): after the number, up to model.stripIcons (0–3, default 2, Settings → Menu bar) distinct apps by pid at 15 pt, overlapping 2 pt, then "+n" in 11 pt medium at 70% for the rest. Focused: the number stays knocked out and the whole unit gets a 16% background; shown: the stroke goes around the whole unit. No behaviour tag.
    - Groups are separated by a 1×12 divider at 25% with 6 pt of space on each side.
    - currentOnly: each display shows only its focused or shown workspace.
 
 Fit:
 - budget = min(460, notch), where notch = screen.auxiliaryTopRightArea.map { $0.width − 160 } ?? .infinity. There is no width setting.
-- The width only depends on how many numbers show, so it changes only when a workspace gains its first window or loses its last one.
-- Two forms:
-  - full: as configured
+- The width depends only on which workspaces show and, in the full form, how many apps each has up to the icon cap. Window counts and titles never change it.
+- Three forms, widest first:
+  - full: as configured, with icons
+  - numbers: the same workspaces, numbers only (the full form when icons are off)
   - compact: each display shows its focused or shown number plus one 4 pt dot per other occupied workspace (at most 5). The dots target .panel and their tooltip lists the names.
-- form() returns full when measure(full) ≤ budget; coming back from compact it needs 24 pt to spare.
+- form() returns the widest form that fits; a form wider than the current one needs 24 pt to spare.
 - On applicationDidChangeScreenParameters, run one occlusion check after 0.5 s. If occlusionState lacks .visible, hold compact for that screen configuration.
 
 Tooltips:
@@ -364,10 +365,10 @@ The debug status file is written only when "workspaceMenu.debugStatusFile" is tr
 Window:
 - NSPanel subclass, styleMask [.borderless,.nonactivatingPanel], canBecomeKey, level .popUpMenu, collectionBehavior [.canJoinAllSpaces,.fullScreenAuxiliary,.transient].
 - Radius 10, 1 px hairline, .popover material (`raised` under Reduce Transparency).
-- Width 320. Height fits the content. No ScrollView and no Menu anywhere in it.
+- Width 400. Height fits the content. No Menu anywhere in it.
 - Placed 4 pt below the status button, right-aligned to it, clamped to the screen.
 - API: show(relativeTo:), hide(), toggle(relativeTo:), isVisible, onVisibilityChange.
-- Closes on Esc, a mouse-down outside (global and local monitors), and the ⌘, action. Stays open after a switch made from inside it.
+- Closes on Esc, a mouse-down outside (global and local monitors), the ⌘, action, Go (.select) and going to a window (.focusWindow). Stays open after a look, a mode or layout change, a move or a pin.
 - On show:
   - capture model.frontmostApp
   - Task { await model.refreshFocusedWindowState() } (also reads model.focusedRootLayout)
@@ -383,12 +384,22 @@ A. PROBLEM ROW (`PanelProblem.of(model)`, only when something needs the user; on
 
 B. MACOS FULLSCREEN (only when native fullscreen windows exist): FullscreenEscapeBar. Several destinations are buttons, never a menu.
 
-C. WORKSPACES (one block per connected display, in physical order)
-- Header: glyph and name. On the display of the focused workspace, the trailing DirectionToggle.
-- Tiles in a wrapping row: 56×46 (34 wide when empty, dashed), name (L.stripName), a dot when shown on another display, and up to 3 app icons at 14 pt. Focused is filled with primary.
-- Not-connected note: the §1 first-choice sentence.
-- Click or Return: .select(name).
-- Keyboard: arrows move, Return switches, digits 1–9 and 0 jump, a letter jumps to the first name starting with it. The highlight is a 2 pt info ring.
+C. OVERVIEW (`Overview`)
+- Every connected display drawn where it really is: DisplayInfo.frame scaled to the Panel's inner width (Overview.boxes). When a box is too short for its chips, every box grows taller by the same factor. Displays without a frame stack below.
+- Box: glyph, name, "· main"; chips in a grid whose column count follows the box width (chip min 78 pt).
+- Chip (26 pt): L.stripName, up to 2 app icons at 14 pt, "+n", and a mode letter (A/L/M, 自/布/手), filled in DS.info when the workspace's stored mode differs from the default. Focused is filled with primary, shown on another display has a muted ring, selected a 2 pt info ring.
+- Click a chip: PanelState.selected = name and .look(name). Look calls the engine bridge workspaceMenuShowWorkspace, which shows the workspace on its own monitor with Monitor.setVisibleWorkspace and never moves focus, so no on-focus-changed or on-focused-monitor-changed callback runs. On the focused monitor it only selects (showing it there would mean switching), and the caption points to Go; when the display assignment forbids that monitor it says so. With the separate AeroSpace app it only selects.
+- Drag a chip (its name as text) onto a display box: AppModel.requestPanelPin, which puts that display first and keeps the others as fallbacks; it asks with PinChoiceView (Make first / Only) under the overview only when a current entry is not connected.
+- Drag an app icon (text "window:<id>", PanelDrag) onto a chip: .moveWindowById.
+- Not-connected note: the §1 first-choice sentence. One caption line explains click, drag icon and drag workspace.
+- Keyboard: arrows pick and look, digits 1–9 and 0 or a letter pick, Return goes (.select).
+
+D. SELECTED WORKSPACE (`WorkspaceDetail`; PanelState.selected, else the focused workspace; reset on every showing)
+- Header: "Workspace N · display", a caption (current / showing without moving focus / not showing) and "Go to N" (.select) unless focused.
+- Integrated only: DSSegmented Auto-tile / Arrange by layout / Manual (InspectorView.setMode), the follow line with Use default, and "Make it the default for all workspaces" (.setDefaultMode) when the mode differs from the default.
+- Arrange by layout: LayoutThumb grid, 5 columns, at most two rows: built-in layouts, then custom ones, the last cell "Custom…" opens Layouts. Click applies (.applyLayout(id)) or, for a workspace that is not running, stores it.
+- On the focused workspace: the DirectionToggle.
+- Window list (Workspace.windows from list-windows: id, app, pid, bundle id, title; titles stay in memory): click → .focusWindow. Hover: Float (.toggleWindowFloating: `layout floating tiling --window-id`; in Arrange by layout the window is focused first, because that mode keeps its left-out state per focused window) and Always here (AppModel.ruleForWindow, an app rule with action workspace N; hidden without a bundle id). The icon drags the window. At most 8 rows, then "N more".
 
 DirectionToggle ("▯ Side by side ⇆" / "▯ 左右排 ⇆"), ModeAction.flipOrientation, like ⌥\:
 - Auto-tile: flips the root with LayoutSpec.flipped (h_tiles ⇄ v_tiles, h_accordion ⇄ v_accordion) through setTiling, which records undo, stores settings.tiling and calls workspaceMenuSetRootLayout. The engine then treats the orientation as the user's (TilingContainer.autoRootOrientation = nil), so 'auto' never turns it back on a monitor of the other shape.
@@ -397,14 +408,14 @@ DirectionToggle ("▯ Side by side ⇆" / "▯ 左右排 ⇆"), ModeAction.flipO
 - Separate AeroSpace app: the bundled CLI runs `layout horizontal vertical` on the focused window's container.
 - CLI: `arrange flip`.
 
-D. FEEDBACK ROW (only while feedback.current is set): InlineNotice with Undo.
+E. FEEDBACK ROW (only while feedback.current is set): InlineNotice with Undo.
 
-E. FOOTER (40 pt)
+F. FOOTER (40 pt)
 - Left: "Pause tiling" while online.
 - Right: "Settings ⌘," and "Quit ⌘Q".
 - Panel-local keys: ⌘, (comma), ⌘Q, ⌘Z (feedback.performUndo), Esc.
 
-Moved to the main window: window behaviour, layouts and Auto-snap (Inspector, Window behaviour), Keep on display (Inspector, Displays), Always do this… (feedback follow-ups, App rules), reload and open config (Advanced, status bar ⋯), Quick guide and Shortcuts, updates and About (General, status bar ⋯), Quit AeroSpace (General). Don't arrange this window and Previous / Next / Arrange now stay on their shortcuts.
+In the main window only: Auto-tile shapes and Auto-snap (Inspector, Window behaviour), the Keep on display list (Inspector, Displays), Always do this… (feedback follow-ups, App rules), reload and open config (Advanced, status bar ⋯), Quick guide and Shortcuts, updates and About (General, status bar ⋯), Quit AeroSpace (General). Don't arrange this window and Previous / Next / Arrange now stay on their shortcuts.
 
 ====================================================================
 4. MAIN WINDOW (UI/Window/*)

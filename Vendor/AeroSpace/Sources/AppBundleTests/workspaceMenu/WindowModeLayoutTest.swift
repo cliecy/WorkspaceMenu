@@ -197,13 +197,15 @@ struct WindowModeLayoutTest {
         assertEquals((await run("layout tiles accordion")).exitCode.rawValue, 0)
         assertEquals((await run("layout horizontal vertical")).exitCode.rawValue, 0)
         assertEquals((await run("layout floating tiling")).exitCode.rawValue, 0)
-        assertEquals(calls.count, 3)
+        assertEquals((await run("layout accordion")).exitCode.rawValue, 0)
+        assertEquals(calls.count, 4)
         assertEquals(calls[0].0, "arrange")
         assertEquals(calls[0].1, "next")
         assertEquals(calls[1].0, "arrange")
-        assertEquals(calls[1].1, "prev")
+        assertEquals(calls[1].1, "flip") // ⌥\ flips the direction, as in Auto-tile
         assertEquals(calls[2].0, "window-mode")
         assertEquals(calls[2].1, "toggle-floating")
+        assertEquals(calls[3].1, "prev")
     }
 
     @Test func layoutTilingOnRootWindowInOnDemandIsNoop() async {

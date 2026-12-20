@@ -565,6 +565,19 @@ enum L {
     static var ruleMoved: String { tr("Rule moved", "已移动规则") }
     static var ruleRemoved: String { tr("Rule removed", "已移除规则") }
 
+    static var windowGone: String { tr("That window is gone", "那个窗口已经关闭") }
+    static var toggledFloating: String { tr("Window floating changed", "已切换窗口浮动") }
+    static func cannotShowThere(_ workspace: String) -> String {
+        tr("Workspace \(workspace) can't be shown on that display", "工作区 \(workspace) 不能显示在那块显示器上")
+    }
+    static func noBundleForRule(_ app: String) -> String {
+        tr("\(app) has no bundle ID, so no rule was made", "\(app) 没有 bundle ID，无法建立规则")
+    }
+    static var stripIconsTitle: String { tr("Menu bar app icons", "菜单栏应用图标") }
+    static func stripIconsValue(_ count: Int) -> String {
+        count == 0 ? tr("off", "关闭") : tr("\(count) per workspace", "每个工作区 \(count) 个")
+    }
+
     /// "Moved window to workspace 3".
     static func movedWindow(_ workspace: String) -> String {
         tr("Moved window to workspace \(workspace)", "已把窗口移到工作区 \(workspace)")

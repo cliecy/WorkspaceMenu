@@ -384,12 +384,15 @@ enum ConfigActionMap {
             guard verb == "layout", !isRoot, !forNextDetected,
                   !positional.contains("floating"), !positional.contains("tiling") else { return false }
             return positional.contains("tiles") || positional.contains("h_tiles") || positional.contains("v_tiles")
-        case .previousLayout:
+        case .previousLayout, .flipOrientation:
             guard verb == "layout", !isRoot, !forNextDetected,
                   !positional.contains("floating"), !positional.contains("tiling"),
                   !positional.isEmpty else { return false }
             let hasTiles = positional.contains("tiles") || positional.contains("h_tiles") || positional.contains("v_tiles")
-            return !hasTiles
+            // `layout horizontal vertical` (⌥\) flips the direction in every behaviour; other layout words
+            // without tiles step back a layout in Arrange by layout.
+            let flips = !hasTiles && (positional.contains("horizontal") || positional.contains("vertical"))
+            return !hasTiles && (action == .flipOrientation) == flips
         case .applyLayout(nil):
             return verb == "flatten-workspace-tree" || verb == "balance-sizes"
         default:
