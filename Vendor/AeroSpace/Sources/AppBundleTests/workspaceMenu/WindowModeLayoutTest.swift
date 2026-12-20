@@ -378,6 +378,60 @@ struct WindowModeLayoutTest {
         }
     }
 
+    @Test func parkedWindowThatPushesBackIsNotReparked() async throws {
+        let ws = Workspace.get(byName: name)
+        let window = LayoutTestFrameWindow(id: 1, parent: ws.floatingWindowsContainer, rect: rect(480, 270, 239, 531))
+        try await window.hideInCorner(.bottomLeftCorner)
+        assertEquals(window.frames.count, 1)
+        let parked = try #require(window.rect)
+
+        // iPhone Mirroring moves itself back so a sliver stays visible: leave it there.
+        let settled = rect(parked.minX + 17, parked.minY - 77, 239, 531)
+        window.rect = settled
+        try await window.hideInCorner(.bottomLeftCorner)
+        try await window.hideInCorner(.bottomLeftCorner)
+        assertEquals(window.frames.count, 1, additionalMsg: "No flicker loop")
+        assertEquals(window.rect?.topLeftCorner, settled.topLeftCorner)
+
+        // A window that wandered back on screen is parked again.
+        window.rect = rect(300, 200, 239, 531)
+        try await window.hideInCorner(.bottomLeftCorner)
+        assertEquals(window.frames.count, 2)
+        assertEquals(window.rect?.topLeftCorner, parked.topLeftCorner)
+
+        // Restoring still uses the position from before the first park.
+        window.unhideFromCorner()
+        assertEquals(window.rect?.topLeftCorner, Point(x: 480, y: 270))
+    }
+
+    @Test func settledParkedWindowStillFollowsCornerSizeAndMonitorChanges() async throws {
+        let ws = Workspace.get(byName: name)
+        let window = LayoutTestFrameWindow(id: 1, parent: ws.floatingWindowsContainer, rect: rect(480, 270, 239, 531))
+        try await window.hideInCorner(.bottomLeftCorner)
+        let parked = try #require(window.rect)
+        window.rect = rect(parked.minX + 17, parked.minY - 77, 239, 531) // Settled next to the corner.
+
+        // Another corner is a new target, so the window is parked there.
+        try await window.hideInCorner(.bottomRightCorner)
+        assertEquals(window.frames.count, 2)
+        assertEquals(window.rect?.topLeftCorner, Point(x: 1919, y: 1079))
+
+        // A bottom-left origin depends on the width: a resized window is parked again.
+        try await window.hideInCorner(.bottomLeftCorner)
+        assertEquals(window.frames.count, 3)
+        window.rect = rect(window.rect!.minX, window.rect!.minY, 400, 531)
+        try await window.hideInCorner(.bottomLeftCorner)
+        assertEquals(window.frames.count, 4)
+        assertEquals(window.rect?.topLeftCorner, Point(x: -399, y: 1079))
+
+        // The display changed size (resolution or arrangement): the corner moved, so park again.
+        unsafe testMonitorInfos = [makeTestMonitorInfo(id: 0, name: "Bigger", rect: rect(0, 0, 2560, 1440))]
+        rearrangeMonitorsForTests()
+        try await window.hideInCorner(.bottomLeftCorner)
+        assertEquals(window.frames.count, 5)
+        assertEquals(window.rect?.topLeftCorner, Point(x: -399, y: 1439))
+    }
+
     @Test func mouseRestoreClampsAndSurvivesAnImmediateSecondSwitch() async throws {
         let ws = Workspace.get(byName: name)
         let window = LayoutTestFrameWindow(id: 1, parent: ws.floatingWindowsContainer, rect: rect(1750, -25, 400, 250))
