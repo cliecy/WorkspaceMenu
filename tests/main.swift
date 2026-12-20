@@ -138,8 +138,7 @@ private func testCycle(_ spaces: [Workspace]) {
     check(altCycle.previous(in: spaces, screen: 1, now: 0.2) == "1", "Alt cycle immediate previous steps back to 1")
 }
 
-// The Strip as the app builds it from parsed workspaces: one group per display, the form choice with
-// hysteresis, short names and the compact dots.
+// The Strip as the app builds it from parsed workspaces: one group per display, short names and the chosen icon count.
 @MainActor
 private func testStrip(_ spaces: [Workspace]) {
     let suite = "MainTests.strip.\(UUID().uuidString)"
@@ -161,13 +160,10 @@ private func testStrip(_ spaces: [Workspace]) {
 
     let content = MenuBarStrip.content(model)
     check(content.groups.map(\.display) == ["Display | 1", "Display | 2", "Display | 3"], "One Strip group per display")
-    func pills(_ form: StripForm) -> [String] {
-        MenuBarStrip.layout(content, form: form).compactMap { item in
-            if case .pill(let space) = item.kind { return space.name }
-            return nil
-        }
+    let full = MenuBarStrip.layout(content).compactMap { item -> String? in
+        if case .pill(let space) = item.kind { return space.name }
+        return nil
     }
-    let full = pills(.full)
     check(!full.contains("9") && full.contains("5") && full.contains("8"),
           "Empty workspaces hide, but focused and shown ones stay")
     check(full.contains("chat-room-long") && L.stripName("chat-room-long") == "ch", "Names shorten to 2 characters")
@@ -180,44 +176,41 @@ private func testStrip(_ spaces: [Workspace]) {
     check(one?.iconPids == [1001, 1003] && one?.moreApps == 0, "Icons are per app, not per window")
     check(content.groups[1].spaces.first { $0.name == "5" }?.iconPids == [], "An empty workspace has no icons")
     let chatSpace = chat ?? StripContent.Space(name: "", state: .empty)
-    check(MenuBarStrip.pillWidth(chatSpace, form: .numbers) == MenuBarStrip.pillWidth, "Numbers only: fixed width")
-    check(MenuBarStrip.pillWidth(chatSpace, form: .full) > MenuBarStrip.pillWidth + 2 * MenuBarStrip.iconSize - 2,
+    check(MenuBarStrip.pillWidth(chatSpace) > MenuBarStrip.pillWidth + 2 * MenuBarStrip.iconSize - 2,
           "Icons widen the workspace")
     model.setStripIcons(0)
     let bare = MenuBarStrip.content(model)
     check(bare.groups.flatMap(\.spaces).allSatisfy { $0.iconPids.isEmpty && $0.moreApps == 0 },
           "Icons off draws numbers only")
-    check(MenuBarStrip.measure(bare, form: .full) == MenuBarStrip.measure(bare, form: .numbers),
-          "With icons off the full form is the numbers form")
+    check(MenuBarStrip.measure(bare) < MenuBarStrip.measure(content), "Turning icons off narrows the strip")
     model.setStripIcons(3)
     check(MenuBarStrip.content(model).groups[0].spaces.first { $0.name == "chat-room-long" }?.iconPids.count == 3,
           "Up to three icons when chosen")
     model.setStripIcons(2)
 
-    let measure = { MenuBarStrip.measure(content, form: $0) }
-    check(measure(.full) > measure(.numbers) && measure(.numbers) > measure(.compact), "Each form is narrower")
-    check(MenuBarStrip.form(budget: measure(.full), current: .full, measure: measure) == .full, "Everything fits")
-    check(MenuBarStrip.form(budget: measure(.full) - 1, current: .full, measure: measure) == .numbers,
-          "Numbers only when icons do not fit")
-    check(MenuBarStrip.form(budget: measure(.numbers) - 1, current: .full, measure: measure) == .compact,
-          "Compact when numbers do not fit")
-    check(MenuBarStrip.form(budget: measure(.full) + 10, current: .numbers, measure: measure) == .numbers,
-          "Hysteresis keeps numbers only")
-    check(MenuBarStrip.form(budget: measure(.full) + 24, current: .numbers, measure: measure) == .full,
-          "Icons come back with 24 pt to spare")
-    check(MenuBarStrip.form(budget: measure(.numbers) + 10, current: .compact, measure: measure) == .compact,
-          "Hysteresis keeps compact")
-    check(MenuBarStrip.form(budget: measure(.numbers) + 24, current: .compact, measure: measure) == .numbers,
-          "Back to numbers with 24 pt to spare")
-
-    let dots = MenuBarStrip.layout(content, form: .compact).compactMap { item -> Int? in
-        if case .dots(let n) = item.kind { return n }
-        return nil
+    // A strip wider than the former 460 pt limit must keep every workspace and the chosen icons.
+    model.spaces = (1...16).map { number in
+        Workspace(screen: 1, name: String(number), visible: number == 1, focus: number == 1,
+                  display: crowded.display, apps: crowded.apps, pids: crowded.pids)
     }
-    check(pills(.compact) == ["S", "5", "8"], "Compact keeps each display's shown workspace")
-    check(dots == [3, 1, 1], "Compact counts the other occupied workspaces as dots")
     let host = MenuBarStripHost(model: model)
-    check(host.form == .full && host.strip == nil, "The host renders only when asked")
+    check(host.strip == nil, "The host renders only when asked")
+    for cap in [3, 2, 1, 0, 3] {
+        model.setStripIcons(cap)
+        for hidden in [false, true, false] {
+            model.stripMayBeHidden = hidden
+            let wide = MenuBarStrip.content(model)
+            let strip = MenuBarStrip(content: wide, appearance: NSAppearance(named: .aqua)!, icons: model.icons)
+            let pills = strip.items.compactMap { item -> StripContent.Space? in
+                if case .pill(let space) = item.kind { return space }
+                return nil
+            }
+            check(cap == 0 || strip.width > 460, "Exercise a wide strip")
+            check(pills.count == 16 && pills.allSatisfy {
+                $0.iconPids == Array(crowded.pids.prefix(cap)) && $0.moreApps == (cap == 0 ? 0 : 5 - cap)
+            }, "Visibility never overrides the icon count or hides workspaces")
+        }
+    }
 }
 
 private func testEvents() {

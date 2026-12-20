@@ -119,6 +119,8 @@ private func testSetupProgress() {
     let fresh = SetupProgress.of(integrated: true, axTrusted: false, picked: false, tried: false)
     checkWindow(fresh.done == 0 && !fresh.complete, "A fresh install has done nothing")
     let granted = SetupProgress.of(integrated: true, axTrusted: true, picked: true, tried: false)
+    checkWindow(manual.dismissTitle == L.done && fresh.dismissTitle != L.done && granted.dismissTitle != L.done,
+                "Done is reserved for a finished checklist, even when only the trial is missing")
     checkWindow(granted.accessibility && granted.pickedDefault && granted.done == 2, "Steps tick off as they happen")
     let companion = SetupProgress.of(integrated: false, axTrusted: false, picked: false, tried: true)
     checkWindow(companion.complete, "The separate app needs neither permission nor a default behaviour")

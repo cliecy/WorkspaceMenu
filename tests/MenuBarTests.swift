@@ -1,6 +1,6 @@
 import AppKit
 
-// Tests for the menu bar unit: the Strip's three forms, layout and clicks, the Panel's body and problem row,
+// Tests for the menu bar unit: the Strip's layout and clicks, the Panel's body and problem row,
 // the direction toggle, placement and which actions close it.
 
 private func checkMenuBar(_ ok: Bool, _ message: String, line: UInt = #line) {
@@ -12,13 +12,13 @@ private func checkMenuBar(_ ok: Bool, _ message: String, line: UInt = #line) {
 
 @MainActor
 func testMenuBar() {
-    testStripFormChoice()
     testStripLayout()
     testStripClicks()
     testPanelBody()
     testPanelProblem()
     testDirectionToggle()
     testPanelNeverActivates()
+    testMenuClickPointer()
     testPanelPlacement()
     testPanelOverview()
 }
@@ -30,6 +30,17 @@ private func testPanelOverview() {
     checkMenuBar(PanelDrag(text: "12") == .workspace("12") && PanelDrag(text: " web \n") == .workspace("web"),
                  "A workspace drag is its name")
     checkMenuBar(PanelDrag(text: "window:x") == nil && PanelDrag(text: "  ") == nil, "Bad payloads are ignored")
+
+    // Drop routing: the innermost target gets a drop, so a chip must take a workspace too.
+    checkMenuBar(PanelDrop.action(.workspace("4"), onChip: nil) == .keepOnDisplay("4"), "Workspace on a display box")
+    checkMenuBar(PanelDrop.action(.workspace("4"), onChip: "6") == .keepOnDisplay("4"),
+                 "Workspace on another workspace's chip keeps it on that chip's display")
+    checkMenuBar(PanelDrop.action(.workspace("4"), onChip: "4") == .ignore, "Workspace on its own chip")
+    checkMenuBar(PanelDrop.action(.window(7), onChip: "6") == .moveWindow(7, to: "6"), "Window on a chip")
+    checkMenuBar(PanelDrop.action(.window(7), onChip: nil) == .ignore, "Window on a display box")
+    checkMenuBar(PanelDrop.action(nil, onChip: "6") == .ignore && PanelDrop.action(nil, onChip: nil) == .ignore,
+                 "Unreadable payloads")
+    testPanelControls()
 
     // The owner-like arrangement: a landscape main display and a portrait one to its right, raised.
     let landscape = CGRect(x: 0, y: 0, width: 1920, height: 1080)
@@ -67,25 +78,6 @@ private func testPanelOverview() {
 }
 
 @MainActor
-private func testStripFormChoice() {
-    let widths: [StripForm: CGFloat] = [.full: 300, .numbers: 200, .compact: 120]
-    let measure = { (form: StripForm) in widths[form]! }
-    checkMenuBar(MenuBarStrip.form(budget: 460, current: .full, measure: measure) == .full, "Full when it fits")
-    checkMenuBar(MenuBarStrip.form(budget: 300, current: .full, measure: measure) == .full, "Full when it just fits")
-    checkMenuBar(MenuBarStrip.form(budget: 299, current: .full, measure: measure) == .numbers, "Numbers only when it does not")
-    checkMenuBar(MenuBarStrip.form(budget: 199, current: .full, measure: measure) == .compact, "Compact when numbers do not fit")
-    // Hysteresis: a wider form comes back only with 24 pt to spare.
-    checkMenuBar(MenuBarStrip.form(budget: 310, current: .compact, measure: measure) == .numbers,
-                 "Do not go back to full without room to spare")
-    checkMenuBar(MenuBarStrip.form(budget: 324, current: .compact, measure: measure) == .full, "Back to full with 24 pt to spare")
-    checkMenuBar(MenuBarStrip.form(budget: 210, current: .compact, measure: measure) == .compact,
-                 "Do not go back to numbers without room to spare")
-    checkMenuBar(MenuBarStrip.form(budget: 310, current: .numbers, measure: measure) == .numbers,
-                 "Numbers only stays without room to spare")
-    checkMenuBar(MenuBarStrip.maxWidth == 460, "One fixed maximum, no width setting")
-}
-
-@MainActor
 private func testStripLayout() {
     var content = StripContent()
     content.groups = [
@@ -101,79 +93,60 @@ private func testStripLayout() {
         ]),
     ]
 
-    func pills(_ form: StripForm) -> [String] {
-        MenuBarStrip.layout(content, form: form).compactMap { item in
+    func pills() -> [String] {
+        MenuBarStrip.layout(content).compactMap { item in
             if case .pill(let space) = item.kind { return space.name }
             return nil
         }
     }
-    func dots(_ form: StripForm) -> [(Int, String?, StripTarget?)] {
-        MenuBarStrip.layout(content, form: form).compactMap { item in
-            if case .dots(let n) = item.kind { return (n, item.tooltip, item.target) }
-            return nil
-        }
-    }
-    func kinds(_ form: StripForm) -> [StripItem.Kind] { MenuBarStrip.layout(content, form: form).map(\.kind) }
+    func kinds() -> [StripItem.Kind] { MenuBarStrip.layout(content).map(\.kind) }
 
-    checkMenuBar(pills(.full) == ["1", "2", "chat-room-long", "5", "6"], "Full hides empty workspaces by default")
-    checkMenuBar(dots(.full).isEmpty, "Full has no dots")
+    checkMenuBar(pills() == ["1", "2", "chat-room-long", "5", "6"], "The strip hides empty workspaces by default")
     content.showEmpty = true
-    checkMenuBar(pills(.full).contains("3"), "Show empty draws empty workspaces")
-    checkMenuBar(!pills(.compact).contains("3"), "Compact never draws empty workspaces")
+    checkMenuBar(pills().contains("3"), "Show empty draws empty workspaces")
     content.showEmpty = false
 
     // Every number is the same width. Without icons, only the number of workspaces changes the width.
-    let numbers = MenuBarStrip.layout(content, form: .full).filter { if case .pill = $0.kind { return true } else { return false } }
+    let numbers = MenuBarStrip.layout(content).filter { if case .pill = $0.kind { return true } else { return false } }
     checkMenuBar(numbers.allSatisfy { $0.width == MenuBarStrip.pillWidth }, "Every number is the same width")
-    let before = MenuBarStrip.measure(content, form: .full)
+    let before = MenuBarStrip.measure(content)
     content.groups[0].spaces[1].apps = ["Mail", "Safari", "Notes", "Music", "Xcode"]
-    checkMenuBar(MenuBarStrip.measure(content, form: .full) == before, "More windows do not change the width")
+    checkMenuBar(MenuBarStrip.measure(content) == before, "More windows do not change the width")
     // With icons, the width depends on apps only up to the cap: more apps just change the "+n".
     content.groups[0].spaces[1].iconPids = [1, 2]
     content.groups[0].spaces[1].moreApps = 3
-    let withIcons = MenuBarStrip.measure(content, form: .full)
+    let withIcons = MenuBarStrip.measure(content)
     checkMenuBar(withIcons > before, "Icons widen the full form")
-    checkMenuBar(MenuBarStrip.measure(content, form: .numbers) == before, "Numbers only ignores the icons")
     content.groups[0].spaces[1].moreApps = 4
-    checkMenuBar(MenuBarStrip.measure(content, form: .full) == withIcons, "+3 and +4 are the same width")
+    checkMenuBar(MenuBarStrip.measure(content) == withIcons, "+3 and +4 are the same width")
     content.groups[0].spaces[1].iconPids = []
     content.groups[0].spaces[1].moreApps = 0
     content.groups[0].spaces[2].state = .occupied
-    checkMenuBar(MenuBarStrip.measure(content, form: .full) == before + MenuBarStrip.pillWidth + MenuBarStrip.gap,
+    checkMenuBar(MenuBarStrip.measure(content) == before + MenuBarStrip.pillWidth + MenuBarStrip.gap,
                  "A workspace gaining its first window adds one number")
     content.groups[0].spaces[2].state = .empty
     checkMenuBar(L.stripName("chat-room-long") == "ch" && L.stripName("7") == "7", "Names shorten to 2 characters")
 
-    // Compact: each display's current number and a dot per other workspace with windows.
-    checkMenuBar(pills(.compact) == ["1", "chat-room-long"], "Compact keeps each display's current workspace")
-    let compactDots = dots(.compact)
-    checkMenuBar(compactDots.map(\.0) == [1, 2], "Compact counts the other workspaces with windows")
-    checkMenuBar(compactDots[1].2 == .panel, "The dots open the Panel")
-    checkMenuBar(compactDots[1].1 == L.alsoOn("LG ULTRAFINE", names: ["5", "6"]), "The dots' tooltip lists the names")
-    checkMenuBar(MenuBarStrip.measure(content, form: .compact) < MenuBarStrip.measure(content, form: .full),
-                 "Compact is narrower")
-    checkMenuBar(MenuBarStrip.dotsWidth(9) == MenuBarStrip.dotsWidth(MenuBarStrip.maxDots), "At most 5 dots")
-
     // Current only.
     content.currentOnly = true
-    checkMenuBar(pills(.full) == ["1", "chat-room-long"] && dots(.full).isEmpty && dots(.compact).isEmpty,
-                 "Current only shows each display's current workspace and no dots")
+    checkMenuBar(pills() == ["1", "chat-room-long"],
+                 "Current only shows each display's current workspace")
     content.currentOnly = false
 
-    let dividers = kinds(.full).filter { if case .divider = $0 { return true } else { return false } }.count
-    let glyphs = kinds(.full).filter { if case .glyph = $0 { return true } else { return false } }.count
+    let dividers = kinds().filter { if case .divider = $0 { return true } else { return false } }.count
+    let glyphs = kinds().filter { if case .glyph = $0 { return true } else { return false } }.count
     checkMenuBar(dividers == 1 && glyphs == 2, "One glyph per display and a divider between displays")
-    let items = MenuBarStrip.layout(content, form: .full)
+    let items = MenuBarStrip.layout(content)
     checkMenuBar(zip(items, items.dropFirst()).allSatisfy { $0.x + $0.width <= $1.x }, "Items are placed left to right")
 
     // The state is a badge on the logo, so the width never changes with it.
-    let normal = MenuBarStrip.measure(content, form: .full)
+    let normal = MenuBarStrip.measure(content)
     for logo in [StripContent.Logo.paused, .connecting, .needsAccess] {
         content.logo = logo
-        checkMenuBar(MenuBarStrip.measure(content, form: .full) == normal, "A state badge keeps the width (\(logo))")
+        checkMenuBar(MenuBarStrip.measure(content) == normal, "A state badge keeps the width (\(logo))")
     }
     content.keyMode = "service"
-    let marked = MenuBarStrip.layout(content, form: .full)
+    let marked = MenuBarStrip.layout(content)
     checkMenuBar(marked.contains { item in
         if case .keyChip("service") = item.kind { return item.tooltip == L.keysExplanation("service") }
         return false
@@ -182,12 +155,10 @@ private func testStripLayout() {
     // Drawing works in both appearances.
     for name in [NSAppearance.Name.aqua, .darkAqua] {
         guard let appearance = NSAppearance(named: name) else { continue }
-        for form in [StripForm.full, .compact] {
-            let strip = MenuBarStrip(content: content, appearance: appearance, form: form)
-            checkMenuBar(strip.width == MenuBarStrip.measure(content, form: form), "The image is as wide as measured")
-            checkMenuBar(strip.image.cgImage(forProposedRect: nil, context: nil, hints: nil) != nil, "The strip draws")
-            checkMenuBar(strip.accessibilityItems.contains { $0.2 == .workspace("1") }, "Each number is an accessibility item")
-        }
+        let strip = MenuBarStrip(content: content, appearance: appearance)
+        checkMenuBar(strip.width == MenuBarStrip.measure(content), "The image is as wide as measured")
+        checkMenuBar(strip.image.cgImage(forProposedRect: nil, context: nil, hints: nil) != nil, "The strip draws")
+        checkMenuBar(strip.accessibilityItems.contains { $0.2 == .workspace("1") }, "Each number is an accessibility item")
     }
 }
 
@@ -216,16 +187,15 @@ private func testStripClicks() {
     guard case .togglePanel(let select) = MenuBarStrip.click(.workspace("6"), secondary: false) else { return }
     state.shown(select: select)
     checkMenuBar(state.selected == "6" && state.showing == 1, "The Panel opens with workspace 6 selected")
-    checkMenuBar(actions.isEmpty && commands.isEmpty, "Opening from the Strip neither looks nor goes")
+    checkMenuBar(actions.isEmpty && commands.isEmpty, "Opening from the Strip sends no commands")
     state.shown()
     checkMenuBar(state.selected == nil, "A plain opening shows the focused workspace")
 
-    // Clicks inside the Panel only look; nothing there switches or focuses.
-    for action in [PanelClicks.chip("6"), PanelClicks.window(in: "6")] {
-        switch action {
-        case .look("6"): break
-        default: checkMenuBar(false, "A Panel click must only look")
-        }
+    // Chips, window rows and keyboard navigation share the same panel-local selection.
+    for name in ["2", "6", "6", "1"] {
+        state.pick(name)
+        checkMenuBar(state.selected == name && state.showing == 2, "Browsing updates the open panel")
+        checkMenuBar(actions.isEmpty && commands.isEmpty, "Browsing must never dispatch an app action or command")
     }
     checkMenuBar(MenuPanelController.closedByThisClick(hiddenAt: 10, now: 10.2)
                  && !MenuPanelController.closedByThisClick(hiddenAt: 10, now: 11)
@@ -256,10 +226,10 @@ private func testPanelBody() {
     checkMenuBar(PanelState.leavesPanel(.showWindow(.general)) && PanelState.leavesPanel(.quit)
                  && PanelState.leavesPanel(.editRule(RuleDraft(appId: "a", appName: "A", title: nil, action: .float))),
                  "Opening the window or quitting closes the Panel")
-    checkMenuBar(!PanelState.leavesPanel(.look("2")) && !PanelState.leavesPanel(.moveWindowById(7, to: "2"))
+    checkMenuBar(!PanelState.leavesPanel(.moveWindowById(7, to: "2"))
                  && !PanelState.leavesPanel(.toggleWindowFloating(7, workspace: "2"))
                  && !PanelState.leavesPanel(.setDefaultMode(.onDemand)),
-                 "Looking, moving a window and changing behaviour keep the Panel open")
+                 "Moving a window and changing behaviour keep the Panel open")
     checkMenuBar(!PanelState.leavesPanel(.reload)
                  && !PanelState.leavesPanel(.windowMode(.nextLayout, workspace: nil))
                  && PanelState.leavesPanel(.openConfigFile) && !PanelState.leavesPanel(.openConfigFile, configExists: false)
@@ -396,4 +366,50 @@ private func testPanelPlacement() {
     let smallFrame = MenuPanelController.frame(anchor: placedSmall.anchor, screen: small.visible, height: 700)
     checkMenuBar(placedSmall.screen == small && small.visible.contains(smallFrame) && smallFrame.height == 691,
                  "On a small display the Panel is cut to fit below the menu bar")
+}
+
+/// Both Panel drags start on a view with a tap gesture, never inside a Button: a macOS Button keeps the mouse
+/// for itself, so neither dragging a workspace chip nor dragging a window's app icon could begin.
+private func testPanelControls() {
+    guard let source = try? String(contentsOfFile: "WorkspaceMenu/UI/PanelView.swift", encoding: .utf8) else {
+        return checkMenuBar(false, "Read PanelView.swift")
+    }
+    func code(from start: String, to end: String) -> String? {
+        guard let lower = source.range(of: start), let upper = source.range(of: end, range: lower.upperBound..<source.endIndex)
+        else { return nil }
+        return source[lower.upperBound..<upper.lowerBound].split(separator: "\n")
+            .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }.joined(separator: "\n")
+    }
+    let modes = code(from: "private struct ModeSection", to: "private struct WindowList")
+    checkMenuBar(modes?.contains("WindowMode.progressiveOrder.map") == true,
+                 "The panel uses the same mode order as setup and settings")
+    let windows = code(from: "private struct WindowList", to: "enum PanelWindowActions")
+    checkMenuBar(windows?.contains("ScrollView") == true && windows?.contains("ForEach(space.windows)") == true,
+                 "Scroll the complete window list instead of dropping rows after the eighth")
+    guard let chip = code(from: "private struct SpaceChip", to: "private struct ChipDropDelegate"),
+          let row = code(from: "private struct WindowRow", to: "private func small(") else {
+        return checkMenuBar(false, "Find the chip and the window row in PanelView.swift")
+    }
+    checkMenuBar(chip.contains(".workspaceDraggable(") && chip.contains(".onTapGesture"), "The chip drags and taps")
+    let label = code(from: "            rowLabel", to: "            if hovering {")
+    checkMenuBar(label?.contains(".onDrag") == true && row.contains(".onTapGesture"),
+                 "The window row drags from its label and taps")
+    for (name, text) in [("chip", chip), ("window row", row)] {
+        checkMenuBar(!text.contains("Button {") && !text.contains("Button("), "The \(name)'s drag source is not inside a Button")
+    }
+}
+
+private func testMenuClickPointer() {
+    var click = MenuClick()
+    func protected(_ now: TimeInterval, key: TimeInterval = 10, side: TimeInterval = 10) -> Bool {
+        click.active(at: now, sinceKey: key, sinceSideButton: side)
+    }
+    checkMenuBar(!protected(10), "Hovering does not suppress pointer following")
+    click.record(inside: true, at: 10)
+    checkMenuBar(protected(10.1) && protected(10.4), "Cover delayed activation and AX callbacks")
+    checkMenuBar(!protected(10.1, key: 0.05) && !protected(10.1, side: 0.05),
+                 "A keyboard or side button switch takes priority immediately")
+    checkMenuBar(!protected(10.5), "Leaving the panel open does not keep pointer following disabled")
+    click.record(inside: false, at: 10.1)
+    checkMenuBar(!protected(10.2), "Clicking a different window ends the menu interaction immediately")
 }

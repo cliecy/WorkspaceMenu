@@ -6,6 +6,22 @@
 
 ### Unreleased
 
+### v1.3.1
+
+#### Menu bar and panel
+
+- **Inspect any workspace without switching.** Click a number or a window row, or browse with the arrow keys. Only the panel details change. Every display keeps its current workspace, even when you inspect a workspace on a different display.
+- **Keep the pointer where you clicked.** With built-in tiling, focus callbacks associated with a strip or panel click skip `move-mouse`. Your configured pointer behaviour still applies when you switch by shortcut or mouse side button.
+- **Keep your icon settings.** The strip no longer hides app icons or replaces workspace numbers with dots when it estimates that space is tight. Choose numbers only or up to one, two or three icons per workspace. If macOS hides the strip, try switching to Finder, then hold `⌘` and drag the strip toward the clock.
+- **Drag workspaces and windows again.** Drop a workspace anywhere in another display’s box, including on a workspace tile, to keep it on that display. Drag a window by its icon or title onto another workspace to move it.
+- **Reach every window.** Scroll past the first eight windows without losing sight of the drop targets. The panel now lists window modes in the same order as Settings — Manual, Arrange by layout, Auto-tile.
+
+#### Getting started
+
+- **Learn your own shortcuts.** Setup shows the keys for switching and returning when available. The Quick guide pairs real shortcuts with their destinations and links to the full list.
+- **Finish setup at your own pace.** Manual starts with the other modes tucked away. Choose **Set up later** to skip unfinished steps. **Open setup guide** stays available in both General and Quick guide, even when the checklist is already open.
+- **Stage Manager remains optional.** Manual and pause tips focus on window placement. General settings explain when WorkspaceMenu has temporarily turned Stage Manager off. The compatibility setting is unchanged.
+
 ### v1.3.0
 
 - **Menu bar: see everything, adjust in place.** Each workspace in the strip shows up to two app icons and "+n" (Settings → Menu bar: off, 1, 2 or 3). When the menu bar runs out of room it drops to numbers only, then to a compact form; a badge on the logo shows paused or problems. Clicking the strip, left or right, opens the panel on the display you clicked; clicking a workspace opens it with that workspace selected.
@@ -55,6 +71,22 @@
 ## 简体中文
 
 ### 未发布
+
+### v1.3.1 中文
+
+#### 菜单栏与面板
+
+- **查看工作区时，所有屏幕保持原样。** 单击工作区编号、窗口行，或用方向键浏览，只更新面板详情。即使查看另一块屏幕上的工作区，那块屏幕也不会跟着切换。
+- **点击菜单栏时，鼠标留在原处。** 使用内置平铺时，菜单栏条或面板点击引起的焦点回调会跳过 `move-mouse`。用快捷键或鼠标侧键切换工作区时，鼠标仍按你的配置跟随。
+- **应用图标按你的设置显示。** 可以只显示编号，也可以为每个工作区显示最多 1、2 或 3 个图标。应用不再根据估算宽度隐藏图标或把编号换成圆点。如果 macOS 隐藏了整条 WorkspaceMenu，可先切到访达，看到它后按住 `⌘` 向右拖到时钟旁。
+- **修复面板拖拽失效。** 把工作区拖到另一块显示器的框内即可固定，松在框内的工作区格子上也有效。拖住窗口图标或标题，放到目标工作区就能移动窗口。
+- **窗口超过八个也能逐一操作。** 滚动窗口列表时，上方的工作区仍可接收拖放。面板里的窗口模式顺序也与设置页统一为「手动摆放 → 按布局排列 → 自动平铺」。
+
+#### 首次使用与设置
+
+- **用自己的快捷键练习。** 如果已绑定快捷键，新手引导会显示如何切过去、再切回来。使用指南的速查表也会列出实际按键和目标工作区，并提供查看全部快捷键的入口。
+- **可以稍后继续设置。** 默认手动摆放时，其他模式先收起。步骤没做完可以选「稍后设置」。无论引导是否已打开，都能从「通用」或「使用指南」再次点击「打开新手引导」。
+- **台前调度仍是可选功能。** 手动摆放和暂停提示只说明窗口如何变化。若 WorkspaceMenu 暂时关闭了台前调度，可在「通用」查看原因。原有兼容设置保持不变。
 
 ### v1.3.0 中文
 

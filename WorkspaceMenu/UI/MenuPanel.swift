@@ -12,13 +12,21 @@ final class PanelState: ObservableObject {
     /// The workspace picked in the overview during this showing; nil shows the focused one.
     @Published var selected: String?
 
+    /// Height below the menu bar on the display where the panel opened.
+    @Published var availableHeight: CGFloat = .infinity
+
     /// Asks the controller for a new height.
     var resize: (CGFloat) -> Void = { _ in }
     /// Runs an app action, closing the Panel first when the action leaves it.
     var perform: (AppAction) -> Void = { _ in }
     var hide: () -> Void = {}
 
-    /// A new showing. `select` is the workspace clicked in the Strip, selected without looking or going;
+    /// Browsing details never sends an action to the window manager, even on another display.
+    func pick(_ name: String) {
+        selected = name
+    }
+
+    /// A new showing. `select` is the workspace clicked in the Strip;
     /// nil shows the focused workspace.
     func shown(select: String? = nil) {
         selected = select
@@ -37,6 +45,22 @@ final class PanelState: ObservableObject {
         default:
             return false
         }
+    }
+}
+
+/// Focus notifications can arrive just after mouse-up, even after the panel has closed.
+/// A new click elsewhere ends the interaction immediately. Hovering alone never starts one.
+struct MenuClick {
+    private var last: TimeInterval?
+
+    mutating func record(inside: Bool, at time: TimeInterval) {
+        last = inside ? time : nil
+    }
+
+    func active(at time: TimeInterval, sinceKey: TimeInterval, sinceSideButton: TimeInterval) -> Bool {
+        guard let last else { return false }
+        let age = time - last
+        return age >= 0 && age < 0.5 && age < sinceKey && age < sinceSideButton
     }
 }
 
@@ -110,8 +134,7 @@ final class MenuPanelController: NSObject {
     }()
 
     /// Non-activating: opening, using and closing the Panel never makes WorkspaceMenu the frontmost app, so the
-    /// engine never sees native focus leave the focused window (which would run on-focus-changed, and move the
-    /// mouse in the starter config). Nothing here activates this app or reactivates another one either.
+    /// the current window keeps focus. Nothing here activates this app or reactivates another one either.
     static let styleMask: NSWindow.StyleMask = [.borderless, .nonactivatingPanel]
 
     init(model: AppModel) {
@@ -205,6 +228,7 @@ final class MenuPanelController: NSObject {
         visible = placed.screen?.visible ?? NSScreen.main?.visibleFrame ?? visible
         let frame = Self.frame(anchor: placed.anchor, screen: visible, height: height)
         top = frame.maxY
+        state.availableHeight = max(40, top - visible.minY)
         panel.setFrame(frame, display: true)
     }
 
@@ -249,6 +273,48 @@ final class MenuPanelController: NSObject {
         } else {
             hide()
         }
+    }
+
+    private var menuClick = MenuClick()
+    private var clickObservers: [Any] = []
+
+    var handlingMenuClick: Bool {
+        menuClick.active(at: ProcessInfo.processInfo.systemUptime,
+                         sinceKey: CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown),
+                         sinceSideButton: CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .otherMouseDown))
+    }
+
+    func noteStripClick() {
+        menuClick.record(inside: true, at: ProcessInfo.processInfo.systemUptime)
+    }
+
+    func observeMenuClicks(_ button: NSStatusBarButton) {
+        let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .leftMouseUp, .rightMouseUp]
+        if let local = NSEvent.addLocalMonitorForEvents(matching: clicks, handler: { [weak self, weak button] event in
+            MainActor.assumeIsolated {
+                guard let self, let window = event.window else { return }
+                self.menuClick.record(inside: window === button?.window || window is MenuPanelWindow, at: event.timestamp)
+            }
+            return event
+        }) { clickObservers.append(local) }
+        // A secondary display's copy may receive the physical press in MenuBarAgent before our action.
+        if let global = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: {
+            [weak self, weak button] event in
+            MainActor.assumeIsolated {
+                guard let self, let button, let window = button.window, let home = window.screen else { return }
+                let point = NSEvent.mouseLocation
+                let rect = window.convertToScreen(button.convert(button.bounds, to: nil))
+                let inside = NSScreen.screens.contains { screen in
+                    PanelPlacement.replicant(of: rect, home: home.frame, on: screen.frame).contains(point)
+                }
+                self.menuClick.record(inside: inside, at: event.timestamp)
+            }
+        }) { clickObservers.append(global) }
+    }
+
+    func stopObservingMenuClicks() {
+        for observer in clickObservers { NSEvent.removeMonitor(observer) }
+        clickObservers.removeAll()
     }
 
     private func startMonitors() {

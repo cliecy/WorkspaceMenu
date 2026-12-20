@@ -91,8 +91,6 @@ enum AppAction {
     case switchTo(SwitchTarget), exitFullscreen(UInt64)
     case exitAllFullscreen(targetWorkspace: String)
     case select(String), moveWindow(to: String), togglePause, reload, reconnect, quit, quitAeroSpace, relaunch
-    /// Shows a workspace on its own display without moving focus (the Panel's "look, don't go").
-    case look(String)
     /// Window-list actions in the Panel, by window id.
     case moveWindowById(UInt64, to: String), toggleWindowFloating(UInt64, workspace: String)
     case openConfigFile, revealConfigFile, createConfigFile, openAccessibilitySettings, openDisplaysSettings, launchAeroSpace
@@ -180,6 +178,7 @@ final class AppModel: ObservableObject {
     /// True while the built-in CGEventTap for mouse side buttons is active.
     @Published var mouseButtonsActive = false
 
+    @Published var stripMayBeHidden = false
     @Published var showEmpty: Bool { didSet { defaults.set(showEmpty, forKey: Self.showEmptyKey) } }
     /// The Strip shows only each display's current workspace.
     @Published var currentOnly: Bool { didSet { defaults.set(currentOnly, forKey: Self.currentOnlyKey) } }
@@ -1072,6 +1071,10 @@ final class AppModel: ObservableObject {
 
     // MARK: Shortcuts
 
+    var availableShortcuts: [String: Shortcut] {
+        hotkeys.shortcuts.filter { !hotkeys.failed.contains($0.key) && hotkeys.isEnabled($0.key) }
+    }
+
     /// Stores a shortcut, or clears it with nil. A combination another action held moves here; Undo restores
     /// both.
     func setShortcut(key: String, shortcut: Shortcut?) {
@@ -1222,6 +1225,11 @@ final class AppModel: ObservableObject {
                       undo: { [weak self] in self?.defaults.set(previous, forKey: key) })
     }
     func setOnboarded(_ value: Bool) { onboarded = value }
+
+    func openSetup() {
+        setOnboarded(false)
+        perform(.showWindow(.workspaces(display: nil)))
+    }
 
     /// Posted after the interface language changes, for text AppKit holds itself (the main menu, the
     /// Health rows).

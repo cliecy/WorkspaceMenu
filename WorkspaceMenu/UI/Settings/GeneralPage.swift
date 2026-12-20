@@ -267,32 +267,26 @@ struct GeneralPage: View, SettingsPageInfo {
     private var stageManagerEnabled: Bool { model.stageManager?.enabled ?? true }
 
     private var stageManagerCard: some View {
-        DSCard(header: tr("Stage Manager", "台前调度")) {
+        DSCard(header: tr("Stage Manager compatibility", "台前调度兼容性")) {
             VStack(alignment: .leading, spacing: DS.Space.s) {
                 DSToggleRow(title: tr("Turn off Stage Manager while a workspace tiles", "工作区平铺时关闭台前调度"),
                             caption: Self.stageManagerCaption,
                             isOn: Binding(get: { stageManagerEnabled }, set: setStageManager))
                     .settingsDisabled(model.integrated ? nil : tr("Only with built-in tiling", "仅适用于内置平铺"))
-                HStack(spacing: DS.Space.s) {
-                    StatusDot(model.stageManagerReason == nil ? .ok : .info)
-                    Text(liveLine).dsCaption()
+                if let workspace = model.stageManagerReason {
+                    HStack(spacing: DS.Space.s) {
+                        StatusDot(.info)
+                        Text(tr("Temporarily off while workspace \(workspace) tiles",
+                                "工作区 \(workspace) 正在平铺，台前调度已暂时关闭")).dsCaption()
+                    }
                 }
             }
         }
     }
 
-    private var liveLine: String {
-        guard model.integrated else { return tr("Only with built-in tiling", "仅适用于内置平铺") }
-        if let workspace = model.stageManagerReason {
-            return tr("Right now: off because workspace \(workspace) tiles", "当前：已关闭（工作区 \(workspace) 正在平铺）")
-        }
-        return tr("Right now: left alone (your system setting applies)", "当前：未干预（使用你的系统设置）")
-    }
-
-    /// Stage Manager stays off while any visible desktop workspace on any display tiles.
     static var stageManagerCaption: String {
-        tr("Stage Manager turns off while a visible desktop workspace on any display tiles. Your setting comes back when every visible desktop workspace is Manual, when you pause, and when you quit.",
-           "只要任一显示器上可见的桌面工作区在平铺，台前调度就会关闭。所有可见桌面工作区都是手动摆放、暂停或退出时恢复你的设置。")
+        tr("If you use Stage Manager, this pauses it across all displays while any visible workspace tiles. It resumes when all visible workspaces use Manual, or when you pause or quit WorkspaceMenu.",
+           "仅在你使用台前调度时生效。任一屏幕有可见工作区平铺时，所有屏幕都会暂时关闭台前调度。全部改回手动摆放、暂停或退出时恢复。")
     }
 
     private func setStageManager(_ on: Bool) {
@@ -327,12 +321,7 @@ struct GeneralPage: View, SettingsPageInfo {
                             .disabled(Self.licenses.isEmpty)
                     }
                     .padding(.top, DS.Space.xs)
-                    if model.onboarded {
-                        DSButton(tr("Show welcome checklist again", "重新显示首次设置引导"), kind: .plain) {
-                            model.setOnboarded(false)
-                            model.perform(.showWindow(.workspaces(display: nil)))
-                        }
-                    }
+                    DSButton(L.openSetup, kind: .plain) { model.openSetup() }
                 }
                 Spacer(minLength: 0)
             }

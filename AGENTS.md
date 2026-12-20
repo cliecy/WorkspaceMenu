@@ -88,11 +88,11 @@ The menu bar is for what the owner uses every day and what they need to see at a
   - the selected workspace: the three window behaviours with "make it the default", layout thumbnails for Arrange by layout (at most two rows, the last one opening Layouts), the side-by-side/stacked toggle, and its window list (look, float, "always put it here");
   - the feedback/undo row, Pause, Settings and Quit.
 - No submenus, no "⋯" menus, no tips beyond one caption line.
-- Clicking the strip only opens or closes the panel, on the display where the click happened; clicking a workspace in the strip opens the panel with it selected. Clicking a workspace or a window in the panel only looks (shows it without moving focus).
-- No click in the menu bar (strip or panel) switches workspaces or moves focus, and Return does not either. Switching belongs to shortcuts and mouse buttons. The menu bar holds only what shortcuts can't do: seeing everything at a glance, looking without going, and lasting adjustments.
+- Clicking the strip only opens or closes the panel, on the display where the click happened; clicking a workspace in the strip opens the panel with it selected. Clicking a workspace or window in the panel, or browsing with the keyboard, only selects details in the panel. Never change the visible workspace on any display, including unfocused displays, while browsing.
+- No click in the menu bar (strip or panel) switches workspaces or moves focus, and Return does not either. Switching belongs to shortcuts and mouse buttons. The menu bar holds only what shortcuts can't do: seeing everything at a glance, inspecting window lists, and lasting adjustments.
 - To add an item to the strip or the panel, the PR must say why the owner will use it every day, or which existing item it replaces. Ask the owner before merging such a PR.
 - Problems (engine offline, Accessibility, display issues, config changed, update available) appear as the single problem row and disappear when fixed. They are not permanent controls.
-- The strip's width depends only on the workspaces it shows and, with icons on, how many apps each has up to the chosen cap. Window counts and titles never change it. When it does not fit it falls back to numbers only, then to the compact form, by itself.
+- The strip's width depends only on the workspaces it shows and, with icons on, how many apps each has up to the chosen cap. Window counts and titles never change it. Always respect the user’s icon count and workspace filters. Never use estimated space or visibility to reduce the strip. If it may be hidden, suggest holding Command and dragging it toward the clock.
 
 ## Releases
 

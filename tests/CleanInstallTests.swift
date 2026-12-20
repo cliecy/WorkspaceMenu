@@ -30,6 +30,9 @@ func testCleanInstall() async throws {
     precondition(expected.innerGap == 8 && expected.outerGap == 8)
     precondition(expected.workspaces == (1...9).map(String.init))
     let bindings = expected.bindings
+    let hintsForSetup = WorkspaceKeys(app: [:], bindings: bindings)
+    precondition(hintsForSetup.go["1"] == "⌥1" && hintsForSetup.go["2"] == "⌥2")
+    precondition(hintsForSetup.move["2"] == "⌥⇧2")
     for n in 1...9 {
         precondition(bindings["alt-\(n)"] == ["workspace \(n)"])
         precondition(bindings["alt-shift-\(n)"] == ["move-node-to-workspace --focus-follows-window \(n)"])
@@ -105,9 +108,19 @@ func testCleanInstall() async throws {
     guard case .duplicate = duplicate.state else { fatalError("Template masked duplicate files") }
     precondition(duplicate.config.bindings.isEmpty)
 
+    var setupOpens = 0
+    model.perform = { action in
+        if case .showWindow(.workspaces(display: nil), _, _) = action { setupOpens += 1 }
+    }
+    model.setOnboarded(true)
+    model.openSetup()
+    model.openSetup()
+    precondition(!model.onboarded && setupOpens == 2, "The guide is reachable even while the checklist is already shown")
     var trial = SetupSwitch()
     precondition(!trial.observe(nil) && !trial.observe("1") && !trial.observe(nil))
     precondition(trial.target(current: "1", available: ["1", "3", "2"]) == "2")
+    precondition(trial.target(current: "1", available: ["1", "2", "work"], keys: ["work": "⌥W"]) == "work")
+    precondition(trial.target(current: "1", available: ["1", "2"], keys: ["1": "⌥1"]) == "2")
     precondition(trial.observe("2") && trial.target(current: "2", available: ["1", "2"]) == "1")
     var second = SetupSwitch()
     precondition(!second.observe("2") && second.target(current: "2", available: ["1", "2"]) == "1")

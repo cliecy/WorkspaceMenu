@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 // The first-run setup card on the Workspaces page (spec §4.5). Its three steps tick themselves off as the
-// user does them; Done hides it for good.
+// user does them. The Quick guide can reopen the checklist.
 
 /// Which setup steps are done. Pure, so it can be tested.
 struct SetupProgress: Equatable {
@@ -22,6 +22,7 @@ struct SetupProgress: Equatable {
 
     var done: Int { [accessibility, pickedDefault, triedSwitching].filter { $0 }.count }
     var complete: Bool { done == 3 }
+    var dismissTitle: String { complete ? L.done : tr("Set up later", "稍后设置") }
 }
 
 struct SetupSwitch {
@@ -33,11 +34,13 @@ struct SetupSwitch {
         return name != start
     }
 
-    func target(current: String?, available: [String]) -> String? {
+    func target(current: String?, available: [String], keys: [String: String] = [:]) -> String? {
         guard let start, let current else { return nil }
         if current != start { return available.contains(start) ? start : nil }
-        if start != "2", available.contains("2") { return "2" }
-        return available.first { $0 != start }
+        let alternatives = available.filter { $0 != start }
+        let bound = alternatives.filter { keys[$0] != nil }
+        let choices = bound.isEmpty ? alternatives : bound
+        return choices.contains("2") ? "2" : choices.first
     }
 }
 
@@ -45,6 +48,7 @@ struct SetupCard: View {
     @ObservedObject var model: AppModel
     @AppStorage(SetupProgress.pickedKey) private var picked = false
     @AppStorage(SetupProgress.triedKey) private var tried = false
+    @State private var showModes = false
     @State private var hoveredMode: WindowMode?
     /// The focused workspace when the card appeared; a different one later means the user switched.
     @State private var switching = SetupSwitch()
@@ -62,10 +66,11 @@ struct SetupCard: View {
                 step(.behaviour, done: progress.pickedDefault, title: tr("Choose how windows start", "选择起步方式"),
                      caption: model.integrated ? nil : L.needsBuiltInTiling) {
                     if model.integrated {
-                        VStack(alignment: .leading, spacing: DS.Space.s) {
-                            Text(tr("Start with Manual for familiar macOS windows, a menu bar overview and shortcuts to switch. Try layouts or auto-tiling on any workspace later.",
-                                    "从手动摆放开始，保留熟悉的 macOS 窗口体验，菜单栏一眼看全，用快捷键切换。随时可以让某个工作区按布局排列或自动平铺。"))
-                                .dsCaption().fixedSize(horizontal: false, vertical: true)
+                        if model.defaultMode == .native && !showModes {
+                            Text(tr("Manual keeps your windows where you put them.",
+                                    "已选手动摆放，窗口会留在你放的位置。")).dsCaption()
+                            TextLink(tr("Change window behaviour", "更改窗口行为")) { showModes = true }
+                        } else {
                             DSSegmented(selection: Binding(get: { model.defaultMode }, set: { mode in
                                 picked = true
                                 model.perform(.setDefaultMode(mode))
@@ -80,33 +85,56 @@ struct SetupCard: View {
                 step(.accessibility, done: progress.accessibility, title: tr("Allow Accessibility", "允许辅助功能"),
                      caption: model.integrated ? nil : tr("Not needed with the separate AeroSpace app", "使用独立 AeroSpace 应用时不需要")) {
                     if model.integrated && !model.axTrusted {
-                        Text(tr("Accessibility lets you switch workspaces. In Manual, granting access leaves existing windows in place.",
-                                "辅助功能权限用于切换工作区。选择手动摆放时，授权不会重新排列已有窗口。"))
+                        Text(tr("Enable WorkspaceMenu in System Settings to switch workspaces.",
+                                "在系统设置里勾选 WorkspaceMenu，就能切换工作区。"))
                             .dsCaption().fixedSize(horizontal: false, vertical: true)
-                        DSButton(L.openAccessibilitySettings) { model.perform(.openAccessibilitySettings) }
+                        DSButton(L.openAccessibilitySettings, kind: .primary) { model.perform(.openAccessibilitySettings) }
                     }
                 }
                 step(.switching, done: progress.triedSwitching,
                      title: tr("Try switching workspaces", "试一试：切换工作区"), caption: nil) {
-                    if let target = switching.target(current: model.focused?.name, available: model.spaces.map(\.name)) {
-                        DSButton(target == switching.start
-                                 ? tr("Return to Workspace \(target)", "返回工作区 \(target)")
-                                 : tr("Try Workspace \(target)", "试用工作区 \(target)")) {
-                            model.perform(.select(target))
+                    let keys = WorkspaceKeys(app: model.availableShortcuts, bindings: model.config.config.bindings).go
+                    if !progress.accessibility {
+                        Text(tr("Try this after granting access.", "授权后就可以试了。")).dsCaption()
+                    } else if model.connection != .online {
+                        Text(tr("You can try this when connected and running.", "连接并恢复运行后就能练习切换。")).dsCaption()
+                    } else if let target = switching.target(current: model.focused?.name, available: model.spaces.map(\.name), keys: keys) {
+                        let returning = target == switching.start
+                        if let key = keys[target] {
+                            if !returning, let start = switching.start, let back = keys[start] {
+                                Text(tr("Press \(key) for workspace \(target), then \(back) to come back.",
+                                        "按 \(key) 切到工作区 \(target)，再按 \(back) 回来。")).dsBody()
+                            } else {
+                                Text(tr("Press \(key) to switch to workspace \(target).",
+                                        "按 \(key) 切到工作区 \(target)。")).dsBody()
+                            }
                         }
-                        .disabled(model.connection != .online)
+                        HStack(spacing: DS.Space.m) {
+                            DSButton(returning
+                                     ? tr("Return to Workspace \(target)", "返回工作区 \(target)")
+                                     : tr("Try Workspace \(target)", "试用工作区 \(target)")) {
+                                model.perform(.select(target))
+                            }
+                            if keys[target] == nil {
+                                TextLink(tr("Set a shortcut", "设置快捷键")) { model.perform(.showWindow(.shortcuts)) }
+                            }
+                        }
                     } else {
-                        Text(tr("Switch with your shortcuts (⌥1–9 in the starter config) when another workspace is available.",
-                                "有其他工作区可用时，用快捷键切换（初始配置为 ⌥1–9）。")).dsCaption()
+                        Text(tr("You can try switching when a second workspace is available.",
+                                "有第二个工作区后，就可以练习切换。")).dsCaption()
                     }
                 }
                 DSDivider()
+                if !progress.complete {
+                    Text(tr("You can resume setup from Quick guide → Open setup guide.",
+                            "稍后可从「使用指南 → 打开新手引导」继续。")).dsCaption()
+                }
                 HStack(spacing: DS.Space.m) {
                     Text(model.engine.title).dsCaption()
                     TextLink(L.changeEllipsis) { model.perform(.showWindow(.general)) }
                     Spacer(minLength: DS.Space.m)
                     DSButton(Page.guide.title, kind: .plain) { model.perform(.showWindow(.guide)) }
-                    DSButton(L.done, kind: progress.complete ? .primary : .secondary) {
+                    DSButton(progress.dismissTitle, kind: progress.complete ? .primary : .secondary) {
                         withDSAnimation(DS.Motion.reveal) { model.setOnboarded(true) }
                     }
                 }

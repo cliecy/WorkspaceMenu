@@ -35,8 +35,8 @@ enum WindowMode: String, CaseIterable, Codable, Sendable {
             return tr("Drag to an edge or hold ⌥ to choose a slot. Optionally snap new windows and undo up to 20 steps.",
                       "拖到边缘吸附，按住 ⌥ 可选择任意槽位。可开启新窗口自动吸附，支持撤销 20 步。")
         case .native:
-            return tr("Place windows yourself. Switch instantly, maximize, resize or focus by direction. Your Stage Manager setting returns when all visible workspaces use Manual.",
-                      "窗口由你摆放，仍可瞬切工作区、最大化、调整大小和按方向聚焦。所有可见工作区均为手动摆放时，自动恢复台前调度原设置。")
+            return tr("Windows stay where you put them. Use shortcuts to switch workspaces, maximize or resize windows.",
+                      "窗口留在你放的位置。用快捷键切换工作区、最大化窗口或调整大小。")
         }
     }
 
@@ -742,16 +742,6 @@ struct EngineWorkspace: Sendable {
 
 enum FloatingToggle: Sendable { case floated, tiled, excluded, included, noWindow, unsupported }
 
-/// What showing a workspace without moving focus did (the Panel's "look, don't go").
-enum ShowOutcome: Equatable, Sendable {
-    case shown, alreadyVisible
-    /// The workspace is on the focused display; the host switches to it instead.
-    case focusedDisplay
-    /// The display assignment does not allow it there.
-    case notAllowed
-    /// The engine is paused.
-    case paused
-}
 /// The name the UI 2.0 spec uses for the result of a floating toggle.
 typealias WindowEngineFloatingToggle = FloatingToggle
 

@@ -4,9 +4,7 @@ import AppKit
 // appearance: a logo with a state badge, then one glyph-labelled group of workspaces per display in physical
 // order. Each workspace with windows shows its number and up to `icons` app icons (2 by default, 0 to 3 in
 // Settings), then "+n" for the other apps. Every number is the same width and every icon too, so the width
-// depends only on the workspaces shown and how many apps each has, up to that cap. When it does not fit it
-// steps down: first numbers only, then compact (each display's current number and a dot for every other
-// workspace with windows).
+// depends only on the workspaces shown and how many apps each has, up to that cap. Screen width never overrides the user’s choice.
 
 /// What a click on part of the Strip reaches.
 enum StripTarget: Equatable {
@@ -20,18 +18,8 @@ enum StripClick: Equatable {
     case togglePanel(select: String?)
 }
 
-/// The Strip's forms, widest first.
-enum StripForm: Equatable, CaseIterable {
-    /// Every workspace with windows, each display's current one and, if asked, the empty ones, with app icons.
-    case full
-    /// The same workspaces as numbers only.
-    case numbers
-    /// Each display's current workspace and one dot per other workspace with windows.
-    case compact
-}
-
 /// Plain values the Strip draws, read from the model once per render. Kept separate from the model so the
-/// layout and the form choice can be tested.
+/// layout and the icon count can be tested.
 struct StripContent: Equatable {
     enum Logo: Equatable { case normal, paused, connecting, needsAccess }
 
@@ -61,7 +49,7 @@ struct StripContent: Equatable {
     var groups: [Group] = []
     var showEmpty = false
     var currentOnly = false
-    /// App icons per workspace in the full form, 0 to 3.
+    /// App icons per workspace, 0 to 3.
     var icons = 0
     /// "WorkspaceMenu, workspace 6 focused".
     var accessibilityLabel: String = ""
@@ -75,8 +63,6 @@ struct StripItem {
         case glyph(String)
         case pill(StripContent.Space)
         case divider
-        /// Other workspaces with windows in the compact form, drawn as dots.
-        case dots(Int)
     }
 
     var kind: Kind
@@ -91,15 +77,9 @@ struct StripItem {
 
 struct MenuBarStrip {
     static let height: CGFloat = 22
-    /// How much room the full form must leave before the Strip goes back to it.
-    static let hysteresis: CGFloat = 24
-    /// The most room the Strip takes in the menu bar, whatever the display.
-    static let maxWidth: CGFloat = 460
-
     let image: NSImage
     let items: [StripItem]
     let width: CGFloat
-    let form: StripForm
     let accessibilityLabel: String
 
     var targets: [(NSRect, StripTarget)] { items.compactMap { item in item.target.map { (item.rect, $0) } } }
@@ -111,45 +91,25 @@ struct MenuBarStrip {
         }
     }
 
-    init(content: StripContent, appearance: NSAppearance, form: StripForm, icons: [Int32: NSImage] = [:]) {
-        let items = Self.layout(content, form: form)
+    init(content: StripContent, appearance: NSAppearance, icons: [Int32: NSImage] = [:]) {
+        let items = Self.layout(content)
         self.items = items
-        self.form = form
         width = ceil(items.last.map { $0.x + $0.width } ?? 0)
         accessibilityLabel = content.accessibilityLabel
         let logo = content.logo
         image = NSImage(size: NSSize(width: max(width, 1), height: Self.height), flipped: false) { _ in
             appearance.performAsCurrentDrawingAppearance {
-                for item in items { Self.draw(item, logo: logo, icons: icons, form: form) }
+                for item in items { Self.draw(item, logo: logo, icons: icons) }
             }
             return true
         }
         image.accessibilityDescription = content.accessibilityLabel
     }
 
-    // MARK: Fit
+    // MARK: Measurement
 
-    static func measure(_ content: StripContent, form: StripForm) -> CGFloat {
-        layout(content, form: form).last.map { ceil($0.x + $0.width) } ?? 0
-    }
-
-    /// The width the Strip may use: at most `maxWidth`, and on a display with a notch what fits to its right.
-    @MainActor
-    static func budget(for screen: NSScreen?) -> CGFloat {
-        let notch = screen?.auxiliaryTopRightArea.map { $0.width - 160 } ?? .infinity
-        return min(maxWidth, notch)
-    }
-
-    /// The widest form that fits. A form wider than the current one must leave 24 pt to spare, so the Strip
-    /// does not flip back and forth at the edge.
-    static func form(budget: CGFloat, current: StripForm, measure: (StripForm) -> CGFloat) -> StripForm {
-        let order = StripForm.allCases
-        let currentIndex = order.firstIndex(of: current) ?? 0
-        for (index, form) in order.enumerated() where form != .compact {
-            let spare = index < currentIndex ? hysteresis : 0
-            if measure(form) <= budget - spare { return form }
-        }
-        return .compact
+    static func measure(_ content: StripContent) -> CGFloat {
+        layout(content).last.map { ceil($0.x + $0.width) } ?? 0
     }
 
     /// What a click does: left, right and control-click all toggle the Panel. On a workspace, the Panel opens
@@ -232,8 +192,7 @@ struct MenuBarStrip {
     static let gap: CGFloat = 3
     /// The logo with room for its badge; the same width in every state.
     static let logoWidth: CGFloat = 26
-    static let maxDots = 5
-    /// App icons in the full form: this size, overlapping by `iconOverlap`.
+    /// App icons: this size, overlapping by `iconOverlap`.
     static let iconSize: CGFloat = 15
     static let iconOverlap: CGFloat = 2
 
@@ -245,13 +204,7 @@ struct MenuBarStrip {
         ceil((text as NSString).size(withAttributes: [.font: font]).width)
     }
 
-    static func dotsWidth(_ count: Int) -> CGFloat {
-        let shown = CGFloat(min(count, maxDots))
-        return shown * 4 + max(0, shown - 1) * 2 + 6
-    }
-
-    /// The parts of the Strip in a form, placed left to right.
-    static func layout(_ content: StripContent, form: StripForm) -> [StripItem] {
+    static func layout(_ content: StripContent) -> [StripItem] {
         var items: [StripItem] = []
         var x: CGFloat = 0
         func add(_ item: StripItem, before: CGFloat = gap) {
@@ -270,7 +223,7 @@ struct MenuBarStrip {
 
         var firstGroup = true
         for group in content.groups {
-            let groupItems = parts(group, content: content, form: form)
+            let groupItems = parts(group, content: content)
             guard !groupItems.isEmpty else { continue }
             if !firstGroup { add(StripItem(kind: .divider, width: 1), before: 6) }
             add(StripItem(kind: .glyph(group.glyph), width: 14, tooltip: group.display, accessibility: group.display),
@@ -284,37 +237,25 @@ struct MenuBarStrip {
     /// The "+n" after the icons.
     static func moreText(_ count: Int) -> String { "+\(count)" }
 
-    /// A workspace's width: the number, then in the full form its icons and "+n".
-    static func pillWidth(_ space: StripContent.Space, form: StripForm) -> CGFloat {
-        guard form == .full, !space.iconPids.isEmpty else { return pillWidth }
+    /// A workspace's width: the number, then its icons and "+n".
+    static func pillWidth(_ space: StripContent.Space) -> CGFloat {
+        guard !space.iconPids.isEmpty else { return pillWidth }
         let icons = CGFloat(space.iconPids.count)
         var width = pillWidth + icons * iconSize - (icons - 1) * iconOverlap + 3
         if space.moreApps > 0 { width += 2 + textWidth(moreText(space.moreApps), markFont) }
         return width
     }
 
-    private static func pill(_ space: StripContent.Space, form: StripForm) -> StripItem {
-        StripItem(kind: .pill(space), width: pillWidth(space, form: form), target: .workspace(space.name),
+    private static func pill(_ space: StripContent.Space) -> StripItem {
+        StripItem(kind: .pill(space), width: pillWidth(space), target: .workspace(space.name),
                   tooltip: space.tooltip)
     }
 
-    /// The numbers (and in the compact form the dots) of one display.
-    private static func parts(_ group: StripContent.Group, content: StripContent, form: StripForm) -> [StripItem] {
-        let current = group.spaces.filter { $0.state == .focused || $0.state == .shown }
-        let pill = { (space: StripContent.Space) in Self.pill(space, form: form) }
-        if content.currentOnly { return current.map(pill) }
-        switch form {
-        case .full, .numbers:
-            return group.spaces.filter { $0.state != .empty || content.showEmpty }.map(pill)
-        case .compact:
-            var items = current.map(pill)
-            let others = group.spaces.filter { $0.state == .occupied }
-            if !others.isEmpty {
-                items.append(StripItem(kind: .dots(others.count), width: dotsWidth(others.count), target: .panel,
-                                       tooltip: L.alsoOn(group.display, names: others.map(\.name))))
-            }
-            return items
-        }
+    private static func parts(_ group: StripContent.Group, content: StripContent) -> [StripItem] {
+        group.spaces.filter { space in
+            if content.currentOnly { return space.state == .focused || space.state == .shown }
+            return space.state != .empty || content.showEmpty
+        }.map(pill)
     }
 
     // MARK: Drawing (inside the menu bar appearance)
@@ -345,7 +286,7 @@ struct MenuBarStrip {
         return NSFont.monospacedDigitSystemFont(ofSize: max(8, 11 * (pillWidth - 4) / width), weight: .semibold)
     }
 
-    private static func draw(_ item: StripItem, logo: StripContent.Logo, icons: [Int32: NSImage], form: StripForm) {
+    private static func draw(_ item: StripItem, logo: StripContent.Logo, icons: [Int32: NSImage]) {
         let label = NSColor.labelColor
         let rect = item.rect
         let pillRect = NSRect(x: rect.minX, y: (height - pillHeight) / 2, width: rect.width, height: pillHeight)
@@ -379,13 +320,7 @@ struct MenuBarStrip {
             label.withAlphaComponent(0.25).setFill()
             NSRect(x: rect.minX, y: (height - 12) / 2, width: 1, height: 12).fill()
         case .pill(let space):
-            drawPill(space, in: pillRect, icons: form == .full ? icons : [:])
-        case .dots(let count):
-            label.withAlphaComponent(0.6).setFill()
-            for index in 0..<min(count, maxDots) {
-                let dot = NSRect(x: rect.minX + 3 + CGFloat(index) * 6, y: rect.midY - 2, width: 4, height: 4)
-                NSBezierPath(ovalIn: dot).fill()
-            }
+            drawPill(space, in: pillRect, icons: icons)
         }
     }
 
@@ -468,9 +403,7 @@ final class StripElement: NSAccessibilityElement {
 
 // MARK: - The status item host
 
-/// Renders the Strip into the status button: picks the form, sets the image, tooltips and accessibility
-/// children, and turns clicks into actions. The app controller owns one and calls `render` whenever the
-/// model changes, and `screenParametersChanged` from applicationDidChangeScreenParameters.
+/// Renders the same strip as the settings preview and routes clicks to the panel.
 @MainActor
 final class MenuBarStripHost {
     static let debugStatusKey = "workspaceMenu.debugStatusFile"
@@ -481,16 +414,11 @@ final class MenuBarStripHost {
     /// Extra text for the debug status file, such as event counts.
     var debugExtra: () -> String = { "" }
     private(set) var strip: MenuBarStrip?
-    private(set) var form = StripForm.full
-    /// The compact form held for one screen configuration after the Strip was found hidden.
-    private var heldCompact: String?
     private var tooltips: [NSString] = []
-    private var occlusionCheck: DispatchWorkItem?
     private var lastRenderKey: RenderKey?
 
     private struct RenderKey: Equatable {
         var content: StripContent
-        var form: StripForm
         var dark: Bool
     }
 
@@ -498,21 +426,13 @@ final class MenuBarStripHost {
         self.model = model
     }
 
-    private static var screenKey: String {
-        NSScreen.screens.map { NSStringFromRect($0.frame) }.joined(separator: ";")
-    }
-
     func render(button: NSStatusBarButton) {
-        let budget = MenuBarStrip.budget(for: button.window?.screen ?? NSScreen.main)
         let content = MenuBarStrip.content(model)
-        var form = MenuBarStrip.form(budget: budget, current: self.form) { MenuBarStrip.measure(content, form: $0) }
-        if heldCompact == Self.screenKey { form = .compact }
-        self.form = form
         let dark = button.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        let key = RenderKey(content: content, form: form, dark: dark)
+        let key = RenderKey(content: content, dark: dark)
         if key == lastRenderKey, strip != nil { return }
         lastRenderKey = key
-        let strip = MenuBarStrip(content: content, appearance: button.effectiveAppearance, form: form,
+        let strip = MenuBarStrip(content: content, appearance: button.effectiveAppearance,
                                  icons: model.icons)
         self.strip = strip
         button.title = ""
@@ -536,8 +456,8 @@ final class MenuBarStripHost {
         })
         if UserDefaults.standard.bool(forKey: Self.debugStatusKey) {
             let rightInset = button.window.flatMap { window in window.screen.map { $0.frame.maxX - window.frame.maxX } } ?? -1
-            let status = "screens=\(NSScreen.screens.count) workspaces=\(model.spaces.count) form=\(form) "
-                + "width=\(strip.width) budget=\(budget) rightInset=\(rightInset) " + debugExtra()
+            let status = "screens=\(NSScreen.screens.count) workspaces=\(model.spaces.count) "
+                + "width=\(strip.width) rightInset=\(rightInset) " + debugExtra()
             let file = FileManager.default.temporaryDirectory.appendingPathComponent("WorkspaceMenu-status.txt")
             try? status.write(to: file, atomically: true, encoding: .utf8)
         }
@@ -578,25 +498,6 @@ final class MenuBarStripHost {
             }
         )
         return MenuBarStrip.click(target(at: point, in: button), secondary: secondary)
-    }
-
-    /// After the screens change, checks once whether the Strip is still visible. If the menu bar hid it,
-    /// holds the compact form for this screen configuration.
-    func screenParametersChanged(button: NSStatusBarButton) {
-        occlusionCheck?.cancel()
-        let work = DispatchWorkItem { [weak self, weak button] in
-            MainActor.assumeIsolated {
-                guard let self, let button, let window = button.window else { return }
-                if window.occlusionState.contains(.visible) {
-                    if self.heldCompact != Self.screenKey { self.heldCompact = nil }
-                } else {
-                    self.heldCompact = Self.screenKey
-                    self.render(button: button)
-                }
-            }
-        }
-        occlusionCheck = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
     }
 
     private func offset(of strip: MenuBarStrip, in button: NSStatusBarButton) -> CGFloat {

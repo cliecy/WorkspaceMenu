@@ -482,6 +482,12 @@ struct MainView: View {
         VStack(spacing: 0) {
             ContentHeader(model: model, state: state, inspectorShown: inspectorShown)
             DSDivider()
+            if model.stripMayBeHidden && model.page != .menuBar {
+                DSBanner(status: .info, title: tr("Can’t see WorkspaceMenu in the menu bar?", "菜单栏里找不到 WorkspaceMenu？"),
+                         caption: L.stripPositionHint,
+                         primary: (Page.menuBar.title, { state.navigate(model, to: .menuBar) }))
+                    .padding(DS.Space.s)
+            }
             page
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .focusable()

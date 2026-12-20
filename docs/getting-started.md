@@ -14,7 +14,7 @@ WorkspaceMenu supports two engines, selectable anytime under **Settings → Gene
 
 | Engine | Best for | What is available |
 | --- | --- | --- |
-| **Built-in tiling** *(default)* | Most users — no separate AeroSpace app needed | Everything: menu bar, panel, main window, per-workspace **Window behaviour** (Manual, Arrange by layout, Auto-tile), custom layouts, Stage Manager cooperation, display pinning, app rules, and shortcuts. |
+| **Built-in tiling** *(default)* | Most users — no separate AeroSpace app needed | Everything: menu bar, panel, main window, per-workspace **Window behaviour** (Manual, Arrange by layout, Auto-tile), custom layouts, display pinning, app rules, and shortcuts. |
 | **Separate AeroSpace app** | Users already running AeroSpace 0.22.1-Beta (or a custom AeroSpace build) | Menu bar, panel, main window, display pinning, spacing, app rules, workspace shortcuts, and the panel shortcut. Window behaviour, layouts, and behaviour/layout shortcuts require built-in tiling. |
 
 - If a separate AeroSpace app is **already running** when you open WorkspaceMenu, WorkspaceMenu attaches to it automatically for that launch.
@@ -28,9 +28,9 @@ On your first launch, WorkspaceMenu opens its main window with the **Set up Work
 
 New to WorkspaceMenu? With no existing `aerospace.toml`, a fresh install starts in **Manual**. Upgrades keep your settings. If you already have a config, WorkspaceMenu respects it and leaves the existing window behaviour unchanged.
 
-1. **Choose how windows start.** Keep the preselected **Manual** to complete this step, or choose another behaviour. You can change any workspace later.
+1. **Choose how windows start.** Keep **Manual** to leave windows where you put them. Choose **Change window behaviour** if you want to explore other modes.
 2. **Allow Accessibility.** Click **Open Accessibility Settings** to request access and enable WorkspaceMenu in **System Settings → Privacy & Security → Accessibility**. In Manual, granting access leaves existing windows in place.
-3. **Try switching workspaces.** Once connected, click **Try Workspace 2**, then **Return to Workspace 1**. The numbers adapt to your starting workspace. Switching with `⌥2` also counts. Click **Done**.
+3. **Switch and come back.** Use the keys shown in setup or the trial buttons. With the starter configuration, press `⌥2` (Option + 2) from workspace 1, then `⌥1` to return. Choose **Done** when ready, or **Set up later** to resume from **Quick guide → Open setup guide**.
 
 The separate AeroSpace app handles its own permissions. WorkspaceMenu still needs Accessibility for mouse buttons.
 
@@ -54,19 +54,18 @@ In the **menu bar**, displays appear in physical left-to-right desk order, each 
 - **Faint number** — Empty workspace (shown only if **Show empty workspaces** is enabled under **Settings → Menu bar**).
 - **Badge on the logo** — Paused (⏸), connecting (…) or something needs you (!).
 
-Each workspace with windows also shows up to two app icons, then "+n" (Settings → Menu bar: off, 1, 2 or 3). How to interact with it:
+Each workspace with windows also shows up to two app icons by default, then "+n" (Settings → Menu bar: off, 1, 2 or 3). How to interact with it:
 
 - **Click anywhere on the strip** (left or right click) to open the panel on that display. Clicking a workspace opens it with that workspace selected.
 - The menu bar never switches workspaces; use your shortcuts or mouse buttons for that.
-- **Hold `⌘` and drag** to reposition WorkspaceMenu in your menu bar (for tips on keeping it next to the clock on macOS 27, see [docs/position.md](position.md)).
-- If it doesn't fit (for example next to a MacBook notch), it shows numbers only, and if that still doesn't fit, each display shows its current number plus a dot for every other workspace with windows. Hover for full names.
+- WorkspaceMenu keeps the icon count you choose. If the strip disappears, try switching to Finder. When the strip is visible, hold `⌘` and [drag it toward the clock](position.md). Hover over a number for the full workspace name.
 
 Inside the **Panel** (no menus):
 
 - A row at the top appears **only when something needs you**: permission, engine, paused (with **Resume**), a Health issue, or an available update.
-- An **overview** of your displays where they really are. **Click a workspace or one of its windows to look** at it (focus and the pointer stay put). Arrow keys, digits `1–9`/`0` or a first letter pick; `Return` or `Esc` closes the panel.
-- Below it, the selected workspace: **Auto-tile / Arrange by layout / Manual** in one click, layout thumbnails, **⇆** side by side ⇄ stacked (like `⌥\`), and its windows with **Float** (not in Arrange by layout; use `⌥T` there) and **Always here**.
-- **Drag a workspace onto another display** to keep it there; **drag an app icon onto another workspace** to move that window.
+- An **overview** of your displays where they really are. **Click a workspace** to inspect its windows in the panel. All displays keep their current workspaces. Scroll to see more windows. Arrow keys, digits `1–9`/`0` or a first letter pick; `Return` or `Esc` closes the panel.
+- Below it, the selected workspace: **Manual / Arrange by layout / Auto-tile** in one click, layout thumbnails, **⇆** side by side ⇄ stacked (like `⌥\`), and its windows with **Float** (not in Arrange by layout; use `⌥T` there) and **Always here**.
+- **Drag a workspace onto another display** to keep it there; **drag a window row onto another workspace** to move that window.
 - **Pause tiling**, **Settings** and **Quit** sit at the bottom.
 
 ### 2. Main window (overview & all settings)
@@ -100,7 +99,7 @@ For scripts, `list-workspaces --monitor all --empty no` lists workspaces with li
 
 ## Step 3: Mix window behaviours and create layouts
 
-1. **Manual** keeps windows where you put them. See your apps in the menu bar and switch desktops instantly. Try `⌥F` to maximize, `⌥H/J/K/L` to focus by direction and `⌥-` / `⌥=` to resize. Your Stage Manager setting is restored when every visible desktop uses Manual.
+1. **Manual** keeps windows where you put them. See your apps in the menu bar and switch desktops instantly. Try `⌥F` to maximize, `⌥H/J/K/L` to focus by direction and `⌥-` / `⌥=` to resize.
 2. **Arrange by layout** adds Rectangle or Moom-style edge snapping. Hold `⌥` while dragging to choose a numbered slot. Save layouts, optionally snap new windows and undo up to 20 steps.
 3. **Auto-tile** divides the screen among tiled windows without overlap. Try it on just one workspace for code and terminals.
 
@@ -132,6 +131,8 @@ Open **Settings → Layouts**:
 - **Edit JSON directly:** Expand **More options** to open `~/Library/Application Support/WorkspaceMenu/layouts.json`. Changes reload automatically while the Layouts page is open.
 
 ### Stage Manager cooperation
+
+If you keep Stage Manager off, you can skip this section. WorkspaceMenu leaves it off.
 
 macOS Stage Manager is a system-wide toggle that conflicts with tiled layouts. By default (**Settings → General → Turn off Stage Manager while a workspace tiles**), WorkspaceMenu turns Stage Manager off whenever *any visible desktop workspace on any display* uses **Auto-tile** or **Arrange by layout**, and restores your setting when every visible desktop workspace is **Manual**, when you pause tiling, or when you quit.
 
@@ -250,7 +251,7 @@ Whenever something feels off, open **Settings → Health** (or click the problem
 | --- | --- | --- |
 | Windows don't tile or move | **Health → Accessibility permission** | Click **Open Accessibility Settings** and enable **WorkspaceMenu**. If you rebuild from source often, run `./scripts/local-signing.sh` once. |
 | Windows from hidden workspaces peek out at a monitor's bottom edge | **Health → Display arrangement** | AeroSpace hides ordinary windows from inactive desktop workspaces just outside a bottom corner of each monitor. Click **Open Displays Settings** and apply the smallest move Health suggests so every display has at least one free bottom corner. |
-| Stage Manager stayed on even though tiling is running | **Settings → General → Stage Manager** or **Health → Stage Manager** | Stage Manager turns off only while *at least one visible desktop workspace* uses **Auto-tile** or **Arrange by layout**. If all visible desktop workspaces are set to **Manual**, WorkspaceMenu intentionally keeps your macOS Stage Manager setting. |
+| Stage Manager stayed on even though tiling is running | **Settings → General → Stage Manager compatibility** or **Health → Stage Manager** | Stage Manager turns off only while *at least one visible desktop workspace* uses **Auto-tile** or **Arrange by layout**. If all visible desktop workspaces are set to **Manual**, WorkspaceMenu intentionally keeps your macOS Stage Manager setting. |
 | Two config files conflict, or a syntax error blocks saving | **Health → Config file** or **Settings → Advanced** | Keep only one of `~/.aerospace.toml` or `~/.config/aerospace/aerospace.toml` (**Show in Finder**), fix syntax errors (**Open in editor**), or click **Restore** on any automatic backup under **Settings → Advanced**. |
 | Config was edited in a text editor and hasn't applied | **Health → Config file** or the status bar **⋯** | Click **Load changes** or press **`⌘R`** (**Reload config**). Restart WorkspaceMenu to re-run `after-startup-command`. |
 | Mouse side buttons don't switch workspaces | **Health → Mouse side buttons** / **Settings → Shortcuts** | Check that the pointer’s display has at least two eligible targets, **Mouse buttons** is set to **Switch workspaces**, **Forward only** or a **Custom** choice with Previous or Next workspace, Accessibility permission is granted, and tiling is not paused. Hold `⌘` only when you want normal browser Back/Forward. |
@@ -280,8 +281,8 @@ Prefer to keep running standalone AeroSpace? WorkspaceMenu works alongside it au
 
 | Shortcut | Action |
 | --- | --- |
-| Arrow keys | Pick a workspace and look at it (focus stays put) |
-| `1`–`9`, `0`, `A`–`Z` | Pick a workspace by number or starting letter and look at it |
+| Arrow keys | View workspace details in the panel |
+| `1`–`9`, `0`, `A`–`Z` | Select a workspace in the panel by number or first letter |
 | `Return` | Close the panel (it never switches workspaces) |
 | `⌘,` | Open **Settings → General** |
 | `⌘Z` | Undo last action |

@@ -210,12 +210,12 @@ private func testPageLabels(english: Bool) {
                && BehaviourPage.searchKeywords.contains("间距") && DisplaysPage.searchKeywords.contains("monitor")
                && GuidePage.searchKeywords.contains("manual") && GuidePage.searchKeywords.contains("手册"),
                "The §4.2 synonyms and Guide keywords are searchable")
-    // The Quick guide's panel card: both languages say the same number of things, the panel only looks, and
+    // The Quick guide's panel card: both languages say the same number of things, the panel leaves every display unchanged, and
     // switching stays on shortcuts and mouse buttons.
     let points = GuidePage.panelPoints
     checkPages(points.count >= 5 && points.allSatisfy { !$0.en.isEmpty && !$0.zh.isEmpty },
                "The panel card has an English and a Chinese line for every point")
-    checkPages(points.contains { $0.en.contains("only looks") && $0.zh.contains("只看不切") }
+    checkPages(points.contains { $0.en.contains("leaves every display unchanged") && $0.zh.contains("所有屏幕都保持原来的工作区") }
                && points.contains { $0.en.contains("shortcuts and mouse buttons") && $0.zh.contains("快捷键和鼠标按键") }
                && points.contains { $0.en.contains("⇆") && $0.zh.contains("⇆") },
                "The panel card covers looking, ⇆ and switching with shortcuts")
@@ -247,11 +247,25 @@ private func testPageLabels(english: Bool) {
                "⌥\\ is the direction flip, not previous layout")
     checkPages(adapted.first { $0.id == "reset" }?.keys == ["⌃⌥\\"],
                "Reset / Arrange now row resolves app shortcut ⌃⌥\\ instead of showing unbound")
+    let workspaceBindings = [
+        "alt-2": ["workspace 2"], "alt-1": ["workspace 1", "layout tiles"], "alt-n": ["workspace next"],
+        "alt-w": ["workspace 'my desk'"], "alt-shift-2": ["move-node-to-workspace --focus-follows-window 2"],
+    ]
+    let custom = Shortcut(aerospace: "ctrl-alt-k")!
+    let keys = WorkspaceKeys(app: ["workspace.go.2": custom], bindings: workspaceBindings)
+    checkPages(keys.go == ["2": custom.display, "my desk": "⌥W"] && keys.move == ["2": "⌥⇧2"],
+               "Teach direct destinations, prefer custom keys and skip chains and relative commands")
+    let examples = GuidePage.cheatsheetSections(appShortcuts: [:], configBindings: workspaceBindings)[2].items
+    checkPages(examples[0].keys == ["⌥2"] && examples[0].label.contains("2")
+               && examples[1].keys == ["⌥⇧2"] && examples[1].label.contains("2"),
+               "Workspace examples pair a real key with its destination")
     let sections = GuidePage.cheatsheetSections(
         appShortcuts: nonDuplicateAppShortcuts,
         configBindings: sampleBindings,
         mouseSideButtons: .forwardOnly
     )
+    checkPages(sections[2].items.prefix(2).allSatisfy { $0.keys.isEmpty },
+               "No workspace bindings means no invented shortcut examples")
     checkPages(sections.count == 4 && sections[0].items.allSatisfy { !$0.keys.isEmpty },
                "Guide live cheatsheet populates all sections from single unified shortcut set")
     checkPages(sections[0].items.first { $0.id == "next" }?.keys == ["⌥/"]

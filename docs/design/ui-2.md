@@ -1,5 +1,5 @@
 WORKSPACEMENU UI 2.0: FINAL SPEC (revision 3)
-Status (1.3.0): sections 0-6 describe the shipped UI and are kept up to date with each change. Sections 7-11 (app model, services, MenuAction map, feature map, file plan) are the original 2.0 build plan and are kept as a historical record; some names there (Density, NumberClick, setDensity, setWidth) no longer exist. Where this file and the "Menu bar budget" in AGENTS.md disagree, AGENTS.md wins.
+Status (1.3.1): sections 0-6 describe the shipped UI and are kept up to date with each change. Sections 7-11 (app model, services, MenuAction map, feature map, file plan) are the original 2.0 build plan and are kept as a historical record; some names there (Density, NumberClick, setDensity, setWidth) no longer exist. Where this file and the "Menu bar budget" in AGENTS.md disagree, AGENTS.md wins.
 Platform: macOS 14+, AppKit + SwiftUI, Swift 5 language mode.
 Every user-facing string goes through tr(en, zh), and the EN and 中文 strings must mean the same thing.
 Rev 3 supersedes rev 2. Rev-2 fixes are marked [R2]. The three rev-3 fixes are marked [R3]: explicit overrides, window-kind rules, and fallback-safe pinning.
@@ -310,12 +310,10 @@ The menu bar budget in AGENTS.md limits what the Strip and the Panel may hold.
 
 3.1 STRIP (UI/MenuBarStrip.swift, `struct MenuBarStrip`)
 API:
-- `init(content:, appearance:, form: StripForm, icons: [Int32: NSImage])`; `static func content(_ model:) -> StripContent`
-- Properties: `image`, `targets: [(NSRect, StripTarget)]`, `tooltips`, `accessibilityItems`, `width`, `form`
-- `static func measure(_ content:, form:) -> CGFloat`
-- `static func budget(for screen: NSScreen?) -> CGFloat`
-- `static func form(budget:, current:, measure:) -> StripForm`
-- `enum StripForm: CaseIterable { case full, numbers, compact }`, `enum StripTarget: Equatable { case workspace(String), panel }`
+- `init(content:, appearance:, icons: [Int32: NSImage])`; `static func content(_ model:) -> StripContent`
+- Properties: `image`, `targets: [(NSRect, StripTarget)]`, `tooltips`, `accessibilityItems`, `width`
+- `static func measure(_ content: StripContent) -> CGFloat`
+- `enum StripTarget: Equatable { case workspace(String), panel }`
 
 Contents, left to right:
 1. Logo: paperplane.fill at 13 pt in a fixed 26 pt zone, with a badge in its top-right corner. The zone never changes width.
@@ -330,25 +328,18 @@ Contents, left to right:
      - shown: 1 px stroke
      - occupied: plain
      - empty: hidden unless showEmpty is on, then drawn at 45%.
-   - App icons (full form only): after the number, up to model.stripIcons (0–3, default 2, Settings → Menu bar) distinct apps by pid at 15 pt, overlapping 2 pt, then "+n" in 11 pt medium at 70% for the rest. Focused: the number stays knocked out and the whole unit gets a 16% background; shown: the stroke goes around the whole unit. No behaviour tag.
+   - App icons: after the number, up to model.stripIcons (0–3, default 2, Settings → Menu bar) distinct apps by pid at 15 pt, overlapping 2 pt, then "+n" in 11 pt medium at 70% for the rest. Focused: the number stays knocked out and the whole unit gets a 16% background; shown: the stroke goes around the whole unit. No behaviour tag.
    - Groups are separated by a 1×12 divider at 25% with 6 pt of space on each side.
    - currentOnly: each display shows only its focused or shown workspace.
 
-Fit:
-- budget = min(460, notch), where notch = screen.auxiliaryTopRightArea.map { $0.width − 160 } ?? .infinity. There is no width setting.
-- The width depends only on which workspaces show and, in the full form, how many apps each has up to the icon cap. Window counts and titles never change it.
-- Three forms, widest first:
-  - full: as configured, with icons
-  - numbers: the same workspaces, numbers only (the full form when icons are off)
-  - compact: each display shows its focused or shown number plus one 4 pt dot per other occupied workspace (at most 5). The dots target .panel and their tooltip lists the names.
-- form() returns the widest form that fits; a form wider than the current one needs 24 pt to spare.
-- On applicationDidChangeScreenParameters, run one occlusion check after 0.5 s. If occlusionState lacks .visible, hold compact for that screen configuration.
+Icon count and visibility
+- Render the configured workspaces and app icons regardless of estimated width. Numbers only is an explicit user choice.
+- If the status item may be hidden, show a tip in the main window about switching to Finder and dragging it toward the clock with Command. Visibility never changes the strip layout.
 
 Tooltips:
 - number: "Workspace 6 · Built-in Retina Display · Claude, Safari"
 - logo: the status sentence
 - key chip: the Keys explanation
-- dots: "Also on LG ULTRAFINE: 2, 5, chat" / "LG ULTRAFINE 上还有：2、5、chat"
 
 Accessibility:
 - `final class StripElement: NSAccessibilityElement` (role button, label, frame, press).
@@ -389,18 +380,18 @@ C. OVERVIEW (`Overview`)
 - Every connected display drawn where it really is: DisplayInfo.frame scaled to the Panel's inner width (Overview.boxes). When a box is too short for its chips, every box grows taller by the same factor. Displays without a frame stack below.
 - Box: glyph, name, "· main"; chips in a grid whose column count follows the box width (chip min 78 pt).
 - Chip (26 pt): L.stripName, up to 2 app icons at 14 pt, "+n", and a mode letter (A/L/M, 自/布/手), filled in DS.info when the workspace's stored mode differs from the default. Focused is filled with primary, shown on another display has a muted ring, selected a 2 pt info ring.
-- Click a chip: PanelState.selected = name and .look(name). Look calls the engine bridge workspaceMenuShowWorkspace, which shows the workspace on its own monitor with Monitor.setVisibleWorkspace and never moves focus, so no on-focus-changed or on-focused-monitor-changed callback runs. On the focused monitor it only selects (showing it there would mean switching), and the caption points to Go; when the display assignment forbids that monitor it says so. With the separate AeroSpace app it only selects.
-- Drag a chip (its name as text) onto a display box: AppModel.requestPanelPin, which puts that display first and keeps the others as fallbacks; it asks with PinChoiceView (Make first / Only) under the overview only when a current entry is not connected.
-- Drag an app icon (text "window:<id>", PanelDrag) onto a chip: .moveWindowById.
-- Not-connected note: the §1 first-choice sentence. One caption line explains click, drag icon and drag workspace.
-- Keyboard: arrows pick and look, digits 1–9 and 0 or a letter pick, Return closes the Panel like Esc.
+- Clicking a chip, a window row or navigating by keyboard calls PanelState.pick. It changes the selection in the panel only. No display changes workspace. The embedded engine skips move-mouse in automatic focus callbacks associated with a strip or panel click.
+- Drag a chip (its name as text) onto a display box or one of its chips: AppModel.requestPanelPin, which puts that display first and keeps the others as fallbacks; it asks with PinChoiceView (Make first / Only) under the overview only when a current entry is not connected.
+- Drag a window row (text "window:<id>", PanelDrag) onto a chip: .moveWindowById.
+- Not-connected note: the §1 first-choice sentence. One caption line explains click, drag window and drag workspace.
+- Arrow keys, digits and letters select details. Return or Esc closes the panel.
 
 D. SELECTED WORKSPACE (`WorkspaceDetail`; PanelState.selected, else the focused workspace; set from the strip click on every showing, else reset)
 - Header: "Workspace N · display", a caption (current / showing without moving focus / not showing) . There is no Go button.
-- Integrated only: DSSegmented Auto-tile / Arrange by layout / Manual (InspectorView.setMode), the follow line with Use default, and "Make it the default for all workspaces" (.setDefaultMode) when the mode differs from the default.
+- Integrated only: DSSegmented Manual / Arrange by layout / Auto-tile (InspectorView.setMode), the follow line with Use default, and "Make it the default for all workspaces" (.setDefaultMode) when the mode differs from the default.
 - Arrange by layout: LayoutThumb grid, 5 columns, at most two rows: built-in layouts, then custom ones, the last cell "Custom…" opens Layouts. Click applies (.applyLayout(id)) or, for a workspace that is not running, stores it.
 - On the focused workspace: the DirectionToggle.
-- Window list (Workspace.windows from list-windows: id, app, pid, bundle id, title; titles stay in memory): click → selects its workspace and .look(name), like a chip; it never focuses the window. Hover: Float (.toggleWindowFloating: `layout floating tiling --window-id`; only in Auto-tile, Manual and the separate app, via PanelWindowActions.canFloat. Arrange by layout keeps its left-out state per focused window, so floating there would focus the window and an on-focus-changed callback could move the pointer; the Panel never offers it there, and ⌥T floats the focused window) and Always here (AppModel.ruleForWindow, an app rule with action workspace N; hidden without a bundle id). The icon drags the window. At most 8 rows, then "N more".
+- Window list (Workspace.windows from list-windows: id, app, pid, bundle id, title; titles stay in memory): click → selects its workspace, like a chip; it never focuses the window. Hover: Float (.toggleWindowFloating: `layout floating tiling --window-id`; only in Auto-tile, Manual and the separate app, via PanelWindowActions.canFloat. Arrange by layout keeps its left-out state per focused window, so floating there would focus the window and an on-focus-changed callback could move the pointer; the Panel never offers it there, and ⌥T floats the focused window) and Always here (AppModel.ruleForWindow, an app rule with action workspace N; hidden without a bundle id). The icon and title both drag the window. All rows are reachable by scrolling.
 
 DirectionToggle ("▯ Side by side ⇆" / "▯ 左右排 ⇆"), ModeAction.flipOrientation, like ⌥\:
 - Auto-tile: flips the root with LayoutSpec.flipped (h_tiles ⇄ v_tiles, h_accordion ⇄ v_accordion) through setTiling, which records undo, stores settings.tiling and calls workspaceMenuSetRootLayout. The engine then treats the orientation as the user's (TilingContainer.autoRootOrientation = nil), so 'auto' never turns it back on a monitor of the other shape.
@@ -474,11 +465,11 @@ Left to right:
 Title: "All displays" / "所有显示器", or the display name.
 
 First-run setup card (shown when !onboarded): "Set up WorkspaceMenu" / "设置 WorkspaceMenu". Steps tick themselves off:
-1. "Choose how windows start" / "选择起步方式". Manual → By layout → Auto. Start in Manual on fresh installs without a user config.
+1. "Choose how windows start" / "选择起步方式". Manual → By layout → Auto. Start in Manual on fresh installs without a user config. When Manual is selected, show the other choices on request.
 2. "Allow Accessibility" / "允许辅助功能". Companion caption: "Not needed with the separate AeroSpace app" / "使用独立 AeroSpace 应用时不需要".
-3. "Try switching workspaces" / "试一试：切换工作区". Offer a switch and return button.
-The header counter reads "1 of 3 done" / "已完成 1/3".
-Then "Done" / "完成", plus an engine caption with "Change…" / "更改…".
+3. "Try switching workspaces" / "试一试：切换工作区". Offer a switch and return button. Include the actual shortcuts if assigned.
+The header shows progress. Incomplete setup offers Set up later. General and Quick guide always offer Open setup guide.
+Once complete, show "Done" / "完成", plus an engine caption with "Change…" / "更改…".
 
 Body:
 - One DSCard per display. With 2 or more displays and width ≥ 600, cards sit side by side in physical order.
@@ -575,10 +566,10 @@ Language, startup and heads-up / 语言、启动与提示:
 - "Open WorkspaceMenu when you log in" / "登录时打开 WorkspaceMenu" (SMAppService.mainApp).
 - "Show a heads-up for shortcut actions" / "使用快捷键时显示提示" (key "workspaceMenu.hud", default true).
 
-Stage Manager / 台前调度:
+Stage Manager compatibility / 台前调度兼容性
 - Toggle: "Turn off Stage Manager while a workspace tiles" / "工作区平铺时关闭台前调度".
-- Caption: "Stage Manager turns off while a visible workspace on any display tiles. Your setting comes back when every visible workspace is Manual, when you pause, and when you quit." / "只要任一显示器上可见的工作区在平铺，台前调度就会关闭；所有可见工作区都是手动摆放、暂停或退出时恢复你的设置。"
-- Live status: "Right now: off because workspace 6 tiles" / "当前：已关闭（工作区 6 正在平铺）", or "Right now: left alone (your system setting applies)" / "当前：未干预（使用你的系统设置）".
+- Explain that only users who already use Stage Manager are affected.
+- Show a reason only while WorkspaceMenu has suspended Stage Manager.
 - Integrated only. Otherwise: "Only with built-in tiling" / "仅适用于内置平铺".
 
 Tiling engine / 平铺引擎: a segmented control. The caption describes the hovered option, else the chosen one.
@@ -598,7 +589,7 @@ About / 关于:
 4.8 PAGE: MENU BAR / 菜单栏
 - Live preview on a light (#F5F5F5) and a dark (#1F1F23) sample. It is display only: hovering a number shows its name, and clicking does nothing (StripPreview.action(for:) is nil).
 - Show / 显示: "Show empty workspaces" / "显示空工作区" (disabled while the next one is on) and "Show only the current workspace" / "只显示当前工作区".
-- Caption: "Clicking anywhere in the strip opens the panel on that display; clicking a workspace selects it there. Switch with your shortcuts or mouse buttons. If the menu bar runs out of room, each display shows its current workspace and a dot for every other one with windows. The tooltip has the full name." / "单击菜单栏条任意位置都在那块屏上打开面板，单击工作区会在面板里选中它。切换工作区请用快捷键或鼠标侧键。菜单栏空间不够时，每块屏只显示当前工作区，其余有窗口的工作区各用一个圆点表示。完整名称见提示。"
+- App icons can be off or limited to 1, 2 or 3 per workspace. The preview scrolls horizontally when needed. Clicking a workspace opens its details without switching.
 - No width, density, behaviour tag or click setting; their old UserDefaults keys are ignored.
 
 4.9 PAGE: WINDOW BEHAVIOUR / 窗口行为

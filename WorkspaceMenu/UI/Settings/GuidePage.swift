@@ -61,12 +61,7 @@ struct GuidePage: View, SettingsPageInfo {
         let configBindings = model.config.config.bindings.count
 
         return DSCard(header: tr("Quick setup & status", "快速上手与状态检查")) {
-            if model.onboarded {
-                DSButton(tr("Show welcome checklist", "重新显示欢迎引导"), kind: .plain) {
-                    model.setOnboarded(false)
-                    model.perform(.showWindow(.workspaces(display: nil)))
-                }
-            }
+            DSButton(L.openSetup, kind: .plain) { model.openSetup() }
         } content: {
             VStack(alignment: .leading, spacing: DS.Space.s) {
                 if model.integrated {
@@ -169,19 +164,19 @@ struct GuidePage: View, SettingsPageInfo {
 
     // MARK: 2. The menu bar and its panel
 
-    /// What the panel card says, as (English, Chinese) pairs: open it from the strip, it only looks, what it
+    /// What the panel card says, as (English, Chinese) pairs: open it from the strip, browse details, what it
     /// can adjust, and that switching stays on shortcuts and mouse buttons.
     static let panelPoints: [(en: String, zh: String)] = [
         ("Click the menu bar strip, left or right, to open the panel on that display. Clicking a workspace in the strip opens the panel with it selected.",
          "单击菜单栏条（左键右键都一样），面板会在那块屏上打开；单击条上的某个工作区，面板打开时就选中它。"),
-        ("The panel only looks: clicking a workspace or one of its windows shows that workspace on its display while focus and the pointer stay put.",
-         "面板里只看不切：单击工作区或它的某个窗口，工作区会在它的屏上显示出来，焦点和鼠标都不动。"),
+        ("Click a workspace to see its details in the panel. Browsing workspaces and windows leaves every display unchanged.",
+         "单击工作区可在面板里查看详情。浏览工作区和窗口时，所有屏幕都保持原来的工作区。"),
         ("See every display where it really is, with each workspace's apps.",
          "按真实位置看到每块显示器，以及每个工作区里的应用。"),
-        ("Drag a workspace onto another display to keep it there; drag an app icon onto another workspace to move that window.",
-         "把工作区拖到另一块屏上就固定在那里；把应用图标拖到别的工作区就把那个窗口移过去。"),
-        ("Set each workspace to Auto-tile, Arrange by layout or Manual, and pick its layout.",
-         "为每个工作区单独选择自动平铺、按布局排列或手动摆放，并选择它的布局。"),
+        ("Drag a workspace onto another display to keep it there; drag a window row onto another workspace to move that window.",
+         "把工作区拖到另一块屏上就固定在那里；把窗口行拖到别的工作区就把那个窗口移过去。"),
+        ("Set each workspace to Manual, Arrange by layout or Auto-tile, and pick its layout.",
+         "为每个工作区单独选择手动摆放、按布局排列或自动平铺，并选择它的布局。"),
         ("⇆ flips the direction: side by side ⇄ stacked, like ⌥\\.",
          "⇆ 翻转方向：左右排 ⇄ 上下排，和 ⌥\\ 一样。"),
         ("Switch workspaces with your shortcuts and mouse buttons. Nothing in the menu bar switches them. Return or Esc closes the panel.",
@@ -213,10 +208,9 @@ struct GuidePage: View, SettingsPageInfo {
                 HStack(alignment: .top, spacing: DS.Space.m) {
                     modeColumn(
                         mode: .native,
-                        bestFor: tr("1 · Start here with macOS and Stage Manager", "1 · 从原生 macOS 和台前调度开始"),
+                        bestFor: tr("1 · Place windows yourself", "1 · 自己摆放窗口"),
                         bullets: [
-                            tr("Standard macOS windows, zero rearranging", "原生 macOS 窗口体验，绝不打扰"),
-                            tr("Your Stage Manager setting returns when every visible workspace uses Manual", "所有可见工作区均为手动摆放时，自动恢复台前调度原设置"),
+                            tr("Windows stay where you put them", "窗口留在你放的位置"),
                             keys.label("fullscreen", tr("Maximize", "最大化")),
                             keys.label("focus", tr("Focus a window", "聚焦窗口")),
                             keys.label("resize", tr("Resize", "调整大小")),
@@ -378,13 +372,13 @@ struct GuidePage: View, SettingsPageInfo {
 
     private var cheatsheetCard: some View {
         let sections = Self.cheatsheetSections(
-            appShortcuts: model.hotkeys.shortcuts,
+            appShortcuts: model.availableShortcuts,
             configBindings: model.config.config.bindings,
             mouseSideButtons: model.mouseSideButtons,
             mouseBindings: model.activeMouseBindings
         )
         return DSCard(header: tr("Your live shortcut cheatsheet", "你的快捷键速查表")) {
-            DSButton(tr("Customize…", "自定义…"), kind: .plain) { model.perform(.showWindow(.shortcuts)) }
+            DSButton(tr("View all shortcuts", "查看全部快捷键"), kind: .plain) { model.perform(.showWindow(.shortcuts)) }
         } content: {
             VStack(alignment: .leading, spacing: DS.Space.m) {
                 ForEach(Array(sections.enumerated()), id: \.element.id) { index, section in
@@ -441,10 +435,13 @@ struct GuidePage: View, SettingsPageInfo {
                 .map { Shortcut(aerospace: $0)?.display ?? $0 }
         }
 
-        let wsGoCount = configKeys { $0.first == "workspace" && $0.count >= 2 && $0[1] != "next" && $0[1] != "prev" }.count
-            + appShortcuts.keys.filter { $0.hasPrefix("workspace.go.") }.count
-        let wsMoveCount = configKeys { $0.first == "move-node-to-workspace" }.count
-            + appShortcuts.keys.filter { $0.hasPrefix("workspace.move.") }.count
+        let workspaceKeys = WorkspaceKeys(app: appShortcuts, bindings: configBindings)
+        func example(_ id: String, _ label: String, _ keys: [String: String]) -> CheatsheetItem {
+            guard let name = keys.keys.min(by: WorkspaceConfig.workspaceOrder), let key = keys[name] else {
+                return CheatsheetItem(id: id, label: label, keys: [])
+            }
+            return CheatsheetItem(id: id, label: "\(label) · \(L.workspace(name))", keys: [key])
+        }
         let backAndForth = configKeys { $0.first == "workspace-back-and-forth" }
 
         let layoutsSection = CheatsheetSection(
@@ -481,16 +478,8 @@ struct GuidePage: View, SettingsPageInfo {
             id: "workspaces",
             title: tr("Workspaces", "工作区切换"),
             items: [
-                CheatsheetItem(
-                    id: "ws-go",
-                    label: tr("Switch workspace", "切换工作区"),
-                    keys: wsGoCount > 0 ? [tr("\(wsGoCount) keys configured", "已配置 \(wsGoCount) 个快捷键")] : []
-                ),
-                CheatsheetItem(
-                    id: "ws-move",
-                    label: tr("Move window to workspace", "把窗口移到工作区"),
-                    keys: wsMoveCount > 0 ? [tr("\(wsMoveCount) keys configured", "已配置 \(wsMoveCount) 个快捷键")] : []
-                ),
+                example("ws-go", tr("Switch workspace", "切换工作区"), workspaceKeys.go),
+                example("ws-move", tr("Move window", "移动窗口"), workspaceKeys.move),
                 CheatsheetItem(
                     id: "ws-back",
                     label: tr("Back to previous workspace", "返回上一个工作区"),
