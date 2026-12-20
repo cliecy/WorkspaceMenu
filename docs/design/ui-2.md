@@ -567,9 +567,10 @@ Footer: InlineConfirm "Reset workspace 6" / "重置工作区 6".
 - Undo restores both.
 
 4.7 PAGE: GENERAL / 通用
-Cards in order: Startup and heads-up, Stage Manager, Tiling engine, About.
+Cards in order: Language, startup and heads-up, Stage Manager, Tiling engine, About.
 
-Startup and heads-up / 启动与提示:
+Language, startup and heads-up / 语言、启动与提示:
+- "Language · 语言" / "语言 · Language": Follow system / 跟随系统 (default), English, 简体中文. "English" and "简体中文" never change with the interface language. Key "workspaceMenu.language" ("en", "zh-Hans"; missing means Follow system). Switching rebuilds the panel and main window at once and is reported with Undo.
 - "Open WorkspaceMenu when you log in" / "登录时打开 WorkspaceMenu" (SMAppService.mainApp).
 - "Show a heads-up for shortcut actions" / "使用快捷键时显示提示" (key "workspaceMenu.hud", default true).
 

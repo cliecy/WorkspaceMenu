@@ -78,6 +78,7 @@ Displays appear in physical left-to-right desk order, each prefixed by its displ
    - **Drag a workspace onto another display** to keep it there (that display first, the others as fallbacks); **drag an app icon onto another workspace** to move that window.
 2. **Main window** (**Settings** or `⌘,` in the panel): Multi-display map, right-hand **Inspector (`⌥⌘I`)**, and all 10 **Settings** pages (**General**, **Menu bar**, **Window behaviour**, **Displays**, **Layouts**, **App rules**, **Shortcuts**, **Health**, **Advanced**, **Quick guide**). Shape options, display pin details, rules, config reload and updates live here.
 3. Settings apply immediately. Reversible changes offer **Undo (`⌘Z`)**.
+4. **Language · 语言** (**Settings → General**, first row): **Follow system** (default), **English** or **简体中文**. Each choice is written in its own language and the label carries both, so you can find yours even when you can't read the current interface. The panel, menu bar tooltips, Settings, Quick guide and the setup card switch at once, with no relaunch. Follow system uses Chinese when your first preferred macOS language is Chinese and English otherwise.
 
 #### ⇆ Side by side ⇄ stacked
 

@@ -97,7 +97,7 @@ final class MenuPanelController: NSObject {
         background.maskImage = Self.mask(radius: DS.Radius.card)
         background.autoresizingMask = [.width, .height]
 
-        let hosting = NSHostingView(rootView: PanelView(model: model, state: state))
+        let hosting = NSHostingView(rootView: FollowsLanguage(model: model, content: PanelView(model: model, state: state)))
         hosting.sizingOptions = []
         hosting.autoresizingMask = [.width, .height]
         hosting.frame = background.bounds

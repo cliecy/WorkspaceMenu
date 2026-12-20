@@ -13,7 +13,7 @@ private func checkPages(_ ok: Bool, _ message: String, line: UInt = #line) {
 
 @MainActor
 func testSettingsPages() {
-    let english = !(Locale.preferredLanguages.first?.hasPrefix("zh") ?? false)
+    let english = !interfaceIsChinese
     checkPages(WindowMode.progressiveOrder == [.native, .onDemand, .automatic], "Progressive control order")
     checkPages(WindowMode.progressiveOrder.map(\.rawValue) == ["native", "on-demand", "automatic"], "Stored mode compatibility")
     testBindingText(english: english)
