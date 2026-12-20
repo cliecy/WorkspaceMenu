@@ -459,8 +459,9 @@ enum L {
     static var stacked: String { tr("Stacked", "上下排") }
     /// "Grid has no stacked or side-by-side version".
     static func noOtherDirection(_ layout: String) -> String {
-        tr("\(layout) has no side-by-side or stacked version", "\(layout)没有左右或上下的另一种排法")
+        tr("\(layout) has no direction", "\(layout)没有方向")
     }
+    static var layoutHasNoDirection: String { tr("This layout has no direction", "这个布局没有方向") }
     static var flipDirectionHelp: String {
         tr("Switch between side by side and stacked (⌥\\)", "在左右排和上下排之间切换（⌥\\）")
     }

@@ -289,18 +289,18 @@ private func testPanelProblem() {
 @MainActor
 private func testDirectionToggle() {
     typealias T = DirectionToggle
-    checkMenuBar(T.look(integrated: true, mode: .automatic, rootLayout: "h_tiles", layoutId: nil)
+    checkMenuBar(T.look(integrated: true, mode: .automatic, rootLayout: "h_tiles", layout: nil)
                  == .shown(stacked: false, enabled: true), "Auto-tile side by side")
-    checkMenuBar(T.look(integrated: true, mode: .automatic, rootLayout: "v_accordion", layoutId: nil)
+    checkMenuBar(T.look(integrated: true, mode: .automatic, rootLayout: "v_accordion", layout: nil)
                  == .shown(stacked: true, enabled: true), "Auto-tile stacked focus")
-    checkMenuBar(T.look(integrated: true, mode: .onDemand, rootLayout: nil, layoutId: "main-left")
+    checkMenuBar(T.look(integrated: true, mode: .onDemand, rootLayout: nil, layout: LayoutSpec.builtIn.first { $0.id == "main-left" })
                  == .shown(stacked: false, enabled: true), "Main and stack flips to Main on top")
-    checkMenuBar(T.look(integrated: true, mode: .onDemand, rootLayout: nil, layoutId: "rows")
+    checkMenuBar(T.look(integrated: true, mode: .onDemand, rootLayout: nil, layout: LayoutSpec.builtIn.first { $0.id == "rows" })
                  == .shown(stacked: true, enabled: true), "Rows is stacked")
-    checkMenuBar(T.look(integrated: true, mode: .onDemand, rootLayout: nil, layoutId: "grid")
-                 == .shown(stacked: nil, enabled: false), "Grid has no other direction: dimmed")
-    checkMenuBar(T.look(integrated: true, mode: .native, rootLayout: nil, layoutId: nil) == .hidden, "Manual has no direction")
-    checkMenuBar(T.look(integrated: false, mode: nil, rootLayout: nil, layoutId: nil) == .shown(stacked: nil, enabled: true),
+    checkMenuBar(T.look(integrated: true, mode: .onDemand, rootLayout: nil, layout: LayoutSpec.builtIn.first { $0.id == "grid" })
+                 == .shown(stacked: false, enabled: true), "Grid flips in place now")
+    checkMenuBar(T.look(integrated: true, mode: .native, rootLayout: nil, layout: nil) == .hidden, "Manual has no direction")
+    checkMenuBar(T.look(integrated: false, mode: nil, rootLayout: nil, layout: nil) == .shown(stacked: nil, enabled: true),
                  "The separate AeroSpace app always offers the flip")
     checkMenuBar(LayoutSpec.flipped("h_tiles") == "v_tiles" && LayoutSpec.flipped("v_accordion") == "h_accordion",
                  "Root layouts flip and keep tiles or focus")

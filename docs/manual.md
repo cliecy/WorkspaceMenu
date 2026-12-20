@@ -84,7 +84,7 @@ Displays appear in physical left-to-right desk order, each prefixed by its displ
 **⇆** works on the focused workspace, like `⌥\`:
 
 - **Auto-tile:** flips the root between side by side and stacked (*Focus* shapes stay *Focus*). The choice counts as yours: with `default-root-container-orientation = 'auto'` it is kept when the workspace moves to a display of the other shape. Undo with `⌘Z`.
-- **Arrange by layout:** swaps *Columns* ⇄ *Rows* and *Main and stack* ⇄ *Main on top*, arranges once and saves the layout for that workspace, so a later change of the default layout leaves it alone. Layouts with no other direction (*Grid*, *Centered main*, *Maximize all*, *Cascade*, custom layouts) show the button dimmed.
+- **Arrange by layout:** swaps *Columns* ⇄ *Rows* and *Main and stack* ⇄ *Main on top*, arranges once and saves the layout for that workspace, so a later change of the default layout leaves it alone. *Grid* switches between more columns than rows, filled row by row, and more rows than columns, filled column by column (5 windows: 3 columns × 2 rows ⇄ 2 columns × 3 rows; with a square grid such as 4 windows only the filling order changes). *Centered main* switches between the other windows on the left and right and above and below, which suits portrait displays. Both keep their layout and save the direction for that workspace; their thumbnails show the current direction. Until you pick a direction they follow the screen, like the Follow screen default: side by side on landscape, stacked on portrait, arranged again when the workspace moves to a display of the other shape. Switching between Grid and Centered main keeps the workspace's direction. Layouts with no direction (*Maximize all*, *Cascade*, custom layouts) show the button dimmed with "This layout has no direction".
 - **Manual:** not shown.
 - **Separate AeroSpace app:** runs `layout horizontal vertical` on the focused window's container.
 - From the CLI: `aerospace arrange flip`.
@@ -133,7 +133,7 @@ The table shows the bundled keys unless marked custom. Your own `aerospace.toml`
 | `move left/down/up/right` (`⌥⇧H/J/K/L`) & `swap` | Drag freely with mouse | **Moves or swaps** the focused window with the adjacent layout slot (undoable with `⌃⌥Z`) | Moves or swaps window in the tiling tree |
 | `resize smart / width / height` (`⌥-` / `⌥=`) | **Directly resizes** the focused window inside monitor bounds | **Directly resizes** the focused window inside monitor bounds (smart picks free axis) | Resizes tile weight in parent container |
 | `layout tiles …` (`⌥/`) | No auto-layout | **Next layout** in the workspace | Switches tiling shape |
-| `layout horizontal vertical` (`⌥\`) | No auto-layout | Swaps to the other direction (*Columns* ⇄ *Rows*, *Main and stack* ⇄ *Main on top*), like **⇆** | Switches split direction |
+| `layout horizontal vertical` (`⌥\`) | No auto-layout | Swaps to the other direction (*Columns* ⇄ *Rows*, *Main and stack* ⇄ *Main on top*, *Grid* and *Centered main* in place), like **⇆** | Switches split direction |
 | other single `layout …` keys; `arrange prev` (no default key) | No auto-layout | **Previous layout** | Switches tiling shape |
 | `layout floating tiling` (`⌥T`) | All windows already float | **Excludes / re-includes** focused window from workspace layouts | Toggles focused window between floating & tiled |
 | `flatten-workspace-tree` (`⌥⇧; → R`) / `balance-sizes` | No auto-layout | **Re-arranges** workspace immediately to its chosen layout | Flattens tiling tree / equalizes tile sizes |
@@ -200,10 +200,10 @@ Enable globally under **Settings → Window behaviour → Auto-snap new windows 
 | --- | --- | --- |
 | **Columns** | `columns` | Equal-width vertical columns side by side |
 | **Rows** | `rows` | Equal-height horizontal bands stacked top to bottom |
-| **Grid** | `grid` | Balanced 2D grid (`2×1`, `2×2`, `3×2`, …) |
+| **Grid** | `grid` | Balanced 2D grid (`2×1`, `2×2`, `3×2`, …); **⇆** makes it taller than wide (`2×3`, filled column by column) |
 | **Main and stack** | `main-left` | Focused window gets 60% on the left; other windows stack on the right 40% |
 | **Main on top** | `main-top` | Focused window gets the top 60%; other windows sit side by side in the bottom 40% |
-| **Centered main** | `centered` | Focused window gets center 50%; remaining windows flank left 25% and right 25% |
+| **Centered main** | `centered` | Focused window gets center 50%; remaining windows flank left 25% and right 25%, or with **⇆** sit above and below |
 | **Maximize all** | `maximize` | Every window fills the workspace inside outer gaps |
 | **Cascade** | `cascade` | 70%×70% windows stepped diagonally by `32 pt` |
 

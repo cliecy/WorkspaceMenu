@@ -63,10 +63,15 @@ struct WorkspacePreference: Codable, Equatable, Sendable {
     var tiling: String?
     /// nil follows the global autoSnap default for Arrange by layout workspaces.
     var autoSnap: Bool? = nil
+    /// The direction of a layout that has no separate id for it (Grid, Centered main): true for the stacked
+    /// version (Grid filled column by column, Centered main with the others above and below), false for the
+    /// side-by-side one, nil to follow the display (side by side on landscape, stacked on portrait, like the
+    /// Follow screen default). Its own key, so versions that don't know it ignore it.
+    var layoutStacked: Bool? = nil
 
-    var isEmpty: Bool { mode == nil && layout == nil && tiling == nil && autoSnap == nil }
+    var isEmpty: Bool { mode == nil && layout == nil && tiling == nil && autoSnap == nil && layoutStacked == nil }
 
-    enum CodingKeys: String, CodingKey { case mode, layout, tiling, autoSnap }
+    enum CodingKeys: String, CodingKey { case mode, layout, tiling, autoSnap, layoutStacked }
 }
 
 struct WindowModeSettings: Codable, Equatable, Sendable {
@@ -127,7 +132,8 @@ struct WindowModeSettings: Codable, Equatable, Sendable {
                 mode: try? values.decodeIfPresent(WindowMode.self, forKey: .mode),
                 layout: try? values.decodeIfPresent(String.self, forKey: .layout),
                 tiling: try? values.decodeIfPresent(String.self, forKey: .tiling),
-                autoSnap: try? values.decodeIfPresent(Bool.self, forKey: .autoSnap))
+                autoSnap: try? values.decodeIfPresent(Bool.self, forKey: .autoSnap),
+                layoutStacked: try? values.decodeIfPresent(Bool.self, forKey: .layoutStacked))
         }
     }
 
@@ -169,6 +175,51 @@ struct LayoutSpec: Codable, Equatable, Sendable {
     var columns: [Double]?
     /// Explicit slots [x, y, width, height] in 0...1 for custom layouts.
     var slots: [[Double]]?
+    /// The stacked version of a layout whose direction is not its own id (Grid, Centered main): its slots
+    /// mirrored across the diagonal. Comes from the workspace's `layoutStacked`; never encoded.
+    var stacked = false
+
+    private enum CodingKeys: String, CodingKey { case id, name, kind, columns, slots }
+
+    init(id: String, name: String, kind: Kind, columns: [Double]? = nil, slots: [[Double]]? = nil, stacked: Bool = false) {
+        self.id = id
+        self.name = name
+        self.kind = kind
+        self.columns = columns
+        self.slots = slots
+        self.stacked = stacked
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(String.self, forKey: .id)
+        name = try values.decode(String.self, forKey: .name)
+        kind = try values.decode(Kind.self, forKey: .kind)
+        columns = try values.decodeIfPresent([Double].self, forKey: .columns)
+        slots = try values.decodeIfPresent([[Double]].self, forKey: .slots)
+    }
+
+    /// Layouts whose direction is stored apart from their id: the stacked version mirrors the slots.
+    static let mirroredKinds: Set<Kind> = [.grid, .centered]
+
+    /// Whether this layout has a side-by-side and a stacked version, by id pair or by mirroring.
+    var hasDirection: Bool { Self.counterpart(id) != nil || Self.mirroredKinds.contains(kind) }
+
+    /// Whether this layout is the stacked version, or nil when it has no direction.
+    var isStackedVersion: Bool? {
+        if Self.counterpart(id) != nil { return Self.isStackedLayout(id) }
+        return Self.mirroredKinds.contains(kind) ? stacked : nil
+    }
+
+    /// The same layout with its slots in the given direction (only for `mirroredKinds`).
+    func with(stacked: Bool) -> LayoutSpec {
+        var copy = self
+        copy.stacked = Self.mirroredKinds.contains(kind) && stacked
+        return copy
+    }
+
+    /// Distinguishes the two versions of a mirrored layout, for "already arranged" checks.
+    var arrangementId: String { stacked ? id + "#stacked" : id }
 
     var title: String {
         switch id {
@@ -228,8 +279,8 @@ struct LayoutSpec: Codable, Equatable, Sendable {
         }
     }
 
-    /// Arrange-by-layout layouts that have a side-by-side and a stacked version. Layouts not listed (grid,
-    /// centered, custom ones) have no other direction.
+    /// Arrange-by-layout layouts whose side-by-side and stacked versions are separate ids. Grid and Centered
+    /// main keep one id and store the direction apart (`mirroredKinds`); the rest have no other direction.
     static let directionPairs: [(sideBySide: String, stacked: String)] = [("columns", "rows"), ("main-left", "main-top")]
 
     /// The layout in the other direction, or nil when it has none.
@@ -248,6 +299,12 @@ struct LayoutSpec: Codable, Equatable, Sendable {
     /// stacked (its `counterpart`) on a portrait one. Not a layout itself, so it is never a workspace's choice.
     static let followScreen = "follow-screen"
     static let followScreenLandscape = "main-left"
+
+    /// Whether a display with these bounds is portrait. Square and unknown displays count as landscape.
+    static func isPortrait(_ bounds: CGRect?) -> Bool {
+        guard let bounds else { return false }
+        return bounds.height > bounds.width
+    }
 
     /// What `followScreen` means on a display with these bounds. Square displays count as landscape, like
     /// `default-root-container-orientation = 'auto'`. Unknown bounds count as landscape.
@@ -482,7 +539,15 @@ enum LayoutMath {
         case .rows: return split(full, weights: Array(repeating: 1, count: n), vertical: true)
         case .maximize: return Array(repeating: full, count: n)
         case .cascade: return Array(repeating: full, count: n) // Placed by cascade()
+        case .grid where spec.stacked, .centered where spec.stacked:
+            // The stacked version mirrors the side-by-side one across the diagonal: Grid becomes taller than
+            // wide and fills column by column (2 × 2 fills down first), Centered main puts the others above
+            // and below the main window.
+            var plain = spec
+            plain.stacked = false
+            return slots(plain, count: n).map { CGRect(x: $0.minY, y: $0.minX, width: $0.height, height: $0.width) }
         case .grid:
+            // Side by side: ⌈√n⌉ columns, as many rows as needed, filled row by row. Never taller than wide.
             let columns = Int(Double(n).squareRoot().rounded(.up))
             let rows = Int((Double(n) / Double(columns)).rounded(.up))
             var result: [CGRect] = []
@@ -769,7 +834,7 @@ final class WindowModeController {
     }
 
     enum UndoEntry: Equatable {
-        case frames([UInt64: CGRect], layout: String?)
+        case frames([UInt64: CGRect], layout: String?, stacked: Bool? = nil)
         case tiling(String, preference: String?)
 
         /// Frame snapshots undo On-Demand layouts; root layouts undo automatic tiling.
@@ -894,7 +959,8 @@ final class WindowModeController {
             }
             moved = engine.setFrames([id: frame], workspace: workspace)
             if moved > 0 {
-                self.push(.frames([id: previousFrame], layout: self.settings.workspaces[workspace]?.layout), workspace)
+                self.push(.frames([id: previousFrame], layout: self.settings.workspaces[workspace]?.layout,
+                                 stacked: self.settings.workspaces[workspace]?.layoutStacked), workspace)
                 // Invalidate cached arrangement so a later Arrange now respects the newly snapped position.
                 self.arranged.removeValue(forKey: workspace)
             }
@@ -998,8 +1064,23 @@ final class WindowModeController {
     /// The workspace's layout, falling back to the default when it has none or its custom layout was removed.
     /// A default that follows the screen resolves against `bounds`, or the workspace's last known display.
     func preferredLayout(_ workspace: String, bounds: CGRect? = nil) -> LayoutSpec {
-        if let id = settings.workspaces[workspace]?.layout, let chosen = layout(id) { return chosen }
-        return defaultLayout(bounds: bounds ?? knownBounds[workspace])
+        let bounds = bounds ?? knownBounds[workspace]
+        let stacked = layoutStacked(workspace, bounds: bounds)
+        if let id = settings.workspaces[workspace]?.layout, let chosen = layout(id) { return chosen.with(stacked: stacked) }
+        return defaultLayout(bounds: bounds).with(stacked: stacked)
+    }
+
+    /// The direction Grid and Centered main use on this workspace: the stored one, or without one the
+    /// display's shape (stacked on portrait), like the Follow screen default.
+    func layoutStacked(_ workspace: String, bounds: CGRect? = nil) -> Bool {
+        settings.workspaces[workspace]?.layoutStacked ?? LayoutSpec.isPortrait(bounds ?? knownBounds[workspace])
+    }
+
+    /// True when the workspace uses Grid or Centered main without a stored direction, so the direction
+    /// changes with the shape of its display.
+    func directionFollowsScreen(_ workspace: String) -> Bool {
+        settings.workspaces[workspace]?.layoutStacked == nil
+            && LayoutSpec.mirroredKinds.contains(preferredLayout(workspace).kind)
     }
 
     /// The default layout on a display with these bounds
@@ -1026,7 +1107,7 @@ final class WindowModeController {
     /// follows the screen gets the layout for the new shape; one with its own layout keeps it and stays put.
     func displayShapeChanged(_ workspace: String) {
         knownBounds[workspace] = nil
-        guard followsScreen(workspace) else { return }
+        guard followsScreen(workspace) || directionFollowsScreen(workspace) else { return }
         scheduleAutoSnap(workspace: workspace)
     }
 
@@ -1266,10 +1347,12 @@ final class WindowModeController {
                 // workspace that follows the screen flips from what it shows on this display.
                 let bounds = await readWorkspace(workspace)?.bounds
                 let current = preferredLayout(workspace, bounds: bounds)
-                guard let other = LayoutSpec.counterpart(current.id) else {
+                if let other = LayoutSpec.counterpart(current.id) { return await arrange(workspace, layoutId: other) }
+                guard LayoutSpec.mirroredKinds.contains(current.kind) else {
                     return Outcome(ok: false, message: L.noOtherDirection(current.title), symbol: current.symbol)
                 }
-                return await arrange(workspace, layoutId: other)
+                // Grid and Centered main keep their id; the direction is stored next to it.
+                return await arrange(workspace, layoutId: current.id, stacked: !current.stacked)
             case .automatic:
                 guard let state = await engine?.workspace(workspace) else { return missing(workspace) }
                 return await setTiling(workspace, LayoutSpec.flipped(state.rootLayout), from: state.rootLayout)
@@ -1349,25 +1432,33 @@ final class WindowModeController {
         return Outcome(ok: true, message: LayoutSpec.tilingTitle(layout), symbol: WindowMode.automatic.symbol)
     }
 
-    /// A nil layoutId arranges with the workspace's preferred layout for the display it is on now.
-    private func arrange(_ workspace: String, layoutId: String?, store: Bool = true, valid: () -> Bool = { true }) async -> Outcome {
+    /// A nil layoutId arranges with the workspace's preferred layout for the display it is on now. `stacked`
+    /// picks the direction of Grid or Centered main and stores it; nil keeps the workspace's stored direction
+    /// (or, without one, follows the display).
+    private func arrange(_ workspace: String, layoutId: String?, stacked: Bool? = nil, store: Bool = true,
+                         valid: () -> Bool = { true }) async -> Outcome {
         if let layoutId, layout(layoutId) == nil {
             return Outcome(ok: false, message: tr("Unknown layout \(layoutId)", "未知布局 \(layoutId)"), symbol: "questionmark")
         }
         guard let state = await readWorkspace(workspace) else { return missing(workspace) }
-        let spec = layoutId.flatMap { layout($0) } ?? preferredLayout(workspace, bounds: state.bounds)
+        let spec = layoutId.flatMap { layout($0) }.map { $0.with(stacked: stacked ?? layoutStacked(workspace, bounds: state.bounds)) }
+            ?? preferredLayout(workspace, bounds: state.bounds)
         guard !state.windows.isEmpty else {
             return Outcome(ok: false, message: tr("No windows to arrange", "没有可排列的窗口"), symbol: spec.symbol)
         }
         guard valid() else { return missing(workspace) }
         let previous = settings.workspaces[workspace]?.layout
+        let previousStacked = settings.workspaces[workspace]?.layoutStacked
         if store {
-            settings.update(workspace) { $0.layout = spec.id } // An explicit pick, even when it is the default
+            settings.update(workspace) {
+                $0.layout = spec.id // An explicit pick, even when it is the default
+                if let stacked { $0.layoutStacked = stacked } // Explicit, so it no longer follows the display
+            }
             settings.save(defaults)
             changed()
         }
         let before = Dictionary(uniqueKeysWithValues: state.windows.map { ($0.id, $0.frame) })
-        let key = ArrangementKey(layout: spec.id, windows: Set(before.keys), bounds: state.bounds,
+        let key = ArrangementKey(layout: spec.arrangementId, windows: Set(before.keys), bounds: state.bounds,
                                  gapX: state.gapX, gapY: state.gapY)
         // Applying the same layout to the same windows again keeps every window in its slot. Apps may refuse
         // a size or macOS may push a window back on screen, so the frames that actually resulted can differ
@@ -1379,8 +1470,9 @@ final class WindowModeController {
         let frames = last?.targets
             ?? LayoutMath.frames(spec, windows: state.windows, bounds: state.bounds, gapX: state.gapX, gapY: state.gapY)
         // Undo restores the frames and the layout name; an arrangement that moves nothing adds no step.
-        if !Self.same(before, frames) || previous != settings.workspaces[workspace]?.layout {
-            push(.frames(before, layout: previous), workspace)
+        if !Self.same(before, frames) || previous != settings.workspaces[workspace]?.layout
+            || previousStacked != settings.workspaces[workspace]?.layoutStacked {
+            push(.frames(before, layout: previous, stacked: previousStacked), workspace)
         }
         engine?.setFrames(frames, workspace: workspace)
         // Reads queue behind the frame changes on each app's accessibility thread, so this sees the result.
@@ -1419,7 +1511,8 @@ final class WindowModeController {
         }
         let moved = engine?.setFrames(result.frames, workspace: workspace) ?? 0
         if moved > 0 {
-            push(.frames(before, layout: settings.workspaces[workspace]?.layout), workspace)
+            push(.frames(before, layout: settings.workspaces[workspace]?.layout,
+                         stacked: settings.workspaces[workspace]?.layoutStacked), workspace)
             arranged.removeValue(forKey: workspace)
         }
         let message = result.swapped
@@ -1460,7 +1553,7 @@ final class WindowModeController {
         // Steps recorded in another mode cannot be replayed here; drop them.
         while let last = stack.last, !last.applies(to: mode) { stack.removeLast() }
         // Visibility and the frame write must be checked in the same synchronous engine turn.
-        if case .frames(let frames, _) = stack.last,
+        if case .frames(let frames, _, _) = stack.last,
            engine?.framesHidden(Set(frames.keys), workspace: workspace) == true {
             return Outcome(ok: false, message: tr("Switch to workspace \(workspace) to undo its layout",
                                                    "请先切回工作区 \(workspace) 再撤销布局"),
@@ -1472,13 +1565,16 @@ final class WindowModeController {
         }
         undo[workspace] = stack
         switch entry {
-        case .frames(let frames, let layout):
+        case .frames(let frames, let layout, let stacked):
             let moved = engine?.setFrames(frames, workspace: workspace) ?? 0
             guard moved > 0 else {
                 return Outcome(ok: false, message: tr("Those windows are gone", "相关窗口已关闭"),
                                symbol: "arrow.uturn.backward")
             }
-            settings.update(workspace) { $0.layout = layout }
+            settings.update(workspace) {
+                $0.layout = layout
+                $0.layoutStacked = stacked
+            }
             settings.save(defaults)
             changed()
             return Outcome(ok: true, message: tr("Layout undone", "已撤销布局"), symbol: "arrow.uturn.backward")
