@@ -282,6 +282,10 @@ final class MenuController: NSObject, NSApplicationDelegate {
         if engine.mode == .integrated { startWindowModes() }
         setUpHotkeys()
         guard let button = item.button else { return }
+        if engine.mode == .integrated {
+            panel.observeMenuClicks(button)
+            engine.handlingMenuClick = { [weak self] in self?.panel.handlingMenuClick == true }
+        }
         stripHost.handle = { [weak self] click in self?.handle(click) }
         stripHost.debugExtra = { [weak self] in
             guard let self else { return "" }
@@ -309,6 +313,10 @@ final class MenuController: NSObject, NSApplicationDelegate {
                     self.scheduleRender()
                 }
             }
+        }
+        if let window = button.window {
+            NotificationCenter.default.addObserver(self, selector: #selector(updateStripHint),
+                name: NSWindow.didChangeOcclusionStateNotification, object: window)
         }
         button.target = self
         button.action = #selector(click(_:))
@@ -392,7 +400,10 @@ final class MenuController: NSObject, NSApplicationDelegate {
             return self.panelVisible ? .panel : self.windowKey ? .window : .none
         }
         panel.onVisibilityChange = { [weak self] visible in self?.panelVisible = visible }
-        mainWindow.onKeyChange = { [weak self] key in self?.windowKey = key }
+        mainWindow.onKeyChange = { [weak self] key in
+            self?.windowKey = key
+            if key { self?.updateStripHint() }
+        }
         // Every published change can alter the Strip: settings, displays, workspaces, the key mode.
         model.objectWillChange.sink { [weak self] _ in
             MainActor.assumeIsolated { self?.scheduleRender() }
@@ -428,6 +439,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        panel.stopObservingMenuClicks()
         model.updates.cancel()
         mouseButtons.stop()
         dragSnap.stop()
@@ -460,7 +472,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
         model.health.checkDisplays()
         spaceChanged()
         scheduleRender()
-        if let button = item.button { stripHost.screenParametersChanged(button: button) }
+        updateStripHint()
     }
 
     @objc private func languageChanged() {
@@ -498,7 +510,14 @@ final class MenuController: NSObject, NSApplicationDelegate {
             userInfo: nil, deliverImmediately: true)
     }
 
+    // Visibility is a hint only. A hidden menu bar or a display change can also obscure the status item.
+    @objc private func updateStripHint() {
+        let obscured = !item.isVisible || item.button?.window?.occlusionState.contains(.visible) == false
+        if model.stripMayBeHidden != obscured { model.stripMayBeHidden = obscured }
+    }
+
     @objc private func reportAvailability() {
+        updateStripHint()
         publishAvailability(engine.mode == .companion && item.isVisible && (ready || (subscription != nil && !stream.enabled)))
     }
 
@@ -743,7 +762,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Draws the Strip from the model. The level is measured on every render; there are no timers.
+    /// Draws the Strip from the model.
     private func render() {
         guard let button = item.button else { return }
         lastAppearanceDark = button.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
@@ -972,28 +991,6 @@ final class MenuController: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Shows a workspace on its own display and leaves focus and the pointer where they are. A workspace on the
-    /// focused display cannot be shown without hiding the focused one, which would be a switch, so nothing
-    /// happens and the Panel only selects it (Go switches). The separate AeroSpace app has no way to do this
-    /// either: the Panel only shows the workspace's details there.
-    private func look(_ name: String) {
-        guard ready, model.integrated else { return }
-        #if INTEGRATED
-        Task { @MainActor [weak self] in
-            let outcome = await EmbeddedShow.show(name)
-            guard let self else { return }
-            switch outcome {
-            case .shown, .alreadyVisible: self.refresh()
-            // Showing it would mean switching, and a click in the overview never moves focus: the Panel
-            // only selects it and offers Go.
-            case .focusedDisplay: break
-            case .notAllowed: self.feedback.post(L.cannotShowThere(name), kind: .warning)
-            case .paused: break
-            }
-        }
-        #endif
-    }
-
     /// Floats or tiles one window from the Panel's window list, in place by id, without moving focus. Arrange by
     /// layout would need the window focused first, so the Panel never offers it there (PanelWindowActions).
     private func toggleFloating(_ id: UInt64, workspace: String) {
@@ -1044,6 +1041,8 @@ final class MenuController: NSObject, NSApplicationDelegate {
 
     @objc private func click(_ button: NSStatusBarButton) {
         guard let event = NSApp.currentEvent else { return }
+        // MenuBarAgent may send just the action, without a local mouse-down.
+        panel.noteStripClick()
         handle(stripHost.click(event, in: button), at: NSEvent.mouseLocation)
     }
 
@@ -1092,8 +1091,6 @@ final class MenuController: NSObject, NSApplicationDelegate {
             }
         case .select(let name):
             go(name)
-        case .look(let name):
-            look(name)
         case .moveWindowById(let id, let name):
             command(["move-node-to-workspace", "--window-id", String(id), "--", name]) { [weak self] result in
                 guard let self else { return }

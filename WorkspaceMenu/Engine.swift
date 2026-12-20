@@ -57,6 +57,7 @@ enum EngineMode: String, CaseIterable {
 final class EngineSession {
     private(set) var mode: EngineMode = .companion
     private var lock: Int32 = -1
+    var handlingMenuClick: @MainActor () -> Bool = { false }
     private var started = false
     private var observer: NSKeyValueObservation?
 
@@ -129,6 +130,7 @@ final class EngineSession {
             // Read what the last run left before this run starts recording over it.
             places.engine = embedded
             places.loadPrevious()
+            workspaceMenuHandlingClick = { [weak self] in self?.handlingMenuClick() == true }
             workspaceMenuActionHandler = { [weak modes] command, action, workspace in
                 guard let modes else { return (false, "WorkspaceMenu is quitting") }
                 return await modes.handle(command: command, action: action, workspace: workspace)
@@ -186,6 +188,7 @@ final class EngineSession {
         #if INTEGRATED
         if started {
             started = false
+            workspaceMenuHandlingClick = nil
             workspaceMenuActionHandler = nil
             workspaceMenuOnDemandWindowAdded = nil
             workspaceMenuOnReady = nil

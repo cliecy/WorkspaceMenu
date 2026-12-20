@@ -46,6 +46,9 @@ struct WorkspacesPage: View {
                             }
                         }
                         .opacity(model.connection == .paused ? 0.6 : 1)
+                    case .accessibility where !model.onboarded && model.integrated && !model.axTrusted:
+                        // The setup card already presents the permission request.
+                        EmptyView()
                     default:
                         WindowEmptyState(model: model, body: panelBody)
                     }

@@ -46,10 +46,8 @@ import AppKit
     model.icons = [5: NSImage(size: NSSize(width: 14, height: 14))]
     let content = MenuBarStrip.content(model)
     precondition(content.groups.flatMap(\.spaces).allSatisfy { $0.name == "1" && $0.apps.isEmpty })
-    for form in [StripForm.full, .compact] {
-        for item in MenuBarStrip.layout(content, form: form) {
-            if case .workspace(let name) = item.target { precondition(name == "1") }
-        }
+    for item in MenuBarStrip.layout(content) {
+        if case .workspace(let name) = item.target { precondition(name == "1") }
     }
     precondition(model.focused == nil && model.liveStatus == spaces[1].label)
     let state = WindowState()

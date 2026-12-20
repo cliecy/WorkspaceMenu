@@ -286,6 +286,32 @@ private func testModelEdits() async throws {
     model.requestPanelPin("web", displays[1])
     checkFoundation(feedback.current?.text == L.alreadyKeptThere, "Dropping on the first display changes nothing")
 
+    // The same through the Panel's drop routing, as the overview runs it: a workspace dropped on the display
+    // box or on any chip of that display writes the pin; a window dropped on a chip moves to that workspace.
+    let panelState = PanelState()
+    var panelActions: [AppAction] = []
+    panelState.perform = { panelActions.append($0) }
+    PanelDrop.perform(PanelDrag(text: "web"), onChip: "chat", display: displays[0], model: model, state: panelState)
+    checkFoundation(model.pinRequest == nil && model.pinnedPatterns("web") == [displays[0].pattern, displays[1].pattern],
+                    "A workspace dropped on another display's chip keeps it on that display")
+    await settle()
+    PanelDrop.perform(PanelDrag(text: "web"), onChip: nil, display: displays[1], model: model, state: panelState)
+    checkFoundation(model.pinnedPatterns("web") == [displays[1].pattern, displays[0].pattern],
+                    "A workspace dropped on the display box keeps it on that display")
+    await settle()
+    PanelDrop.perform(PanelDrag(text: "web"), onChip: "web", display: displays[0], model: model, state: panelState)
+    checkFoundation(model.pinnedPatterns("web") == [displays[1].pattern, displays[0].pattern],
+                    "A workspace dropped on its own chip changes nothing")
+    PanelDrop.perform(PanelDrag(text: PanelDrag.window(42).text), onChip: "chat", display: displays[0], model: model,
+                      state: panelState)
+    if case .moveWindowById(42, to: "chat")? = panelActions.last {} else {
+        checkFoundation(false, "A window dropped on a chip moves to that workspace: \(panelActions)")
+    }
+    checkFoundation(panelActions.count == 1, "Only the window drop runs an action")
+    PanelDrop.perform(PanelDrag(text: PanelDrag.window(42).text), onChip: nil, display: displays[0], model: model,
+                      state: panelState)
+    checkFoundation(panelActions.count == 1, "A window dropped on the box outside a chip does nothing")
+
     // "Always put it here": an app rule for the window's app.
     let window = Workspace.WindowEntry(id: 9, app: "Safari", pid: 1, bundleId: "com.apple.Safari", title: "Main")
     model.ruleForWindow(window, workspace: "web")

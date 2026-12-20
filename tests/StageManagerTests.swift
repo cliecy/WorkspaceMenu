@@ -25,6 +25,9 @@ private func freshGuard(_ stage: FakeStage) -> (StageManagerGuard, UserDefaults)
 
 @MainActor
 func testStageManager() {
+    for text in [WindowMode.native.summary, L.pauseTooltip] {
+        checkStage(!text.contains("Stage Manager") && !text.contains("台前调度"), "Basic actions need no Stage Manager knowledge")
+    }
     // Tiling turns it off and native restores it.
     do {
         let stage = FakeStage(true)

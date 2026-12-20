@@ -278,7 +278,7 @@ enum L {
     }
 
     static var pauseTooltip: String {
-        tr("Windows stay where they are; Stage Manager goes back to your setting.", "窗口保持原位，台前调度恢复为你的设置。")
+        tr("Pause tiling and leave windows in place.", "暂停平铺，窗口保持原位。")
     }
 
     /// The one-line status sentence for the Panel header, the logo tooltip and Health.
@@ -439,11 +439,6 @@ enum L {
             : tr("On \(display) · showing", "在 \(zhName(display))上 · 显示中")
     }
 
-    /// Strip count pill tooltip: "Also on LG ULTRAFINE: 2, 5, chat".
-    static func alsoOn(_ display: String, names: [String]) -> String {
-        tr("Also on \(display): \(names.joined(separator: ", "))", "\(display) 上还有：\(names.joined(separator: "、"))")
-    }
-
     // MARK: Panel and window states
 
     static var allowToArrange: String { tr("Allow WorkspaceMenu to arrange windows", "允许 WorkspaceMenu 排列窗口") }
@@ -565,12 +560,14 @@ enum L {
 
     static var windowGone: String { tr("That window is gone", "那个窗口已经关闭") }
     static var toggledFloating: String { tr("Window floating changed", "已切换窗口浮动") }
-    static func cannotShowThere(_ workspace: String) -> String {
-        tr("Workspace \(workspace) can't be shown on that display", "工作区 \(workspace) 不能显示在那块显示器上")
-    }
     static func noBundleForRule(_ app: String) -> String {
         tr("\(app) has no bundle ID, so no rule was made", "\(app) 没有 bundle ID，无法建立规则")
     }
+    static var stripPositionHint: String {
+        tr("Try switching to Finder to free up space. When WorkspaceMenu appears, hold ⌘ Command and drag it to the right, near the clock.",
+           "试试切到访达，给菜单栏腾出空间。看到 WorkspaceMenu 后，按住 ⌘ Command，把它向右拖到时钟旁。")
+    }
+    static var openSetup: String { tr("Open setup guide", "打开新手引导") }
     static var stripIconsTitle: String { tr("Menu bar app icons", "菜单栏应用图标") }
     /// The language picker's label carries both languages, so it can be found in either.
     static var languagePicker: String { tr("Language · 语言", "语言 · Language") }

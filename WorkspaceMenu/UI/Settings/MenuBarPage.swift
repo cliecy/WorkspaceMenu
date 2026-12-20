@@ -2,8 +2,7 @@ import AppKit
 import SwiftUI
 
 /// Settings › Menu bar (§4.8): a live preview on light and dark samples, how many app icons each workspace
-/// shows, and which workspaces the strip shows. There is no width setting: when the strip does not fit next to
-/// the notch it falls back to numbers only and then to its compact form by itself.
+/// shows, and which workspaces the strip shows.
 struct MenuBarPage: View, SettingsPageInfo {
     @ObservedObject var model: AppModel
     /// The count to go back to when icons are turned on again.
@@ -22,6 +21,7 @@ struct MenuBarPage: View, SettingsPageInfo {
                 VStack(alignment: .leading, spacing: DS.Space.gutter) {
                     sample(dark: false)
                     sample(dark: true)
+                    Text(L.stripPositionHint).dsCaption().fixedSize(horizontal: false, vertical: true)
                 }
             }
             DSCard(header: tr("App icons", "应用图标")) {
@@ -33,8 +33,8 @@ struct MenuBarPage: View, SettingsPageInfo {
                         DSSegmented(selection: Binding(get: { model.stripIcons }, set: { model.setStripIcons($0) }),
                                     options: [1, 2, 3].map { ($0, "\($0)", "") })
                     }
-                    Text(tr("Each workspace with windows shows this many app icons, then +n for the rest. When the menu bar runs out of room it falls back to numbers only by itself.",
-                            "每个有窗口的工作区显示这么多个应用图标，其余用 +n 表示。菜单栏空间不够时会自动退回只显示编号。"))
+                    Text(tr("Show up to this many icons per workspace. +n counts the other apps. Turn icons off for numbers only.",
+                            "每个工作区最多显示所选数量的图标，其余应用用 +n 表示。关闭图标后只显示编号。"))
                         .dsCaption().fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -46,8 +46,8 @@ struct MenuBarPage: View, SettingsPageInfo {
                         .disabled(model.currentOnly)
                     DSToggleRow(title: L.currentWorkspaceOnly,
                                 isOn: Binding(get: { model.currentOnly }, set: { model.setCurrentOnly($0) }))
-                    Text(tr("Clicking anywhere in the strip opens the panel on that display; clicking a workspace selects it there. Switch with your shortcuts or mouse buttons. If the menu bar runs out of room even for numbers only, each display shows its current workspace and a dot for every other one with windows. The tooltip has the full name.",
-                            "单击菜单栏条任意位置都在那块屏上打开面板，单击工作区会在面板里选中它。切换工作区请用快捷键或鼠标侧键。连只显示编号也放不下时，每块屏只显示当前工作区，其余有窗口的工作区各用一个圆点表示。完整名称见提示。"))
+                    Text(tr("Clicking anywhere in the strip opens the panel on that display; clicking a workspace selects it there. Switch with your shortcuts or mouse buttons.",
+                            "单击工作区只在面板里查看详情。切换工作区请用快捷键或鼠标侧键。"))
                         .dsCaption().fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -57,10 +57,14 @@ struct MenuBarPage: View, SettingsPageInfo {
     // MARK: Preview
 
     private func sample(dark: Bool) -> some View {
-        HStack {
-            Spacer(minLength: 0)
-            StripPreview(model: model, dark: dark)
-                .fixedSize()
+        ViewThatFits(in: .horizontal) {
+            HStack {
+                Spacer(minLength: 0)
+                StripPreview(model: model, dark: dark).fixedSize()
+            }
+            ScrollView(.horizontal) {
+                StripPreview(model: model, dark: dark).fixedSize()
+            }
         }
         .padding(.horizontal, DS.Space.m)
         .frame(height: 30)
@@ -75,7 +79,7 @@ struct MenuBarPage: View, SettingsPageInfo {
 }
 
 /// The strip as the current options draw it, drawn by the menu bar's own code on fixed light or dark
-/// appearances, always in its widest form. It is display only: a workspace shows its name on hover and a
+/// appearances, with the same icons as the menu bar. It is display only: a workspace shows its name on hover and a
 /// click does nothing (`StripPreview.action(for:)` is always nil).
 struct StripPreview: View {
     @ObservedObject var model: AppModel
@@ -83,8 +87,7 @@ struct StripPreview: View {
 
     var body: some View {
         let appearance = NSAppearance(named: dark ? .darkAqua : .aqua) ?? NSAppearance.currentDrawing()
-        let strip = MenuBarStrip(content: MenuBarStrip.content(model), appearance: appearance, form: .full,
-                                 icons: model.icons)
+        let strip = MenuBarStrip(content: MenuBarStrip.content(model), appearance: appearance, icons: model.icons)
         Image(nsImage: strip.image)
             .frame(width: strip.width, height: MenuBarStrip.height)
             .overlay(alignment: .topLeading) {

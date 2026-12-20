@@ -52,3 +52,49 @@ struct MenuBarClickTest {
         #expect(!isDesktopClick(Point(x: 3100, y: 500), monitor: portrait, visible: portrait, menuBarHeight: 30))
     }
 }
+
+@MainActor
+@Suite(.serializedGlobally)
+struct MenuPointerTest {
+    @Test func menuCallbackStillRunsOtherCommands() async {
+        setUpWorkspacesForTests()
+        let saved = workspaceMenuHandlingClick
+        defer { workspaceMenuHandlingClick = saved }
+        workspaceMenuHandlingClick = { true }
+        await checkOnFocusChangedCallbacks_nonCancellable()
+        // No window exists. An unsuppressed window-lazy-center would fail and break the AND chain.
+        config.onFocusChanged = parseCommand("move-mouse window-lazy-center && workspace after").cmdOrDie
+        #expect(Workspace.get(byName: "before").focusWorkspace())
+        await $refreshSessionEvent.withValue(.globalObserverLeftMouseUp) {
+            await checkOnFocusChangedCallbacks_nonCancellable()
+        }
+        #expect(globalFocus.workspace.name == "after")
+    }
+
+    @Test func automaticCallbacksOnly() async throws {
+        setUpWorkspacesForTests()
+        let saved = workspaceMenuHandlingClick
+        defer { workspaceMenuHandlingClick = saved }
+        workspaceMenuHandlingClick = { false }
+        #expect(!automaticFocusEnv(.globalObserverLeftMouseUp).keepMenuPointer)
+        workspaceMenuHandlingClick = { true }
+        #expect(automaticFocusEnv(.globalObserverLeftMouseUp).keepMenuPointer)
+        #expect(automaticFocusEnv(.globalObserver("activation")).keepMenuPointer)
+        #expect(automaticFocusEnv(.ax("focus")).keepMenuPointer)
+        #expect(automaticFocusEnv(.menuBarButton).keepMenuPointer)
+        #expect(!automaticFocusEnv(.hotkeyBinding).keepMenuPointer)
+        #expect(!automaticFocusEnv(.socketServer(WorkspaceCmdArgs(rawArgs: []))).keepMenuPointer)
+        #expect(!CmdEnv.defaultEnv.keepMenuPointer)
+
+        // An invalid target guarantees the test can never move the real pointer. Skipping must precede resolution.
+        let env = automaticFocusEnv(.menuBarButton).withWindowId(OpaqueWindowId(.max))
+        for target in ["monitor-lazy-center", "window-lazy-center", "window-force-center", "monitor-force-center"] {
+            let command = try #require(parseCommand(["move-mouse", target]).cmdOrNil as? MoveMouseCommand)
+            let status = await command.run(env, CmdIoImpl.emptyStdinIgnoringOut)
+            #expect(status == .succ)
+        }
+        let strict = try #require(parseCommand(["move-mouse", "--fail-if-noop", "window-lazy-center"]).cmdOrNil as? MoveMouseCommand)
+        let status = await strict.run(env, CmdIoImpl.emptyStdinIgnoringOut)
+        #expect(status == .fail)
+    }
+}

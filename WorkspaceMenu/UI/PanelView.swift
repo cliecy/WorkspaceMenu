@@ -3,16 +3,12 @@ import SwiftUI
 
 // The Panel's content (spec §3.2), "overview + adjust": a problem row that shows only when something needs
 // fixing; the overview, every display drawn where it really is with its workspaces as chips (number, app
-// icons, window behaviour); then the selected workspace: go there, its window behaviour and layout, the
+// icons, window behaviour); then the selected workspace: its window behaviour and layout, the
 // side-by-side/stacked flip and its windows. A feedback row with Undo after an action, then Pause, Settings
 // and Quit. No menus. See AGENTS.md, Menu bar budget.
 //
 // Nothing in the menu bar switches workspaces or moves focus: switching is for shortcuts and mouse buttons.
-// The menu bar does what they cannot: see everything, look without going, and lasting changes. Clicking a
-// chip, or a window in the list, only looks: the workspace shows on its own display, and focus and the
-// pointer stay where they are. A workspace on the focused display cannot show without switching, so a click
-// there only selects it. Dragging a workspace onto another display keeps it there; dragging an app icon onto
-// another workspace moves that window.
+// Browsing changes only the panel selection. Explicit drags can pin a workspace or move a window.
 
 /// What the middle of the Panel shows.
 enum PanelBody: Equatable {
@@ -155,6 +151,7 @@ struct PanelView: View {
                 .frame(height: 40)
         }
         .frame(width: DS.Width.panel, alignment: .topLeading)
+        .frame(maxHeight: state.availableHeight, alignment: .top)
         .fixedSize(horizontal: false, vertical: true)
         .background(GeometryReader { proxy in
             Color.clear.onAppear { state.resize(proxy.size.height) }
@@ -185,8 +182,8 @@ struct PanelView: View {
                 PinChoiceView(model: model, request: request).transition(.opacity)
             }
             unplugged
-            Text(tr("Click to look · drag an app icon onto another workspace to move its window · drag a workspace onto another display to keep it there",
-                    "单击＝只看 · 拖应用图标到别的工作区＝移动窗口 · 拖工作区到另一块屏＝长期放在那块屏"))
+            Text(tr("Click for details · drag a window row onto another workspace to move its window · drag a workspace onto another display to keep it there",
+                    "单击查看详情 · 拖窗口行到别的工作区＝移动窗口 · 拖工作区到另一块屏＝长期放在那块屏"))
                 .font(DS.Font.caption).foregroundStyle(DS.textFaint).fixedSize(horizontal: false, vertical: true)
         }
         .focusable()
@@ -228,17 +225,11 @@ struct PanelView: View {
         model.displays.filter(\.connected).flatMap { display in model.spaces(on: display).map(\.name) }
     }
 
-    /// Picks a workspace and looks at it, as a click does.
-    private func pick(_ name: String) {
-        state.selected = name
-        state.perform(PanelClicks.chip(name))
-    }
-
     private func move(_ delta: Int) -> KeyPress.Result {
         let order = order
         guard !order.isEmpty else { return .ignored }
         let index = selected.flatMap { order.firstIndex(of: $0.name) } ?? (delta > 0 ? -1 : order.count)
-        pick(order[min(max(index + delta, 0), order.count - 1)])
+        state.pick(order[min(max(index + delta, 0), order.count - 1)])
         return .handled
     }
 
@@ -250,7 +241,7 @@ struct PanelView: View {
         let names = Dictionary(model.spaces.map { ($0.name, $0.name.lowercased()) }, uniquingKeysWith: { first, _ in first })
         let match = order.first { names[$0] == key } ?? order.first { names[$0]?.hasPrefix(key) == true }
         guard let match else { return .ignored }
-        pick(match)
+        state.pick(match)
         return .handled
     }
 }
@@ -453,7 +444,8 @@ private struct DisplayBox: View {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Overview.gap), count: columns),
                           alignment: .leading, spacing: Overview.gap) {
                     ForEach(spaces, id: \.name) { space in
-                        SpaceChip(model: model, state: state, space: space, selected: selected == space.name)
+                        SpaceChip(model: model, state: state, space: space, display: display, selected: selected == space.name,
+                                  boxTargeted: $targeted)
                     }
                 }
             }
@@ -463,9 +455,7 @@ private struct DisplayBox: View {
         .background(shape.fill(DS.muted))
         .overlay(shape.strokeBorder(targeted ? DS.text : DS.hairline, lineWidth: targeted ? 1.5 : 1))
         .onDrop(of: [.text], delegate: PanelDropDelegate(targeted: $targeted) { drag in
-            PinAnchors.shared.dragging = nil
-            guard case .workspace(let name)? = drag else { return }
-            model.requestPanelPin(name, display)
+            PanelDrop.perform(drag, onChip: nil, display: display, model: model, state: state)
         })
         .accessibilityElement(children: .contain)
         .accessibilityLabel(display.label)
@@ -474,12 +464,15 @@ private struct DisplayBox: View {
 }
 
 /// One workspace in the overview: number, up to two app icons and "+n", and its window behaviour. Click to
-/// look; drag it onto another display to keep it there; drop an app icon on it to move that window here.
+/// inspect its details; drag it onto another display to keep it there; drop an app icon on it to move that window here.
 private struct SpaceChip: View {
     @ObservedObject var model: AppModel
     @ObservedObject var state: PanelState
     let space: Workspace
+    let display: DisplayInfo
     let selected: Bool
+    /// The display box's highlight, shown while a workspace is dragged over this chip.
+    @Binding var boxTargeted: Bool
     @State private var hovering = false
     @State private var targeted = false
 
@@ -501,44 +494,96 @@ private struct SpaceChip: View {
         return space.visible && !space.focus ? DS.textMuted : DS.hairline
     }
 
+    private var tooltip: String {
+        ([L.workspace(space.name)] + (space.apps.isEmpty ? [] : [space.apps.joined(separator: ", ")])).joined(separator: " · ")
+    }
+
+    private var accessibilityText: String {
+        var parts = [L.workspace(space.name)]
+        if space.focus { parts.append(tr("Current workspace", "当前工作区")) }
+        else if space.visible { parts.append(tr("Visible", "正在显示")) }
+        return (parts + space.apps).joined(separator: ", ")
+    }
+
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
-        let icons = icons
-        let ink = space.focus ? DS.onPrimary : space.apps.isEmpty ? DS.textFaint : DS.text
-        Button {
-            state.selected = space.name
-            state.perform(PanelClicks.chip(space.name))
-        } label: {
-            HStack(spacing: 3) {
-                Text(L.stripName(space.name)).font(DS.Font.number).foregroundStyle(ink).lineLimit(1)
-                ForEach(Array(icons.prefix(2).enumerated()), id: \.offset) { _, icon in
-                    Image(nsImage: icon).resizable().interpolation(.high).frame(width: 14, height: 14)
-                }
-                if icons.count > 2 {
-                    Text("+\(icons.count - 2)").font(.system(size: 9.5, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(space.focus ? DS.onPrimary : DS.textMuted)
-                }
-                Spacer(minLength: 0)
-                ModeBadge(model: model, workspace: space.name, onPrimary: space.focus)
-            }
-            .padding(.horizontal, 6)
-            .frame(height: Self.height)
-            .background(shape.fill(fill))
-            .overlay(shape.strokeBorder(ring, lineWidth: selected || targeted ? 2 : 1))
-            .contentShape(shape)
-        }
-        .buttonStyle(.plain)
+        // Not a Button: a macOS Button keeps the mouse for itself, so a drag starting on it never begins.
+        // A tap gesture leaves the drag to `workspaceDraggable`, as on the Workspaces page.
+        let traits: AccessibilityTraits = selected ? [.isButton, .isSelected] : .isButton
+        return label
+        .onTapGesture(perform: pick)
         .onHover { inside in withDSAnimation(DS.Motion.quick) { hovering = inside } }
         .workspaceDraggable(space.name)
-        .onDrop(of: [.text], delegate: PanelDropDelegate(targeted: $targeted) { drag in
-            guard case .window(let id)? = drag else { return }
-            state.perform(.moveWindowById(id, to: space.name))
+        .onDrop(of: [.text], delegate: ChipDropDelegate(chip: space.name, targeted: $targeted, boxTargeted: $boxTargeted) { drag in
+            PanelDrop.perform(drag, onChip: space.name, display: display, model: model, state: state)
         })
-        .help(([L.workspace(space.name)] + (space.apps.isEmpty ? [] : [space.apps.joined(separator: ", ")]))
-            .joined(separator: " · "))
-        .accessibilityLabel(L.workspace(space.name) + (space.apps.isEmpty ? "" : ", " + space.apps.joined(separator: ", ")))
-        .accessibilityAddTraits(space.focus || selected ? .isSelected : [])
+        .help(tooltip)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityText)
+        .accessibilityAddTraits(traits)
+        .accessibilityAction(.default, pick)
         .id(space.name)
+    }
+
+    private var label: some View {
+        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+        let icons = icons
+        let ink: Color = space.focus ? DS.onPrimary : space.apps.isEmpty ? DS.textFaint : DS.text
+        let width: CGFloat = selected || targeted ? 2 : 1
+        return HStack(spacing: 3) {
+            Text(L.stripName(space.name)).font(DS.Font.number).foregroundStyle(ink).lineLimit(1)
+            ForEach(Array(icons.prefix(2).enumerated()), id: \.offset) { _, icon in
+                Image(nsImage: icon).resizable().interpolation(.high).frame(width: 14, height: 14)
+            }
+            if icons.count > 2 {
+                Text("+\(icons.count - 2)").font(.system(size: 9.5, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(space.focus ? DS.onPrimary : DS.textMuted)
+            }
+            Spacer(minLength: 0)
+            ModeBadge(model: model, workspace: space.name, onPrimary: space.focus)
+        }
+        .padding(.horizontal, 6)
+        .frame(height: Self.height)
+        .background(shape.fill(fill))
+        .overlay(shape.strokeBorder(ring, lineWidth: width))
+        .contentShape(shape)
+    }
+
+    private func pick() {
+        state.pick(space.name)
+    }
+}
+
+/// A chip's drop target. A window dragged over it highlights the chip; a workspace highlights the display box,
+/// because dropping it here keeps it on that display, as dropping it on the box would.
+private struct ChipDropDelegate: DropDelegate {
+    let chip: String
+    @Binding var targeted: Bool
+    @Binding var boxTargeted: Bool
+    let perform: (PanelDrag?) -> Void
+
+    private var workspaceDrag: Bool { PinAnchors.shared.dragging != nil }
+
+    func validateDrop(info: DropInfo) -> Bool {
+        info.hasItemsConforming(to: [.text]) && PinAnchors.shared.dragging != chip
+    }
+    func dropEntered(info: DropInfo) {
+        withDSAnimation(DS.Motion.quick) { if workspaceDrag { boxTargeted = true } else { targeted = true } }
+    }
+    func dropExited(info: DropInfo) {
+        withDSAnimation(DS.Motion.quick) { targeted = false; boxTargeted = false }
+    }
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
+
+    func performDrop(info: DropInfo) -> Bool {
+        targeted = false
+        boxTargeted = false
+        guard let provider = info.itemProviders(for: [.text]).first else { return false }
+        let perform = perform
+        _ = provider.loadObject(ofClass: NSString.self) { object, _ in
+            let drag = (object as? NSString).flatMap { PanelDrag(text: String($0)) }
+            DispatchQueue.main.async { perform(drag) }
+        }
+        return true
     }
 }
 
@@ -571,6 +616,41 @@ private struct ModeBadge: View {
     }
 }
 
+/// What a drop in the overview does. A display box and every chip on it are drop targets; the innermost one
+/// gets the drop, so a chip must also take a workspace dropped on it, or a workspace let go over a chip would
+/// be lost (the boxes are sized to their chips, so most of a box is chips).
+enum PanelDrop: Equatable {
+    /// Keep the workspace on the display the drop landed on (that display first).
+    case keepOnDisplay(String)
+    case moveWindow(UInt64, to: String)
+    case ignore
+
+    /// `chip` is the workspace chip the drop landed on, or nil for the display box around the chips.
+    static func action(_ drag: PanelDrag?, onChip chip: String?) -> PanelDrop {
+        switch (drag, chip) {
+        case (.workspace(let name)?, let chip):
+            return name == chip ? .ignore : .keepOnDisplay(name)
+        case (.window(let id)?, let chip?):
+            return .moveWindow(id, to: chip)
+        case (.window?, nil), (nil, _):
+            return .ignore
+        }
+    }
+
+    /// Runs a drop on `display`: keeps a workspace there (asking first when a pin points to a display that is
+    /// not connected) or moves a window to the chip's workspace.
+    @MainActor
+    static func perform(_ drag: PanelDrag?, onChip chip: String?, display: DisplayInfo, model: AppModel,
+                        state: PanelState) {
+        PinAnchors.shared.dragging = nil
+        switch action(drag, onChip: chip) {
+        case .keepOnDisplay(let name): model.requestPanelPin(name, display)
+        case .moveWindow(let id, let workspace): state.perform(.moveWindowById(id, to: workspace))
+        case .ignore: break
+        }
+    }
+}
+
 /// Accepts a dragged workspace name or window.
 private struct PanelDropDelegate: DropDelegate {
     @Binding var targeted: Bool
@@ -595,7 +675,7 @@ private struct PanelDropDelegate: DropDelegate {
 
 // MARK: - The selected workspace
 
-/// The selected workspace: where it is, Go, its window behaviour and layout, ⇆, and its windows.
+/// The selected workspace: where it is, its window behaviour and layout, ⇆, and its windows.
 private struct WorkspaceDetail: View {
     @ObservedObject var model: AppModel
     @ObservedObject var state: PanelState
@@ -605,16 +685,8 @@ private struct WorkspaceDetail: View {
 
     private var caption: String {
         if space.focus { return tr("This is the current workspace", "这是当前工作区") }
-        if space.visible {
-            return tr("Showing on \(displayName); focus and the pointer stayed put",
-                      "已在 \(L.zhName(displayName))上显示给你看，焦点和鼠标没动")
-        }
-        if let display = model.display(of: space.name), let focused = model.focused,
-           model.display(of: focused.name)?.id == display.id {
-            return tr("On the current display; switch with your shortcut or mouse buttons",
-                      "在当前屏上；要切过去请用快捷键或鼠标侧键")
-        }
-        return tr("Not showing right now", "现在没在显示")
+        if space.visible { return tr("Visible on this display", "正在这块屏上显示") }
+        return tr("Not currently visible", "当前未显示")
     }
 
     var body: some View {
@@ -647,7 +719,6 @@ private struct ModeSection: View {
     let workspace: String
     let mode: WindowMode
 
-    static let order: [WindowMode] = [.automatic, .onDemand, .native]
     static let columns = 5
     static let maxCells = 2 * columns
 
@@ -658,7 +729,7 @@ private struct ModeSection: View {
         let stored = model.storedMode(workspace)
         VStack(alignment: .leading, spacing: DS.Space.s) {
             DSSegmented(selection: Binding(get: { mode }, set: { InspectorView.setMode($0, workspace, model: model) }),
-                        options: Self.order.map { ($0, $0.title, "") })
+                        options: WindowMode.progressiveOrder.map { ($0, $0.title, "") })
             HStack(spacing: DS.Space.s) {
                 Text(model.followLine(workspace)).font(DS.Font.caption)
                     .foregroundStyle(stored == nil ? DS.textMuted : DS.info).lineLimit(1)
@@ -709,40 +780,36 @@ private struct ModeSection: View {
     }
 }
 
-/// The workspace's windows. Click one to go to it. Hover for Float and "Always put it here" (an app rule).
-/// Drag an app icon onto another workspace in the overview to move that window.
+/// Hover for Float and "Always put it here" (an app rule).
+/// Drag a window row onto another workspace in the overview to move that window.
 private struct WindowList: View {
     @ObservedObject var model: AppModel
     @ObservedObject var state: PanelState
     let space: Workspace
 
-    static let maxRows = 8
+    static let rowHeight: CGFloat = 36
 
     var body: some View {
         if space.windows.isEmpty {
-            Text(tr("No windows. Drag an app icon here from another workspace to move its window.",
-                    "没有窗口。把别处的应用图标拖到这里，就把窗口移过来。"))
+            Text(tr("No windows. Select another workspace and drag a window row onto this workspace’s chip.",
+                    "没有窗口。选中其他工作区，再把窗口行拖到上方这个工作区的格子上。"))
                 .dsCaption().fixedSize(horizontal: false, vertical: true).padding(.vertical, DS.Space.xs)
         } else {
-            VStack(spacing: 0) {
-                ForEach(space.windows.prefix(Self.maxRows)) { window in
-                    WindowRow(model: model, state: state, window: window, workspace: space.name)
-                }
-                if space.windows.count > Self.maxRows {
-                    Text(tr("\(space.windows.count - Self.maxRows) more", "还有 \(space.windows.count - Self.maxRows) 个"))
-                        .dsCaption().frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, DS.Space.s)
+            // Only the rows scroll. Keep the workspace drop targets and the footer in place.
+            let height = Self.rowHeight * min(CGFloat(space.windows.count), 5.5)
+            ScrollView(.vertical) {
+                VStack(spacing: 0) {
+                    ForEach(space.windows) { window in
+                        WindowRow(model: model, state: state, window: window, workspace: space.name)
+                    }
                 }
             }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(minHeight: Self.rowHeight, idealHeight: height, maxHeight: height)
+            .layoutPriority(-1)
+            .id(space.name)
         }
     }
-}
-
-/// What clicks in the Panel do. None of them switches workspaces or moves focus.
-enum PanelClicks {
-    /// A workspace chip: look at it.
-    static func chip(_ workspace: String) -> AppAction { .look(workspace) }
-    /// A row in the window list: look at the window's workspace.
-    static func window(in workspace: String) -> AppAction { .look(workspace) }
 }
 
 /// Which window-list actions the Panel offers.
@@ -768,25 +835,17 @@ private struct WindowRow: View {
 
     var body: some View {
         HStack(spacing: DS.Space.s) {
-            Button {
-                state.selected = workspace
-                state.perform(PanelClicks.window(in: workspace))
-            } label: {
-                HStack(spacing: DS.Space.s) {
-                    icon
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(window.app).font(DS.Font.bodyStrong).foregroundStyle(DS.text).lineLimit(1)
-                        if !window.title.isEmpty && window.title != window.app {
-                            Text(window.title).font(DS.Font.caption).foregroundStyle(DS.textMuted)
-                                .lineLimit(1).truncationMode(.tail)
-                        }
-                    }
-                    Spacer(minLength: DS.Space.xs)
-                }
+            rowLabel
                 .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help(tr("Show its workspace without moving focus", "显示它所在的工作区，焦点不动"))
+                .onTapGesture(perform: pick)
+                .onDrag {
+                    PinAnchors.shared.dragging = nil
+                    return NSItemProvider(object: PanelDrag.window(window.id).text as NSString)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction(.default, pick)
+                .help(tr("Drag onto another workspace to move this window", "拖到别的工作区，把这个窗口移过去"))
             if hovering {
                 if PanelWindowActions.canFloat(mode: model.mode(of: workspace)) {
                     small(tr("Float", "浮动"), help: tr("Float or tile this window", "让这个窗口浮动或回到平铺")) {
@@ -803,14 +862,31 @@ private struct WindowRow: View {
             }
         }
         .padding(.horizontal, DS.Space.s)
-        .frame(height: 36)
+        .frame(height: WindowList.rowHeight)
         .background(RoundedRectangle(cornerRadius: DS.Radius.control).fill(hovering ? DS.hover : .clear))
         .onHover { hovering = $0 }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(window.title.isEmpty ? window.app : window.app + ", " + window.title)
     }
 
-    /// The app icon, which drags the window.
+    private var rowLabel: some View {
+        HStack(spacing: DS.Space.s) {
+            icon
+            VStack(alignment: .leading, spacing: 0) {
+                Text(window.app).font(DS.Font.bodyStrong).foregroundStyle(DS.text).lineLimit(1)
+                if !window.title.isEmpty && window.title != window.app {
+                    Text(window.title).font(DS.Font.caption).foregroundStyle(DS.textMuted)
+                        .lineLimit(1).truncationMode(.tail)
+                }
+            }
+            Spacer(minLength: DS.Space.xs)
+        }
+    }
+
+    private func pick() {
+        state.pick(workspace)
+    }
+
     @ViewBuilder
     private var icon: some View {
         Group {
@@ -821,8 +897,7 @@ private struct WindowRow: View {
             }
         }
         .frame(width: 18, height: 18)
-        .onDrag { NSItemProvider(object: PanelDrag.window(window.id).text as NSString) }
-        .help(tr("Drag onto another workspace to move this window", "拖到别的工作区，把这个窗口移过去"))
+
     }
 
     private func small(_ title: String, help: String, action: @escaping () -> Void) -> some View {

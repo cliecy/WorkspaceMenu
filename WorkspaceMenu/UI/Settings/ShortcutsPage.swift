@@ -1,6 +1,39 @@
 import AppKit
 import SwiftUI
 
+/// A single teachable shortcut per destination. Skip command sequences because they have other side effects.
+struct WorkspaceKeys {
+    let go: [String: String]
+    let move: [String: String]
+
+    static func target(verb: String, commands: [String]) -> String? {
+        guard commands.count == 1 else { return nil }
+        let words = ConfigActionMap.tokens(commands[0])
+        guard words.first == verb, let name = words.last, !name.isEmpty,
+              name != "next", name != "prev", !name.hasPrefix("-") else { return nil }
+        if words.count == 2 { return name }
+        if words.count == 3, verb == "move-node-to-workspace", words[1] == "--focus-follows-window" { return name }
+        return nil
+    }
+
+    init(app: [String: Shortcut], bindings: [String: [String]]) {
+        func keys(_ prefix: String, _ verb: String) -> [String: String] {
+            var result: [String: String] = [:]
+            for key in bindings.keys.sorted() {
+                guard let name = Self.target(verb: verb, commands: bindings[key] ?? []), result[name] == nil else { continue }
+                result[name] = Shortcut(aerospace: key)?.display ?? key
+            }
+            for (action, shortcut) in app where action.hasPrefix(prefix) {
+                let name = String(action.dropFirst(prefix.count))
+                if !name.isEmpty { result[name] = shortcut.display }
+            }
+            return result
+        }
+        go = keys("workspace.go.", "workspace")
+        move = keys("workspace.move.", "move-node-to-workspace")
+    }
+}
+
 /// Settings › Shortcuts (§4.13): workspace switching in both engines, window behaviour and layout actions
 /// with built-in tiling, the panel key, and the bindings from your config file.
 struct ShortcutsPage: View, SettingsPageInfo {
@@ -413,13 +446,7 @@ struct ShortcutsPage: View, SettingsPageInfo {
 
     /// The config's key bindings whose whole value is `<verb> <workspace>`, such as alt-3 = 'workspace 3'.
     static func configKeys(verb: String, workspace: String, in bindings: [String: [String]]) -> [String] {
-        bindings.filter { binding in
-            guard binding.value.count == 1 else { return false }
-            let tokens = BindingText.tokens(binding.value[0])
-            return tokens == [verb, workspace] || (verb == "move-node-to-workspace"
-                && tokens == [verb, "--focus-follows-window", workspace])
-        }
-            .map(\.key).sorted()
+        bindings.filter { WorkspaceKeys.target(verb: verb, commands: $0.value) == workspace }.keys.sorted()
     }
 
     // MARK: From your config file

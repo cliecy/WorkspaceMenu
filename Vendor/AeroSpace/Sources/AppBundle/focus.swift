@@ -122,6 +122,19 @@ extension Workspace {
 @MainActor var prevFocus: LiveFocus? { _prevFocus?.live.takeIf { $0 != globalFocus } }
 
 @MainActor private var onFocusChangedRecursionGuard = false
+
+/// WorkspaceMenu identifies its own clicks. A shortcut or explicit command still owns its pointer policy.
+@MainActor public var workspaceMenuHandlingClick: (@MainActor () -> Bool)?
+
+@MainActor func automaticFocusEnv(_ event: RefreshSessionEvent?) -> CmdEnv {
+    switch event {
+        case .globalObserver, .globalObserverLeftMouseUp, .ax, .menuBarButton, .resetManipulatedWithMouse,
+             .socketServer(is ListWindowsCmdArgs), .socketServer(is ListWorkspacesCmdArgs), .socketServer(is ListMonitorsCmdArgs):
+            return CmdEnv(keepMenuPointer: workspaceMenuHandlingClick?() == true)
+        default: return .defaultEnv
+    }
+}
+
 // Should be called in refreshSession
 @MainActor func checkOnFocusChangedCallbacks_nonCancellable() async {
     if refreshSessionEvent?.isStartup == true {
@@ -149,14 +162,15 @@ extension Workspace {
     if onFocusChangedRecursionGuard { return }
     onFocusChangedRecursionGuard = true
     defer { onFocusChangedRecursionGuard = false }
+    let env = hasFocusChanged || hasFocusedMonitorChanged ? automaticFocusEnv(refreshSessionEvent) : .defaultEnv
     if hasFocusChanged {
-        _ = await onFocusChanged(.defaultEnv, CmdIoImpl.emptyStdinIgnoringOut, focus)
+        _ = await onFocusChanged(env, CmdIoImpl.emptyStdinIgnoringOut, focus)
     }
     if hasFocusedWorkspaceChanged {
         onWorkspaceChanged(previousName, frozenFocus.workspaceName, focus)
     }
     if hasFocusedMonitorChanged {
-        _ = await onFocusedMonitorChanged(.defaultEnv, CmdIoImpl.emptyStdinIgnoringOut, focus)
+        _ = await onFocusedMonitorChanged(env, CmdIoImpl.emptyStdinIgnoringOut, focus)
     }
 }
 

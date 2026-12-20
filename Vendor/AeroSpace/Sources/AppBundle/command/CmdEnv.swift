@@ -3,6 +3,8 @@ import Common
 struct CmdEnv {
     var windowId: OpaqueWindowId? = nil
     var workspaceName: String? = nil
+    // WorkspaceMenu: scoped to the automatic callback, never exported to child processes.
+    var keepMenuPointer = false
 
     static let defaultEnv: CmdEnv = .init()
 
