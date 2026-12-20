@@ -80,6 +80,9 @@ extension Rect {
     }
 }
 
+/// How far (in points, per axis) a parked window may sit from its corner and still count as hidden.
+private let cornerSettleDistance: CGFloat = 100
+
 @MainActor
 extension Window {
     func hideInCorner(_ corner: OptimalHideCorner) async throws {
@@ -115,7 +118,15 @@ extension Window {
                 let onePixelOffset = (app as? MacApp)?.appId == .zoom ? .zero : Point(x: 1, y: 1)
                 p = nodeMonitorInfo.visibleRect.bottomRightCorner - onePixelOffset
         }
-        // A bottom-left size read may have suspended across an unhide.
+        // Some windows (iPhone Mirroring) keep a sliver on screen and move themselves back when
+        // parked. Re-parking them on every refresh makes them flicker, so leave a window that
+        // already settled next to the same corner. A window that wandered off is parked again.
+        if let parked = hiddenCornerOrigin, abs(parked.x - p.x) <= 1, abs(parked.y - p.y) <= 1,
+           let live = try await getAxRect(.cancellable)?.topLeftCorner,
+           abs(live.x - p.x) <= cornerSettleDistance, abs(live.y - p.y) <= cornerSettleDistance {
+            return
+        }
+        // A size or frame read may have suspended across an unhide.
         guard !inNativeSpace, isHiddenInCorner else { return }
         recentUnhide = nil
         hiddenCornerOrigin = p

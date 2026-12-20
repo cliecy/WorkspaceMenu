@@ -8,6 +8,7 @@
 
 - Added maintainer rules for agents in [AGENTS.md](AGENTS.md).
 - **Your split direction stays put.** With `default-root-container-orientation = 'auto'`, a split direction you set yourself (for example with `layout horizontal vertical`) is now kept when a workspace moves between landscape and portrait displays, including after closing the lid, sleep or unplugging a display. Directions that 'auto' picked still follow the display's shape.
+- **iPhone Mirroring no longer flickers in the screen corner.** Hidden-workspace windows that move themselves back next to the screen corner, such as iPhone Mirroring, are left there instead of being parked again on every refresh.
 
 ### v1.2.0
 
@@ -43,6 +44,7 @@
 
 - 新增面向维护 agent 的规则文档 [AGENTS.md](AGENTS.md)。
 - **手动设定的分割方向不再被翻回去。** 使用 `default-root-container-orientation = 'auto'` 时，你自己设定的分割方向（例如用 `layout horizontal vertical`）在工作区于横屏和竖屏之间移动时会保留，合盖、睡眠唤醒或拔插显示器后也一样。由 auto 自动选定的方向仍随屏幕形状变化。
+- **iPhone 镜像不再在屏幕角落闪烁。** 隐藏工作区里会自己挪回屏幕角落附近的窗口（如 iPhone 镜像）会静止留在那里，不再每次刷新都被推回去、来回跳动。
 
 ### v1.2.0 中文
 
