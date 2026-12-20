@@ -46,8 +46,8 @@ struct MenuBarPage: View, SettingsPageInfo {
                         .disabled(model.currentOnly)
                     DSToggleRow(title: L.currentWorkspaceOnly,
                                 isOn: Binding(get: { model.currentOnly }, set: { model.setCurrentOnly($0) }))
-                    Text(tr("Click a workspace to switch to it; click the logo for the panel. If the menu bar runs out of room even for numbers only, each display shows its current workspace and a dot for every other one with windows. The tooltip has the full name.",
-                            "点工作区切换过去，点标志打开面板。连只显示编号也放不下时，每块屏只显示当前工作区，其余有窗口的工作区各用一个圆点表示。完整名称见提示。"))
+                    Text(tr("Clicking anywhere in the strip opens the panel on that display; clicking a workspace selects it there. Switch with your shortcuts or mouse buttons. If the menu bar runs out of room even for numbers only, each display shows its current workspace and a dot for every other one with windows. The tooltip has the full name.",
+                            "单击菜单栏条任意位置都在那块屏上打开面板，单击工作区会在面板里选中它。切换工作区请用快捷键或鼠标侧键。连只显示编号也放不下时，每块屏只显示当前工作区，其余有窗口的工作区各用一个圆点表示。完整名称见提示。"))
                         .dsCaption().fixedSize(horizontal: false, vertical: true)
                 }
             }

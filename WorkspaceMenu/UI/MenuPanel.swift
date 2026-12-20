@@ -18,7 +18,12 @@ final class PanelState: ObservableObject {
     var perform: (AppAction) -> Void = { _ in }
     var hide: () -> Void = {}
 
-    func shown() { showing += 1 }
+    /// A new showing. `select` is the workspace clicked in the Strip, selected without looking or going;
+    /// nil shows the focused workspace.
+    func shown(select: String? = nil) {
+        selected = select
+        showing += 1
+    }
 
     /// Whether an action takes the user somewhere else, so the Panel closes first. Without a config file,
     /// opening or revealing it only offers to create one, so the Panel stays to show that offer.
@@ -27,7 +32,7 @@ final class PanelState: ObservableObject {
         case .openConfigFile, .revealConfigFile:
             return configExists
         case .switchTo(.fullscreen), .exitFullscreen, .showWindow, .editRule, .quit, .openAccessibilitySettings,
-             .openDisplaysSettings, .launchAeroSpace, .openURL, .relaunch, .select, .focusWindow:
+             .openDisplaysSettings, .launchAeroSpace, .openURL, .relaunch, .select:
             return true
         default:
             return false
@@ -66,6 +71,10 @@ final class MenuPanelController: NSObject {
     private weak var anchor: NSStatusBarButton?
     private var monitors: [Any] = []
     private var top: CGFloat = 0
+    /// When a mouse-down outside the Panel (in another app's window) last closed it.
+    private var hiddenByOutsideClick: TimeInterval?
+    /// The visible frame of the display the Panel opened on.
+    private var visible = NSRect(x: 0, y: 0, width: 1440, height: 900)
     private var height: CGFloat = 420
 
     private lazy var panel: MenuPanelWindow = {
@@ -114,11 +123,27 @@ final class MenuPanelController: NSObject {
 
     var isVisible: Bool { panel.isVisible }
 
-    func toggle(relativeTo button: NSStatusBarButton?) {
-        if isVisible { hide() } else { show(relativeTo: button) }
+    /// `click` is the pointer location of the click that asked for the Panel (screen coordinates), so it
+    /// opens on that display; `select` is the workspace clicked in the Strip.
+    func toggle(relativeTo button: NSStatusBarButton?, click: NSPoint? = nil, select: String? = nil) {
+        if isVisible {
+            hide()
+        } else if click != nil, Self.closedByThisClick(hiddenAt: hiddenByOutsideClick, now: ProcessInfo.processInfo.systemUptime) {
+            // The mouse-down of this same click, on another display's copy of the status item, already closed
+            // the Panel as a click outside it; its mouse-up must not open it again.
+            hiddenByOutsideClick = nil
+        } else {
+            show(relativeTo: button, click: click, select: select)
+        }
     }
 
-    func show(relativeTo button: NSStatusBarButton?) {
+    /// Whether a toggle comes from the click whose mouse-down just closed the Panel.
+    static func closedByThisClick(hiddenAt: TimeInterval?, now: TimeInterval) -> Bool {
+        guard let hiddenAt else { return false }
+        return now - hiddenAt < 0.5
+    }
+
+    func show(relativeTo button: NSStatusBarButton?, click: NSPoint? = nil, select: String? = nil) {
         if let button { anchor = button }
         if isVisible { return }
         if let app = NSWorkspace.shared.frontmostApplication, app != NSRunningApplication.current {
@@ -128,8 +153,8 @@ final class MenuPanelController: NSObject {
         model.health.refresh(after: 0)
         model.config.reloadIfChangedOnDisk()
 
-        place()
-        state.shown()
+        place(click: click)
+        state.shown(select: select)
         panel.makeKeyAndOrderFront(nil)
         startMonitors()
         onVisibilityChange(true)
@@ -150,29 +175,30 @@ final class MenuPanelController: NSObject {
         return window.convertToScreen(anchor.convert(anchor.bounds, to: nil))
     }
 
-    private var anchorScreen: NSScreen? { anchor?.window?.screen ?? NSScreen.main }
-
-    /// The Panel's frame: 4 pt below the status button, right-aligned to it and kept on the screen.
+    /// The Panel's frame: 4 pt below the anchor, right-aligned to it and kept on the screen (`screen` is the
+    /// visible frame, below the menu bar).
     static func frame(anchor: NSRect?, screen: NSRect, height: CGFloat, width: CGFloat = DS.Width.panel) -> NSRect {
         let anchor = anchor ?? NSRect(x: screen.maxX - 8, y: screen.maxY, width: 0, height: 0)
         let top = min(anchor.minY - 4, screen.maxY)
-        let height = min(height, screen.height)
+        let height = min(height, top - screen.minY)
         var x = anchor.maxX - width
         x = min(max(x, screen.minX + 4), screen.maxX - width - 4)
         let y = max(top - height, screen.minY)
         return NSRect(x: x, y: y, width: width, height: height)
     }
 
-    private func place() {
-        let visible = anchorScreen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let frame = Self.frame(anchor: anchorFrame, screen: visible, height: height)
+    private func place(click: NSPoint?) {
+        let screens = NSScreen.screens.map { PanelPlacement.Screen(frame: $0.frame, visible: $0.visibleFrame) }
+        let home = anchor?.window?.screen.map { PanelPlacement.Screen(frame: $0.frame, visible: $0.visibleFrame) }
+        let placed = PanelPlacement.place(click: click, button: anchorFrame, home: home, screens: screens)
+        visible = placed.screen?.visible ?? NSScreen.main?.visibleFrame ?? visible
+        let frame = Self.frame(anchor: placed.anchor, screen: visible, height: height)
         top = frame.maxY
         panel.setFrame(frame, display: true)
     }
 
     private func resize(to newHeight: CGFloat) {
-        let visible = anchorScreen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let newHeight = ceil(min(max(newHeight, 40), visible.height))
+        let newHeight = ceil(min(max(newHeight, 40), top - visible.minY))
         guard abs(newHeight - height) > 0.5 else { return }
         height = newHeight
         guard panel.isVisible else { return }
@@ -218,7 +244,11 @@ final class MenuPanelController: NSObject {
         stopMonitors()
         let mouse: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
         if let global = NSEvent.addGlobalMonitorForEvents(matching: mouse, handler: { [weak self] _ in
-            MainActor.assumeIsolated { self?.hide() }
+            MainActor.assumeIsolated {
+                guard let self, self.isVisible else { return }
+                self.hide()
+                self.hiddenByOutsideClick = ProcessInfo.processInfo.systemUptime
+            }
         }) {
             monitors.append(global)
         }
@@ -241,5 +271,43 @@ final class MenuPanelController: NSObject {
     private func stopMonitors() {
         for monitor in monitors { NSEvent.removeMonitor(monitor) }
         monitors = []
+    }
+}
+
+/// Where the Panel opens: on the display that was clicked, under the status item there.
+///
+/// macOS draws the status item in the menu bar of every display, but the NSStatusBarButton lives in one window
+/// on one display (its "home"). A click on another display's copy reaches the same button, so the button's own
+/// frame says nothing about where the user clicked. The copy sits at the same distance from its display's right
+/// edge (status items are laid out from the clock leftwards), which gives its frame; when the pointer is not on
+/// it, the Panel goes under the pointer in that display's menu bar.
+enum PanelPlacement {
+    struct Screen: Equatable {
+        var frame: NSRect
+        /// The frame minus the menu bar and the Dock.
+        var visible: NSRect
+    }
+
+    /// The status item's copy on another display: same distance from the right and top edges.
+    static func replicant(of button: NSRect, home: NSRect, on screen: NSRect) -> NSRect {
+        NSRect(x: screen.maxX - (home.maxX - button.minX), y: screen.maxY - (home.maxY - button.minY),
+               width: button.width, height: button.height)
+    }
+
+    /// The anchor (the status item the Panel hangs from) and the display for a click. Without a click (a
+    /// shortcut or VoiceOver), the button on its own display. On the button's display, the button. On another
+    /// display, its copy there when the pointer is on it, otherwise a point under the pointer in that menu bar.
+    static func place(click: NSPoint?, button: NSRect?, home: Screen?, screens: [Screen]) -> (anchor: NSRect?, screen: Screen?) {
+        guard let click, let clicked = screens.first(where: { NSPointInRect(click, $0.frame) })
+                ?? screens.first(where: { $0.frame.insetBy(dx: -1, dy: -1).contains(click) }) else {
+            return (button, home ?? screens.first)
+        }
+        if let button, let home {
+            if home.frame == clicked.frame { return (button, clicked) }
+            let copy = replicant(of: button, home: home.frame, on: clicked.frame)
+            if copy.insetBy(dx: -4, dy: -4).contains(click) { return (copy, clicked) }
+        }
+        // Under the pointer: the Panel's right edge a little to the right of it, its top under the menu bar.
+        return (NSRect(x: click.x - 10, y: clicked.visible.maxY, width: 20, height: 0), clicked)
     }
 }

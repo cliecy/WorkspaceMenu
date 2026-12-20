@@ -94,7 +94,7 @@ enum AppAction {
     /// Shows a workspace on its own display without moving focus (the Panel's "look, don't go").
     case look(String)
     /// Window-list actions in the Panel, by window id.
-    case focusWindow(UInt64), moveWindowById(UInt64, to: String), toggleWindowFloating(UInt64, workspace: String)
+    case moveWindowById(UInt64, to: String), toggleWindowFloating(UInt64, workspace: String)
     case openConfigFile, revealConfigFile, createConfigFile, openAccessibilitySettings, openDisplaysSettings, launchAeroSpace
     case setEngine(EngineMode)
     case windowMode(ModeAction, workspace: String?), setDefaultMode(WindowMode)

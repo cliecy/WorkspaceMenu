@@ -1036,13 +1036,14 @@ final class MenuController: NSObject, NSApplicationDelegate {
 
     @objc private func click(_ button: NSStatusBarButton) {
         guard let event = NSApp.currentEvent else { return }
-        handle(stripHost.click(event, in: button))
+        handle(stripHost.click(event, in: button), at: NSEvent.mouseLocation)
     }
 
-    private func handle(_ click: StripClick) {
+    /// A click on the Strip only opens or closes the Panel, on the display that was clicked; it never switches
+    /// workspaces. `point` is the pointer for a real click and nil for VoiceOver.
+    private func handle(_ click: StripClick, at point: NSPoint? = nil) {
         switch click {
-        case .select(let name): perform(.select(name))
-        case .togglePanel: panel.toggle(relativeTo: item.button)
+        case .togglePanel(let select): panel.toggle(relativeTo: item.button, click: point, select: select)
         }
     }
 
@@ -1085,11 +1086,6 @@ final class MenuController: NSObject, NSApplicationDelegate {
             go(name)
         case .look(let name):
             look(name)
-        case .focusWindow(let id):
-            command(["focus", "--window-id", String(id)]) { [weak self] result in
-                if result == nil { self?.feedback.post(L.windowGone, kind: .warning) }
-                self?.refresh()
-            }
         case .moveWindowById(let id, let name):
             command(["move-node-to-workspace", "--window-id", String(id), "--", name]) { [weak self] result in
                 guard let self else { return }

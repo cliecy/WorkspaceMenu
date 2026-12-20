@@ -187,10 +187,44 @@ private func testStripLayout() {
 
 @MainActor
 private func testStripClicks() {
-    checkMenuBar(MenuBarStrip.click(.workspace("3"), secondary: false) == .select("3"), "A number switches")
-    checkMenuBar(MenuBarStrip.click(.workspace("3"), secondary: true) == .togglePanel, "Right-click toggles the Panel")
-    checkMenuBar(MenuBarStrip.click(.panel, secondary: false) == .togglePanel, "The logo toggles the Panel")
-    checkMenuBar(MenuBarStrip.click(nil, secondary: false) == .togglePanel, "Anywhere else toggles the Panel")
+    // Every click on the Strip opens or closes the Panel; a click on a workspace only selects it there.
+    checkMenuBar(MenuBarStrip.click(.workspace("3"), secondary: false) == .togglePanel(select: "3"),
+                 "A number opens the Panel with that workspace selected")
+    checkMenuBar(MenuBarStrip.click(.workspace("3"), secondary: true) == .togglePanel(select: "3"),
+                 "Right-click does the same as a left click")
+    checkMenuBar(MenuBarStrip.click(.panel, secondary: false) == .togglePanel(select: nil)
+                 && MenuBarStrip.click(.panel, secondary: true) == .togglePanel(select: nil), "The logo toggles the Panel")
+    checkMenuBar(MenuBarStrip.click(nil, secondary: false) == .togglePanel(select: nil), "Anywhere else toggles the Panel")
+
+    // Opening from a number selects the workspace and sends nothing to the engine: no workspace, no focus.
+    let suite = "MenuBarTests.click.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let model = AppModel(config: ConfigService(), health: HealthModel(), feedback: FeedbackCenter(), defaults: defaults)
+    var actions: [AppAction] = []
+    var commands: [[String]] = []
+    model.perform = { actions.append($0) }
+    model.runCommand = { args, done in commands.append(args); done(nil) }
+    let state = PanelState()
+    state.perform = { model.perform($0) }
+    guard case .togglePanel(let select) = MenuBarStrip.click(.workspace("6"), secondary: false) else { return }
+    state.shown(select: select)
+    checkMenuBar(state.selected == "6" && state.showing == 1, "The Panel opens with workspace 6 selected")
+    checkMenuBar(actions.isEmpty && commands.isEmpty, "Opening from the Strip neither looks nor goes")
+    state.shown()
+    checkMenuBar(state.selected == nil, "A plain opening shows the focused workspace")
+
+    // Clicks inside the Panel only look; nothing there switches or focuses.
+    for action in [PanelClicks.chip("6"), PanelClicks.window(in: "6")] {
+        switch action {
+        case .look("6"): break
+        default: checkMenuBar(false, "A Panel click must only look")
+        }
+    }
+    checkMenuBar(MenuPanelController.closedByThisClick(hiddenAt: 10, now: 10.2)
+                 && !MenuPanelController.closedByThisClick(hiddenAt: 10, now: 11)
+                 && !MenuPanelController.closedByThisClick(hiddenAt: nil, now: 10),
+                 "A click whose mouse-down closed the Panel does not reopen it on mouse-up")
 }
 
 @MainActor
@@ -216,8 +250,6 @@ private func testPanelBody() {
     checkMenuBar(PanelState.leavesPanel(.showWindow(.general)) && PanelState.leavesPanel(.quit)
                  && PanelState.leavesPanel(.editRule(RuleDraft(appId: "a", appName: "A", title: nil, action: .float))),
                  "Opening the window or quitting closes the Panel")
-    checkMenuBar(PanelState.leavesPanel(.select("2")) && PanelState.leavesPanel(.focusWindow(7)),
-                 "Going to a workspace or a window closes the Panel")
     checkMenuBar(!PanelState.leavesPanel(.look("2")) && !PanelState.leavesPanel(.moveWindowById(7, to: "2"))
                  && !PanelState.leavesPanel(.toggleWindowFloating(7, workspace: "2"))
                  && !PanelState.leavesPanel(.setDefaultMode(.onDemand)),
@@ -291,5 +323,41 @@ private func testPanelPlacement() {
     let right = MenuPanelController.frame(anchor: NSRect(x: 1430, y: 875, width: 40, height: 24), screen: screen, height: 500)
     checkMenuBar(right.maxX == screen.maxX - 4, "Kept on the screen at the right edge")
     let tall = MenuPanelController.frame(anchor: button, screen: screen, height: 5000)
-    checkMenuBar(tall.minY >= screen.minY && tall.height <= screen.height, "Never taller than the screen")
+    checkMenuBar(tall.minY >= screen.minY && tall.maxY <= screen.maxY - 4, "Never taller than the screen below the menu bar")
+
+    // Two displays: a landscape main one and a portrait one to its right, raised. The status button lives on
+    // the main display; macOS draws a copy in the portrait display's menu bar too.
+    let main = PanelPlacement.Screen(frame: NSRect(x: 0, y: 0, width: 1920, height: 1080),
+                                     visible: NSRect(x: 0, y: 0, width: 1920, height: 1055))
+    let portrait = PanelPlacement.Screen(frame: NSRect(x: 1920, y: -473, width: 1080, height: 1920),
+                                         visible: NSRect(x: 1920, y: -473, width: 1080, height: 1895))
+    let screens = [main, portrait]
+    let home = NSRect(x: 1500, y: 1055, width: 200, height: 25)
+    func place(_ click: NSPoint?) -> (NSRect, PanelPlacement.Screen?) {
+        let placed = PanelPlacement.place(click: click, button: home, home: main, screens: screens)
+        let visible = placed.screen?.visible ?? main.visible
+        return (MenuPanelController.frame(anchor: placed.anchor, screen: visible, height: 700), placed.screen)
+    }
+    let onMain = place(NSPoint(x: 1600, y: 1070))
+    checkMenuBar(onMain.1 == main && onMain.0.maxX == home.maxX && onMain.0.maxY == home.minY - 4,
+                 "A click on the main display opens under the button there")
+    let copy = PanelPlacement.replicant(of: home, home: main.frame, on: portrait.frame)
+    checkMenuBar(copy.maxX == portrait.frame.maxX - (main.frame.maxX - home.maxX) && copy.maxY == portrait.frame.maxY,
+                 "The copy keeps its distance from the right and top edges")
+    let onPortrait = place(NSPoint(x: copy.midX, y: copy.midY))
+    checkMenuBar(onPortrait.1 == portrait && onPortrait.0.maxX == copy.maxX && onPortrait.0.maxY == portrait.visible.maxY - 4,
+                 "A click on the portrait display's copy opens under that copy, on that display")
+    checkMenuBar(portrait.frame.contains(onPortrait.0) && onPortrait.0.height == 700, "700 pt fit on the portrait display")
+    let elsewhere = place(NSPoint(x: 2100, y: 1440))
+    checkMenuBar(elsewhere.1 == portrait && elsewhere.0.minX >= portrait.visible.minX + 4
+                 && elsewhere.0.maxX <= portrait.visible.maxX - 4 && elsewhere.0.maxY == portrait.visible.maxY - 4,
+                 "Off the copy, it opens under the pointer in that menu bar, kept on the display")
+    let noClick = place(nil)
+    checkMenuBar(noClick.1 == main && noClick.0.maxX == home.maxX, "A shortcut opens under the button")
+    let small = PanelPlacement.Screen(frame: NSRect(x: -1280, y: 0, width: 1280, height: 720),
+                                      visible: NSRect(x: -1280, y: 0, width: 1280, height: 695))
+    let placedSmall = PanelPlacement.place(click: NSPoint(x: -600, y: 710), button: home, home: main, screens: screens + [small])
+    let smallFrame = MenuPanelController.frame(anchor: placedSmall.anchor, screen: small.visible, height: 700)
+    checkMenuBar(placedSmall.screen == small && small.visible.contains(smallFrame) && smallFrame.height == 691,
+                 "On a small display the Panel is cut to fit below the menu bar")
 }
