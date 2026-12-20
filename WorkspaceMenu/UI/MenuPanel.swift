@@ -79,7 +79,7 @@ final class MenuPanelController: NSObject {
 
     private lazy var panel: MenuPanelWindow = {
         let panel = MenuPanelWindow(contentRect: NSRect(x: 0, y: 0, width: DS.Width.panel, height: height),
-                                    styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+                                    styleMask: Self.styleMask, backing: .buffered, defer: true)
         panel.level = .popUpMenu
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
         panel.isOpaque = false
@@ -108,6 +108,11 @@ final class MenuPanelController: NSObject {
         panel.escape = { [weak self] in self?.escape() }
         return panel
     }()
+
+    /// Non-activating: opening, using and closing the Panel never makes WorkspaceMenu the frontmost app, so the
+    /// engine never sees native focus leave the focused window (which would run on-focus-changed, and move the
+    /// mouse in the starter config). Nothing here activates this app or reactivates another one either.
+    static let styleMask: NSWindow.StyleMask = [.borderless, .nonactivatingPanel]
 
     init(model: AppModel) {
         self.model = model

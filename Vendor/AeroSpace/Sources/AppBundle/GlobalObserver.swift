@@ -73,7 +73,10 @@ enum GlobalObserver {
                 let clickedMonitor = mouseLocation.monitorApproximation
                 switch true {
                     // Detect clicks on desktop of different monitors
-                    case clickedMonitor.visibleRect.contains(mouseLocation) && clickedMonitor.visibleWorkspace != globalFocus.workspace:
+                    // WorkspaceMenu: a click in that monitor's menu bar (a status item, a menu) is not a desktop click
+                    case isDesktopClick(mouseLocation, monitor: clickedMonitor.rect, visible: clickedMonitor.visibleRect,
+                                        menuBarHeight: currentMenuBarHeight()) &&
+                        clickedMonitor.visibleWorkspace != globalFocus.workspace:
                         _ = try await runLightSession(.globalObserverLeftMouseUp, token) {
                             clickedMonitor.visibleWorkspace.focusWorkspace()
                         }
@@ -85,4 +88,23 @@ enum GlobalObserver {
             }
         }
     }
+}
+
+// WorkspaceMenu: NSScreen.visibleFrame doesn't always leave out the menu bar (on some secondary displays it equals
+// the whole frame), so a click on a status item there counted as a click on that display's desktop and moved focus,
+// which ran on-focus-changed / on-focused-monitor-changed. Top-left coordinates.
+func isDesktopClick(_ point: Point, monitor: Rect, visible: Rect, menuBarHeight: CGFloat) -> Bool {
+    visible.contains(point) && point.y >= monitor.minY + menuBarHeight
+}
+
+/// The tallest menu bar of any display: the status bar thickness, a notch's safe area, or what visibleFrame leaves
+/// out at the top, whichever is largest, so a display whose visibleFrame doesn't leave it out is still covered.
+func menuBarHeight(thickness: CGFloat, topInsets: [CGFloat]) -> CGFloat {
+    max(thickness, topInsets.max() ?? 0)
+}
+
+@MainActor func currentMenuBarHeight() -> CGFloat {
+    menuBarHeight(thickness: NSStatusBar.system.thickness, topInsets: NSScreen.screens.flatMap {
+        [$0.safeAreaInsets.top, $0.frame.maxY - $0.visibleFrame.maxY]
+    })
 }
