@@ -12,7 +12,7 @@ private func checkUsability(_ result: Bool, _ message: String, line: UInt = #lin
 
 @MainActor
 func testUsabilityFixes() async throws {
-    let english = !(Locale.preferredLanguages.first?.hasPrefix("zh") ?? false)
+    let english = !interfaceIsChinese
     testFirstChoice()
     try await testUnpluggedAttribution(english: english)
     testDropDecision()

@@ -154,10 +154,19 @@ final class MainWindowController: NSObject, NSWindowDelegate {
     var onKeyChange: (Bool) -> Void = { _ in }
 
     private lazy var window: MainWindow = makeWindow()
+    /// The main menu exists once the window does.
+    private var menuInstalled = false
 
     init(model: AppModel) {
         self.model = model
         super.init()
+        NotificationCenter.default.addObserver(self, selector: #selector(languageChanged),
+                                               name: AppModel.languageChanged, object: model)
+    }
+
+    /// The menu titles are AppKit's own copies, so they are rebuilt in the new language.
+    @objc private func languageChanged() {
+        if menuInstalled { installMainMenu() }
     }
 
     var isKey: Bool { window.isKeyWindow }
@@ -229,7 +238,7 @@ final class MainWindowController: NSObject, NSWindowDelegate {
         window.collectionBehavior = [.moveToActiveSpace, .fullScreenPrimary]
         window.tabbingMode = .disallowed
         window.delegate = self
-        let hosting = NSHostingView(rootView: MainView(model: model, state: state))
+        let hosting = NSHostingView(rootView: FollowsLanguage(model: model, content: MainView(model: model, state: state)))
         hosting.sizingOptions = []
         window.contentView = hosting
         window.setContentSize(size)
@@ -359,6 +368,7 @@ final class MainWindowController: NSObject, NSWindowDelegate {
         main.addItem(helpItem)
 
         NSApp.mainMenu = main
+        menuInstalled = true
     }
 
     private func item(_ title: String, _ action: Selector, _ key: String) -> NSMenuItem {

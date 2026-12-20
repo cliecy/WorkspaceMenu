@@ -339,6 +339,9 @@ final class MenuController: NSObject, NSApplicationDelegate {
             object: nil, suspensionBehavior: .deliverImmediately)
         center.addObserver(
             self, selector: #selector(rediagnose), name: NSWorkspace.didWakeNotification, object: nil)
+        // Health rows hold their text; read them again in the new language.
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(languageChanged), name: AppModel.languageChanged, object: model)
         NotificationCenter.default.addObserver(
             self, selector: #selector(appDidBecomeActive), name: NSApplication.didBecomeActiveNotification, object: nil)
         model.health.start()
@@ -455,6 +458,11 @@ final class MenuController: NSObject, NSApplicationDelegate {
         spaceChanged()
         scheduleRender()
         if let button = item.button { stripHost.screenParametersChanged(button: button) }
+    }
+
+    @objc private func languageChanged() {
+        model.health.refresh()
+        scheduleRender()
     }
 
     @objc private func rediagnose() {
