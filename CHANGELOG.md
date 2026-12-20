@@ -6,6 +6,7 @@
 
 ### Unreleased
 
+- **Hidden windows are no longer lost when WorkspaceMenu quits or crashes.** Quitting (Quit, `⌘Q`, AppleScript, logout, shutdown or SIGTERM) now brings every window hidden in a corner back to where it was before it was hidden, on its own display (centred when that spot is unknown), within two seconds even if an app does not respond. Before, they were all centred at full size, and a `kill` left them in their corners. While running, WorkspaceMenu notes which workspace each window is on; after a crash, the next launch pulls windows stuck off screen (including ones left on an unplugged display) back into view and returns them to their workspaces. Windows whose app restarted, and notes from before a restart of the Mac, are ignored.
 - **No more crash when closing the app rule form.** Adding, saving or cancelling a rule in Settings → App rules, especially with quick clicks, could make WorkspaceMenu quit unexpectedly. The form now closes safely.
 - **Arrange by layout follows the screen.** The new factory default layout, **Follow screen**, uses Main and stack on landscape displays and the new **Main on top** layout on portrait ones, and switches when a workspace moves to a display of the other shape. Workspaces with a layout of their own keep it. Upgrades keep a default layout you picked; the old factory default, Columns, becomes Follow screen. Pick a fixed default in Settings → Window behaviour.
 - Added maintainer rules for agents in [AGENTS.md](AGENTS.md).
@@ -50,6 +51,7 @@
 
 ### 未发布
 
+- **退出或崩溃后不再丢窗口。** 退出时（面板里的退出、`⌘Q`、AppleScript、注销、关机或 SIGTERM），藏在角落里的窗口都会回到藏起来之前的位置和所在显示器（不知道原位置的放在屏幕中间），最多两秒，个别应用没有响应也不会卡住退出。以前退出时窗口都被居中铺满，被 `kill` 时更是留在角落里。运行时 WorkspaceMenu 会记下每个窗口在哪个工作区；崩溃后再打开，卡在屏幕外的窗口（包括留在已拔掉显示器上的）会被拉回来，并放回原来的工作区。应用重启过的窗口和电脑重启前的记录不会使用。
 - **关闭应用规则表单不再崩溃。** 在设置 → 应用规则里添加、保存或取消规则时（尤其是连续快速点击），WorkspaceMenu 可能意外退出。现在表单可以安全关闭。
 - **按布局排列跟随屏幕。** 新的出厂默认布局「跟随屏幕」在横屏上用主窗口与堆叠，在竖屏上用新增的「主窗口在上」，工作区搬到形状不同的屏幕时自动切换。单独选过布局的工作区保持不变。升级时保留你选过的默认布局；旧的出厂默认「等宽分列」改为跟随屏幕。可在设置 → 窗口行为中改选固定的默认布局。
 - 新增面向维护 agent 的规则文档 [AGENTS.md](AGENTS.md)。

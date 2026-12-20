@@ -93,7 +93,7 @@ Displays appear in physical left-to-right desk order, each prefixed by its displ
 
 Every settings card displays a small icon showing where its values live:
 
-- **Saved by WorkspaceMenu (`UserDefaults` & Application Support):** Menu bar style, mouse cycling, automatic update checks, per-workspace Window behaviour (`Manual` / `Arrange by layout` / `Auto-tile`), preferred layouts, drag-to-snap & auto-snap toggles, WorkspaceMenu global shortcuts, Stage Manager toggle, and `~/Library/Application Support/WorkspaceMenu/layouts.json`.
+- **Saved by WorkspaceMenu (`UserDefaults` & Application Support):** Menu bar style, mouse cycling, automatic update checks, per-workspace Window behaviour (`Manual` / `Arrange by layout` / `Auto-tile`), preferred layouts, drag-to-snap & auto-snap toggles, WorkspaceMenu global shortcuts, Stage Manager toggle, `~/Library/Application Support/WorkspaceMenu/layouts.json`, and `window-workspaces.json` next to it (which workspace each window is on, so a relaunch can put windows back).
 - **Saved in `aerospace.toml`:** Display pins (`[workspace-to-monitor-force-assignment]`), Auto-tile default shape/direction, inner/outer gaps, App rules (`[[on-window-detected]]`), and your `aerospace.toml` key bindings.
 
 ### macOS Fullscreen Spaces
@@ -368,6 +368,12 @@ AeroSpace hides ordinary windows of inactive desktop workspaces just off one bot
 ```
 
 If macOS's Display Arrangement blocks both bottom corners of any screen, **Settings → Health** flags the exact monitor and tells you the smallest drag in *System Settings → Displays* that frees a corner.
+
+### Hidden windows when WorkspaceMenu quits or crashes
+
+- **Quitting** (**Quit** in the panel, `⌘Q`, an AppleScript `quit`, logging out, shutting down, or `kill`/SIGTERM) first brings every window hidden in a corner back onto its own display: where it was before it was hidden, at the same size, or centred when that spot is unknown. Visible windows in Manual and Arrange by layout workspaces stay where they are; other visible windows are centred on their display as before (tiled ones at the display's size). Windows in native fullscreen spaces are left alone. This takes at most two seconds, so an app that does not respond cannot hold up quitting.
+- **While it runs**, WorkspaceMenu notes which workspace each window is on, by window number and app process, in `~/Library/Application Support/WorkspaceMenu/window-workspaces.json`. It writes at most every few seconds and only when something changed.
+- **At the next launch**, once tiling has started, windows that are still stuck off screen (after a crash, or on a display that has since been unplugged) are pulled back onto the visible workspace of their display: to where they were before they were hidden if that is known, otherwise to its centre. Windows the note knows then go back to the workspaces they were on, and each workspace arranges them by its window behaviour as usual. A window whose app has restarted since gets a new identity and is treated as a new window; after the Mac restarts, the old note is ignored.
 
 ---
 

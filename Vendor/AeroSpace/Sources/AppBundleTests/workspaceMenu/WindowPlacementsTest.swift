@@ -1,0 +1,90 @@
+@testable import AppBundle
+import AppKit
+import Common
+import Testing
+
+private var landscape: MonitorInfo { makeTestMonitorInfo(id: 1, name: "Landscape", rect: Rect(topLeftX: 0, topLeftY: 0, width: 1920, height: 1080)) }
+private var portrait: MonitorInfo { makeTestMonitorInfo(id: 2, name: "Portrait", rect: Rect(topLeftX: 1920, topLeftY: -367, width: 1080, height: 1920)) }
+
+/// A floating test window whose frame requests land in `rect`, so it can be parked in a corner.
+private final class PlacementTestWindow: Window, CustomStringConvertible {
+    var rect: Rect?
+
+    @MainActor
+    init(id: OpaqueWindowId, parent: NonLeafTreeNodeObject, rect: Rect?) {
+        self.rect = rect
+        super.init(id: id, TestApp.shared, lastFloatingSize: rect.map { CGSize(width: $0.width, height: $0.height) },
+                   parent: parent, adaptiveWeight: 1, index: INDEX_BIND_LAST)
+        TestApp.shared._windows.append(self)
+    }
+
+    nonisolated var description: String { "PlacementTestWindow(\(windowId))" }
+    @MainActor override func nativeFocus() {}
+    override func closeAxWindow() { unbindFromParent() }
+    override func getTitle(_ cm: CancellationMode) async throws -> String { description }
+    @MainActor override func getAxRect(_ cm: CancellationMode) async throws -> Rect? { rect }
+    @MainActor override func getAxSize(_ cm: CancellationMode) async throws -> CGSize? {
+        rect.map { CGSize(width: $0.width, height: $0.height) }
+    }
+    override func setAxFrame(_ topLeft: Point?, _ size: CGSize?) {
+        let old = rect ?? Rect(topLeftX: 0, topLeftY: 0, width: 0, height: 0)
+        rect = Rect(topLeftX: topLeft?.x ?? old.topLeftX, topLeftY: topLeft?.y ?? old.topLeftY,
+                    width: size?.width ?? old.width, height: size?.height ?? old.height)
+    }
+}
+
+/// `workspaceMenuWindowPlacements` reports what the host needs to record windows and to bring hidden ones back on
+/// quit, using the monitor each workspace is on, never where a parked window's frame happens to point.
+@MainActor
+@Suite(.serializedGlobally)
+struct WindowPlacementsTest {
+    init() async throws {
+        setUpWorkspacesForTests()
+        unsafe testMonitorInfos = [landscape, portrait]
+        rearrangeMonitorsForTests()
+        config.workspaceToMonitorForceAssignment = ["6": [MonitorDescription.pattern("Portrait")!]]
+        Workspace.forceAssignWorkspaces()
+        workspaceMenuSetWindowModes(default: .automatic, workspaces: ["6": .native], tiling: [:])
+    }
+
+    @Test func reportsWorkspaceMonitorAndHiddenPosition() async throws {
+        #expect(Workspace.get(byName: "1").focusWorkspace())
+        let six = Workspace.get(byName: "6")
+        #expect(portrait.setVisibleWorkspace(six))
+        let tiled = TestWindow.new(id: 1, parent: Workspace.get(byName: "1").rootTilingContainer)
+        tiled.lastAppliedLayoutPhysicalRect = Rect(topLeftX: 0, topLeftY: 25, width: 960, height: 1055)
+        let floating = PlacementTestWindow(id: 2, parent: six.floatingWindowsContainer,
+                                           rect: Rect(topLeftX: 1920 + 108, topLeftY: -367 + 192, width: 540, height: 800))
+        #expect(portrait.setVisibleWorkspace(Workspace.get(byName: "7")))
+        try await floating.hideInCorner(.bottomRightCorner)
+
+        let placements = Dictionary(uniqueKeysWithValues: workspaceMenuWindowPlacements().map { ($0.id, $0) })
+        let one = try #require(placements[1])
+        #expect(one.workspace == "1" && one.workspaceVisible && !one.hiddenInCorner && !one.floating)
+        #expect(one.state == .normal)
+        #expect(one.tileFrame == CGRect(x: 0, y: 25, width: 960, height: 1055))
+        #expect(one.monitorFrame == CGRect(x: 0, y: 0, width: 1920, height: 1080))
+
+        let two = try #require(placements[2])
+        #expect(two.workspace == "6" && !two.workspaceVisible && two.hiddenInCorner && two.floating)
+        #expect(two.floatingSize == CGSize(width: 540, height: 800))
+        #expect(two.monitorFrame == CGRect(x: 1920, y: -367, width: 1080, height: 1920))
+        let position = try #require(two.hiddenPosition)
+        #expect(abs(position.x - 0.1) < 0.001 && abs(position.y - 0.1) < 0.001)
+        // Parked: the frame now points at the corner, but the placement still names the portrait monitor
+        #expect(try #require(floating.rect).topLeftX > 1920 + 1000)
+    }
+
+    @Test func reportsNativeStates() {
+        let ws = Workspace.get(byName: "1")
+        let window = TestWindow.new(id: 3, parent: ws.rootTilingContainer)
+        window.enterNativeSpace(on: ws)
+        let minimized = TestWindow.new(id: 4, parent: macosMinimizedWindowsContainer)
+        // Unit tests have no MacWindow map, so pass the minimized window (outside every workspace) explicitly
+        let placements = Dictionary(uniqueKeysWithValues: workspaceMenuPlacements(of: [window, minimized]).map { ($0.id, $0) })
+        #expect(placements[3]?.state == .fullscreen)
+        #expect(placements[3]?.workspace == "1")
+        #expect(placements[4]?.state == .minimized)
+        #expect(placements[4]?.workspace == nil)
+    }
+}
