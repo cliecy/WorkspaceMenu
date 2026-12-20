@@ -44,7 +44,7 @@ struct WindowPlacementsTest {
         rearrangeMonitorsForTests()
         config.workspaceToMonitorForceAssignment = ["6": [MonitorDescription.pattern("Portrait")!]]
         Workspace.forceAssignWorkspaces()
-        workspaceMenuSetWindowModes(default: .automatic, workspaces: ["6": .native], tiling: [:])
+        workspaceMenuSetWindowModes(default: .automatic, workspaces: ["6": .native, "3": .onDemand], tiling: [:])
     }
 
     @Test func reportsWorkspaceMonitorAndHiddenPosition() async throws {
@@ -86,5 +86,67 @@ struct WindowPlacementsTest {
         #expect(placements[3]?.workspace == "1")
         #expect(placements[4]?.state == .minimized)
         #expect(placements[4]?.workspace == nil)
+    }
+
+    @Test func workspaceWithoutMonitorDoesNotCrash() {
+        let orphan = Workspace.get(byName: "orphan")
+        let window = TestWindow.new(id: 30, parent: orphan.rootTilingContainer)
+        // Displays being rearranged: the workspace is not on any monitor for a moment
+        let binding = orphan.unbindFromParent()
+        // Put it back, or later test setups find an unbound workspace
+        defer { orphan.bind(to: binding.parent, adaptiveWeight: binding.adaptiveWeight, index: binding.index) }
+        #expect(orphan.nodeMonitorInfo == nil)
+        let placement = workspaceMenuPlacements(of: [window]).first
+        #expect(placement?.workspace == "orphan")
+        #expect(placement?.monitorFrame == nil && placement?.monitorVisibleFrame == nil)
+    }
+
+    @Test func floatingFramesIncludeDialogsAndPinnedWindows() async {
+        let three = Workspace.get(byName: "3")
+        #expect(three.focusWorkspace())
+        let plain = PlacementTestWindow(id: 41, parent: three.floatingWindowsContainer, rect: Rect(topLeftX: 10, topLeftY: 40, width: 400, height: 300))
+        let dialog = PlacementTestWindow(id: 42, parent: three.floatingWindowsContainer, rect: Rect(topLeftX: -399, topLeftY: 1054, width: 400, height: 300))
+        let pinned = PlacementTestWindow(id: 43, parent: three.floatingWindowsContainer, rect: Rect(topLeftX: 1919, topLeftY: 1054, width: 400, height: 300))
+        recordNewWindowOrigin(dialog.windowId, .dialog)
+        recordExplicitFloating(pinned.windowId)
+        defer {
+            recordNewWindowOrigin(dialog.windowId, nil)
+            recordNewWindowOrigin(pinned.windowId, nil)
+            _ = plain
+        }
+        // Arrange by layout leaves dialogs and pinned windows out of what it may move...
+        let arrangeable = Set((await workspaceMenuWorkspaceInfo("3"))?.windows.map(\.id) ?? [])
+        #expect(arrangeable == [41])
+        // ...but a stuck one must still be found and brought back at launch
+        let all = await workspaceMenuFloatingWindowFrames("3")
+        #expect(Set(all.map(\.id)) == [41, 42, 43])
+        #expect(all.first { $0.id == 42 }?.frame == CGRect(x: -399, y: 1054, width: 400, height: 300))
+        #expect(workspaceMenuSetFrames([42: CGRect(x: 100, y: 100, width: 400, height: 300),
+                                        43: CGRect(x: 600, y: 100, width: 400, height: 300)], workspace: "3") == 2)
+        #expect(dialog.rect?.topLeftX == 100 && pinned.rect?.topLeftX == 600)
+        #expect(await workspaceMenuFloatingWindowFrames("missing").isEmpty)
+    }
+
+    @Test func quitWritesFinishOnceAndNeverHang() {
+        #expect(runQuitWrites([], timeout: 5) == 0)
+        // Written at once, or the window was already gone (`orElse`): both call done right away
+        #expect(runQuitWrites([{ done in done() }, { done in done() }], timeout: 5) == 2)
+        // A done that runs twice counts once and does not unbalance the wait
+        #expect(runQuitWrites([{ done in done(); done() }, { done in done() }], timeout: 5) == 2)
+        // Finished later on another thread, inside the limit
+        let later: QuitWrite = { done in DispatchQueue.global().asyncAfter(deadline: .now() + 0.1) { done() } }
+        #expect(runQuitWrites([later], timeout: 5) == 1)
+        // An app that never answers: the wait ends at the limit, and the others still count
+        let start = Date()
+        let finished = runQuitWrites([{ _ in }, { done in done() }], timeout: 0.3)
+        let elapsed = Date().timeIntervalSince(start)
+        #expect(finished == 1)
+        #expect(elapsed >= 0.25 && elapsed < 2)
+        // A late answer after the limit is harmless
+        let late: QuitWrite = { done in DispatchQueue.global().asyncAfter(deadline: .now() + 0.4) { done() } }
+        #expect(runQuitWrites([late], timeout: 0.1) == 0)
+        Thread.sleep(forTimeInterval: 0.5)
+        // Nothing to restore when no window is known
+        #expect(workspaceMenuRestoreFramesForQuit([1: CGRect(x: 0, y: 0, width: 10, height: 10)], timeout: 0.1) == 0)
     }
 }

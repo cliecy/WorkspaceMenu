@@ -50,6 +50,7 @@ func testWindowPlaces() async {
     testRescueFrames()
     testRecorder()
     await testLaunchAndQuit()
+    testQuitSignals()
     print("PASS: window places (stuck windows, quit restore, the window record and relaunch)")
 }
 
@@ -270,6 +271,11 @@ private final class FakePlacesEngine: WindowPlacesEngine {
 
     func placements() -> [WindowPlacement] { current }
     func workspace(_ name: String) async -> EngineWorkspace? { spaces[name] }
+    /// Dialogs and pinned windows: floating, but left out of `workspace(_:)` like the real engine does.
+    var dialogsAndPinned: [String: [LayoutWindow]] = [:]
+    func floatingWindows(_ name: String) async -> [LayoutWindow] {
+        (spaces[name]?.windows ?? []) + (dialogsAndPinned[name] ?? [])
+    }
     func setFrames(_ frames: [UInt64: CGRect], workspace: String) -> Int {
         setFrameCalls.append((workspace, frames))
         return frames.count
@@ -385,16 +391,116 @@ private func testLaunchAndQuit() async {
     checkPlaces(afterRestart == .init(rescued: 1, returned: 0) && restartedMoves == 0, "Restarted Mac: rescue only")
     checkPlaces(fresh.setFrameCalls.first?.frames[1] == CGRect(x: 560, y: 225, width: 800, height: 600), "Centred, not the old spot")
 
-    // Paused tiling: nothing is moved, nothing breaks
-    let paused = WindowPlacesController(recorder: WindowRecorder(url: folder.appendingPathComponent("other.json"), boot: boot, delay: 3))
-    paused.recorder.schedule = { _, _ in }
+    // Paused tiling at launch: nothing can move, so the pass waits and the crashed run's record is kept
+    let pausedURL = folder.appendingPathComponent("paused.json")
+    try? WindowRecord(boot: boot, saved: Date(), windows: [
+        .init(id: 1, pid: 100, bundleId: "com.example.app", workspace: "3", frame: CGRect(x: 200, y: 100, width: 800, height: 600)),
+    ]).encoded()?.write(to: pausedURL)
+    let pausedRecorder = WindowRecorder(url: pausedURL, boot: boot, delay: 3)
+    var pausedTimers: [@MainActor () -> Void] = []
+    pausedRecorder.schedule = { _, work in pausedTimers.append(work) }
+    let paused = WindowPlacesController(recorder: pausedRecorder)
     paused.screens = { [landscape] }
+    var pausedMoves: [(UInt64, String)] = []
+    paused.move = { id, workspace in pausedMoves.append((id, workspace)); return true }
+    paused.loadPrevious()
     let pausedEngine = FakePlacesEngine()
     pausedEngine.paused = true
     pausedEngine.current = fresh.current
     pausedEngine.spaces = fresh.spaces
     paused.engine = pausedEngine
     checkPlaces(await paused.engineReady() == .init(), "Paused: nothing rescued")
+    checkPlaces(paused.waitingForResume && !paused.recording && !paused.launched, "Waits for tiling to resume")
+    paused.note()
+    _ = await paused.resumed?.value
+    checkPlaces(paused.waitingForResume && pausedTimers.isEmpty, "Still paused: still waiting, nothing recorded")
+    checkPlaces(pausedEngine.setFrameCalls.isEmpty && pausedMoves.isEmpty, "Nothing moved while paused")
+    checkPlaces(pausedRecorder.load()?.windows.first?.workspace == "3", "The crashed run's record is kept while paused")
+    // Tiling resumes: workspaces load again, and the pass runs then
+    pausedEngine.paused = false
+    paused.note()
+    let resumedResult = await paused.resumed?.value
+    checkPlaces(resumedResult == .init(rescued: 1, returned: 1), "The pass runs after resuming: \(String(describing: resumedResult))")
+    checkPlaces(pausedMoves.map(\.0) == [1] && pausedMoves.map(\.1) == ["3"], "Returned to its workspace after resuming")
+    checkPlaces(pausedEngine.setFrameCalls.first?.frames[1] == CGRect(x: 200, y: 100, width: 800, height: 600), "Recorded spot used")
+    checkPlaces(paused.recording && !paused.waitingForResume && pausedTimers.count == 1, "Recording starts after the pass")
+    paused.note()
+    checkPlaces(paused.resumed == nil, "The pass does not run again")
+
+    // Quit while still waiting for tiling to resume: the old record stays for the next launch
+    let waitingURL = folder.appendingPathComponent("waiting.json")
+    try? FileManager.default.copyItem(at: url, to: waitingURL)
+    let waitingRecorder = WindowRecorder(url: waitingURL, boot: boot, delay: 3)
+    waitingRecorder.schedule = { _, _ in }
+    let waiting = WindowPlacesController(recorder: waitingRecorder)
+    waiting.screens = { [landscape] }
+    waiting.loadPrevious()
+    let waitingEngine = FakePlacesEngine()
+    waitingEngine.paused = true
+    waitingEngine.current = [placement(1, workspace: "1")]
+    waiting.engine = waitingEngine
+    await waiting.engineReady()
+    let kept = try? Data(contentsOf: waitingURL)
+    waiting.quit()
+    checkPlaces(waitingRecorder.writes == 0 && (try? Data(contentsOf: waitingURL)) == kept, "Quitting while paused keeps the old record")
+
+    // Dialogs and pinned windows stuck on a visible workspace come back too
+    let dialogs = WindowPlacesController(recorder: WindowRecorder(url: folder.appendingPathComponent("dialogs.json"), boot: boot, delay: 3))
+    dialogs.recorder.schedule = { _, _ in }
+    dialogs.screens = { [landscape] }
+    let dialogEngine = FakePlacesEngine()
+    dialogEngine.current = [placement(20, workspace: "2", floating: true), placement(21, workspace: "2", floating: true),
+                            placement(22, workspace: "2", floating: true)]
+    dialogEngine.spaces["2"] = EngineWorkspace(name: "2", bounds: bounds, gapX: 0, gapY: 0, windows: [
+        LayoutWindow(id: 20, frame: CGRect(x: 100, y: 100, width: 600, height: 400), focused: true),
+    ], rootLayout: "h_tiles")
+    dialogEngine.dialogsAndPinned["2"] = [
+        LayoutWindow(id: 21, frame: parkedBottomLeft(CGSize(width: 500, height: 300), on: landscape), focused: false), // a dialog
+        LayoutWindow(id: 22, frame: parkedBottomRight(CGSize(width: 700, height: 500), on: landscape), focused: false), // pinned
+    ]
+    dialogs.engine = dialogEngine
+    let dialogResult = await dialogs.engineReady()
+    checkPlaces(dialogResult.rescued == 2, "Dialog and pinned window rescued: \(dialogResult)")
+    checkPlaces(dialogEngine.setFrameCalls.first?.frames[21] == CGRect(x: 710, y: 375, width: 500, height: 300), "Dialog centred")
+    checkPlaces(dialogEngine.setFrameCalls.first?.frames[22] == CGRect(x: 610, y: 275, width: 700, height: 500), "Pinned window centred")
+    checkPlaces(dialogEngine.setFrameCalls.first?.frames[20] == nil, "The visible window stays")
     // Quitting without an engine is harmless
     WindowPlacesController(recorder: WindowRecorder(url: folder.appendingPathComponent("none.json"), boot: boot)).quit()
+}
+
+private final class SignalLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var quits = 0
+    private var forced: [Int32] = []
+    func quit() { lock.withLock { quits += 1 } }
+    func force(_ number: Int32) { lock.withLock { forced.append(number) } }
+    var state: (quits: Int, forced: [Int32]) { lock.withLock { (quits, forced) } }
+}
+
+/// The real signal path, on SIGUSR1 and SIGUSR2 so the test process itself is never asked to quit.
+@MainActor
+private func testQuitSignals() {
+    // The main thread hangs: the quit it was asked for never happens, and the process still ends in time
+    let hung = SignalLog()
+    let signals = QuitSignals(grace: 0.3, quit: { hung.quit() }, force: { hung.force($0) })
+    signals.install([SIGUSR1])
+    kill(getpid(), SIGUSR1)
+    Thread.sleep(forTimeInterval: 0.15) // blocks the main thread, like a hang
+    checkPlaces(hung.state.quits == 1 && hung.state.forced.isEmpty, "First a normal quit is asked for: \(hung.state)")
+    Thread.sleep(forTimeInterval: 0.4)
+    checkPlaces(hung.state.forced == [SIGUSR1], "Ended anyway while the main thread was stuck: \(hung.state)")
+
+    // A second signal ends it at once
+    let twice = SignalLog()
+    let impatient = QuitSignals(grace: 60, quit: { twice.quit() }, force: { twice.force($0) })
+    impatient.install([SIGUSR2])
+    kill(getpid(), SIGUSR2)
+    Thread.sleep(forTimeInterval: 0.15)
+    kill(getpid(), SIGUSR2)
+    Thread.sleep(forTimeInterval: 0.15)
+    checkPlaces(twice.state.quits == 1 && twice.state.forced == [SIGUSR2], "Second signal ends it: \(twice.state)")
+    signal(SIGUSR1, SIG_DFL)
+    signal(SIGUSR2, SIG_DFL)
+    _ = signals
+    _ = impatient
 }

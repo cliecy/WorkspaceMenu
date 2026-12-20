@@ -86,6 +86,10 @@ extension EmbeddedWindowEngine: WindowPlacesEngine {
         }
     }
 
+    func floatingWindows(_ name: String) async -> [LayoutWindow] {
+        await workspaceMenuFloatingWindowFrames(name).map { LayoutWindow(id: $0.id, frame: $0.frame, focused: $0.isFocused) }
+    }
+
     func restoreForQuit(_ frames: [UInt64: CGRect], timeout: TimeInterval) -> Int {
         workspaceMenuRestoreFramesForQuit(frames, timeout: timeout)
     }

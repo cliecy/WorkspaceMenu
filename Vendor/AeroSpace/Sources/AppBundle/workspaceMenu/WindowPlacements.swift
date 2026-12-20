@@ -51,7 +51,10 @@ public struct WorkspaceMenuWindowPlacement: Sendable, Equatable {
 @MainActor func workspaceMenuPlacements(of windows: [Window]) -> [WorkspaceMenuWindowPlacement] {
     windows.map { window in
         let workspace = window.nodeWorkspace
-        let monitor = workspace?.workspaceMonitorInfo
+        // Not `workspaceMonitorInfo`, which dies when the workspace is not on a monitor for a moment (displays
+        // being rearranged). This runs on every refresh and on quit, so it must never crash: without a monitor,
+        // the placement simply has no frames.
+        let monitor = workspace?.nodeMonitorInfo
         let state: WorkspaceMenuWindowPlacement.State = switch window.parent {
             case is MacosFullscreenWindowsContainer: .fullscreen
             case is MacosMinimizedWindowsContainer: .minimized
@@ -83,19 +86,54 @@ public struct WorkspaceMenuWindowPlacement: Sendable, Equatable {
 /// `timeout` seconds, whichever comes first, so quitting never hangs. Returns how many writes finished.
 @MainActor @discardableResult
 public func workspaceMenuRestoreFramesForQuit(_ frames: [UInt64: CGRect], timeout: TimeInterval) -> Int {
+    let writes: [QuitWrite] = MacWindow.allWindowsMap.values.compactMap { window in
+        guard !window.inNativeSpace, let frame = frames[window.windowId.rawId] else { return nil }
+        return { done in
+            window.macApp.setAxFrameForQuit(
+                window.windowId, Point(x: frame.minX, y: frame.minY), CGSize(width: frame.width, height: frame.height),
+                done: done,
+            )
+        }
+    }
+    return runQuitWrites(writes, timeout: timeout)
+}
+
+/// Starts one frame write; it calls `done` when finished, possibly more than once or never.
+typealias QuitWrite = @MainActor (_ done: @escaping @Sendable () -> Void) -> Void
+
+/// Starts every write, then waits until all of them called `done` or `timeout` passed. A write that calls `done`
+/// twice counts once and cannot unbalance the wait. Returns how many finished in time.
+@MainActor
+func runQuitWrites(_ writes: [QuitWrite], timeout: TimeInterval) -> Int {
     let group = DispatchGroup()
     let finished = QuitWriteCounter()
-    for window in MacWindow.allWindowsMap.values where !window.inNativeSpace {
-        guard let frame = frames[window.windowId.rawId] else { continue }
+    for write in writes {
         group.enter()
         let once = QuitWriteOnce { finished.add(); group.leave() }
-        window.macApp.setAxFrameForQuit(
-            window.windowId, Point(x: frame.minX, y: frame.minY), CGSize(width: frame.width, height: frame.height),
-            done: { once.run() },
-        )
+        write { once.run() }
     }
     _ = group.wait(timeout: .now() + timeout)
     return finished.value
+}
+
+/// Every floating window of a visible workspace that is not parked or in native fullscreen, with its live frame:
+/// unlike `workspaceMenuWorkspaceInfo`, dialogs and pinned windows too. The host uses it at launch to pull windows
+/// that a crash left in a corner back onto the screen (with `workspaceMenuSetFrames`, which accepts them all).
+@MainActor public func workspaceMenuFloatingWindowFrames(_ name: String) async -> [WorkspaceMenuWindowInfo] {
+    guard let workspace = Workspace.all.first(where: { $0.name == name }) else { return [] }
+    let focused = globalFocus.windowOrNil
+    var windows: [WorkspaceMenuWindowInfo] = []
+    for window in workspace.floatingWindows where !window.isHiddenInCorner && !window.isFullscreen {
+        guard let frame = try? await window.getAxRect(.cancellable) else { continue }
+        guard window.parent === workspace.floatingWindowsContainer else { continue } // Recheck after the suspension
+        windows.append(WorkspaceMenuWindowInfo(
+            id: window.windowId.rawId,
+            app: window.app.name ?? "",
+            frame: frame.cgRect,
+            isFocused: window == focused,
+        ))
+    }
+    return windows
 }
 
 extension Rect {

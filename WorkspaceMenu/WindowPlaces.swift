@@ -313,6 +313,9 @@ enum ScreenGeometry {
 protocol WindowPlacesEngine: AnyObject {
     func placements() -> [WindowPlacement]
     func workspace(_ name: String) async -> EngineWorkspace?
+    /// Every floating window of a workspace that is not parked or fullscreen, with its live frame, including dialogs
+    /// and pinned windows (which `workspace(_:)` leaves out because arranging must not move them).
+    func floatingWindows(_ name: String) async -> [LayoutWindow]
     @discardableResult func setFrames(_ frames: [UInt64: CGRect], workspace: String) -> Int
     func session(hotkey: Bool, _ body: @MainActor () async -> (ok: Bool, message: String)) async -> (ok: Bool, message: String)?
     /// Sets frames on quit and returns within `timeout` seconds.
@@ -329,11 +332,17 @@ final class WindowPlacesController {
     /// Runs `move-node-to-workspace` for one window; true when it worked.
     var move: (_ id: UInt64, _ workspace: String) async -> Bool = { _, _ in false }
     var screens: () -> [ScreenArea] = { ScreenGeometry.areas() }
-    /// The previous run's windows, kept from launch until the engine is ready.
+    /// The previous run's windows, kept from launch until the launch pass has run.
     private var previous: [UInt64: WindowRecord.Entry] = [:]
-    /// Recording starts after the launch pass, so a crash during launch cannot replace the previous record.
+    /// Recording starts after the launch pass, so neither a crash during launch nor a launch while tiling is
+    /// paused can replace the previous record before it was used.
     private(set) var recording = false
     private(set) var launched = false
+    /// Tiling was paused when the engine became ready: the launch pass runs once it resumes.
+    private(set) var waitingForResume = false
+    /// The launch pass started by `note()` after tiling resumed.
+    private(set) var resumed: Task<LaunchResult, Never>?
+    private var running = false
 
     init(recorder: WindowRecorder? = nil) {
         self.recorder = recorder ?? WindowRecorder()
@@ -353,16 +362,24 @@ final class WindowPlacesController {
 
     /// Once the engine has taken over: pulls windows that are still stuck off screen onto their workspace's
     /// display (where the record says they were, or centred), then moves recorded windows back to their
-    /// workspaces. The engine then hides and lays them out by each workspace's mode as usual.
+    /// workspaces. The engine then hides and lays them out by each workspace's mode as usual. While tiling is
+    /// paused nothing can move, so the pass waits, keeping the previous record, until tiling resumes.
     @discardableResult
     func engineReady() async -> LaunchResult {
+        guard let engine, !launched, !running else { return LaunchResult() }
+        running = true
+        defer { running = false }
+        guard await engine.session(hotkey: false, { (true, "") }) != nil else {
+            waitingForResume = true
+            return LaunchResult()
+        }
+        waitingForResume = false
         defer {
             previous = [:]
             launched = true
             recording = true
             note()
         }
-        guard let engine, !launched else { return LaunchResult() }
         var result = LaunchResult()
         let screens = screens().map(\.frame)
         let placements = engine.placements()
@@ -372,8 +389,10 @@ final class WindowPlacesController {
                               uniquingKeysWith: { first, _ in first })
         for name in visible.sorted() {
             guard let space = await engine.workspace(name) else { continue }
+            // All floating windows, dialogs and pinned ones included: any of them can be stuck after a crash.
+            let windows = await engine.floatingWindows(name)
             var frames: [UInt64: CGRect] = [:]
-            for window in space.windows where WindowPlaces.isStuck(window.frame, screens: screens) {
+            for window in windows where WindowPlaces.isStuck(window.frame, screens: screens) {
                 frames[window.id] = WindowPlaces.rescueFrame(window.frame, recorded: same[window.id]?.frame,
                                                              bounds: space.bounds, screens: screens)
             }
@@ -389,6 +408,15 @@ final class WindowPlacesController {
 
     /// Notes the current windows; the recorder writes them a few seconds later if they changed.
     func note() {
+        if waitingForResume, !running, resumed == nil {
+            // Workspaces load again only while tiling runs, so this is the moment it resumed.
+            resumed = Task { @MainActor in
+                let result = await engineReady()
+                resumed = nil
+                return result
+            }
+            return
+        }
         guard recording, let engine else { return }
         recorder.note(engine.placements(), fallback: fallback)
     }

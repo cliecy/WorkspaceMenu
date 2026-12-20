@@ -238,7 +238,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
     private var capturing: Task<Void, Never>?
     private let modes = WindowModeController()
     private let places = WindowPlacesController()
-    private var signalSources: [DispatchSourceSignal] = []
+    private let quitSignals = QuitSignals()
     private lazy var dragSnap = DragSnapController(modes: modes)
     private let mouseButtons = MouseButtonsController()
     private let stageManager = StageManagerGuard()
@@ -275,7 +275,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
-        quitOnSignals()
+        quitSignals.install()
         guard engine.begin(modes: modes, places: places) else { NSApp.terminate(nil); return }
         setUpModel()
         model.updates.schedule()
@@ -442,18 +442,6 @@ final class MenuController: NSObject, NSApplicationDelegate {
         model.config.flushNow()
         stageManager.update(tiling: nil)
         engine.stop(places: places)
-    }
-
-    /// `kill`, `launchctl` and shutdown scripts send SIGTERM (or SIGHUP), which would end the app on the spot and
-    /// leave hidden windows in their corners. Quit the normal way instead, so they are moved back first.
-    private func quitOnSignals() {
-        for number in [SIGTERM, SIGHUP] {
-            signal(number, SIG_IGN)
-            let source = DispatchSource.makeSignalSource(signal: number, queue: .main)
-            source.setEventHandler { NSApp.terminate(nil) }
-            source.resume()
-            signalSources.append(source)
-        }
     }
 
     @objc private func spaceChanged() {
