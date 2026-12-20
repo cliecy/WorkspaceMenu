@@ -18,6 +18,7 @@ func testMenuBar() {
     testPanelBody()
     testPanelProblem()
     testDirectionToggle()
+    testPanelNeverActivates()
     testPanelPlacement()
     testPanelOverview()
 }
@@ -287,6 +288,17 @@ private func testPanelProblem() {
 }
 
 @MainActor
+private func testPanelNeverActivates() {
+    checkMenuBar(MenuPanelController.styleMask.contains(.nonactivatingPanel), "The Panel is a non-activating panel")
+    // Opening and closing the Panel must not activate WorkspaceMenu or reactivate another app: either would change
+    // native focus and run the engine's focus callbacks.
+    let source = (try? String(contentsOfFile: "WorkspaceMenu/UI/MenuPanel.swift", encoding: .utf8)) ?? ""
+    checkMenuBar(!source.isEmpty, "Read MenuPanel.swift")
+    for call in ["NSApp.activate", ".activate(", "activateIgnoringOtherApps", "setActivationPolicy"] {
+        checkMenuBar(!source.contains(call), "MenuPanel.swift never calls \(call)")
+    }
+}
+
 private func testDirectionToggle() {
     typealias T = DirectionToggle
     checkMenuBar(T.look(integrated: true, mode: .automatic, rootLayout: "h_tiles", layout: nil)
