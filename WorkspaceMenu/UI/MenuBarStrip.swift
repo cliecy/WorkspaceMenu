@@ -14,10 +14,10 @@ enum StripTarget: Equatable {
     case panel
 }
 
-/// What a click on the Strip should do.
+/// What a click on the Strip should do. Every click opens or closes the Panel and never switches
+/// workspaces; a click on a workspace selects it in the Panel (only selects: it neither shows nor goes).
 enum StripClick: Equatable {
-    case select(String)
-    case togglePanel
+    case togglePanel(select: String?)
 }
 
 /// The Strip's forms, widest first.
@@ -152,11 +152,12 @@ struct MenuBarStrip {
         return .compact
     }
 
-    /// What a click does. A number switches to its workspace; everything else, and every right-click or
-    /// control-click, toggles the Panel.
+    /// What a click does: left, right and control-click all toggle the Panel. On a workspace, the Panel opens
+    /// with that workspace selected. Nothing in the menu bar (strip or Panel) switches workspaces or moves focus;
+    /// switching is for shortcuts and mouse buttons.
     static func click(_ target: StripTarget?, secondary: Bool) -> StripClick {
-        if !secondary, case .workspace(let name)? = target { return .select(name) }
-        return .togglePanel
+        if case .workspace(let name)? = target { return .togglePanel(select: name) }
+        return .togglePanel(select: nil)
     }
 
     // MARK: Content

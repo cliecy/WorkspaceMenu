@@ -7,9 +7,11 @@ import SwiftUI
 // side-by-side/stacked flip and its windows. A feedback row with Undo after an action, then Pause, Settings
 // and Quit. No menus. See AGENTS.md, Menu bar budget.
 //
-// Clicking a chip only looks: the workspace shows on its own display, and focus and the pointer stay where
-// they are. A workspace on the focused display cannot show without switching, so a click there only selects it. Clicking a window
-// or "Go to N" goes. Dragging a workspace onto another display keeps it there; dragging an app icon onto
+// Nothing in the menu bar switches workspaces or moves focus: switching is for shortcuts and mouse buttons.
+// The menu bar does what they cannot: see everything, look without going, and lasting changes. Clicking a
+// chip, or a window in the list, only looks: the workspace shows on its own display, and focus and the
+// pointer stay where they are. A workspace on the focused display cannot show without switching, so a click
+// there only selects it. Dragging a workspace onto another display keeps it there; dragging an app icon onto
 // another workspace moves that window.
 
 /// What the middle of the Panel shows.
@@ -126,7 +128,7 @@ struct PanelView: View {
                 DSDivider()
             }
             if model.showsFullscreenBar {
-                FullscreenEscapeBar(model: model, perform: state.perform)
+                FullscreenEscapeBar(model: model, inPanel: true, perform: state.perform)
                     .id(state.showing)
                     .padding(DS.Space.m)
                 DSDivider()
@@ -171,7 +173,6 @@ struct PanelView: View {
             if let name = state.selected, !newOrder.contains(name) { state.selected = nil }
         }
         .onChange(of: state.showing) { _, _ in
-            state.selected = nil
             listFocused = showsTiles
         }
     }
@@ -196,8 +197,8 @@ struct PanelView: View {
         .onKeyPress(.leftArrow) { move(-1) }
         .onKeyPress(.rightArrow) { move(1) }
         .onKeyPress(.return) {
-            guard let name = selected?.name else { return .ignored }
-            state.perform(.select(name))
+            // Return never switches; like Esc it closes the Panel.
+            state.hide()
             return .handled
         }
         .onKeyPress(characters: .alphanumerics, phases: .down) { press in
@@ -230,7 +231,7 @@ struct PanelView: View {
     /// Picks a workspace and looks at it, as a click does.
     private func pick(_ name: String) {
         state.selected = name
-        state.perform(.look(name))
+        state.perform(PanelClicks.chip(name))
     }
 
     private func move(_ delta: Int) -> KeyPress.Result {
@@ -506,7 +507,7 @@ private struct SpaceChip: View {
         let ink = space.focus ? DS.onPrimary : space.apps.isEmpty ? DS.textFaint : DS.text
         Button {
             state.selected = space.name
-            state.perform(.look(space.name))
+            state.perform(PanelClicks.chip(space.name))
         } label: {
             HStack(spacing: 3) {
                 Text(L.stripName(space.name)).font(DS.Font.number).foregroundStyle(ink).lineLimit(1)
@@ -610,7 +611,8 @@ private struct WorkspaceDetail: View {
         }
         if let display = model.display(of: space.name), let focused = model.focused,
            model.display(of: focused.name)?.id == display.id {
-            return tr("On the current display; Go to \(space.name) switches to it", "在当前屏上，点「去 \(space.name) 号」切过去")
+            return tr("On the current display; switch with your shortcut or mouse buttons",
+                      "在当前屏上；要切过去请用快捷键或鼠标侧键")
         }
         return tr("Not showing right now", "现在没在显示")
     }
@@ -624,11 +626,6 @@ private struct WorkspaceDetail: View {
                     Text(caption).dsCaption().lineLimit(2)
                 }
                 Spacer(minLength: DS.Space.s)
-                if !space.focus {
-                    DSButton(tr("Go to \(space.name)", "去 \(space.name) 号"), symbol: "arrow.right", kind: .primary) {
-                        state.perform(.select(space.name))
-                    }
-                }
             }
             if model.integrated, let mode = model.mode(of: space.name) {
                 ModeSection(model: model, state: state, workspace: space.name, mode: mode)
@@ -736,14 +733,23 @@ private struct WindowList: View {
     }
 }
 
+/// What clicks in the Panel do. None of them switches workspaces or moves focus.
+enum PanelClicks {
+    /// A workspace chip: look at it.
+    static func chip(_ workspace: String) -> AppAction { .look(workspace) }
+    /// A row in the window list: look at the window's workspace.
+    static func window(in workspace: String) -> AppAction { .look(workspace) }
+}
+
 /// Which window-list actions the Panel offers.
 enum PanelWindowActions {
-    /// Float works by window id in Auto-tile. Arrange by layout keeps its "left out" state per focused window,
-    /// so the window must be focused first; that is only offered on the focused workspace, where focusing one
-    /// of its windows never moves focus to another workspace or display (and never moves the pointer).
-    static func canFloat(mode: WindowMode?, workspace: String, focused: String?) -> Bool {
+    /// Float works by window id in Auto-tile and Manual (and the separate app). Arrange by layout keeps its
+    /// "left out" state per focused window, so floating there would focus the window first, and an
+    /// on-focus-changed callback can then move the pointer. Nothing in the menu bar moves focus, so the Panel
+    /// never offers it there, not even on the focused workspace; ⌥T floats the focused window instead.
+    static func canFloat(mode: WindowMode?) -> Bool {
         switch mode {
-        case .onDemand?: return workspace == focused
+        case .onDemand?: return false
         case .automatic?, .native?, nil: return true
         }
     }
@@ -758,7 +764,10 @@ private struct WindowRow: View {
 
     var body: some View {
         HStack(spacing: DS.Space.s) {
-            Button { state.perform(.focusWindow(window.id)) } label: {
+            Button {
+                state.selected = workspace
+                state.perform(PanelClicks.window(in: workspace))
+            } label: {
                 HStack(spacing: DS.Space.s) {
                     icon
                     VStack(alignment: .leading, spacing: 0) {
@@ -773,10 +782,9 @@ private struct WindowRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help(tr("Go to this window", "切换到这个窗口"))
+            .help(tr("Show its workspace without moving focus", "显示它所在的工作区，焦点不动"))
             if hovering {
-                if PanelWindowActions.canFloat(mode: model.mode(of: workspace), workspace: workspace,
-                                               focused: model.focused?.name) {
+                if PanelWindowActions.canFloat(mode: model.mode(of: workspace)) {
                     small(tr("Float", "浮动"), help: tr("Float or tile this window", "让这个窗口浮动或回到平铺")) {
                         state.perform(.toggleWindowFloating(window.id, workspace: workspace))
                     }

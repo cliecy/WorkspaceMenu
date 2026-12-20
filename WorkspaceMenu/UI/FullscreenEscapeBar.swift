@@ -25,6 +25,9 @@ extension AppModel {
 struct FullscreenEscapeBar: View {
     @ObservedObject var model: AppModel
     var preferredScreen: Int?
+    /// In the menu bar Panel there is no Go: it would switch to the fullscreen window's Space, and nothing in
+    /// the menu bar switches. ⌘Tab, Mission Control or a trackpad swipe get there.
+    var inPanel = false
     let perform: (AppAction) -> Void
     @State private var expanded = false
 
@@ -44,7 +47,7 @@ struct FullscreenEscapeBar: View {
                 if expanded {
                     ForEach(model.presentedFullscreen, id: \.windowId) { space in
                         DSDivider()
-                        FullscreenWindowRow(model: model, space: space, perform: perform)
+                        FullscreenWindowRow(model: model, space: space, buttons: Self.rowButtons(inPanel: inPanel), perform: perform)
                     }
                 }
             }
@@ -100,9 +103,18 @@ struct FullscreenEscapeBar: View {
     }
 }
 
+extension FullscreenEscapeBar {
+    enum RowButton: Equatable { case go, exit }
+
+    /// The buttons on one fullscreen window row. Exit fullscreen is an adjustment and stays everywhere; Go
+    /// switches Spaces, so only the main window offers it.
+    static func rowButtons(inPanel: Bool) -> [RowButton] { inPanel ? [.exit] : [.go, .exit] }
+}
+
 private struct FullscreenWindowRow: View {
     @ObservedObject var model: AppModel
     let space: FullscreenSpace
+    let buttons: [FullscreenEscapeBar.RowButton]
     let perform: (AppAction) -> Void
     @State private var title = ""
 
@@ -118,8 +130,14 @@ private struct FullscreenWindowRow: View {
                     .dsCaption().lineLimit(1)
             }
             Spacer(minLength: 0)
-            DSButton(L.go, kind: .plain) { perform(.switchTo(.fullscreen(space.windowId))) }
-            DSButton(tr("Exit fullscreen", "退出全屏")) { perform(.exitFullscreen(space.windowId)) }
+            if buttons.contains(.go) {
+                DSButton(L.go, kind: .plain) { perform(.switchTo(.fullscreen(space.windowId))) }
+            }
+            if buttons.contains(.exit) {
+                DSButton(tr("Exit fullscreen", "退出全屏")) { perform(.exitFullscreen(space.windowId)) }
+                    .help(tr("macOS may bring the app to the front when it leaves fullscreen.",
+                             "macOS 让窗口退出全屏时，可能会把那个应用带到前台。"))
+            }
         }
         .disabled(!model.connected || model.exitingAllFullscreen)
         .task(id: space.windowId) {

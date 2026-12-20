@@ -46,8 +46,8 @@ struct MenuBarPage: View, SettingsPageInfo {
                         .disabled(model.currentOnly)
                     DSToggleRow(title: L.currentWorkspaceOnly,
                                 isOn: Binding(get: { model.currentOnly }, set: { model.setCurrentOnly($0) }))
-                    Text(tr("Click a workspace to switch to it; click the logo for the panel. If the menu bar runs out of room even for numbers only, each display shows its current workspace and a dot for every other one with windows. The tooltip has the full name.",
-                            "点工作区切换过去，点标志打开面板。连只显示编号也放不下时，每块屏只显示当前工作区，其余有窗口的工作区各用一个圆点表示。完整名称见提示。"))
+                    Text(tr("Clicking anywhere in the strip opens the panel on that display; clicking a workspace selects it there. Switch with your shortcuts or mouse buttons. If the menu bar runs out of room even for numbers only, each display shows its current workspace and a dot for every other one with windows. The tooltip has the full name.",
+                            "单击菜单栏条任意位置都在那块屏上打开面板，单击工作区会在面板里选中它。切换工作区请用快捷键或鼠标侧键。连只显示编号也放不下时，每块屏只显示当前工作区，其余有窗口的工作区各用一个圆点表示。完整名称见提示。"))
                         .dsCaption().fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -75,8 +75,9 @@ struct MenuBarPage: View, SettingsPageInfo {
 }
 
 /// The strip as the current options draw it, drawn by the menu bar's own code on fixed light or dark
-/// appearances, always in its widest form. The workspaces switch when clicked.
-private struct StripPreview: View {
+/// appearances, always in its widest form. It is display only: a workspace shows its name on hover and a
+/// click does nothing (`StripPreview.action(for:)` is always nil).
+struct StripPreview: View {
     @ObservedObject var model: AppModel
     let dark: Bool
 
@@ -89,15 +90,19 @@ private struct StripPreview: View {
             .overlay(alignment: .topLeading) {
                 ForEach(Array(strip.targets.enumerated()), id: \.offset) { _, entry in
                     if case .workspace(let name) = entry.1 {
-                        Button { model.perform(.switchTo(.workspace(name))) } label: {
-                            Color.clear.frame(width: entry.0.width, height: entry.0.height).contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .help(L.workspace(name))
-                        .accessibilityLabel(L.workspace(name))
-                        .offset(x: entry.0.minX)
+                        Color.clear.frame(width: entry.0.width, height: entry.0.height)
+                            .contentShape(Rectangle())
+                            .onTapGesture { if let action = Self.action(for: entry.1) { model.perform(action) } }
+                            .help(L.workspace(name))
+                            .accessibilityElement()
+                            .accessibilityLabel(L.workspace(name))
+                            .accessibilityAddTraits(.isStaticText)
+                            .offset(x: entry.0.minX)
                     }
                 }
             }
     }
+
+    /// What clicking a preview target does: nothing. Nothing in the menu bar or its preview switches workspaces.
+    static func action(for target: StripTarget) -> AppAction? { nil }
 }

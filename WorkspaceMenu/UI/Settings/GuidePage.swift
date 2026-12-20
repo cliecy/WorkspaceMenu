@@ -34,8 +34,8 @@ struct GuidePage: View, SettingsPageInfo {
             if model.integrated {
                 DSCard(header: tr("macOS Fullscreen", "系统原生全屏")) {
                     Text(model.fullscreenTip).dsBody()
-                    Text(tr("When windows are fullscreen, open the panel or Workspaces to exit all and bring them to one desktop. Expand Show windows to visit or exit just one.",
-                            "有原生全屏窗口时，可在面板或工作区页一键全部退出全屏并移至同一桌面。展开「查看窗口」可单独前往或退出。")).dsCaption()
+                    Text(tr("When windows are fullscreen, open the panel or Workspaces to exit all and bring them to one desktop. Expand Show windows to exit just one; Workspaces can also visit one.",
+                            "有原生全屏窗口时，可在面板或工作区页一键全部退出全屏并移至同一桌面。展开「查看窗口」可单独退出（工作区页还能单独前往）。")).dsCaption()
                 }
             }
             snapCard
