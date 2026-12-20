@@ -587,7 +587,8 @@ private func testFlipOrientation() async {
     modes.setDefaultLayout("columns")
     _ = await modes.trigger(.applyLayout("grid"), workspace: "9")
     outcome = await modes.trigger(.flipOrientation, workspace: "9")
-    checkModes(!outcome.ok && modes.settings.layout(for: "9") == "grid", "Grid has no other direction")
+    checkModes(outcome.ok && modes.settings.layout(for: "9") == "grid" && modes.settings.workspaces["9"]?.layoutStacked == true,
+               "Grid flips to its stacked version in place")
     _ = await modes.trigger(.setMode(.native), workspace: "9")
     checkModes(await modes.trigger(.flipOrientation, workspace: "9").ok == false, "Manual has no direction")
 }

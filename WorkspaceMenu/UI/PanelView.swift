@@ -678,12 +678,16 @@ private struct ModeSection: View {
 
     private var layouts: some View {
         let modes = model.modes
-        let chosen = modes?.preferredLayout(workspace).id
+        let preferred = modes?.preferredLayout(workspace)
+        let chosen = preferred?.id
         let live = model.isRunning(workspace) && model.connection == .online
         return LazyVGrid(columns: Array(repeating: GridItem(.fixed(64), spacing: DS.Space.xs), count: Self.columns),
                          alignment: .leading, spacing: DS.Space.s) {
             ForEach(Self.shown(modes?.layouts ?? []), id: \.id) { spec in
-                LayoutThumb(kind: .spec(spec), chosen: chosen == spec.id, showsTitle: true) {
+                // Grid and Centered main are drawn in the workspace's direction, so ⇆ redraws them.
+                LayoutThumb(kind: .spec(spec.with(stacked: modes?.settings.workspaces[workspace]?.layoutStacked ?? false)),
+                            chosen: chosen == spec.id,
+                            showsTitle: true) {
                     if live {
                         state.perform(.windowMode(.applyLayout(spec.id), workspace: workspace))
                     } else {
@@ -834,8 +838,9 @@ private struct WindowRow: View {
 
 /// "▯ Side by side ⇆": flips the focused workspace between side by side and stacked, like ⌥\\.
 /// Auto-tile flips the root container; Arrange by layout swaps the workspace's layout for its other
-/// direction (Columns ⇄ Rows, Main and stack ⇄ Main on top) and stores it like Next layout does. Layouts
-/// without another direction show the button dimmed. Manual workspaces have no direction. With the separate
+/// direction (Columns ⇄ Rows, Main and stack ⇄ Main on top) and stores it like Next layout does, or flips
+/// Grid and Centered main in place (stored as the workspace's layoutStacked). Maximize all, Cascade and
+/// custom layouts have no direction and show the button dimmed. Manual workspaces have no direction. With the separate
 /// AeroSpace app it flips the focused window's container.
 struct DirectionToggle: View {
     @ObservedObject var model: AppModel
@@ -848,15 +853,14 @@ struct DirectionToggle: View {
         case shown(stacked: Bool?, enabled: Bool)
     }
 
-    static func look(integrated: Bool, mode: WindowMode?, rootLayout: String?, layoutId: String?) -> Look {
+    static func look(integrated: Bool, mode: WindowMode?, rootLayout: String?, layout: LayoutSpec?) -> Look {
         guard integrated else { return .shown(stacked: nil, enabled: true) }
         switch mode {
         case .automatic?:
             return .shown(stacked: rootLayout.map(LayoutSpec.isStacked), enabled: true)
         case .onDemand?:
-            guard let layoutId else { return .hidden }
-            let flips = LayoutSpec.counterpart(layoutId) != nil
-            return .shown(stacked: flips ? LayoutSpec.isStackedLayout(layoutId) : nil, enabled: flips)
+            guard let layout else { return .hidden }
+            return .shown(stacked: layout.isStackedVersion, enabled: layout.hasDirection)
         case .native?, nil:
             return .hidden
         }
@@ -865,7 +869,7 @@ struct DirectionToggle: View {
     private var look: Look {
         let mode = model.integrated ? model.mode(of: workspace) : nil
         let layout = mode == .onDemand ? model.modes?.preferredLayout(workspace) : nil
-        return Self.look(integrated: model.integrated, mode: mode, rootLayout: model.focusedRootLayout, layoutId: layout?.id)
+        return Self.look(integrated: model.integrated, mode: mode, rootLayout: model.focusedRootLayout, layout: layout)
     }
 
     var body: some View {
@@ -887,9 +891,7 @@ struct DirectionToggle: View {
         }
     }
 
-    private var disabledHelp: String {
-        L.noOtherDirection(model.modes?.preferredLayout(workspace).title ?? L.layout)
-    }
+    private var disabledHelp: String { L.layoutHasNoDirection }
 }
 
 // MARK: - Feedback row

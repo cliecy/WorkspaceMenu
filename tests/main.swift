@@ -488,6 +488,7 @@ do {
             await testModeEdges()
             await testModeGaps()
             await testFollowScreen()
+            await testLayoutDirection()
             testHotkeyEdges()
             testHotkeyGaps()
             testStageManager()

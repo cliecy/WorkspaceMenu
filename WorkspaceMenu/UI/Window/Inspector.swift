@@ -184,7 +184,8 @@ struct InspectorView: View {
                 let defaultTitle = modes?.defaultLayoutTitle ?? LayoutSpec.followScreenShortTitle
                 PillFlow(spacing: DS.Space.s) {
                     ForEach(modes?.layouts ?? [], id: \.id) { spec in
-                        LayoutThumb(kind: .spec(spec), chosen: stored != nil && chosen == spec.id,
+                        LayoutThumb(kind: .spec(spec.with(stacked: modes?.settings.workspaces[workspace]?.layoutStacked ?? false)),
+                                    chosen: stored != nil && chosen == spec.id,
                                     onHover: { hoveredLayout = $0 ? spec.title : nil }) {
                             if live {
                                 model.perform(.windowMode(.applyLayout(spec.id), workspace: workspace))
