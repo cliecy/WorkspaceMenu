@@ -7,6 +7,7 @@
 ### Unreleased
 
 - Added maintainer rules for agents in [AGENTS.md](AGENTS.md).
+- **Your split direction stays put.** With `default-root-container-orientation = 'auto'`, a split direction you set yourself (for example with `layout horizontal vertical`) is now kept when a workspace moves between landscape and portrait displays, including after closing the lid, sleep or unplugging a display. Directions that 'auto' picked still follow the display's shape.
 
 ### v1.2.0
 
@@ -41,6 +42,7 @@
 ### 未发布
 
 - 新增面向维护 agent 的规则文档 [AGENTS.md](AGENTS.md)。
+- **手动设定的分割方向不再被翻回去。** 使用 `default-root-container-orientation = 'auto'` 时，你自己设定的分割方向（例如用 `layout horizontal vertical`）在工作区于横屏和竖屏之间移动时会保留，合盖、睡眠唤醒或拔插显示器后也一样。由 auto 自动选定的方向仍随屏幕形状变化。
 
 ### v1.2.0 中文
 

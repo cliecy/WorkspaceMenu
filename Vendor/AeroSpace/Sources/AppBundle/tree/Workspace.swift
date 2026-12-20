@@ -6,8 +6,6 @@ import Common
 final class Workspace: TreeNode, NonLeafTreeNodeObject, Hashable, Comparable {
     let name: String
     nonisolated private let nameLogicalSegments: StringLogicalSegments
-    /// The monitor shape the root container orientation was last aligned to by `default-root-container-orientation = 'auto'`
-    var rootOrientationMonitorShape: Orientation? = nil
 
     @MainActor private init(_ name: String) {
         self.name = name
