@@ -12,7 +12,7 @@ struct GuidePage: View, SettingsPageInfo {
         ["guide", "help", "manual", "quickstart", "cheatsheet", "tips", "snap", "drag",
          "moom", "fullscreen", "modes", "setup", "checklist", "shortcuts", "tutorial", "指南",
          "帮助", "手册", "上手", "教程", "速查", "吸附", "拖动", "全屏",
-         "模式", "引导", "快捷键", "space", "update", "空间", "更新"]
+         "模式", "引导", "快捷键", "space", "update", "空间", "更新", "panel", "menu bar", "面板", "菜单栏"]
     }
 
     static var manualURL: URL {
@@ -28,6 +28,7 @@ struct GuidePage: View, SettingsPageInfo {
     var body: some View {
         SettingsPageScroll {
             checklistCard
+            panelCard
             behavioursCard
             if model.integrated {
                 DSCard(header: tr("macOS Fullscreen", "系统原生全屏")) {
@@ -163,6 +164,41 @@ struct GuidePage: View, SettingsPageInfo {
         func label(_ id: String, _ title: String) -> String {
             guard let active = keys[id], !active.isEmpty else { return title }
             return title + " (" + active.joined(separator: " / ") + ")"
+        }
+    }
+
+    // MARK: 2. The menu bar and its panel
+
+    /// What the panel card says, as (English, Chinese) pairs: open it from the strip, it only looks, what it
+    /// can adjust, and that switching stays on shortcuts and mouse buttons.
+    static let panelPoints: [(en: String, zh: String)] = [
+        ("Click the menu bar strip, left or right, to open the panel on that display. Clicking a workspace in the strip opens the panel with it selected.",
+         "单击菜单栏条（左键右键都一样），面板会在那块屏上打开；单击条上的某个工作区，面板打开时就选中它。"),
+        ("The panel only looks: clicking a workspace or one of its windows shows that workspace on its display while focus and the pointer stay put.",
+         "面板里只看不切：单击工作区或它的某个窗口，工作区会在它的屏上显示出来，焦点和鼠标都不动。"),
+        ("See every display where it really is, with each workspace's apps.",
+         "按真实位置看到每块显示器，以及每个工作区里的应用。"),
+        ("Drag a workspace onto another display to keep it there; drag an app icon onto another workspace to move that window.",
+         "把工作区拖到另一块屏上就固定在那里；把应用图标拖到别的工作区就把那个窗口移过去。"),
+        ("Set each workspace to Auto-tile, Arrange by layout or Manual, and pick its layout.",
+         "为每个工作区单独选择自动平铺、按布局排列或手动摆放，并选择它的布局。"),
+        ("⇆ flips the direction: side by side ⇄ stacked, like ⌥\\.",
+         "⇆ 翻转方向：左右排 ⇄ 上下排，和 ⌥\\ 一样。"),
+        ("Switch workspaces with your shortcuts and mouse buttons. Nothing in the menu bar switches them. Return or Esc closes the panel.",
+         "切换工作区请用快捷键和鼠标按键，菜单栏里的点击都不会切换。按回车或 Esc 关闭面板。"),
+    ]
+
+    private var panelCard: some View {
+        DSCard(header: tr("The menu bar and its panel", "菜单栏和面板")) {
+            VStack(alignment: .leading, spacing: DS.Space.xs) {
+                ForEach(Self.panelPoints.indices, id: \.self) { index in
+                    HStack(alignment: .top, spacing: DS.Space.xs) {
+                        Text("·").dsCaption()
+                        Text(tr(Self.panelPoints[index].en, Self.panelPoints[index].zh))
+                            .dsCaption().fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
         }
     }
 

@@ -20,7 +20,7 @@
 - **Opening the panel no longer moves the pointer.** Clicking WorkspaceMenu in the menu bar of a display whose menu bar macOS counts as part of the desktop (often a secondary or portrait display) was treated as a click on that display's desktop: it focused the workspace there, and with the starter config the pointer jumped to the middle of the screen. Clicks in any menu bar now leave focus and the pointer alone; clicks below the menu bar on another display still focus its workspace.
 - **No more crash when closing the app rule form.** Adding, saving or cancelling a rule in Settings → App rules, especially with quick clicks, could make WorkspaceMenu quit unexpectedly. The form now closes safely.
 - **iPhone Mirroring no longer flickers in the screen corner.** Hidden windows that move themselves back next to the corner are left there instead of being parked again on every refresh.
-- **Clearer guides.** The README, getting started guide, manual, cheatsheet and in-app setup text describe the new menu bar and panel, ⇆, mouse buttons and the Follow screen default.
+- **Clearer guides.** The README, getting started guide, manual, cheatsheet and in-app setup text describe the new menu bar and panel, ⇆, mouse buttons and the Follow screen default, and the Quick guide (`⌘/`) has a new card about the menu bar and panel.
 - **Upgrade notes.** Settings from 1.2.0 carry over. The menu bar settings for width, density, behaviour tag and number click are removed and ignored; if you chose numbers only or the current workspace only in 1.2.0, set **App icons** or **Show only the current workspace** again in Settings → Menu bar. A default layout of Columns, the old factory default, becomes Follow screen (1.2.0 did not record whether you picked it); pick Columns again in Settings → Window behaviour to keep it. Any other default stays.
 - Added maintainer rules for agents in [AGENTS.md](AGENTS.md).
 
@@ -70,7 +70,7 @@
 - **打开面板不再挪动鼠标。** 有些显示器（多为副屏或竖屏）的菜单栏被 macOS 算作桌面的一部分，在那里点 WorkspaceMenu 会被当成点了那块屏的桌面：焦点切到那块屏的工作区，用入门配置时鼠标还会跳到屏幕中央。现在点任何菜单栏都不动焦点和鼠标；在另一块屏上点菜单栏下方的桌面，仍会切到那块屏的工作区。
 - **关闭应用规则表单不再崩溃。** 在设置 → 应用规则里添加、保存或取消规则时（尤其是连续快速点击），WorkspaceMenu 可能意外退出。现在表单可以安全关闭。
 - **iPhone 镜像不再在屏幕角落闪烁。** 隐藏工作区里会自己挪回屏幕角落附近的窗口会留在那里，不再每次刷新都被推回去。
-- **说明文档更清楚。** README、新手引导、用户手册、速查表和应用内引导文字都改成了新的菜单栏和面板、⇆、鼠标按键和「跟随屏幕」默认布局的说法。
+- **说明文档更清楚。** README、新手引导、用户手册、速查表和应用内引导文字都改成了新的菜单栏和面板、⇆、鼠标按键和「跟随屏幕」默认布局的说法；使用指南（`⌘/`）新增一张介绍菜单栏和面板的卡片。
 - **升级说明。** 1.2.0 的设置照常读取。菜单栏的宽度、显示密度、行为标签和点击编号设置已删除，旧值会被忽略；如果你在 1.2.0 选过「仅编号」或「仅当前工作区」，请在设置 → 菜单栏里重新设置**应用图标**或**只显示当前工作区**。默认布局是等宽分列（旧的出厂默认）时会改为跟随屏幕，因为 1.2.0 没有记录它是不是你自己选的；想继续用等宽分列，请在设置 → 窗口行为里重新选一次。其他默认布局保持不变。
 - 新增面向维护 agent 的规则文档 [AGENTS.md](AGENTS.md)。
 
