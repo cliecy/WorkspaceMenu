@@ -76,6 +76,17 @@ Do this together with the next sync, either before the owner installs macOS 27.3
 
 Upstream doesn't accept issues and uses [GitHub Discussions](https://github.com/nikitabobko/AeroSpace/discussions) instead. Before posting anything upstream (a discussion, comment or PR), search the existing discussions, issues and PRs for the same report. Ask the owner before posting.
 
+## Menu bar budget
+
+The menu bar is for what the owner uses every day and what they need to see at a glance. Everything else lives in the Settings window, behind a shortcut, or appears only when something is wrong.
+
+- New features do not go into the menu bar strip or the panel by default. Put them in the Settings window first.
+- The strip shows the logo, one group of workspace numbers per display and one status badge. Nothing else: no app icons, no labels, no new buttons.
+- The panel holds at most: the workspace grid, one per-workspace toggle (currently side-by-side/stacked), Pause, Settings and Quit, plus a single problem row that appears only when something needs fixing. No submenus, no "⋯" menus, no tips.
+- To add an item to the strip or the panel, the PR must say why the owner will use it every day, or which existing item it replaces. Ask the owner before merging such a PR.
+- Problems (engine offline, Accessibility, display issues, config changed, update available) appear as the single problem row and disappear when fixed. They are not permanent controls.
+- The strip's width depends only on how many workspaces it shows. Changes that make the width depend on window or app counts are not accepted.
+
 ## Releases
 
 ### Version and semver

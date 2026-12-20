@@ -84,10 +84,15 @@ struct FullscreenEscapeBar: View {
         } else if targets.isEmpty {
             Text(tr("Select a visible desktop first.", "请先选择一个可见桌面。")).dsCaption()
         } else {
-            Menu(tr("Exit all & bring to…", "全部退出全屏并移至…")) {
-                ForEach(targets, id: \.name) { desktop in
-                    Button(L.workspace(desktop.name) + " · " + desktop.display) {
-                        perform(.exitAllFullscreen(targetWorkspace: desktop.name))
+            // One button per visible desktop, never a menu.
+            VStack(alignment: .leading, spacing: DS.Space.xs) {
+                Text(tr("Exit all & bring to:", "全部退出全屏并移至：")).dsCaption()
+                HStack(spacing: DS.Space.xs) {
+                    ForEach(targets, id: \.name) { desktop in
+                        DSButton(L.workspace(desktop.name)) {
+                            perform(.exitAllFullscreen(targetWorkspace: desktop.name))
+                        }
+                        .help(L.workspace(desktop.name) + " · " + desktop.display)
                     }
                 }
             }.disabled(!model.connected)

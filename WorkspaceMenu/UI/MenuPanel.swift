@@ -2,25 +2,11 @@ import AppKit
 import SwiftUI
 
 // The Panel (spec §3.2): a popover-style panel under the status item. It does not activate the app, so the
-// window the user was working in keeps focus and the per-window controls act on it.
+// window the user was working in keeps focus and the direction toggle acts on its workspace.
 
 /// State the Panel's view shares with its controller.
 @MainActor
 final class PanelState: ObservableObject {
-    struct Hint: Equatable {
-        let index: Int
-        let text: String
-    }
-
-    /// 75% of the screen's visible height.
-    @Published var maxHeight: CGFloat = 600
-    /// Where to scroll; the token changes with every request.
-    @Published private(set) var scrollTarget: PanelFocus?
-    @Published private(set) var scrollToken = 0
-    /// The idle hint for this showing, if any.
-    @Published var hint: Hint?
-    /// "Quit AeroSpace…" was picked and waits for its confirmation.
-    @Published var confirmingQuitAeroSpace = false
     /// Changes with every showing, so the view can reset its keyboard focus.
     @Published private(set) var showing = 0
 
@@ -29,11 +15,6 @@ final class PanelState: ObservableObject {
     /// Runs an app action, closing the Panel first when the action leaves it.
     var perform: (AppAction) -> Void = { _ in }
     var hide: () -> Void = {}
-
-    func scroll(to focus: PanelFocus?) {
-        scrollTarget = focus
-        scrollToken += 1
-    }
 
     func shown() { showing += 1 }
 
@@ -54,9 +35,9 @@ final class PanelState: ObservableObject {
 
 /// The borderless, non-activating panel window.
 final class MenuPanelWindow: NSPanel {
-    /// Panel-local command keys: ⌘O, ⌘, ⌘R, ⌘Q and ⌘Z. Returns true when handled.
+    /// Panel-local command keys: ⌘, ⌘Q and ⌘Z. Returns true when handled.
     var command: (String) -> Bool = { _ in false }
-    /// Esc. The view gets it first, so an open choice or confirmation cancels before the Panel closes.
+    /// Esc. The view gets it first, so an open choice cancels before the Panel closes.
     var escape: () -> Void = {}
 
     override var canBecomeKey: Bool { true }
@@ -131,16 +112,13 @@ final class MenuPanelController: NSObject {
 
     var isVisible: Bool { panel.isVisible }
 
-    func toggle(relativeTo button: NSStatusBarButton?, focus: PanelFocus? = nil) {
-        if isVisible { hide() } else { show(relativeTo: button, focus: focus) }
+    func toggle(relativeTo button: NSStatusBarButton?) {
+        if isVisible { hide() } else { show(relativeTo: button) }
     }
 
-    func show(relativeTo button: NSStatusBarButton?, focus: PanelFocus? = nil) {
+    func show(relativeTo button: NSStatusBarButton?) {
         if let button { anchor = button }
-        if isVisible {
-            state.scroll(to: focus)
-            return
-        }
+        if isVisible { return }
         if let app = NSWorkspace.shared.frontmostApplication, app != NSRunningApplication.current {
             model.frontmostApp = AppModel.FrontmostApp(name: app.localizedName ?? "", bundleId: app.bundleIdentifier)
         }
@@ -148,24 +126,11 @@ final class MenuPanelController: NSObject {
         model.health.refresh(after: 0)
         model.config.reloadIfChangedOnDisk()
 
-        state.confirmingQuitAeroSpace = false
-        state.hint = nil
-        if model.pinRequest?.origin != .panel, model.feedback.current == nil, !canUndoArrangement,
-           let hint = L.nextHint() {
-            state.hint = PanelState.Hint(index: hint.index, text: hint.text)
-            L.hintShown(hint.index)
-        }
-
-        let screen = anchorScreen
-        let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        state.maxHeight = floor(visible.height * 0.75)
-        height = min(height, state.maxHeight)
         place()
         state.shown()
         panel.makeKeyAndOrderFront(nil)
         startMonitors()
         onVisibilityChange(true)
-        state.scroll(to: focus)
     }
 
     func hide() {
@@ -173,7 +138,6 @@ final class MenuPanelController: NSObject {
         stopMonitors()
         panel.orderOut(nil)
         model.cancelPin(from: .panel)
-        state.confirmingQuitAeroSpace = false
         onVisibilityChange(false)
     }
 
@@ -205,7 +169,8 @@ final class MenuPanelController: NSObject {
     }
 
     private func resize(to newHeight: CGFloat) {
-        let newHeight = ceil(min(max(newHeight, 120), state.maxHeight))
+        let visible = anchorScreen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let newHeight = ceil(min(max(newHeight, 40), visible.height))
         guard abs(newHeight - height) > 0.5 else { return }
         height = newHeight
         guard panel.isVisible else { return }
@@ -229,16 +194,9 @@ final class MenuPanelController: NSObject {
 
     // MARK: Keys and closing
 
-    private var canUndoArrangement: Bool {
-        guard let name = model.focused?.name, let modes = model.modes, model.integrated else { return false }
-        return modes.canUndo(name)
-    }
-
     private func command(_ key: String) -> Bool {
         switch key {
-        case "o": state.perform(.showWindow(nil))
         case ",": state.perform(.showWindow(.general))
-        case "r": state.perform(.reload)
         case "q": state.perform(.quit)
         case "z": model.feedback.performUndo()
         default: return false
@@ -249,8 +207,6 @@ final class MenuPanelController: NSObject {
     private func escape() {
         if model.pinRequest?.origin == .panel {
             model.resolvePin(nil)
-        } else if state.confirmingQuitAeroSpace {
-            state.confirmingQuitAeroSpace = false
         } else {
             hide()
         }

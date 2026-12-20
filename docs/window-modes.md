@@ -44,7 +44,7 @@ Mouse switching is **off on a new install**. Upgrades keep your setting. Under *
 
 Side buttons cycle only occupied numbered desktop workspaces on the pointer’s display, including after upgrading. With fewer than two such workspaces, while paused or offline, or while holding `⌘`, clicks pass through to the app. Middle click is unchanged.
 
-- **Panel.** Click the menu bar logo, or click the behaviour tag after the numbers, and use the **This workspace** card: the behaviour, the **Shape** (Auto-tile) or **Layout** (Arrange by layout) thumbnails, **Previous**, **Next** and **Arrange now**, and the focused window's **Don't arrange this window** / **Arrange this window**. Right-click any desktop workspace in the panel for **Window behaviour ▸** and **Keep on display ▸**. Clicking the tag never changes anything by itself.
+- **Panel.** Click the menu bar logo. **⇆** next to the current display flips the focused workspace between side by side and stacked (Auto-tile), or between paired layouts such as **Columns** ↔ **Rows** and **Main and stack** ↔ **Main on top** (Arrange by layout). Behaviours, shapes, layouts and display pins are set in the main window's **Inspector** and the settings pages.
 - **Main window.** Select a desktop workspace to open its inspector: behaviour, shape or layout, display and **Reset workspace…**. Workspaces that are not running can be set too; the choice is used when you go to them. **Settings → Window behaviour** holds the **Default for workspaces**, the list of workspaces that keep their own setting, the default layout, the Auto-tile shape (**Side by side** or **Focus**) and direction for new workspaces, and spacing. **Settings → Layouts** manages your own layouts.
 - **Global shortcuts (single set, config first).** **Settings → Shortcuts** lists every action below. Existing `aerospace.toml` bindings for `layout tiles`/`horizontal` (`⌥/` next layout, `⌥\` previous layout), `layout floating tiling` (`⌥T` exclude/include window), and `flatten-workspace-tree`/`balance-sizes` are reused directly in **Arrange by layout** — WorkspaceMenu never seeds duplicate shortcuts on top of them. Built-in defaults (`⌃⌥M` Switch Auto-tile ↔ Arrange by layout, `⌃⌥\` Arrange now, `⌃⌥Z` Undo last arrangement — plus `⌃⌥[`/`⌃⌥]` only if your config has no layout keys) are seeded once where not already covered, and **Restore defaults** re-applies them anytime. Press a combination with ⌘, ⌥ or ⌃, or a function key; Escape cancels and Delete removes the shortcut. A binding in your configuration always keeps its keys: a matching shortcut is refused (naming the config binding when known) and is not registered. This is checked again after `reload-config`. If another action already uses the keys, WorkspaceMenu asks before moving them.
 - **Command line and AeroSpace bindings.** The bundled CLI accepts two extra commands. You can bind them in your own configuration, for example `alt-shift-m = 'window-mode cycle'`.
@@ -68,7 +68,7 @@ Each behaviour change reports one line with **Undo** (⌘Z). Undoing a behaviour
 
 The **Default for workspaces** applies to every workspace that **follows the default**. A workspace follows the default until you pick something for it.
 
-- Picking a behaviour or a layout for a workspace, from the panel, the inspector, a context menu, a shortcut or `window-mode`, **stores that choice for the workspace, even when it equals the current default.** It reads *Set for this workspace*, and it keeps that behaviour when you change the default later.
+- Picking a behaviour or a layout for a workspace, from the inspector, a context menu, the panel's **⇆**, a shortcut or `window-mode`, **stores that choice for the workspace, even when it equals the current default.** It reads *Set for this workspace*, and it keeps that behaviour when you change the default later.
 - **Use default** makes the workspace follow the default again. **Reset workspace…** clears its behaviour, its layouts and its display, with Undo.
 - Changing the default says how many workspaces follow it and how many keep their own setting. **Settings → Window behaviour** lists the workspaces with their own setting, each with **Use default**.
 - Example: workspace 1 Auto-tile for coding, 2 Arrange by layout for reading papers, 3 Manual for chat, and 4 Arrange by layout with a custom three-column layout. Switching the default from Auto-tile to Manual changes none of them.
@@ -83,11 +83,11 @@ Columns · Rows · Grid · Main and stack · Main on top · Centered main · Max
 
 Workspaces that haven't picked a layout use the default layout. Its factory setting, **Follow screen**, is *Main and stack* on a landscape display and *Main on top* on a portrait one. When such a workspace becomes visible on a display of the other shape (a display unplugged, the lid closed, waking from sleep, or moving the workspace), its windows are arranged again for the new shape if **Auto-snap new windows** is on; otherwise the next arrangement uses it. A layout picked for a workspace (in Settings, the inspector, Next / Previous or ⇆) is kept on every display. Upgrades keep a default layout you picked; the old factory default, Columns, becomes Follow screen.
 
-Each window goes to the slot nearest to it (the smallest total movement), so windows keep their left-to-right order. Applying the same layout again to the same windows keeps each window in its slot: nothing moves if the windows are where the layout left them, and a window you moved returns to its own slot. Some apps refuse sizes below their minimum (Finder will not go narrower than about 580 points), so with many windows some slots overlap or reach past the screen edge, where macOS pushes the window back. **Main and stack** and **Centered main** put the focused window in the main slot. Dialogs and windows you left out of layouts are not moved. **Next** / **Previous** applies the next layout and stores it for the workspace; on an empty workspace it does nothing. **Undo last arrangement** (also **Undo** in the message, and **↶ Undo last arrangement** in the panel) restores the frames from before the last arrangement, up to 20 steps per workspace. An arrangement that moves nothing adds no step. Steps from another behaviour are skipped, and switching a workspace's behaviour clears its history.
+Each window goes to the slot nearest to it (the smallest total movement), so windows keep their left-to-right order. Applying the same layout again to the same windows keeps each window in its slot: nothing moves if the windows are where the layout left them, and a window you moved returns to its own slot. Some apps refuse sizes below their minimum (Finder will not go narrower than about 580 points), so with many windows some slots overlap or reach past the screen edge, where macOS pushes the window back. **Main and stack**, **Main on top** and **Centered main** put the focused window in the main slot. Dialogs and windows you left out of layouts are not moved. **Next** / **Previous** applies the next layout and stores it for the workspace; on an empty workspace it does nothing. **Undo last arrangement** (also **Undo** in the message, and `⌘Z` in the panel) restores the frames from before the last arrangement, up to 20 steps per workspace. An arrangement that moves nothing adds no step. Steps from another behaviour are skipped, and switching a workspace's behaviour clears its history.
 
-In **Auto-tile**, the **Shape** row in the panel and inspector offers five choices: **Side by side**, **Stacked**, **Focus, side by side**, **Focus, stacked** (the focused window gets most of the space; the others show as thin edges), and **Config default** (uses the shape from your config file). Next and Previous cycle through the four shapes, and undo restores the previous one. In **Manual**, layout actions do nothing and say so.
+In **Auto-tile**, the **Shape** row in the inspector offers five choices: **Side by side**, **Stacked**, **Focus, side by side**, **Focus, stacked** (the focused window gets most of the space; the others show as thin edges), and **Config default** (uses the shape from your config file). Next and Previous cycle through the four shapes, and undo restores the previous one. In **Manual**, layout actions do nothing and say so.
 
-- **Drag-to-snap & Auto-snap.** In **Arrange by layout**, dragging a window to a screen edge or corner shows a preview and snaps it into the matching slot of the workspace's layout (or halves/quarters/maximize for Maximize and Cascade); holding **⌥** while dragging reveals every slot of the workspace's layout so you can drop directly into any slot. Both snaps record an Undo step. With **Auto-snap new windows** enabled (default on, configurable globally under **Settings → Window behaviour** or per workspace in the Panel and Inspector), newly opened windows in a visible Arrange-by-layout workspace automatically snap into that workspace's layout while leaving later manual moves untouched.
+- **Drag-to-snap & Auto-snap.** In **Arrange by layout**, dragging a window to a screen edge or corner shows a preview and snaps it into the matching slot of the workspace's layout (or halves/quarters/maximize for Maximize and Cascade); holding **⌥** while dragging reveals every slot of the workspace's layout so you can drop directly into any slot. Both snaps record an Undo step. With **Auto-snap new windows** enabled (default on, configurable globally under **Settings → Window behaviour** or per workspace in the Inspector), newly opened windows in a visible Arrange-by-layout workspace automatically snap into that workspace's layout while leaving later manual moves untouched.
 
 Release over the highlighted slot on the display where you started dragging. Moving away from the target or releasing on another display cancels the snap. To snap on the other display, start a new drag there. If a workspace is hidden, switch back to it to undo. The undo step stays available. If all its windows have closed, undo leaves the current layout choice intact.
 
@@ -106,22 +106,21 @@ Release over the highlighted slot on the display where you started dragging. Mov
 
 ## Don't arrange this window
 
-The panel's window row shows the focused window's state, for example *Safari · this window is tiled*, and one button that does the right thing:
+The **Don't arrange / arrange the focused window** shortcut (`⌥T` in the starter config) does the right thing for the focused window:
 
-- **Auto-tile:** **Don't arrange this window** floats it where it is; **Arrange this window** tiles it again.
-- **Arrange by layout:** **Don't arrange this window** leaves it out of layouts; **Arrange this window** lets it join them again. It keeps floating either way, and stays floating if the workspace returns to Auto-tile.
-- **Manual:** every window already floats, so the button is disabled and says why.
+- **Auto-tile:** the first press floats it where it is; the next tiles it again.
+- **Arrange by layout:** the first press leaves it out of layouts; the next lets it join them again. It keeps floating either way, and stays floating if the workspace returns to Auto-tile.
+- **Manual:** every window already floats, so the shortcut says so and does nothing.
 - A `layout floating` command or `on-window-detected` rule has the same effect as leaving a window out: the window floats in Auto-tile and layouts leave it alone. `layout tiling` in an Auto-tile workspace clears it.
 
 ### Always do this
 
-A picture-in-picture window, a dialog or an overlay usually wants to float every time. While the focused window floats or is left out of layouts, the window row offers **Always do this…**:
+A picture-in-picture window, a dialog or an overlay usually wants to float every time. Right after you leave a window out, the message offers two choices for ten seconds:
 
 - **Windows like this one** adds a rule for this app's windows whose title contains this window's title, so a Safari *Picture in Picture* window floats without floating every Safari window. Disabled when the window has no title.
 - **Every <App> window** adds a rule for all of that app's windows.
-- **Edit in App rules…** opens **Settings → App rules** with the form filled in, to change the title text, target **Any app** by title, or pick a different action.
 
-The same two choices appear in the message for ten seconds right after you leave a window out, in either behaviour. Rules are written to your config file as `[[on-window-detected]]` and go first, so they take effect. **Undo** removes the rule and leaves open windows as they are. **Settings → App rules → Suggested** lists the last three windows you left out.
+To change the title text, target **Any app** by title, or pick a different action, use **Settings → App rules**. Rules are written to your config file as `[[on-window-detected]]` and go first, so they take effect. **Undo** removes the rule and leaves open windows as they are. **Settings → App rules → Suggested** lists the last three windows you left out.
 
 ## Stage Manager
 
@@ -205,7 +204,7 @@ These come from how AeroSpace works and cannot be bypassed reliably:
 
 升级后，侧键也只循环切换指针所在屏幕上有桌面窗口的数字工作区。这样的工作区不足两个、暂停、离线或按住 `⌘` 时，侧键交给原应用处理。中键不受影响。
 
-- **面板：** 点击菜单栏标志，或点击编号后面的行为标签，在当前工作区卡片中可以选择行为、点击**形状**（自动平铺）或**布局**（按布局排列）缩略图、**上一个**、**下一个**和**立即排列**，以及对当前窗口使用**不排列此窗口** / **排列此窗口**。在面板中右键任一桌面工作区，可使用**窗口行为 ▸**和**固定到显示器 ▸**。点击标签本身不会更改任何设置。
+- **面板：** 点击菜单栏标志。当前显示器旁的 **⇆** 在左右排和上下排之间切换当前工作区（自动平铺），或在成对的布局之间切换，如**等宽分列** ↔ **等高分行**、**主窗口与堆叠** ↔ **主窗口在上**（按布局排列）。行为、形状、布局和固定显示器在主窗口的**检查器**和设置页中设置。
 - **主窗口：** 选中桌面工作区即可打开检查器，设置行为、形状或布局、显示器，或**重置工作区…**。未运行的工作区也可以设置，前往时生效。**设置 → 窗口行为**中有**工作区默认行为**、单独设置的工作区列表、默认布局、新工作区的自动平铺形状（**并排**或**聚焦**）与方向，以及间距。**设置 → 布局**管理你自己的布局。
 - **全局快捷键（唯一一套，配置文件优先）：** **设置 → 快捷键**列出下表所有操作。`aerospace.toml` 中已有的 `layout tiles`/`horizontal`（`⌥/` 下一个布局、`⌥\` 上一个布局）、`layout floating tiling`（`⌥T` 排除/恢复窗口）与 `flatten-workspace-tree`/`balance-sizes` 会直接复用，绝不重复预置第二套快捷键。内置默认键仅补齐配置文件未覆盖的操作：`⌃⌥M`（切换自动平铺 ↔ 按布局排列）、`⌃⌥\`（立即排列）、`⌃⌥Z`（撤销上次排列）；仅当配置文件没有任何布局键时才补充 `⌃⌥[`/`⌃⌥]`。随时可点击**恢复默认**。按下包含 ⌘、⌥ 或 ⌃ 的组合键或功能键；按 Esc 取消，按 Delete 清除。配置中的绑定始终优先：相同组合键会被拒绝注册（并指出配置文件中的对应绑定）；`reload-config` 后会重新检查。如果组合键已被其他操作使用，WorkspaceMenu 会先询问再移过来。
 - **命令行与 AeroSpace 绑定：** 内置命令行工具新增 `window-mode` 和 `arrange` 两条命令，用法见上文英文表格。也可以写进你自己的配置，例如 `alt-shift-m = 'window-mode cycle'`。两条命令默认作用于当前工作区，也可用 `--workspace <名称>` 指定。只有 WorkspaceMenu 使用内置引擎时可用，原版 AeroSpace 不识别。结果显示在简短提示中。
@@ -216,7 +215,7 @@ These come from how AeroSpace works and cannot be bypassed reliably:
 
 **工作区默认行为**适用于所有**跟随默认**的工作区。在你为工作区做出选择之前，它都跟随默认。
 
-- 通过面板、检查器、右键菜单、快捷键或 `window-mode` 为工作区选择行为或布局时，**会为该工作区单独保存，即使与当前默认相同。**它会显示“本工作区单独设置”，之后更改默认时保持不变。
+- 通过检查器、右键菜单、面板的 **⇆**、快捷键或 `window-mode` 为工作区选择行为或布局时，**会为该工作区单独保存，即使与当前默认相同。**它会显示“本工作区单独设置”，之后更改默认时保持不变。
 - **改为跟随默认**会让工作区重新跟随默认。**重置工作区…**会清除它的行为、布局和显示器设置，可撤销。
 - 更改默认时，消息会说明有多少工作区跟随默认、多少保持自己的设置。**设置 → 窗口行为**列出单独设置的工作区，每个都有**改为跟随默认**。
 - 例如：工作区 1 用自动平铺写代码，2 用按布局排列读论文，3 手动摆放聊天，4 用按布局排列和自定义三栏布局。把默认从自动平铺改成手动摆放，它们都不会改变。
@@ -227,11 +226,11 @@ These come from how AeroSpace works and cannot be bypassed reliably:
 
 没有单独选择布局的工作区使用默认布局。出厂设置为**跟随屏幕**：横屏用“主窗口与堆叠”，竖屏用“主窗口在上”。这样的工作区在形状不同的屏幕上显示时（拔掉显示器、合盖、睡眠唤醒或移动工作区），若开启了**新窗口自动按布局吸附**，会按新屏幕重新排列，否则下次排列时生效。为工作区单独选择的布局（设置、检查器、上一个 / 下一个或 ⇆）在任何屏幕上都保持不变。升级时保留你选过的默认布局；旧的出厂默认“等宽分列”会改为跟随屏幕。
 
-**按布局排列**时，布局会在 AeroSpace 间距内排列当前工作区的窗口，只排列一次：等宽分列、等高分行、网格、主窗口与堆叠、主窗口在上、居中主窗口、全部最大化、层叠，以及你的自定义布局。每个窗口进入离它最近的槽位（总移动量最小），因此窗口保持从左到右的顺序。对同一组窗口再次应用同一布局时，每个窗口留在自己的槽位：窗口没动过就什么都不变，被你移动过的窗口会回到原来的槽位。有些应用不接受小于其最小尺寸的大小（访达宽度不小于约 580 点），窗口很多时部分槽位会重叠或超出屏幕边缘，macOS 会把窗口推回屏幕内。“主窗口与堆叠”和“居中主窗口”会把当前窗口放在主位置。对话框和不参与布局的窗口不会移动。**下一个** / **上一个**会应用相邻布局并为该工作区保存，工作区没有窗口时不做任何事。**撤销上次排列**（也可以用消息中的**撤销**，或面板中的 **↶ 撤销上次排列**）会恢复排列前的窗口位置，每个桌面工作区最多保留 20 步。没有移动窗口的排列不计入撤销；其他行为下的步骤会被跳过，切换工作区行为会清空撤销记录。
+**按布局排列**时，布局会在 AeroSpace 间距内排列当前工作区的窗口，只排列一次：等宽分列、等高分行、网格、主窗口与堆叠、主窗口在上、居中主窗口、全部最大化、层叠，以及你的自定义布局。每个窗口进入离它最近的槽位（总移动量最小），因此窗口保持从左到右的顺序。对同一组窗口再次应用同一布局时，每个窗口留在自己的槽位：窗口没动过就什么都不变，被你移动过的窗口会回到原来的槽位。有些应用不接受小于其最小尺寸的大小（访达宽度不小于约 580 点），窗口很多时部分槽位会重叠或超出屏幕边缘，macOS 会把窗口推回屏幕内。“主窗口与堆叠”“主窗口在上”和“居中主窗口”会把当前窗口放在主位置。对话框和不参与布局的窗口不会移动。**下一个** / **上一个**会应用相邻布局并为该工作区保存，工作区没有窗口时不做任何事。**撤销上次排列**（也可以用消息中的**撤销**，或在面板中按 `⌘Z`）会恢复排列前的窗口位置，每个桌面工作区最多保留 20 步。没有移动窗口的排列不计入撤销；其他行为下的步骤会被跳过，切换工作区行为会清空撤销记录。
 
-**自动平铺**在面板与检查器的**形状**行中提供五项选择：**左右并排**、**上下堆叠**、**聚焦·左右**、**聚焦·上下**（当前窗口占据大部分空间，其他窗口只露出边缘）以及**配置默认**（使用配置文件中的形状）。上一个 / 下一个在四种形状之间循环，撤销会恢复上一个形状。**手动摆放**时布局操作不会执行，并给出提示。
+**自动平铺**在检查器的**形状**行中提供五项选择：**左右并排**、**上下堆叠**、**聚焦·左右**、**聚焦·上下**（当前窗口占据大部分空间，其他窗口只露出边缘）以及**配置默认**（使用配置文件中的形状）。上一个 / 下一个在四种形状之间循环，撤销会恢复上一个形状。**手动摆放**时布局操作不会执行，并给出提示。
 
-- **拖拽吸附与新窗口自动吸附：** 在**按布局排列**下，将窗口拖到屏幕边缘或角落会显示预览并吸附到当前工作区对应的布局槽位（全部最大化与层叠布局回退为常规半屏/四分屏/最大化）；拖动时按住 **⌥** 可显示当前工作区布局的全部槽位并直接拖入任意槽位，且每次吸附均可撤销。开启**新窗口自动按布局吸附**（默认开启，可在**设置 → 窗口行为**全局设置，或在面板与检查器中按工作区单独开关）后，在可见的按布局排列工作区中打开新窗口会自动按该工作区布局吸附就位，之后的手动拖动仍完全自由。
+- **拖拽吸附与新窗口自动吸附：** 在**按布局排列**下，将窗口拖到屏幕边缘或角落会显示预览并吸附到当前工作区对应的布局槽位（全部最大化与层叠布局回退为常规半屏/四分屏/最大化）；拖动时按住 **⌥** 可显示当前工作区布局的全部槽位并直接拖入任意槽位，且每次吸附均可撤销。开启**新窗口自动按布局吸附**（默认开启，可在**设置 → 窗口行为**全局设置，或在检查器中按工作区单独开关）后，在可见的按布局排列工作区中打开新窗口会自动按该工作区布局吸附就位，之后的手动拖动仍完全自由。
 
 **你的布局**保存在 `~/Library/Application Support/WorkspaceMenu/layouts.json`，格式见上文。在**设置 → 布局**中，**保存当前排列…**会把当前工作区的窗口保存为布局（不包括 WorkspaceMenu 自己的窗口），**新建分栏布局**接受 `1:2:1` 这样的比例，布局可以重命名或删除，均可撤销。也可以直接编辑文件，页面打开时会自动重新读取。`columns` 为 1 至 12 个权重，`slots` 为最多 24 个 `[x, y, 宽, 高]` 比例矩形，以左上角为原点。窗口少于列数时，前几列按比例占满宽度，多出的窗口共享最后一个槽位并纵向排列。无效条目会在布局页列出并被跳过。文件有错误时 WorkspaceMenu 不会改写它，在修正之前无法添加或删除布局。布局 id 只含 ASCII 字符；与 `arrange` 关键字或内置布局重名时会加上 `custom-` 前缀，id 已存在时会追加数字。工作区使用的布局被删除后，会改用默认布局。
 
@@ -239,22 +238,21 @@ These come from how AeroSpace works and cannot be bypassed reliably:
 
 ### 不排列此窗口
 
-面板中的窗口行显示当前窗口的状态，例如“Safari · 此窗口正在平铺”，以及一个按状态变化的按钮：
+**不排列/排列当前窗口**快捷键（初始配置为 `⌥T`）会按当前窗口的状态做对应的事：
 
-- **自动平铺：** **不排列此窗口**让它原地浮动；**排列此窗口**让它重新平铺。
-- **按布局排列：** **不排列此窗口**让它不参与布局；**排列此窗口**让它重新参与。窗口始终保持浮动，切回自动平铺后也仍然浮动。
-- **手动摆放：** 所有窗口已经浮动，按钮不可用，并说明原因。
+- **自动平铺：** 第一次按让它原地浮动，再按一次让它重新平铺。
+- **按布局排列：** 第一次按让它不参与布局，再按一次让它重新参与。窗口始终保持浮动，切回自动平铺后也仍然浮动。
+- **手动摆放：** 所有窗口已经浮动，快捷键只给出提示，不做任何事。
 - 通过 `layout floating` 命令或 `on-window-detected` 规则设为浮动的窗口效果相同：在自动平铺中浮动，布局也不移动它。在自动平铺工作区执行 `layout tiling` 可取消。
 
 #### 以后总是这样
 
-画中画窗口、对话框或悬浮层通常每次都需要浮动。当前窗口浮动或不参与布局时，窗口行提供**以后总是这样…**：
+画中画窗口、对话框或悬浮层通常每次都需要浮动。让窗口不参与排列后，消息中会显示两个选项十秒钟：
 
 - **类似的窗口**为该应用中标题包含此窗口标题的窗口添加规则，例如只让 Safari 的“画中画”窗口浮动，而不是所有 Safari 窗口。窗口没有标题时不可用。
 - **所有 <应用> 窗口**为该应用的所有窗口添加规则。
-- **在应用规则中编辑…**打开已填好的**设置 → 应用规则**表单，可修改标题文字、改为按标题匹配**任意应用**，或更改操作。
 
-无论哪种行为，让窗口不参与排列后，消息中也会显示这两个选项十秒钟。规则以 `[[on-window-detected]]` 写入配置文件并排在最前，确保生效。**撤销**会移除规则，已打开的窗口保持不变。**设置 → 应用规则 → 建议**列出最近三个不参与排列的窗口。
+想修改标题文字、改为按标题匹配**任意应用**或更改操作，请到**设置 → 应用规则**。规则以 `[[on-window-detected]]` 写入配置文件并排在最前，确保生效。**撤销**会移除规则，已打开的窗口保持不变。**设置 → 应用规则 → 建议**列出最近三个不参与排列的窗口。
 
 ### 台前调度
 

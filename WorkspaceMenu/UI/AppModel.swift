@@ -9,19 +9,9 @@ enum Page: Hashable {
     case general, menuBar, behaviour, displays, layouts, rules, shortcuts, health, advanced, guide
 }
 
-/// What clicking a workspace in the menu bar does.
-enum NumberClick: String, CaseIterable {
-    case switchWorkspace, openPanel
-}
-
 /// Why WorkspaceMenu is not connected to a tiling engine.
 enum Problem: Equatable {
     case none, accessibility, aeroSpaceNotRunning, aeroSpaceNotInstalled, cliMissing, cliFailed, unreadable
-}
-
-/// Where the Panel scrolls when it opens.
-enum PanelFocus: Equatable {
-    case thisWorkspace, attention
 }
 
 /// A display as the UI shows it. Connected displays are keyed by CGDirectDisplayID ("cg:<id>"); displays
@@ -102,10 +92,10 @@ enum AppAction {
     case exitAllFullscreen(targetWorkspace: String)
     case select(String), moveWindow(to: String), togglePause, reload, reconnect, quit, quitAeroSpace, relaunch
     case openConfigFile, revealConfigFile, createConfigFile, openAccessibilitySettings, openDisplaysSettings, launchAeroSpace
-    case setEngine(EngineMode), setDensity(Density), setWidth(Int)
+    case setEngine(EngineMode)
     case windowMode(ModeAction, workspace: String?), setDefaultMode(WindowMode)
     case openURL(URL)
-    case showWindow(Page?, select: String? = nil, record: String? = nil), showPanel(PanelFocus?)
+    case showWindow(Page?, select: String? = nil, record: String? = nil), showPanel
     /// Opens App rules with the add form prefilled.
     case editRule(RuleDraft)
 
@@ -138,12 +128,8 @@ final class AppModel: ObservableObject {
         var id: String { bundleId + "\u{0}" + title }
     }
 
-    static let densityKey = "density"
-    static let widthKey = "width"
-    static let widths = [240, 340, 460]
     static let showEmptyKey = "workspaceMenu.strip.showEmpty"
-    static let showModeTagKey = "workspaceMenu.strip.showModeTag"
-    static let numberClickKey = "workspaceMenu.strip.numberClick"
+    static let currentOnlyKey = "workspaceMenu.strip.currentOnly"
     static let mouseSideButtonsKey = "workspaceMenu.mouseSideButtons"
     /// The Custom choice for each mouse button, kept while a preset is selected.
     static let mouseButtonsKey = "workspaceMenu.mouseButtons"
@@ -187,11 +173,9 @@ final class AppModel: ObservableObject {
     /// True while the built-in CGEventTap for mouse side buttons is active.
     @Published var mouseButtonsActive = false
 
-    @Published var density: Density { didSet { defaults.set(density.rawValue, forKey: Self.densityKey) } }
-    @Published var width: Int { didSet { defaults.set(width, forKey: Self.widthKey) } }
     @Published var showEmpty: Bool { didSet { defaults.set(showEmpty, forKey: Self.showEmptyKey) } }
-    @Published var showModeTag: Bool { didSet { defaults.set(showModeTag, forKey: Self.showModeTagKey) } }
-    @Published var numberClick: NumberClick { didSet { defaults.set(numberClick.rawValue, forKey: Self.numberClickKey) } }
+    /// The Strip shows only each display's current workspace.
+    @Published var currentOnly: Bool { didSet { defaults.set(currentOnly, forKey: Self.currentOnlyKey) } }
     @Published var mouseSideButtons: MouseSideButtonsMode {
         didSet { defaults.set(mouseSideButtons.rawValue, forKey: Self.mouseSideButtonsKey) }
     }
@@ -215,6 +199,8 @@ final class AppModel: ObservableObject {
     /// The app that was in front when the Panel opened.
     @Published var frontmostApp: FrontmostApp?
     @Published var focusedWindowState: FocusedWindowInfo?
+    /// The focused workspace's root layout ("h_tiles", "v_accordion", …), read with the focused window.
+    @Published var focusedRootLayout: String?
     /// The shortcut recorder to focus and start, from "Set shortcut…".
     @Published var recordingKey: String?
     /// The rule the App rules form opens with. The page clears it once used.
@@ -248,11 +234,9 @@ final class AppModel: ObservableObject {
         updates = UpdateChecker(defaults: defaults)
         self.feedback = feedback
         self.defaults = defaults
-        density = Density(rawValue: defaults.string(forKey: Self.densityKey) ?? "") ?? .full
-        width = Self.widths.first { $0 == defaults.integer(forKey: Self.widthKey) } ?? 340
+        // The old density, width, mode tag and number click preferences are ignored.
         showEmpty = defaults.object(forKey: Self.showEmptyKey) as? Bool ?? false
-        showModeTag = defaults.object(forKey: Self.showModeTagKey) as? Bool ?? true
-        numberClick = defaults.string(forKey: Self.numberClickKey).flatMap(NumberClick.init(rawValue:)) ?? .switchWorkspace
+        currentOnly = defaults.object(forKey: Self.currentOnlyKey) as? Bool ?? false
         mouseSideButtons = defaults.string(forKey: Self.mouseSideButtonsKey)
             .flatMap(MouseSideButtonsMode.init(rawValue:)) ?? .workspaces
         customMouseButtons = defaults.data(forKey: Self.mouseButtonsKey)
@@ -1135,6 +1119,7 @@ final class AppModel: ObservableObject {
 
     func refreshFocusedWindowState() async {
         focusedWindowState = await modes?.focusedWindowState() ?? FocusedWindowInfo.none
+        if let name = focused?.name, let modes { focusedRootLayout = await modes.rootLayout(name) } else { focusedRootLayout = nil }
     }
 
     // MARK: Preferences
@@ -1143,22 +1128,8 @@ final class AppModel: ObservableObject {
         setPreference(\.showEmpty, value, L.settingNow(tr("Show empty workspaces", "显示空工作区"), L.onOff(value)))
     }
 
-    func setShowModeTag(_ value: Bool) {
-        setPreference(\.showModeTag, value, L.settingNow(tr("Show window behaviour", "显示窗口行为标签"), L.onOff(value)))
-    }
-
-    func setNumberClick(_ value: NumberClick) {
-        let title = value == .switchWorkspace ? tr("Switches to it", "切换到该工作区") : tr("Opens the panel", "打开面板")
-        setPreference(\.numberClick, value, L.settingNow(tr("Clicking a workspace", "点击工作区时"), title))
-    }
-
-    func setDensity(_ value: Density) {
-        setPreference(\.density, value, L.settingNow(tr("Menu bar shows", "菜单栏显示"), value.label))
-    }
-
-    func setWidth(_ value: Int) {
-        let title = MenuBarPage.widths.first { $0.0 == value }?.1 ?? "\(value)"
-        setPreference(\.width, value, L.settingNow(tr("Maximum width", "最大宽度"), title))
+    func setCurrentOnly(_ value: Bool) {
+        setPreference(\.currentOnly, value, L.settingNow(L.currentWorkspaceOnly, L.onOff(value)))
     }
 
     func setMouseSideButtons(_ value: MouseSideButtonsMode) {

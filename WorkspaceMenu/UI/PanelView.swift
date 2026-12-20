@@ -1,9 +1,10 @@
 import AppKit
 import SwiftUI
 
-// The Panel's content (spec §3.2): A header, B needs attention, C displays, D this workspace, E the
-// feedback row and F the footer. When WorkspaceMenu cannot reach the engine, C and D give way to one
-// empty state with the single action that helps.
+// The Panel's content (spec §3.2), kept to what is used every day: a problem row that shows only when
+// something needs fixing, each display's workspaces as tiles with their app icons, one side-by-side/stacked
+// toggle for the current workspace, a feedback row right after an action, and Pause, Settings and Quit.
+// No menus, no scrolling. Everything else lives in the WorkspaceMenu window (see AGENTS.md, Menu bar budget).
 
 /// What the middle of the Panel shows.
 enum PanelBody: Equatable {
@@ -45,21 +46,6 @@ extension AppModel.Connection {
         case .connecting: return .idle
         case .offline: return .error
         }
-    }
-}
-
-private struct PanelHeights: PreferenceKey {
-    static let defaultValue: [String: CGFloat] = [:]
-    static func reduce(value: inout [String: CGFloat], nextValue: () -> [String: CGFloat]) {
-        value.merge(nextValue()) { $1 }
-    }
-}
-
-private extension View {
-    func measured(_ key: String) -> some View {
-        background(GeometryReader { proxy in
-            Color.clear.preference(key: PanelHeights.self, value: [key: proxy.size.height])
-        })
     }
 }
 
@@ -123,65 +109,76 @@ private struct FlowLayout: Layout {
 
 // MARK: - The Panel
 
+/// The single row at the top of the Panel, shown only when something needs the user.
+enum PanelProblem: Equatable {
+    /// The engine cannot be reached or needs permission; the tiles have nothing to show.
+    case body(PanelBody)
+    case paused
+    /// The first health check that needs attention, and how many more there are.
+    case attention(String, more: Int)
+    /// A newer stable release is out.
+    case update(String)
+
+    @MainActor
+    static func of(_ model: AppModel) -> PanelProblem? {
+        let body = PanelBody.of(connection: model.connection, problem: model.problem, integrated: model.integrated,
+                                axTrusted: model.axTrusted)
+        if body != .normal { return .body(body) }
+        if model.connection == .paused { return .paused }
+        let checks = model.attention.filter { $0.id != "engine" && $0.id != "accessibility" }
+        if let first = checks.first { return .attention(first.id, more: checks.count - 1) }
+        if let release = model.updates.availableRelease { return .update(release.version) }
+        return nil
+    }
+}
+
 struct PanelView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var state: PanelState
-    @State private var heights: [String: CGFloat] = [:]
     @State private var highlighted: String?
     @FocusState private var listFocused: Bool
 
-    private var body_: PanelBody {
-        PanelBody.of(connection: model.connection, problem: model.problem, integrated: model.integrated,
-                     axTrusted: model.axTrusted)
-    }
-
-    /// The fixed parts: header, feedback row, footer and the two dividers.
-    private var chrome: CGFloat {
-        (heights["header"] ?? 64) + (heights["feedback"] ?? 36) + (heights["footer"] ?? 32) + 2
-    }
-
-    private var scrollHeight: CGFloat {
-        max(80, min(heights["content"] ?? 300, state.maxHeight - chrome))
+    private var problem: PanelProblem? { PanelProblem.of(model) }
+    private var showsTiles: Bool {
+        if case .body = problem { return false }
+        return true
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            PanelHeader(model: model, state: state)
-                .padding(DS.Space.l)
-                .measured("header")
-            DSDivider()
-            ScrollViewReader { proxy in
-                ScrollView(.vertical) {
-                    VStack(alignment: .leading, spacing: DS.Space.m) {
-                        middle
-                    }
-                    .padding(DS.Space.l)
-                    .frame(width: DS.Width.panel, alignment: .leading)
-                    .measured("content")
-                }
-                .frame(height: scrollHeight)
-                .onChange(of: highlighted) { _, target in
-                    if let target { proxy.scrollTo(target) }
-                }
-                .onChange(of: state.scrollToken) { _, _ in
-                    guard let target = state.scrollTarget else { return }
-                    withDSAnimation(DS.Motion.reveal) {
-                        proxy.scrollTo(target == .attention ? "attention" : "thisWorkspace", anchor: .top)
-                    }
-                }
+        VStack(alignment: .leading, spacing: 0) {
+            if let problem {
+                ProblemRow(model: model, state: state, problem: problem)
+                    .padding(DS.Space.m)
+                DSDivider()
             }
-            FeedbackRow(model: model, state: state)
-                .padding(.horizontal, DS.Space.l)
-                .padding(.vertical, DS.Space.s)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .measured("feedback")
-            DSDivider()
+            if model.showsFullscreenBar {
+                FullscreenEscapeBar(model: model, perform: state.perform)
+                    .id(state.showing)
+                    .padding(DS.Space.m)
+                DSDivider()
+            }
+            if showsTiles {
+                tiles
+                    .padding(DS.Space.l)
+                DSDivider()
+            }
+            if model.feedback.current != nil {
+                FeedbackRow(model: model)
+                    .padding(.horizontal, DS.Space.l)
+                    .padding(.vertical, DS.Space.s)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                DSDivider()
+            }
             PanelFooter(model: model, state: state)
                 .padding(.horizontal, DS.Space.s)
-                .frame(height: 32)
-                .measured("footer")
+                .frame(height: 40)
         }
-        .frame(width: DS.Width.panel)
+        .frame(width: DS.Width.panel, alignment: .topLeading)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(GeometryReader { proxy in
+            Color.clear.onAppear { state.resize(proxy.size.height) }
+                .onChange(of: proxy.size.height) { _, height in state.resize(height) }
+        })
         .frame(maxHeight: .infinity, alignment: .top)
         .background {
             if DS.reduceTransparency {
@@ -191,90 +188,42 @@ struct PanelView: View {
         .dsHairline(radius: DS.Radius.card)
         .dsEnvironment(model)
         .environment(\.dsPerform, { [weak state] action in state?.perform(action) })
-        .onPreferenceChange(PanelHeights.self) { value in
-            heights = value
-            let content = value["content"] ?? 300
-            state.resize(chrome + max(80, min(content, state.maxHeight - chrome)))
-        }
         .onChange(of: order) { _, newOrder in
             if let highlighted, !newOrder.contains(highlighted) { self.highlighted = model.focused?.name }
         }
         .onChange(of: state.showing) { _, _ in
             highlighted = model.focused?.name
-            listFocused = body_ == .normal
+            listFocused = showsTiles
         }
     }
 
-    @ViewBuilder
-    private var middle: some View {
-        let body = body_
-        AttentionSection(model: model, state: state, hideEngineRows: body != .normal)
-        if model.connection == .paused && body == .normal {
-            DSBanner(status: .info, title: L.status(.paused, engine: model.engine, problem: .none),
-                     primary: (L.resume(model.engine), { state.perform(.togglePause) }))
-        }
-        if model.showsFullscreenBar {
-            FullscreenEscapeBar(model: model, perform: state.perform)
-                .id(state.showing)
-        }
-        switch body {
-        case .normal:
-            DisplaysSection(model: model, state: state, highlighted: $highlighted)
-                .focusable()
-                .focused($listFocused)
-                .focusEffectDisabled()
-                .onKeyPress(.upArrow) { move(-1) }
-                .onKeyPress(.downArrow) { move(1) }
-                .onKeyPress(.leftArrow) { move(-1) }
-                .onKeyPress(.rightArrow) { move(1) }
-                .onKeyPress(.return) {
-                    guard let highlighted else { return .ignored }
-                    state.perform(.select(highlighted))
-                    return .handled
-                }
-                .onKeyPress(characters: .alphanumerics, phases: .down) { press in
-                    guard press.modifiers.isDisjoint(with: [.command, .control, .option]) else { return .ignored }
-                    return jump(press.characters)
-                }
-            if model.showsDesktopControls {
-                ThisWorkspaceCard(model: model, state: state)
-                    .id("thisWorkspace")
+    private var tiles: some View {
+        DisplaysSection(model: model, state: state, highlighted: highlighted)
+            .focusable()
+            .focused($listFocused)
+            .focusEffectDisabled()
+            .onKeyPress(.upArrow) { move(-1) }
+            .onKeyPress(.downArrow) { move(1) }
+            .onKeyPress(.leftArrow) { move(-1) }
+            .onKeyPress(.rightArrow) { move(1) }
+            .onKeyPress(.return) {
+                guard let highlighted else { return .ignored }
+                state.perform(.select(highlighted))
+                return .handled
             }
-        case .connecting:
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                DSEmptyState(symbol: "hourglass", title: L.connecting,
-                             caption: model.retryAt.map { L.retrying(in: max(0, Int(ceil($0.timeIntervalSince(context.date))))) },
-                             primary: (L.tryAgainNow, { state.perform(.reconnect) }))
+            .onKeyPress(characters: .alphanumerics, phases: .down) { press in
+                guard press.modifiers.isDisjoint(with: [.command, .control, .option]) else { return .ignored }
+                return jump(press.characters)
             }
-        case .accessibility:
-            DSEmptyState(symbol: "hand.raised", title: L.allowToArrange, message: L.allowMessage,
-                         caption: L.waitingForPermission,
-                         primary: (L.openAccessibilitySettings, { state.perform(.openAccessibilitySettings) }))
-        case .notRunning:
-            DSEmptyState(symbol: "power", title: L.problemSentence(.aeroSpaceNotRunning),
-                         primary: (L.openAeroSpace, { state.perform(.launchAeroSpace) }),
-                         secondary: (L.useBuiltInInstead, { state.perform(.showWindow(.general)) }))
-        case .notInstalled:
-            DSEmptyState(symbol: "shippingbox", title: L.problemSentence(.aeroSpaceNotInstalled),
-                         primary: (L.getAeroSpace, { state.perform(.openURL(PanelView.aeroSpaceURL)) }),
-                         secondary: (L.useBuiltInInstead, { state.perform(.showWindow(.general)) }))
-        case .failed(let problem):
-            DSEmptyState(symbol: "exclamationmark.triangle", title: L.problemSentence(problem),
-                         primary: (L.tryAgainNow, { state.perform(.reconnect) }),
-                         secondary: (L.details, { state.perform(.showWindow(.health, select: "engine")) }))
-        }
     }
 
     static let aeroSpaceURL = URL(string: "https://github.com/nikitabobko/AeroSpace")!
 
     // MARK: Keyboard in Displays
 
-    /// Typed targets in the order the Displays section shows them.
+    /// Typed targets in the order the tiles show them.
     var order: [String] {
-        model.displays.filter(\.connected).flatMap { display -> [String] in
-            let spaces = model.spaces(on: display)
-            return spaces.filter { !$0.apps.isEmpty }.map(\.name) + spaces.filter { $0.apps.isEmpty }.map(\.name)
-        }
+        model.displays.filter(\.connected).flatMap { display in model.spaces(on: display).map(\.name) }
     }
 
     private func move(_ delta: Int) -> KeyPress.Result {
@@ -290,7 +239,7 @@ struct PanelView: View {
         guard let first = characters.first else { return .ignored }
         let order = order
         let key = String(first).lowercased()
-        let names = Dictionary(uniqueKeysWithValues: model.spaces.map { ($0.name, $0.name.lowercased()) })
+        let names = Dictionary(model.spaces.map { ($0.name, $0.name.lowercased()) }, uniquingKeysWith: { first, _ in first })
         let match = order.first { names[$0] == key } ?? order.first { names[$0]?.hasPrefix(key) == true }
         guard let match else { return .ignored }
         highlighted = match
@@ -298,64 +247,67 @@ struct PanelView: View {
     }
 }
 
-// MARK: - A. Header
+// MARK: - The problem row
 
-private struct PanelHeader: View {
+private struct ProblemRow: View {
     @ObservedObject var model: AppModel
     @ObservedObject var state: PanelState
+    let problem: PanelProblem
 
     var body: some View {
-        VStack(alignment: .leading, spacing: DS.Space.s) {
-            HStack(alignment: .center, spacing: DS.Space.m) {
-                StatusDot(model.connection.status)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(model.liveStatus)
-                        .font(DS.Font.bodyStrong).foregroundStyle(DS.text)
-                        .lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                    Text(model.engine.title).dsCaption()
-                }
-                Spacer(minLength: DS.Space.s)
-                if model.connection == .online {
-                    DSButton(L.pause(model.engine)) { state.perform(.togglePause) }
-                        .help(L.pauseTooltip)
-                } else if model.connection == .paused {
-                    DSButton(L.resume(model.engine)) { state.perform(.togglePause) }
+        switch problem {
+        case .paused:
+            DSBanner(status: .warn, title: L.status(.paused, engine: model.engine, problem: .none),
+                     primary: (L.resume(model.engine), { state.perform(.togglePause) }))
+        case .attention(let id, let more):
+            if let check = model.attention.first(where: { $0.id == id }) {
+                VStack(alignment: .leading, spacing: DS.Space.xs) {
+                    DSBanner(status: check.status, title: check.title,
+                             caption: check.detail.isEmpty ? nil : check.detail,
+                             primary: fix(check),
+                             details: { state.perform(.showWindow(.health, select: check.id)) })
+                    if more > 0 {
+                        PanelLink(L.moreInHealth(more)) { state.perform(.showWindow(.health)) }
+                    }
                 }
             }
-            .frame(minHeight: 40 - 2 * DS.Space.l + DS.Space.l)
-            if model.keyMode != "main" && !model.keyMode.isEmpty {
-                StatusPill(text: L.keys(model.keyMode), symbol: "keyboard", status: .info)
-                    .help(L.keysExplanation(model.keyMode))
-            }
+        case .body(let body):
+            bodyRow(body)
+        case .update(let version):
+            DSBanner(status: .info, title: tr("Update available · \(version)", "发现新版本 · \(version)"),
+                     primary: (tr("View…", "查看…"), {
+                         model.revealUpdates = true
+                         state.perform(.showWindow(.general))
+                     }))
         }
     }
-}
 
-// MARK: - B. Needs attention
-
-private struct AttentionSection: View {
-    @ObservedObject var model: AppModel
-    @ObservedObject var state: PanelState
-    /// The empty state already explains engine and permission problems.
-    var hideEngineRows: Bool
-
-    var body: some View {
-        let checks = model.attention.filter { !hideEngineRows || ($0.id != "engine" && $0.id != "accessibility") }
-        if !checks.isEmpty {
-            DSSection(L.needsAttention(checks.count)) {
-                VStack(alignment: .leading, spacing: DS.Space.s) {
-                    ForEach(checks.prefix(2)) { check in
-                        DSBanner(status: check.status, title: check.title,
-                                 caption: check.detail.isEmpty ? nil : check.detail,
-                                 primary: fix(check),
-                                 details: { state.perform(.showWindow(.health, select: check.id)) })
-                    }
-                    if checks.count > 2 {
-                        PanelLink(L.moreInHealth(checks.count - 2)) { state.perform(.showWindow(.health)) }
-                    }
-                }
+    @ViewBuilder
+    private func bodyRow(_ body: PanelBody) -> some View {
+        switch body {
+        case .normal:
+            EmptyView()
+        case .connecting:
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                DSBanner(status: .idle, title: L.connecting,
+                         caption: model.retryAt.map { L.retrying(in: max(0, Int(ceil($0.timeIntervalSince(context.date))))) },
+                         primary: (L.tryAgainNow, { state.perform(.reconnect) }))
             }
-            .id("attention")
+        case .accessibility:
+            DSBanner(status: .warn, title: L.allowToArrange, caption: L.allowMessage,
+                     primary: (L.openAccessibilitySettings, { state.perform(.openAccessibilitySettings) }))
+        case .notRunning:
+            DSBanner(status: .error, title: L.problemSentence(.aeroSpaceNotRunning),
+                     primary: (L.openAeroSpace, { state.perform(.launchAeroSpace) }),
+                     details: { state.perform(.showWindow(.general)) })
+        case .notInstalled:
+            DSBanner(status: .error, title: L.problemSentence(.aeroSpaceNotInstalled),
+                     primary: (L.getAeroSpace, { state.perform(.openURL(PanelView.aeroSpaceURL)) }),
+                     details: { state.perform(.showWindow(.general)) })
+        case .failed(let problem):
+            DSBanner(status: .error, title: L.problemSentence(problem),
+                     primary: (L.tryAgainNow, { state.perform(.reconnect) }),
+                     details: { state.perform(.showWindow(.health, select: "engine")) })
         }
     }
 
@@ -365,18 +317,20 @@ private struct AttentionSection: View {
     }
 }
 
-// MARK: - C. Displays
+// MARK: - Displays
 
 private struct DisplaysSection: View {
     @ObservedObject var model: AppModel
     @ObservedObject var state: PanelState
-    @Binding var highlighted: String?
+    let highlighted: String?
 
     var body: some View {
         let displays = model.displays
-        VStack(alignment: .leading, spacing: DS.Space.m) {
+        let current = model.focused.flatMap { model.display(of: $0.name)?.id }
+        VStack(alignment: .leading, spacing: DS.Space.l) {
             ForEach(displays.filter(\.connected)) { display in
-                DisplayBlock(model: model, state: state, display: display, highlighted: $highlighted)
+                DisplayBlock(model: model, state: state, display: display, current: display.id == current,
+                             highlighted: highlighted)
             }
             ForEach(displays.filter { !$0.connected }) { display in
                 if !model.kept(for: display).isEmpty {
@@ -396,47 +350,31 @@ private struct DisplayBlock: View {
     @ObservedObject var model: AppModel
     @ObservedObject var state: PanelState
     let display: DisplayInfo
-    @Binding var highlighted: String?
+    /// The display of the focused workspace, which carries the direction toggle.
+    let current: Bool
+    let highlighted: String?
 
     var body: some View {
         let spaces = model.spaces(on: display)
-        let occupied = spaces.filter { !$0.apps.isEmpty }
-        let empty = spaces.filter { $0.apps.isEmpty }
-        VStack(alignment: .leading, spacing: DS.Space.xxs) {
+        VStack(alignment: .leading, spacing: DS.Space.s) {
             HStack(spacing: DS.Space.s) {
                 Image(systemName: display.glyph).font(.system(size: DS.Icon.caption)).foregroundStyle(DS.textMuted)
                     .accessibilityHidden(true)
-                Text(display.name + (display.builtIn ? L.builtInSuffix : display.portrait ? L.portraitSuffix : ""))
-                    .dsSection().lineLimit(1).truncationMode(.middle)
+                Text(display.name).dsSection().lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: DS.Space.s)
-                if let shown = spaces.first(where: \.focus) ?? spaces.first(where: \.visible) {
-                    Text(L.showing(L.mediumName(shown.name))).dsCaption().help(L.workspace(shown.name))
+                if current, model.showsDesktopControls, let focused = model.focused {
+                    DirectionToggle(model: model, state: state, workspace: focused.name)
                 }
             }
             .frame(height: DS.Height.cardHeader)
-            ForEach(occupied, id: \.name) { space in
-                WorkspaceRow(model: model, state: state, space: space, highlighted: highlighted == space.name)
-            }
-            if !empty.isEmpty {
-                HStack(alignment: .firstTextBaseline, spacing: DS.Space.m) {
-                    Text(L.empty).dsCaption().frame(minWidth: 32, alignment: .leading)
-                    FlowLayout(spacing: DS.Space.xs) {
-                        ForEach(empty, id: \.name) { space in
-                            WorkspacePill(name: space.name, state: pillState(space), compact: true) {
-                                state.perform(.select(space.name))
-                            }
-                            .id(space.name)
-                            .overlay(RoundedRectangle(cornerRadius: DS.Radius.pill, style: .continuous)
-                                .strokeBorder(highlighted == space.name ? DS.textMuted : .clear, lineWidth: 1))
-                            .contextMenu { WorkspaceMenuItems(model: model, state: state, workspace: space.name) }
-                        }
+            if spaces.isEmpty {
+                Text(L.noAppsOnDisplay).dsCaption()
+            } else {
+                FlowLayout(spacing: DS.Space.xs) {
+                    ForEach(spaces, id: \.name) { space in
+                        WorkspaceTile(model: model, state: state, space: space, highlighted: highlighted == space.name)
                     }
                 }
-                .padding(.horizontal, DS.Space.s)
-                .padding(.vertical, DS.Space.xs)
-            }
-            if occupied.isEmpty && empty.isEmpty {
-                Text(L.noAppsOnDisplay).dsCaption().padding(.horizontal, DS.Space.s)
             }
         }
     }
@@ -446,367 +384,177 @@ private func pillState(_ space: Workspace) -> WorkspacePill.State {
     space.focus ? .focused : space.visible ? .shown : space.apps.isEmpty ? .empty : .occupied
 }
 
-private struct WorkspaceRow: View {
+/// One workspace: its name and up to three app icons. Click to switch.
+struct WorkspaceTile: View {
     @ObservedObject var model: AppModel
     @ObservedObject var state: PanelState
     let space: Workspace
     let highlighted: Bool
     @State private var hovering = false
 
-    var body: some View {
-        let stored = model.integrated ? model.storedMode(space.name) : nil
+    static let width: CGFloat = 56
+    static let emptyWidth: CGFloat = 34
+    static let height: CGFloat = 46
+
+    private var pill: WorkspacePill.State { pillState(space) }
+
+    private var icons: [NSImage] {
         var seen: Set<Int32> = []
-        let icons = space.pids.filter { seen.insert($0).inserted }.compactMap { model.icons[$0] }
-        Button { state.perform(.select(space.name)) } label: {
-            HStack(spacing: DS.Space.m) {
-                WorkspacePill(name: space.name, state: pillState(space))
-                AppIconStack(icons: icons, max: 4, size: 16)
-                Text(space.apps.joined(separator: ", ")).dsCaption().lineLimit(1).truncationMode(.tail)
-                Spacer(minLength: DS.Space.xs)
-                if let stored {
-                    Image(systemName: stored.symbol).symbolRenderingMode(.hierarchical)
-                        .font(.system(size: DS.Icon.caption)).foregroundStyle(DS.textMuted)
-                        .help(stored.title)
-                        .accessibilityLabel(stored.title)
+        return space.pids.filter { seen.insert($0).inserted }.compactMap { model.icons[$0] }
+    }
+
+    private var fill: Color {
+        switch pill {
+        case .focused: return DS.primary
+        case .empty: return hovering ? DS.hover : .clear
+        case .shown, .occupied: return hovering ? DS.selected : DS.muted
+        }
+    }
+
+    private var ring: Color {
+        if highlighted && pill != .focused { return DS.info }
+        switch pill {
+        case .shown: return DS.textMuted
+        case .empty: return DS.input
+        case .focused, .occupied: return .clear
+        }
+    }
+
+    private var ringStyle: StrokeStyle {
+        let keyboard = highlighted && pill != .focused
+        return StrokeStyle(lineWidth: keyboard ? 2 : 1, dash: pill == .empty && !keyboard ? [3, 2] : [])
+    }
+
+    private var nameColor: Color {
+        pill == .focused ? DS.onPrimary : pill == .empty ? DS.textFaint : DS.text
+    }
+
+    private var label: some View {
+        VStack(alignment: .leading, spacing: DS.Space.xs) {
+            HStack(spacing: DS.Space.xxs) {
+                Text(L.stripName(space.name)).font(DS.Font.number).lineLimit(1).foregroundStyle(nameColor)
+                Spacer(minLength: 0)
+                if pill == .shown { Circle().fill(DS.textMuted).frame(width: 5, height: 5) }
+            }
+            HStack(spacing: 2) {
+                ForEach(Array(icons.prefix(3).enumerated()), id: \.offset) { _, icon in
+                    Image(nsImage: icon).resizable().interpolation(.high).frame(width: 14, height: 14)
                 }
             }
-            .padding(.horizontal, DS.Space.s)
-            .frame(height: DS.Height.panelRow)
-            .background(RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous)
-                .fill(highlighted ? DS.selected : hovering ? DS.hover : .clear))
-            .contentShape(Rectangle())
+            .frame(height: 14)
+        }
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous)
+        let focused = pill == .focused
+        Button { state.perform(.select(space.name)) } label: {
+            label
+                .padding(DS.Space.s)
+                .frame(width: pill == .empty ? Self.emptyWidth : Self.width, height: Self.height, alignment: .topLeading)
+                .background(shape.fill(fill))
+                .overlay(shape.strokeBorder(ring, style: ringStyle))
+                .contentShape(shape)
         }
         .buttonStyle(.plain)
         .onHover { inside in withDSAnimation(DS.Motion.quick) { hovering = inside } }
         .help(([L.workspace(space.name)] + (space.apps.isEmpty ? [] : [space.apps.joined(separator: ", ")]))
             .joined(separator: " · "))
         .accessibilityLabel(L.workspace(space.name) + (space.apps.isEmpty ? "" : ", " + space.apps.joined(separator: ", ")))
-        .accessibilityAddTraits(highlighted ? .isSelected : [])
-        .contextMenu { WorkspaceMenuItems(model: model, state: state, workspace: space.name) }
+        .accessibilityAddTraits(focused || highlighted ? .isSelected : [])
         .id(space.name)
     }
 }
 
-/// The right-click menu of a workspace in the Panel.
-private struct WorkspaceMenuItems: View {
+/// "▯ Side by side ⇆": flips the focused workspace between side by side and stacked, like ⌥\\.
+/// Auto-tile flips the root container; Arrange by layout swaps the workspace's layout for its other
+/// direction (Columns ⇄ Rows, Main and stack ⇄ Main on top) and stores it like Next layout does. Layouts
+/// without another direction show the button dimmed. Manual workspaces have no direction. With the separate
+/// AeroSpace app it flips the focused window's container.
+struct DirectionToggle: View {
     @ObservedObject var model: AppModel
     @ObservedObject var state: PanelState
     let workspace: String
 
-    var body: some View {
-        Button(L.goToWorkspace(workspace)) { state.perform(.select(workspace)) }
-        if model.integrated {
-            let effective = model.mode(of: workspace)
-            Menu(L.windowBehaviour) {
-                ForEach(WindowMode.progressiveOrder, id: \.self) { mode in
-                    Toggle(mode.title, isOn: Binding(get: { effective == mode }, set: { _ in
-                        state.perform(.windowMode(.setMode(mode), workspace: workspace))
-                    }))
-                }
-                Divider()
-                Button(L.useDefaultItem(model.defaultMode)) { model.useDefault(workspace) }
-            }
-        }
-        let pinned = model.pinnedPatterns(workspace)
-        Menu(L.keepOnDisplay) {
-            ForEach(model.pinChoices) { choice in
-                Toggle(choice.title, isOn: Binding(get: { pinned == choice.patterns }, set: { _ in
-                    model.requestPin(workspace, choice, origin: .panel)
-                }))
-            }
-            Divider()
-            Button(L.severalInOrder) { state.perform(.showWindow(.workspaces(display: nil), select: workspace)) }
-        }
-        Divider()
-        Button(L.showInWorkspaceMenu) { state.perform(.showWindow(.workspaces(display: nil), select: workspace)) }
+    /// What the toggle shows: hidden, or the current direction (nil when unknown) and whether it can flip.
+    enum Look: Equatable {
+        case hidden
+        case shown(stacked: Bool?, enabled: Bool)
     }
-}
 
-// MARK: - D. This workspace
-
-private struct ThisWorkspaceCard: View {
-    @ObservedObject var model: AppModel
-    @ObservedObject var state: PanelState
-    @State private var hoveredMode: WindowMode?
-    @State private var hoveredLayout: String?
-    @State private var actionsHovered = false
-    @State private var windowRowHovered = false
-
-    var body: some View {
-        if let space = model.focused {
-            let display = model.display(of: space.name)?.name ?? space.display
-            DSCard(header: L.workspaceOnDisplay(space.name, display)) {
-                PanelLink(L.detailsEllipsis) {
-                    state.perform(.showWindow(.workspaces(display: nil), select: space.name))
-                }
-            } content: {
-                content(space.name)
-            }
-        } else {
-            DSCard {
-                Text(L.pickWorkspaceAbove).dsCaption()
-            }
+    static func look(integrated: Bool, mode: WindowMode?, rootLayout: String?, layoutId: String?) -> Look {
+        guard integrated else { return .shown(stacked: nil, enabled: true) }
+        switch mode {
+        case .automatic?:
+            return .shown(stacked: rootLayout.map(LayoutSpec.isStacked), enabled: true)
+        case .onDemand?:
+            guard let layoutId else { return .hidden }
+            let flips = LayoutSpec.counterpart(layoutId) != nil
+            return .shown(stacked: flips ? LayoutSpec.isStackedLayout(layoutId) : nil, enabled: flips)
+        case .native?, nil:
+            return .hidden
         }
     }
 
-    @ViewBuilder
-    private func content(_ workspace: String) -> some View {
-        if !model.integrated {
-            HStack(spacing: DS.Space.m) {
-                Text(L.needsBuiltInTiling).dsCaption().fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: DS.Space.s)
-                DSButton(L.switchEllipsis) { state.perform(.showWindow(.general)) }
-            }
-        } else {
+    private var look: Look {
+        let mode = model.integrated ? model.mode(of: workspace) : nil
+        let layout = mode == .onDemand ? model.modes?.preferredLayout(workspace) : nil
+        return Self.look(integrated: model.integrated, mode: mode, rootLayout: model.focusedRootLayout, layoutId: layout?.id)
+    }
+
+    var body: some View {
+        if case .shown(let stacked, let enabled) = look {
             let paused = model.connection == .paused
-            VStack(alignment: .leading, spacing: DS.Space.l) {
-                if paused {
-                    Text(L.resumeToChange).dsCaption().fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: DS.Space.xs) {
+                if let stacked {
+                    Image(systemName: stacked ? "rectangle.split.1x2" : "rectangle.split.2x1")
+                        .font(.system(size: DS.Icon.caption)).foregroundStyle(DS.textMuted).accessibilityHidden(true)
+                    Text(stacked ? L.stacked : L.sideBySide).dsCaption()
                 }
-                VStack(alignment: .leading, spacing: DS.Space.l) {
-                    behaviour(workspace)
-                    layout(workspace)
-                    if model.mode(of: workspace) != .native { actions(workspace) }
-                    DSDivider()
-                    windowRow(workspace)
+                DSIconButton(symbol: ModeAction.flipOrientation.symbol, help: enabled ? L.flipDirectionHelp : disabledHelp) {
+                    state.perform(.windowMode(.flipOrientation, workspace: model.integrated ? workspace : nil))
                 }
-                .opacity(paused ? 0.5 : 1)
-                .disabled(paused)
+                .disabled(paused || !enabled)
+                .accessibilityLabel(ModeAction.flipOrientation.title)
             }
+            .opacity(paused || !enabled ? 0.5 : 1)
         }
     }
 
-    private func setMode(_ mode: WindowMode, _ workspace: String) {
-        state.perform(.windowMode(.setMode(mode), workspace: workspace))
-    }
-
-    // a) Behaviour
-    @ViewBuilder
-    private func behaviour(_ workspace: String) -> some View {
-        let mode = model.mode(of: workspace) ?? model.defaultMode
-        VStack(alignment: .leading, spacing: DS.Space.s) {
-            DSSegmented(selection: Binding(get: { mode }, set: { setMode($0, workspace) }),
-                        options: WindowMode.progressiveOrder.map { ($0, $0.shortTitle, $0.symbol) },
-                        onHover: { hoveredMode = $0 })
-            Text((hoveredMode ?? mode).summary).dsCaption().fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: DS.Space.s) {
-                Text(model.followLine(workspace)).dsCaption()
-                if model.storedMode(workspace) == nil {
-                    PanelLink(L.changeDefault) { state.perform(.showWindow(.behaviour)) }
-                } else {
-                    PanelLink(L.useDefault) { model.useDefault(workspace) }
-                }
-            }
-        }
-    }
-
-    // b) Layout
-    @ViewBuilder
-    private func layout(_ workspace: String) -> some View {
-        let mode = model.mode(of: workspace) ?? model.defaultMode
-        VStack(alignment: .leading, spacing: DS.Space.s) {
-            Text(mode == .automatic ? L.shape : L.layout).dsSection()
-            switch mode {
-            case .automatic:
-                let tiling = model.modes?.settings.tiling(for: workspace)
-                PillFlow(spacing: DS.Space.s) {
-                    ForEach(LayoutSpec.tiling, id: \.self) { id in
-                        LayoutThumb(kind: .tiling(id), chosen: tiling == id,
-                                    onHover: { hoveredLayout = $0 ? LayoutSpec.tilingTitle(id) : nil }) {
-                            state.perform(.windowMode(.applyLayout(id), workspace: workspace))
-                        }
-                    }
-                    Chip(title: L.configDefault, chosen: tiling == nil) { model.setPreferredTiling(nil, workspace) }
-                }
-                Text(hoveredLayout ?? (tiling == nil ? L.usingConfigShape : L.clickLayoutToArrange)).dsCaption()
-            case .onDemand:
-                let chosen = model.modes?.preferredLayout(workspace).id
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: DS.Space.s) {
-                        ForEach(model.modes?.layouts ?? [], id: \.id) { spec in
-                            LayoutThumb(kind: .spec(spec), chosen: chosen == spec.id,
-                                        onHover: { hoveredLayout = $0 ? spec.title : nil }) {
-                                state.perform(.windowMode(.applyLayout(spec.id), workspace: workspace))
-                            }
-                        }
-                        DSIconButton(symbol: "plus", help: tr("Add a layout…", "添加布局…")) {
-                            state.perform(.showWindow(.layouts))
-                        }
-                    }
-                    .padding(.vertical, 5)
-                    .padding(.trailing, DS.Space.xs)
-                }
-                Text(hoveredLayout ?? L.clickLayoutToArrange).dsCaption()
-                DSToggleRow(title: tr("Auto-snap new windows", "新窗口自动按布局吸附"),
-                            isOn: Binding(get: { model.modes?.settings.autoSnap(for: workspace) ?? true },
-                                          set: { model.setAutoSnap($0, for: workspace) }))
-                Text(tr("Drag to an edge to snap or hold ⌥ to choose any slot.",
-                        "拖到边缘即可吸附，按住 ⌥ 可选择任意槽位。"))
-                    .dsCaption().fixedSize(horizontal: false, vertical: true)
-            case .native:
-                Text(L.manualNeverArranged).dsCaption()
-            }
-        }
-    }
-
-    // c) Action row
-    private func actions(_ workspace: String) -> some View {
-        HStack(alignment: .top, spacing: DS.Space.s) {
-            actionButton(L.previousLayout, symbol: "chevron.left", .previousLayout, workspace)
-            actionButton(L.nextLayout, symbol: "chevron.right", .nextLayout, workspace)
-            if model.mode(of: workspace) == .onDemand {
-                actionButton(L.arrangeNow, symbol: "wand.and.rays", .applyLayout(nil), workspace)
-            }
-            Spacer(minLength: 0)
-        }
-        .onHover { actionsHovered = $0 }
-    }
-
-    private func actionButton(_ title: String, symbol: String, _ action: ModeAction, _ workspace: String) -> some View {
-        let display = model.effectiveShortcutDisplay(for: action)
-        return VStack(spacing: DS.Space.xxs) {
-            DSButton(title, symbol: symbol, shortcut: display) {
-                state.perform(.windowMode(action, workspace: workspace))
-            }
-            if display == nil {
-                SetShortcutLink(key: action.key).environment(\.dsRowHovered, actionsHovered)
-            }
-        }
-    }
-
-    // d) Window row
-    @ViewBuilder
-    private func windowRow(_ workspace: String) -> some View {
-        let info = model.focusedWindowState
-        let mode = model.mode(of: workspace)
-        VStack(alignment: .leading, spacing: DS.Space.s) {
-            Text(L.windowStateLine(info, mode: mode)).dsCaption().lineLimit(1).truncationMode(.middle)
-            HStack(spacing: DS.Space.s) {
-                DSButton(L.windowToggle(info?.state ?? .none)) {
-                    state.perform(.windowMode(.toggleFloating, workspace: nil))
-                    Task { @MainActor in
-                        try? await Task.sleep(nanoseconds: 300_000_000)
-                        await model.refreshFocusedWindowState()
-                    }
-                }
-                .disabled(!L.windowToggleEnabled(info, mode: mode))
-                ShortcutHint(key: ModeAction.toggleFloating.key,
-                             fallback: model.effectiveShortcutDisplay(for: .toggleFloating))
-                    .environment(\.dsRowHovered, windowRowHovered)
-                Spacer(minLength: DS.Space.xs)
-                if mode != .native, let info, info.state == .floating || info.state == .excluded,
-                   let bundleId = info.bundleId, !bundleId.isEmpty {
-                    alwaysMenu(info, bundleId: bundleId)
-                }
-            }
-        }
-        .onHover { windowRowHovered = $0 }
-    }
-
-    private func alwaysMenu(_ info: FocusedWindowInfo, bundleId: String) -> some View {
-        let title = info.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let name = info.app?.isEmpty == false ? info.app! : model.appName(bundleId)
-        return Menu {
-            Button(L.windowsLikeThis) {
-                model.addRule(.make(.float, appId: bundleId, title: title), applyNow: true)
-            }
-            .disabled(title.isEmpty)
-            Text(title.isEmpty ? L.noTitleToMatch : L.titleContains(title))
-            Divider()
-            Button(L.everyAppWindow(name)) {
-                model.addRule(.make(.float, appId: bundleId), applyNow: true)
-            }
-            Divider()
-            Button(L.editInAppRules) {
-                state.perform(.editRule(RuleDraft(appId: bundleId, appName: name, title: title.isEmpty ? nil : title,
-                                                  action: .float)))
-            }
-        } label: {
-            Text(L.alwaysDoThis).font(DS.Font.bodyStrong)
-        }
-        .menuStyle(.borderlessButton)
-        .fixedSize()
-        .help(L.alwaysDoThis)
+    private var disabledHelp: String {
+        L.noOtherDirection(model.modes?.preferredLayout(workspace).title ?? L.layout)
     }
 }
 
-// MARK: - E. Feedback row
+// MARK: - Feedback row
 
 private struct FeedbackRow: View {
     @ObservedObject var model: AppModel
-    @ObservedObject var state: PanelState
 
     var body: some View {
-        Group {
-            if let request = model.pinRequest, request.origin == .panel {
-                let choice = model.choice(for: request)
-                InlineChoice(title: choice.title, caption: choice.caption, options: choice.options,
-                             defaultIndex: choice.defaultIndex, cancel: { model.resolvePin(nil) })
-            } else if state.confirmingQuitAeroSpace {
-                HStack(spacing: DS.Space.s) {
-                    Text(L.quitAeroSpaceExplanation).dsCaption().fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: DS.Space.xs)
-                    DSButton(L.cancel, kind: .plain) { state.confirmingQuitAeroSpace = false }
-                    DSButton(L.quitAeroSpace, kind: .destructive) {
-                        state.confirmingQuitAeroSpace = false
-                        state.perform(.quitAeroSpace)
-                    }
-                }
-                .task {
-                    try? await Task.sleep(nanoseconds: 6_000_000_000)
-                    state.confirmingQuitAeroSpace = false
-                }
-            } else if let message = model.feedback.current {
-                InlineNotice(message: message)
-            } else if let workspace = model.focused?.name, model.integrated, model.modes?.canUndo(workspace) == true {
-                PanelLink(L.undoLastArrangement) {
-                    state.perform(.windowMode(.undoLayout, workspace: workspace))
-                }
-            } else if let hint = state.hint {
-                Text(hint.text).dsCaption().lineLimit(2).fixedSize(horizontal: false, vertical: true)
-            }
+        if let message = model.feedback.current {
+            InlineNotice(message: message).frame(minHeight: 24, alignment: .leading)
         }
-        .frame(minHeight: 24, alignment: .leading)
     }
 }
 
-// MARK: - F. Footer
+// MARK: - Footer
 
 private struct PanelFooter: View {
     @ObservedObject var model: AppModel
     @ObservedObject var state: PanelState
 
     var body: some View {
-        HStack(spacing: DS.Space.xxs) {
-            DSButton(L.openWorkspaceMenu, kind: .plain) { state.perform(.showWindow(nil)) }
-                .help(L.openWorkspaceMenu + " (⌘O)")
-            DSButton(L.settings, kind: .plain) { state.perform(.showWindow(.general)) }
-                .help(L.settings + " (⌘,)")
-            Spacer(minLength: DS.Space.xs)
-            DSButton(L.quit, kind: .plain) { state.perform(.quit) }
-                .help(L.quitWorkspaceMenu + " (⌘Q)")
-            Menu {
-                Button(tr("Quick guide & shortcuts…", "使用指南与快捷键…")) { state.perform(.showWindow(.guide)) }
-                Button(L.shortcutsEllipsis) { state.perform(.showWindow(.shortcuts)) }
-                Button(L.reloadConfig) { state.perform(.reload) }
-                    .keyboardShortcut("r", modifiers: .command)
-                Button(L.openConfigFile) { state.perform(.openConfigFile) }
-                Divider()
-                UpdateMenuItems(model: model, perform: state.perform)
-                Button(L.aboutWorkspaceMenu) { state.perform(.showWindow(.general)) }
-                if !model.integrated {
-                    Divider()
-                    Button(L.quitAeroSpaceEllipsis) { state.confirmingQuitAeroSpace = true }
-                }
-            } label: {
-                Image(systemName: "ellipsis").font(.system(size: DS.Icon.row)).foregroundStyle(DS.textMuted)
+        HStack(spacing: DS.Space.xs) {
+            if model.connection == .online {
+                DSButton(L.pause(model.engine), symbol: "pause.fill", kind: .plain) { state.perform(.togglePause) }
+                    .help(L.pauseTooltip)
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .frame(width: DS.Height.button, height: DS.Height.button)
-            .help(tr("More", "更多"))
-            .accessibilityLabel(tr("More", "更多"))
+            Spacer(minLength: DS.Space.xs)
+            DSButton(L.settings, symbol: "gearshape", kind: .plain, shortcut: "⌘,") { state.perform(.showWindow(.general)) }
+                .help(L.settings + " (⌘,)")
+            DSButton(L.quit, kind: .plain, shortcut: "⌘Q") { state.perform(.quit) }
+                .help(L.quitWorkspaceMenu + " (⌘Q)")
         }
     }
 }

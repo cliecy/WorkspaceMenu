@@ -18,6 +18,10 @@ enum L {
         name.count <= 16 ? name : String(name.prefix(15)) + "…"
     }
 
+    /// The Strip's form of a name: at most 2 characters, so every number takes the same width. The full
+    /// name is in the tooltip and the accessibility label.
+    static func stripName(_ name: String) -> String { String(name.prefix(2)) }
+
     /// "Workspace 6" / "工作区 6", with the full name.
     static func workspace(_ name: String) -> String { tr("Workspace \(name)", "工作区 \(name)") }
 
@@ -435,11 +439,6 @@ enum L {
             : tr("On \(display) · showing", "在 \(zhName(display))上 · 显示中")
     }
 
-    /// Strip tag tooltip: "Window behaviour: Auto-tile · click to change".
-    static func tagTooltip(_ mode: WindowMode) -> String {
-        tr("Window behaviour: \(mode.title) · click to change", "窗口行为：\(mode.title) · 点击更改")
-    }
-
     /// Strip count pill tooltip: "Also on LG ULTRAFINE: 2, 5, chat".
     static func alsoOn(_ display: String, names: [String]) -> String {
         tr("Also on \(display): \(names.joined(separator: ", "))", "\(display) 上还有：\(names.joined(separator: "、"))")
@@ -456,6 +455,16 @@ enum L {
     static var useBuiltInInstead: String { tr("Use built-in tiling instead…", "改用内置平铺…") }
     static var getAeroSpace: String { tr("Get AeroSpace", "获取 AeroSpace") }
     static var paused: String { tr("Paused", "已暂停") }
+    static var sideBySide: String { tr("Side by side", "左右排") }
+    static var stacked: String { tr("Stacked", "上下排") }
+    /// "Grid has no stacked or side-by-side version".
+    static func noOtherDirection(_ layout: String) -> String {
+        tr("\(layout) has no side-by-side or stacked version", "\(layout)没有左右或上下的另一种排法")
+    }
+    static var flipDirectionHelp: String {
+        tr("Switch between side by side and stacked (⌥\\)", "在左右排和上下排之间切换（⌥\\）")
+    }
+    static var currentWorkspaceOnly: String { tr("Show only the current workspace", "只显示当前工作区") }
 
     // MARK: Feedback templates (§6, §9)
 

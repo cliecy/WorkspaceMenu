@@ -212,10 +212,21 @@ struct LayoutSpec: Codable, Equatable, Sendable {
     /// Ids that a custom layout cannot use: built-in layouts, tiling layouts and `arrange` keywords.
     static let reserved: Set<String> = Set(
         builtIn.map(\.id) + tiling + ["next", "prev", "previous", "undo", "apply",
-                                      "move-left", "move-right", "move-up", "move-down", followScreen])
+                                      "move-left", "move-right", "move-up", "move-down", followScreen, "flip"])
 
     /// Root container layouts that automatic tiling cycles through.
     static let tiling = ["h_tiles", "v_tiles", "h_accordion", "v_accordion"]
+
+    /// The same root layout in the other direction: side by side ⇄ stacked, keeping tiles or focus.
+    static func flipped(_ layout: String) -> String {
+        switch layout {
+        case "h_tiles": return "v_tiles"
+        case "v_tiles": return "h_tiles"
+        case "h_accordion": return "v_accordion"
+        case "v_accordion": return "h_accordion"
+        default: return "v_tiles"
+        }
+    }
 
     /// Arrange-by-layout layouts that have a side-by-side and a stacked version. Layouts not listed (grid,
     /// centered, custom ones) have no other direction.
@@ -251,6 +262,9 @@ struct LayoutSpec: Codable, Equatable, Sendable {
     static var followScreenTitle: String {
         tr("Follow screen (main left on landscape, stacked on portrait)", "跟随屏幕（横屏主窗口在左，竖屏上下排）")
     }
+
+    /// Whether a root layout runs top to bottom.
+    static func isStacked(_ layout: String) -> Bool { layout.hasPrefix("v_") }
 
     static func tilingTitle(_ layout: String) -> String {
         switch layout {
@@ -563,6 +577,10 @@ enum ModeAction: Equatable, Sendable {
     case nextLayout, previousLayout, toggleFloating, undoLayout
     case applyLayout(String?) // nil applies the workspace's preferred layout
     case moveSlot(SnapMath.Direction)
+    /// Auto-tile: flips the workspace's root between side by side and stacked, keeping tiles or focus. The
+    /// engine treats the result like `layout horizontal vertical` (⌥\\): a chosen orientation that 'auto'
+    /// never turns back when the workspace moves to a monitor of the other shape.
+    case flipOrientation
 
     /// Actions offered for global shortcuts, in display order.
     static let bindable: [ModeAction] = [
@@ -581,6 +599,7 @@ enum ModeAction: Equatable, Sendable {
         case .undoLayout: return "undo"
         case .applyLayout(let id): return id ?? "apply"
         case .moveSlot(let direction): return "move-\(direction.rawValue)"
+        case .flipOrientation: return "flip"
         }
     }
 
@@ -601,6 +620,7 @@ enum ModeAction: Equatable, Sendable {
         case .moveSlot(.right): return tr("Move to right slot", "移到右侧槽位")
         case .moveSlot(.up): return tr("Move to upper slot", "移到上方槽位")
         case .moveSlot(.down): return tr("Move to lower slot", "移到下方槽位")
+        case .flipOrientation: return tr("Side by side ⇄ stacked", "左右排 ⇄ 上下排")
         }
     }
 
@@ -618,6 +638,7 @@ enum ModeAction: Equatable, Sendable {
         case .moveSlot(.right): return "arrow.right"
         case .moveSlot(.up): return "arrow.up"
         case .moveSlot(.down): return "arrow.down"
+        case .flipOrientation: return "arrow.left.arrow.right"
         }
     }
 
@@ -636,6 +657,7 @@ enum ModeAction: Equatable, Sendable {
         case ("arrange", "move-right"): return .moveSlot(.right)
         case ("arrange", "move-up"): return .moveSlot(.up)
         case ("arrange", "move-down"): return .moveSlot(.down)
+        case ("arrange", "flip"): return .flipOrientation
         case ("arrange", let id) where !id.isEmpty && !id.hasPrefix("-"): return .applyLayout(id)
         default: return nil
         }
@@ -1225,6 +1247,22 @@ final class WindowModeController {
             }
         case .moveSlot(let direction):
             return await moveFocusedSlot(direction, workspace: workspace)
+        case .flipOrientation:
+            switch mode {
+            case .native: return nativeHasNoLayouts()
+            case .onDemand:
+                // Stored as the workspace's layout, the same place Next and Previous layout store it. A
+                // workspace that follows the screen flips from what it shows on this display.
+                let bounds = await readWorkspace(workspace)?.bounds
+                let current = preferredLayout(workspace, bounds: bounds)
+                guard let other = LayoutSpec.counterpart(current.id) else {
+                    return Outcome(ok: false, message: L.noOtherDirection(current.title), symbol: current.symbol)
+                }
+                return await arrange(workspace, layoutId: other)
+            case .automatic:
+                guard let state = await engine?.workspace(workspace) else { return missing(workspace) }
+                return await setTiling(workspace, LayoutSpec.flipped(state.rootLayout), from: state.rootLayout)
+            }
         }
     }
 
@@ -1270,6 +1308,9 @@ final class WindowModeController {
     }
 
     static var needsBuiltIn: String { tr("Window behaviour needs built-in tiling.", "窗口行为需要内置平铺。") }
+
+    /// A workspace's root layout as the engine has it now.
+    func rootLayout(_ workspace: String) async -> String? { await engine?.workspace(workspace)?.rootLayout }
 
     /// The focused window's state for the per-window action. No engine means no window to describe.
     func focusedWindowState() async -> FocusedWindowInfo {

@@ -754,6 +754,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
 
     private func modesChanged() {
         model.modeRevision += 1
+        Task { await model.refreshFocusedWindowState() }
         updateFocusMode()
         updateStageManager()
         scheduleRender()
@@ -805,7 +806,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
         case .setMode, .cycleMode, .toggleAutomaticOnDemand:
             guard let workspace else { return nil }
             return { [weak self] in self?.model.setOverrideLive(previous, workspace) }
-        case .applyLayout, .nextLayout, .previousLayout, .moveSlot:
+        case .applyLayout, .nextLayout, .previousLayout, .moveSlot, .flipOrientation:
             // Only an action that recorded a step can be undone; otherwise Undo would revert an earlier one.
             guard let workspace, outcome.recordedUndo else { return nil }
             return { [weak self] in self?.silently(.undoLayout, workspace: workspace) }
@@ -968,7 +969,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
     private func handle(_ click: StripClick) {
         switch click {
         case .select(let name): perform(.select(name))
-        case .togglePanel(let focus): panel.toggle(relativeTo: item.button, focus: focus)
+        case .togglePanel: panel.toggle(relativeTo: item.button)
         }
     }
 
@@ -1050,10 +1051,8 @@ final class MenuController: NSObject, NSApplicationDelegate {
             setNextEngine(selected)
             feedback.post(tr("\(selected.title) after a relaunch", "重新启动后使用\(selected.title)"), symbol: "arrow.clockwise",
                           kind: .success, undo: { [weak self] in self?.setNextEngine(previous) })
-        case .setDensity(let density):
-            model.setDensity(density)
-        case .setWidth(let width):
-            model.setWidth(width)
+        case .windowMode(.flipOrientation, _) where !model.integrated:
+            flipWithAeroSpace()
         case .windowMode(let action, let workspace):
             runModeAction(action, workspace: workspace)
         case .setDefaultMode(let mode):
@@ -1065,8 +1064,22 @@ final class MenuController: NSObject, NSApplicationDelegate {
         case .editRule(let draft):
             model.ruleDraft = draft
             mainWindow.show(action)
-        case .showPanel(let focus):
-            panel.show(relativeTo: item.button, focus: focus)
+        case .showPanel:
+            panel.show(relativeTo: item.button)
+        }
+    }
+
+    /// The separate AeroSpace app has no root layout API, so ⇆ does what ⌥\\ does there: flips the focused
+    /// window's container with `layout horizontal vertical`.
+    private func flipWithAeroSpace() {
+        command(["layout", "horizontal", "vertical"]) { [weak self] result in
+            guard let self else { return }
+            if result == nil {
+                self.feedback.post(tr("Couldn't change the direction", "无法切换方向"), kind: .warning)
+            } else {
+                self.feedback.post(ModeAction.flipOrientation.title, symbol: ModeAction.flipOrientation.symbol, kind: .success)
+            }
+            self.refresh()
         }
     }
 

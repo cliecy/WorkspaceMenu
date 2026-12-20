@@ -199,13 +199,19 @@ private func testModelEdits() async throws {
     }
 
     // Preferences persist and default sensibly.
-    checkFoundation(model.width == 340 && !model.showEmpty && model.showModeTag && model.numberClick == .switchWorkspace
-                    && model.onboarded, "Preference defaults")
+    checkFoundation(!model.showEmpty && !model.currentOnly && model.onboarded, "Preference defaults")
     model.setShowEmpty(true)
-    model.setNumberClick(.openPanel)
-    model.width = 460
-    checkFoundation(defaults.bool(forKey: AppModel.showEmptyKey) && defaults.string(forKey: AppModel.numberClickKey) == "openPanel"
-                    && defaults.integer(forKey: AppModel.widthKey) == 460, "Preferences are stored")
+    model.setCurrentOnly(true)
+    checkFoundation(defaults.bool(forKey: AppModel.showEmptyKey) && defaults.bool(forKey: AppModel.currentOnlyKey),
+                    "Preferences are stored")
+    // The removed menu bar preferences are ignored, not migrated.
+    let oldSuite = "FoundationTests.old.\(UUID().uuidString)"
+    let old = UserDefaults(suiteName: oldSuite)!
+    defer { old.removePersistentDomain(forName: oldSuite) }
+    for (key, value) in [("density", "current" as Any), ("width", 640), ("workspaceMenu.strip.showModeTag", false),
+                         ("workspaceMenu.strip.numberClick", "openPanel")] { old.set(value, forKey: key) }
+    let oldModel = AppModel(config: ConfigService(), health: HealthModel(), feedback: FeedbackCenter(), defaults: old)
+    checkFoundation(!oldModel.currentOnly && !oldModel.showEmpty, "Old density, width, tag and click preferences are ignored")
 
     // Displays in physical order; a pin to an unplugged display adds a not-connected entry.
     var displays = model.displays

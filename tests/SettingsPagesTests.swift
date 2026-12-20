@@ -168,7 +168,6 @@ private func testDisplayHelpers() {
     checkPages(DisplaysPage.effectiveDisplay(["secondary"], displays: displays)?.id == "cg:2", "Secondary is not the main display")
     checkPages(DisplaysPage.effectiveDisplay(["main"], displays: displays)?.id == "cg:1", "Main display")
     checkPages(DisplaysPage.effectiveDisplay(["LG"], displays: displays) == nil, "Nothing connected matches")
-    checkPages(MenuBarPage.notchSpace([]) == nil, "No screens, no notch")
 }
 
 @MainActor
