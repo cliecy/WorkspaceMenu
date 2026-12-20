@@ -154,8 +154,42 @@ func testLayoutDirection() async {
                    "A changed default keeps the workspace's choice")
     _ = await modes.trigger(.applyLayout("maximize"), workspace: "2")
     outcome = await modes.trigger(.flipOrientation, workspace: "2")
-    checkDirection(!outcome.ok && outcome.message == L.noOtherDirection(LayoutSpec.builtIn.first { $0.id == "maximize" }!.title),
-                   "Maximize all has no direction")
+    checkDirection(!outcome.ok && outcome.message.isEmpty, "Maximize all has no direction: nothing to say")
+
+    // ⌥\ reaches the host as `arrange flip` (LayoutCommand's bridge). On a layout without a direction it does
+    // what the dimmed ⇆ does: nothing. No arrangement, no stored value, no undo step, no message.
+    let custom = try! modes.saveColumnLayout(name: "Wide middle", ratios: [1, 2, 1])
+    checkDirection(modes.layout(custom) != nil, "A custom layout to test with")
+    var announced: [WindowModeController.Outcome] = []
+    let announce = modes.announce
+    modes.announce = { announced.append($0) }
+    engine.spaces["5"] = EngineWorkspace(name: "5", bounds: bounds, gapX: 0, gapY: 0, windows: five, rootLayout: "h_tiles")
+    _ = await modes.trigger(.setMode(.onDemand), workspace: "5")
+    for id in ["maximize", "cascade", custom] {
+        _ = await modes.trigger(.applyLayout(id), workspace: "5")
+        let stored = modes.settings.workspaces["5"]
+        let frames = engine.spaces["5"]!.windows.map(\.frame)
+        let applied = engine.applied.count
+        let undoable = modes.canUndo("5")
+        announced = []
+        let result = await modes.handle(command: "arrange", action: "flip", workspace: "5")
+        checkDirection(!result.ok && result.message.isEmpty && announced.isEmpty, "\(id): ⌥\\ shows nothing")
+        checkDirection(modes.settings.workspaces["5"] == stored, "\(id): ⌥\\ stores nothing")
+        checkDirection(engine.applied.count == applied && engine.spaces["5"]!.windows.map(\.frame) == frames,
+                       "\(id): ⌥\\ moves no window")
+        checkDirection(modes.canUndo("5") == undoable, "\(id): ⌥\\ adds no undo step")
+    }
+    // Layouts with a direction still flip through the same bridge, and Auto-tile still flips the root.
+    _ = await modes.trigger(.applyLayout("columns"), workspace: "5")
+    var flipped = await modes.handle(command: "arrange", action: "flip", workspace: "5")
+    checkDirection(flipped.ok && modes.settings.workspaces["5"]?.layout == "rows", "Columns still flips to Rows")
+    _ = await modes.trigger(.applyLayout("grid"), workspace: "5")
+    flipped = await modes.handle(command: "arrange", action: "flip", workspace: "5")
+    checkDirection(flipped.ok && modes.settings.workspaces["5"]?.layoutStacked != nil, "Grid still flips")
+    _ = await modes.trigger(.setMode(.automatic), workspace: "5")
+    flipped = await modes.handle(command: "arrange", action: "flip", workspace: "5")
+    checkDirection(flipped.ok && engine.spaces["5"]?.rootLayout == "v_tiles", "Auto-tile still flips the root")
+    modes.announce = announce
     // A workspace that follows the screen still flips Main and stack ⇄ Main on top by id.
     _ = await modes.trigger(.setMode(.onDemand), workspace: "3")
     modes.setDefaultLayout(LayoutSpec.followScreen)
