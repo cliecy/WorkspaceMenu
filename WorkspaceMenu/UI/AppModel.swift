@@ -595,7 +595,7 @@ final class AppModel: ObservableObject {
         let previous = modes.settings.workspaces[workspace]?.layout
         modes.setPreferredLayout(id, for: workspace)
         let title = id.flatMap { modes.layout($0)?.title }
-            ?? L.defaultLayoutChip(modes.layout(modes.settings.defaultLayout)?.title ?? modes.settings.defaultLayout)
+            ?? L.defaultLayoutChip(modes.defaultLayoutTitle)
         feedback.post(L.layoutChosen(workspace, title), symbol: "rectangle.3.group", kind: .success,
                       undo: { [weak self] in self?.modes?.setPreferredLayout(previous, for: workspace) })
     }
@@ -613,9 +613,15 @@ final class AppModel: ObservableObject {
     func setDefaultLayout(_ id: String) {
         guard let modes else { return needsBuiltIn() }
         let previous = modes.settings.defaultLayout
-        guard previous != id, let layout = modes.layout(id) else { return }
+        guard previous != id else { return }
+        let title: String, symbol: String
+        if id == LayoutSpec.followScreen {
+            (title, symbol) = (LayoutSpec.followScreenShortTitle, "rectangle.landscape.rotate")
+        } else if let layout = modes.layout(id) {
+            (title, symbol) = (layout.title, layout.symbol)
+        } else { return }
         modes.setDefaultLayout(id)
-        feedback.post(L.defaultLayoutChanged(layout.title), symbol: layout.symbol, kind: .success,
+        feedback.post(L.defaultLayoutChanged(title), symbol: symbol, kind: .success,
                       undo: { [weak self] in self?.modes?.setDefaultLayout(previous) })
     }
 

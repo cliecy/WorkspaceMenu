@@ -130,7 +130,7 @@ In **Settings → Window behaviour**, choose **Manual → Arrange by layout → 
 | Behaviour | Tag | What happens |
 | --- | --- | --- |
 | **Manual** | `Manual` | Ordinary macOS windows. Nothing is arranged for you, while workspaces, display pins, and shortcuts keep working. |
-| **Arrange by layout** | `By layout` | Windows float freely and can snap to your workspace's **Layout** (*Columns*, *Rows*, *Grid*, *Main and stack*, *Centered main*, *Maximize all*, *Cascade*, or your own) — automatically when new windows open (**Auto-snap new windows**), when dragging to screen edges or holding `⌥` (**Snap windows while dragging**), or on demand via shortcuts. **Undo (`⌘Z`)** restores up to 20 steps. |
+| **Arrange by layout** | `By layout` | Windows float freely and can snap to your workspace's **Layout** (*Columns*, *Rows*, *Grid*, *Main and stack*, *Main on top*, *Centered main*, *Maximize all*, *Cascade*, or your own) — automatically when new windows open (**Auto-snap new windows**), when dragging to screen edges or holding `⌥` (**Snap windows while dragging**), or on demand via shortcuts. **Undo (`⌘Z`)** restores up to 20 steps. |
 | **Auto-tile** | `Auto` | New windows fill the screen side by side automatically and reflow when windows open, close, or move. Choose from four **Shapes** (*Side by side*, *Stacked*, *Focus, side by side*, *Focus, stacked*) or *Config default*. |
 
 Release over the highlighted slot on the display where you started dragging. Moving away from the target or releasing on another display cancels the snap. To snap on the other display, start a new drag there. If a workspace is hidden, switch back to it to undo. The undo step stays available. If all its windows have closed, undo leaves the current layout choice intact.

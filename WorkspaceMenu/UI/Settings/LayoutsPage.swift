@@ -208,7 +208,7 @@ private struct CustomLayoutRow: View {
 
     var body: some View {
         let usage = model.modes?.usage(of: layout.id) ?? []
-        let fallback = model.modes.flatMap { $0.layout($0.settings.defaultLayout)?.title } ?? LayoutSpec.builtIn[0].title
+        let fallback = model.modes?.defaultLayoutTitle ?? LayoutSpec.followScreenShortTitle
         HStack(spacing: DS.Space.m) {
             LayoutThumb(kind: .spec(layout), enabled: true) {}
                 .allowsHitTesting(false)

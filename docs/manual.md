@@ -186,9 +186,12 @@ Enable globally under **Settings → Window behaviour → Auto-snap new windows 
 | **Rows** | `rows` | Equal-height horizontal bands stacked top to bottom |
 | **Grid** | `grid` | Balanced 2D grid (`2×1`, `2×2`, `3×2`, …) |
 | **Main and stack** | `main-left` | Focused window gets 60% on the left; other windows stack on the right 40% |
+| **Main on top** | `main-top` | Focused window gets the top 60%; other windows sit side by side in the bottom 40% |
 | **Centered main** | `centered` | Focused window gets center 50%; remaining windows flank left 25% and right 25% |
 | **Maximize all** | `maximize` | Every window fills the workspace inside outer gaps |
 | **Cascade** | `cascade` | 70%×70% windows stepped diagonally by `32 pt` |
+
+The factory default layout, **Follow screen**, uses *Main and stack* on landscape displays and *Main on top* on portrait displays. It applies to workspaces that haven't picked a layout of their own, and follows a workspace when it moves to a display of the other shape. Choose a fixed default in **Settings → Window behaviour** instead if you prefer.
 
 > **Why windows stay stable when re-applying a layout:** WorkspaceMenu assigns windows to slots using minimum-movement matching (Hungarian algorithm) rather than arbitrary order, so applying the same layout twice keeps every window in place. Note that some macOS apps enforce minimum widths (for example, Finder refuses to shrink below ~580 pt); with many windows, macOS may constrain those apps slightly wider than their nominal slot.
 

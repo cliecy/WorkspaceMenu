@@ -71,7 +71,8 @@ struct WorkspacePreference: Codable, Equatable, Sendable {
 
 struct WindowModeSettings: Codable, Equatable, Sendable {
     var defaultMode: WindowMode = .automatic
-    var defaultLayout: String = LayoutSpec.builtIn[0].id
+    /// A layout id, or `LayoutSpec.followScreen` (the factory default) to follow each workspace's display shape.
+    var defaultLayout: String = LayoutSpec.followScreen
     var workspaces: [String: WorkspacePreference] = [:]
     /// Moom-style edge / slot snap while dragging windows in Arrange by layout workspaces.
     var dragSnap: Bool = true
@@ -79,6 +80,22 @@ struct WindowModeSettings: Codable, Equatable, Sendable {
     var autoSnap: Bool = true
 
     static let key = "workspaceMenu.windowModes"
+    /// Settings before version 2 always stored the factory default layout "columns", chosen or not.
+    static let version = 2
+    /// The factory default layout before `LayoutSpec.followScreen`
+    static let legacyFactoryLayout = "columns"
+
+    private enum CodingKeys: String, CodingKey { case defaultMode, defaultLayout, workspaces, dragSnap, autoSnap, version }
+
+    func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(defaultMode, forKey: .defaultMode)
+        try values.encode(defaultLayout, forKey: .defaultLayout)
+        try values.encode(workspaces, forKey: .workspaces)
+        try values.encode(dragSnap, forKey: .dragSnap)
+        try values.encode(autoSnap, forKey: .autoSnap)
+        try values.encode(Self.version, forKey: .version)
+    }
 
     init() {}
 
@@ -86,7 +103,15 @@ struct WindowModeSettings: Codable, Equatable, Sendable {
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         defaultMode = (try? values.decodeIfPresent(WindowMode.self, forKey: .defaultMode)) ?? .automatic
-        defaultLayout = (try? values.decodeIfPresent(String.self, forKey: .defaultLayout)) ?? LayoutSpec.builtIn[0].id
+        let storedLayout = try? values.decodeIfPresent(String.self, forKey: .defaultLayout)
+        let version = (try? values.decodeIfPresent(Int.self, forKey: .version)) ?? 1
+        // Version 1 wrote "columns" whether or not it was chosen, so it counts as the factory default. Any other
+        // stored layout was picked in Settings and is kept.
+        if let storedLayout, version >= 2 || storedLayout != Self.legacyFactoryLayout {
+            defaultLayout = storedLayout
+        } else {
+            defaultLayout = LayoutSpec.followScreen
+        }
         dragSnap = (try? values.decodeIfPresent(Bool.self, forKey: .dragSnap)) ?? true
         autoSnap = (try? values.decodeIfPresent(Bool.self, forKey: .autoSnap)) ?? true
         let stored = (try? values.decodeIfPresent([String: LenientPreference].self, forKey: .workspaces)) ?? [:]
@@ -135,7 +160,7 @@ struct WindowModeSettings: Codable, Equatable, Sendable {
 /// A layout is a set of slots in unit coordinates, top-left origin. Windows beyond the last slot share
 /// the last slot, stacked vertically, so every window always gets a visible frame.
 struct LayoutSpec: Codable, Equatable, Sendable {
-    enum Kind: String, Codable, Sendable { case columns, rows, grid, main, centered, maximize, cascade, custom }
+    enum Kind: String, Codable, Sendable { case columns, rows, grid, main, mainTop, centered, maximize, cascade, custom }
 
     var id: String
     var name: String
@@ -151,6 +176,7 @@ struct LayoutSpec: Codable, Equatable, Sendable {
         case "rows": return tr("Rows", "等高分行")
         case "grid": return tr("Grid", "网格")
         case "main-left": return tr("Main and stack", "主窗口与堆叠")
+        case "main-top": return tr("Main on top", "主窗口在上")
         case "centered": return tr("Centered main", "居中主窗口")
         case "maximize": return tr("Maximize all", "全部最大化")
         case "cascade": return tr("Cascade", "层叠")
@@ -164,6 +190,7 @@ struct LayoutSpec: Codable, Equatable, Sendable {
         case .rows: return "rectangle.split.1x2"
         case .grid: return "rectangle.split.2x2"
         case .main: return "rectangle.leadinghalf.inset.filled"
+        case .mainTop: return "rectangle.tophalf.inset.filled"
         case .centered: return "rectangle.center.inset.filled"
         case .maximize: return "rectangle.inset.filled"
         case .cascade: return "rectangle.stack"
@@ -176,6 +203,7 @@ struct LayoutSpec: Codable, Equatable, Sendable {
         LayoutSpec(id: "rows", name: "Rows", kind: .rows),
         LayoutSpec(id: "grid", name: "Grid", kind: .grid),
         LayoutSpec(id: "main-left", name: "Main and stack", kind: .main),
+        LayoutSpec(id: "main-top", name: "Main on top", kind: .mainTop),
         LayoutSpec(id: "centered", name: "Centered main", kind: .centered),
         LayoutSpec(id: "maximize", name: "Maximize all", kind: .maximize),
         LayoutSpec(id: "cascade", name: "Cascade", kind: .cascade),
@@ -184,10 +212,45 @@ struct LayoutSpec: Codable, Equatable, Sendable {
     /// Ids that a custom layout cannot use: built-in layouts, tiling layouts and `arrange` keywords.
     static let reserved: Set<String> = Set(
         builtIn.map(\.id) + tiling + ["next", "prev", "previous", "undo", "apply",
-                                      "move-left", "move-right", "move-up", "move-down"])
+                                      "move-left", "move-right", "move-up", "move-down", followScreen])
 
     /// Root container layouts that automatic tiling cycles through.
     static let tiling = ["h_tiles", "v_tiles", "h_accordion", "v_accordion"]
+
+    /// Arrange-by-layout layouts that have a side-by-side and a stacked version. Layouts not listed (grid,
+    /// centered, custom ones) have no other direction.
+    static let directionPairs: [(sideBySide: String, stacked: String)] = [("columns", "rows"), ("main-left", "main-top")]
+
+    /// The layout in the other direction, or nil when it has none.
+    static func counterpart(_ id: String) -> String? {
+        for pair in directionPairs {
+            if pair.sideBySide == id { return pair.stacked }
+            if pair.stacked == id { return pair.sideBySide }
+        }
+        return nil
+    }
+
+    /// Whether an Arrange-by-layout layout is the stacked one of its pair.
+    static func isStackedLayout(_ id: String) -> Bool { directionPairs.contains { $0.stacked == id } }
+
+    /// The default layout value that follows the display: main and stack side by side on a landscape display,
+    /// stacked (its `counterpart`) on a portrait one. Not a layout itself, so it is never a workspace's choice.
+    static let followScreen = "follow-screen"
+    static let followScreenLandscape = "main-left"
+
+    /// What `followScreen` means on a display with these bounds. Square displays count as landscape, like
+    /// `default-root-container-orientation = 'auto'`. Unknown bounds count as landscape.
+    static func followScreenLayout(bounds: CGRect?) -> String {
+        guard let bounds, bounds.height > bounds.width else { return followScreenLandscape }
+        return counterpart(followScreenLandscape) ?? followScreenLandscape
+    }
+
+    /// The short name for chips, such as "Default (Follow screen)".
+    static var followScreenShortTitle: String { tr("Follow screen", "跟随屏幕") }
+
+    static var followScreenTitle: String {
+        tr("Follow screen (main left on landscape, stacked on portrait)", "跟随屏幕（横屏主窗口在左，竖屏上下排）")
+    }
 
     static func tilingTitle(_ layout: String) -> String {
         switch layout {
@@ -310,7 +373,7 @@ enum LayoutMath {
             spec.kind == .rows ? ($0.frame.minY, $0.frame.minX, $0.id) < ($1.frame.minY, $1.frame.minX, $1.id)
                 : ($0.frame.minX, $0.frame.minY, $0.id) < ($1.frame.minX, $1.frame.minY, $1.id)
         }
-        if spec.kind == .main || spec.kind == .centered, let index = ordered.firstIndex(where: \.focused) {
+        if spec.kind == .main || spec.kind == .mainTop || spec.kind == .centered, let index = ordered.firstIndex(where: \.focused) {
             ordered.insert(ordered.remove(at: index), at: 0)
         }
         let targets = spec.kind == .cascade ? cascade(count: ordered.count, bounds)
@@ -318,7 +381,7 @@ enum LayoutMath {
         var result: [UInt64: CGRect] = [:]
         var windows = ordered
         var free = Array(targets.indices)
-        if spec.kind == .main || spec.kind == .centered, let first = windows.first, first.focused {
+        if spec.kind == .main || spec.kind == .mainTop || spec.kind == .centered, let first = windows.first, first.focused {
             result[first.id] = targets[0]
             windows.removeFirst()
             free.removeFirst()
@@ -420,6 +483,11 @@ enum LayoutMath {
             let stack = CGRect(x: 0.6, y: 0, width: 0.4, height: 1)
             return [CGRect(x: 0, y: 0, width: 0.6, height: 1)]
                 + split(stack, weights: Array(repeating: 1, count: n - 1), vertical: true)
+        case .mainTop:
+            if n == 1 { return [full] }
+            let stack = CGRect(x: 0, y: 0.6, width: 1, height: 0.4)
+            return [CGRect(x: 0, y: 0, width: 1, height: 0.6)]
+                + split(stack, weights: Array(repeating: 1, count: n - 1), vertical: false)
         case .centered:
             if n <= 2 { return slots(LayoutSpec(id: "", name: "", kind: .main), count: n) }
             let right = (n - 1 + 1) / 2
@@ -693,6 +761,8 @@ final class WindowModeController {
     /// Returns true while the user is actively drag-snapping a window, so auto-snap stays out of the way.
     var suppressAutoSnap: () -> Bool = { false }
     private var autoSnapWork: [String: DispatchWorkItem] = [:]
+    /// The last display bounds read for each workspace
+    private var knownBounds: [String: CGRect] = [:]
     private var undo: [String: [UndoEntry]] = [:]
     /// Counts every undo step ever recorded, so a caller can tell whether an action added one.
     private var undoSteps = 0
@@ -723,7 +793,7 @@ final class WindowModeController {
     }
 
     func setDefaultLayout(_ id: String) {
-        guard layout(id) != nil else { return }
+        guard id == LayoutSpec.followScreen || layout(id) != nil else { return }
         settings.defaultLayout = id
         commit()
     }
@@ -815,7 +885,7 @@ final class WindowModeController {
             // The final engine session already enforced the workspace tiling policy.
             return true
         case .onDemand:
-            return await arrange(workspace, layoutId: preferredLayout(workspace).id, store: false,
+            return await arrange(workspace, layoutId: nil, store: false,
                                  valid: { valid() && settings.mode(for: workspace) == .onDemand }).ok
         case .native:
             guard let space = await engine.workspace(workspace), valid(),
@@ -892,10 +962,46 @@ final class WindowModeController {
         if layoutErrors.isEmpty { pruneLayouts() } // Keep references while the file is being fixed
     }
 
-    /// The workspace's layout, falling back to the default and then the first built-in layout when a
-    /// custom layout was removed.
-    func preferredLayout(_ workspace: String) -> LayoutSpec {
-        layout(settings.layout(for: workspace)) ?? layout(settings.defaultLayout) ?? LayoutSpec.builtIn[0]
+    /// The workspace's layout, falling back to the default when it has none or its custom layout was removed.
+    /// A default that follows the screen resolves against `bounds`, or the workspace's last known display.
+    func preferredLayout(_ workspace: String, bounds: CGRect? = nil) -> LayoutSpec {
+        if let id = settings.workspaces[workspace]?.layout, let chosen = layout(id) { return chosen }
+        return defaultLayout(bounds: bounds ?? knownBounds[workspace])
+    }
+
+    /// The default layout on a display with these bounds
+    func defaultLayout(bounds: CGRect?) -> LayoutSpec {
+        let id = settings.defaultLayout == LayoutSpec.followScreen
+            ? LayoutSpec.followScreenLayout(bounds: bounds) : settings.defaultLayout
+        return layout(id) ?? layout(LayoutSpec.followScreenLayout(bounds: bounds)) ?? LayoutSpec.builtIn[0]
+    }
+
+    /// The short title of the default layout setting, such as "Main and stack" or "Follow screen".
+    var defaultLayoutTitle: String {
+        settings.defaultLayout == LayoutSpec.followScreen ? LayoutSpec.followScreenShortTitle
+            : layout(settings.defaultLayout)?.title ?? settings.defaultLayout
+    }
+
+    /// True when the workspace has no layout of its own and the default follows the screen, so its layout
+    /// changes with the shape of its display.
+    func followsScreen(_ workspace: String) -> Bool {
+        settings.defaultLayout == LayoutSpec.followScreen
+            && settings.workspaces[workspace]?.layout.flatMap { layout($0) } == nil
+    }
+
+    /// The engine moved the workspace to a display of the other shape (landscape ⇄ portrait). A workspace that
+    /// follows the screen gets the layout for the new shape; one with its own layout keeps it and stays put.
+    func displayShapeChanged(_ workspace: String) {
+        knownBounds[workspace] = nil
+        guard followsScreen(workspace) else { return }
+        scheduleAutoSnap(workspace: workspace)
+    }
+
+    /// Reads the workspace from the engine and remembers its display for `preferredLayout` callers without bounds.
+    private func readWorkspace(_ workspace: String) async -> EngineWorkspace? {
+        let state = await engine?.workspace(workspace)
+        if let state { knownBounds[workspace] = state.bounds }
+        return state
     }
 
     /// Adds or replaces a column layout in layouts.json, keeping other entries.
@@ -1015,7 +1121,9 @@ final class WindowModeController {
     func pruneLayouts() {
         let known = Set(layouts.map(\.id))
         var pruned = settings
-        if !known.contains(pruned.defaultLayout) { pruned.defaultLayout = LayoutSpec.builtIn[0].id }
+        if pruned.defaultLayout != LayoutSpec.followScreen, !known.contains(pruned.defaultLayout) {
+            pruned.defaultLayout = LayoutSpec.followScreen
+        }
         for name in pruned.workspaces.keys {
             if let id = pruned.workspaces[name]?.layout, !known.contains(id) { pruned.update(name) { $0.layout = nil } }
         }
@@ -1097,7 +1205,8 @@ final class WindowModeController {
             case .automatic: return await cycleTiling(workspace, step: step)
             case .onDemand:
                 let ids = layouts.map(\.id)
-                let current = ids.firstIndex(of: preferredLayout(workspace).id) ?? (step > 0 ? -1 : 0)
+                let bounds = await readWorkspace(workspace)?.bounds
+                let current = ids.firstIndex(of: preferredLayout(workspace, bounds: bounds).id) ?? (step > 0 ? -1 : 0)
                 let id = ids[((current + step) % ids.count + ids.count) % ids.count]
                 return await arrange(workspace, layoutId: id)
             }
@@ -1112,7 +1221,7 @@ final class WindowModeController {
                                symbol: WindowMode.automatic.symbol)
             case .onDemand:
                 // A named layout is an explicit pick and is stored; "Arrange now" keeps the stored choice.
-                return await arrange(workspace, layoutId: id ?? preferredLayout(workspace).id, store: id != nil)
+                return await arrange(workspace, layoutId: id, store: id != nil)
             }
         case .moveSlot(let direction):
             return await moveFocusedSlot(direction, workspace: workspace)
@@ -1188,11 +1297,13 @@ final class WindowModeController {
         return Outcome(ok: true, message: LayoutSpec.tilingTitle(layout), symbol: WindowMode.automatic.symbol)
     }
 
-    private func arrange(_ workspace: String, layoutId: String, store: Bool = true, valid: () -> Bool = { true }) async -> Outcome {
-        guard let spec = layout(layoutId) else {
+    /// A nil layoutId arranges with the workspace's preferred layout for the display it is on now.
+    private func arrange(_ workspace: String, layoutId: String?, store: Bool = true, valid: () -> Bool = { true }) async -> Outcome {
+        if let layoutId, layout(layoutId) == nil {
             return Outcome(ok: false, message: tr("Unknown layout \(layoutId)", "未知布局 \(layoutId)"), symbol: "questionmark")
         }
-        guard let state = await engine?.workspace(workspace) else { return missing(workspace) }
+        guard let state = await readWorkspace(workspace) else { return missing(workspace) }
+        let spec = layoutId.flatMap { layout($0) } ?? preferredLayout(workspace, bounds: state.bounds)
         guard !state.windows.isEmpty else {
             return Outcome(ok: false, message: tr("No windows to arrange", "没有可排列的窗口"), symbol: spec.symbol)
         }
@@ -1234,11 +1345,11 @@ final class WindowModeController {
                 : Outcome(ok: false, message: tr("Auto-tile already moves windows directly.", "自动平铺下已可直接移动窗口。"),
                           symbol: WindowMode.automatic.symbol)
         }
-        guard let state = await engine?.workspace(workspace) else { return missing(workspace) }
+        guard let state = await readWorkspace(workspace) else { return missing(workspace) }
         guard !state.windows.isEmpty else {
             return Outcome(ok: false, message: tr("No windows to arrange", "没有可排列的窗口"), symbol: "rectangle.3.group")
         }
-        let spec = preferredLayout(workspace)
+        let spec = preferredLayout(workspace, bounds: state.bounds)
         guard let result = SnapMath.moveSlot(
             direction: direction,
             windows: state.windows,
