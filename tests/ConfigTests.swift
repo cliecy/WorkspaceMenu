@@ -775,6 +775,13 @@ func testHealthChecks() {
     check(companionMouse.status == .warn && companionMouse.fix == .openAccessibility,
           "Companion mode with mouse buttons on flags missing Accessibility")
 
+    var customAllPass = context
+    customAllPass.mouseSideButtons = .custom
+    customAllPass.mouseBindings = .off
+    customAllPass.mouseButtonsActive = false // The listener is off when no button needs it.
+    check(HealthModel.mouseCheck(customAllPass).status == .idle,
+          "Custom with every button on its normal click is idle, not a listener stuck starting")
+
     context.accessibility = false
     context.engine = .problem("AeroSpace isn't running.")
     context.config = .broken(file, "Line 12: Invalid value")

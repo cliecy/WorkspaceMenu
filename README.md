@@ -166,9 +166,9 @@ Pin workspaces to specific displays in the **Inspector**, by dragging tiles on t
 - **Workspace and panel shortcuts** work with either engine. Record a key for an unbound action or fill free number keys. Existing config bindings take priority.
 - **Window shortcuts** adapt to the active workspace. For example, `⌥/` and `⌥\` cycle layouts in **Arrange by layout**. WorkspaceMenu adds `⌃⌥M` to switch behaviours, `⌃⌥\` to arrange and `⌃⌥Z` to undo only when those actions lack config bindings. Check `⌘/` for your keys and the [manual](docs/manual.md#2-three-window-behaviours--mode-aware-shortcuts) for the full table.
 
-Mouse switching is **off on a new install**. Upgrades keep your setting. Under **Settings → Shortcuts → Mouse side buttons**, choose **Switch workspaces** for Back and Forward or **Forward only** to keep Back in your browser. Grant Accessibility to WorkspaceMenu, even with a separate AeroSpace app. No Karabiner or helper script is required.
+Mouse switching is **off on a new install**. Upgrades keep your setting. Under **Settings → Shortcuts → Mouse buttons**, choose **Switch workspaces** for Back and Forward or **Forward only** to keep Back in your browser. To pick each button yourself, use the **Back button**, **Forward button** and **Middle button** menus (or choose **Custom**): each runs Previous or Next workspace, opens the panel, runs any window behaviour or layout action, or keeps its normal click. Grant Accessibility to WorkspaceMenu, even with a separate AeroSpace app. No Karabiner or helper script is required.
 
-Side buttons cycle only occupied numbered desktop workspaces on the pointer’s display, including after upgrading. With fewer than two such workspaces, while paused or offline, or while holding `⌘`, clicks pass through to the app. Middle click is unchanged.
+Side buttons cycle only occupied numbered desktop workspaces on the pointer’s display, including after upgrading. With fewer than two such workspaces, while paused or offline, or while holding `⌘`, clicks pass through to the app. The middle button keeps its normal click unless you give it an action.
 
 See the [example config and legacy scripts](examples/README.md).
 

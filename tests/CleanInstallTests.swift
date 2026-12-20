@@ -136,7 +136,7 @@ private func testMouseRouting() async {
     var cycle = WorkspaceCycle()
     let mouse = MouseButtonsController()
     // Drive the callback directly without installing a system tap.
-    mouse.sync(mode: .workspaces, canIntercept: true, axTrusted: false)
+    mouse.sync(bindings: .workspaces, canIntercept: true, axTrusted: false)
     mouse.resolveTarget = { action, point in
         cycle.mouseTarget(action, location: point, frames: frames, spaces: spaces, now: 1)
     }
@@ -154,4 +154,22 @@ private func testMouseRouting() async {
     precondition(mouse.handle(type: .otherMouseUp, event: event) == nil)
     await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } }
     precondition(selected == [.workspace("3")])
+
+    // Custom: the middle button runs a shortcut action anywhere, and its release is swallowed too.
+    var shortcuts: [String] = []
+    mouse.onShortcut = { shortcuts.append($0) }
+    mouse.sync(bindings: MouseButtonBindings(back: .nextWorkspace, middle: .shortcut("panel")),
+               canIntercept: true, axTrusted: false)
+    let middle = CGEvent(mouseEventSource: nil, mouseType: .otherMouseDown, mouseCursorPosition: .zero, mouseButton: .center)!
+    middle.flags = [] // Synthetic events copy the live modifier state.
+    middle.setIntegerValueField(.mouseEventButtonNumber, value: MouseSideButtons.middleButton)
+    precondition(mouse.handle(type: .otherMouseDown, event: middle) == nil)
+    precondition(mouse.handle(type: .otherMouseUp, event: middle) == nil)
+    // Forward now keeps its normal click; Back steps forward through the workspaces.
+    event.location = CGPoint(x: -5, y: -40)
+    precondition(mouse.handle(type: .otherMouseDown, event: event) != nil)
+    event.setIntegerValueField(.mouseEventButtonNumber, value: MouseSideButtons.backButton)
+    precondition(mouse.handle(type: .otherMouseDown, event: event) == nil)
+    await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } }
+    precondition(shortcuts == ["panel"] && selected.count == 2)
 }

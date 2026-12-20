@@ -10,7 +10,7 @@ struct ShortcutsPage: View, SettingsPageInfo {
     static var symbol: String { Page.shortcuts.symbol }
     static var searchKeywords: [String] {
         ["fullscreen", "全屏", "shortcut", "hotkey", "key", "keyboard", "binding", "record",
-         "mouse", "side button", "快捷键", "按键", "键盘", "绑定", "录制", "鼠标",
+         "mouse", "side button", "middle button", "中键", "侧键", "快捷键", "按键", "键盘", "绑定", "录制", "鼠标",
          "侧键", "workspace", "工作区"]
     }
 
@@ -117,32 +117,69 @@ struct ShortcutsPage: View, SettingsPageInfo {
         .id(action.key)
     }
 
-    // MARK: Mouse side buttons
+    // MARK: Mouse buttons
 
     private var mouseSideButtonsCard: some View {
-        DSCard(header: tr("Mouse side buttons", "鼠标侧键"), badge: .app) {
+        DSCard(header: tr("Mouse buttons", "鼠标按键"), badge: .app) {
             VStack(alignment: .leading, spacing: DS.Space.m) {
                 DSSegmented(
                     selection: Binding(get: { model.mouseSideButtons }, set: { model.setMouseSideButtons($0) }),
                     options: MouseSideButtonsMode.allCases.map { ($0, $0.title, $0.symbol) }
                 )
-                .frame(maxWidth: 440)
-                Text(tr("With fewer than two occupied numbered workspaces on this display, clicks go to your app.",
-                          "当前屏幕上有窗口的数字工作区不足两个时，侧键仍交给应用处理。")).dsCaption()
+                .frame(maxWidth: 520)
                 Text(model.mouseSideButtons.summary).dsCaption().fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: DS.Space.xs) {
+                    ForEach(MouseButton.allCases, id: \.self) { button in
+                        mouseButtonRow(button)
+                    }
+                }
+                Text(tr("Previous and Next switch workspaces on the display under the pointer. With fewer than two occupied numbered workspaces there, the click goes to your app.",
+                        "上一个/下一个工作区作用于指针所在屏幕；该屏幕上有窗口的数字工作区不足两个时，点击仍交给应用处理。"))
+                    .dsCaption().fixedSize(horizontal: false, vertical: true)
                 Text(tr("Built-in — works with any 5-button mouse with no third-party tools or helper scripts.",
                         "内置支持 — 任意带侧键鼠标即插即用，无需安装第三方软件或外部脚本。"))
                     .dsCaption().fixedSize(horizontal: false, vertical: true)
                 if model.mouseSideButtons != .off && !model.axTrusted {
                     DSBanner(
                         status: .warn,
-                        title: tr("Allow Accessibility so WorkspaceMenu can listen for mouse side buttons.",
-                                  "请先授予辅助功能权限，WorkspaceMenu 才能监听鼠标侧键。"),
+                        title: tr("Allow Accessibility so WorkspaceMenu can listen for mouse buttons.",
+                                  "请先授予辅助功能权限，WorkspaceMenu 才能监听鼠标按键。"),
                         primary: (L.openAccessibilitySettings, { model.perform(.openAccessibilitySettings) })
                     )
                 }
             }
         }
+    }
+
+    /// One button and a menu of what it does. Picking anything here switches to Custom unless it equals a preset.
+    private func mouseButtonRow(_ button: MouseButton) -> some View {
+        let current = model.mouseBindings[button]
+        let choices = MouseButtonAction.choices(integrated: model.integrated)
+        return HStack(spacing: DS.Space.l) {
+            Text(button.title).dsBody().frame(minHeight: 22)
+            Spacer(minLength: DS.Space.m)
+            Menu {
+                ForEach(choices, id: \.self) { action in
+                    if action == .shortcut("panel") || (action == choices.dropFirst(4).first) { Divider() }
+                    Button {
+                        model.setMouseButton(button, action)
+                    } label: {
+                        if action == current { Image(systemName: "checkmark") }
+                        Text(action.title)
+                    }
+                }
+            } label: {
+                Text(current.title).lineLimit(1).truncationMode(.tail)
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .padding(.horizontal, DS.Space.m)
+            .frame(height: DS.Height.button)
+            .background(RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous).fill(DS.card))
+            .dsHairline(radius: DS.Radius.control, color: DS.input)
+            .accessibilityLabel(L.settingNow(button.title, current.title))
+        }
+        .frame(minHeight: DS.Height.row)
     }
 
     // MARK: Conflict banner & mode adaptation

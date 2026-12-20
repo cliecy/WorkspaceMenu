@@ -104,12 +104,12 @@ struct GuidePage: View, SettingsPageInfo {
                 }
                 DSDivider()
                 checklistRow(
-                    status: model.mouseSideButtons == .off ? .idle : (model.mouseButtonsActive ? .ok : .info),
-                    title: tr("Built-in mouse side buttons", "内置鼠标侧键切换"),
+                    status: model.activeMouseBindings.allPassThrough ? .idle : (model.mouseButtonsActive ? .ok : .info),
+                    title: tr("Built-in mouse buttons", "内置鼠标按键"),
                     detail: model.mouseSideButtons == .off
                         ? tr("Off — side buttons stay normal Back / Forward.", "已关闭 — 鼠标侧键保持默认前进/后退。")
-                        : tr("\(model.mouseSideButtons.title) — works with any 5-button mouse, zero third-party tools needed (hold ⌘ to pass through).",
-                             "\(model.mouseSideButtons.title) — 任意带侧键鼠标开箱即用，无需第三方工具（按住 ⌘ 透传给应用）。"),
+                        : tr("\(model.activeMouseBindings.summary) — works with any 5-button mouse, zero third-party tools needed (hold ⌘ to pass through).",
+                             "\(model.activeMouseBindings.summary) — 任意带侧键鼠标开箱即用，无需第三方工具（按住 ⌘ 透传给应用）。"),
                     button: model.mouseSideButtons == .off
                         ? (tr("Enable switching", "开启切换"), { model.setMouseSideButtons(.workspaces) })
                         : (Page.shortcuts.title, { model.perform(.showWindow(.shortcuts)) })
@@ -346,7 +346,8 @@ struct GuidePage: View, SettingsPageInfo {
         let sections = Self.cheatsheetSections(
             appShortcuts: model.hotkeys.shortcuts,
             configBindings: model.config.config.bindings,
-            mouseSideButtons: model.mouseSideButtons
+            mouseSideButtons: model.mouseSideButtons,
+            mouseBindings: model.activeMouseBindings
         )
         return DSCard(header: tr("Your live shortcut cheatsheet", "你的快捷键速查表")) {
             DSButton(tr("Customize…", "自定义…"), kind: .plain) { model.perform(.showWindow(.shortcuts)) }
@@ -393,7 +394,8 @@ struct GuidePage: View, SettingsPageInfo {
     static func cheatsheetSections(
         appShortcuts: [String: Shortcut],
         configBindings: [String: [String]],
-        mouseSideButtons: MouseSideButtonsMode = .workspaces
+        mouseSideButtons: MouseSideButtonsMode = .workspaces,
+        mouseBindings: MouseButtonBindings = .workspaces
     ) -> [CheatsheetSection] {
         func resolved(_ action: ModeAction) -> [String] {
             ConfigActionMap.effectiveKeys(for: action, appShortcuts: appShortcuts, configBindings: configBindings)
@@ -435,6 +437,8 @@ struct GuidePage: View, SettingsPageInfo {
         let mouseLabel: [String] = switch mouseSideButtons {
         case .workspaces: [tr("Back / Forward (hold ⌘ to pass through)", "后退 / 前进（按住 ⌘ 透传）")]
         case .forwardOnly: [tr("Forward button (hold ⌘ to pass through)", "前进键（按住 ⌘ 透传）")]
+        case .custom: MouseButton.allCases.filter { mouseBindings[$0] != .passThrough }
+            .map { tr("\($0.title): \(mouseBindings[$0].title)", "\($0.title)：\(mouseBindings[$0].title)") }
         case .off: [tr("Off", "已关闭")]
         }
 
@@ -459,7 +463,8 @@ struct GuidePage: View, SettingsPageInfo {
                 ),
                 CheatsheetItem(
                     id: "ws-mouse",
-                    label: tr("Mouse side buttons (pointer's display)", "鼠标侧键（切换指针所在屏幕工作区）"),
+                    label: mouseSideButtons == .custom ? tr("Mouse buttons", "鼠标按键")
+                        : tr("Mouse side buttons (pointer's display)", "鼠标侧键（切换指针所在屏幕工作区）"),
                     keys: mouseLabel
                 ),
             ]

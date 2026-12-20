@@ -145,6 +145,8 @@ final class AppModel: ObservableObject {
     static let showModeTagKey = "workspaceMenu.strip.showModeTag"
     static let numberClickKey = "workspaceMenu.strip.numberClick"
     static let mouseSideButtonsKey = "workspaceMenu.mouseSideButtons"
+    /// The Custom choice for each mouse button, kept while a preset is selected.
+    static let mouseButtonsKey = "workspaceMenu.mouseButtons"
 
     @Published var engine = EngineMode.integrated
     /// The engine the next launch uses.
@@ -193,6 +195,14 @@ final class AppModel: ObservableObject {
     @Published var mouseSideButtons: MouseSideButtonsMode {
         didSet { defaults.set(mouseSideButtons.rawValue, forKey: Self.mouseSideButtonsKey) }
     }
+    /// The Custom bindings. What the buttons do right now is `mouseBindings`.
+    @Published var customMouseButtons: MouseButtonBindings {
+        didSet { defaults.set(try? JSONEncoder().encode(customMouseButtons), forKey: Self.mouseButtonsKey) }
+    }
+    /// What the Back, Forward and Middle buttons do now: the preset's buttons, or the Custom ones.
+    var mouseBindings: MouseButtonBindings { MouseButtonBindings.preset(mouseSideButtons) ?? customMouseButtons }
+    /// What the buttons actually do with the current engine. Layout actions need built-in tiling.
+    var activeMouseBindings: MouseButtonBindings { mouseBindings.usable(integrated: integrated) }
     @Published var onboarded: Bool { didSet { defaults.set(onboarded, forKey: EngineMode.onboardedKey) } }
 
     @Published var page: Page = .workspaces(display: nil)
@@ -245,6 +255,8 @@ final class AppModel: ObservableObject {
         numberClick = defaults.string(forKey: Self.numberClickKey).flatMap(NumberClick.init(rawValue:)) ?? .switchWorkspace
         mouseSideButtons = defaults.string(forKey: Self.mouseSideButtonsKey)
             .flatMap(MouseSideButtonsMode.init(rawValue:)) ?? .workspaces
+        customMouseButtons = defaults.data(forKey: Self.mouseButtonsKey)
+            .flatMap { try? JSONDecoder().decode(MouseButtonBindings.self, from: $0) } ?? .workspaces
         // Missing means an install from before the setup card, which needs no setup.
         onboarded = defaults.object(forKey: EngineMode.onboardedKey) as? Bool ?? true
         // Views observe the model only; changes in its services refresh them too.
@@ -1144,7 +1156,23 @@ final class AppModel: ObservableObject {
     }
 
     func setMouseSideButtons(_ value: MouseSideButtonsMode) {
-        setPreference(\.mouseSideButtons, value, L.settingNow(tr("Mouse side buttons", "鼠标侧键"), value.title))
+        setPreference(\.mouseSideButtons, value, L.settingNow(tr("Mouse buttons", "鼠标按键"), value.title))
+    }
+
+    /// Changes what one mouse button does, starting from what the buttons do now. Choices that equal a
+    /// preset select that preset; anything else is Custom. One Undo restores both.
+    func setMouseButton(_ button: MouseButton, _ action: MouseButtonAction) {
+        var bindings = mouseBindings
+        guard bindings[button] != action else { return }
+        bindings[button] = action
+        let previous = (mouseSideButtons, customMouseButtons)
+        if bindings.mode == .custom { customMouseButtons = bindings }
+        mouseSideButtons = bindings.mode
+        feedback.post(L.settingNow(button.title, action.title), symbol: "computermouse", kind: .success,
+                      undo: { [weak self] in
+                          self?.customMouseButtons = previous.1
+                          self?.mouseSideButtons = previous.0
+                      })
     }
 
     /// Changes one stored preference and reports it in one line with Undo (P3).
@@ -1179,7 +1207,8 @@ final class AppModel: ObservableObject {
         return HealthContext(integrated: integrated, accessibility: axTrusted, engine: engineState, config: config.state,
                              configChangedOutside: config.changedOutside, stageManagerWorkspace: stageManagerReason,
                              mouseSideButtons: mouseSideButtons, mouseButtonsActive: mouseButtonsActive,
-                             fullscreenCount: presentedFullscreen.count, autoUpdates: updates.autoCheckUpdates)
+                             fullscreenCount: presentedFullscreen.count, autoUpdates: updates.autoCheckUpdates,
+                             mouseBindings: activeMouseBindings)
     }
 
     /// The action behind a health row's fix. "Load changes" reloads the config, which also rereads the file.

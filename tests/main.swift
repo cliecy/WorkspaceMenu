@@ -391,6 +391,40 @@ private func testMouseSideButtons() {
         check(MouseSideButtons.action(buttonNumber: button, mode: .workspaces, modifiers: [], enabled: true) == nil,
               "Button \(button) is never intercepted")
     }
+
+    // Custom bindings: each of Back, Forward and Middle runs its own action; left, right and extra buttons never.
+    let custom = MouseButtonBindings(back: .shortcut("undo"), forward: .previousWorkspace, middle: .shortcut("panel"))
+    check(MouseSideButtons.action(buttonNumber: 3, bindings: custom, modifiers: [], enabled: true) == .shortcut("undo")
+          && MouseSideButtons.action(buttonNumber: 4, bindings: custom, modifiers: [], enabled: true) == .previousWorkspace
+          && MouseSideButtons.action(buttonNumber: 2, bindings: custom, modifiers: [], enabled: true) == .shortcut("panel"),
+          "Custom bindings route each button")
+    check([0, 1, 5].allSatisfy { MouseSideButtons.action(buttonNumber: $0, bindings: custom, modifiers: [], enabled: true) == nil }
+          && MouseSideButtons.action(buttonNumber: 2, bindings: custom, modifiers: .maskCommand, enabled: true) == nil
+          && MouseSideButtons.action(buttonNumber: 2, bindings: custom, modifiers: [], enabled: false) == nil,
+          "Custom bindings keep the ⌘ and paused pass-through")
+
+    // Presets and bindings agree, and the stored form round-trips.
+    check(MouseSideButtonsMode.allCases.allSatisfy { MouseButtonBindings.preset($0).map { $0.mode } ?? .custom == $0 },
+          "Each preset is recognised from its bindings")
+    check(custom.mode == .custom && MouseButtonBindings.off.allPassThrough && !custom.allPassThrough,
+          "Custom bindings are not a preset")
+    let data = try! JSONEncoder().encode(custom)
+    check((try? JSONDecoder().decode(MouseButtonBindings.self, from: data)) == custom, "Bindings round-trip")
+    check((try? JSONDecoder().decode(MouseButtonBindings.self, from: Data(#"{"back":"bogus"}"#.utf8))) == .off,
+          "Unknown or missing buttons keep their normal click")
+    check(MouseButtonAction(rawValue: "key:next") == .shortcut("next") && MouseButtonAction(rawValue: "next") == .nextWorkspace
+          && MouseButtonAction(rawValue: "key:") == nil, "Workspace steps and shortcut keys stay distinct")
+    check(MouseButtonAction.choices(integrated: false).count == 4
+          && MouseButtonAction.choices(integrated: true).contains(.shortcut(ModeAction.undoLayout.key)),
+          "Window behaviour actions need built-in tiling")
+    check((try? JSONDecoder().decode(MouseButtonBindings.self, from: Data(#"{"middle":"key:bogus","back":"key:panel"}"#.utf8)))
+          == MouseButtonBindings(back: .shortcut("panel")),
+          "A stored shortcut key that no longer exists keeps the normal click")
+    let layoutOnly = MouseButtonBindings(back: .shortcut("undo"), middle: .shortcut("panel"))
+    check(layoutOnly.usable(integrated: true) == layoutOnly
+          && layoutOnly.usable(integrated: false) == MouseButtonBindings(middle: .shortcut("panel"))
+          && MouseButtonBindings(back: .shortcut("undo")).usable(integrated: false).allPassThrough,
+          "With a separate AeroSpace, layout actions pass the click to the app instead of swallowing it")
 }
 
 do {

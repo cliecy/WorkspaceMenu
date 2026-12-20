@@ -405,4 +405,18 @@ private func testMoveSlotAndControllerUndo() async {
     let reloadedModel = AppModel(config: ConfigService(), health: HealthModel(), feedback: FeedbackCenter(), defaults: prefDefaults)
     checkSnap(reloadedModel.mouseSideButtons == .forwardOnly, "mouseSideButtons persists in UserDefaults")
     checkSnap(model.feedback.performUndo() && model.mouseSideButtons == .workspaces, "Undo restores previous mouseSideButtons mode")
+
+    // Changing one button starts from what the buttons do now and becomes Custom; matching a preset selects it.
+    model.setMouseButton(.middle, .shortcut("panel"))
+    checkSnap(model.mouseSideButtons == .custom
+              && model.mouseBindings == MouseButtonBindings(back: .previousWorkspace, forward: .nextWorkspace, middle: .shortcut("panel")),
+              "Editing a button switches to Custom")
+    checkSnap(AppModel(config: ConfigService(), health: HealthModel(), feedback: FeedbackCenter(), defaults: prefDefaults).mouseBindings == model.mouseBindings, "Custom buttons persist")
+    model.setMouseButton(.middle, .passThrough)
+    checkSnap(model.mouseSideButtons == .workspaces, "Choices equal to a preset select it")
+    checkSnap(model.feedback.performUndo() && model.mouseSideButtons == .custom
+              && model.mouseBindings.middle == .shortcut("panel"), "Undo restores the previous buttons")
+    model.setMouseSideButtons(.forwardOnly)
+    checkSnap(model.mouseBindings == .forwardOnly && model.customMouseButtons.middle == .shortcut("panel"),
+              "Presets keep the Custom choice for later")
 }
