@@ -189,6 +189,7 @@ private func testController() async {
     let file = folder.appendingPathComponent("layouts.json")
 
     let modes = WindowModeController(defaults: defaults, layoutsFile: file)
+    modes.setDefaultLayout("columns") // These checks use a fixed default; the follow-screen default has its own tests
     let engine = FakeEngine()
     modes.engine = engine
     var changes = 0
@@ -338,8 +339,9 @@ private func testControllerRules() async {
     modes.setOverride(nil, for: "1")
     checkModes(modes.followsDefault("1") && modes.settings.mode(for: "1") == .onDemand && engine.installed.1["1"] == nil,
                "setOverride(nil) follows the default again")
-    _ = await modes.trigger(.applyLayout(modes.settings.defaultLayout))
-    checkModes(modes.settings.workspaces["1"]?.layout == modes.settings.defaultLayout,
+    let defaultId = modes.preferredLayout("1", bounds: bounds).id // Main and stack on this landscape display
+    _ = await modes.trigger(.applyLayout(defaultId))
+    checkModes(modes.settings.workspaces["1"]?.layout == defaultId,
                "A layout picked explicitly is stored even when it is the default")
 
     // Repeating an arrangement that moves nothing adds no undo step.
@@ -410,7 +412,7 @@ private func testControllerRules() async {
         checkModes(try modes.saveColumnLayout(name: "宽", ratios: [3, 1]) == "custom-layout", "Non-ASCII names get an ASCII id")
         modes.setPreferredLayout("wide-2", for: "1")
         try modes.removeCustomLayout("wide-2")
-        checkModes(modes.settings.workspaces["1"]?.layout == nil && modes.preferredLayout("1").id == modes.settings.defaultLayout,
+        checkModes(modes.settings.workspaces["1"]?.layout == nil && modes.preferredLayout("1").id == modes.defaultLayout(bounds: bounds).id,
                    "Removing a layout clears references to it")
     } catch {
         checkModes(false, "Custom layout file error: \(error)")

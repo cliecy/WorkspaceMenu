@@ -181,7 +181,7 @@ struct InspectorView: View {
                 let modes = model.modes
                 let stored = modes?.settings.workspaces[workspace]?.layout
                 let chosen = stored ?? modes?.settings.defaultLayout
-                let defaultTitle = modes.flatMap { $0.layout($0.settings.defaultLayout)?.title } ?? LayoutSpec.builtIn[0].title
+                let defaultTitle = modes?.defaultLayoutTitle ?? LayoutSpec.followScreenShortTitle
                 PillFlow(spacing: DS.Space.s) {
                     ForEach(modes?.layouts ?? [], id: \.id) { spec in
                         LayoutThumb(kind: .spec(spec), chosen: stored != nil && chosen == spec.id,

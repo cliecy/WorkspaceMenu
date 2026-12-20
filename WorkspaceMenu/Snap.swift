@@ -76,7 +76,7 @@ enum SnapMath {
             slotCount = max(2, min(max(windowCount, 2), 3))
         case .grid:
             slotCount = windowCount <= 2 ? 2 : 4
-        case .main:
+        case .main, .mainTop:
             slotCount = max(2, min(max(windowCount, 2), 3))
         case .centered:
             slotCount = 3
@@ -706,7 +706,7 @@ final class DragSnapController {
             bounds: state.bounds,
             gapX: state.gapX,
             gapY: state.gapY,
-            spec: modes.preferredLayout(ws),
+            spec: modes.preferredLayout(ws, bounds: state.bounds),
             windowCount: max(state.windows.count, 1),
             screenFrame: screenFrame,
             primaryHeight: primaryHeight,

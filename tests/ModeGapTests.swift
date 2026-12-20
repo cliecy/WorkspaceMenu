@@ -22,6 +22,7 @@ private func withModeGapController(_ body: (WindowModeController, FakeEngine) as
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("mode-gaps-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: folder) }
     let modes = WindowModeController(defaults: defaults, layoutsFile: folder.appendingPathComponent("layouts.json"))
+    modes.setDefaultLayout("columns") // The slots below are the columns layout's
     let engine = FakeEngine()
     modes.engine = engine
     await body(modes, engine)

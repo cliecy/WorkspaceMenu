@@ -132,6 +132,9 @@ final class EngineSession {
             workspaceMenuOnDemandWindowAdded = { [weak modes] workspace in
                 modes?.scheduleAutoSnap(workspace: workspace)
             }
+            workspaceMenuWorkspaceShapeChanged = { [weak modes] workspace in
+                modes?.displayShapeChanged(workspace)
+            }
             // Host shortcuts start after the engine registered its own bindings, and yield to them.
             HotkeyCenter.shared.reserved = {
                 workspaceMenuConfiguredShortcuts().map {

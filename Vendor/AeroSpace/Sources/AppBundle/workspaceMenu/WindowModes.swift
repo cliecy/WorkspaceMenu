@@ -44,6 +44,34 @@ public enum WorkspaceMenuWindowMode: String, Sendable, CaseIterable {
 /// Called when a visible on-demand workspace gains a new arrangeable window. Installed by the host.
 @MainActor public var workspaceMenuOnDemandWindowAdded: (@MainActor (_ workspace: String) -> Void)? = nil
 
+/// Called when a workspace lands on a monitor of the other shape (landscape ⇄ portrait), for example after a
+/// display is unplugged, the lid is closed, the Mac wakes or `move-workspace-to-monitor`. Installed by the host,
+/// so layouts that follow the screen can follow the new shape.
+@MainActor public var workspaceMenuWorkspaceShapeChanged: (@MainActor (_ workspace: String) -> Void)? = nil
+/// The monitor shape each workspace was last seen on, by the same rule as `default-root-container-orientation = 'auto'`
+@MainActor private var workspaceMonitorShapes: [String: Orientation] = [:]
+
+/// Reports visible workspaces whose monitor shape changed since they were last seen. The first sighting only
+/// records the shape. Hidden workspaces are reported once they become visible, because the windows of a hidden
+/// workspace sit in a screen corner and can't be arranged.
+@MainActor func noteWorkspaceMonitorShapes() {
+    var changed: [String] = []
+    for workspace in Workspace.all {
+        guard let shape = workspace.nodeMonitorInfo?.autoRootOrientation else { continue }
+        let previous = workspaceMonitorShapes[workspace.name]
+        guard previous == nil || workspace.isVisible else { continue }
+        workspaceMonitorShapes[workspace.name] = shape
+        if let previous, previous != shape { changed.append(workspace.name) }
+    }
+    for name in changed { workspaceMenuWorkspaceShapeChanged?(name) }
+}
+
+@MainActor func resetWorkspaceMonitorShapesForTests() {
+    check(isUnitTest)
+    workspaceMonitorShapes = [:]
+    workspaceMenuWorkspaceShapeChanged = nil
+}
+
 private struct WeakTilingContainer {
     weak var value: TilingContainer?
 }

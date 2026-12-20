@@ -121,6 +121,7 @@ func refreshModel_nonCancellable() async {
         Workspace.forceAssignWorkspaces()
         await checkOnFocusChangedCallbacks_nonCancellable()
         normalizeContainers()
+        noteWorkspaceMonitorShapes() // WorkspaceMenu: layouts that follow the screen
     }
 }
 

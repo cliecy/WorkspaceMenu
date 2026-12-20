@@ -447,6 +447,7 @@ do {
             await testModes()
             await testModeEdges()
             await testModeGaps()
+            await testFollowScreen()
             testHotkeyEdges()
             testHotkeyGaps()
             testStageManager()

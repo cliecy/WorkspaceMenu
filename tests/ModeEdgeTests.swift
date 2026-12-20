@@ -51,8 +51,8 @@ private func testEdgeSettings() {
     // settingsDecodeEmptyObject
     let empty = decodeEdge("{}")
     checkEdge(empty == WindowModeSettings(), "{} decodes to the defaults")
-    checkEdge(empty?.defaultMode == .automatic && empty?.defaultLayout == "columns" && empty?.workspaces.isEmpty == true,
-              "Defaults are automatic, columns, no workspaces")
+    checkEdge(empty?.defaultMode == .automatic && empty?.defaultLayout == LayoutSpec.followScreen && empty?.workspaces.isEmpty == true,
+              "Defaults are automatic, follow the screen, no workspaces")
 
     // settingsDecodeUnknownDefaultMode
     let unknown = decodeEdge(#"{"defaultMode":"tiling","defaultLayout":"grid"}"#)
@@ -65,7 +65,7 @@ private func testEdgeSettings() {
 
     // settingsDecodeWrongTypes
     let wrong = decodeEdge(#"{"defaultMode":"native","defaultLayout":5,"workspaces":[]}"#)
-    checkEdge(wrong?.defaultMode == .native && wrong?.defaultLayout == "columns" && wrong?.workspaces.isEmpty == true,
+    checkEdge(wrong?.defaultMode == .native && wrong?.defaultLayout == LayoutSpec.followScreen && wrong?.workspaces.isEmpty == true,
               "Wrong types fall back field by field")
 
     // settingsDecodePartialPreference
@@ -129,7 +129,8 @@ private func testEdgeSettings() {
 private func testEdgeLayoutValidation() {
     // reservedIds
     let reserved = LayoutSpec.reserved
-    checkEdge(reserved.count == 20, "20 reserved ids, got \(reserved.count)")
+    checkEdge(reserved.count == 22, "22 reserved ids, got \(reserved.count)")
+    checkEdge(reserved.contains(LayoutSpec.followScreen), "The follow-screen default is reserved")
     checkEdge(LayoutSpec.builtIn.allSatisfy { reserved.contains($0.id) }, "Built-in ids are reserved")
     checkEdge(LayoutSpec.tiling.allSatisfy { reserved.contains($0) }, "Tiling layouts are reserved")
     checkEdge(["next", "prev", "previous", "undo", "apply", "move-left", "move-right", "move-up", "move-down"]
@@ -464,7 +465,7 @@ private func testEdgeController() async {
     // controllerSettingsSetters
     await withEdgeController { modes, engine, _, _ in
         modes.setDefaultLayout("missing")
-        checkEdge(modes.settings.defaultLayout == "columns", "An unknown default layout is ignored")
+        checkEdge(modes.settings.defaultLayout == LayoutSpec.followScreen, "An unknown default layout is ignored")
         modes.setDefaultLayout("grid")
         checkEdge(modes.settings.defaultLayout == "grid", "Set the default layout")
         modes.setPreferredLayout("grid", for: "3")
@@ -487,7 +488,7 @@ private func testEdgeController() async {
         defaults.set(Data(#"{"defaultMode":"on-demand","defaultLayout":"gone","workspaces":{"1":{"layout":"gone"},"2":{"layout":"gone","mode":"native"}}}"#.utf8),
                      forKey: WindowModeSettings.key)
         let modes = WindowModeController(defaults: defaults, layoutsFile: folder.appendingPathComponent("layouts.json"))
-        checkEdge(modes.settings.defaultLayout == "columns" && modes.settings.workspaces["1"] == nil,
+        checkEdge(modes.settings.defaultLayout == LayoutSpec.followScreen && modes.settings.workspaces["1"] == nil,
                   "Stale layout references are pruned on load")
         checkEdge(modes.settings.workspaces["2"] == WorkspacePreference(mode: .native), "Other preferences survive pruning")
         let stored = WindowModeSettings.load(defaults)
@@ -507,7 +508,7 @@ private func testEdgeController() async {
         modes.reloadLayouts()
         checkEdge(modes.layoutErrors.count == 1 && modes.customLayouts.isEmpty, "The invalid entry is reported")
         checkEdge(modes.settings.workspaces["1"]?.layout == "wide", "References are kept while the file has errors")
-        checkEdge(modes.preferredLayout("1").id == modes.settings.defaultLayout, "A missing layout falls back to the default")
+        checkEdge(modes.preferredLayout("1").id == modes.defaultLayout(bounds: nil).id, "A missing layout falls back to the default")
     }
 
     // controllerSerializesThreeConcurrentActions

@@ -79,7 +79,9 @@ Choices are stored by workspace name and restored when WorkspaceMenu starts. A c
 
 In **Arrange by layout**, layouts arrange the windows of the workspace once, inside AeroSpace's gaps:
 
-Columns · Rows · Grid · Main and stack · Centered main · Maximize all · Cascade, plus your custom layouts.
+Columns · Rows · Grid · Main and stack · Main on top · Centered main · Maximize all · Cascade, plus your custom layouts.
+
+Workspaces that haven't picked a layout use the default layout. Its factory setting, **Follow screen**, is *Main and stack* on a landscape display and *Main on top* on a portrait one. When such a workspace becomes visible on a display of the other shape (a display unplugged, the lid closed, waking from sleep, or moving the workspace), its windows are arranged again for the new shape if **Auto-snap new windows** is on; otherwise the next arrangement uses it. A layout picked for a workspace (in Settings, the inspector, Next / Previous or ⇆) is kept on every display. Upgrades keep a default layout you picked; the old factory default, Columns, becomes Follow screen.
 
 Each window goes to the slot nearest to it (the smallest total movement), so windows keep their left-to-right order. Applying the same layout again to the same windows keeps each window in its slot: nothing moves if the windows are where the layout left them, and a window you moved returns to its own slot. Some apps refuse sizes below their minimum (Finder will not go narrower than about 580 points), so with many windows some slots overlap or reach past the screen edge, where macOS pushes the window back. **Main and stack** and **Centered main** put the focused window in the main slot. Dialogs and windows you left out of layouts are not moved. **Next** / **Previous** applies the next layout and stores it for the workspace; on an empty workspace it does nothing. **Undo last arrangement** (also **Undo** in the message, and **↶ Undo last arrangement** in the panel) restores the frames from before the last arrangement, up to 20 steps per workspace. An arrangement that moves nothing adds no step. Steps from another behaviour are skipped, and switching a workspace's behaviour clears its history.
 
@@ -223,7 +225,9 @@ These come from how AeroSpace works and cannot be bypassed reliably:
 
 ### 布局
 
-**按布局排列**时，布局会在 AeroSpace 间距内排列当前工作区的窗口，只排列一次：等宽分列、等高分行、网格、主窗口与堆叠、居中主窗口、全部最大化、层叠，以及你的自定义布局。每个窗口进入离它最近的槽位（总移动量最小），因此窗口保持从左到右的顺序。对同一组窗口再次应用同一布局时，每个窗口留在自己的槽位：窗口没动过就什么都不变，被你移动过的窗口会回到原来的槽位。有些应用不接受小于其最小尺寸的大小（访达宽度不小于约 580 点），窗口很多时部分槽位会重叠或超出屏幕边缘，macOS 会把窗口推回屏幕内。“主窗口与堆叠”和“居中主窗口”会把当前窗口放在主位置。对话框和不参与布局的窗口不会移动。**下一个** / **上一个**会应用相邻布局并为该工作区保存，工作区没有窗口时不做任何事。**撤销上次排列**（也可以用消息中的**撤销**，或面板中的 **↶ 撤销上次排列**）会恢复排列前的窗口位置，每个桌面工作区最多保留 20 步。没有移动窗口的排列不计入撤销；其他行为下的步骤会被跳过，切换工作区行为会清空撤销记录。
+没有单独选择布局的工作区使用默认布局。出厂设置为**跟随屏幕**：横屏用“主窗口与堆叠”，竖屏用“主窗口在上”。这样的工作区在形状不同的屏幕上显示时（拔掉显示器、合盖、睡眠唤醒或移动工作区），若开启了**新窗口自动按布局吸附**，会按新屏幕重新排列，否则下次排列时生效。为工作区单独选择的布局（设置、检查器、上一个 / 下一个或 ⇆）在任何屏幕上都保持不变。升级时保留你选过的默认布局；旧的出厂默认“等宽分列”会改为跟随屏幕。
+
+**按布局排列**时，布局会在 AeroSpace 间距内排列当前工作区的窗口，只排列一次：等宽分列、等高分行、网格、主窗口与堆叠、主窗口在上、居中主窗口、全部最大化、层叠，以及你的自定义布局。每个窗口进入离它最近的槽位（总移动量最小），因此窗口保持从左到右的顺序。对同一组窗口再次应用同一布局时，每个窗口留在自己的槽位：窗口没动过就什么都不变，被你移动过的窗口会回到原来的槽位。有些应用不接受小于其最小尺寸的大小（访达宽度不小于约 580 点），窗口很多时部分槽位会重叠或超出屏幕边缘，macOS 会把窗口推回屏幕内。“主窗口与堆叠”和“居中主窗口”会把当前窗口放在主位置。对话框和不参与布局的窗口不会移动。**下一个** / **上一个**会应用相邻布局并为该工作区保存，工作区没有窗口时不做任何事。**撤销上次排列**（也可以用消息中的**撤销**，或面板中的 **↶ 撤销上次排列**）会恢复排列前的窗口位置，每个桌面工作区最多保留 20 步。没有移动窗口的排列不计入撤销；其他行为下的步骤会被跳过，切换工作区行为会清空撤销记录。
 
 **自动平铺**在面板与检查器的**形状**行中提供五项选择：**左右并排**、**上下堆叠**、**聚焦·左右**、**聚焦·上下**（当前窗口占据大部分空间，其他窗口只露出边缘）以及**配置默认**（使用配置文件中的形状）。上一个 / 下一个在四种形状之间循环，撤销会恢复上一个形状。**手动摆放**时布局操作不会执行，并给出提示。
 

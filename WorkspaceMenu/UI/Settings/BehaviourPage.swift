@@ -72,7 +72,13 @@ struct BehaviourPage: View, SettingsPageInfo {
         DSCard(header: tr("Default layout for Arrange by layout", "按布局排列的默认布局"), badge: .app) {
             VStack(alignment: .leading, spacing: DS.Space.s) {
                 let layouts = model.modes?.layouts ?? LayoutSpec.builtIn
-                let chosen = model.modes?.settings.defaultLayout ?? LayoutSpec.builtIn[0].id
+                let chosen = model.modes?.settings.defaultLayout ?? LayoutSpec.followScreen
+                Chip(title: LayoutSpec.followScreenTitle, chosen: chosen == LayoutSpec.followScreen) {
+                    model.setDefaultLayout(LayoutSpec.followScreen)
+                }
+                .disabled(!model.integrated)
+                Text(tr("Or always use one layout:", "或者固定使用一种布局："))
+                    .dsCaption()
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 64), spacing: DS.Space.m, alignment: .top)], alignment: .leading,
                           spacing: DS.Space.m) {
                     ForEach(layouts, id: \.id) { layout in
