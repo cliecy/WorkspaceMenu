@@ -6,7 +6,7 @@
 
 [简体中文](README.zh-CN.md) · [Getting Started](docs/getting-started.md) · [User Manual](docs/manual.md) · [Window Behaviour](docs/window-modes.md) · [Releases](https://github.com/cliecy/WorkspaceMenu/releases) · [Changelog](CHANGELOG.md) · [MIT](LICENSE)
 
-**Find your apps and switch workspaces from the Mac menu bar.** See what’s open on each display, then jump straight to the workspace you need. Open the panel for the full list.
+**See every workspace and its apps from the Mac menu bar.** The strip shows what’s open on each display. Click it for the panel, where you can look at any workspace without leaving the one you are in and adjust its windows in place. Switch workspaces with your shortcuts or mouse buttons.
 
 New to WorkspaceMenu? With no existing `aerospace.toml`, a fresh install starts in **Manual**. Upgrades keep your settings. If you already have a config, WorkspaceMenu respects it and leaves the existing window behaviour unchanged.
 
@@ -14,12 +14,7 @@ New to WorkspaceMenu? With no existing `aerospace.toml`, a fresh install starts 
 2. **Arrange by layout** adds Rectangle or Moom-style edge snapping. Hold `⌥` while dragging to choose a numbered slot. Save layouts, optionally snap new windows and undo up to 20 steps.
 3. **Auto-tile** divides the screen among tiled windows without overlap. Try it on just one workspace for code and terminals.
 
-**WorkspaceMenu 1.2.0** runs on macOS 14+ and bundles AeroSpace. No separate installation or config file is required. Start with `⌥1–9`, `⌥Tab` and `⌥F`. One set of shortcuts adapts to each workspace, with your config taking priority. Press `⌘/` in the main window for the interactive **Quick guide** or enable mouse side buttons in Settings.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/overview-dark.png">
-  <img src="assets/overview-light.png" width="964" alt="Desktop workspace strip and main window with the Inspector’s Manual, By layout and Auto picker">
-</picture>
+**WorkspaceMenu 1.3.0** runs on macOS 14+ and bundles AeroSpace. No separate installation or config file is required. Start with `⌥1–9`, `⌥Tab` and `⌥F`. One set of shortcuts adapts to each workspace, with your config taking priority. Press `⌘/` in the main window for the interactive **Quick guide** or set up mouse buttons in Settings.
 
 ## Why WorkspaceMenu?
 
@@ -35,12 +30,12 @@ Quit any running copy of WorkspaceMenu before updating. If you already have an A
 
 ### From [Releases](https://github.com/cliecy/WorkspaceMenu/releases)
 
-1. Download `WorkspaceMenu-1.2.0-macOS-universal.zip` and its matching `.sha256` file from the same release. Keep both in Downloads. The ZIP supports Apple silicon and Intel.
+1. Download `WorkspaceMenu-1.3.0-macOS-universal.zip` and its matching `.sha256` file from the same release. Keep both in Downloads. The ZIP supports Apple silicon and Intel.
 2. In Terminal, verify the archive before unzipping it. Continue only if you see `OK`.
 
    ```sh
    cd "$HOME/Downloads"
-   shasum -a 256 -c WorkspaceMenu-1.2.0-macOS-universal.zip.sha256
+   shasum -a 256 -c WorkspaceMenu-1.3.0-macOS-universal.zip.sha256
    ```
 
 3. Unzip the archive, drag the entire `WorkspaceMenu.app` into `/Applications` or `~/Applications`, and open it there. The command examples below assume `~/Applications`.
@@ -76,6 +71,18 @@ Optional next steps once you are running:
 - **See your shortcuts:** Press `⌘/`. The [starter config](WorkspaceMenu/default-config.toml) already binds `⌥1–9`. **Fill ⌥1–⌥9** is disabled when there are no free assignments.
 - **Using a separate AeroSpace app:** If [AeroSpace 0.22.1-Beta](https://github.com/nikitabobko/AeroSpace/releases/tag/v0.22.1-Beta) or a compatible app is already running when WorkspaceMenu launches, WorkspaceMenu attaches to it automatically (**Separate AeroSpace app**) and only needs its own Accessibility permission for optional mouse buttons. Starting standalone AeroSpace while built-in tiling is active causes WorkspaceMenu to quit. Switch engines anytime under **Settings → General → Tiling engine** and click **Relaunch now**.
 
+### Language
+
+WorkspaceMenu has no language setting. It shows Simplified or Traditional Chinese text (both use the Simplified Chinese wording) when the first language in **System Settings → General → Language & Region → Preferred Languages** is Chinese, and English for every other language. To use another language for WorkspaceMenu alone, quit it, run one of these in Terminal and open it again:
+
+```sh
+defaults write local.cliecy.WorkspaceMenu AppleLanguages -array en        # English
+defaults write local.cliecy.WorkspaceMenu AppleLanguages -array zh-Hans   # Simplified Chinese
+defaults delete local.cliecy.WorkspaceMenu AppleLanguages                 # follow the system again
+```
+
+WorkspaceMenu is not listed under **Language & Region → Applications**, so use the commands above instead.
+
 ## Menu bar, panel, and main window
 
 ### Menu bar
@@ -92,7 +99,7 @@ The menu bar strip shows one group of workspaces per display in physical desk or
 
 The panel is an overview of your displays plus the controls for one workspace. It has no menus:
 
-- **A problem row, only when something needs you:** no Accessibility permission, the engine is offline or not installed, tiling is paused (with **Resume**), or a [Health](#health) issue with its fix. Otherwise it is not there.
+- **A problem row, only when something needs you:** no Accessibility permission, the engine is offline or not installed, tiling is paused (with **Resume tiling**), or a [Health](#health) issue with its fix. Otherwise it is not there.
 - **Overview:** every connected display drawn where it really is on your desk, with its workspaces as chips: number, up to two app icons and "+n", and a window behaviour letter (**A** Auto-tile, **L** Arrange by layout, **M** Manual; filled when the workspace has its own setting).
   - **Click a chip to look:** the workspace shows on its display while focus and the pointer stay where they are. A workspace on the focused display can't be shown without switching, so a click only selects it.
   - **Drag a workspace onto another display** to keep it there: that display goes first and the others stay as fallbacks. If one of its displays is unplugged, the panel asks first.
@@ -143,6 +150,7 @@ In **Settings → Window behaviour**, choose **Manual → Arrange by layout → 
 
 Release over the highlighted slot on the display where you started dragging. Moving away from the target or releasing on another display cancels the snap. To snap on the other display, start a new drag there. If a workspace is hidden, switch back to it to undo. The undo step stays available. If all its windows have closed, undo leaves the current layout choice intact.
 
+- **Default layout:** The factory default for Arrange by layout is **Follow screen**: *Main and stack* on landscape displays and *Main on top* on portrait ones, switching when a workspace moves to a display of the other shape. Workspaces with a layout of their own keep it. Pick a fixed default in **Settings → Window behaviour**.
 - **Default vs. per-workspace settings:** **Default for workspaces** (**Settings → Window behaviour**) applies to every workspace that **Follows the default**. Picking a behaviour or layout for a specific workspace stores it explicitly (**Set for this workspace**), *even if it matches the current default*, so changing the default later won't overwrite it. Click **Use default** to follow the default again, or **Reset workspace…** to clear its behaviour, layout, and display pin.
 - **Custom layouts:** In **Settings → Layouts**, click **Save current arrangement…** to capture a By-layout workspace's window positions, create a **New column layout** with ratios such as `1:2:1`, or edit `~/Library/Application Support/WorkspaceMenu/layouts.json` directly (live-reloaded while the page is open).
 - **Leave one window out:** Press the **Don't arrange / arrange the focused window** shortcut (`⌥T` in the starter config). For 10 seconds afterwards the feedback line offers an [app rule](#app-rules) for **Windows like this one** (matching its title) or **Every `<App>` window**.
@@ -172,7 +180,7 @@ Pin workspaces to specific displays in the **Inspector**, by dragging tiles on t
 **Settings → Shortcuts** manages global shortcuts saved by WorkspaceMenu alongside a readable overview of bindings from your `aerospace.toml`:
 
 - **Workspace and panel shortcuts** work with either engine. Record a key for an unbound action or fill free number keys. Existing config bindings take priority.
-- **Window shortcuts** adapt to the active workspace. For example, `⌥/` and `⌥\` cycle layouts in **Arrange by layout**. WorkspaceMenu adds `⌃⌥M` to switch behaviours, `⌃⌥\` to arrange and `⌃⌥Z` to undo only when those actions lack config bindings. Check `⌘/` for your keys and the [manual](docs/manual.md#2-three-window-behaviours--mode-aware-shortcuts) for the full table.
+- **Window shortcuts** adapt to the active workspace. For example, in **Arrange by layout** `⌥/` goes to the next layout and `⌥\` flips the direction, like **⇆** in the panel. WorkspaceMenu adds `⌃⌥M` to switch behaviours, `⌃⌥\` to arrange and `⌃⌥Z` to undo only when those actions lack config bindings. Check `⌘/` for your keys and the [manual](docs/manual.md#2-three-window-behaviours--mode-aware-shortcuts) for the full table.
 
 Mouse switching is **off on a new install**. Upgrades keep your setting. Under **Settings → Shortcuts → Mouse buttons**, choose **Switch workspaces** for Back and Forward or **Forward only** to keep Back in your browser. To pick each button yourself, use the **Back button**, **Forward button** and **Middle button** menus (or choose **Custom**): each runs Previous or Next workspace, opens the panel, runs any window behaviour or layout action, or keeps its normal click. Grant Accessibility to WorkspaceMenu, even with a separate AeroSpace app. No Karabiner or helper script is required.
 
@@ -225,7 +233,7 @@ For a bug report, choose **Settings → Health → Copy diagnostic report**. It 
 
 Open **Settings → General → About → Check for updates** or choose **Check for updates…** in the main window's status bar **⋯** menu. **Check for updates automatically** is on by default. It quietly checks [GitHub Releases](https://github.com/cliecy/WorkspaceMenu/releases) at most once every 24 hours, starting about 15 seconds after launch. Disable it in About to check only on demand. Requests include the app version and send no telemetry.
 
-When a stable update is available, look for the version beside **General** in the sidebar or in either **⋯** menu. **Release notes** opens GitHub. **Download ZIP** opens the universal archive or the release page if the archive is missing. WorkspaceMenu checks that links point to this project’s GitHub releases. You download, verify the SHA-256 checksum and install the update yourself.
+When a stable update is available, look for the version beside **General** in the sidebar, in the status bar **⋯** menu or in the panel's top row. **Release notes** opens GitHub. **Download ZIP** opens the universal archive or the release page if the archive is missing. WorkspaceMenu checks that links point to this project’s GitHub releases. You download, verify the SHA-256 checksum and install the update yourself.
 
 ## Quit or uninstall
 

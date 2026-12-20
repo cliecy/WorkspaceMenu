@@ -607,7 +607,7 @@ private struct WorkspaceDetail: View {
         if space.focus { return tr("This is the current workspace", "这是当前工作区") }
         if space.visible {
             return tr("Showing on \(displayName); focus and the pointer stayed put",
-                      "已在\(displayName)上显示给你看，焦点和鼠标没动")
+                      "已在 \(L.zhName(displayName))上显示给你看，焦点和鼠标没动")
         }
         if let display = model.display(of: space.name), let focused = model.focused,
            model.display(of: focused.name)?.id == display.id {

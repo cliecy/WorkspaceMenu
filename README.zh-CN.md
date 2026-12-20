@@ -6,7 +6,7 @@
 
 [English](README.md) · [新手引导](docs/getting-started.zh-CN.md) · [完整用户手册](docs/manual.zh-CN.md) · [窗口行为详解](docs/window-modes.md#简体中文) · [下载发布版](https://github.com/cliecy/WorkspaceMenu/releases) · [更新日志](CHANGELOG.md) · [MIT 许可证](LICENSE)
 
-**从 Mac 菜单栏看清每块屏幕上有哪些应用，点一下就能切到它们所在的工作区。** 想找其他窗口，展开面板即可查看完整列表。
+**从 Mac 菜单栏看清每个工作区和里面的应用。** 菜单栏条显示每块屏幕上开着什么。点一下打开面板，不离开当前工作区就能看看别的工作区，并就地调整它的窗口。切换工作区用快捷键或鼠标侧键。
 
 首次安装且没有现成的 `aerospace.toml` 时，默认使用**手动摆放**。升级用户保留原设置，已有 AeroSpace 配置的用户也沿用原有窗口行为。
 
@@ -14,12 +14,7 @@
 2. **按布局排列**提供 Rectangle、Moom 式边缘吸附。拖动时按住 `⌥` 选择编号槽位，保存常用布局，也可让新窗口自动吸附，支持 20 步撤销。
 3. **自动平铺**让平铺窗口自动分配屏幕空间、互不遮挡。可以先只在写代码和用终端的工作区开启。
 
-**WorkspaceMenu 1.2.0** 支持 macOS 14 及以上版本，内置 AeroSpace，无需另装软件或编写配置。`⌥1–9`、`⌥Tab` 和 `⌥F` 开箱可用。同一套快捷键适配不同工作区，已有配置优先。主窗口按 `⌘/` 打开交互式**使用指南**，也可以在设置里开启鼠标侧键切换。
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/overview-dark-zh.png">
-  <img src="assets/overview-light-zh.png" width="964" alt="桌面工作区菜单栏条和主窗口，检查器按手动、按布局、自动的顺序显示行为选择器">
-</picture>
+**WorkspaceMenu 1.3.0** 支持 macOS 14 及以上版本，内置 AeroSpace，无需另装软件或编写配置。`⌥1–9`、`⌥Tab` 和 `⌥F` 开箱可用。同一套快捷键适配不同工作区，已有配置优先。主窗口按 `⌘/` 打开交互式**使用指南**，也可以在设置里设置鼠标按键。
 
 ## 为什么选择 WorkspaceMenu？
 
@@ -35,12 +30,12 @@
 
 ### 从[发布页](https://github.com/cliecy/WorkspaceMenu/releases)下载
 
-1. 在同一发布页下载 `WorkspaceMenu-1.2.0-macOS-universal.zip` 和对应的 `.sha256` 文件，放在“下载”文件夹。通用版支持 Apple 芯片和 Intel。
+1. 在同一发布页下载 `WorkspaceMenu-1.3.0-macOS-universal.zip` 和对应的 `.sha256` 文件，放在“下载”文件夹。通用版支持 Apple 芯片和 Intel。
 2. 解压前在终端运行以下命令，只有看到 `OK` 才继续。
 
    ```sh
    cd "$HOME/Downloads"
-   shasum -a 256 -c WorkspaceMenu-1.2.0-macOS-universal.zip.sha256
+   shasum -a 256 -c WorkspaceMenu-1.3.0-macOS-universal.zip.sha256
    ```
 
 3. 解压，把整个 `WorkspaceMenu.app` 拖入 `/Applications` 或 `~/Applications`，再从该目录打开。下文命令以 `~/Applications` 为例。
@@ -76,6 +71,18 @@ make install
 - **查看快捷键**：按 `⌘/`。[初始配置](WorkspaceMenu/default-config.toml)已绑定 `⌥1–9`，没有空闲按键时，**一键设为 ⌥1–⌥9** 会停用。
 - **配合独立 AeroSpace 应用：** 如果启动 WorkspaceMenu 时电脑上已在运行 [AeroSpace 0.22.1-Beta](https://github.com/nikitabobko/AeroSpace/releases/tag/v0.22.1-Beta) 或兼容版本，WorkspaceMenu 本次会自动切换为**独立 AeroSpace 应用**模式，仅在开启内置鼠标侧键时需要单独授予辅助功能权限。使用内置平铺期间如果启动独立版 AeroSpace，WorkspaceMenu 会自动退出。随时可在**设置 → 通用 → 平铺引擎**中切换引擎，点击**立即重新启动**生效。
 
+### 界面语言
+
+WorkspaceMenu 没有语言设置。**系统设置 → 通用 → 语言与地区 → 首选语言**里排第一的是中文（简体或繁体）时显示中文（都用简体文字），其他语言一律显示英文。只想给 WorkspaceMenu 换语言时，先退出它，在终端里运行下面其中一行，再重新打开：
+
+```sh
+defaults write local.cliecy.WorkspaceMenu AppleLanguages -array en        # 英文
+defaults write local.cliecy.WorkspaceMenu AppleLanguages -array zh-Hans   # 简体中文
+defaults delete local.cliecy.WorkspaceMenu AppleLanguages                 # 恢复跟随系统
+```
+
+WorkspaceMenu 不会出现在**语言与地区 → 应用程序**列表里，所以请用上面的命令。
+
 ## 菜单栏、面板与主窗口
 
 ### 菜单栏
@@ -92,7 +99,7 @@ make install
 
 面板是显示器全景加上一个工作区的调整项，没有下拉菜单：
 
-- **出问题时才出现的一行：** 没有辅助功能权限、引擎离线或未安装、平铺已暂停（带**继续**），或[状态检查](#状态检查)发现的问题和修复按钮。其余时候不显示。
+- **出问题时才出现的一行：** 没有辅助功能权限、引擎离线或未安装、平铺已暂停（带**恢复平铺**），或[状态检查](#状态检查)发现的问题和修复按钮。其余时候不显示。
 - **全景：** 每块已连接的显示器按桌面上的真实位置画出，工作区是其中的小块：编号、最多两个应用图标和「+n」，以及窗口行为的单字标记（**自** 自动平铺、**布** 按布局排列、**手** 手动；工作区单独设置时为实底）。
   - **单击小块只是看：** 工作区在它的屏上显示出来，焦点和鼠标不动。当前屏上的工作区不切换就显示不出来，所以单击只是选中它。
   - **把工作区拖到另一块屏上**就长期放在那块屏：那块屏排第一，其余作为备选。如果它的某块屏没接上，会先问你。
@@ -172,7 +179,7 @@ make install
 **设置 → 快捷键**统一管理 WorkspaceMenu 全局快捷键，并同步展示 `aerospace.toml` 中的已有按键绑定：
 
 - **工作区和面板快捷键**适用于两种引擎。可以单独录制未绑定的操作，也可补齐空闲数字键。已有配置优先。
-- **窗口快捷键**随工作区行为变化。例如，在**按布局排列**时，`⌥/` 和 `⌥\` 可切换布局。配置未覆盖对应操作时，WorkspaceMenu 才补充 `⌃⌥M` 切换窗口行为、`⌃⌥\` 立即排列和 `⌃⌥Z` 撤销排列。在主窗口按 `⌘/` 查看当前按键，或查阅[完整手册](docs/manual.zh-CN.md#2-三种窗口行为与自适应快捷键)。
+- **窗口快捷键**随工作区行为变化。例如，在**按布局排列**时，`⌥/` 切到下一个布局，`⌥\` 翻转方向，和面板里的 **⇆** 一样。配置未覆盖对应操作时，WorkspaceMenu 才补充 `⌃⌥M` 切换窗口行为、`⌃⌥\` 立即排列和 `⌃⌥Z` 撤销排列。在主窗口按 `⌘/` 查看当前按键，或查阅[完整手册](docs/manual.zh-CN.md#2-三种窗口行为与自适应快捷键)。
 
 全新安装时鼠标侧键切换**默认关闭**，升级保留原设置。在**设置 → 快捷键 → 鼠标按键**选择**切换工作区**，后退和前进键就能切换工作区。选**仅前进键**可保留浏览器的后退功能。想逐个设置时，用**侧后键**、**侧前键**和**中键**三个菜单（或选**自定义**）：每个键可以切到上一个或下一个工作区、打开面板、执行任意窗口行为或布局操作，或保持原功能。即使使用独立 AeroSpace，也要为 WorkspaceMenu 授予辅助功能权限。无需 Karabiner 或辅助脚本。
 

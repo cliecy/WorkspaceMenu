@@ -636,8 +636,8 @@ enum L {
 
     static var hints: [String] {
         [
-            tr("Right-click a desktop workspace for more options.", "右键点击桌面工作区可查看更多选项。"),
-            tr("Drag a desktop workspace onto a display to keep it there.", "在主窗口把桌面工作区拖到显示器上即可固定。"),
+            tr("Right-click a workspace in the main window for more options.", "在主窗口右键点击工作区可查看更多选项。"),
+            tr("Drag a workspace onto another display to keep it there.", "把工作区拖到另一块显示器上，就固定在那里。"),
             tr("Assign desktop workspace keys in Settings › Shortcuts.", "可在“设置 › 快捷键”中为桌面工作区设置快捷键。"),
         ]
     }

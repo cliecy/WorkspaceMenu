@@ -317,7 +317,7 @@ struct LayoutSpec: Codable, Equatable, Sendable {
     static var followScreenShortTitle: String { tr("Follow screen", "跟随屏幕") }
 
     static var followScreenTitle: String {
-        tr("Follow screen (main left on landscape, stacked on portrait)", "跟随屏幕（横屏主窗口在左，竖屏上下排）")
+        tr("Follow screen (main on the left on landscape, main on top on portrait)", "跟随屏幕（横屏主窗口在左，竖屏主窗口在上）")
     }
 
     /// Whether a root layout runs top to bottom.

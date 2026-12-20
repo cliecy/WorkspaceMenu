@@ -16,7 +16,7 @@ With **Built-in tiling**, workspace shortcuts, starter `⌥Tab` and mouse side b
 
 When at least one window is in native fullscreen, the **panel** and **Workspaces** page show **N in macOS Fullscreen**. Split View counts each window. While a fullscreen window has focus, the panel hides controls for the desktop behind it. Move the pointer to the top edge if macOS hides the menu bar.
 
-- **Exit all & bring to Workspace X** collects windows from all displays. If there are several destinations, choose a visible desktop from the menu. WorkspaceMenu processes windows one at a time, confirms each exit through Accessibility and checks desktop membership before moving it. Manual keeps restored sizes on screen, Arrange by layout applies the saved layout once and Auto-tile tiles eligible windows. If an app refuses, review the counts and retry.
+- **Exit all & bring to Workspace X** collects windows from all displays. If there are several destinations, click the button for a visible desktop. WorkspaceMenu processes windows one at a time, confirms each exit through Accessibility and checks desktop membership before moving it. Manual keeps restored sizes on screen, Arrange by layout applies the saved layout once and Auto-tile tiles eligible windows. If an app refuses, review the counts and retry.
 - **Show windows** loads titles only when expanded. **Exit fullscreen** restores one window on its original workspace; macOS may bring that app to the front as the window leaves fullscreen. **Go**, which visits one fullscreen window, is only on the Workspaces page: in the panel it would switch to that window's Space, so use `⌘Tab`, Mission Control or a trackpad swipe instead.
 - To leave an app fullscreen, switch to a desktop workspace instead. For an empty desktop, WorkspaceMenu tries a hidden AppKit window anchored to that display. If you launched in fullscreen or macOS cannot switch, swipe back or use Mission Control.
 
@@ -40,9 +40,9 @@ In **Settings → Window behaviour**, choose **Manual → Arrange by layout → 
 
 With built-in tiling and no existing config, the [starter bindings](../WorkspaceMenu/default-config.toml) work immediately. `⌥1–9` switches workspaces, `⌥⇧1–9` moves the window and follows it, and `⌥Tab` switches back. Use `⌥F` to maximize or restore, `⌥T` to float or exclude, `⌥H/J/K/L` to focus, `⌥⇧H/J/K/L` to move, `⌥-` / `⌥=` to resize, and `⌥/` / `⌥\` to change layout or orientation. In Manual, drag to move windows. Layout, exclusion and tiling commands apply in the other two modes. `⌥⇧;` enters service mode. Press `Esc` to reload and return. Existing configurations take priority. Check `⌘/` in the main window for your actual bindings.
 
-Mouse switching is **off on a new install**. Upgrades keep your setting. Under **Settings → Shortcuts → Mouse side buttons**, choose **Switch workspaces** for Back and Forward or **Forward only** to keep Back in your browser. Grant Accessibility to WorkspaceMenu, even with a separate AeroSpace app. No Karabiner or helper script is required.
+Mouse switching is **off on a new install**. Upgrades keep your setting. Under **Settings → Shortcuts → Mouse buttons**, choose **Switch workspaces** for Back and Forward or **Forward only** to keep Back in your browser. To pick each button yourself, use the **Back button**, **Forward button** and **Middle button** menus (or choose **Custom**): each can go to the previous or next workspace on the pointer's display, open the panel, run any window behaviour or layout action, or keep its normal click. Grant Accessibility to WorkspaceMenu, even with a separate AeroSpace app. No Karabiner or helper script is required.
 
-Side buttons cycle only occupied numbered desktop workspaces on the pointer’s display, including after upgrading. With fewer than two such workspaces, while paused or offline, or while holding `⌘`, clicks pass through to the app. Middle click is unchanged.
+Side buttons cycle only occupied numbered desktop workspaces on the pointer’s display, including after upgrading. With fewer than two such workspaces, while paused or offline, or while holding `⌘`, clicks pass through to the app. The middle button keeps its normal click unless you give it an action.
 
 - **Panel.** Click the menu bar strip, then click a workspace in the overview to select it (it shows without moving focus). The selected workspace switches between **Auto-tile**, **Arrange by layout** and **Manual** in one click, **Make it the default for all workspaces** changes the default, and on Arrange by layout its layout thumbnails apply a layout. On the focused workspace, **⇆** flips between side by side and stacked (Auto-tile), or between paired layouts such as **Columns** ↔ **Rows** and **Main and stack** ↔ **Main on top**, and turns **Grid** (more columns ↔ more rows) and **Centered main** (others left and right ↔ above and below) in place (Arrange by layout), like `⌥\`. Until you pick a direction, Grid and Centered main follow the screen. Auto-tile shapes, Auto-snap and display pin details are in the main window's **Inspector** and the settings pages.
 - **Main window.** Select a desktop workspace to open its inspector: behaviour, shape or layout, display and **Reset workspace…**. Workspaces that are not running can be set too; the choice is used when you go to them. **Settings → Window behaviour** holds the **Default for workspaces**, the list of workspaces that keep their own setting, the default layout, the Auto-tile shape (**Side by side** or **Focus**) and direction for new workspaces, and spacing. **Settings → Layouts** manages your own layouts.
@@ -176,7 +176,7 @@ These come from how AeroSpace works and cannot be bypassed reliably:
 
 有原生全屏窗口时，**面板**和**工作区**页才会显示 **N 个系统原生全屏窗口**。分屏浏览的两个窗口分别计数。全屏窗口聚焦时，面板隐藏背后桌面的控制项。若菜单栏自动隐藏，请将指针移到屏幕顶部。
 
-- **全部退出全屏并移至工作区 X** 会收回所有显示器上的全屏窗口。有多个目标时，从菜单选择可见的桌面工作区。应用逐窗请求退出，通过辅助功能确认已退出并恢复普通桌面归属后再移动。手动摆放保留还原尺寸并将窗口移入屏幕，按布局排列套用一次已选布局，自动平铺会排列可平铺的窗口。若应用拒绝退出，请核对结果计数并重试。
+- **全部退出全屏并移至工作区 X** 会收回所有显示器上的全屏窗口。有多个目标时，点击对应可见桌面工作区的按钮。应用逐窗请求退出，通过辅助功能确认已退出并恢复普通桌面归属后再移动。手动摆放保留还原尺寸并将窗口移入屏幕，按布局排列套用一次已选布局，自动平铺会排列可平铺的窗口。若应用拒绝退出，请核对结果计数并重试。
 - 展开**查看窗口**才会读取窗口标题。**退出全屏**把单个窗口还原到原工作区；macOS 让窗口退出全屏时，可能会把那个应用带到前台。访问单个全屏窗口的**前往**只在工作区页提供：在面板里它会切到那个窗口所在的空间，要去那里请用 `⌘Tab`、调度中心或在触控板上滑动。
 - 只想切回桌面并保留应用全屏时，直接切换桌面工作区。若目标为空，WorkspaceMenu 会尝试激活预先锚定在该屏桌面的隐形 AppKit 窗口。若启动时已在全屏空间，或系统无法切换，请滑回桌面或使用调度中心。
 
@@ -200,9 +200,9 @@ These come from how AeroSpace works and cannot be bypassed reliably:
 
 使用内置平铺且没有现有配置时，[初始快捷键](../WorkspaceMenu/default-config.toml)可直接使用。`⌥1–9` 切换工作区，`⌥⇧1–9` 移动窗口并跟随，`⌥Tab` 返回上一个工作区。`⌥F` 最大化或还原，`⌥T` 让窗口浮动或排除窗口，`⌥H/J/K/L` 聚焦，`⌥⇧H/J/K/L` 移动，`⌥-` / `⌥=` 调整大小，`⌥/` / `⌥\` 切换布局或方向。手动摆放时请拖动窗口，布局、排除和平铺命令适用于另外两种模式。`⌥⇧;` 进入服务模式，按 `Esc` 重载配置并返回。已有配置优先，在主窗口按 `⌘/` 查看实际生效的按键。
 
-全新安装时鼠标侧键切换**默认关闭**，升级保留原设置。在**设置 → 快捷键 → 鼠标侧键**选择**切换工作区**，后退和前进键就能切换工作区。选**仅前进键**可保留浏览器的后退功能。即使使用独立 AeroSpace，也要为 WorkspaceMenu 授予辅助功能权限。无需 Karabiner 或辅助脚本。
+全新安装时鼠标侧键切换**默认关闭**，升级保留原设置。在**设置 → 快捷键 → 鼠标按键**选择**切换工作区**，后退和前进键就能切换工作区。选**仅前进键**可保留浏览器的后退功能。想逐个设置时，用**侧后键**、**侧前键**和**中键**三个菜单（或选**自定义**）：每个键可以切到指针所在屏幕的上一个或下一个工作区、打开面板、执行任意窗口行为或布局操作，或保持原功能。即使使用独立 AeroSpace，也要为 WorkspaceMenu 授予辅助功能权限。无需 Karabiner 或辅助脚本。
 
-升级后，侧键也只循环切换指针所在屏幕上有桌面窗口的数字工作区。这样的工作区不足两个、暂停、离线或按住 `⌘` 时，侧键交给原应用处理。中键不受影响。
+升级后，侧键也只循环切换指针所在屏幕上有桌面窗口的数字工作区。这样的工作区不足两个、暂停、离线或按住 `⌘` 时，侧键交给原应用处理。中键默认保持原功能，除非你给它指定了操作。
 
 - **面板：** 单击菜单栏条，在全景里单击一个工作区选中它（它会显示出来，焦点不动）。选中的工作区可以一键切换**自动平铺**、**按布局排列**和**手动**，**设为所有工作区的默认**修改默认，按布局排列时点布局缩略图应用布局。当前工作区的 **⇆** 和 `⌥\` 一样，在左右排和上下排之间切换（自动平铺），或在成对的布局之间切换，如**等宽分列** ↔ **等高分行**、**主窗口与堆叠** ↔ **主窗口在上**，**网格**（横向多列 ↔ 纵向多行）和**居中主窗口**（其余窗口在左右 ↔ 在上下）原地切换（按布局排列）。没单独选过方向时，网格和居中主窗口跟着屏幕走。自动平铺形状、自动吸附和固定显示器的细节在主窗口的**检查器**和设置页中设置。
 - **主窗口：** 选中桌面工作区即可打开检查器，设置行为、形状或布局、显示器，或**重置工作区…**。未运行的工作区也可以设置，前往时生效。**设置 → 窗口行为**中有**工作区默认行为**、单独设置的工作区列表、默认布局、新工作区的自动平铺形状（**并排**或**聚焦**）与方向，以及间距。**设置 → 布局**管理你自己的布局。

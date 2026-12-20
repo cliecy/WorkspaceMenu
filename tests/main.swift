@@ -442,6 +442,15 @@ private func testMouseSideButtons() {
           && MouseSideButtons.action(buttonNumber: 2, bindings: custom, modifiers: .maskCommand, enabled: true) == nil
           && MouseSideButtons.action(buttonNumber: 2, bindings: custom, modifiers: [], enabled: false) == nil,
           "Custom bindings keep the ⌘ and paused pass-through")
+    // A button left on Normal click inside Custom, and the middle button in every preset, keep their click.
+    let sideOnly = MouseButtonBindings(back: .shortcut("panel"), forward: .nextWorkspace)
+    check(sideOnly.mode == .custom && sideOnly.middle == .passThrough
+          && MouseSideButtons.action(buttonNumber: 2, bindings: sideOnly, modifiers: [], enabled: true) == nil
+          && MouseSideButtons.action(buttonNumber: 3, bindings: sideOnly, modifiers: [], enabled: true) == .shortcut("panel"),
+          "A button on Normal click passes through while the others act")
+    check(MouseSideButtonsMode.allCases.compactMap { MouseButtonBindings.preset($0) }.allSatisfy {
+              MouseSideButtons.action(buttonNumber: 2, bindings: $0, modifiers: [], enabled: true) == nil
+          }, "No preset takes the middle click")
 
     // Presets and bindings agree, and the stored form round-trips.
     check(MouseSideButtonsMode.allCases.allSatisfy { MouseButtonBindings.preset($0).map { $0.mode } ?? .custom == $0 },
