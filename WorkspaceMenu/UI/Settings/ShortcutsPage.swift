@@ -64,8 +64,8 @@ struct ShortcutsPage: View, SettingsPageInfo {
     private var quickArrangeCard: some View {
         DSCard(header: tr("Quick arrange & window behaviour", "快速排列与窗口行为"), badge: .app) {
             DSButton(tr("Restore defaults", "恢复默认")) { model.restoreDefaultLayoutShortcuts() }
-                .help(tr("Fills defaults only for actions not already covered by aerospace.toml (⌃⌥M, ⌃⌥\\, ⌃⌥Z — and ⌃⌥[/⌃⌥] only if your config has no layout keys).",
-                         "仅给 aerospace.toml 未覆盖的操作补齐默认键（⌃⌥M、⌃⌥\\、⌃⌥Z；若配置里没有布局键才补 ⌃⌥[/⌃⌥]），避免两套快捷键重复。"))
+                .help(tr("Fills defaults only for actions not already covered by aerospace.toml (⌃⌥M, ⌃⌥\\, ⌃⌥Z — and ⌃⌥] only if your config has no next-layout key). Previous layout has no default.",
+                         "仅给 aerospace.toml 未覆盖的操作补齐默认键（⌃⌥M、⌃⌥\\、⌃⌥Z；若配置里没有「下一个布局」键才补 ⌃⌥]），避免两套快捷键重复。「上一个布局」没有默认键。"))
         } content: {
             VStack(alignment: .leading, spacing: DS.Space.xs) {
                 Text(tr("Actions already bound in aerospace.toml reuse those keys directly — one key per action, no duplicate set.",
@@ -315,8 +315,17 @@ struct ShortcutsPage: View, SettingsPageInfo {
                 id: "prev-layout",
                 action: tr("Previous layout", "上一个布局"),
                 keys: ConfigActionMap.effectiveKeys(for: .previousLayout, appShortcuts: appShortcuts, configBindings: bindings),
-                automatic: tr("Switch horizontal / vertical", "切换水平 / 垂直方向"),
+                automatic: tr("Previous tiling shape", "切换到上一个平铺形状"),
                 onDemand: tr("Previous arrangement layout", "切换到上一个预设布局"),
+                native: tr("No auto-layout", "不参与自动排列")
+            ),
+            ModeAdaptationRow(
+                id: "flip",
+                action: ModeAction.flipOrientation.title,
+                keys: ConfigActionMap.effectiveKeys(for: .flipOrientation, appShortcuts: appShortcuts, configBindings: bindings),
+                automatic: tr("Switch horizontal / vertical", "切换水平 / 垂直方向"),
+                onDemand: tr("Swap to the other direction (Columns ⇄ Rows, Main and stack ⇄ Main on top)",
+                             "换成另一个方向（左右分栏 ⇄ 上下分栏，主窗口在左 ⇄ 在上）"),
                 native: tr("No auto-layout", "不参与自动排列")
             ),
             ModeAdaptationRow(

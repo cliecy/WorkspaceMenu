@@ -420,6 +420,7 @@ struct GuidePage: View, SettingsPageInfo {
                 CheatsheetItem(id: "toggle", label: ModeAction.toggleAutomaticOnDemand.title, keys: resolved(.toggleAutomaticOnDemand)),
                 CheatsheetItem(id: "next", label: ModeAction.nextLayout.title, keys: resolved(.nextLayout)),
                 CheatsheetItem(id: "prev", label: ModeAction.previousLayout.title, keys: resolved(.previousLayout)),
+                CheatsheetItem(id: "flip", label: ModeAction.flipOrientation.title, keys: resolved(.flipOrientation)),
                 CheatsheetItem(id: "apply", label: ModeAction.applyLayout(nil).title, keys: resolved(.applyLayout(nil))),
                 CheatsheetItem(id: "undo", label: ModeAction.undoLayout.title, keys: resolved(.undoLayout)),
             ]

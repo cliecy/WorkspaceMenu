@@ -123,8 +123,8 @@ private func testDefaultLayoutShortcuts() {
               "Seeds all non-reserved default layout shortcuts, got \(seeded)")
     checkSnap(center.shortcuts[ModeAction.nextLayout.key] == HotkeyCenter.defaultShortcuts[ModeAction.nextLayout.key],
               "Next layout default is seeded")
-    checkSnap(center.shortcuts[ModeAction.previousLayout.key] == HotkeyCenter.defaultShortcuts[ModeAction.previousLayout.key],
-              "Previous layout default is seeded")
+    checkSnap(HotkeyCenter.defaultShortcuts[ModeAction.previousLayout.key] == nil
+              && center.shortcuts[ModeAction.previousLayout.key] == nil, "Previous layout has no default shortcut")
     checkSnap(center.shortcuts[ModeAction.undoLayout.key] == nil, "Config-reserved default is skipped")
 
     // Clearing a shortcut and calling seedDefaultsIfNeeded again must respect the user's deletion.
@@ -143,19 +143,29 @@ private func testDefaultLayoutShortcuts() {
     let configBindings: [String: [String]] = [
         "alt-slash": ["layout tiles accordion"],
         "alt-backslash": ["layout horizontal vertical"],
+        "alt-shift-slash": ["arrange prev"],
         "alt-t": ["layout floating tiling"],
         "alt-x": ["layout floating"],
         "alt-r": ["layout --root tiles accordion"],
     ]
     let covered = ConfigActionMap.coveredActionKeys(in: configBindings)
     checkSnap(covered.contains(ModeAction.nextLayout.key), "layout tiles accordion covers nextLayout")
-    checkSnap(covered.contains(ModeAction.previousLayout.key), "layout horizontal vertical covers previousLayout")
+    checkSnap(covered.contains(ModeAction.flipOrientation.key), "layout horizontal vertical covers flipOrientation")
+    checkSnap(covered.contains(ModeAction.previousLayout.key), "arrange prev covers previousLayout")
+    checkSnap(!ConfigActionMap.coveredActionKeys(in: ["alt-backslash": ["layout horizontal vertical"]])
+                .contains(ModeAction.previousLayout.key),
+              "⌥\\ (layout horizontal vertical) no longer counts as previous layout")
+    checkSnap(ConfigActionMap.coveredActionKeys(in: ["alt-comma": ["layout accordion"]])
+                .contains(ModeAction.previousLayout.key),
+              "Other single layout keys still count as previous layout, as the engine routes them")
     checkSnap(covered.contains(ModeAction.toggleFloating.key), "layout floating tiling covers toggleFloating")
     checkSnap(!covered.contains(ModeAction.applyLayout(nil).key), "Unbound applyLayout is not covered")
     checkSnap(ConfigActionMap.rawKeys(for: .nextLayout, in: configBindings) == ["alt-slash"],
               "layout --root is ignored when matching nextLayout")
-    checkSnap(ConfigActionMap.rawKeys(for: .previousLayout, in: configBindings) == ["alt-backslash"],
+    checkSnap(ConfigActionMap.rawKeys(for: .previousLayout, in: configBindings) == ["alt-shift-slash"],
               "Single-target layout floating is ignored when matching previousLayout")
+    checkSnap(ConfigActionMap.rawKeys(for: .flipOrientation, in: configBindings) == ["alt-backslash"],
+              "Only layout horizontal vertical matches the direction flip")
 
     // Upgrade migration: previously seeded default ⌃⌥[ / ⌃⌥] are removed once covered by config,
     // whereas a user's custom shortcut on previousLayout is preserved.

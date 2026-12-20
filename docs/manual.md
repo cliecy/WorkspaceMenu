@@ -54,10 +54,10 @@ Switch engines anytime under **Settings → General → Tiling engine** and clic
 
 ### Menu bar strip anatomy
 
-Displays appear in physical left-to-right desk order, each prefixed by its display icon (laptop, landscape, or portrait). The strip shows numbers only, and every number is the same width:
+Displays appear in physical left-to-right desk order, each prefixed by its display icon (laptop, landscape, or portrait). Each workspace with windows shows its number and up to two app icons, then "+n" (drawn as `◧` below):
 
 ```text
-✈︎  [💻]  (1)  [2]   3   │  [▯]  [4]   5   6
+✈︎  [💻]  (1)◧◧  [2]◧   3◧◧+1   │  [▯]  [4]◧   5◧   6◧
 │         │    │    │              └─ Outlined = visible on another display
 │         │    │    └─ Plain = has windows
 │         │    └─ Solid = focused workspace
@@ -65,15 +65,18 @@ Displays appear in physical left-to-right desk order, each prefixed by its displ
 └─ Logo: click for the panel; a badge shows paused (⏸), connecting (…) or needs you (!)
 ```
 
-- **Click a workspace number** to switch. **Click the logo or right-click the strip** to open the panel.
-- **Width:** The strip only changes width when a workspace gains its first window or loses its last one. App icons live in the panel, not in the strip, and names show up to 2 characters (hover for the full name).
-- **Near a MacBook notch:** If the full strip does not fit, it switches to its one compact form: each display's current number plus one dot per other workspace with windows (hover the dots for their names). It goes back once the full strip fits with 24 pt to spare.
-- **Settings → Menu bar:** preview, **Show empty workspaces**, **Show only the current workspace**.
+- **Click a workspace** to switch. **Click the logo or right-click the strip** to open the panel.
+- **Width:** Every number and every icon is the same width, so the width depends only on which workspaces show and how many apps each has, up to the icon count you chose; more windows of the same app, or more apps than the cap (they become "+n"), never change it. Names show up to 2 characters (hover for the full name).
+- **Near a MacBook notch:** If the strip with icons does not fit, it shows numbers only; if that does not fit either, it switches to its compact form: each display's current number plus one dot per other workspace with windows (hover the dots for their names). A wider form comes back once it fits with 24 pt to spare.
+- **Settings → Menu bar:** preview, **App icons** (off, 1, 2 or 3 per workspace), **Show empty workspaces**, **Show only the current workspace**.
 
 ### Panel and main window
 
-1. **Panel** (click the logo): a problem row that appears only when something needs you (permission, engine, paused, a Health issue), each display's workspaces as tiles with app icons (`↑`/`↓`/`←`/`→`, `Return`, digits `1–9`/`0`, or first letter), the **⇆** side by side ⇄ stacked toggle next to the current display, a feedback line with **Undo** right after an action, and **Pause tiling**, **Settings** and **Quit**. It has no menus and never scrolls.
-2. **Main window** (**Settings** or `⌘,` in the panel): Multi-display map, right-hand **Inspector (`⌥⌘I`)**, and all 10 **Settings** pages (**General**, **Menu bar**, **Window behaviour**, **Displays**, **Layouts**, **App rules**, **Shortcuts**, **Health**, **Advanced**, **Quick guide**). Window behaviour, layouts, display pins, rules, config reload and updates live here.
+1. **Panel** (click the logo): a problem row that appears only when something needs you (permission, engine, paused, a Health issue); an overview of your displays drawn where they really are, each workspace a chip with app icons and a window behaviour letter; the selected workspace with **Go to N**, its window behaviour (Auto-tile / Arrange by layout / Manual, **Make it the default for all workspaces**), layout thumbnails for Arrange by layout, the **⇆** side by side ⇄ stacked toggle and its windows; a feedback line with **Undo** right after an action; and **Pause tiling**, **Settings** and **Quit**. It has no menus.
+   - **Click a chip to look:** it shows on its display while focus and the pointer stay put (on the focused display it is only selected; **Go to N** switches). `↑`/`↓`/`←`/`→`, digits `1–9`/`0` or a first letter pick and look; `Return` goes.
+   - **Click a window** in the list to go to it; hover it for **Float** and **Always here** (an app rule for that app).
+   - **Drag a workspace onto another display** to keep it there (that display first, the others as fallbacks); **drag an app icon onto another workspace** to move that window.
+2. **Main window** (**Settings** or `⌘,` in the panel): Multi-display map, right-hand **Inspector (`⌥⌘I`)**, and all 10 **Settings** pages (**General**, **Menu bar**, **Window behaviour**, **Displays**, **Layouts**, **App rules**, **Shortcuts**, **Health**, **Advanced**, **Quick guide**). Shape options, display pin details, rules, config reload and updates live here.
 3. Settings apply immediately. Reversible changes offer **Undo (`⌘Z`)**.
 
 #### ⇆ Side by side ⇄ stacked
@@ -129,7 +132,9 @@ The table shows the bundled keys unless marked custom. Your own `aerospace.toml`
 | `focus left/down/up/right` (`⌥H/J/K/L`) | **True 2D spatial focus** across floating windows & crosses monitors | **True 2D spatial focus** across slots (works in Grid, Main-and-stack, Rows, Columns) & crosses monitors | Moves focus across the tiling tree |
 | `move left/down/up/right` (`⌥⇧H/J/K/L`) & `swap` | Drag freely with mouse | **Moves or swaps** the focused window with the adjacent layout slot (undoable with `⌃⌥Z`) | Moves or swaps window in the tiling tree |
 | `resize smart / width / height` (`⌥-` / `⌥=`) | **Directly resizes** the focused window inside monitor bounds | **Directly resizes** the focused window inside monitor bounds (smart picks free axis) | Resizes tile weight in parent container |
-| `layout tiles …` / `layout horizontal …` (`⌥/` / `⌥\`) | No auto-layout | Cycles **Next / Previous layout** in the workspace | Switches tiling shape or split direction |
+| `layout tiles …` (`⌥/`) | No auto-layout | **Next layout** in the workspace | Switches tiling shape |
+| `layout horizontal vertical` (`⌥\`) | No auto-layout | Swaps to the other direction (*Columns* ⇄ *Rows*, *Main and stack* ⇄ *Main on top*), like **⇆** | Switches split direction |
+| other single `layout …` keys; `arrange prev` (no default key) | No auto-layout | **Previous layout** | Switches tiling shape |
 | `layout floating tiling` (`⌥T`) | All windows already float | **Excludes / re-includes** focused window from workspace layouts | Toggles focused window between floating & tiled |
 | `flatten-workspace-tree` (`⌥⇧; → R`) / `balance-sizes` | No auto-layout | **Re-arranges** workspace immediately to its chosen layout | Flattens tiling tree / equalizes tile sizes |
 | `macos-native-fullscreen` (custom binding) | macOS native fullscreen | macOS native fullscreen (exiting never triggers spurious Auto-snap) | macOS native fullscreen space |
@@ -302,7 +307,7 @@ The starter template already binds `⌥1–9`. **Fill ⌥1–⌥9** is disabled 
 | `⌃⌥M` | Switch Auto-tile ↔ Arrange by layout | When not bound in `aerospace.toml` |
 | `⌃⌥\` | Arrange now | When main mode doesn't bind `flatten-workspace-tree` / `balance-sizes` / `arrange apply` |
 | `⌃⌥Z` | Undo last arrangement | When not bound in `aerospace.toml` |
-| `⌃⌥[` / `⌃⌥]` | Previous / Next layout *(fallback only)* | **Only** when `aerospace.toml` has no layout keys (otherwise `⌥\` / `⌥/` are reused directly) |
+| `⌃⌥]` | Next layout *(fallback only)* | **Only** when `aerospace.toml` has no next-layout key (otherwise `⌥/` is reused directly). Previous layout has no default key. |
 
 Click **Restore defaults** on **Settings → Shortcuts** anytime to fill only the un-covered actions without duplicating your `aerospace.toml` bindings.
 

@@ -9,6 +9,8 @@ import SwiftUI
 final class PanelState: ObservableObject {
     /// Changes with every showing, so the view can reset its keyboard focus.
     @Published private(set) var showing = 0
+    /// The workspace picked in the overview during this showing; nil shows the focused one.
+    @Published var selected: String?
 
     /// Asks the controller for a new height.
     var resize: (CGFloat) -> Void = { _ in }
@@ -25,7 +27,7 @@ final class PanelState: ObservableObject {
         case .openConfigFile, .revealConfigFile:
             return configExists
         case .switchTo(.fullscreen), .exitFullscreen, .showWindow, .editRule, .quit, .openAccessibilitySettings,
-             .openDisplaysSettings, .launchAeroSpace, .openURL, .relaunch:
+             .openDisplaysSettings, .launchAeroSpace, .openURL, .relaunch, .select, .focusWindow:
             return true
         default:
             return false

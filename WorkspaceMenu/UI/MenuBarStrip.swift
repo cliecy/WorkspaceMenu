@@ -1,11 +1,12 @@
 import AppKit
 
 // The menu bar Strip (spec §3.1). It is drawn in AppKit with the label colour of the menu bar's own
-// appearance: a logo with a state badge, then one glyph-labelled group of workspace numbers per display in
-// physical order. It draws no app icons and no labels, and every number is the same width, so the Strip only
-// gets wider or narrower when a workspace gains its first window or loses its last one. When it does not
-// fit it has one other form, compact: each display's current number and a dot for every other workspace
-// with windows.
+// appearance: a logo with a state badge, then one glyph-labelled group of workspaces per display in physical
+// order. Each workspace with windows shows its number and up to `icons` app icons (2 by default, 0 to 3 in
+// Settings), then "+n" for the other apps. Every number is the same width and every icon too, so the width
+// depends only on the workspaces shown and how many apps each has, up to that cap. When it does not fit it
+// steps down: first numbers only, then compact (each display's current number and a dot for every other
+// workspace with windows).
 
 /// What a click on part of the Strip reaches.
 enum StripTarget: Equatable {
@@ -19,10 +20,12 @@ enum StripClick: Equatable {
     case togglePanel
 }
 
-/// The Strip's two forms.
-enum StripForm: Equatable {
-    /// Every workspace with windows, each display's current one and, if asked, the empty ones.
+/// The Strip's forms, widest first.
+enum StripForm: Equatable, CaseIterable {
+    /// Every workspace with windows, each display's current one and, if asked, the empty ones, with app icons.
     case full
+    /// The same workspaces as numbers only.
+    case numbers
     /// Each display's current workspace and one dot per other workspace with windows.
     case compact
 }
@@ -36,6 +39,10 @@ struct StripContent: Equatable {
         var name: String
         var state: WorkspacePill.State
         var apps: [String] = []
+        /// The apps whose icons are drawn, by pid, at most `StripContent.icons`.
+        var iconPids: [Int32] = []
+        /// Apps beyond those, shown as "+n".
+        var moreApps = 0
         /// "Workspace 6 · Built-in Retina Display · Claude, Safari".
         var tooltip: String = ""
     }
@@ -54,6 +61,8 @@ struct StripContent: Equatable {
     var groups: [Group] = []
     var showEmpty = false
     var currentOnly = false
+    /// App icons per workspace in the full form, 0 to 3.
+    var icons = 0
     /// "WorkspaceMenu, workspace 6 focused".
     var accessibilityLabel: String = ""
 }
@@ -102,7 +111,7 @@ struct MenuBarStrip {
         }
     }
 
-    init(content: StripContent, appearance: NSAppearance, form: StripForm) {
+    init(content: StripContent, appearance: NSAppearance, form: StripForm, icons: [Int32: NSImage] = [:]) {
         let items = Self.layout(content, form: form)
         self.items = items
         self.form = form
@@ -111,7 +120,7 @@ struct MenuBarStrip {
         let logo = content.logo
         image = NSImage(size: NSSize(width: max(width, 1), height: Self.height), flipped: false) { _ in
             appearance.performAsCurrentDrawingAppearance {
-                for item in items { Self.draw(item, logo: logo) }
+                for item in items { Self.draw(item, logo: logo, icons: icons, form: form) }
             }
             return true
         }
@@ -131,11 +140,16 @@ struct MenuBarStrip {
         return min(maxWidth, notch)
     }
 
-    /// Full when it fits. Coming back from compact, the full form must leave 24 pt to spare, so the Strip does
-    /// not flip back and forth at the edge.
+    /// The widest form that fits. A form wider than the current one must leave 24 pt to spare, so the Strip
+    /// does not flip back and forth at the edge.
     static func form(budget: CGFloat, current: StripForm, measure: (StripForm) -> CGFloat) -> StripForm {
-        let spare = current == .compact ? hysteresis : 0
-        return measure(.full) <= budget - spare ? .full : .compact
+        let order = StripForm.allCases
+        let currentIndex = order.firstIndex(of: current) ?? 0
+        for (index, form) in order.enumerated() where form != .compact {
+            let spare = index < currentIndex ? hysteresis : 0
+            if measure(form) <= budget - spare { return form }
+        }
+        return .compact
     }
 
     /// What a click does. A number switches to its workspace; everything else, and every right-click or
@@ -163,6 +177,7 @@ struct MenuBarStrip {
         content.keyMode = model.keyMode == "main" || model.keyMode.isEmpty ? nil : model.keyMode
         content.showEmpty = model.showEmpty
         content.currentOnly = model.currentOnly
+        content.icons = model.stripIcons
 
         let displays = model.displays.filter(\.connected)
         var placed: Set<String> = []
@@ -171,7 +186,11 @@ struct MenuBarStrip {
                 : workspace.apps.isEmpty ? .empty : .occupied
             var parts = [L.workspace(workspace.name), display]
             if !workspace.apps.isEmpty { parts.append(workspace.apps.joined(separator: ", ")) }
-            return StripContent.Space(name: workspace.name, state: state, apps: workspace.apps,
+            var seen: Set<Int32> = []
+            let pids = workspace.pids.filter { seen.insert($0).inserted }
+            let drawn = Array(pids.filter { model.icons[$0] != nil }.prefix(content.icons))
+            return StripContent.Space(name: workspace.name, state: state, apps: workspace.apps, iconPids: drawn,
+                                      moreApps: drawn.isEmpty ? 0 : pids.count - drawn.count,
                                       tooltip: parts.joined(separator: " · "))
         }
         for display in displays {
@@ -213,6 +232,9 @@ struct MenuBarStrip {
     /// The logo with room for its badge; the same width in every state.
     static let logoWidth: CGFloat = 26
     static let maxDots = 5
+    /// App icons in the full form: this size, overlapping by `iconOverlap`.
+    static let iconSize: CGFloat = 15
+    static let iconOverlap: CGFloat = 2
 
     static let labelFont = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
     static let markFont = NSFont.systemFont(ofSize: 11, weight: .medium)
@@ -258,16 +280,30 @@ struct MenuBarStrip {
         return items
     }
 
-    private static func pill(_ space: StripContent.Space) -> StripItem {
-        StripItem(kind: .pill(space), width: pillWidth, target: .workspace(space.name), tooltip: space.tooltip)
+    /// The "+n" after the icons.
+    static func moreText(_ count: Int) -> String { "+\(count)" }
+
+    /// A workspace's width: the number, then in the full form its icons and "+n".
+    static func pillWidth(_ space: StripContent.Space, form: StripForm) -> CGFloat {
+        guard form == .full, !space.iconPids.isEmpty else { return pillWidth }
+        let icons = CGFloat(space.iconPids.count)
+        var width = pillWidth + icons * iconSize - (icons - 1) * iconOverlap + 3
+        if space.moreApps > 0 { width += 2 + textWidth(moreText(space.moreApps), markFont) }
+        return width
+    }
+
+    private static func pill(_ space: StripContent.Space, form: StripForm) -> StripItem {
+        StripItem(kind: .pill(space), width: pillWidth(space, form: form), target: .workspace(space.name),
+                  tooltip: space.tooltip)
     }
 
     /// The numbers (and in the compact form the dots) of one display.
     private static func parts(_ group: StripContent.Group, content: StripContent, form: StripForm) -> [StripItem] {
         let current = group.spaces.filter { $0.state == .focused || $0.state == .shown }
+        let pill = { (space: StripContent.Space) in Self.pill(space, form: form) }
         if content.currentOnly { return current.map(pill) }
         switch form {
-        case .full:
+        case .full, .numbers:
             return group.spaces.filter { $0.state != .empty || content.showEmpty }.map(pill)
         case .compact:
             var items = current.map(pill)
@@ -308,7 +344,7 @@ struct MenuBarStrip {
         return NSFont.monospacedDigitSystemFont(ofSize: max(8, 11 * (pillWidth - 4) / width), weight: .semibold)
     }
 
-    private static func draw(_ item: StripItem, logo: StripContent.Logo) {
+    private static func draw(_ item: StripItem, logo: StripContent.Logo, icons: [Int32: NSImage], form: StripForm) {
         let label = NSColor.labelColor
         let rect = item.rect
         let pillRect = NSRect(x: rect.minX, y: (height - pillHeight) / 2, width: rect.width, height: pillHeight)
@@ -342,7 +378,7 @@ struct MenuBarStrip {
             label.withAlphaComponent(0.25).setFill()
             NSRect(x: rect.minX, y: (height - 12) / 2, width: 1, height: 12).fill()
         case .pill(let space):
-            drawPill(space, in: pillRect)
+            drawPill(space, in: pillRect, icons: form == .full ? icons : [:])
         case .dots(let count):
             label.withAlphaComponent(0.6).setFill()
             for index in 0..<min(count, maxDots) {
@@ -352,10 +388,33 @@ struct MenuBarStrip {
         }
     }
 
-    private static func drawPill(_ space: StripContent.Space, in rect: NSRect) {
+    /// A workspace: the number in its fixed pill, then any icons and "+n". Focused: the number is knocked
+    /// out of a solid pill and the whole unit gets a faint background. Shown on another display: an outline
+    /// around the whole unit.
+    private static func drawPill(_ space: StripContent.Space, in unit: NSRect, icons: [Int32: NSImage]) {
         let label = NSColor.labelColor
+        let images = space.iconPids.compactMap { icons[$0] }
+        let rect = NSRect(x: unit.minX, y: unit.minY, width: pillWidth, height: unit.height)
         let path = NSBezierPath(roundedRect: rect, xRadius: pillRadius, yRadius: pillRadius)
         let name = L.stripName(space.name)
+        if !images.isEmpty {
+            if space.state == .focused {
+                label.withAlphaComponent(0.16).setFill()
+                NSBezierPath(roundedRect: unit, xRadius: pillRadius, yRadius: pillRadius).fill()
+            }
+            var x = rect.maxX + 1
+            for image in images {
+                image.draw(in: NSRect(x: x, y: unit.midY - iconSize / 2, width: iconSize, height: iconSize),
+                           from: .zero, operation: .sourceOver, fraction: space.state == .empty ? 0.45 : 1)
+                x += iconSize - iconOverlap
+            }
+            if space.moreApps > 0 {
+                let more = moreText(space.moreApps)
+                drawText(more, font: markFont, color: label.withAlphaComponent(0.7),
+                         centeredIn: NSRect(x: x + iconOverlap + 2, y: unit.minY, width: textWidth(more, markFont),
+                                            height: unit.height))
+            }
+        }
         let font = font(for: name)
         switch space.state {
         case .focused:
@@ -369,7 +428,8 @@ struct MenuBarStrip {
                 context.compositingOperation = previous
             }
         case .shown:
-            let inset = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: pillRadius - 0.5,
+            let inset = NSBezierPath(roundedRect: (images.isEmpty ? rect : unit).insetBy(dx: 0.5, dy: 0.5),
+                                     xRadius: pillRadius - 0.5,
                                      yRadius: pillRadius - 0.5)
             label.setStroke()
             inset.lineWidth = 1
@@ -451,7 +511,8 @@ final class MenuBarStripHost {
         let key = RenderKey(content: content, form: form, dark: dark)
         if key == lastRenderKey, strip != nil { return }
         lastRenderKey = key
-        let strip = MenuBarStrip(content: content, appearance: button.effectiveAppearance, form: form)
+        let strip = MenuBarStrip(content: content, appearance: button.effectiveAppearance, form: form,
+                                 icons: model.icons)
         self.strip = strip
         button.title = ""
         button.image = strip.image

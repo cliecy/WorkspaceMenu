@@ -1,16 +1,18 @@
 import AppKit
 import SwiftUI
 
-/// Settings › Menu bar (§4.8): a live preview on light and dark samples and what the strip shows. The strip
-/// draws numbers only, and every number is the same width, so there is no width setting: when it does not fit
-/// next to the notch it switches to its compact form by itself.
+/// Settings › Menu bar (§4.8): a live preview on light and dark samples, how many app icons each workspace
+/// shows, and which workspaces the strip shows. There is no width setting: when the strip does not fit next to
+/// the notch it falls back to numbers only and then to its compact form by itself.
 struct MenuBarPage: View, SettingsPageInfo {
     @ObservedObject var model: AppModel
+    /// The count to go back to when icons are turned on again.
+    @State private var lastIcons = 2
 
     static var title: String { Page.menuBar.title }
     static var symbol: String { Page.menuBar.symbol }
     static var searchKeywords: [String] {
-        ["strip", "numbers", "notch", "empty", "current", "menu bar", "status", "编号", "刘海", "空工作区",
+        ["strip", "numbers", "icons", "app icons", "notch", "empty", "current", "menu bar", "status", "编号", "图标", "应用图标", "刘海", "空工作区",
          "当前工作区", "状态栏"]
     }
 
@@ -22,6 +24,21 @@ struct MenuBarPage: View, SettingsPageInfo {
                     sample(dark: true)
                 }
             }
+            DSCard(header: tr("App icons", "应用图标")) {
+                VStack(alignment: .leading, spacing: DS.Space.m) {
+                    DSToggleRow(title: tr("Show app icons next to each number", "在编号旁显示应用图标"),
+                                isOn: Binding(get: { model.stripIcons > 0 },
+                                              set: { model.setStripIcons($0 ? max(1, lastIcons) : 0) }))
+                    if model.stripIcons > 0 {
+                        DSSegmented(selection: Binding(get: { model.stripIcons }, set: { model.setStripIcons($0) }),
+                                    options: [1, 2, 3].map { ($0, "\($0)", "") })
+                    }
+                    Text(tr("Each workspace with windows shows this many app icons, then +n for the rest. When the menu bar runs out of room it falls back to numbers only by itself.",
+                            "每个有窗口的工作区显示这么多个应用图标，其余用 +n 表示。菜单栏空间不够时会自动退回只显示编号。"))
+                        .dsCaption().fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .onChange(of: model.stripIcons) { _, value in if value > 0 { lastIcons = value } }
             DSCard(header: tr("Show", "显示")) {
                 VStack(alignment: .leading, spacing: DS.Space.m) {
                     DSToggleRow(title: tr("Show empty workspaces", "显示空工作区"),
@@ -29,8 +46,8 @@ struct MenuBarPage: View, SettingsPageInfo {
                         .disabled(model.currentOnly)
                     DSToggleRow(title: L.currentWorkspaceOnly,
                                 isOn: Binding(get: { model.currentOnly }, set: { model.setCurrentOnly($0) }))
-                    Text(tr("Click a number to switch to it; click the logo for the panel. If the menu bar runs out of room, each display shows its current workspace and a dot for every other one with windows. The tooltip has the full name.",
-                            "点数字切换到该工作区，点标志打开面板。菜单栏空间不够时，每块屏只显示当前工作区，其余有窗口的工作区各用一个圆点表示。完整名称见提示。"))
+                    Text(tr("Click a workspace to switch to it; click the logo for the panel. If the menu bar runs out of room even for numbers only, each display shows its current workspace and a dot for every other one with windows. The tooltip has the full name.",
+                            "点工作区切换过去，点标志打开面板。连只显示编号也放不下时，每块屏只显示当前工作区，其余有窗口的工作区各用一个圆点表示。完整名称见提示。"))
                         .dsCaption().fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -57,51 +74,30 @@ struct MenuBarPage: View, SettingsPageInfo {
     }
 }
 
-/// The strip as the current options draw it, in fixed light or dark colours. The pills switch workspaces.
+/// The strip as the current options draw it, drawn by the menu bar's own code on fixed light or dark
+/// appearances, always in its widest form. The workspaces switch when clicked.
 private struct StripPreview: View {
     @ObservedObject var model: AppModel
     let dark: Bool
 
-    private var ink: Color { dark ? Color.white.opacity(0.88) : Color.black.opacity(0.85) }
-    private var paper: Color { Color(nsColor: DS.NS.rgb(dark ? 0x1F1F23 : 0xF5F5F5)) }
-
     var body: some View {
-        let groups = model.displays.filter(\.connected)
-        HStack(spacing: 6) {
-            Image(systemName: "paperplane.fill").font(.system(size: 13)).foregroundStyle(ink).frame(width: 22)
-            ForEach(Array(groups.enumerated()), id: \.element.id) { index, display in
-                if index > 0 { Rectangle().fill(ink.opacity(0.25)).frame(width: 1, height: 12).padding(.horizontal, 6) }
-                group(display)
+        let appearance = NSAppearance(named: dark ? .darkAqua : .aqua) ?? NSAppearance.currentDrawing()
+        let strip = MenuBarStrip(content: MenuBarStrip.content(model), appearance: appearance, form: .full,
+                                 icons: model.icons)
+        Image(nsImage: strip.image)
+            .frame(width: strip.width, height: MenuBarStrip.height)
+            .overlay(alignment: .topLeading) {
+                ForEach(Array(strip.targets.enumerated()), id: \.offset) { _, entry in
+                    if case .workspace(let name) = entry.1 {
+                        Button { model.perform(.switchTo(.workspace(name))) } label: {
+                            Color.clear.frame(width: entry.0.width, height: entry.0.height).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help(L.workspace(name))
+                        .accessibilityLabel(L.workspace(name))
+                        .offset(x: entry.0.minX)
+                    }
+                }
             }
-        }
-    }
-
-    private func group(_ display: DisplayInfo) -> some View {
-        let spaces = model.spaces(on: display).filter { space in
-            if model.currentOnly { return space.visible || space.focus }
-            return space.focus || space.visible || !space.apps.isEmpty || model.showEmpty
-        }
-        return HStack(spacing: 4) {
-            Image(systemName: display.glyph).font(.system(size: 11)).foregroundStyle(ink.opacity(0.55))
-            ForEach(spaces, id: \.name) { space in
-                Button { model.perform(.switchTo(space.target)) } label: { pill(space) }
-                    .buttonStyle(.plain)
-                    .help(L.workspace(space.name))
-                    .accessibilityLabel(L.workspace(space.name))
-            }
-        }
-    }
-
-    private func pill(_ space: Workspace) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 5, style: .continuous)
-        let empty = space.apps.isEmpty && !space.focus && !space.visible
-        return Text(L.stripName(space.name)).font(.system(size: 11, weight: .semibold).monospacedDigit())
-        .lineLimit(1).minimumScaleFactor(0.7)
-        .foregroundStyle(space.focus ? paper : ink)
-        .frame(width: MenuBarStrip.pillWidth, height: MenuBarStrip.pillHeight)
-        .background(shape.fill(space.focus ? ink : .clear))
-        .overlay(shape.strokeBorder(space.visible && !space.focus ? ink : .clear, lineWidth: 1))
-        .opacity(empty ? 0.45 : 1)
-        .contentShape(shape)
     }
 }

@@ -78,14 +78,20 @@ Upstream doesn't accept issues and uses [GitHub Discussions](https://github.com/
 
 ## Menu bar budget
 
-The menu bar is for what the owner uses every day and what they need to see at a glance. Everything else lives in the Settings window, behind a shortcut, or appears only when something is wrong.
+The menu bar is for what the owner uses every day and what they need to see at a glance: where things are, and adjusting the workspace in front of them. Everything else lives in the Settings window, behind a shortcut, or appears only when something is wrong.
 
 - New features do not go into the menu bar strip or the panel by default. Put them in the Settings window first.
-- The strip shows the logo, one group of workspace numbers per display and one status badge. Nothing else: no app icons, no labels, no new buttons.
-- The panel holds at most: the workspace grid, one per-workspace toggle (currently side-by-side/stacked), Pause, Settings and Quit, plus a single problem row that appears only when something needs fixing. No submenus, no "⋯" menus, no tips.
+- The strip shows the logo, one group of workspaces per display and one status badge. Each workspace shows its number and up to the chosen number of app icons (Settings → Menu bar: off or 1 to 3, default 2), then "+n". Nothing else: no labels, no window titles, no new buttons.
+- The panel holds at most:
+  - a single problem row that appears only when something needs fixing;
+  - the overview: each display where it really is, with its workspaces as chips (number, app icons, window behaviour letter);
+  - the selected workspace: Go, the three window behaviours with "make it the default", layout thumbnails for Arrange by layout (at most two rows, the last one opening Layouts), the side-by-side/stacked toggle, and its window list (go, float, "always put it here");
+  - the feedback/undo row, Pause, Settings and Quit.
+- No submenus, no "⋯" menus, no tips beyond one caption line.
+- Clicking a workspace in the panel only looks (shows it without moving focus). Going somewhere is explicit: a window, "Go to N" or Return.
 - To add an item to the strip or the panel, the PR must say why the owner will use it every day, or which existing item it replaces. Ask the owner before merging such a PR.
 - Problems (engine offline, Accessibility, display issues, config changed, update available) appear as the single problem row and disappear when fixed. They are not permanent controls.
-- The strip's width depends only on how many workspaces it shows. Changes that make the width depend on window or app counts are not accepted.
+- The strip's width depends only on the workspaces it shows and, with icons on, how many apps each has up to the chosen cap. Window counts and titles never change it. When it does not fit it falls back to numbers only, then to the compact form, by itself.
 
 ## Releases
 

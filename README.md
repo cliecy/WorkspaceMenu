@@ -80,23 +80,32 @@ Optional next steps once you are running:
 
 ### Menu bar
 
-The menu bar strip shows one group of workspace numbers per display in physical desk order, each starting with a display glyph (laptop, landscape, or portrait). It shows numbers only, no app icons, and every number is the same width, so the strip only changes width when a workspace gets its first window or loses its last one:
+The menu bar strip shows one group of workspaces per display in physical desk order, each starting with a display glyph (laptop, landscape, or portrait). Each workspace with windows shows its number and up to two app icons, then "+n" for the other apps. Every number and every icon is the same width, so the strip's width depends only on the workspaces it shows and how many apps each has, up to that cap:
 
-- **Solid number** = focused workspace · **Outlined number** = showing on another display · **Plain number** = has windows · **Faint number** = empty (optional).
-- **Click a number** to switch. **Click the logo or right-click the strip** to open the panel.
+- **Solid number** = focused workspace · **Outlined** = showing on another display · **Plain number** = has windows · **Faint number** = empty (optional).
+- **Click a workspace** to switch. **Click the logo or right-click the strip** to open the panel.
 - A small badge on the logo shows when tiling is paused (⏸), still connecting (…) or needs you (!).
-- If the menu bar runs out of room (for example next to a MacBook notch), the strip switches to its one compact form: each display's current number plus a dot for every other workspace with windows. Names show up to 2 characters in the strip; the tooltip has the full name.
-- **Settings → Menu bar** has a light/dark preview, **Show empty workspaces** and **Show only the current workspace**.
+- If the menu bar runs out of room (for example next to a MacBook notch), the strip first drops the icons and shows numbers only, then switches to its compact form: each display's current number plus a dot for every other workspace with windows. Names show up to 2 characters in the strip; the tooltip has the full name.
+- **Settings → Menu bar** has a light/dark preview, **App icons** (off, 1, 2 or 3 per workspace), **Show empty workspaces** and **Show only the current workspace**.
 
 ### Panel
 
-The panel holds only what you use every day. It has no menus and never scrolls:
+The panel is an overview of your displays plus the controls for one workspace. It has no menus:
 
 - **A problem row, only when something needs you:** no Accessibility permission, the engine is offline or not installed, tiling is paused (with **Resume**), or a [Health](#health) issue with its fix. Otherwise it is not there.
-- **Workspaces:** Every connected display with its workspaces as tiles showing up to three app icons. Click a tile to switch. Keyboard: arrow keys move, `Return` switches, `1–9`/`0` or a workspace's first letter jumps.
-- **Side by side ⇄ stacked:** Next to the current display's name, **⇆** flips the focused workspace like `⌥\`. On Auto-tile it flips the shape and keeps the direction on every display; on Arrange by layout it swaps *Columns* ⇄ *Rows* and *Main and stack* ⇄ *Main on top* and saves the choice for that workspace. Layouts without another direction (such as *Grid*) show it dimmed; Manual workspaces don't show it.
+- **Overview:** every connected display drawn where it really is on your desk, with its workspaces as chips: number, up to two app icons and "+n", and a window behaviour letter (**A** Auto-tile, **L** Arrange by layout, **M** Manual; filled when the workspace has its own setting).
+  - **Click a chip to look:** the workspace shows on its display while focus and the pointer stay where they are. A workspace on the focused display can't be shown without switching, so a click only selects it; **Go to N** switches.
+  - **Drag a workspace onto another display** to keep it there: that display goes first and the others stay as fallbacks. If one of its displays is unplugged, the panel asks first.
+  - **Drag an app icon onto another workspace** to move that window.
+  - Keyboard: arrow keys pick and look, `Return` goes, `1–9`/`0` or a workspace's first letter picks.
+- **The selected workspace** (the focused one when the panel opens):
+  - **Go to N** switches to it.
+  - **Auto-tile / Arrange by layout / Manual** switches its window behaviour in one click; **Use default** returns it to the default and **Make it the default for all workspaces** changes the default.
+  - On Arrange by layout, layout thumbnails: built-in layouts, then your custom ones, at most two rows; **Custom…** opens Settings → Layouts.
+  - **⇆ Side by side ⇄ stacked** (on the focused workspace) flips like `⌥\`: on Auto-tile it flips the shape and keeps the direction on every display; on Arrange by layout it swaps *Columns* ⇄ *Rows* and *Main and stack* ⇄ *Main on top* and saves the choice for that workspace.
+  - **Its windows:** click one to go to it. Hover for **Float** (float or tile it) and **Always here** (adds an app rule that sends the app's new windows to this workspace).
 - **Pause tiling**, **Settings (`⌘,`)** and **Quit (`⌘Q`)** at the bottom. Right after an action, a feedback line offers **Undo (`⌘Z`)**. `Esc` closes the panel.
-- Everything else (window behaviour, layouts, display pins, app rules, reload or open the config, the Quick guide, updates) lives in the main window.
+- Everything else (shape options, display pin details, app rules, reload or open the config, the Quick guide, updates) lives in the main window.
 
 ### Main window
 

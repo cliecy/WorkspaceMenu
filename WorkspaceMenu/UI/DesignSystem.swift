@@ -134,7 +134,7 @@ enum DS {
     enum Width {
         static let sidebar: CGFloat = 220
         static let inspector: CGFloat = 300
-        static let panel: CGFloat = 320
+        static let panel: CGFloat = 400
     }
 
     enum Window {

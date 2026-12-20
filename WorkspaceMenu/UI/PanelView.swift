@@ -1,10 +1,16 @@
 import AppKit
 import SwiftUI
 
-// The Panel's content (spec §3.2), kept to what is used every day: a problem row that shows only when
-// something needs fixing, each display's workspaces as tiles with their app icons, one side-by-side/stacked
-// toggle for the current workspace, a feedback row right after an action, and Pause, Settings and Quit.
-// No menus, no scrolling. Everything else lives in the WorkspaceMenu window (see AGENTS.md, Menu bar budget).
+// The Panel's content (spec §3.2), "overview + adjust": a problem row that shows only when something needs
+// fixing; the overview, every display drawn where it really is with its workspaces as chips (number, app
+// icons, window behaviour); then the selected workspace: go there, its window behaviour and layout, the
+// side-by-side/stacked flip and its windows. A feedback row with Undo after an action, then Pause, Settings
+// and Quit. No menus. See AGENTS.md, Menu bar budget.
+//
+// Clicking a chip only looks: the workspace shows on its own display, and focus and the pointer stay where
+// they are. A workspace on the focused display cannot show without switching, so a click there only selects it. Clicking a window
+// or "Go to N" goes. Dragging a workspace onto another display keeps it there; dragging an app icon onto
+// another workspace moves that window.
 
 /// What the middle of the Panel shows.
 enum PanelBody: Equatable {
@@ -70,43 +76,6 @@ private struct PanelLink: View {
     }
 }
 
-/// Lays out views left to right, wrapping to new lines.
-private struct FlowLayout: Layout {
-    var spacing: CGFloat = DS.Space.xs
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = proposal.width ?? .infinity
-        var x: CGFloat = 0, y: CGFloat = 0, line: CGFloat = 0, widest: CGFloat = 0
-        for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
-            if x > 0, x + size.width > width {
-                y += line + spacing
-                x = 0
-                line = 0
-            }
-            x += size.width + spacing
-            line = max(line, size.height)
-            widest = max(widest, x - spacing)
-        }
-        return CGSize(width: min(widest, width), height: y + line)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var x = bounds.minX, y = bounds.minY, line: CGFloat = 0
-        for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
-            if x > bounds.minX, x + size.width > bounds.maxX {
-                y += line + spacing
-                x = bounds.minX
-                line = 0
-            }
-            subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
-            x += size.width + spacing
-            line = max(line, size.height)
-        }
-    }
-}
-
 // MARK: - The Panel
 
 /// The single row at the top of the Panel, shown only when something needs the user.
@@ -135,13 +104,18 @@ enum PanelProblem: Equatable {
 struct PanelView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var state: PanelState
-    @State private var highlighted: String?
     @FocusState private var listFocused: Bool
 
     private var problem: PanelProblem? { PanelProblem.of(model) }
     private var showsTiles: Bool {
         if case .body = problem { return false }
         return true
+    }
+
+    /// The workspace the detail shows: the one picked in this showing, or the focused one.
+    private var selected: Workspace? {
+        if let name = state.selected, let space = model.spaces.first(where: { $0.name == name }) { return space }
+        return model.focused
     }
 
     var body: some View {
@@ -158,9 +132,14 @@ struct PanelView: View {
                 DSDivider()
             }
             if showsTiles {
-                tiles
+                overview
                     .padding(DS.Space.l)
                 DSDivider()
+                if let selected {
+                    WorkspaceDetail(model: model, state: state, space: selected)
+                        .padding(DS.Space.l)
+                    DSDivider()
+                }
             }
             if model.feedback.current != nil {
                 FeedbackRow(model: model)
@@ -189,52 +168,80 @@ struct PanelView: View {
         .dsEnvironment(model)
         .environment(\.dsPerform, { [weak state] action in state?.perform(action) })
         .onChange(of: order) { _, newOrder in
-            if let highlighted, !newOrder.contains(highlighted) { self.highlighted = model.focused?.name }
+            if let name = state.selected, !newOrder.contains(name) { state.selected = nil }
         }
         .onChange(of: state.showing) { _, _ in
-            highlighted = model.focused?.name
+            state.selected = nil
             listFocused = showsTiles
         }
     }
 
-    private var tiles: some View {
-        DisplaysSection(model: model, state: state, highlighted: highlighted)
-            .focusable()
-            .focused($listFocused)
-            .focusEffectDisabled()
-            .onKeyPress(.upArrow) { move(-1) }
-            .onKeyPress(.downArrow) { move(1) }
-            .onKeyPress(.leftArrow) { move(-1) }
-            .onKeyPress(.rightArrow) { move(1) }
-            .onKeyPress(.return) {
-                guard let highlighted else { return .ignored }
-                state.perform(.select(highlighted))
-                return .handled
+    private var overview: some View {
+        VStack(alignment: .leading, spacing: DS.Space.s) {
+            Overview(model: model, state: state, selected: selected?.name,
+                     width: DS.Width.panel - 2 * DS.Space.l)
+            if let request = model.pinRequest, request.origin == .panel {
+                PinChoiceView(model: model, request: request).transition(.opacity)
             }
-            .onKeyPress(characters: .alphanumerics, phases: .down) { press in
-                guard press.modifiers.isDisjoint(with: [.command, .control, .option]) else { return .ignored }
-                return jump(press.characters)
+            unplugged
+            Text(tr("Click to look · drag an app icon onto another workspace to move its window · drag a workspace onto another display to keep it there",
+                    "单击＝只看 · 拖应用图标到别的工作区＝移动窗口 · 拖工作区到另一块屏＝长期放在那块屏"))
+                .font(DS.Font.caption).foregroundStyle(DS.textFaint).fixedSize(horizontal: false, vertical: true)
+        }
+        .focusable()
+        .focused($listFocused)
+        .focusEffectDisabled()
+        .onKeyPress(.upArrow) { move(-1) }
+        .onKeyPress(.downArrow) { move(1) }
+        .onKeyPress(.leftArrow) { move(-1) }
+        .onKeyPress(.rightArrow) { move(1) }
+        .onKeyPress(.return) {
+            guard let name = selected?.name else { return .ignored }
+            state.perform(.select(name))
+            return .handled
+        }
+        .onKeyPress(characters: .alphanumerics, phases: .down) { press in
+            guard press.modifiers.isDisjoint(with: [.command, .control, .option]) else { return .ignored }
+            return jump(press.characters)
+        }
+    }
+
+    /// Displays that are not connected but still keep workspaces, one caption each.
+    private var unplugged: some View {
+        ForEach(model.displays.filter { !$0.connected && !model.kept(for: $0).isEmpty }) { display in
+            HStack(alignment: .firstTextBaseline, spacing: DS.Space.s) {
+                Image(systemName: "display.trianglebadge.exclamationmark").font(.system(size: DS.Icon.caption))
+                    .foregroundStyle(DS.textMuted).accessibilityHidden(true)
+                Text(model.unpluggedNote(for: display)).dsCaption().fixedSize(horizontal: false, vertical: true)
             }
+            .help(L.notConnected(display.name))
+        }
     }
 
     static let aeroSpaceURL = URL(string: "https://github.com/nikitabobko/AeroSpace")!
 
-    // MARK: Keyboard in Displays
+    // MARK: Keyboard in the overview
 
-    /// Typed targets in the order the tiles show them.
+    /// Workspaces in the order the overview shows them.
     var order: [String] {
         model.displays.filter(\.connected).flatMap { display in model.spaces(on: display).map(\.name) }
+    }
+
+    /// Picks a workspace and looks at it, as a click does.
+    private func pick(_ name: String) {
+        state.selected = name
+        state.perform(.look(name))
     }
 
     private func move(_ delta: Int) -> KeyPress.Result {
         let order = order
         guard !order.isEmpty else { return .ignored }
-        let index = highlighted.flatMap(order.firstIndex(of:)) ?? (delta > 0 ? -1 : order.count)
-        highlighted = order[min(max(index + delta, 0), order.count - 1)]
+        let index = selected.flatMap { order.firstIndex(of: $0.name) } ?? (delta > 0 ? -1 : order.count)
+        pick(order[min(max(index + delta, 0), order.count - 1)])
         return .handled
     }
 
-    /// Digits jump to the workspace with that name; a letter to the first name starting with it.
+    /// Digits pick the workspace with that name; a letter the first name starting with it.
     private func jump(_ characters: String) -> KeyPress.Result {
         guard let first = characters.first else { return .ignored }
         let order = order
@@ -242,7 +249,7 @@ struct PanelView: View {
         let names = Dictionary(model.spaces.map { ($0.name, $0.name.lowercased()) }, uniquingKeysWith: { first, _ in first })
         let match = order.first { names[$0] == key } ?? order.first { names[$0]?.hasPrefix(key) == true }
         guard let match else { return .ignored }
-        highlighted = match
+        pick(match)
         return .handled
     }
 }
@@ -317,86 +324,166 @@ private struct ProblemRow: View {
     }
 }
 
-// MARK: - Displays
+// MARK: - Overview
 
-private struct DisplaysSection: View {
+/// What can be dragged inside the Panel: a workspace by name (onto a display) or a window by id (onto a
+/// workspace). Window payloads carry a prefix so a workspace named like a number never reads as a window.
+enum PanelDrag: Equatable {
+    case workspace(String)
+    case window(UInt64)
+
+    static let windowPrefix = "window:"
+
+    var text: String {
+        switch self {
+        case .workspace(let name): return name
+        case .window(let id): return Self.windowPrefix + String(id)
+        }
+    }
+
+    init?(text: String) {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        if text.hasPrefix(Self.windowPrefix) {
+            guard let id = UInt64(text.dropFirst(Self.windowPrefix.count)) else { return nil }
+            self = .window(id)
+        } else {
+            self = .workspace(text)
+        }
+    }
+}
+
+/// Every connected display where it really is, scaled to the Panel's width, with its workspaces as chips.
+/// Boxes keep their real places and widths; when a box is too short for its chips, every box grows taller by
+/// the same factor so the arrangement still reads. Displays without a frame stack below.
+struct Overview: View {
     @ObservedObject var model: AppModel
     @ObservedObject var state: PanelState
-    let highlighted: String?
+    let selected: String?
+    let width: CGFloat
+
+    static let gap: CGFloat = 6
+    static let header: CGFloat = 18
+    static let padding: CGFloat = 7
+
+    struct Box: Equatable {
+        var display: String
+        var rect: CGRect
+        var columns: Int
+    }
+
+    /// Box rectangles in Panel coordinates (top-left origin) for display frames in AppKit coordinates
+    /// (bottom-left origin), and the overview's height. `chips` is each display's workspace count.
+    static func boxes(frames: [(String, CGRect)], chips: [String: Int], width: CGFloat) -> (boxes: [Box], height: CGFloat) {
+        let union = frames.map(\.1).reduce(CGRect.null) { $0.union($1) }
+        guard !frames.isEmpty, union.width > 0, union.height > 0 else { return ([], 0) }
+        let scale = width / union.width
+        var stretch: CGFloat = 1
+        var boxes: [Box] = frames.map { name, frame in
+            let rect = CGRect(x: (frame.minX - union.minX) * scale, y: (union.maxY - frame.maxY) * scale,
+                              width: frame.width * scale - gap, height: frame.height * scale - gap)
+            let columns = max(1, Int((rect.width - 2 * padding + gap) / (SpaceChip.minWidth + gap)))
+            let rows = CGFloat((chips[name, default: 0] + columns - 1) / columns)
+            let needed = 2 * padding + header + rows * (SpaceChip.height + gap)
+            stretch = max(stretch, needed / max(rect.height, 1))
+            return Box(display: name, rect: rect, columns: columns)
+        }
+        for index in boxes.indices {
+            boxes[index].rect.origin.y *= stretch
+            boxes[index].rect.size.height = (boxes[index].rect.height + gap) * stretch - gap
+        }
+        return (boxes, union.height * scale * stretch)
+    }
 
     var body: some View {
-        let displays = model.displays
-        let current = model.focused.flatMap { model.display(of: $0.name)?.id }
-        VStack(alignment: .leading, spacing: DS.Space.l) {
-            ForEach(displays.filter(\.connected)) { display in
-                DisplayBlock(model: model, state: state, display: display, current: display.id == current,
-                             highlighted: highlighted)
-            }
-            ForEach(displays.filter { !$0.connected }) { display in
-                if !model.kept(for: display).isEmpty {
-                    HStack(alignment: .firstTextBaseline, spacing: DS.Space.s) {
-                        Image(systemName: "display.trianglebadge.exclamationmark").font(.system(size: DS.Icon.caption))
-                            .foregroundStyle(DS.textMuted).accessibilityHidden(true)
-                        Text(model.unpluggedNote(for: display)).dsCaption().fixedSize(horizontal: false, vertical: true)
+        let displays = model.displays.filter(\.connected)
+        let framed = displays.filter { $0.frame != nil }
+        let layout = Self.boxes(frames: framed.map { ($0.id, $0.frame!) },
+                                chips: Dictionary(displays.map { ($0.id, model.spaces(on: $0).count) },
+                                                  uniquingKeysWith: { first, _ in first }),
+                                width: width)
+        VStack(alignment: .leading, spacing: Self.gap) {
+            if !layout.boxes.isEmpty {
+                ZStack(alignment: .topLeading) {
+                    ForEach(layout.boxes, id: \.display) { box in
+                        if let display = displays.first(where: { $0.id == box.display }) {
+                            DisplayBox(model: model, state: state, display: display, columns: box.columns,
+                                       selected: selected)
+                                .frame(width: box.rect.width, height: box.rect.height, alignment: .topLeading)
+                                .offset(x: box.rect.minX, y: box.rect.minY)
+                        }
                     }
-                    .help(L.notConnected(display.name))
                 }
+                .frame(width: width, height: layout.height, alignment: .topLeading)
+            }
+            ForEach(displays.filter { $0.frame == nil }) { display in
+                DisplayBox(model: model, state: state, display: display,
+                           columns: max(1, Int((width - 2 * Self.padding + Self.gap) / (SpaceChip.minWidth + Self.gap))),
+                           selected: selected)
             }
         }
     }
 }
 
-private struct DisplayBlock: View {
+/// One display in the overview: its name and its workspaces. Dropping a workspace here keeps it on this
+/// display (this display first, the others stay as fallbacks).
+private struct DisplayBox: View {
     @ObservedObject var model: AppModel
     @ObservedObject var state: PanelState
     let display: DisplayInfo
-    /// The display of the focused workspace, which carries the direction toggle.
-    let current: Bool
-    let highlighted: String?
+    let columns: Int
+    let selected: String?
+    @State private var targeted = false
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
         let spaces = model.spaces(on: display)
-        VStack(alignment: .leading, spacing: DS.Space.s) {
-            HStack(spacing: DS.Space.s) {
-                Image(systemName: display.glyph).font(.system(size: DS.Icon.caption)).foregroundStyle(DS.textMuted)
-                    .accessibilityHidden(true)
-                Text(display.name).dsSection().lineLimit(1).truncationMode(.middle)
-                Spacer(minLength: DS.Space.s)
-                if current, model.showsDesktopControls, let focused = model.focused {
-                    DirectionToggle(model: model, state: state, workspace: focused.name)
-                }
+        VStack(alignment: .leading, spacing: Overview.gap) {
+            HStack(spacing: DS.Space.xs) {
+                Image(systemName: display.glyph).font(.system(size: 10)).accessibilityHidden(true)
+                Text(display.label).font(DS.Font.section).lineLimit(1).truncationMode(.middle)
+                if display.main { Text(tr("· main", "· 主屏")).font(DS.Font.caption).lineLimit(1) }
             }
-            .frame(height: DS.Height.cardHeader)
+            .foregroundStyle(DS.textMuted)
+            .frame(height: Overview.header - Overview.gap, alignment: .leading)
             if spaces.isEmpty {
                 Text(L.noAppsOnDisplay).dsCaption()
             } else {
-                FlowLayout(spacing: DS.Space.xs) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Overview.gap), count: columns),
+                          alignment: .leading, spacing: Overview.gap) {
                     ForEach(spaces, id: \.name) { space in
-                        WorkspaceTile(model: model, state: state, space: space, highlighted: highlighted == space.name)
+                        SpaceChip(model: model, state: state, space: space, selected: selected == space.name)
                     }
                 }
             }
+            Spacer(minLength: 0)
         }
+        .padding(Overview.padding)
+        .background(shape.fill(DS.muted))
+        .overlay(shape.strokeBorder(targeted ? DS.text : DS.hairline, lineWidth: targeted ? 1.5 : 1))
+        .onDrop(of: [.text], delegate: PanelDropDelegate(targeted: $targeted) { drag in
+            PinAnchors.shared.dragging = nil
+            guard case .workspace(let name)? = drag else { return }
+            model.requestPanelPin(name, display)
+        })
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(display.label)
+        .accessibilityHint(L.keepOnDisplay)
     }
 }
 
-private func pillState(_ space: Workspace) -> WorkspacePill.State {
-    space.focus ? .focused : space.visible ? .shown : space.apps.isEmpty ? .empty : .occupied
-}
-
-/// One workspace: its name and up to three app icons. Click to switch.
-struct WorkspaceTile: View {
+/// One workspace in the overview: number, up to two app icons and "+n", and its window behaviour. Click to
+/// look; drag it onto another display to keep it there; drop an app icon on it to move that window here.
+private struct SpaceChip: View {
     @ObservedObject var model: AppModel
     @ObservedObject var state: PanelState
     let space: Workspace
-    let highlighted: Bool
+    let selected: Bool
     @State private var hovering = false
+    @State private var targeted = false
 
-    static let width: CGFloat = 56
-    static let emptyWidth: CGFloat = 34
-    static let height: CGFloat = 46
-
-    private var pill: WorkspacePill.State { pillState(space) }
+    static let height: CGFloat = 26
+    static let minWidth: CGFloat = 78
 
     private var icons: [NSImage] {
         var seen: Set<Int32> = []
@@ -404,65 +491,336 @@ struct WorkspaceTile: View {
     }
 
     private var fill: Color {
-        switch pill {
-        case .focused: return DS.primary
-        case .empty: return hovering ? DS.hover : .clear
-        case .shown, .occupied: return hovering ? DS.selected : DS.muted
-        }
+        if space.focus { return DS.primary }
+        return hovering || targeted ? DS.hover : DS.card
     }
 
     private var ring: Color {
-        if highlighted && pill != .focused { return DS.info }
-        switch pill {
-        case .shown: return DS.textMuted
-        case .empty: return DS.input
-        case .focused, .occupied: return .clear
-        }
+        if selected || targeted { return DS.info }
+        return space.visible && !space.focus ? DS.textMuted : DS.hairline
     }
 
-    private var ringStyle: StrokeStyle {
-        let keyboard = highlighted && pill != .focused
-        return StrokeStyle(lineWidth: keyboard ? 2 : 1, dash: pill == .empty && !keyboard ? [3, 2] : [])
-    }
-
-    private var nameColor: Color {
-        pill == .focused ? DS.onPrimary : pill == .empty ? DS.textFaint : DS.text
-    }
-
-    private var label: some View {
-        VStack(alignment: .leading, spacing: DS.Space.xs) {
-            HStack(spacing: DS.Space.xxs) {
-                Text(L.stripName(space.name)).font(DS.Font.number).lineLimit(1).foregroundStyle(nameColor)
-                Spacer(minLength: 0)
-                if pill == .shown { Circle().fill(DS.textMuted).frame(width: 5, height: 5) }
-            }
-            HStack(spacing: 2) {
-                ForEach(Array(icons.prefix(3).enumerated()), id: \.offset) { _, icon in
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+        let icons = icons
+        let ink = space.focus ? DS.onPrimary : space.apps.isEmpty ? DS.textFaint : DS.text
+        Button {
+            state.selected = space.name
+            state.perform(.look(space.name))
+        } label: {
+            HStack(spacing: 3) {
+                Text(L.stripName(space.name)).font(DS.Font.number).foregroundStyle(ink).lineLimit(1)
+                ForEach(Array(icons.prefix(2).enumerated()), id: \.offset) { _, icon in
                     Image(nsImage: icon).resizable().interpolation(.high).frame(width: 14, height: 14)
                 }
+                if icons.count > 2 {
+                    Text("+\(icons.count - 2)").font(.system(size: 9.5, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(space.focus ? DS.onPrimary : DS.textMuted)
+                }
+                Spacer(minLength: 0)
+                ModeBadge(model: model, workspace: space.name, onPrimary: space.focus)
             }
-            .frame(height: 14)
+            .padding(.horizontal, 6)
+            .frame(height: Self.height)
+            .background(shape.fill(fill))
+            .overlay(shape.strokeBorder(ring, lineWidth: selected || targeted ? 2 : 1))
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in withDSAnimation(DS.Motion.quick) { hovering = inside } }
+        .workspaceDraggable(space.name)
+        .onDrop(of: [.text], delegate: PanelDropDelegate(targeted: $targeted) { drag in
+            guard case .window(let id)? = drag else { return }
+            state.perform(.moveWindowById(id, to: space.name))
+        })
+        .help(([L.workspace(space.name)] + (space.apps.isEmpty ? [] : [space.apps.joined(separator: ", ")]))
+            .joined(separator: " · "))
+        .accessibilityLabel(L.workspace(space.name) + (space.apps.isEmpty ? "" : ", " + space.apps.joined(separator: ", ")))
+        .accessibilityAddTraits(space.focus || selected ? .isSelected : [])
+        .id(space.name)
+    }
+}
+
+/// The window behaviour as one letter (自/布/手 or A/L/M). Filled when the workspace has its own behaviour
+/// that differs from the default. Hidden with the separate AeroSpace app.
+private struct ModeBadge: View {
+    @ObservedObject var model: AppModel
+    let workspace: String
+    let onPrimary: Bool
+
+    static func letter(_ mode: WindowMode) -> String {
+        switch mode {
+        case .automatic: return tr("A", "自")
+        case .onDemand: return tr("L", "布")
+        case .native: return tr("M", "手")
         }
     }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous)
-        let focused = pill == .focused
-        Button { state.perform(.select(space.name)) } label: {
-            label
-                .padding(DS.Space.s)
-                .frame(width: pill == .empty ? Self.emptyWidth : Self.width, height: Self.height, alignment: .topLeading)
-                .background(shape.fill(fill))
-                .overlay(shape.strokeBorder(ring, style: ringStyle))
-                .contentShape(shape)
+        if let mode = model.mode(of: workspace) {
+            let own = model.storedMode(workspace).map { $0 != model.defaultMode } ?? false
+            Text(Self.letter(mode)).font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(own ? Color.white : onPrimary ? DS.onPrimary : DS.textMuted)
+                .frame(width: 17, height: 16)
+                .background(RoundedRectangle(cornerRadius: 3)
+                    .fill(own ? DS.info : onPrimary ? Color.white.opacity(0.18) : DS.selected))
+                .help(mode.title + (own ? tr(" · set for this workspace", " · 本工作区单独设置") : ""))
+                .accessibilityLabel(mode.title)
+        }
+    }
+}
+
+/// Accepts a dragged workspace name or window.
+private struct PanelDropDelegate: DropDelegate {
+    @Binding var targeted: Bool
+    let perform: (PanelDrag?) -> Void
+
+    func validateDrop(info: DropInfo) -> Bool { info.hasItemsConforming(to: [.text]) }
+    func dropEntered(info: DropInfo) { withDSAnimation(DS.Motion.quick) { targeted = true } }
+    func dropExited(info: DropInfo) { withDSAnimation(DS.Motion.quick) { targeted = false } }
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
+
+    func performDrop(info: DropInfo) -> Bool {
+        targeted = false
+        guard let provider = info.itemProviders(for: [.text]).first else { return false }
+        let perform = perform
+        _ = provider.loadObject(ofClass: NSString.self) { object, _ in
+            let drag = (object as? NSString).flatMap { PanelDrag(text: String($0)) }
+            DispatchQueue.main.async { perform(drag) }
+        }
+        return true
+    }
+}
+
+// MARK: - The selected workspace
+
+/// The selected workspace: where it is, Go, its window behaviour and layout, ⇆, and its windows.
+private struct WorkspaceDetail: View {
+    @ObservedObject var model: AppModel
+    @ObservedObject var state: PanelState
+    let space: Workspace
+
+    private var displayName: String { model.display(of: space.name)?.label ?? space.display }
+
+    private var caption: String {
+        if space.focus { return tr("This is the current workspace", "这是当前工作区") }
+        if space.visible {
+            return tr("Showing on \(displayName); focus and the pointer stayed put",
+                      "已在\(displayName)上显示给你看，焦点和鼠标没动")
+        }
+        if let display = model.display(of: space.name), let focused = model.focused,
+           model.display(of: focused.name)?.id == display.id {
+            return tr("On the current display; Go to \(space.name) switches to it", "在当前屏上，点「去 \(space.name) 号」切过去")
+        }
+        return tr("Not showing right now", "现在没在显示")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: DS.Space.m) {
+            HStack(alignment: .firstTextBaseline, spacing: DS.Space.s) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(L.workspace(space.name) + " · " + displayName).font(DS.Font.title).foregroundStyle(DS.text)
+                        .lineLimit(1).truncationMode(.middle)
+                    Text(caption).dsCaption().lineLimit(2)
+                }
+                Spacer(minLength: DS.Space.s)
+                if !space.focus {
+                    DSButton(tr("Go to \(space.name)", "去 \(space.name) 号"), symbol: "arrow.right", kind: .primary) {
+                        state.perform(.select(space.name))
+                    }
+                }
+            }
+            if model.integrated, let mode = model.mode(of: space.name) {
+                ModeSection(model: model, state: state, workspace: space.name, mode: mode)
+            }
+            if space.focus, model.showsDesktopControls {
+                DirectionToggle(model: model, state: state, workspace: space.name)
+            }
+            DSDivider()
+            WindowList(model: model, state: state, space: space)
+        }
+    }
+}
+
+/// The three window behaviours, applied to this workspace at once; the follow line; and, for Arrange by
+/// layout, the layouts (built-in, then custom, at most two rows, the last cell opens Layouts).
+private struct ModeSection: View {
+    @ObservedObject var model: AppModel
+    @ObservedObject var state: PanelState
+    let workspace: String
+    let mode: WindowMode
+
+    static let order: [WindowMode] = [.automatic, .onDemand, .native]
+    static let columns = 5
+    static let maxCells = 2 * columns
+
+    /// The layouts the grid shows: built-in first, then custom ones, leaving the last cell for "Custom…".
+    static func shown(_ layouts: [LayoutSpec]) -> [LayoutSpec] { Array(layouts.prefix(maxCells - 1)) }
+
+    var body: some View {
+        let stored = model.storedMode(workspace)
+        VStack(alignment: .leading, spacing: DS.Space.s) {
+            DSSegmented(selection: Binding(get: { mode }, set: { InspectorView.setMode($0, workspace, model: model) }),
+                        options: Self.order.map { ($0, $0.title, "") })
+            HStack(spacing: DS.Space.s) {
+                Text(model.followLine(workspace)).font(DS.Font.caption)
+                    .foregroundStyle(stored == nil ? DS.textMuted : DS.info).lineLimit(1)
+                if stored != nil {
+                    TextLink(L.useDefault) { model.useDefault(workspace) }
+                }
+                Spacer(minLength: DS.Space.xs)
+                if mode != model.defaultMode {
+                    TextLink(tr("Make it the default for all workspaces", "设为所有工作区的默认")) {
+                        state.perform(.setDefaultMode(mode))
+                    }
+                }
+            }
+            if mode == .onDemand { layouts }
+        }
+    }
+
+    private var layouts: some View {
+        let modes = model.modes
+        let chosen = modes?.preferredLayout(workspace).id
+        let live = model.isRunning(workspace) && model.connection == .online
+        return LazyVGrid(columns: Array(repeating: GridItem(.fixed(64), spacing: DS.Space.xs), count: Self.columns),
+                         alignment: .leading, spacing: DS.Space.s) {
+            ForEach(Self.shown(modes?.layouts ?? []), id: \.id) { spec in
+                LayoutThumb(kind: .spec(spec), chosen: chosen == spec.id, showsTitle: true) {
+                    if live {
+                        state.perform(.windowMode(.applyLayout(spec.id), workspace: workspace))
+                    } else {
+                        model.setPreferredLayout(spec.id, workspace)
+                    }
+                }
+            }
+            Button { state.perform(.showWindow(.layouts)) } label: {
+                VStack(spacing: DS.Space.xxs) {
+                    Image(systemName: "plus.square.dashed").font(.system(size: 18)).foregroundStyle(DS.textMuted)
+                        .frame(width: 44, height: 28)
+                    Text(tr("Custom…", "自定义…")).font(DS.Font.caption).foregroundStyle(DS.textMuted)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(tr("Make your own layouts in Settings › Layouts", "在设置 › 布局里自定义布局"))
+        }
+    }
+}
+
+/// The workspace's windows. Click one to go to it. Hover for Float and "Always put it here" (an app rule).
+/// Drag an app icon onto another workspace in the overview to move that window.
+private struct WindowList: View {
+    @ObservedObject var model: AppModel
+    @ObservedObject var state: PanelState
+    let space: Workspace
+
+    static let maxRows = 8
+
+    var body: some View {
+        if space.windows.isEmpty {
+            Text(tr("No windows. Drag an app icon here from another workspace to move its window.",
+                    "没有窗口。把别处的应用图标拖到这里，就把窗口移过来。"))
+                .dsCaption().fixedSize(horizontal: false, vertical: true).padding(.vertical, DS.Space.xs)
+        } else {
+            VStack(spacing: 0) {
+                ForEach(space.windows.prefix(Self.maxRows)) { window in
+                    WindowRow(model: model, state: state, window: window, workspace: space.name)
+                }
+                if space.windows.count > Self.maxRows {
+                    Text(tr("\(space.windows.count - Self.maxRows) more", "还有 \(space.windows.count - Self.maxRows) 个"))
+                        .dsCaption().frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, DS.Space.s)
+                }
+            }
+        }
+    }
+}
+
+/// Which window-list actions the Panel offers.
+enum PanelWindowActions {
+    /// Float works by window id in Auto-tile. Arrange by layout keeps its "left out" state per focused window,
+    /// so the window must be focused first; that is only offered on the focused workspace, where focusing one
+    /// of its windows never moves focus to another workspace or display (and never moves the pointer).
+    static func canFloat(mode: WindowMode?, workspace: String, focused: String?) -> Bool {
+        switch mode {
+        case .onDemand?: return workspace == focused
+        case .automatic?, .native?, nil: return true
+        }
+    }
+}
+
+private struct WindowRow: View {
+    @ObservedObject var model: AppModel
+    @ObservedObject var state: PanelState
+    let window: Workspace.WindowEntry
+    let workspace: String
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: DS.Space.s) {
+            Button { state.perform(.focusWindow(window.id)) } label: {
+                HStack(spacing: DS.Space.s) {
+                    icon
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(window.app).font(DS.Font.bodyStrong).foregroundStyle(DS.text).lineLimit(1)
+                        if !window.title.isEmpty && window.title != window.app {
+                            Text(window.title).font(DS.Font.caption).foregroundStyle(DS.textMuted)
+                                .lineLimit(1).truncationMode(.tail)
+                        }
+                    }
+                    Spacer(minLength: DS.Space.xs)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(tr("Go to this window", "切换到这个窗口"))
+            if hovering {
+                if PanelWindowActions.canFloat(mode: model.mode(of: workspace), workspace: workspace,
+                                               focused: model.focused?.name) {
+                    small(tr("Float", "浮动"), help: tr("Float or tile this window", "让这个窗口浮动或回到平铺")) {
+                        state.perform(.toggleWindowFloating(window.id, workspace: workspace))
+                    }
+                }
+                if window.bundleId != nil {
+                    small(tr("Always here", "以后都放这里"),
+                          help: tr("Add an app rule: new \(window.app) windows open on workspace \(workspace)",
+                                   "加一条应用规则：\(window.app) 的新窗口都放到工作区 \(workspace)")) {
+                        model.ruleForWindow(window, workspace: workspace)
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, DS.Space.s)
+        .frame(height: 36)
+        .background(RoundedRectangle(cornerRadius: DS.Radius.control).fill(hovering ? DS.hover : .clear))
+        .onHover { hovering = $0 }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(window.title.isEmpty ? window.app : window.app + ", " + window.title)
+    }
+
+    /// The app icon, which drags the window.
+    @ViewBuilder
+    private var icon: some View {
+        Group {
+            if let image = model.icons[window.pid] {
+                Image(nsImage: image).resizable().interpolation(.high)
+            } else {
+                Image(systemName: "macwindow").foregroundStyle(DS.textMuted)
+            }
+        }
+        .frame(width: 18, height: 18)
+        .onDrag { NSItemProvider(object: PanelDrag.window(window.id).text as NSString) }
+        .help(tr("Drag onto another workspace to move this window", "拖到别的工作区，把这个窗口移过去"))
+    }
+
+    private func small(_ title: String, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).font(DS.Font.caption).foregroundStyle(DS.text)
+                .padding(.horizontal, 6).frame(height: 20)
+                .background(RoundedRectangle(cornerRadius: 5).fill(DS.muted))
         }
         .buttonStyle(.plain)
-        .onHover { inside in withDSAnimation(DS.Motion.quick) { hovering = inside } }
-        .help(([L.workspace(space.name)] + (space.apps.isEmpty ? [] : [space.apps.joined(separator: ", ")]))
-            .joined(separator: " · "))
-        .accessibilityLabel(L.workspace(space.name) + (space.apps.isEmpty ? "" : ", " + space.apps.joined(separator: ", ")))
-        .accessibilityAddTraits(focused || highlighted ? .isSelected : [])
-        .id(space.name)
+        .help(help)
     }
 }
 

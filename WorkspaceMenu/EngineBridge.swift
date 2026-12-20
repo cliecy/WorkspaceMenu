@@ -65,4 +65,19 @@ final class EmbeddedWindowEngine: WindowEngine {
         await workspaceMenuSession(hotkey: hotkey) { await body() }
     }
 }
+
+/// The Panel's "look, don't go" on the embedded engine.
+@MainActor
+enum EmbeddedShow {
+    static func show(_ name: String) async -> ShowOutcome {
+        let result: WorkspaceMenuShowResult? = await workspaceMenuSession { workspaceMenuShowWorkspace(name) }
+        switch result {
+        case .shown?: return .shown
+        case .alreadyVisible?: return .alreadyVisible
+        case .focusedMonitor?: return .focusedDisplay
+        case .notAllowed?: return .notAllowed
+        case nil: return .paused
+        }
+    }
+}
 #endif

@@ -315,6 +315,28 @@ public struct WorkspaceMenuWorkspaceInfo: Sendable {
 
 @MainActor public func workspaceMenuFocusedWorkspace() -> String { globalFocus.workspace.name }
 
+public enum WorkspaceMenuShowResult: Sendable, Equatable {
+    case shown
+    case alreadyVisible
+    /// The workspace lives on the focused display: showing it there would leave focus on a hidden workspace,
+    /// so the host switches to it the normal way instead.
+    case focusedMonitor
+    /// `workspace-to-monitor-force-assignment` does not allow it on its display.
+    case notAllowed
+}
+
+/// Shows a workspace on the display it belongs to without moving focus, for the panel's "look, don't go".
+/// Calls the same `setVisibleWorkspace` that `summon-workspace` uses for the other display; focus, and so the
+/// on-focus-changed and on-focused-monitor-changed callbacks, are untouched. Run it inside `workspaceMenuSession`
+/// so the refresh lays the workspace out.
+@MainActor public func workspaceMenuShowWorkspace(_ name: String) -> WorkspaceMenuShowResult {
+    let workspace = Workspace.get(byName: name)
+    if workspace.isVisible { return .alreadyVisible }
+    let monitor = workspace.workspaceMonitorInfo
+    if monitor.rect.topLeftCorner == globalFocus.workspace.workspaceMonitorInfo.rect.topLeftCorner { return .focusedMonitor }
+    return monitor.setVisibleWorkspace(workspace) ? .shown : .notAllowed
+}
+
 @MainActor public func workspaceMenuWorkspaceInfo(_ name: String) async -> WorkspaceMenuWorkspaceInfo? {
     guard let workspace = Workspace.all.first(where: { $0.name == name }) else { return nil }
     let monitor = workspace.workspaceMonitorInfo

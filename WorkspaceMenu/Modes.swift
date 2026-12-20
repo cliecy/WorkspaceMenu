@@ -585,7 +585,7 @@ enum ModeAction: Equatable, Sendable {
     /// Actions offered for global shortcuts, in display order.
     static let bindable: [ModeAction] = [
         .toggleAutomaticOnDemand, .cycleMode, .setMode(.automatic), .setMode(.onDemand), .setMode(.native),
-        .nextLayout, .previousLayout, .toggleFloating, .undoLayout, .applyLayout(nil),
+        .nextLayout, .previousLayout, .flipOrientation, .toggleFloating, .undoLayout, .applyLayout(nil),
     ]
 
     var key: String {
@@ -676,6 +676,17 @@ struct EngineWorkspace: Sendable {
 }
 
 enum FloatingToggle: Sendable { case floated, tiled, excluded, included, noWindow, unsupported }
+
+/// What showing a workspace without moving focus did (the Panel's "look, don't go").
+enum ShowOutcome: Equatable, Sendable {
+    case shown, alreadyVisible
+    /// The workspace is on the focused display; the host switches to it instead.
+    case focusedDisplay
+    /// The display assignment does not allow it there.
+    case notAllowed
+    /// The engine is paused.
+    case paused
+}
 /// The name the UI 2.0 spec uses for the result of a floating toggle.
 typealias WindowEngineFloatingToggle = FloatingToggle
 

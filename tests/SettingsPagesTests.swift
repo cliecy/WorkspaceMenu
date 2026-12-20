@@ -194,6 +194,7 @@ private func testPageLabels(english: Bool) {
         "alt-equal": ["resize smart +50"],
         "alt-slash": ["layout tiles accordion"],
         "alt-backslash": ["layout horizontal vertical"],
+        "alt-shift-slash": ["arrange prev"],
         "alt-t": ["layout floating tiling"],
     ]
     let nonDuplicateAppShortcuts: [String: Shortcut] = [
@@ -202,11 +203,12 @@ private func testPageLabels(english: Bool) {
         ModeAction.undoLayout.key: HotkeyCenter.defaultShortcuts[ModeAction.undoLayout.key]!,
     ]
     let adapted = ShortcutsPage.modeAdaptationRows(bindings: sampleBindings, appShortcuts: nonDuplicateAppShortcuts)
-    checkPages(adapted.count == 8 && adapted.allSatisfy { !$0.keys.isEmpty },
-               "Mode adaptation table maps all 8 categories without missing keys")
+    checkPages(adapted.count == 9 && adapted.allSatisfy { !$0.keys.isEmpty },
+               "Mode adaptation table maps all 9 categories without missing keys")
     checkPages(adapted.first { $0.id == "next-layout" }?.keys == ["⌥/"]
-               && adapted.first { $0.id == "prev-layout" }?.keys == ["⌥\\"],
-               "Next/previous layout rows map distinctly to ⌥/ and ⌥\\")
+               && adapted.first { $0.id == "flip" }?.keys == ["⌥\\"]
+               && adapted.first { $0.id == "prev-layout" }?.keys == ["⌥⇧/"],
+               "⌥\\ is the direction flip, not previous layout")
     checkPages(adapted.first { $0.id == "reset" }?.keys == ["⌃⌥\\"],
                "Reset / Arrange now row resolves app shortcut ⌃⌥\\ instead of showing unbound")
     let sections = GuidePage.cheatsheetSections(
@@ -217,8 +219,9 @@ private func testPageLabels(english: Bool) {
     checkPages(sections.count == 4 && sections[0].items.allSatisfy { !$0.keys.isEmpty },
                "Guide live cheatsheet populates all sections from single unified shortcut set")
     checkPages(sections[0].items.first { $0.id == "next" }?.keys == ["⌥/"]
-               && sections[0].items.first { $0.id == "prev" }?.keys == ["⌥\\"],
-               "Guide cheatsheet shows config ⌥/ and ⌥\\ without duplicate ⌃⌥[/⌃⌥]")
+               && sections[0].items.first { $0.id == "prev" }?.keys == ["⌥⇧/"]
+               && sections[0].items.first { $0.id == "flip" }?.keys == ["⌥\\"],
+               "Guide cheatsheet shows config ⌥/, ⌥⇧/ and ⌥\\ without duplicate ⌃⌥[/⌃⌥]")
     checkPages(sections[1].items.count == 5
                && !sections[1].items.contains { $0.id == "next-layout" || $0.id == "prev-layout" || $0.id == "reset" },
                "Guide window section does not duplicate layout or arrange actions")
