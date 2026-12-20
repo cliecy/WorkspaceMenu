@@ -1349,7 +1349,10 @@ final class WindowModeController {
                 let current = preferredLayout(workspace, bounds: bounds)
                 if let other = LayoutSpec.counterpart(current.id) { return await arrange(workspace, layoutId: other) }
                 guard LayoutSpec.mirroredKinds.contains(current.kind) else {
-                    return Outcome(ok: false, message: L.noOtherDirection(current.title), symbol: current.symbol)
+                    // Maximize all, Cascade and custom layouts have no direction. Like the dimmed ⇆, ⌥\ does
+                    // nothing there: no arrangement, no stored value, no undo step and no message (an empty
+                    // message is never announced or posted).
+                    return Outcome(ok: false, message: "", symbol: current.symbol)
                 }
                 // Grid and Centered main keep their id; the direction is stored next to it.
                 return await arrange(workspace, layoutId: current.id, stacked: !current.stacked)
