@@ -4,6 +4,10 @@
 
 ## English
 
+### Unreleased
+
+- Added maintainer rules for agents in [AGENTS.md](AGENTS.md).
+
 ### v1.2.0
 
 - **Start in Manual.** Fresh installs without an AeroSpace config keep your window positions and Stage Manager setting. Existing users and configs keep their behaviour. Choose a mode first, click to request Accessibility, then try switching.
@@ -33,6 +37,10 @@
 - **0.4.0** introduced per-workspace window behaviours and Stage Manager coordination.
 
 ## 简体中文
+
+### 未发布
+
+- 新增面向维护 agent 的规则文档 [AGENTS.md](AGENTS.md)。
 
 ### v1.2.0 中文
 
