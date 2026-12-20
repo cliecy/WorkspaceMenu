@@ -1,24 +1,26 @@
 import AppKit
 import ApplicationServices
 
-// Built-in mouse side-button workspace switching using a native macOS CGEventTap.
+// Built-in mouse buttons using a native macOS CGEventTap.
 // Works with any 5-button mouse out of the box — no Karabiner-Elements, VID/PID rules, or helper scripts.
 //
-// - Button 3 (Back)    -> Previous eligible entry on the display under the pointer (in `.workspaces` mode)
-// - Button 4 (Forward) -> Next eligible entry on the display under the pointer (in `.workspaces` / `.forwardOnly`)
-// - Button 2 (Middle)  -> Never intercepted
-// - Hold ⌘ while clicking -> Passes straight through to apps as normal Back / Forward
+// Back (button 3), Forward (button 4) and Middle (button 2) each run one action: keep the normal click,
+// the previous/next workspace on the display under the pointer, or any WorkspaceMenu shortcut action.
+// The presets set all three at once; Custom keeps the user's own choice.
+// - Hold ⌘ while clicking -> Passes straight through to apps
 // - While tiling is paused or offline -> Passes straight through untouched
 
 enum MouseSideButtonsMode: String, CaseIterable, Codable, Sendable {
     case workspaces
     case forwardOnly
+    case custom
     case off
 
     var title: String {
         switch self {
         case .workspaces: return tr("Switch workspaces", "切换工作区")
         case .forwardOnly: return tr("Forward only", "仅前进键")
+        case .custom: return tr("Custom", "自定义")
         case .off: return tr("Off", "关闭")
         }
     }
@@ -31,6 +33,9 @@ enum MouseSideButtonsMode: String, CaseIterable, Codable, Sendable {
         case .forwardOnly:
             return tr("Forward cycles on the display under the pointer. Back keeps its normal action. Hold ⌘ or pause tiling to pass Forward through.",
                       "前进侧键在指针所在屏幕上循环切换，后退键保留原功能。按住 ⌘ 或暂停平铺时，前进键交给应用。")
+        case .custom:
+            return tr("Each button does what you pick below. Hold ⌘ or pause tiling to pass clicks through.",
+                      "每个按键执行下方选择的操作。按住 ⌘ 或暂停平铺时，按键交给应用。")
         case .off:
             return tr("Side buttons stay normal Back and Forward in every app.",
                       "鼠标侧键保持所有应用的默认前进/后退行为。")
@@ -41,6 +46,7 @@ enum MouseSideButtonsMode: String, CaseIterable, Codable, Sendable {
         switch self {
         case .workspaces: return "computermouse.fill"
         case .forwardOnly: return "computermouse"
+        case .custom: return "slider.horizontal.3"
         case .off: return "nosign"
         }
     }
@@ -51,12 +57,185 @@ enum MouseSideButtonAction: Equatable, Sendable {
     case next
 }
 
+/// The mouse buttons WorkspaceMenu can take over.
+enum MouseButton: String, CaseIterable, Codable, Sendable {
+    case back, forward, middle
+
+    /// CoreGraphics button number (`CGEventField.mouseEventButtonNumber`).
+    var number: Int64 {
+        switch self {
+        case .back: return MouseSideButtons.backButton
+        case .forward: return MouseSideButtons.forwardButton
+        case .middle: return MouseSideButtons.middleButton
+        }
+    }
+
+    init?(number: Int64) {
+        guard let button = Self.allCases.first(where: { $0.number == number }) else { return nil }
+        self = button
+    }
+
+    var title: String {
+        switch self {
+        case .back: return tr("Back button", "侧后键")
+        case .forward: return tr("Forward button", "侧前键")
+        case .middle: return tr("Middle button", "中键")
+        }
+    }
+}
+
+/// What one mouse button does. Stored as a string: `pass`, `previous`, `next`, or `key:<shortcut action>`
+/// where the action is any key the keyboard shortcuts use (`panel`, a window behaviour or layout action).
+enum MouseButtonAction: Hashable, Sendable {
+    case passThrough
+    case previousWorkspace
+    case nextWorkspace
+    case shortcut(String)
+
+    init?(rawValue: String) {
+        switch rawValue {
+        case "pass": self = .passThrough
+        case "previous": self = .previousWorkspace
+        case "next": self = .nextWorkspace
+        default:
+            guard rawValue.hasPrefix("key:"), rawValue.count > 4 else { return nil }
+            self = .shortcut(String(rawValue.dropFirst(4)))
+        }
+    }
+
+    var rawValue: String {
+        switch self {
+        case .passThrough: return "pass"
+        case .previousWorkspace: return "previous"
+        case .nextWorkspace: return "next"
+        case .shortcut(let key): return "key:\(key)"
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .passThrough: return tr("Normal click", "保持原功能")
+        case .previousWorkspace: return tr("Previous workspace", "上一个工作区")
+        case .nextWorkspace: return tr("Next workspace", "下一个工作区")
+        case .shortcut(let key): return ShortcutTitles.title(for: key)
+        }
+    }
+
+    /// The actions offered for a button, in menu order. Window behaviour and layout actions need built-in tiling.
+    static func choices(integrated: Bool) -> [MouseButtonAction] {
+        let base: [MouseButtonAction] = [.passThrough, .previousWorkspace, .nextWorkspace, .shortcut("panel")]
+        guard integrated else { return base }
+        return base + ModeAction.bindable.map { .shortcut($0.key) }
+    }
+
+    /// Whether this action can run now. A window behaviour or layout action kept from built-in tiling does
+    /// nothing with a separate AeroSpace, so its click goes to the app instead of being swallowed.
+    func isAvailable(integrated: Bool) -> Bool {
+        Self.choices(integrated: integrated).contains(self)
+    }
+}
+
+/// What the Back, Forward and Middle buttons do.
+struct MouseButtonBindings: Equatable, Codable, Sendable {
+    var back: MouseButtonAction = .passThrough
+    var forward: MouseButtonAction = .passThrough
+    var middle: MouseButtonAction = .passThrough
+
+    static let workspaces = MouseButtonBindings(back: .previousWorkspace, forward: .nextWorkspace)
+    static let forwardOnly = MouseButtonBindings(forward: .nextWorkspace)
+    static let off = MouseButtonBindings()
+
+    subscript(button: MouseButton) -> MouseButtonAction {
+        get {
+            switch button {
+            case .back: return back
+            case .forward: return forward
+            case .middle: return middle
+            }
+        }
+        set {
+            switch button {
+            case .back: back = newValue
+            case .forward: forward = newValue
+            case .middle: middle = newValue
+            }
+        }
+    }
+
+    var allPassThrough: Bool { MouseButton.allCases.allSatisfy { self[$0] == .passThrough } }
+
+    /// What the buttons do with this engine: actions it can't run keep their normal click.
+    func usable(integrated: Bool) -> MouseButtonBindings {
+        var result = self
+        for button in MouseButton.allCases where !self[button].isAvailable(integrated: integrated) {
+            result[button] = .passThrough
+        }
+        return result
+    }
+
+    /// The bindings a preset stands for, or nil for Custom.
+    static func preset(_ mode: MouseSideButtonsMode) -> MouseButtonBindings? {
+        switch mode {
+        case .workspaces: return .workspaces
+        case .forwardOnly: return .forwardOnly
+        case .off: return .off
+        case .custom: return nil
+        }
+    }
+
+    /// The preset these bindings equal, or `.custom`.
+    var mode: MouseSideButtonsMode {
+        [.workspaces, .forwardOnly, .off].first { Self.preset($0) == self } ?? .custom
+    }
+
+    init(back: MouseButtonAction = .passThrough, forward: MouseButtonAction = .passThrough,
+         middle: MouseButtonAction = .passThrough) {
+        self.back = back
+        self.forward = forward
+        self.middle = middle
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.singleValueContainer().decode([String: String].self)
+        for button in MouseButton.allCases {
+            // Unknown values (a removed action, a typo, a newer version) keep the normal click.
+            let action = values[button.rawValue].flatMap(MouseButtonAction.init(rawValue:))
+            self[button] = action.flatMap { $0.isAvailable(integrated: true) ? $0 : nil } ?? .passThrough
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(Dictionary(uniqueKeysWithValues: MouseButton.allCases.map { ($0.rawValue, self[$0].rawValue) }))
+    }
+
+    /// "Back: Previous workspace · Forward: Next workspace", leaving out buttons that keep their normal click.
+    var summary: String {
+        let parts = MouseButton.allCases.filter { self[$0] != .passThrough }.map { tr("\($0.title): \(self[$0].title)", "\($0.title)：\(self[$0].title)") }
+        return parts.isEmpty ? tr("All buttons keep their normal click", "所有按键保持原功能")
+                             : parts.joined(separator: " · ")
+    }
+}
+
 /// Pure decision logic for mouse side-button interception, testable without hardware events.
 enum MouseSideButtons {
     /// CoreGraphics button numbers on macOS (`CGEventField.mouseEventButtonNumber`):
     /// 0 = left, 1 = right, 2 = middle, 3 = Back side button, 4 = Forward side button.
+    static let middleButton: Int64 = 2
     static let backButton: Int64 = 3
     static let forwardButton: Int64 = 4
+
+    /// The action a button press runs, or nil to pass the click through.
+    static func action(
+        buttonNumber: Int64,
+        bindings: MouseButtonBindings,
+        modifiers: CGEventFlags,
+        enabled: Bool
+    ) -> MouseButtonAction? {
+        guard enabled, !modifiers.contains(.maskCommand), let button = MouseButton(number: buttonNumber) else { return nil }
+        let action = bindings[button]
+        return action == .passThrough ? nil : action
+    }
 
     static func action(
         buttonNumber: Int64,
@@ -64,14 +243,11 @@ enum MouseSideButtons {
         modifiers: CGEventFlags,
         enabled: Bool
     ) -> MouseSideButtonAction? {
-        guard enabled, mode != .off, !modifiers.contains(.maskCommand) else { return nil }
-        switch buttonNumber {
-        case backButton:
-            return mode == .workspaces ? .previous : nil
-        case forwardButton:
-            return .next
-        default:
-            return nil
+        guard let bindings = MouseButtonBindings.preset(mode) else { return nil }
+        switch action(buttonNumber: buttonNumber, bindings: bindings, modifiers: modifiers, enabled: enabled) {
+        case .previousWorkspace: return .previous
+        case .nextWorkspace: return .next
+        default: return nil
         }
     }
 }
@@ -82,9 +258,11 @@ enum MouseSideButtons {
 final class MouseButtonsController {
     var resolveTarget: @MainActor (MouseSideButtonAction, CGPoint) -> SwitchTarget? = { _, _ in nil }
     var onSelect: @MainActor (SwitchTarget) -> Void = { _ in }
+    /// Runs a shortcut action key, the same keys the keyboard shortcuts use.
+    var onShortcut: @MainActor (String) -> Void = { _ in }
     var onStateChange: @MainActor () -> Void = {}
 
-    private(set) var mode: MouseSideButtonsMode = .workspaces
+    private(set) var bindings: MouseButtonBindings = .workspaces
     private(set) var canIntercept = false
     private(set) var isRunning = false
 
@@ -92,11 +270,11 @@ final class MouseButtonsController {
     private var source: CFRunLoopSource?
     private var suppressedButtons: Set<Int64> = []
 
-    /// Keeps the tap aligned with the user's mode, Accessibility permission, and live engine state.
-    func sync(mode: MouseSideButtonsMode, canIntercept: Bool, axTrusted: Bool = AXIsProcessTrusted()) {
-        self.mode = mode
+    /// Keeps the tap aligned with the user's buttons, Accessibility permission, and live engine state.
+    func sync(bindings: MouseButtonBindings, canIntercept: Bool, axTrusted: Bool = AXIsProcessTrusted()) {
+        self.bindings = bindings
         self.canIntercept = canIntercept
-        if mode == .off || !axTrusted {
+        if bindings.allPassThrough || !axTrusted {
             stop()
             return
         }
@@ -171,20 +349,24 @@ final class MouseButtonsController {
         let button = event.getIntegerValueField(.mouseEventButtonNumber)
         switch type {
         case .otherMouseDown:
-            if let action = MouseSideButtons.action(
-                buttonNumber: button,
-                mode: mode,
-                modifiers: event.flags,
-                enabled: canIntercept
-            ), let target = resolveTarget(action, event.location) {
-                suppressedButtons.insert(button)
-                // Dispatch asynchronously so the event tap returns immediately and never stalls input.
-                DispatchQueue.main.async { [weak self] in
-                    self?.onSelect(target)
-                }
-                return nil
+            let run: (@MainActor () -> Void)?
+            switch MouseSideButtons.action(buttonNumber: button, bindings: bindings, modifiers: event.flags,
+                                           enabled: canIntercept) {
+            case .previousWorkspace?, .nextWorkspace?:
+                let direction: MouseSideButtonAction = bindings[MouseButton(number: button)!] == .previousWorkspace
+                    ? .previous : .next
+                // With fewer than two occupied workspaces on this display, the click goes to the app.
+                run = resolveTarget(direction, event.location).map { target in { [weak self] in self?.onSelect(target) } }
+            case .shortcut(let key)?:
+                run = { [weak self] in self?.onShortcut(key) }
+            case .passThrough?, nil:
+                run = nil
             }
-            return Unmanaged.passUnretained(event)
+            guard let run else { return Unmanaged.passUnretained(event) }
+            suppressedButtons.insert(button)
+            // Dispatch asynchronously so the event tap returns immediately and never stalls input.
+            DispatchQueue.main.async { MainActor.assumeIsolated { run() } }
+            return nil
         case .otherMouseDragged:
             return suppressedButtons.contains(button) ? nil : Unmanaged.passUnretained(event)
         case .otherMouseUp:

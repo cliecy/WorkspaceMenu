@@ -291,6 +291,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
                                           spaces: self.spaces, now: ProcessInfo.processInfo.systemUptime)
         }
         mouseButtons.onSelect = { [weak self] target in self?.go(target) }
+        mouseButtons.onShortcut = { [weak self] key in self?.hotkey(key) }
         mouseButtons.onStateChange = { [weak self] in
             guard let self else { return }
             if self.model.mouseButtonsActive != self.mouseButtons.isRunning {
@@ -368,6 +369,9 @@ final class MenuController: NSObject, NSApplicationDelegate {
         model.$mouseSideButtons.dropFirst().sink { [weak self] _ in
             DispatchQueue.main.async { self?.syncMouseButtons() }
         }.store(in: &observers)
+        model.$customMouseButtons.dropFirst().sink { [weak self] _ in
+            DispatchQueue.main.async { self?.syncMouseButtons() }
+        }.store(in: &observers)
         model.$connection.dropFirst().sink { [weak self] _ in
             DispatchQueue.main.async { self?.syncMouseButtons() }
         }.store(in: &observers)
@@ -385,7 +389,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
     }
 
     private func syncMouseButtons() {
-        mouseButtons.sync(mode: model.mouseSideButtons, canIntercept: ready && model.connection == .online,
+        mouseButtons.sync(bindings: model.activeMouseBindings, canIntercept: ready && model.connection == .online,
                           axTrusted: AXIsProcessTrusted())
         if model.mouseButtonsActive != mouseButtons.isRunning {
             model.mouseButtonsActive = mouseButtons.isRunning

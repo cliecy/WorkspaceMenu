@@ -51,6 +51,7 @@ struct HealthContext {
     var mouseButtonsActive: Bool = false
     var fullscreenCount = 0
     var autoUpdates = true
+    var mouseBindings: MouseButtonBindings = .workspaces
 }
 
 /// Keeps the latest display arrangement diagnostics. Updates automatically when screens change.
@@ -171,7 +172,7 @@ final class HealthModel: ObservableObject {
     }
 
     nonisolated static func mouseCheck(_ context: HealthContext) -> HealthCheck {
-        let title = tr("Mouse side buttons", "鼠标侧键")
+        let title = tr("Mouse buttons", "鼠标按键")
         switch context.mouseSideButtons {
         case .off:
             return HealthCheck(
@@ -182,7 +183,19 @@ final class HealthModel: ObservableObject {
                 fix: .openShortcuts,
                 fixTitle: tr("Settings…", "设置…")
             )
-        case .workspaces, .forwardOnly:
+        case .workspaces, .forwardOnly, .custom:
+            // Custom with every button on its normal click (or only actions this engine can't run)
+            // leaves the listener off on purpose: that is not "starting".
+            if context.mouseBindings.allPassThrough {
+                return HealthCheck(
+                    id: "mouse",
+                    status: .idle,
+                    title: title,
+                    detail: tr("All buttons keep their normal click.", "所有按键保持原功能。"),
+                    fix: .openShortcuts,
+                    fixTitle: tr("Settings…", "设置…")
+                )
+            }
             if !context.accessibility {
                 return HealthCheck(
                     id: "mouse",
@@ -214,11 +227,17 @@ final class HealthModel: ObservableObject {
                 )
             }
             let targets = tr("occupied numbered workspaces", "在用数字工作区")
-            let detail = context.mouseSideButtons == .workspaces
-                ? tr("Back and Forward cycle \(targets) on the pointer’s display. Hold ⌘ to pass through.",
-                     "后退和前进键循环切换指针所在屏幕的\(targets)。按住 ⌘ 透传。")
-                : tr("Forward cycles \(targets). Back stays normal. Hold ⌘ to pass through.",
-                     "前进键循环切换\(targets)，后退键保持默认。按住 ⌘ 透传。")
+            let detail = switch context.mouseSideButtons {
+            case .workspaces:
+                tr("Back and Forward cycle \(targets) on the pointer’s display. Hold ⌘ to pass through.",
+                   "后退和前进键循环切换指针所在屏幕的\(targets)。按住 ⌘ 透传。")
+            case .forwardOnly:
+                tr("Forward cycles \(targets). Back stays normal. Hold ⌘ to pass through.",
+                   "前进键循环切换\(targets)，后退键保持默认。按住 ⌘ 透传。")
+            default:
+                tr("\(context.mouseBindings.summary). Hold ⌘ to pass through.",
+                   "\(context.mouseBindings.summary)。按住 ⌘ 透传。")
+            }
             return HealthCheck(
                 id: "mouse",
                 status: .ok,
@@ -275,7 +294,9 @@ final class HealthModel: ObservableObject {
         case .loading: "loading"
         }
         let engine = context.integrated ? "integrated" : "companion"
-        let mouse = context.mouseSideButtons.rawValue
+        let mouse = context.mouseSideButtons == .custom
+            ? MouseButton.allCases.map { "\($0.rawValue)=\(context.mouseBindings[$0].rawValue)" }.joined(separator: " ")
+            : context.mouseSideButtons.rawValue
         var lines = [
             "WorkspaceMenu \(version) (build \(build))",
             "macOS \(macOS) | \(architecture)",
