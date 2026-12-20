@@ -140,8 +140,8 @@ func testLayoutDirection() async {
                    "Undo brings back the side-by-side grid")
     _ = await modes.trigger(.flipOrientation, workspace: "2")
     outcome = await modes.trigger(.flipOrientation, workspace: "2")
-    checkDirection(outcome.ok && modes.settings.workspaces["2"]?.layoutStacked == nil && widths("2") == [400, 600],
-                   "⇆ again goes back to side by side")
+    checkDirection(outcome.ok && modes.settings.workspaces["2"]?.layoutStacked == false && widths("2") == [400, 600],
+                   "⇆ again goes back to side by side, stored as an explicit false")
     _ = await modes.trigger(.flipOrientation, workspace: "2")
     _ = await modes.trigger(.applyLayout("grid"), workspace: "2")
     checkDirection(modes.settings.workspaces["2"]?.layoutStacked == true && widths("2") == [600],
@@ -161,6 +161,53 @@ func testLayoutDirection() async {
     modes.setDefaultLayout(LayoutSpec.followScreen)
     outcome = await modes.trigger(.flipOrientation, workspace: "3")
     checkDirection(outcome.ok && modes.settings.workspaces["3"]?.layout == "main-top", "Follow screen flips by id as before")
+
+    // Without a stored direction, Grid and Centered main follow the display: side by side on landscape,
+    // stacked on portrait. ⇆ flips from what shows and stores true or false, which no display change undoes.
+    let tallBounds = CGRect(x: 1200, y: 0, width: 1080, height: 1920)
+    let wideBounds = CGRect(x: 0, y: 0, width: 1920, height: 1080)
+    func move(_ name: String, to bounds: CGRect) async {
+        let windows = engine.spaces[name]!.windows.map { LayoutWindow(id: $0.id, frame: CGRect(x: bounds.minX + 10, y: bounds.minY + 10,
+                                                                                               width: 300, height: 200), focused: $0.focused) }
+        engine.spaces[name] = EngineWorkspace(name: name, bounds: bounds, gapX: 0, gapY: 0, windows: windows, rootLayout: "h_tiles")
+        modes.displayShapeChanged(name)
+        try? await Task.sleep(nanoseconds: 400_000_000)
+    }
+    // Windows in the top row: 3 for the side-by-side 5-window grid (3 columns), 2 for the stacked one (2 columns).
+    func columns(_ name: String) -> Int {
+        let space = engine.spaces[name]!
+        return space.windows.filter { abs($0.frame.minY - space.bounds.minY) < 1 }.count
+    }
+    engine.spaces["4"] = EngineWorkspace(name: "4", bounds: wideBounds, gapX: 0, gapY: 0, windows: five, rootLayout: "h_tiles")
+    _ = await modes.trigger(.setMode(.onDemand), workspace: "4")
+    modes.setDefaultAutoSnap(true)
+    _ = await modes.trigger(.applyLayout("grid"), workspace: "4")
+    checkDirection(modes.settings.workspaces["4"]?.layoutStacked == nil && !modes.preferredLayout("4", bounds: wideBounds).stacked
+                   && modes.preferredLayout("4", bounds: tallBounds).stacked, "nil: side by side on landscape, stacked on portrait")
+    checkDirection(columns("4") == 3 && modes.directionFollowsScreen("4"), "Landscape: 3 columns × 2 rows")
+    await move("4", to: tallBounds)
+    checkDirection(columns("4") == 2, "Moved to a portrait display, a grid without a direction is arranged again: 2 columns × 3 rows")
+    outcome = await modes.trigger(.flipOrientation, workspace: "4")
+    checkDirection(outcome.ok && modes.settings.workspaces["4"]?.layoutStacked == false && columns("4") == 3,
+                   "⇆ on portrait from nil stores false: side by side")
+    outcome = await modes.trigger(.undoLayout, workspace: "4")
+    checkDirection(outcome.ok && modes.settings.workspaces["4"]?.layoutStacked == nil && columns("4") == 2, "Undo brings back nil")
+    _ = await modes.trigger(.flipOrientation, workspace: "4")
+    outcome = await modes.trigger(.flipOrientation, workspace: "4")
+    checkDirection(outcome.ok && modes.settings.workspaces["4"]?.layoutStacked == true && columns("4") == 2,
+                   "⇆ again stores true: stacked")
+    checkDirection(!modes.directionFollowsScreen("4"), "A stored direction no longer follows the display")
+    let appliedBefore = engine.applied.count
+    await move("4", to: wideBounds)
+    checkDirection(engine.applied.count == appliedBefore && modes.preferredLayout("4", bounds: wideBounds).stacked,
+                   "true stays stacked on a landscape display and is not re-arranged")
+    _ = await modes.trigger(.flipOrientation, workspace: "4")
+    await move("4", to: tallBounds)
+    checkDirection(modes.settings.workspaces["4"]?.layoutStacked == false && !modes.preferredLayout("4", bounds: tallBounds).stacked,
+                   "false stays side by side on a portrait display")
+    _ = await modes.trigger(.applyLayout("centered"), workspace: "4")
+    checkDirection(modes.settings.workspaces["4"]?.layoutStacked == false && !modes.preferredLayout("4").stacked,
+                   "Another mirrored layout keeps the stored direction")
 
     // Stored settings: old grid and centered read as before; the direction has its own key that 1.2.0 ignores.
     func decode(_ json: String) -> WindowModeSettings? { try? JSONDecoder().decode(WindowModeSettings.self, from: Data(json.utf8)) }

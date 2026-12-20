@@ -64,8 +64,9 @@ struct WorkspacePreference: Codable, Equatable, Sendable {
     /// nil follows the global autoSnap default for Arrange by layout workspaces.
     var autoSnap: Bool? = nil
     /// The direction of a layout that has no separate id for it (Grid, Centered main): true for the stacked
-    /// version (Grid filled column by column, Centered main with the others above and below). nil is the
-    /// original side-by-side version. Its own key, so versions that don't know it ignore it.
+    /// version (Grid filled column by column, Centered main with the others above and below), false for the
+    /// side-by-side one, nil to follow the display (side by side on landscape, stacked on portrait, like the
+    /// Follow screen default). Its own key, so versions that don't know it ignore it.
     var layoutStacked: Bool? = nil
 
     var isEmpty: Bool { mode == nil && layout == nil && tiling == nil && autoSnap == nil && layoutStacked == nil }
@@ -298,6 +299,12 @@ struct LayoutSpec: Codable, Equatable, Sendable {
     /// stacked (its `counterpart`) on a portrait one. Not a layout itself, so it is never a workspace's choice.
     static let followScreen = "follow-screen"
     static let followScreenLandscape = "main-left"
+
+    /// Whether a display with these bounds is portrait. Square and unknown displays count as landscape.
+    static func isPortrait(_ bounds: CGRect?) -> Bool {
+        guard let bounds else { return false }
+        return bounds.height > bounds.width
+    }
 
     /// What `followScreen` means on a display with these bounds. Square displays count as landscape, like
     /// `default-root-container-orientation = 'auto'`. Unknown bounds count as landscape.
@@ -1057,9 +1064,23 @@ final class WindowModeController {
     /// The workspace's layout, falling back to the default when it has none or its custom layout was removed.
     /// A default that follows the screen resolves against `bounds`, or the workspace's last known display.
     func preferredLayout(_ workspace: String, bounds: CGRect? = nil) -> LayoutSpec {
-        let stacked = settings.workspaces[workspace]?.layoutStacked ?? false
+        let bounds = bounds ?? knownBounds[workspace]
+        let stacked = layoutStacked(workspace, bounds: bounds)
         if let id = settings.workspaces[workspace]?.layout, let chosen = layout(id) { return chosen.with(stacked: stacked) }
-        return defaultLayout(bounds: bounds ?? knownBounds[workspace]).with(stacked: stacked)
+        return defaultLayout(bounds: bounds).with(stacked: stacked)
+    }
+
+    /// The direction Grid and Centered main use on this workspace: the stored one, or without one the
+    /// display's shape (stacked on portrait), like the Follow screen default.
+    func layoutStacked(_ workspace: String, bounds: CGRect? = nil) -> Bool {
+        settings.workspaces[workspace]?.layoutStacked ?? LayoutSpec.isPortrait(bounds ?? knownBounds[workspace])
+    }
+
+    /// True when the workspace uses Grid or Centered main without a stored direction, so the direction
+    /// changes with the shape of its display.
+    func directionFollowsScreen(_ workspace: String) -> Bool {
+        settings.workspaces[workspace]?.layoutStacked == nil
+            && LayoutSpec.mirroredKinds.contains(preferredLayout(workspace).kind)
     }
 
     /// The default layout on a display with these bounds
@@ -1086,7 +1107,7 @@ final class WindowModeController {
     /// follows the screen gets the layout for the new shape; one with its own layout keeps it and stays put.
     func displayShapeChanged(_ workspace: String) {
         knownBounds[workspace] = nil
-        guard followsScreen(workspace) else { return }
+        guard followsScreen(workspace) || directionFollowsScreen(workspace) else { return }
         scheduleAutoSnap(workspace: workspace)
     }
 
@@ -1412,15 +1433,15 @@ final class WindowModeController {
     }
 
     /// A nil layoutId arranges with the workspace's preferred layout for the display it is on now. `stacked`
-    /// picks the direction of Grid or Centered main; nil keeps the workspace's stored direction.
+    /// picks the direction of Grid or Centered main and stores it; nil keeps the workspace's stored direction
+    /// (or, without one, follows the display).
     private func arrange(_ workspace: String, layoutId: String?, stacked: Bool? = nil, store: Bool = true,
                          valid: () -> Bool = { true }) async -> Outcome {
         if let layoutId, layout(layoutId) == nil {
             return Outcome(ok: false, message: tr("Unknown layout \(layoutId)", "未知布局 \(layoutId)"), symbol: "questionmark")
         }
         guard let state = await readWorkspace(workspace) else { return missing(workspace) }
-        let storedStacked = settings.workspaces[workspace]?.layoutStacked ?? false
-        let spec = layoutId.flatMap { layout($0) }.map { $0.with(stacked: stacked ?? storedStacked) }
+        let spec = layoutId.flatMap { layout($0) }.map { $0.with(stacked: stacked ?? layoutStacked(workspace, bounds: state.bounds)) }
             ?? preferredLayout(workspace, bounds: state.bounds)
         guard !state.windows.isEmpty else {
             return Outcome(ok: false, message: tr("No windows to arrange", "没有可排列的窗口"), symbol: spec.symbol)
@@ -1431,7 +1452,7 @@ final class WindowModeController {
         if store {
             settings.update(workspace) {
                 $0.layout = spec.id // An explicit pick, even when it is the default
-                if let stacked { $0.layoutStacked = stacked ? true : nil }
+                if let stacked { $0.layoutStacked = stacked } // Explicit, so it no longer follows the display
             }
             settings.save(defaults)
             changed()

@@ -685,7 +685,7 @@ private struct ModeSection: View {
                          alignment: .leading, spacing: DS.Space.s) {
             ForEach(Self.shown(modes?.layouts ?? []), id: \.id) { spec in
                 // Grid and Centered main are drawn in the workspace's direction, so ⇆ redraws them.
-                LayoutThumb(kind: .spec(spec.with(stacked: modes?.settings.workspaces[workspace]?.layoutStacked ?? false)),
+                LayoutThumb(kind: .spec(spec.with(stacked: modes?.layoutStacked(workspace) ?? false)),
                             chosen: chosen == spec.id,
                             showsTitle: true) {
                     if live {
