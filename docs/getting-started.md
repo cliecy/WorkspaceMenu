@@ -44,7 +44,7 @@ The separate AeroSpace app handles its own permissions. WorkspaceMenu still need
 
 WorkspaceMenu has just **two surfaces**, designed so everyday controls stay one click away while advanced tools stay neatly organized:
 
-### 1. Menu bar & Panel (everyday switching and current workspace)
+### 1. Menu bar & Panel (see everything, adjust the current workspace)
 
 In the **menu bar**, displays appear in physical left-to-right desk order, each with a small display glyph (`laptop`, `landscape`, or `portrait`):
 
@@ -88,7 +88,7 @@ With **Built-in tiling**, workspace shortcuts, starter `⌥Tab` and mouse side b
 
 When at least one window is in native fullscreen, the **panel** and **Workspaces** page show **N in macOS Fullscreen**. Split View counts each window. While a fullscreen window has focus, the panel hides controls for the desktop behind it. Move the pointer to the top edge if macOS hides the menu bar.
 
-- **Exit all & bring to Workspace X** collects windows from all displays. If there are several destinations, choose a visible desktop from the menu. WorkspaceMenu processes windows one at a time, confirms each exit through Accessibility and checks desktop membership before moving it. Manual keeps restored sizes on screen, Arrange by layout applies the saved layout once and Auto-tile tiles eligible windows. If an app refuses, review the counts and retry.
+- **Exit all & bring to Workspace X** collects windows from all displays. If there are several destinations, click the button for a visible desktop. WorkspaceMenu processes windows one at a time, confirms each exit through Accessibility and checks desktop membership before moving it. Manual keeps restored sizes on screen, Arrange by layout applies the saved layout once and Auto-tile tiles eligible windows. If an app refuses, review the counts and retry.
 - **Show windows** loads titles only when expanded. **Exit fullscreen** restores one window on its original workspace; macOS may bring that app to the front as the window leaves fullscreen. **Go**, which visits one fullscreen window, is only on the Workspaces page: in the panel it would switch to that window's Space, so use `⌘Tab`, Mission Control or a trackpad swipe instead.
 - To leave an app fullscreen, switch to a desktop workspace instead. For an empty desktop, WorkspaceMenu tries a hidden AppKit window anchored to that display. If you launched in fullscreen or macOS cannot switch, swipe back or use Mission Control.
 
@@ -115,9 +115,11 @@ In **Settings → Window behaviour**, choose **Manual → Arrange by layout → 
 ### Auto-tile shapes vs. Arrange-by-layout layouts
 
 - In **Auto-tile**, pick a **Shape** in the inspector: **Side by side**, **Stacked**, **Focus, side by side**, **Focus, stacked** (focused window gets most of the screen while others show as thin edges), or **Config default**. Change the default shape and direction for new workspaces (plus window and screen-edge **Spacing**) under **Settings → Window behaviour**.
-- In **Arrange by layout**, pick any built-in **Layout** (*Columns*, *Rows*, *Grid*, *Main and stack*, *Centered main*, *Maximize all*, *Cascade*) to arrange windows inside your gaps. Click **↶ Undo last arrangement** (or press **`⌘Z`** / **`⌃⌥Z`**) to step back through up to 20 previous frames.
+- In **Arrange by layout**, pick any built-in **Layout** (*Columns*, *Rows*, *Grid*, *Main and stack*, *Main on top*, *Centered main*, *Maximize all*, *Cascade*) to arrange windows inside your gaps. The factory default layout, **Follow screen**, uses *Main and stack* on landscape displays and *Main on top* on portrait ones, and switches when a workspace moves to a display of the other shape; pick a fixed default in **Settings → Window behaviour**. Click **↶ Undo last arrangement** (or press **`⌘Z`** / **`⌃⌥Z`**) to step back through up to 20 previous frames.
   - **Moom-style drag-to-snap** (**Settings → Window behaviour → Snap windows while dragging**, on by default): drag a window to a screen edge or corner to snap straight into the matching slot of your workspace's layout (with a live preview), or **hold `⌥` while dragging** to display every slot of your workspace's layout and drop into any slot (including middle columns).
   - **Auto-snap new windows** (**Auto-snap new windows** toggle in the Inspector and **Settings → Window behaviour**, on by default): when a new window opens in an Arrange-by-layout workspace, WorkspaceMenu automatically snaps it into that workspace's chosen layout while still letting you move or resize windows freely afterwards.
+
+  - **⇆ / `⌥\` flips the direction:** *Columns* ⇄ *Rows*, *Main and stack* ⇄ *Main on top*; *Grid* turns between more columns and more rows and *Centered main* moves its other windows from left and right to above and below. The choice is saved for that workspace. Until you pick one, *Grid* and *Centered main* follow the screen (side by side on landscape, stacked on portrait). *Maximize all*, *Cascade* and custom layouts have no direction.
 
 Release over the highlighted slot on the display where you started dragging. Moving away from the target or releasing on another display cancels the snap. To snap on the other display, start a new drag there. If a workspace is hidden, switch back to it to undo. The undo step stays available. If all its windows have closed, undo leaves the current layout choice intact.
 
@@ -222,11 +224,11 @@ Open **Settings → Shortcuts**:
    - Click **Restore defaults** anytime, or record any combination with `⌘`, `⌥`, or `⌃` (or an F-key). Press `Esc` to cancel or `Delete` to clear. See the full matrix in the **[User Manual](manual.md#2-three-window-behaviours--mode-aware-shortcuts)** or press **`⌘/`** in the app.
    - Tip: Bind **Open the panel** so you can toggle the menu bar panel from anywhere without reaching for the mouse.
 
-### Built-in mouse side buttons (no Karabiner needed)
+### Built-in mouse buttons (no Karabiner needed)
 
-Mouse switching is **off on a new install**. Upgrades keep your setting. Under **Settings → Shortcuts → Mouse side buttons**, choose **Switch workspaces** for Back and Forward or **Forward only** to keep Back in your browser. Grant Accessibility to WorkspaceMenu, even with a separate AeroSpace app. No Karabiner or helper script is required.
+Mouse switching is **off on a new install**. Upgrades keep your setting. Under **Settings → Shortcuts → Mouse buttons**, choose **Switch workspaces** for Back and Forward or **Forward only** to keep Back in your browser. To pick each button yourself, use the **Back button**, **Forward button** and **Middle button** menus (or choose **Custom**): each can go to the previous or next workspace on the pointer's display, open the panel, run any window behaviour or layout action, or keep its normal click. Grant Accessibility to WorkspaceMenu, even with a separate AeroSpace app. No Karabiner or helper script is required.
 
-Side buttons cycle only occupied numbered desktop workspaces on the pointer’s display, including after upgrading. With fewer than two such workspaces, while paused or offline, or while holding `⌘`, clicks pass through to the app. Middle click is unchanged.
+Side buttons cycle only occupied numbered desktop workspaces on the pointer’s display, including after upgrading. With fewer than two such workspaces, while paused or offline, or while holding `⌘`, clicks pass through to the app. The middle button keeps its normal click unless you give it an action.
 
 ---
 
@@ -236,7 +238,7 @@ Side buttons cycle only occupied numbered desktop workspaces on the pointer’s 
 
 Open **Settings → General → About → Check for updates** or choose **Check for updates…** in the main window's status bar **⋯** menu. When an update is out, the panel shows it in its top row. **Check for updates automatically** is on by default. It quietly checks [GitHub Releases](https://github.com/cliecy/WorkspaceMenu/releases) at most once every 24 hours, starting about 15 seconds after launch. Disable it in About to check only on demand. Requests include the app version and send no telemetry.
 
-When a stable update is available, look for the version beside **General** in the sidebar or in either **⋯** menu. **Release notes** opens GitHub. **Download ZIP** opens the universal archive or the release page if the archive is missing. WorkspaceMenu checks that links point to this project’s GitHub releases. You download, verify the SHA-256 checksum and install the update yourself.
+When a stable update is available, look for the version beside **General** in the sidebar, in the status bar **⋯** menu or in the panel's top row. **Release notes** opens GitHub. **Download ZIP** opens the universal archive or the release page if the archive is missing. WorkspaceMenu checks that links point to this project’s GitHub releases. You download, verify the SHA-256 checksum and install the update yourself.
 
 ### Diagnostics
 
@@ -251,7 +253,7 @@ Whenever something feels off, open **Settings → Health** (or click the problem
 | Stage Manager stayed on even though tiling is running | **Settings → General → Stage Manager** or **Health → Stage Manager** | Stage Manager turns off only while *at least one visible desktop workspace* uses **Auto-tile** or **Arrange by layout**. If all visible desktop workspaces are set to **Manual**, WorkspaceMenu intentionally keeps your macOS Stage Manager setting. |
 | Two config files conflict, or a syntax error blocks saving | **Health → Config file** or **Settings → Advanced** | Keep only one of `~/.aerospace.toml` or `~/.config/aerospace/aerospace.toml` (**Show in Finder**), fix syntax errors (**Open in editor**), or click **Restore** on any automatic backup under **Settings → Advanced**. |
 | Config was edited in a text editor and hasn't applied | **Health → Config file** or the status bar **⋯** | Click **Load changes** or press **`⌘R`** (**Reload config**). Restart WorkspaceMenu to re-run `after-startup-command`. |
-| Mouse side buttons don't switch workspaces | **Health → Mouse side buttons** / **Settings → Shortcuts** | Check that the pointer’s display has at least two eligible targets, **Mouse side buttons** is set to **Switch workspaces** or **Forward only**, Accessibility permission is granted, and tiling is not paused. Hold `⌘` only when you want normal browser Back/Forward. |
+| Mouse side buttons don't switch workspaces | **Health → Mouse side buttons** / **Settings → Shortcuts** | Check that the pointer’s display has at least two eligible targets, **Mouse buttons** is set to **Switch workspaces**, **Forward only** or a **Custom** choice with Previous or Next workspace, Accessibility permission is granted, and tiling is not paused. Hold `⌘` only when you want normal browser Back/Forward. |
 
 ---
 
@@ -278,8 +280,9 @@ Prefer to keep running standalone AeroSpace? WorkspaceMenu works alongside it au
 
 | Shortcut | Action |
 | --- | --- |
-| Arrow keys, `Return` | Select and switch to a workspace |
-| `1`–`9`, `0`, `A`–`Z` | Jump to a workspace by number or starting letter |
+| Arrow keys | Pick a workspace and look at it (focus stays put) |
+| `1`–`9`, `0`, `A`–`Z` | Pick a workspace by number or starting letter and look at it |
+| `Return` | Close the panel (it never switches workspaces) |
 | `⌘,` | Open **Settings → General** |
 | `⌘Z` | Undo last action |
 | `⌘Q` | Quit WorkspaceMenu |

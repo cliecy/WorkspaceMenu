@@ -210,6 +210,19 @@ private func testPageLabels(english: Bool) {
                && BehaviourPage.searchKeywords.contains("间距") && DisplaysPage.searchKeywords.contains("monitor")
                && GuidePage.searchKeywords.contains("manual") && GuidePage.searchKeywords.contains("手册"),
                "The §4.2 synonyms and Guide keywords are searchable")
+    // The Quick guide's panel card: both languages say the same number of things, the panel only looks, and
+    // switching stays on shortcuts and mouse buttons.
+    let points = GuidePage.panelPoints
+    checkPages(points.count >= 5 && points.allSatisfy { !$0.en.isEmpty && !$0.zh.isEmpty },
+               "The panel card has an English and a Chinese line for every point")
+    checkPages(points.contains { $0.en.contains("only looks") && $0.zh.contains("只看不切") }
+               && points.contains { $0.en.contains("shortcuts and mouse buttons") && $0.zh.contains("快捷键和鼠标按键") }
+               && points.contains { $0.en.contains("⇆") && $0.zh.contains("⇆") },
+               "The panel card covers looking, ⇆ and switching with shortcuts")
+    checkPages(!points.contains { $0.en.lowercased().contains("switch from the menu bar") || $0.zh.contains("从菜单栏切换") },
+               "The panel card never tells people to switch from the menu bar")
+    checkPages(GuidePage.searchKeywords.contains("panel") && GuidePage.searchKeywords.contains("面板"),
+               "Searching for the panel finds the Quick guide")
     let sampleBindings: [String: [String]] = [
         "alt-f": ["fullscreen"],
         "alt-h": ["focus left"],

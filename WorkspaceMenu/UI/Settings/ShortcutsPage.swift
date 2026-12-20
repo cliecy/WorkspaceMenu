@@ -324,8 +324,8 @@ struct ShortcutsPage: View, SettingsPageInfo {
                 action: ModeAction.flipOrientation.title,
                 keys: ConfigActionMap.effectiveKeys(for: .flipOrientation, appShortcuts: appShortcuts, configBindings: bindings),
                 automatic: tr("Switch horizontal / vertical", "切换水平 / 垂直方向"),
-                onDemand: tr("Swap to the other direction (Columns ⇄ Rows, Main and stack ⇄ Main on top)",
-                             "换成另一个方向（左右分栏 ⇄ 上下分栏，主窗口在左 ⇄ 在上）"),
+                onDemand: tr("Flip the direction (Columns ⇄ Rows, Main and stack ⇄ Main on top; Grid and Centered main turn in place)",
+                             "翻转方向（等宽分列 ⇄ 等高分行，主窗口与堆叠 ⇄ 主窗口在上；网格和居中主窗口原地转向）"),
                 native: tr("No auto-layout", "不参与自动排列")
             ),
             ModeAdaptationRow(

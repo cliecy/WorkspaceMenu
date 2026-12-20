@@ -63,8 +63,8 @@ struct SetupCard: View {
                      caption: model.integrated ? nil : L.needsBuiltInTiling) {
                     if model.integrated {
                         VStack(alignment: .leading, spacing: DS.Space.s) {
-                            Text(tr("Start with Manual for familiar macOS windows, menu bar switching and shortcuts. Try layouts or auto-tiling on any workspace later.",
-                                    "从手动摆放开始，保留熟悉的 macOS 窗口体验，用菜单栏和快捷键切换。随时可以让某个工作区按布局排列或自动平铺。"))
+                            Text(tr("Start with Manual for familiar macOS windows, a menu bar overview and shortcuts to switch. Try layouts or auto-tiling on any workspace later.",
+                                    "从手动摆放开始，保留熟悉的 macOS 窗口体验，菜单栏一眼看全，用快捷键切换。随时可以让某个工作区按布局排列或自动平铺。"))
                                 .dsCaption().fixedSize(horizontal: false, vertical: true)
                             DSSegmented(selection: Binding(get: { model.defaultMode }, set: { mode in
                                 picked = true
@@ -96,8 +96,8 @@ struct SetupCard: View {
                         }
                         .disabled(model.connection != .online)
                     } else {
-                        Text(tr("Switch from the menu bar when another workspace is available.",
-                                "有其他工作区可用时，可从菜单栏切换。")).dsCaption()
+                        Text(tr("Switch with your shortcuts (⌥1–9 in the starter config) when another workspace is available.",
+                                "有其他工作区可用时，用快捷键切换（初始配置为 ⌥1–9）。")).dsCaption()
                     }
                 }
                 DSDivider()
