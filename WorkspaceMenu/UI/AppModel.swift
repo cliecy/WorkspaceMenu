@@ -197,6 +197,8 @@ final class AppModel: ObservableObject {
     /// What the buttons actually do with the current engine. Layout actions need built-in tiling.
     var activeMouseBindings: MouseButtonBindings { mouseBindings.usable(integrated: integrated) }
     @Published var onboarded: Bool { didSet { defaults.set(onboarded, forKey: EngineMode.onboardedKey) } }
+    /// The interface language (Settings → General). Views below `FollowsLanguage` rebuild when it changes.
+    @Published private(set) var language: AppLanguage
 
     @Published var page: Page = .workspaces(display: nil)
     /// The selected workspace in the main window.
@@ -253,6 +255,8 @@ final class AppModel: ObservableObject {
             .flatMap { try? JSONDecoder().decode(MouseButtonBindings.self, from: $0) } ?? .workspaces
         // Missing means an install from before the setup card, which needs no setup.
         onboarded = defaults.object(forKey: EngineMode.onboardedKey) as? Bool ?? true
+        language = AppLanguage.load(defaults)
+        AppLanguage.current = language
         // Views observe the model only; changes in its services refresh them too.
         for publisher in [updates.objectWillChange.eraseToAnyPublisher(), config.objectWillChange.eraseToAnyPublisher(), health.objectWillChange.eraseToAnyPublisher(),
                           feedback.objectWillChange.eraseToAnyPublisher()] {
@@ -1218,6 +1222,26 @@ final class AppModel: ObservableObject {
                       undo: { [weak self] in self?.defaults.set(previous, forKey: key) })
     }
     func setOnboarded(_ value: Bool) { onboarded = value }
+
+    /// Posted after the interface language changes, for text AppKit holds itself (the main menu, the
+    /// Health rows).
+    static let languageChanged = Notification.Name("workspaceMenu.languageChanged")
+
+    /// Switches the interface language at once and reports it, in the new language, with Undo.
+    func setLanguage(_ value: AppLanguage) {
+        let previous = language
+        guard previous != value else { return }
+        applyLanguage(value)
+        feedback.post(L.settingNow(L.languageTitle, value.title), symbol: "globe", kind: .success,
+                      undo: { [weak self] in self?.applyLanguage(previous) })
+    }
+
+    private func applyLanguage(_ value: AppLanguage) {
+        value.save(defaults)
+        AppLanguage.current = value
+        language = value
+        NotificationCenter.default.post(name: Self.languageChanged, object: self)
+    }
 
     // MARK: Health
 

@@ -572,6 +572,9 @@ enum L {
         tr("\(app) has no bundle ID, so no rule was made", "\(app) 没有 bundle ID，无法建立规则")
     }
     static var stripIconsTitle: String { tr("Menu bar app icons", "菜单栏应用图标") }
+    /// The language picker's label carries both languages, so it can be found in either.
+    static var languagePicker: String { tr("Language · 语言", "语言 · Language") }
+    static var languageTitle: String { tr("Language", "语言") }
     static func stripIconsValue(_ count: Int) -> String {
         count == 0 ? tr("off", "关闭") : tr("\(count) per workspace", "每个工作区 \(count) 个")
     }

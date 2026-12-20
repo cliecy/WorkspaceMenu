@@ -503,6 +503,7 @@ do {
             } catch {
                 fail("Unexpected test error: \(error)")
             }
+            testLanguage()
             testMenuBar()
             testSettingsPages()
             testMainWindow()

@@ -16,14 +16,12 @@ struct GuidePage: View, SettingsPageInfo {
     }
 
     static var manualURL: URL {
-        let isZh = Locale.preferredLanguages.first?.hasPrefix("zh") ?? false
-        let path = isZh ? "docs/manual.zh-CN.md" : "docs/manual.md"
+        let path = interfaceIsChinese ? "docs/manual.zh-CN.md" : "docs/manual.md"
         return URL(string: "https://github.com/cliecy/WorkspaceMenu/blob/main/\(path)")!
     }
 
     static var gettingStartedURL: URL {
-        let isZh = Locale.preferredLanguages.first?.hasPrefix("zh") ?? false
-        let path = isZh ? "docs/getting-started.zh-CN.md" : "docs/getting-started.md"
+        let path = interfaceIsChinese ? "docs/getting-started.zh-CN.md" : "docs/getting-started.md"
         return URL(string: "https://github.com/cliecy/WorkspaceMenu/blob/main/\(path)")!
     }
 

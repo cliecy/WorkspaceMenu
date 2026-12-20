@@ -6,6 +6,7 @@
 
 ### Unreleased
 
+- **Pick the interface language.** Settings → General → **Language · 语言** offers **Follow system** (the default and the old behaviour), **English** and **简体中文**, so an English macOS can show WorkspaceMenu in Chinese and the other way round. It switches at once, without a relaunch. The two languages are always written in their own script so you can find yours in either interface. Earlier versions ignore the setting.
 - **No more crash when closing the app rule form.** Adding, saving or cancelling a rule in Settings → App rules, especially with quick clicks, could make WorkspaceMenu quit unexpectedly. The form now closes safely.
 - **Arrange by layout follows the screen.** The new factory default layout, **Follow screen**, uses Main and stack on landscape displays and the new **Main on top** layout on portrait ones, and switches when a workspace moves to a display of the other shape. Workspaces with a layout of their own keep it. Upgrades keep a default layout you picked; the old factory default, Columns, becomes Follow screen. Pick a fixed default in Settings → Window behaviour.
 - Added maintainer rules for agents in [AGENTS.md](AGENTS.md).
@@ -50,6 +51,7 @@
 
 ### 未发布
 
+- **可以选择界面语言。** 设置 → 通用 → **语言 · Language** 可选**跟随系统**（默认，也就是以前的做法）、**English** 和 **简体中文**，英文系统也能用中文界面，反过来也行。切换立即生效，不用重新打开。两种语言的名字始终用各自的文字写，在哪种界面下都找得到。旧版本会忽略这个设置。
 - **关闭应用规则表单不再崩溃。** 在设置 → 应用规则里添加、保存或取消规则时（尤其是连续快速点击），WorkspaceMenu 可能意外退出。现在表单可以安全关闭。
 - **按布局排列跟随屏幕。** 新的出厂默认布局「跟随屏幕」在横屏上用主窗口与堆叠，在竖屏上用新增的「主窗口在上」，工作区搬到形状不同的屏幕时自动切换。单独选过布局的工作区保持不变。升级时保留你选过的默认布局；旧的出厂默认「等宽分列」改为跟随屏幕。可在设置 → 窗口行为中改选固定的默认布局。
 - 新增面向维护 agent 的规则文档 [AGENTS.md](AGENTS.md)。

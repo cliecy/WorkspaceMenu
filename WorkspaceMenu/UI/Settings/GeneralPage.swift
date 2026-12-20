@@ -103,7 +103,7 @@ struct BuiltInOnlyBanner: View {
 
 // MARK: - General
 
-/// Settings › General (§4.7): startup and the heads-up, Stage Manager, the tiling engine and About.
+/// Settings › General (§4.7): language, startup and the heads-up, Stage Manager, the tiling engine and About.
 struct GeneralPage: View, SettingsPageInfo {
     @ObservedObject var model: AppModel
     @AppStorage(FeedbackCenter.hudKey) private var hud = true
@@ -117,15 +117,19 @@ struct GeneralPage: View, SettingsPageInfo {
     static var searchKeywords: [String] {
         ["engine", "aerospace", "login", "startup", "stage manager", "heads-up", "hud", "about",
          "version", "update", "更新", "引擎", "登录", "台前调度", "提示", "关于",
-         "版本"]
+         "版本", "language", "english", "chinese", "语言", "中文", "英文", "简体中文"]
     }
 
     private static var bundleId: String { Bundle.main.bundleIdentifier ?? "local.cliecy.WorkspaceMenu" }
 
     var body: some View {
         SettingsPageScroll { proxy in
-            DSCard(header: tr("Startup and heads-up", "启动与提示")) {
+            DSCard(header: tr("Language, startup and heads-up", "语言、启动与提示")) {
                 VStack(alignment: .leading, spacing: DS.Space.s) {
+                    DSPickerRow(title: L.languagePicker) {
+                        DSSegmented(selection: Binding(get: { model.language }, set: model.setLanguage),
+                                    options: AppLanguage.allCases.map { ($0, $0.title, "") })
+                    }
                     DSToggleRow(title: tr("Open WorkspaceMenu when you log in", "登录时打开 WorkspaceMenu"),
                                 caption: loginNeedsApproval
                                     ? tr("Allow WorkspaceMenu in System Settings › General › Login Items.",
