@@ -363,6 +363,7 @@ public func workspaceMenuSetRootLayout(_ layout: String, workspace name: String)
     let root = workspace.rootTilingContainer
     root.layout = kind
     root.changeOrientation(orientation)
+    root.autoRootOrientation = nil // A chosen tiling layout keeps its orientation on every monitor
     noteTilingLayoutApplied(workspace, layout)
     return true
 }

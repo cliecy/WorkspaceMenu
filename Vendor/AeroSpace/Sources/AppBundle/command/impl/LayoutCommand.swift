@@ -67,6 +67,8 @@ struct LayoutCommand: Command {
             ?? args.toggleBetween.val.first.orDie()
         // WorkspaceMenu: an explicit float request, even a no-op one, keeps the window floating in every mode.
         if targetDescription == .floating, let window = target.windowOrNil, !args.root { recordExplicitFloating(window.windowId) }
+        // WorkspaceMenu: an explicitly requested orientation, even a no-op one, is the user's and survives monitor changes
+        if targetDescription.orientation != nil { node.tilingContainerOrNil?.autoRootOrientation = nil }
         if node.matchesDescription(targetDescription) {
             switch args.failIfNoop {
                 case true: return .fail
@@ -156,6 +158,17 @@ extension ConventionalWindowParentCases {
             case .v_tiles:     tilingContainerOrNil.map { $0.layout == .tiles && $0.orientation == .v } == true
             case .tiling:      tilingContainerOrNil != nil
             case .floating:    floatingWindowsContainerOrNil != nil
+        }
+    }
+}
+
+extension LayoutCmdArgs.LayoutDescription {
+    /// WorkspaceMenu: the orientation this description requests, if any
+    fileprivate var orientation: Orientation? {
+        switch self {
+            case .horizontal, .h_tiles, .h_accordion: .h
+            case .vertical, .v_tiles, .v_accordion: .v
+            case .accordion, .tiles, .tiling, .floating: nil
         }
     }
 }

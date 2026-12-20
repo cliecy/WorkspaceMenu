@@ -10,8 +10,9 @@ extension Workspace {
                     case .vertical: .v
                     case .auto: workspaceMonitorInfo.autoRootOrientation
                 }
-                rootOrientationMonitorShape = config.defaultRootContainerOrientation == .auto ? orientation : nil
-                return TilingContainer(parent: self, adaptiveWeight: 1, orientation, config.defaultRootContainerLayout, index: INDEX_BIND_LAST)
+                let root = TilingContainer(parent: self, adaptiveWeight: 1, orientation, config.defaultRootContainerLayout, index: INDEX_BIND_LAST)
+                if config.defaultRootContainerOrientation == .auto { root.autoRootOrientation = orientation }
+                return root
             case 1:
                 return containers.singleOrNil().orDie()
             default:
@@ -21,21 +22,22 @@ extension Workspace {
 
     /// `default-root-container-orientation = 'auto'` decides the root orientation when the root is created.
     /// When the workspace later lands on a monitor of the other shape (force-assignment change + config reload,
-    /// monitor rearrangement, move-workspace-to-monitor), align the root with the new shape.
+    /// monitor disconnect/reconnect, sleep and wake, `move-workspace-to-monitor`), align the root with the new shape.
     ///
-    /// Only a change of monitor shape triggers the flip, so a manual root orientation change (e.g. `layout`)
-    /// survives as long as the workspace stays on monitors of the same shape.
+    /// Only an orientation that 'auto' picked is changed. Once the root orientation differs from the one 'auto'
+    /// picked (e.g. `layout horizontal vertical`, `split`, a preferred tiling layout), or an explicit orientation
+    /// was requested, the orientation belongs to the user and stays on every monitor until the root is recreated.
     /// Nested containers are left alone (opposite-orientation normalization, if enabled, still applies to them).
     @MainActor func alignAutoRootOrientationWithMonitorShape() {
-        guard config.defaultRootContainerOrientation == .auto, let monitor = nodeMonitorInfo else {
-            rootOrientationMonitorShape = nil
+        guard let root = children.filterIsInstance(of: TilingContainer.self).singleOrNil(),
+              let picked = root.autoRootOrientation else { return }
+        guard config.defaultRootContainerOrientation == .auto, root.orientation == picked else {
+            root.autoRootOrientation = nil
             return
         }
-        let shape = monitor.autoRootOrientation
-        defer { rootOrientationMonitorShape = shape }
-        guard let previousShape = rootOrientationMonitorShape, previousShape != shape else { return }
-        guard let root = children.filterIsInstance(of: TilingContainer.self).singleOrNil() else { return }
+        guard let shape = nodeMonitorInfo?.autoRootOrientation, shape != picked else { return }
         root.changeOrientation(shape) // For the root container, it only changes the root itself
+        root.autoRootOrientation = root.orientation
     }
 
     @MainActor

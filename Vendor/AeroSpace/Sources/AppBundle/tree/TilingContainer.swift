@@ -5,6 +5,9 @@ final class TilingContainer: TreeNode, NonLeafTreeNodeObject { // todo consider 
     fileprivate var _orientation: Orientation
     private var _layout: Layout
     var lifeStatus: TilingContainerLifeStatus = .alive // todo tighten its visibility
+    /// WorkspaceMenu: the root orientation that `default-root-container-orientation = 'auto'` picked.
+    /// nil once the orientation is the user's (or config's) choice, see `alignAutoRootOrientationWithMonitorShape()`
+    var autoRootOrientation: Orientation? = nil
 
     var orientation: Orientation { _orientation }
     var layout: Layout {
