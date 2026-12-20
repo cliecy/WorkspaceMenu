@@ -195,6 +195,20 @@ final class MacApp: AbstractApp {
         }
     }
 
+    /// WorkspaceMenu: `setAxFrameForTermination` without the wait, for `workspaceMenuRestoreFramesForQuit`,
+    /// which waits for all apps at once. `done` runs once the frame is written, or at once when the window is
+    /// gone or the app has no AX thread.
+    func setAxFrameForQuit(_ windowId: OpaqueWindowId, _ topLeft: Point?, _ size: CGSize?, done: @Sendable @escaping () -> Void) {
+        setFrameJobs.removeValue(forKey: windowId)?.cancel()
+        let job = withWindowAsync(windowId, .nonCancellable, orElse: done) { [axApp] window, job in
+            try? disableAnimations(app: axApp.threadGuarded, job) {
+                try setFrame(window, topLeft, size, job)
+            }
+            done()
+        }
+        if job.isCancelled { done() }
+    }
+
     func getAxWindowsCount(_ cm: CancellationMode) async throws -> Int? {
         try await thread?.runInLoop(cm) { [axApp] job in
             axApp.threadGuarded.getIndividual(Ax.windowsAttr).valueOrNil?.count

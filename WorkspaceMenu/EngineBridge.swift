@@ -66,6 +66,35 @@ final class EmbeddedWindowEngine: WindowEngine {
     }
 }
 
+extension EmbeddedWindowEngine: WindowPlacesEngine {
+    func placements() -> [WindowPlacement] {
+        workspaceMenuWindowPlacements().map { item in
+            let state: WindowPlacement.State
+            switch item.state {
+            case .normal: state = .normal
+            case .minimized: state = .minimized
+            case .hiddenApp: state = .hiddenApp
+            case .fullscreen: state = .fullscreen
+            case .popup: state = .popup
+            }
+            return WindowPlacement(
+                id: item.id, pid: item.pid, bundleId: item.bundleId, workspace: item.workspace,
+                workspaceVisible: item.workspaceVisible, state: state, floating: item.floating,
+                keepsGeometry: item.keepsGeometry, hiddenInCorner: item.hiddenInCorner,
+                hiddenPosition: item.hiddenPosition, floatingSize: item.floatingSize, tileFrame: item.tileFrame,
+                monitorFrame: item.monitorFrame, monitorVisibleFrame: item.monitorVisibleFrame)
+        }
+    }
+
+    func floatingWindows(_ name: String) async -> [LayoutWindow] {
+        await workspaceMenuFloatingWindowFrames(name).map { LayoutWindow(id: $0.id, frame: $0.frame, focused: $0.isFocused) }
+    }
+
+    func restoreForQuit(_ frames: [UInt64: CGRect], timeout: TimeInterval) -> Int {
+        workspaceMenuRestoreFramesForQuit(frames, timeout: timeout)
+    }
+}
+
 /// The Panel's "look, don't go" on the embedded engine.
 @MainActor
 enum EmbeddedShow {

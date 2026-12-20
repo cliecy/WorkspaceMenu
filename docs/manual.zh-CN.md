@@ -94,7 +94,7 @@ WorkspaceMenu 将内置 AeroSpace 平铺引擎、原生 macOS 菜单栏工作区
 
 每张设置卡片标题旁都有小图标标明存储位置：
 
-- **由 WorkspaceMenu 保存（应用偏好与 Application Support）：** 菜单栏样式、侧键循环、自动检查更新、各工作区的窗口行为（`手动摆放` / `按布局排列` / `自动平铺`）、偏好布局、拖动吸附与自动吸附开关、WorkspaceMenu 全局快捷键、台前调度协同开关，以及 `~/Library/Application Support/WorkspaceMenu/layouts.json`。
+- **由 WorkspaceMenu 保存（应用偏好与 Application Support）：** 菜单栏样式、侧键循环、自动检查更新、各工作区的窗口行为（`手动摆放` / `按布局排列` / `自动平铺`）、偏好布局、拖动吸附与自动吸附开关、WorkspaceMenu 全局快捷键、台前调度协同开关、`~/Library/Application Support/WorkspaceMenu/layouts.json`，以及同目录下的 `window-workspaces.json`（每个窗口在哪个工作区，重新打开时用来把窗口放回去）。
 - **保存在 `aerospace.toml`：** 显示器固定（`[workspace-to-monitor-force-assignment]`）、新工作区自动平铺默认形状与方向、窗口与屏幕边缘间距、应用规则（`[[on-window-detected]]`），以及你的 `aerospace.toml` 按键绑定。
 
 ### macOS 原生全屏空间
@@ -375,6 +375,12 @@ AeroSpace 实现多工作区的方式，是将隐藏工作区的普通窗口移�
 ## 7. 应用规则实用配方
 
 **设置 → 应用规则**会把 AeroSpace 的 `[[on-window-detected]]` 渲染成直观的自然语言句子，并按**从上到下**顺序匹配。新增规则会自动插到最前；如果某条规则被上方规则提前拦截导致永不生效，页面会标出冲突并提供一键**移到它上面**。
+
+### 退出或崩溃时藏起来的窗口
+
+- **退出**（面板里的**退出**、`⌘Q`、AppleScript 的 `quit`、注销、关机，或 `kill`/SIGTERM）时，先把藏在角落里的窗口全部拉回各自的显示器：能放回藏起来之前的位置就放回去，大小不变；不知道原来位置的放在那块屏幕中间。手动摆放和按布局排列工作区里看得见的窗口不动；其他看得见的窗口照旧在所在屏幕上居中（平铺的窗口铺满屏幕大小）。原生全屏空间里的窗口不动。整个过程最多两秒，个别应用没有响应也不会卡住退出。窗口很多、响应又慢的应用（比如浏览器）可能来不及全部放回，下次打开 WorkspaceMenu 时会自动拉回来。WorkspaceMenu 自己卡死时，普通的 `kill` 或 `killall WorkspaceMenu` 也能在大约五秒内结束它（再发一次 `kill` 立即结束），留在角落的窗口下次打开时会拉回来。
+- **运行时**，WorkspaceMenu 会按窗口编号和应用进程记下每个窗口在哪个工作区，存在 `~/Library/Application Support/WorkspaceMenu/window-workspaces.json`。有变化时才写，而且几秒最多写一次。
+- **下次启动**、平铺开始后，还卡在屏幕外的窗口（崩溃留下的，或原来那块显示器已经拔掉的）会被拉回所在显示器当前可见的工作区：知道原来位置的放回原处，否则放在中间。记录里有的窗口再放回原来的工作区，各工作区照自己的窗口行为接管。应用重启过的窗口身份已变，当作新窗口处理；电脑重启后旧记录不再使用。
 
 ### 高频实用配方
 

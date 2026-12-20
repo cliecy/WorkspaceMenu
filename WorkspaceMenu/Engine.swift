@@ -75,7 +75,7 @@ final class EngineSession {
         return FileManager.default.isExecutableFile(atPath: Self.helper.path) ? Self.helper : nil
     }
 
-    func begin(modes: WindowModeController) -> Bool {
+    func begin(modes: WindowModeController, places: WindowPlacesController) -> Bool {
         #if INTEGRATED
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("local.cliecy.WorkspaceMenu.lock")
         lock = open(url.path, O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0o600)
@@ -123,8 +123,12 @@ final class EngineSession {
             guard !Self.externalRunning else { return false }
             // Install saved window modes before the engine sees any window, so startup never tiles a window
             // that belongs to an on-demand or native workspace.
-            modes.engine = EmbeddedWindowEngine()
+            let embedded = EmbeddedWindowEngine()
+            modes.engine = embedded
             modes.installModes()
+            // Read what the last run left before this run starts recording over it.
+            places.engine = embedded
+            places.loadPrevious()
             workspaceMenuActionHandler = { [weak modes] command, action, workspace in
                 guard let modes else { return (false, "WorkspaceMenu is quitting") }
                 return await modes.handle(command: command, action: action, workspace: workspace)
@@ -142,10 +146,16 @@ final class EngineSession {
                 }
             }
             workspaceMenuBindingsWillChange = { HotkeyCenter.shared.bindingsChanged() }
-            workspaceMenuOnReady = {
+            workspaceMenuOnReady = { [weak places] in
                 HotkeyCenter.shared.seedDefaultsIfNeeded()
                 HotkeyCenter.shared.deduplicateDefaultsAgainstConfig()
                 HotkeyCenter.shared.start()
+                Task { @MainActor in
+                    let result = await places?.engineReady()
+                    if let result, result.rescued + result.returned > 0 {
+                        NSLog("WorkspaceMenu: brought back \(result.rescued) stuck windows, returned \(result.returned) to their workspaces")
+                    }
+                }
             }
             started = true
             initAppBundle(promptForAccessibility: defaults.bool(forKey: EngineMode.onboardedKey))
@@ -171,7 +181,7 @@ final class EngineSession {
         NSApp.terminate(nil)
     }
 
-    func stop() {
+    func stop(places: WindowPlacesController) {
         observer?.invalidate()
         #if INTEGRATED
         if started {
@@ -181,7 +191,9 @@ final class EngineSession {
             workspaceMenuOnReady = nil
             workspaceMenuBindingsWillChange = nil
             HotkeyCenter.shared.stop()
-            workspaceMenuWillQuit()
+            // Brings every parked window back where it was, on its workspace's display, within a time limit.
+            // This replaces the engine's own quit handler (`workspaceMenuWillQuit`), which centred them all.
+            places.quit()
         }
         #endif
         if lock >= 0 {

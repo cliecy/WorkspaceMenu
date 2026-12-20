@@ -237,6 +237,8 @@ final class MenuController: NSObject, NSApplicationDelegate {
     private var settled: DispatchWorkItem?
     private var capturing: Task<Void, Never>?
     private let modes = WindowModeController()
+    private let places = WindowPlacesController()
+    private let quitSignals = QuitSignals()
     private lazy var dragSnap = DragSnapController(modes: modes)
     private let mouseButtons = MouseButtonsController()
     private let stageManager = StageManagerGuard()
@@ -273,7 +275,8 @@ final class MenuController: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
-        guard engine.begin(modes: modes) else { NSApp.terminate(nil); return }
+        quitSignals.install()
+        guard engine.begin(modes: modes, places: places) else { NSApp.terminate(nil); return }
         setUpModel()
         model.updates.schedule()
         if engine.mode == .integrated { startWindowModes() }
@@ -441,7 +444,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
         model.health.stop()
         model.config.flushNow()
         stageManager.update(tiling: nil)
-        engine.stop()
+        engine.stop(places: places)
     }
 
     @objc private func spaceChanged() {
@@ -703,6 +706,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
             if model.keyMode != keyMode { model.keyMode = keyMode }
             updateFocusMode()
             updateStageManager()
+            places.note()
         }
         if model.retryAt != nil { model.retryAt = nil }
         guard first else { return }
@@ -762,6 +766,15 @@ final class MenuController: NSObject, NSApplicationDelegate {
     // MARK: - Window behaviour
 
     private func startWindowModes() {
+        // Puts a window from the last run's record back on its workspace.
+        places.move = { [weak self] id, workspace in
+            await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
+                guard let self else { return done.resume(returning: false) }
+                self.command(["move-node-to-workspace", "--window-id", String(id), workspace]) { data in
+                    done.resume(returning: data != nil)
+                }
+            }
+        }
         modes.changed = { [weak self] in self?.modesChanged() }
         // Results of CLI bindings and other actions WorkspaceMenu did not start itself.
         modes.announce = { [weak self] outcome in
