@@ -97,10 +97,10 @@ struct UnifiedDefaultLayoutCard: View {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 64), spacing: DS.Space.m, alignment: .top)], alignment: .leading,
                           spacing: DS.Space.m) {
                     ForEach(layouts, id: \.id) { layout in
-                        LayoutThumb(kind: .spec(layout), chosen: layout.id == chosen, showsTitle: true) {
+                        LayoutThumb(kind: .spec(layout), chosen: layout.id == chosen, showsTitle: true,
+                                    reason: layout.canBeKept ? nil : L.onlyArrangedOnce) {
                             model.setDefaultUnifiedLayout(layout.id)
                         }
-                        .help(layout.canBeKept ? layout.title : L.onlyArrangedOnce)
                     }
                     LayoutThumb(kind: .free, chosen: chosen == WindowModeSettings.freeLayout, showsTitle: true) {
                         model.setDefaultUnifiedLayout(WindowModeSettings.freeLayout)

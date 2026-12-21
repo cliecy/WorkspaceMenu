@@ -18,7 +18,9 @@ enum KeptLayout: Equatable, Sendable {
 
 extension LayoutSpec {
     /// The layout as the engine keeps it, with the stored direction of Grid and Centered main (nil follows the
-    /// display). Nil when no tiling tree can hold it: Cascade, and custom slots that can't be cut into tiles.
+    /// display). Nil when no tiling tree can hold it: Cascade, and custom slot layouts whose first n slots don't
+    /// cover the whole area for every window count n (`LayoutShapes.slots`). That leaves most custom slot layouts
+    /// with more than one slot to be arranged once; custom column widths can always be kept.
     func keptRecipe(stacked: Bool?) -> LayoutRecipe? {
         let recipe: LayoutRecipe?
         switch kind {
@@ -27,7 +29,7 @@ extension LayoutSpec {
         default: recipe = self.recipe
         }
         guard let recipe else { return nil }
-        // Every window count must fit a tree; a slot layout that can't be cut fails for its own slot count.
+        // Every window count must fit a tree; a slot layout fails as soon as its first slots leave a gap.
         let counts = [1, 2, 3, max(4, slots?.count ?? 0)]
         return counts.allSatisfy({ recipe.shape($0) != nil }) ? recipe : nil
     }
@@ -75,6 +77,20 @@ extension WindowModeController {
     func restoreChoice(_ preference: WorkspacePreference?, for workspace: String) {
         editSettings { $0.workspaces[workspace] = preference.flatMap { $0.isEmpty ? nil : $0 } }
         commit()
+    }
+
+    /// The layout the panel, the Inspector and ⇆ show as chosen, so they never disagree with the windows. With
+    /// Keep layout on it is what the engine keeps: a stored layout that can't be kept shows as Free tiling. With it
+    /// off it is what arranging once uses: Free tiling (or a removed custom layout) shows the layout Arrange takes.
+    func shownLayout(for workspace: String) -> String {
+        let id = settings.unifiedLayout(for: workspace)
+        if settings.keepLayout(for: workspace) {
+            return keptLayout(for: workspace) == .free ? WindowModeSettings.freeLayout : id
+        }
+        if id == LayoutSpec.followScreen || layout(id) != nil { return id }
+        if let own = settings.workspaces[workspace]?.layout, layout(own) != nil { return own }
+        let fallback = settings.defaultLayout
+        return fallback == LayoutSpec.followScreen || layout(fallback) != nil ? fallback : LayoutSpec.followScreen
     }
 
     /// The layout a workspace keeps. A layout that can't be kept (or a missing custom layout) keeps a free tree.
@@ -125,7 +141,12 @@ extension WindowModeController {
             }
         }
         editSettings { settings in
-            if let stacked { settings.update(workspace) { $0.layoutStacked = stacked } }
+            // A new layout starts from the display's direction unless one is given, like engine choices.
+            if let stacked {
+                settings.update(workspace) { $0.layoutStacked = stacked }
+            } else if settings.unifiedLayout(for: workspace) != id {
+                settings.update(workspace) { $0.layoutStacked = nil }
+            }
             settings.setUnifiedLayout(id, for: workspace)
         }
         commit()
@@ -139,8 +160,10 @@ extension WindowModeController {
         return layout(id)?.title ?? id
     }
 
-    /// The layouts Keep layout can cycle through, in list order, with a free tree last.
-    var keepableLayoutIds: [String] { layouts.filter(\.canBeKept).map(\.id) + [WindowModeSettings.freeLayout] }
+    /// The layouts Keep layout can cycle through: Follow screen, the keepable layouts in list order, a free tree.
+    var keepableLayoutIds: [String] {
+        [LayoutSpec.followScreen] + layouts.filter(\.canBeKept).map(\.id) + [WindowModeSettings.freeLayout]
+    }
 
     /// An engine command (`layout …`, `join-with`, `split`) changed the layout a workspace keeps: store it.
     func engineChose(_ layout: KeptLayout, for workspace: String) {
@@ -170,12 +193,13 @@ extension WindowModeController {
             guard keep else { return Outcome(ok: false, message: tr("Turn on Keep layout first", "请先打开保持布局"), symbol: "lock") }
             return engine?.promoteFocusedWindow() == true
                 ? Outcome(ok: true, message: tr("Main window", "主窗口"), symbol: "arrow.up.left")
-                : Outcome(ok: false, message: tr("This window is main already", "这个窗口已经是主窗口"), symbol: "arrow.up.left")
+                : Outcome(ok: false, message: tr("Only a tiled window that isn't main yet can become main",
+                                                 "只有已平铺、还不是主窗口的窗口才能设为主窗口"), symbol: "arrow.up.left")
         case .nextLayout, .previousLayout:
             guard keep else { return nil }
             let ids = keepableLayoutIds
-            let current = ids.firstIndex(of: settings.unifiedLayout(for: workspace)) ?? -1
             let step = action == .nextLayout ? 1 : -1
+            let current = ids.firstIndex(of: shownLayout(for: workspace)) ?? (step > 0 ? -1 : 0)
             return setKeptLayout(ids[((current + step) % ids.count + ids.count) % ids.count], for: workspace)
         case .applyLayout(let id):
             guard keep else { return nil }

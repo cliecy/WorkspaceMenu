@@ -614,7 +614,7 @@ private struct ModeBadge: View {
                     .background(RoundedRectangle(cornerRadius: 3)
                         .fill(own ? DS.info : onPrimary ? Color.white.opacity(0.18) : DS.selected))
                     .help(L.keepLayoutTitle(keep) + (own ? tr(" · set for this workspace", " · 本工作区单独设置") : ""))
-                    .accessibilityLabel(L.keepLayoutTitle(keep))
+                    .accessibilityLabel(L.keepLayoutTitle(keep) + (own ? tr(", set for this workspace", "，本工作区单独设置") : ""))
             }
         } else if let mode = model.mode(of: workspace) {
             let own = model.storedMode(workspace).map { $0 != model.defaultMode } ?? false
