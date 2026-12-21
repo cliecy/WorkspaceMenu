@@ -83,6 +83,13 @@ class Release(unittest.TestCase):
         for rel in ["CHANGELOG.md", prepare_release.PLIST, *prepare_release.VERSION_FILES]:
             (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(project / rel, self.root / rel)
+        # Start from empty Unreleased sections, whatever the real CHANGELOG holds today.
+        path = self.root / "CHANGELOG.md"
+        text = path.read_text(encoding="utf-8")
+        for head in (prepare_release.EN_HEAD, prepare_release.ZH_HEAD):
+            a, b = prepare_release.section(text, head)
+            text = text[:a] + "\n" + text[b:]
+        path.write_text(text, encoding="utf-8")
         self.version = prepare_release.plist_value(
             (project / prepare_release.PLIST).read_text(encoding="utf-8"), "CFBundleShortVersionString")
 
