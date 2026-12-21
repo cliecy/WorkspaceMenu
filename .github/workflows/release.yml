@@ -1,0 +1,162 @@
+name: Release
+
+# Publishes a release when the "Release X.Y.Z" commit lands on main ("bump" style):
+# when CI passes on main for the last commit that changed Info.plist and its version has no tag yet,
+# this signs CI's universal ZIP with the release identity, tags that commit, publishes the GitHub
+# release with notes from CHANGELOG and opens the Homebrew tap PR.
+#
+# Secrets live in the `release` environment, which only main can use:
+#   RELEASE_P12_BASE64   the WorkspaceMenu Release Signing identity (.p12), base64-encoded
+#   RELEASE_P12_PASSWORD its export password
+#   TAP_TOKEN            optional: fine-grained token for cliecy/homebrew-tap (contents and pull requests)
+# Run it by hand (Actions → Release → Run workflow) for a release commit whose CI already passed.
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: macos-26
+    timeout-minutes: 30
+    environment: release
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Find the release commit
+        id: find
+        run: |
+          set -euo pipefail
+          sha=$(git log -1 --format=%H origin/main -- WorkspaceMenu/Info.plist)
+          if [ "${{ github.event_name }}" = workflow_run ] && [ "$sha" != "${{ github.event.workflow_run.head_sha }}" ]; then
+            echo "CI passed on a commit that is not the latest release commit. Nothing to release."
+            exit 0
+          fi
+          git checkout --quiet "$sha"
+          version=$(plutil -extract CFBundleShortVersionString raw WorkspaceMenu/Info.plist)
+          tag="v$version"
+          if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
+            echo "$tag already exists. Nothing to release."
+            exit 0
+          fi
+          python3 -B scripts/prepare_release.py notes "$version" > "$RUNNER_TEMP/notes.md"
+          run=$(gh run list -R "$REPO" --workflow ci.yml --commit "$sha" --event push --status success \
+                  --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+          [ -n "$run" ] || { echo "::error::No passing CI run for $sha"; exit 1; }
+          {
+            echo "release=true"
+            echo "sha=$sha"
+            echo "version=$version"
+            echo "tag=$tag"
+            echo "run=$run"
+          } >> "$GITHUB_OUTPUT"
+          echo "Releasing $tag from $sha (CI run $run)"
+
+      - name: Download the CI build
+        if: steps.find.outputs.release == 'true'
+        env:
+          RUN: ${{ steps.find.outputs.run }}
+        run: gh run download "$RUN" -R "$REPO" -n WorkspaceMenu-universal -D build/ci
+
+      - name: Import the signing identity into a temporary keychain
+        if: steps.find.outputs.release == 'true'
+        env:
+          P12: ${{ secrets.RELEASE_P12_BASE64 }}
+          P12_PASSWORD: ${{ secrets.RELEASE_P12_PASSWORD }}
+        run: |
+          set -euo pipefail
+          [ -n "$P12" ] && [ -n "$P12_PASSWORD" ] || { echo "::error::Set RELEASE_P12_BASE64 and RELEASE_P12_PASSWORD in the release environment"; exit 1; }
+          keychain="$RUNNER_TEMP/release.keychain-db"
+          password=$(uuidgen)
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 1800 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          printf '%s' "$P12" | base64 --decode > "$RUNNER_TEMP/release.p12"
+          security import "$RUNNER_TEMP/release.p12" -k "$keychain" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/release.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null
+          existing=()
+          while IFS= read -r line; do line="${line#"${line%%[! ]*}"}"; existing+=("${line//\"/}"); done < <(security list-keychains -d user)
+          security list-keychains -d user -s "$keychain" "${existing[@]}"
+          echo "SIGNING_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
+
+      - name: Sign (scripts/sign-package.sh release)
+        if: steps.find.outputs.release == 'true'
+        run: bash scripts/sign-package.sh release
+
+      - name: Remove the temporary keychain
+        if: always() && env.SIGNING_KEYCHAIN != ''
+        run: security delete-keychain "$SIGNING_KEYCHAIN" || true
+
+      - name: Tag, upload and publish
+        if: steps.find.outputs.release == 'true'
+        env:
+          SHA: ${{ steps.find.outputs.sha }}
+          VERSION: ${{ steps.find.outputs.version }}
+          TAG: ${{ steps.find.outputs.tag }}
+        run: |
+          set -euo pipefail
+          zip="WorkspaceMenu-$VERSION-macOS-universal.zip"
+          out="build/release-$VERSION"
+          (cd "$out" && shasum -a 256 -c "$zip.sha256")
+          git tag "$TAG" "$SHA"
+          git push origin "refs/tags/$TAG"
+          # Draft first so the update checker never sees a release without its ZIP.
+          gh release create "$TAG" -R "$REPO" --draft --verify-tag --title "WorkspaceMenu $VERSION" \
+            --notes-file "$RUNNER_TEMP/notes.md" "$out/$zip" "$out/$zip.sha256"
+          check=$(mktemp -d)
+          gh release download "$TAG" -R "$REPO" -p "$zip" -p "$zip.sha256" -D "$check"
+          cmp "$check/$zip" "$out/$zip"
+          cmp "$check/$zip.sha256" "$out/$zip.sha256"
+          gh release edit "$TAG" -R "$REPO" --draft=false --latest
+          echo "Published https://github.com/$REPO/releases/tag/$TAG"
+
+      - name: Open the Homebrew tap PR
+        if: steps.find.outputs.release == 'true'
+        env:
+          TAP_TOKEN: ${{ secrets.TAP_TOKEN }}
+          VERSION: ${{ steps.find.outputs.version }}
+          TAG: ${{ steps.find.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if [ -z "$TAP_TOKEN" ]; then
+            echo "::notice::TAP_TOKEN is not set. Update Casks/workspacemenu.rb in cliecy/homebrew-tap by hand."
+            exit 0
+          fi
+          sha256=$(awk '{print $1}' "build/release-$VERSION/WorkspaceMenu-$VERSION-macOS-universal.zip.sha256")
+          tap="$RUNNER_TEMP/tap"
+          git clone --quiet "https://x-access-token:$TAP_TOKEN@github.com/cliecy/homebrew-tap.git" "$tap"
+          cd "$tap"
+          branch="workspacemenu-$VERSION"
+          git switch -c "$branch"
+          sed -i '' -E "s/^  version \"[^\"]+\"/  version \"$VERSION\"/; s/^  sha256 \"[0-9a-f]+\"/  sha256 \"$sha256\"/" Casks/workspacemenu.rb
+          grep -q "version \"$VERSION\"" Casks/workspacemenu.rb
+          grep -q "sha256 \"$sha256\"" Casks/workspacemenu.rb
+          git -c user.name="WorkspaceMenu release" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -qam "workspacemenu $VERSION"
+          git push -q origin "$branch"
+          GH_TOKEN="$TAP_TOKEN" gh api repos/cliecy/homebrew-tap/pulls -f title="workspacemenu $VERSION" \
+            -f head="$branch" -f base=main \
+            -f body="Update WorkspaceMenu to [$VERSION](https://github.com/$REPO/releases/tag/$TAG). SHA-256 of the published ZIP: \`$sha256\`." \
+            --jq .html_url
