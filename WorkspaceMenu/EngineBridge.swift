@@ -15,6 +15,8 @@ final class EmbeddedWindowEngine: WindowEngine {
 
     func focusedWorkspace() -> String { workspaceMenuFocusedWorkspace() }
 
+    func showsStackedWindows(_ workspace: String) -> Bool { workspaceMenuShowsStackedWindows(workspace) }
+
     func workspace(_ name: String) async -> EngineWorkspace? {
         guard let info = await workspaceMenuWorkspaceInfo(name) else { return nil }
         return EngineWorkspace(

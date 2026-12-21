@@ -6,6 +6,8 @@
 
 ### Unreleased
 
+- **Stacked windows explain themselves.** When an Auto-tile workspace shows windows on top of each other because it is in the Focus layout (for example after ⌥/ some time ago), arriving there now shows a short heads-up that says so and names the key that puts them side by side again. It shows once per visit, and only when two or more windows really overlap.
+
 ### v1.3.4
 
 - **A simpler menu bar strip.** The paper plane and the display icons are gone: the strip is just your workspaces, one group per display with a thin line between displays. The focused workspace is a filled tab. App icons now overlap in a compact stack, with the app you last used on that workspace on top. The strip dims while tiling is paused or connecting, and a ⚠ mark appears at its end only when something needs you.
@@ -84,6 +86,8 @@
 ## 简体中文
 
 ### 未发布
+
+- **窗口叠放时会给出说明。** 自动平铺的工作区处在聚焦布局（比如很久以前按过 ⌥/）、窗口互相遮盖时，切到这个工作区会弹出一条简短提示，说明窗口正在叠放，并给出恢复并排的按键。每次进入只提示一次，并且只在确实有两个以上窗口重叠时出现。
 
 ### v1.3.4
 

@@ -777,6 +777,41 @@ protocol WindowEngine: AnyObject {
     func focusedWindowState() async -> FocusedWindowInfo
     /// Runs body in one engine session. Returns nil while the engine is paused.
     func session(hotkey: Bool, _ body: @MainActor () async -> (ok: Bool, message: String)) async -> (ok: Bool, message: String)?
+    /// True when an Auto-tile workspace shows two or more windows on top of each other in a Focus (accordion)
+    /// container. Reads the tree only.
+    func showsStackedWindows(_ workspace: String) -> Bool
+}
+
+extension WindowEngine {
+    func showsStackedWindows(_ workspace: String) -> Bool { false }
+}
+
+/// Decides when to say that the focused Auto-tile workspace shows its windows stacked: when you arrive at such a
+/// workspace, and when the workspace in front of you becomes stacked. Not again while you stay on it, so moving
+/// focus between its windows repeats nothing. A hidden layout you set long ago then explains itself.
+struct StackedWindowsHint {
+    private var workspace: String?
+    private var stacked = false
+
+    /// Records what the focused workspace shows now. Returns true when the hint should show.
+    mutating func update(focused name: String?, stacked now: Bool) -> Bool {
+        defer { workspace = name; stacked = now }
+        guard now, name != nil else { return false }
+        return name != workspace || !stacked
+    }
+
+    /// The keys of `layout` bindings that bring tiles back, such as ⌥/ for `layout tiles accordion`.
+    static func tilesKeys(in bindings: [String: [String]]) -> [String] {
+        bindings.filter { _, commands in
+            commands.contains { command in
+                let words = ConfigActionMap.tokens(command)
+                guard words.first == "layout" else { return false }
+                let rest = Set(words.dropFirst())
+                return rest.contains("tiles") || rest.contains("h_tiles") || rest.contains("v_tiles")
+            }
+        }
+        .map(\.key).sorted().map { Shortcut(aerospace: $0)?.display ?? $0 }
+    }
 }
 
 // MARK: - Controller
