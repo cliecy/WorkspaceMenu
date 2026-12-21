@@ -53,7 +53,7 @@ jobs:
           fi
           gh api "repos/$REPO/pulls/$PR/files?per_page=100" --paginate --slurp > "$RUNNER_TEMP/files.json"
           flags=()
-          if [ "$HEAD_REPO" = "$REPO" ] && [[ $HEAD_REF == release/* || $HEAD_REF == claude/release-* ]]; then
+          if [ "$HEAD_REPO" = "$REPO" ] && [[ $HEAD_REF =~ ^claude/release-[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             flags+=(--release-pr)
           elif ! grep -qixF -- "$AUTHOR" < <(grep -v '^#' .github/MAINTAINERS); then
             flags+=(--external)
