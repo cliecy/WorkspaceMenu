@@ -54,6 +54,23 @@ extension LayoutRecipe {
 }
 
 extension WindowModeController {
+    /// Whether the unified window mode is on: the hidden flag, and settings migrated to version 3. Turning the flag
+    /// off again goes back to the three behaviours, which the version 2 fields still describe.
+    var unifiedActive: Bool { UnifiedMode.isEnabled(defaults) && settings.isUnified }
+
+    /// The behaviour a workspace has now. With the unified mode, Keep layout tiles and otherwise windows float with
+    /// snapping (Manual folds into Keep layout off), whatever the version 2 `mode` says for older versions.
+    func effectiveMode(for workspace: String) -> WindowMode {
+        guard unifiedActive else { return settings.mode(for: workspace) }
+        return settings.keepLayout(for: workspace) ? .automatic : .onDemand
+    }
+
+    /// Puts back a workspace's stored choice (Keep layout, the layout kept, its direction), for Undo.
+    func restoreChoice(_ preference: WorkspacePreference?, for workspace: String) {
+        editSettings { $0.workspaces[workspace] = preference.flatMap { $0.isEmpty ? nil : $0 } }
+        commit()
+    }
+
     /// The layout a workspace keeps. A layout that can't be kept (or a missing custom layout) keeps a free tree.
     func keptLayout(for workspace: String) -> KeptLayout {
         let id = settings.unifiedLayout(for: workspace)
@@ -121,7 +138,7 @@ extension WindowModeController {
 
     /// An engine command (`layout …`, `join-with`, `split`) changed the layout a workspace keeps: store it.
     func engineChose(_ layout: KeptLayout, for workspace: String) {
-        guard settings.isUnified else { return }
+        guard unifiedActive else { return }
         switch layout {
         case .free: editSettings { $0.setUnifiedLayout(WindowModeSettings.freeLayout, for: workspace) }
         case .shaped(let recipe):

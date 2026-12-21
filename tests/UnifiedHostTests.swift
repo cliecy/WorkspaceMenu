@@ -35,6 +35,11 @@ func testUnifiedHost() async {
     await testLayoutActions()
     await testEngineChoices()
     await testFlagOffInstallsAsBefore()
+    await testUndoRestoresTheChoice()
+    await testManualFoldsIntoSnapping()
+    await testFlagTurnedOffAfterMigration()
+    checkHost(LayoutSpec.reserved.contains("promote") && LayoutSpec.reserved.contains(WindowModeSettings.freeLayout),
+              "promote and free can't be custom layout ids")
 }
 
 @MainActor
@@ -151,4 +156,53 @@ private func testFlagOffInstallsAsBefore() async {
     checkHost(engine.installedKept.1.isEmpty, "Flag off: no kept layouts are installed")
     let result = await modes.handle(command: "window-mode", action: "keep-layout", workspace: "1")
     checkHost(!result.ok, "Flag off: keep-layout is not available")
+}
+
+@MainActor
+private func testUndoRestoresTheChoice() async {
+    await withUnifiedController(mixed) { modes, engine in
+        _ = await modes.handle(command: "arrange", action: "main-left", workspace: "3")
+        let before = modes.settings.workspaces["3"]
+        _ = await modes.handle(command: "window-mode", action: "keep-layout-off", workspace: "3")
+        checkHost(!modes.settings.keepLayout(for: "3"), "Keep layout off")
+        modes.restoreChoice(before, for: "3")
+        checkHost(modes.settings.keepLayout(for: "3") && modes.settings.unifiedLayout(for: "3") == "main-left",
+                  "Undo brings back Keep layout with Main and stack, not a free tree")
+        checkHost(engine.installed.1["3"] == .automatic && engine.installedKept.1["3"] == .shaped(.main), "…installed again")
+        modes.restoreChoice(nil, for: "3")
+        checkHost(modes.settings.workspaces["3"] == nil, "Undo can return a workspace to the default")
+    }
+}
+
+@MainActor
+private func testManualFoldsIntoSnapping() async {
+    await withUnifiedController(mixed) { modes, _ in
+        checkHost(modes.effectiveMode(for: "1") == .onDemand, "A migrated Manual workspace snaps like Keep layout off")
+        checkHost(modes.effectiveMode(for: "2") == .onDemand && modes.effectiveMode(for: "3") == .automatic, "Off and on")
+        _ = await modes.handle(command: "window-mode", action: "native", workspace: "3")
+        checkHost(modes.effectiveMode(for: "3") == .onDemand, "Choosing Manual turns Keep layout off")
+    }
+}
+
+@MainActor
+private func testFlagTurnedOffAfterMigration() async {
+    let suite = "WorkspaceMenu.unifiedHost.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    defaults.set(Data(mixed.utf8), forKey: WindowModeSettings.key)
+    defaults.set(true, forKey: UnifiedMode.key)
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("unifiedHost-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    // The first launch with the flag migrates and saves version 3 settings.
+    _ = WindowModeController(defaults: defaults, layoutsFile: folder.appendingPathComponent("layouts.json"))
+    defaults.set(false, forKey: UnifiedMode.key)
+    let modes = WindowModeController(defaults: defaults, layoutsFile: folder.appendingPathComponent("layouts.json"))
+    let engine = FakeEngine()
+    modes.engine = engine
+    modes.installModes()
+    checkHost(modes.settings.isUnified && !modes.unifiedActive, "Migrated settings, flag off: not unified")
+    checkHost(engine.installed.1["1"] == .native && engine.installedKept.1.isEmpty, "Flag off again: the three behaviours")
+    checkHost(modes.effectiveMode(for: "1") == .native, "…and Manual is Manual again")
+    let result = await modes.handle(command: "window-mode", action: "keep-layout", workspace: "2")
+    checkHost(!result.ok, "Flag off again: keep-layout is not available")
 }
