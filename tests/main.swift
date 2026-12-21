@@ -512,10 +512,10 @@ do {
             await testModeGaps()
             await testFollowScreen()
             await testLayoutDirection()
-            testUnifiedModeMigration()
             testHotkeyEdges()
             testHotkeyGaps()
             testStageManager()
+            testUnifiedModeMigration()
             do {
                 try await testModelEdits()
                 try await testCleanInstall()
