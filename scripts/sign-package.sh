@@ -9,15 +9,30 @@ case "${1:-}" in
 esac
 # CI passes a temporary keychain; on a Mac the login keychain is used.
 keychain="${SIGNING_KEYCHAIN:-$HOME/Library/Keychains/login.keychain-db}"
-hashes=$(security find-certificate -a -Z -c "$name" "$keychain")
-identity=$(awk '/^SHA-1 hash:/ {print $3}' <<<"$hashes")
-fingerprint=$(awk '/^SHA-256 hash:/ {print $3}' <<<"$hashes")
-[[ $identity =~ ^[A-F0-9]{40}$ ]] || { echo "Expected one $name identity" >&2; exit 1; }
 release=9C1AFBA6BB396645AD2CF73EE671CE410F6FA631BF14D8D0AC5ECF6F55F0597C
-if [[ $1 == release && $fingerprint != "$release" ]]; then
-    echo "Restore the original release identity before signing." >&2
-    exit 1
+# Read each certificate's fingerprints with openssl, so the lookup does not depend on how `security`
+# prints hashes. The SHA-1 fingerprint names the identity for codesign.
+fingerprints() {
+    local pem="" line
+    while IFS= read -r line; do
+        pem+="$line"$'\n'
+        if [[ $line == "-----END CERTIFICATE-----" ]]; then
+            printf '%s %s\n' \
+                "$(openssl x509 -noout -fingerprint -sha256 <<<"$pem" | sed 's/.*=//; s/://g')" \
+                "$(openssl x509 -noout -fingerprint -sha1 <<<"$pem" | sed 's/.*=//; s/://g')"
+            pem=""
+        fi
+    done
+}
+if [[ $1 == release ]]; then
+    # The release identity is the one with the pinned fingerprint, whatever it is called.
+    found=$(security find-certificate -a -p "$keychain" | fingerprints | awk -v want="$release" '$1 == want {print $2}' | sort -u)
+    [[ -n $found ]] || { echo "Restore the original release identity before signing: no certificate with SHA-256 $release in $keychain." >&2; exit 1; }
+else
+    found=$(security find-certificate -a -p -c "$name" "$keychain" | fingerprints | awk '{print $2}' | sort -u)
 fi
+identity=$found
+[[ $identity =~ ^[A-F0-9]{40}$ ]] || { echo "Expected one $name identity in $keychain, found $(grep -c . <<<"$identity")" >&2; exit 1; }
 version=$(plutil -extract CFBundleShortVersionString raw WorkspaceMenu/Info.plist)
 zip="WorkspaceMenu-$version-macOS-universal.zip"
 out="$PWD/build/$1-$version"
@@ -46,4 +61,4 @@ codesign --verify --deep --strict --all-architectures "$app"
 bash ../../../scripts/package.sh "$stage"
 mkdir -p "$out"
 mv "$zip" "$zip.sha256" "$out/"
-echo "Signed $out/$zip with $name ($fingerprint)"
+echo "Signed $out/$zip with $name ($identity)"

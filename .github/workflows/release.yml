@@ -9,7 +9,8 @@ name: Release
 #   RELEASE_P12_BASE64   the WorkspaceMenu Release Signing identity (.p12), base64-encoded
 #   RELEASE_P12_PASSWORD its export password
 #   TAP_TOKEN            optional: fine-grained token for cliecy/homebrew-tap (contents and pull requests)
-# Run it by hand (Actions → Release → Run workflow) for a release commit whose CI already passed.
+# Every passing CI run on main also publishes an earlier release commit that has no tag yet.
+# Run it by hand (Actions → Release → Run workflow) to retry without waiting for the next push.
 
 on:
   workflow_run:
@@ -49,11 +50,11 @@ jobs:
         run: |
           set -euo pipefail
           sha=$(git log -1 --format=%H origin/main -- WorkspaceMenu/Info.plist)
-          if [ "${{ github.event_name }}" = workflow_run ] && [ "$sha" != "${{ github.event.workflow_run.head_sha }}" ]; then
-            echo "CI passed on a commit that is not the latest release commit. Nothing to release."
-            exit 0
-          fi
+          # Any passing CI run on main checks this, so a release that failed before (or was merged
+          # while this workflow was broken) is published by the next CI run on main.
           git checkout --quiet "$sha"
+          # Sign with the scripts from main: fixes to signing then apply to releases already merged.
+          git checkout --quiet origin/main -- scripts/sign-package.sh scripts/package.sh
           version=$(plutil -extract CFBundleShortVersionString raw WorkspaceMenu/Info.plist)
           tag="v$version"
           if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
@@ -100,6 +101,15 @@ jobs:
           while IFS= read -r line; do line="${line#"${line%%[! ]*}"}"; existing+=("${line//\"/}"); done < <(security list-keychains -d user)
           security list-keychains -d user -s "$keychain" "${existing[@]}"
           echo "SIGNING_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
+          # A fresh runner does not trust the self-signed certificate, and codesign refuses an untrusted
+          # identity. Trust it for code signing only, in the runner's admin trust settings (the VM is discarded).
+          security find-certificate -c "WorkspaceMenu Release Signing" -p "$keychain" > "$RUNNER_TEMP/release.pem"
+          sudo security add-trusted-cert -d -r trustRoot -p codeSign -k "$keychain" "$RUNNER_TEMP/release.pem"
+          # What was imported (public information only): names and fingerprints, no key material.
+          echo "Certificates in the temporary keychain:"
+          security find-certificate -a -Z "$keychain" | grep -E '^SHA-(256|1) hash:|"labl"|"alis"' || true
+          echo "Code signing identities (valid ones are trusted):"
+          security find-identity -v -p codesigning "$keychain" || true
 
       - name: Sign (scripts/sign-package.sh release)
         if: steps.find.outputs.release == 'true'
