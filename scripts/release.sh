@@ -1,13 +1,17 @@
 #!/bin/bash
-# Sign and publish a drafted release on the maintainer's Mac:
+# Tag, sign and publish a release on the maintainer's Mac:
 #   bash scripts/release.sh vX.Y.Z
-# vX.Y.Z is already tagged on main and has a draft release (AGENTS.md "How to release"). This script
-#   1. checks out the tag in a separate worktree (your checkout is not touched),
-#   2. downloads the CI artifact of the tag's passing CI run,
-#   3. signs it with scripts/sign-package.sh release (the pinned identity, offline),
-#   4. uploads the signed ZIP and checksum to the draft, downloads them again and compares,
-#   5. publishes the release,
-#   6. opens a PR in cliecy/homebrew-tap with the new version and SHA-256.
+# Run it after the "Release X.Y.Z" PR is merged and CI passed on main. This script
+#   1. tags origin/main as vX.Y.Z if the tag does not exist yet (after checking the version,
+#      the CHANGELOG section and main's CI), and pushes the tag,
+#   2. checks out the tag in a separate worktree (your checkout is not touched),
+#   3. creates a draft release with notes from scripts/prepare_release.py if there is none,
+#   4. waits for the tag's CI run and downloads its artifact,
+#   5. signs it with scripts/sign-package.sh release (the pinned identity, offline),
+#   6. uploads the signed ZIP and checksum to the draft, downloads them again and compares,
+#   7. publishes the release after you confirm,
+#   8. opens a PR in cliecy/homebrew-tap with the new version and SHA-256.
+# Cloud agents cannot push tags or create releases, so steps 1 and 3 live here.
 # It never runs WorkspaceMenu or the aerospace CLI.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -22,25 +26,61 @@ zip="WorkspaceMenu-$version-macOS-universal.zip"
 [[ $(uname) == Darwin ]] || { echo "Run this on the maintainer's Mac." >&2; exit 1; }
 command -v gh >/dev/null || { echo "Install the GitHub CLI: brew install gh" >&2; exit 1; }
 
-echo "==> Checking $tag"
-git fetch --quiet origin "refs/tags/$tag:refs/tags/$tag"
-sha=$(git rev-parse "$tag^{commit}")
-draft=$(gh release view "$tag" -R "$repo" --json isDraft --jq .isDraft)
-[[ $draft == true ]] || { echo "$tag is not a draft release (already published?)." >&2; exit 1; }
-git merge-base --is-ancestor "$sha" origin/main 2>/dev/null || git fetch --quiet origin main
-git merge-base --is-ancestor "$sha" origin/main || { echo "$tag is not on main." >&2; exit 1; }
+die() { echo "$*" >&2; exit 1; }
 
-echo "==> Finding the CI run for $tag ($sha)"
-run=$(gh run list -R "$repo" --workflow ci.yml --branch "$tag" --limit 5 \
-        --json databaseId,headSha,conclusion \
-        --jq "[.[] | select(.headSha == \"$sha\" and .conclusion == \"success\")][0].databaseId // empty")
-[[ -n $run ]] || { echo "No passing CI run for $tag yet. Wait for it: gh run list -R $repo --branch $tag" >&2; exit 1; }
+echo "==> Checking $tag"
+git fetch --quiet origin main
+if ! git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
+    sha=$(git rev-parse origin/main)
+    plist=$(mktemp)
+    git show "$sha:WorkspaceMenu/Info.plist" > "$plist"
+    main_version=$(plutil -extract CFBundleShortVersionString raw "$plist")
+    rm -f "$plist"
+    [[ $main_version == "$version" ]] || die "main is at $main_version, not $version. Merge the \"Release $version\" PR first."
+    grep -q "^### v$version" < <(git show "$sha:CHANGELOG.md") || die "CHANGELOG.md on main has no v$version section."
+    ci=$(gh run list -R "$repo" --workflow ci.yml --commit "$sha" --event push --limit 1 --json conclusion --jq '.[0].conclusion // empty')
+    [[ $ci == success ]] || die "CI on main ($sha) has not passed yet (${ci:-not finished}). Try again when it is green."
+    read -r -p "Tag origin/main ($sha) as $tag and push the tag? [y/N] " answer
+    [[ $answer == [yY] ]] || die "Nothing done."
+    git tag "$tag" "$sha"
+    git push --quiet origin "refs/tags/$tag"
+fi
+git fetch --quiet --force origin "refs/tags/$tag:refs/tags/$tag"
+sha=$(git rev-parse "$tag^{commit}")
+git merge-base --is-ancestor "$sha" origin/main || die "$tag is not on main."
 
 work="build/release-worktree-$version"
 rm -rf "$work"
 git worktree prune
 git worktree add --quiet --detach "$work" "$sha"
 trap 'git worktree remove --force "$work" >/dev/null 2>&1 || true' EXIT
+
+if ! gh release view "$tag" -R "$repo" >/dev/null 2>&1; then
+    echo "==> Creating the draft release"
+    notes=$(mktemp)
+    python3 -B "$work/scripts/prepare_release.py" --root "$work" notes "$version" > "$notes"
+    gh release create "$tag" -R "$repo" --draft --verify-tag --title "WorkspaceMenu $version" --notes-file "$notes"
+    rm -f "$notes"
+fi
+draft=$(gh release view "$tag" -R "$repo" --json isDraft --jq .isDraft)
+[[ $draft == true ]] || die "$tag is already published."
+
+echo "==> Waiting for the CI run of $tag ($sha)"
+run=""
+for _ in $(seq 1 120); do
+    line=$(gh run list -R "$repo" --workflow ci.yml --branch "$tag" --limit 5 \
+            --json databaseId,headSha,status,conclusion \
+            --jq "[.[] | select(.headSha == \"$sha\")][0] | select(. != null) | \"\(.databaseId) \(.status) \(.conclusion)\"")
+    read -r id status conclusion <<<"$line"
+    if [[ $status == completed ]]; then
+        [[ $conclusion == success ]] || die "CI for $tag concluded $conclusion: https://github.com/$repo/actions/runs/$id"
+        run=$id
+        break
+    fi
+    echo "    ${status:-not started}, checking again in 30 s"
+    sleep 30
+done
+[[ -n $run ]] || die "CI for $tag did not finish within an hour. Re-run this script later."
 
 echo "==> Downloading the CI artifact from run $run"
 gh run download "$run" -R "$repo" -n WorkspaceMenu-universal -D "$work/build/ci"
@@ -64,6 +104,7 @@ rm -rf "$check"
 echo
 gh release view "$tag" -R "$repo" --json body --jq .body | head -n 20
 echo "..."
+echo "Edit the draft notes at https://github.com/$repo/releases first if this release changes defaults or needs more upgrade notes."
 read -r -p "Publish WorkspaceMenu $version now? [y/N] " answer
 [[ $answer == [yY] ]] || { echo "Left as a draft. Re-run this script to publish."; exit 0; }
 gh release edit "$tag" -R "$repo" --draft=false --latest
