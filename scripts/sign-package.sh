@@ -9,15 +9,18 @@ case "${1:-}" in
 esac
 # CI passes a temporary keychain; on a Mac the login keychain is used.
 keychain="${SIGNING_KEYCHAIN:-$HOME/Library/Keychains/login.keychain-db}"
-hashes=$(security find-certificate -a -Z -c "$name" "$keychain")
-identity=$(awk '/^SHA-1 hash:/ {print $3}' <<<"$hashes")
-fingerprint=$(awk '/^SHA-256 hash:/ {print $3}' <<<"$hashes")
-[[ $identity =~ ^[A-F0-9]{40}$ ]] || { echo "Expected one $name identity" >&2; exit 1; }
 release=9C1AFBA6BB396645AD2CF73EE671CE410F6FA631BF14D8D0AC5ECF6F55F0597C
-if [[ $1 == release && $fingerprint != "$release" ]]; then
-    echo "Restore the original release identity before signing." >&2
-    exit 1
+# Pair each certificate's SHA-256 and SHA-1 hashes. The SHA-1 hash names the identity for codesign.
+pairs() { awk '/^SHA-256 hash:/ {s = $3} /^SHA-1 hash:/ {h = $3} s && h {print s, h; s = h = ""}'; }
+if [[ $1 == release ]]; then
+    # Find the release identity by its pinned fingerprint: a name lookup can miss an imported identity.
+    found=$(security find-certificate -a -Z "$keychain" | pairs | awk -v want="$release" '$1 == want {print $2}' | sort -u)
+    [[ -n $found ]] || { echo "Restore the original release identity before signing: no certificate with SHA-256 $release in $keychain." >&2; exit 1; }
+else
+    found=$(security find-certificate -a -Z -c "$name" "$keychain" | pairs | awk '{print $2}' | sort -u)
 fi
+identity=$found
+[[ $identity =~ ^[A-F0-9]{40}$ ]] || { echo "Expected one $name identity in $keychain, found $(grep -c . <<<"$identity")" >&2; exit 1; }
 version=$(plutil -extract CFBundleShortVersionString raw WorkspaceMenu/Info.plist)
 zip="WorkspaceMenu-$version-macOS-universal.zip"
 out="$PWD/build/$1-$version"
@@ -46,4 +49,4 @@ codesign --verify --deep --strict --all-architectures "$app"
 bash ../../../scripts/package.sh "$stage"
 mkdir -p "$out"
 mv "$zip" "$zip.sha256" "$out/"
-echo "Signed $out/$zip with $name ($fingerprint)"
+echo "Signed $out/$zip with $name ($identity)"
