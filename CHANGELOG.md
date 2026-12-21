@@ -6,6 +6,8 @@
 
 ### Unreleased
 
+### v1.3.5
+
 - **`close` now closes Discord.** Apps like Discord hide themselves when you close their window. With "automatically unhide hidden apps" on, WorkspaceMenu used to bring them straight back, so the window only flashed. Now the app stays hidden, its space in the layout closes up, and it returns when you switch back to it.
 
 ### v1.3.4
@@ -86,6 +88,8 @@
 ## 简体中文
 
 ### 未发布
+
+### v1.3.5
 
 - **`close` 现在能关掉 Discord 了。** Discord 这类 app 在关窗口时会把自己隐藏起来。开启“自动取消隐藏 app”时，WorkspaceMenu 以前会立刻把它显示回来，窗口只是闪一下。现在它会保持隐藏，布局里留下的空位会合上，切回这个 app 时它再出现。
 
