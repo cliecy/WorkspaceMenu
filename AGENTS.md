@@ -2,6 +2,8 @@
 
 Rules for agents that maintain this repository. [CONTRIBUTING.md](CONTRIBUTING.md) has the toolchain and manual test checklists. [Vendor/AeroSpace/UPSTREAM.md](Vendor/AeroSpace/UPSTREAM.md) records the embedded AeroSpace engine.
 
+The maintainers are [cliecy](https://github.com/cliecy) (the repository owner) and [ThetaOmega01](https://github.com/ThetaOmega01), listed in [.github/MAINTAINERS](.github/MAINTAINERS). They have equal authority: wherever this file says "the owner", either maintainer can decide. A PR or issue from anyone else is external.
+
 The owner's standing instructions are:
 
 - Release a small version once upstream changes add up to one, and always write the changes up properly.
@@ -108,14 +110,11 @@ Release a small version as soon as merged changes are worth one, such as an upst
 
 ### How to release
 
-There is no separate release workflow. `ci.yml` runs on every push, including tag pushes, and its `make package` step uploads `WorkspaceMenu-<version>-macOS-universal.zip` and `.zip.sha256` as the `WorkspaceMenu-universal` artifact. The GitHub release itself is created by hand.
+`ci.yml` runs on every push, including tag pushes, and its `make package` step uploads `WorkspaceMenu-<version>-macOS-universal.zip` and `.zip.sha256` as the `WorkspaceMenu-universal` artifact. The owner's scheduled Claude Code task (see "Scheduled maintainer" below) does steps 1 and 2. Agents never sign or publish: step 3 is the owner's.
 
-1. Open a release PR that bumps the version, moves the CHANGELOG `Unreleased` entries under the new version in both languages, and updates the README versions. Merge it once CI is green.
-2. Tag the merge commit on `main` and push the tag: `git tag vX.Y.Z <sha> && git push origin vX.Y.Z`.
-3. Wait for the tag's CI run to pass, then download its artifact: `gh run list --branch vX.Y.Z --limit 1` and `gh run download <run-id> -n WorkspaceMenu-universal -D build/ci`. Verify the tag commit and run `bash scripts/sign-package.sh release` from that checkout on the maintainer’s Mac. This checks the CI checksum, signs with the pinned WorkspaceMenu Release Signing identity, and generates a fresh ZIP and checksum. Never publish the raw CI ZIP. If the key is missing, restore the original identity. Use `bash scripts/sign-package.sh local` only for the owner’s separate local copy.
-4. Run `gh release create vX.Y.Z build/release-X.Y.Z/WorkspaceMenu-X.Y.Z-macOS-universal.zip build/release-X.Y.Z/WorkspaceMenu-X.Y.Z-macOS-universal.zip.sha256 --title "WorkspaceMenu X.Y.Z" --notes-file <notes.md>`.
-
-5. Verify the downloaded release against the signed ZIP, then update `Casks/workspacemenu.rb` in cliecy/homebrew-tap via PR using the published SHA-256.
+1. Open a release PR from `claude/release-X.Y.Z`: `python3 scripts/prepare_release.py prepare --bump patch` (or `minor`) bumps the version, moves both `Unreleased` sections under the new version and updates the README versions. Merge it once CI and Merge checks are green.
+2. When CI has passed on the merge commit, tag it (`git tag vX.Y.Z <sha> && git push origin vX.Y.Z`, or create `refs/tags/vX.Y.Z` through the API) and create a **draft** release: `python3 scripts/prepare_release.py notes X.Y.Z > notes.md`, edit it as Release notes below asks, then `gh release create vX.Y.Z --draft --verify-tag --title "WorkspaceMenu X.Y.Z" --notes-file notes.md`.
+3. On the maintainer's Mac, run `bash scripts/release.sh vX.Y.Z`. It downloads the artifact of the tag's passing CI run into a separate worktree, runs `scripts/sign-package.sh release` (checks the CI checksum, signs offline with the pinned WorkspaceMenu Release Signing identity, packages a fresh ZIP and checksum), uploads both to the draft, downloads them again and compares, asks before publishing, then opens the `Casks/workspacemenu.rb` PR in cliecy/homebrew-tap with the published SHA-256. Never publish the raw CI ZIP. If the key is missing, restore the original identity. Use `bash scripts/sign-package.sh local` only for the owner's separate local copy.
 
 The built-in update checker (`WorkspaceMenu/UpdateChecker.swift`) compares stable version tags and expects exactly this ZIP name in the release. Don't rename the assets.
 
@@ -148,8 +147,14 @@ An external PR can be merged when all of these hold:
 
 - CI is green.
 - The change is clear, focused and within the project's scope: a menu bar workspace manager with the embedded engine.
-- It doesn't touch the LICENSE files, the dependency notices, `.github/workflows/`, `scripts/package.sh` or the signing scripts.
+- It doesn't touch the LICENSE files, the dependency notices, `.github/`, `scripts/package.sh`, the signing and release scripts or the review and release automation (`scripts/pr_gate.py`, `scripts/pr_report.py`, `scripts/prepare_release.py`).
 - It doesn't bundle unrelated changes, generated builds or local settings.
 - Engine changes come with an UPSTREAM.md update. User-visible changes come with CHANGELOG lines and keep the two READMEs in sync.
 
 If a PR meets everything except a small fix, ask the author to make it. Don't push to their branch without asking.
+
+The [PR checks workflow](.github/workflows/pr-review.yml) runs `scripts/pr_gate.py` on every PR: the rules above that can be read from file names and CHANGELOG lines. It needs no secrets and never runs PR code. It sets one label (`ready-to-merge`, `needs-changes`, `needs-owner` or `blocked`) and one comment, and its **Merge checks** job fails unless the result is `ready-to-merge`. The owner can accept a `needs-owner` result by adding `owner-approved` and re-running the job.
+
+### Scheduled maintainer
+
+A Claude Code scheduled task owned by the owner runs every few hours in a fresh cloud session. Its stored prompt is the authority for what it may do; this section only describes it. Each run it reviews each open PR once per head commit (one PR review whose body contains `<!-- claude-review sha=<head sha> -->`), squash-merges the maintainers' PRs and release PRs when CI, Merge checks and its own review are clean, replies to issues where AGENTS.md says a reply is due, drives releases through steps 1 and 2 above, and ends with a summary for the owner. It never merges external PRs, never signs or publishes, and leaves anything this file says to ask the owner about to the owner.

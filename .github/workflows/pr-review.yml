@@ -1,0 +1,90 @@
+name: PR checks
+
+# Checks every pull request against the parts of AGENTS.md that can be read from file names
+# and CHANGELOG lines (scripts/pr_gate.py), then sets one label and one comment. The "Merge checks"
+# job fails unless the result is ready-to-merge, so branch protection can require it.
+# The code review itself is done by the owner's scheduled Claude Code task, not here.
+#
+# pull_request_target runs this file from main, also for forks. It never checks out PR code.
+# No secrets are used.
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions: {}
+
+concurrency:
+  group: pr-checks-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  merge-checks:
+    name: Merge checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      PR: ${{ github.event.pull_request.number }}
+      AUTHOR: ${{ github.event.pull_request.user.login }}
+      HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+      HEAD_REF: ${{ github.event.pull_request.head.ref }}
+      ACTION: ${{ github.event.action }}
+      ATTEMPT: ${{ github.run_attempt }}
+    steps:
+      - name: Check out main (rules and scripts only)
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Check the merge bar, label and comment
+        run: |
+          set -euo pipefail
+          if [ "$ACTION" = synchronize ] && [ "$ATTEMPT" = 1 ]; then
+            # New commits need a new owner decision. A re-run keeps the label the owner added.
+            gh api -X DELETE "repos/$REPO/issues/$PR/labels/owner-approved" >/dev/null 2>&1 || true
+          fi
+          gh api "repos/$REPO/pulls/$PR/files?per_page=100" --paginate --slurp > "$RUNNER_TEMP/files.json"
+          flags=()
+          if [ "$HEAD_REPO" = "$REPO" ] && [[ $HEAD_REF == release/* || $HEAD_REF == claude/release-* ]]; then
+            flags+=(--release-pr)
+          elif ! grep -qixF -- "$AUTHOR" < <(grep -v '^#' .github/MAINTAINERS); then
+            flags+=(--external)
+          fi
+          python3 -B scripts/pr_gate.py "$RUNNER_TEMP/files.json" "${flags[@]}" > "$RUNNER_TEMP/gate.json"
+          cat "$RUNNER_TEMP/gate.json"
+          args=("$RUNNER_TEMP/gate.json" --body "$RUNNER_TEMP/body.md")
+          labels=$(gh api "repos/$REPO/issues/$PR/labels" --jq '.[].name')
+          if grep -qx owner-approved <<<"$labels"; then
+            args+=(--owner-approved)
+          fi
+          final=$(python3 -B scripts/pr_report.py "${args[@]}")
+          echo "Verdict: $final"
+
+          declare -A label=([ready]=ready-to-merge [changes]=needs-changes [owner]=needs-owner [blocked]=blocked)
+          declare -A color=([ready]=0e8a16 [changes]=fbca04 [owner]=1d76db [blocked]=b60205)
+          for v in "${!label[@]}"; do
+            gh label create "${label[$v]}" --repo "$REPO" --color "${color[$v]}" --force >/dev/null
+            if [ "$v" != "$final" ]; then
+              gh api -X DELETE "repos/$REPO/issues/$PR/labels/${label[$v]}" >/dev/null 2>&1 || true
+            fi
+          done
+          gh label create owner-approved --repo "$REPO" --color 5319e7 --force \
+            --description "The owner accepts a needs-owner result" >/dev/null
+          gh api "repos/$REPO/issues/$PR/labels" -f "labels[]=${label[$final]}" >/dev/null
+
+          # One comment per PR, updated in place.
+          id=$(gh api "repos/$REPO/issues/$PR/comments?per_page=100" --paginate \
+                 --jq '.[] | select(.body | startswith("<!-- workspacemenu-merge-checks -->")) | .id' | head -n1)
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$REPO/issues/comments/$id" -F body=@"$RUNNER_TEMP/body.md" >/dev/null
+          else
+            gh api "repos/$REPO/issues/$PR/comments" -F body=@"$RUNNER_TEMP/body.md" >/dev/null
+          fi
+          [ "$final" = ready ]
