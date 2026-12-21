@@ -111,7 +111,7 @@ final class HealthModel: ObservableObject {
     /// Every check, in the order the Health page shows them.
     func checks(_ context: HealthContext) -> [HealthCheck] {
         var rows: [HealthCheck] = []
-        let accessibility = tr("Accessibility permission", "辅助功能权限")
+        let accessibility = L.permissionTitle
         if !context.integrated {
             rows.append(HealthCheck(id: "accessibility", status: .idle, title: accessibility,
                                     detail: tr("Not needed with the separate AeroSpace app", "使用独立 AeroSpace 应用时不需要")))
@@ -121,7 +121,7 @@ final class HealthModel: ObservableObject {
             rows.append(HealthCheck(id: "accessibility", status: .error, title: accessibility,
                                     detail: tr("Not allowed. WorkspaceMenu can't move windows.", "未允许，WorkspaceMenu 无法移动窗口。"),
                                     fix: .openAccessibility,
-                                    fixTitle: tr("Open Accessibility Settings", "打开辅助功能设置")))
+                                    fixTitle: L.openAccessibilitySettings))
         }
 
         let engine = tr("Tiling engine", "平铺引擎")
@@ -201,10 +201,10 @@ final class HealthModel: ObservableObject {
                     id: "mouse",
                     status: context.integrated ? .idle : .warn,
                     title: title,
-                    detail: tr("Needs Accessibility permission to listen for mouse side buttons.",
-                               "需要辅助功能权限才能监听鼠标侧键。"),
+                    detail: tr("Needs \(L.permission) permission to listen for mouse side buttons.",
+                               "需要\(L.permission)权限才能监听鼠标侧键。"),
                     fix: .openAccessibility,
-                    fixTitle: tr("Open Accessibility Settings", "打开辅助功能设置")
+                    fixTitle: L.openAccessibilitySettings
                 )
             }
             if context.engine != .running {
