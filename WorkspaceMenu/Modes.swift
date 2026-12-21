@@ -1,4 +1,7 @@
 import AppKit
+#if INTEGRATED
+import Common
+#endif
 
 // MARK: - Modes and settings
 
@@ -349,6 +352,26 @@ struct LayoutSpec: Codable, Equatable, Sendable {
            "当前窗口占据大部分空间，其他窗口只露出边缘。")
     }
 
+    /// The layout's shape for `n` windows, as a tiling tree would hold it. Nil for no windows, for Cascade and for
+    /// custom slots that no tiling tree can hold; those can only be arranged once.
+    func shape(count n: Int) -> LayoutShape? {
+        switch kind {
+        case .columns: return LayoutShapes.columns(n)
+        case .rows: return LayoutShapes.rows(n)
+        case .grid: return LayoutShapes.grid(n, stacked: stacked)
+        case .main: return LayoutShapes.main(n)
+        case .mainTop: return LayoutShapes.mainTop(n)
+        case .centered: return LayoutShapes.centered(n, stacked: stacked)
+        case .maximize: return LayoutShapes.maximize(n)
+        case .cascade: return nil
+        case .custom:
+            if let weights = columns { return LayoutShapes.columns(n, weights: weights) }
+            return LayoutShapes.slots(n, rects: (slots ?? [[0, 0, 1, 1]]).map {
+                CGRect(x: $0[0], y: $0[1], width: $0[2], height: $0[3])
+            })
+        }
+    }
+
     /// Validates a custom layout. Returns a message for the first problem.
     func problem() -> String? {
         if id.isEmpty || id.contains(where: { $0.isWhitespace }) {
@@ -530,78 +553,26 @@ enum LayoutMath {
         }
     }
 
-    /// Unit slots for `count` windows.
+    /// Unit slots for `count` windows, from the layout's shape (`LayoutSpec.shape`). The engine will tile the
+    /// same shape, so a layout puts windows in the same place whether it is kept or arranged once.
     static func slots(_ spec: LayoutSpec, count n: Int) -> [CGRect] {
         guard n > 0 else { return [] }
         let full = CGRect(x: 0, y: 0, width: 1, height: 1)
         switch spec.kind {
-        case .columns: return split(full, weights: Array(repeating: 1, count: n), vertical: false)
-        case .rows: return split(full, weights: Array(repeating: 1, count: n), vertical: true)
-        case .maximize: return Array(repeating: full, count: n)
         case .cascade: return Array(repeating: full, count: n) // Placed by cascade()
-        case .grid where spec.stacked, .centered where spec.stacked:
-            // The stacked version mirrors the side-by-side one across the diagonal: Grid becomes taller than
-            // wide and fills column by column (2 × 2 fills down first), Centered main puts the others above
-            // and below the main window.
-            var plain = spec
-            plain.stacked = false
-            return slots(plain, count: n).map { CGRect(x: $0.minY, y: $0.minX, width: $0.height, height: $0.width) }
-        case .grid:
-            // Side by side: ⌈√n⌉ columns, as many rows as needed, filled row by row. Never taller than wide.
-            let columns = Int(Double(n).squareRoot().rounded(.up))
-            let rows = Int((Double(n) / Double(columns)).rounded(.up))
-            var result: [CGRect] = []
-            for row in 0..<rows {
-                let inRow = min(columns, n - row * columns)
-                let band = CGRect(x: 0, y: CGFloat(row) / CGFloat(rows), width: 1, height: 1 / CGFloat(rows))
-                result += split(band, weights: Array(repeating: 1, count: inRow), vertical: false)
-            }
-            return result
-        case .main:
-            if n == 1 { return [full] }
-            let stack = CGRect(x: 0.6, y: 0, width: 0.4, height: 1)
-            return [CGRect(x: 0, y: 0, width: 0.6, height: 1)]
-                + split(stack, weights: Array(repeating: 1, count: n - 1), vertical: true)
-        case .mainTop:
-            if n == 1 { return [full] }
-            let stack = CGRect(x: 0, y: 0.6, width: 1, height: 0.4)
-            return [CGRect(x: 0, y: 0, width: 1, height: 0.6)]
-                + split(stack, weights: Array(repeating: 1, count: n - 1), vertical: false)
-        case .centered:
-            if n <= 2 { return slots(LayoutSpec(id: "", name: "", kind: .main), count: n) }
-            let right = (n - 1 + 1) / 2
-            let left = n - 1 - right
-            return [CGRect(x: 0.25, y: 0, width: 0.5, height: 1)]
-                + split(CGRect(x: 0.75, y: 0, width: 0.25, height: 1), weights: Array(repeating: 1, count: right), vertical: true)
-                + split(CGRect(x: 0, y: 0, width: 0.25, height: 1), weights: Array(repeating: 1, count: left), vertical: true)
-        case .custom:
-            var base: [CGRect]
-            if let weights = spec.columns {
-                // Fewer windows than columns: keep the leading columns' proportions and fill the width.
-                base = split(full, weights: Array(weights.prefix(n)).map { CGFloat($0) }, vertical: false)
-            } else {
-                base = (spec.slots ?? [[0, 0, 1, 1]]).map {
-                    CGRect(x: $0[0], y: $0[1], width: $0[2], height: $0[3])
-                }
-                base = Array(base.prefix(n))
-            }
+        case .custom where spec.columns == nil:
+            if let shape = spec.shape(count: n) { return shape.unitRects }
+            // Slots that no tiling tree can hold (gaps, overlaps, pinwheels): use them as given. Extra windows
+            // share the last slot, top to bottom.
+            var base = Array((spec.slots ?? [[0, 0, 1, 1]]).prefix(n).map {
+                CGRect(x: $0[0], y: $0[1], width: $0[2], height: $0[3])
+            })
             if n > base.count, let last = base.popLast() {
-                base += split(last, weights: Array(repeating: 1, count: n - base.count), vertical: true)
+                base += LayoutShape.split(last, weights: Array(repeating: 1, count: n - base.count), vertical: true)
             }
             return base
-        }
-    }
-
-    private static func split(_ rect: CGRect, weights: [CGFloat], vertical: Bool) -> [CGRect] {
-        let total = weights.reduce(0, +)
-        guard total > 0 else { return [] }
-        var offset: CGFloat = 0
-        return weights.map { weight in
-            let share = weight / total
-            defer { offset += share }
-            return vertical
-                ? CGRect(x: rect.minX, y: rect.minY + offset * rect.height, width: rect.width, height: share * rect.height)
-                : CGRect(x: rect.minX + offset * rect.width, y: rect.minY, width: share * rect.width, height: rect.height)
+        default:
+            return spec.shape(count: n)?.unitRects ?? []
         }
     }
 
