@@ -83,7 +83,7 @@ Upstream doesn't accept issues and uses [GitHub Discussions](https://github.com/
 The menu bar is for what the owner uses every day and what they need to see at a glance: where things are, and adjusting the workspace in front of them. Everything else lives in the Settings window, behind a shortcut, or appears only when something is wrong.
 
 - New features do not go into the menu bar strip or the panel by default. Put them in the Settings window first.
-- The strip shows the logo, one group of workspaces per display and one status badge. Each workspace shows its number and up to the chosen number of app icons (Settings → Menu bar: off or 1 to 3, default 2), then "+n". Nothing else: no labels, no window titles, no new buttons.
+- The strip shows one group of workspaces per display, separated by a divider, and a warning mark only when something needs fixing; paused or connecting dims it. Each workspace shows its number and up to the chosen number of app icons (Settings → Menu bar: off or 1 to 3, default 2), stacked with the app last focused there on top, then "+n". Nothing else: no logo, no labels, no window titles, no new buttons.
 - The panel holds at most:
   - a single problem row that appears only when something needs fixing;
   - the overview: each display where it really is, with its workspaces as chips (number, app icons, window behaviour letter);

@@ -144,6 +144,8 @@ final class AppModel: ObservableObject {
     @Published var nextEngine = EngineMode.integrated
     // Only desktops participate in configuration, pins, setup and layout history.
     @Published var spaces: [Workspace] = []
+    /// The app last focused on each workspace, by workspace name: the top icon in the Strip.
+    @Published private(set) var recentApps: [String: Int32] = [:]
     @Published var fullscreenSpaces: [FullscreenSpace] = []
     @Published var revealUpdates = false
     @Published private(set) var exitingAllFullscreen = false
@@ -155,6 +157,14 @@ final class AppModel: ObservableObject {
         return screen
     }
     func endFullscreenExit() { exitingAllFullscreen = false }
+
+    /// Records the frontmost app as the focused workspace's latest app. Entries whose app has left their
+    /// workspace go, so the map holds at most one pid per workspace with windows.
+    func noteFrontmost(_ pid: Int32?) {
+        var recent = recentApps.filter { name, pid in spaces.contains { $0.name == name && $0.pids.contains(pid) } }
+        if let pid, let focused, focused.pids.contains(pid) { recent[focused.name] = pid }
+        if recent != recentApps { recentApps = recent }
+    }
 
     func desktopTarget(screen: Int) -> String? {
         let matches = spaces.filter { $0.visible && $0.screen == screen }

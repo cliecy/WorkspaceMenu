@@ -176,7 +176,7 @@ private func testStrip(_ spaces: [Workspace]) {
     check(one?.iconPids == [1001, 1003] && one?.moreApps == 0, "Icons are per app, not per window")
     check(content.groups[1].spaces.first { $0.name == "5" }?.iconPids == [], "An empty workspace has no icons")
     let chatSpace = chat ?? StripContent.Space(name: "", state: .empty)
-    check(MenuBarStrip.pillWidth(chatSpace) > MenuBarStrip.pillWidth + 2 * MenuBarStrip.iconSize - 2,
+    check(MenuBarStrip.pillWidth(chatSpace) > MenuBarStrip.pillWidth + MenuBarStrip.iconSize,
           "Icons widen the workspace")
     model.setStripIcons(0)
     let bare = MenuBarStrip.content(model)
@@ -187,6 +187,27 @@ private func testStrip(_ spaces: [Workspace]) {
     check(MenuBarStrip.content(model).groups[0].spaces.first { $0.name == "chat-room-long" }?.iconPids.count == 3,
           "Up to three icons when chosen")
     model.setStripIcons(2)
+
+    // The app last focused on a workspace is its top icon, remembered until that app leaves the workspace.
+    func chatRoom(focus: Bool, pids: [Int32] = crowded.pids) -> Workspace {
+        Workspace(screen: 1, name: crowded.name, visible: focus, focus: focus, display: crowded.display,
+                  apps: Array(crowded.apps.prefix(pids.count)), pids: pids)
+    }
+    func top() -> [Int32]? {
+        MenuBarStrip.content(model).groups.flatMap(\.spaces).first { $0.name == crowded.name }?.iconPids
+    }
+    let elsewhere = Workspace(screen: 1, name: "2", visible: false, focus: false, display: crowded.display)
+    model.spaces = [chatRoom(focus: true), elsewhere]
+    model.noteFrontmost(2003)
+    check(top() == [2003, 2001], "The focused app is the top icon")
+    model.noteFrontmost(getpid())
+    check(top() == [2003, 2001], "An app without a window on the focused workspace changes nothing")
+    model.spaces = [chatRoom(focus: false), Workspace(screen: 1, name: "2", visible: true, focus: true, display: crowded.display)]
+    model.noteFrontmost(nil)
+    check(top() == [2003, 2001], "The last focused app stays on top after focus moves to another workspace")
+    model.spaces = [chatRoom(focus: false, pids: [2001, 2002]), elsewhere]
+    model.noteFrontmost(nil)
+    check(model.recentApps.isEmpty && top() == [2001, 2002], "An app that leaves the workspace is forgotten")
 
     // A strip wider than the former 460 pt limit must keep every workspace and the chosen icons.
     model.spaces = (1...16).map { number in

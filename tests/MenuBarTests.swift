@@ -81,12 +81,12 @@ private func testPanelOverview() {
 private func testStripLayout() {
     var content = StripContent()
     content.groups = [
-        StripContent.Group(display: "Built-in Retina Display", glyph: "laptopcomputer", spaces: [
+        StripContent.Group(display: "Built-in Retina Display", spaces: [
             StripContent.Space(name: "1", state: .focused, apps: ["Safari"], tooltip: "Workspace 1"),
             StripContent.Space(name: "2", state: .occupied, apps: ["Mail"]),
             StripContent.Space(name: "3", state: .empty),
         ]),
-        StripContent.Group(display: "LG ULTRAFINE", glyph: "display", spaces: [
+        StripContent.Group(display: "LG ULTRAFINE", spaces: [
             StripContent.Space(name: "chat-room-long", state: .shown, apps: ["Slack"]),
             StripContent.Space(name: "5", state: .occupied, apps: ["Notes"]),
             StripContent.Space(name: "6", state: .occupied, apps: ["Music"]),
@@ -134,17 +134,27 @@ private func testStripLayout() {
     content.currentOnly = false
 
     let dividers = kinds().filter { if case .divider = $0 { return true } else { return false } }.count
-    let glyphs = kinds().filter { if case .glyph = $0 { return true } else { return false } }.count
-    checkMenuBar(dividers == 1 && glyphs == 2, "One glyph per display and a divider between displays")
+    checkMenuBar(dividers == 1 && kinds().count == 6, "Only workspaces and one divider between displays")
     let items = MenuBarStrip.layout(content)
     checkMenuBar(zip(items, items.dropFirst()).allSatisfy { $0.x + $0.width <= $1.x }, "Items are placed left to right")
 
-    // The state is a badge on the logo, so the width never changes with it.
+    // Paused or connecting only dims; a warning mark appears only when something needs fixing.
     let normal = MenuBarStrip.measure(content)
-    for logo in [StripContent.Logo.paused, .connecting, .needsAccess] {
-        content.logo = logo
-        checkMenuBar(MenuBarStrip.measure(content) == normal, "A state badge keeps the width (\(logo))")
-    }
+    content.condition = .dimmed
+    checkMenuBar(MenuBarStrip.measure(content) == normal, "Dimming keeps the width")
+    content.condition = .warning
+    content.status = "Needs Accessibility"
+    checkMenuBar(MenuBarStrip.layout(content).last.map { item in
+        if case .warning = item.kind { return item.target == .panel && item.tooltip == "Needs Accessibility" }
+        return false
+    } == true, "The warning mark comes last, opens the Panel and tells the status")
+    let saved = content.groups
+    content.groups = []
+    content.condition = .dimmed
+    checkMenuBar(MenuBarStrip.layout(content).map(\.target) == [.panel],
+                 "With no workspace to show, one symbol keeps the strip clickable")
+    content.groups = saved
+    content.condition = .normal
     content.keyMode = "service"
     let marked = MenuBarStrip.layout(content)
     checkMenuBar(marked.contains { item in
@@ -170,7 +180,8 @@ private func testStripClicks() {
     checkMenuBar(MenuBarStrip.click(.workspace("3"), secondary: true) == .togglePanel(select: "3"),
                  "Right-click does the same as a left click")
     checkMenuBar(MenuBarStrip.click(.panel, secondary: false) == .togglePanel(select: nil)
-                 && MenuBarStrip.click(.panel, secondary: true) == .togglePanel(select: nil), "The logo toggles the Panel")
+                 && MenuBarStrip.click(.panel, secondary: true) == .togglePanel(select: nil),
+                 "The warning mark toggles the Panel")
     checkMenuBar(MenuBarStrip.click(nil, secondary: false) == .togglePanel(select: nil), "Anywhere else toggles the Panel")
 
     // Opening from a number selects the workspace and sends nothing to the engine: no workspace, no focus.

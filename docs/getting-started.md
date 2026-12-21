@@ -46,15 +46,15 @@ WorkspaceMenu has just **two surfaces**, designed so everyday controls stay one 
 
 ### 1. Menu bar & Panel (see everything, adjust the current workspace)
 
-In the **menu bar**, displays appear in physical left-to-right desk order, each with a small display glyph (`laptop`, `landscape`, or `portrait`):
+In the **menu bar**, displays appear in physical left-to-right desk order, separated by a thin line:
 
-- **Solid number** — The focused workspace.
+- **Filled tab** — The focused workspace.
 - **Outlined number** — Visible on another display.
 - **Plain number** — Occupied workspace on that display.
 - **Faint number** — Empty workspace (shown only if **Show empty workspaces** is enabled under **Settings → Menu bar**).
-- **Badge on the logo** — Paused (⏸), connecting (…) or something needs you (!).
+- **Dimmed strip** — Paused or connecting. **⚠ at the end** — Something needs you.
 
-Each workspace with windows also shows up to two app icons by default, then "+n" (Settings → Menu bar: off, 1, 2 or 3). How to interact with it:
+Each workspace with windows also shows up to two app icons by default, stacked with the app you last used there on top, then "+n" (Settings → Menu bar: off, 1, 2 or 3). How to interact with it:
 
 - **Click anywhere on the strip** (left or right click) to open the panel on that display. Clicking a workspace opens it with that workspace selected.
 - The menu bar never switches workspaces; use your shortcuts or mouse buttons for that.

@@ -54,16 +54,18 @@ Switch engines anytime under **Settings → General → Tiling engine** and clic
 
 ### Menu bar strip anatomy
 
-Displays appear in physical left-to-right desk order, each prefixed by its display icon (laptop, landscape, or portrait). Each workspace with windows shows its number and up to two app icons by default, then "+n" (drawn as `◧` below):
+Displays appear in physical left-to-right desk order, separated by a thin line. Each workspace with windows shows its number and up to two app icons by default, stacked with the app you last used there on top, then "+n" (drawn as `◧` below):
 
 ```text
-✈︎  [💻]  (1)◧◧  [2]◧   3◧◧+1   │  [▯]  [4]◧   5◧   6◧
-│         │    │    │              └─ Outlined = visible on another display
-│         │    │    └─ Plain = has windows
-│         │    └─ Solid = focused workspace
-│         └─ Display glyph
-└─ Logo: click for the panel; a badge shows paused (⏸), connecting (…) or needs you (!)
+(1◧◧+1)  2◧   3◧◧  │  [4◧]  5◧   6◧   ⚠
+│        │         │   │                └─ Only when something needs you: click for the panel
+│        │         │   └─ Outlined = visible on another display
+│        │         └─ Divider between displays
+│        └─ Plain = has windows
+└─ Filled tab = focused workspace
 ```
+
+The whole strip dims while tiling is paused or still connecting.
 
 - **Click anywhere on the strip** (left or right click) to open the panel on that display, under the menu bar you clicked. Clicking a workspace opens the panel with it selected. The menu bar never switches workspaces: use your shortcuts or mouse buttons for that.
 - **Width:** Every number and every icon is the same width, so the width depends only on which workspaces show and how many apps each has, up to the icon count you chose; more windows of the same app, or more apps than the cap (they become "+n"), never change it. Names show up to 2 characters (hover for the full name).
