@@ -1,10 +1,12 @@
 import AppKit
 
 // The menu bar Strip (spec §3.1). It is drawn in AppKit with the label colour of the menu bar's own
-// appearance: a logo with a state badge, then one glyph-labelled group of workspaces per display in physical
-// order. Each workspace with windows shows its number and up to `icons` app icons (2 by default, 0 to 3 in
-// Settings), then "+n" for the other apps. Every number is the same width and every icon too, so the width
-// depends only on the workspaces shown and how many apps each has, up to that cap. Screen width never overrides the user’s choice.
+// appearance: one group of workspaces per display in physical order, separated by a divider. Each workspace
+// with windows shows its number and up to `icons` app icons (2 by default, 0 to 3 in Settings), stacked with
+// the app last focused there on top, then "+n" for the other apps. Every number is the same width and every
+// icon too, so the width depends only on the workspaces shown and how many apps each has, up to that cap.
+// Screen width never overrides the user’s choice. A warning mark appears only when something needs fixing;
+// paused or connecting dims the whole strip.
 
 /// What a click on part of the Strip reaches.
 enum StripTarget: Equatable {
@@ -21,13 +23,15 @@ enum StripClick: Equatable {
 /// Plain values the Strip draws, read from the model once per render. Kept separate from the model so the
 /// layout and the icon count can be tested.
 struct StripContent: Equatable {
-    enum Logo: Equatable { case normal, paused, connecting, needsAccess }
+    /// normal; dimmed while paused or connecting; warning when Accessibility is missing or the engine is offline.
+    enum Condition: Equatable { case normal, dimmed, warning }
 
     struct Space: Equatable {
         var name: String
         var state: WorkspacePill.State
         var apps: [String] = []
-        /// The apps whose icons are drawn, by pid, at most `StripContent.icons`.
+        /// The apps whose icons are drawn, by pid, at most `StripContent.icons`. The first is the app last
+        /// focused on this workspace and is drawn on top.
         var iconPids: [Int32] = []
         /// Apps beyond those, shown as "+n".
         var moreApps = 0
@@ -37,12 +41,11 @@ struct StripContent: Equatable {
 
     struct Group: Equatable {
         var display: String
-        var glyph: String
         var spaces: [Space]
     }
 
-    var logo: Logo = .normal
-    /// The logo tooltip: the status sentence.
+    var condition: Condition = .normal
+    /// The status sentence: the tooltip of the warning mark and of the empty strip.
     var status: String = ""
     /// The AeroSpace binding mode when it is not main.
     var keyMode: String?
@@ -58,11 +61,13 @@ struct StripContent: Equatable {
 /// One drawn part of the Strip, with its place, click target and tooltip.
 struct StripItem {
     enum Kind {
-        case logo
         case keyChip(String)
-        case glyph(String)
         case pill(StripContent.Space)
         case divider
+        /// Something needs fixing; the Panel's problem row says what.
+        case warning
+        /// No workspace to show yet, so the strip stays clickable.
+        case placeholder
     }
 
     var kind: Kind
@@ -96,10 +101,16 @@ struct MenuBarStrip {
         self.items = items
         width = ceil(items.last.map { $0.x + $0.width } ?? 0)
         accessibilityLabel = content.accessibilityLabel
-        let logo = content.logo
+        let dimmed = content.condition == .dimmed
         image = NSImage(size: NSSize(width: max(width, 1), height: Self.height), flipped: false) { _ in
             appearance.performAsCurrentDrawingAppearance {
-                for item in items { Self.draw(item, logo: logo, icons: icons) }
+                let context = NSGraphicsContext.current?.cgContext
+                if dimmed {
+                    context?.setAlpha(0.45)
+                    context?.beginTransparencyLayer(auxiliaryInfo: nil)
+                }
+                for item in items { Self.draw(item, icons: icons) }
+                if dimmed { context?.endTransparencyLayer() }
             }
             return true
         }
@@ -127,12 +138,12 @@ struct MenuBarStrip {
         var content = StripContent()
         content.status = model.liveStatus
         if model.integrated && (!model.axTrusted || model.problem == .accessibility) {
-            content.logo = .needsAccess
+            content.condition = .warning
         } else {
             switch model.connection {
-            case .online: content.logo = .normal
-            case .paused: content.logo = .paused
-            case .connecting, .offline: content.logo = .connecting
+            case .online: content.condition = .normal
+            case .paused, .connecting: content.condition = .dimmed
+            case .offline: content.condition = .warning
             }
         }
         content.keyMode = model.keyMode == "main" || model.keyMode.isEmpty ? nil : model.keyMode
@@ -148,7 +159,10 @@ struct MenuBarStrip {
             var parts = [L.workspace(workspace.name), display]
             if !workspace.apps.isEmpty { parts.append(workspace.apps.joined(separator: ", ")) }
             var seen: Set<Int32> = []
-            let pids = workspace.pids.filter { seen.insert($0).inserted }
+            var pids = workspace.pids.filter { seen.insert($0).inserted }
+            if let recent = model.recentApps[workspace.name], let index = pids.firstIndex(of: recent) {
+                pids.insert(pids.remove(at: index), at: 0)
+            }
             let drawn = Array(pids.filter { model.icons[$0] != nil }.prefix(content.icons))
             return StripContent.Space(name: workspace.name, state: state, apps: workspace.apps, iconPids: drawn,
                                       moreApps: drawn.isEmpty ? 0 : pids.count - drawn.count,
@@ -157,7 +171,7 @@ struct MenuBarStrip {
         for display in displays {
             let spaces = model.spaces(on: display)
             placed.formUnion(spaces.map(\.name))
-            content.groups.append(StripContent.Group(display: display.name, glyph: display.glyph,
+            content.groups.append(StripContent.Group(display: display.name,
                                                      spaces: spaces.map { space($0, display: display.name) }))
         }
         // Workspaces on a screen the display list does not know yet, so nothing goes missing.
@@ -168,7 +182,7 @@ struct MenuBarStrip {
             orphans[workspace.display, default: []].append(workspace)
         }
         for name in order {
-            content.groups.append(StripContent.Group(display: name, glyph: "display",
+            content.groups.append(StripContent.Group(display: name,
                                                      spaces: (orphans[name] ?? []).map { space($0, display: name) }))
         }
 
@@ -190,15 +204,17 @@ struct MenuBarStrip {
     static let pillWidth: CGFloat = 20
     static let pillRadius: CGFloat = 5
     static let gap: CGFloat = 3
-    /// The logo with room for its badge; the same width in every state.
-    static let logoWidth: CGFloat = 26
-    /// App icons: this size, overlapping by `iconOverlap`.
-    static let iconSize: CGFloat = 15
-    static let iconOverlap: CGFloat = 2
+    /// Space on each side of a display divider, and before the warning mark.
+    static let groupGap: CGFloat = 6
+    /// The warning mark and the empty-strip symbol.
+    static let markWidth: CGFloat = 18
+    /// App icons: this size, each tucked `iconOverlap` under the one before, with an `iconRing` gap cut around it.
+    static let iconSize: CGFloat = 16
+    static let iconOverlap: CGFloat = 7
+    static let iconRing: CGFloat = 1.25
 
     static let labelFont = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
     static let markFont = NSFont.systemFont(ofSize: 11, weight: .medium)
-    static let badgeFont = NSFont.systemFont(ofSize: 10, weight: .heavy)
 
     static func textWidth(_ text: String, _ font: NSFont) -> CGFloat {
         ceil((text as NSString).size(withAttributes: [.font: font]).width)
@@ -215,21 +231,23 @@ struct MenuBarStrip {
             items.append(item)
         }
 
-        add(StripItem(kind: .logo, width: logoWidth, target: .panel, tooltip: content.status))
         if let mode = content.keyMode {
             add(StripItem(kind: .keyChip(mode), width: 6 + 13 + 3 + textWidth(mode, markFont) + 6, target: .panel,
                           tooltip: L.keysExplanation(mode), accessibility: L.keys(mode)))
         }
 
-        var firstGroup = true
+        var groups = 0
         for group in content.groups {
             let groupItems = parts(group, content: content)
             guard !groupItems.isEmpty else { continue }
-            if !firstGroup { add(StripItem(kind: .divider, width: 1), before: 6) }
-            add(StripItem(kind: .glyph(group.glyph), width: 14, tooltip: group.display, accessibility: group.display),
-                before: 6)
-            firstGroup = false
-            for item in groupItems { add(item) }
+            if groups > 0 { add(StripItem(kind: .divider, width: 1), before: groupGap) }
+            for (index, item) in groupItems.enumerated() { add(item, before: index == 0 ? groupGap : gap) }
+            groups += 1
+        }
+        if content.condition == .warning {
+            add(StripItem(kind: .warning, width: markWidth, target: .panel, tooltip: content.status), before: groupGap)
+        } else if groups == 0 {
+            add(StripItem(kind: .placeholder, width: markWidth, target: .panel, tooltip: content.status))
         }
         return items
     }
@@ -260,8 +278,8 @@ struct MenuBarStrip {
 
     // MARK: Drawing (inside the menu bar appearance)
 
-    private static func symbol(_ name: String, size: CGFloat, weight: NSFont.Weight = .regular, color: NSColor) -> NSImage? {
-        let configuration = NSImage.SymbolConfiguration(pointSize: size, weight: weight)
+    private static func symbol(_ name: String, size: CGFloat, color: NSColor) -> NSImage? {
+        let configuration = NSImage.SymbolConfiguration(pointSize: size, weight: .regular)
             .applying(NSImage.SymbolConfiguration(paletteColors: [color]))
         return NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(configuration)
     }
@@ -280,31 +298,21 @@ struct MenuBarStrip {
     }
 
     /// The label font, shrunk so two wide characters still fit the fixed pill.
-    private static func font(for name: String) -> NSFont {
+    private static func font(for name: String, weight: NSFont.Weight) -> NSFont {
         let width = textWidth(name, labelFont)
-        guard width > pillWidth - 4 else { return labelFont }
-        return NSFont.monospacedDigitSystemFont(ofSize: max(8, 11 * (pillWidth - 4) / width), weight: .semibold)
+        let size = width > pillWidth - 4 ? max(8, 11 * (pillWidth - 4) / width) : 11
+        return NSFont.monospacedDigitSystemFont(ofSize: size, weight: weight)
     }
 
-    private static func draw(_ item: StripItem, logo: StripContent.Logo, icons: [Int32: NSImage]) {
+    private static func draw(_ item: StripItem, icons: [Int32: NSImage]) {
         let label = NSColor.labelColor
         let rect = item.rect
         let pillRect = NSRect(x: rect.minX, y: (height - pillHeight) / 2, width: rect.width, height: pillHeight)
         switch item.kind {
-        case .logo:
-            let symbolRect = NSRect(x: rect.minX, y: rect.minY, width: 20, height: rect.height)
-            let badgeRect = NSRect(x: rect.minX + 17, y: rect.minY + 1, width: 9, height: 10)
-            let color = logo == .connecting ? label.withAlphaComponent(0.35) : label
-            if let image = symbol("paperplane.fill", size: 13, color: color) { drawCentered(image, in: symbolRect) }
-            switch logo {
-            case .normal: break
-            case .paused:
-                if let image = symbol("pause.fill", size: 7, weight: .bold, color: label) { drawCentered(image, in: badgeRect) }
-            case .connecting:
-                drawText("…", font: markFont, color: label.withAlphaComponent(0.6), centeredIn: badgeRect)
-            case .needsAccess:
-                drawText("!", font: badgeFont, color: DS.NS.warn, centeredIn: badgeRect)
-            }
+        case .warning:
+            if let image = symbol("exclamationmark.triangle", size: 12, color: DS.NS.warn) { drawCentered(image, in: rect) }
+        case .placeholder:
+            if let image = symbol("square.grid.2x2", size: 12, color: label) { drawCentered(image, in: rect) }
         case .keyChip(let mode):
             let chip = NSRect(x: rect.minX, y: (height - 16) / 2, width: rect.width, height: 16)
             label.withAlphaComponent(0.12).setFill()
@@ -314,8 +322,6 @@ struct MenuBarStrip {
             }
             drawText(mode, font: markFont, color: label,
                      centeredIn: NSRect(x: chip.minX + 22, y: chip.minY, width: chip.width - 28, height: chip.height))
-        case .glyph(let name):
-            if let image = symbol(name, size: 11, color: label.withAlphaComponent(0.55)) { drawCentered(image, in: rect) }
         case .divider:
             label.withAlphaComponent(0.25).setFill()
             NSRect(x: rect.minX, y: (height - 12) / 2, width: 1, height: 12).fill()
@@ -324,58 +330,58 @@ struct MenuBarStrip {
         }
     }
 
-    /// A workspace: the number in its fixed pill, then any icons and "+n". Focused: the number is knocked
-    /// out of a solid pill and the whole unit gets a faint background. Shown on another display: an outline
-    /// around the whole unit.
+    /// A workspace as one tab: the number, then its icon stack and "+n". Focused: a filled tab and a bold
+    /// number. Shown on another display: an outlined tab. Empty: a faint number.
     private static func drawPill(_ space: StripContent.Space, in unit: NSRect, icons: [Int32: NSImage]) {
         let label = NSColor.labelColor
-        let images = space.iconPids.compactMap { icons[$0] }
-        let rect = NSRect(x: unit.minX, y: unit.minY, width: pillWidth, height: unit.height)
-        let path = NSBezierPath(roundedRect: rect, xRadius: pillRadius, yRadius: pillRadius)
-        let name = L.stripName(space.name)
-        if !images.isEmpty {
-            if space.state == .focused {
-                label.withAlphaComponent(0.16).setFill()
-                NSBezierPath(roundedRect: unit, xRadius: pillRadius, yRadius: pillRadius).fill()
-            }
-            var x = rect.maxX + 1
-            for image in images {
-                image.draw(in: NSRect(x: x, y: unit.midY - iconSize / 2, width: iconSize, height: iconSize),
-                           from: .zero, operation: .sourceOver, fraction: space.state == .empty ? 0.45 : 1)
-                x += iconSize - iconOverlap
-            }
-            if space.moreApps > 0 {
-                let more = moreText(space.moreApps)
-                drawText(more, font: markFont, color: label.withAlphaComponent(0.7),
-                         centeredIn: NSRect(x: x + iconOverlap + 2, y: unit.minY, width: textWidth(more, markFont),
-                                            height: unit.height))
-            }
-        }
-        let font = font(for: name)
         switch space.state {
         case .focused:
-            // Knocked out: a solid pill with the name cut out of it.
-            label.setFill()
-            path.fill()
-            if let context = NSGraphicsContext.current {
-                let previous = context.compositingOperation
-                context.compositingOperation = .destinationOut
-                drawText(name, font: font, color: .black, centeredIn: rect)
-                context.compositingOperation = previous
-            }
+            label.withAlphaComponent(0.16).setFill()
+            NSBezierPath(roundedRect: unit, xRadius: pillRadius, yRadius: pillRadius).fill()
         case .shown:
-            let inset = NSBezierPath(roundedRect: (images.isEmpty ? rect : unit).insetBy(dx: 0.5, dy: 0.5),
-                                     xRadius: pillRadius - 0.5,
-                                     yRadius: pillRadius - 0.5)
-            label.setStroke()
-            inset.lineWidth = 1
-            inset.stroke()
-            drawText(name, font: font, color: label, centeredIn: rect)
-        case .occupied:
-            drawText(name, font: font, color: label, centeredIn: rect)
-        case .empty:
-            drawText(name, font: font, color: label.withAlphaComponent(0.45), centeredIn: rect)
+            let outline = NSBezierPath(roundedRect: unit.insetBy(dx: 0.5, dy: 0.5), xRadius: pillRadius - 0.5,
+                                       yRadius: pillRadius - 0.5)
+            label.withAlphaComponent(0.45).setStroke()
+            outline.lineWidth = 1
+            outline.stroke()
+        case .occupied, .empty: break
         }
+        let number = NSRect(x: unit.minX, y: unit.minY, width: pillWidth, height: unit.height)
+        let name = L.stripName(space.name)
+        drawText(name, font: font(for: name, weight: space.state == .focused ? .bold : .semibold),
+                 color: space.state == .empty ? label.withAlphaComponent(0.45) : label, centeredIn: number)
+
+        let images = space.iconPids.compactMap { icons[$0] }
+        guard !images.isEmpty else { return }
+        drawStack(images, from: number.maxX, midY: unit.midY)
+        if space.moreApps > 0 {
+            let more = moreText(space.moreApps)
+            let x = number.maxX + CGFloat(images.count) * (iconSize - iconOverlap) + iconOverlap + 2
+            drawText(more, font: markFont, color: label.withAlphaComponent(0.7),
+                     centeredIn: NSRect(x: x, y: unit.minY, width: textWidth(more, markFont), height: unit.height))
+        }
+    }
+
+    /// App icons as layers: the first on top, each next one tucked under the one before. Drawn back to front,
+    /// each icon first clears a thin ring in the ones behind it; the transparency layer keeps that cut off the tab.
+    private static func drawStack(_ images: [NSImage], from x: CGFloat, midY: CGFloat) {
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
+        context.beginTransparencyLayer(auxiliaryInfo: nil)
+        for (index, image) in images.enumerated().reversed() {
+            let rect = NSRect(x: x + CGFloat(index) * (iconSize - iconOverlap), y: midY - iconSize / 2,
+                              width: iconSize, height: iconSize)
+            drawIcon(image, in: rect.insetBy(dx: -iconRing, dy: -iconRing), operation: .destinationOut)
+            drawIcon(image, in: rect, operation: .sourceOver)
+        }
+        context.endTransparencyLayer()
+    }
+
+    /// An app icon without the transparent margin macOS leaves around its artwork, so icons fill their slot.
+    private static func drawIcon(_ image: NSImage, in rect: NSRect, operation: NSCompositingOperation) {
+        let size = image.size
+        image.draw(in: rect, from: NSRect(x: size.width * 0.09, y: size.height * 0.09,
+                                          width: size.width * 0.82, height: size.height * 0.82),
+                   operation: operation, fraction: 1)
     }
 }
 

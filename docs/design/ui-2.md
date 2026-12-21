@@ -316,21 +316,20 @@ API:
 - `enum StripTarget: Equatable { case workspace(String), panel }`
 
 Contents, left to right:
-1. Logo: paperplane.fill at 13 pt in a fixed 26 pt zone, with a badge in its top-right corner. The zone never changes width.
-   - paused: a pause.fill badge
-   - connecting or offline: the logo at 35% plus a "…" badge
-   - no Accessibility (integrated): a "!" badge in DS warn
-   - key mode ≠ main: a capsule with a keyboard glyph and the mode name after the logo
-2. Display groups, in physical order (NSScreen frame.minX, then maxY descending).
-   - Each group starts with a glyph at labelColor 55%: laptopcomputer when CGDisplayIsBuiltin, rectangle.portrait when h > w, otherwise display.
-   - Numbers: every one 20×18 pt, radius 5, 3 pt apart, label L.stripName (2 characters) in 11 pt semibold monospacedDigit, shrunk to fit when two wide characters do not.
-     - focused: knocked out
-     - shown: 1 px stroke
-     - occupied: plain
+1. Key mode ≠ main: a capsule with a keyboard glyph and the mode name.
+2. Display groups, in physical order (NSScreen frame.minX, then maxY descending). No logo and no display glyph.
+   - Each workspace is one tab, radius 5, 3 pt apart: the number in a fixed 20 pt slot, label L.stripName (2 characters) in 11 pt monospacedDigit, shrunk to fit when two wide characters do not.
+     - focused: the tab filled with labelColor 16%, the number bold
+     - shown: the tab outlined with a 1 px stroke at 45%
+     - occupied: plain, semibold
      - empty: hidden unless showEmpty is on, then drawn at 45%.
-   - App icons: after the number, up to model.stripIcons (0–3, default 2, Settings → Menu bar) distinct apps by pid at 15 pt, overlapping 2 pt, then "+n" in 11 pt medium at 70% for the rest. Focused: the number stays knocked out and the whole unit gets a 16% background; shown: the stroke goes around the whole unit. No behaviour tag.
+   - App icons: after the number, up to model.stripIcons (0–3, default 2, Settings → Menu bar) distinct apps by pid at 16 pt (the artwork without its transparent margin), each tucked 7 pt under the one before, with a 1.25 pt ring cut around every front icon. The app last focused on that workspace (model.recentApps, noted from the frontmost app after each snapshot, one pid per workspace, dropped when the app leaves) is first and on top. Then "+n" in 11 pt medium at 70% for the rest. No behaviour tag.
    - Groups are separated by a 1×12 divider at 25% with 6 pt of space on each side.
    - currentOnly: each display shows only its focused or shown workspace.
+3. Condition:
+   - paused or connecting: the whole strip at 45%
+   - offline, or no Accessibility (integrated): an exclamationmark.triangle mark in DS warn after the last group
+   - no workspace to show: a square.grid.2x2 symbol, so the strip stays clickable
 
 Icon count and visibility
 - Render the configured workspaces and app icons regardless of estimated width. Numbers only is an explicit user choice.
@@ -338,7 +337,7 @@ Icon count and visibility
 
 Tooltips:
 - number: "Workspace 6 · Built-in Retina Display · Claude, Safari"
-- logo: the status sentence
+- warning mark and empty-strip symbol: the status sentence
 - key chip: the Keys explanation
 
 Accessibility:
@@ -791,18 +790,18 @@ Debug / 调试: "Write a status file for debugging" / "写入调试状态文件"
 5. STATES MATRIX
 ====================================================================
 - Connecting:
-  - Strip: logo at 35% plus "…".
+  - Strip: dimmed to 45%.
   - Panel and Window: the connecting empty state.
   - Status bar: "· connecting".
 - Online: normal. A non-main key mode shows on the strip chip, the Panel pill and the status bar suffix.
 - Paused:
-  - Strip: "Paused".
+  - Strip: dimmed to 45%.
   - Panel: Resume button and banner. Displays stays usable. This workspace is dimmed.
   - Window: the map is dimmed to 60% but stays selectable, and offline edits still work.
   - The feedback names the Stage Manager restore.
-- Offline: a single-action empty state, mirrored in Health row 2.
+- Offline: a single-action empty state, mirrored in Health row 2. Strip: the warning mark.
 - No Accessibility:
-  - Strip: "!".
+  - Strip: the warning mark.
   - Panel and Window: the empty state, plus setup step 1.
   - The 2 s poll reconnects and posts "Permission granted. Workspace switching is ready."
 - Companion online:

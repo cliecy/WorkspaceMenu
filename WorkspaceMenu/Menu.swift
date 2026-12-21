@@ -730,6 +730,8 @@ final class MenuController: NSObject, NSApplicationDelegate {
             updateStageManager()
             places.note()
         }
+        // Focus moving between apps on one workspace changes no snapshot, so this runs on every one.
+        model.noteFrontmost(NSWorkspace.shared.frontmostApplication?.processIdentifier)
         if model.retryAt != nil { model.retryAt = nil }
         guard first else { return }
         ready = true

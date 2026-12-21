@@ -6,6 +6,8 @@
 
 ### Unreleased
 
+- **A simpler menu bar strip.** The paper plane and the display icons are gone: the strip is just your workspaces, one group per display with a thin line between displays. The focused workspace is a filled tab. App icons now overlap in a compact stack, with the app you last used on that workspace on top. The strip dims while tiling is paused or connecting, and a ⚠ mark appears at its end only when something needs you.
+
 ### v1.3.3
 
 - **Set up window control on macOS 27.3.** macOS 27.3 moved this permission to **Privacy & Security → System & App Protection Override**. **Open Privacy Settings** now shows a small window with the WorkspaceMenu icon and the steps: click **+**, drag the icon into the window that opens, click **Add**, then choose **Override System Protections** and confirm. Tiling has to reach every app's windows, so allowing only chosen apps shows the permission problem instead of tiling some windows and silently skipping the rest.
@@ -80,6 +82,8 @@
 ## 简体中文
 
 ### 未发布
+
+- **更简洁的菜单栏。** 去掉了纸飞机和显示器图标：菜单栏只显示你的工作区，每块显示器一组，组间用细线分隔。当前聚焦的工作区是一个填充标签。应用图标改为紧凑的层叠样式，你在该工作区最近使用的应用在最上层。平铺暂停或正在连接时整条变淡，只有需要你处理时末尾才会出现 ⚠ 标记。
 
 ### v1.3.3
 

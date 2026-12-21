@@ -71,7 +71,7 @@ func testSnapAndFixes() async {
 @MainActor
 private func testMenuBarClickPoint() {
     // Simulate macOS 27 MenuBarAgent: button sits at screen x=952..1317, synthetic eventLocation sits at
-    // horizontal center (182.5), while the real mouse cursor clicked the paper plane at screen x=963.
+    // horizontal center (182.5), while the real mouse cursor clicked the strip's left end at screen x=963.
     let screenRect = NSRect(x: 952, y: 950, width: 365, height: 22)
     let resolved = MenuBarStripHost.clickPoint(
         eventLocation: NSPoint(x: 182.5, y: 11),
