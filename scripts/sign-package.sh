@@ -10,14 +10,26 @@ esac
 # CI passes a temporary keychain; on a Mac the login keychain is used.
 keychain="${SIGNING_KEYCHAIN:-$HOME/Library/Keychains/login.keychain-db}"
 release=9C1AFBA6BB396645AD2CF73EE671CE410F6FA631BF14D8D0AC5ECF6F55F0597C
-# Pair each certificate's SHA-256 and SHA-1 hashes. The SHA-1 hash names the identity for codesign.
-pairs() { awk '/^SHA-256 hash:/ {s = $3} /^SHA-1 hash:/ {h = $3} s && h {print s, h; s = h = ""}'; }
+# Read each certificate's fingerprints with openssl, so the lookup does not depend on how `security`
+# prints hashes. The SHA-1 fingerprint names the identity for codesign.
+fingerprints() {
+    local pem="" line
+    while IFS= read -r line; do
+        pem+="$line"$'\n'
+        if [[ $line == "-----END CERTIFICATE-----" ]]; then
+            printf '%s %s\n' \
+                "$(openssl x509 -noout -fingerprint -sha256 <<<"$pem" | sed 's/.*=//; s/://g')" \
+                "$(openssl x509 -noout -fingerprint -sha1 <<<"$pem" | sed 's/.*=//; s/://g')"
+            pem=""
+        fi
+    done
+}
 if [[ $1 == release ]]; then
-    # Find the release identity by its pinned fingerprint: a name lookup can miss an imported identity.
-    found=$(security find-certificate -a -Z "$keychain" | pairs | awk -v want="$release" '$1 == want {print $2}' | sort -u)
+    # The release identity is the one with the pinned fingerprint, whatever it is called.
+    found=$(security find-certificate -a -p "$keychain" | fingerprints | awk -v want="$release" '$1 == want {print $2}' | sort -u)
     [[ -n $found ]] || { echo "Restore the original release identity before signing: no certificate with SHA-256 $release in $keychain." >&2; exit 1; }
 else
-    found=$(security find-certificate -a -Z -c "$name" "$keychain" | pairs | awk '{print $2}' | sort -u)
+    found=$(security find-certificate -a -p -c "$name" "$keychain" | fingerprints | awk '{print $2}' | sort -u)
 fi
 identity=$found
 [[ $identity =~ ^[A-F0-9]{40}$ ]] || { echo "Expected one $name identity in $keychain, found $(grep -c . <<<"$identity")" >&2; exit 1; }
