@@ -33,6 +33,16 @@ class Gate(unittest.TestCase):
         self.assertEqual(self.verdict([f("WorkspaceMenu/Snap.swift"), en_only]), "changes")
         self.assertEqual(self.verdict([f("WorkspaceMenu/Snap.swift"), CHANGELOG_BOTH]), "ready")
 
+    def test_no_changelog_label_skips_only_the_changelog_rule(self):
+        code = [f("WorkspaceMenu/Snap.swift")]
+        self.assertEqual(pr_gate.check(code, False, no_changelog=True)["verdict"], "ready")
+        engine = [f("Vendor/AeroSpace/Sources/AppBundle/x.swift")]
+        self.assertEqual(pr_gate.check(engine, False, no_changelog=True)["verdict"], "changes")
+        menu = [f("WorkspaceMenu/UI/MenuBarStrip.swift")]
+        self.assertEqual(pr_gate.check(menu, False, no_changelog=True)["verdict"], "owner")
+        self.assertEqual(pr_gate.check([f("LICENSE")], True, no_changelog=True)["verdict"], "blocked")
+        self.assertEqual(pr_gate.check([f("README.md")], False, no_changelog=True)["verdict"], "changes")
+
     def test_protected_files(self):
         for name in ["LICENSE", ".github/workflows/ci.yml", "scripts/sign-package.sh",
                      "Vendor/AeroSpace/legal/third-party-license/x.txt"]:
