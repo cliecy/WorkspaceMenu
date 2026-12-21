@@ -5,11 +5,12 @@ name: PR checks
 # job fails unless the result is ready-to-merge, so branch protection can require it.
 # The code review itself is done by the owner's scheduled Claude Code task, not here.
 #
-# pull_request_target runs this file from main, also for forks. It never checks out PR code.
-# No secrets are used.
+# Uses pull_request: GitHub blocks pull_request_target on public repositories by default. The
+# rules and scripts are always checked out from main, never from the PR. Fork PRs get a read-only
+# token, so their label and comment may be missing; the job result still counts. No secrets are used.
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
 
 permissions: {}
@@ -67,24 +68,26 @@ jobs:
           final=$(python3 -B scripts/pr_report.py "${args[@]}")
           echo "Verdict: $final"
 
-          declare -A label=([ready]=ready-to-merge [changes]=needs-changes [owner]=needs-owner [blocked]=blocked)
-          declare -A color=([ready]=0e8a16 [changes]=fbca04 [owner]=1d76db [blocked]=b60205)
-          for v in "${!label[@]}"; do
-            gh label create "${label[$v]}" --repo "$REPO" --color "${color[$v]}" --force >/dev/null
-            if [ "$v" != "$final" ]; then
-              gh api -X DELETE "repos/$REPO/issues/$PR/labels/${label[$v]}" >/dev/null 2>&1 || true
-            fi
-          done
-          gh label create owner-approved --repo "$REPO" --color 5319e7 --force \
-            --description "The owner accepts a needs-owner result" >/dev/null
-          gh api "repos/$REPO/issues/$PR/labels" -f "labels[]=${label[$final]}" >/dev/null
+          {
+            declare -A label=([ready]=ready-to-merge [changes]=needs-changes [owner]=needs-owner [blocked]=blocked)
+            declare -A color=([ready]=0e8a16 [changes]=fbca04 [owner]=1d76db [blocked]=b60205)
+            for v in "${!label[@]}"; do
+              gh label create "${label[$v]}" --repo "$REPO" --color "${color[$v]}" --force >/dev/null
+              if [ "$v" != "$final" ]; then
+                gh api -X DELETE "repos/$REPO/issues/$PR/labels/${label[$v]}" >/dev/null 2>&1 || true
+              fi
+            done
+            gh label create owner-approved --repo "$REPO" --color 5319e7 --force \
+              --description "The owner accepts a needs-owner result" >/dev/null
+            gh api "repos/$REPO/issues/$PR/labels" -f "labels[]=${label[$final]}" >/dev/null
 
-          # One comment per PR, updated in place.
-          id=$(gh api "repos/$REPO/issues/$PR/comments?per_page=100" --paginate \
-                 --jq '.[] | select(.body | startswith("<!-- workspacemenu-merge-checks -->")) | .id' | head -n1)
-          if [ -n "$id" ]; then
-            gh api -X PATCH "repos/$REPO/issues/comments/$id" -F body=@"$RUNNER_TEMP/body.md" >/dev/null
-          else
-            gh api "repos/$REPO/issues/$PR/comments" -F body=@"$RUNNER_TEMP/body.md" >/dev/null
-          fi
+            # One comment per PR, updated in place.
+            id=$(gh api "repos/$REPO/issues/$PR/comments?per_page=100" --paginate \
+                   --jq '.[] | select(.body | startswith("<!-- workspacemenu-merge-checks -->")) | .id' | head -n1)
+            if [ -n "$id" ]; then
+              gh api -X PATCH "repos/$REPO/issues/comments/$id" -F body=@"$RUNNER_TEMP/body.md" >/dev/null
+            else
+              gh api "repos/$REPO/issues/$PR/comments" -F body=@"$RUNNER_TEMP/body.md" >/dev/null
+            fi
+          } || echo "::warning::Could not set the label or comment (fork PRs get a read-only token)."
           [ "$final" = ready ]
