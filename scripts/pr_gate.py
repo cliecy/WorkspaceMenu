@@ -54,7 +54,7 @@ def added_bullets(patch):
             if l.startswith("+") and not l.startswith("+++") and l[1:].lstrip().startswith("- ")]
 
 
-def check(files, external, release_pr=False):
+def check(files, external, release_pr=False, no_changelog=False):
     names = [f["filename"] for f in files]
     by_name = {f["filename"]: f for f in files}
     blocked, owner, changes = [], [], []
@@ -88,7 +88,8 @@ def check(files, external, release_pr=False):
     if engine and "Vendor/AeroSpace/UPSTREAM.md" not in names:
         changes.append("Engine changes need a matching line in Vendor/AeroSpace/UPSTREAM.md.")
 
-    if any(matches(n, USER_VISIBLE) for n in names):
+    # A maintainer's `no-changelog` label says users cannot notice the change. Only the CHANGELOG rule is skipped.
+    if not no_changelog and any(matches(n, USER_VISIBLE) for n in names):
         bullets = added_bullets(by_name.get("CHANGELOG.md", {}).get("patch"))
         has_zh = any(CJK.search(b) for b in bullets)
         has_en = any(not CJK.search(b) for b in bullets)
@@ -114,13 +115,15 @@ def main(argv=None):
     p.add_argument("files", help="JSON file from the pulls/{n}/files API, or - for stdin")
     p.add_argument("--external", action="store_true", help="the author is not the owner")
     p.add_argument("--release-pr", action="store_true", help="the PR is the bot's release PR")
+    p.add_argument("--no-changelog", action="store_true",
+                   help="a maintainer labelled the PR no-changelog: users cannot notice the change")
     args = p.parse_args(argv)
     text = sys.stdin.read() if args.files == "-" else open(args.files, encoding="utf-8").read()
     data = json.loads(text)
     # `gh api --paginate --slurp` gives a list of pages.
     if data and isinstance(data[0], list):
         data = [f for page in data for f in page]
-    print(json.dumps(check(data, args.external, args.release_pr), ensure_ascii=False))
+    print(json.dumps(check(data, args.external, args.release_pr, args.no_changelog), ensure_ascii=False))
     return 0
 
 
