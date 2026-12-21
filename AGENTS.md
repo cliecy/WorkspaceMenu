@@ -35,7 +35,7 @@ make test                      # scripts/test.sh
 5. Python tests. `python3 -B -m unittest discover -s tests` covers the cheatsheet, examples and position script.
 6. Karabiner lint of `examples/karabiner/workspace.json`, if `karabiner_cli` is installed.
 
-Every PR needs both `bash scripts/build.sh native` and `make test` to pass locally. Changes under `Vendor/AeroSpace` especially need both, because the host tests don't compile the engine. CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs `make test` and `make package` on every push and pull request.
+Every PR needs both `bash scripts/build.sh native` and `make test` to pass locally. Changes under `Vendor/AeroSpace` especially need both, because the host tests don't compile the engine. CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs `make test` and `make package` on macOS for every push to `main`, every `v*` tag and every pull request, once per change (branch pushes alone do not run it, and a new push to a pull request cancels its older run). A pull request that only changes docs, Markdown, `.github/` (except `ci.yml`) or the review and release scripts runs the Python tests on Linux instead; its `test-and-package` check still reports.
 
 ## Upstream sync (nikitabobko/AeroSpace)
 
