@@ -1,7 +1,7 @@
 #!/bin/bash
 # Sign and publish a drafted release on the maintainer's Mac:
 #   bash scripts/release.sh vX.Y.Z
-# The Release workflow has already tagged vX.Y.Z and created a draft release. This script
+# vX.Y.Z is already tagged on main and has a draft release (AGENTS.md "How to release"). This script
 #   1. checks out the tag in a separate worktree (your checkout is not touched),
 #   2. downloads the CI artifact of the tag's passing CI run,
 #   3. signs it with scripts/sign-package.sh release (the pinned identity, offline),
