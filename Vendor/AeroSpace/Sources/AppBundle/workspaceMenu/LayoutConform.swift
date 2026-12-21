@@ -48,6 +48,17 @@ private struct ConformedRecipe: Equatable {
     workspaceTilingLayoutTable = workspaces
 }
 
+/// Changes one workspace's layout, as a command does. The host hears about it through `workspaceMenuTilingLayoutChosen`.
+@MainActor func setTilingLayout(_ layout: WorkspaceMenuTilingLayout, for name: String) {
+    if layout == .free { slotOrders.removeValue(forKey: name) }
+    workspaceTilingLayoutTable[name] = layout
+}
+
+/// Makes the next layout pass use the layout's own proportions again, as `balance-sizes` asks.
+@MainActor func forgetConformedProportions(_ name: String) {
+    conformedRecipes.removeValue(forKey: name)
+}
+
 @MainActor func tilingLayout(of workspace: String) -> WorkspaceMenuTilingLayout {
     workspaceTilingLayoutTable[workspace] ?? defaultTilingLayout
 }
@@ -68,6 +79,7 @@ private struct ConformedRecipe: Equatable {
 /// are enforced and before any frame is applied.
 @MainActor func conformWorkspaceLayouts() {
     for workspace in Workspace.all { workspace.conformToLayout() }
+    noteWorkspaceWindowSets()
 }
 
 extension Workspace {
@@ -99,7 +111,7 @@ extension Workspace {
         rebuild(root, shape, windows, keepingProportions: sameLayout, known: known)
     }
 
-    @MainActor private var isPortrait: Bool { nodeMonitorInfo?.autoRootOrientation == .v }
+    @MainActor var isPortrait: Bool { nodeMonitorInfo?.autoRootOrientation == .v }
 
     /// The first order for a workspace that starts keeping a layout: windows go to the slot nearest to where they
     /// were last laid out. Windows the engine never laid out follow, in tree order.

@@ -19,6 +19,8 @@ struct SplitCommand: Command {
                 // Nothing to do for floating and macOS native fullscreen windows
                 return .fail(io.err("Can't split floating windows"))
             case .tilingContainer(let parent):
+                // WorkspaceMenu: splitting reshapes the tree by hand, so a workspace that kept a layout becomes a free tree.
+                if target.workspace.keptRecipe != nil { target.workspace.chooseTilingLayout(.free) }
                 let orientation: Orientation = switch args.arg.val {
                     case .vertical: .v
                     case .horizontal: .h

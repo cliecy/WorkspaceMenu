@@ -14,6 +14,8 @@ struct JoinWithCommand: Command {
         guard let (parent, _, neighborIndex) = currentWindow.closestParent(hasInhabitedChildrenInDirection: direction, withLayout: nil) else {
             return .fail(io.err("No windows in the specified direction"))
         }
+        // WorkspaceMenu: joining reshapes the tree by hand, so a workspace that kept a layout becomes a free tree.
+        if target.workspace.keptRecipe != nil { target.workspace.chooseTilingLayout(.free) }
         let joinWithTarget = parent.children[neighborIndex]
         switch joinWithTarget.tilingTreeNodeCasesOrDie().resolvedThroughMustBeFlattenedRecursive() {
             case .tilingContainer(let container):

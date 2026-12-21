@@ -21,6 +21,10 @@ struct MoveCommand: Command {
         switch currentWindow.windowParentCases {
             case nil: return .fail
             case .tilingContainer(let parent):
+                // WorkspaceMenu: in a workspace that keeps a layout, moving swaps slots so the layout's shape stays.
+                if currentWindow.nodeWorkspace?.keptRecipe != nil, moveBySwappingSlots(currentWindow, direction) == true {
+                    return .succ
+                }
                 guard let indexOfCurrent = currentWindow.ownIndex(in: .all) else { return .fail(io.err(bugPrompt())) }
                 if parent.orientation == direction.orientation,
                    let siblingIndex = parent.inhabitedSiblingIndex(of: indexOfCurrent, in: direction)

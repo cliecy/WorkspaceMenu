@@ -86,6 +86,7 @@ private func moveTilingWindow(_ window: Window) {
 @MainActor
 func swapWindows(mruDominant window1: Window, _ window2: Window) {
     if window1 == window2 { return }
+    swapSlots(window1, window2) // WorkspaceMenu: keep the slot order of a workspace that keeps a layout in step
 
     let binding2 = window2.unbindFromParent()
     let binding1 = window1.unbindFromParent()
