@@ -2,7 +2,7 @@
 # Tag, sign and publish a release on the maintainer's Mac:
 #   bash scripts/release.sh vX.Y.Z
 # Run it after the "Release X.Y.Z" PR is merged and CI passed on main. This script
-#   1. tags origin/main as vX.Y.Z if the tag does not exist yet (after checking the version,
+#   1. tags the release commit on main (the last one that changed Info.plist) as vX.Y.Z if the tag does not exist yet (after checking the version,
 #      the CHANGELOG section and main's CI), and pushes the tag,
 #   2. checks out the tag in a separate worktree (your checkout is not touched),
 #   3. creates a draft release with notes from scripts/prepare_release.py if there is none,
@@ -31,7 +31,8 @@ die() { echo "$*" >&2; exit 1; }
 echo "==> Checking $tag"
 git fetch --quiet origin main
 if ! git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
-    sha=$(git rev-parse origin/main)
+    # Tag the release commit (the last one that changed Info.plist), not whatever main has merged since.
+    sha=$(git log -1 --format=%H origin/main -- WorkspaceMenu/Info.plist)
     plist=$(mktemp)
     git show "$sha:WorkspaceMenu/Info.plist" > "$plist"
     main_version=$(plutil -extract CFBundleShortVersionString raw "$plist")
@@ -39,8 +40,9 @@ if ! git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
     [[ $main_version == "$version" ]] || die "main is at $main_version, not $version. Merge the \"Release $version\" PR first."
     grep -q "^### v$version" < <(git show "$sha:CHANGELOG.md") || die "CHANGELOG.md on main has no v$version section."
     ci=$(gh run list -R "$repo" --workflow ci.yml --commit "$sha" --event push --limit 1 --json conclusion --jq '.[0].conclusion // empty')
-    [[ $ci == success ]] || die "CI on main ($sha) has not passed yet (${ci:-not finished}). Try again when it is green."
-    read -r -p "Tag origin/main ($sha) as $tag and push the tag? [y/N] " answer
+    [[ $ci == success ]] || die "CI on the release commit ($sha) has not passed yet (${ci:-not finished}). Try again when it is green."
+    git log -1 --format="    %h %s" "$sha"
+    read -r -p "Tag this release commit as $tag and push the tag? [y/N] " answer
     [[ $answer == [yY] ]] || die "Nothing done."
     git tag "$tag" "$sha"
     git push --quiet origin "refs/tags/$tag"
