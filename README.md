@@ -14,7 +14,7 @@ New to WorkspaceMenu? With no existing `aerospace.toml`, a fresh install starts 
 2. **Arrange by layout** adds Rectangle or Moom-style edge snapping. Hold `⌥` while dragging to choose a numbered slot. Save layouts, optionally snap new windows and undo up to 20 steps.
 3. **Auto-tile** divides the screen among tiled windows without overlap. Try it on just one workspace for code and terminals.
 
-**WorkspaceMenu 1.3.1** runs on macOS 14+ and bundles AeroSpace. No separate installation or config file is required. Start with `⌥1–9`, `⌥Tab` and `⌥F`. One set of shortcuts adapts to each workspace, with your config taking priority. Press `⌘/` in the main window for the interactive **Quick guide** or set up mouse buttons in Settings.
+**WorkspaceMenu 1.3.2** runs on macOS 14+ and bundles AeroSpace. No separate installation or config file is required. Start with `⌥1–9`, `⌥Tab` and `⌥F`. One set of shortcuts adapts to each workspace, with your config taking priority. Press `⌘/` in the main window for the interactive **Quick guide** or set up mouse buttons in Settings.
 
 ## Why WorkspaceMenu?
 
@@ -28,18 +28,26 @@ New to WorkspaceMenu? With no existing `aerospace.toml`, a fresh install starts 
 
 Quit any running copy of WorkspaceMenu before updating. If you already have an AeroSpace configuration, review its `after-startup-command` entries before choosing built-in tiling — they can run shell scripts on your Mac.
 
+### Install with [Homebrew](https://github.com/cliecy/homebrew-tap)
+
+Run `brew install --cask cliecy/tap/workspacemenu`. For updates, quit the app and run `brew update && brew upgrade --cask cliecy/tap/workspacemenu`.
+
+Homebrew verifies the download. To adopt an identical manual installation, use `brew install --cask --adopt cliecy/tap/workspacemenu`. If the files differ, keep using ZIP updates to avoid overwriting a local build.
+
+**First launch and upgrades** · Homebrew and the ZIP deliver the same self-signed app without Apple notarization. See step 4 below for first launch. If window control stops after upgrading from 1.3.1 or earlier or switching to a local build, quit the app, remove and re-add WorkspaceMenu under **System Settings → Privacy & Security → Accessibility**, enable it and reopen. Subsequent updates with the same signing identity can usually retain permission.
+
 ### From [Releases](https://github.com/cliecy/WorkspaceMenu/releases)
 
-1. Download `WorkspaceMenu-1.3.1-macOS-universal.zip` and its matching `.sha256` file from the same release. Keep both in Downloads. The ZIP supports Apple silicon and Intel.
+1. Download `WorkspaceMenu-1.3.2-macOS-universal.zip` and its matching `.sha256` file from the same release. Keep both in Downloads. The ZIP supports Apple silicon and Intel.
 2. In Terminal, verify the archive before unzipping it. Continue only if you see `OK`.
 
    ```sh
    cd "$HOME/Downloads"
-   shasum -a 256 -c WorkspaceMenu-1.3.1-macOS-universal.zip.sha256
+   shasum -a 256 -c WorkspaceMenu-1.3.2-macOS-universal.zip.sha256
    ```
 
 3. Unzip the archive, drag the entire `WorkspaceMenu.app` into `/Applications` or `~/Applications`, and open it there. The command examples below assume `~/Applications`.
-4. The release is **ad hoc signed and not notarized by Apple**. If macOS can’t verify the developer, close the warning. Only if you trust the download, open **System Settings → Privacy & Security**, scroll to **Open Anyway** for WorkspaceMenu and confirm **Open**. See [Apple’s instructions](https://support.apple.com/en-us/102445).
+4. The release is **self-signed and not notarized by Apple**. If macOS can’t verify the developer, close the warning. Only if you trust the download, open **System Settings → Privacy & Security**, scroll to **Open Anyway** for WorkspaceMenu and confirm **Open**. See [Apple’s instructions](https://support.apple.com/en-us/102445).
 
 **Stop** if the checksum fails or macOS reports damage or malicious software. Don’t override that warning. Download again from the official release and recheck the checksum, or build from reviewed source.
 
@@ -55,7 +63,7 @@ make install
 
 This builds for your Mac, installs `~/Applications/WorkspaceMenu.app` (keeping a timestamped backup if replacing a previous build), and opens it.
 
-> **Tip for source builders:** Run `./scripts/local-signing.sh` once per Mac to create a local `"WorkspaceMenu Local Signing"` certificate in your login keychain. Future rebuilds will use it automatically so macOS keeps your Accessibility permission across updates.
+> **Tip for source builders:** Run `./scripts/local-signing.sh` once per Mac to create a local `"WorkspaceMenu Local Signing"` certificate in your login keychain. Future rebuilds will use it automatically so macOS can usually retain Accessibility permission across updates.
 
 ## Quick start & first launch
 

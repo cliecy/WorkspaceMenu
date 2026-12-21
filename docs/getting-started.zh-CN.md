@@ -4,7 +4,7 @@
 
 本指南将带你从首次启动一步步建立顺手的日常工作流——无论你是第一次接触 macOS 窗口平铺、经常在多台显示器之间切换，还是准备迁移现有的 AeroSpace 配置。
 
-在 macOS 14 或更高版本上[安装 WorkspaceMenu](../README.zh-CN.md#安装)。解压前用配套 SHA-256 文件校验压缩包。若来源可信且仅提示无法验证开发者，可按 [Apple 官方说明](https://support.apple.com/en-us/102445)在**系统设置 → 隐私与安全性**中选择**仍要打开**。校验失败或系统提示损坏、恶意软件时请停止。
+在 macOS 14 或更高版本上[安装 WorkspaceMenu](../README.zh-CN.md#安装)。使用 Homebrew 时运行 `brew install --cask cliecy/tap/workspacemenu`，它会自动校验。手动下载时请先核对 SHA-256。若来源可信且仅提示无法验证开发者，可按 [Apple 官方说明](https://support.apple.com/en-us/102445)在**系统设置 → 隐私与安全性**中选择**仍要打开**。校验失败或系统提示损坏、恶意软件时请停止。
 
 ---
 
@@ -36,7 +36,7 @@ WorkspaceMenu 支持两种运行模式，随时可在**设置 → 通用 → 平
 
 **建议随后开启：** 前往**设置 → 通用**，打开**登录时打开 WorkspaceMenu**。
 
-> **如果你从源码编译：** macOS 会把辅助功能权限绑定到应用的代码签名上。在仓库根目录运行一次 `./scripts/local-signing.sh`，会在登录钥匙串中创建 `"WorkspaceMenu Local Signing"` 本地证书，以后每次重新编译都能自动保留权限，无需反复重新勾选。
+> **如果你从源码编译：** macOS 会把辅助功能权限绑定到应用的代码签名上。在仓库根目录运行一次 `./scripts/local-signing.sh`，会在登录钥匙串中创建 `"WorkspaceMenu Local Signing"` 本地证书，以后重新编译通常能保留权限。
 
 ---
 

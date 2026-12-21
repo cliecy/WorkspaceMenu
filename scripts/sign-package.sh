@@ -1,0 +1,48 @@
+#!/bin/bash
+# Sign a verified tag CI artifact offline. Never fall back to an ad-hoc identity.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+case "${1:-}" in
+    release) name="WorkspaceMenu Release Signing" ;;
+    local) name="WorkspaceMenu Local Signing" ;;
+    *) echo "Usage: $0 release|local" >&2; exit 2 ;;
+esac
+keychain="$HOME/Library/Keychains/login.keychain-db"
+hashes=$(security find-certificate -a -Z -c "$name" "$keychain")
+identity=$(awk '/^SHA-1 hash:/ {print $3}' <<<"$hashes")
+fingerprint=$(awk '/^SHA-256 hash:/ {print $3}' <<<"$hashes")
+[[ $identity =~ ^[A-F0-9]{40}$ ]] || { echo "Expected one $name identity" >&2; exit 1; }
+release=9C1AFBA6BB396645AD2CF73EE671CE410F6FA631BF14D8D0AC5ECF6F55F0597C
+if [[ $1 == release && $fingerprint != "$release" ]]; then
+    echo "Restore the original release identity before signing." >&2
+    exit 1
+fi
+version=$(plutil -extract CFBundleShortVersionString raw WorkspaceMenu/Info.plist)
+zip="WorkspaceMenu-$version-macOS-universal.zip"
+out="$PWD/build/$1-$version"
+cd build/ci
+[[ $(shasum -a 256 "$zip") == "$(cat "$zip.sha256")" ]] || { echo "Bad checksum" >&2; exit 1; }
+stage=$(mktemp -d "$PWD/sign.XXXXXXXX")
+trap 'rm -rf "$stage"' EXIT
+ditto -x -k "$zip" "$stage"
+cd "$stage"
+app=WorkspaceMenu.app
+contents="$app/Contents"
+license="$contents/Resources/AeroSpace/legal/LICENSE.txt"
+[[ $(find "$app" -type l) == "$license" && $(readlink "$license") == ../LICENSE.txt ]] || { echo "Unexpected bundle links" >&2; exit 1; }
+codesign --verify --deep --strict --all-architectures "$app"
+cmp "$contents/Info.plist" ../../../WorkspaceMenu/Info.plist
+sign() {
+    codesign --force --keychain "$keychain" --sign "$identity" --timestamp=none "$1"
+    codesign --verify --strict --all-architectures -R="certificate leaf = H\"$identity\"" "$1"
+}
+for lib in "$contents"/Frameworks/*.dylib; do
+    if [[ -f "$lib" ]]; then sign "$lib"; fi
+done
+sign "$contents/Helpers/aerospace"
+sign "$app"
+codesign --verify --deep --strict --all-architectures "$app"
+bash ../../../scripts/package.sh "$stage"
+mkdir -p "$out"
+mv "$zip" "$zip.sha256" "$out/"
+echo "Signed $out/$zip with $name ($fingerprint)"
