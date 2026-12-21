@@ -257,3 +257,81 @@ extension LayoutShape {
         }
     }
 }
+
+// MARK: - Recipes
+
+/// A layout as the engine keeps it: what to build for any number of windows. The host turns its layout choice
+/// into a recipe; the engine asks the recipe for a shape whenever the number of windows changes.
+public enum LayoutRecipe: Equatable, Sendable {
+    case columns
+    case rows
+    /// nil follows the display: side by side on landscape, stacked on portrait.
+    case grid(stacked: Bool?)
+    case main
+    case mainTop
+    /// nil follows the display, like `grid`.
+    case centered(stacked: Bool?)
+    case maximize
+    /// Main and stack on a landscape display, Main on top on a portrait one.
+    case followScreen
+    case customColumns([Double])
+    /// Unit rectangles, top-left origin. Kept only when straight cuts separate them (`LayoutShapes.slots`).
+    case customSlots([CGRect])
+
+    /// The shape for `n` windows on a display of the given shape. Nil for no windows and for custom slots that no
+    /// tiling tree can hold.
+    public func shape(_ n: Int, portrait: Bool = false) -> LayoutShape? {
+        switch self {
+            case .columns: LayoutShapes.columns(n)
+            case .rows: LayoutShapes.rows(n)
+            case .grid(let stacked): LayoutShapes.grid(n, stacked: stacked ?? portrait)
+            case .main: LayoutShapes.main(n)
+            case .mainTop: LayoutShapes.mainTop(n)
+            case .centered(let stacked): LayoutShapes.centered(n, stacked: stacked ?? portrait)
+            case .maximize: LayoutShapes.maximize(n)
+            case .followScreen: portrait ? LayoutShapes.mainTop(n) : LayoutShapes.main(n)
+            case .customColumns(let weights): LayoutShapes.columns(n, weights: weights)
+            case .customSlots(let rects): LayoutShapes.slots(n, rects: rects)
+        }
+    }
+}
+
+extension LayoutShapes {
+    /// Minimum-cost assignment for a square cost matrix (Hungarian method). Returns the column for each row.
+    public static func assignment(_ cost: [[Double]]) -> [Int] {
+        let n = cost.count
+        guard n > 0 else { return [] }
+        var u = [Double](repeating: 0, count: n + 1), v = u
+        var match = [Int](repeating: 0, count: n + 1) // match[column] = row, 1-based; 0 is free
+        var way = [Int](repeating: 0, count: n + 1)
+        for row in 1 ... n {
+            match[0] = row
+            var column = 0
+            var minimum = [Double](repeating: .infinity, count: n + 1)
+            var used = [Bool](repeating: false, count: n + 1)
+            repeat {
+                used[column] = true
+                let current = match[column]
+                var delta = Double.infinity
+                var next = 0
+                for j in 1 ... n where !used[j] {
+                    let reduced = cost[current - 1][j - 1] - u[current] - v[j]
+                    if reduced < minimum[j] { minimum[j] = reduced; way[j] = column }
+                    if minimum[j] < delta { delta = minimum[j]; next = j }
+                }
+                for j in 0 ... n {
+                    if used[j] { u[match[j]] += delta; v[j] -= delta } else { minimum[j] -= delta }
+                }
+                column = next
+            } while match[column] != 0
+            repeat {
+                let previous = way[column]
+                match[column] = match[previous]
+                column = previous
+            } while column != 0
+        }
+        var result = [Int](repeating: 0, count: n)
+        for j in 1 ... n where match[j] > 0 { result[match[j] - 1] = j - 1 }
+        return result
+    }
+}

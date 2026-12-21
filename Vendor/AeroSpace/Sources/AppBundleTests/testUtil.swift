@@ -78,6 +78,7 @@ func setUpWorkspacesForTests() {
     workspaceMenuActionHandler = nil
     workspaceMenuOnDemandWindowAdded = nil
     resetWorkspaceMonitorShapesForTests()
+    resetTilingLayoutsForTests()
 }
 
 extension ParsedCmd {

@@ -1,0 +1,274 @@
+import AppKit
+import Common
+
+// WorkspaceMenu extension: layouts the engine keeps.
+//
+// A tiling workspace either has a free tree (stock AeroSpace: the user and the config decide its shape) or a
+// shaped layout: a `LayoutRecipe` such as Main and stack. In a shaped workspace the engine keeps the tiling tree
+// in the recipe's shape on every layout pass. Windows keep an order (`slotOrders`): slot 0 is the main slot of
+// layouts that have one, new windows join at the end, and a window that leaves and comes back (floated and
+// tiled again, native fullscreen) gets its place back while it stays in the workspace.
+//
+// The pass only changes the tree. Frames are applied by the layout that follows it in the same refresh, so a new
+// window appears in its slot without first showing up somewhere else. When the tree already has the shape,
+// nothing changes, so the weights the user resized are kept and the pass never fights itself.
+
+public enum WorkspaceMenuTilingLayout: Equatable, Sendable {
+    /// Stock AeroSpace: the tree is the user's.
+    case free
+    /// The engine keeps the tree in this recipe's shape.
+    case shaped(LayoutRecipe)
+}
+
+@MainActor private var defaultTilingLayout: WorkspaceMenuTilingLayout = .free
+@MainActor private var workspaceTilingLayoutTable: [String: WorkspaceMenuTilingLayout] = [:]
+/// Window order of each shaped workspace: index i holds slot i's window. Only ids of windows still in the
+/// workspace are kept.
+@MainActor var slotOrders: [String: [OpaqueWindowId]] = [:]
+/// The recipe and display shape each workspace was last brought into. A different one is a new layout: its own
+/// proportions replace the old tree's, even where the old tree happens to have the same structure.
+@MainActor private var conformedRecipes: [String: ConformedRecipe] = [:]
+/// The windows each shaped workspace tiled after its last pass. A window missing from it arrived since (opened,
+/// moved in, or tiled again after floating), so its weight is AeroSpace's guess, not the user's.
+@MainActor private var conformedWindows: [String: Set<OpaqueWindowId>] = [:]
+
+private struct ConformedRecipe: Equatable {
+    let recipe: LayoutRecipe
+    let portrait: Bool
+}
+
+/// Installs which tiling workspaces keep a layout. Workspaces not listed use `default`. Changes take effect at the
+/// next layout pass; call it inside workspaceMenuSession for an immediate relayout.
+@MainActor public func workspaceMenuSetTilingLayouts(
+    default layout: WorkspaceMenuTilingLayout,
+    workspaces: [String: WorkspaceMenuTilingLayout],
+) {
+    for workspace in Workspace.all where tilingLayout(of: workspace.name) != (workspaces[workspace.name] ?? layout) {
+        // A free tree has no order. Coming back to a layout starts again from where the windows are.
+        if (workspaces[workspace.name] ?? layout) == .free { slotOrders.removeValue(forKey: workspace.name) }
+    }
+    defaultTilingLayout = layout
+    workspaceTilingLayoutTable = workspaces
+}
+
+@MainActor func tilingLayout(of workspace: String) -> WorkspaceMenuTilingLayout {
+    workspaceTilingLayoutTable[workspace] ?? defaultTilingLayout
+}
+
+@MainActor func resetTilingLayoutsForTests() {
+    defaultTilingLayout = .free
+    workspaceTilingLayoutTable = [:]
+    slotOrders = [:]
+    conformedRecipes = [:]
+    conformedWindows = [:]
+}
+
+/// Forgets everything kept for a workspace, as when it stops keeping a layout or no longer exists.
+@MainActor private func forgetConformState(_ name: String) {
+    slotOrders.removeValue(forKey: name)
+    conformedRecipes.removeValue(forKey: name)
+    conformedWindows.removeValue(forKey: name)
+}
+
+/// The slot order of a workspace, for the host and for tests.
+@MainActor public func workspaceMenuSlotOrder(_ name: String) -> [UInt64] {
+    (slotOrders[name] ?? []).map(\.rawId)
+}
+
+/// Keeps every shaped tiling workspace in its layout's shape. Runs in each layout pass, after the window modes
+/// are enforced and before any frame is applied.
+@MainActor func conformWorkspaceLayouts() {
+    let names = Set(Workspace.all.map(\.name))
+    // A workspace that was garbage-collected and later recreated under the same name starts afresh.
+    for name in Set(slotOrders.keys).union(conformedRecipes.keys).union(conformedWindows.keys) where !names.contains(name) {
+        forgetConformState(name)
+    }
+    for workspace in Workspace.all { workspace.conformToLayout() }
+}
+
+extension Workspace {
+    @MainActor func conformToLayout() {
+        guard !floatsByMode, case .shaped(let recipe) = tilingLayout(of: name) else {
+            forgetConformState(name)
+            return
+        }
+        // Closing a window leaves empty or one-child containers until the next normalization. Do it now, so the
+        // tree is compared in its normal form.
+        normalizeContainers()
+        let root = rootTilingContainer
+        let live = root.allLeafWindowsRecursive.filter { $0.lifeStatus.isInhabited }
+
+        let present = Set(allLeafWindowsRecursive.map(\.windowId))
+        var order = (slotOrders[name] ?? seedSlotOrder(live, recipe)).filter(present.contains)
+        let known = Set(order)
+        order += live.map(\.windowId).filter { !known.contains($0) } // New windows join at the end
+        slotOrders[name] = order
+        let settledIds = conformedWindows[name] ?? []
+        conformedWindows[name] = Set(live.map(\.windowId))
+
+        let byId = Dictionary(live.map { ($0.windowId, $0) }, uniquingKeysWith: { first, _ in first })
+        let windows = order.compactMap { byId[$0] }
+        guard let shape = recipe.shape(windows.count, portrait: isPortrait) else { return }
+        let applied = ConformedRecipe(recipe: recipe, portrait: isPortrait)
+        let sameLayout = conformedRecipes[name] == applied
+        conformedRecipes[name] = applied
+        // A window that arrived since the last pass carries a weight AeroSpace guessed, even where the structure
+        // already matches; rebuilding gives it its slot's share.
+        let arrived = windows.contains { !settledIds.contains($0.windowId) }
+        if sameLayout && !arrived && root.matches(shape, windows) { return }
+        rebuild(root, shape, windows, keepingProportions: sameLayout, settled: settledIds)
+    }
+
+    @MainActor private var isPortrait: Bool { nodeMonitorInfo?.autoRootOrientation == .v }
+
+    /// The first order for a workspace that starts keeping a layout: windows go to the slot nearest to where they
+    /// were last laid out. Windows the engine never laid out follow, in tree order.
+    @MainActor private func seedSlotOrder(_ live: [Window], _ recipe: LayoutRecipe) -> [OpaqueWindowId] {
+        guard let monitor = nodeMonitorInfo else { return live.map(\.windowId) }
+        let area = monitor.visibleRectPaddedByOuterGaps
+        let placed = live.filter { $0.lastAppliedLayoutPhysicalRect != nil }
+        let rest = live.filter { $0.lastAppliedLayoutPhysicalRect == nil }
+        guard placed.count > 1, area.width > 0, area.height > 0,
+              let slots = recipe.shape(placed.count, portrait: isPortrait)?.unitRects
+        else { return live.map(\.windowId) }
+        let cost = placed.map { window in
+            let rect = window.lastAppliedLayoutPhysicalRect!
+            let x = Double((rect.topLeftX - area.topLeftX) / area.width), y = Double((rect.topLeftY - area.topLeftY) / area.height)
+            return slots.map { slot in
+                let dx = x - Double(slot.minX), dy = y - Double(slot.minY)
+                return dx * dx + dy * dy
+            }
+        }
+        var bySlot = [OpaqueWindowId?](repeating: nil, count: placed.count)
+        for (row, slot) in LayoutShapes.assignment(cost).enumerated() { bySlot[slot] = placed[row].windowId }
+        return bySlot.compactMap { $0 } + rest.map(\.windowId)
+    }
+
+    /// Rebuilds the tiling tree in the given shape. Windows that are not alive (closed, on another macOS Space)
+    /// stay in the root so they can come back; they take no space. Focus history is kept.
+    @MainActor private func rebuild(_ root: TilingContainer, _ shape: LayoutShape, _ windows: [Window],
+                                    keepingProportions: Bool, settled settledIds: Set<OpaqueWindowId>) {
+        let recency = root.windowsByRecency
+        let mostRecent = mostRecentWindowRecursive
+        // Keep the user's proportions at the top level when it keeps its direction and number of parts, so a
+        // widened main window stays wide as windows come and go. Only children whose settled windows all belong to
+        // the part they map to count: a window that arrived this pass (new, moved in, tiled again after
+        // floating) has a weight AeroSpace guessed, and a child holding other windows has another part's share.
+        // A child counts when it holds windows that were tiled at the last pass. A window that arrived inside a
+        // container (AeroSpace binds new windows next to the focused one) has a weight within that container, not
+        // the child's top-level share, so it doesn't disqualify the child; a child that *is* an arrived window does.
+        func settledWindows(_ child: TreeNode) -> Set<OpaqueWindowId> {
+            Set(child.allLeafWindowsRecursive.filter { $0.lifeStatus.isInhabited && settledIds.contains($0.windowId) }.map(\.windowId))
+        }
+        let settled = root.inhabitedChildren.filter { !settledWindows($0).isEmpty }
+        let keptShares: [CGFloat]? = switch shape {
+            case .tiles(let vertical, let parts)
+                where keepingProportions && root.layout == .tiles && root.orientation == (vertical ? .v : .h)
+                && settled.count == parts.count
+                && zip(settled, parts).allSatisfy({ child, part in
+                    settledWindows(child).isSubset(of: part.shape.slotIndices.map { windows[$0].windowId })
+                }):
+                settled.map { $0.getWeight(root.orientation) }
+            default: nil
+        }
+        let liveIds = Set(windows.map(\.windowId))
+        let resting = root.allLeafWindowsRecursive.filter { !liveIds.contains($0.windowId) }
+        for window in root.allLeafWindowsRecursive { window.unbindFromParent() }
+        for container in root.children { container.unbindFromParent() }
+
+        let area = nodeMonitorInfo?.visibleRectPaddedByOuterGaps
+        let size = CGSize(width: area?.width ?? 1000, height: max(1, (area?.height ?? 1000) - 1)) // As layoutWorkspace
+        root.autoRootOrientation = nil // The layout decides the direction, also when the display turns
+        switch shape {
+            case .slot(let index):
+                windows[index].bind(to: root, adaptiveWeight: root.orientation == .h ? size.width : size.height, index: INDEX_BIND_LAST)
+            case .tiles(let vertical, var parts):
+                root.layout = .tiles
+                root.changeOrientation(vertical ? .v : .h)
+                if let keptShares, keptShares.allSatisfy({ $0 > 0 }) {
+                    for i in parts.indices { parts[i].weight = Double(keptShares[i]) }
+                }
+                build(parts, vertical: vertical, in: root, size: size, windows)
+            case .accordion(let vertical, let children):
+                root.layout = .accordion
+                root.changeOrientation(vertical ? .v : .h)
+                for child in children { child.bind(into: root, weight: vertical ? size.height : size.width, size: size, windows) }
+        }
+        for window in resting { window.bind(to: root, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST) }
+
+        // Binding marks each window most recent. Replay the old order, least recent first.
+        for window in recency.reversed() where window.parent != nil { window.markAsMostRecentChild() }
+        mostRecent?.markAsMostRecentChild()
+    }
+}
+
+extension LayoutShape {
+    /// Binds this shape's windows (and containers) as the last child of `parent`.
+    @MainActor fileprivate func bind(into parent: TilingContainer, weight: CGFloat, size: CGSize, _ windows: [Window]) {
+        switch self {
+            case .slot(let index):
+                windows[index].bind(to: parent, adaptiveWeight: weight, index: INDEX_BIND_LAST)
+            case .tiles(let vertical, let parts):
+                let container = TilingContainer(parent: parent, adaptiveWeight: weight, vertical ? .v : .h, .tiles, index: INDEX_BIND_LAST)
+                build(parts, vertical: vertical, in: container, size: size, windows)
+            case .accordion(let vertical, let children):
+                let container = TilingContainer(parent: parent, adaptiveWeight: weight, vertical ? .v : .h, .accordion, index: INDEX_BIND_LAST)
+                for child in children { child.bind(into: container, weight: vertical ? size.height : size.width, size: size, windows) }
+        }
+    }
+}
+
+/// Binds tiles children with weights in points, the unit AeroSpace's layout uses: each child's share of the
+/// container's length along its direction.
+@MainActor private func build(_ parts: [LayoutShapePart], vertical: Bool, in container: TilingContainer, size: CGSize, _ windows: [Window]) {
+    let total = parts.reduce(0) { $0 + $1.weight }
+    guard total > 0 else { return }
+    for part in parts {
+        let share = CGFloat(part.weight / total)
+        let childSize = vertical ? CGSize(width: size.width, height: size.height * share) : CGSize(width: size.width * share, height: size.height)
+        part.shape.bind(into: container, weight: vertical ? childSize.height : childSize.width, size: childSize, windows)
+    }
+}
+
+extension TreeNode {
+    /// Whether this node already has the shape, with the windows in their slots. Only inhabited children count.
+    @MainActor func matches(_ shape: LayoutShape, _ windows: [Window]) -> Bool {
+        if let root = self as? TilingContainer, root.isRootContainer, case .slot = shape {
+            guard let only = root.inhabitedChildren.singleOrNil() else { return false }
+            return only.matches(shape, windows)
+        }
+        switch shape {
+            case .slot(let index):
+                return self === windows[index]
+            case .tiles(let vertical, let parts):
+                guard let container = self as? TilingContainer, container.layout == .tiles,
+                      container.orientation == (vertical ? .v : .h) else { return false }
+                let children = container.inhabitedChildren
+                return children.count == parts.count && zip(children, parts).allSatisfy { $0.matches($1.shape, windows) }
+            case .accordion(let vertical, let shapes):
+                guard let container = self as? TilingContainer, container.layout == .accordion,
+                      container.orientation == (vertical ? .v : .h) else { return false }
+                let children = container.inhabitedChildren
+                return children.count == shapes.count && zip(children, shapes).allSatisfy { $0.matches($1, windows) }
+        }
+    }
+
+    /// Every window below this node, most recently used first, following each container's MRU order.
+    @MainActor var windowsByRecency: [Window] {
+        if let window = self as? Window { return [window] }
+        let recent = Array(_mruChildren)
+        let ordered = recent + children.filter { child in !recent.contains { $0 === child } }
+        return ordered.flatMap(\.windowsByRecency)
+    }
+}
+
+extension LayoutShape {
+    /// The slot indices this shape holds, in tree order.
+    var slotIndices: [Int] {
+        switch self {
+            case .slot(let index): [index]
+            case .tiles(_, let parts): parts.flatMap(\.shape.slotIndices)
+            case .accordion(_, let children): children.flatMap(\.slotIndices)
+        }
+    }
+}
