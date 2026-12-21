@@ -4,18 +4,35 @@ import PrivateApi
 
 @MainActor
 func waitForAccessibilityPermission_nonCancellable() async {
-    let options = [axTrustedCheckOptionPrompt: true]
+    let promptOptions = axTrustedCheckOptions(prompt: true)
+    let pollOptions = axTrustedCheckOptions(prompt: false)
     while true {
-        let status = TrayMenuModel.shared.axPermissionStatus == .waitingWithPrompt
-            ? AXIsProcessTrustedWithOptions(options as CFDictionary)
-            : AXIsProcessTrusted()
-        if status {
+        let prompt = TrayMenuModel.shared.axPermissionStatus == .waitingWithPrompt
+        if AXIsProcessTrustedWithOptions(prompt ? promptOptions : pollOptions) {
             TrayMenuModel.shared.axPermissionStatus = .granted
             break
         }
         TrayMenuModel.shared.axPermissionStatus = .waiting
         try? await Task.sleep(for: .seconds(1))
     }
+}
+
+private func axTrustedCheckOptions(prompt: Bool) -> CFDictionary {
+    var options: [String: Any] = [axTrustedCheckOptionPrompt: prompt]
+    if #available(macOS 27.3, *) {
+        // #macos27 Resolve the 27.3 constants at runtime for builds made with older SDKs
+        func constant(_ name: String) -> String? {
+            guard let bundle = CFBundleGetBundleWithIdentifier("com.apple.ApplicationServices" as CFString) else { return nil }
+            guard let address = unsafe CFBundleGetDataPointerForName(bundle, name as CFString) else { return nil }
+            return unsafe address.load(as: CFString.self) as String
+        }
+        if let key = constant("kAXTrustedCheckOptionTargetBundleIdentifier"),
+           let value = constant("kAXTrustedCheckTargetAllApplications")
+        {
+            options[key] = value
+        }
+    }
+    return options as CFDictionary
 }
 
 protocol ReadableAttr: Sendable {

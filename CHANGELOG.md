@@ -6,6 +6,8 @@
 
 ### Unreleased
 
+- **Set up window control on macOS 27.3.** macOS 27.3 moved this permission to **Privacy & Security → System & App Protection Override**. **Open Privacy Settings** now shows a small window with the WorkspaceMenu icon and the steps: click **+**, drag the icon into the window that opens, click **Add**, then choose **Override System Protections** and confirm. Tiling has to reach every app's windows, so allowing only chosen apps shows the permission problem instead of tiling some windows and silently skipping the rest.
+
 ### v1.3.2
 
 - **Install and update with Homebrew.** Run `brew install --cask cliecy/tap/workspacemenu` for the same universal app as the ZIP, with automatic checksum verification. Quit WorkspaceMenu before running `brew upgrade --cask cliecy/tap/workspacemenu`.
@@ -76,6 +78,8 @@
 ## 简体中文
 
 ### 未发布
+
+- **适配 macOS 27.3 的窗口控制授权。** macOS 27.3 把这项权限移到了**隐私与安全性 → 系统与App保护覆盖**。点击**打开隐私设置**会弹出带 WorkspaceMenu 图标和步骤的小窗口：点击 **+**，把图标拖进打开的窗口并点**添加**，再选择**覆盖系统保护**并逐项确认即可。平铺需要控制所有 App 的窗口，所以只允许部分 App 时会提示权限问题，而不是只平铺部分窗口、悄悄跳过其余窗口。
 
 ### v1.3.2
 

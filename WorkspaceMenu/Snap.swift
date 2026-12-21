@@ -632,7 +632,7 @@ final class DragSnapController {
 
     private func mouseDown() {
         reset()
-        guard enabledCheck(), modes.settings.dragSnap, AXIsProcessTrusted() else { return }
+        guard enabledCheck(), modes.settings.dragSnap, Permission.trusted else { return }
         let point = NSEvent.mouseLocation
         sourceScreen = NSScreen.screens.first { SnapMath.containsPointer(point, in: $0.frame) }
         armed = true

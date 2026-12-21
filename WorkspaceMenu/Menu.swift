@@ -417,8 +417,11 @@ final class MenuController: NSObject, NSApplicationDelegate {
         model.$connection.dropFirst().sink { [weak self] _ in
             DispatchQueue.main.async { self?.syncMouseButtons() }
         }.store(in: &observers)
-        model.$axTrusted.dropFirst().sink { [weak self] _ in
-            DispatchQueue.main.async { self?.syncMouseButtons() }
+        model.$axTrusted.dropFirst().sink { [weak self] trusted in
+            DispatchQueue.main.async {
+                if trusted { PermissionGuide.shared.close() }
+                self?.syncMouseButtons()
+            }
         }.store(in: &observers)
         model.config.$config.map(\.bindings).removeDuplicates().dropFirst().sink { [weak self] _ in
             MainActor.assumeIsolated {
@@ -432,7 +435,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
 
     private func syncMouseButtons() {
         mouseButtons.sync(bindings: model.activeMouseBindings, canIntercept: ready && model.connection == .online,
-                          axTrusted: AXIsProcessTrusted())
+                          axTrusted: Permission.trusted)
         if model.mouseButtonsActive != mouseButtons.isRunning {
             model.mouseButtonsActive = mouseButtons.isRunning
         }
@@ -485,7 +488,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
     }
 
     @objc private func appDidBecomeActive() {
-        let trusted = AXIsProcessTrusted()
+        let trusted = Permission.trusted
         if model.axTrusted != trusted { model.axTrusted = trusted }
         syncMouseButtons()
     }
@@ -577,7 +580,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
     private func set(_ connection: AppModel.Connection, problem: Problem) {
         if model.connection != connection { model.connection = connection }
         if model.problem != problem { model.problem = problem }
-        let trusted = AXIsProcessTrusted()
+        let trusted = Permission.trusted
         if model.axTrusted != trusted { model.axTrusted = trusted }
     }
 
@@ -592,7 +595,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
 
     private func connect() {
         guard subscription == nil else { return }
-        if engine.mode == .integrated && !AXIsProcessTrusted() {
+        if engine.mode == .integrated && !Permission.trusted {
             // Poll the permission every 2 s, so granting it starts tiling without a relaunch.
             announceConnection = true
             didWaitForPermission = true
@@ -1129,12 +1132,12 @@ final class MenuController: NSObject, NSApplicationDelegate {
         case .createConfigFile:
             createConfigFile()
         case .openAccessibilitySettings:
-            if model.integrated && !AXIsProcessTrusted() {
-                // Register the app in the privacy pane only after the user asks.
-                let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
-                _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
-            }
+            let trusted = Permission.trusted
+            // Register the app in the privacy pane only after the user asks.
+            if model.integrated && !trusted { Permission.request() }
+            // From macOS 27.3 this opens System & App Protection Override.
             openURL("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
+            if !trusted { PermissionGuide.shared.show() }
         case .openDisplaysSettings:
             openURL("x-apple.systempreferences:com.apple.Displays-Settings.extension")
         case .launchAeroSpace:
@@ -1281,7 +1284,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
 
     private func launchAeroSpace() {
         if engine.mode == .integrated {
-            if !AXIsProcessTrusted() {
+            if !Permission.trusted {
                 perform(.openAccessibilitySettings)
             } else {
                 announceConnection = true

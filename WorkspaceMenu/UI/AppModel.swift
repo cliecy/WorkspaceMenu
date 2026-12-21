@@ -174,7 +174,7 @@ final class AppModel: ObservableObject {
     @Published var focusMode: WindowMode?
     /// Changes whenever window behaviour settings change, so views reading `modes` refresh.
     @Published var modeRevision = 0
-    @Published var axTrusted = AXIsProcessTrusted()
+    @Published var axTrusted = Permission.trusted
     /// True while the built-in CGEventTap for mouse side buttons is active.
     @Published var mouseButtonsActive = false
 

@@ -175,8 +175,8 @@ struct ShortcutsPage: View, SettingsPageInfo {
                 if model.mouseSideButtons != .off && !model.axTrusted {
                     DSBanner(
                         status: .warn,
-                        title: tr("Allow Accessibility so WorkspaceMenu can listen for mouse buttons.",
-                                  "请先授予辅助功能权限，WorkspaceMenu 才能监听鼠标按键。"),
+                        title: tr("Allow \(L.permission) so WorkspaceMenu can listen for mouse buttons.",
+                                  "请先授予\(L.permission)权限，WorkspaceMenu 才能监听鼠标按键。"),
                         primary: (L.openAccessibilitySettings, { model.perform(.openAccessibilitySettings) })
                     )
                 }
