@@ -103,8 +103,9 @@ class Release(unittest.TestCase):
     def test_next_version(self):
         self.assertEqual(prepare_release.next_version("1.3.2", "patch"), "1.3.3")
         self.assertEqual(prepare_release.next_version("1.3.2", "minor"), "1.4.0")
+        self.assertEqual(prepare_release.next_version("1.3.2", "major"), "2.0.0")
         with self.assertRaises(SystemExit):
-            prepare_release.next_version("1.3.2", "major")
+            prepare_release.next_version("1.3.2", "huge")
 
     def test_prepare_moves_entries_and_bumps(self):
         self.add_entries()

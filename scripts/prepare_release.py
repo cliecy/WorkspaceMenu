@@ -3,7 +3,7 @@
 
   pending            exit 0 and print the number of Unreleased lines if there are any, else exit 1
   version            print the version in Info.plist
-  prepare --bump B   bump Info.plist (B = patch or minor), move both Unreleased sections under
+  prepare --bump B   bump Info.plist (B = patch, minor or major), move both Unreleased sections under
                      the new version, update the version in the READMEs; print the new version
   notes VERSION      print bilingual release notes built from that version's CHANGELOG sections
 
@@ -50,7 +50,9 @@ def next_version(version, bump):
         return f"{major}.{minor}.{patch + 1}"
     if bump == "minor":
         return f"{major}.{minor + 1}.0"
-    raise SystemExit("Only patch and minor releases are automatic. A major release is the owner's call.")
+    if bump == "major":
+        return f"{major + 1}.0.0"
+    raise SystemExit(f"Unknown bump {bump!r}: use patch, minor or major.")
 
 
 def section(changelog, head):
@@ -167,7 +169,7 @@ def main(argv=None):
     sub.add_parser("pending")
     sub.add_parser("version")
     pp = sub.add_parser("prepare")
-    pp.add_argument("--bump", choices=["patch", "minor"], default="patch")
+    pp.add_argument("--bump", choices=["patch", "minor", "major"], default="patch")
     pn = sub.add_parser("notes")
     pn.add_argument("version")
     args = p.parse_args(argv)

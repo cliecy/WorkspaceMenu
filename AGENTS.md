@@ -101,7 +101,7 @@ The menu bar is for what the owner uses every day and what they need to see at a
 ### Version and semver
 
 - The version lives in [WorkspaceMenu/Info.plist](WorkspaceMenu/Info.plist). Bump `CFBundleShortVersionString` (for example `1.2.0` → `1.2.1`) and increment `CFBundleVersion` by one.
-- Upstream syncs and bug fixes get a patch release. New user-facing features get a minor release. Breaking changes to config, CLI or defaults need the owner's decision.
+- The maintainers' scheduled Claude Code task picks the version, and a release goes out once its release PR is merged. Upstream syncs, bug fixes and small improvements get a patch release. New user-facing features get a minor release. Breaking changes to config, CLI or defaults get a major release, and their CHANGELOG lines say what users must change.
 - Also update the version shown in `README.md`, `README.zh-CN.md`, `CONTRIBUTING.md` ("Build X locally") and `integrations/README.md`. Find them with `git grep -n "<old version>" -- ':!CHANGELOG.md' ':!Vendor'`. Leave the fixed version numbers in `tests/UpdateTests.swift` alone.
 
 ### When to release
@@ -112,7 +112,7 @@ Release a small version as soon as merged changes are worth one, such as an upst
 
 Releases are "bump" style: merging the release PR publishes the release.
 
-1. Open a release PR from `claude/release-X.Y.Z`: `python3 scripts/prepare_release.py prepare --bump patch` (or `minor`) bumps the version, moves both `Unreleased` sections under the new version and updates the README versions. Merge it once CI and Merge checks are green. The maintainers' scheduled Claude Code task (see "Scheduled maintainer" below) does this step.
+1. Open a release PR from `claude/release-X.Y.Z`: `python3 scripts/prepare_release.py prepare --bump patch` (or `minor` or `major`) bumps the version, moves both `Unreleased` sections under the new version and updates the README versions. Merge it once CI and Merge checks are green. The maintainers' scheduled Claude Code task (see "Scheduled maintainer" below) does this step.
 2. When CI passes on `main` for the release commit (the last commit that changed `Info.plist`) and its version has no tag, the [Release workflow](.github/workflows/release.yml) runs on a macOS runner in the `release` environment. It downloads that CI run's `WorkspaceMenu-universal` artifact, imports the WorkspaceMenu Release Signing identity into a temporary keychain, runs `scripts/sign-package.sh release` (checks the CI checksum, signs with the pinned identity, packages a fresh ZIP and checksum), deletes the keychain, tags the release commit `vX.Y.Z`, creates the release as a draft with the signed ZIP, checksum and notes from `scripts/prepare_release.py notes`, downloads the files again and compares, publishes it, and opens the `Casks/workspacemenu.rb` PR in cliecy/homebrew-tap when `TAP_TOKEN` is set. PRs merged after the release PR wait for the next release. Never publish the raw CI ZIP.
 3. If the workflow cannot run (for example the signing secrets are missing), a maintainer with the signing identity runs `bash scripts/release.sh vX.Y.Z` on their Mac instead. It tags the release commit, drafts the release, waits for the tag's CI, signs, uploads, asks before publishing and opens the tap PR. Use `bash scripts/sign-package.sh local` only for the owner's separate local copy.
 
