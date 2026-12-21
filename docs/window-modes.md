@@ -31,7 +31,7 @@ For scripts, `list-workspaces --monitor all --empty no` lists workspaces with li
 New to WorkspaceMenu? With no existing `aerospace.toml`, a fresh install starts in **Manual**. Upgrades keep your settings. If you already have a config, WorkspaceMenu respects it and leaves the existing window behaviour unchanged.
 
 1. **Choose how windows start.** Keep **Manual** to leave windows where you put them. Choose **Change window behaviour** if you want to explore other modes.
-2. **Allow Accessibility.** Click **Open Accessibility Settings** to request access and enable WorkspaceMenu in **System Settings → Privacy & Security → Accessibility**. In Manual, granting access leaves existing windows in place.
+2. **Allow Accessibility.** Click **Open Accessibility Settings** to request access and enable WorkspaceMenu in **System Settings → Privacy & Security → Accessibility**. On macOS 27.3 and later the permission is **System & App Protection Override** and the button is **Open Privacy Settings**: click **+** below the list, drag the WorkspaceMenu icon from the small window that appears into the app picker and click **Add**, then choose **Override System Protections** and confirm each item. Tiling needs every app's windows, so **Choose Apps** is not enough. In Manual, granting access leaves existing windows in place.
 3. **Switch and come back.** Use the keys shown in setup or the trial buttons. With the starter configuration, press `⌥2` (Option + 2) from workspace 1, then `⌥1` to return. Choose **Done** when ready, or **Set up later** to resume from **Quick guide → Open setup guide**.
 
 In **Settings → Window behaviour**, choose **Manual → Arrange by layout → Auto-tile**. Layout and snap controls are always visible. Expand **Auto-tile defaults** for new workspaces’ shape and direction. Spacing is just below.
@@ -191,7 +191,7 @@ These come from how AeroSpace works and cannot be bypassed reliably:
 首次安装且没有现成的 `aerospace.toml` 时，默认使用**手动摆放**。升级用户保留原设置，已有 AeroSpace 配置的用户也沿用原有窗口行为。
 
 1. **选择起步方式**。保留**手动摆放**，窗口就留在你放的位置。想试其他模式时再点**更改窗口行为**。
-2. **允许辅助功能**。点击**打开辅助功能设置**才会请求授权。在**系统设置 → 隐私与安全性 → 辅助功能**中启用 WorkspaceMenu。手动模式下授权不会重排已有窗口。
+2. **允许辅助功能**。点击**打开辅助功能设置**才会请求授权。在**系统设置 → 隐私与安全性 → 辅助功能**中启用 WorkspaceMenu。macOS 27.3 及以后这项权限叫**系统与App保护覆盖**，按钮为**打开隐私设置**：点击列表下方的 **+**，把弹出小窗口里的 WorkspaceMenu 图标拖进打开的选取窗口并点**添加**，再选择**覆盖系统保护**并逐项确认。平铺需要控制所有 App 的窗口，只**选取App**不够。手动模式下授权不会重排已有窗口。
 3. **切过去，再切回来。** 跟着引导里显示的按键练习，也可以点试用按钮。使用初始配置时，从工作区 1 按 `⌥2`（Option + 2）切过去，按 `⌥1` 回来。做完点**完成**。选**稍后设置**后，可从**使用指南 → 打开新手引导**继续。
 
 在**设置 → 窗口行为**中，按**手动摆放 → 按布局排列 → 自动平铺**的顺序选择。默认布局和拖动吸附直接可见。展开**自动平铺默认选项**可设置新工作区的形状和方向，下方是间距设置。
