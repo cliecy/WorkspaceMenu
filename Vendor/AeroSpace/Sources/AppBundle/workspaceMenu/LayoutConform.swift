@@ -163,19 +163,22 @@ extension Workspace {
         let recency = root.windowsByRecency
         let mostRecent = mostRecentWindowRecursive
         // Keep the user's proportions at the top level when it keeps its direction and number of parts, so a
-        // widened main window stays wide as windows come and go. Only children whose windows all belong to the
-        // part they map to count: a window that arrived this pass (new, moved in, tiled again after
+        // widened main window stays wide as windows come and go. Only children whose settled windows all belong to
+        // the part they map to count: a window that arrived this pass (new, moved in, tiled again after
         // floating) has a weight AeroSpace guessed, and a child holding other windows has another part's share.
-        let settled = root.inhabitedChildren.filter { child in
-            child.allLeafWindowsRecursive.allSatisfy { !$0.lifeStatus.isInhabited || settledIds.contains($0.windowId) }
+        // A child counts when it holds windows that were tiled at the last pass. A window that arrived inside a
+        // container (AeroSpace binds new windows next to the focused one) has a weight within that container, not
+        // the child's top-level share, so it doesn't disqualify the child; a child that *is* an arrived window does.
+        func settledWindows(_ child: TreeNode) -> Set<OpaqueWindowId> {
+            Set(child.allLeafWindowsRecursive.filter { $0.lifeStatus.isInhabited && settledIds.contains($0.windowId) }.map(\.windowId))
         }
+        let settled = root.inhabitedChildren.filter { !settledWindows($0).isEmpty }
         let keptShares: [CGFloat]? = switch shape {
             case .tiles(let vertical, let parts)
                 where keepingProportions && root.layout == .tiles && root.orientation == (vertical ? .v : .h)
                 && settled.count == parts.count
                 && zip(settled, parts).allSatisfy({ child, part in
-                    Set(child.allLeafWindowsRecursive.filter { $0.lifeStatus.isInhabited }.map(\.windowId))
-                        .isSubset(of: part.shape.slotIndices.map { windows[$0].windowId })
+                    settledWindows(child).isSubset(of: part.shape.slotIndices.map { windows[$0].windowId })
                 }):
                 settled.map { $0.getWeight(root.orientation) }
             default: nil

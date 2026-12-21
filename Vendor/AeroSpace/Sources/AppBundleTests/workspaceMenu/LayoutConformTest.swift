@@ -110,6 +110,24 @@ struct LayoutConformTest {
         #expect(abs(after[0] / (after[0] + after[1]) - 1400.0 / 1920) < 0.001, "main keeps its width: \(after)")
     }
 
+    @Test func mainWidthSurvivesAWindowOpeningInsideTheStack() {
+        let ws = Workspace.get(byName: name)
+        keep(.main, ws)
+        for id in 1 ... 3 { TestWindow.new(id: OpaqueWindowId(UInt64(id)), parent: ws.rootTilingContainer) }
+        ws.conformToLayout()
+        let root = ws.rootTilingContainer
+        root.children[0].setWeight(.h, 1400)
+        root.children[1].setWeight(.h, 520)
+        ws.conformToLayout()
+        // AeroSpace binds a new window next to the focused stack window: inside the stack container.
+        let stack = root.children[1] as! TilingContainer
+        TestWindow.new(id: 4, parent: stack, adaptiveWeight: WEIGHT_AUTO)
+        ws.conformToLayout()
+        let weights = ws.rootTilingContainer.children.map { $0.getWeight(.h) }
+        #expect(abs(weights[0] / (weights[0] + weights[1]) - 1400.0 / 1920) < 0.001, "\(weights)")
+        assertEquals(workspaceMenuSlotOrder(ws.name), [1, 2, 3, 4])
+    }
+
     @Test func aWindowTiledAgainDoesNotBringAGuessedWidth() {
         let ws = Workspace.get(byName: name)
         keep(.main, ws)
