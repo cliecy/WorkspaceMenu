@@ -873,7 +873,8 @@ final class MenuController: NSObject, NSApplicationDelegate {
     private func undo(for action: ModeAction, workspace: String?, previous: WindowMode?, outcome: WindowModeController.Outcome,
                       window: FocusedWindowInfo?) -> (() -> Void)? {
         switch action {
-        case .setMode, .cycleMode, .toggleAutomaticOnDemand:
+        case .setMode, .cycleMode, .toggleAutomaticOnDemand, .keepLayout:
+            // With the unified mode, restoring the previous mode also restores Keep layout (followVersion2Mode).
             guard let workspace else { return nil }
             return { [weak self] in self?.model.setOverrideLive(previous, workspace) }
         case .applyLayout, .nextLayout, .previousLayout, .moveSlot, .flipOrientation:
@@ -894,7 +895,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
                     self.silently(.toggleFloating, workspace: nil)
                 }
             }
-        case .undoLayout:
+        case .undoLayout, .promote:
             return nil
         }
     }

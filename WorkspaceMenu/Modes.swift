@@ -612,6 +612,10 @@ enum ModeAction: Equatable, Sendable {
     case nextLayout, previousLayout, toggleFloating, undoLayout
     case applyLayout(String?) // nil applies the workspace's preferred layout
     case moveSlot(SnapMath.Direction)
+    /// Unified window mode: Keep layout on, off, or toggled (nil).
+    case keepLayout(Bool?)
+    /// Unified window mode: the focused window takes the main slot of a kept layout.
+    case promote
     /// Auto-tile: flips the workspace's root between side by side and stacked, keeping tiles or focus. The
     /// engine treats the result like `layout horizontal vertical` (⌥\\): a chosen orientation that 'auto'
     /// never turns back when the workspace moves to a monitor of the other shape.
@@ -635,6 +639,8 @@ enum ModeAction: Equatable, Sendable {
         case .applyLayout(let id): return id ?? "apply"
         case .moveSlot(let direction): return "move-\(direction.rawValue)"
         case .flipOrientation: return "flip"
+        case .keepLayout(let on): return on.map { $0 ? "keep-layout-on" : "keep-layout-off" } ?? "keep-layout"
+        case .promote: return "promote"
         }
     }
 
@@ -656,6 +662,10 @@ enum ModeAction: Equatable, Sendable {
         case .moveSlot(.up): return tr("Move to upper slot", "移到上方槽位")
         case .moveSlot(.down): return tr("Move to lower slot", "移到下方槽位")
         case .flipOrientation: return tr("Side by side ⇄ stacked", "左右排 ⇄ 上下排")
+        case .keepLayout(true): return tr("Keep layout", "保持布局")
+        case .keepLayout(false): return tr("Stop keeping the layout", "不再保持布局")
+        case .keepLayout(nil): return tr("Keep layout on or off", "开关保持布局")
+        case .promote: return tr("Make the focused window main", "把当前窗口设为主窗口")
         }
     }
 
@@ -674,6 +684,8 @@ enum ModeAction: Equatable, Sendable {
         case .moveSlot(.up): return "arrow.up"
         case .moveSlot(.down): return "arrow.down"
         case .flipOrientation: return "arrow.left.arrow.right"
+        case .keepLayout: return "lock"
+        case .promote: return "arrow.up.left"
         }
     }
 
@@ -683,6 +695,10 @@ enum ModeAction: Equatable, Sendable {
         case ("window-mode", "toggle"): return .toggleAutomaticOnDemand
         case ("window-mode", "cycle"): return .cycleMode
         case ("window-mode", "toggle-floating"): return .toggleFloating
+        case ("window-mode", "keep-layout"), ("window-mode", "keep-layout-toggle"): return .keepLayout(nil)
+        case ("window-mode", "keep-layout-on"): return .keepLayout(true)
+        case ("window-mode", "keep-layout-off"): return .keepLayout(false)
+        case ("arrange", "promote"): return .promote
         case ("window-mode", let raw): return WindowMode(rawValue: raw).map(ModeAction.setMode)
         case ("arrange", "next"): return .nextLayout
         case ("arrange", "prev"), ("arrange", "previous"): return .previousLayout
@@ -777,6 +793,10 @@ protocol WindowEngine: AnyObject {
     func focusedWindowState() async -> FocusedWindowInfo
     /// Runs body in one engine session. Returns nil while the engine is paused.
     func session(hotkey: Bool, _ body: @MainActor () async -> (ok: Bool, message: String)) async -> (ok: Bool, message: String)?
+    /// Unified window mode: the layout each tiling workspace keeps.
+    func installKeptLayouts(default layout: KeptLayout, workspaces: [String: KeptLayout])
+    /// Unified window mode: the focused window takes the main slot. False when it can't.
+    func promoteFocusedWindow() -> Bool
 }
 
 // MARK: - Controller
@@ -844,6 +864,11 @@ final class WindowModeController {
     }
 
     // MARK: Settings
+
+    /// Changes the settings in place without saving or installing them; for the unified mode (UnifiedHost.swift).
+    func editSettings(_ change: (inout WindowModeSettings) -> Void) { change(&settings) }
+
+    func saveSettings() { settings.save(defaults) }
 
     /// Installs settings written outside the controller, such as first-launch settings, and saves them.
     func replaceSettings(_ new: WindowModeSettings) {
@@ -973,7 +998,9 @@ final class WindowModeController {
     }
 
     func scheduleAutoSnap(workspace: String, delay: TimeInterval = 0.15) {
-        guard settings.mode(for: workspace) == .onDemand, settings.autoSnap(for: workspace), !suppressAutoSnap() else { return }
+        // Unified window mode: Keep layout replaces auto-snap (decision D3).
+        guard !settings.isUnified, settings.mode(for: workspace) == .onDemand, settings.autoSnap(for: workspace),
+              !suppressAutoSnap() else { return }
         autoSnapWork[workspace]?.cancel()
         let work = DispatchWorkItem { [weak self] in
             Task { @MainActor [weak self] in
@@ -1002,11 +1029,12 @@ final class WindowModeController {
 
     /// Installs the current table in the engine. Call before the engine starts.
     func installModes() {
+        if settings.isUnified { return installUnified() }
         engine?.install(default: settings.defaultMode, workspaces: settings.overrides,
                         tiling: settings.workspaces.compactMapValues(\.tiling))
     }
 
-    private func commit() {
+    func commit() {
         settings.save(defaults)
         installModes()
         changed()
@@ -1014,7 +1042,7 @@ final class WindowModeController {
     }
 
     /// Applies an installed table at once with one layout pass, instead of at the next window event.
-    private func relayout() {
+    func relayout() {
         guard let engine else { return }
         Task { @MainActor in _ = await engine.session(hotkey: false) { (true, "") } }
     }
@@ -1081,7 +1109,7 @@ final class WindowModeController {
     }
 
     /// Reads the workspace from the engine and remembers its display for `preferredLayout` callers without bounds.
-    private func readWorkspace(_ workspace: String) async -> EngineWorkspace? {
+    func readWorkspace(_ workspace: String) async -> EngineWorkspace? {
         let state = await engine?.workspace(workspace)
         if let state { knownBounds[workspace] = state.bounds }
         return state
@@ -1269,8 +1297,13 @@ final class WindowModeController {
     private var waiters: [CheckedContinuation<Void, Never>] = []
 
     private func perform(_ action: ModeAction, workspace: String) async -> Outcome {
-        let mode = settings.mode(for: workspace)
+        if settings.isUnified, let outcome = await performUnified(action, workspace: workspace) { return outcome }
+        // Unified window mode: a workspace that doesn't keep its layout is arranged once, like Arrange by layout.
+        let mode = settings.isUnified ? WindowMode.onDemand : settings.mode(for: workspace)
         switch action {
+        case .keepLayout, .promote:
+            // Only with the unified window mode, which handled them above.
+            return Outcome(ok: false, message: tr("Not available", "不可用"), symbol: "lock")
         case .setMode(let target):
             return switchMode(to: target, workspace: workspace)
         case .cycleMode:

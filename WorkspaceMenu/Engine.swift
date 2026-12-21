@@ -141,6 +141,9 @@ final class EngineSession {
             workspaceMenuOnDemandWindowAdded = { [weak modes] workspace in
                 modes?.scheduleAutoSnap(workspace: workspace)
             }
+            workspaceMenuTilingLayoutChosen = { [weak modes] workspace, layout in
+                modes?.engineChose(EmbeddedWindowEngine.convert(layout), for: workspace)
+            }
             workspaceMenuWorkspaceShapeChanged = { [weak modes] workspace in
                 modes?.displayShapeChanged(workspace)
             }
@@ -194,6 +197,7 @@ final class EngineSession {
             workspaceMenuHandlingClick = nil
             workspaceMenuActionHandler = nil
             workspaceMenuOnDemandWindowAdded = nil
+            workspaceMenuTilingLayoutChosen = nil
             workspaceMenuOnReady = nil
             workspaceMenuBindingsWillChange = nil
             HotkeyCenter.shared.stop()
