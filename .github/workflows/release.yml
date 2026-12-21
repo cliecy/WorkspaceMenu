@@ -26,10 +26,62 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
+  # Cheap check on Linux; the macOS runner and the signing secrets are used only when there is a release.
+  check:
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+    outputs:
+      release: ${{ steps.find.outputs.release }}
+      sha: ${{ steps.find.outputs.sha }}
+      version: ${{ steps.find.outputs.version }}
+      tag: ${{ steps.find.outputs.tag }}
+      run: ${{ steps.find.outputs.run }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Find the release commit
+        id: find
+        run: |
+          set -euo pipefail
+          # The last commit that changed Info.plist. Any passing CI run on main checks it, so a release
+          # that failed before (or was merged while this workflow was broken) goes out with the next one.
+          sha=$(git log -1 --format=%H origin/main -- WorkspaceMenu/Info.plist)
+          git checkout --quiet "$sha"
+          version=$(python3 -B scripts/prepare_release.py version)
+          tag="v$version"
+          if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
+            echo "$tag already exists. Nothing to release."
+            exit 0
+          fi
+          python3 -B scripts/prepare_release.py notes "$version" >/dev/null
+          run=$(gh run list -R "$REPO" --workflow ci.yml --commit "$sha" --event push --status success \
+                  --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+          [ -n "$run" ] || { echo "::error::No passing CI run for $sha"; exit 1; }
+          {
+            echo "release=true"
+            echo "sha=$sha"
+            echo "version=$version"
+            echo "tag=$tag"
+            echo "run=$run"
+          } >> "$GITHUB_OUTPUT"
+          echo "Releasing $tag from $sha (CI run $run)"
+
+  release:
+    needs: check
+    if: needs.check.outputs.release == 'true'
     runs-on: macos-26
     timeout-minutes: 30
     environment: release
@@ -45,43 +97,23 @@ jobs:
           ref: main
           fetch-depth: 0
 
-      - name: Find the release commit
-        id: find
+      - name: Check out the release commit
+        env:
+          SHA: ${{ needs.check.outputs.sha }}
+          VERSION: ${{ needs.check.outputs.version }}
         run: |
           set -euo pipefail
-          sha=$(git log -1 --format=%H origin/main -- WorkspaceMenu/Info.plist)
-          # Any passing CI run on main checks this, so a release that failed before (or was merged
-          # while this workflow was broken) is published by the next CI run on main.
-          git checkout --quiet "$sha"
+          git checkout --quiet "$SHA"
           # Sign with the scripts from main: fixes to signing then apply to releases already merged.
           git checkout --quiet origin/main -- scripts/sign-package.sh scripts/package.sh
-          version=$(plutil -extract CFBundleShortVersionString raw WorkspaceMenu/Info.plist)
-          tag="v$version"
-          if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
-            echo "$tag already exists. Nothing to release."
-            exit 0
-          fi
-          python3 -B scripts/prepare_release.py notes "$version" > "$RUNNER_TEMP/notes.md"
-          run=$(gh run list -R "$REPO" --workflow ci.yml --commit "$sha" --event push --status success \
-                  --limit 1 --json databaseId --jq '.[0].databaseId // empty')
-          [ -n "$run" ] || { echo "::error::No passing CI run for $sha"; exit 1; }
-          {
-            echo "release=true"
-            echo "sha=$sha"
-            echo "version=$version"
-            echo "tag=$tag"
-            echo "run=$run"
-          } >> "$GITHUB_OUTPUT"
-          echo "Releasing $tag from $sha (CI run $run)"
+          python3 -B scripts/prepare_release.py notes "$VERSION" > "$RUNNER_TEMP/notes.md"
 
       - name: Download the CI build
-        if: steps.find.outputs.release == 'true'
         env:
-          RUN: ${{ steps.find.outputs.run }}
+          RUN: ${{ needs.check.outputs.run }}
         run: gh run download "$RUN" -R "$REPO" -n WorkspaceMenu-universal -D build/ci
 
       - name: Import the signing identity into a temporary keychain
-        if: steps.find.outputs.release == 'true'
         env:
           P12: ${{ secrets.RELEASE_P12_BASE64 }}
           P12_PASSWORD: ${{ secrets.RELEASE_P12_PASSWORD }}
@@ -112,7 +144,6 @@ jobs:
           security find-identity -v -p codesigning "$keychain" || true
 
       - name: Sign (scripts/sign-package.sh release)
-        if: steps.find.outputs.release == 'true'
         run: bash scripts/sign-package.sh release
 
       - name: Remove the temporary keychain
@@ -120,11 +151,10 @@ jobs:
         run: security delete-keychain "$SIGNING_KEYCHAIN" || true
 
       - name: Tag, upload and publish
-        if: steps.find.outputs.release == 'true'
         env:
-          SHA: ${{ steps.find.outputs.sha }}
-          VERSION: ${{ steps.find.outputs.version }}
-          TAG: ${{ steps.find.outputs.tag }}
+          SHA: ${{ needs.check.outputs.sha }}
+          VERSION: ${{ needs.check.outputs.version }}
+          TAG: ${{ needs.check.outputs.tag }}
         run: |
           set -euo pipefail
           zip="WorkspaceMenu-$VERSION-macOS-universal.zip"
@@ -143,11 +173,10 @@ jobs:
           echo "Published https://github.com/$REPO/releases/tag/$TAG"
 
       - name: Open the Homebrew tap PR
-        if: steps.find.outputs.release == 'true'
         env:
           TAP_TOKEN: ${{ secrets.TAP_TOKEN }}
-          VERSION: ${{ steps.find.outputs.version }}
-          TAG: ${{ steps.find.outputs.tag }}
+          VERSION: ${{ needs.check.outputs.version }}
+          TAG: ${{ needs.check.outputs.tag }}
         run: |
           set -euo pipefail
           if [ -z "$TAP_TOKEN" ]; then

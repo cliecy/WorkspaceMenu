@@ -1,13 +1,66 @@
 name: CI
 
-on: [push, pull_request]
+# One run per change: pushes to main and release tags, and pull requests (not every branch push too).
+# A pull request that only touches files the app build cannot see (docs, the review and release
+# automation other than this file) runs the Python tests on Linux in a minute or two. Everything else,
+# and every push to main, builds and packages the app on macOS, because releases sign that build.
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
 
 permissions:
   contents: read
 
+concurrency:
+  # A new push to a pull request replaces its older run. Every push to main and every tag gets its own
+  # group, so no run there is cancelled or skipped (a release needs CI on its own commit).
+  group: ${{ github.event_name == 'pull_request' && format('ci-pr-{0}', github.event.pull_request.number) || format('ci-{0}', github.run_id) }}
+  cancel-in-progress: true
+
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      build: ${{ steps.files.outputs.build }}
+    steps:
+      - name: Does this change need the app build?
+        id: files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          if [ -z "$PR" ]; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          files=$(gh api "repos/$REPO/pulls/$PR/files?per_page=100" --paginate --jq '.[].filename')
+          build=false
+          while IFS= read -r f; do
+            case "$f" in
+              .github/workflows/ci.yml) build=true ;;
+              .github/*|docs/*|*.md|LICENSE) ;;
+              scripts/release.sh|scripts/sign-package.sh|scripts/pr_gate.py|scripts/pr_report.py|scripts/prepare_release.py) ;;
+              tests/test_*.py) ;;
+              *) build=true ;;
+            esac
+          done <<<"$files"
+          # GitHub lists at most 3000 files; treat a huge PR as needing the build.
+          [ "$(grep -c . <<<"$files")" -lt 3000 ] || build=true
+          echo "Files: $(grep -c . <<<"$files"), build: $build"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+
+  # The required check. It always reports, on macOS with the full build or on Linux with the quick path.
   test-and-package:
-    runs-on: macos-26
+    needs: changes
+    runs-on: ${{ needs.changes.outputs.build == 'true' && 'macos-26' || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -15,23 +68,31 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.12'
+      - name: Quick path (no app files changed)
+        if: needs.changes.outputs.build != 'true'
+        run: python3 -B -m unittest discover -s tests -v
       - name: Install the Swift toolchain from .swift-version
+        if: needs.changes.outputs.build == 'true'
         run: |
           HOMEBREW_DISABLE_LOAD_FORMULA=1 brew update
           brew install swiftly
           swiftly init --skip-install --assume-yes --no-modify-profile
           swiftly install --assume-yes
       - name: Test
+        if: needs.changes.outputs.build == 'true'
         run: |
-          export SWIFT_EXECUTABLE="$(swiftly use --print-location)/usr/bin/swift"
+          toolchain="$(swiftly use --print-location)"
+          export SWIFT_EXECUTABLE="$toolchain/usr/bin/swift"
           make test
       - name: Package universal app
+        if: needs.changes.outputs.build == 'true'
         run: |
           toolchain="$(swiftly use --print-location)"
           export SWIFT_EXECUTABLE="$toolchain/usr/bin/swift"
           "$SWIFT_EXECUTABLE" --version
           make package
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: needs.changes.outputs.build == 'true'
         with:
           name: WorkspaceMenu-universal
           path: |
