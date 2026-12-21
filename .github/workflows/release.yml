@@ -9,7 +9,8 @@ name: Release
 #   RELEASE_P12_BASE64   the WorkspaceMenu Release Signing identity (.p12), base64-encoded
 #   RELEASE_P12_PASSWORD its export password
 #   TAP_TOKEN            optional: fine-grained token for cliecy/homebrew-tap (contents and pull requests)
-# Run it by hand (Actions → Release → Run workflow) for a release commit whose CI already passed.
+# Every passing CI run on main also publishes an earlier release commit that has no tag yet.
+# Run it by hand (Actions → Release → Run workflow) to retry without waiting for the next push.
 
 on:
   workflow_run:
@@ -49,10 +50,8 @@ jobs:
         run: |
           set -euo pipefail
           sha=$(git log -1 --format=%H origin/main -- WorkspaceMenu/Info.plist)
-          if [ "${{ github.event_name }}" = workflow_run ] && [ "$sha" != "${{ github.event.workflow_run.head_sha }}" ]; then
-            echo "CI passed on a commit that is not the latest release commit. Nothing to release."
-            exit 0
-          fi
+          # Any passing CI run on main checks this, so a release that failed before (or was merged
+          # while this workflow was broken) is published by the next CI run on main.
           git checkout --quiet "$sha"
           # Sign with the scripts from main: fixes to signing then apply to releases already merged.
           git checkout --quiet origin/main -- scripts/sign-package.sh scripts/package.sh
