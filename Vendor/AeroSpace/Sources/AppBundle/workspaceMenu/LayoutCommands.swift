@@ -17,6 +17,8 @@ import Common
 /// Called when the set of windows in a workspace changed (opened, closed, moved in or out). Installed by the host.
 @MainActor public var workspaceMenuWorkspaceWindowsChanged: (@MainActor (_ workspace: String) -> Void)? = nil
 @MainActor private var workspaceWindowSets: [String: Set<OpaqueWindowId>] = [:]
+/// The first pass only records what each workspace holds; after it every change is reported.
+@MainActor private var workspaceWindowSetsSeeded = false
 
 extension Workspace {
     /// The recipe this workspace keeps, when it is a tiling workspace that keeps one.
@@ -87,7 +89,9 @@ extension Workspace {
 
 /// Puts the focused window in the main slot (slot 0) of its workspace's layout. The next layout pass moves it.
 @MainActor public func workspaceMenuPromoteFocusedWindow() -> Bool {
-    guard let window = globalFocus.windowOrNil, let workspace = window.nodeWorkspace, workspace.keptRecipe != nil,
+    // A floating window keeps its slot id but has no tile to move until it tiles again.
+    guard let window = globalFocus.windowOrNil, window.parent is TilingContainer,
+          let workspace = window.nodeWorkspace, workspace.keptRecipe != nil,
           var order = slotOrders[workspace.name], let index = order.firstIndex(of: window.windowId), index != 0
     else { return false }
     order.remove(at: index)
@@ -113,20 +117,27 @@ extension Workspace {
     slotOrders[workspace.name] = bySlot.compactMap { $0 }
 }
 
-/// Reports workspaces whose windows changed since the last layout pass. The first sighting only records them.
+/// Reports workspaces whose windows changed since the last layout pass: windows opened, closed, moved in or out,
+/// including a workspace created for a window moved there and one collected after losing its last window. The
+/// very first pass only records what each workspace holds.
 @MainActor func noteWorkspaceWindowSets() {
     var seen: Set<String> = []
     for workspace in Workspace.all {
         seen.insert(workspace.name)
         let ids = Set(workspace.allLeafWindowsRecursive.filter { $0.lifeStatus.isInhabited }.map(\.windowId))
-        let before = workspaceWindowSets.updateValue(ids, forKey: workspace.name)
-        if let before, before != ids { workspaceMenuWorkspaceWindowsChanged?(workspace.name) }
+        let before = workspaceWindowSets.updateValue(ids, forKey: workspace.name) ?? []
+        if workspaceWindowSetsSeeded, before != ids { workspaceMenuWorkspaceWindowsChanged?(workspace.name) }
     }
-    for name in workspaceWindowSets.keys where !seen.contains(name) { workspaceWindowSets.removeValue(forKey: name) }
+    for (name, before) in workspaceWindowSets where !seen.contains(name) {
+        workspaceWindowSets.removeValue(forKey: name)
+        if workspaceWindowSetsSeeded, !before.isEmpty { workspaceMenuWorkspaceWindowsChanged?(name) }
+    }
+    workspaceWindowSetsSeeded = true
 }
 
 @MainActor func resetWorkspaceWindowSetsForTests() {
     workspaceWindowSets = [:]
+    workspaceWindowSetsSeeded = false
     workspaceMenuTilingLayoutChosen = nil
     workspaceMenuWorkspaceWindowsChanged = nil
 }

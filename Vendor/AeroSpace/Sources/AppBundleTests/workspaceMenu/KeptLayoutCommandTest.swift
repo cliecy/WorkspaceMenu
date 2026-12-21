@@ -165,13 +165,48 @@ struct KeptLayoutCommandTest {
         assertEquals(ws.rootTilingContainer.layoutDescription, .h_tiles([.window(2), .v_tiles([.window(1), .window(3)])]))
     }
 
+    @Test func moveAtTheEdgeReachesTheBoundaryHandling() async {
+        let ws = mainAndStack(focused: 2) // 2 is in the stack, nested in a vertical container
+        let tree = ws.rootTilingContainer.layoutDescription
+        assertTrue(!ok(await run("move --boundaries-action fail right")))
+        assertEquals(ws.rootTilingContainer.layoutDescription, tree)
+        assertTrue(ok(await run("move --boundaries-action stop right")))
+        assertTrue(ok(await run("move right"))) // The default would create an implicit container: the layout stops
+        ws.conformToLayout()
+        assertEquals(ws.rootTilingContainer.layoutDescription, tree)
+        assertEquals(workspaceMenuSlotOrder(ws.name), [1, 2, 3])
+        assertTrue(!ok(await run("move --boundaries-action fail up"))) // Top of the stack: nothing above
+    }
+
+    @Test func promoteIgnoresAFloatingWindow() {
+        let ws = mainAndStack(focused: 3)
+        let third = ws.rootTilingContainer.allLeafWindowsRecursive.first { $0.windowId == 3 }!
+        third.bindAsFloatingWindow(to: ws)
+        assertTrue(third.focusWindow())
+        #expect(!workspaceMenuPromoteFocusedWindow(), "A floating window has no tile to move")
+    }
+
+    @Test func workspacesThatAppearOrGoAwayAreReported() {
+        var changed: [String] = []
+        workspaceMenuWorkspaceWindowsChanged = { changed.append($0) }
+        conformWorkspaceLayouts() // Seeds
+        let fresh = Workspace.get(byName: "fresh")
+        let window = TestWindow.new(id: 7, parent: fresh.rootTilingContainer)
+        conformWorkspaceLayouts()
+        assertEquals(changed, ["fresh"])
+        window.unbindFromParent()
+        Workspace.garbageCollectUnusedWorkspaces()
+        conformWorkspaceLayouts()
+        assertEquals(changed, ["fresh", "fresh"])
+    }
+
     @Test func windowChangesAreReported() {
         let ws = Workspace.get(byName: name)
         var changed: [String] = []
         workspaceMenuWorkspaceWindowsChanged = { changed.append($0) }
         TestWindow.new(id: 1, parent: ws.rootTilingContainer)
         conformWorkspaceLayouts()
-        assertEquals(changed, []) // First sighting
+        assertEquals(changed, []) // The very first pass only records
         let second = TestWindow.new(id: 2, parent: ws.floatingWindowsContainer)
         conformWorkspaceLayouts()
         assertEquals(changed, [ws.name])

@@ -35,7 +35,7 @@ make test                      # scripts/test.sh
 5. Python tests. `python3 -B -m unittest discover -s tests` covers the cheatsheet, examples and position script.
 6. Karabiner lint of `examples/karabiner/workspace.json`, if `karabiner_cli` is installed.
 
-Every PR needs both `bash scripts/build.sh native` and `make test` to pass locally. Changes under `Vendor/AeroSpace` especially need both, because the host tests don't compile the engine. CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs `make test` and `make package` on every push and pull request.
+Every PR needs both `bash scripts/build.sh native` and `make test` to pass locally. Changes under `Vendor/AeroSpace` especially need both, because the host tests don't compile the engine. CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs `make test` and `make package` on macOS for every push to `main`, every `v*` tag and every pull request, once per change (branch pushes alone do not run it, and a new push to a pull request cancels its older run). A pull request that only changes docs, Markdown, `.github/` (except `ci.yml`) or the review and release scripts runs the Python tests on Linux instead; its `test-and-package` check still reports.
 
 ## Upstream sync (nikitabobko/AeroSpace)
 
@@ -159,4 +159,11 @@ The [PR checks workflow](.github/workflows/pr-review.yml) runs `scripts/pr_gate.
 
 ### Scheduled maintainer
 
-A Claude Code scheduled task owned by the owner runs every few hours in a fresh cloud session. Its stored prompt is the authority for what it may do; this section only describes it. Each run it reviews each open PR once per head commit (one PR review whose body contains `<!-- claude-review sha=<head sha> -->`), squash-merges the maintainers' PRs and release PRs when CI, Merge checks and its own review are clean, replies to issues where AGENTS.md says a reply is due, opens and merges release PRs (step 1 above), which publishes the release through step 2, and reports when a release did not publish, and ends with a summary for the owner. It never merges external PRs, never signs or publishes, and leaves anything this file says to ask the owner about to the owner.
+A Claude Code scheduled task owned by the owner runs every hour in a maintainer's Claude Code session that has GitHub access to this repository. Its stored prompt is the authority for what it may do; this section only describes it. Each run it reviews each open PR once per head commit (one COMMENT review whose body starts with `<!-- claude-review sha=<head sha> -->`), squash-merges the maintainers' PRs and release PRs when CI, Merge checks and its own review are clean, replies to issues where AGENTS.md says a reply is due, opens and merges release PRs (step 1 above), which publishes the release through step 2, follows up on a release that did not publish, merges the Homebrew tap PR, and ends with a summary for the maintainers. It never merges external PRs, never signs, and leaves anything this file says to ask the owner about to the maintainers.
+
+Its code review result is shown with two labels, separate from the Merge checks labels:
+
+- `claude-changes-requested`: the code review found problems to fix in this commit.
+- `claude-needs-owner`: the code review leaves a decision to the maintainers.
+
+A review of a newer commit that finds nothing removes both. The task does not merge a PR that has either label. `ready-to-merge` and the other Merge checks labels only report the rules in `scripts/pr_gate.py` (protected files, CHANGELOG, UPSTREAM.md, READMEs); a PR can be `ready-to-merge` and still carry `claude-changes-requested`, and then it is not ready.
