@@ -100,6 +100,11 @@ jobs:
           while IFS= read -r line; do line="${line#"${line%%[! ]*}"}"; existing+=("${line//\"/}"); done < <(security list-keychains -d user)
           security list-keychains -d user -s "$keychain" "${existing[@]}"
           echo "SIGNING_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
+          # What was imported (public information only): names and fingerprints, no key material.
+          echo "Certificates in the temporary keychain:"
+          security find-certificate -a -Z "$keychain" | grep -E '^SHA-256 hash:|"labl"|"alis"' || true
+          echo "Code signing identities:"
+          security find-identity -p codesigning "$keychain" || true
 
       - name: Sign (scripts/sign-package.sh release)
         if: steps.find.outputs.release == 'true'

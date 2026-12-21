@@ -12,7 +12,7 @@ keychain="${SIGNING_KEYCHAIN:-$HOME/Library/Keychains/login.keychain-db}"
 hashes=$(security find-certificate -a -Z -c "$name" "$keychain")
 identity=$(awk '/^SHA-1 hash:/ {print $3}' <<<"$hashes")
 fingerprint=$(awk '/^SHA-256 hash:/ {print $3}' <<<"$hashes")
-[[ $identity =~ ^[A-F0-9]{40}$ ]] || { echo "Expected one $name identity" >&2; exit 1; }
+[[ $identity =~ ^[A-F0-9]{40}$ ]] || { echo "Expected one $name identity in $keychain, found $(grep -c . <<<"$identity")" >&2; exit 1; }
 release=9C1AFBA6BB396645AD2CF73EE671CE410F6FA631BF14D8D0AC5ECF6F55F0597C
 if [[ $1 == release && $fingerprint != "$release" ]]; then
     echo "Restore the original release identity before signing." >&2
