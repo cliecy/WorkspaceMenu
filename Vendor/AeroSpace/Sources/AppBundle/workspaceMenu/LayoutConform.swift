@@ -28,6 +28,9 @@ public enum WorkspaceMenuTilingLayout: Equatable, Sendable {
 /// The recipe and display shape each workspace was last brought into. A different one is a new layout: its own
 /// proportions replace the old tree's, even where the old tree happens to have the same structure.
 @MainActor private var conformedRecipes: [String: ConformedRecipe] = [:]
+/// The windows each shaped workspace tiled after its last pass. A window missing from it arrived since (opened,
+/// moved in, or tiled again after floating), so its weight is AeroSpace's guess, not the user's.
+@MainActor private var conformedWindows: [String: Set<OpaqueWindowId>] = [:]
 
 private struct ConformedRecipe: Equatable {
     let recipe: LayoutRecipe
@@ -57,6 +60,14 @@ private struct ConformedRecipe: Equatable {
     workspaceTilingLayoutTable = [:]
     slotOrders = [:]
     conformedRecipes = [:]
+    conformedWindows = [:]
+}
+
+/// Forgets everything kept for a workspace, as when it stops keeping a layout or no longer exists.
+@MainActor private func forgetConformState(_ name: String) {
+    slotOrders.removeValue(forKey: name)
+    conformedRecipes.removeValue(forKey: name)
+    conformedWindows.removeValue(forKey: name)
 }
 
 /// The slot order of a workspace, for the host and for tests.
@@ -67,14 +78,18 @@ private struct ConformedRecipe: Equatable {
 /// Keeps every shaped tiling workspace in its layout's shape. Runs in each layout pass, after the window modes
 /// are enforced and before any frame is applied.
 @MainActor func conformWorkspaceLayouts() {
+    let names = Set(Workspace.all.map(\.name))
+    // A workspace that was garbage-collected and later recreated under the same name starts afresh.
+    for name in Set(slotOrders.keys).union(conformedRecipes.keys).union(conformedWindows.keys) where !names.contains(name) {
+        forgetConformState(name)
+    }
     for workspace in Workspace.all { workspace.conformToLayout() }
 }
 
 extension Workspace {
     @MainActor func conformToLayout() {
         guard !floatsByMode, case .shaped(let recipe) = tilingLayout(of: name) else {
-            slotOrders.removeValue(forKey: name)
-            conformedRecipes.removeValue(forKey: name)
+            forgetConformState(name)
             return
         }
         // Closing a window leaves empty or one-child containers until the next normalization. Do it now, so the
@@ -88,6 +103,8 @@ extension Workspace {
         let known = Set(order)
         order += live.map(\.windowId).filter { !known.contains($0) } // New windows join at the end
         slotOrders[name] = order
+        let settledIds = conformedWindows[name] ?? []
+        conformedWindows[name] = Set(live.map(\.windowId))
 
         let byId = Dictionary(live.map { ($0.windowId, $0) }, uniquingKeysWith: { first, _ in first })
         let windows = order.compactMap { byId[$0] }
@@ -95,8 +112,11 @@ extension Workspace {
         let applied = ConformedRecipe(recipe: recipe, portrait: isPortrait)
         let sameLayout = conformedRecipes[name] == applied
         conformedRecipes[name] = applied
-        if sameLayout && root.matches(shape, windows) { return }
-        rebuild(root, shape, windows, keepingProportions: sameLayout, known: known)
+        // A window that arrived since the last pass carries a weight AeroSpace guessed, even where the structure
+        // already matches; rebuilding gives it its slot's share.
+        let arrived = windows.contains { !settledIds.contains($0.windowId) }
+        if sameLayout && !arrived && root.matches(shape, windows) { return }
+        rebuild(root, shape, windows, keepingProportions: sameLayout, settled: settledIds)
     }
 
     @MainActor private var isPortrait: Bool { nodeMonitorInfo?.autoRootOrientation == .v }
@@ -127,16 +147,24 @@ extension Workspace {
     /// Rebuilds the tiling tree in the given shape. Windows that are not alive (closed, on another macOS Space)
     /// stay in the root so they can come back; they take no space. Focus history is kept.
     @MainActor private func rebuild(_ root: TilingContainer, _ shape: LayoutShape, _ windows: [Window],
-                                    keepingProportions: Bool, known: Set<OpaqueWindowId>) {
+                                    keepingProportions: Bool, settled settledIds: Set<OpaqueWindowId>) {
         let recency = root.windowsByRecency
         let mostRecent = mostRecentWindowRecursive
         // Keep the user's proportions at the top level when it keeps its direction and number of parts, so a
-        // widened main window stays wide as windows come and go. Windows that just arrived don't count: AeroSpace
-        // bound them wherever, and they are about to move.
-        let settled = root.inhabitedChildren.filter { !(($0 as? Window).map { !known.contains($0.windowId) } ?? false) }
+        // widened main window stays wide as windows come and go. Only children whose windows all belong to the
+        // part they map to count: a window that arrived this pass (new, moved in, tiled again after
+        // floating) has a weight AeroSpace guessed, and a child holding other windows has another part's share.
+        let settled = root.inhabitedChildren.filter { child in
+            child.allLeafWindowsRecursive.allSatisfy { !$0.lifeStatus.isInhabited || settledIds.contains($0.windowId) }
+        }
         let keptShares: [CGFloat]? = switch shape {
             case .tiles(let vertical, let parts)
-                where keepingProportions && root.layout == .tiles && root.orientation == (vertical ? .v : .h) && settled.count == parts.count:
+                where keepingProportions && root.layout == .tiles && root.orientation == (vertical ? .v : .h)
+                && settled.count == parts.count
+                && zip(settled, parts).allSatisfy({ child, part in
+                    Set(child.allLeafWindowsRecursive.filter { $0.lifeStatus.isInhabited }.map(\.windowId))
+                        .isSubset(of: part.shape.slotIndices.map { windows[$0].windowId })
+                }):
                 settled.map { $0.getWeight(root.orientation) }
             default: nil
         }
@@ -228,5 +256,16 @@ extension TreeNode {
         let recent = Array(_mruChildren)
         let ordered = recent + children.filter { child in !recent.contains { $0 === child } }
         return ordered.flatMap(\.windowsByRecency)
+    }
+}
+
+extension LayoutShape {
+    /// The slot indices this shape holds, in tree order.
+    var slotIndices: [Int] {
+        switch self {
+            case .slot(let index): [index]
+            case .tiles(_, let parts): parts.flatMap(\.shape.slotIndices)
+            case .accordion(_, let children): children.flatMap(\.slotIndices)
+        }
     }
 }

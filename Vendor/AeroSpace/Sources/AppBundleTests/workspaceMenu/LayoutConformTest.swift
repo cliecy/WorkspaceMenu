@@ -110,6 +110,34 @@ struct LayoutConformTest {
         #expect(abs(after[0] / (after[0] + after[1]) - 1400.0 / 1920) < 0.001, "main keeps its width: \(after)")
     }
 
+    @Test func aWindowTiledAgainDoesNotBringAGuessedWidth() {
+        let ws = Workspace.get(byName: name)
+        keep(.main, ws)
+        let main = TestWindow.new(id: 1, parent: ws.rootTilingContainer)
+        TestWindow.new(id: 2, parent: ws.rootTilingContainer)
+        ws.conformToLayout()
+        // Float the main window and tile it again: AeroSpace binds it with an automatic weight.
+        main.bindAsFloatingWindow(to: ws)
+        ws.conformToLayout()
+        main.bind(to: ws.rootTilingContainer, adaptiveWeight: WEIGHT_AUTO, index: 0)
+        ws.conformToLayout()
+        let weights = ws.rootTilingContainer.children.map { $0.getWeight(.h) }
+        #expect(abs(weights[0] / (weights[0] + weights[1]) - 0.6) < 0.001, "\(weights)")
+    }
+
+    @Test func aRecreatedWorkspaceStartsAfresh() {
+        let ws = Workspace.get(byName: "recreated")
+        keep(.columns, ws)
+        TestWindow.new(id: 1, parent: ws.rootTilingContainer)
+        TestWindow.new(id: 2, parent: ws.rootTilingContainer)
+        conformWorkspaceLayouts()
+        #expect(!workspaceMenuSlotOrder("recreated").isEmpty)
+        for window in ws.allLeafWindowsRecursive { window.unbindFromParent() }
+        Workspace.garbageCollectUnusedWorkspaces()
+        conformWorkspaceLayouts()
+        #expect(workspaceMenuSlotOrder("recreated").isEmpty)
+    }
+
     @Test func aNewLayoutBringsItsOwnProportions() {
         let ws = Workspace.get(byName: name)
         keep(.columns, ws)
