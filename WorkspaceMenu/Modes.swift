@@ -352,25 +352,26 @@ struct LayoutSpec: Codable, Equatable, Sendable {
            "当前窗口占据大部分空间，其他窗口只露出边缘。")
     }
 
-    /// The layout's shape for `n` windows, as a tiling tree would hold it. Nil for no windows, for Cascade and for
-    /// custom slots that no tiling tree can hold; those can only be arranged once.
-    func shape(count n: Int) -> LayoutShape? {
+    /// What the engine keeps for this layout. Nil for Cascade, which only arranges floating windows.
+    var recipe: LayoutRecipe? {
         switch kind {
-        case .columns: return LayoutShapes.columns(n)
-        case .rows: return LayoutShapes.rows(n)
-        case .grid: return LayoutShapes.grid(n, stacked: stacked)
-        case .main: return LayoutShapes.main(n)
-        case .mainTop: return LayoutShapes.mainTop(n)
-        case .centered: return LayoutShapes.centered(n, stacked: stacked)
-        case .maximize: return LayoutShapes.maximize(n)
+        case .columns: return .columns
+        case .rows: return .rows
+        case .grid: return .grid(stacked: stacked)
+        case .main: return .main
+        case .mainTop: return .mainTop
+        case .centered: return .centered(stacked: stacked)
+        case .maximize: return .maximize
         case .cascade: return nil
         case .custom:
-            if let weights = columns { return LayoutShapes.columns(n, weights: weights) }
-            return LayoutShapes.slots(n, rects: (slots ?? [[0, 0, 1, 1]]).map {
-                CGRect(x: $0[0], y: $0[1], width: $0[2], height: $0[3])
-            })
+            if let weights = columns { return .customColumns(weights) }
+            return .customSlots((slots ?? [[0, 0, 1, 1]]).map { CGRect(x: $0[0], y: $0[1], width: $0[2], height: $0[3]) })
         }
     }
+
+    /// The layout's shape for `n` windows, as a tiling tree would hold it. Nil for no windows, for Cascade and for
+    /// custom slots that no tiling tree can hold; those can only be arranged once.
+    func shape(count n: Int) -> LayoutShape? { recipe?.shape(n) }
 
     /// Validates a custom layout. Returns a message for the first problem.
     func problem() -> String? {
@@ -499,42 +500,7 @@ enum LayoutMath {
     }
 
     /// Minimum-cost assignment for a square cost matrix (Hungarian method). Returns the column for each row.
-    static func assignment(_ cost: [[Double]]) -> [Int] {
-        let n = cost.count
-        guard n > 0 else { return [] }
-        var u = [Double](repeating: 0, count: n + 1), v = u
-        var match = [Int](repeating: 0, count: n + 1) // match[column] = row, 1-based; 0 is free
-        var way = [Int](repeating: 0, count: n + 1)
-        for row in 1...n {
-            match[0] = row
-            var column = 0
-            var minimum = [Double](repeating: .infinity, count: n + 1)
-            var used = [Bool](repeating: false, count: n + 1)
-            repeat {
-                used[column] = true
-                let current = match[column]
-                var delta = Double.infinity
-                var next = 0
-                for j in 1...n where !used[j] {
-                    let reduced = cost[current - 1][j - 1] - u[current] - v[j]
-                    if reduced < minimum[j] { minimum[j] = reduced; way[j] = column }
-                    if minimum[j] < delta { delta = minimum[j]; next = j }
-                }
-                for j in 0...n {
-                    if used[j] { u[match[j]] += delta; v[j] -= delta } else { minimum[j] -= delta }
-                }
-                column = next
-            } while match[column] != 0
-            repeat {
-                let previous = way[column]
-                match[column] = match[previous]
-                column = previous
-            } while column != 0
-        }
-        var result = [Int](repeating: 0, count: n)
-        for j in 1...n where match[j] > 0 { result[match[j] - 1] = j - 1 }
-        return result
-    }
+    static func assignment(_ cost: [[Double]]) -> [Int] { LayoutShapes.assignment(cost) }
 
     /// Window frames as unit slots relative to the bounds, clamped to 0...1, in reading order, at most 24.
     /// The result passes LayoutSpec.problem(), so it can be saved as a custom slot layout.
