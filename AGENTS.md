@@ -108,14 +108,13 @@ Release a small version as soon as merged changes are worth one, such as an upst
 
 ### How to release
 
-There is no separate release workflow. `ci.yml` runs on every push, including tag pushes, and its `make package` step uploads `WorkspaceMenu-<version>-macOS-universal.zip` and `.zip.sha256` as the `WorkspaceMenu-universal` artifact. The GitHub release itself is created by hand.
+The [Release workflow](.github/workflows/release.yml) does everything up to signing. `ci.yml` runs on every push, including tag pushes, and its `make package` step uploads `WorkspaceMenu-<version>-macOS-universal.zip` and `.zip.sha256` as the `WorkspaceMenu-universal` artifact.
 
-1. Open a release PR that bumps the version, moves the CHANGELOG `Unreleased` entries under the new version in both languages, and updates the README versions. Merge it once CI is green.
-2. Tag the merge commit on `main` and push the tag: `git tag vX.Y.Z <sha> && git push origin vX.Y.Z`.
-3. Wait for the tag's CI run to pass, then download its artifact: `gh run list --branch vX.Y.Z --limit 1` and `gh run download <run-id> -n WorkspaceMenu-universal -D build/ci`. Verify the tag commit and run `bash scripts/sign-package.sh release` from that checkout on the maintainer’s Mac. This checks the CI checksum, signs with the pinned WorkspaceMenu Release Signing identity, and generates a fresh ZIP and checksum. Never publish the raw CI ZIP. If the key is missing, restore the original identity. Use `bash scripts/sign-package.sh local` only for the owner’s separate local copy.
-4. Run `gh release create vX.Y.Z build/release-X.Y.Z/WorkspaceMenu-X.Y.Z-macOS-universal.zip build/release-X.Y.Z/WorkspaceMenu-X.Y.Z-macOS-universal.zip.sha256 --title "WorkspaceMenu X.Y.Z" --notes-file <notes.md>`.
+1. On every push to `main` with entries under `Unreleased`, the workflow opens or updates the **Release X.Y.Z** PR on `release/next` (`scripts/prepare_release.py prepare`). It bumps the version (patch, or minor if a merged PR since the last tag has the `feature` label), moves both `Unreleased` sections under the new version and updates the README versions. If a merged PR has the `breaking` label, the PR is a draft for the owner to decide. The PR review enables auto-merge on it once CI is green.
+2. When CI passes on `main` for a version that has no tag, the workflow tags that commit `vX.Y.Z` and creates a **draft** release with bilingual notes from CHANGELOG (`scripts/prepare_release.py notes`). Edit the draft when the release changes defaults, removes settings or has macOS caveats (see Release notes below).
+3. On the maintainer's Mac, run `bash scripts/release.sh vX.Y.Z`. It downloads the artifact of the tag's passing CI run into a separate worktree, runs `scripts/sign-package.sh release` (checks the CI checksum, signs offline with the pinned WorkspaceMenu Release Signing identity, packages a fresh ZIP and checksum), uploads both to the draft, downloads them again and compares, asks before publishing, then opens the `Casks/workspacemenu.rb` PR in cliecy/homebrew-tap with the published SHA-256. Never publish the raw CI ZIP. If the key is missing, restore the original identity. Use `bash scripts/sign-package.sh local` only for the owner's separate local copy.
 
-5. Verify the downloaded release against the signed ZIP, then update `Casks/workspacemenu.rb` in cliecy/homebrew-tap via PR using the published SHA-256.
+Agents never sign or publish: step 3 is the owner's. If the workflow is unavailable, do steps 1 and 2 by hand: `python3 scripts/prepare_release.py prepare --bump patch` in a release PR, then `git tag vX.Y.Z <merge sha> && git push origin vX.Y.Z` and `gh release create vX.Y.Z --draft --verify-tag --title "WorkspaceMenu X.Y.Z" --notes-file <notes.md>`.
 
 The built-in update checker (`WorkspaceMenu/UpdateChecker.swift`) compares stable version tags and expects exactly this ZIP name in the release. Don't rename the assets.
 
@@ -148,8 +147,10 @@ An external PR can be merged when all of these hold:
 
 - CI is green.
 - The change is clear, focused and within the project's scope: a menu bar workspace manager with the embedded engine.
-- It doesn't touch the LICENSE files, the dependency notices, `.github/workflows/`, `scripts/package.sh` or the signing scripts.
+- It doesn't touch the LICENSE files, the dependency notices, `.github/`, `scripts/package.sh`, the signing and release scripts or the review and release automation (`scripts/pr_gate.py`, `scripts/pr_report.py`, `scripts/prepare_release.py`).
 - It doesn't bundle unrelated changes, generated builds or local settings.
 - Engine changes come with an UPSTREAM.md update. User-visible changes come with CHANGELOG lines and keep the two READMEs in sync.
 
 If a PR meets everything except a small fix, ask the author to make it. Don't push to their branch without asking.
+
+The [PR review workflow](.github/workflows/pr-review.yml) runs on every PR. `scripts/pr_gate.py` checks the rules above that can be read from file names and CHANGELOG lines, Claude reviews the diff against this file (`.github/review-prompt.md`) with read-only tools, and `scripts/pr_report.py` posts one comment and one label: `ready-to-merge`, `needs-changes`, `needs-owner` or `blocked`. Its **Review verdict** check fails unless the result is `ready-to-merge`. It enables auto-merge only for the owner's PRs and the release PR. External PRs always wait for a person to merge them, and the owner can accept a `needs-owner` result by adding `owner-approved` and re-running the check. The automatic review does not replace the triage above: still reply, ask the owner and merge by hand where this file says so.

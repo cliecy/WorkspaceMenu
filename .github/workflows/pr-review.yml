@@ -1,0 +1,148 @@
+name: PR review
+
+# Checks every pull request against AGENTS.md, asks Claude for a code review, labels the PR
+# and comments once. The "Review verdict" check fails unless the result is ready-to-merge, so
+# with branch protection it blocks merging like CI does.
+#
+# pull_request_target runs this file from main with secrets, also for forks. It therefore never
+# builds or runs PR code: the PR is checked out only as files for Claude to read, and Claude
+# gets read-only tools and no GitHub token.
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions: {}
+
+concurrency:
+  group: pr-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  verdict:
+    name: Review verdict
+    # No `labeled` trigger: a skipped run would count as a passing required check. To accept a
+    # needs-owner result, add the owner-approved label and re-run this check.
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+    env:
+      REPO: ${{ github.repository }}
+      PR: ${{ github.event.pull_request.number }}
+      PR_URL: ${{ github.event.pull_request.html_url }}
+      AUTHOR: ${{ github.event.pull_request.user.login }}
+      OWNER: ${{ github.repository_owner }}
+      HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+      HEAD_REF: ${{ github.event.pull_request.head.ref }}
+    steps:
+      - name: Check out main (rules and scripts)
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: base
+          persist-credentials: false
+
+      - name: Check the merge bar
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTION: ${{ github.event.action }}
+          ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          if [ "$ACTION" = synchronize ] && [ "$ATTEMPT" = 1 ]; then
+            # New commits need a new owner decision. A re-run keeps the label the owner added.
+            gh api -X DELETE "repos/$REPO/issues/$PR/labels/owner-approved" >/dev/null 2>&1 || true
+          fi
+          gh api "repos/$REPO/pulls/$PR/files?per_page=100" --paginate --slurp > files.json
+          gh api "repos/$REPO/pulls/$PR" -H "Accept: application/vnd.github.diff" > pr.diff
+          gh api "repos/$REPO/pulls/$PR" --jq '{title, body, author: .user.login}' > pr.json
+          labels=$(gh api "repos/$REPO/issues/$PR/labels" --jq '.[].name')
+          flags=() release=false
+          if [ "$HEAD_REPO" = "$REPO" ] && [ "$HEAD_REF" = release/next ]; then
+            flags+=(--release-pr) release=true
+          elif [ "$AUTHOR" != "$OWNER" ]; then
+            flags+=(--external)
+          fi
+          python3 -B base/scripts/pr_gate.py files.json "${flags[@]}" > gate.json
+          cat gate.json
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+          if grep -qx owner-approved <<<"$labels"; then echo "approved=true" >> "$GITHUB_OUTPUT"; fi
+          echo "verdict=$(python3 -c 'import json;print(json.load(open("gate.json"))["verdict"])')" >> "$GITHUB_OUTPUT"
+
+      - name: Check out the PR as files to read (never built or run)
+        if: steps.gate.outputs.release != 'true' && steps.gate.outputs.verdict != 'blocked'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name }}
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: pr
+          persist-credentials: false
+
+      - name: Review with Claude
+        if: steps.gate.outputs.release != 'true' && steps.gate.outputs.verdict != 'blocked'
+        continue-on-error: true
+        timeout-minutes: 20
+        env:
+          # The only secret this step sees. No GitHub token, no shell, no network tools.
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$ANTHROPIC_API_KEY" ]; then echo "ANTHROPIC_API_KEY is not set"; exit 1; fi
+          npm install -g --no-fund --no-audit @anthropic-ai/claude-code@2.1.353 >/dev/null
+          cd pr
+          claude -p "$(cat ../base/.github/review-prompt.md)" \
+            --add-dir .. \
+            --allowedTools "Read,Grep,Glob" \
+            --disallowedTools "Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch,Agent" \
+            --max-turns 60 \
+            --output-format json > ../claude.json
+          python3 -c 'import json;print(json.load(open("../claude.json")).get("result","")[-3000:])'
+
+      - name: Label, comment and enable auto-merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BOT_TOKEN: ${{ secrets.RELEASE_BOT_TOKEN }}
+          RELEASE: ${{ steps.gate.outputs.release }}
+          APPROVED: ${{ steps.gate.outputs.approved }}
+          GATE: ${{ steps.gate.outputs.verdict }}
+        run: |
+          set -euo pipefail
+          args=(gate.json claude.json --body body.md)
+          if [ "$RELEASE" = true ] || [ "$GATE" = blocked ]; then args+=(--skip-review); fi
+          if [ "${APPROVED:-}" = true ]; then args+=(--owner-approved); fi
+          final=$(python3 -B base/scripts/pr_report.py "${args[@]}")
+          echo "Verdict: $final"
+
+          declare -A label=([ready]=ready-to-merge [changes]=needs-changes [owner]=needs-owner [blocked]=blocked)
+          declare -A color=([ready]=0e8a16 [changes]=fbca04 [owner]=1d76db [blocked]=b60205)
+          for v in "${!label[@]}"; do
+            gh label create "${label[$v]}" --repo "$REPO" --color "${color[$v]}" --force >/dev/null
+            if [ "$v" != "$final" ]; then
+              gh api -X DELETE "repos/$REPO/issues/$PR/labels/${label[$v]}" >/dev/null 2>&1 || true
+            fi
+          done
+          gh label create owner-approved --repo "$REPO" --color 5319e7 --force \
+            --description "The owner accepts a needs-owner result" >/dev/null
+          gh api "repos/$REPO/issues/$PR/labels" -f "labels[]=${label[$final]}" >/dev/null
+
+          # One comment per PR, updated in place.
+          id=$(gh api "repos/$REPO/issues/$PR/comments?per_page=100" --paginate \
+                 --jq '.[] | select(.body | startswith("<!-- workspacemenu-auto-review -->")) | .id' | head -n1)
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$REPO/issues/comments/$id" -F body=@body.md >/dev/null
+          else
+            gh api "repos/$REPO/issues/$PR/comments" -F body=@body.md >/dev/null
+          fi
+
+          # Auto-merge only the owner's PRs and the release PR. External PRs wait for the owner.
+          # Uses the bot token so the merge push triggers CI and the release workflow on main.
+          if [ "$final" = ready ] && { [ "$AUTHOR" = "$OWNER" ] || [ "$RELEASE" = true ]; } && [ -n "$BOT_TOKEN" ]; then
+            GH_TOKEN="$BOT_TOKEN" gh pr merge "$PR_URL" --auto --squash \
+              || echo "::warning::Could not enable auto-merge. Is it allowed in the repository settings?"
+          fi
+          [ "$final" = ready ]
