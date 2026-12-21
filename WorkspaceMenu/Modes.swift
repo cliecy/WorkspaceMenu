@@ -916,6 +916,7 @@ final class WindowModeController {
 
     func setDefault(_ mode: WindowMode) {
         settings.defaultMode = mode
+        settings.followVersion2DefaultMode()
         commit()
     }
 
@@ -929,6 +930,7 @@ final class WindowModeController {
     /// following the default.
     func setOverride(_ mode: WindowMode?, for workspace: String) {
         settings.update(workspace) { $0.mode = mode }
+        settings.followVersion2Mode(of: workspace)
         undo[workspace] = nil
         commit()
     }
@@ -936,6 +938,7 @@ final class WindowModeController {
     /// Stores the layout exactly as given. nil returns the workspace to the default layout.
     func setPreferredLayout(_ id: String?, for workspace: String) {
         settings.update(workspace) { $0.layout = id }
+        settings.followVersion2Layout(of: workspace)
         commit()
     }
 
@@ -1402,6 +1405,7 @@ final class WindowModeController {
     private func switchMode(to target: WindowMode, workspace: String) -> Outcome {
         let previous = settings.mode(for: workspace)
         settings.update(workspace) { $0.mode = target }
+        settings.followVersion2Mode(of: workspace)
         undo[workspace] = nil // Frames and tree snapshots from another mode cannot be restored meaningfully
         settings.save(defaults)
         installModes()
@@ -1486,6 +1490,7 @@ final class WindowModeController {
                 $0.layout = spec.id // An explicit pick, even when it is the default
                 if let stacked { $0.layoutStacked = stacked } // Explicit, so it no longer follows the display
             }
+            settings.followVersion2Layout(of: workspace)
             settings.save(defaults)
             changed()
         }

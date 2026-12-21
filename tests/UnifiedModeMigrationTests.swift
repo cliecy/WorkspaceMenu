@@ -26,7 +26,9 @@ private func withDefaults(_ body: (UserDefaults) -> Void) {
     body(defaults)
 }
 
-func testUnifiedModeMigration() {
+@MainActor
+func testUnifiedModeMigration() async {
+    await testVersion2SettersKeepVersion3InStep()
     testMigrationTable()
     testMigrationIsIdempotent()
     testVersion2KeysAreWrittenBack()
@@ -117,6 +119,7 @@ private func testVersion2KeysAreWrittenBack() {
     checkUnified(settings.ratios(for: "2") == [0.7, 0.3], "Ratios are stored")
     settings.setUnifiedLayout(WindowModeSettings.freeLayout, for: "2")
     checkUnified(settings.unifiedLayout(for: "2") == WindowModeSettings.freeLayout, "A free tree is chosen")
+    checkUnified(settings.tiling(for: "2") == nil, "…and 1.3.3 tiles it with its default root layout, not the old shape's")
     checkUnified(settings.layout(for: "2") == "main-top", "…without writing an id 1.3.3 doesn't know into `layout`")
     checkUnified(settings.ratios(for: "2") == nil, "A new layout forgets the old ratios")
     let json = stored(settings)
@@ -130,9 +133,9 @@ private func testVersion2KeysAreWrittenBack() {
     checkUnified(settings.tiling(for: "4") == "h_tiles", "Grid side by side → horizontal tiles")
 
     settings.setDefaultKeepLayout(false)
-    checkUnified(settings.defaultMode == .onDemand && !settings.autoSnap, "Default off → Arrange by layout without auto-snap")
+    checkUnified(settings.defaultMode == .onDemand && settings.autoSnap, "Default off → Arrange by layout; the global auto-snap is left alone")
     settings.setDefaultKeepLayout(true)
-    checkUnified(settings.defaultMode == .automatic, "Default on → Auto-tile")
+    checkUnified(settings.defaultMode == .automatic && settings.autoSnap, "Default on → Auto-tile, auto-snap still as it was")
     settings.setDefaultUnifiedLayout("rows")
     checkUnified(settings.defaultFreeTiling == nil && settings.defaultLayout == "rows" && settings.unifiedLayout(for: "new") == "rows",
                  "A default layout replaces the free default")
@@ -190,4 +193,44 @@ private func testFreshSettings() {
         WindowModeSettings().save(defaults)
         checkUnified(UnifiedMode.freshSettings(defaults, hasUserConfig: false) == nil, "Not over existing settings")
     }
+}
+
+/// Settings, the panel and the CLI still change version 2 values; with the flag on, version 3 follows.
+@MainActor
+private func testVersion2SettersKeepVersion3InStep() async {
+    let suite = "WorkspaceMenu.unified.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("unified-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    defaults.set(Data(#"{"defaultMode":"automatic","version":2,"workspaces":{"1":{"mode":"automatic"},"2":{"mode":"on-demand","layout":"rows"}}}"#.utf8),
+                 forKey: WindowModeSettings.key)
+    defaults.set(true, forKey: UnifiedMode.key)
+    let modes = WindowModeController(defaults: defaults, layoutsFile: folder.appendingPathComponent("layouts.json"))
+    modes.engine = FakeEngine()
+    checkUnified(modes.settings.isUnified && modes.settings.keepLayout(for: "1"), "Migrated on load")
+
+    modes.setOverride(.native, for: "1")
+    checkUnified(!modes.settings.keepLayout(for: "1"), "Auto-tile → Manual turns Keep layout off")
+    modes.setOverride(.automatic, for: "2")
+    checkUnified(modes.settings.keepLayout(for: "2") && modes.settings.unifiedLayout(for: "2") == WindowModeSettings.freeLayout,
+                 "Arrange by layout → Auto-tile keeps a free tree, like the migration")
+    modes.setOverride(nil, for: "2")
+    checkUnified(modes.settings.workspaces["2"]?.keepLayout == nil, "Following the default again follows its Keep layout")
+    _ = await modes.handle(command: "window-mode", action: "automatic", workspace: "1")
+    checkUnified(modes.settings.keepLayout(for: "1"), "The CLI's mode switch carries over too")
+
+    modes.setOverride(.onDemand, for: "3")
+    var settings = modes.settings
+    settings.setUnifiedLayout(WindowModeSettings.freeLayout, for: "3")
+    modes.replaceSettings(settings)
+    modes.setPreferredLayout("grid", for: "3")
+    checkUnified(modes.settings.unifiedLayout(for: "3") == "grid", "An Arrange-by-layout pick replaces a free tree")
+
+    modes.setDefault(.native)
+    checkUnified(modes.settings.defaultKeepLayout == false && !modes.settings.keepLayout(for: "new"), "Default → Manual turns the default off")
+    modes.setDefault(.automatic)
+    checkUnified(modes.settings.defaultKeepLayout == true && modes.settings.unifiedLayout(for: "new") == WindowModeSettings.freeLayout,
+                 "Default → Auto-tile keeps layouts with a free tree")
+    checkUnified(WindowModeSettings.load(defaults) == modes.settings, "Saved")
 }

@@ -91,10 +91,10 @@ extension WindowModeSettings {
         }
     }
 
+    /// The global auto-snap setting is left alone: workspaces following it keep it, here and in 1.3.3.
     mutating func setDefaultKeepLayout(_ keep: Bool) {
         defaultKeepLayout = keep
         defaultMode = keep ? .automatic : .onDemand
-        if !keep { autoSnap = false }
     }
 
     /// Chooses a workspace's layout from the unified list. A shaped layout also sets the version 2 Auto-tile root
@@ -104,6 +104,7 @@ extension WindowModeSettings {
             preference.ratios = nil
             if id == Self.freeLayout {
                 preference.freeTiling = true
+                preference.tiling = nil // 1.3.3 then tiles with its default root layout, as a free tree does
                 return
             }
             preference.freeTiling = false
@@ -119,6 +120,38 @@ extension WindowModeSettings {
             defaultFreeTiling = nil
             defaultLayout = id
         }
+    }
+
+    // MARK: Version 2 changes, carried into version 3
+
+    /// After a version 2 setter changed a workspace's mode (Settings, the panel, the CLI), carries it into the
+    /// version 3 keys the way the migration would, so they never go stale. No-op before the migration.
+    mutating func followVersion2Mode(of workspace: String) {
+        guard isUnified else { return }
+        update(workspace) { preference in
+            switch preference.mode {
+            case .automatic?:
+                preference.keepLayout = true
+                preference.freeTiling = true
+            case .onDemand?, .native?:
+                preference.keepLayout = false
+            case nil:
+                preference.keepLayout = nil
+            }
+        }
+    }
+
+    /// The same for the default mode.
+    mutating func followVersion2DefaultMode() {
+        guard isUnified else { return }
+        defaultKeepLayout = defaultMode == .automatic
+        if defaultMode == .automatic { defaultFreeTiling = true }
+    }
+
+    /// After a version 2 Arrange-by-layout pick, the workspace's layout in the unified list is that layout.
+    mutating func followVersion2Layout(of workspace: String) {
+        guard isUnified, mode(for: workspace) != .automatic, workspaces[workspace]?.freeTiling == true else { return }
+        update(workspace) { $0.freeTiling = false }
     }
 
     mutating func setRatios(_ ratios: [Double]?, for workspace: String) {

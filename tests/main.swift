@@ -515,7 +515,7 @@ do {
             testHotkeyEdges()
             testHotkeyGaps()
             testStageManager()
-            testUnifiedModeMigration()
+            await testUnifiedModeMigration()
             do {
                 try await testModelEdits()
                 try await testCleanInstall()
