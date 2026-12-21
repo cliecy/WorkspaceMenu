@@ -16,6 +16,7 @@ func testUnifiedPanel() async {
     testUnifiedLayoutIds()
     await testKeepLayoutModel()
     await testFlagOffModel()
+    await testUnifiedSettings()
 }
 
 @MainActor
@@ -94,4 +95,50 @@ private func testFlagOffModel() async {
     }
     let line = L.liveStatus(titles: [("1", "A"), ("2", "B")], stageManagerOff: false)
     checkPanel(line.hasSuffix(" · A, 2 · B") || line.hasSuffix(" · A，2 · B"), "The status line names each title: \(line)")
+}
+
+@MainActor
+private func testUnifiedSettings() async {
+    // Titles and terminal commands.
+    checkPanel(ModeAction.setMode(.native).title(unified: true) == ModeAction.keepLayout(false).title, "Manual → off")
+    checkPanel(ModeAction.toggleAutomaticOnDemand.title(unified: true) == ModeAction.keepLayout(nil).title, "Toggle")
+    checkPanel(ModeAction.nextLayout.title(unified: true) == ModeAction.nextLayout.title, "Other titles unchanged")
+    checkPanel(ModeAction.setMode(.native).title(unified: false) == ModeAction.setMode(.native).title, "Flag off: unchanged")
+    let commands = BindingText.terminalCommands(unified: true).map(\.command)
+    checkPanel(commands.contains("window-mode keep-layout") && commands.contains("arrange promote")
+               && !commands.contains("window-mode native"), "Unified terminal commands")
+    checkPanel(BindingText.terminalCommands(unified: false).map(\.command) == BindingText.terminalCommands.map(\.command),
+               "Flag off: the same terminal commands")
+    for (command, _) in BindingText.terminalCommands(unified: true) where !command.contains("<") {
+        let words = command.split(separator: " ").map(String.init)
+        checkPanel(words[0] == "arrange" || ModeAction.parse(command: words[0], action: words[1]) != nil, "\(command) parses")
+    }
+
+    await unifiedModel(flag: true) { model, modes, feedback in
+        // Workspaces with their own setting, in order.
+        checkPanel(model.keepLayoutOverrides.map(\.workspace) == ["1", "2"] && model.keepLayoutOverrides.allSatisfy { !$0.keep },
+                   "Own settings: the migrated Manual and Arrange by layout workspaces")
+        // The default layout from the unified list.
+        checkPanel(model.defaultUnifiedLayout == WindowModeSettings.freeLayout, "A migrated Auto-tile default is Free tiling")
+        model.setDefaultUnifiedLayout("main-left")
+        checkPanel(model.defaultUnifiedLayout == "main-left" && modes.settings.defaultFreeTiling == nil, "Default layout chosen")
+        checkPanel(model.unifiedLayout("7") == "main-left", "Workspaces that follow it use it")
+        feedback.performUndo()
+        checkPanel(model.defaultUnifiedLayout == WindowModeSettings.freeLayout, "Undo of the default layout")
+
+        // The health report: counts, never names.
+        let report = HealthModel.diagnosticReport(version: "1", build: "2", macOS: "14", architecture: "arm64",
+                                                  context: model.healthContext(), connection: .online,
+                                                  settings: modes.settings, displays: [], checks: [])
+        checkPanel(report.contains("Keep layout: default true | free tiling by default: true | own setting: 0 on, 2 off"),
+                   "Keep layout counts in the report")
+    }
+    let plainSuite = "UnifiedPanel-plain-\(UUID())"
+    defer { UserDefaults.standard.removePersistentDomain(forName: plainSuite) }
+    let plain = HealthModel.diagnosticReport(version: "1", build: "2", macOS: "14", architecture: "arm64",
+                                             context: AppModel(config: ConfigService(), health: HealthModel(),
+                                                               feedback: FeedbackCenter(),
+                                                               defaults: UserDefaults(suiteName: plainSuite)!).healthContext(),
+                                             connection: .online, settings: WindowModeSettings(), displays: [], checks: [])
+    checkPanel(!plain.contains("Keep layout:"), "No Keep layout line before the migration")
 }

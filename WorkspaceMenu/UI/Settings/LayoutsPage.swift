@@ -88,11 +88,12 @@ struct LayoutsPage: View, SettingsPageInfo {
             return tr("Switch to a desktop workspace to save an arrangement.", "请切换到桌面工作区再保存排列。")
         }
         guard capturable == nil else { return nil }
-        guard model.integrated, let focused = model.focused else { return L.switchToByLayoutFirst }
+        let first = model.unified ? L.turnOffKeepLayoutFirst : L.switchToByLayoutFirst
+        guard model.integrated, let focused = model.focused else { return first }
         if model.mode(of: focused.name) == .onDemand {
             return tr("Workspace \(focused.name) has no windows to save yet.", "工作区 \(focused.name) 还没有可保存的窗口。")
         }
-        return L.switchToByLayoutFirst
+        return first
     }
 
     /// The focused workspace when switching it to Arrange by layout would make saving possible.
@@ -111,8 +112,11 @@ struct LayoutsPage: View, SettingsPageInfo {
                 .dsCaption().fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: DS.Space.m)
                 if let workspace = switchable {
-                    DSButton(tr("Switch workspace \(L.shortName(workspace.name)) to Arrange by layout",
-                                "把工作区 \(L.shortName(workspace.name)) 切到按布局排列")) {
+                    DSButton(model.unified
+                             ? tr("Turn off Keep layout for workspace \(L.shortName(workspace.name))",
+                                  "关闭工作区 \(L.shortName(workspace.name)) 的保持布局")
+                             : tr("Switch workspace \(L.shortName(workspace.name)) to Arrange by layout",
+                                  "把工作区 \(L.shortName(workspace.name)) 切到按布局排列")) {
                         model.perform(.windowMode(.setMode(.onDemand), workspace: workspace.name))
                     }
                     .help(L.workspace(workspace.name))
@@ -159,8 +163,11 @@ struct LayoutsPage: View, SettingsPageInfo {
 
     private var builtInCard: some View {
         let focused = model.focused
-        let applies = model.integrated && focused.map { model.mode(of: $0.name) == .onDemand } == true
-        let chosen = focused.flatMap { applies ? modes?.preferredLayout($0.name).id : nil }
+        // With the unified mode a layout applies in both states: kept when Keep layout is on, arranged once when off.
+        let applies = model.integrated && focused.map { model.unified || model.mode(of: $0.name) == .onDemand } == true
+        let chosen = focused.flatMap { space in
+            applies ? (model.unified ? model.unifiedLayout(space.name) : modes?.preferredLayout(space.name).id) : nil
+        }
         return DSCard(header: tr("Built-in", "内置")) {
             VStack(alignment: .leading, spacing: DS.Space.s) {
                 // A catalogue at full contrast; clicking arranges only while the current workspace uses
@@ -218,7 +225,8 @@ private struct CustomLayoutRow: View {
                     .font(DS.Font.body)
                     .onSubmit(rename)
                     .accessibilityLabel(tr("Layout name", "布局名称"))
-                Text(usage.isEmpty ? layout.id : tr("Used by \(usage.joined(separator: ", "))", "使用中：\(usage.joined(separator: "、"))"))
+                Text((usage.isEmpty ? layout.id : tr("Used by \(usage.joined(separator: ", "))", "使用中：\(usage.joined(separator: "、"))"))
+                     + (model.unified ? " · " + (layout.canBeKept ? L.canBeKept : L.onlyArrangedOnce) : ""))
                     .dsCaption().lineLimit(1)
             }
             Spacer(minLength: DS.Space.m)

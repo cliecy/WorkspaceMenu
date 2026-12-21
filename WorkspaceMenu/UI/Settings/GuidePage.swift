@@ -64,7 +64,16 @@ struct GuidePage: View, SettingsPageInfo {
             DSButton(L.openSetup, kind: .plain) { model.openSetup() }
         } content: {
             VStack(alignment: .leading, spacing: DS.Space.s) {
-                if model.integrated {
+                if model.unified {
+                    checklistRow(
+                        status: .ok,
+                        title: L.keepLayoutByDefault,
+                        detail: tr("Currently \(model.defaultKeepLayout ? "on" : "off"). You can change each workspace independently.",
+                                   "当前为「\(model.defaultKeepLayout ? "开" : "关")」。你可以单独调整每个工作区。"),
+                        button: (L.changeEllipsis, { model.perform(.showWindow(.behaviour)) })
+                    )
+                    DSDivider()
+                } else if model.integrated {
                     checklistRow(
                         status: .ok,
                         title: tr("Default window behaviour", "默认窗口行为"),
