@@ -120,7 +120,21 @@ extension MonitorInfo {
 }
 
 @MainActor func gcMonitors() {
-    if pointToMonitor.count != globalUnsortedMonitorInfos.count {
+    let infos = globalUnsortedMonitorInfos
+    // WorkspaceMenu: also when a display changes size or place while the number stays the same, such as the
+    // built-in display taking over from an external one at (0, 0), or a new resolution. Upstream only compared
+    // the count, so the engine kept laying windows out for a display that was gone, macOS pushed them back onto
+    // the real one, and they shook between the two frames.
+    if pointToMonitor.count != infos.count || monitorGeometry(Monitor.all.map(\.info)) != monitorGeometry(infos) {
         rearrangeMonitors()
     }
+}
+
+/// Every display's frame and visible frame, in an order that doesn't depend on how the list was built.
+private func monitorGeometry(_ infos: [MonitorInfo]) -> [[CGFloat]] {
+    infos.map { info in
+        let rect = info.rect, visible = info.visibleRect
+        return [rect.topLeftX, rect.topLeftY, rect.width, rect.height,
+                visible.topLeftX, visible.topLeftY, visible.width, visible.height]
+    }.sorted { $0.lexicographicallyPrecedes($1) }
 }

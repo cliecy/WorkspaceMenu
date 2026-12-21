@@ -6,6 +6,8 @@
 
 ### Unreleased
 
+- **Windows no longer shake after the displays change.** When one display took another's place, for example the built-in display after an external one at the same position, or a display changed resolution, WorkspaceMenu kept laying windows out for the old display. macOS pushed them back, and they jumped between the two positions many times a second while WorkspaceMenu used a lot of CPU. WorkspaceMenu now reads the new display, and if macOS still won't let a window take its place, it stops moving that window until the layout changes or you drag it.
+
 ### v1.3.4
 
 - **A simpler menu bar strip.** The paper plane and the display icons are gone: the strip is just your workspaces, one group per display with a thin line between displays. The focused workspace is a filled tab. App icons now overlap in a compact stack, with the app you last used on that workspace on top. The strip dims while tiling is paused or connecting, and a ⚠ mark appears at its end only when something needs you.
@@ -84,6 +86,8 @@
 ## 简体中文
 
 ### 未发布
+
+- **显示器变化后窗口不再抖动。** 一块显示器取代另一块（例如外接屏拔掉后，同一位置换成内置屏）或分辨率变化时，WorkspaceMenu 仍按旧显示器排列窗口，macOS 又把窗口推回去，窗口在两个位置之间每秒来回跳很多次，WorkspaceMenu 也占用大量 CPU。现在 WorkspaceMenu 会读取新的显示器；如果 macOS 仍不让窗口放到该位置，就停止移动这个窗口，直到布局变化或你拖动它。
 
 ### v1.3.4
 

@@ -14,9 +14,14 @@ func resizedObs(_: AXObserver, ax: AXUIElement, notif: CFString, _: UnsafeMutabl
               let window = Window.get(byNativeId: nativeWindowId, pid: pid),
               try await isManipulatedWithMouse(window)
         else {
+            // WorkspaceMenu: count moves and resizes the mouse didn't make, to notice a refused frame.
+            if let nativeWindowId, let window = Window.get(byNativeId: nativeWindowId, pid: pid) {
+                FrameRefusals.shared.noteChange(window.windowId)
+            }
             scheduleCancellableCompleteRefreshSession(.ax(notif))
             return
         }
+        FrameRefusals.shared.forget(window.windowId) // WorkspaceMenu: a drag gets its frame written again
         resizeWithMouseTask?.cancel()
         resizeWithMouseTask = Task.startUnstructured {
             try checkCancellation(.cancellable)
