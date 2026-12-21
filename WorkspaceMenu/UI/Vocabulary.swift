@@ -313,7 +313,7 @@ enum L {
         switch problem {
         case .none: return ""
         case .accessibility:
-            return tr("WorkspaceMenu needs Accessibility permission to move windows.", "WorkspaceMenu 需要辅助功能权限才能移动窗口。")
+            return tr("WorkspaceMenu needs \(permission) permission to move windows.", "WorkspaceMenu 需要\(permission)权限才能移动窗口。")
         case .aeroSpaceNotRunning: return tr("AeroSpace isn't running.", "AeroSpace 未运行。")
         case .aeroSpaceNotInstalled: return tr("AeroSpace isn't installed.", "未安装 AeroSpace。")
         case .cliMissing:
@@ -408,7 +408,14 @@ enum L {
     static var quitAeroSpace: String { tr("Quit AeroSpace", "退出 AeroSpace") }
     static var quitAeroSpaceEllipsis: String { tr("Quit AeroSpace…", "退出 AeroSpace…") }
     static var quitAeroSpaceExplanation: String { tr("Tiling stops; WorkspaceMenu stays open.", "平铺将停止，WorkspaceMenu 继续运行。") }
-    static var openAccessibilitySettings: String { tr("Open Accessibility Settings", "打开辅助功能设置") }
+    /// What System Settings calls the permission: System & App Protection Override from macOS 27.3, Accessibility before.
+    static var permission: String {
+        Permission.protectionOverride ? tr("System & App Protection Override", "系统与App保护覆盖") : tr("Accessibility", "辅助功能")
+    }
+    static var permissionTitle: String { tr("\(permission) permission", "\(permission)权限") }
+    static var openAccessibilitySettings: String {
+        Permission.protectionOverride ? tr("Open Privacy Settings", "打开隐私设置") : tr("Open Accessibility Settings", "打开辅助功能设置")
+    }
     static var openDisplaysSettings: String { tr("Open Displays Settings", "打开显示器设置") }
 
     // MARK: Workspace menus

@@ -271,7 +271,7 @@ final class MouseButtonsController {
     private var suppressedButtons: Set<Int64> = []
 
     /// Keeps the tap aligned with the user's buttons, Accessibility permission, and live engine state.
-    func sync(bindings: MouseButtonBindings, canIntercept: Bool, axTrusted: Bool = AXIsProcessTrusted()) {
+    func sync(bindings: MouseButtonBindings, canIntercept: Bool, axTrusted: Bool = Permission.trusted) {
         self.bindings = bindings
         self.canIntercept = canIntercept
         if bindings.allPassThrough || !axTrusted {

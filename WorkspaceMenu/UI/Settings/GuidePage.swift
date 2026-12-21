@@ -76,7 +76,7 @@ struct GuidePage: View, SettingsPageInfo {
                 }
                 checklistRow(
                     status: !model.integrated || model.axTrusted ? .ok : .warn,
-                    title: tr("Accessibility permission", "辅助功能权限"),
+                    title: L.permissionTitle,
                     detail: !model.integrated
                         ? tr("Handled by the separate AeroSpace app.", "由独立 AeroSpace 应用处理。")
                         : model.axTrusted
