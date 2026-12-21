@@ -14,7 +14,7 @@ New to WorkspaceMenu? With no existing `aerospace.toml`, a fresh install starts 
 2. **Arrange by layout** adds Rectangle or Moom-style edge snapping. Hold `⌥` while dragging to choose a numbered slot. Save layouts, optionally snap new windows and undo up to 20 steps.
 3. **Auto-tile** divides the screen among tiled windows without overlap. Try it on just one workspace for code and terminals.
 
-**WorkspaceMenu 1.3.2** runs on macOS 14+ and bundles AeroSpace. No separate installation or config file is required. Start with `⌥1–9`, `⌥Tab` and `⌥F`. One set of shortcuts adapts to each workspace, with your config taking priority. Press `⌘/` in the main window for the interactive **Quick guide** or set up mouse buttons in Settings.
+**WorkspaceMenu 1.3.3** runs on macOS 14+ and bundles AeroSpace. No separate installation or config file is required. Start with `⌥1–9`, `⌥Tab` and `⌥F`. One set of shortcuts adapts to each workspace, with your config taking priority. Press `⌘/` in the main window for the interactive **Quick guide** or set up mouse buttons in Settings.
 
 ## Why WorkspaceMenu?
 
@@ -38,12 +38,12 @@ Homebrew verifies the download. To adopt an identical manual installation, use `
 
 ### From [Releases](https://github.com/cliecy/WorkspaceMenu/releases)
 
-1. Download `WorkspaceMenu-1.3.2-macOS-universal.zip` and its matching `.sha256` file from the same release. Keep both in Downloads. The ZIP supports Apple silicon and Intel.
+1. Download `WorkspaceMenu-1.3.3-macOS-universal.zip` and its matching `.sha256` file from the same release. Keep both in Downloads. The ZIP supports Apple silicon and Intel.
 2. In Terminal, verify the archive before unzipping it. Continue only if you see `OK`.
 
    ```sh
    cd "$HOME/Downloads"
-   shasum -a 256 -c WorkspaceMenu-1.3.2-macOS-universal.zip.sha256
+   shasum -a 256 -c WorkspaceMenu-1.3.3-macOS-universal.zip.sha256
    ```
 
 3. Unzip the archive, drag the entire `WorkspaceMenu.app` into `/Applications` or `~/Applications`, and open it there. The command examples below assume `~/Applications`.
