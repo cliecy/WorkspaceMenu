@@ -113,6 +113,8 @@ Earlier versions had three window behaviours. They are converted once, when Work
 
 Your settings stay readable by the previous version if you go back.
 
+For this release you can also bring the three behaviours back without downgrading: run `defaults write local.cliecy.WorkspaceMenu workspaceMenu.unifiedMode -bool false` and quit and reopen WorkspaceMenu. `defaults delete local.cliecy.WorkspaceMenu workspaceMenu.unifiedMode` turns Keep layout back on. The next version removes this switch.
+
 A new install without an `aerospace.toml` keeps layouts by default with **Follow screen**: once you grant access, the windows of the current desktop tile. The setup card's first step, **Keep layout in workspaces by default**, says so before you grant access; turn it off there to leave windows in place. A new install with an existing `aerospace.toml` keeps layouts with **Free tiling**, so your config's tree settings apply.
 
 ## Don't arrange this window
@@ -264,6 +266,8 @@ These come from how AeroSpace works and cannot be bypassed reliably:
 | **手动摆放** | 保持布局关。现在拖动窗口也能吸附；不想要请关闭**拖动窗口时自动吸附**。 |
 
 如果你退回上一个版本，设置仍然可以读取。
+
+这个版本里，不降级也能换回三种行为：运行 `defaults write local.cliecy.WorkspaceMenu workspaceMenu.unifiedMode -bool false`，然后退出并重新打开 WorkspaceMenu。运行 `defaults delete local.cliecy.WorkspaceMenu workspaceMenu.unifiedMode` 可以重新启用保持布局。下个版本会去掉这个开关。
 
 没有 `aerospace.toml` 的新安装默认保持布局，布局为**跟随屏幕**：授予权限后，当前桌面的窗口会马上平铺。新手引导的第一步**工作区默认保持布局**会在授权之前说明这一点；想让窗口留在原处，在那里关掉它。已有 `aerospace.toml` 的新安装默认保持布局，布局为**自由平铺**，按你配置中的平铺树设置工作。
 

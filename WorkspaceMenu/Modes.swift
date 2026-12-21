@@ -186,7 +186,14 @@ struct WindowModeSettings: Codable, Equatable, Sendable {
     static func load(_ defaults: UserDefaults) -> WindowModeSettings {
         guard let data = defaults.data(forKey: key),
             var settings = try? JSONDecoder().decode(WindowModeSettings.self, from: data)
-        else { return WindowModeSettings() }
+        else {
+            // Nothing stored (or unreadable): with the unified mode, the factory settings migrated in memory, so an
+            // upgrade that never saved window settings switches with everyone else (Auto-tile → Keep layout with a
+            // free tree). Not saved, so a fresh install still gets its first-launch settings in Engine.begin.
+            var settings = WindowModeSettings()
+            if UnifiedMode.isEnabled(defaults) { settings.migrateToUnifiedMode() }
+            return settings
+        }
         // Only with the unified window mode switched on; the migration is saved so it runs once.
         if UnifiedMode.isEnabled(defaults), settings.migrateToUnifiedMode() { settings.save(defaults) }
         return settings

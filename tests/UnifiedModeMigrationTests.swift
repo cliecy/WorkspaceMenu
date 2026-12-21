@@ -179,6 +179,19 @@ private func testFlagGatesTheMigration() {
         let back = WindowModeSettings.load(defaults)
         checkUnified(back.mode(for: "1") == .native && back.defaultMode == .automatic, "Flag off again: version 2 values unchanged")
     }
+    // An upgrade that never stored window settings (an aerospace.toml at first launch, or an install older than
+    // 1.2.0) switches at once, with the tiling it has today, and nothing is saved for a fresh install to trip on.
+    withDefaults { defaults in
+        defaults.set(true, forKey: EngineMode.onboardedKey)
+        defaults.set(true, forKey: UnifiedMode.key)
+        let upgraded = WindowModeSettings.load(defaults)
+        checkUnified(upgraded.isUnified && upgraded.keepLayout(for: "1")
+                     && upgraded.unifiedLayout(for: "1") == WindowModeSettings.freeLayout,
+                     "No key, flag on: unified, keeping a free tree like Auto-tile")
+        checkUnified(defaults.object(forKey: WindowModeSettings.key) == nil, "…migrated in memory only")
+        defaults.set(false, forKey: UnifiedMode.key)
+        checkUnified(!WindowModeSettings.load(defaults).isUnified, "No key, flag off: the three behaviours")
+    }
 }
 
 private func testFreshSettings() {
