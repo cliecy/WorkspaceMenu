@@ -51,7 +51,7 @@ let package = Package(
             path: engine + "AppBundleTests", swiftSettings: options
         ),
         .executableTarget(
-            name: "WorkspaceMenu", dependencies: ["AppBundle"],
+            name: "WorkspaceMenu", dependencies: ["AppBundle", "Common"],
             path: "WorkspaceMenu", exclude: ["Info.plist", "default-config.toml"],
             swiftSettings: [.define("INTEGRATED"), .swiftLanguageMode(.v5)]
         ),
