@@ -68,10 +68,21 @@ struct WorkspacePreference: Codable, Equatable, Sendable {
     /// side-by-side one, nil to follow the display (side by side on landscape, stacked on portrait, like the
     /// Follow screen default). Its own key, so versions that don't know it ignore it.
     var layoutStacked: Bool? = nil
+    /// Unified window mode (settings version 3): whether the engine keeps this workspace in its layout. nil follows
+    /// `defaultKeepLayout`. Its own key, so 1.3.3 and older ignore it and keep reading `mode`.
+    var keepLayout: Bool? = nil
+    /// Unified window mode: true when the workspace keeps a free tiling tree (stock AeroSpace) instead of `layout`.
+    /// Stored apart from `layout` so versions without it never see an unknown layout id.
+    var freeTiling: Bool? = nil
+    /// Unified window mode: proportions the user set in a kept layout (main window share, column widths).
+    var ratios: [Double]? = nil
 
-    var isEmpty: Bool { mode == nil && layout == nil && tiling == nil && autoSnap == nil && layoutStacked == nil }
+    var isEmpty: Bool {
+        mode == nil && layout == nil && tiling == nil && autoSnap == nil && layoutStacked == nil
+            && keepLayout == nil && freeTiling == nil && ratios == nil
+    }
 
-    enum CodingKeys: String, CodingKey { case mode, layout, tiling, autoSnap, layoutStacked }
+    enum CodingKeys: String, CodingKey { case mode, layout, tiling, autoSnap, layoutStacked, keepLayout, freeTiling, ratios }
 }
 
 struct WindowModeSettings: Codable, Equatable, Sendable {
@@ -83,14 +94,25 @@ struct WindowModeSettings: Codable, Equatable, Sendable {
     var dragSnap: Bool = true
     /// Automatically arrange new windows into the workspace's chosen layout in Arrange by layout workspaces.
     var autoSnap: Bool = true
+    /// Unified window mode: whether workspaces keep their layout by default. nil until the settings are migrated
+    /// (`migrateToUnifiedMode()`); settings with it are version 3.
+    var defaultKeepLayout: Bool? = nil
+    /// Unified window mode: true when workspaces that follow the default keep a free tiling tree.
+    var defaultFreeTiling: Bool? = nil
 
     static let key = "workspaceMenu.windowModes"
-    /// Settings before version 2 always stored the factory default layout "columns", chosen or not.
+    /// Settings before version 2 always stored the factory default layout "columns", chosen or not. Version 3
+    /// adds the unified window mode's keys next to the version 2 ones, which it keeps writing for older versions.
     static let version = 2
+    static let unifiedVersion = 3
+    /// The `layout` value a unified mode workspace uses for a free tiling tree. Never stored in `layout`.
+    static let freeLayout = "free"
     /// The factory default layout before `LayoutSpec.followScreen`
     static let legacyFactoryLayout = "columns"
 
-    private enum CodingKeys: String, CodingKey { case defaultMode, defaultLayout, workspaces, dragSnap, autoSnap, version }
+    private enum CodingKeys: String, CodingKey {
+        case defaultMode, defaultLayout, workspaces, dragSnap, autoSnap, version, defaultKeepLayout, defaultFreeTiling
+    }
 
     func encode(to encoder: Encoder) throws {
         var values = encoder.container(keyedBy: CodingKeys.self)
@@ -99,7 +121,9 @@ struct WindowModeSettings: Codable, Equatable, Sendable {
         try values.encode(workspaces, forKey: .workspaces)
         try values.encode(dragSnap, forKey: .dragSnap)
         try values.encode(autoSnap, forKey: .autoSnap)
-        try values.encode(Self.version, forKey: .version)
+        try values.encodeIfPresent(defaultKeepLayout, forKey: .defaultKeepLayout)
+        try values.encodeIfPresent(defaultFreeTiling, forKey: .defaultFreeTiling)
+        try values.encode(defaultKeepLayout == nil ? Self.version : Self.unifiedVersion, forKey: .version)
     }
 
     init() {}
@@ -119,6 +143,8 @@ struct WindowModeSettings: Codable, Equatable, Sendable {
         }
         dragSnap = (try? values.decodeIfPresent(Bool.self, forKey: .dragSnap)) ?? true
         autoSnap = (try? values.decodeIfPresent(Bool.self, forKey: .autoSnap)) ?? true
+        defaultKeepLayout = try? values.decodeIfPresent(Bool.self, forKey: .defaultKeepLayout)
+        defaultFreeTiling = try? values.decodeIfPresent(Bool.self, forKey: .defaultFreeTiling)
         let stored = (try? values.decodeIfPresent([String: LenientPreference].self, forKey: .workspaces)) ?? [:]
         workspaces = stored.compactMapValues { $0.value.isEmpty ? nil : $0.value }
     }
@@ -133,7 +159,12 @@ struct WindowModeSettings: Codable, Equatable, Sendable {
                 layout: try? values.decodeIfPresent(String.self, forKey: .layout),
                 tiling: try? values.decodeIfPresent(String.self, forKey: .tiling),
                 autoSnap: try? values.decodeIfPresent(Bool.self, forKey: .autoSnap),
-                layoutStacked: try? values.decodeIfPresent(Bool.self, forKey: .layoutStacked))
+                layoutStacked: try? values.decodeIfPresent(Bool.self, forKey: .layoutStacked),
+                keepLayout: try? values.decodeIfPresent(Bool.self, forKey: .keepLayout),
+                freeTiling: try? values.decodeIfPresent(Bool.self, forKey: .freeTiling),
+                ratios: (try? values.decodeIfPresent([Double].self, forKey: .ratios))?.flatMap { ratios in
+                    ratios.allSatisfy { $0.isFinite && $0 > 0 } && !ratios.isEmpty ? ratios : nil
+                })
         }
     }
 
@@ -151,8 +182,10 @@ struct WindowModeSettings: Codable, Equatable, Sendable {
 
     static func load(_ defaults: UserDefaults) -> WindowModeSettings {
         guard let data = defaults.data(forKey: key),
-            let settings = try? JSONDecoder().decode(WindowModeSettings.self, from: data)
+            var settings = try? JSONDecoder().decode(WindowModeSettings.self, from: data)
         else { return WindowModeSettings() }
+        // Only with the unified window mode switched on; the migration is saved so it runs once.
+        if UnifiedMode.isEnabled(defaults), settings.migrateToUnifiedMode() { settings.save(defaults) }
         return settings
     }
 
@@ -874,6 +907,12 @@ final class WindowModeController {
     }
 
     // MARK: Settings
+
+    /// Installs settings written outside the controller, such as first-launch settings, and saves them.
+    func replaceSettings(_ new: WindowModeSettings) {
+        settings = new
+        commit()
+    }
 
     func setDefault(_ mode: WindowMode) {
         settings.defaultMode = mode
