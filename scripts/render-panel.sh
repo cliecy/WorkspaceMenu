@@ -1,0 +1,103 @@
+#!/bin/bash
+# Render the menu bar strip and panel to PNG files from mock workspaces, for PR screenshots.
+#
+#   bash scripts/render-panel.sh [--base <ref>] [--head <ref>] [--out <dir>]
+#
+# Without --base it renders the current checkout into <dir> (default build/render-panel/after).
+# With --base it also renders <ref> into <dir>/before, the current checkout into <dir>/after, and puts each
+# pair side by side in <dir>/compare (default <dir>: build/render-panel).
+# --head renders <ref> instead of the current checkout, with this checkout's harness and script: a reviewer runs
+# it from main, e.g. --base origin/main --head refs/pull/<n>/head after fetching that ref.
+# Other refs are checked out in temporary git worktrees that are removed afterwards.
+#
+# It compiles tools/render-panel/main.swift with the app's sources and -D TESTING, like the host tests in
+# scripts/test.sh. It never starts the app, the engine or the aerospace CLI, and no window reaches the screen.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+root=$PWD
+
+base=""
+head=""
+out=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --base) base=${2:?--base needs a git ref}; shift 2 ;;
+        --head) head=${2:?--head needs a git ref}; shift 2 ;;
+        --out) out=${2:?--out needs a directory}; shift 2 ;;
+        -h|--help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        *) echo "unknown argument: $1" >&2; exit 2 ;;
+    esac
+done
+
+harness="$root/tools/render-panel/main.swift"
+modules="$root/build/modules"
+mkdir -p "$modules"
+# Belt and braces: even if some code path looked for the CLI, it would find none.
+export AEROSPACE_CLI=/nonexistent/aerospace
+
+# compile <source tree> <binary>
+compile() {
+    local tree=$1 binary=$2 shape
+    shape="$tree/Vendor/AeroSpace/Sources/Common/workspaceMenu/LayoutShape.swift"
+    [ -f "$shape" ] || shape=""
+    (cd "$tree" && xcrun swiftc -D TESTING -suppress-warnings -module-cache-path "$modules" \
+        $(find WorkspaceMenu -name '*.swift') ${shape:+"$shape"} "$harness" -o "$binary")
+}
+
+worktrees=()
+cleanup() {
+    local tree
+    for tree in ${worktrees[@]+"${worktrees[@]}"}; do
+        git worktree remove --force "$tree" >/dev/null 2>&1 || rm -rf "$tree"
+    done
+}
+trap cleanup EXIT
+
+# checkout <ref>: prints a temporary worktree with <ref> checked out
+checkout() {
+    git rev-parse --verify --quiet "$1^{commit}" >/dev/null || { echo "unknown ref: $1" >&2; exit 2; }
+    local tree
+    tree=$(mktemp -d "${TMPDIR:-/tmp}/render-panel.XXXXXX")
+    git worktree add --detach --quiet "$tree" "$1" >&2
+    echo "$tree"
+}
+
+mkdir -p build
+head_tree=$root
+if [ -n "$head" ]; then
+    head_tree=$(checkout "$head")
+    worktrees+=("$head_tree")
+fi
+
+if [ -z "$base" ]; then
+    out=${out:-build/render-panel/after}
+    mkdir -p "$out"
+    compile "$head_tree" "$root/build/render-panel-bin"
+    build/render-panel-bin render "$out"
+    exit 0
+fi
+
+out=${out:-build/render-panel}
+base_tree=$(checkout "$base")
+worktrees+=("$base_tree")
+rm -rf "$out/before" "$out/after" "$out/compare"
+mkdir -p "$out/before" "$out/after" "$out/compare"
+
+compile "$head_tree" "$root/build/render-panel-bin"
+build/render-panel-bin render "$out/after"
+if compile "$base_tree" "$root/build/render-panel-base-bin"; then
+    build/render-panel-base-bin render "$out/before"
+else
+    echo "warning: the harness does not compile against $base; only the after images were rendered" >&2
+fi
+
+for after in "$out"/after/*.png; do
+    name=$(basename "$after")
+    build/render-panel-bin pair "$out/before/$name" "$after" "$out/compare/$name"
+done
+for before in "$out"/before/*.png; do
+    [ -e "$before" ] || continue
+    name=$(basename "$before")
+    [ -e "$out/after/$name" ] || build/render-panel-bin pair "$before" "$out/after/$name" "$out/compare/$name"
+done
+echo "Before/after images: $out/compare"
