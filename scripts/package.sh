@@ -1,6 +1,6 @@
 #!/bin/sh
 set -eu
-cd "$(dirname "$0")/../build"
+cd "${1:-$(dirname "$0")/../build}"
 version=$(plutil -extract CFBundleShortVersionString raw WorkspaceMenu.app/Contents/Info.plist)
 name="WorkspaceMenu-$version-macOS-universal.zip"
 for arch in arm64 x86_64; do

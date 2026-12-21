@@ -2,7 +2,7 @@
 
 [English README](README.md) · [简体中文说明](README.zh-CN.md) · [Getting Started](docs/getting-started.md)
 
-## Build 1.3.1 locally
+## Build 1.3.2 locally
 
 Use macOS 14 or later, Xcode with the macOS SDK, [Swift 6.4.2](.swift-version), and Python 3.11 or later as `python3`. Swift Package Manager downloads the versions pinned in [Package.resolved](Package.resolved) on the first build. No separate AeroSpace installation is required.
 
@@ -15,12 +15,12 @@ Run commands from the repository root. If your default `swift` points to another
 | `make run` | Build and launch a local copy. Quit an installed copy first. |
 | `make package` | Build for Apple silicon and Intel, verify both executables, and produce a universal ZIP and SHA-256 checksum under `build/`. |
 
-The build runs [bundle checks](scripts/check-app.sh) for signatures, the CLI, configuration parsing, and license files. The release scripts use ad hoc signing. They do not notarize, install, or publish the ZIP. Run `make build` as well as `make test` for changes to the embedded engine. The menu tests compile without the full engine. The engine tests live in `Vendor/AeroSpace/Sources/AppBundleTests` and run with `swift test`, without Accessibility access or a running window manager.
+The build runs [bundle checks](scripts/check-app.sh) for signatures, the CLI, configuration parsing, and license files. CI uses ad hoc signing. The maintainer signs the verified tag artifact locally with a pinned release certificate using `scripts/sign-package.sh release` before publication. Keep the private key in the maintainer’s login keychain. Never upload it to CI or commit it. They do not notarize, install, or publish the ZIP. Run `make build` as well as `make test` for changes to the embedded engine. The menu tests compile without the full engine. The engine tests live in `Vendor/AeroSpace/Sources/AppBundleTests` and run with `swift test`, without Accessibility access or a running window manager.
 
 ## Check a change
 
 - **Config parser.** After building, run `build/WorkspaceMenu.app/Contents/MacOS/WorkspaceMenu --check-config examples/aerospace.toml`. This parses the file without starting the window manager or running hooks. A successful parse does not verify commands, file paths, or installed apps.
-- **Signing.** Builds are signed ad-hoc unless `scripts/local-signing.sh` has created the "WorkspaceMenu Local Signing" identity in your login keychain. With it, macOS keeps the Accessibility permission across rebuilds. Set `WORKSPACEMENU_SIGN_IDENTITY` to use another identity, or `-` for ad-hoc.
+- **Signing.** Builds are signed ad-hoc unless `scripts/local-signing.sh` has created the "WorkspaceMenu Local Signing" identity in your login keychain. With it, macOS can usually keep the Accessibility permission across rebuilds. Set `WORKSPACEMENU_SIGN_IDENTITY` to use another identity, or `-` for ad-hoc.
 - **Built-in tiling.** Review any existing AeroSpace configuration before launching the app. Its startup commands can run scripts. Quit standalone AeroSpace, ensure **Built-in tiling** is selected under **Settings → General**, and allow Accessibility for WorkspaceMenu. Try moving a window, switching workspaces, pausing and resuming, then quitting normally. Managed windows should return to view.
 - **Separate AeroSpace app.** If testing with a separate AeroSpace installation, start it first. WorkspaceMenu should attach automatically without starting its own engine. Quitting WorkspaceMenu should leave AeroSpace running. If AeroSpace starts during built-in tiling, WorkspaceMenu should exit.
 - **First launch.** In a fresh profile without a config, verify Manual is selected before the Accessibility request. Grant access from setup, then switch to an empty workspace and back. Check an upgrade and a profile with a config separately.

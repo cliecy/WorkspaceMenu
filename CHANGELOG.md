@@ -6,6 +6,11 @@
 
 ### Unreleased
 
+### v1.3.2
+
+- **Install and update with Homebrew.** Run `brew install --cask cliecy/tap/workspacemenu` for the same universal app as the ZIP, with automatic checksum verification. Quit WorkspaceMenu before running `brew upgrade --cask cliecy/tap/workspacemenu`.
+- **Keep a consistent signing identity across releases.** Starting with 1.3.2, updates use a dedicated self-signed certificate so macOS can recognize the app across builds. You may need to grant Accessibility again when switching from an earlier build. Apple has not notarized the app. Local builds use a separate identity.
+
 ### v1.3.1
 
 #### Menu bar and panel
@@ -71,6 +76,11 @@
 ## 简体中文
 
 ### 未发布
+
+### v1.3.2
+
+- **通过 Homebrew 安装和升级。** 运行 `brew install --cask cliecy/tap/workspacemenu`，即可安装与 ZIP 相同的通用版，下载时自动校验。升级前先退出应用，再运行 `brew upgrade --cask cliecy/tap/workspacemenu`。
+- **后续版本沿用同一签名。** 从 1.3.2 起，公开版使用固定的专用自签证书，方便 macOS 在更新后识别应用。从旧版升级时可能需要重新授予辅助功能权限。应用仍未经 Apple 公证，本地构建使用独立证书。
 
 ### v1.3.1 中文
 

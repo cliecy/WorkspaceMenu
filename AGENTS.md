@@ -112,8 +112,10 @@ There is no separate release workflow. `ci.yml` runs on every push, including ta
 
 1. Open a release PR that bumps the version, moves the CHANGELOG `Unreleased` entries under the new version in both languages, and updates the README versions. Merge it once CI is green.
 2. Tag the merge commit on `main` and push the tag: `git tag vX.Y.Z <sha> && git push origin vX.Y.Z`.
-3. Wait for the tag's CI run to pass, then download its artifact: `gh run list --branch vX.Y.Z --limit 1` and `gh run download <run-id> -n WorkspaceMenu-universal -D build/release`. Check it with `cd build/release && shasum -a 256 -c WorkspaceMenu-X.Y.Z-macOS-universal.zip.sha256`.
-4. Run `gh release create vX.Y.Z build/release/WorkspaceMenu-X.Y.Z-macOS-universal.zip build/release/WorkspaceMenu-X.Y.Z-macOS-universal.zip.sha256 --title "WorkspaceMenu X.Y.Z" --notes-file <notes.md>`.
+3. Wait for the tag's CI run to pass, then download its artifact: `gh run list --branch vX.Y.Z --limit 1` and `gh run download <run-id> -n WorkspaceMenu-universal -D build/ci`. Verify the tag commit and run `bash scripts/sign-package.sh release` from that checkout on the maintainer’s Mac. This checks the CI checksum, signs with the pinned WorkspaceMenu Release Signing identity, and generates a fresh ZIP and checksum. Never publish the raw CI ZIP. If the key is missing, restore the original identity. Use `bash scripts/sign-package.sh local` only for the owner’s separate local copy.
+4. Run `gh release create vX.Y.Z build/release-X.Y.Z/WorkspaceMenu-X.Y.Z-macOS-universal.zip build/release-X.Y.Z/WorkspaceMenu-X.Y.Z-macOS-universal.zip.sha256 --title "WorkspaceMenu X.Y.Z" --notes-file <notes.md>`.
+
+5. Verify the downloaded release against the signed ZIP, then update `Casks/workspacemenu.rb` in cliecy/homebrew-tap via PR using the published SHA-256.
 
 The built-in update checker (`WorkspaceMenu/UpdateChecker.swift`) compares stable version tags and expects exactly this ZIP name in the release. Don't rename the assets.
 
@@ -122,7 +124,7 @@ The built-in update checker (`WorkspaceMenu/UpdateChecker.swift`) compares stabl
 Write the notes in both English and Simplified Chinese, following the format of the [v1.2.0 release](https://github.com/cliecy/WorkspaceMenu/releases/tag/v1.2.0):
 
 - One bullet for each change a user can notice, saying what changed for them rather than how the code changed.
-- An **Upgrade notes** section. Always say that the app is ad-hoc signed and not notarized, so each new version may need Accessibility re-enabled (remove and re-add WorkspaceMenu under System Settings → Privacy & Security → Accessibility) and a first launch through **Open Anyway**. Also mention changed defaults, removed settings and any macOS version caveats.
+- An **Upgrade notes** section. Always say that the app is self-signed and not notarized. A change in signing identity may require Accessibility re-enabled (remove and re-add WorkspaceMenu under System Settings → Privacy & Security → Accessibility) and a first launch through **Open Anyway**. Also mention changed defaults, removed settings and any macOS version caveats.
 - For an upstream sync, name the AeroSpace version and the fixes users will notice.
 - The install and checksum steps, as in the previous release.
 - A short verification note that lists which checks ran.

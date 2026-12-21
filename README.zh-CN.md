@@ -14,7 +14,7 @@
 2. **按布局排列**提供 Rectangle、Moom 式边缘吸附。拖动时按住 `⌥` 选择编号槽位，保存常用布局，也可让新窗口自动吸附，支持 20 步撤销。
 3. **自动平铺**让平铺窗口自动分配屏幕空间、互不遮挡。可以先只在写代码和用终端的工作区开启。
 
-**WorkspaceMenu 1.3.1** 支持 macOS 14 及以上版本，内置 AeroSpace，无需另装软件或编写配置。`⌥1–9`、`⌥Tab` 和 `⌥F` 开箱可用。同一套快捷键适配不同工作区，已有配置优先。主窗口按 `⌘/` 打开交互式**使用指南**，也可以在设置里设置鼠标按键。
+**WorkspaceMenu 1.3.2** 支持 macOS 14 及以上版本，内置 AeroSpace，无需另装软件或编写配置。`⌥1–9`、`⌥Tab` 和 `⌥F` 开箱可用。同一套快捷键适配不同工作区，已有配置优先。主窗口按 `⌘/` 打开交互式**使用指南**，也可以在设置里设置鼠标按键。
 
 ## 为什么选择 WorkspaceMenu？
 
@@ -28,18 +28,26 @@
 
 更新前，请先退出正在运行的 WorkspaceMenu。如果你已有 AeroSpace 配置，在启用内置平铺前请先检查其中的 `after-startup-command` 启动命令，因为它们可以在你的 Mac 上执行脚本。
 
+### 使用 [Homebrew](https://github.com/cliecy/homebrew-tap) 安装
+
+新安装时运行 `brew install --cask cliecy/tap/workspacemenu`。以后先退出应用，再运行 `brew update && brew upgrade --cask cliecy/tap/workspacemenu`。
+
+Homebrew 自动核对下载包。若已手动安装相同版本，可用 `brew install --cask --adopt cliecy/tap/workspacemenu` 接管完全一致的应用。若文件不同，请继续用 ZIP 升级，避免覆盖本地构建。
+
+**首次打开与升级** · Homebrew 和 ZIP 使用同一份自签名应用，未经 Apple 公证。首次打开遇到提示请看下方第 4 步。从 1.3.1 或更早版本升级或改用本地构建时，若无法控制窗口，请退出应用，在「系统设置 → 隐私与安全性 → 辅助功能」移除旧条目，重新添加并启用 WorkspaceMenu，再打开应用。以后沿用同一签名通常能保留授权。
+
 ### 从[发布页](https://github.com/cliecy/WorkspaceMenu/releases)下载
 
-1. 在同一发布页下载 `WorkspaceMenu-1.3.1-macOS-universal.zip` 和对应的 `.sha256` 文件，放在“下载”文件夹。通用版支持 Apple 芯片和 Intel。
+1. 在同一发布页下载 `WorkspaceMenu-1.3.2-macOS-universal.zip` 和对应的 `.sha256` 文件，放在“下载”文件夹。通用版支持 Apple 芯片和 Intel。
 2. 解压前在终端运行以下命令，只有看到 `OK` 才继续。
 
    ```sh
    cd "$HOME/Downloads"
-   shasum -a 256 -c WorkspaceMenu-1.3.1-macOS-universal.zip.sha256
+   shasum -a 256 -c WorkspaceMenu-1.3.2-macOS-universal.zip.sha256
    ```
 
 3. 解压，把整个 `WorkspaceMenu.app` 拖入 `/Applications` 或 `~/Applications`，再从该目录打开。下文命令以 `~/Applications` 为例。
-4. 发布版采用**临时签名，未经 Apple 公证**。若 macOS 提示无法验证开发者，请关闭提示。仅在确认下载来源可信时，打开**系统设置 → 隐私与安全性**，向下滚动，在 WorkspaceMenu 旁点**仍要打开**，再确认**打开**。详见 [Apple 官方说明](https://support.apple.com/en-us/102445)。
+4. 发布版采用**固定自签名，未经 Apple 公证**。若 macOS 提示无法验证开发者，请关闭提示。仅在确认下载来源可信时，打开**系统设置 → 隐私与安全性**，向下滚动，在 WorkspaceMenu 旁点**仍要打开**，再确认**打开**。详见 [Apple 官方说明](https://support.apple.com/en-us/102445)。
 
 **校验失败或系统提示应用已损坏、含有恶意软件时，请停止操作。** 不要绕过警告。请从官方发布页重新下载并校验，或检查源码后自行编译。
 
@@ -55,7 +63,7 @@ make install
 
 该命令会为当前 Mac 编译应用、安装到 `~/Applications/WorkspaceMenu.app`（替换旧版时自动保留带时间戳的备份），并立即打开。
 
-> **源码编译提示：** 在每台 Mac 上运行一次 `./scripts/local-signing.sh`，会在登录钥匙串中创建本地签名证书 `"WorkspaceMenu Local Signing"`。之后重新编译会自动使用该证书，macOS 会持续保留你的辅助功能权限，无需每次重新勾选。
+> **源码编译提示：** 在每台 Mac 上运行一次 `./scripts/local-signing.sh`，会在登录钥匙串中创建本地签名证书 `"WorkspaceMenu Local Signing"`。之后重新编译会自动使用该证书，通常能保留辅助功能权限。
 
 ## 快速上手与首次启动
 
