@@ -27,8 +27,12 @@ import Common
     for (window, state) in zip(windows, states) {
         let isMacosFullscreen = state == .nativeFullscreen
         let isMacosMinimized = state == .nativeMinimized
-        let isMacosWindowOfHiddenApp = !isMacosFullscreen && !isMacosMinimized &&
-            !config.automaticallyUnhideMacosHiddenApps && window.macAppUnsafe.nsApp.isHidden
+        let isAppHidden = window.macAppUnsafe.nsApp.isHidden
+        // WorkspaceMenu: an app that hid itself on `close` stays hidden even with automatic unhide on
+        // (workspaceMenu/CloseHides.swift).
+        let keptHiddenByClose = CloseHides.shared.keepsHidden(pid: window.app.pid, isHidden: isAppHidden)
+        let isMacosWindowOfHiddenApp = !isMacosFullscreen && !isMacosMinimized && isAppHidden &&
+            (!config.automaticallyUnhideMacosHiddenApps || keptHiddenByClose)
         switch window.layoutReason {
             case .standard:
                 guard let parent = window.windowParentCases else { continue }
