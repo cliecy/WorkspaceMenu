@@ -11,7 +11,8 @@ name: PR checks
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    # labeled/unlabeled: adding or removing no-changelog or owner-approved re-runs the checks.
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
 
 permissions: {}
 
@@ -58,10 +59,14 @@ jobs:
           elif ! grep -qixF -- "$AUTHOR" < <(grep -v '^#' .github/MAINTAINERS); then
             flags+=(--external)
           fi
+          # Labels only maintainers (triage access) can set: no-changelog, owner-approved.
+          labels=$(gh api "repos/$REPO/issues/$PR/labels" --jq '.[].name')
+          if grep -qx no-changelog <<<"$labels"; then
+            flags+=(--no-changelog)
+          fi
           python3 -B scripts/pr_gate.py "$RUNNER_TEMP/files.json" "${flags[@]}" > "$RUNNER_TEMP/gate.json"
           cat "$RUNNER_TEMP/gate.json"
           args=("$RUNNER_TEMP/gate.json" --body "$RUNNER_TEMP/body.md")
-          labels=$(gh api "repos/$REPO/issues/$PR/labels" --jq '.[].name')
           if grep -qx owner-approved <<<"$labels"; then
             args+=(--owner-approved)
           fi
@@ -79,6 +84,8 @@ jobs:
             done
             gh label create owner-approved --repo "$REPO" --color 5319e7 --force \
               --description "The owner accepts a needs-owner result" >/dev/null
+            gh label create no-changelog --repo "$REPO" --color c5def5 --force \
+              --description "A maintainer confirms users cannot notice the change" >/dev/null
             gh api "repos/$REPO/issues/$PR/labels" -f "labels[]=${label[$final]}" >/dev/null
 
             # One comment per PR, updated in place.
