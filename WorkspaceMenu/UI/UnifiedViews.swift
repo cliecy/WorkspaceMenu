@@ -52,8 +52,9 @@ extension AppModel {
         L.keepLayoutFollowLine(stored: storedKeepLayout(workspace), default: defaultKeepLayout)
     }
 
-    /// The layout id the workspace uses in the unified list (`WindowModeSettings.freeLayout` for a free tree).
-    func unifiedLayout(_ workspace: String) -> String? { modes?.settings.unifiedLayout(for: workspace) }
+    /// The layout id the unified list shows as chosen (`WindowModeSettings.freeLayout` for a free tree): what the
+    /// engine keeps, or what arranging once uses (`WindowModeController.shownLayout`).
+    func unifiedLayout(_ workspace: String) -> String? { modes?.shownLayout(for: workspace) }
 
     /// Turns Keep layout on or off, nil following the default. A running workspace goes through the window
     /// behaviour action, which reports it with Undo; another one is only stored.
@@ -110,18 +111,29 @@ extension WindowModeController {
     }
 }
 
-/// The unified list as thumbnails: every layout, and Free tiling while Keep layout is on. Layouts that can't be
-/// kept are dimmed while it is on. `limit` caps the cells (the panel's two rows), keeping Free tiling.
+/// The unified list as thumbnails: Follow screen, every layout, and Free tiling while Keep layout is on. Layouts
+/// that can't be kept are dimmed while it is on and go last; clicking one says why. `limit` caps the cells (the
+/// panel's two rows), always keeping Follow screen, Free tiling and the chosen layout.
 struct UnifiedLayoutCells: View {
     @ObservedObject var model: AppModel
     let workspace: String
     var limit: Int? = nil
     var onHover: ((String?) -> Void)? = nil
 
-    static func ids(layouts: [String], keep: Bool, limit: Int?) -> [String] {
-        let free = keep ? [WindowModeSettings.freeLayout] : []
-        guard let limit else { return layouts + free }
-        return Array(layouts.prefix(max(0, limit - free.count))) + free
+    static func ids(layouts: [String], keepable: Set<String>, keep: Bool, chosen: String?, limit: Int?) -> [String] {
+        let first = [LayoutSpec.followScreen]
+        let last = keep ? [WindowModeSettings.freeLayout] : []
+        var middle = keep ? layouts.filter(keepable.contains) + layouts.filter { !keepable.contains($0) } : layouts
+        if let limit {
+            let room = max(0, limit - first.count - last.count)
+            let shown = Array(middle.prefix(room))
+            if let chosen, room > 0, middle.contains(chosen), !shown.contains(chosen) {
+                middle = Array(shown.dropLast()) + [chosen]
+            } else {
+                middle = shown
+            }
+        }
+        return first + middle + last
     }
 
     var body: some View {
@@ -129,22 +141,39 @@ struct UnifiedLayoutCells: View {
         let keep = model.keepLayout(workspace)
         let chosen = model.unifiedLayout(workspace)
         let stacked = modes?.layoutStacked(workspace) ?? false
-        ForEach(Self.ids(layouts: modes?.layouts.map(\.id) ?? [], keep: keep, limit: limit), id: \.self) { id in
+        let layouts = modes?.layouts ?? []
+        let ids = Self.ids(layouts: layouts.map(\.id), keepable: Set(layouts.filter(\.canBeKept).map(\.id)), keep: keep,
+                           chosen: chosen, limit: limit)
+        ForEach(ids, id: \.self) { id in
             if id == WindowModeSettings.freeLayout {
                 LayoutThumb(kind: .free, chosen: chosen == id, showsTitle: limit != nil,
                             onHover: { onHover?($0 ? L.freeTiling : nil) }) {
                     model.chooseUnifiedLayout(id, workspace)
                 }
-            } else if let spec = modes?.layout(id) {
-                let enabled = !keep || spec.canBeKept
-                LayoutThumb(kind: .spec(spec.with(stacked: stacked)), chosen: chosen == id, enabled: enabled,
+            } else if id == LayoutSpec.followScreen, let modes {
+                LayoutThumb(kind: .followScreen(modes.followScreenSpec(workspace)), chosen: chosen == id,
                             showsTitle: limit != nil,
-                            onHover: { onHover?($0 ? (enabled ? spec.title : L.onlyArrangedOnce) : nil) }) {
+                            onHover: { onHover?($0 ? LayoutSpec.followScreenTitle : nil) }) {
                     model.chooseUnifiedLayout(id, workspace)
                 }
-                .help(enabled ? spec.title : L.onlyArrangedOnce)
+            } else if let spec = modes?.layout(id) {
+                let dimmed = keep && !spec.canBeKept
+                LayoutThumb(kind: .spec(spec.with(stacked: stacked)), chosen: chosen == id, showsTitle: limit != nil,
+                            dimmed: dimmed, reason: dimmed ? L.onlyArrangedOnce : nil,
+                            onHover: { onHover?($0 ? (dimmed ? L.onlyArrangedOnce : spec.title) : nil) }) {
+                    model.chooseUnifiedLayout(id, workspace)
+                }
             }
         }
+    }
+}
+
+extension WindowModeController {
+    /// The layout Follow screen uses on the workspace's last known display.
+    func followScreenSpec(_ workspace: String) -> LayoutSpec {
+        let bounds = knownBounds[workspace]
+        let spec = layout(LayoutSpec.followScreenLayout(bounds: bounds)) ?? LayoutSpec.builtIn[0]
+        return spec.with(stacked: LayoutSpec.isPortrait(bounds))
     }
 }
 

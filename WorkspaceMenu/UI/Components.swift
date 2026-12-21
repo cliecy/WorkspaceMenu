@@ -545,6 +545,8 @@ struct LayoutThumb: View {
         case spec(LayoutSpec)
         /// Free tiling in the unified window mode: a tree split wherever windows open.
         case free
+        /// Follow screen in the unified window mode, drawn as the layout it uses on the workspace's display.
+        case followScreen(LayoutSpec)
     }
 
     let kind: Kind
@@ -552,16 +554,22 @@ struct LayoutThumb: View {
     var enabled = true
     /// Shows the title in a caption under the drawing (galleries where every layout should be named).
     var showsTitle = false
+    /// Drawn faded but still clickable, so the click can say why the layout can't be used here; `reason` is the
+    /// tooltip and the VoiceOver hint.
+    var dimmed = false
+    var reason: String?
     var onHover: ((Bool) -> Void)?
     let action: () -> Void
     @State private var hovering = false
 
-    init(kind: Kind, chosen: Bool = false, enabled: Bool = true, showsTitle: Bool = false,
-         onHover: ((Bool) -> Void)? = nil, action: @escaping () -> Void) {
+    init(kind: Kind, chosen: Bool = false, enabled: Bool = true, showsTitle: Bool = false, dimmed: Bool = false,
+         reason: String? = nil, onHover: ((Bool) -> Void)? = nil, action: @escaping () -> Void) {
         self.kind = kind
         self.chosen = chosen
         self.enabled = enabled
         self.showsTitle = showsTitle
+        self.dimmed = dimmed
+        self.reason = reason
         self.onHover = onHover
         self.action = action
     }
@@ -577,6 +585,7 @@ struct LayoutThumb: View {
         case .tiling(let id): return LayoutSpec.tilingTitle(id)
         case .spec(let spec): return spec.title
         case .free: return L.freeTiling
+        case .followScreen: return LayoutSpec.followScreenShortTitle
         }
     }
 
@@ -585,7 +594,7 @@ struct LayoutThumb: View {
         switch kind {
         case .spec(let spec) where spec.kind == .cascade:
             return (0..<3).map { CGRect(x: 0.15 * CGFloat($0), y: 0.18 * CGFloat($0), width: 0.7, height: 0.64) }
-        case .spec(let spec): return LayoutMath.slots(spec, count: 3)
+        case .spec(let spec), .followScreen(let spec): return LayoutMath.slots(spec, count: 3)
         case .free:
             return [CGRect(x: 0, y: 0, width: 0.5, height: 1), CGRect(x: 0.5, y: 0, width: 0.5, height: 0.5),
                     CGRect(x: 0.5, y: 0.5, width: 0.25, height: 0.5), CGRect(x: 0.75, y: 0.5, width: 0.25, height: 0.5)]
@@ -608,9 +617,14 @@ struct LayoutThumb: View {
         if showsTitle {
             VStack(spacing: DS.Space.xxs) {
                 thumb
-                Text(title).font(DS.Font.caption).foregroundStyle(chosen ? DS.text : DS.textMuted)
-                    .lineLimit(2).multilineTextAlignment(.center).frame(width: 64)
-                    .fixedSize(horizontal: false, vertical: true)
+                // Two lines tall for every title, so a title that wraps doesn't make its cell taller than the rest.
+                Text("M\nM").font(DS.Font.caption).frame(width: 64).hidden()
+                    .overlay(alignment: .top) {
+                        Text(title).font(DS.Font.caption).foregroundStyle(chosen ? DS.text : DS.textMuted)
+                            .lineLimit(2).multilineTextAlignment(.center).frame(width: 64)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .opacity(dimmed ? 0.6 : 1)
                     .accessibilityHidden(true)
             }
         } else {
@@ -655,13 +669,14 @@ struct LayoutThumb: View {
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
-        .opacity(enabled ? 1 : 0.45)
+        .opacity(enabled && !dimmed ? 1 : 0.45)
         .onHover { inside in
             withDSAnimation(DS.Motion.quick) { hovering = inside }
             onHover?(inside)
         }
-        .help(title)
+        .help(reason.map { "\(title) · \($0)" } ?? title)
         .accessibilityLabel(title)
+        .accessibilityHint(reason ?? "")
         .accessibilityAddTraits(chosen ? .isSelected : [])
     }
 }

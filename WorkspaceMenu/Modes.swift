@@ -841,7 +841,7 @@ final class WindowModeController {
     var suppressAutoSnap: () -> Bool = { false }
     private var autoSnapWork: [String: DispatchWorkItem] = [:]
     /// The last display bounds read for each workspace
-    private var knownBounds: [String: CGRect] = [:]
+    private(set) var knownBounds: [String: CGRect] = [:]
     private var undo: [String: [UndoEntry]] = [:]
     /// Counts every undo step ever recorded, so a caller can tell whether an action added one.
     private var undoSteps = 0
