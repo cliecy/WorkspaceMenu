@@ -85,7 +85,10 @@ final class EngineSession {
         let defaults = UserDefaults.standard
         let configs = ConfigLocation.existing(environment: ProcessInfo.processInfo.environment,
                                               home: FileManager.default.homeDirectoryForCurrentUser)
-        if EngineMode.seedFreshWindowMode(defaults, hasUserConfig: !configs.isEmpty) {
+        if UnifiedMode.isEnabled(defaults) {
+            // Unified window mode (hidden flag): first launch keeps layouts, following the display (D9).
+            if let fresh = UnifiedMode.freshSettings(defaults, hasUserConfig: !configs.isEmpty) { modes.replaceSettings(fresh) }
+        } else if EngineMode.seedFreshWindowMode(defaults, hasUserConfig: !configs.isEmpty) {
             // The controller predates begin(). Install the seeded value before the first AX session.
             modes.setDefault(.native)
         }
