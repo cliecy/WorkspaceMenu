@@ -1,0 +1,4 @@
+# GitHub logins of the maintainers. They have equal authority (see AGENTS.md).
+# PRs from anyone else are external. Read from main by .github/workflows/pr-review.yml.
+cliecy
+ThetaOmega01

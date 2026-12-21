@@ -32,7 +32,6 @@ jobs:
       REPO: ${{ github.repository }}
       PR: ${{ github.event.pull_request.number }}
       AUTHOR: ${{ github.event.pull_request.user.login }}
-      OWNER: ${{ github.repository_owner }}
       HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
       HEAD_REF: ${{ github.event.pull_request.head.ref }}
       ACTION: ${{ github.event.action }}
@@ -55,7 +54,7 @@ jobs:
           flags=()
           if [ "$HEAD_REPO" = "$REPO" ] && [[ $HEAD_REF == release/* || $HEAD_REF == claude/release-* ]]; then
             flags+=(--release-pr)
-          elif [ "$AUTHOR" != "$OWNER" ]; then
+          elif ! grep -qixF -- "$AUTHOR" < <(grep -v '^#' .github/MAINTAINERS); then
             flags+=(--external)
           fi
           python3 -B scripts/pr_gate.py "$RUNNER_TEMP/files.json" "${flags[@]}" > "$RUNNER_TEMP/gate.json"

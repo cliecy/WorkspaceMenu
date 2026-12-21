@@ -2,6 +2,8 @@
 
 Rules for agents that maintain this repository. [CONTRIBUTING.md](CONTRIBUTING.md) has the toolchain and manual test checklists. [Vendor/AeroSpace/UPSTREAM.md](Vendor/AeroSpace/UPSTREAM.md) records the embedded AeroSpace engine.
 
+The maintainers are [cliecy](https://github.com/cliecy) (the repository owner) and [ThetaOmega01](https://github.com/ThetaOmega01), listed in [.github/MAINTAINERS](.github/MAINTAINERS). They have equal authority: wherever this file says "the owner", either maintainer can decide. A PR or issue from anyone else is external.
+
 The owner's standing instructions are:
 
 - Release a small version once upstream changes add up to one, and always write the changes up properly.
@@ -155,4 +157,4 @@ The [PR checks workflow](.github/workflows/pr-review.yml) runs `scripts/pr_gate.
 
 ### Scheduled maintainer
 
-A Claude Code scheduled task owned by the owner runs every few hours in a fresh cloud session. Its stored prompt is the authority for what it may do; this section only describes it. Each run it reviews each open PR once per head commit (one PR review whose body contains `<!-- claude-review sha=<head sha> -->`), squash-merges the owner's PRs and release PRs when CI, Merge checks and its own review are clean, replies to issues where AGENTS.md says a reply is due, drives releases through steps 1 and 2 above, and ends with a summary for the owner. It never merges external PRs, never signs or publishes, and leaves anything this file says to ask the owner about to the owner.
+A Claude Code scheduled task owned by the owner runs every few hours in a fresh cloud session. Its stored prompt is the authority for what it may do; this section only describes it. Each run it reviews each open PR once per head commit (one PR review whose body contains `<!-- claude-review sha=<head sha> -->`), squash-merges the maintainers' PRs and release PRs when CI, Merge checks and its own review are clean, replies to issues where AGENTS.md says a reply is due, drives releases through steps 1 and 2 above, and ends with a summary for the owner. It never merges external PRs, never signs or publishes, and leaves anything this file says to ask the owner about to the owner.
