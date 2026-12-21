@@ -7,7 +7,8 @@ case "${1:-}" in
     local) name="WorkspaceMenu Local Signing" ;;
     *) echo "Usage: $0 release|local" >&2; exit 2 ;;
 esac
-keychain="$HOME/Library/Keychains/login.keychain-db"
+# CI passes a temporary keychain; on a Mac the login keychain is used.
+keychain="${SIGNING_KEYCHAIN:-$HOME/Library/Keychains/login.keychain-db}"
 hashes=$(security find-certificate -a -Z -c "$name" "$keychain")
 identity=$(awk '/^SHA-1 hash:/ {print $3}' <<<"$hashes")
 fingerprint=$(awk '/^SHA-256 hash:/ {print $3}' <<<"$hashes")
