@@ -11,8 +11,8 @@ public struct WindowModeCmdArgs: CmdArgs {
 
     public var action: Lateinit<String> = .uninitialized
     public static let actions = ["automatic", "on-demand", "native", "cycle", "toggle", "toggle-floating"]
-    /// Keep layout for the unified window mode, which is behind a hidden flag in the host: accepted, but left
-    /// out of the help and the error message until the mode is turned on.
+    /// Keep layout, for the unified window mode. The older actions above map onto it there: automatic turns it
+    /// on, on-demand and native turn it off, toggle and cycle toggle it.
     public static let unifiedActions = ["keep-layout", "keep-layout-on", "keep-layout-off"]
 }
 

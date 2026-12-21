@@ -159,9 +159,13 @@ private func testLenientVersion3Decoding() {
 }
 
 private func testFlagGatesTheMigration() {
+    // On by default; only an explicit false turns it off. (The test run registers false for the older tests.)
+    checkUnified(UnifiedMode.isEnabled(stored: nil) && UnifiedMode.isEnabled(stored: true)
+                 && !UnifiedMode.isEnabled(stored: false), "The unified mode is on unless turned off")
     let v2 = #"{"defaultMode":"automatic","version":2,"workspaces":{"1":{"mode":"native"}}}"#
     withDefaults { defaults in
         defaults.set(Data(v2.utf8), forKey: WindowModeSettings.key)
+        defaults.set(false, forKey: UnifiedMode.key)
         let off = WindowModeSettings.load(defaults)
         checkUnified(!off.isUnified, "Flag off: settings are not migrated")
         checkUnified(String(decoding: defaults.data(forKey: WindowModeSettings.key)!, as: UTF8.self) == v2, "Flag off: nothing is saved")

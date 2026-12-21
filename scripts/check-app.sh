@@ -36,8 +36,9 @@ if "$main" --check-config "$tmp/no-action.toml" 2>/dev/null; then
     echo "Expected window-mode without an action to be rejected." >&2
     exit 1
 fi
+"$cli" window-mode --help | grep -q keep-layout-on
 "$cli" window-mode --help | grep -q on-demand
-"$cli" arrange --help | grep -q undo
+"$cli" arrange --help | grep -q promote
 status=0
 "$main" --check-config "$tmp/broken.toml" 2>"$tmp/errors" || status=$?
 test "$status" -eq 1 && grep -q ERROR "$tmp/errors" || {

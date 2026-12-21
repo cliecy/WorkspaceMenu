@@ -122,7 +122,7 @@ struct WindowModeCommandTest {
         defer { workspaceMenuActionHandler = nil }
         let result = await run("window-mode bogus")
         assertEquals(result.exitCode.rawValue, BinaryExitCode.fail.rawValue) // 2
-        assertEquals(result.stderr, ["Unknown action 'bogus'. Possible values: automatic|on-demand|native|cycle|toggle|toggle-floating"])
+        assertEquals(result.stderr, ["Unknown action 'bogus'. Possible values: keep-layout|keep-layout-on|keep-layout-off|automatic|on-demand|native|cycle|toggle|toggle-floating"])
         assertEquals(result.stdout, [])
         assertEquals(rec.count, 0)
     }

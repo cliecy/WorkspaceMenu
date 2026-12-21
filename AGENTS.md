@@ -86,8 +86,8 @@ The menu bar is for what the owner uses every day and what they need to see at a
 - The strip shows one group of workspaces per display, separated by a divider, and a warning mark only when something needs fixing; paused or connecting dims it. Each workspace shows its number and up to the chosen number of app icons (Settings → Menu bar: off or 1 to 3, default 2), stacked with the app last focused there on top, then "+n". Nothing else: no logo, no labels, no window titles, no new buttons.
 - The panel holds at most:
   - a single problem row that appears only when something needs fixing;
-  - the overview: each display where it really is, with its workspaces as chips (number, app icons, window behaviour letter);
-  - the selected workspace: the three window behaviours with "make it the default", layout thumbnails for Arrange by layout (at most two rows, the last one opening Layouts), the side-by-side/stacked toggle, and its window list (look, float, "always put it here");
+  - the overview: each display where it really is, with its workspaces as chips (number, app icons, a small lock when the workspace keeps its layout);
+  - the selected workspace: the Keep layout switch with "make it the default", layout thumbnails for both states (at most two rows, Free tiling while Keep layout is on, the last one opening Layouts), the side-by-side/stacked toggle, and its window list (look, float, "always put it here");
   - the feedback/undo row, Pause, Settings and Quit.
 - No submenus, no "⋯" menus, no tips beyond one caption line.
 - Clicking the strip only opens or closes the panel, on the display where the click happened; clicking a workspace in the strip opens the panel with it selected. Clicking a workspace or window in the panel, or browsing with the keyboard, only selects details in the panel. Never change the visible workspace on any display, including unfocused displays, while browsing.

@@ -494,6 +494,10 @@ do {
     if CommandLine.arguments.count > 1 {
         try mockCLI(Array(CommandLine.arguments.dropFirst()))
     } else {
+        // The unified window mode is on by default. Most tests cover the three behaviours, which stay available
+        // for this release with the flag off, so they run with it off; the unified tests set it on in their own
+        // defaults, which wins over this registration.
+        UserDefaults.standard.register(defaults: [UnifiedMode.key: false])
         let spaces = try testCLI()
         try testParsing(spaces)
         testCycle(spaces)

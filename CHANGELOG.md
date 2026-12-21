@@ -6,6 +6,16 @@
 
 ### Unreleased
 
+- **Breaking: one Keep layout switch replaces the three window behaviours.** Manual, Arrange by layout and Auto-tile are gone. Every workspace can now snap windows by dragging (hold ⌥ to pick any slot), and has one **Keep layout** switch. On, the workspace tiles and keeps the layout's shape: new windows take their slot without jumping, the others fill the gap when one closes, resizing moves the neighbours and keeps your proportions, dragging a window onto another swaps them, and apps that move their own window are pulled back. Off, windows stay where you put them and picking a layout arranges them once, with up to 20 steps of Undo. See [Layouts and Keep layout](docs/window-modes.md).
+- **One layout list for both states.** Follow screen, Columns, Rows, Grid, Main and stack, Main on top, Centered main, Maximize all, Cascade and your custom layouts work with Keep layout on or off, and **Free tiling** (stock AeroSpace tiling) is added while Keep layout is on. Cascade and custom layouts that can't be cut into tiles can only be arranged once; **Settings → Layouts** says which ones can be kept. ⇆ works in both states, and the Auto-tile shapes (Side by side, Stacked, Focus) are replaced by these layouts.
+- **Upgrading changes some workspaces.** Auto-tile workspaces, and an Auto-tile default, become Keep layout on with Free tiling: the same tiling as before. Arrange by layout workspaces become Keep layout off with their layout kept, and **their new windows are no longer snapped automatically**: the **Auto-snap new windows** option is gone, so turn Keep layout on where you want that. Manual workspaces become Keep layout off and **now snap when you drag a window** to a screen edge; turn off **Snap windows while dragging** in **Settings → Window behaviour** if you don't want that. Your settings stay readable if you go back to the previous version.
+- **New default: new installs tile.** Without an `aerospace.toml`, a new install keeps layouts by default with Follow screen (Main and stack on landscape displays, Main on top on portrait ones), so windows tile as soon as Accessibility is granted. The first setup step, **Keep layout in workspaces by default**, says so; turn it off there to leave windows in place. With an existing `aerospace.toml`, a new install keeps layouts with Free tiling, so your config's tree settings apply.
+- **Shortcuts and command line.** `⌃⌥M` now turns Keep layout on or off for the workspace, and shortcuts you recorded for the former behaviour actions do the same. New commands: `window-mode keep-layout`, `keep-layout-on` and `keep-layout-off`, `arrange free`, and `arrange promote` (makes the focused window the main one; no default shortcut). `arrange <layout>`, `next`, `prev`, `flip`, `undo` and `apply` work in both states. The former commands still work: `window-mode automatic` turns Keep layout on, `on-demand` and `native` turn it off, `toggle` and `cycle` switch it. `join-with` and `split` in a shaped layout switch the workspace to Free tiling, with Undo.
+- **Panel.** The selected workspace shows the Keep layout switch (with **Use default** and **Make it the default for all workspaces**) instead of the three behaviours, and layout thumbnails for every workspace. In the overview, a small lock replaces the A/L/M letter: a filled lock when the workspace keeps its layout, an open lock when it has its own setting to leave windows in place, highlighted when the setting is its own; nothing when it follows a default that leaves windows in place. The menu bar strip is unchanged.
+- **Stage Manager follows Keep layout.** WorkspaceMenu turns Stage Manager off while any visible workspace keeps its layout and restores your setting when none does (before, any workspace that wasn't Manual). Since new installs keep layouts, Stage Manager is turned off there as soon as tiling starts; **Settings → General** explains this and lets you turn it off.
+- **Health report.** The diagnostic report adds a **Keep layout** line with counts only.
+- **Going back to the three behaviours, for this release only.** If you need them, run `defaults write local.cliecy.WorkspaceMenu workspaceMenu.unifiedMode -bool false` and relaunch WorkspaceMenu. `defaults delete local.cliecy.WorkspaceMenu workspaceMenu.unifiedMode` and a relaunch return to Keep layout.
+
 ### v1.3.4
 
 - **A simpler menu bar strip.** The paper plane and the display icons are gone: the strip is just your workspaces, one group per display with a thin line between displays. The focused workspace is a filled tab. App icons now overlap in a compact stack, with the app you last used on that workspace on top. The strip dims while tiling is paused or connecting, and a ⚠ mark appears at its end only when something needs you.
@@ -84,6 +94,16 @@
 ## 简体中文
 
 ### 未发布
+
+- **破坏性变化：一个「保持布局」开关取代三种窗口行为。** 手动摆放、按布局排列和自动平铺已移除。现在每个工作区都能拖动窗口吸附（按住 ⌥ 可选任意槽位），并有一个**保持布局**开关。打开时工作区平铺并一直保持布局的形状：新窗口直接进入槽位、不跳动，关闭窗口后其余补位，调整大小时邻居联动并保留你调好的比例，把窗口拖到另一个窗口上会交换两者，App 自己挪动窗口会被拉回。关闭时窗口留在你放的位置，选一个布局会排列一次，最多可撤销 20 步。详见[布局与保持布局](docs/window-modes.md#简体中文)。
+- **两种状态共用一份布局列表。** 跟随屏幕、等宽分列、等高分行、网格、主窗口与堆叠、主窗口在上、居中主窗口、全部最大化、层叠和你的自定义布局在保持布局开或关时都能用，保持布局开时还多出**自由平铺**（原版 AeroSpace 平铺）。层叠和不能切分成平铺的自定义布局只能排一次；**设置 → 布局**会标出哪些可以保持。⇆ 在两种状态下都可用，原来自动平铺的形状（左右并排、上下堆叠、聚焦）由这些布局取代。
+- **升级会改变部分工作区。** 自动平铺工作区以及默认的自动平铺变为保持布局开 + 自由平铺，平铺效果与以前相同。按布局排列工作区变为保持布局关并保留原布局，**新窗口不再自动吸附**：**新窗口自动按布局吸附**选项已移除，需要的话请为该工作区打开保持布局。手动摆放工作区变为保持布局关，**现在拖动窗口到屏幕边缘会吸附**；不想要的话请在**设置 → 窗口行为**中关闭**拖动窗口时自动吸附**。退回上一个版本时，设置仍然可以读取。
+- **新默认：新安装直接平铺。** 没有 `aerospace.toml` 的新安装默认保持布局，布局为跟随屏幕（横屏主窗口与堆叠，竖屏主窗口在上），授予辅助功能权限后窗口马上平铺。新手引导第一步**工作区默认保持布局**会说明这一点，想让窗口留在原处可在那里关掉。已有 `aerospace.toml` 的新安装默认保持布局并使用自由平铺，按你配置中的平铺树设置工作。
+- **快捷键与命令行。** `⌃⌥M` 现在开关当前工作区的保持布局，你为原来的窗口行为操作录制的快捷键效果相同。新命令：`window-mode keep-layout`、`keep-layout-on` 和 `keep-layout-off`，`arrange free`，以及 `arrange promote`（把当前窗口设为主窗口，没有默认快捷键）。`arrange <布局>`、`next`、`prev`、`flip`、`undo` 和 `apply` 在两种状态下都可用。旧命令仍然有效：`window-mode automatic` 打开保持布局，`on-demand` 和 `native` 关闭，`toggle` 和 `cycle` 切换。在有形状的布局里执行 `join-with` 和 `split` 会把工作区切到自由平铺，可撤销。
+- **面板。** 选中的工作区显示保持布局开关（带**改为跟随默认**和**设为所有工作区的默认**），取代三种行为；每个工作区都显示布局缩略图。全景里的小锁取代原来的单字标记：工作区保持布局时显示实心锁；单独设置为窗口留在原处时显示空心锁；单独设置的会高亮；跟随默认且窗口留在原处时不显示。菜单栏条不变。
+- **台前调度跟随保持布局。** 只要有可见工作区保持布局，WorkspaceMenu 就关闭台前调度，没有时恢复你的设置（以前是只要有非手动摆放的工作区）。新安装默认保持布局，所以平铺开始后台前调度就会被关闭；**设置 → 通用**中有说明，也可以在那里停用。
+- **诊断报告。** 诊断报告新增一行只含数量的 **Keep layout**。
+- **仅限本版本：回到三种窗口行为。** 如有需要，运行 `defaults write local.cliecy.WorkspaceMenu workspaceMenu.unifiedMode -bool false` 并重新打开 WorkspaceMenu。运行 `defaults delete local.cliecy.WorkspaceMenu workspaceMenu.unifiedMode` 并重新打开即可回到保持布局。
 
 ### v1.3.4
 

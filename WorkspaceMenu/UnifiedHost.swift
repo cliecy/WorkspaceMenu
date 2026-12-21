@@ -65,6 +65,12 @@ extension WindowModeController {
         return settings.keepLayout(for: workspace) ? .automatic : .onDemand
     }
 
+    /// Whether a visible workspace makes WorkspaceMenu turn Stage Manager off: one that keeps its layout with the
+    /// unified mode (D4), any but Manual otherwise.
+    func turnsStageManagerOff(_ workspace: String) -> Bool {
+        unifiedActive ? settings.keepLayout(for: workspace) : settings.mode(for: workspace) != .native
+    }
+
     /// Puts back a workspace's stored choice (Keep layout, the layout kept, its direction), for Undo.
     func restoreChoice(_ preference: WorkspacePreference?, for workspace: String) {
         editSettings { $0.workspaces[workspace] = preference.flatMap { $0.isEmpty ? nil : $0 } }

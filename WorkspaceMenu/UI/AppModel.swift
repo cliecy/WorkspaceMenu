@@ -516,7 +516,7 @@ final class AppModel: ObservableObject {
     var stageManagerReason: String? {
         guard integrated, let stageManager, stageManager.overriding else { return nil }
         let visible = spaces.filter(\.visible).sorted { $0.focus && !$1.focus }
-        return visible.first { mode(of: $0.name) != .native }?.name
+        return visible.first { modes?.turnsStageManagerOff($0.name) ?? (mode(of: $0.name) != .native) }?.name
     }
 
     /// Every workspace WorkspaceMenu knows: running, configured and with stored settings.

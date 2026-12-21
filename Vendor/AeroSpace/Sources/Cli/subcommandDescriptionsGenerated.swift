@@ -45,7 +45,7 @@ let subcommandDescriptions = [
     ["  trigger-binding", "Trigger AeroSpace binding as if it was pressed by user"],
     ["  true", "Return true value"],
     ["  volume", "Manipulate volume"],
-    ["  window-mode", "WorkspaceMenu: switch a workspace between automatic, on-demand and native window management"],
+    ["  window-mode", "WorkspaceMenu: turn a workspace's Keep layout on or off"],
     ["  workspace-back-and-forth", "Switch between the focused workspace and previously focused workspace back and forth"],
     ["  workspace", "Focus the specified workspace"],
 ]

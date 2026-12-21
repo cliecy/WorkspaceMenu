@@ -778,7 +778,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
     /// Runs synchronously, so an edit can compare `overriding` before and after (§6).
     private func updateStageManager() {
         guard engine.mode == .integrated, ready || !spaces.isEmpty, model.connection != .paused else { return }
-        stageManager.update(tiling: spaces.contains { $0.visible && modes.effectiveMode(for: $0.name) != .native })
+        stageManager.update(tiling: spaces.contains { $0.visible && modes.turnsStageManagerOff($0.name) })
     }
 
     private func updateFocusMode() {

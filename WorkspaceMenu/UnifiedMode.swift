@@ -6,15 +6,18 @@ import Foundation
 // workspace has one switch, Keep layout. On, the engine keeps the workspace's tiling tree in its layout's shape
 // (or a free tree, like Auto-tile today); off, windows stay where they are put. Both use the same layout list.
 //
-// Until the feature ships, all of it sits behind the hidden `workspaceMenu.unifiedMode` flag. With the flag off,
-// nothing here runs and settings stay version 2. The version 3 keys sit next to the version 2 ones, and every
-// version 3 change also writes the nearest version 2 values, so going back to 1.3.3 keeps the user's choices.
+// It is on by default. For one release the `workspaceMenu.unifiedMode` flag can still turn it off, bringing back
+// the three behaviours, which the version 2 keys still describe. The version 3 keys sit next to the version 2
+// ones, and every version 3 change also writes the nearest version 2 values, so going back to 1.3.3 (or turning
+// the flag off) keeps the user's choices.
 
 enum UnifiedMode {
-    /// Hidden flag: `defaults write local.cliecy.WorkspaceMenu workspaceMenu.unifiedMode -bool true`.
+    /// On unless turned off: `defaults write local.cliecy.WorkspaceMenu workspaceMenu.unifiedMode -bool false`.
     static let key = "workspaceMenu.unifiedMode"
 
-    static func isEnabled(_ defaults: UserDefaults) -> Bool { defaults.bool(forKey: key) }
+    static func isEnabled(_ defaults: UserDefaults) -> Bool { isEnabled(stored: defaults.object(forKey: key) as? Bool) }
+
+    static func isEnabled(stored: Bool?) -> Bool { stored ?? true }
 
     /// First-launch settings with the unified mode on (decision D9): keep layout, following the display. With an
     /// existing `aerospace.toml`, a free tiling tree, so people coming from AeroSpace keep the layout they know.
