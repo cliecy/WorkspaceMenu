@@ -52,6 +52,8 @@ struct HealthContext {
     var fullscreenCount = 0
     var autoUpdates = true
     var mouseBindings: MouseButtonBindings = .workspaces
+    /// Apps whose windows refused their place, so the engine stopped moving them.
+    var refusedWindows: [String] = []
 }
 
 /// Keeps the latest display arrangement diagnostics. Updates automatically when screens change.
@@ -153,6 +155,8 @@ final class HealthModel: ObservableObject {
                                     linkTitle: tr("Learn why", "了解原因"), details: warning.advice))
         }
 
+        if let row = Self.refusedCheck(context) { rows.append(row) }
+
         let stage = tr("Stage Manager", "台前调度")
         if !context.integrated {
             rows.append(HealthCheck(id: "stageManager", status: .idle, title: stage,
@@ -169,6 +173,18 @@ final class HealthModel: ObservableObject {
 
         rows.append(Self.mouseCheck(context))
         return rows
+    }
+
+    /// Shown only while a window refuses its place: the engine stopped moving it, so it explains itself.
+    nonisolated static func refusedCheck(_ context: HealthContext) -> HealthCheck? {
+        guard context.integrated, !context.refusedWindows.isEmpty else { return nil }
+        let apps = L.nameList(context.refusedWindows)
+        return HealthCheck(
+            id: "refusedWindows", status: .warn, title: tr("Window placement", "窗口位置"),
+            detail: tr("macOS keeps moving \(apps) back, so WorkspaceMenu stopped moving it. Drag the window or pick a layout to try again.",
+                       "macOS 一直把「\(apps)」的窗口推回原处，WorkspaceMenu 已停止移动它。拖一下这个窗口或换个布局会再试一次。"),
+            details: tr("This happens when a window can't fit where the layout puts it, for example right after the displays change.",
+                        "窗口放不进布局给它的位置时会这样，比如刚换过显示器。"))
     }
 
     nonisolated static func mouseCheck(_ context: HealthContext) -> HealthCheck {

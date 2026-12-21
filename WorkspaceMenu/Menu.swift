@@ -276,6 +276,9 @@ final class MenuController: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         quitSignals.install()
+        engine.onRefusedWindows = { [weak self] apps in
+            if self?.model.refusedWindows != apps { self?.model.refusedWindows = apps }
+        }
         guard engine.begin(modes: modes, places: places) else { NSApp.terminate(nil); return }
         setUpModel()
         model.updates.schedule()

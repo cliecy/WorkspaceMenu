@@ -125,7 +125,10 @@ extension MonitorInfo {
     // built-in display taking over from an external one at (0, 0), or a new resolution. Upstream only compared
     // the count, so the engine kept laying windows out for a display that was gone, macOS pushed them back onto
     // the real one, and they shook between the two frames.
-    if pointToMonitor.count != infos.count || monitorGeometry(Monitor.all.map(\.info)) != monitorGeometry(infos) {
+    let before = monitorGeometry(Monitor.all.map(\.info))
+    let after = monitorGeometry(infos)
+    if pointToMonitor.count != infos.count || before != after {
+        workspaceMenuEngineLog.notice("Displays changed from \(before, privacy: .public) to \(after, privacy: .public)")
         rearrangeMonitors()
     }
 }

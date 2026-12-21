@@ -80,4 +80,34 @@ struct FrameRefusalsTest {
         }
         assertTrue(refusals.shouldApply(8, wanted, size))
     }
+
+    @Test func closedWindowsAreForgotten() {
+        var now = clock
+        let refusals = refusals { now }
+        for _ in 0 ..< 8 {
+            _ = refusals.shouldApply(id, wanted, size)
+            refusals.noteChange(id)
+            now += 0.03
+        }
+        _ = refusals.shouldApply(8, wanted, size)
+        assertEquals(refusals.trackedCount, 2)
+        refusals.prune(keeping: [8])
+        assertEquals(refusals.trackedCount, 1)
+        assertFalse(refusals.isRefusing(id))
+    }
+
+    @Test func theHostHearsWhenTheListChanges() {
+        var now = clock
+        let refusals = refusals { now }
+        var reports: [[OpaqueWindowId]] = []
+        refusals.onChange = { reports.append($0) }
+        for _ in 0 ..< 12 {
+            _ = refusals.shouldApply(id, wanted, size)
+            refusals.noteChange(id)
+            now += 0.03
+        }
+        assertEquals(reports, [[id]]) // Once, not on every notification
+        _ = refusals.shouldApply(id, Point(x: 10, y: 43), size)
+        assertEquals(reports, [[id], []])
+    }
 }

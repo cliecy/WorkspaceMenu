@@ -604,6 +604,7 @@ func testModes() async {
     await testFlipOrientation()
     do {
         testHealthChecks()
+        testRefusedWindowsHealth()
         try await testConfigService()
     } catch {
         checkModes(false, "Config service error: \(error)")

@@ -108,7 +108,11 @@ open class TreeNode: Equatable, AeroAny {
         let index = _parent._children.remove(element: self) ?? dieT("Can't find child in its parent")
         check(_parent._mruChildren.remove(self))
         self._parent = nil
-        unboundStacktrace = getStringStacktrace()
+        // WorkspaceMenu: symbolicating a stack trace on every unbind cost a lot of main-thread time in release
+        // builds, where the addresses can't be read anyway. Debug builds and tests keep it.
+        #if DEBUG
+            unboundStacktrace = getStringStacktrace()
+        #endif
 
         return BindingData(parent: _parent, adaptiveWeight: adaptiveWeight, index: index)
     }

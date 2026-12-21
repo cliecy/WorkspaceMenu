@@ -327,21 +327,28 @@ final class MacApp: AbstractApp {
                     return (MainActorRef.init(app), try await app.refreshAndGetAliveWindowIds(frontmostAppBundleId: frontmostAppBundleId))
                 }
             }
+            // WorkspaceMenu: upstream asked every running process for its activation policy on every refresh, a
+            // synchronous LaunchServices round trip each, which took most of the main thread's time. Registered
+            // apps are all refreshed whatever their policy (upstream's two loops together did the same), so only
+            // processes not registered yet need it, and those that are not regular are asked again a few
+            // seconds later (workspaceMenu/RunningAppPolicies.swift).
+            var refreshed = Set<pid_t>()
             // Register new apps
             for nsApp in NSWorkspace.shared.runningApplications {
                 try checkCancellation(.cancellable)
-                if nsApp.activationPolicy == .regular, let app = try await MacApp.getOrRegister(nsApp) {
+                if MacApp.allAppsMap[nsApp.processIdentifier] != nil { continue }
+                if RunningAppPolicies.shared.isRegular(nsApp), let app = try await MacApp.getOrRegister(nsApp) {
                     refreshTheApp(app)
+                    refreshed.insert(app.pid)
                 }
             }
-            for app in MacApp.allAppsMap.values {
+            RunningAppPolicies.shared.prune(running: NSWorkspace.shared.runningApplications)
+            for app in MacApp.allAppsMap.values where !refreshed.contains(app.pid) {
                 try checkCancellation(.cancellable)
-                // "About this Mac" window, TouchID, and a lot of other utility windows
+                // Regular apps, and "About this Mac" window, TouchID, and a lot of other utility windows
                 // We don't monitor them actively as we do for regular apps, but if a window of one of those utility
                 // apps got focused it will end up in allAppsMap
-                if app.nsApp.activationPolicy != .regular {
-                    refreshTheApp(app)
-                }
+                refreshTheApp(app)
             }
             var result: [MacApp: ResOrTimeout<[OpaqueWindowId: WindowLifeStatus]>] = [:]
             for try await (macAppRef, windowIds) in group {
