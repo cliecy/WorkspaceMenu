@@ -543,6 +543,8 @@ struct LayoutThumb: View {
         /// An Auto-tile shape such as "h_tiles".
         case tiling(String)
         case spec(LayoutSpec)
+        /// Free tiling in the unified window mode: a tree split wherever windows open.
+        case free
     }
 
     let kind: Kind
@@ -574,6 +576,7 @@ struct LayoutThumb: View {
         switch kind {
         case .tiling(let id): return LayoutSpec.tilingTitle(id)
         case .spec(let spec): return spec.title
+        case .free: return L.freeTiling
         }
     }
 
@@ -583,6 +586,9 @@ struct LayoutThumb: View {
         case .spec(let spec) where spec.kind == .cascade:
             return (0..<3).map { CGRect(x: 0.15 * CGFloat($0), y: 0.18 * CGFloat($0), width: 0.7, height: 0.64) }
         case .spec(let spec): return LayoutMath.slots(spec, count: 3)
+        case .free:
+            return [CGRect(x: 0, y: 0, width: 0.5, height: 1), CGRect(x: 0.5, y: 0, width: 0.5, height: 0.5),
+                    CGRect(x: 0.5, y: 0.5, width: 0.25, height: 0.5), CGRect(x: 0.75, y: 0.5, width: 0.25, height: 0.5)]
         case .tiling(let id):
             switch id {
             case "h_tiles": return [CGRect(x: 0, y: 0, width: 0.5, height: 1), CGRect(x: 0.5, y: 0, width: 0.5, height: 1)]

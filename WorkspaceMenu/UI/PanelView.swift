@@ -603,7 +603,20 @@ private struct ModeBadge: View {
     }
 
     var body: some View {
-        if let mode = model.mode(of: workspace) {
+        if model.unified {
+            // Keep layout shows a lock; a workspace whose windows stay where they are shows nothing.
+            let keep = model.keepLayout(workspace)
+            let own = model.storedKeepLayout(workspace).map { $0 != model.defaultKeepLayout } ?? false
+            if keep || own {
+                Image(systemName: keep ? "lock.fill" : "lock.open").font(.system(size: 8, weight: .semibold))
+                    .foregroundStyle(own ? Color.white : onPrimary ? DS.onPrimary : DS.textMuted)
+                    .frame(width: 17, height: 16)
+                    .background(RoundedRectangle(cornerRadius: 3)
+                        .fill(own ? DS.info : onPrimary ? Color.white.opacity(0.18) : DS.selected))
+                    .help(L.keepLayoutTitle(keep) + (own ? tr(" · set for this workspace", " · 本工作区单独设置") : ""))
+                    .accessibilityLabel(L.keepLayoutTitle(keep))
+            }
+        } else if let mode = model.mode(of: workspace) {
             let own = model.storedMode(workspace).map { $0 != model.defaultMode } ?? false
             Text(Self.letter(mode)).font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(own ? Color.white : onPrimary ? DS.onPrimary : DS.textMuted)
@@ -699,7 +712,9 @@ private struct WorkspaceDetail: View {
                 }
                 Spacer(minLength: DS.Space.s)
             }
-            if model.integrated, let mode = model.mode(of: space.name) {
+            if model.unified {
+                KeepLayoutSection(model: model, state: state, workspace: space.name)
+            } else if model.integrated, let mode = model.mode(of: space.name) {
                 ModeSection(model: model, state: state, workspace: space.name, mode: mode)
             }
             if space.focus, model.showsDesktopControls {
@@ -942,6 +957,7 @@ struct DirectionToggle: View {
     }
 
     private var look: Look {
+        if model.unified { return unifiedLook }
         let mode = model.integrated ? model.mode(of: workspace) : nil
         let layout = mode == .onDemand ? model.modes?.preferredLayout(workspace) : nil
         return Self.look(integrated: model.integrated, mode: mode, rootLayout: model.focusedRootLayout, layout: layout)
@@ -967,6 +983,19 @@ struct DirectionToggle: View {
     }
 
     private var disabledHelp: String { L.layoutHasNoDirection }
+
+    /// With the unified mode, the direction comes from the workspace's layout in both states; a free tree flips its
+    /// root container, and Follow screen flips to the other direction of the display's main window layout.
+    private var unifiedLook: Look {
+        guard let modes = model.modes, let id = model.unifiedLayout(workspace) else { return .hidden }
+        if id == WindowModeSettings.freeLayout {
+            return model.keepLayout(workspace)
+                ? .shown(stacked: model.focusedRootLayout.map(LayoutSpec.isStacked), enabled: true) : .hidden
+        }
+        if id == LayoutSpec.followScreen { return .shown(stacked: nil, enabled: true) }
+        guard let layout = modes.layout(id)?.with(stacked: modes.layoutStacked(workspace)) else { return .hidden }
+        return .shown(stacked: layout.isStackedVersion, enabled: layout.hasDirection)
+    }
 }
 
 // MARK: - Feedback row

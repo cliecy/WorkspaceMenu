@@ -349,7 +349,7 @@ final class AppModel: ObservableObject {
     /// The effective window behaviour, or nil with the separate AeroSpace app.
     func mode(of workspace: String) -> WindowMode? {
         guard integrated, let modes else { return nil }
-        return modes.settings.mode(for: workspace)
+        return modes.effectiveMode(for: workspace)
     }
 
     /// The explicitly stored behaviour, or nil when the workspace follows the default.
@@ -505,7 +505,10 @@ final class AppModel: ObservableObject {
         if let full = focusedFullscreen { return full.label }
         let visible = spaces.filter(\.visible).sorted { $0.focus && !$1.focus }
         guard !visible.isEmpty else { return L.status(connection, engine: engine, problem: problem) }
-        return L.liveStatus(visible.map { ($0.name, mode(of: $0.name) ?? defaultMode) },
+        let title: (String) -> String = { [self] name in
+            unified ? L.keepLayoutTitle(keepLayout(name)) : (mode(of: name) ?? defaultMode).title
+        }
+        return L.liveStatus(titles: visible.map { ($0.name, title($0.name)) },
                             stageManagerOff: stageManager && stageManagerReason != nil)
     }
 
@@ -685,7 +688,7 @@ final class AppModel: ObservableObject {
                       })
     }
 
-    private func needsBuiltIn() {
+    func needsBuiltIn() {
         feedback.post(L.needsBuiltInTiling, kind: .warning)
     }
 

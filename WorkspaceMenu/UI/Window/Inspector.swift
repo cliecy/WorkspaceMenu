@@ -46,8 +46,13 @@ struct InspectorView: View {
                 VStack(alignment: .leading, spacing: DS.Space.xl) {
                     apps
                     if model.integrated {
-                        behaviour
-                        layout
+                        if model.unified {
+                            keepLayoutSection
+                            unifiedLayouts
+                        } else {
+                            behaviour
+                            layout
+                        }
                     } else {
                         companion
                     }
@@ -119,6 +124,49 @@ struct InspectorView: View {
             } else {
                 Text(L.noAppsYet).dsCaption().fixedSize(horizontal: false, vertical: true)
             }
+        }
+    }
+
+    // MARK: Keep layout (unified window mode)
+
+    private var keepLayoutSection: some View {
+        let keep = model.keepLayout(workspace)
+        let stored = model.storedKeepLayout(workspace)
+        return VStack(alignment: .leading, spacing: DS.Space.s) {
+            HStack(spacing: DS.Space.m) {
+                Text(L.keepLayout).dsSection()
+                Spacer(minLength: DS.Space.s)
+                StorageBadge.app
+                Toggle(L.keepLayout, isOn: Binding(get: { keep }, set: { model.setKeepLayout($0, workspace) }))
+                    .toggleStyle(.switch).controlSize(.small).labelsHidden()
+            }
+            Text(keep ? L.keepLayoutOnSummary : L.keepLayoutOffSummary).dsCaption()
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: DS.Space.s) {
+                Text(model.keepLayoutFollowLine(workspace)).dsCaption()
+                if stored == nil {
+                    TextLink(L.changeDefault) { state.navigate(model, to: .behaviour) }
+                } else {
+                    TextLink(L.useDefault) { model.setKeepLayout(nil, workspace) }
+                }
+            }
+        }
+    }
+
+    private var unifiedLayouts: some View {
+        let keep = model.keepLayout(workspace)
+        return VStack(alignment: .leading, spacing: DS.Space.s) {
+            HStack(spacing: DS.Space.m) {
+                Text(L.layout).dsSection()
+                Spacer(minLength: DS.Space.s)
+                StorageBadge.app
+            }
+            PillFlow(spacing: DS.Space.s) {
+                UnifiedLayoutCells(model: model, workspace: workspace, onHover: { hoveredLayout = $0 })
+            }
+            Text(hoveredLayout ?? (keep ? tr("The workspace keeps the layout you pick.", "工作区会一直保持你选的布局。")
+                                        : live ? L.clickLayoutToArrange : L.usedWhenYouGo))
+                .dsCaption().fixedSize(horizontal: false, vertical: true)
         }
     }
 

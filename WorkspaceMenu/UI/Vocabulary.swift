@@ -301,9 +301,14 @@ enum L {
 
     /// "Workspace 1 · Manual" or "Workspace 1 · Manual, 11 · Auto-tile", plus the Stage Manager state when it was turned off.
     static func liveStatus(_ visible: [(name: String, mode: WindowMode)], stageManagerOff: Bool) -> String {
+        liveStatus(titles: visible.map { ($0.name, $0.mode.title) }, stageManagerOff: stageManagerOff)
+    }
+
+    /// The same with each workspace's behaviour already as a title (the unified mode says Keep layout).
+    static func liveStatus(titles visible: [(name: String, title: String)], stageManagerOff: Bool) -> String {
         let parts = visible.enumerated().map { index, item in
             (index == 0 ? tr("Workspace \(shortName(item.name))", "工作区 \(shortName(item.name))") : shortName(item.name))
-                + " · " + item.mode.title
+                + " · " + item.title
         }
         let line = parts.joined(separator: tr(", ", "，"))
         return stageManagerOff ? line + tr(" · Stage Manager off", " · 台前调度已关闭") : line

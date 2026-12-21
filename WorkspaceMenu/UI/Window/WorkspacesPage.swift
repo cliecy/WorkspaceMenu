@@ -527,7 +527,11 @@ private struct WorkspaceContextMenu: View {
 
     var body: some View {
         Button(L.goToWorkspace(workspace)) { model.perform(.select(workspace)) }
-        if model.integrated {
+        if model.unified {
+            Toggle(L.keepLayout, isOn: Binding(get: { model.keepLayout(workspace) }, set: { model.setKeepLayout($0, workspace) }))
+            Button(L.useDefault) { model.setKeepLayout(nil, workspace) }
+                .disabled(model.storedKeepLayout(workspace) == nil)
+        } else if model.integrated {
             let effective = model.mode(of: workspace)
             let stored = model.storedMode(workspace)
             Menu(L.windowBehaviour) {
