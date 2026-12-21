@@ -335,3 +335,33 @@ extension LayoutShapes {
         return result
     }
 }
+
+extension LayoutRecipe {
+    /// Whether the layout runs top to bottom on a display of the given shape: Rows, Main on top, and the stacked
+    /// Grid and Centered main. Nil when it has no direction (Maximize all, custom layouts).
+    public func isStacked(portrait: Bool) -> Bool? {
+        switch self {
+            case .columns, .main: false
+            case .rows, .mainTop: true
+            case .grid(let stacked), .centered(let stacked): stacked ?? portrait
+            case .followScreen: portrait
+            case .maximize, .customColumns, .customSlots: nil
+        }
+    }
+
+    /// The same layout in the other direction, like ⌥\: Columns ⇄ Rows, Main and stack ⇄ Main on top, Grid and
+    /// Centered main turned. Follow screen becomes the explicit opposite of what the display shows. Nil when the
+    /// layout has no direction.
+    public func flipped(portrait: Bool) -> LayoutRecipe? {
+        switch self {
+            case .columns: .rows
+            case .rows: .columns
+            case .main: .mainTop
+            case .mainTop: .main
+            case .grid(let stacked): .grid(stacked: !(stacked ?? portrait))
+            case .centered(let stacked): .centered(stacked: !(stacked ?? portrait))
+            case .followScreen: portrait ? .main : .mainTop
+            case .maximize, .customColumns, .customSlots: nil
+        }
+    }
+}

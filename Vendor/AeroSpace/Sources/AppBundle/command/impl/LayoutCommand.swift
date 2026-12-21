@@ -43,6 +43,16 @@ struct LayoutCommand: Command {
             }
         }
 
+        // WorkspaceMenu: in a workspace that keeps a layout, `layout tiles|accordion|horizontal|vertical` chooses a
+        // layout (Columns, Rows, Maximize all, the other direction) instead of reshaping the tree.
+        if target.workspace.keptRecipe != nil {
+            let requested = args.toggleBetween.val
+            if !requested.contains(.floating) && !requested.contains(.tiling) {
+                let changed = applyLayoutDescriptions(requested, to: target.workspace)
+                return changed || !args.failIfNoop ? .succ : .fail
+            }
+        }
+
         let node: ConventionalWindowParentCases
         switch args.root ? nil : target.windowOrNil {
             case let window?:

@@ -231,6 +231,10 @@ enum NewWindowOrigin {
             }
         }
         ordered.sort { ($0.x, $0.y, $0.index) < ($1.x, $1.y, $1.index) }
+        // A workspace that keeps a layout: each window goes to the slot nearest to where it floats.
+        if workspace.rootTilingContainer.allLeafWindowsRecursive.isEmpty {
+            seedSlotOrderFromFloating(workspace, ordered.map { ($0.window.windowId, $0.x, $0.y) })
+        }
         var changed = false
         for (window, _, _, _) in ordered {
             // A suspension point above may have moved the window. Recheck before changing the tree.

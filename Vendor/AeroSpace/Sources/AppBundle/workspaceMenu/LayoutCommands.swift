@@ -1,0 +1,143 @@
+import AppKit
+import Common
+
+// WorkspaceMenu extension: what tiling commands mean in a workspace that keeps a layout (LayoutConform.swift).
+//
+// The layout owns the tree's shape there, so commands that would reshape the tree act on the layout instead:
+//   move / swap / drag a window   swap two windows' slots
+//   layout tiles|accordion|h|v    choose Columns, Rows, Maximize all or the other direction
+//   join-with, split              the user takes the tree over: the workspace becomes a free tree
+//   balance-sizes                 the layout's own proportions again
+// The engine applies the change at once and reports it with `workspaceMenuTilingLayoutChosen`, so the host can
+// store it.
+
+/// Called when a command changed which layout a tiling workspace keeps. Installed by the host.
+@MainActor public var workspaceMenuTilingLayoutChosen: (@MainActor (_ workspace: String, _ layout: WorkspaceMenuTilingLayout) -> Void)? = nil
+
+/// Called when the set of windows in a workspace changed (opened, closed, moved in or out). Installed by the host.
+@MainActor public var workspaceMenuWorkspaceWindowsChanged: (@MainActor (_ workspace: String) -> Void)? = nil
+@MainActor private var workspaceWindowSets: [String: Set<OpaqueWindowId>] = [:]
+/// The first pass only records what each workspace holds; after it every change is reported.
+@MainActor private var workspaceWindowSetsSeeded = false
+
+extension Workspace {
+    /// The recipe this workspace keeps, when it is a tiling workspace that keeps one.
+    @MainActor var keptRecipe: LayoutRecipe? {
+        guard !floatsByMode, case .shaped(let recipe) = tilingLayout(of: name) else { return nil }
+        return recipe
+    }
+
+    /// Changes the layout this workspace keeps and tells the host.
+    @MainActor func chooseTilingLayout(_ layout: WorkspaceMenuTilingLayout) {
+        setTilingLayout(layout, for: name)
+        workspaceMenuTilingLayoutChosen?(name, layout)
+    }
+}
+
+/// Swaps two windows' slots when they are in the same workspace that keeps a layout. `swapWindows` calls it,
+/// so the swap command and dropping a window on another one keep the slot order in step with the tree.
+@MainActor func swapSlots(_ first: Window, _ second: Window) {
+    guard let workspace = first.nodeWorkspace, workspace === second.nodeWorkspace,
+          workspace.keptRecipe != nil, var order = slotOrders[workspace.name],
+          let i = order.firstIndex(of: first.windowId), let j = order.firstIndex(of: second.windowId)
+    else { return }
+    order.swapAt(i, j)
+    slotOrders[workspace.name] = order
+}
+
+/// `move <direction>` in a workspace that keeps a layout: swap with the nearest window in that direction.
+/// Returns nil when there is none, so the command can fall back to its usual boundary handling.
+@MainActor func moveBySwappingSlots(_ window: Window, _ direction: CardinalDirection) -> Bool? {
+    guard let (parent, _, neighborIndex) = window.closestParent(hasInhabitedChildrenInDirection: direction, withLayout: nil),
+          let target = parent.children[neighborIndex].findInhabitedLeafWindowRecursive(snappedTo: direction.opposite)
+    else { return nil }
+    swapWindows(mruDominant: window, target)
+    return true
+}
+
+/// `layout …` in a workspace that keeps a layout chooses a layout instead of reshaping the tree. Returns false when
+/// nothing changes.
+@MainActor func applyLayoutDescriptions(_ requested: [LayoutCmdArgs.LayoutDescription], to workspace: Workspace) -> Bool {
+    guard let recipe = workspace.keptRecipe else { return false }
+    let portrait = workspace.isPortrait
+    let stacked = recipe.isStacked(portrait: portrait)
+    func matches(_ description: LayoutCmdArgs.LayoutDescription) -> Bool {
+        switch description {
+            case .tiles: recipe != .maximize
+            case .accordion, .h_accordion, .v_accordion: recipe == .maximize
+            case .horizontal: stacked == false
+            case .vertical: stacked == true
+            case .h_tiles: recipe != .maximize && stacked != true
+            case .v_tiles: recipe != .maximize && stacked == true
+            case .tiling, .floating: true
+        }
+    }
+    guard let target = requested.first(where: { !matches($0) }) ?? requested.first else { return false }
+    let chosen: LayoutRecipe? = switch target {
+        case .accordion, .h_accordion, .v_accordion: .maximize
+        case .tiles: recipe == .maximize ? .columns : recipe
+        case .h_tiles: recipe == .maximize ? .columns : stacked == true ? recipe.flipped(portrait: portrait) : recipe
+        case .v_tiles: recipe == .maximize ? .rows : stacked == false ? recipe.flipped(portrait: portrait) : recipe
+        case .horizontal: stacked == true ? recipe.flipped(portrait: portrait) : recipe
+        case .vertical: stacked == false ? recipe.flipped(portrait: portrait) : recipe
+        case .tiling, .floating: recipe
+    }
+    guard let chosen, chosen != recipe else { return false }
+    workspace.chooseTilingLayout(.shaped(chosen))
+    return true
+}
+
+/// Puts the focused window in the main slot (slot 0) of its workspace's layout. The next layout pass moves it.
+@MainActor public func workspaceMenuPromoteFocusedWindow() -> Bool {
+    // A floating window keeps its slot id but has no tile to move until it tiles again.
+    guard let window = globalFocus.windowOrNil, window.parent is TilingContainer,
+          let workspace = window.nodeWorkspace, workspace.keptRecipe != nil,
+          var order = slotOrders[workspace.name], let index = order.firstIndex(of: window.windowId), index != 0
+    else { return false }
+    order.remove(at: index)
+    order.insert(window.windowId, at: 0)
+    slotOrders[workspace.name] = order
+    return true
+}
+
+/// The first slot order of a workspace whose floating windows are about to tile: each window goes to the slot
+/// nearest to where it floats. Positions are fractions of the workspace, top-left origin.
+@MainActor func seedSlotOrderFromFloating(_ workspace: Workspace, _ positions: [(id: OpaqueWindowId, x: CGFloat, y: CGFloat)]) {
+    guard let recipe = workspace.keptRecipe, slotOrders[workspace.name] == nil, positions.count > 1,
+          let slots = recipe.shape(positions.count, portrait: workspace.isPortrait)?.unitRects
+    else { return }
+    let cost = positions.map { p in
+        slots.map { slot in
+            let dx = Double(p.x - slot.minX), dy = Double(p.y - slot.minY)
+            return dx * dx + dy * dy
+        }
+    }
+    var bySlot = [OpaqueWindowId?](repeating: nil, count: positions.count)
+    for (row, slot) in LayoutShapes.assignment(cost).enumerated() { bySlot[slot] = positions[row].id }
+    slotOrders[workspace.name] = bySlot.compactMap { $0 }
+}
+
+/// Reports workspaces whose windows changed since the last layout pass: windows opened, closed, moved in or out,
+/// including a workspace created for a window moved there and one collected after losing its last window. The
+/// very first pass only records what each workspace holds.
+@MainActor func noteWorkspaceWindowSets() {
+    var seen: Set<String> = []
+    for workspace in Workspace.all {
+        seen.insert(workspace.name)
+        let ids = Set(workspace.allLeafWindowsRecursive.filter { $0.lifeStatus.isInhabited }.map(\.windowId))
+        let before = workspaceWindowSets.updateValue(ids, forKey: workspace.name) ?? []
+        if workspaceWindowSetsSeeded, before != ids { workspaceMenuWorkspaceWindowsChanged?(workspace.name) }
+    }
+    for (name, before) in workspaceWindowSets where !seen.contains(name) {
+        workspaceWindowSets.removeValue(forKey: name)
+        if workspaceWindowSetsSeeded, !before.isEmpty { workspaceMenuWorkspaceWindowsChanged?(name) }
+    }
+    workspaceWindowSetsSeeded = true
+}
+
+@MainActor func resetWorkspaceWindowSetsForTests() {
+    workspaceWindowSets = [:]
+    workspaceWindowSetsSeeded = false
+    workspaceMenuTilingLayoutChosen = nil
+    workspaceMenuWorkspaceWindowsChanged = nil
+}
