@@ -1,5 +1,5 @@
 WORKSPACEMENU UI 2.0: FINAL SPEC (revision 3)
-Status (1.3.5): sections 0-6 describe the shipped UI and are kept up to date with each change. Sections 7-11 (app model, services, MenuAction map, feature map, file plan) are the original 2.0 build plan and are kept as a historical record; some names there (Density, NumberClick, setDensity, setWidth) no longer exist. Where this file and the "Menu bar budget" in AGENTS.md disagree, AGENTS.md wins.
+Status (1.3.6): sections 0-6 describe the shipped UI and are kept up to date with each change. Sections 7-11 (app model, services, MenuAction map, feature map, file plan) are the original 2.0 build plan and are kept as a historical record; some names there (Density, NumberClick, setDensity, setWidth) no longer exist. Where this file and the "Menu bar budget" in AGENTS.md disagree, AGENTS.md wins.
 Platform: macOS 14+, AppKit + SwiftUI, Swift 5 language mode.
 Every user-facing string goes through tr(en, zh), and the EN and 中文 strings must mean the same thing.
 Rev 3 supersedes rev 2. Rev-2 fixes are marked [R2]. The three rev-3 fixes are marked [R3]: explicit overrides, window-kind rules, and fallback-safe pinning.
