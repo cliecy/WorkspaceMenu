@@ -686,7 +686,7 @@ final class DragSnapController {
             return
         }
         let ws = engine.focusedWorkspace()
-        guard modes.settings.mode(for: ws) == .onDemand,
+        guard modes.effectiveMode(for: ws) == .onDemand,
               let state = await engine.workspace(ws),
               let focused = state.windows.first(where: \.focused) else {
             if token == generation { reset() }
@@ -716,7 +716,7 @@ final class DragSnapController {
     }
 
     private func preview(_ drag: ActiveDrag, optionHeld: Bool) -> SnapMath.Preview? {
-        guard enabledCheck(), modes.settings.dragSnap, modes.settings.mode(for: drag.workspace) == .onDemand,
+        guard enabledCheck(), modes.settings.dragSnap, modes.effectiveMode(for: drag.workspace) == .onDemand,
               modes.engine?.focusedWorkspace() == drag.workspace, let sourceScreen,
               NSScreen.screens.contains(sourceScreen), sourceScreen.frame == drag.screenFrame,
               NSScreen.screens.first?.frame.height == drag.primaryHeight else { return nil }

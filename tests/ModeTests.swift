@@ -6,6 +6,19 @@ import AppKit
 final class FakeEngine: WindowEngine {
     var installed: (WindowMode, [String: WindowMode]) = (.automatic, [:])
     var installedTiling: [String: String] = [:]
+    var installedKept: (KeptLayout, [String: KeptLayout]) = (.free, [:])
+    var promotions = 0
+    var canPromote = true
+
+    func installKeptLayouts(default layout: KeptLayout, workspaces: [String: KeptLayout]) {
+        installedKept = (layout, workspaces)
+    }
+
+    func promoteFocusedWindow() -> Bool {
+        guard canPromote else { return false }
+        promotions += 1
+        return true
+    }
     var focused = "1"
     var spaces: [String: EngineWorkspace] = [:]
     var applied: [[UInt64: CGRect]] = []
