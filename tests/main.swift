@@ -504,6 +504,7 @@ do {
         MainActor.assumeIsolated {
             testStrip(spaces)
             testAppModel(spaces)
+            testPanelCapturesOnlyWhileOpen()
         }
         testEvents()
         testMouseSideButtons()
@@ -536,6 +537,7 @@ do {
             }
             testLanguage()
             testMenuBar()
+            await testWindowCards()
             testSettingsPages()
             testMainWindow()
             await testSnapAndFixes()

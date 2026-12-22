@@ -1160,6 +1160,10 @@ final class MenuController: NSObject, NSApplicationDelegate {
             // From macOS 27.3 this opens System & App Protection Override.
             openURL("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
             if !trusted { PermissionGuide.shared.show() }
+        case .allowWindowPictures:
+            model.pictures.allow {
+                openURL("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
+            }
         case .openDisplaysSettings:
             openURL("x-apple.systempreferences:com.apple.Displays-Settings.extension")
         case .launchAeroSpace:

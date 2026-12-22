@@ -43,7 +43,7 @@ struct FullscreenEscapeBar: View {
                     HStack { header; Spacer(minLength: DS.Space.m); destination }.fixedSize()
                     VStack(alignment: .leading, spacing: DS.Space.s) { header; destination }
                 }
-                Text(model.fullscreenTip).dsCaption().fixedSize(horizontal: false, vertical: true)
+                if !inPanel || expanded { Text(model.fullscreenTip).dsCaption().fixedSize(horizontal: false, vertical: true) }
                 if expanded {
                     ForEach(model.presentedFullscreen, id: \.windowId) { space in
                         DSDivider()
