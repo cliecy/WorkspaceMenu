@@ -6,6 +6,8 @@
 
 ### Unreleased
 
+### v1.3.7
+
 - **The Quick guide explains stacked windows.** A new card in Settings → Quick guide says why tiled windows can sit on top of each other (a Focus layout, chosen or set by a key some time ago) and names your key that puts them side by side again.
 
 ### v1.3.6
@@ -95,6 +97,8 @@
 ## 简体中文
 
 ### 未发布
+
+### v1.3.7
 
 - **使用指南说明了窗口叠放。** 设置 → 使用指南新增一张卡片，说明平铺窗口为什么会互相叠放（聚焦布局，可能是你选的，也可能是之前按键设置的），并给出让它们恢复并排的按键。
 
