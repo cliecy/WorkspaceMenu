@@ -67,9 +67,19 @@ jobs:
             exit 0
           fi
           python3 -B scripts/prepare_release.py notes "$version" >/dev/null
-          run=$(gh run list -R "$REPO" --workflow ci.yml --commit "$sha" --event push --status success \
-                  --limit 1 --json databaseId --jq '.[0].databaseId // empty')
-          [ -n "$run" ] || { echo "::error::No passing CI run for $sha"; exit 1; }
+          # This workflow runs on the latest main, so CI for an earlier commit can finish while the release
+          # commit's own CI is still running. Then wait for that run, which triggers this workflow again.
+          latest=$(gh run list -R "$REPO" --workflow ci.yml --commit "$sha" --event push --limit 1 \
+                     --json databaseId,status,conclusion --jq '.[0] // empty | "\(.databaseId) \(.status) \(.conclusion)"')
+          read -r run status conclusion <<<"$latest"
+          if [ -z "$latest" ] && [ "${{ github.event_name }}" = workflow_dispatch ]; then
+            echo "::error::No CI run for the release commit $sha"; exit 1
+          fi
+          if [ -z "$latest" ] || [ "$status" != completed ]; then
+            echo "::notice::CI for the release commit $sha has not finished; its completion releases $tag."
+            exit 0
+          fi
+          [ "$conclusion" = success ] || { echo "::error::CI for the release commit $sha concluded $conclusion"; exit 1; }
           {
             echo "release=true"
             echo "sha=$sha"
