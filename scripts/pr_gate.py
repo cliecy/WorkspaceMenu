@@ -76,7 +76,8 @@ def check(files, external, release_pr=False, no_changelog=False):
     if menu:
         owner.append("Changes the menu bar strip or panel (" + ", ".join(menu)
                      + "). AGENTS.md asks the owner before merging these. Put before/after screenshots from "
-                     "`bash scripts/render-panel.sh --base origin/main` in the PR description.")
+                     "`bash scripts/render-panel.sh --base origin/main` in the PR description, as for any change "
+                     "to what the strip or panel draws.")
 
     if "WorkspaceMenu/Info.plist" in names:
         owner.append("Changes Info.plist. Versions are bumped only by the release PR.")

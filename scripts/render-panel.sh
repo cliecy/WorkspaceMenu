@@ -11,7 +11,9 @@
 # Other refs are checked out in temporary git worktrees that are removed afterwards.
 #
 # It compiles tools/render-panel/main.swift with the app's sources and -D TESTING, like the host tests in
-# scripts/test.sh. It never starts the app, the engine or the aerospace CLI, and no window reaches the screen.
+# scripts/test.sh, and needs macOS (xcrun, AppKit). The harness never starts the app, the engine or the
+# aerospace CLI, and no window reaches the screen. It does compile and run the checked-out app code
+# (models and views), so render only code you have read: a PR's code runs on your machine.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
@@ -24,7 +26,7 @@ while [ $# -gt 0 ]; do
         --base) base=${2:?--base needs a git ref}; shift 2 ;;
         --head) head=${2:?--head needs a git ref}; shift 2 ;;
         --out) out=${2:?--out needs a directory}; shift 2 ;;
-        -h|--help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
 done
@@ -50,6 +52,7 @@ cleanup() {
     for tree in ${worktrees[@]+"${worktrees[@]}"}; do
         git worktree remove --force "$tree" >/dev/null 2>&1 || rm -rf "$tree"
     done
+    git worktree prune >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 
@@ -58,7 +61,11 @@ checkout() {
     git rev-parse --verify --quiet "$1^{commit}" >/dev/null || { echo "unknown ref: $1" >&2; exit 2; }
     local tree
     tree=$(mktemp -d "${TMPDIR:-/tmp}/render-panel.XXXXXX")
-    git worktree add --detach --quiet "$tree" "$1" >&2
+    if ! git worktree add --detach --quiet "$tree" "$1" >&2; then
+        rm -rf "$tree"
+        git worktree prune >/dev/null 2>&1 || true
+        exit 1
+    fi
     echo "$tree"
 }
 
