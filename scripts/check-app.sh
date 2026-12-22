@@ -28,6 +28,7 @@ cat > "$tmp/modes.toml" <<'TOML'
 [mode.main.binding]
 alt-shift-m = 'window-mode cycle'
 alt-shift-n = ['arrange next', 'arrange --workspace 2 undo', 'window-mode --workspace 3 native']
+alt-shift-k = ['window-mode keep-layout', 'window-mode --workspace 2 keep-layout-off', 'arrange promote', 'arrange free']
 TOML
 "$main" --check-config "$tmp/modes.toml"
 printf "[mode.main.binding]\nalt-shift-m = 'window-mode'\n" > "$tmp/no-action.toml"

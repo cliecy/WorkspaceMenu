@@ -91,6 +91,8 @@ struct WindowModeCommandTest {
         assertEquals(WindowModeCmdArgs.actions, ["automatic", "on-demand", "native", "cycle", "toggle", "toggle-floating"])
         assertTrue(Set(WorkspaceMenuWindowMode.allCases.map(\.rawValue)).isSubset(of: Set(WindowModeCmdArgs.actions)))
         assertEquals(WorkspaceMenuWindowMode.onDemand.rawValue, "on-demand")
+        assertEquals(WindowModeCmdArgs.unifiedActions, ["keep-layout", "keep-layout-on", "keep-layout-off"])
+        assertTrue(Set(WindowModeCmdArgs.unifiedActions).isDisjoint(with: Set(WindowModeCmdArgs.actions)))
     }
 
     @Test func cmdKindRegistered() {
@@ -152,6 +154,18 @@ struct WindowModeCommandTest {
         assertEquals(rec.calls.first?.action, "next")
         assertEquals(rec.calls.first?.workspace, "B")
         assertEquals(globalFocus.workspace.name, "A")
+    }
+
+    @Test func keepLayoutActionsReachTheHost() async {
+        let rec = Recorder()
+        workspaceMenuActionHandler = { c, a, w in rec.calls.append((c, a, w)); return (true, "") }
+        defer { workspaceMenuActionHandler = nil }
+        for action in WindowModeCmdArgs.unifiedActions {
+            assertNil(parseCommand("window-mode \(action)").errorOrNil)
+            assertEquals((await run("window-mode --workspace B \(action)")).exitCode.rawValue, 0)
+        }
+        assertEquals(rec.calls.map(\.action), WindowModeCmdArgs.unifiedActions)
+        assertTrue(rec.calls.allSatisfy { $0.command == "window-mode" && $0.workspace == "B" })
     }
 
     @Test func arrangeForwardsArbitraryIds() async {
