@@ -58,7 +58,8 @@ final class WindowPictures: ObservableObject {
     /// Taken but not shown yet: they appear together, or the Panel would redraw for every window.
     private var taken: [UInt64: CGImage] = [:]
     private var shapes: [UInt64: CGFloat] = [:]
-    private var task: Task<Void, Never>?
+    /// The running round. Tests wait for it to end.
+    private(set) var task: Task<Void, Never>?
     /// The round is waiting to try windows again; a new window doesn't have to wait with them.
     private var waiting = false
 
@@ -182,7 +183,7 @@ final class WindowPictures: ObservableObject {
                     try? await Task.sleep(for: retryDelay)
                     guard !Task.isCancelled else { return }
                     waiting = false
-                    guard access() else { return drop() }
+                    guard goesOn() else { return }
                     await source.reset()
                     for window in missing(tried: 1) {
                         guard await take(window) else { return }
@@ -198,14 +199,21 @@ final class WindowPictures: ObservableObject {
 
     /// False when the round is over: the Panel closed or the permission went away.
     private func take(_ window: UInt64) async -> Bool {
+        guard goesOn() else { return false }
         let picture = await source.picture(of: window)
+        guard goesOn() else { return false }
+        tries[window, default: 0] += 1
+        taken[window] = picture
+        return true
+    }
+
+    /// Checked on both sides of every capture, because either can change while the round waits for something else.
+    private func goesOn() -> Bool {
         guard !Task.isCancelled else { return false }
         guard access() else {
             drop()
             return false
         }
-        tries[window, default: 0] += 1
-        taken[window] = picture
         return true
     }
 }

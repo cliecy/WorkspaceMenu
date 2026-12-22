@@ -204,32 +204,61 @@ private func testBlankPictures() {
                "A window that shows nothing falls back to its icon")
 }
 
-private final class Counter: @unchecked Sendable {
+/// Hands out pictures and counts. A step in `holding` waits for `release()`, so a test decides when a capture ends
+/// and never has to be faster than one.
+private final class FakeSource: WindowPictureSource, @unchecked Sendable {
+    enum Step { case picture, reset }
+    private struct State {
+        var asked: [UInt64] = []
+        var failing: Set<UInt64> = []
+        var failingOnce: Set<UInt64> = []
+        var holding: Set<Step> = []
+        var held: [CheckedContinuation<Void, Never>] = []
+    }
     private let lock = NSLock()
-    private var number = 0
-    func add() { lock.withLock { number += 1 } }
-    var value: Int { lock.withLock { number } }
-}
+    private var state = State()
 
-/// Hands out pictures and counts. `slow` makes each one take a while, as a real capture does.
-private actor FakeSource: WindowPictureSource {
-    private(set) var asked: [UInt64] = []
-    private(set) var resets = 0
-    nonisolated let counter = Counter()
-    var failing: Set<UInt64>
-    let slow: Duration
-    init(failing: Set<UInt64> = [], slow: Duration = .zero) {
-        self.failing = failing
-        self.slow = slow
+    init(failing: Set<UInt64> = [], failingOnce: Set<UInt64> = [], holding: Set<Step> = []) {
+        state.failing = failing
+        state.failingOnce = failingOnce
+        state.holding = holding
     }
+    var asked: [UInt64] { lock.withLock { state.asked } }
+    /// How many steps wait for `release()`.
+    var held: Int { lock.withLock { state.held.count } }
+
+    /// Lets the held steps go on. Later ones are held too, unless `holding` changes.
+    func release(holding: Set<Step>? = nil) {
+        let held = lock.withLock {
+            if let holding { state.holding = holding }
+            defer { state.held = [] }
+            return state.held
+        }
+        held.forEach { $0.resume() }
+    }
+    func hold(_ steps: Set<Step>) { lock.withLock { state.holding = steps } }
+
     func picture(of window: UInt64) async -> CGImage? {
-        asked.append(window)
-        counter.add()
-        if slow > .zero { try? await Task.sleep(for: slow) }
-        return failing.contains(window) ? nil : samplePicture()
+        let fails = lock.withLock {
+            state.asked.append(window)
+            return state.failingOnce.remove(window) != nil || state.failing.contains(window)
+        }
+        await pass(.picture)
+        return fails ? nil : samplePicture()
     }
-    func reset() { resets += 1 }
-    func recover() { failing = [] }
+    func reset() async { await pass(.reset) }
+
+    /// Like a real capture, a held step doesn't end early when its round is cancelled.
+    private func pass(_ step: Step) async {
+        await withCheckedContinuation { continuation in
+            let held = lock.withLock {
+                guard state.holding.contains(step) else { return false }
+                state.held.append(continuation)
+                return true
+            }
+            if !held { continuation.resume() }
+        }
+    }
 }
 
 @MainActor
@@ -240,13 +269,13 @@ private final class Fixture {
     let source: FakeSource
     var allowed: Bool
     var prompts = 0
-    var count: Int { source.counter.value }
+    var count: Int { source.asked.count }
 
-    init(allowed: Bool, enabled: Bool, failing: Set<UInt64> = [], slow: Duration = .zero) {
+    init(allowed: Bool = true, enabled: Bool = true, source: FakeSource = FakeSource()) {
         defaults = UserDefaults(suiteName: suite)!
         defaults.set(enabled, forKey: WindowPictures.enabledKey)
         pictures = WindowPictures(defaults: defaults)
-        source = FakeSource(failing: failing, slow: slow)
+        self.source = source
         self.allowed = allowed
         wire(pictures)
     }
@@ -260,13 +289,26 @@ private final class Fixture {
     deinit { UserDefaults.standard.removePersistentDomain(forName: suite) }
 }
 
+/// Waits for something that has to happen. The limit only ends a broken run, so it is long enough for a busy machine.
 @MainActor
-private func wait(_ what: String, line: UInt = #line, until done: () async -> Bool) async {
-    for _ in 0..<200 {
-        if await done() { return }
-        try? await Task.sleep(for: .milliseconds(10))
+private func wait(_ what: String, line: UInt = #line, until done: () -> Bool) async {
+    let limit = ContinuousClock.now + .seconds(30)
+    while !done() {
+        guard ContinuousClock.now < limit else { return checkCards(false, "Timed out: \(what)", line: line) }
+        try? await Task.sleep(for: .milliseconds(5))
     }
-    checkCards(false, "Timed out: \(what)", line: line)
+}
+
+/// Waits for a round, also a cancelled one, to be over: after that it can't capture anything.
+@MainActor
+private func ended(_ round: Task<Void, Never>?, line: UInt = #line) async {
+    guard let round else { return checkCards(false, "A round is running", line: line) }
+    var over = false
+    Task {
+        await round.value
+        over = true
+    }
+    await wait("the round ends", line: line) { over }
 }
 
 @MainActor
@@ -298,26 +340,25 @@ private func testPicturesWithoutPermission() async {
         let fixture = Fixture(allowed: allowed, enabled: enabled)
         fixture.pictures.show([1, 2])
         try? await Task.sleep(for: .milliseconds(60))
-        let asked = await fixture.source.asked
-        checkCards(asked.isEmpty && fixture.pictures.images.isEmpty && !fixture.pictures.capturing && fixture.prompts == 0,
+        checkCards(fixture.source.asked.isEmpty && fixture.pictures.images.isEmpty && !fixture.pictures.capturing && fixture.prompts == 0,
                    "Nothing is captured without the permission or the user's choice")
     }
 }
 
-/// Lets everything that is still going to happen happen.
+/// Time for a capture that shouldn't happen. A slow machine can only make this miss one, never report a wrong one.
 @MainActor
-private func quiet(_ milliseconds: Int = 150) async { try? await Task.sleep(for: .milliseconds(milliseconds)) }
+private func quiet() async { try? await Task.sleep(for: .milliseconds(150)) }
 
 @MainActor
 private func testPicturesOncePerOpening() async {
-    let fixture = Fixture(allowed: true, enabled: true)
-    let pictures = fixture.pictures
+    let fixture = Fixture()
+    let pictures = fixture.pictures, source = fixture.source
     pictures.show([1, 2])
     await wait("pictures arrive") { pictures.images.count == 2 }
     pictures.show([1, 2])
+    checkCards(!pictures.capturing, "Showing the same windows again starts nothing")
     await quiet()
-    var asked = await fixture.source.asked
-    checkCards(asked == [1, 2] && !pictures.capturing, "One picture of each window, and nothing more while the Panel stays open: \(asked)")
+    checkCards(source.asked == [1, 2], "One picture of each window, and nothing more while the Panel stays open: \(source.asked)")
 
     pictures.show([1, 2, 3])
     await wait("a new window") { pictures.images[3] != nil }
@@ -325,21 +366,17 @@ private func testPicturesOncePerOpening() async {
     await wait("another workspace") { pictures.images[4] != nil }
     pictures.show([])
     pictures.show([3, 1, 2])
-    checkCards(Set([1, 2, 3]).isSubset(of: pictures.images.keys), "Going back shows the pictures at once")
+    checkCards(Set([1, 2, 3]).isSubset(of: pictures.images.keys) && !pictures.capturing, "Going back shows the pictures at once")
     await quiet()
-    asked = await fixture.source.asked
-    checkCards(asked == [1, 2, 3, 4], "New windows once, earlier ones never again: \(asked)")
+    checkCards(source.asked == [1, 2, 3, 4], "New windows once, earlier ones never again: \(source.asked)")
 
     pictures.stop()
     checkCards(pictures.images.isEmpty && !pictures.capturing, "Closing the Panel drops every picture at once")
     await quiet()
-    asked = await fixture.source.asked
-    checkCards(asked.count == 4 && pictures.images.isEmpty, "...and nothing is captured afterwards")
+    checkCards(source.asked.count == 4 && pictures.images.isEmpty, "...and nothing is captured afterwards")
     pictures.show([1, 2])
     await wait("fresh pictures") { pictures.images.count == 2 }
-    await quiet()
-    asked = await fixture.source.asked
-    checkCards(asked == [1, 2, 3, 4, 1, 2], "The next opening takes new ones: \(asked)")
+    checkCards(source.asked == [1, 2, 3, 4, 1, 2], "The next opening takes new ones: \(source.asked)")
     pictures.show((1...40).map { UInt64($0) })
     await wait("many windows") { pictures.images.count == WindowPictures.maxWindows }
     pictures.stop()
@@ -347,85 +384,120 @@ private func testPicturesOncePerOpening() async {
 
 @MainActor
 private func testPicturesRetryOnce() async {
-    let fixture = Fixture(allowed: true, enabled: true, failing: [2])
-    fixture.pictures.show([1, 2])
-    await wait("the window that works") { fixture.pictures.images[1] != nil }
-    await quiet(250)
-    var asked = await fixture.source.asked
-    checkCards(asked == [1, 2, 2] && fixture.pictures.images.count == 1 && !fixture.pictures.capturing,
-               "A window that can't be captured is tried once more, then keeps its icon: \(asked)")
-    fixture.pictures.show([1, 2, 3])
-    await quiet()
-    asked = await fixture.source.asked
-    checkCards(asked == [1, 2, 2, 3], "It isn't tried again for another window: \(asked)")
-    fixture.pictures.stop()
-
-    let late = Fixture(allowed: true, enabled: true, failing: [5])
-    late.pictures.retryDelay = .milliseconds(100)
-    late.pictures.show([5])
-    await wait("the first try") { await !late.source.asked.isEmpty }
-    await late.source.recover()
-    await wait("the retry") { late.pictures.images[5] != nil }
-    late.pictures.stop()
+    let fixture = Fixture(source: FakeSource(failing: [2], failingOnce: [5]))
+    let pictures = fixture.pictures, source = fixture.source
+    pictures.show([1, 2])
+    await wait("the round ends") { !pictures.capturing }
+    checkCards(source.asked == [1, 2, 2] && Set(pictures.images.keys) == [1],
+               "A window that can't be captured is tried once more, then keeps its icon: \(source.asked)")
+    pictures.show([1, 2, 3])
+    await wait("another window") { pictures.images[3] != nil && !pictures.capturing }
+    checkCards(source.asked == [1, 2, 2, 3], "It isn't tried again for another window: \(source.asked)")
+    pictures.show([5])
+    await wait("the retry") { pictures.images[5] != nil }
+    checkCards(source.asked == [1, 2, 2, 3, 5, 5], "The retry can succeed: \(source.asked)")
+    pictures.stop()
 }
 
 @MainActor
 private func testPicturesStopWithThePanel() async {
     // The Panel closes in the middle of a round.
-    let slow = Fixture(allowed: true, enabled: true, slow: .milliseconds(150))
-    slow.pictures.show([1, 2, 3])
-    await wait("the second capture starts") { await slow.source.asked.count == 2 }
-    slow.pictures.stop()
-    checkCards(slow.pictures.images.isEmpty && !slow.pictures.capturing, "Closing stops the round")
-    await quiet(400)
-    var asked = await slow.source.asked
-    checkCards(asked.count == 2 && slow.pictures.images.isEmpty, "The late picture isn't kept and the rest isn't taken: \(asked)")
+    let fixture = Fixture(source: FakeSource(holding: [.picture]))
+    let pictures = fixture.pictures, source = fixture.source
+    pictures.show([1, 2, 3])
+    await wait("the first capture starts") { source.held == 1 }
+    source.release()
+    await wait("the second capture starts") { source.held == 1 }
+    var round = pictures.task
+    pictures.stop()
+    checkCards(pictures.images.isEmpty && !pictures.capturing, "Closing stops the round")
+    source.release()
+    await ended(round)
+    checkCards(source.asked == [1, 2] && pictures.images.isEmpty,
+               "The late picture isn't kept and the rest isn't taken: \(source.asked)")
 
     // Another workspace in the middle of a round, and back: finished windows aren't taken twice.
-    slow.pictures.show([1, 2])
-    await wait("the first is done") { await slow.source.asked.count == 4 }
-    slow.pictures.show([7])
-    await wait("the other workspace") { slow.pictures.images[7] != nil }
-    checkCards(slow.pictures.images[1] != nil, "A finished picture is kept when the workspace changes mid-round")
-    slow.pictures.show([1, 2])
-    await wait("the rest") { slow.pictures.images[2] != nil }
-    asked = await slow.source.asked
-    checkCards(asked == [1, 2, 1, 2, 7], "The window being captured during the switch isn't captured again: \(asked)")
+    pictures.show([1, 2])
+    await wait("the first capture starts") { source.held == 1 }
+    source.release()
+    await wait("the second capture starts") { source.held == 1 }
+    pictures.show([7])
+    source.release()
+    await wait("the other workspace's capture starts") { source.held == 1 }
+    source.release()
+    await wait("the other workspace") { pictures.images[7] != nil }
+    checkCards(pictures.images[1] != nil, "A finished picture is kept when the workspace changes mid-round")
+    pictures.show([1, 2])
+    checkCards(pictures.images[2] != nil && !pictures.capturing && source.asked == [1, 2, 1, 2, 7],
+               "The window being captured during the switch isn't captured again: \(source.asked)")
 
-    // Closing while a retry waits.
-    let failing = Fixture(allowed: true, enabled: true, failing: [1])
-    failing.pictures.retryDelay = .milliseconds(300)
-    failing.pictures.show([1])
-    await wait("the first try") { await !failing.source.asked.isEmpty }
+    // Closing while a retry waits, here for longer than the test would.
+    let failing = Fixture(source: FakeSource(failing: [1]))
+    failing.pictures.retryDelay = .seconds(3600)
+    failing.pictures.show([1, 2])
+    await wait("the window that works") { failing.pictures.images[2] != nil }
+    failing.pictures.show([1, 2, 3])
+    await wait("a new window doesn't wait for the retry") { failing.pictures.images[3] != nil }
+    round = failing.pictures.task
     failing.pictures.stop()
-    await quiet(450)
-    let count = await failing.source.asked.count
-    checkCards(count == 1, "No retry after closing")
+    await ended(round)
+    checkCards(failing.source.asked == [1, 2, 3], "No retry after closing: \(failing.source.asked)")
+
+    // Closing while the round forgets the old window list, just before a capture.
+    let early = Fixture(source: FakeSource(holding: [.reset]))
+    early.pictures.show([1])
+    await wait("the round starts") { early.source.held == 1 }
+    round = early.pictures.task
+    early.pictures.stop()
+    early.source.release(holding: [])
+    await ended(round)
+    checkCards(early.source.asked.isEmpty, "Closing before the first capture takes none")
 }
 
 @MainActor
 private func testPicturesRevoked() async {
-    let fixture = Fixture(allowed: true, enabled: true)
+    let fixture = Fixture()
     fixture.pictures.show([1])
     await wait("a picture") { !fixture.pictures.images.isEmpty }
     fixture.allowed = false
     fixture.pictures.show([1, 2])
     checkCards(fixture.pictures.images.isEmpty && !fixture.pictures.capturing, "The pictures go with the permission")
 
-    let slow = Fixture(allowed: true, enabled: true, slow: .milliseconds(50))
-    slow.pictures.show([1, 2, 3])
-    await wait("a capture starts") { await !slow.source.asked.isEmpty }
-    slow.allowed = false
-    await quiet(250)
-    let asked = await slow.source.asked
-    checkCards(asked.count == 1 && slow.pictures.images.isEmpty && !slow.pictures.capturing, "A round ends when the permission goes: \(asked)")
-    checkCards(fixture.prompts + slow.prompts == 0, "Losing the permission doesn't bring up the prompt")
+    // The permission goes during a capture, then just before the first one, then just before a retry.
+    let during = Fixture(source: FakeSource(holding: [.picture]))
+    during.pictures.show([1, 2, 3])
+    await wait("a capture starts") { during.source.held == 1 }
+    await revoke(during, asked: [1])
+
+    let before = Fixture(source: FakeSource(holding: [.reset]))
+    before.pictures.show([1, 2])
+    await wait("the round starts") { before.source.held == 1 }
+    await revoke(before, asked: [])
+
+    let retry = Fixture(source: FakeSource(failing: [1], holding: [.picture]))
+    retry.pictures.show([1])
+    await wait("the first try") { retry.source.held == 1 }
+    retry.source.release(holding: [.reset])
+    await wait("the retry starts") { retry.source.held == 1 }
+    await revoke(retry, asked: [1])
+    checkCards([fixture, during, before, retry].allSatisfy { $0.prompts == 0 }, "Losing the permission doesn't bring up the prompt")
+}
+
+/// Takes the permission away while a step is held, then lets the round go on.
+@MainActor
+private func revoke(_ fixture: Fixture, asked: [UInt64], line: UInt = #line) async {
+    let round = fixture.pictures.task
+    fixture.allowed = false
+    fixture.source.release(holding: [])
+    await ended(round, line: line)
+    checkCards(fixture.source.asked == asked && fixture.pictures.images.isEmpty && !fixture.pictures.capturing,
+               "A round ends when the permission goes: \(fixture.source.asked)", line: line)
 }
 
 /// Shapes come from the windows' sizes, before any picture, and stay for the whole opening.
 @MainActor
 private func testWindowShapes() {
-    let fixture = Fixture(allowed: true, enabled: true)
+    let fixture = Fixture()
     var reads = 0
     fixture.pictures.sizes = { ids in
         reads += 1
@@ -460,7 +532,7 @@ private func testSteadyOrder() {
 @MainActor
 func testPanelCapturesOnlyWhileOpen() {
     NSApplication.shared.setActivationPolicy(.prohibited)
-    let fixture = Fixture(allowed: true, enabled: true)
+    let fixture = Fixture()
     let model = AppModel(config: ConfigService(), health: HealthModel(), feedback: FeedbackCenter(), defaults: fixture.defaults)
     fixture.wire(model.pictures)
     var actions: [AppAction] = []
@@ -488,7 +560,8 @@ func testPanelCapturesOnlyWhileOpen() {
         host.layoutSubtreeIfNeeded()
     }
     func wait(_ what: String, until done: () -> Bool) {
-        for _ in 0..<100 where !done() { settle(0.02) }
+        let limit = Date().addingTimeInterval(30)
+        while !done(), Date() < limit { settle(0.02) }
         checkCards(done(), "Timed out: \(what)")
     }
     settle()
@@ -503,18 +576,21 @@ func testPanelCapturesOnlyWhileOpen() {
     // The icon stands in until the pictures arrive. Closed and opened again before the view noticed:
     state.hidden()
     model.pictures.stop()
+    fixture.source.hold([.picture])
     state.shown()
-    settle(0)
-    settle(0)
+    wait("the new opening's first capture") { fixture.source.held == 1 }
     checkCards(model.pictures.images.isEmpty, "A new opening starts without the old pictures")
+    settle()
     heights.removeAll()
+    fixture.source.release(holding: [])
     wait("fresh pictures") { model.pictures.images.count == 2 }
     settle()
     checkCards(heights.isEmpty, "Arriving pictures don't change the Panel's height: \(heights)")
     checkCards(fixture.count == 5, "The next opening takes new pictures: \(fixture.count)")
     state.hidden()
+    wait("a closed Panel drops the pictures") { model.pictures.images.isEmpty && !model.pictures.capturing }
     settle()
-    checkCards(model.pictures.images.isEmpty && !model.pictures.capturing, "A closed Panel captures nothing")
+    checkCards(fixture.count == 5, "A closed Panel captures nothing: \(fixture.count)")
     checkCards(actions.isEmpty, "Browsing windows sends nothing to the window manager")
     window.contentView = nil
     print("PASS: the Panel takes window pictures only while it is open")
