@@ -308,6 +308,12 @@ final class HealthModel: ObservableObject {
             "Config: \(config) | changed outside: \(context.configChangedOutside)",
             "Displays: \(displays.count) (AppKit points)",
         ]
+        if let keep = settings.defaultKeepLayout {
+            // Counts only: workspace names can be personal.
+            let own = settings.workspaces.values.compactMap(\.keepLayout)
+            lines.append("Keep layout: default \(keep) | free tiling by default: \(settings.defaultFreeTiling == true)"
+                         + " | own setting: \(own.filter { $0 }.count) on, \(own.filter { !$0 }.count) off")
+        }
         for (index, frame) in displays.enumerated() {
             lines.append("  \(index + 1): \(Int(frame.width))x\(Int(frame.height)) at (\(Int(frame.minX)), \(Int(frame.minY)))")
         }

@@ -187,7 +187,7 @@ struct AdvancedPage: View, SettingsPageInfo {
                     Text(HealthModel.abbreviated(EngineSession.helper)).font(DS.Font.mono).foregroundStyle(DS.textMuted)
                         .textSelection(.enabled)
                 }
-                ForEach(BindingText.terminalCommands, id: \.command) { item in
+                ForEach(BindingText.terminalCommands(unified: model.unified), id: \.command) { item in
                     HStack(alignment: .firstTextBaseline, spacing: DS.Space.m) {
                         Text("aerospace " + item.command).font(DS.Font.mono).foregroundStyle(DS.text).textSelection(.enabled)
                             .frame(width: 280, alignment: .leading)

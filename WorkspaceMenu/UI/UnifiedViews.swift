@@ -74,10 +74,10 @@ extension AppModel {
     func setDefaultKeepLayout(_ keep: Bool) {
         guard let modes else { return needsBuiltIn() }
         guard modes.settings.defaultKeepLayout != keep else { return }
-        let previous = modes.settings
+        let previous = modes.settings.defaultChoices
         let suffix = stageManagerSuffix { modes.storeDefaultKeepLayout(keep) }
         feedback.post(L.keepLayoutDefaultChanged(keep) + suffix, symbol: keep ? "lock" : "lock.open", kind: .success,
-                      undo: { [weak self] in self?.modes?.replaceSettings(previous) })
+                      undo: { [weak self] in self?.modes?.restoreDefaults(previous) })
     }
 
     /// Picks a layout from the unified list: kept when Keep layout is on, arranged once when it is off. A
@@ -107,6 +107,12 @@ extension WindowModeController {
 
     func storeDefaultKeepLayout(_ keep: Bool) {
         editSettings { $0.setDefaultKeepLayout(keep) }
+        commit()
+    }
+
+    /// Undo of a default: puts back only the defaults, keeping changes made to single workspaces since then.
+    func restoreDefaults(_ choices: WindowModeSettings.Defaults) {
+        editSettings { $0.defaultChoices = choices }
         commit()
     }
 }

@@ -53,6 +53,16 @@ struct ShortcutsPage: View, SettingsPageInfo {
     static let extraModeActions: [ModeAction] = [
         .cycleMode, .setMode(.native), .setMode(.onDemand), .setMode(.automatic),
     ]
+    /// With the unified window mode, Keep layout on and off (stored under the same keys as before).
+    static let unifiedExtraActions: [ModeAction] = [.setMode(.automatic), .setMode(.onDemand)]
+    /// Former behaviour actions that do the same as a row above with the unified mode: Next window behaviour toggles
+    /// Keep layout, Use Manual turns it off. Shown only while they have a shortcut, so it can be seen and cleared.
+    static let formerModeActions: [ModeAction] = [.cycleMode, .setMode(.native)]
+
+    /// The rows under "Direct mode shortcuts".
+    static func directModeActions(unified: Bool, isBound: (ModeAction) -> Bool) -> [ModeAction] {
+        unified ? unifiedExtraActions + formerModeActions.filter(isBound) : extraModeActions
+    }
 
     var body: some View {
         SettingsPageScroll { proxy in
@@ -63,7 +73,7 @@ struct ShortcutsPage: View, SettingsPageInfo {
             workspacesCard
             if model.integrated {
                 quickArrangeCard
-                modeAdaptationCard
+                if !model.unified { modeAdaptationCard }
             } else {
                 DSBanner(status: .info,
                          title: tr("Window behaviour and layout shortcuts need built-in tiling.", "窗口行为和布局快捷键需要内置平铺。"),
@@ -77,6 +87,13 @@ struct ShortcutsPage: View, SettingsPageInfo {
             }
             configCard
         }
+    }
+
+    /// A row's title. A former behaviour action also names what it used to be, so it isn't mistaken for the row
+    /// with the same action above it.
+    static func rowTitle(_ action: ModeAction, unified: Bool) -> String {
+        guard unified, formerModeActions.contains(action) else { return action.title(unified: unified) }
+        return tr("\(action.title(unified: true)) (was “\(action.title)”)", "\(action.title(unified: true))（原「\(action.title)」）")
     }
 
     private func scroll(_ proxy: ScrollViewProxy) {
@@ -111,7 +128,7 @@ struct ShortcutsPage: View, SettingsPageInfo {
                 Disclosure(id: "shortcuts.moreModes",
                            title: tr("Direct mode shortcuts", "更多模式快捷键")) {
                     VStack(alignment: .leading, spacing: DS.Space.xs) {
-                        ForEach(Self.extraModeActions, id: \.key) { action in
+                        ForEach(Self.directModeActions(unified: model.unified, isBound: isBound), id: \.key) { action in
                             modeActionRow(action)
                         }
                     }
@@ -122,12 +139,18 @@ struct ShortcutsPage: View, SettingsPageInfo {
         }
     }
 
+    /// Whether an action has a shortcut, recorded here or from aerospace.toml.
+    private func isBound(_ action: ModeAction) -> Bool {
+        model.hotkeys.shortcuts[action.key] != nil
+            || !ConfigActionMap.rawKeys(for: action, in: model.config.config.bindings).isEmpty
+    }
+
     /// Shows an action's single active shortcut: its `aerospace.toml` key read-only when already covered
     /// there (matching how Workspaces works), or the recorder otherwise.
     private func modeActionRow(_ action: ModeAction) -> some View {
         let fromConfig = ConfigActionMap.rawKeys(for: action, in: model.config.config.bindings)
         return HStack(alignment: .top, spacing: DS.Space.l) {
-            Text(action.title).dsBody().frame(minHeight: 22)
+            Text(Self.rowTitle(action, unified: model.unified)).dsBody().frame(minHeight: 22)
             Spacer(minLength: DS.Space.m)
             if !fromConfig.isEmpty, model.hotkeys.shortcuts[action.key] == nil, model.recordingKey != action.key {
                 VStack(alignment: .trailing, spacing: DS.Space.xxs) {
@@ -490,7 +513,7 @@ struct ShortcutsPage: View, SettingsPageInfo {
                         Text(tr("With built-in tiling, the bundled command-line tool runs these too. Bind them in your config, e.g. alt-shift-m = 'window-mode cycle'.",
                                 "使用内置平铺时，内置命令行工具也能执行这些操作。可在配置中绑定，例如 alt-shift-m = 'window-mode cycle'。"))
                             .dsCaption().fixedSize(horizontal: false, vertical: true)
-                        ForEach(BindingText.terminalCommands, id: \.command) { item in
+                        ForEach(BindingText.terminalCommands(unified: model.unified), id: \.command) { item in
                             HStack(alignment: .firstTextBaseline, spacing: DS.Space.m) {
                                 Text(item.command).font(DS.Font.mono).foregroundStyle(DS.text).textSelection(.enabled)
                                     .frame(width: 230, alignment: .leading)
@@ -590,6 +613,22 @@ enum BindingText {
     static func tokens(_ command: String) -> [String] { ConfigActionMap.tokens(command) }
 
     /// The commands WorkspaceMenu adds to the command-line tool, with what they do.
+    static func terminalCommands(unified: Bool) -> [(command: String, title: String)] {
+        guard unified else { return terminalCommands }
+        return [("window-mode keep-layout", ModeAction.keepLayout(nil).title),
+                ("window-mode keep-layout-on", ModeAction.keepLayout(true).title),
+                ("window-mode keep-layout-off", ModeAction.keepLayout(false).title),
+                ("window-mode toggle-floating", ModeAction.toggleFloating.title),
+                ("arrange next", ModeAction.nextLayout.title),
+                ("arrange prev", ModeAction.previousLayout.title),
+                ("arrange undo", ModeAction.undoLayout.title),
+                ("arrange flip", ModeAction.flipOrientation.title),
+                ("arrange promote", ModeAction.promote.title),
+                ("arrange free", L.freeTiling),
+                ("arrange <layout-id>", tr("Use that layout: kept with Keep layout on, arranged once with it off",
+                                           "使用该布局：保持布局开时一直保持，关时排一次"))]
+    }
+
     static var terminalCommands: [(command: String, title: String)] {
         [("window-mode toggle", ModeAction.toggleAutomaticOnDemand.title),
          ("window-mode cycle", ModeAction.cycleMode.title),
