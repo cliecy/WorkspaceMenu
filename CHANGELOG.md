@@ -6,6 +6,8 @@
 
 ### Unreleased
 
+- **Exit all & bring to a workspace waits for macOS.** When the fullscreen window's Space wasn't the one on screen (for example after you swiped back to the desktop), macOS first slides it in and then animates the exit, which takes about three seconds. WorkspaceMenu gave up after two, so the window came back in the workspace it came from, often on the other display. It now waits up to six seconds per window and brings it to the workspace you chose.
+
 ### v1.3.5
 
 - **`close` now closes Discord.** Apps like Discord hide themselves when you close their window. With "automatically unhide hidden apps" on, WorkspaceMenu used to bring them straight back, so the window only flashed. Now the app stays hidden, its space in the layout closes up, and it returns when you switch back to it.
@@ -88,6 +90,8 @@
 ## 简体中文
 
 ### 未发布
+
+- **“全部退出全屏并移至工作区”会等 macOS 完成。** 全屏窗口所在的空间不是当前显示的空间时（比如你已经滑回了桌面），macOS 会先把那个空间滑出来，再播放退出动画，前后约三秒。WorkspaceMenu 以前两秒就放弃，窗口于是回到它原来的工作区，常常在另一块显示器上。现在每个窗口最多等六秒，并移到你选的工作区。
 
 ### v1.3.5
 

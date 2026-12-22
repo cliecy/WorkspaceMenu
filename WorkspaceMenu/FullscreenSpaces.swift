@@ -287,18 +287,24 @@ struct FullscreenCollection {
     let contains: (UInt64) -> Bool
     let finish: (Set<UInt64>) async -> Bool
     var wait: () async -> Void = { try? await Task.sleep(for: .milliseconds(75)) }
+    var now: () -> ContinuousClock.Instant = { .now }
+    /// How long one window may take to come back to the desktop. When its fullscreen Space isn't the one shown
+    /// on its display, macOS first slides that Space in and only then animates the exit: about 3 s in all.
+    static let timeout: Duration = .seconds(6)
+    /// Bounds the reads when `wait` returns at once; at 75 ms per wait the timeout ends the loop first.
+    static let maxReads = 120
 
     func run(ids: [UInt64], focused: UInt64?) async -> Result {
         var moved = Set<UInt64>()
         let order = ids.filter { $0 == focused } + ids.filter { $0 != focused }
         for id in order {
             guard valid(), !Task.isCancelled else { break }
-            let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+            let deadline = now().advanced(by: Self.timeout)
             var requested = false
             var desktopReads = 0
-            for _ in 0..<28 {
+            for _ in 0..<Self.maxReads {
                 let current = await state(id)
-                guard valid(), !Task.isCancelled, ContinuousClock.now < deadline else { break }
+                guard valid(), !Task.isCancelled, now() < deadline else { break }
                 switch current {
                 case .fullscreen:
                     if !requested {
