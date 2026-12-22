@@ -25,7 +25,7 @@ struct BehaviourPage: View, SettingsPageInfo {
                 defaultLayoutCard
             }
             ConfigLockBanner(model: model)
-            Disclosure(id: "behaviour.autoTile", title: model.unified ? tr("Free tiling defaults", "自由平铺默认选项")
+            Disclosure(id: "behaviour.autoTile", title: model.unified ? tr("Free tiling options", "自由平铺选项")
                                                                        : tr("Auto-tile defaults", "自动平铺默认选项")) {
                 autoTileCard
             }
