@@ -115,7 +115,9 @@ struct BehaviourPage: View, SettingsPageInfo {
 
     private var autoTileCard: some View {
         let config = model.config.config
-        return DSCard(header: tr("Auto-tile in new workspaces", "新工作区的自动平铺"), badge: .config) {
+        let header = model.unified ? tr("Free tiling in new workspaces", "新工作区的自由平铺")
+                                   : tr("Auto-tile in new workspaces", "新工作区的自动平铺")
+        return DSCard(header: header, badge: .config) {
             VStack(alignment: .leading, spacing: DS.Space.m) {
                 DSPickerRow(title: L.shape) {
                     DSSegmented(selection: Binding(get: { config.layout }, set: { model.setAutoTile(layout: $0) }),

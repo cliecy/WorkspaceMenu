@@ -193,6 +193,16 @@ private func testUnifiedSettings() async {
                && !commands.contains("window-mode native"), "Unified terminal commands")
     checkPanel(BindingText.terminalCommands(unified: false).map(\.command) == BindingText.terminalCommands.map(\.command),
                "Flag off: the same terminal commands")
+    // Former behaviour shortcuts stay visible (and can be cleared) while bound, and say what they were.
+    checkPanel(ShortcutsPage.directModeActions(unified: true, isBound: { _ in false }) == ShortcutsPage.unifiedExtraActions,
+               "Unbound former behaviour shortcuts are hidden")
+    checkPanel(ShortcutsPage.directModeActions(unified: true, isBound: { $0 == .cycleMode })
+                   == ShortcutsPage.unifiedExtraActions + [.cycleMode], "A bound Next window behaviour stays visible")
+    checkPanel(ShortcutsPage.directModeActions(unified: false, isBound: { _ in false }) == ShortcutsPage.extraModeActions,
+               "Flag off: the four behaviour shortcuts")
+    checkPanel(ShortcutsPage.rowTitle(.setMode(.native), unified: true).contains(ModeAction.setMode(.native).title)
+                   && ShortcutsPage.rowTitle(.setMode(.native), unified: false) == ModeAction.setMode(.native).title,
+               "A former behaviour row names what it was")
     for (command, _) in BindingText.terminalCommands(unified: true) where !command.contains("<") {
         let words = command.split(separator: " ").map(String.init)
         checkPanel(words[0] == "arrange" || ModeAction.parse(command: words[0], action: words[1]) != nil, "\(command) parses")
@@ -207,8 +217,19 @@ private func testUnifiedSettings() async {
         model.setDefaultUnifiedLayout("main-left")
         checkPanel(model.defaultUnifiedLayout == "main-left" && modes.settings.defaultFreeTiling == nil, "Default layout chosen")
         checkPanel(model.unifiedLayout("7") == "main-left", "Workspaces that follow it use it")
+        // A workspace changed in between keeps its change when the default is undone.
+        modes.storeKeepLayout(true, for: "8")
         feedback.performUndo()
         checkPanel(model.defaultUnifiedLayout == WindowModeSettings.freeLayout, "Undo of the default layout")
+        checkPanel(modes.settings.workspaces["8"]?.keepLayout == true, "Undo of the default layout keeps later workspace changes")
+        model.setDefaultKeepLayout(false)
+        modes.storeKeepLayout(false, for: "9")
+        feedback.performUndo()
+        checkPanel(modes.settings.defaultKeepLayout == true && modes.settings.defaultMode == .automatic,
+                   "Undo of the Keep layout default")
+        checkPanel(modes.settings.workspaces["9"]?.keepLayout == false, "Undo of the Keep layout default keeps later workspace changes")
+        modes.storeKeepLayout(nil, for: "8")
+        modes.storeKeepLayout(nil, for: "9")
 
         // The health report: counts, never names.
         let report = HealthModel.diagnosticReport(version: "1", build: "2", macOS: "14", architecture: "arm64",

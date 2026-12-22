@@ -22,12 +22,12 @@ extension AppModel {
     func setDefaultUnifiedLayout(_ id: String) {
         guard let modes else { return needsBuiltIn() }
         guard id != defaultUnifiedLayout else { return }
-        let previous = modes.settings
+        let previous = modes.settings.defaultChoices
         modes.editSettings { $0.setDefaultUnifiedLayout(id) }
         modes.commit()
         let title = modes.keptLayoutTitle(id)
         feedback.post(L.defaultLayoutChanged(title), symbol: "rectangle.3.group", kind: .success,
-                      undo: { [weak self] in self?.modes?.replaceSettings(previous) })
+                      undo: { [weak self] in self?.modes?.restoreDefaults(previous) })
     }
 }
 
