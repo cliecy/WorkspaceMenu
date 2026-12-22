@@ -235,7 +235,7 @@ private func testPageLabels(english: Bool) {
                "Any command of a binding counts")
     checkPages(GuidePage.tilesKeys(in: [:]).isEmpty, "No binding, no key")
     checkPages(GuidePage.stackedWindowsText(key: "⌥/").contains("⌥/")
-               && GuidePage.stackedWindowsText(key: nil).contains("layout tiles"),
+               && GuidePage.stackedWindowsText(key: nil).contains("layout tiles accordion"),
                "The stacked windows text names the key, or the command without one")
     checkPages(GuidePage.searchKeywords.contains("stacked") && GuidePage.searchKeywords.contains("叠放"),
                "Searching for stacked windows finds the Quick guide")
