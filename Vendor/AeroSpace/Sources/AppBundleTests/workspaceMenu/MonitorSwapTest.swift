@@ -3,7 +3,8 @@ import AppKit
 import Common
 import Testing
 
-// WorkspaceMenu: gcMonitors() notices a display that changes size while the number of displays stays the same.
+// WorkspaceMenu: gcMonitors() notices a display that changes its frame or visible frame while the number of
+// displays stays the same.
 @MainActor
 @Suite(.serializedGlobally)
 struct MonitorSwapTest {
@@ -26,9 +27,29 @@ struct MonitorSwapTest {
         assertEquals(workspace.workspaceMonitorInfo.visibleRect.height, 982)
     }
 
-    @Test func anUnchangedLayoutKeepsItsMonitors() {
-        let before = Monitor.all.map(ObjectIdentifier.init)
+    @Test func theDockMovingAwayIsReadWithoutLosingTheWorkspace() {
+        let workspace = Workspace.get(byName: name)
+        assertTrue(workspace.focusWorkspace())
+        let monitor = Monitor.all.singleOrNil()
+        let full = Rect(topLeftX: 0, topLeftY: 0, width: 1920, height: 1080)
+        // Same display and count; only the visible frame changes, as when the Dock moves to or from it.
+        let visible = Rect(topLeftX: 0, topLeftY: 25, width: 1920, height: 1000)
+        unsafe testMonitorInfos = [DockedMonitorInfo(rect: full, visibleRect: visible)]
         gcMonitors()
-        assertEquals(Monitor.all.map(ObjectIdentifier.init), before)
+
+        assertTrue(Monitor.all.singleOrNil() === monitor)
+        assertEquals(workspace.workspaceMonitorInfo.visibleRect.height, 1000)
+        assertTrue(workspace.isVisible)
     }
+}
+
+/// A display whose visible frame is smaller than its frame, as with the Dock on it.
+private struct DockedMonitorInfo: MonitorInfo {
+    let rect: Rect
+    let visibleRect: Rect
+    var monitorAppKitNsScreenScreensId: Int { 1 }
+    var name: String { "Docked" }
+    var width: CGFloat { rect.width }
+    var height: CGFloat { rect.height }
+    var isMain: Bool { true }
 }
