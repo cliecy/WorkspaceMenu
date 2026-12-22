@@ -71,14 +71,16 @@ struct SetupCard: View {
                 step(.behaviour, done: progress.pickedDefault, title: tr("Choose how windows start", "选择起步方式"),
                      caption: model.integrated ? nil : L.needsBuiltInTiling) {
                     if model.unified {
-                        DSToggleRow(title: L.keepLayoutByDefault,
-                                    caption: model.defaultKeepLayout
+                        // The first-run question, as an action on all workspaces.
+                        let keepAll = model.keepLayoutEverywhere != false
+                        DSToggleRow(title: L.keepLayoutInAllWorkspaces,
+                                    caption: keepAll
                                         ? tr("Once WorkspaceMenu may control windows, they tile into the layout right away. Turn this off to leave them where they are; you can turn it on for each workspace later.",
                                              "允许 WorkspaceMenu 控制窗口后，窗口会马上平铺进布局。关掉它，窗口就留在原处；之后可以按工作区单独打开。")
                                         : L.keepLayoutOffSummary,
-                                    isOn: Binding(get: { model.defaultKeepLayout }, set: {
+                                    isOn: Binding(get: { keepAll }, set: {
                                         picked = true
-                                        model.setDefaultKeepLayout($0)
+                                        model.performForAll(.allKeepLayout($0))
                                     }))
                             .frame(maxWidth: 420)
                     } else if model.integrated {

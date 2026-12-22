@@ -13,7 +13,10 @@ public struct WindowModeCmdArgs: CmdArgs {
     public static let actions = ["automatic", "on-demand", "native", "cycle", "toggle", "toggle-floating"]
     /// Keep layout, for the unified window mode. The older actions above map onto it there: automatic turns it
     /// on, on-demand and native turn it off, toggle and cycle toggle it.
-    public static let unifiedActions = ["keep-layout", "keep-layout-on", "keep-layout-off"]
+    /// The `-all`, `-none` and `-all-toggle` forms change every workspace; `restore-previous` puts every workspace
+    /// back as it was before the last of those.
+    public static let unifiedActions = ["keep-layout", "keep-layout-on", "keep-layout-off", "keep-layout-all",
+                                        "keep-layout-none", "keep-layout-all-toggle", "restore-previous"]
 }
 
 public struct ArrangeCmdArgs: CmdArgs {

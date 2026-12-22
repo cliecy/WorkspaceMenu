@@ -605,16 +605,13 @@ private struct ModeBadge: View {
     var body: some View {
         if model.unified {
             // Keep layout shows a lock; a workspace whose windows stay where they are shows nothing.
-            let keep = model.keepLayout(workspace)
-            let own = model.storedKeepLayout(workspace).map { $0 != model.defaultKeepLayout } ?? false
-            if keep || own {
-                Image(systemName: keep ? "lock.fill" : "lock.open").font(.system(size: 8, weight: .semibold))
-                    .foregroundStyle(own ? Color.white : onPrimary ? DS.onPrimary : DS.textMuted)
+            if model.keepLayout(workspace) {
+                Image(systemName: "lock.fill").font(.system(size: 8, weight: .semibold))
+                    .foregroundStyle(onPrimary ? DS.onPrimary : DS.textMuted)
                     .frame(width: 17, height: 16)
-                    .background(RoundedRectangle(cornerRadius: 3)
-                        .fill(own ? DS.info : onPrimary ? Color.white.opacity(0.18) : DS.selected))
-                    .help(L.keepLayoutTitle(keep) + (own ? tr(" · set for this workspace", " · 本工作区单独设置") : ""))
-                    .accessibilityLabel(L.keepLayoutTitle(keep) + (own ? tr(", set for this workspace", "，本工作区单独设置") : ""))
+                    .background(RoundedRectangle(cornerRadius: 3).fill(onPrimary ? Color.white.opacity(0.18) : DS.selected))
+                    .help(L.keepLayout)
+                    .accessibilityLabel(L.keepLayout)
             }
         } else if let mode = model.mode(of: workspace) {
             let own = model.storedMode(workspace).map { $0 != model.defaultMode } ?? false

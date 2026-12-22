@@ -177,7 +177,9 @@ private func testParsing() {
     checkModes(ModeAction.parse(command: "arrange", action: "three-columns") == .applyLayout("three-columns"), "CLI layout id")
     checkModes(ModeAction.parse(command: "arrange", action: "--help") == nil, "Reject flags as layout ids")
     checkModes(Set(ModeAction.bindable.map(\.key)).count == ModeAction.bindable.count, "Shortcut keys are unique")
-    for action in ModeAction.bindable where action != .applyLayout(nil) {
+    // The all-workspace actions keep "all.…" keys (an earlier build stored ⌃⌥⇧M as "all.cycle"); their CLI words
+    // are checked in UnifiedPanelTests.
+    for action in ModeAction.bindable where action != .applyLayout(nil) && !action.changesAllWorkspaces {
         let command = ["toggle", "cycle", "toggle-floating", "automatic", "on-demand", "native"].contains(action.key)
             ? "window-mode" : "arrange"
         checkModes(ModeAction.parse(command: command, action: action.key) == action, "Every shortcut action has a CLI form")

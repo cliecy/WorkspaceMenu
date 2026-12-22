@@ -71,8 +71,9 @@ struct WorkspacePreference: Codable, Equatable, Sendable {
     /// side-by-side one, nil to follow the display (side by side on landscape, stacked on portrait, like the
     /// Follow screen default). Its own key, so versions that don't know it ignore it.
     var layoutStacked: Bool? = nil
-    /// Unified window mode (settings version 3): whether the engine keeps this workspace in its layout. nil follows
-    /// `defaultKeepLayout`. Its own key, so 1.3.3 and older ignore it and keep reading `mode`.
+    /// Unified window mode (settings version 3): whether the engine keeps this workspace in its layout. nil until
+    /// the workspace has a state of its own, when it starts like the last "all" action (`newWorkspaceKeepLayout`).
+    /// Its own key, so 1.3.3 and older ignore it and keep reading `mode`.
     var keepLayout: Bool? = nil
     /// Unified window mode: true when the workspace keeps a free tiling tree (stock AeroSpace) instead of `layout`.
     /// Stored apart from `layout` so versions without it never see an unknown layout id.
@@ -97,11 +98,20 @@ struct WindowModeSettings: Codable, Equatable, Sendable {
     var dragSnap: Bool = true
     /// Automatically arrange new windows into the workspace's chosen layout in Arrange by layout workspaces.
     var autoSnap: Bool = true
-    /// Unified window mode: whether workspaces keep their layout by default. nil until the settings are migrated
-    /// (`migrateToUnifiedMode()`); settings with it are version 3.
+    /// Written for older versions only (1.3.4 and 1.3.5 read it, and its presence tells them the settings are
+    /// version 3): the Keep layout state a workspace without its own takes. The unified mode reads it once, when it
+    /// migrates (UnifiedMode.swift), and otherwise only writes it (`writeOlderVersionDefaults`).
     var defaultKeepLayout: Bool? = nil
-    /// Unified window mode: true when workspaces that follow the default keep a free tiling tree.
+    /// Written for older versions only, like `defaultKeepLayout`: true when such a workspace keeps a free tree.
     var defaultFreeTiling: Bool? = nil
+    /// Unified window mode: how a workspace without a state of its own starts, which is the result of the last "all"
+    /// action (or of the first launch or the upgrade). Not a setting: nothing shows or changes it on its own. nil
+    /// until the settings have one state per workspace (`migrateToUnifiedMode()`).
+    var newWorkspaceKeepLayout: Bool? = nil
+    /// Unified window mode: the layout such a workspace starts with: a layout id, Follow screen or `freeLayout`.
+    var newWorkspaceLayout: String? = nil
+    /// Unified window mode: what "Restore previous" puts back, taken by the first of consecutive "all" actions.
+    var restorePoint: RestorePoint? = nil
 
     static let key = "workspaceMenu.windowModes"
     /// Settings before version 2 always stored the factory default layout "columns", chosen or not. Version 3
@@ -115,6 +125,7 @@ struct WindowModeSettings: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case defaultMode, defaultLayout, workspaces, dragSnap, autoSnap, version, defaultKeepLayout, defaultFreeTiling
+        case newWorkspaceKeepLayout, newWorkspaceLayout, restorePoint
     }
 
     func encode(to encoder: Encoder) throws {
@@ -126,7 +137,11 @@ struct WindowModeSettings: Codable, Equatable, Sendable {
         try values.encode(autoSnap, forKey: .autoSnap)
         try values.encodeIfPresent(defaultKeepLayout, forKey: .defaultKeepLayout)
         try values.encodeIfPresent(defaultFreeTiling, forKey: .defaultFreeTiling)
-        try values.encode(defaultKeepLayout == nil ? Self.version : Self.unifiedVersion, forKey: .version)
+        try values.encodeIfPresent(newWorkspaceKeepLayout, forKey: .newWorkspaceKeepLayout)
+        try values.encodeIfPresent(newWorkspaceLayout, forKey: .newWorkspaceLayout)
+        try values.encodeIfPresent(restorePoint, forKey: .restorePoint)
+        let unified = defaultKeepLayout != nil || newWorkspaceKeepLayout != nil
+        try values.encode(unified ? Self.unifiedVersion : Self.version, forKey: .version)
     }
 
     init() {}
@@ -148,6 +163,9 @@ struct WindowModeSettings: Codable, Equatable, Sendable {
         autoSnap = (try? values.decodeIfPresent(Bool.self, forKey: .autoSnap)) ?? true
         defaultKeepLayout = try? values.decodeIfPresent(Bool.self, forKey: .defaultKeepLayout)
         defaultFreeTiling = try? values.decodeIfPresent(Bool.self, forKey: .defaultFreeTiling)
+        newWorkspaceKeepLayout = try? values.decodeIfPresent(Bool.self, forKey: .newWorkspaceKeepLayout)
+        newWorkspaceLayout = try? values.decodeIfPresent(String.self, forKey: .newWorkspaceLayout)
+        restorePoint = try? values.decodeIfPresent(RestorePoint.self, forKey: .restorePoint)
         let stored = (try? values.decodeIfPresent([String: LenientPreference].self, forKey: .workspaces)) ?? [:]
         workspaces = stored.compactMapValues { $0.value.isEmpty ? nil : $0.value }
     }
@@ -624,6 +642,13 @@ enum ModeAction: Equatable, Sendable {
     case keepLayout(Bool?)
     /// Unified window mode: the focused window takes the main slot of a kept layout.
     case promote
+    /// Unified window mode: Keep layout on or off in every workspace; nil turns it off everywhere when any workspace
+    /// keeps its layout, and on everywhere otherwise.
+    case allKeepLayout(Bool?)
+    /// Unified window mode: one layout (a layout id, Follow screen or Free tiling) in every workspace.
+    case allLayout(String)
+    /// Unified window mode: every workspace as it was before the last "all" action.
+    case restorePrevious
     /// Auto-tile: flips the workspace's root between side by side and stacked, keeping tiles or focus. The
     /// engine treats the result like `layout horizontal vertical` (⌥\\): a chosen orientation that 'auto'
     /// never turns back when the workspace moves to a monitor of the other shape.
@@ -633,6 +658,7 @@ enum ModeAction: Equatable, Sendable {
     static let bindable: [ModeAction] = [
         .toggleAutomaticOnDemand, .cycleMode, .setMode(.automatic), .setMode(.onDemand), .setMode(.native),
         .nextLayout, .previousLayout, .flipOrientation, .toggleFloating, .undoLayout, .applyLayout(nil),
+        .allKeepLayout(nil), .allKeepLayout(true), .allKeepLayout(false), .restorePrevious,
     ]
 
     var key: String {
@@ -649,6 +675,18 @@ enum ModeAction: Equatable, Sendable {
         case .flipOrientation: return "flip"
         case .keepLayout(let on): return on.map { $0 ? "keep-layout-on" : "keep-layout-off" } ?? "keep-layout"
         case .promote: return "promote"
+        // "all.cycle" is also what an unreleased build stored for ⌃⌥⇧M, so that shortcut keeps working.
+        case .allKeepLayout(let on): return on.map { $0 ? "all.keep-layout-on" : "all.keep-layout-off" } ?? "all.cycle"
+        case .allLayout(let id): return "all.layout.\(id)"
+        case .restorePrevious: return "all.restore"
+        }
+    }
+
+    /// The unified mode's actions that change every workspace at once.
+    var changesAllWorkspaces: Bool {
+        switch self {
+        case .allKeepLayout, .allLayout, .restorePrevious: return true
+        default: return false
         }
     }
 
@@ -685,6 +723,12 @@ enum ModeAction: Equatable, Sendable {
         case .keepLayout(false): return tr("Stop keeping the layout", "不再保持布局")
         case .keepLayout(nil): return tr("Keep layout on or off", "开关保持布局")
         case .promote: return tr("Make the focused window main", "把当前窗口设为主窗口")
+        case .allKeepLayout(true): return tr("Keep the layout in all workspaces", "所有工作区保持布局")
+        case .allKeepLayout(false): return tr("Keep the layout in no workspace", "所有工作区不保持布局")
+        case .allKeepLayout(nil): return tr("Keep layout in all workspaces on or off", "开关所有工作区的保持布局")
+        case .allLayout: return tr("Use this layout for all workspaces", "所有工作区都用这个布局")
+        case .restorePrevious: return tr("Restore the workspaces as before the last change to all",
+                                         "把各工作区恢复到上次改全部之前")
         }
     }
 
@@ -705,6 +749,9 @@ enum ModeAction: Equatable, Sendable {
         case .flipOrientation: return "arrow.left.arrow.right"
         case .keepLayout: return "lock"
         case .promote: return "arrow.up.left"
+        case .allKeepLayout(let on): return on == false ? "lock.open" : "lock"
+        case .allLayout: return "rectangle.3.group"
+        case .restorePrevious: return "arrow.uturn.backward"
         }
     }
 
@@ -717,6 +764,11 @@ enum ModeAction: Equatable, Sendable {
         case ("window-mode", "keep-layout"): return .keepLayout(nil)
         case ("window-mode", "keep-layout-on"): return .keepLayout(true)
         case ("window-mode", "keep-layout-off"): return .keepLayout(false)
+        case ("window-mode", "keep-layout-all"): return .allKeepLayout(true)
+        case ("window-mode", "keep-layout-none"): return .allKeepLayout(false)
+        case ("window-mode", "keep-layout-all-toggle"): return .allKeepLayout(nil)
+        case ("window-mode", "restore-previous"): return .restorePrevious
+        case ("arrange", let all) where all.hasPrefix("all:") && all.count > 4: return .allLayout(String(all.dropFirst(4)))
         case ("arrange", "promote"): return .promote
         case ("window-mode", let raw): return WindowMode(rawValue: raw).map(ModeAction.setMode)
         case ("arrange", "next"): return .nextLayout
@@ -860,6 +912,8 @@ final class WindowModeController {
     private var autoSnapWork: [String: DispatchWorkItem] = [:]
     /// The last display bounds read for each workspace
     private(set) var knownBounds: [String: CGRect] = [:]
+    /// The workspaces that exist now, for the unified mode's "all" actions (stored ones are added to them).
+    var workspaceNames: () -> [String] = { [] }
     private var undo: [String: [UndoEntry]] = [:]
     /// Counts every undo step ever recorded, so a caller can tell whether an action added one.
     private var undoSteps = 0
@@ -1082,6 +1136,13 @@ final class WindowModeController {
     func preferredLayout(_ workspace: String, bounds: CGRect? = nil) -> LayoutSpec {
         let bounds = bounds ?? knownBounds[workspace]
         let stacked = layoutStacked(workspace, bounds: bounds)
+        if unifiedActive {
+            // The layout the unified list shows; Follow screen takes the display's layout.
+            let id = shownLayout(for: workspace)
+            let resolved = id == LayoutSpec.followScreen ? LayoutSpec.followScreenLayout(bounds: bounds) : id
+            let spec = layout(resolved) ?? layout(LayoutSpec.followScreenLayout(bounds: bounds)) ?? LayoutSpec.builtIn[0]
+            return spec.with(stacked: stacked)
+        }
         if let id = settings.workspaces[workspace]?.layout, let chosen = layout(id) { return chosen.with(stacked: stacked) }
         return defaultLayout(bounds: bounds).with(stacked: stacked)
     }
@@ -1320,7 +1381,7 @@ final class WindowModeController {
         // Unified window mode: a workspace that doesn't keep its layout is arranged once, like Arrange by layout.
         let mode = effectiveMode(for: workspace)
         switch action {
-        case .keepLayout, .promote:
+        case .keepLayout, .promote, .allKeepLayout, .allLayout, .restorePrevious:
             // Only with the unified window mode, which handled them above.
             return Outcome(ok: false, message: tr("Not available", "不可用"), symbol: "lock")
         case .setMode(let target):

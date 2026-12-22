@@ -67,9 +67,8 @@ struct GuidePage: View, SettingsPageInfo {
                 if model.unified {
                     checklistRow(
                         status: .ok,
-                        title: L.keepLayoutByDefault,
-                        detail: tr("Currently \(model.defaultKeepLayout ? "on" : "off"). You can change each workspace independently.",
-                                   "当前为「\(model.defaultKeepLayout ? "开" : "关")」。你可以单独调整每个工作区。"),
+                        title: L.keepLayout,
+                        detail: Self.keepLayoutDetail(model.keepLayoutEverywhere),
                         button: (L.changeEllipsis, { model.perform(.showWindow(.behaviour)) })
                     )
                     DSDivider()
@@ -129,6 +128,18 @@ struct GuidePage: View, SettingsPageInfo {
                     button: (Page.shortcuts.title, { model.perform(.showWindow(.shortcuts)) })
                 )
             }
+        }
+    }
+
+    /// The guide's Keep layout row: whether all, none or some workspaces keep their layout.
+    static func keepLayoutDetail(_ everywhere: Bool?) -> String {
+        switch everywhere {
+        case true?: return tr("On in all workspaces. You can change each workspace in the panel.",
+                              "所有工作区都已打开。你可以在面板里单独调整每个工作区。")
+        case false?: return tr("Off in all workspaces. You can change each workspace in the panel.",
+                               "所有工作区都已关闭。你可以在面板里单独调整每个工作区。")
+        case nil: return tr("On in some workspaces. You can change each workspace in the panel.",
+                            "部分工作区已打开。你可以在面板里单独调整每个工作区。")
         }
     }
 

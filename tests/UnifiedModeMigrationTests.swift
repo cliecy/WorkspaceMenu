@@ -30,6 +30,8 @@ private func withDefaults(_ body: (UserDefaults) -> Void) {
 func testUnifiedModeMigration() async {
     await testVersion2SettersKeepVersion3InStep()
     testMigrationTable()
+    testMigrationFromAnEarlierVersion3()
+    testAllActions()
     testMigrationIsIdempotent()
     testVersion2KeysAreWrittenBack()
     testLenientVersion3Decoding()
@@ -45,20 +47,25 @@ private func testMigrationTable() {
       "4":{"layout":"main-left"}}}
     """#)
     checkUnified(auto.migrateToUnifiedMode(), "Version 2 settings migrate")
-    checkUnified(auto.defaultKeepLayout == true && auto.defaultFreeTiling == true, "Auto-tile default → keep layout, free tree")
+    checkUnified(auto.newWorkspaceKeepLayout == true && auto.newWorkspaceLayout == WindowModeSettings.freeLayout,
+                 "Auto-tile default → new workspaces keep a free tree")
+    checkUnified(auto.defaultKeepLayout == true && auto.defaultFreeTiling == true, "…and older versions read the same")
     checkUnified(auto.defaultLayout == "grid", "The chosen default layout is kept for later")
     checkUnified(!auto.keepLayout(for: "1") && !auto.keepLayout(for: "2"), "Manual and Arrange by layout → keep layout off")
     checkUnified(auto.unifiedLayout(for: "2") == "rows", "Arrange by layout keeps its layout (D3)")
     checkUnified(auto.keepLayout(for: "3") && auto.unifiedLayout(for: "3") == WindowModeSettings.freeLayout,
                  "Auto-tile → keep layout with a free tree (D2)")
     checkUnified(auto.tiling(for: "3") == "v_tiles", "The Auto-tile root layout is kept")
-    checkUnified(auto.keepLayout(for: "4") && auto.unifiedLayout(for: "4") == WindowModeSettings.freeLayout,
-                 "A workspace following an Auto-tile default is written as an explicit free tree")
+    checkUnified(auto.workspaces["4"]?.keepLayout == true && auto.workspaces["4"]?.freeTiling == true,
+                 "A workspace following an Auto-tile default gets its state as its own: keep layout, a free tree")
     checkUnified(auto.workspaces["4"]?.layout == "main-left", "…and keeps its Arrange-by-layout choice")
     checkUnified(auto.keepLayout(for: "new") && auto.unifiedLayout(for: "new") == WindowModeSettings.freeLayout,
                  "An unseen workspace gets a free tree, not a shaped layout")
     checkUnified(auto.mode(for: "1") == .native && auto.mode(for: "3") == .automatic && auto.defaultMode == .automatic,
-                 "Version 2 keys are left as they were")
+                 "Version 2 behaviours are left as they were")
+    checkUnified(auto.workspaces["4"]?.mode == .automatic, "…and a follower's is written out, the same as it was")
+    checkUnified(Set(auto.workspaces.keys) == ["1", "2", "3", "4"] && auto.workspaces.values.allSatisfy { $0.keepLayout != nil },
+                 "Every stored workspace has its own Keep layout")
 
     // Arrange by layout by default.
     var byLayout = decodeSettings(#"""
@@ -66,10 +73,13 @@ private func testMigrationTable() {
       "1":{"layout":"maximize"},"2":{"mode":"automatic"}}}
     """#)
     byLayout.migrateToUnifiedMode()
-    checkUnified(byLayout.defaultKeepLayout == false && byLayout.defaultFreeTiling == nil, "Arrange by layout default → off")
+    checkUnified(byLayout.newWorkspaceKeepLayout == false && byLayout.newWorkspaceLayout == "main-left",
+                 "Arrange by layout default → new workspaces start off, with its layout")
+    checkUnified(byLayout.defaultKeepLayout == false && byLayout.defaultFreeTiling == nil, "…and older versions read the same")
     checkUnified(!byLayout.keepLayout(for: "1") && byLayout.unifiedLayout(for: "1") == "maximize",
                  "A workspace following it stays off with its layout")
-    checkUnified(byLayout.workspaces["1"]?.keepLayout == nil, "…and keeps following the default")
+    checkUnified(byLayout.workspaces["1"]?.keepLayout == false && byLayout.workspaces["1"]?.mode == .onDemand,
+                 "…as a state of its own")
     checkUnified(byLayout.keepLayout(for: "2"), "An Auto-tile workspace keeps tiling")
     checkUnified(byLayout.unifiedLayout(for: "new") == "main-left", "Unseen workspaces use the default layout")
 
@@ -83,6 +93,72 @@ private func testMigrationTable() {
     var v1 = decodeSettings(#"{"defaultMode":"on-demand","defaultLayout":"columns"}"#)
     v1.migrateToUnifiedMode()
     checkUnified(v1.unifiedLayout(for: "1") == LayoutSpec.followScreen, "Version 1's unchosen columns still follow the screen")
+}
+
+/// Settings an earlier build already migrated to version 3 with a default: nothing behaves differently afterwards.
+private func testMigrationFromAnEarlierVersion3() {
+    // The default was turned off after the migration had written followers (2) as explicitly on.
+    var settings = decodeSettings(#"""
+    {"defaultMode":"on-demand","defaultLayout":"follow-screen","defaultKeepLayout":false,"defaultFreeTiling":true,"version":3,
+     "workspaces":{"1":{"mode":"automatic","keepLayout":true,"freeTiling":true},"2":{"layout":"rows","keepLayout":true,"freeTiling":true},
+      "3":{"mode":"on-demand","keepLayout":false,"autoSnap":false},"4":{"layout":"grid"},"5":{"mode":"native"}}}
+    """#)
+    checkUnified(settings.migrateToUnifiedMode(), "An earlier version 3 migrates")
+    checkUnified(settings.keepLayout(for: "1") && settings.unifiedLayout(for: "1") == WindowModeSettings.freeLayout, "1 tiles as before")
+    checkUnified(settings.keepLayout(for: "2") && settings.unifiedLayout(for: "2") == WindowModeSettings.freeLayout,
+                 "2 keeps the free tree it had, though the default is off")
+    checkUnified(settings.workspaces["2"]?.mode == .automatic, "…and 1.3.5 sees Auto-tile for it, not the default")
+    checkUnified(!settings.keepLayout(for: "3") && settings.workspaces["3"]?.autoSnap == false, "3 stays off")
+    checkUnified(!settings.keepLayout(for: "4") && settings.unifiedLayout(for: "4") == "grid", "4 followed the off default with its layout")
+    checkUnified(!settings.keepLayout(for: "5") && settings.mode(for: "5") == .native, "Manual stays Manual for 1.3.5")
+    checkUnified(settings.newWorkspaceKeepLayout == false && settings.newWorkspaceLayout == WindowModeSettings.freeLayout,
+                 "New workspaces start the way the default made them start")
+    checkUnified(settings.restorePoint == nil, "Nothing to restore yet")
+}
+
+private func testAllActions() {
+    var settings = decodeSettings(#"{"defaultMode":"automatic","version":2,"workspaces":{"1":{"mode":"automatic"},"2":{"mode":"native"}}}"#)
+    settings.migrateToUnifiedMode()
+    let names = ["1", "2", "3"] // 3 exists but has nothing stored
+    let original = settings.states
+    checkUnified(settings.keepLayoutEverywhere(names) == nil && !settings.canRestore, "Mixed, nothing to restore")
+
+    settings.setKeepLayoutForAll(false, names: names)
+    checkUnified(names.allSatisfy { !settings.keepLayout(for: $0) } && !settings.keepLayout(for: "new"),
+                 "Keep none: every workspace, and new ones")
+    checkUnified(settings.workspaces["3"]?.keepLayout == false, "…written for a workspace that only exists")
+    checkUnified(settings.keepLayoutEverywhere(names) == false && settings.canRestore, "Restore is offered")
+    checkUnified(settings.mode(for: "1") == .onDemand && settings.defaultMode == .onDemand, "1.3.5 sees Arrange by layout")
+    settings.setKeepLayoutForAll(true, names: names)
+    checkUnified(settings.restorePoint?.before == original, "Consecutive \"all\" actions keep the first snapshot")
+    let reread = decodeSettings(String(decoding: try! JSONEncoder().encode(settings), as: UTF8.self))
+    checkUnified(reread == settings && reread.canRestore, "The snapshot survives a restart")
+    checkUnified(settings.restorePrevious() && settings.states == original, "Restore puts back the first snapshot")
+    checkUnified(!settings.canRestore && !settings.restorePrevious(), "Then nothing is left to restore")
+
+    // Restore also undoes a single workspace changed since the "all" action.
+    settings.setKeepLayoutForAll(false, names: names)
+    let snapshot = settings.restorePoint?.before
+    settings.setKeepLayout(true, for: "2")
+    checkUnified(settings.restorePrevious() && settings.states == snapshot, "Restore covers workspaces changed since")
+
+    // An "all" action after a single change takes a new snapshot.
+    settings.setKeepLayoutForAll(false, names: names)
+    settings.setKeepLayout(true, for: "2")
+    let afterChange = settings.states
+    settings.setKeepLayoutForAll(true, names: names)
+    checkUnified(settings.restorePoint?.before == afterChange, "A change in between starts a new snapshot")
+    checkUnified(settings.keepLayout(for: "2"), "A single workspace can still be changed after an \"all\" action")
+
+    settings.setLayoutForAll("rows", names: names)
+    checkUnified(names.allSatisfy { settings.unifiedLayout(for: $0) == "rows" } && settings.unifiedLayout(for: "new") == "rows",
+                 "Use this layout for all: every workspace and new ones")
+    checkUnified(settings.usesLayoutEverywhere("rows", names) && !settings.usesLayoutEverywhere("columns", names), "…and says so")
+    checkUnified(settings.restorePoint?.before == afterChange, "…and Restore covers it too")
+    checkUnified(settings.defaultLayout == "rows" && settings.defaultFreeTiling == nil, "Older versions see the layout")
+    settings.setLayoutForAll(WindowModeSettings.freeLayout, names: names)
+    checkUnified(settings.unifiedLayout(for: "1") == WindowModeSettings.freeLayout && settings.defaultLayout == "rows"
+                 && settings.defaultFreeTiling == true, "Free tiling for all keeps the older-version layout")
 }
 
 private func testMigrationIsIdempotent() {
@@ -108,8 +184,6 @@ private func testVersion2KeysAreWrittenBack() {
     settings.setKeepLayout(false, for: "1")
     checkUnified(settings.mode(for: "1") == .onDemand && settings.autoSnap(for: "1") == false,
                  "Keep layout off → Arrange by layout without auto-snap for 1.3.3")
-    settings.setKeepLayout(nil, for: "1")
-    checkUnified(settings.workspaces["1"]?.mode == nil && settings.workspaces["1"]?.keepLayout == nil, "nil follows the default")
 
     settings.setUnifiedLayout("main-top", for: "2")
     checkUnified(settings.unifiedLayout(for: "2") == "main-top", "A shaped layout is chosen")
@@ -124,7 +198,8 @@ private func testVersion2KeysAreWrittenBack() {
     checkUnified(settings.ratios(for: "2") == nil, "A new layout forgets the old ratios")
     let json = stored(settings)
     let workspaces = json["workspaces"] as! [String: [String: Any]]
-    checkUnified(!json.description.contains("\"free\"") && workspaces["2"]?["layout"] as? String == "main-top",
+    checkUnified(!workspaces.description.contains("\"free\"") && json["defaultLayout"] as? String != "free"
+                 && workspaces["2"]?["layout"] as? String == "main-top",
                  "The stored version 2 keys hold only values 1.3.3 knows")
 
     settings.setUnifiedLayout("maximize", for: "3")
@@ -132,16 +207,10 @@ private func testVersion2KeysAreWrittenBack() {
     settings.setUnifiedLayout("grid", for: "4")
     checkUnified(settings.tiling(for: "4") == "h_tiles", "Grid side by side → horizontal tiles")
 
-    settings.setDefaultKeepLayout(false)
-    checkUnified(settings.defaultMode == .onDemand && settings.autoSnap, "Default off → Arrange by layout; the global auto-snap is left alone")
-    settings.setDefaultKeepLayout(true)
-    checkUnified(settings.defaultMode == .automatic && settings.autoSnap, "Default on → Auto-tile, auto-snap still as it was")
-    settings.setDefaultUnifiedLayout("rows")
-    checkUnified(settings.defaultFreeTiling == nil && settings.defaultLayout == "rows" && settings.unifiedLayout(for: "new") == "rows",
-                 "A default layout replaces the free default")
-    settings.setDefaultUnifiedLayout(WindowModeSettings.freeLayout)
-    checkUnified(settings.defaultLayout == "rows" && settings.unifiedLayout(for: "new") == WindowModeSettings.freeLayout,
-                 "A free default keeps the version 2 default layout")
+    settings.setKeepLayoutForAll(false, names: [])
+    checkUnified(settings.defaultMode == .onDemand && settings.autoSnap, "All off → Arrange by layout; the global auto-snap is left alone")
+    settings.setKeepLayoutForAll(true, names: [])
+    checkUnified(settings.defaultMode == .automatic && settings.autoSnap, "All on → Auto-tile, auto-snap still as it was")
 }
 
 private func testLenientVersion3Decoding() {
@@ -150,6 +219,9 @@ private func testLenientVersion3Decoding() {
       "1":{"keepLayout":true,"ratios":[0.6,"x"]},"2":{"ratios":[0,1]},"3":{"ratios":[]},"4":{"freeTiling":"no","layout":"rows"}}}
     """#)
     checkUnified(settings.defaultKeepLayout == nil && settings.defaultFreeTiling == nil, "Bad top-level values are dropped")
+    let badNew = decodeSettings(#"{"newWorkspaceKeepLayout":"yes","newWorkspaceLayout":3,"restorePoint":{"before":1},"version":3}"#)
+    checkUnified(badNew.newWorkspaceKeepLayout == nil && badNew.newWorkspaceLayout == nil && badNew.restorePoint == nil,
+                 "Bad values of the per-workspace model are dropped")
     checkUnified(settings.workspaces["1"]?.keepLayout == true && settings.ratios(for: "1") == nil, "Bad ratios are dropped, the rest kept")
     checkUnified(settings.workspaces["2"] == nil && settings.workspaces["3"] == nil, "Non-positive or empty ratios are dropped")
     checkUnified(settings.workspaces["4"]?.layout == "rows" && settings.workspaces["4"]?.freeTiling == nil, "Bad freeTiling is dropped")
@@ -197,8 +269,8 @@ private func testFlagGatesTheMigration() {
 private func testFreshSettings() {
     withDefaults { defaults in
         let fresh = UnifiedMode.freshSettings(defaults, hasUserConfig: false)
-        checkUnified(fresh?.defaultKeepLayout == true && fresh?.unifiedLayout(for: "1") == LayoutSpec.followScreen,
-                     "First launch keeps layouts, following the display (D9)")
+        checkUnified(fresh?.newWorkspaceKeepLayout == true && fresh?.unifiedLayout(for: "1") == LayoutSpec.followScreen,
+                     "First launch keeps layouts, following the display")
         checkUnified(fresh?.defaultMode == .automatic, "…and 1.3.3 would see Auto-tile")
         let withConfig = UnifiedMode.freshSettings(defaults, hasUserConfig: true)
         checkUnified(withConfig?.keepLayout(for: "1") == true && withConfig?.unifiedLayout(for: "1") == WindowModeSettings.freeLayout,
@@ -233,7 +305,7 @@ private func testVersion2SettersKeepVersion3InStep() async {
     checkUnified(modes.settings.keepLayout(for: "2") && modes.settings.unifiedLayout(for: "2") == WindowModeSettings.freeLayout,
                  "Arrange by layout → Auto-tile keeps a free tree, like the migration")
     modes.setOverride(nil, for: "2")
-    checkUnified(modes.settings.workspaces["2"]?.keepLayout == nil, "Following the default again follows its Keep layout")
+    checkUnified(modes.settings.workspaces["2"]?.keepLayout == nil, "Following the version 2 default again starts like a new workspace")
     _ = await modes.handle(command: "window-mode", action: "automatic", workspace: "1")
     checkUnified(modes.settings.keepLayout(for: "1"), "The CLI's mode switch carries over too")
 
@@ -245,9 +317,10 @@ private func testVersion2SettersKeepVersion3InStep() async {
     checkUnified(modes.settings.unifiedLayout(for: "3") == "grid", "An Arrange-by-layout pick replaces a free tree")
 
     modes.setDefault(.native)
-    checkUnified(modes.settings.defaultKeepLayout == false && !modes.settings.keepLayout(for: "new"), "Default → Manual turns the default off")
+    checkUnified(modes.settings.newWorkspaceKeepLayout == false && !modes.settings.keepLayout(for: "new")
+                 && modes.settings.defaultMode == .native, "Version 2 default → Manual: new workspaces start off")
     modes.setDefault(.automatic)
-    checkUnified(modes.settings.defaultKeepLayout == true && modes.settings.unifiedLayout(for: "new") == WindowModeSettings.freeLayout,
-                 "Default → Auto-tile keeps layouts with a free tree")
+    checkUnified(modes.settings.newWorkspaceKeepLayout == true && modes.settings.unifiedLayout(for: "new") == WindowModeSettings.freeLayout,
+                 "Version 2 default → Auto-tile: new workspaces keep a free tree")
     checkUnified(WindowModeSettings.load(defaults) == modes.settings, "Saved")
 }

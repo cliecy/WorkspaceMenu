@@ -89,8 +89,8 @@ extension WindowModeController {
         }
         if id == LayoutSpec.followScreen || layout(id) != nil { return id }
         if let own = settings.workspaces[workspace]?.layout, layout(own) != nil { return own }
-        let fallback = settings.defaultLayout
-        return fallback == LayoutSpec.followScreen || layout(fallback) != nil ? fallback : LayoutSpec.followScreen
+        let fallback = settings.newWorkspaceLayout ?? LayoutSpec.followScreen
+        return layout(fallback) != nil ? fallback : LayoutSpec.followScreen
     }
 
     /// The layout a workspace keeps. A layout that can't be kept (or a missing custom layout) keeps a free tree.
@@ -116,8 +116,8 @@ extension WindowModeController {
             layouts[name] = keptLayout(for: name)
             if layouts[name] == .free, let root = settings.tiling(for: name) { tiling[name] = root }
         }
-        // An empty name never matches a workspace, so it reads the defaults.
-        engine.install(default: mode(settings.defaultKeepLayout ?? false), workspaces: modes, tiling: tiling)
+        // An empty name never matches a workspace, so it reads how new workspaces start.
+        engine.install(default: mode(settings.newWorkspaceKeepLayout ?? false), workspaces: modes, tiling: tiling)
         engine.installKeptLayouts(default: keptLayout(for: ""), workspaces: layouts)
     }
 
@@ -215,8 +215,59 @@ extension WindowModeController {
                 return Outcome(ok: false, message: tr("This layout has no direction", "这个布局没有方向"), symbol: "arrow.left.arrow.right")
             }
             return setKeptLayout(flipped.id, stacked: flipped.stacked, for: workspace)
+        case .allKeepLayout(let on):
+            let names = workspaceNames()
+            return setKeepLayoutForAll(on ?? (settings.keepLayoutEverywhere(names) == false), names: names)
+        case .allLayout(let id):
+            return setLayoutForAll(id, names: workspaceNames())
+        case .restorePrevious:
+            return restorePrevious()
         case .toggleFloating, .undoLayout, .moveSlot:
             return nil
         }
+    }
+
+    // MARK: All workspaces at once
+
+    /// Keep layout on or off in every workspace and in new ones. Visible workspaces tile at once, hidden ones when
+    /// they are shown; turning it off leaves windows where they are.
+    func setKeepLayoutForAll(_ keep: Bool, names: [String]) -> Outcome {
+        editSettings { $0.setKeepLayoutForAll(keep, names: names) }
+        commit()
+        return keep
+            ? Outcome(ok: true, message: tr("All workspaces keep their layout", "所有工作区保持布局"), symbol: "lock")
+            : Outcome(ok: true, message: tr("In all workspaces, windows stay where you put them",
+                                            "所有工作区的窗口都留在你放的位置"), symbol: "lock.open")
+    }
+
+    /// One layout in every workspace and in new ones: kept where Keep layout is on, used by Arrange where it's off.
+    func setLayoutForAll(_ id: String, names: [String]) -> Outcome {
+        if id != WindowModeSettings.freeLayout, id != LayoutSpec.followScreen, layout(id) == nil {
+            return Outcome(ok: false, message: tr("No such layout", "没有这个布局"), symbol: "questionmark")
+        }
+        editSettings { $0.setLayoutForAll(id, names: names) }
+        commit()
+        return Outcome(ok: true, message: tr("All workspaces: \(keptLayoutTitle(id))", "所有工作区：\(keptLayoutTitle(id))"),
+                       symbol: "rectangle.3.group")
+    }
+
+    /// Puts every workspace back as it was before the last "all" action.
+    func restorePrevious() -> Outcome {
+        var restored = false
+        editSettings { restored = $0.restorePrevious() }
+        guard restored else {
+            return Outcome(ok: false, message: tr("Nothing to restore", "没有可恢复的内容"), symbol: "arrow.uturn.backward")
+        }
+        commit()
+        return Outcome(ok: true, message: tr("Workspaces restored", "已恢复各工作区"), symbol: "arrow.uturn.backward")
+    }
+
+    /// Puts back every workspace's state and the restore point, for Undo of the "all" actions and Restore.
+    func restoreStates(_ states: WorkspaceStates, restorePoint: RestorePoint?) {
+        editSettings {
+            $0.states = states
+            $0.restorePoint = restorePoint
+        }
+        commit()
     }
 }

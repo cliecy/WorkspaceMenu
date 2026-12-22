@@ -2,7 +2,7 @@
 // TO REGENERATE THE FILE RUN generate.sh
 
 let arrange_help_generated = """
-    USAGE: arrange [-h|--help] [--workspace <workspace>] (next|prev|apply|undo|flip|promote|free|<layout-id>)
+    USAGE: arrange [-h|--help] [--workspace <workspace>] (next|prev|apply|undo|flip|promote|free|<layout-id>|all:<layout-id>)
     """
 let balance_sizes_help_generated = """
     USAGE: balance-sizes [-h|--help] [--workspace <workspace>]
@@ -180,7 +180,7 @@ let volume_help_generated = """
        OR: volume [-h|--help] set <number> [--no-gui]
     """
 let window_mode_help_generated = """
-    USAGE: window-mode [-h|--help] [--workspace <workspace>] (keep-layout|keep-layout-on|keep-layout-off|toggle-floating)
+    USAGE: window-mode [-h|--help] [--workspace <workspace>] (keep-layout|keep-layout-on|keep-layout-off|keep-layout-all|keep-layout-none|keep-layout-all-toggle|restore-previous|toggle-floating)
        OR: window-mode [-h|--help] [--workspace <workspace>] (automatic|on-demand|native|cycle|toggle)
     """
 let workspace_back_and_forth_help_generated = """

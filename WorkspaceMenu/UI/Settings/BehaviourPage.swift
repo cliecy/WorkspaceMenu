@@ -19,8 +19,7 @@ struct BehaviourPage: View, SettingsPageInfo {
         SettingsPageScroll {
             BuiltInOnlyBanner(model: model)
             if model.unified {
-                KeepLayoutDefaultCard(model: model)
-                UnifiedDefaultLayoutCard(model: model)
+                AllWorkspacesCard(model: model)
             } else {
                 defaultCard
                 defaultLayoutCard

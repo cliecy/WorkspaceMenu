@@ -53,8 +53,19 @@ struct ShortcutsPage: View, SettingsPageInfo {
     static let extraModeActions: [ModeAction] = [
         .cycleMode, .setMode(.native), .setMode(.onDemand), .setMode(.automatic),
     ]
-    /// With the unified window mode, Keep layout on and off (stored under the same keys as before).
-    static let unifiedExtraActions: [ModeAction] = [.setMode(.automatic), .setMode(.onDemand)]
+    /// With the unified window mode, Keep layout on and off (stored under the same keys as before), the same for all
+    /// workspaces at once, and Restore previous (no default key).
+    static let unifiedExtraActions: [ModeAction] = [
+        .setMode(.automatic), .setMode(.onDemand), .allKeepLayout(true), .allKeepLayout(false), .restorePrevious,
+    ]
+
+    /// The main rows: with the unified mode, Keep layout for all workspaces (⌃⌥⇧M) follows the current one (⌃⌥M).
+    static func mainActions(unified: Bool) -> [ModeAction] {
+        guard unified else { return coreActions }
+        var actions = coreActions
+        actions.insert(.allKeepLayout(nil), at: 1)
+        return actions
+    }
     /// Former behaviour actions that do the same as a row above with the unified mode: Next window behaviour toggles
     /// Keep layout, Use Manual turns it off. Shown only while they have a shortcut, so it can be seen and cleared.
     static let formerModeActions: [ModeAction] = [.cycleMode, .setMode(.native)]
@@ -122,7 +133,7 @@ struct ShortcutsPage: View, SettingsPageInfo {
                         "凡是 aerospace.toml 已绑定的平铺键会直接复用，每个操作只保留唯一一套快捷键。"))
                     .dsCaption().fixedSize(horizontal: false, vertical: true)
                     .padding(.bottom, DS.Space.xs)
-                ForEach(Self.coreActions, id: \.key) { action in
+                ForEach(Self.mainActions(unified: model.unified), id: \.key) { action in
                     modeActionRow(action)
                 }
                 Disclosure(id: "shortcuts.moreModes",
@@ -618,6 +629,10 @@ enum BindingText {
         return [("window-mode keep-layout", ModeAction.keepLayout(nil).title),
                 ("window-mode keep-layout-on", ModeAction.keepLayout(true).title),
                 ("window-mode keep-layout-off", ModeAction.keepLayout(false).title),
+                ("window-mode keep-layout-all-toggle", ModeAction.allKeepLayout(nil).title),
+                ("window-mode keep-layout-all", ModeAction.allKeepLayout(true).title),
+                ("window-mode keep-layout-none", ModeAction.allKeepLayout(false).title),
+                ("window-mode restore-previous", ModeAction.restorePrevious.title),
                 ("window-mode toggle-floating", ModeAction.toggleFloating.title),
                 ("arrange next", ModeAction.nextLayout.title),
                 ("arrange prev", ModeAction.previousLayout.title),
@@ -625,6 +640,7 @@ enum BindingText {
                 ("arrange flip", ModeAction.flipOrientation.title),
                 ("arrange promote", ModeAction.promote.title),
                 ("arrange free", L.freeTiling),
+                ("arrange all:<layout-id>", ModeAction.allLayout("").title),
                 ("arrange <layout-id>", tr("Use that layout: kept with Keep layout on, arranged once with it off",
                                            "使用该布局：保持布局开时一直保持，关时排一次"))]
     }

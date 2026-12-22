@@ -5,6 +5,8 @@ import Foundation
 // The three window behaviours (Auto-tile, Arrange by layout, Manual) become one: snapping always works, and each
 // workspace has one switch, Keep layout. On, the engine keeps the workspace's tiling tree in its layout's shape
 // (or a free tree, like Auto-tile today); off, windows stay where they are put. Both use the same layout list.
+// Each workspace has only its own state; there is no default to follow. "All" actions change every workspace at
+// once, and "Restore previous" puts back what the first of them replaced.
 //
 // It is on by default. For one release the `workspaceMenu.unifiedMode` flag can still turn it off, bringing back
 // the three behaviours, which the version 2 keys still describe. The version 3 keys sit next to the version 2
@@ -19,104 +21,123 @@ enum UnifiedMode {
 
     static func isEnabled(stored: Bool?) -> Bool { stored ?? true }
 
-    /// First-launch settings with the unified mode on (decision D9): keep layout, following the display. With an
-    /// existing `aerospace.toml`, a free tiling tree, so people coming from AeroSpace keep the layout they know.
-    /// Nil when settings or onboarding already exist.
+    /// First-launch settings with the unified mode on: workspaces start keeping their layout, following the
+    /// display. With an existing `aerospace.toml`, a free tiling tree, so people coming from AeroSpace keep the
+    /// layout they know. Nil when settings or onboarding already exist.
     static func freshSettings(_ defaults: UserDefaults, hasUserConfig: Bool) -> WindowModeSettings? {
         guard defaults.object(forKey: EngineMode.preference) == nil,
               defaults.object(forKey: EngineMode.onboardedKey) == nil,
               defaults.object(forKey: WindowModeSettings.key) == nil else { return nil }
         var settings = WindowModeSettings()
-        settings.defaultKeepLayout = true
-        settings.defaultMode = .automatic
-        settings.defaultLayout = LayoutSpec.followScreen
-        if hasUserConfig { settings.defaultFreeTiling = true }
+        settings.newWorkspaceKeepLayout = true
+        settings.newWorkspaceLayout = hasUserConfig ? WindowModeSettings.freeLayout : LayoutSpec.followScreen
+        settings.writeOlderVersionDefaults()
         return settings
     }
 }
 
+/// Every workspace's state at one moment, for "Restore previous" and for Undo of the "all" actions.
+struct WorkspaceStates: Codable, Equatable, Sendable {
+    var workspaces: [String: WorkspacePreference]
+    var newWorkspaceKeepLayout: Bool
+    var newWorkspaceLayout: String
+}
+
+/// What "Restore previous" puts back: the states before the first of consecutive "all" actions, and the states
+/// right after the last one, so a change made since then makes the next "all" action take a new snapshot.
+struct RestorePoint: Codable, Equatable, Sendable {
+    var before: WorkspaceStates
+    var after: WorkspaceStates
+}
+
 extension WindowModeSettings {
-    var isUnified: Bool { defaultKeepLayout != nil }
+    /// Whether the settings have one state per workspace, the unified window mode's model.
+    var isUnified: Bool { newWorkspaceKeepLayout != nil }
 
-    /// The defaults for workspaces that follow them, so Undo of a default can restore just these and leave the
-    /// workspaces' own choices made since then alone.
-    struct Defaults: Equatable {
-        var keepLayout: Bool?
-        var mode: WindowMode
-        var layout: String
-        var freeTiling: Bool?
-    }
-
-    var defaultChoices: Defaults {
-        get { Defaults(keepLayout: defaultKeepLayout, mode: defaultMode, layout: defaultLayout, freeTiling: defaultFreeTiling) }
-        set {
-            defaultKeepLayout = newValue.keepLayout
-            defaultMode = newValue.mode
-            defaultLayout = newValue.layout
-            defaultFreeTiling = newValue.freeTiling
-        }
-    }
-
-    /// Version 2 → 3, from the plan's table. Returns false when the settings were already migrated.
-    /// - Auto-tile (default or workspace) → keep layout, free tiling tree: the same tree as before (D2).
-    /// - Arrange by layout → keep layout off, its layout kept (D3). Manual → keep layout off.
-    /// The version 2 keys are left as they are, so 1.3.3 reads the same settings as before the migration.
+    /// To one state per workspace, from version 2 or from a version 3 that still had a default. Returns false when
+    /// the settings were already migrated. Nothing behaves differently afterwards:
+    /// - each stored workspace gets the state it had: Keep layout from its own value, else from the default, else
+    ///   from its version 2 behaviour (Auto-tile keeps its layout as a free tree, the same tree as before);
+    /// - a workspace without a stored state starts the way the default made it start.
+    /// The version 2 keys stay readable: each stored workspace's version 2 behaviour is written to match its state
+    /// (Manual stays Manual), and the older-version defaults keep describing new workspaces, so 1.3.5 behaves as
+    /// before.
     @discardableResult
     mutating func migrateToUnifiedMode() -> Bool {
-        guard defaultKeepLayout == nil else { return false }
-        let autoTileDefault = defaultMode == .automatic
-        defaultKeepLayout = autoTileDefault
-        // Workspaces not seen yet would otherwise get a shaped layout the day the feature ships.
-        if autoTileDefault { defaultFreeTiling = true }
+        guard newWorkspaceKeepLayout == nil else { return false }
+        // A version 3 from an earlier build had a default (defaultKeepLayout); version 2 only had behaviours.
+        let hadVersion3 = defaultKeepLayout != nil
+        var migrated = workspaces
         for (name, var preference) in workspaces {
-            switch preference.mode {
-            case .automatic?:
-                preference.keepLayout = true
+            let keep = preference.keepLayout ?? defaultKeepLayout ?? (mode(for: name) == .automatic)
+            let layout = migratedLayout(name, hadVersion3: hadVersion3)
+            let oldMode = mode(for: name)
+            preference.keepLayout = keep
+            // Explicit, so 1.3.5 can't change it through its default and leave Keep layout behind.
+            preference.mode = keep ? .automatic : (oldMode == .automatic ? .onDemand : oldMode)
+            if layout == Self.freeLayout {
                 preference.freeTiling = true
-            case .onDemand?, .native?:
-                preference.keepLayout = false
-            case nil where autoTileDefault:
-                // Explicit, so a later change of the default does not reshape a tree that Auto-tile managed.
-                preference.keepLayout = true
-                preference.freeTiling = true
-            case nil:
-                break
+            } else {
+                preference.freeTiling = false
+                preference.layout = layout
             }
-            workspaces[name] = preference
+            migrated[name] = preference
         }
+        workspaces = migrated
+        newWorkspaceKeepLayout = defaultKeepLayout ?? (defaultMode == .automatic)
+        newWorkspaceLayout = hadVersion3
+            ? (defaultFreeTiling == true ? Self.freeLayout : defaultLayout)
+            : (defaultMode == .automatic ? Self.freeLayout : defaultLayout)
+        writeOlderVersionDefaults()
         return true
     }
 
+    /// The layout a workspace used before the migration: its own, else the default's; Auto-tile used a free tree.
+    private func migratedLayout(_ name: String, hadVersion3: Bool) -> String {
+        let preference = workspaces[name]
+        if let free = preference?.freeTiling { return free ? Self.freeLayout : (preference?.layout ?? defaultLayout) }
+        if !hadVersion3 { return mode(for: name) == .automatic ? Self.freeLayout : layout(for: name) }
+        if let own = preference?.layout { return own }
+        return defaultFreeTiling == true ? Self.freeLayout : defaultLayout
+    }
+
+    /// The version 2 and early version 3 defaults, written for older versions from how new workspaces start. The
+    /// unified mode never reads them after the migration; they go with the three behaviours.
+    mutating func writeOlderVersionDefaults() {
+        guard let keep = newWorkspaceKeepLayout else { return }
+        defaultKeepLayout = keep
+        defaultMode = keep ? .automatic : (defaultMode == .automatic ? .onDemand : defaultMode)
+        if newWorkspaceLayout == Self.freeLayout {
+            defaultFreeTiling = true
+        } else {
+            defaultFreeTiling = nil
+            if let layout = newWorkspaceLayout { defaultLayout = layout }
+        }
+    }
+
     func keepLayout(for workspace: String) -> Bool {
-        workspaces[workspace]?.keepLayout ?? defaultKeepLayout ?? (mode(for: workspace) == .automatic)
+        workspaces[workspace]?.keepLayout ?? newWorkspaceKeepLayout ?? (mode(for: workspace) == .automatic)
     }
 
     /// The workspace's layout in the unified list: a layout id, `LayoutSpec.followScreen` or `freeLayout`.
     func unifiedLayout(for workspace: String) -> String {
         let preference = workspaces[workspace]
-        if let free = preference?.freeTiling { return free ? Self.freeLayout : layout(for: workspace) }
-        if preference?.layout != nil { return layout(for: workspace) }
-        return defaultFreeTiling == true ? Self.freeLayout : defaultLayout
+        if preference?.freeTiling == true { return Self.freeLayout }
+        return preference?.layout ?? newWorkspaceLayout ?? LayoutSpec.followScreen
     }
 
     func ratios(for workspace: String) -> [Double]? { workspaces[workspace]?.ratios }
 
     // MARK: Changes, written back as version 2 values
 
-    /// Keep layout on or off for one workspace; nil follows the default. Version 2 sees Auto-tile for on, and
-    /// Arrange by layout without auto-snap for off, the closest it has to "windows stay where you put them".
-    mutating func setKeepLayout(_ keep: Bool?, for workspace: String) {
+    /// Keep layout on or off for one workspace. Version 2 sees Auto-tile for on, and Arrange by layout without
+    /// auto-snap for off, the closest it has to "windows stay where you put them".
+    mutating func setKeepLayout(_ keep: Bool, for workspace: String) {
         update(workspace) { preference in
             preference.keepLayout = keep
-            preference.mode = keep.map { $0 ? .automatic : .onDemand }
-            preference.autoSnap = keep == false ? false : nil
+            preference.mode = keep ? .automatic : .onDemand
+            preference.autoSnap = keep ? nil : false
         }
-    }
-
-    /// The global auto-snap setting is left alone: workspaces following it keep it, here and in 1.3.3.
-    mutating func setDefaultKeepLayout(_ keep: Bool) {
-        defaultKeepLayout = keep
-        defaultMode = keep ? .automatic : .onDemand
     }
 
     /// Chooses a workspace's layout from the unified list. A shaped layout also sets the version 2 Auto-tile root
@@ -135,18 +156,76 @@ extension WindowModeSettings {
         }
     }
 
-    mutating func setDefaultUnifiedLayout(_ id: String) {
-        if id == Self.freeLayout {
-            defaultFreeTiling = true
-        } else {
-            defaultFreeTiling = nil
-            defaultLayout = id
+    // MARK: All workspaces at once
+
+    var states: WorkspaceStates {
+        get {
+            WorkspaceStates(workspaces: workspaces, newWorkspaceKeepLayout: newWorkspaceKeepLayout ?? true,
+                            newWorkspaceLayout: newWorkspaceLayout ?? LayoutSpec.followScreen)
         }
+        set {
+            workspaces = newValue.workspaces
+            newWorkspaceKeepLayout = newValue.newWorkspaceKeepLayout
+            newWorkspaceLayout = newValue.newWorkspaceLayout
+            writeOlderVersionDefaults()
+        }
+    }
+
+    /// Changes every workspace, `names` (the ones that exist now) and every stored one, and how new ones start. The
+    /// first of consecutive "all" actions takes the snapshot "Restore previous" puts back; one after a change to
+    /// a single workspace takes a new one.
+    private mutating func changeAll(_ names: [String], keep: Bool? = nil, layout: String? = nil,
+                                    _ change: (inout WindowModeSettings, String) -> Void) {
+        let before = states
+        if restorePoint?.after != before { restorePoint = RestorePoint(before: before, after: before) }
+        for name in Set(names).union(workspaces.keys).sorted() { change(&self, name) }
+        if let keep { newWorkspaceKeepLayout = keep }
+        if let layout { newWorkspaceLayout = layout }
+        writeOlderVersionDefaults()
+        let after = states
+        restorePoint?.after = after
+    }
+
+    /// Keep layout on or off in every workspace.
+    mutating func setKeepLayoutForAll(_ keep: Bool, names: [String]) {
+        changeAll(names, keep: keep) { $0.setKeepLayout(keep, for: $1) }
+    }
+
+    /// One layout in every workspace, each in its display's direction.
+    mutating func setLayoutForAll(_ id: String, names: [String]) {
+        changeAll(names, layout: id) { settings, name in
+            settings.update(name) { $0.layoutStacked = nil }
+            settings.setUnifiedLayout(id, for: name)
+        }
+    }
+
+    /// Whether every workspace (`names` and the stored ones) and new workspaces keep their layout (true), none do
+    /// (false), or some do (nil).
+    func keepLayoutEverywhere(_ names: [String]) -> Bool? {
+        let all = Set(Set(names).union(workspaces.keys).map { keepLayout(for: $0) } + [newWorkspaceKeepLayout ?? true])
+        return all.count == 1 ? all.first : nil
+    }
+
+    /// Whether every workspace and new workspaces use this layout.
+    func usesLayoutEverywhere(_ id: String, _ names: [String]) -> Bool {
+        Set(names).union(workspaces.keys).allSatisfy { unifiedLayout(for: $0) == id } && newWorkspaceLayout == id
+    }
+
+    /// Whether "Restore previous" would change anything.
+    var canRestore: Bool { restorePoint.map { $0.before != states } ?? false }
+
+    /// Puts every workspace back as it was before the last "all" action. False when there is nothing to restore.
+    @discardableResult
+    mutating func restorePrevious() -> Bool {
+        guard canRestore, let point = restorePoint else { return false }
+        states = point.before
+        restorePoint = nil
+        return true
     }
 
     // MARK: Version 2 changes, carried into version 3
 
-    /// After a version 2 setter changed a workspace's mode (Settings, the panel, the CLI), carries it into the
+    /// After a version 2 setter changed a workspace's mode (with the three behaviours back), carries it into the
     /// version 3 keys the way the migration would, so they never go stale. No-op before the migration.
     mutating func followVersion2Mode(of workspace: String) {
         guard isUnified else { return }
@@ -163,11 +242,13 @@ extension WindowModeSettings {
         }
     }
 
-    /// The same for the default mode.
+    /// The same for the version 2 default mode (with the three behaviours back), which version 2 workspaces without
+    /// a behaviour of their own follow: they are the ones without a state of their own here.
     mutating func followVersion2DefaultMode() {
         guard isUnified else { return }
-        defaultKeepLayout = defaultMode == .automatic
-        if defaultMode == .automatic { defaultFreeTiling = true }
+        newWorkspaceKeepLayout = defaultMode == .automatic
+        if defaultMode == .automatic { newWorkspaceLayout = Self.freeLayout }
+        writeOlderVersionDefaults()
     }
 
     /// After a version 2 Arrange-by-layout pick, the workspace's layout in the unified list is that layout.

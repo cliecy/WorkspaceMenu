@@ -93,6 +93,15 @@ final class HotkeyCenter {
         ModeAction.applyLayout(nil).key: Shortcut(keyCode: UInt32(kVK_ANSI_Backslash), modifiers: [.control, .option]),
         ModeAction.undoLayout.key: Shortcut(keyCode: UInt32(kVK_ANSI_Z), modifiers: [.control, .option]),
         ModeAction.toggleAutomaticOnDemand.key: Shortcut(keyCode: UInt32(kVK_ANSI_M), modifiers: [.control, .option]),
+        ModeAction.allKeepLayout(nil).key: Shortcut(keyCode: UInt32(kVK_ANSI_M), modifiers: [.control, .option, .shift]),
+    ]
+
+    /// The actions whose default shortcut was seeded, so a default added in a later version is seeded once too.
+    static let seededActionsKey = "workspaceMenu.shortcuts.seededActions"
+    /// The defaults that shipped before seeding was recorded per action.
+    static let firstDefaultActions: Set<String> = [
+        ModeAction.nextLayout.key, ModeAction.applyLayout(nil).key, ModeAction.undoLayout.key,
+        ModeAction.toggleAutomaticOnDemand.key,
     ]
 
     var fire: (String) -> Void = { _ in }
@@ -177,23 +186,28 @@ final class HotkeyCenter {
         if resume { registerAll() } else { unregisterAll() }
     }
 
-    /// Seeds default layout and behaviour shortcuts once for a fresh user (or after upgrading from a version
-    /// without defaults). Respects existing user shortcuts and any keys bound in aerospace.toml.
+    /// Seeds each default layout and behaviour shortcut once: for a fresh user, after upgrading from a version
+    /// without defaults, and for a default added later. A default the user cleared is not added again. Respects
+    /// existing user shortcuts (one already on the action counts) and any keys bound in aerospace.toml.
     @discardableResult
     func seedDefaultsIfNeeded() -> Int {
-        guard !defaults.bool(forKey: Self.defaultsSeededKey) else { return 0 }
+        var seeded = Set(defaults.stringArray(forKey: Self.seededActionsKey) ?? [])
+        if seeded.isEmpty, defaults.bool(forKey: Self.defaultsSeededKey) { seeded = Self.firstDefaultActions }
+        let pending = Set(Self.defaultShortcuts.keys).subtracting(seeded)
+        guard !pending.isEmpty else { return 0 }
         defaults.set(true, forKey: Self.defaultsSeededKey)
-        return applyDefaults(overwriteExisting: false)
+        defaults.set(seeded.union(pending).sorted(), forKey: Self.seededActionsKey)
+        return applyDefaults(overwriteExisting: false, only: pending)
     }
 
     /// Assigns the built-in default shortcuts for layout & behaviour actions where neither bound in
     /// `aerospace.toml` nor already covered by a shared config binding (e.g. `layout tiles` / `horizontal`).
     @discardableResult
-    func applyDefaults(overwriteExisting: Bool = true) -> Int {
+    func applyDefaults(overwriteExisting: Bool = true, only: Set<String>? = nil) -> Int {
         let taken = Set(reserved())
         let covered = coveredActions()
         var changed = 0
-        for (action, shortcut) in Self.defaultShortcuts.sorted(by: { $0.key < $1.key }) {
+        for (action, shortcut) in Self.defaultShortcuts.sorted(by: { $0.key < $1.key }) where only?.contains(action) ?? true {
             if covered.contains(action) {
                 if shortcuts[action] == shortcut {
                     shortcuts[action] = nil

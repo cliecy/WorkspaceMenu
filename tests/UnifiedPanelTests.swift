@@ -85,17 +85,15 @@ private func unifiedModel(flag: Bool, stored: String? = nil,
 private func testKeepLayoutModel() async {
     await unifiedModel(flag: true) { model, modes, feedback in
         checkPanel(model.unified, "Flag on and migrated: unified")
-        checkPanel(model.defaultKeepLayout && model.keepLayout("7") && !model.keepLayout("1"), "Default on, Manual off")
+        checkPanel(model.keepLayout("7") && !model.keepLayout("1"), "A new workspace keeps its layout like the Auto-tile default; Manual is off")
         checkPanel(model.mode(of: "1") == .onDemand && model.mode(of: "7") == .automatic, "Behaviours follow Keep layout")
-        checkPanel(model.storedKeepLayout("2") == false && model.storedKeepLayout("7") == nil, "Stored choices")
+        checkPanel(modes.settings.workspaces["2"]?.keepLayout == false && modes.settings.workspaces["7"] == nil, "Stored states")
 
         // A workspace that isn't running: stored, reported, undoable.
         model.setKeepLayout(true, "2")
         checkPanel(model.keepLayout("2") && modes.effectiveMode(for: "2") == .automatic, "Keep layout turned on")
         feedback.performUndo()
         checkPanel(!model.keepLayout("2") && model.unifiedLayout("2") == "rows", "Undo turns it off with its layout")
-        model.setKeepLayout(nil, "1")
-        checkPanel(model.storedKeepLayout("1") == nil && model.keepLayout("1"), "Use default follows the default again")
 
         // Layouts from the unified list.
         model.setKeepLayout(true, "4")
@@ -110,11 +108,29 @@ private func testKeepLayoutModel() async {
         model.chooseUnifiedLayout("columns", "2")
         checkPanel(!model.keepLayout("2") && modes.settings.workspaces["2"]?.layout == "columns", "Off: the pick is stored")
 
-        // The default.
-        model.setDefaultKeepLayout(false)
-        checkPanel(!model.defaultKeepLayout && !model.keepLayout("7"), "Default off")
+        // All workspaces at once, while the engine isn't running: stored, reported, undoable.
+        model.spaces = ["1", "2", "3"].map { Workspace(screen: 1, name: $0, visible: $0 == "1", focus: $0 == "1", display: "") }
+        let before = modes.settings.states
+        checkPanel(model.keepLayoutEverywhere == nil && !model.canRestorePrevious, "Mixed; nothing to restore")
+        model.performForAll(.allKeepLayout(false))
+        checkPanel(["1", "2", "3", "4", "7"].allSatisfy { !model.keepLayout($0) } && model.keepLayoutEverywhere == false,
+                   "Keep none: every workspace, and new ones")
+        checkPanel(model.canRestorePrevious, "Restore is offered")
+        model.setKeepLayout(true, "3")
+        checkPanel(model.keepLayout("3") && !model.keepLayout("2"), "Changing one workspace changes only that one")
+        model.performForAll(.restorePrevious)
+        checkPanel(modes.settings.states == before && !model.canRestorePrevious, "Restore puts every workspace back")
         feedback.performUndo()
-        checkPanel(model.defaultKeepLayout && model.keepLayout("7"), "Undo of the default")
+        checkPanel(!model.keepLayout("2") && model.keepLayout("3") && model.canRestorePrevious, "Undo of Restore")
+        feedback.performUndo() // nothing more to undo: one step
+        model.performForAll(.allKeepLayout(nil))
+        checkPanel(model.keepLayoutEverywhere == false, "The toggle turns all off while any workspace keeps its layout")
+        model.performForAll(.allKeepLayout(nil))
+        checkPanel(model.keepLayoutEverywhere == true, "…and all on when none does")
+        feedback.performUndo()
+        checkPanel(model.keepLayoutEverywhere == false, "Undo of an \"all\" action")
+        model.performForAll(.allLayout("columns"))
+        checkPanel(model.usesLayoutEverywhere("columns") && model.unifiedLayout("2") == "columns", "Use this layout for all")
     }
 }
 
@@ -164,10 +180,6 @@ private func testUndoOfAStoredBehaviour() async {
         feedback.performUndo()
         checkPanel(model.keepLayout("4") && modes.settings.unifiedLayout(for: "4") == "main-left",
                    "Undo brings Keep layout back with its layout, not a free tree")
-        model.useDefault("4")
-        feedback.performUndo()
-        checkPanel(modes.settings.workspaces["4"]?.keepLayout == true && modes.settings.unifiedLayout(for: "4") == "main-left",
-                   "Undo of Use default too")
     }
 }
 
@@ -208,34 +220,26 @@ private func testUnifiedSettings() async {
         checkPanel(words[0] == "arrange" || ModeAction.parse(command: words[0], action: words[1]) != nil, "\(command) parses")
     }
 
-    await unifiedModel(flag: true) { model, modes, feedback in
-        // Workspaces with their own setting, in order.
-        checkPanel(model.keepLayoutOverrides.map(\.workspace) == ["1", "2"] && model.keepLayoutOverrides.allSatisfy { !$0.keep },
-                   "Own settings: the migrated Manual and Arrange by layout workspaces")
-        // The default layout from the unified list.
-        checkPanel(model.defaultUnifiedLayout == WindowModeSettings.freeLayout, "A migrated Auto-tile default is Free tiling")
-        model.setDefaultUnifiedLayout("main-left")
-        checkPanel(model.defaultUnifiedLayout == "main-left" && modes.settings.defaultFreeTiling == nil, "Default layout chosen")
-        checkPanel(model.unifiedLayout("7") == "main-left", "Workspaces that follow it use it")
-        // A workspace changed in between keeps its change when the default is undone.
-        modes.storeKeepLayout(true, for: "8")
-        feedback.performUndo()
-        checkPanel(model.defaultUnifiedLayout == WindowModeSettings.freeLayout, "Undo of the default layout")
-        checkPanel(modes.settings.workspaces["8"]?.keepLayout == true, "Undo of the default layout keeps later workspace changes")
-        model.setDefaultKeepLayout(false)
-        modes.storeKeepLayout(false, for: "9")
-        feedback.performUndo()
-        checkPanel(modes.settings.defaultKeepLayout == true && modes.settings.defaultMode == .automatic,
-                   "Undo of the Keep layout default")
-        checkPanel(modes.settings.workspaces["9"]?.keepLayout == false, "Undo of the Keep layout default keeps later workspace changes")
-        modes.storeKeepLayout(nil, for: "8")
-        modes.storeKeepLayout(nil, for: "9")
+    // The "all" actions: CLI words, shortcut keys (⌃⌥⇧M keeps the key an earlier build stored), Settings rows.
+    checkPanel(ModeAction.parse(command: "window-mode", action: "keep-layout-all") == .allKeepLayout(true)
+               && ModeAction.parse(command: "window-mode", action: "keep-layout-none") == .allKeepLayout(false)
+               && ModeAction.parse(command: "window-mode", action: "keep-layout-all-toggle") == .allKeepLayout(nil)
+               && ModeAction.parse(command: "window-mode", action: "restore-previous") == .restorePrevious
+               && ModeAction.parse(command: "arrange", action: "all:rows") == .allLayout("rows")
+               && ModeAction.parse(command: "arrange", action: "all:") == .applyLayout("all:"), "All-workspace commands parse")
+    checkPanel(ModeAction.allKeepLayout(nil).key == "all.cycle" && ModeAction.bindable.contains(.allKeepLayout(nil))
+               && ModeAction.bindable.contains(.restorePrevious), "⌃⌥⇧M's stored key, and Restore can be bound")
+    checkPanel(HotkeyCenter.defaultShortcuts["all.cycle"] != nil && HotkeyCenter.defaultShortcuts["all.restore"] == nil,
+               "⌃⌥⇧M by default; Restore has no default key")
+    checkPanel(ShortcutsPage.mainActions(unified: true).prefix(2) == [.toggleAutomaticOnDemand, .allKeepLayout(nil)]
+               && ShortcutsPage.mainActions(unified: false) == ShortcutsPage.coreActions, "The all-workspace toggle sits under ⌃⌥M")
 
+    await unifiedModel(flag: true) { model, modes, _ in
         // The health report: counts, never names.
         let report = HealthModel.diagnosticReport(version: "1", build: "2", macOS: "14", architecture: "arm64",
                                                   context: model.healthContext(), connection: .online,
                                                   settings: modes.settings, displays: [], checks: [])
-        checkPanel(report.contains("Keep layout: default true | free tiling by default: true | own setting: 0 on, 2 off"),
+        checkPanel(report.contains("Keep layout: 0 on, 2 off | new workspaces: on, free tiling | restore available: false"),
                    "Keep layout counts in the report")
     }
     let plainSuite = "UnifiedPanel-plain-\(UUID())"
