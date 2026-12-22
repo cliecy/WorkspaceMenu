@@ -199,8 +199,8 @@ struct GuidePage: View, SettingsPageInfo {
             ?? tr("bind a key to layout tiles accordion in your config file", "请在配置文件里为 layout tiles accordion 绑定一个按键")
         // With Keep layout there is no Focus layout: an upgraded Focus workspace keeps its stacked Free tiling tree.
         if unified {
-            return tr("If tiled windows sit on top of each other, with the focused one taking most of the space and the others showing as thin edges, the workspace uses Free tiling with its windows stacked. You may have pressed a layout key some time ago, or it was a Focus workspace before the upgrade; it stays until you change it. To put the windows side by side, \(way), or choose another layout for that workspace in the panel.",
-                      "如果平铺的窗口互相叠放，当前窗口占据大部分空间、其他窗口只露出边缘，说明这个工作区用的是自由平铺，窗口叠放在一起。这可能是之前按过布局快捷键，也可能是升级前的聚焦工作区；它会一直保持到你更改。想让窗口并排，\(way)，或在面板中为这个工作区换一种布局。")
+            return tr("If tiled windows sit on top of each other, with the focused one taking most of the space and the others showing as thin edges, the workspace keeps Maximize all, or uses Free tiling with its windows stacked. You may have pressed a layout key some time ago, or it was a Focus workspace before the upgrade; it stays until you change it. To put the windows side by side, \(way), or choose another layout for that workspace in the panel.",
+                      "如果平铺的窗口互相叠放，当前窗口占据大部分空间、其他窗口只露出边缘，说明这个工作区保持全部最大化，或者用的是自由平铺、窗口叠放在一起。这可能是之前按过布局快捷键，也可能是升级前的聚焦工作区；它会一直保持到你更改。想让窗口并排，\(way)，或在面板中为这个工作区换一种布局。")
         }
         return tr("If tiled windows sit on top of each other, with the focused one taking most of the space and the others showing as thin edges, the workspace uses a Focus layout. You may have chosen it, or pressed a layout key some time ago; it stays until you change it. To put the windows side by side, \(way), or choose another layout for that workspace.",
                   "如果平铺的窗口互相叠放，当前窗口占据大部分空间、其他窗口只露出边缘，说明这个工作区用的是聚焦布局。这可能是你选的，也可能是之前按过布局快捷键；它会一直保持到你更改。想让窗口并排，\(way)，或为这个工作区换一种布局。")

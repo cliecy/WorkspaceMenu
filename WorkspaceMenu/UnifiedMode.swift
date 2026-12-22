@@ -184,9 +184,10 @@ extension WindowModeSettings {
         if let layout { newWorkspaceLayout = layout }
         writeOlderVersionDefaults()
         let after = states
-        if earlier != nil, Self.behaves(before, like: after) {
+        if let earlier, Self.behaves(before, like: after) {
+            // Still consecutive only if nothing changed since the earlier "all" action.
             restorePoint = earlier
-            restorePoint?.after = after
+            if earlier.after == before { restorePoint?.after = after }
             return
         }
         restorePoint?.after = after

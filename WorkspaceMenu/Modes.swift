@@ -1320,7 +1320,9 @@ final class WindowModeController {
         }
         // With one state per workspace there is no default to return to: a workspace whose layout is gone uses
         // Follow screen, and so do new workspaces and the states "Restore previous" puts back.
-        let replacement: String? = pruned.isUnified ? LayoutSpec.followScreen : nil
+        // With the three behaviours back (flag off), a workspace returns to the version 2 default as before.
+        let unified = unifiedActive
+        let replacement: String? = unified ? LayoutSpec.followScreen : nil
         func isDead(_ id: String?) -> Bool {
             guard let id else { return false }
             return id != LayoutSpec.followScreen && id != WindowModeSettings.freeLayout && !known.contains(id)
@@ -1329,7 +1331,8 @@ final class WindowModeController {
             pruned.update(name) { $0.layout = replacement }
         }
         if pruned.isUnified {
-            if isDead(pruned.newWorkspaceLayout) { pruned.newWorkspaceLayout = LayoutSpec.followScreen }
+            let newWorkspaceLayoutGone = isDead(pruned.newWorkspaceLayout)
+            if newWorkspaceLayoutGone { pruned.newWorkspaceLayout = LayoutSpec.followScreen }
             func prune(_ states: inout WorkspaceStates) {
                 for name in states.workspaces.keys where isDead(states.workspaces[name]?.layout) {
                     states.workspaces[name]?.layout = LayoutSpec.followScreen
@@ -1341,7 +1344,7 @@ final class WindowModeController {
                 prune(&point.after)
                 pruned.restorePoint = point
             }
-            pruned.writeOlderVersionDefaults()
+            if unified, newWorkspaceLayoutGone { pruned.writeOlderVersionDefaults() }
         }
         if pruned != settings {
             settings = pruned

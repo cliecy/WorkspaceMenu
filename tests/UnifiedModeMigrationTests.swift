@@ -180,17 +180,21 @@ private func testAllActions() {
     setup.setKeepLayoutForAll(true, names: names)
     checkUnified(!setup.canRestore, "Setup's switch off and on again leaves nothing to restore")
 
-    // An "all" action that changes nothing keeps the earlier restore point.
+    // An "all" action that changes nothing keeps the earlier restore point, but a change made since still starts a
+    // new one at the next real "all" action.
     var keepPoint = decodeSettings(#"{"version":2}"#)
     keepPoint.newWorkspaceKeepLayout = true
     keepPoint.newWorkspaceLayout = LayoutSpec.followScreen
     let start = keepPoint.states
     keepPoint.setKeepLayoutForAll(false, names: names)
-    keepPoint.setKeepLayout(true, for: "1")
-    keepPoint.setKeepLayout(false, for: "1")
+    keepPoint.setUnifiedLayout("rows", for: "1")
+    let changedSince = keepPoint.states
     keepPoint.setKeepLayoutForAll(false, names: names)
     checkUnified(keepPoint.restorePoint?.before == start && keepPoint.canRestore,
                  "A no-op \"all\" action keeps the earlier snapshot")
+    keepPoint.setLayoutForAll("columns", names: names)
+    checkUnified(keepPoint.restorePoint?.before == changedSince,
+                 "…and doesn't make a change since then look consecutive")
 }
 
 /// A layout that disappears is replaced by Follow screen, also for new workspaces and in the restore point.
@@ -202,7 +206,7 @@ private func testDeletedLayoutFallsBackToFollowScreen() {
         var settings = decodeSettings(#"{"version":2}"#)
         settings.newWorkspaceKeepLayout = true
         settings.newWorkspaceLayout = WindowModeSettings.freeLayout
-        settings.setUnifiedLayout("rows", for: "2")
+        settings.setUnifiedLayout("gone", for: "1")
         settings.setLayoutForAll("gone", names: ["1"])
         settings.setUnifiedLayout("rows", for: "2")
         settings.setUnifiedLayout(LayoutSpec.followScreen, for: "3")
@@ -218,6 +222,24 @@ private func testDeletedLayoutFallsBackToFollowScreen() {
         checkUnified(pruned.restorePoint?.after.workspaces["1"]?.layout == LayoutSpec.followScreen
                      && pruned.restorePoint?.after.newWorkspaceLayout == LayoutSpec.followScreen,
                      "The restore point loses the deleted layout too")
+        checkUnified(pruned.restorePoint?.before.workspaces["1"]?.layout != "gone", "…before and after")
+    }
+    // With the three behaviours back, a deleted layout returns a workspace to the version 2 default, as before.
+    withDefaults { defaults in
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Unified prune off \(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        defaults.set(false, forKey: UnifiedMode.key)
+        var settings = decodeSettings(#"{"version":2}"#)
+        settings.newWorkspaceKeepLayout = true
+        settings.newWorkspaceLayout = "rows"
+        settings.writeOlderVersionDefaults()
+        settings.defaultLayout = "columns" // chosen with the flag off
+        settings.update("1") { $0.layout = "gone" }
+        settings.save(defaults)
+        let modes = WindowModeController(defaults: defaults, layoutsFile: folder.appendingPathComponent("layouts.json"))
+        modes.pruneLayouts()
+        checkUnified(modes.settings.workspaces["1"]?.layout == nil, "Flag off: the workspace follows the default again")
+        checkUnified(modes.settings.defaultLayout == "columns", "Flag off: the default layout isn't overwritten")
     }
 }
 
