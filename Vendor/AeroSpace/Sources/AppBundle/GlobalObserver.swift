@@ -30,21 +30,29 @@ enum GlobalObserver {
 
     private static func onHideApp(_ notification: Notification) {
         let notifName = notification.name.rawValue
+        let hiddenPid = (notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.processIdentifier
         Task.startUnstructured { @MainActor in
             guard let token: RunSessionGuard = .isServerEnabled else { return }
+            // WorkspaceMenu: an app that hides itself when `close` presses its close button stays hidden
+            // (workspaceMenu/CloseHides.swift). Unhiding it would undo the close.
+            let answersClose = hiddenPid.map { CloseHides.shared.hidAfterClose(pid: $0) } ?? false
             try await runLightSession(.globalObserver(notifName), token) {
                 if config.automaticallyUnhideMacosHiddenApps {
-                    if let w = prevFocus?.windowOrNil,
+                    let unhidable = MacApp.allAppsMap.values.filter {
+                        !CloseHides.shared.keepsHidden(pid: $0.pid, isHidden: $0.nsApp.isHidden)
+                    }
+                    if !answersClose,
+                       let w = prevFocus?.windowOrNil,
                        w.macAppUnsafe.nsApp.isHidden,
                        // "Hide others" (cmd-alt-h) -> don't force focus
                        // "Hide app" (cmd-h) -> force focus
-                       MacApp.allAppsMap.values.count(where: { $0.nsApp.isHidden }) == 1
+                       unhidable.count(where: { $0.nsApp.isHidden }) == 1
                     {
                         // Force focus
                         _ = w.focusWindow()
                         w.nativeFocus()
                     }
-                    for app in MacApp.allAppsMap.values {
+                    for app in unhidable {
                         app.nsApp.unhide()
                     }
                 }
