@@ -309,7 +309,7 @@ struct InspectorView: View {
     private var reset: some View {
         if state.resetRequest == workspace {
             // Asked from a context menu: the confirmation is already open. Nothing is the default.
-            InlineChoice(title: L.resetWorkspace(workspace), caption: L.resetExplanation,
+            InlineChoice(title: L.resetWorkspace(workspace), caption: model.unified ? L.resetExplanationUnified : L.resetExplanation,
                          options: [ChoiceOption(title: L.resetWorkspace(workspace), role: .destructive) {
                              state.resetRequest = nil
                              model.reset(workspace)
@@ -317,7 +317,7 @@ struct InspectorView: View {
                          defaultIndex: -1) { state.resetRequest = nil }
         } else {
             InlineConfirm(L.resetWorkspace(workspace), confirmTitle: L.resetWorkspace(workspace),
-                          explanation: L.resetExplanation) {
+                          explanation: model.unified ? L.resetExplanationUnified : L.resetExplanation) {
                 model.reset(workspace)
             }
         }

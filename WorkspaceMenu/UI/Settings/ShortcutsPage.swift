@@ -125,8 +125,8 @@ struct ShortcutsPage: View, SettingsPageInfo {
     private var quickArrangeCard: some View {
         DSCard(header: tr("Quick arrange & window behaviour", "快速排列与窗口行为"), badge: .app) {
             DSButton(tr("Restore defaults", "恢复默认")) { model.restoreDefaultLayoutShortcuts() }
-                .help(tr("Fills defaults only for actions not already covered by aerospace.toml (⌃⌥M, ⌃⌥\\, ⌃⌥Z — and ⌃⌥] only if your config has no next-layout key). Previous layout has no default.",
-                         "仅给 aerospace.toml 未覆盖的操作补齐默认键（⌃⌥M、⌃⌥\\、⌃⌥Z；若配置里没有「下一个布局」键才补 ⌃⌥]），避免两套快捷键重复。「上一个布局」没有默认键。"))
+                .help(tr("Fills defaults only for actions not already covered by aerospace.toml (⌃⌥M, ⌃⌥⇧M, ⌃⌥\\, ⌃⌥Z — and ⌃⌥] only if your config has no next-layout key). Previous layout has no default.",
+                         "仅给 aerospace.toml 未覆盖的操作补齐默认键（⌃⌥M、⌃⌥⇧M、⌃⌥\\、⌃⌥Z；若配置里没有「下一个布局」键才补 ⌃⌥]），避免两套快捷键重复。「上一个布局」没有默认键。"))
         } content: {
             VStack(alignment: .leading, spacing: DS.Space.xs) {
                 Text(tr("Actions already bound in aerospace.toml reuse those keys directly — one key per action, no duplicate set.",

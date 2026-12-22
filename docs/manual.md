@@ -10,7 +10,7 @@ The complete handbook for **WorkspaceMenu** — covering Keep layout, the layout
 
 New to WorkspaceMenu? With no existing `aerospace.toml`, a fresh install keeps layouts by default: once you grant access, the windows of the current desktop tile into **Follow screen**. With an existing config it keeps layouts with **Free tiling**, so your config's tree settings apply. Upgrades convert the former window behaviours (see [Upgrading](window-modes.md#upgrading-from-the-three-window-behaviours)).
 
-1. **Choose how windows start.** **Keep layout in workspaces by default** is on, and the card says windows tile as soon as access is granted. Turn it off to leave windows where they are; you can turn it on for each workspace later.
+1. **Choose how windows start.** **Keep layout in all workspaces** is on, and the card says windows tile as soon as access is granted. Turn it off to leave windows where they are; you can turn it on for single workspaces later.
 2. **Allow Accessibility.** Click **Open Accessibility Settings** to request access and enable WorkspaceMenu in **System Settings → Privacy & Security → Accessibility**. On macOS 27.3 and later the permission is **System & App Protection Override** and the button is **Open Privacy Settings**: click **+** below the list, drag the WorkspaceMenu icon from the small window that appears into the app picker and click **Add**, then choose **Override System Protections** and confirm each item. Tiling needs every app's windows, so **Choose Apps** is not enough. With Keep layout off, granting access leaves existing windows in place.
 3. **Switch and come back.** Use the keys shown in setup or the trial buttons. With the starter configuration, press `⌥2` (Option + 2) from workspace 1, then `⌥1` to return. Choose **Done** when ready, or **Set up later** to resume from **Quick guide → Open setup guide**.
 
@@ -40,7 +40,7 @@ WorkspaceMenu combines an embedded AeroSpace tiling engine, a native macOS menu 
 | --- | --- | --- |
 | Menu bar workspace strip & panel | Yes | Yes |
 | Multi-display workspace pinning & fallback chains | Yes | Yes |
-| Window gaps, Free tiling defaults & App rules editor | Yes | Yes |
+| Window gaps, Free tiling options & App rules editor | Yes | Yes |
 | Global workspace shortcuts (`⌥1–⌥9`) & Open panel | Yes | Yes |
 | Per-workspace Keep layout & layouts | Yes | No |
 | Moom-style drag-to-snap | Yes | No |
@@ -74,7 +74,7 @@ The whole strip dims while tiling is paused or still connecting.
 
 ### Panel and main window
 
-1. **Panel** (click the strip): a problem row that appears only when something needs you (permission, engine, paused, a Health issue); an overview of your displays drawn where they really are, each workspace a chip with app icons and a small lock when it keeps its layout; the selected workspace with its **Keep layout** switch (**Use default**, **Make it the default for all workspaces**), layout thumbnails (Free tiling appears while Keep layout is on; **Custom…** opens Layouts), the **⇆** side by side ⇄ stacked toggle and its windows; a feedback line with **Undo** right after an action; and **Pause tiling**, **Settings** and **Quit**. It has no menus, and nothing in it switches workspaces or moves focus.
+1. **Panel** (click the strip): a problem row that appears only when something needs you (permission, engine, paused, a Health issue); an overview of your displays drawn where they really are, each workspace a chip with app icons and a small lock when it keeps its layout; the selected workspace with its **Keep layout** switch (**All workspaces:** **Keep all**, **Keep none**, **Use this layout**, **Restore previous**), layout thumbnails (Free tiling appears while Keep layout is on; **Custom…** opens Layouts), the **⇆** side by side ⇄ stacked toggle and its windows; a feedback line with **Undo** right after an action; and **Pause tiling**, **Settings** and **Quit**. It has no menus, and nothing in it switches workspaces or moves focus.
    - **Click a chip** to inspect its windows and settings in the panel. Every display keeps its current workspace. `↑`/`↓`/`←`/`→`, digits `1–9`/`0` or a first letter select a workspace in the panel; `Return` or `Esc` closes the panel.
    - Scroll to see all windows. Clicking a row leaves the window inactive. Hover for **Float** (float or tile it) and **Always here** (an app rule for that app).
    - **Drag a workspace onto another display** to keep it there (that display first, the others as fallbacks); **drag a window row onto another workspace** to move that window.
@@ -86,8 +86,8 @@ The whole strip dims while tiling is paused or still connecting.
 
 **⇆** works on the focused workspace, like `⌥\`, with Keep layout on or off:
 
-- Swaps *Columns* ⇄ *Rows* and *Main and stack* ⇄ *Main on top* and saves the layout for that workspace, so a later change of the default layout leaves it alone. With Keep layout on the workspace keeps the new shape; with it off the windows are arranged once.
-- *Grid* switches between more columns than rows, filled row by row, and more rows than columns, filled column by column (5 windows: 3 columns × 2 rows ⇄ 2 columns × 3 rows; with a square grid such as 4 windows only the filling order changes). *Centered main* switches between the other windows on the left and right and above and below, which suits portrait displays. Both keep their layout and save the direction for that workspace; their thumbnails show the current direction. Until you pick a direction they follow the screen, like the Follow screen default: side by side on landscape, stacked on portrait. Switching between Grid and Centered main keeps the workspace's direction.
+- Swaps *Columns* ⇄ *Rows* and *Main and stack* ⇄ *Main on top* and saves the layout for that workspace. With Keep layout on the workspace keeps the new shape; with it off the windows are arranged once.
+- *Grid* switches between more columns than rows, filled row by row, and more rows than columns, filled column by column (5 windows: 3 columns × 2 rows ⇄ 2 columns × 3 rows; with a square grid such as 4 windows only the filling order changes). *Centered main* switches between the other windows on the left and right and above and below, which suits portrait displays. Both keep their layout and save the direction for that workspace; their thumbnails show the current direction. Until you pick a direction they follow the screen, like Follow screen: side by side on landscape, stacked on portrait. Switching between Grid and Centered main keeps the workspace's direction.
 - Layouts with no direction (*Maximize all*, *Cascade*, custom layouts, Free tiling) show the button dimmed, and `⌥\` does nothing there.
 - **Separate AeroSpace app:** runs `layout horizontal vertical` on the focused window's container.
 - From the CLI: `aerospace arrange flip`.
@@ -117,7 +117,7 @@ For scripts, `list-workspaces --monitor all --empty no` lists workspaces with li
 
 ## 2. Keep Layout & Shortcuts
 
-Every workspace can snap windows, and each has one switch, **Keep layout**. **Settings → Window behaviour** holds **Keep layout in workspaces by default**, the **Default layout**, **Snap windows while dragging**, **Free tiling defaults** and spacing. See [Layouts and Keep layout](window-modes.md) for the full rules.
+Every workspace can snap windows, and each has one switch, **Keep layout**. Change every workspace at once with **Keep all**, **Keep none**, **Use this layout** or `⌃⌥⇧M`, and go back with **Restore previous**. **Settings → Window behaviour** also holds **Snap windows while dragging**, **Free tiling options** and spacing. See [Layouts and Keep layout](window-modes.md) for the full rules.
 
 | Keep layout | Good for | Core feel |
 | --- | --- | --- |
@@ -146,16 +146,16 @@ The table shows the bundled keys unless marked custom. Your own `aerospace.toml`
 
 > **Why `⌥F` works cleanly everywhere:** On floating windows (Keep layout off, or windows you floated yourself), `fullscreen` remembers your window's exact frame before expanding it to the screen bounds (respecting outer gaps unless `--no-outer-gaps` is passed). Pressing `⌥F` a second time restores the saved frame. If you manually drag or resize the maximized window away, the next `⌥F` maximizes cleanly from its new position instead of jumping back to an outdated frame.
 
-### Default vs. per-workspace choices
+### One workspace or all of them
 
-- Every desktop workspace starts as **Follows the default** (controlled under **Settings → Window behaviour**).
-- Turning Keep layout on or off or picking a layout for a specific workspace stores it explicitly (**Set for this workspace**), *even if it equals the current default*, so changing the global default later will not overwrite your tailored workspaces.
-- Click **Use default** to follow the default again, or **Reset workspace…** (in the Inspector or right-click menu) to clear its Keep layout, layout, and display pin together.
+- Each workspace has only its own state: Keep layout on or off, and a layout. Changing one workspace changes only that one.
+- **Keep all**, **Keep none** and **Use this layout** change every workspace and stay that way, also after a restart. Workspaces you haven't used yet start the same way. `⌃⌥⇧M` turns Keep layout off everywhere when any workspace keeps its layout, and on everywhere otherwise.
+- **Restore previous** puts every workspace back as it was before the last change to all, including workspaces you changed one by one since, with Undo. **Reset workspace…** (in the Inspector or right-click menu) clears one workspace's Keep layout, layout, and display pin together.
 
 ### Recommended workflows
 
-- **Start gently.** Turn **Keep layout in workspaces by default** off, then turn Keep layout on for one workspace.
-- **Moom-style user:** Default off with *Columns* or a custom `1:2:1` layout and **Snap windows while dragging** on; keep the layout only on your terminal workspace.
+- **Start gently.** Click **Keep none**, then turn Keep layout on for one workspace.
+- **Moom-style user:** Keep none, with *Columns* or a custom `1:2:1` layout and **Snap windows while dragging** on; keep the layout only on your terminal workspace.
 - **Developer desk:** Workspaces `1–3` keep *Main and stack* or *Columns* for IDE + terminal, workspace `4` keeps *Free tiling* for hand-built splits, workspace `5` has Keep layout off for design tools or preview canvases.
 
 ---
@@ -212,7 +212,7 @@ Release over the highlighted slot on the display where you started dragging. Mov
 | **Cascade** | `cascade` | 70%×70% windows stepped diagonally by `32 pt`; can only be arranged once |
 | **Free tiling** | `free` | Stock AeroSpace tree that splits wherever windows open; only with Keep layout on |
 
-The factory default layout, **Follow screen**, uses *Main and stack* on landscape displays and *Main on top* on portrait displays. It applies to workspaces that haven't picked a layout of their own, and follows a workspace when it moves to a display of the other shape. Choose a fixed default in **Settings → Window behaviour** instead if you prefer.
+**Follow screen** uses *Main and stack* on landscape displays and *Main on top* on portrait displays, and follows a workspace when it moves to a display of the other shape. New installs start every workspace with it.
 
 Every layout except *Cascade* can be kept. Custom layouts can be kept when their slots can be cut into tiles; **Settings → Layouts** marks each one **Can be kept** or **This layout can only be arranged once**, and the ones that can't are dimmed while Keep layout is on. A layout puts windows in the same places whether it is kept or arranged once, apart from app minimum sizes.
 

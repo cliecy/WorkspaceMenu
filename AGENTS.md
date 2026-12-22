@@ -87,7 +87,7 @@ The menu bar is for what the owner uses every day and what they need to see at a
 - The panel holds at most:
   - a single problem row that appears only when something needs fixing;
   - the overview: each display where it really is, with its workspaces as chips (number, app icons, a small lock when the workspace keeps its layout);
-  - the selected workspace: the Keep layout switch with "make it the default", layout thumbnails for both states (at most two rows, Free tiling while Keep layout is on, the last one opening Layouts), the side-by-side/stacked toggle, and its window list (look, float, "always put it here");
+  - the selected workspace: the Keep layout switch with one compact line of all-workspace controls (keep all, keep none, use this layout, restore previous, each only when it would change something), layout thumbnails for both states (at most two rows, Free tiling while Keep layout is on, the last one opening Layouts), the side-by-side/stacked toggle, and its window list (look, float, "always put it here");
   - the feedback/undo row, Pause, Settings and Quit.
 - No submenus, no "⋯" menus, no tips beyond one caption line.
 - Clicking the strip only opens or closes the panel, on the display where the click happened; clicking a workspace in the strip opens the panel with it selected. Clicking a workspace or window in the panel, or browsing with the keyboard, only selects details in the panel. Never change the visible workspace on any display, including unfocused displays, while browsing.

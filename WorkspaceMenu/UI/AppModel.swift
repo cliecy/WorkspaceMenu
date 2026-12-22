@@ -683,7 +683,7 @@ final class AppModel: ObservableObject {
             suffix = change.created
         }
         let stage = stageManagerSuffix { modes?.forget(workspace) }
-        feedback.post(L.workspaceReset(workspace) + suffix + stage, symbol: "arrow.counterclockwise", kind: .success,
+        feedback.post((unified ? L.workspaceResetUnified(workspace) : L.workspaceReset(workspace)) + suffix + stage, symbol: "arrow.counterclockwise", kind: .success,
                       undo: { [weak self] in
                           configUndo()
                           guard let self, let preference, let modes = self.modes else { return }

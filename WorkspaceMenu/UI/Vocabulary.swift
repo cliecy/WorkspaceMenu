@@ -433,6 +433,11 @@ enum L {
         tr("Clears its window behaviour, layout and display. It will follow the defaults.",
            "清除其窗口行为、布局和显示器设置，之后跟随默认。")
     }
+    /// With Keep layout: a workspace without state starts like the last change to all workspaces.
+    static var resetExplanationUnified: String {
+        tr("Clears its Keep layout, layout and display. It starts again like a workspace you haven't used yet.",
+           "清除其保持布局、布局和显示器设置，之后像还没用过的工作区一样开始。")
+    }
 
     /// The header of the This workspace card: "Workspace 6 · Built-in Retina Display".
     static func workspaceOnDisplay(_ name: String, _ display: String) -> String {
@@ -510,6 +515,10 @@ enum L {
 
     static func workspaceReset(_ workspace: String) -> String {
         tr("Workspace \(workspace) now follows the defaults", "工作区 \(workspace) 已改为跟随默认设置")
+    }
+
+    static func workspaceResetUnified(_ workspace: String) -> String {
+        tr("Workspace \(workspace) is reset", "工作区 \(workspace) 已重置")
     }
 
     /// The short action a rule performs, for feedback: "float", "tile", "open on workspace 3".
