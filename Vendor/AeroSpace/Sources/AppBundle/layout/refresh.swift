@@ -43,7 +43,6 @@ func runHeavyCompleteRefreshSession(
             await refreshModel_nonCancellable()
             try await refresh()
             gcMonitors()
-            FrameRefusals.shared.prune(keeping: Set(MacWindow.allWindowsMap.keys)) // WorkspaceMenu
 
             updateTrayText()
             SecureInputPanel.shared.refresh()

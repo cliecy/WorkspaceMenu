@@ -744,28 +744,6 @@ func testConfigService() async throws {
 
 // MARK: - Health checks
 
-/// A window the engine stopped moving shows up as a warning, and so as the Panel's problem row, only while it lasts.
-@MainActor
-func testRefusedWindowsHealth() {
-    let health = HealthModel()
-    var context = HealthContext(integrated: true, accessibility: true, engine: .running, config: .missing,
-                                configChangedOutside: false, stageManagerWorkspace: nil)
-    check(HealthModel.refusedCheck(context) == nil, "No refused windows, no row")
-    check(!health.checks(context).contains { $0.id == "refusedWindows" }, "The Health page has no row either")
-
-    context.refusedWindows = ["ChatGPT", "Claude"]
-    let row = HealthModel.refusedCheck(context)
-    check(row?.status == .warn, "Refused windows are a warning")
-    check(row.map { $0.detail.contains("ChatGPT") && $0.detail.contains("Claude") } == true, "The row names the apps")
-    let ids = health.checks(context).map(\.id)
-    check(ids.firstIndex(of: "refusedWindows").map { $0 < ids.firstIndex(of: "stageManager")! } == true,
-          "The row sits before Stage Manager: \(ids)")
-    check(health.issueCount(context) >= 1, "It counts as something that needs attention")
-
-    context.integrated = false
-    check(HealthModel.refusedCheck(context) == nil, "Only the built-in engine stops moving windows")
-}
-
 @MainActor
 func testHealthChecks() {
     let health = HealthModel()

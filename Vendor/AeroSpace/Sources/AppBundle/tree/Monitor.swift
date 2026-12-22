@@ -112,8 +112,8 @@ extension MonitorInfo {
     }
 }
 
-/// Tests swap monitor layouts of the same size (one "Landscape" monitor for the one default monitor), which
-/// gcMonitors() does not notice, so their setup rebuilds the monitors from the current infos every time.
+/// Tests swap monitor layouts (one "Landscape" monitor for the one default monitor), so their setup rebuilds the
+/// monitors from the current infos every time instead of waiting for a refresh to call gcMonitors().
 @MainActor func rearrangeMonitorsForTests() {
     check(isUnitTest)
     rearrangeMonitors()
@@ -128,7 +128,6 @@ extension MonitorInfo {
     let before = monitorGeometry(Monitor.all.map(\.info))
     let after = monitorGeometry(infos)
     if pointToMonitor.count != infos.count || before != after {
-        workspaceMenuEngineLog.notice("Displays changed from \(before, privacy: .public) to \(after, privacy: .public)")
         rearrangeMonitors()
     }
 }

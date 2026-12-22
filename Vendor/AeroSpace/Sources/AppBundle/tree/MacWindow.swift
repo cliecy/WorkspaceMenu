@@ -137,12 +137,6 @@ final class MacWindow: Window {
 
     override func setAxFrame(_ topLeft: Point?, _ size: CGSize?) {
         guard !inNativeSpace else { return }
-        // WorkspaceMenu: don't keep writing a frame macOS keeps undoing (workspaceMenu/FrameRefusals.swift).
-        // Layout and commands write frames on the main thread; anything else is written as before.
-        if Thread.isMainThread {
-            let id = windowId
-            guard MainActor.assumeIsolated({ FrameRefusals.shared.shouldApply(id, topLeft, size) }) else { return }
-        }
         macApp.setAxFrame(windowId, topLeft, size)
     }
 

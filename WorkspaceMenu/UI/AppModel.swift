@@ -147,8 +147,6 @@ final class AppModel: ObservableObject {
     /// The app last focused on each workspace, by workspace name: the top icon in the Strip.
     @Published private(set) var recentApps: [String: Int32] = [:]
     @Published var fullscreenSpaces: [FullscreenSpace] = []
-    /// Apps whose windows the engine stopped moving because macOS kept moving them back.
-    @Published var refusedWindows: [String] = []
     @Published var revealUpdates = false
     @Published private(set) var exitingAllFullscreen = false
     func beginFullscreenExit(_ name: String) -> Int? {
@@ -1277,7 +1275,7 @@ final class AppModel: ObservableObject {
                              configChangedOutside: config.changedOutside, stageManagerWorkspace: stageManagerReason,
                              mouseSideButtons: mouseSideButtons, mouseButtonsActive: mouseButtonsActive,
                              fullscreenCount: presentedFullscreen.count, autoUpdates: updates.autoCheckUpdates,
-                             mouseBindings: activeMouseBindings, refusedWindows: refusedWindows)
+                             mouseBindings: activeMouseBindings)
     }
 
     /// The action behind a health row's fix. "Load changes" reloads the config, which also rereads the file.

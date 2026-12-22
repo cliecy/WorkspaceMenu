@@ -58,8 +58,6 @@ final class EngineSession {
     private(set) var mode: EngineMode = .companion
     private var lock: Int32 = -1
     var handlingMenuClick: @MainActor () -> Bool = { false }
-    /// Told the app names of windows the engine stopped moving because macOS kept moving them back.
-    var onRefusedWindows: (@MainActor ([String]) -> Void)?
     private var started = false
     private var observer: NSKeyValueObservation?
 
@@ -146,7 +144,6 @@ final class EngineSession {
             workspaceMenuWorkspaceShapeChanged = { [weak modes] workspace in
                 modes?.displayShapeChanged(workspace)
             }
-            workspaceMenuRefusedWindowsChanged = { [weak self] apps in self?.onRefusedWindows?(apps) }
             // Host shortcuts start after the engine registered its own bindings, and yield to them.
             HotkeyCenter.shared.reserved = {
                 workspaceMenuConfiguredShortcuts().map {

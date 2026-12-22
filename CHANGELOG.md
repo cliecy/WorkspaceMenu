@@ -6,9 +6,7 @@
 
 ### Unreleased
 
-- **Windows no longer shake after the displays change.** When one display took another's place, for example the built-in display after an external one at the same position, or a display changed resolution, WorkspaceMenu kept laying windows out for the old display. macOS pushed them back, and they jumped between the two positions many times a second while WorkspaceMenu used a lot of CPU. WorkspaceMenu now reads the new display, and if macOS still won't let a window take its place, it stops moving that window until the layout changes or you drag it.
-- **A window left out of place says so.** If macOS keeps moving a window back from where its layout puts it, WorkspaceMenu stops moving it and the panel shows a warning naming the app; drag the window or pick a layout to try again.
-- **Lighter while you work.** Each time windows are rearranged, WorkspaceMenu no longer asks macOS about every background process again, and release builds skip some debugging work, so it uses noticeably less CPU.
+- **Windows no longer shake after the displays change.** When one display took another's place, for example the built-in display after an external one at the same position, or a display changed resolution, WorkspaceMenu kept laying windows out for the old display. macOS pushed them back, and they jumped between the two positions many times a second while WorkspaceMenu used a lot of CPU. WorkspaceMenu now reads the new display. Windows also resize when the Dock moves to another display.
 
 ### v1.3.4
 
@@ -89,9 +87,7 @@
 
 ### 未发布
 
-- **显示器变化后窗口不再抖动。** 一块显示器取代另一块（例如外接屏拔掉后，同一位置换成内置屏）或分辨率变化时，WorkspaceMenu 仍按旧显示器排列窗口，macOS 又把窗口推回去，窗口在两个位置之间每秒来回跳很多次，WorkspaceMenu 也占用大量 CPU。现在 WorkspaceMenu 会读取新的显示器；如果 macOS 仍不让窗口放到该位置，就停止移动这个窗口，直到布局变化或你拖动它。
-- **窗口没放到位会告诉你。** 如果 macOS 一直把某个窗口从布局给它的位置推回去，WorkspaceMenu 会停止移动它，面板上会出现一条提示，写明是哪个应用；拖一下这个窗口或换个布局会再试一次。
-- **运行更轻快。** 每次重新排列窗口时，WorkspaceMenu 不再把后台进程逐个向 macOS 重新查询一遍，正式版本也省掉了一部分调试用的工作，占用的处理器明显减少。
+- **显示器变化后窗口不再抖动。** 一块显示器取代另一块（例如外接屏拔掉后，同一位置换成内置屏）或分辨率变化时，WorkspaceMenu 仍按旧显示器排列窗口，macOS 又把窗口推回去，窗口在两个位置之间每秒来回跳很多次，WorkspaceMenu 也占用大量 CPU。现在 WorkspaceMenu 会读取新的显示器。程序坞移到另一块显示器时，窗口也会随之调整大小。
 
 ### v1.3.4
 
