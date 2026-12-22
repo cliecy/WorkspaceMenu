@@ -43,6 +43,10 @@ class Gate(unittest.TestCase):
         self.assertEqual(pr_gate.check([f("LICENSE")], True, no_changelog=True)["verdict"], "blocked")
         self.assertEqual(pr_gate.check([f("README.md")], False, no_changelog=True)["verdict"], "changes")
 
+    def test_menu_bar_change_asks_for_screenshots(self):
+        reasons = pr_gate.check([f("WorkspaceMenu/UI/PanelView.swift")], False, no_changelog=True)["reasons"]
+        self.assertTrue(any("scripts/render-panel.sh" in r for r in reasons), reasons)
+
     def test_protected_files(self):
         for name in ["LICENSE", ".github/workflows/ci.yml", "scripts/sign-package.sh",
                      "Vendor/AeroSpace/legal/third-party-license/x.txt"]:

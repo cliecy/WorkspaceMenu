@@ -1,0 +1,221 @@
+import AppKit
+import SwiftUI
+
+// Renders the menu bar strip and panel to PNG files from mock workspaces, for PR screenshots.
+// scripts/render-panel.sh compiles this with the app's sources and `-D TESTING`, like the host tests.
+//
+// It never starts the app, the engine or the `aerospace` CLI: there is no MenuController and no status item,
+// the app may not activate, and every window stays off screen and is never ordered in. Settings go to a
+// throwaway UserDefaults suite that is removed afterwards.
+//
+// Usage: render-panel render <outdir>
+//        render-panel pair <before.png> <after.png> <out.png>
+//
+// Keep this file to APIs that older checkouts have too: `--base` compiles it against the base ref's sources.
+
+let arguments = CommandLine.arguments
+NSApplication.shared.setActivationPolicy(.prohibited)
+
+// MARK: - Mock workspaces
+
+struct MockApp {
+    let name: String
+    let bundleId: String
+    let path: String
+    let pid: Int32
+}
+
+let mockApps = [
+    MockApp(name: "Safari", bundleId: "com.apple.Safari", path: "/Applications/Safari.app", pid: 101),
+    MockApp(name: "Terminal", bundleId: "com.apple.Terminal", path: "/System/Applications/Utilities/Terminal.app", pid: 102),
+    MockApp(name: "Notes", bundleId: "com.apple.Notes", path: "/System/Applications/Notes.app", pid: 103),
+    MockApp(name: "Mail", bundleId: "com.apple.mail", path: "/System/Applications/Mail.app", pid: 104),
+    MockApp(name: "Music", bundleId: "com.apple.Music", path: "/System/Applications/Music.app", pid: 105),
+]
+
+func window(_ id: UInt64, _ app: Int, _ title: String) -> Workspace.WindowEntry {
+    let app = mockApps[app]
+    return Workspace.WindowEntry(id: id, app: app.name, pid: app.pid, bundleId: app.bundleId, title: title)
+}
+
+func workspace(_ name: String, screen: Int = 1, visible: Bool = false, focus: Bool = false,
+               display: String, _ windows: [Workspace.WindowEntry]) -> Workspace {
+    var space = Workspace(screen: screen, name: name, visible: visible, focus: focus, display: display)
+    space.windows = windows
+    space.apps = windows.map(\.app)
+    space.pids = windows.map(\.pid)
+    return space
+}
+
+let builtIn = "Built-in Retina Display", external = "Studio Display"
+
+let mockSpaces = [
+    workspace("1", visible: true, focus: true, display: builtIn,
+              [window(1, 0, "Apple"), window(2, 1, "zsh — 80×24"), window(3, 2, "Shopping list")]),
+    workspace("2", display: builtIn, [window(4, 3, "Inbox"), window(5, 0, "GitHub")]),
+    workspace("3", display: builtIn, [window(6, 4, "Music")]),
+    workspace("4", display: builtIn, []),
+    workspace("5", screen: 2, visible: true, display: external, [window(7, 1, "make test")]),
+]
+
+/// Fixed displays, so the overview never shows the machine's own monitors.
+let mockScreens = [
+    ScreenSnapshot(number: 1, index: 0, name: builtIn, frame: CGRect(x: 0, y: 0, width: 1512, height: 982), builtIn: true),
+    ScreenSnapshot(number: 2, index: 1, name: external, frame: CGRect(x: 1512, y: 0, width: 2560, height: 1440), builtIn: false),
+]
+
+/// Window behaviour settings (version 2): workspace 1 Auto-tile, 2 Arrange by layout (Rows), 3 Manual.
+let mockSettings = #"{"defaultMode":"automatic","defaultLayout":"main-left","version":2,"autoSnap":true,"dragSnap":true,"workspaces":{"1":{"mode":"automatic"},"2":{"mode":"on-demand","layout":"rows"},"3":{"mode":"native"}}}"#
+
+// MARK: - Scenarios
+
+struct Scenario {
+    let name: String
+    let dark: Bool
+    let unified: Bool
+    /// The workspace selected in the panel; nil shows the focused one.
+    let selected: String?
+}
+
+let scenarios: [Scenario] = [
+    Scenario(name: "autotile-light", dark: false, unified: false, selected: nil),
+    Scenario(name: "layout-light", dark: false, unified: false, selected: "2"),
+    Scenario(name: "manual-light", dark: false, unified: false, selected: "3"),
+    Scenario(name: "autotile-dark", dark: true, unified: false, selected: nil),
+    // The hidden unified window mode flag (workspaceMenu.unifiedMode); ignored by checkouts without it.
+    Scenario(name: "unified-autotile-light", dark: false, unified: true, selected: nil),
+    Scenario(name: "unified-layout-light", dark: false, unified: true, selected: "2"),
+]
+
+@MainActor
+func makeModel(_ scenario: Scenario, defaults: UserDefaults, folder: URL) -> AppModel {
+    defaults.set(Data(mockSettings.utf8), forKey: "workspaceMenu.windowModes")
+    defaults.set(scenario.unified, forKey: "workspaceMenu.unifiedMode")
+    defaults.set("en", forKey: "workspaceMenu.language")
+    defaults.set(2, forKey: "workspaceMenu.strip.icons")
+    let model = AppModel(config: ConfigService(), health: HealthModel(), feedback: FeedbackCenter(), defaults: defaults)
+    model.engine = .integrated
+    model.connection = .online
+    model.axTrusted = true
+    model.modes = WindowModeController(defaults: defaults, layoutsFile: folder.appendingPathComponent("layouts.json"))
+    for app in mockApps { model.icons[app.pid] = NSWorkspace.shared.icon(forFile: app.path) }
+    model.screens = { mockScreens }
+    model.spaces = mockSpaces
+    return model
+}
+
+func writePNG(_ rep: NSBitmapImageRep, _ url: URL) {
+    guard let data = rep.representation(using: .png, properties: [:]) else { fatalError("PNG encoding failed") }
+    do { try data.write(to: url) } catch { fatalError("cannot write \(url.path): \(error)") }
+    print("wrote \(url.path) \(rep.pixelsWide)x\(rep.pixelsHigh)")
+}
+
+/// SwiftUI's ImageRenderer leaves native controls (switches, scroll views) blank, so the panel is drawn by AppKit
+/// from a hosting view in a borderless window that is never ordered in.
+@MainActor
+func renderPanel(_ model: AppModel, _ scenario: Scenario, to url: URL) {
+    let state = PanelState()
+    state.selected = scenario.selected
+    let view = PanelView(model: model, state: state).background(Color(nsColor: .windowBackgroundColor))
+    let host = NSHostingView(rootView: view)
+    let appearance = NSAppearance(named: scenario.dark ? .darkAqua : .aqua)!
+    let panel = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 400, height: 900),
+                         styleMask: [.borderless], backing: .buffered, defer: true)
+    panel.appearance = appearance
+    panel.contentView = host
+    let size = host.fittingSize
+    panel.setContentSize(size)
+    host.frame = NSRect(origin: .zero, size: size)
+    host.layoutSubtreeIfNeeded()
+    // Let SwiftUI finish its first update passes (icons, async state) before drawing.
+    RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+    host.layoutSubtreeIfNeeded()
+    guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { fatalError("no bitmap for the panel") }
+    appearance.performAsCurrentDrawingAppearance { host.cacheDisplay(in: host.bounds, to: rep) }
+    writePNG(rep, url)
+}
+
+/// The strip is an image the app draws itself; put it on a menu-bar-coloured band at 2x.
+@MainActor
+func renderStrip(_ model: AppModel, _ scenario: Scenario, to url: URL) {
+    let appearance = NSAppearance(named: scenario.dark ? .darkAqua : .aqua)!
+    let strip = MenuBarStrip(content: MenuBarStrip.content(model), appearance: appearance, icons: model.icons)
+    let padding: CGFloat = 12
+    let size = NSSize(width: strip.width + padding * 2, height: MenuBarStrip.height + 8)
+    let scale: CGFloat = 2
+    guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * scale),
+                                     pixelsHigh: Int(size.height * scale), bitsPerSample: 8, samplesPerPixel: 4,
+                                     hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                                     bytesPerRow: 0, bitsPerPixel: 0) else { fatalError("no bitmap for the strip") }
+    rep.size = size
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+    (scenario.dark ? NSColor(white: 0.16, alpha: 1) : NSColor(white: 0.93, alpha: 1)).setFill()
+    NSRect(origin: .zero, size: size).fill()
+    strip.image.draw(in: NSRect(x: padding, y: 4, width: strip.width, height: MenuBarStrip.height))
+    NSGraphicsContext.restoreGraphicsState()
+    writePNG(rep, url)
+}
+
+@MainActor
+func render(into outDir: URL) {
+    try? FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+    for scenario in scenarios {
+        let suite = "WorkspaceMenu.render-panel.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else { fatalError("no defaults suite") }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let model = makeModel(scenario, defaults: defaults, folder: folder)
+        renderPanel(model, scenario, to: outDir.appendingPathComponent("panel-\(scenario.name).png"))
+        if scenario.selected == nil && !scenario.unified {
+            renderStrip(model, scenario, to: outDir.appendingPathComponent("strip-\(scenario.dark ? "dark" : "light").png"))
+        }
+    }
+}
+
+// MARK: - Before/after pairs
+
+func pair(_ beforePath: String, _ afterPath: String, _ outPath: String) {
+    let before = NSImage(contentsOfFile: beforePath)
+    let after = NSImage(contentsOfFile: afterPath)
+    guard before != nil || after != nil else { fatalError("neither \(beforePath) nor \(afterPath) exists") }
+    func pixels(_ image: NSImage?) -> NSSize {
+        guard let rep = image?.representations.first else { return NSSize(width: 360, height: 120) }
+        return NSSize(width: rep.pixelsWide, height: rep.pixelsHigh)
+    }
+    let left = pixels(before), right = pixels(after)
+    let gap: CGFloat = 40, top: CGFloat = 70
+    let size = NSSize(width: left.width + right.width + gap * 3, height: max(left.height, right.height) + top + gap)
+    guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width), pixelsHigh: Int(size.height),
+                                     bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                     colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { fatalError() }
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+    NSColor(white: 0.82, alpha: 1).setFill()
+    NSRect(origin: .zero, size: size).fill()
+    let label: [NSAttributedString.Key: Any] = [.font: NSFont.boldSystemFont(ofSize: 28), .foregroundColor: NSColor.black]
+    let missing: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 22), .foregroundColor: NSColor.darkGray]
+    for (index, (title, image, box)) in [("Before", before, left), ("After", after, right)].enumerated() {
+        let x = index == 0 ? gap : gap * 2 + left.width
+        (title as NSString).draw(at: NSPoint(x: x, y: size.height - top + 18), withAttributes: label)
+        let rect = NSRect(x: x, y: size.height - top - box.height, width: box.width, height: box.height)
+        if let image { image.draw(in: rect) } else { ("Not in this version" as NSString).draw(at: NSPoint(x: x, y: rect.midY), withAttributes: missing) }
+    }
+    NSGraphicsContext.restoreGraphicsState()
+    writePNG(rep, URL(fileURLWithPath: outPath))
+}
+
+// MARK: - Main
+
+switch arguments.dropFirst().first {
+case "render" where arguments.count == 3:
+    MainActor.assumeIsolated { render(into: URL(fileURLWithPath: arguments[2])) }
+case "pair" where arguments.count == 5:
+    pair(arguments[2], arguments[3], arguments[4])
+default:
+    FileHandle.standardError.write(Data("usage: render-panel render <outdir> | pair <before> <after> <out>\n".utf8))
+    exit(2)
+}
