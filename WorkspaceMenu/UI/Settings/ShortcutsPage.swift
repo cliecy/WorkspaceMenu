@@ -139,9 +139,9 @@ struct ShortcutsPage: View, SettingsPageInfo {
         }
     }
 
-    /// Whether an action has a shortcut, recorded here or from aerospace.toml, or is being recorded.
+    /// Whether an action has a shortcut, recorded here or from aerospace.toml.
     private func isBound(_ action: ModeAction) -> Bool {
-        model.hotkeys.shortcuts[action.key] != nil || model.recordingKey == action.key
+        model.hotkeys.shortcuts[action.key] != nil
             || !ConfigActionMap.rawKeys(for: action, in: model.config.config.bindings).isEmpty
     }
 
