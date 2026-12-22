@@ -173,16 +173,22 @@ extension WindowModeSettings {
 
     /// Changes every workspace, `names` (the ones that exist now) and every stored one, and how new ones start. The
     /// first of consecutive "all" actions takes the snapshot "Restore previous" puts back; one after a change to
-    /// a single workspace takes a new one.
+    /// a single workspace takes a new one. An action that changes nothing a workspace does keeps the earlier one.
     private mutating func changeAll(_ names: [String], keep: Bool? = nil, layout: String? = nil,
                                     _ change: (inout WindowModeSettings, String) -> Void) {
         let before = states
+        let earlier = restorePoint
         if restorePoint?.after != before { restorePoint = RestorePoint(before: before, after: before) }
         for name in Set(names).union(workspaces.keys).sorted() { change(&self, name) }
         if let keep { newWorkspaceKeepLayout = keep }
         if let layout { newWorkspaceLayout = layout }
         writeOlderVersionDefaults()
         let after = states
+        if earlier != nil, Self.behaves(before, like: after) {
+            restorePoint = earlier
+            restorePoint?.after = after
+            return
+        }
         restorePoint?.after = after
     }
 
@@ -199,20 +205,52 @@ extension WindowModeSettings {
         }
     }
 
-    /// Whether every workspace (`names` and the stored ones) and new workspaces keep their layout (true), none do
-    /// (false), or some do (nil).
+    /// The workspaces the "all" controls describe: the ones that exist now, or the stored ones when none is known.
+    private func shownWorkspaces(_ names: [String]) -> Set<String> {
+        names.isEmpty ? Set(workspaces.keys) : Set(names)
+    }
+
+    /// Whether every workspace keeps its layout (true), none does (false), or some do (nil). With no workspace
+    /// known, how new workspaces start.
     func keepLayoutEverywhere(_ names: [String]) -> Bool? {
-        let all = Set(Set(names).union(workspaces.keys).map { keepLayout(for: $0) } + [newWorkspaceKeepLayout ?? true])
+        let shown = shownWorkspaces(names)
+        if shown.isEmpty { return newWorkspaceKeepLayout ?? true }
+        let all = Set(shown.map { keepLayout(for: $0) })
         return all.count == 1 ? all.first : nil
     }
 
-    /// Whether every workspace and new workspaces use this layout.
+    /// Whether every workspace uses this layout.
     func usesLayoutEverywhere(_ id: String, _ names: [String]) -> Bool {
-        Set(names).union(workspaces.keys).allSatisfy { unifiedLayout(for: $0) == id } && newWorkspaceLayout == id
+        let shown = shownWorkspaces(names)
+        if shown.isEmpty { return newWorkspaceLayout == id }
+        return shown.allSatisfy { unifiedLayout(for: $0) == id }
     }
 
-    /// Whether "Restore previous" would change anything.
-    var canRestore: Bool { restorePoint.map { $0.before != states } ?? false }
+    /// What a workspace does: Keep layout, its layout and its direction. Stored values that change nothing, such
+    /// as an explicit value equal to how new workspaces start, don't count.
+    private struct Behaviour: Equatable {
+        var keep: Bool
+        var layout: String
+        var stacked: Bool?
+    }
+
+    private func behaviour(_ workspace: String) -> Behaviour {
+        Behaviour(keep: keepLayout(for: workspace), layout: unifiedLayout(for: workspace),
+                  stacked: workspaces[workspace]?.layoutStacked)
+    }
+
+    /// Whether two sets of states make every workspace, and new ones, behave the same.
+    static func behaves(_ a: WorkspaceStates, like b: WorkspaceStates) -> Bool {
+        var left = WindowModeSettings(), right = WindowModeSettings()
+        left.states = a
+        right.states = b
+        guard left.newWorkspaceKeepLayout == right.newWorkspaceKeepLayout,
+              left.newWorkspaceLayout == right.newWorkspaceLayout else { return false }
+        return Set(a.workspaces.keys).union(b.workspaces.keys).allSatisfy { left.behaviour($0) == right.behaviour($0) }
+    }
+
+    /// Whether "Restore previous" would change how any workspace behaves.
+    var canRestore: Bool { restorePoint.map { !Self.behaves($0.before, like: states) } ?? false }
 
     /// Puts every workspace back as it was before the last "all" action. False when there is nothing to restore.
     @discardableResult

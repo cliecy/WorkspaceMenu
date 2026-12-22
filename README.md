@@ -140,7 +140,7 @@ For scripts, `list-workspaces --monitor all --empty no` lists workspaces with li
 
 With **Built-in tiling**, every desktop workspace can snap windows and has one switch, **Keep layout** (saved by WorkspaceMenu, not in `aerospace.toml`). See [Layouts and Keep layout](docs/window-modes.md) for full details, CLI commands and how upgrades map the former three behaviours.
 
-Each workspace has only its own state: Keep layout on or off, and a layout. Change one workspace in the panel, the Inspector or with `⌃⌥M`; change all of them with **Keep all**, **Keep none** or **Use this layout** (in the panel or **Settings → Window behaviour**) or `⌃⌥⇧M`, and go back with **Restore previous**. **Settings → Window behaviour** also holds **Snap windows while dragging**, **Free tiling options** and spacing.
+Each workspace has only its own state: Keep layout on or off, and a layout. Change one workspace in the panel, the Inspector or with `⌃⌥M`; change all of them with **Keep all**, **Keep none** or **Use this layout** in the panel (the first two also in **Settings → Window behaviour**) or `⌃⌥⇧M`, and go back with **Restore previous**. **Settings → Window behaviour** also holds **Snap windows while dragging**, **Free tiling options** and spacing.
 
 | Keep layout | What happens |
 | --- | --- |

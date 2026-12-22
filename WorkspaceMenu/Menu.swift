@@ -947,6 +947,13 @@ final class MenuController: NSObject, NSApplicationDelegate {
         if engine.mode == .companion {
             // Only workspace and panel shortcuts register, and the config's own bindings keep priority.
             model.configureSeparateAppHotkeys()
+        } else {
+            // Shortcuts for all workspaces exist only with Keep layout; with the three behaviours back they
+            // would take the keys for an action that isn't available and isn't listed in Settings.
+            let modes = self.modes
+            model.hotkeys.isEnabled = { key in
+                MainActor.assumeIsolated { !ModeAction.isAllWorkspacesKey(key) || modes.unifiedActive }
+            }
         }
         // With built-in tiling the engine starts the center once it registered its bindings (EngineSession).
     }

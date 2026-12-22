@@ -683,6 +683,9 @@ enum ModeAction: Equatable, Sendable {
     }
 
     /// The unified mode's actions that change every workspace at once.
+    /// Whether a stored shortcut key belongs to an action for all workspaces.
+    static func isAllWorkspacesKey(_ key: String) -> Bool { key.hasPrefix("all.") }
+
     var changesAllWorkspaces: Bool {
         switch self {
         case .allKeepLayout, .allLayout, .restorePrevious: return true
@@ -1315,8 +1318,30 @@ final class WindowModeController {
         if pruned.defaultLayout != LayoutSpec.followScreen, !known.contains(pruned.defaultLayout) {
             pruned.defaultLayout = LayoutSpec.followScreen
         }
-        for name in pruned.workspaces.keys {
-            if let id = pruned.workspaces[name]?.layout, !known.contains(id) { pruned.update(name) { $0.layout = nil } }
+        // With one state per workspace there is no default to return to: a workspace whose layout is gone uses
+        // Follow screen, and so do new workspaces and the states "Restore previous" puts back.
+        let replacement: String? = pruned.isUnified ? LayoutSpec.followScreen : nil
+        func isDead(_ id: String?) -> Bool {
+            guard let id else { return false }
+            return id != LayoutSpec.followScreen && id != WindowModeSettings.freeLayout && !known.contains(id)
+        }
+        for name in pruned.workspaces.keys where isDead(pruned.workspaces[name]?.layout) {
+            pruned.update(name) { $0.layout = replacement }
+        }
+        if pruned.isUnified {
+            if isDead(pruned.newWorkspaceLayout) { pruned.newWorkspaceLayout = LayoutSpec.followScreen }
+            func prune(_ states: inout WorkspaceStates) {
+                for name in states.workspaces.keys where isDead(states.workspaces[name]?.layout) {
+                    states.workspaces[name]?.layout = LayoutSpec.followScreen
+                }
+                if isDead(states.newWorkspaceLayout) { states.newWorkspaceLayout = LayoutSpec.followScreen }
+            }
+            if var point = pruned.restorePoint {
+                prune(&point.before)
+                prune(&point.after)
+                pruned.restorePoint = point
+            }
+            pruned.writeOlderVersionDefaults()
         }
         if pruned != settings {
             settings = pruned

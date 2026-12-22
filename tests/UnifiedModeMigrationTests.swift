@@ -32,6 +32,7 @@ func testUnifiedModeMigration() async {
     testMigrationTable()
     testMigrationFromAnEarlierVersion3()
     testAllActions()
+    testDeletedLayoutFallsBackToFollowScreen()
     testMigrationIsIdempotent()
     testVersion2KeysAreWrittenBack()
     testLenientVersion3Decoding()
@@ -159,6 +160,65 @@ private func testAllActions() {
     settings.setLayoutForAll(WindowModeSettings.freeLayout, names: names)
     checkUnified(settings.unifiedLayout(for: "1") == WindowModeSettings.freeLayout && settings.defaultLayout == "rows"
                  && settings.defaultFreeTiling == true, "Free tiling for all keeps the older-version layout")
+
+    // ⌃⌥⇧M and the links look at the workspaces only, not at how new ones start.
+    var fresh = decodeSettings(#"{"version":2}"#)
+    fresh.newWorkspaceKeepLayout = true
+    fresh.newWorkspaceLayout = LayoutSpec.followScreen
+    for name in names { fresh.setKeepLayout(false, for: name) }
+    checkUnified(fresh.keepLayoutEverywhere(names) == false, "Every workspace off by hand counts as none, so ⌃⌥⇧M turns all on")
+    checkUnified(fresh.keepLayoutEverywhere([]) == false, "With no workspace listed, the stored ones")
+    var empty = decodeSettings(#"{"version":2}"#)
+    empty.newWorkspaceKeepLayout = true
+    checkUnified(empty.keepLayoutEverywhere([]) == true, "With no workspace known at all, how new ones start")
+
+    // Restore is offered only when it would change how a workspace behaves.
+    var setup = decodeSettings(#"{"version":2}"#)
+    setup.newWorkspaceKeepLayout = true
+    setup.newWorkspaceLayout = LayoutSpec.followScreen
+    setup.setKeepLayoutForAll(false, names: names)
+    setup.setKeepLayoutForAll(true, names: names)
+    checkUnified(!setup.canRestore, "Setup's switch off and on again leaves nothing to restore")
+
+    // An "all" action that changes nothing keeps the earlier restore point.
+    var keepPoint = decodeSettings(#"{"version":2}"#)
+    keepPoint.newWorkspaceKeepLayout = true
+    keepPoint.newWorkspaceLayout = LayoutSpec.followScreen
+    let start = keepPoint.states
+    keepPoint.setKeepLayoutForAll(false, names: names)
+    keepPoint.setKeepLayout(true, for: "1")
+    keepPoint.setKeepLayout(false, for: "1")
+    keepPoint.setKeepLayoutForAll(false, names: names)
+    checkUnified(keepPoint.restorePoint?.before == start && keepPoint.canRestore,
+                 "A no-op \"all\" action keeps the earlier snapshot")
+}
+
+/// A layout that disappears is replaced by Follow screen, also for new workspaces and in the restore point.
+@MainActor
+private func testDeletedLayoutFallsBackToFollowScreen() {
+    withDefaults { defaults in
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Unified prune \(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var settings = decodeSettings(#"{"version":2}"#)
+        settings.newWorkspaceKeepLayout = true
+        settings.newWorkspaceLayout = WindowModeSettings.freeLayout
+        settings.setUnifiedLayout("rows", for: "2")
+        settings.setLayoutForAll("gone", names: ["1"])
+        settings.setUnifiedLayout("rows", for: "2")
+        settings.setUnifiedLayout(LayoutSpec.followScreen, for: "3")
+        settings.save(defaults)
+        let modes = WindowModeController(defaults: defaults, layoutsFile: folder.appendingPathComponent("layouts.json"))
+        modes.pruneLayouts()
+        let pruned = modes.settings
+        checkUnified(pruned.unifiedLayout(for: "1") == LayoutSpec.followScreen, "A workspace's deleted layout becomes Follow screen")
+        checkUnified(pruned.unifiedLayout(for: "2") == "rows" && pruned.unifiedLayout(for: "3") == LayoutSpec.followScreen,
+                     "Existing layouts and Follow screen stay")
+        checkUnified(pruned.newWorkspaceLayout == LayoutSpec.followScreen && pruned.defaultLayout == LayoutSpec.followScreen,
+                     "New workspaces, and older versions, use Follow screen")
+        checkUnified(pruned.restorePoint?.after.workspaces["1"]?.layout == LayoutSpec.followScreen
+                     && pruned.restorePoint?.after.newWorkspaceLayout == LayoutSpec.followScreen,
+                     "The restore point loses the deleted layout too")
+    }
 }
 
 private func testMigrationIsIdempotent() {

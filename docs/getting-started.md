@@ -106,7 +106,7 @@ Every workspace has one switch, **Keep layout**, and one list of layouts.
 2. **Keep layout on** tiles the workspace and keeps the layout's shape: new windows take their slot without jumping (in *Main and stack* they join the end of the stack), the others fill the gap when one closes, resizing a window moves its neighbours and your proportions are kept, dragging a window onto another swaps them, and apps that move their own window are pulled back.
 3. **Keep layout off** leaves windows where you put them. Pick a layout to arrange them once, and click **↶ Undo last arrangement** (or press **`⌘Z`** / **`⌃⌥Z`**) to step back through up to 20 previous frames. New windows are not snapped automatically; turn Keep layout on for that.
 
-Turn Keep layout on or off from the panel, the Inspector or `⌃⌥M`. Change every workspace at once with **Keep all**, **Keep none**, **Use this layout** or `⌃⌥⇧M`. **Settings → Window behaviour** holds the same controls, **Snap windows while dragging**, **Free tiling options** and spacing. See [Layouts and Keep layout](window-modes.md) for how upgrades map the former Manual, Arrange by layout and Auto-tile.
+Turn Keep layout on or off from the panel, the Inspector or `⌃⌥M`. Change every workspace at once with **Keep all**, **Keep none**, **Use this layout** or `⌃⌥⇧M`. **Settings → Window behaviour** holds **Keep all**, **Keep none** and **Restore previous**, **Snap windows while dragging**, **Free tiling options** and spacing. See [Layouts and Keep layout](window-modes.md) for how upgrades map the former Manual, Arrange by layout and Auto-tile.
 
 ### One workspace or all of them
 
