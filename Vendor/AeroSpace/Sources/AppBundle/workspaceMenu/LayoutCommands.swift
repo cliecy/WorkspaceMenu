@@ -135,6 +135,11 @@ extension Workspace {
     workspaceWindowSetsSeeded = true
 }
 
+/// A native tab took over another one's place: the workspace still holds the same window.
+@MainActor func replaceInWindowSet(_ old: OpaqueWindowId, by new: OpaqueWindowId, _ name: String) {
+    if workspaceWindowSets[name]?.remove(old) != nil { workspaceWindowSets[name]?.insert(new) }
+}
+
 @MainActor func resetWorkspaceWindowSetsForTests() {
     workspaceWindowSets = [:]
     workspaceWindowSetsSeeded = false

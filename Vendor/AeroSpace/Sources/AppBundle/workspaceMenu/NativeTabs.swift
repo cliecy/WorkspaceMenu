@@ -1,0 +1,530 @@
+import AppKit
+import Common
+
+// WorkspaceMenu extension: a native macOS tab group counts as one window.
+//
+// Every native tab is a window with its own id. macOS shows the selected one and takes the others off every Space,
+// but keeps them alive, so the engine keeps a place for each tab it once saw selected and that place stays empty.
+//
+// Each layout pass asks the window server which windows are on any Space (one call). From that:
+//   - A tab switch or a closed tab: one window left and another of the same app appeared with the same frame. The
+//     new one takes over the old one's place, size, slot, floating state and workspace. Nothing else moves.
+//   - A window on no Space whose frame is that of a shown window of the same app (or that was seen in its tab group)
+//     is a background tab. After `settle` it takes no space. It is only marked, not moved, so a window marked by
+//     mistake is back in its place at the first pass that sees it on a Space again.
+//   - A new window that appears exactly on top of a shown one of the same app may be a tab whose old tab has not
+//     left yet. It is held back for `settle`, so the layout stays as it is instead of drawing an extra column.
+// Windows on another Space or in native fullscreen are on a Space, so they never count as background tabs.
+// Nothing happens when the query fails, or when the config turns on upstream's `experimental-native-tabs`.
+
+/// What the window server knows. Window ids are CGWindowIDs, which are also the engine's ids while
+/// `experimental-native-tabs` is off.
+struct NativeTabsServer {
+    /// Every window on any Space, or nil when the query failed.
+    var shown: @MainActor () -> Set<UInt64>?
+    /// Frames in the engine's top-left coordinates. Also for windows on no Space.
+    var frames: @MainActor (Set<OpaqueWindowId>) -> [OpaqueWindowId: CGRect]
+    var now: @MainActor () -> TimeInterval
+
+    static let live = NativeTabsServer(
+        shown: {
+            NSWindow.windowNumbers(options: [.allApplications, .allSpaces]).map { Set($0.map(\.uint64Value)) }
+        },
+        frames: { ids in
+            var values: [UnsafeRawPointer?] = unsafe ids.map { unsafe UnsafeRawPointer(bitPattern: UInt($0.rawId)) }
+            guard let array = values.withUnsafeMutableBufferPointer({ unsafe CFArrayCreate(nil, $0.baseAddress, $0.count, nil) }),
+                  let rows = CGWindowListCreateDescriptionFromArray(array) as? [[String: Any]] else { return [:] }
+            var result: [OpaqueWindowId: CGRect] = [:]
+            for row in rows {
+                guard let id = (row[kCGWindowNumber as String] as? NSNumber)?.uint64Value,
+                      let bounds = row[kCGWindowBounds as String] as? NSDictionary,
+                      let rect = CGRect(dictionaryRepresentation: bounds) else { continue }
+                result[OpaqueWindowId(id)] = rect
+            }
+            return result
+        },
+        now: { ProcessInfo.processInfo.systemUptime },
+    )
+}
+
+@MainActor var nativeTabsServerForTests: NativeTabsServer? = nil
+
+@MainActor
+final class NativeTabs {
+    static let shared = NativeTabs()
+
+    /// How long a window must look like a background tab, or sit exactly on top of another, before that counts.
+    static let settle: TimeInterval = 0.25
+    /// How long the place of a closed tab waits for the next one. A tab that still exists waits as long as it takes:
+    /// the engine registers no new window while the mouse button is down, as when clicking a tab slowly.
+    static let closedWait: TimeInterval = 1
+    /// A window marked by mistake gets the exact sizes around it back when it returns within this time.
+    static let restoreWindow: TimeInterval = 10
+
+    private struct Mark { let since: TimeInterval; let before: TreeSnapshot? }
+
+    /// Tabs known to belong together: the same number, the same tab group.
+    private var groups: [OpaqueWindowId: Int] = [:]
+    private var nextGroup = 0
+    /// Background tabs of tiled and floating windows. They take no space.
+    private var background: [OpaqueWindowId: Mark] = [:]
+    /// Background tabs of native fullscreen windows. Only left out of lists of fullscreen windows.
+    private var fullscreenBackground: Set<OpaqueWindowId> = []
+    /// New windows on top of another window of their app, held back since.
+    private var held: [OpaqueWindowId: TimeInterval] = [:]
+    /// Windows that look like background tabs, since when.
+    private var suspected: [OpaqueWindowId: TimeInterval] = [:]
+    /// Windows that were shown and no longer are, since when.
+    private var left: [OpaqueWindowId: TimeInterval] = [:]
+    private var known: Set<OpaqueWindowId> = []
+    private var shownBefore: Set<OpaqueWindowId> = []
+    private var observing = false
+    /// Every workspace before this refresh changed it, and the one a closed window was on.
+    private var snapshots: [String: TreeSnapshot] = [:]
+    private var closed: [OpaqueWindowId: TreeSnapshot] = [:]
+    private var recheck: Task<Void, Never>?
+
+    func reset() {
+        recheck?.cancel()
+        recheck = nil
+        groups = [:]
+        stopObserving()
+    }
+
+    private func stopObserving() {
+        // As without this file: every window counts.
+        for id in Set(background.keys).union(held.keys) {
+            guard let window = Window.get(byId: id) else { continue }
+            window.lifeStatus = .alive
+            window.nodeWorkspace?.normalizeContainers()
+        }
+        background = [:]
+        fullscreenBackground = []
+        held = [:]
+        suspected = [:]
+        left = [:]
+        known = []
+        shownBefore = []
+        snapshots = [:]
+        closed = [:]
+        observing = false
+    }
+
+    // MARK: Questions
+
+    /// Takes no space in the layout for now.
+    func isLeftOut(_ id: OpaqueWindowId) -> Bool { background[id] != nil || held[id] != nil }
+
+    func isBackgroundTab(_ id: OpaqueWindowId) -> Bool { background[id] != nil || fullscreenBackground.contains(id) }
+
+    /// The tab to act on for a window id recorded earlier: the one showing now, when the recorded one is in the
+    /// background or closed.
+    func showing(_ id: OpaqueWindowId) -> OpaqueWindowId {
+        if shownBefore.contains(id) { return id }
+        return shownMember(of: id) ?? id
+    }
+
+    private func shownMember(of id: OpaqueWindowId) -> OpaqueWindowId? {
+        guard let group = groups[id] else { return nil }
+        return shownBefore.first { $0 != id && groups[$0] == group }
+    }
+
+    // MARK: Hooks
+
+    private var server: NativeTabsServer? {
+        if experimentalNativeTabs { return nil } // Upstream's own support is on
+        return nativeTabsServerForTests ?? (isUnitTest ? nil : .live)
+    }
+
+    /// Start of every model refresh, before commands run: `refresh()` made every window alive again. No query.
+    func beforeModelChanges() {
+        guard observing else { return }
+        applyStatuses()
+        noteClosedWindows()
+        snapshots = [:]
+        for workspace in Workspace.all { snapshots[workspace.name] = TreeSnapshot(workspace) }
+    }
+
+    /// Start of every layout pass, before any frame.
+    func beforeLayout() async throws {
+        guard let server, let shownNow = server.shown(), !shownNow.isEmpty else { stopObserving(); return }
+        // Only suspects that waited long enough are asked, once, whether they are minimized or entering fullscreen.
+        var notTabs: Set<OpaqueWindowId> = []
+        for window in managedWindows() where !shownNow.contains(window.windowId.rawId) && !window.inNativeSpace {
+            guard let since = suspected[window.windowId], server.now() - since >= Self.settle else { continue }
+            if try await window.getMacosWindowNativeState(.cancellable) != .normal { notTabs.insert(window.windowId) }
+        }
+        update(server, shownNow, notTabs) // No suspension point: the tree cannot change halfway
+    }
+
+    // MARK: Update
+
+    private func managedWindows() -> [Window] {
+        Workspace.all.flatMap(\.allLeafWindowsRecursive).filter {
+            ($0.parent is TilingContainer || $0.parent is FloatingWindowsContainer || $0.inNativeSpace) &&
+                ($0.app as? MacApp)?.nsApp.isHidden != true
+        }
+    }
+
+    private func update(_ server: NativeTabsServer, _ shownNow: Set<UInt64>, _ notTabs: Set<OpaqueWindowId>) {
+        let now = server.now()
+        let windows = Dictionary(managedWindows().map { ($0.windowId, $0) }, uniquingKeysWith: { first, _ in first })
+        let shown = Set(windows.keys.filter { shownNow.contains($0.rawId) })
+        noteClosedWindows()
+        fullscreenBackground = fullscreenBackground.filter { windows[$0]?.inNativeSpace == true }
+
+        // Everything counts as alive while the tree changes. The marks are applied at the end.
+        for id in Set(background.keys).union(held.keys) { windows[id]?.lifeStatus = .alive }
+        for workspace in Set(Set(background.keys).union(held.keys).compactMap { windows[$0]?.nodeWorkspace }) {
+            workspace.normalizeContainers()
+        }
+
+        for id in shown { left[id] = nil }
+        if observing {
+            for id in shownBefore.subtracting(shown) where windows[id] != nil || closed[id] != nil { left[id] = now }
+        }
+        left = left.filter { windows[$0.key] != nil || closed[$0.key] != nil && now - $0.value <= Self.closedWait }
+        closed = closed.filter { left[$0.key] != nil }
+
+        let appeared = observing ? shown.subtracting(shownBefore) : []
+        let unshown = Set(windows.keys).subtracting(shown)
+        let unsettled = unshown.filter { background[$0] == nil && !fullscreenBackground.contains($0) }
+        let arriving = appeared.union(held.keys).intersection(shown)
+        var frames: [OpaqueWindowId: CGRect] = [:]
+        if !arriving.isEmpty || !unsettled.isEmpty {
+            let pids = Set(arriving.union(unsettled).compactMap { windows[$0]?.app.pid })
+            frames = server.frames(Set(windows.values.filter { pids.contains($0.app.pid) }.map(\.windowId)).union(left.keys))
+        }
+
+        shownBefore = shown // `shownMember` answers for this pass from here on
+
+        // 1. A tab took another one's place.
+        var paired: Set<OpaqueWindowId> = []
+        for id in arriving.sorted(by: { $0.rawId < $1.rawId }) {
+            guard let window = windows[id], let old = leftTab(for: window, windows, frames) else { continue }
+            if let oldWindow = windows[old] {
+                takePlace(of: oldWindow, by: window)
+                if window.inNativeSpace { fullscreenBackground.insert(old) } else { background[old] = Mark(since: now, before: nil) }
+            } else if let snapshot = closed[old] {
+                takePlace(ofClosed: old, snapshot, by: window)
+            }
+            join(id, to: old)
+            left[old] = nil
+            closed[old] = nil
+            suspected[old] = nil
+            held[id] = nil
+            background[id] = nil
+            fullscreenBackground.remove(id)
+            paired.insert(id)
+        }
+
+        // 2. Other windows that appeared: hold one that may be a tab, bring back one that was marked.
+        for id in arriving.subtracting(paired).sorted(by: { $0.rawId < $1.rawId }) {
+            guard let window = windows[id] else { continue }
+            let mark = background[id]
+            let knownTab = mark != nil && groups[id] != nil && mark?.before == nil
+            let onTop = !window.inNativeSpace && (!known.contains(id) || held[id] != nil || knownTab) &&
+                shown.contains { other in
+                    other != id && !appeared.contains(other) && held[other] == nil &&
+                        windows[other]?.app.pid == window.app.pid && sameFrame(frames[id], frames[other])
+                }
+            if onTop, now - (held[id] ?? now) < Self.settle {
+                held[id] = held[id] ?? now
+                continue
+            }
+            held[id] = nil
+            background[id] = nil
+            groups[id] = nil // On its own now: dragged out, or never a tab
+            if let mark, let before = mark.before, now - mark.since <= Self.restoreWindow { _ = before.restore() }
+        }
+
+        // 3. Windows on no Space that belong to a shown window.
+        for id in unsettled {
+            guard let window = windows[id], !notTabs.contains(id), let owner = owner(of: window, windows, frames) else { suspected[id] = nil; continue }
+            let since = suspected[id] ?? now
+            // A tab already seen in this group (its window left fullscreen or was restored) needs no second look.
+            guard now - since >= Self.settle || groups[id] != nil && groups[id] == groups[owner] else { suspected[id] = since; continue }
+            suspected[id] = nil
+            left[id] = nil
+            join(id, to: owner)
+            if window.inNativeSpace {
+                fullscreenBackground.insert(id)
+            } else {
+                background[id] = Mark(since: now, before: window.nodeWorkspace.flatMap { snapshots[$0.name] })
+            }
+        }
+
+        // Forget what no longer applies.
+        background = background.filter { unshown.contains($0.key) && windows[$0.key]?.inNativeSpace == false }
+        fullscreenBackground = fullscreenBackground.filter { unshown.contains($0) && windows[$0]?.inNativeSpace == true }
+        held = held.filter { shown.contains($0.key) }
+        suspected = suspected.filter { unshown.contains($0.key) }
+        let liveGroups = Set(windows.keys.compactMap { groups[$0] })
+        groups = groups.filter { liveGroups.contains($0.value) }
+
+        for id in background.keys { if let window = windows[id] { followGroup(window, windows) } }
+        known = Set(windows.keys)
+        observing = true
+        applyStatuses()
+        publishNativeSpaceChanges()
+        if !held.isEmpty || !suspected.isEmpty { scheduleRecheck() }
+    }
+
+    private func applyStatuses() {
+        var changed: Set<Workspace> = []
+        for id in Set(background.keys).union(held.keys) {
+            guard let window = Window.get(byId: id), !window.inNativeSpace else { continue }
+            window.lifeStatus = .invisible
+            if let workspace = window.nodeWorkspace { changed.insert(workspace) }
+        }
+        for workspace in changed { workspace.normalizeContainers() }
+    }
+
+    /// Windows that were in the tree at the last snapshot and are gone from the engine: closed.
+    private func noteClosedWindows() {
+        for snapshot in snapshots.values {
+            for id in snapshot.allIds where closed[id] == nil && Window.get(byId: id) == nil { closed[id] = snapshot }
+        }
+    }
+
+    private func scheduleRecheck() {
+        if isUnitTest { return }
+        recheck?.cancel()
+        recheck = Task { @MainActor in
+            do { try await Task.sleep(for: .milliseconds(Int(Self.settle * 1000) + 30)) } catch { return }
+            guard TrayMenuModel.shared.isEnabled else { return }
+            scheduleCancellableCompleteRefreshSession(.globalObserver("nativeTabs"))
+        }
+    }
+
+    // MARK: Matching
+
+    /// Rounded frames, and the few points a window's opening animation is off.
+    private func sameFrame(_ a: CGRect?, _ b: CGRect?, slack: CGFloat = 8) -> Bool {
+        guard let a, let b else { return false }
+        return abs(a.minX - b.minX) <= 8 && abs(a.minY - b.minY) <= 8 &&
+            abs(a.width - b.width) <= slack && abs(a.height - b.height) <= slack
+    }
+
+    /// The tab `window` replaced: one of the same app that just left, at the same frame. nil when unclear.
+    private func leftTab(for window: Window, _ windows: [OpaqueWindowId: Window], _ frames: [OpaqueWindowId: CGRect]) -> OpaqueWindowId? {
+        let matches = left.keys.filter { id in
+            guard id != window.windowId else { return false }
+            if let old = windows[id] {
+                return old.app.pid == window.app.pid && old.inNativeSpace == window.inNativeSpace && sameFrame(frames[id], frames[window.windowId])
+            }
+            guard let place = closed[id]?.places[id], place.pid == window.app.pid, place.fullscreen == window.inNativeSpace else { return false }
+            if let frame = frames[id] { return sameFrame(frame, frames[window.windowId]) }
+            // The window server forgot it. Its tile is close: apps with character cells are a little smaller.
+            return sameFrame(place.tile, frames[window.windowId], slack: 48)
+        }
+        if let only = matches.singleOrNil() { return only }
+        let group = groups[window.windowId]
+        return group == nil ? nil : matches.filter { groups[$0] == group }.singleOrNil()
+    }
+
+    /// The shown window whose background tab `window` is.
+    private func owner(of window: Window, _ windows: [OpaqueWindowId: Window], _ frames: [OpaqueWindowId: CGRect]) -> OpaqueWindowId? {
+        if let member = shownMember(of: window.windowId), windows[member]?.inNativeSpace == window.inNativeSpace { return member }
+        return shownBefore.sorted { $0.rawId < $1.rawId }.first { id in
+            guard let other = windows[id], other.app.pid == window.app.pid, other.inNativeSpace == window.inNativeSpace else { return false }
+            return sameFrame(frames[id], frames[window.windowId])
+        }
+    }
+
+    /// Puts a tab in another one's group, leaving the group it was in (it may have been dragged over).
+    private func join(_ id: OpaqueWindowId, to other: OpaqueWindowId) {
+        if groups[other] == nil {
+            nextGroup += 1
+            groups[other] = nextGroup
+        }
+        groups[id] = groups[other]
+    }
+
+    // MARK: Moving a place from tab to tab
+
+    private func takePlace(of old: Window, by new: Window) {
+        guard let parent = old.parent, let workspace = old.nodeWorkspace else { return }
+        let focused = globalFocus.windowOrNil
+        // The new tab is as recent as the more recent of the two.
+        var recency = workspace.windowsByRecency.filter { $0 != old && $0 != new }
+        recency.insert(new, at: workspace.windowsByRecency.firstIndex { $0 == old || $0 == new } ?? 0)
+        let previous = new.nodeWorkspace
+        let weight = (parent as? TilingContainer).map { old.getWeight($0.orientation) } ?? WEIGHT_AUTO
+        new.unbindFromParent()
+        new.bind(to: parent, adaptiveWeight: weight, index: old.ownIndex(in: .all) ?? INDEX_BIND_LAST)
+        new.lastFloatingSize = old.lastFloatingSize
+        new.isFullscreen = old.isFullscreen
+        new.noOuterGapsInFullscreen = old.noOuterGapsInFullscreen
+        new.layoutReason = old.layoutReason
+        old.isFullscreen = false
+        replaceInState(old.windowId, by: new.windowId, workspace.name)
+        for window in recency.reversed() where window.nodeWorkspace === workspace { window.markAsMostRecentChild() }
+        previous?.normalizeContainers() // The container the new tab left may be empty
+        refocus(focused, old.windowId, new)
+        resetClosedWindowsCache() // A frozen world would bring the old tab back into the layout
+    }
+
+    private func takePlace(ofClosed old: OpaqueWindowId, _ snapshot: TreeSnapshot, by new: Window) {
+        guard let workspace = Workspace.all.first(where: { $0.name == snapshot.workspace }), let place = snapshot.places[old] else { return }
+        let focused = globalFocus.windowOrNil
+        let previous = new.nodeWorkspace
+        replaceInState(old, by: new.windowId, workspace.name, order: snapshot.slotOrder)
+        if place.fullscreen {
+            if new.nodeWorkspace !== workspace { new.bind(to: workspace.macOsNativeFullscreenWindowsContainer, adaptiveWeight: WEIGHT_DOESNT_MATTER, index: INDEX_BIND_LAST) }
+        } else if place.floating {
+            if new.nodeWorkspace !== workspace || !new.isFloating { new.bindAsFloatingWindow(to: workspace) }
+            new.lastFloatingSize = place.floatingSize ?? new.lastFloatingSize
+        } else {
+            if new.nodeWorkspace !== workspace || !(new.parent is TilingContainer) {
+                new.bind(to: workspace.rootTilingContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
+            }
+            new.isFullscreen = place.enlarged
+            if !snapshot.restore(replacing: old, by: new.windowId),
+               let before = snapshot.tiledIds.prefix(while: { $0 != old }).reversed()
+                   .compactMap({ id in workspace.rootTilingContainer.allLeafWindowsRecursive.first { $0.windowId == id && $0 != new } }).first,
+               let parent = before.parent as? TilingContainer
+            {
+                // Other windows changed too. Go behind the window that was in front of the closed tab.
+                new.unbindFromParent()
+                new.bind(to: parent, adaptiveWeight: WEIGHT_AUTO, index: (before.ownIndex(in: .all) ?? 0) + 1)
+            }
+        }
+        previous?.normalizeContainers()
+        refocus(focused, old, new)
+        resetClosedWindowsCache()
+    }
+
+    private func refocus(_ focused: Window?, _ old: OpaqueWindowId, _ new: Window) {
+        if let focused, focused == new || focused.windowId == old { _ = new.focusWindow() }
+    }
+
+    private func replaceInState(_ old: OpaqueWindowId, by new: OpaqueWindowId, _ workspace: String, order: [OpaqueWindowId]? = nil) {
+        replaceSlot(old, by: new, workspace, order: order)
+        replaceWindowFlags(old, by: new, workspace)
+        replaceInWindowSet(old, by: new, workspace)
+    }
+
+    /// A background tab stays with its group, so it never keeps an empty workspace alive.
+    private func followGroup(_ window: Window, _ windows: [OpaqueWindowId: Window]) {
+        guard let member = shownMember(of: window.windowId).flatMap({ windows[$0] }), !member.inNativeSpace,
+              let workspace = member.nodeWorkspace,
+              workspace !== window.nodeWorkspace || member.isFloating != window.isFloating else { return }
+        let recency = workspace.windowsByRecency
+        let parent: NonLeafTreeNodeObject = member.isFloating ? workspace.floatingWindowsContainer : workspace.rootTilingContainer
+        window.bind(to: parent, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
+        for other in recency.reversed() where other != window { other.markAsMostRecentChild() }
+    }
+}
+
+/// One workspace's windows and tiling tree at a moment, to put a place and the sizes around it back.
+@MainActor
+struct TreeSnapshot {
+    struct Place {
+        let pid: Int32
+        let floating: Bool
+        let fullscreen: Bool
+        let enlarged: Bool
+        let floatingSize: CGSize?
+        let tile: CGRect?
+    }
+
+    private indirect enum Node {
+        case window(OpaqueWindowId, weight: CGFloat)
+        case container(Layout, Orientation, weight: CGFloat, [Node])
+
+        var ids: [OpaqueWindowId] {
+            switch self {
+                case .window(let id, _): [id]
+                case .container(_, _, _, let children): children.flatMap(\.ids)
+            }
+        }
+
+        /// Without `new`, and with `old` renamed to `new`.
+        func replacing(_ old: OpaqueWindowId, by new: OpaqueWindowId) -> Node? {
+            switch self {
+                case .window(new, _): nil
+                case .window(old, let weight): .window(new, weight: weight)
+                case .window: self
+                case .container(let layout, let orientation, let weight, let children):
+                    .container(layout, orientation, weight: weight, children.compactMap { $0.replacing(old, by: new) })
+            }
+        }
+    }
+
+    let workspace: String
+    let places: [OpaqueWindowId: Place]
+    let slotOrder: [OpaqueWindowId]?
+    private let root: Node
+    private let live: Set<OpaqueWindowId>
+
+    init(_ workspace: Workspace) {
+        self.workspace = workspace.name
+        let windows = workspace.allLeafWindowsRecursive
+        places = Dictionary(windows.map { window in
+            (window.windowId, Place(pid: window.app.pid, floating: window.isFloating, fullscreen: window.inNativeSpace,
+                                    enlarged: window.isFullscreen, floatingSize: window.lastFloatingSize,
+                                    tile: window.lastAppliedLayoutPhysicalRect?.cgRect))
+        }, uniquingKeysWith: { first, _ in first })
+        slotOrder = slotOrders[workspace.name]
+        root = Self.node(workspace.rootTilingContainer, weight: 1)
+        live = Self.liveTiled(workspace)
+    }
+
+    var allIds: [OpaqueWindowId] { Array(places.keys) }
+    var tiledIds: [OpaqueWindowId] { root.ids }
+
+    private static func liveTiled(_ workspace: Workspace) -> Set<OpaqueWindowId> {
+        Set(workspace.rootTilingContainer.allLeafWindowsRecursive
+            .filter { $0.lifeStatus.isInhabited && !NativeTabs.shared.isLeftOut($0.windowId) }.map(\.windowId))
+    }
+
+    private static func node(_ container: TilingContainer, weight: CGFloat) -> Node {
+        .container(container.layout, container.orientation, weight: weight, container.children.compactMap { child in
+            let weight = child.getWeight(container.orientation)
+            if let window = child as? Window { return .window(window.windowId, weight: weight) }
+            return (child as? TilingContainer).map { node($0, weight: weight) }
+        })
+    }
+
+    /// Rebuilds the tree as it was, when the workspace tiles the same windows again and keeps the same kind of layout.
+    func restore(replacing old: OpaqueWindowId? = nil, by new: OpaqueWindowId? = nil) -> Bool {
+        guard let workspace = Workspace.all.first(where: { $0.name == self.workspace }), !workspace.floatsByMode else { return false }
+        var target = root
+        var expected = live
+        if let old, let new {
+            guard let replaced = root.replacing(old, by: new) else { return false }
+            target = replaced
+            expected.remove(old)
+            expected.insert(new)
+        }
+        let container = workspace.rootTilingContainer
+        guard Self.liveTiled(workspace) == expected, case .container(let layout, let orientation, _, let children) = target else { return false }
+        let recency = workspace.windowsByRecency
+        let windows = Dictionary(container.allLeafWindowsRecursive.map { ($0.windowId, $0) }, uniquingKeysWith: { first, _ in first })
+        for window in windows.values { window.unbindFromParent() }
+        for child in container.children { child.unbindFromParent() }
+        let auto = container.autoRootOrientation
+        container.layout = layout
+        container.changeOrientation(orientation)
+        container.autoRootOrientation = auto
+        Self.build(children, in: container, windows)
+        for window in windows.values where window.parent == nil {
+            window.bind(to: container, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
+        }
+        for window in recency.reversed() { window.markAsMostRecentChild() }
+        noteConformed(self.workspace, expected)
+        return true
+    }
+
+    private static func build(_ nodes: [Node], in parent: TilingContainer, _ windows: [OpaqueWindowId: Window]) {
+        for node in nodes {
+            switch node {
+                case .window(let id, let weight): windows[id]?.bind(to: parent, adaptiveWeight: weight, index: INDEX_BIND_LAST)
+                case .container(let layout, let orientation, let weight, let children):
+                    guard node.ids.contains(where: { windows[$0] != nil }) else { continue }
+                    build(children, in: TilingContainer(parent: parent, adaptiveWeight: weight, orientation, layout, index: INDEX_BIND_LAST), windows)
+            }
+        }
+    }
+}
