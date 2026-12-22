@@ -6,6 +6,8 @@
 
 ### Unreleased
 
+- **The Quick guide explains stacked windows.** A new card in Settings → Quick guide says why tiled windows can sit on top of each other (a Focus layout, chosen or set by a key some time ago) and names your key that puts them side by side again.
+
 ### v1.3.6
 
 - **Windows no longer shake after the displays change.** When one display took another's place, for example the built-in display after an external one at the same position, or a display changed resolution, WorkspaceMenu kept laying windows out for the old display. macOS pushed them back, and they jumped between the two positions many times a second while WorkspaceMenu used a lot of CPU. WorkspaceMenu now reads the new display. Windows also resize when the Dock moves to another display.
@@ -93,6 +95,8 @@
 ## 简体中文
 
 ### 未发布
+
+- **使用指南说明了窗口叠放。** 设置 → 使用指南新增一张卡片，说明平铺窗口为什么会互相叠放（聚焦布局，可能是你选的，也可能是之前按键设置的），并给出让它们恢复并排的按键。
 
 ### v1.3.6
 
