@@ -696,7 +696,7 @@ enum ModeAction: Equatable, Sendable {
         case ("window-mode", "toggle"): return .toggleAutomaticOnDemand
         case ("window-mode", "cycle"): return .cycleMode
         case ("window-mode", "toggle-floating"): return .toggleFloating
-        case ("window-mode", "keep-layout"), ("window-mode", "keep-layout-toggle"): return .keepLayout(nil)
+        case ("window-mode", "keep-layout"): return .keepLayout(nil)
         case ("window-mode", "keep-layout-on"): return .keepLayout(true)
         case ("window-mode", "keep-layout-off"): return .keepLayout(false)
         case ("arrange", "promote"): return .promote

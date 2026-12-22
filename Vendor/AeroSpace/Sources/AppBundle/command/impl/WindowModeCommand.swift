@@ -7,7 +7,7 @@ struct WindowModeCommand: Command {
     /*conforms*/ let shouldResetClosedWindowsCache = true
 
     func run(_ env: CmdEnv, _ io: CmdIo) async -> BinaryExitCode {
-        guard WindowModeCmdArgs.actions.contains(args.action.val) else {
+        guard (WindowModeCmdArgs.actions + WindowModeCmdArgs.unifiedActions).contains(args.action.val) else {
             return .fail(io.err("Unknown action '\(args.action.val)'. Possible values: \(WindowModeCmdArgs.actions.joined(separator: "|"))"))
         }
         return await forwardToWorkspaceMenu("window-mode", args.action.val, args.resolveTargetOrReportError(env, io), io)
