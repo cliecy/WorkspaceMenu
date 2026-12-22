@@ -22,6 +22,8 @@ private final class SnapFakeEngine: WindowEngine {
     var appliedCalls: [[UInt64: CGRect]] = []
 
     func install(default mode: WindowMode, workspaces: [String: WindowMode], tiling: [String: String]) {}
+    func installKeptLayouts(default layout: KeptLayout, workspaces: [String: KeptLayout]) {}
+    func promoteFocusedWindow() -> Bool { false }
     func focusedWorkspace() -> String { "2" }
     func workspace(_ name: String) async -> EngineWorkspace? {
         let list = windows.map { w in LayoutWindow(id: w.id, frame: frames[w.id] ?? w.frame, focused: w.focused) }

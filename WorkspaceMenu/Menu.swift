@@ -778,12 +778,12 @@ final class MenuController: NSObject, NSApplicationDelegate {
     /// Runs synchronously, so an edit can compare `overriding` before and after (§6).
     private func updateStageManager() {
         guard engine.mode == .integrated, ready || !spaces.isEmpty, model.connection != .paused else { return }
-        stageManager.update(tiling: spaces.contains { $0.visible && modes.settings.mode(for: $0.name) != .native })
+        stageManager.update(tiling: spaces.contains { $0.visible && modes.effectiveMode(for: $0.name) != .native })
     }
 
     private func updateFocusMode() {
         let focused = model.focused?.name
-        let mode = engine.mode == .integrated ? focused.map { modes.settings.mode(for: $0) } : nil
+        let mode = engine.mode == .integrated ? focused.map { modes.effectiveMode(for: $0) } : nil
         if model.focusMode != mode { model.focusMode = mode }
     }
 
@@ -839,6 +839,8 @@ final class MenuController: NSObject, NSApplicationDelegate {
         let target = workspace ?? model.focused?.name
         // The stored value, nil included, so Undo can make the workspace follow the default again.
         let previous = target.flatMap { modes.settings.workspaces[$0]?.mode }
+        // With the unified mode, Undo restores the workspace's whole stored choice: Keep layout and the layout kept.
+        let previousChoice = modes.unifiedActive ? target.map { modes.settings.workspaces[$0] } : nil
         let stageBefore = stageManager.overriding
         Task { @MainActor [weak self] in
             guard let self else { return }
@@ -861,7 +863,8 @@ final class MenuController: NSObject, NSApplicationDelegate {
                 }
             }
             let undo = outcome.ok
-                ? self.undo(for: action, workspace: target, previous: previous, outcome: outcome, window: toggledWindow)
+                ? self.undo(for: action, workspace: target, previous: previous, previousChoice: previousChoice,
+                            outcome: outcome, window: toggledWindow)
                 : nil
             self.feedback.post(text + suffix, symbol: outcome.symbol, kind: outcome.ok ? .success : .warning,
                                undo: undo, followUps: followUps)
@@ -870,11 +873,15 @@ final class MenuController: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func undo(for action: ModeAction, workspace: String?, previous: WindowMode?, outcome: WindowModeController.Outcome,
+    private func undo(for action: ModeAction, workspace: String?, previous: WindowMode?,
+                      previousChoice: WorkspacePreference??, outcome: WindowModeController.Outcome,
                       window: FocusedWindowInfo?) -> (() -> Void)? {
         switch action {
-        case .setMode, .cycleMode, .toggleAutomaticOnDemand:
+        case .setMode, .cycleMode, .toggleAutomaticOnDemand, .keepLayout:
             guard let workspace else { return nil }
+            if let previousChoice {
+                return { [weak self] in self?.modes.restoreChoice(previousChoice, for: workspace) }
+            }
             return { [weak self] in self?.model.setOverrideLive(previous, workspace) }
         case .applyLayout, .nextLayout, .previousLayout, .moveSlot, .flipOrientation:
             // Only an action that recorded a step can be undone; otherwise Undo would revert an earlier one.
@@ -894,7 +901,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
                     self.silently(.toggleFloating, workspace: nil)
                 }
             }
-        case .undoLayout:
+        case .undoLayout, .promote:
             return nil
         }
     }

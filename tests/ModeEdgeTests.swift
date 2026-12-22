@@ -129,7 +129,7 @@ private func testEdgeSettings() {
 private func testEdgeLayoutValidation() {
     // reservedIds
     let reserved = LayoutSpec.reserved
-    checkEdge(reserved.count == 23, "23 reserved ids (main-top, follow-screen and flip included), got \(reserved.count)")
+    checkEdge(reserved.count == 25, "25 reserved ids (main-top, follow-screen, flip, promote and free included), got \(reserved.count)")
     checkEdge(reserved.contains(LayoutSpec.followScreen), "The follow-screen default is reserved")
     checkEdge(LayoutSpec.builtIn.allSatisfy { reserved.contains($0.id) }, "Built-in ids are reserved")
     checkEdge(LayoutSpec.tiling.allSatisfy { reserved.contains($0) }, "Tiling layouts are reserved")
