@@ -124,6 +124,10 @@ private func testSetupProgress() {
     checkWindow(granted.accessibility && granted.pickedDefault && granted.done == 2, "Steps tick off as they happen")
     let companion = SetupProgress.of(integrated: false, axTrusted: false, picked: false, tried: true)
     checkWindow(companion.complete, "The separate app needs neither permission nor a default behaviour")
+    let unified = SetupProgress.of(integrated: true, axTrusted: false, picked: false, tried: false, current: .automatic,
+                                   unified: true)
+    checkWindow(unified.pickedDefault && unified.done == 1,
+                "With the unified mode, keeping the preselected Keep layout default completes the first step")
 }
 
 @MainActor

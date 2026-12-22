@@ -74,10 +74,10 @@ extension AppModel {
     func setDefaultKeepLayout(_ keep: Bool) {
         guard let modes else { return needsBuiltIn() }
         guard modes.settings.defaultKeepLayout != keep else { return }
-        let previous = modes.settings
+        let previous = modes.settings.defaultChoices
         let suffix = stageManagerSuffix { modes.storeDefaultKeepLayout(keep) }
         feedback.post(L.keepLayoutDefaultChanged(keep) + suffix, symbol: keep ? "lock" : "lock.open", kind: .success,
-                      undo: { [weak self] in self?.modes?.replaceSettings(previous) })
+                      undo: { [weak self] in self?.modes?.restoreDefaults(previous) })
     }
 
     /// Picks a layout from the unified list: kept when Keep layout is on, arranged once when it is off. A
@@ -107,6 +107,12 @@ extension WindowModeController {
 
     func storeDefaultKeepLayout(_ keep: Bool) {
         editSettings { $0.setDefaultKeepLayout(keep) }
+        commit()
+    }
+
+    /// Undo of a default: puts back only the defaults, keeping changes made to single workspaces since then.
+    func restoreDefaults(_ choices: WindowModeSettings.Defaults) {
+        editSettings { $0.defaultChoices = choices }
         commit()
     }
 }
@@ -199,17 +205,16 @@ struct KeepLayoutSection: View {
                     .toggleStyle(.switch).controlSize(.small).labelsHidden()
             }
             .help(keep ? L.keepLayoutOnSummary : L.keepLayoutOffSummary)
-            HStack(spacing: DS.Space.s) {
-                Text(model.keepLayoutFollowLine(workspace)).font(DS.Font.caption)
-                    .foregroundStyle(stored == nil ? DS.textMuted : DS.info).lineLimit(1)
-                if stored != nil {
-                    TextLink(L.useDefault) { model.setKeepLayout(nil, workspace) }
+            // "Make it the default" goes on a line of its own when it doesn't fit beside the follow line.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: DS.Space.s) {
+                    followLine(stored: stored)
+                    Spacer(minLength: DS.Space.xs)
+                    makeDefault(keep)
                 }
-                Spacer(minLength: DS.Space.xs)
-                if keep != model.defaultKeepLayout {
-                    TextLink(tr("Make it the default for all workspaces", "设为所有工作区的默认")) {
-                        model.setDefaultKeepLayout(keep)
-                    }
+                VStack(alignment: .leading, spacing: DS.Space.xs) {
+                    followLine(stored: stored)
+                    makeDefault(keep)
                 }
             }
             LazyVGrid(columns: Array(repeating: GridItem(.fixed(64), spacing: DS.Space.xs), count: Self.columns),
@@ -226,6 +231,26 @@ struct KeepLayoutSection: View {
                 .buttonStyle(.plain)
                 .help(tr("Make your own layouts in Settings › Layouts", "在设置 › 布局里自定义布局"))
             }
+        }
+    }
+
+    private func followLine(stored: Bool?) -> some View {
+        HStack(spacing: DS.Space.s) {
+            Text(model.keepLayoutFollowLine(workspace)).font(DS.Font.caption)
+                .foregroundStyle(stored == nil ? DS.textMuted : DS.info).lineLimit(1).fixedSize()
+            if stored != nil {
+                TextLink(L.useDefault) { model.setKeepLayout(nil, workspace) }.fixedSize()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func makeDefault(_ keep: Bool) -> some View {
+        if keep != model.defaultKeepLayout {
+            TextLink(tr("Make it the default for all workspaces", "设为所有工作区的默认")) {
+                model.setDefaultKeepLayout(keep)
+            }
+            .fixedSize()
         }
     }
 }

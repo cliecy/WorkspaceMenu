@@ -38,6 +38,25 @@ enum UnifiedMode {
 extension WindowModeSettings {
     var isUnified: Bool { defaultKeepLayout != nil }
 
+    /// The defaults for workspaces that follow them, so Undo of a default can restore just these and leave the
+    /// workspaces' own choices made since then alone.
+    struct Defaults: Equatable {
+        var keepLayout: Bool?
+        var mode: WindowMode
+        var layout: String
+        var freeTiling: Bool?
+    }
+
+    var defaultChoices: Defaults {
+        get { Defaults(keepLayout: defaultKeepLayout, mode: defaultMode, layout: defaultLayout, freeTiling: defaultFreeTiling) }
+        set {
+            defaultKeepLayout = newValue.keepLayout
+            defaultMode = newValue.mode
+            defaultLayout = newValue.layout
+            defaultFreeTiling = newValue.freeTiling
+        }
+    }
+
     /// Version 2 → 3, from the plan's table. Returns false when the settings were already migrated.
     /// - Auto-tile (default or workspace) → keep layout, free tiling tree: the same tree as before (D2).
     /// - Arrange by layout → keep layout off, its layout kept (D3). Manual → keep layout off.

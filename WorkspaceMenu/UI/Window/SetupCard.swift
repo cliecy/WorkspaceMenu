@@ -15,8 +15,12 @@ struct SetupProgress: Equatable {
 
     enum Step: Int, CaseIterable { case behaviour = 1, accessibility, switching }
 
-    static func of(integrated: Bool, axTrusted: Bool, picked: Bool, tried: Bool, current: WindowMode? = nil) -> SetupProgress {
-        SetupProgress(accessibility: !integrated || axTrusted, pickedDefault: !integrated || picked || current == .native,
+    /// The first step counts as done once the user picks, and also when they keep the preselected choice:
+    /// Manual with the three behaviours, or the Keep layout switch with the unified mode, which always shows one.
+    static func of(integrated: Bool, axTrusted: Bool, picked: Bool, tried: Bool, current: WindowMode? = nil,
+                   unified: Bool = false) -> SetupProgress {
+        SetupProgress(accessibility: !integrated || axTrusted,
+                      pickedDefault: !integrated || picked || current == .native || unified,
                       triedSwitching: tried)
     }
 
@@ -54,7 +58,8 @@ struct SetupCard: View {
     @State private var switching = SetupSwitch()
 
     private var progress: SetupProgress {
-        SetupProgress.of(integrated: model.integrated, axTrusted: model.axTrusted, picked: picked, tried: tried, current: model.defaultMode)
+        SetupProgress.of(integrated: model.integrated, axTrusted: model.axTrusted, picked: picked, tried: tried, current: model.defaultMode,
+                         unified: model.unified)
     }
 
     var body: some View {
