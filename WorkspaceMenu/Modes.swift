@@ -704,17 +704,6 @@ enum ModeAction: Equatable, Sendable {
         }
     }
 
-    /// The title with the unified window mode on, where the behaviour actions turn Keep layout on or off.
-    func title(unified: Bool) -> String {
-        guard unified else { return title }
-        switch self {
-        case .toggleAutomaticOnDemand, .cycleMode: return ModeAction.keepLayout(nil).title
-        case .setMode(.automatic): return ModeAction.keepLayout(true).title
-        case .setMode(.onDemand), .setMode(.native): return ModeAction.keepLayout(false).title
-        default: return title
-        }
-    }
-
     var title: String {
         switch self {
         case .toggleAutomaticOnDemand:
