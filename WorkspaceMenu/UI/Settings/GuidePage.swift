@@ -12,7 +12,8 @@ struct GuidePage: View, SettingsPageInfo {
         ["guide", "help", "manual", "quickstart", "cheatsheet", "tips", "snap", "drag",
          "moom", "fullscreen", "modes", "setup", "checklist", "shortcuts", "tutorial", "指南",
          "帮助", "手册", "上手", "教程", "速查", "吸附", "拖动", "全屏",
-         "模式", "引导", "快捷键", "space", "update", "空间", "更新", "panel", "menu bar", "面板", "菜单栏"]
+         "模式", "引导", "快捷键", "space", "update", "空间", "更新", "panel", "menu bar", "面板", "菜单栏", "stacked", "overlap",
+         "accordion", "side by side", "叠放", "重叠", "聚焦布局", "并排"]
     }
 
     static var manualURL: URL {
@@ -30,6 +31,10 @@ struct GuidePage: View, SettingsPageInfo {
             checklistCard
             panelCard
             behavioursCard
+            DSCard(header: tr("Windows on top of each other", "窗口互相叠放")) {
+                Text(Self.stackedWindowsText(key: Self.tilesKeys(in: model.config.config.bindings).first))
+                    .dsBody().fixedSize(horizontal: false, vertical: true)
+            }
             if model.integrated {
                 DSCard(header: tr("macOS Fullscreen", "系统原生全屏")) {
                     Text(model.fullscreenTip).dsBody()
@@ -160,6 +165,29 @@ struct GuidePage: View, SettingsPageInfo {
             guard let active = keys[id], !active.isEmpty else { return title }
             return title + " (" + active.joined(separator: " / ") + ")"
         }
+    }
+
+    // MARK: Stacked windows
+
+    /// Why windows can cover each other, without calling it a problem: a Focus layout may be what you chose.
+    /// `key` is the shortcut that puts them side by side, if the config binds one.
+    static func stackedWindowsText(key: String?) -> String {
+        let way = key.map { tr("press \($0)", "按 \($0)") } ?? tr("run layout tiles", "运行 layout tiles")
+        return tr("If tiled windows sit on top of each other, each filling the space with the one you focus in front, the workspace uses a Focus layout (Maximize all among the layouts). You may have chosen it, or pressed a layout key some time ago; it stays until you change it. To put the windows side by side, \(way), or choose another layout for that workspace.",
+                  "如果平铺的窗口互相叠放、各自占满空间、聚焦的那个在最前面，说明这个工作区用的是聚焦布局（布局中的「全部最大化」）。这可能是你选的，也可能是之前按过布局快捷键；它会一直保持到你更改。想让窗口并排，请\(way)，或为这个工作区换一种布局。")
+    }
+
+    /// The keys of `layout` bindings that bring tiles back, such as ⌥/ for `layout tiles accordion`.
+    static func tilesKeys(in bindings: [String: [String]]) -> [String] {
+        bindings.filter { _, commands in
+            commands.contains { command in
+                let words = ConfigActionMap.tokens(command)
+                guard words.first == "layout" else { return false }
+                let rest = Set(words.dropFirst())
+                return rest.contains("tiles") || rest.contains("h_tiles") || rest.contains("v_tiles")
+            }
+        }
+        .map(\.key).sorted().map { Shortcut(aerospace: $0)?.display ?? $0 }
     }
 
     // MARK: 2. The menu bar and its panel

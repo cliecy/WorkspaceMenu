@@ -25,6 +25,8 @@ struct CloseCommand: Command {
                 return .fail(io.err("Failed to quit '\(window.app.name ?? "Unknown app")'"))
             }
         } else {
+            // WorkspaceMenu: remember the app, in case it answers by hiding itself (workspaceMenu/CloseHides.swift).
+            CloseHides.shared.noteClose(pid: window.app.pid)
             window.closeAxWindow()
             return .succ
         }

@@ -6,7 +6,11 @@
 
 ### Unreleased
 
-- **Stacked windows explain themselves.** When an Auto-tile workspace shows windows on top of each other because it is in the Focus layout (for example after ⌥/ some time ago), arriving there now shows a short heads-up that says so and names the key that puts them side by side again. It shows once per visit, and only when two or more windows really overlap.
+- **The Quick guide explains stacked windows.** A new card in Settings → Quick guide says why tiled windows can sit on top of each other (a Focus layout, chosen or set by a key long ago) and which of your keys puts them side by side again.
+
+### v1.3.5
+
+- **`close` now closes Discord.** Apps like Discord hide themselves when you close their window. With "automatically unhide hidden apps" on, WorkspaceMenu used to bring them straight back, so the window only flashed. Now the app stays hidden, its space in the layout closes up, and it returns when you switch back to it.
 
 ### v1.3.4
 
@@ -87,7 +91,11 @@
 
 ### 未发布
 
-- **窗口叠放时会给出说明。** 自动平铺的工作区处在聚焦布局（比如很久以前按过 ⌥/）、窗口互相遮盖时，切到这个工作区会弹出一条简短提示，说明窗口正在叠放，并给出恢复并排的按键。每次进入只提示一次，并且只在确实有两个以上窗口重叠时出现。
+- **使用指南说明了窗口叠放。** 设置 → 使用指南新增一张卡片，说明平铺窗口为什么会互相叠放（聚焦布局，可能是你选的，也可能是很久以前按键设置的），以及你的哪个快捷键能让它们恢复并排。
+
+### v1.3.5
+
+- **`close` 现在能关掉 Discord 了。** Discord 这类 app 在关窗口时会把自己隐藏起来。开启“自动取消隐藏 app”时，WorkspaceMenu 以前会立刻把它显示回来，窗口只是闪一下。现在它会保持隐藏，布局里留下的空位会合上，切回这个 app 时它再出现。
 
 ### v1.3.4
 

@@ -1,6 +1,7 @@
 #if INTEGRATED
 import AppBundle
 import AppKit
+import Common
 
 /// Connects the mode controller to the embedded AeroSpace engine in this process.
 @MainActor
@@ -13,9 +14,27 @@ final class EmbeddedWindowEngine: WindowEngine {
         WorkspaceMenuWindowMode(rawValue: mode.rawValue) ?? .automatic
     }
 
-    func focusedWorkspace() -> String { workspaceMenuFocusedWorkspace() }
+    func installKeptLayouts(default layout: KeptLayout, workspaces: [String: KeptLayout]) {
+        workspaceMenuSetTilingLayouts(default: Self.convert(layout), workspaces: workspaces.mapValues(Self.convert))
+    }
 
-    func showsStackedWindows(_ workspace: String) -> Bool { workspaceMenuShowsStackedWindows(workspace) }
+    static func convert(_ layout: KeptLayout) -> WorkspaceMenuTilingLayout {
+        switch layout {
+        case .free: return .free
+        case .shaped(let recipe): return .shaped(recipe)
+        }
+    }
+
+    static func convert(_ layout: WorkspaceMenuTilingLayout) -> KeptLayout {
+        switch layout {
+        case .free: return .free
+        case .shaped(let recipe): return .shaped(recipe)
+        }
+    }
+
+    func promoteFocusedWindow() -> Bool { workspaceMenuPromoteFocusedWindow() }
+
+    func focusedWorkspace() -> String { workspaceMenuFocusedWorkspace() }
 
     func workspace(_ name: String) async -> EngineWorkspace? {
         guard let info = await workspaceMenuWorkspaceInfo(name) else { return nil }

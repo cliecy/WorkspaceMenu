@@ -319,20 +319,6 @@ public struct WorkspaceMenuWorkspaceInfo: Sendable {
 
 @MainActor public func workspaceMenuFocusedWorkspace() -> String { globalFocus.workspace.name }
 
-/// True when an automatic workspace tiles at least two windows in one accordion container, so they cover each
-/// other. Reads the tree only, without Accessibility calls. The host uses it to say why windows look stacked.
-@MainActor public func workspaceMenuShowsStackedWindows(_ name: String) -> Bool {
-    guard let workspace = Workspace.all.first(where: { $0.name == name }), workspace.windowMode == .automatic else { return false }
-    return workspace.rootTilingContainer.stacksWindows
-}
-
-extension TilingContainer {
-    @MainActor fileprivate var stacksWindows: Bool {
-        if layout == .accordion, inhabitedChildren.count > 1 { return true }
-        return children.contains { ($0 as? TilingContainer)?.stacksWindows == true }
-    }
-}
-
 public enum WorkspaceMenuShowResult: Sendable, Equatable {
     case shown
     case alreadyVisible

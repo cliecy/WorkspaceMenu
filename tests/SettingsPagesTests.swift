@@ -223,6 +223,22 @@ private func testPageLabels(english: Bool) {
                "The panel card never tells people to switch from the menu bar")
     checkPages(GuidePage.searchKeywords.contains("panel") && GuidePage.searchKeywords.contains("面板"),
                "Searching for the panel finds the Quick guide")
+    // The Quick guide explains stacked windows with the key that puts them side by side again.
+    let stackedBindings = [
+        "alt-slash": ["layout tiles accordion"],
+        "alt-t": ["layout floating tiling"],
+        "alt-backslash": ["layout horizontal vertical"],
+        "alt-a": ["layout accordion"],
+    ]
+    checkPages(GuidePage.tilesKeys(in: stackedBindings) == ["⌥/"], "Only layout bindings that bring tiles back")
+    checkPages(GuidePage.tilesKeys(in: ["alt-y": ["mode main", "layout --root h_tiles"]]) == ["⌥Y"],
+               "Any command of a binding counts")
+    checkPages(GuidePage.tilesKeys(in: [:]).isEmpty, "No binding, no key")
+    checkPages(GuidePage.stackedWindowsText(key: "⌥/").contains("⌥/")
+               && GuidePage.stackedWindowsText(key: nil).contains("layout tiles"),
+               "The stacked windows text names the key, or the command without one")
+    checkPages(GuidePage.searchKeywords.contains("stacked") && GuidePage.searchKeywords.contains("叠放"),
+               "Searching for stacked windows finds the Quick guide")
     let sampleBindings: [String: [String]] = [
         "alt-f": ["fullscreen"],
         "alt-h": ["focus left"],

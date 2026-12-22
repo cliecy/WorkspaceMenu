@@ -611,13 +611,6 @@ enum L {
     }
     static var tilingPaused: String { tr("Tiling paused", "平铺已暂停") }
     static var tilingResumed: String { tr("Tiling resumed", "平铺已恢复") }
-    /// Why windows cover each other in an Auto-tile workspace, with the key that puts them side by side again.
-    static func windowsStacked(_ key: String?) -> String {
-        if let key { return tr("Windows are stacked (Focus layout). Press \(key) to put them side by side",
-                               "窗口正叠放（聚焦布局）· 按 \(key) 恢复并排") }
-        return tr("Windows are stacked (Focus layout). Run layout tiles to put them side by side",
-                  "窗口正叠放（聚焦布局）· 运行 layout tiles 恢复并排")
-    }
     static func noResponse(_ engine: EngineMode) -> String {
         engine == .integrated ? tr("The tiling engine didn't respond", "平铺引擎没有响应")
             : tr("AeroSpace didn't respond", "AeroSpace 没有响应")
