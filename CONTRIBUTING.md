@@ -41,7 +41,7 @@ Upgrading:
 1. Upgrade from the previous release with an Auto-tile workspace: it becomes Keep layout on with Free tiling, its windows and tree are exactly as before, and `join-with` and `split` work as usual.
 2. A former Manual workspace: windows don't move, Keep layout is off, and Stage Manager is unchanged.
 3. A former Arrange by layout workspace: its layout is kept and Keep layout is off.
-4. Go back to the previous release and upgrade again: no settings are lost and no workspace changes unexpectedly.
+4. Go back to the previous release and upgrade again: no settings are lost and no workspace changes unexpectedly. A workspace that followed the default before the upgrade behaves exactly as before.
 
 Keep layout on:
 
@@ -68,16 +68,24 @@ Switching:
 
 20. Off → on: windows join the tree in their nearest slots without flicker. On → off: windows float in place without flicker. `⌃⌥M` switches with a message, and `⌘Z` undoes it.
 
+All workspaces:
+
+21. **Keep none** in the panel: every workspace stops keeping its layout and no window moves. **Keep all**: the visible workspaces tile at once, and hidden ones are already tiled when you switch to them, with no slide.
+22. After **Keep none**, turn one workspace on with `⌃⌥M`, then **Restore previous**: every workspace, that one included, is back as before **Keep none**; `⌘Z` undoes the restore. **Restore previous** is gone when there is nothing to restore.
+23. `⌃⌥⇧M` turns Keep layout off everywhere while any workspace keeps its layout, and on everywhere otherwise. A shortcut you recorded earlier for all workspaces keeps working, and nothing is bound twice.
+24. **Use this layout** on a workspace with Columns: every workspace uses Columns, also after a relaunch, and a workspace you haven't used yet starts with it.
+25. Delete a custom layout that a workspace uses: the workspace uses Follow screen.
+
 Panel and the rest:
 
-21. The panel shows one Keep layout switch and the layout thumbnails. Clicking anything there neither switches workspaces nor moves focus.
-22. The strip is unchanged and its width doesn't change with window counts. In the panel overview, chips show a lock only when the workspace keeps its layout.
-23. New install (settings deleted, no `aerospace.toml`): before access is granted, setup says windows will tile and lets you turn Keep layout off; after granting, the current desktop tiles with Follow screen and Stage Manager turns off with a message. A new install with an `aerospace.toml` defaults to Free tiling.
-24. Stage Manager turns off while any visible workspace keeps its layout and comes back when none does.
-25. **Settings → Health → Copy diagnostic report** has a Keep layout line with counts and no window titles.
-26. Shortcuts bound to `window-mode cycle` or `window-mode automatic` in the config still work.
-27. Quitting WorkspaceMenu brings windows back the same way as the previous release.
-28. `defaults write local.cliecy.WorkspaceMenu workspaceMenu.unifiedMode -bool false` and a relaunch bring back the three behaviours; `defaults delete local.cliecy.WorkspaceMenu workspaceMenu.unifiedMode` and a relaunch return to Keep layout.
+26. The panel shows one Keep layout switch and the layout thumbnails. Clicking anything there neither switches workspaces nor moves focus.
+27. The strip is unchanged and its width doesn't change with window counts. In the panel overview, chips show a lock only when the workspace keeps its layout.
+28. New install (settings deleted, no `aerospace.toml`): before access is granted, setup says windows will tile and lets you turn Keep layout off; after granting, the current desktop tiles with Follow screen and Stage Manager turns off with a message. A new install with an `aerospace.toml` defaults to Free tiling.
+29. Stage Manager turns off while any visible workspace keeps its layout and comes back when none does.
+30. **Settings → Health → Copy diagnostic report** has a Keep layout line with counts and no window titles.
+31. Shortcuts bound to `window-mode cycle` or `window-mode automatic` in the config still work.
+32. Quitting WorkspaceMenu brings windows back the same way as the previous release.
+33. `defaults write local.cliecy.WorkspaceMenu workspaceMenu.unifiedMode -bool false` and a relaunch bring back the three behaviours; `defaults delete local.cliecy.WorkspaceMenu workspaceMenu.unifiedMode` and a relaunch return to Keep layout.
 
 [Engine.swift](WorkspaceMenu/Engine.swift) handles launch mode and client selection. [Modes.swift](WorkspaceMenu/Modes.swift) holds Keep layout settings, layouts and actions, and [WindowModes.swift](Vendor/AeroSpace/Sources/AppBundle/workspaceMenu/WindowModes.swift) enforces them in the engine. [Menu.swift](WorkspaceMenu/Menu.swift) handles subscriptions and commands. [ConfigEditor.swift](WorkspaceMenu/ConfigEditor.swift) and [ConfigService.swift](WorkspaceMenu/UI/ConfigService.swift) handle lossless TOML editing and backups. The UI 2.0 menu bar strip, panel, main window, and settings pages live under [WorkspaceMenu/UI/](WorkspaceMenu/UI/) (see [docs/design/ui-2.md](docs/design/ui-2.md)). The [vendor notes](Vendor/AeroSpace/UPSTREAM.md) explain the separate sockets and the changes to the embedded AeroSpace sources. The [two-app handoff patch](integrations/README.md) is optional and belongs in a separate upstream checkout.
 
