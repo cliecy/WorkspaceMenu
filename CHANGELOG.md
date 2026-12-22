@@ -6,7 +6,7 @@
 
 ### Unreleased
 
-- **A window with tabs counts as one window.** In Ghostty, Finder and other apps with native macOS tabs, a tab you had switched away from could keep a place of its own, so Columns showed an empty third. Background tabs no longer take space in Auto-tile or in a kept layout, switching tabs moves and resizes nothing, and undo and Exit all fullscreen treat the tabs as one window. `close` still closes only the visible tab, and `on-window-detected` rules still run for each tab.
+- **A window with tabs counts as one window.** In Ghostty, Finder and other apps with native macOS tabs, a tab you had switched away from could keep a place of its own, so Columns showed an empty third. Background tabs no longer take space in Auto-tile or in a kept layout, switching tabs moves and resizes nothing, and layout undo and **Exit all** for fullscreen windows treat the tabs as one window. `close` still closes only the visible tab, and `on-window-detected` rules still run for each tab.
 
 ### v1.3.7
 
@@ -100,7 +100,7 @@
 
 ### 未发布
 
-- **带标签页的窗口算一个窗口。** 在 Ghostty、访达等使用 macOS 原生标签页的应用里，切走的标签页可能仍单独占一格，例如等宽分列会空出三分之一。现在后台标签页在自动平铺和保持布局里都不占位置，切换标签页时窗口不会移动或改变大小，撤销和“退出所有全屏”也把这些标签页当作一个窗口。`close` 仍然只关闭当前显示的标签页，`on-window-detected` 规则仍会对每个标签页执行。
+- **带标签页的窗口算一个窗口。** 在 Ghostty、访达等使用 macOS 原生标签页的应用里，切走的标签页可能仍单独占一格，例如等宽分列会空出三分之一。现在后台标签页在自动平铺和保持布局里都不占位置，切换标签页时窗口不会移动或改变大小，撤销布局和“全部退出全屏”也把这些标签页当作一个窗口。`close` 仍然只关闭当前显示的标签页，`on-window-detected` 规则仍会对每个标签页执行。
 
 ### v1.3.7
 
