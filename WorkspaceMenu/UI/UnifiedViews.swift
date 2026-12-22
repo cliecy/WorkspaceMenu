@@ -35,8 +35,10 @@ extension L {
     static var keepNoneHelp: String {
         tr("Stop keeping the layout in every workspace; windows stay where they are", "所有工作区都不再保持布局，窗口留在原处")
     }
-    static func useLayoutForAllHelp(_ title: String) -> String {
-        tr("Use \(title) in every workspace", "所有工作区都用\(title)")
+    static func useLayoutForAllHelp(_ title: String, keepable: Bool = true) -> String {
+        keepable ? tr("Use \(title) in every workspace", "所有工作区都用\(title)")
+            : tr("Use \(title) in every workspace. It can only be arranged once, so workspaces that keep their layout keep a free tiling tree.",
+                 "所有工作区都用\(title)。它只能排一次，所以保持布局的工作区会保持自由平铺。")
     }
     static var restorePreviousHelp: String {
         tr("Put every workspace back as it was before the last change to all", "把各工作区恢复到上次改全部之前的样子")
@@ -274,7 +276,10 @@ struct AllWorkspacesLine: View {
         if everywhere != false { links.append(Link(title: L.keepNone, help: L.keepNoneHelp, action: .allKeepLayout(false))) }
         if let layout, !model.usesLayoutEverywhere(layout) {
             let title = model.modes?.keptLayoutTitle(layout) ?? layout
-            links.append(Link(title: L.useLayoutForAll, help: L.useLayoutForAllHelp(title), action: .allLayout(layout)))
+            let keepable = layout == LayoutSpec.followScreen || layout == WindowModeSettings.freeLayout
+                || model.modes?.layout(layout)?.canBeKept != false
+            links.append(Link(title: L.useLayoutForAll, help: L.useLayoutForAllHelp(title, keepable: keepable),
+                              action: .allLayout(layout)))
         }
         if model.canRestorePrevious {
             links.append(Link(title: L.restorePrevious, help: L.restorePreviousHelp, action: .restorePrevious))

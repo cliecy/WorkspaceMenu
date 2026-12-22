@@ -316,6 +316,15 @@ private func testFlagGatesTheMigration() {
     // On by default; only an explicit false turns it off. (The test run registers false for the older tests.)
     checkUnified(UnifiedMode.isEnabled(stored: nil) && UnifiedMode.isEnabled(stored: true)
                  && !UnifiedMode.isEnabled(stored: false), "The unified mode is on unless turned off")
+    // With the three behaviours back, an Arrange-by-layout default with Columns is what new workspaces get on return.
+    var back = decodeSettings(#"{"defaultMode":"automatic","version":2,"workspaces":{}}"#)
+    back.migrateToUnifiedMode()
+    back.defaultMode = .onDemand
+    back.followVersion2DefaultMode()
+    back.defaultLayout = "columns"
+    back.followVersion2DefaultLayout()
+    checkUnified(!back.keepLayout(for: "9") && back.unifiedLayout(for: "9") == "columns",
+                 "A version 2 default layout carries into new workspaces: \(back.unifiedLayout(for: "9"))")
     let v2 = #"{"defaultMode":"automatic","version":2,"workspaces":{"1":{"mode":"native"}}}"#
     withDefaults { defaults in
         defaults.set(Data(v2.utf8), forKey: WindowModeSettings.key)

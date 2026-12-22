@@ -286,8 +286,14 @@ extension WindowModeSettings {
     mutating func followVersion2DefaultMode() {
         guard isUnified else { return }
         newWorkspaceKeepLayout = defaultMode == .automatic
-        if defaultMode == .automatic { newWorkspaceLayout = Self.freeLayout }
+        newWorkspaceLayout = defaultMode == .automatic ? Self.freeLayout : defaultLayout
         writeOlderVersionDefaults()
+    }
+
+    /// The same for a version 2 default layout pick: new workspaces that don't keep their layout arrange with it.
+    mutating func followVersion2DefaultLayout() {
+        guard isUnified, defaultMode != .automatic else { return }
+        newWorkspaceLayout = defaultLayout
     }
 
     /// After a version 2 Arrange-by-layout pick, the workspace's layout in the unified list is that layout.

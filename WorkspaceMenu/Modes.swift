@@ -961,6 +961,7 @@ final class WindowModeController {
     func setDefaultLayout(_ id: String) {
         guard id == LayoutSpec.followScreen || layout(id) != nil else { return }
         settings.defaultLayout = id
+        settings.followVersion2DefaultLayout()
         commit()
     }
 

@@ -122,7 +122,7 @@ Earlier versions had three window behaviours. They are converted once, when Work
 | **Arrange by layout** | Keep layout off, with its layout kept. New windows are no longer snapped automatically; turn Keep layout on if you want that. |
 | **Manual** | Keep layout off. Windows can now snap when you drag them; turn off **Snap windows while dragging** if you don't want that. |
 
-Each workspace gets what it had as its own state, including workspaces that followed the default, so nothing behaves differently after the upgrade. Workspaces you haven't used yet start the way your default made them start. Your settings stay readable by the previous version if you go back.
+Each workspace keeps its Keep layout state and layout as its own setting, including workspaces that followed the default. Workspaces you haven't used yet start the way your default made them start. Your settings stay readable by the previous version if you go back.
 
 For this release you can also bring the three behaviours back without downgrading: run `defaults write local.cliecy.WorkspaceMenu workspaceMenu.unifiedMode -bool false` and quit and reopen WorkspaceMenu. `defaults delete local.cliecy.WorkspaceMenu workspaceMenu.unifiedMode` turns Keep layout back on. The next version removes this switch.
 
@@ -284,7 +284,7 @@ These come from how AeroSpace works and cannot be bypassed reliably:
 | **按布局排列** | 保持布局关，保留原来的布局。新窗口不再自动吸附；想要这样请打开保持布局。 |
 | **手动摆放** | 保持布局关。现在拖动窗口也能吸附；不想要请关闭**拖动窗口时自动吸附**。 |
 
-每个工作区都会得到它原来的状态，作为自己的设置，包括原来跟随默认的工作区，所以升级后没有任何工作区的表现发生变化。还没用过的工作区按你原来的默认开始。如果你退回上一个版本，设置仍然可以读取。
+每个工作区保留原来的保持布局状态和布局，作为自己的设置，包括原来跟随默认的工作区。还没用过的工作区按你原来的默认开始。如果你退回上一个版本，设置仍然可以读取。
 
 这个版本里，不降级也能换回三种行为：运行 `defaults write local.cliecy.WorkspaceMenu workspaceMenu.unifiedMode -bool false`，然后退出并重新打开 WorkspaceMenu。运行 `defaults delete local.cliecy.WorkspaceMenu workspaceMenu.unifiedMode` 可以重新启用保持布局。下个版本会去掉这个开关。
 
