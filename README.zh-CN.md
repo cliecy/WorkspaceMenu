@@ -14,7 +14,7 @@
 2. **保持布局开**会平铺工作区，新建、关闭或移动窗口时一直保持布局的形状。用 `⌥F` 最大化，`⌥H/J/K/L` 按方向聚焦，`⌥-` / `⌥=` 调整大小。
 3. **保持布局关**让窗口留在你放的位置。选一个布局排一次，支持 20 步撤销。
 
-**WorkspaceMenu 1.3.5** 支持 macOS 14 及以上版本，内置 AeroSpace，无需另装软件或编写配置。`⌥1–9`、`⌥Tab` 和 `⌥F` 开箱可用。同一套快捷键适配不同工作区，已有配置优先。主窗口按 `⌘/` 打开交互式**使用指南**，也可以在设置里设置鼠标按键。
+**WorkspaceMenu 1.3.6** 支持 macOS 14 及以上版本，内置 AeroSpace，无需另装软件或编写配置。`⌥1–9`、`⌥Tab` 和 `⌥F` 开箱可用。同一套快捷键适配不同工作区，已有配置优先。主窗口按 `⌘/` 打开交互式**使用指南**，也可以在设置里设置鼠标按键。
 
 ## 为什么选择 WorkspaceMenu？
 
@@ -38,12 +38,12 @@ Homebrew 自动核对下载包。若已手动安装相同版本，可用 `brew i
 
 ### 从[发布页](https://github.com/cliecy/WorkspaceMenu/releases)下载
 
-1. 在同一发布页下载 `WorkspaceMenu-1.3.5-macOS-universal.zip` 和对应的 `.sha256` 文件，放在“下载”文件夹。通用版支持 Apple 芯片和 Intel。
+1. 在同一发布页下载 `WorkspaceMenu-1.3.6-macOS-universal.zip` 和对应的 `.sha256` 文件，放在“下载”文件夹。通用版支持 Apple 芯片和 Intel。
 2. 解压前在终端运行以下命令，只有看到 `OK` 才继续。
 
    ```sh
    cd "$HOME/Downloads"
-   shasum -a 256 -c WorkspaceMenu-1.3.5-macOS-universal.zip.sha256
+   shasum -a 256 -c WorkspaceMenu-1.3.6-macOS-universal.zip.sha256
    ```
 
 3. 解压，把整个 `WorkspaceMenu.app` 拖入 `/Applications` 或 `~/Applications`，再从该目录打开。下文命令以 `~/Applications` 为例。
