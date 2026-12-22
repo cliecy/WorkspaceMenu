@@ -7,7 +7,7 @@
 # With --base it also renders <ref> into <dir>/before, the current checkout into <dir>/after, and puts each
 # pair side by side in <dir>/compare (default <dir>: build/render-panel).
 # --head renders <ref> instead of the current checkout, with this checkout's harness and script: a reviewer runs
-# it from main, e.g. --base origin/main --head refs/pull/<n>/head after fetching that ref.
+# it from main, e.g. `git fetch origin pull/<n>/head` and then --base origin/main --head FETCH_HEAD.
 # Other refs are checked out in temporary git worktrees that are removed afterwards.
 #
 # It compiles tools/render-panel/main.swift with the app's sources and -D TESTING, like the host tests in
@@ -69,6 +69,14 @@ checkout() {
     echo "$tree"
 }
 
+# The harness comes from this checkout, so sources that renamed what it uses don't compile.
+compile_head() {
+    compile "$head_tree" "$root/build/render-panel-bin" || {
+        echo "error: the harness does not compile against ${head:-this checkout}; nothing was rendered" >&2
+        exit 1
+    }
+}
+
 mkdir -p build
 head_tree=$root
 if [ -n "$head" ]; then
@@ -79,7 +87,8 @@ fi
 if [ -z "$base" ]; then
     out=${out:-build/render-panel/after}
     mkdir -p "$out"
-    compile "$head_tree" "$root/build/render-panel-bin"
+    rm -f "$out"/*.png
+    compile_head
     build/render-panel-bin render "$out"
     exit 0
 fi
@@ -90,12 +99,12 @@ worktrees+=("$base_tree")
 rm -rf "$out/before" "$out/after" "$out/compare"
 mkdir -p "$out/before" "$out/after" "$out/compare"
 
-compile "$head_tree" "$root/build/render-panel-bin"
+compile_head
 build/render-panel-bin render "$out/after"
-if compile "$base_tree" "$root/build/render-panel-base-bin"; then
-    build/render-panel-base-bin render "$out/before"
-else
+if ! compile "$base_tree" "$root/build/render-panel-base-bin"; then
     echo "warning: the harness does not compile against $base; only the after images were rendered" >&2
+elif ! build/render-panel-base-bin render "$out/before"; then
+    echo "warning: rendering $base failed; the before images may be missing" >&2
 fi
 
 for after in "$out"/after/*.png; do
