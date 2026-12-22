@@ -349,7 +349,7 @@ final class AppModel: ObservableObject {
     /// The effective window behaviour, or nil with the separate AeroSpace app.
     func mode(of workspace: String) -> WindowMode? {
         guard integrated, let modes else { return nil }
-        return modes.settings.mode(for: workspace)
+        return modes.effectiveMode(for: workspace)
     }
 
     /// The explicitly stored behaviour, or nil when the workspace follows the default.
@@ -505,7 +505,10 @@ final class AppModel: ObservableObject {
         if let full = focusedFullscreen { return full.label }
         let visible = spaces.filter(\.visible).sorted { $0.focus && !$1.focus }
         guard !visible.isEmpty else { return L.status(connection, engine: engine, problem: problem) }
-        return L.liveStatus(visible.map { ($0.name, mode(of: $0.name) ?? defaultMode) },
+        let title: (String) -> String = { [self] name in
+            unified ? L.keepLayoutTitle(keepLayout(name)) : (mode(of: name) ?? defaultMode).title
+        }
+        return L.liveStatus(titles: visible.map { ($0.name, title($0.name)) },
                             stageManagerOff: stageManager && stageManagerReason != nil)
     }
 
@@ -562,6 +565,8 @@ final class AppModel: ObservableObject {
     func setOverride(_ mode: WindowMode?, _ workspace: String) {
         guard let modes else { return needsBuiltIn() }
         let previous = modes.storedMode(workspace)
+        // With the unified mode Undo puts back the whole choice (Keep layout and the layout kept), not a behaviour.
+        let previousChoice: WorkspacePreference?? = modes.unifiedActive ? .some(modes.settings.workspaces[workspace]) : .none
         let suffix = stageManagerSuffix { modes.setOverride(mode, for: workspace) }
         let text: String
         if let mode {
@@ -570,7 +575,10 @@ final class AppModel: ObservableObject {
             text = L.nowFollowsDefault(workspace, modes.settings.defaultMode)
         }
         feedback.post(text + suffix, symbol: (mode ?? modes.settings.defaultMode).symbol, kind: .success,
-                      undo: { [weak self] in self?.modes?.setOverride(previous, for: workspace) })
+                      undo: { [weak self] in
+                          if let previousChoice { self?.modes?.restoreChoice(previousChoice, for: workspace) }
+                          else { self?.modes?.setOverride(previous, for: workspace) }
+                      })
     }
 
     /// Makes a workspace follow the default again. Undo restores the stored value.
@@ -679,13 +687,14 @@ final class AppModel: ObservableObject {
                       undo: { [weak self] in
                           configUndo()
                           guard let self, let preference, let modes = self.modes else { return }
+                          if modes.unifiedActive { return modes.restoreChoice(preference, for: workspace) }
                           modes.setOverride(preference.mode, for: workspace)
                           modes.setPreferredLayout(preference.layout, for: workspace)
                           modes.setPreferredTiling(preference.tiling, for: workspace)
                       })
     }
 
-    private func needsBuiltIn() {
+    func needsBuiltIn() {
         feedback.post(L.needsBuiltInTiling, kind: .warning)
     }
 

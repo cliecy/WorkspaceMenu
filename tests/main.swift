@@ -518,6 +518,7 @@ do {
             testStageManager()
             await testUnifiedModeMigration()
             await testUnifiedHost()
+            await testUnifiedPanel()
             do {
                 try await testModelEdits()
                 try await testCleanInstall()
