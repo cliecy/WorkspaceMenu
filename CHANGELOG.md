@@ -16,10 +16,12 @@
 - **Stage Manager follows Keep layout.** WorkspaceMenu turns Stage Manager off while any visible workspace keeps its layout and restores your setting when none does (before, any workspace that wasn't Manual). Since new installs keep layouts, Stage Manager is turned off there as soon as tiling starts; **Settings → General** explains this and lets you turn it off.
 - **Health report.** The diagnostic report adds a **Keep layout** line with counts only: how many workspaces keep their layout, how new workspaces start and whether Restore previous is available.
 - **Going back to the three behaviours, for this release only.** If you need them, run `defaults write local.cliecy.WorkspaceMenu workspaceMenu.unifiedMode -bool false` and relaunch WorkspaceMenu. `defaults delete local.cliecy.WorkspaceMenu workspaceMenu.unifiedMode` and a relaunch return to Keep layout.
+- **The Quick guide explains stacked windows.** A new card in Settings → Quick guide says why tiled windows can sit on top of each other (a Focus layout, chosen or set by a key some time ago) and names your key that puts them side by side again.
 
 ### v1.3.6
 
 - **Windows no longer shake after the displays change.** When one display took another's place, for example the built-in display after an external one at the same position, or a display changed resolution, WorkspaceMenu kept laying windows out for the old display. macOS pushed them back, and they jumped between the two positions many times a second while WorkspaceMenu used a lot of CPU. WorkspaceMenu now reads the new display. Windows also resize when the Dock moves to another display.
+- **Exit all & bring to a workspace waits for macOS.** When the fullscreen window's Space wasn't the one on screen (for example after you swiped back to the desktop), macOS first slides it in and then animates the exit, which takes about three seconds. WorkspaceMenu gave up after two, so the window came back in the workspace it came from, often on the other display. It now waits up to six seconds per window and brings it to the workspace you chose.
 
 ### v1.3.5
 
@@ -114,10 +116,12 @@
 - **台前调度跟随保持布局。** 只要有可见工作区保持布局，WorkspaceMenu 就关闭台前调度，没有时恢复你的设置（以前是只要有非手动摆放的工作区）。新安装默认保持布局，所以平铺开始后台前调度就会被关闭；**设置 → 通用**中有说明，也可以在那里停用。
 - **诊断报告。** 诊断报告新增一行只含数量的 **Keep layout**：多少工作区保持布局、新工作区如何开始，以及能否恢复之前。
 - **仅限本版本：回到三种窗口行为。** 如有需要，运行 `defaults write local.cliecy.WorkspaceMenu workspaceMenu.unifiedMode -bool false` 并重新打开 WorkspaceMenu。运行 `defaults delete local.cliecy.WorkspaceMenu workspaceMenu.unifiedMode` 并重新打开即可回到保持布局。
+- **使用指南说明了窗口叠放。** 设置 → 使用指南新增一张卡片，说明平铺窗口为什么会互相叠放（聚焦布局，可能是你选的，也可能是之前按键设置的），并给出让它们恢复并排的按键。
 
 ### v1.3.6
 
 - **显示器变化后窗口不再抖动。** 一块显示器取代另一块（例如外接屏拔掉后，同一位置换成内置屏）或分辨率变化时，WorkspaceMenu 仍按旧显示器排列窗口，macOS 又把窗口推回去，窗口在两个位置之间每秒来回跳很多次，WorkspaceMenu 也占用大量 CPU。现在 WorkspaceMenu 会读取新的显示器。程序坞移到另一块显示器时，窗口也会随之调整大小。
+- **“全部退出全屏并移至工作区”会等 macOS 完成。** 全屏窗口所在的空间不是当前显示的空间时（比如你已经滑回了桌面），macOS 会先把那个空间滑出来，再播放退出动画，前后约三秒。WorkspaceMenu 以前两秒就放弃，窗口于是回到它原来的工作区，常常在另一块显示器上。现在每个窗口最多等六秒，并移到你选的工作区。
 
 ### v1.3.5
 

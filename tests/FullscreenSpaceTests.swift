@@ -121,6 +121,38 @@ import AppKit
     let aborted = await invalidated.run(ids: [1, 2], focused: nil)
     precondition(attempted && aborted.failed == 2 && !aborted.success)
 
+    // A fullscreen Space that isn't shown on its display (the user swiped back to the desktop) first slides in,
+    // then animates out: on 2026-12-22 the window was back on the desktop 2.9 s after the click. It must still be
+    // moved, not left in the workspace it came from.
+    let start = ContinuousClock.now
+    var clock = start
+    var exitAt: ContinuousClock.Instant?
+    var slowMoves = [UInt64]()
+    let slow = FullscreenCollection(valid: { true }, state: { _ in
+        clock = clock.advanced(by: .milliseconds(10)) // One accessibility read
+        guard let exitAt else { return .fullscreen }
+        if clock < exitAt.advanced(by: .milliseconds(2900)) { return .fullscreen }
+        return clock < exitAt.advanced(by: .milliseconds(3000)) ? .restoring : .desktop
+    }, requestExit: { _ in exitAt = clock }, move: { slowMoves.append($0); return true },
+       contains: { slowMoves.contains($0) }, finish: { _ in true },
+       wait: { clock = clock.advanced(by: .milliseconds(75)) }, now: { clock })
+    let late = await slow.run(ids: [7], focused: 7)
+    precondition(late == .init(moved: 1) && slowMoves == [7], "\(late)")
+
+    // A window macOS never lets go of still ends the attempt at the timeout.
+    clock = start
+    var stuckReads = 0
+    let stuck = FullscreenCollection(valid: { true }, state: { _ in
+        stuckReads += 1
+        clock = clock.advanced(by: .milliseconds(10))
+        return .fullscreen
+    }, requestExit: { _ in }, move: { _ in preconditionFailure() }, contains: { _ in false },
+       finish: { _ in preconditionFailure() }, wait: { clock = clock.advanced(by: .milliseconds(75)) }, now: { clock })
+    let gaveUp = await stuck.run(ids: [8], focused: nil)
+    precondition(gaveUp == .init(failed: 1), "\(gaveUp)")
+    precondition(clock - start <= FullscreenCollection.timeout + .milliseconds(200), "\(clock - start)")
+    precondition(stuckReads < FullscreenCollection.maxReads, "\(stuckReads)")
+
     let controller = WindowModeController(defaults: defaults)
     let fake = FakeEngine()
     controller.engine = fake
