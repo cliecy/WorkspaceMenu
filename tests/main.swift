@@ -527,6 +527,7 @@ do {
             await testUnifiedPanel()
             await testLayoutFamilies()
             testFloatingHint()
+            testMaximizedHint()
             testPanelTexts()
             do {
                 try await testModelEdits()

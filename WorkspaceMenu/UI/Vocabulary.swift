@@ -614,6 +614,15 @@ enum L {
         count == 1 ? tr("1 window is back in the layout", "已把 1 个窗口放回布局")
             : tr("\(count) windows are back in the layout", "已把 \(count) 个窗口放回布局")
     }
+    // A maximized window (`fullscreen`) that covers the others
+    static func windowMaximized(_ app: String) -> String { tr("\(app) is maximized", "\(app) 已最大化") }
+    static func maximizedCovers(_ app: String, _ count: Int) -> String {
+        tr("\(app) is maximized and covers \(count) \(count == 1 ? "window" : "windows")", "\(app) 已最大化，盖住了 \(count) 个窗口")
+    }
+    static var restoreWindow: String { tr("Restore", "还原") }
+    static var restoreWindowHelp: String {
+        tr("Put it back to its size before, so the windows behind it show again", "让它回到最大化之前的大小，后面的窗口就会露出来")
+    }
     static var doThisEveryTimeShort: String { tr("Do this every time?", "以后都这样？") }
     static func noBundleForRule(_ app: String) -> String {
         tr("\(app) has no bundle ID, so no rule was made", "\(app) 没有 bundle ID，无法建立规则")

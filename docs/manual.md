@@ -145,6 +145,8 @@ The table shows the bundled keys unless marked custom. Your own `aerospace.toml`
 | `macos-native-fullscreen` (custom binding) | macOS native fullscreen | macOS native fullscreen space |
 
 > **Why `⌥F` works cleanly everywhere:** On floating windows (Keep layout off, or windows you floated yourself), `fullscreen` remembers your window's exact frame before expanding it to the screen bounds (respecting outer gaps unless `--no-outer-gaps` is passed). Pressing `⌥F` a second time restores the saved frame. If you manually drag or resize the maximized window away, the next `⌥F` maximizes cleanly from its new position instead of jumping back to an outdated frame.
+>
+> When a window you maximized this way covers other tiled windows, WorkspaceMenu says so once when you come back to the workspace after more than a minute, or after the screen wakes or is unlocked, and the panel shows a line with **Restore** for as long as it lasts. See [A maximized window that covers others](window-modes.md#dont-arrange-this-window).
 
 ### One workspace or all of them
 

@@ -54,8 +54,8 @@ final class FeedbackCenter: ObservableObject {
         Hud.shared.show(text, symbol: symbol, failed: failed)
     }
     /// A heads-up with the app's icon or a key cap. Injectable for tests.
-    var hudWithKey: (_ text: String, _ symbol: String, _ icon: NSImage?, _ key: KeyAction?) -> Void = { text, symbol, icon, key in
-        Hud.shared.show(text, symbol: symbol, icon: icon, key: key)
+    var hudWithKey: (_ text: String, _ symbol: String, _ icon: NSImage?, _ key: KeyAction?, _ duration: TimeInterval?) -> Void = {
+        Hud.shared.show($0, symbol: $1, icon: $2, key: $3, duration: $4 ?? Hud.visible)
     }
 
     private var timer: DispatchWorkItem?
@@ -83,14 +83,15 @@ final class FeedbackCenter: ObservableObject {
     @discardableResult
     func post(_ text: String, symbol: String? = nil, kind: Kind = .info, undo: (() -> Void)? = nil,
               followUps: [(String, () -> Void)] = [], details: AppAction? = nil, duration: TimeInterval? = nil,
-              undoMessage: String? = nil, icon: NSImage? = nil, keyAction: KeyAction? = nil) -> Message? {
+              undoMessage: String? = nil, icon: NSImage? = nil, keyAction: KeyAction? = nil,
+              hudDuration: TimeInterval? = nil) -> Message? {
         guard !text.isEmpty else { return nil }
         let symbol = symbol ?? Self.symbol(for: kind)
         if surface() == .none {
             // The Hud never shows Undo and never captures ⌘Z, so a message there drops its buttons.
             clear()
             if hudEnabled() || kind == .error {
-                if icon != nil || keyAction != nil { hudWithKey(text, symbol, icon, keyAction) }
+                if icon != nil || keyAction != nil || hudDuration != nil { hudWithKey(text, symbol, icon, keyAction, hudDuration) }
                 else { hud(text, symbol, kind == .error || kind == .warning) }
             }
             return nil

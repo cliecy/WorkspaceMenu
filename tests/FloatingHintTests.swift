@@ -125,7 +125,7 @@ private func testMessages() {
     var hud: [String] = []
     var keys: [FeedbackCenter.KeyAction?] = []
     feedback.hud = { text, _, _ in hud.append(text) }
-    feedback.hudWithKey = { text, _, _, key in hud.append(text); keys.append(key) }
+    feedback.hudWithKey = { text, _, _, key, _ in hud.append(text); keys.append(key) }
     feedback.hudEnabled = { true }
     let model = AppModel(config: ConfigService(), health: HealthModel(), feedback: feedback, defaults: defaults)
     AppLanguage.current = .chinese

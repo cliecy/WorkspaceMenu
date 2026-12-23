@@ -6,8 +6,9 @@ import AppKit
 @MainActor
 final class Hud {
     static let shared = Hud()
-    static let visible: TimeInterval = 1.6
+    nonisolated static let visible: TimeInterval = 1.6
     static let fade: TimeInterval = 0.2
+    nonisolated static let maxWidth: CGFloat = 640
 
     private var panel: NSPanel?
     private var image: NSImageView?
@@ -21,25 +22,8 @@ final class Hud {
     private var generation = 0
 
     func show(_ message: String, symbol: String, failed: Bool = false, icon: NSImage? = nil,
-              key: FeedbackCenter.KeyAction? = nil) {
-        guard !message.isEmpty else { return }
-        let panel = self.panel ?? make()
-        self.panel = panel
-        guard let image, let label, let keyCap, let keyLabel, let stack else { return }
-        if let icon {
-            image.image = icon
-            image.contentTintColor = nil
-        } else {
-            image.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-            image.contentTintColor = failed ? DS.NS.warn : .labelColor
-        }
-        label.stringValue = message
-        keyCap.stringValue = " \(key?.key ?? "") "
-        keyLabel.stringValue = key?.label ?? ""
-        keyCap.isHidden = key == nil
-        keyLabel.isHidden = key == nil
-        stack.layoutSubtreeIfNeeded()
-        let size = NSSize(width: min(520, max(180, stack.fittingSize.width + 2 * DS.Space.xl)), height: 44)
+              key: FeedbackCenter.KeyAction? = nil, duration: TimeInterval = Hud.visible) {
+        guard !message.isEmpty, let (panel, size) = fill(message, symbol: symbol, failed: failed, icon: icon, key: key) else { return }
         let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
         if let frame = screen?.visibleFrame {
             panel.setFrame(NSRect(x: frame.midX - size.width / 2, y: frame.minY + frame.height * 0.12,
@@ -69,7 +53,29 @@ final class Hud {
             }
         }
         hide = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.visible, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: work)
+    }
+
+    /// The panel with this message in it, and the size it needs, without showing it.
+    func fill(_ message: String, symbol: String, failed: Bool = false, icon: NSImage? = nil,
+              key: FeedbackCenter.KeyAction? = nil) -> (panel: NSPanel, size: NSSize)? {
+        let panel = self.panel ?? make()
+        self.panel = panel
+        guard let image, let label, let keyCap, let keyLabel, let stack else { return nil }
+        if let icon {
+            image.image = icon
+            image.contentTintColor = nil
+        } else {
+            image.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            image.contentTintColor = failed ? DS.NS.warn : .labelColor
+        }
+        label.stringValue = message
+        keyCap.stringValue = " \(key?.key ?? "") "
+        keyLabel.stringValue = key?.label ?? ""
+        keyCap.isHidden = key == nil
+        keyLabel.isHidden = key == nil
+        stack.layoutSubtreeIfNeeded()
+        return (panel, NSSize(width: min(Self.maxWidth, max(180, stack.fittingSize.width + 2 * DS.Space.xl)), height: 44))
     }
 
     private func make() -> NSPanel {
