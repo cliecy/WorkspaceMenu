@@ -55,6 +55,7 @@ public enum WorkspaceMenuWindowMode: String, Sendable, CaseIterable {
 /// records the shape. Hidden workspaces are reported once they become visible, because the windows of a hidden
 /// workspace sit in a screen corner and can't be arranged.
 @MainActor func noteWorkspaceMonitorShapes() {
+    NativeTabs.shared.beforeModelChanges() // This runs in every model refresh, before any command
     var changed: [String] = []
     for workspace in Workspace.all {
         guard let shape = workspace.nodeMonitorInfo?.autoRootOrientation else { continue }
@@ -141,6 +142,20 @@ enum NewWindowOrigin {
     dialogWindows.remove(id)
 }
 
+/// A native tab takes over another one's flags (NativeTabs.swift), so it floats, tiles or is left alone like the old one.
+@MainActor func replaceWindowFlags(_ old: OpaqueWindowId, by new: OpaqueWindowId, _ workspace: String) {
+    func move(_ flags: inout Set<OpaqueWindowId>) {
+        if flags.contains(old) { flags.insert(new) } else { flags.remove(new) }
+    }
+    move(&modeFloatedWindows)
+    move(&pinnedWindows)
+    move(&dialogWindows)
+    floatingFullscreenRestoreFrames[new] = floatingFullscreenRestoreFrames.removeValue(forKey: old)
+    // Never a new window for the on-demand arrangement
+    for name in Array(knownOnDemandWindows.keys) { knownOnDemandWindows[name]?.remove(old) }
+    knownOnDemandWindows[workspace]?.insert(new)
+}
+
 /// Binds a window as floating without touching its frame, so its current geometry is kept.
 @MainActor func floatKeepingGeometry(_ window: Window, in workspace: Workspace, byMode: Bool) {
     if let rect = window.lastAppliedLayoutPhysicalRect {
@@ -154,6 +169,7 @@ enum NewWindowOrigin {
 /// Keeps each workspace consistent with its mode. Runs at the start of every enabled layout pass,
 /// before any frame is applied, so windows moved between workspaces by any path follow the target mode.
 @MainActor func enforceWorkspaceWindowModes() async throws {
+    try await NativeTabs.shared.beforeLayout()
     let alive = Set(MacWindow.allWindowsMap.keys)
     // Keep flags of windows that may come back from the closed-windows cache (lock screen, display sleep).
     let keep = { (id: OpaqueWindowId) in alive.contains(id) || isInClosedWindowsCache(id) }
@@ -185,7 +201,7 @@ enum NewWindowOrigin {
                 // exiting fullscreen never falsely re-triggers auto-snap.
                 let presentInWorkspace = Set(workspace.allLeafWindowsRecursive.map(\.windowId))
                 let arrangeableVisible = Set(workspace.floatingWindows.compactMap { window -> OpaqueWindowId? in
-                    guard window.isFloating, !window.isFullscreen,
+                    guard window.isFloating, !window.isFullscreen, window.lifeStatus.isInhabited,
                           !dialogWindows.contains(window.windowId), !pinnedWindows.contains(window.windowId),
                           !((window as? MacWindow)?.isHiddenInCorner ?? false) else { return nil }
                     return window.windowId
@@ -213,7 +229,7 @@ enum NewWindowOrigin {
         }
         applyPreferredTilingLayout(workspace)
         let candidates = workspace.floatingWindows.filter {
-            modeFloatedWindows.contains($0.windowId) && !pinnedWindows.contains($0.windowId)
+            modeFloatedWindows.contains($0.windowId) && !pinnedWindows.contains($0.windowId) && $0.lifeStatus.isInhabited
         }
         if candidates.isEmpty { continue }
         let mru = workspace.mostRecentWindowRecursive
@@ -349,7 +365,7 @@ public enum WorkspaceMenuShowResult: Sendable, Equatable {
     let focused = globalFocus.windowOrNil
     var windows: [WorkspaceMenuWindowInfo] = []
     for window in workspace.floatingWindows where isArrangeable(window) ||
-        (workspace.windowMode == .native && !window.isHiddenInCorner && !window.isFullscreen) {
+        (workspace.windowMode == .native && !window.isHiddenInCorner && !window.isFullscreen && window.lifeStatus.isInhabited) {
         guard let frame = try? await window.getAxRect(.cancellable) else { continue }
         // Recheck after the suspension point.
         guard window.parent === workspace.floatingWindowsContainer else { continue }
@@ -373,13 +389,14 @@ public enum WorkspaceMenuShowResult: Sendable, Equatable {
 }
 
 @MainActor private func isArrangeable(_ window: Window) -> Bool {
-    window.isFloating && !window.isFullscreen && !window.isHiddenInCorner
+    window.isFloating && !window.isFullscreen && !window.isHiddenInCorner && window.lifeStatus.isInhabited
         && !dialogWindows.contains(window.windowId) && !pinnedWindows.contains(window.windowId)
 }
 
 /// Distinguish a hidden target from closed or relocated windows without requesting AX frames.
 @MainActor public func workspaceMenuFramesHidden(_ ids: Set<UInt64>, workspace name: String) -> Bool {
     guard let workspace = Workspace.all.first(where: { $0.name == name }) else { return false }
+    let ids = Set(ids.map { NativeTabs.shared.showing(OpaqueWindowId($0)).rawId })
     return workspace.floatingWindows.contains {
         ids.contains($0.windowId.rawId) && (!workspace.isVisible || $0.isHiddenInCorner)
     }
@@ -391,6 +408,14 @@ public enum WorkspaceMenuShowResult: Sendable, Equatable {
 public func workspaceMenuSetFrames(_ frames: [UInt64: CGRect], workspace name: String) -> Int {
     guard let workspace = Workspace.all.first(where: { $0.name == name }) else { return 0 }
     var moved = 0
+    // Frames recorded for a tab (undo) move its window, whichever tab shows now. The shown tab's own frame wins.
+    var frames = frames
+    for (id, frame) in frames {
+        let showing = NativeTabs.shared.showing(OpaqueWindowId(id)).rawId
+        guard showing != id else { continue }
+        frames.removeValue(forKey: id)
+        if frames[showing] == nil { frames[showing] = frame }
+    }
     for window in workspace.floatingWindows {
         guard let frame = frames[window.windowId.rawId], !window.isHiddenInCorner else { continue }
         window.clearCornerRestore()
