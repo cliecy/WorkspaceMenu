@@ -139,7 +139,7 @@ The table shows the bundled keys unless marked custom. Your own `aerospace.toml`
 | `layout tiles …` (`⌥/`) | **Next layout**, arranged once | **Next layout**, kept |
 | `layout horizontal vertical` (`⌥\`) | Flips the direction (*Columns* ⇄ *Rows*, *Main and stack* ⇄ *Main on top*, *Grid* and *Centered main* in place), like **⇆** | Same, and the workspace keeps the flipped layout |
 | other single `layout …` keys; `arrange prev` (no default key) | **Previous layout** | **Previous layout** |
-| `layout floating tiling` (`⌥T`) | **Excludes / re-includes** focused window from snapping and layouts | Toggles focused window between floating & tiled |
+| `layout floating tiling` (`⌥T`) | **Float / Return to layout:** leaves the focused window out of snapping and layouts, or lets it join them again | **Float / Return to layout:** floats the focused window, or returns it to the layout |
 | `flatten-workspace-tree` (`⌥⇧; → R`) / `balance-sizes` | **Re-arranges** workspace immediately to its chosen layout | Restores the layout's shape / evens out the proportions |
 | `join-with`, `split` | — | Switch the workspace to **Free tiling** (with Undo) |
 | `macos-native-fullscreen` (custom binding) | macOS native fullscreen | macOS native fullscreen space |
@@ -196,7 +196,7 @@ Release over the highlighted slot on the display where you started dragging. Mov
 
 - **Keep layout on:** a new normal window takes its slot straight away, without appearing elsewhere first. In *Main and stack* and *Main on top* it joins the end of the stack and the main window stays.
 - **Keep layout off:** a new window opens where its app puts it. The former **Auto-snap new windows** option is gone; turn Keep layout on for that workspace instead.
-- **Dialogs** and windows you marked **Don't arrange this window** (`⌥T`) are never snapped or tiled into the layout.
+- **Dialogs** and windows you floated with **Float / Return to layout** (`⌥T`) are never snapped or tiled into the layout.
 
 ### Built-in layouts
 
@@ -437,7 +437,7 @@ cli="$HOME/Applications/WorkspaceMenu.app/Contents/Helpers/aerospace"
 "$cli" window-mode keep-layout           # Keep layout on ↔ off
 "$cli" window-mode keep-layout-on        # Turn Keep layout on
 "$cli" window-mode keep-layout-off       # Turn Keep layout off
-"$cli" window-mode toggle-floating       # Float/tile or exclude/include focused window
+"$cli" window-mode toggle-floating       # Float / Return to layout, for the focused window
 # Former commands still work: automatic = on, on-demand / native = off, toggle / cycle = switch
 
 # Layouts (add --workspace <name> for any workspace); kept with Keep layout on, arranged once with it off
@@ -479,7 +479,7 @@ For a bug report, choose **Settings → Health → Copy diagnostic report**. It 
 | --- | --- |
 | **Windows stop moving after rebuilding from source** | macOS binds Accessibility permission to the app's code signature. Run `./scripts/local-signing.sh` once per Mac to create `"WorkspaceMenu Local Signing"` in your login keychain, then rebuild with `make install` so permissions can usually persist across updates. |
 | **A hidden workspace's window peeks out at a monitor's bottom edge** | Both bottom corners of that display are blocked by another monitor in macOS Display Arrangement. Open **Settings → Health → Display arrangement** for the smallest adjustment that frees a bottom corner. |
-| **A newly opened window wasn't snapped into the layout** | Windows only take a slot on their own when the workspace keeps its layout. Turn **Keep layout** on for that workspace (panel, Inspector or `⌃⌥M`); the former **Auto-snap new windows** option is gone. Dialogs and windows excluded via **Don't arrange this window** are never placed. |
+| **A newly opened window wasn't snapped into the layout** | Windows only take a slot on their own when the workspace keeps its layout. Turn **Keep layout** on for that workspace (panel, Inspector or `⌃⌥M`); the former **Auto-snap new windows** option is gone. Dialogs and windows you floated with **Float / Return to layout** are never placed. |
 | **Drag-to-snap overlay doesn't appear** | Confirm: (1) **Settings → Window behaviour → Snap windows while dragging** is ON; (2) Accessibility permission is granted; (3) you are dragging the window's titlebar (resizing an edge intentionally never activates snap). |
 | **A shortcut doesn't fire or shows a yellow warning in Settings → Shortcuts** | Either your `aerospace.toml` already binds that key (config bindings always take priority) or macOS / another app reserved it globally. Open **Settings → Shortcuts** — the warning banner names the exact conflicting binding so you can record another key or edit your config. |
 | **Menu bar item gets hidden behind the MacBook notch** | Try switching to Finder or temporarily hiding other menu bar items. To save more room, turn on **Settings → Menu bar → Show only the current workspace**, or hold `⌘` and drag WorkspaceMenu closer to the clock (see [docs/position.md](position.md)). |

@@ -136,6 +136,13 @@ enum MouseButtonAction: Hashable, Sendable {
         return base + ModeAction.bindable.map { .shortcut($0.key) }
     }
 
+    /// The choices a button's menu lists. With Keep layout, former behaviour actions do the same as another choice
+    /// under the same name, so one is listed only while the button still has it.
+    static func menu(integrated: Bool, unified: Bool, current: MouseButtonAction) -> [MouseButtonAction] {
+        let former = unified ? ShortcutsPage.formerModeActions.map { MouseButtonAction.shortcut($0.key) } : []
+        return choices(integrated: integrated).filter { $0 == current || !former.contains($0) }
+    }
+
     /// Whether this action can run now. A window behaviour or layout action kept from built-in tiling does
     /// nothing with a separate AeroSpace, so its click goes to the app instead of being swallowed.
     func isAvailable(integrated: Bool) -> Bool {
@@ -218,8 +225,8 @@ struct MouseButtonBindings: Equatable, Codable, Sendable {
     }
 
     /// "Back: Previous workspace · Forward: Next workspace", leaving out buttons that keep their normal click.
-    var summary: String {
-        let parts = MouseButton.allCases.filter { self[$0] != .passThrough }.map { tr("\($0.title): \(self[$0].title)", "\($0.title)：\(self[$0].title)") }
+    func summary(unified: Bool) -> String {
+        let parts = MouseButton.allCases.filter { self[$0] != .passThrough }.map { tr("\($0.title): \(self[$0].title(unified: unified))", "\($0.title)：\(self[$0].title(unified: unified))") }
         return parts.isEmpty ? tr("All buttons keep their normal click", "所有按键保持原功能")
                              : parts.joined(separator: " · ")
     }

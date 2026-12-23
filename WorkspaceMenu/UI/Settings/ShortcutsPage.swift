@@ -166,13 +166,14 @@ struct ShortcutsPage: View, SettingsPageInfo {
             Spacer(minLength: DS.Space.m)
             if !fromConfig.isEmpty, model.hotkeys.shortcuts[action.key] == nil, model.recordingKey != action.key {
                 VStack(alignment: .trailing, spacing: DS.Space.xxs) {
-                    HStack(spacing: DS.Space.xs) {
+                    // Keys are never cut: what doesn't fit beside them wraps below.
+                    PillFlow {
                         ForEach(fromConfig, id: \.self) { binding in
-                            KeyHint(Shortcut(aerospace: binding)?.display ?? binding).help(binding)
+                            KeyHint(Shortcut(aerospace: binding)?.display ?? binding).fixedSize().help(binding)
                         }
                         Text(usingDefaults ? tr("Built-in", "内置") : tr("From config file", "来自配置文件")).dsCaption().lineLimit(1)
                     }
-                    .frame(minHeight: 22)
+                    .frame(minHeight: 22, alignment: .leading)
                     Button(configActionTitle) { editConfig() }
                         .buttonStyle(.plain).font(DS.Font.caption).foregroundStyle(DS.textMuted)
                 }
@@ -266,7 +267,7 @@ struct ShortcutsPage: View, SettingsPageInfo {
     /// One button and a menu of what it does. Picking anything here switches to Custom unless it equals a preset.
     private func mouseButtonRow(_ button: MouseButton) -> some View {
         let current = model.mouseBindings[button]
-        let choices = MouseButtonAction.choices(integrated: model.integrated)
+        let choices = MouseButtonAction.menu(integrated: model.integrated, unified: model.unified, current: current)
         return HStack(spacing: DS.Space.l) {
             Text(button.title).dsBody().frame(minHeight: 22)
             Spacer(minLength: DS.Space.m)
@@ -277,11 +278,11 @@ struct ShortcutsPage: View, SettingsPageInfo {
                         model.setMouseButton(button, action)
                     } label: {
                         if action == current { Image(systemName: "checkmark") }
-                        Text(action.title)
+                        Text(action.title(unified: model.unified))
                     }
                 }
             } label: {
-                Text(current.title).lineLimit(1).truncationMode(.tail)
+                Text(current.title(unified: model.unified)).lineLimit(1).truncationMode(.tail)
             }
             .menuStyle(.borderlessButton)
             .fixedSize()
@@ -289,7 +290,7 @@ struct ShortcutsPage: View, SettingsPageInfo {
             .frame(height: DS.Height.button)
             .background(RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous).fill(DS.card))
             .dsHairline(radius: DS.Radius.control, color: DS.input)
-            .accessibilityLabel(L.settingNow(button.title, current.title))
+            .accessibilityLabel(L.settingNow(button.title, current.title(unified: model.unified)))
         }
         .frame(minHeight: DS.Height.row)
     }
@@ -301,7 +302,7 @@ struct ShortcutsPage: View, SettingsPageInfo {
         let conflicts = model.hotkeys.conflicts
         let failed = model.hotkeys.failed.subtracting(conflicts)
         if !conflicts.isEmpty || !failed.isEmpty {
-            let names = (conflicts.union(failed)).sorted().map { ShortcutTitles.title(for: $0) }.joined(separator: tr(", ", "、"))
+            let names = (conflicts.union(failed)).sorted().map { ShortcutTitles.title(for: $0, unified: model.unified) }.joined(separator: tr(", ", "、"))
             let title = !conflicts.isEmpty
                 ? tr("Some WorkspaceMenu shortcuts are already used in your config file.",
                      "部分 WorkspaceMenu 快捷键已被你的配置文件占用。")
@@ -340,9 +341,9 @@ struct ShortcutsPage: View, SettingsPageInfo {
                             if item.keys.isEmpty {
                                 Text(tr("Not bound", "未绑定")).dsCaption()
                             } else {
-                                HStack(spacing: DS.Space.xxs) {
+                                PillFlow(spacing: DS.Space.xxs) {
                                     ForEach(item.keys.prefix(4), id: \.self) { key in
-                                        KeyHint(key)
+                                        KeyHint(key).fixedSize()
                                     }
                                 }
                             }
@@ -442,10 +443,10 @@ struct ShortcutsPage: View, SettingsPageInfo {
             ),
             ModeAdaptationRow(
                 id: "toggle-float",
-                action: tr("Float / Exclude", "浮动 / 排除"),
+                action: ModeAction.toggleFloating.title,
                 keys: ConfigActionMap.effectiveKeys(for: .toggleFloating, appShortcuts: appShortcuts, configBindings: bindings),
-                automatic: tr("Toggle floating vs tiled", "切换浮动 / 平铺"),
-                onDemand: tr("Exclude / include in layouts", "排除出布局 / 重新参与布局"),
+                automatic: tr("Float the window, or return it to the layout", "让窗口浮动，或放回布局"),
+                onDemand: tr("Keep the window out of layouts, or return it", "让窗口不参与布局，或放回布局"),
                 native: tr("All windows already float", "窗口本就全部自由浮动")
             ),
             ModeAdaptationRow(
@@ -504,13 +505,14 @@ struct ShortcutsPage: View, SettingsPageInfo {
         Group {
             if !fromConfig.isEmpty, model.hotkeys.shortcuts[key] == nil {
                 VStack(alignment: .leading, spacing: DS.Space.xxs) {
-                    HStack(spacing: DS.Space.xs) {
+                    // Keys are never cut: what doesn't fit beside them wraps below.
+                    PillFlow {
                         ForEach(fromConfig, id: \.self) { binding in
-                            KeyHint(Shortcut(aerospace: binding)?.display ?? binding).help(binding)
+                            KeyHint(Shortcut(aerospace: binding)?.display ?? binding).fixedSize().help(binding)
                         }
                         Text(usingDefaults ? tr("Built-in", "内置") : tr("From config file", "来自配置文件")).dsCaption().lineLimit(1)
                     }
-                    .frame(minHeight: 22)
+                    .frame(minHeight: 22, alignment: .leading)
                     Button(configActionTitle) { editConfig() }
                         .buttonStyle(.plain).font(DS.Font.caption).foregroundStyle(DS.textMuted)
                 }
@@ -550,9 +552,10 @@ struct ShortcutsPage: View, SettingsPageInfo {
                 ForEach(bindings, id: \.key) { binding in
                     HStack(spacing: DS.Space.m) {
                         KeyHint(Shortcut(aerospace: binding.key)?.display ?? binding.key)
+                            .fixedSize()
                             .frame(minWidth: 70, alignment: .leading)
                             .help(binding.key)
-                        Text(BindingText.describe(binding.value)).dsBody().lineLimit(1).truncationMode(.tail)
+                        Text(BindingText.describe(binding.value, unified: model.unified)).dsBody().lineLimit(1).truncationMode(.tail)
                             .help(binding.value.joined(separator: "; "))
                         Spacer(minLength: 0)
                     }
@@ -589,8 +592,8 @@ struct ShortcutsPage: View, SettingsPageInfo {
 enum BindingText {
     /// "Go to workspace 3", "Move window left, then go to workspace 3". Commands it doesn't know stay as
     /// written.
-    static func describe(_ commands: [String]) -> String {
-        commands.map(describe(command:)).joined(separator: tr(", then ", "，然后"))
+    static func describe(_ commands: [String], unified: Bool = false) -> String {
+        commands.map { describe(command: $0, unified: unified) }.joined(separator: tr(", then ", "，然后"))
     }
 
     static let directions = ["left", "down", "up", "right"]
@@ -626,7 +629,7 @@ enum BindingText {
         return last.hasSuffix(".app") ? String(last.dropLast(4)) : last
     }
 
-    static func describe(command: String) -> String {
+    static func describe(command: String, unified: Bool = false) -> String {
         let words = tokens(command)
         guard let verb = words.first else { return command }
         let rest = Array(words.dropFirst())
@@ -655,9 +658,9 @@ enum BindingText {
         case "flatten-workspace-tree":
             return tr("Reset the workspace layout", "重置工作区布局")
         case "layout":
-            if rest.contains("floating") && rest.contains("tiling") { return tr("Float or tile window", "浮动或平铺窗口") }
+            if rest.contains("floating") && rest.contains("tiling") { return ModeAction.toggleFloating.title }
             if rest.contains("floating") { return tr("Float window", "浮动窗口") }
-            if rest.contains("tiling") { return tr("Tile window", "平铺窗口") }
+            if rest.contains("tiling") { return tr("Return window to layout", "把窗口放回布局") }
             if rest.contains("accordion") { return tr("Focus layout", "聚焦布局") }
             if rest.contains("tiles") { return tr("Tiles layout", "平铺布局") }
             if rest.contains("horizontal") || rest.contains("vertical") { return tr("Change direction", "切换方向") }
@@ -678,7 +681,7 @@ enum BindingText {
         case "exec-and-forget":
             return launch(command)
         case "window-mode", "arrange":
-            if let argument, let action = ModeAction.parse(command: verb, action: argument) { return action.title }
+            if let argument, let action = ModeAction.parse(command: verb, action: argument) { return action.title(unified: unified) }
         default:
             break
         }

@@ -43,8 +43,8 @@ struct KeyRecorder: View {
                 }
                 .buttonStyle(.plain)
                 .focused($focused)
-                .help(ShortcutTitles.title(for: key))
-                .accessibilityLabel(ShortcutTitles.title(for: key) + ", " + (current?.display ?? tr("no shortcut", "无快捷键")))
+                .help(ShortcutTitles.title(for: key, unified: model.unified))
+                .accessibilityLabel(ShortcutTitles.title(for: key, unified: model.unified) + ", " + (current?.display ?? tr("no shortcut", "无快捷键")))
                 if current != nil, !recording {
                     DSIconButton(symbol: "xmark.circle", help: tr("Remove shortcut", "移除快捷键")) {
                         message = nil
@@ -58,8 +58,8 @@ struct KeyRecorder: View {
                     .dsCaption().fixedSize(horizontal: false, vertical: true)
             } else if let move = pendingMove {
                 HStack(spacing: DS.Space.s) {
-                    Text(tr("Move \(move.shortcut.display) from “\(ShortcutTitles.title(for: move.owner))”?",
-                            "把 \(move.shortcut.display) 从“\(ShortcutTitles.title(for: move.owner))”移过来？"))
+                    Text(tr("Move \(move.shortcut.display) from “\(ShortcutTitles.title(for: move.owner, unified: model.unified))”?",
+                            "把 \(move.shortcut.display) 从“\(ShortcutTitles.title(for: move.owner, unified: model.unified))”移过来？"))
                         .dsCaption().fixedSize(horizontal: false, vertical: true)
                     DSButton(L.cancel, kind: .plain) { pendingMove = nil }.keyboardShortcut(.cancelAction)
                     DSButton(tr("Move", "移过来"), kind: .primary) {

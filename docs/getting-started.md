@@ -170,7 +170,7 @@ Some windows (Picture-in-Picture players, floating utilities, Steam overlays, lo
 ### One-off for the current window
 
 1. Focus the window.
-2. Press the **Don't arrange / arrange the focused window** shortcut (`⌥T` in the starter config).
+2. Press the **Float / Return to layout** shortcut (`⌥T` in the starter config).
    - With **Keep layout on**, the window floats in place.
    - With **Keep layout off**, snapping and future layouts skip it.
 3. Press it again later to bring it back.

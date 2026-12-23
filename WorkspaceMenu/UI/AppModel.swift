@@ -1272,7 +1272,7 @@ final class AppModel: ObservableObject {
         let previous = (mouseSideButtons, customMouseButtons)
         if bindings.mode == .custom { customMouseButtons = bindings }
         mouseSideButtons = bindings.mode
-        feedback.post(L.settingNow(button.title, action.title), symbol: "computermouse", kind: .success,
+        feedback.post(L.settingNow(button.title, action.title(unified: unified)), symbol: "computermouse", kind: .success,
                       undo: { [weak self] in
                           self?.customMouseButtons = previous.1
                           self?.mouseSideButtons = previous.0
@@ -1337,7 +1337,7 @@ final class AppModel: ObservableObject {
                              configChangedOutside: config.changedOutside, stageManagerWorkspace: stageManagerReason,
                              mouseSideButtons: mouseSideButtons, mouseButtonsActive: mouseButtonsActive,
                              fullscreenCount: presentedFullscreen.count, autoUpdates: updates.autoCheckUpdates,
-                             mouseBindings: activeMouseBindings)
+                             mouseBindings: activeMouseBindings, unified: unified)
     }
 
     /// The action behind a health row's fix. "Load changes" reloads the config, which also rereads the file.

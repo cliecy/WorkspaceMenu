@@ -116,8 +116,8 @@ struct GuidePage: View, SettingsPageInfo {
                     title: tr("Built-in mouse buttons", "内置鼠标按键"),
                     detail: model.mouseSideButtons == .off
                         ? tr("Off — side buttons stay normal Back / Forward.", "已关闭 — 鼠标侧键保持默认前进/后退。")
-                        : tr("\(model.activeMouseBindings.summary) — works with any 5-button mouse, zero third-party tools needed (hold ⌘ to pass through).",
-                             "\(model.activeMouseBindings.summary) — 任意带侧键鼠标开箱即用，无需第三方工具（按住 ⌘ 透传给应用）。"),
+                        : tr("\(model.activeMouseBindings.summary(unified: model.unified)) — works with any 5-button mouse, zero third-party tools needed (hold ⌘ to pass through).",
+                             "\(model.activeMouseBindings.summary(unified: model.unified)) — 任意带侧键鼠标开箱即用，无需第三方工具（按住 ⌘ 透传给应用）。"),
                     button: model.mouseSideButtons == .off
                         ? (tr("Enable switching", "开启切换"), { model.setMouseSideButtons(.workspaces) })
                         : (Page.shortcuts.title, { model.perform(.showWindow(.shortcuts)) })
@@ -496,7 +496,8 @@ struct GuidePage: View, SettingsPageInfo {
             appShortcuts: model.availableShortcuts,
             configBindings: model.config.config.bindings,
             mouseSideButtons: model.mouseSideButtons,
-            mouseBindings: model.activeMouseBindings
+            mouseBindings: model.activeMouseBindings,
+            unified: model.unified
         )
         return DSCard(header: tr("Your live shortcut cheatsheet", "你的快捷键速查表")) {
             DSButton(tr("View all shortcuts", "查看全部快捷键"), kind: .plain) { model.perform(.showWindow(.shortcuts)) }
@@ -516,8 +517,8 @@ struct GuidePage: View, SettingsPageInfo {
                                 if item.keys.isEmpty {
                                     Text(tr("Unassigned", "未设置")).dsCaption()
                                 } else {
-                                    HStack(spacing: DS.Space.xs) {
-                                        ForEach(item.keys.prefix(4), id: \.self) { KeyHint($0) }
+                                    PillFlow {
+                                        ForEach(item.keys.prefix(4), id: \.self) { KeyHint($0).fixedSize() }
                                     }
                                 }
                             }
@@ -547,7 +548,8 @@ struct GuidePage: View, SettingsPageInfo {
         appShortcuts: [String: Shortcut],
         configBindings: [String: [String]],
         mouseSideButtons: MouseSideButtonsMode = .workspaces,
-        mouseBindings: MouseButtonBindings = .workspaces
+        mouseBindings: MouseButtonBindings = .workspaces,
+        unified: Bool = false
     ) -> [CheatsheetSection] {
         func resolved(_ action: ModeAction) -> [String] {
             ConfigActionMap.effectiveKeys(for: action, appShortcuts: appShortcuts, configBindings: configBindings)
@@ -572,7 +574,7 @@ struct GuidePage: View, SettingsPageInfo {
             id: "layouts",
             title: tr("Quick arrange & window behaviour", "快速排列与窗口行为"),
             items: [
-                CheatsheetItem(id: "toggle", label: ModeAction.toggleAutomaticOnDemand.title, keys: resolved(.toggleAutomaticOnDemand)),
+                CheatsheetItem(id: "toggle", label: ModeAction.toggleAutomaticOnDemand.title(unified: unified), keys: resolved(.toggleAutomaticOnDemand)),
                 CheatsheetItem(id: "next", label: ModeAction.nextLayout.title, keys: resolved(.nextLayout)),
                 CheatsheetItem(id: "prev", label: ModeAction.previousLayout.title, keys: resolved(.previousLayout)),
                 CheatsheetItem(id: "flip", label: ModeAction.flipOrientation.title, keys: resolved(.flipOrientation)),
@@ -594,7 +596,7 @@ struct GuidePage: View, SettingsPageInfo {
         case .workspaces: [tr("Back / Forward (hold ⌘ to pass through)", "后退 / 前进（按住 ⌘ 透传）")]
         case .forwardOnly: [tr("Forward button (hold ⌘ to pass through)", "前进键（按住 ⌘ 透传）")]
         case .custom: MouseButton.allCases.filter { mouseBindings[$0] != .passThrough }
-            .map { tr("\($0.title): \(mouseBindings[$0].title)", "\($0.title)：\(mouseBindings[$0].title)") }
+            .map { tr("\($0.title): \(mouseBindings[$0].title(unified: unified))", "\($0.title)：\(mouseBindings[$0].title(unified: unified))") }
         case .off: [tr("Off", "已关闭")]
         }
 

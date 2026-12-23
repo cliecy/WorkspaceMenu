@@ -21,6 +21,7 @@
 - **Optional pictures of your windows.** The cards can show what is in each window, and then each card takes its window's shape. This is off until you choose **Show window pictures…** in the panel or turn it on in **Settings → Menu bar**, and it needs the Screen Recording permission, which macOS asks for then. Each time you open the panel, it takes one picture of every window in the workspace you look at. Pictures stay in memory and are dropped when the panel closes. macOS shows a small dot by the clock for about ten seconds after pictures are taken, and may ask again from time to time whether to keep allowing this. If you move from a copy you built yourself to a release, allow it again.
 - **A wider panel that fits its displays.** The panel is 460 points wide, and up to 720 with several displays side by side. Displays keep their places and are as tall as their workspaces need, so boxes no longer leave the panel or squeeze their workspaces. Display boxes and their rows of workspaces fill the space the arrangement allows, the panel's height follows its content, and nothing is left packed to one side with a large blank area. The list of preferred displays under the map is gone; the selected workspace says which display it goes back to.
 - **Hold ⌥ to see your shortcuts.** Hold `⌥` for half a second in any app and a panel lists what it can do: your config's shortcuts and WorkspaceMenu's, grouped by purpose, and your mouse buttons. Add `⇧`, `⌃` or `⌘` to see those combinations; let go or press a key and it is gone. It is on by default, also after upgrading. **Settings → Shortcuts** turns it off or changes the modifier and the wait. A mouse button can do the same: choose **Show shortcuts while held**.
+- **One name for each shortcut.** `⌥T` is **Float / Return to layout** everywhere, instead of "Don't arrange / arrange the focused window", and the guide's cheat sheet and the mouse button menus call `⌃⌥M` **Keep layout on or off**. **Settings → Shortcuts** shows whole keys such as `⌥⇧1` in the workspace table, also in the smallest window.
 
 ### v1.3.8
 
@@ -133,6 +134,7 @@
 - **可选的窗口画面。** 卡片可以显示每个窗口里的内容，这时卡片的宽窄跟着窗口的形状走。默认关闭，在面板里点**显示窗口画面…**或在**设置 → 菜单栏**里打开后才会启用；它需要“录屏”权限，macOS 会在那时询问。每次打开面板，只给你正在看的工作区里每个窗口拍一张。画面只留在内存里，面板关上就丢掉。拍完后，macOS 在时钟旁显示的小圆点会停留十秒左右；macOS 以后还可能不时询问是否继续允许。从自己构建的版本换到正式版后，需要重新允许一次。
 - **面板更宽，放得下你的屏幕。** 面板宽 460 点，几块屏幕并排时最宽 720 点。屏幕保持原来的位置，高度按工作区数量来定，方框不会再跑出面板，也不会把工作区挤窄。屏幕方框和其中的工作区按实际排列尽量占满空间，面板高度跟着内容走，不会挤在一边留下大块空白。全景下面的首选屏幕清单已移除；选中的工作区会写明接上哪块屏后自动回去。
 - **按住 ⌥ 查看快捷键。** 在任何应用里按住 `⌥` 半秒，就会显示它能做什么：配置文件和 WorkspaceMenu 的快捷键按用途分组，还有你设置的鼠标按键。再按住 `⇧`、`⌃` 或 `⌘` 可以看对应的组合；松开或按下其他键就消失。默认开启，升级后也是。在**设置 → 快捷键**里可以关闭，或更改修饰键和等待时间。鼠标按键也可以：选择**按住显示快捷键**。
+- **每个快捷键只有一个名字。** `⌥T` 现在到处都叫**浮动 / 放回布局**，不再叫“不排列/排列当前窗口”；使用指南的速查表和鼠标按键菜单里，`⌃⌥M` 都叫**开关保持布局**。**设置 → 快捷键**的工作区表格完整显示 `⌥⇧1` 这样的按键，窗口最小时也一样。
 
 ### v1.3.8
 

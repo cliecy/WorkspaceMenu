@@ -86,8 +86,8 @@ Follow line:
 - [R3] When a value is stored, even one equal to the default: "Set for this workspace" / "本工作区单独设置", with the link "Use default" / "改为跟随默认".
 
 Per-window action (one state-aware pair):
-- When the window is arranged, the button reads "Don't arrange this window" / "不排列此窗口".
-- When it is not arranged, the button reads "Arrange this window" / "排列此窗口".
+- When the window is arranged, the button reads "Float this window" / "浮动此窗口".
+- When it is not arranged, the button reads "Return this window to the layout" / "把此窗口放回布局".
 - A state line "<App> · <state>" sits above the button:
   - tiled: "this window is tiled" / "此窗口正在平铺"
   - floating: "this window floats" / "此窗口浮动"
@@ -699,7 +699,7 @@ On add:
 
 Toggle follow-up [R3]:
 - When toggleFloating returns .floated (Auto-tile) or .excluded (By layout), and the app has a bundle id, the feedback carries two follow-ups: "Windows like this one" and "Every <App> window".
-  - Message: "Window no longer arranged. Do this every time?" / "窗口不再参与排列。以后都这样？"
+  - Message: "Window is floating. Do this every time?" / "窗口已浮动。以后都这样？"
   - Shown for 10 s.
   - The follow-ups add the rule with applyNow false, because the current window is already done.
 - The Panel's window card keeps "Always do this…" for as long as the state stays floating or excluded.
@@ -714,7 +714,7 @@ Group "Workspaces" / "工作区" (both engines; keys "workspace.go.<name>" and "
 Built-in engine only:
 - "Window behaviour" / "窗口行为": toggle, cycle, set ×3.
 - "Layout" / "布局": previous, next, arrange now, undo.
-- "Windows" / "窗口": "Don't arrange / arrange the focused window" / "不排列/排列当前窗口".
+- "Windows" / "窗口": "Float / Return to layout" / "浮动 / 放回布局".
 - In companion mode these groups are replaced by a banner. The Workspaces group stays.
 
 Group "WorkspaceMenu": "Open the panel" / "打开面板" (key "panel").
@@ -954,7 +954,7 @@ Vocabulary per §1, plus the Outcome messages:
 - switchMode: "Workspace N now uses <title>" / "工作区 N 已改为<title>"
 - native: "Manual workspaces are never arranged." / "手动摆放的工作区不会被排列。"
 - automatic preset: "Auto-tile arranges windows already. Switch to Arrange by layout to use these layouts." / "自动平铺已在排列窗口。切到按布局排列后才能使用这些布局。"
-- floating: "Window no longer arranged" / "窗口不再参与排列" (floated, excluded), "Window arranged again" / "窗口重新参与排列" (tiled, included), plus the §1 disabled sentences
+- floating: "Window is floating and stays out of the layout" / "窗口已浮动，不参与布局" (floated, excluded), "Window is back in the layout" / "窗口已放回布局" (tiled, included), plus the §1 disabled sentences
 
 [R3] Explicit storage (the semantics change):
 - setOverride(mode, ws): stores `mode` as given. nil means follow the default. It no longer compares with defaultMode.

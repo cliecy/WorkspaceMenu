@@ -52,6 +52,7 @@ struct HealthContext {
     var fullscreenCount = 0
     var autoUpdates = true
     var mouseBindings: MouseButtonBindings = .workspaces
+    var unified = false
 }
 
 /// Keeps the latest display arrangement diagnostics. Updates automatically when screens change.
@@ -235,8 +236,8 @@ final class HealthModel: ObservableObject {
                 tr("Forward cycles \(targets). Back stays normal. Hold ⌘ to pass through.",
                    "前进键循环切换\(targets)，后退键保持默认。按住 ⌘ 透传。")
             default:
-                tr("\(context.mouseBindings.summary). Hold ⌘ to pass through.",
-                   "\(context.mouseBindings.summary)。按住 ⌘ 透传。")
+                tr("\(context.mouseBindings.summary(unified: context.unified)). Hold ⌘ to pass through.",
+                   "\(context.mouseBindings.summary(unified: context.unified))。按住 ⌘ 透传。")
             }
             return HealthCheck(
                 id: "mouse",
