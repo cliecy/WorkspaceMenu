@@ -54,15 +54,24 @@ enum FillRows {
 }
 
 /// Lays its subviews out with `FillRows`: at most `perRow` in a row (fewer when `minimum` doesn't leave room),
-/// every row as wide as the space. Each subview is offered its share of the width and any height.
+/// every row as wide as the space. Each subview is offered its share of the width and any height. With
+/// `sameSize`, a row with fewer items keeps the size of a full row's items and spreads them evenly over the width,
+/// centred in their shares, so a short row of layouts matches the row above it.
 struct FillRowsLayout: Layout {
     var perRow: Int
     var minimum: CGFloat = 0
     var spacing: CGFloat = DS.Space.xs
     var rowSpacing: CGFloat = DS.Space.s
+    var sameSize = false
 
     private func columns(_ width: CGFloat) -> Int {
         min(perRow, FillRows.perRow(width: width, minimum: minimum, spacing: spacing))
+    }
+
+    /// The width of an item in a full row.
+    private func fullRowItem(_ width: CGFloat) -> CGFloat {
+        let columns = columns(width)
+        return (width - spacing * CGFloat(columns - 1)) / CGFloat(columns)
     }
 
     private func frames(width: CGFloat, subviews: Subviews) -> [CGRect] {
@@ -70,10 +79,17 @@ struct FillRowsLayout: Layout {
         let rows = FillRows.split(subviews.count, perRow: columns(width))
         var starts: [Int] = [], first = 0
         for items in rows { starts.append(first); first += items }
-        return FillRows.frames(subviews.count, perRow: columns(width), width: width, spacing: spacing,
-                               rowSpacing: rowSpacing) { row, itemWidth in
+        let cap = sameSize ? fullRowItem(width) : .infinity
+        let shares = FillRows.frames(subviews.count, perRow: columns(width), width: width, spacing: spacing,
+                                     rowSpacing: rowSpacing) { row, itemWidth in
             let range = starts[row]..<(starts[row] + rows[row])
-            return range.map { sizes[$0].sizeThatFits(ProposedViewSize(width: itemWidth, height: nil)).height }.max() ?? 0
+            let offered = min(itemWidth, cap)
+            return range.map { sizes[$0].sizeThatFits(ProposedViewSize(width: offered, height: nil)).height }.max() ?? 0
+        }
+        guard sameSize else { return shares }
+        return shares.map { share in
+            let item = min(share.width, cap)
+            return CGRect(x: share.midX - item / 2, y: share.minY, width: item, height: share.height)
         }
     }
 

@@ -424,14 +424,19 @@ struct Overview: View {
             return 2 * padding + header + CGFloat(lines) * (SpaceChip.height + gap)
         }
         let heights = rows.sizes(scale: 0, needs: needs)
+        let tops = frames.indices.map { rows.start($0, heights) }
         let boxes = frames.indices.map { index in
-            // A box in one row of the map is as tall as its chips, not as the tallest display beside it, so it never
-            // shows a tall empty area. One that spans rows keeps its span, which says where the display is.
-            let span = rows.length(index, heights) - gap
+            // A box is as tall as its chips, not as the tallest display beside it, so it never shows a tall empty
+            // area. Only when another display starts lower down beside it does it keep its whole span, which
+            // says that it reaches down there.
+            let top = tops[index], span = rows.length(index, heights) - gap
+            let reaches = frames.indices.contains { other in
+                other != index && tops[other] > top + 0.5 && tops[other] < top + span
+                    && columns.spans[other].overlaps(columns.spans[index]) == false
+            }
             return Box(display: frames[index].0,
-                       rect: CGRect(x: columns.start(index, widths), y: rows.start(index, heights),
-                                    width: columns.length(index, widths) - gap,
-                                    height: rows.spans[index].count == 1 ? min(span, needs[index] - gap) : span),
+                       rect: CGRect(x: columns.start(index, widths), y: top, width: columns.length(index, widths) - gap,
+                                    height: reaches ? span : min(span, needs[index] - gap)),
                        columns: counts[index])
         }
         return (boxes, heights.reduce(0, +) - gap)
@@ -972,13 +977,15 @@ struct DirectionToggle: View {
     private var disabledHelp: String { L.layoutHasNoDirection }
 
     /// With the unified mode: which way the layout runs, whether it follows the screen, and ⇆, whose help says how
-    /// to get back to following the screen. Hidden for Free tiling, which has no layout direction.
+    /// to get back to following the screen. Hidden for Free tiling, which has no layout direction (`arrange flip`
+    /// refuses it).
     @ViewBuilder
     private var unified: some View {
-        if let modes = model.modes, model.unifiedLayout(workspace) != WindowModeSettings.freeLayout {
-            let state = modes.directionState(workspace)
+        // Hidden too for a layout without a direction (Maximize all, Cascade, custom), whose cell says what it is.
+        if let modes = model.modes, model.unifiedLayout(workspace) != WindowModeSettings.freeLayout,
+           case let state = modes.directionState(workspace), state != .none {
             let paused = model.connection == .paused
-            let enabled = state != .none
+            let enabled = true
             HStack(spacing: DS.Space.xs) {
                 switch state {
                 case .follows(let stacked), .fixed(let stacked, _):

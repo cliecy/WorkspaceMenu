@@ -49,6 +49,7 @@ private func testUnifiedLayoutIds() {
     checkPanel(!cells("maximize").row.contains { if case .family(_, true, _) = $0 { return true }; return false },
                "…and no family is ticked")
     // Opened in place: every layout without a family, then Custom….
+    checkPanel(cells("maximize", open: true).row.last == .more(inUse: nil, open: true), "Open, More shows itself; the row below ticks it")
     let opened = cells("cascade", keep: false, open: true)
     checkPanel(opened.more == [.layout("maximize", chosen: false, dimmed: false), .layout("cascade", chosen: true, dimmed: false),
                                .layout("mine", chosen: false, dimmed: false), .custom], "More holds the rest: \(opened.more)")

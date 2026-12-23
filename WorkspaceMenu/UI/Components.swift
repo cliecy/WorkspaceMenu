@@ -570,7 +570,7 @@ struct LayoutThumb: View {
     let action: () -> Void
     @State private var hovering = false
 
-    static let maxElastic: CGFloat = 92
+    static let maxElastic: CGFloat = 112
 
     init(kind: Kind, chosen: Bool = false, enabled: Bool = true, showsTitle: Bool = false, dimmed: Bool = false,
          reason: String? = nil, title: String? = nil, elastic: Bool = false, badge: String? = nil,
@@ -685,6 +685,7 @@ struct LayoutThumb: View {
                 }
                 if let badge {
                     Image(systemName: badge).font(.system(size: 8, weight: .bold)).foregroundStyle(DS.textMuted)
+                        .frame(width: 14, height: 14).background(Circle().fill(DS.card))
                         .padding(3)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                 }

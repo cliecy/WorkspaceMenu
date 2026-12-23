@@ -192,7 +192,8 @@ enum LayoutCell: Equatable {
 
 /// The list everywhere a layout is chosen (the panel, the Inspector, Settings › Layouts): the five families and
 /// More in one row, and under it, once More is opened, Maximize all, Cascade, custom layouts and Custom…. A layout
-/// under More that is in use shows in More's place, so it is visible without opening it. Every row fills the width.
+/// under More that is in use shows in More's place while it is closed, so it is visible without opening it. Every
+/// row fills the width; a short row under More spreads its cells, the size of those above, evenly over it.
 struct LayoutChoices: View {
     @ObservedObject var model: AppModel
     let workspace: String
@@ -213,7 +214,7 @@ struct LayoutChoices: View {
         let family = shown.flatMap(LayoutFamily.of)
         let row = LayoutFamily.allCases.map { item in
             LayoutCell.family(item, chosen: family == item, dimmed: item == .free && !keep)
-        } + [.more(inUse: family == nil ? shown : nil, open: open)]
+        } + [.more(inUse: family == nil && !open ? shown : nil, open: open)]
         let moreCells = open ? more.map { id in
             LayoutCell.layout(id, chosen: shown == id, dimmed: keep && !keepable.contains(id))
         } + (custom ? [.custom] : []) : []
@@ -231,7 +232,7 @@ struct LayoutChoices: View {
                 ForEach(Array(cells.row.enumerated()), id: \.offset) { _, cell in self.cell(cell) }
             }
             if !cells.more.isEmpty {
-                FillRowsLayout(perRow: Self.perRow) {
+                FillRowsLayout(perRow: Self.perRow, sameSize: true) {
                     ForEach(Array(cells.more.enumerated()), id: \.offset) { _, cell in self.cell(cell) }
                 }
                 .transition(.opacity)
