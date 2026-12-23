@@ -6,6 +6,12 @@
 
 ### Unreleased
 
+### v2.0.1
+
+Coming from 1.3.8? 2.0 changes how windows are kept in order: read [what's new in 2.0.0 and what upgrading changes](https://github.com/cliecy/WorkspaceMenu/releases/tag/v2.0.0). All of it applies to 2.0.1.
+
+- **WorkspaceMenu no longer quits when it reads your config.** In 2.0.0 it could crash when Settings opened, or whenever it read the config, if a comment in the config names its shortcut's key, such as `# ⌥ + I: open notes`.
+
 ### v2.0.0
 
 2.0 changes how windows are kept in order. Each workspace has one switch to keep its layout or not, and five layouts that follow the screen's direction. The panel is wider and shows each workspace's windows as cards, and holding ⌥ shows your shortcuts. Nothing needs setting up after the update: each workspace keeps how it looked, and the few differences are under "Upgrading from 1.3.8".
@@ -129,6 +135,12 @@
 ## 简体中文
 
 ### 未发布
+
+### v2.0.1
+
+从 1.3.8 升级？2.0 改变了窗口的排法，请先看 [2.0.0 的更新内容和升级会改变什么](https://github.com/cliecy/WorkspaceMenu/releases/tag/v2.0.0)，这些同样适用于 2.0.1。
+
+- **读取配置时 WorkspaceMenu 不再退出。** 在 2.0.0 中，如果配置里某个快捷键的注释写出了它的按键（例如 `# ⌥ + I：打开笔记`），打开设置或读取配置时 WorkspaceMenu 可能会崩溃。
 
 ### v2.0.0
 

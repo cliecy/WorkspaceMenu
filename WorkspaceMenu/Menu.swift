@@ -305,6 +305,8 @@ final class MenuController: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         quitSignals.install()
+        // Before anything reads the config off the main thread, which may need key labels.
+        KeyboardLabels.refresh()
         guard engine.begin(modes: modes, places: places) else { NSApp.terminate(nil); return }
         setUpModel()
         model.updates.schedule()

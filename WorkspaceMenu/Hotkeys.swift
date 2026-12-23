@@ -63,8 +63,63 @@ struct Shortcut: Codable, Hashable, Sendable {
         return text
     }
 
-    /// The character the key produces on the current keyboard layout, without modifiers.
-    private static func character(_ keyCode: UInt32) -> String? {
+    /// The character the key produces on the current keyboard layout, without modifiers. Safe on any queue:
+    /// the config is parsed on its own queue, and HIToolbox stops the app when the layout is asked for off the
+    /// main queue. Other threads read the labels the main thread last made; see `KeyboardLabels`.
+    static func character(_ keyCode: UInt32) -> String? {
+        guard KeyboardLabels.onMainQueue else { return KeyboardLabels.label(keyCode) }
+        return MainActor.assumeIsolated { KeyboardLabels.labelOnMain(keyCode) }
+    }
+}
+
+/// What each key produces on the current keyboard layout, for showing shortcuts. Asking the layout
+/// (`TISCopyCurrentKeyboardLayoutInputSource`) is only allowed on the main thread, so only `@MainActor` code
+/// does it; any thread can read the table it keeps, which is made again when the layout changes.
+enum KeyboardLabels {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var table: [UInt32: String] = [:]
+    nonisolated(unsafe) private static var observing = false
+    private static let mainKey: DispatchSpecificKey<Bool> = {
+        let key = DispatchSpecificKey<Bool>()
+        DispatchQueue.main.setSpecific(key: key, value: true)
+        return key
+    }()
+
+    /// HIToolbox checks the queue, not the thread: after `dispatchMain()` the main queue can run on another thread.
+    static var onMainQueue: Bool { DispatchQueue.getSpecific(key: mainKey) == true }
+
+    /// The label from the table; nil before the main thread made one, or for a key that types nothing.
+    static func label(_ keyCode: UInt32) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return table[keyCode]
+    }
+
+    @MainActor static func labelOnMain(_ keyCode: UInt32) -> String? {
+        if !observing { refresh() }
+        return layoutCharacter(keyCode)
+    }
+
+    /// Makes the table for every key and keeps it current. Called at launch, before the config is first read.
+    @MainActor static func refresh() {
+        if !observing {
+            observing = true
+            DistributedNotificationCenter.default().addObserver(
+                forName: NSNotification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String), object: nil,
+                queue: .main
+            ) { _ in MainActor.assumeIsolated { refresh() } }
+        }
+        var labels: [UInt32: String] = [:]
+        for keyCode in UInt32(0)..<128 { labels[keyCode] = layoutCharacter(keyCode) }
+        lock.lock()
+        table = labels
+        lock.unlock()
+    }
+
+    @MainActor private static func layoutCharacter(_ keyCode: UInt32) -> String? {
+        #if TESTING
+        if !onMainQueue { lock.lock(); offMainLookups += 1; lock.unlock() }
+        #endif
         guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
             let pointer = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData)
         else { return nil }
@@ -80,6 +135,11 @@ struct Shortcut: Codable, Hashable, Sendable {
         guard status == noErr, length > 0 else { return nil }
         return String(utf16CodeUnits: chars, count: length).uppercased()
     }
+
+    #if TESTING
+    /// Layout lookups made off the main thread; tests check that there are none.
+    nonisolated(unsafe) static var offMainLookups = 0
+    #endif
 }
 
 /// Registers WorkspaceMenu's own global shortcuts with Carbon. It uses its own signature, so it coexists
