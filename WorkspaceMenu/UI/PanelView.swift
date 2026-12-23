@@ -818,7 +818,13 @@ private struct WorkspaceDetail: View {
             if model.showsDesktopControls, space.focus || (model.unified && model.keepLayout(space.name)) {
                 DirectionToggle(model: model, state: state, workspace: space.name)
             }
-            FloatingLine(model: model, state: state, space: space)
+            // One line, never two: a covered workspace is explained first, and the floats' line follows once the
+            // window is restored. Until then their cards keep the Floating mark and the menu to return them.
+            if let window = MaximizedLine.window(space, connection: model.connection) {
+                MaximizedLine(model: model, state: state, window: window, pid: space.windows.first { $0.id == window.id }?.pid)
+            } else {
+                FloatingLine(model: model, state: state, space: space)
+            }
             DSDivider()
             WindowCards(model: model, state: state, pictures: model.pictures, space: space)
         }
@@ -890,6 +896,38 @@ private struct ModeSection: View {
             }
             .buttonStyle(.plain)
             .help(tr("Make your own layouts in Settings › Layouts", "在设置 › 布局里自定义布局"))
+        }
+    }
+}
+
+/// "YouTube Music is maximized and covers 2 windows · Restore", for as long as that is so.
+struct MaximizedLine: View {
+    @ObservedObject var model: AppModel
+    @ObservedObject var state: PanelState
+    let window: MaximizedWindow
+    let pid: Int32?
+
+    /// The window the line is about. None while paused, or when the button would not work.
+    static func window(_ space: Workspace, connection: AppModel.Connection) -> MaximizedWindow? {
+        connection == .online ? space.maximized.flatMap { $0.restorable ? $0 : nil } : nil
+    }
+
+    var body: some View {
+        HStack(spacing: DS.Space.s) {
+            if let pid, let icon = model.icons[pid] {
+                Image(nsImage: icon).resizable().interpolation(.high).frame(width: 14, height: 14)
+                    .accessibilityHidden(true)
+            } else {
+                Image(systemName: "arrow.up.left.and.arrow.down.right").font(DS.Font.caption).foregroundStyle(DS.info)
+                    .accessibilityHidden(true)
+            }
+            // A long name wraps: cut, the line would no longer say what happened.
+            Text(L.maximizedCovers(window.app, window.covered)).font(DS.Font.caption).foregroundStyle(DS.textMuted)
+                .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: DS.Space.s)
+            TextLink(L.restoreWindow, help: L.restoreWindowHelp) { state.perform(.restoreMaximized(window.id)) }
+                .fixedSize()
+                .layoutPriority(1)
         }
     }
 }

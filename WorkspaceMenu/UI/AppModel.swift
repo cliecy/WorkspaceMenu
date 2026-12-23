@@ -97,6 +97,8 @@ enum AppAction {
     case setWindowFloating(UInt64, workspace: String, floating: Bool)
     /// Puts back every window a person floated in the workspace; dialogs and rule-floated windows stay.
     case returnFloatingWindows(String)
+    /// Puts a maximized window back; never maximizes it.
+    case restoreMaximized(UInt64)
     case openConfigFile, revealConfigFile, createConfigFile, openAccessibilitySettings, openDisplaysSettings, launchAeroSpace
     /// Turns window pictures on and brings up the Screen Recording prompt or its privacy pane.
     case allowWindowPictures
@@ -1088,12 +1090,51 @@ final class AppModel: ObservableObject {
         feedback.post(message.text, symbol: message.symbol, kind: .info, icon: message.icon, keyAction: message.key)
     }
 
+    /// Which workspaces the user came back to, and the clock it uses. Injectable for tests.
+    var returnWatch = ReturnWatch()
+    var clock: () -> TimeInterval = ReturnWatch.now
+
+    /// Runs on every snapshot. When the user comes back to a workspace where a maximized window covers others, says
+    /// so once: on the focused workspace first, one message even if several displays have one.
+    func noteReturns() {
+        guard integrated, connection == .online else { return }
+        // A native fullscreen Space in front hides its display's workspace.
+        let behind = Set(fullscreenSpaces.filter(\.visible).map(\.screen))
+        let seen = spaces.filter { $0.visible && !behind.contains($0.screen) }
+        let back = returnWatch.observe(all: Set(spaces.map(\.name)), visible: Set(seen.map(\.name)), now: clock())
+        let covered = seen.filter { back.contains($0.name) && $0.maximized != nil }
+        guard let window = (covered.first(where: \.focus) ?? covered.first)?.maximized else { return }
+        returnWatch.settled()
+        postMaximized(L.maximizedCovers(Self.windowName(window.app), window.covered), window: window.id,
+                      focused: window.focused, hudDuration: 4)
+    }
+
+    /// The engine reports that `fullscreen` maximized or restored a window. Only maximizing is announced: going back
+    /// is visible by itself.
+    func windowMaximizedChanged(_ id: UInt64, app: String, maximized: Bool, focused: Bool) {
+        guard maximized else { return }
+        returnWatch.settled()
+        postMaximized(L.windowMaximized(Self.windowName(app)), window: id, focused: focused)
+    }
+
+    private func postMaximized(_ text: String, window: UInt64, focused: Bool, hudDuration: TimeInterval? = nil) {
+        // The key acts on the focused window, and the main mode's keys don't work in another mode.
+        let key = focused && keyMode == "main" ? MaximizedWindow.key(in: config.config.bindings) : nil
+        feedback.post(text, symbol: "arrow.up.left.and.arrow.down.right", kind: .info, icon: icon(window: window),
+                      keyAction: key.map { FeedbackCenter.KeyAction(key: $0, label: L.restoreWindow) }, hudDuration: hudDuration)
+    }
+
+    private func icon(window: UInt64) -> NSImage? {
+        spaces.lazy.flatMap(\.windows).first { $0.id == window }.flatMap { icons[$0.pid] }
+    }
+
+    private static func windowName(_ app: String) -> String { app.isEmpty ? tr("The window", "窗口") : app }
+
     /// "YouTube is floating" with the app's icon, then the key that undoes it as a key cap ("⌥T Return").
     func floatingMessage(app: String, floating: Bool, key: String?, window: UInt64? = nil, bundleId: String? = nil)
         -> (text: String, symbol: String, icon: NSImage?, key: FeedbackCenter.KeyAction?) {
-        let name = app.isEmpty ? tr("The window", "窗口") : app
-        var icon: NSImage?
-        if let window, let pid = spaces.lazy.flatMap(\.windows).first(where: { $0.id == window })?.pid { icon = icons[pid] }
+        let name = Self.windowName(app)
+        var icon = window.flatMap { self.icon(window: $0) }
         if icon == nil, let bundleId, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleId) {
             icon = NSWorkspace.shared.icon(forFile: url.path)
         }

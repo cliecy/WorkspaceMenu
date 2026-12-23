@@ -54,6 +54,7 @@ struct FullscreenCommand: Command {
 
         // Focus on its own workspace
         window.markAsMostRecentChild()
+        noteMaximizedChange(window, newState) // WorkspaceMenu: the host says that a window is maximized
         return .succ
     }
 }

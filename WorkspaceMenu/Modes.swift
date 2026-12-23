@@ -889,6 +889,8 @@ protocol WindowEngine: AnyObject {
     func promoteFocusedWindow() -> Bool
     /// Floating windows a person floated in workspaces that keep their layout (not rules, dialogs or modes).
     func handFloatedWindows() -> Set<UInt64>
+    /// The maximized window that covers other tiled windows, by workspace name.
+    func maximizedWindows() async -> [String: MaximizedWindow]
     /// The host applied an app rule that floats this open window: it floats by rule from now on.
     func noteRuleFloated(_ id: UInt64)
 }
@@ -896,6 +898,7 @@ protocol WindowEngine: AnyObject {
 extension WindowEngine {
     func handFloatedWindows() -> Set<UInt64> { [] }
     func noteRuleFloated(_ id: UInt64) {}
+    func maximizedWindows() async -> [String: MaximizedWindow] { [:] }
 }
 
 // MARK: - Controller
