@@ -91,7 +91,8 @@ struct WindowModeCommandTest {
         assertEquals(WindowModeCmdArgs.actions, ["automatic", "on-demand", "native", "cycle", "toggle", "toggle-floating"])
         assertTrue(Set(WorkspaceMenuWindowMode.allCases.map(\.rawValue)).isSubset(of: Set(WindowModeCmdArgs.actions)))
         assertEquals(WorkspaceMenuWindowMode.onDemand.rawValue, "on-demand")
-        assertEquals(WindowModeCmdArgs.unifiedActions, ["keep-layout", "keep-layout-on", "keep-layout-off"])
+        assertEquals(WindowModeCmdArgs.unifiedActions, ["keep-layout", "keep-layout-on", "keep-layout-off", "keep-layout-all",
+                                                        "keep-layout-none", "keep-layout-all-toggle", "restore-previous"])
         assertTrue(Set(WindowModeCmdArgs.unifiedActions).isDisjoint(with: Set(WindowModeCmdArgs.actions)))
     }
 
@@ -122,7 +123,7 @@ struct WindowModeCommandTest {
         defer { workspaceMenuActionHandler = nil }
         let result = await run("window-mode bogus")
         assertEquals(result.exitCode.rawValue, BinaryExitCode.fail.rawValue) // 2
-        assertEquals(result.stderr, ["Unknown action 'bogus'. Possible values: automatic|on-demand|native|cycle|toggle|toggle-floating"])
+        assertEquals(result.stderr, ["Unknown action 'bogus'. Possible values: keep-layout|keep-layout-on|keep-layout-off|keep-layout-all|keep-layout-none|keep-layout-all-toggle|restore-previous|automatic|on-demand|native|cycle|toggle|toggle-floating"])
         assertEquals(result.stdout, [])
         assertEquals(rec.count, 0)
     }

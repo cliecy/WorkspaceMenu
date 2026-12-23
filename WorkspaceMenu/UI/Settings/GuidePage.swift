@@ -30,9 +30,10 @@ struct GuidePage: View, SettingsPageInfo {
         SettingsPageScroll {
             checklistCard
             panelCard
-            behavioursCard
+            if model.unified { keepLayoutCard } else { behavioursCard }
             DSCard(header: tr("Windows on top of each other", "窗口互相叠放")) {
-                Text(Self.stackedWindowsText(key: Self.tilesKeys(in: model.config.config.bindings).first))
+                Text(Self.stackedWindowsText(key: Self.tilesKeys(in: model.config.config.bindings).first,
+                                             unified: model.unified))
                     .dsBody().fixedSize(horizontal: false, vertical: true)
             }
             if model.integrated {
@@ -72,9 +73,8 @@ struct GuidePage: View, SettingsPageInfo {
                 if model.unified {
                     checklistRow(
                         status: .ok,
-                        title: L.keepLayoutByDefault,
-                        detail: tr("Currently \(model.defaultKeepLayout ? "on" : "off"). You can change each workspace independently.",
-                                   "当前为「\(model.defaultKeepLayout ? "开" : "关")」。你可以单独调整每个工作区。"),
+                        title: L.keepLayout,
+                        detail: Self.keepLayoutDetail(model.keepLayoutEverywhere),
                         button: (L.changeEllipsis, { model.perform(.showWindow(.behaviour)) })
                     )
                     DSDivider()
@@ -137,6 +137,18 @@ struct GuidePage: View, SettingsPageInfo {
         }
     }
 
+    /// The guide's Keep layout row: whether all, none or some workspaces keep their layout.
+    static func keepLayoutDetail(_ everywhere: Bool?) -> String {
+        switch everywhere {
+        case true?: return tr("On in all workspaces. You can change each workspace in the panel.",
+                              "所有工作区都已打开。你可以在面板里单独调整每个工作区。")
+        case false?: return tr("Off in all workspaces. You can change each workspace in the panel.",
+                               "所有工作区都已关闭。你可以在面板里单独调整每个工作区。")
+        case nil: return tr("On in some workspaces. You can change each workspace in the panel.",
+                            "部分工作区已打开。你可以在面板里单独调整每个工作区。")
+        }
+    }
+
     private func checklistRow(
         status: HealthStatus,
         title: String,
@@ -167,6 +179,8 @@ struct GuidePage: View, SettingsPageInfo {
             var result = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0.keys) })
             result["undo"] = ConfigActionMap.effectiveKeys(for: .undoLayout, appShortcuts: shortcuts,
                                                           configBindings: bindings)
+            result["toggle"] = ConfigActionMap.effectiveKeys(for: .toggleAutomaticOnDemand, appShortcuts: shortcuts,
+                                                            configBindings: bindings)
             keys = result
         }
 
@@ -180,9 +194,14 @@ struct GuidePage: View, SettingsPageInfo {
 
     /// Why windows can cover each other, without calling it a problem: a Focus layout may be what you chose.
     /// `key` is the shortcut that puts them side by side, if the config binds one.
-    static func stackedWindowsText(key: String?) -> String {
+    static func stackedWindowsText(key: String?, unified: Bool = false) -> String {
         let way = key.map { tr("press \($0)", "请按 \($0)") }
             ?? tr("bind a key to layout tiles accordion in your config file", "请在配置文件里为 layout tiles accordion 绑定一个按键")
+        // With Keep layout there is no Focus layout: an upgraded Focus workspace keeps its stacked Free tiling tree.
+        if unified {
+            return tr("If tiled windows sit on top of each other, with the focused one taking most of the space and the others showing as thin edges, the workspace keeps Maximize all, or uses Free tiling with its windows stacked. You may have pressed a layout key some time ago, or it was a Focus workspace before the upgrade; it stays until you change it. To put the windows side by side, \(way), or choose another layout for that workspace in the panel.",
+                      "如果平铺的窗口互相叠放，当前窗口占据大部分空间、其他窗口只露出边缘，说明这个工作区保持全部最大化，或者用的是自由平铺、窗口叠放在一起。这可能是之前按过布局快捷键，也可能是升级前的聚焦工作区；它会一直保持到你更改。想让窗口并排，\(way)，或在面板中为这个工作区换一种布局。")
+        }
         return tr("If tiled windows sit on top of each other, with the focused one taking most of the space and the others showing as thin edges, the workspace uses a Focus layout. You may have chosen it, or pressed a layout key some time ago; it stays until you change it. To put the windows side by side, \(way), or choose another layout for that workspace.",
                   "如果平铺的窗口互相叠放，当前窗口占据大部分空间、其他窗口只露出边缘，说明这个工作区用的是聚焦布局。这可能是你选的，也可能是之前按过布局快捷键；它会一直保持到你更改。想让窗口并排，\(way)，或为这个工作区换一种布局。")
     }
@@ -221,13 +240,21 @@ struct GuidePage: View, SettingsPageInfo {
          "切换工作区请用快捷键和鼠标按键，菜单栏里的点击都不会切换。按回车或 Esc 关闭面板。"),
     ]
 
+    /// The panel point about window behaviours, and what it says with the unified window mode.
+    static let behaviourPoint = 4
+    static let keepLayoutPoint = (
+        en: "Turn Keep layout on or off for each workspace, and pick its layout.",
+        zh: "为每个工作区单独开关保持布局，并选择它的布局。"
+    )
+
     private var panelCard: some View {
         DSCard(header: tr("The menu bar and its panel", "菜单栏和面板")) {
             VStack(alignment: .leading, spacing: DS.Space.xs) {
                 ForEach(Self.panelPoints.indices, id: \.self) { index in
                     HStack(alignment: .top, spacing: DS.Space.xs) {
                         Text("·").dsCaption()
-                        Text(tr(Self.panelPoints[index].en, Self.panelPoints[index].zh))
+                        let point = model.unified && index == Self.behaviourPoint ? Self.keepLayoutPoint : Self.panelPoints[index]
+                        Text(tr(point.en, point.zh))
                             .dsCaption().fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -281,6 +308,61 @@ struct GuidePage: View, SettingsPageInfo {
         }
     }
 
+    /// With the unified window mode: one switch, Keep layout, and what each state does.
+    private var keepLayoutCard: some View {
+        let keys = hints
+        return DSCard(header: tr("Keep layout", "保持布局")) {
+            VStack(alignment: .leading, spacing: DS.Space.m) {
+                HStack(alignment: .top, spacing: DS.Space.m) {
+                    keepColumn(
+                        title: tr("Keep layout on", "保持布局：开"), symbol: "lock.fill",
+                        bestFor: tr("Tiles that stay in their layout", "窗口平铺，一直保持布局"),
+                        bullets: [
+                            tr("New windows take their slot; closing one lets the others fill the gap",
+                               "新窗口直接进入槽位；关掉一个，其余的补位"),
+                            tr("Resize a window and its neighbours follow", "调整一个窗口大小，相邻窗口跟着变"),
+                            tr("Drop a window on another to swap them", "把窗口拖到另一个窗口上即可交换"),
+                            keys.label("move", tr("Move or swap tiles", "移动或交换窗口")),
+                        ]
+                    )
+                    keepColumn(
+                        title: tr("Keep layout off", "保持布局：关"), symbol: "lock.open",
+                        bestFor: tr("Windows stay where you put them", "窗口留在你放的位置"),
+                        bullets: [
+                            tr("Pick a layout to arrange the windows once", "点一个布局，把窗口排一次"),
+                            tr("Drag to an edge to snap; hold ⌥ to pick any slot", "拖到边缘吸附；按住 ⌥ 可选任意槽位"),
+                            keys.label("undo", tr("Undo arrangement", "撤销排列")),
+                            keys.label("fullscreen", tr("Maximize and restore freely", "自由最大化和还原")),
+                        ]
+                    )
+                }
+                Text(keys.label("toggle", tr("Turn Keep layout on or off", "开关保持布局")) + tr(". Both use the same layouts; Free tiling splits wherever windows open, like AeroSpace.",
+                        "。两种状态使用同一份布局；自由平铺像 AeroSpace 一样在窗口打开处切分。"))
+                    .dsCaption().fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func keepColumn(title: String, symbol: String, bestFor: String, bullets: [String]) -> some View {
+        VStack(alignment: .leading, spacing: DS.Space.s) {
+            HStack(spacing: DS.Space.s) {
+                Image(systemName: symbol).font(.system(size: DS.Icon.row)).foregroundStyle(DS.text)
+                Text(title).font(DS.Font.bodyStrong).foregroundStyle(DS.text)
+            }
+            Text(bestFor).font(DS.Font.caption).foregroundStyle(DS.info)
+            ForEach(bullets, id: \.self) { bullet in
+                HStack(alignment: .top, spacing: DS.Space.xs) {
+                    Text("·").dsCaption()
+                    Text(bullet).dsCaption().fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .padding(DS.Space.m)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous).fill(DS.muted))
+        .dsHairline(radius: DS.Radius.control)
+    }
+
     private func modeColumn(mode: WindowMode, bestFor: String, bullets: [String]) -> some View {
         VStack(alignment: .leading, spacing: DS.Space.s) {
             HStack(spacing: DS.Space.s) {
@@ -305,7 +387,8 @@ struct GuidePage: View, SettingsPageInfo {
     // MARK: 3. Drag-to-snap visual guide
 
     private var snapCard: some View {
-        DSCard(header: tr("Moom-style drag-to-snap & auto-snap", "Moom 风格拖动吸附与自动吸附")) {
+        DSCard(header: model.unified ? tr("Moom-style drag-to-snap", "Moom 风格拖动吸附")
+                                     : tr("Moom-style drag-to-snap & auto-snap", "Moom 风格拖动吸附与自动吸附")) {
             DSButton(Page.layouts.title, kind: .plain) { model.perform(.showWindow(.layouts)) }
         } content: {
             VStack(alignment: .leading, spacing: DS.Space.m) {
@@ -321,13 +404,13 @@ struct GuidePage: View, SettingsPageInfo {
                             + hints.label("undo", tr("Undo arrangement", "撤销排列")),
                         isOn: Binding(get: { model.modes?.settings.dragSnap ?? true }, set: { model.setDragSnap($0) })
                     )
-                    DSToggleRow(
+                    if !model.unified { DSToggleRow(
                         title: tr("Auto-snap new windows to layout", "新窗口自动按布局吸附"),
                         caption: tr("New windows fit the chosen layout. You can still move them freely. ",
                                     "新窗口自动按所选布局排列，之后仍可自由移动。")
                             + hints.label("fullscreen", tr("Maximize and restore", "最大化和还原")),
                         isOn: Binding(get: { model.modes?.settings.autoSnap ?? true }, set: { model.setDefaultAutoSnap($0) })
-                    )
+                    ) }
                 }
             }
         }

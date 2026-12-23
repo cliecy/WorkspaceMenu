@@ -270,7 +270,7 @@ struct GeneralPage: View, SettingsPageInfo {
         DSCard(header: tr("Stage Manager compatibility", "台前调度兼容性")) {
             VStack(alignment: .leading, spacing: DS.Space.s) {
                 DSToggleRow(title: tr("Turn off Stage Manager while a workspace tiles", "工作区平铺时关闭台前调度"),
-                            caption: Self.stageManagerCaption,
+                            caption: model.unified ? Self.keepLayoutStageManagerCaption : Self.stageManagerCaption,
                             isOn: Binding(get: { stageManagerEnabled }, set: setStageManager))
                     .settingsDisabled(model.integrated ? nil : tr("Only with built-in tiling", "仅适用于内置平铺"))
                 if let workspace = model.stageManagerReason {
@@ -284,6 +284,11 @@ struct GeneralPage: View, SettingsPageInfo {
         }
     }
 
+    static var keepLayoutStageManagerCaption: String {
+        tr("If you use Stage Manager, this pauses it across all displays while any visible workspace keeps its layout. It resumes when none does, or when you pause or quit WorkspaceMenu.",
+           "仅在你使用台前调度时生效。任一屏幕有可见工作区保持布局时，所有屏幕都会暂时关闭台前调度。都不保持布局、暂停或退出时恢复。")
+    }
+
     static var stageManagerCaption: String {
         tr("If you use Stage Manager, this pauses it across all displays while any visible workspace tiles. It resumes when all visible workspaces use Manual, or when you pause or quit WorkspaceMenu.",
            "仅在你使用台前调度时生效。任一屏幕有可见工作区平铺时，所有屏幕都会暂时关闭台前调度。全部改回手动摆放、暂停或退出时恢复。")
@@ -294,7 +299,9 @@ struct GeneralPage: View, SettingsPageInfo {
         let suffix = model.stageManagerSuffix {
             guardian.enabled = on
             if on, model.connection == .online {
-                guardian.update(tiling: model.spaces.contains { $0.visible && model.mode(of: $0.name) != .native })
+                guardian.update(tiling: model.spaces.contains { space in
+                    space.visible && (model.modes?.turnsStageManagerOff(space.name) ?? (model.mode(of: space.name) != .native))
+                })
             }
         }
         model.objectWillChange.send()

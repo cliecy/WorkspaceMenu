@@ -29,6 +29,7 @@ cat > "$tmp/modes.toml" <<'TOML'
 alt-shift-m = 'window-mode cycle'
 alt-shift-n = ['arrange next', 'arrange --workspace 2 undo', 'window-mode --workspace 3 native']
 alt-shift-k = ['window-mode keep-layout', 'window-mode --workspace 2 keep-layout-off', 'arrange promote', 'arrange free']
+alt-shift-a = ['window-mode keep-layout-all-toggle', 'window-mode keep-layout-none', 'window-mode restore-previous', 'arrange all:columns']
 TOML
 "$main" --check-config "$tmp/modes.toml"
 printf "[mode.main.binding]\nalt-shift-m = 'window-mode'\n" > "$tmp/no-action.toml"
@@ -36,8 +37,10 @@ if "$main" --check-config "$tmp/no-action.toml" 2>/dev/null; then
     echo "Expected window-mode without an action to be rejected." >&2
     exit 1
 fi
+"$cli" window-mode --help | grep -q keep-layout-on
+"$cli" window-mode --help | grep -q restore-previous
 "$cli" window-mode --help | grep -q on-demand
-"$cli" arrange --help | grep -q undo
+"$cli" arrange --help | grep -q promote
 status=0
 "$main" --check-config "$tmp/broken.toml" 2>"$tmp/errors" || status=$?
 test "$status" -eq 1 && grep -q ERROR "$tmp/errors" || {

@@ -62,6 +62,7 @@ func testSnapAndFixes() async {
     checkSnap(release(1) != nil, "Returning to the verified display restores previews")
     testMenuBarClickPoint()
     testDefaultLayoutShortcuts()
+    testDefaultShortcutAddedOnUpgrade()
     testSnapMathCoordinates()
     testSnapMathEdgeAndSlotResolution()
     await testSnapWindowAndSettings()
@@ -107,6 +108,44 @@ private func testMenuBarClickPoint() {
 }
 
 // MARK: - Default layout shortcuts
+
+/// An upgrade from a version that seeded the first defaults adds only the newer ones (⌃⌥⇧M for all workspaces),
+/// never over a key the user already uses, and keeps a shortcut already stored for that action.
+@MainActor
+private func testDefaultShortcutAddedOnUpgrade() {
+    let allKey = ModeAction.allKeepLayout(nil).key
+    let allDefault = HotkeyCenter.defaultShortcuts[allKey]!
+    func center(_ setUp: (HotkeyCenter) -> Void, _ check: (HotkeyCenter, Int) -> Void) {
+        let suite = "WorkspaceMenuSnapUpgradeTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let center = HotkeyCenter(defaults: defaults)
+        center.reserved = { [] }
+        setUp(center)
+        defaults.set(true, forKey: HotkeyCenter.defaultsSeededKey)
+        check(center, center.seedDefaultsIfNeeded())
+    }
+    checkSnap(allKey == "all.cycle", "⌃⌥⇧M is stored under the key an earlier build used")
+    center({ _ in }) { center, seeded in
+        checkSnap(seeded == 1 && center.shortcuts[allKey] == allDefault, "Only the newer default is added on upgrade")
+        checkSnap(center.shortcuts[ModeAction.nextLayout.key] == nil, "Defaults seeded before (and maybe cleared) stay as they are")
+    }
+    center({ $0.set(ModeAction.nextLayout.key, allDefault) }) { center, seeded in
+        checkSnap(seeded == 0 && center.shortcuts[allKey] == nil && center.shortcuts[ModeAction.nextLayout.key] == allDefault,
+                  "A key the user already uses is not taken")
+    }
+    let own = Shortcut(keyCode: UInt32(kVK_ANSI_K), modifiers: [.control, .option, .shift])
+    center({ $0.set(allKey, own) }) { center, seeded in
+        checkSnap(seeded == 0 && center.shortcuts[allKey] == own
+                  && center.shortcuts.values.filter { $0 == allDefault }.isEmpty,
+                  "A shortcut already stored for the action is kept, not duplicated")
+    }
+    center({ _ in }) { center, _ in
+        center.set(allKey, nil)
+        checkSnap(center.seedDefaultsIfNeeded() == 0 && center.shortcuts[allKey] == nil, "A cleared ⌃⌥⇧M stays cleared")
+    }
+}
 
 @MainActor
 private func testDefaultLayoutShortcuts() {

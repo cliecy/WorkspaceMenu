@@ -23,16 +23,71 @@ The build runs [bundle checks](scripts/check-app.sh) for signatures, the CLI, co
 - **Signing.** Builds are signed ad-hoc unless `scripts/local-signing.sh` has created the "WorkspaceMenu Local Signing" identity in your login keychain. With it, macOS can usually keep the Accessibility permission across rebuilds. Set `WORKSPACEMENU_SIGN_IDENTITY` to use another identity, or `-` for ad-hoc.
 - **Built-in tiling.** Review any existing AeroSpace configuration before launching the app. Its startup commands can run scripts. Quit standalone AeroSpace, ensure **Built-in tiling** is selected under **Settings → General**, and allow Accessibility for WorkspaceMenu. Try moving a window, switching workspaces, pausing and resuming, then quitting normally. Managed windows should return to view.
 - **Separate AeroSpace app.** If testing with a separate AeroSpace installation, start it first. WorkspaceMenu should attach automatically without starting its own engine. Quitting WorkspaceMenu should leave AeroSpace running. If AeroSpace starts during built-in tiling, WorkspaceMenu should exit.
-- **First launch.** In a fresh profile without a config, verify Manual is selected before the Accessibility request. Grant access from setup, then switch to an empty workspace and back. Check an upgrade and a profile with a config separately.
-- **Window behaviour.** Start with Manual, try edge snapping and a saved layout in Arrange by layout, then switch to Auto-tile. Check undo, **Auto-tile defaults** and per-workspace overrides after restarting. Stage Manager should return to its previous setting when every visible desktop is Manual, on pause or on quit.
-- **Native fullscreen.** Check the panel and Workspaces with zero, one and multiple fullscreen windows, including Split View. Verify desktop-only cycling, individual Exit actions (the panel has no Go; Workspaces keeps it), and collection to each mode across displays. Check failures and retries. The report should show `Fullscreen windows: N` without titles or IDs. Test real Space transitions separately from the mock engine.
+- **First launch.** In a fresh profile without a config, verify **Keep layout in all workspaces** is on and the setup card says windows tile once access is granted. Grant access from setup, then switch to an empty workspace and back. Check an upgrade and a profile with a config separately.
+- **Keep layout.** Run the [Keep layout checks](#keep-layout-checks) below.
+- **Native fullscreen.** Check the panel and Workspaces with zero, one and multiple fullscreen windows, including Split View. Verify desktop-only cycling, individual Exit actions (the panel has no Go; Workspaces keeps it), and collection with Keep layout on and off across displays. Check failures and retries. The report should show `Fullscreen windows: N` without titles or IDs. Test real Space transitions separately from the mock engine.
 - **Config editing.** Work on a copy of your config: start the app with `XDG_CONFIG_HOME` pointing at a temporary folder and no `~/.aerospace.toml`. Change a display pin, a gap, or an app rule (edits auto-save without a Save button), and compare the file with its `.bak-` copy. Only the edited lines should differ. Unplug a display or edit the copy to name a missing one; it should still be listed as not connected.
 - **UI changes.** Check the menu bar strip, panel, and main window (including the Inspector and Settings pages) in English and Simplified Chinese (switch with **Settings → General → Language · 语言**). On a narrow menu bar, verify that the strip still draws the selected number of icons and that an occlusion hint never changes the layout. Open setup twice from both General and Quick guide. Try a sidebar search, and a switch to a workspace on another display if one is available.
-- **Setup and shortcuts.** Check that Manual starts collapsed and only one permission button appears on the Workspaces page. Choose **Set up later**, then reopen setup from the Quick guide. Verify the outgoing and return keys with default and custom bindings. Without a binding the trial button should still work. Compare the mode order in setup, the panel, Inspector and Settings.
+- **Setup and shortcuts.** Check that only one permission button appears on the Workspaces page. Choose **Set up later**, then reopen setup from the Quick guide. Verify the outgoing and return keys with default and custom bindings. Without a binding the trial button should still work. Compare the Keep layout wording in setup, the panel, Inspector and Settings.
 - **Long window lists.** On a small display, scroll to the last of at least nine windows, then drag that window onto a workspace chip without losing sight of the drop targets.
-- **Panel overview.** With two displays, select hidden workspaces on both displays by click and keyboard. Only panel details should change. Both displays should keep their visible workspaces, focus and the pointer should stay put, and automatic focus callbacks should never center the pointer during those clicks. With both lazy-center callbacks configured, immediately switch via keyboard and side buttons and verify normal pointer following. Try clicking another app while the panel is open as well. Clicking a window in the list, or pressing Return, must not move focus either. On each display, left- and right-click the strip (a number, an app icon, a divider): the panel should open under that display's menu bar with the clicked workspace selected, and the workspace must not switch. Drag a workspace onto the other display, drag a window by its icon and by its title onto another workspace, and try **Float** and **Always here** on a window (Float should not appear under Arrange by layout). Open the panel with its shortcut, and with a mouse button set to open it, with the pointer on each display: it should open on that display. Clicking the Settings → Menu bar preview should do nothing. With **Arrange by layout**, `⌥\` should flip the direction like **⇆**, and previous layout should have no default key.
+- **Panel overview.** With two displays, select hidden workspaces on both displays by click and keyboard. Only panel details should change. Both displays should keep their visible workspaces, focus and the pointer should stay put, and automatic focus callbacks should never center the pointer during those clicks. With both lazy-center callbacks configured, immediately switch via keyboard and side buttons and verify normal pointer following. Try clicking another app while the panel is open as well. Clicking a window in the list, or pressing Return, must not move focus either. On each display, left- and right-click the strip (a number, an app icon, a divider): the panel should open under that display's menu bar with the clicked workspace selected, and the workspace must not switch. Drag a workspace onto the other display, drag a window by its icon and by its title onto another workspace, and try **Float** and **Always here** on a window. Open the panel with its shortcut, and with a mouse button set to open it, with the pointer on each display: it should open on that display. Clicking the Settings → Menu bar preview should do nothing. With Keep layout on and off, `⌥\` should flip the direction like **⇆**, and previous layout should have no default key.
 
-[Engine.swift](WorkspaceMenu/Engine.swift) handles launch mode and client selection. [Modes.swift](WorkspaceMenu/Modes.swift) holds window behaviour settings, layouts and actions, and [WindowModes.swift](Vendor/AeroSpace/Sources/AppBundle/workspaceMenu/WindowModes.swift) enforces them in the engine. [Menu.swift](WorkspaceMenu/Menu.swift) handles subscriptions and commands. [ConfigEditor.swift](WorkspaceMenu/ConfigEditor.swift) and [ConfigService.swift](WorkspaceMenu/UI/ConfigService.swift) handle lossless TOML editing and backups. The UI 2.0 menu bar strip, panel, main window, and settings pages live under [WorkspaceMenu/UI/](WorkspaceMenu/UI/) (see [docs/design/ui-2.md](docs/design/ui-2.md)). The [vendor notes](Vendor/AeroSpace/UPSTREAM.md) explain the separate sockets and the changes to the embedded AeroSpace sources. The [two-app handoff patch](integrations/README.md) is optional and belongs in a separate upstream checkout.
+### Keep layout checks
+
+Run these on your own Mac; each line says what should happen. Use *Main and stack* unless a step says otherwise.
+
+Upgrading:
+
+1. Upgrade from the previous release with an Auto-tile workspace: it becomes Keep layout on with Free tiling, its windows and tree are exactly as before, and `join-with` and `split` work as usual.
+2. A former Manual workspace: windows don't move, Keep layout is off, and Stage Manager is unchanged.
+3. A former Arrange by layout workspace: its layout is kept and Keep layout is off.
+4. Go back to the previous release and upgrade again: no settings are lost and no workspace changes unexpectedly. A workspace that followed the default before the upgrade behaves exactly as before.
+
+Keep layout on:
+
+5. A new window appears straight in the stack, never somewhere else first.
+6. Close the main window, then a window in the middle of the stack: the others fill the gap and the shape stays.
+7. Widen the main window with `⌥-` / `⌥=` or by dragging its edge: the stack follows. Open and close a few windows: the main window keeps its width.
+8. An app that moves its own window (for example restoring a saved position) is pulled back into its slot.
+9. `⌥⇧H/J/K/L` swaps windows between slots without changing the shape.
+10. Drag a window onto another: a slot preview shows while dragging, and the two swap.
+11. Switch away and back: nothing moves. A window closed while the workspace was hidden leaves it already in shape when you return, with no slide.
+12. With Follow screen, rotate a display to portrait, unplug a display or close the lid: the workspace becomes Main on top, and Main and stack again when you go back.
+13. Open 10 windows quickly: the layout settles without jitter and CPU use drops back.
+14. Columns, Rows, Grid, Centered main, Maximize all and a custom layout that can be kept: open and close 4 windows in each; the shape is right every time.
+15. `join-with`: the workspace switches to Free tiling with a message, and `⌘Z` undoes it.
+
+Keep layout off:
+
+16. A new window opens where its app puts it and is not moved.
+17. Drag to an edge to snap, hold `⌥` to see every slot, click a layout thumbnail to arrange once, and `⌘Z` undoes it.
+18. With the same layout and number of windows, arranging once puts windows where Keep layout on tiles them.
+19. A window left out with `⌥T` is neither snapped nor arranged.
+
+Switching:
+
+20. Off → on: windows join the tree in their nearest slots without flicker. On → off: windows float in place without flicker. `⌃⌥M` switches with a message, and `⌘Z` undoes it.
+
+All workspaces:
+
+21. **Keep none** in the panel: every workspace stops keeping its layout and no window moves. **Keep all**: the visible workspaces tile at once, and hidden ones are already tiled when you switch to them, with no slide.
+22. After **Keep none**, turn one workspace on with `⌃⌥M`, then **Restore previous**: every workspace, that one included, is back as before **Keep none**; `⌘Z` undoes the restore. **Restore previous** is gone when there is nothing to restore.
+23. `⌃⌥⇧M` turns Keep layout off everywhere while any workspace keeps its layout, and on everywhere otherwise. A shortcut you recorded earlier for all workspaces keeps working, and nothing is bound twice.
+24. **Use this layout** on a workspace with Columns: every workspace uses Columns, also after a relaunch, and a workspace you haven't used yet starts with it.
+25. Delete a custom layout that a workspace uses: the workspace uses Follow screen.
+
+Panel and the rest:
+
+26. The panel shows one Keep layout switch and the layout thumbnails. Clicking anything there neither switches workspaces nor moves focus.
+27. The strip is unchanged and its width doesn't change with window counts. In the panel overview, chips show a lock only when the workspace keeps its layout.
+28. New install (settings deleted, no `aerospace.toml`): before access is granted, setup says windows will tile and lets you turn Keep layout off; after granting, the current desktop tiles with Follow screen and Stage Manager turns off with a message. A new install with an `aerospace.toml` defaults to Free tiling.
+29. Stage Manager turns off while any visible workspace keeps its layout and comes back when none does.
+30. **Settings → Health → Copy diagnostic report** has a Keep layout line with counts and no window titles.
+31. Shortcuts bound to `window-mode cycle` or `window-mode automatic` in the config still work.
+32. Quitting WorkspaceMenu brings windows back the same way as the previous release.
+33. `defaults write local.cliecy.WorkspaceMenu workspaceMenu.unifiedMode -bool false` and a relaunch bring back the three behaviours; `defaults delete local.cliecy.WorkspaceMenu workspaceMenu.unifiedMode` and a relaunch return to Keep layout.
+
+[Engine.swift](WorkspaceMenu/Engine.swift) handles launch mode and client selection. [Modes.swift](WorkspaceMenu/Modes.swift) holds Keep layout settings, layouts and actions, and [WindowModes.swift](Vendor/AeroSpace/Sources/AppBundle/workspaceMenu/WindowModes.swift) enforces them in the engine. [Menu.swift](WorkspaceMenu/Menu.swift) handles subscriptions and commands. [ConfigEditor.swift](WorkspaceMenu/ConfigEditor.swift) and [ConfigService.swift](WorkspaceMenu/UI/ConfigService.swift) handle lossless TOML editing and backups. The UI 2.0 menu bar strip, panel, main window, and settings pages live under [WorkspaceMenu/UI/](WorkspaceMenu/UI/) (see [docs/design/ui-2.md](docs/design/ui-2.md)). The [vendor notes](Vendor/AeroSpace/UPSTREAM.md) explain the separate sockets and the changes to the embedded AeroSpace sources. The [two-app handoff patch](integrations/README.md) is optional and belongs in a separate upstream checkout.
 
 ## Issues and pull requests
 

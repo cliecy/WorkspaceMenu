@@ -778,7 +778,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
     /// Runs synchronously, so an edit can compare `overriding` before and after (§6).
     private func updateStageManager() {
         guard engine.mode == .integrated, ready || !spaces.isEmpty, model.connection != .paused else { return }
-        stageManager.update(tiling: spaces.contains { $0.visible && modes.effectiveMode(for: $0.name) != .native })
+        stageManager.update(tiling: spaces.contains { $0.visible && modes.turnsStageManagerOff($0.name) })
     }
 
     private func updateFocusMode() {
@@ -800,6 +800,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
             }
         }
         modes.changed = { [weak self] in self?.modesChanged() }
+        modes.workspaceNames = { [weak self] in self?.model.spaces.map(\.name) ?? [] }
         // Results of CLI bindings and other actions WorkspaceMenu did not start itself.
         modes.announce = { [weak self] outcome in
             self?.feedback.post(outcome.message, symbol: outcome.symbol, kind: outcome.ok ? .success : .warning)
@@ -832,7 +833,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
 
     /// Runs a window behaviour action and reports it with the §6 Undo recipe.
     private func runModeAction(_ action: ModeAction, workspace: String?, hotkey: Bool = false) {
-        if workspace == nil, model.focusedFullscreen != nil {
+        if workspace == nil, model.focusedFullscreen != nil, !action.changesAllWorkspaces {
             feedback.post(tr("Switch to a desktop workspace first.", "请先切换到桌面工作区。"), kind: .warning)
             return
         }
@@ -841,6 +842,8 @@ final class MenuController: NSObject, NSApplicationDelegate {
         let previous = target.flatMap { modes.settings.workspaces[$0]?.mode }
         // With the unified mode, Undo restores the workspace's whole stored choice: Keep layout and the layout kept.
         let previousChoice = modes.unifiedActive ? target.map { modes.settings.workspaces[$0] } : nil
+        // And for the actions that change every workspace, every workspace's state and the restore point.
+        let previousStates = modes.unifiedActive ? (modes.settings.states, modes.settings.restorePoint) : nil
         let stageBefore = stageManager.overriding
         Task { @MainActor [weak self] in
             guard let self else { return }
@@ -864,7 +867,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
             }
             let undo = outcome.ok
                 ? self.undo(for: action, workspace: target, previous: previous, previousChoice: previousChoice,
-                            outcome: outcome, window: toggledWindow)
+                            previousStates: previousStates, outcome: outcome, window: toggledWindow)
                 : nil
             self.feedback.post(text + suffix, symbol: outcome.symbol, kind: outcome.ok ? .success : .warning,
                                undo: undo, followUps: followUps)
@@ -874,9 +877,12 @@ final class MenuController: NSObject, NSApplicationDelegate {
     }
 
     private func undo(for action: ModeAction, workspace: String?, previous: WindowMode?,
-                      previousChoice: WorkspacePreference??, outcome: WindowModeController.Outcome,
-                      window: FocusedWindowInfo?) -> (() -> Void)? {
+                      previousChoice: WorkspacePreference??, previousStates: (WorkspaceStates, RestorePoint?)?,
+                      outcome: WindowModeController.Outcome, window: FocusedWindowInfo?) -> (() -> Void)? {
         switch action {
+        case .allKeepLayout, .allLayout, .restorePrevious:
+            guard let previousStates else { return nil }
+            return { [weak self] in self?.modes.restoreStates(previousStates.0, restorePoint: previousStates.1) }
         case .setMode, .cycleMode, .toggleAutomaticOnDemand, .keepLayout:
             guard let workspace else { return nil }
             if let previousChoice {
@@ -941,6 +947,13 @@ final class MenuController: NSObject, NSApplicationDelegate {
         if engine.mode == .companion {
             // Only workspace and panel shortcuts register, and the config's own bindings keep priority.
             model.configureSeparateAppHotkeys()
+        } else {
+            // Shortcuts for all workspaces exist only with Keep layout; with the three behaviours back they
+            // would take the keys for an action that isn't available and isn't listed in Settings.
+            let modes = self.modes
+            model.hotkeys.isEnabled = { key in
+                MainActor.assumeIsolated { !ModeAction.isAllWorkspacesKey(key) || modes.unifiedActive }
+            }
         }
         // With built-in tiling the engine starts the center once it registered its bindings (EngineSession).
     }

@@ -234,6 +234,9 @@ private func testPageLabels(english: Bool) {
     checkPages(GuidePage.tilesKeys(in: ["alt-y": ["mode main", "layout --root h_tiles"]]) == ["⌥Y"],
                "Any command of a binding counts")
     checkPages(GuidePage.tilesKeys(in: [:]).isEmpty, "No binding, no key")
+    checkPages(GuidePage.stackedWindowsText(key: "⌥/", unified: true).contains(tr("Free tiling", "自由平铺"))
+               && !GuidePage.stackedWindowsText(key: "⌥/", unified: true).contains(tr("Focus layout", "聚焦布局")),
+               "With Keep layout, stacked windows are explained as Free tiling, without the Focus layout")
     checkPages(GuidePage.stackedWindowsText(key: "⌥/").contains("⌥/")
                && GuidePage.stackedWindowsText(key: nil).contains("layout tiles accordion"),
                "The stacked windows text names the key, or the command without one")

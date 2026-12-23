@@ -131,7 +131,6 @@ struct InspectorView: View {
 
     private var keepLayoutSection: some View {
         let keep = model.keepLayout(workspace)
-        let stored = model.storedKeepLayout(workspace)
         return VStack(alignment: .leading, spacing: DS.Space.s) {
             HStack(spacing: DS.Space.m) {
                 Text(L.keepLayout).dsSection()
@@ -142,14 +141,7 @@ struct InspectorView: View {
             }
             Text(keep ? L.keepLayoutOnSummary : L.keepLayoutOffSummary).dsCaption()
                 .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: DS.Space.s) {
-                Text(model.keepLayoutFollowLine(workspace)).dsCaption()
-                if stored == nil {
-                    TextLink(L.changeDefault) { state.navigate(model, to: .behaviour) }
-                } else {
-                    TextLink(L.useDefault) { model.setKeepLayout(nil, workspace) }
-                }
-            }
+            AllWorkspacesLine(model: model, layout: model.unifiedLayout(workspace))
         }
     }
 
@@ -317,7 +309,7 @@ struct InspectorView: View {
     private var reset: some View {
         if state.resetRequest == workspace {
             // Asked from a context menu: the confirmation is already open. Nothing is the default.
-            InlineChoice(title: L.resetWorkspace(workspace), caption: L.resetExplanation,
+            InlineChoice(title: L.resetWorkspace(workspace), caption: model.unified ? L.resetExplanationUnified : L.resetExplanation,
                          options: [ChoiceOption(title: L.resetWorkspace(workspace), role: .destructive) {
                              state.resetRequest = nil
                              model.reset(workspace)
@@ -325,7 +317,7 @@ struct InspectorView: View {
                          defaultIndex: -1) { state.resetRequest = nil }
         } else {
             InlineConfirm(L.resetWorkspace(workspace), confirmTitle: L.resetWorkspace(workspace),
-                          explanation: L.resetExplanation) {
+                          explanation: model.unified ? L.resetExplanationUnified : L.resetExplanation) {
                 model.reset(workspace)
             }
         }
@@ -337,11 +329,14 @@ struct InspectorView: View {
 /// A quiet text link, for follow lines.
 struct TextLink: View {
     let title: String
+    /// The tooltip and VoiceOver hint; the title when nil.
+    var help: String? = nil
     let action: () -> Void
     @State private var hovering = false
 
-    init(_ title: String, action: @escaping () -> Void) {
+    init(_ title: String, help: String? = nil, action: @escaping () -> Void) {
         self.title = title
+        self.help = help
         self.action = action
     }
 
@@ -351,7 +346,8 @@ struct TextLink: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .help(title)
+        .help(help ?? title)
         .accessibilityLabel(title)
+        .accessibilityHint(help ?? "")
     }
 }

@@ -605,16 +605,13 @@ private struct ModeBadge: View {
     var body: some View {
         if model.unified {
             // Keep layout shows a lock; a workspace whose windows stay where they are shows nothing.
-            let keep = model.keepLayout(workspace)
-            let own = model.storedKeepLayout(workspace).map { $0 != model.defaultKeepLayout } ?? false
-            if keep || own {
-                Image(systemName: keep ? "lock.fill" : "lock.open").font(.system(size: 8, weight: .semibold))
-                    .foregroundStyle(own ? Color.white : onPrimary ? DS.onPrimary : DS.textMuted)
+            if model.keepLayout(workspace) {
+                Image(systemName: "lock.fill").font(.system(size: 8, weight: .semibold))
+                    .foregroundStyle(onPrimary ? DS.onPrimary : DS.textMuted)
                     .frame(width: 17, height: 16)
-                    .background(RoundedRectangle(cornerRadius: 3)
-                        .fill(own ? DS.info : onPrimary ? Color.white.opacity(0.18) : DS.selected))
-                    .help(L.keepLayoutTitle(keep) + (own ? tr(" · set for this workspace", " · 本工作区单独设置") : ""))
-                    .accessibilityLabel(L.keepLayoutTitle(keep) + (own ? tr(", set for this workspace", "，本工作区单独设置") : ""))
+                    .background(RoundedRectangle(cornerRadius: 3).fill(onPrimary ? Color.white.opacity(0.18) : DS.selected))
+                    .help(L.keepLayout)
+                    .accessibilityLabel(L.keepLayout)
             }
         } else if let mode = model.mode(of: workspace) {
             let own = model.storedMode(workspace).map { $0 != model.defaultMode } ?? false
@@ -984,14 +981,12 @@ struct DirectionToggle: View {
 
     private var disabledHelp: String { L.layoutHasNoDirection }
 
-    /// With the unified mode, the direction comes from the workspace's layout in both states; a free tree flips its
-    /// root container, and Follow screen flips to the other direction of the display's main window layout.
+    /// With the unified mode, the direction comes from the workspace's layout in both states; Follow screen flips
+    /// to the other direction of the display's main window layout.
     private var unifiedLook: Look {
         guard let modes = model.modes, let id = model.unifiedLayout(workspace) else { return .hidden }
-        if id == WindowModeSettings.freeLayout {
-            return model.keepLayout(workspace)
-                ? .shown(stacked: model.focusedRootLayout.map(LayoutSpec.isStacked), enabled: true) : .hidden
-        }
+        // A free tree has no layout direction to flip (`arrange flip` refuses it), so ⇆ isn't shown.
+        if id == WindowModeSettings.freeLayout { return .hidden }
         if id == LayoutSpec.followScreen { return .shown(stacked: nil, enabled: true) }
         guard let layout = modes.layout(id)?.with(stacked: modes.layoutStacked(workspace)) else { return .hidden }
         return .shown(stacked: layout.isStackedVersion, enabled: layout.hasDirection)
