@@ -741,10 +741,11 @@ enum ModeAction: Equatable, Sendable {
         case .keepLayout(false): return tr("Stop keeping the layout", "不再保持布局")
         case .keepLayout(nil): return tr("Keep layout on or off", "开关保持布局")
         case .promote: return tr("Make the focused window main", "把当前窗口设为主窗口")
-        case .allKeepLayout(true): return tr("Keep the layout in all workspaces", "所有工作区保持布局")
-        case .allKeepLayout(false): return tr("Keep the layout in no workspace", "所有工作区不保持布局")
-        case .allKeepLayout(nil): return tr("Keep layout in all workspaces on or off", "开关所有工作区的保持布局")
-        case .allLayout: return tr("Use this layout for all workspaces", "所有工作区都用这个布局")
+        // The panel's names after "All workspaces:", so one action has one name everywhere.
+        case .allKeepLayout(true): return tr("All workspaces: Keep layout in all", "所有工作区：都保持布局")
+        case .allKeepLayout(false): return tr("All workspaces: Keep none", "所有工作区：都不保持")
+        case .allKeepLayout(nil): return tr("All workspaces: Keep layout in all or none", "所有工作区：都保持布局 / 都不保持")
+        case .allLayout: return tr("All workspaces: Use this layout", "所有工作区：都用这个布局")
         case .restorePrevious: return tr("Restore the workspaces as before the last change to all",
                                          "把各工作区恢复到上次改全部之前")
         }
@@ -886,6 +887,15 @@ protocol WindowEngine: AnyObject {
     func installKeptLayouts(default layout: KeptLayout, workspaces: [String: KeptLayout])
     /// Unified window mode: the focused window takes the main slot. False when it can't.
     func promoteFocusedWindow() -> Bool
+    /// Floating windows a person floated in workspaces that keep their layout (not rules, dialogs or modes).
+    func handFloatedWindows() -> Set<UInt64>
+    /// The host applied an app rule that floats this open window: it floats by rule from now on.
+    func noteRuleFloated(_ id: UInt64)
+}
+
+extension WindowEngine {
+    func handFloatedWindows() -> Set<UInt64> { [] }
+    func noteRuleFloated(_ id: UInt64) {}
 }
 
 // MARK: - Controller

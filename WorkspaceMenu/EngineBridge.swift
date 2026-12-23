@@ -56,6 +56,10 @@ final class EmbeddedWindowEngine: WindowEngine {
         workspaceMenuSetRootLayout(layout, workspace: workspace)
     }
 
+    func handFloatedWindows() -> Set<UInt64> { workspaceMenuHandFloatedWindows() }
+
+    func noteRuleFloated(_ id: UInt64) { workspaceMenuNoteRuleFloated(id) }
+
     func toggleFloating() async -> FloatingToggle {
         switch await workspaceMenuToggleFocusedFloating() {
         case .floated: return .floated

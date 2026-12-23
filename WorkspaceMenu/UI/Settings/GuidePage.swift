@@ -234,8 +234,8 @@ struct GuidePage: View, SettingsPageInfo {
          "把工作区拖到另一块屏上就固定在那里；把窗口卡片拖到别的工作区就把那个窗口移过去。"),
         ("Set each workspace to Manual, Arrange by layout or Auto-tile, and pick its layout.",
          "为每个工作区单独选择手动摆放、按布局排列或自动平铺，并选择它的布局。"),
-        ("⇆ flips the direction: side by side ⇄ stacked, like ⌥\\.",
-         "⇆ 翻转方向：左右排 ⇄ 上下排，和 ⌥\\ 一样。"),
+        ("The line under the layouts says which way windows run; its button changes the direction, like ⌥\\.",
+         "布局下面那行写出窗口怎么排，旁边的按钮改方向，和 ⌥\\ 一样。"),
         ("Switch workspaces with your shortcuts and mouse buttons. Nothing in the menu bar switches them. Return or Esc closes the panel.",
          "切换工作区请用快捷键和鼠标按键，菜单栏里的点击都不会切换。按回车或 Esc 关闭面板。"),
     ]
