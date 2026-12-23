@@ -63,6 +63,7 @@ final class EngineSession {
     /// `fullscreen` maximized or restored a window; never a rule, or the engine ending it by itself.
     var maximizedChanged: @MainActor (_ id: UInt64, _ app: String, _ maximized: Bool, _ focused: Bool) -> Void = { _, _, _, _ in }
     private var started = false
+    private var lockWatcher: ScreenLockWatcher?
     private var observer: NSKeyValueObservation?
 
     static var externalRunning: Bool {
@@ -136,6 +137,8 @@ final class EngineSession {
             modes.installModes()
             // Read what the last run left before this run starts recording over it.
             places.engine = embedded
+            places.locked = { ScreenLock.isLocked }
+            lockWatcher = ScreenLockWatcher { [weak places] locked in places?.screenLockChanged(locked) }
             places.loadPrevious()
             workspaceMenuHandlingClick = { [weak self] in self?.handlingMenuClick() == true }
             workspaceMenuActionHandler = { [weak modes] command, action, workspace in

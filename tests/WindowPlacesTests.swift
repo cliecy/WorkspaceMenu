@@ -50,6 +50,7 @@ func testWindowPlaces() async {
     testRescueFrames()
     testRecorder()
     await testLaunchAndQuit()
+    await testLockedScreen()
     testQuitSignals()
     print("PASS: window places (stuck windows, quit restore, the window record and relaunch)")
 }
@@ -268,6 +269,7 @@ private final class FakePlacesEngine: WindowPlacesEngine {
     var restored: [UInt64: CGRect]?
     var restoreTimeout: TimeInterval?
     var paused = false
+    var sessions = 0
 
     func placements() -> [WindowPlacement] { current }
     func workspace(_ name: String) async -> EngineWorkspace? { spaces[name] }
@@ -281,7 +283,9 @@ private final class FakePlacesEngine: WindowPlacesEngine {
         return frames.count
     }
     func session(hotkey: Bool, _ body: @MainActor () async -> (ok: Bool, message: String)) async -> (ok: Bool, message: String)? {
-        paused ? nil : await body()
+        guard !paused else { return nil }
+        sessions += 1
+        return await body()
     }
     func restoreForQuit(_ frames: [UInt64: CGRect], timeout: TimeInterval) -> Int {
         restored = frames
@@ -466,6 +470,285 @@ private func testLaunchAndQuit() async {
     checkPlaces(dialogEngine.setFrameCalls.first?.frames[20] == nil, "The visible window stays")
     // Quitting without an engine is harmless
     WindowPlacesController(recorder: WindowRecorder(url: folder.appendingPathComponent("none.json"), boot: boot)).quit()
+}
+
+/// The screen was locked: the engine sees no windows until the unlock, and a record taken then is worthless.
+@MainActor
+private func testLockedScreen() async {
+    checkPlaces(!ScreenLock.isLocked(nil), "Without a session nothing is known")
+    checkPlaces(!ScreenLock.isLocked([kCGSessionOnConsoleKey as String: true]), "Unlocked: the lock key is missing")
+    checkPlaces(ScreenLock.isLocked([kCGSessionOnConsoleKey as String: true, "CGSSessionScreenIsLocked": 1]), "Locked")
+    checkPlaces(!ScreenLock.isLocked([kCGSessionOnConsoleKey as String: true, "CGSSessionScreenIsLocked": 0]), "Not locked")
+    checkPlaces(ScreenLock.isLocked([kCGSessionOnConsoleKey as String: false]), "Another user is on the screen")
+
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("WorkspaceMenuTests-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let boot: TimeInterval = 1_790_000_000
+    let size = CGSize(width: 800, height: 600)
+    let bounds = CGRect(x: 0, y: 25, width: 1920, height: 1000)
+    let homes: [UInt64: String] = [1: "1", 2: "3", 3: "4", 4: "7", 5: "9", 6: "S"]
+
+    /// One run of the app on a record that has every window in `homes`.
+    @MainActor
+    final class Run {
+        let engine = FakePlacesEngine()
+        let places: WindowPlacesController
+        var locked = false
+        var owners: [UInt64: Int32] = [:]
+        var moves: [UInt64: String] = [:]
+        var timers: [@MainActor () -> Void] = []
+        /// Seconds waited since the last reset, and what happens at each look.
+        var waited: TimeInterval = 0
+        var onWait: (TimeInterval) -> Void = { _ in }
+
+        init(_ url: URL, boot: TimeInterval, screens: [ScreenArea]) {
+            places = WindowPlacesController(recorder: WindowRecorder(url: url, boot: boot, delay: 3))
+            places.recorder.schedule = { [unowned self] _, work in timers.append(work) }
+            places.engine = engine
+            places.screens = { screens }
+            places.locked = { [unowned self] in locked }
+            places.windowOwners = { [unowned self] in owners }
+            places.move = { [unowned self] id, workspace in
+                moves[id] = workspace
+                if let index = engine.current.firstIndex(where: { $0.id == id }) { engine.current[index].workspace = workspace }
+                return true
+            }
+            places.pause = { [unowned self] seconds in
+                waited += seconds
+                onWait(waited)
+                await Task.yield()
+            }
+        }
+
+        var saved: [UInt64: String] {
+            (places.recorder.load()?.windows ?? []).reduce(into: [:]) { $0[$1.id] = $1.workspace }
+        }
+
+        func fire() {
+            let due = timers
+            timers = []
+            due.forEach { $0() }
+        }
+
+        func unlock() async {
+            waited = 0
+            locked = false
+            places.screenLockChanged(false)
+            await settled()
+        }
+
+        func settled() async {
+            while let task = places.settling { await task.value }
+        }
+    }
+
+    func start(_ name: String) -> Run {
+        let url = folder.appendingPathComponent(name + ".json")
+        try? WindowRecord(boot: boot, saved: Date(), windows: homes.sorted { $0.key < $1.key }.map {
+            .init(id: $0.key, pid: 100, bundleId: "com.example.app", workspace: $0.value,
+                  frame: $0.key == 1 ? nil : CGRect(x: 200, y: 100, width: 800, height: 600))
+        }).encoded()?.write(to: url)
+        let run = Run(url, boot: boot, screens: [landscape])
+        run.owners = homes.mapValues { _ in 100 }
+        return run
+    }
+    // What the engine does with windows it first sees after the unlock: all on the focused workspace.
+    func scattered(_ ids: [UInt64]) -> [WindowPlacement] { ids.map { placement($0, workspace: "8") } }
+    func home() -> [WindowPlacement] { homes.sorted { $0.key < $1.key }.map { placement($0.key, workspace: $0.value) } }
+    let all = homes.keys.sorted()
+
+    // Launched behind the lock screen, then unlocked: the engine finds the windows bit by bit
+    let launch = start("launch")
+    launch.locked = true
+    launch.places.loadPrevious()
+    checkPlaces(await launch.places.engineReady() == .init() && !launch.places.launched, "Locked: the launch pass waits")
+    launch.places.note()
+    launch.fire()
+    checkPlaces(!launch.places.recording && launch.saved == homes, "Locked: the record stays")
+    launch.engine.spaces["8"] = EngineWorkspace(name: "8", bounds: bounds, gapX: 0, gapY: 0, windows: [
+        LayoutWindow(id: 2, frame: parkedBottomLeft(size, on: landscape), focused: false),
+    ], rootLayout: "h_tiles")
+    launch.onWait = { waited in
+        if waited == 1 { launch.engine.current = scattered([1, 2, 3]) }
+        if waited == 1.5 {
+            launch.places.note()
+            checkPlaces(!launch.places.launched && launch.moves.isEmpty && launch.timers.isEmpty, "Half the windows are not enough")
+        }
+        if waited == 3 { launch.engine.current = scattered(all) }
+    }
+    await launch.unlock()
+    checkPlaces(launch.moves == homes, "After the unlock every window goes home: \(launch.moves)")
+    checkPlaces(launch.waited == 3, "As soon as the last one is back: \(launch.waited)")
+    checkPlaces(launch.engine.setFrameCalls.first?.frames[2] == CGRect(x: 200, y: 100, width: 800, height: 600),
+                "A window left in the corner by quitting while locked is pulled back")
+    checkPlaces(launch.places.launched && launch.places.recording && !launch.places.holding, "Then it records as usual")
+    launch.fire()
+    checkPlaces(launch.saved == homes, "And the record is still right")
+
+    // Unlocked before the engine was ready: the pass still waits for the windows
+    let early = start("early")
+    early.locked = true
+    early.places.loadPrevious()
+    await early.unlock()
+    checkPlaces(!early.places.launched, "Nothing to do before the engine is ready")
+    early.onWait = { if $0 == 2 { early.engine.current = scattered(all) } }
+    await early.places.engineReady()
+    await early.settled()
+    checkPlaces(early.moves == homes && early.places.launched, "The pass runs once the windows are there")
+
+    // One window never comes back: the others don't wait for it longer than the limit
+    let missing = start("missing")
+    missing.locked = true
+    missing.places.loadPrevious()
+    await missing.places.engineReady()
+    missing.engine.current = scattered([1, 2, 3, 4, 5])
+    await missing.unlock()
+    checkPlaces(missing.waited == WindowPlacesController.settleTimeout, "The wait has a limit: \(missing.waited)")
+    checkPlaces(missing.engine.sessions < 10, "The engine is asked to look only now and then: \(missing.engine.sessions)")
+    checkPlaces(missing.places.launched && missing.moves.count == 5 && missing.moves[6] == nil, "The others go home")
+    // One that was closed meanwhile isn't waited for at all
+    let closed = start("closed")
+    closed.locked = true
+    closed.places.loadPrevious()
+    await closed.places.engineReady()
+    closed.owners[6] = nil
+    closed.owners[5] = 999 // its number now belongs to another app's window
+    closed.engine.current = scattered([1, 2, 3, 4])
+    await closed.unlock()
+    checkPlaces(closed.waited == 0 && closed.moves.count == 4, "Closed windows are not waited for: \(closed.waited)")
+
+    // The system still says "locked" for a moment after the unlock; if it stays so, nothing happens
+    let lagging = start("lagging")
+    lagging.locked = true
+    lagging.places.loadPrevious()
+    await lagging.places.engineReady()
+    lagging.engine.current = scattered(all)
+    lagging.places.screenLockChanged(false)
+    await lagging.settled()
+    checkPlaces(!lagging.places.launched && lagging.places.holding && lagging.saved == homes, "Still locked: still waiting")
+    lagging.waited = 0
+    lagging.onWait = { if $0 == 1 { lagging.locked = false } }
+    lagging.places.screenLockChanged(false)
+    await lagging.settled()
+    checkPlaces(lagging.places.launched && lagging.moves == homes, "Unlocked a second later")
+
+    // Locked again in the middle of the pass: it is not over
+    let again = start("again")
+    again.places.loadPrevious()
+    again.engine.current = scattered(all)
+    let move = again.places.move
+    again.places.move = { id, workspace in
+        if id == 3 { again.locked = true }
+        return again.locked ? false : await move(id, workspace)
+    }
+    await again.places.engineReady()
+    again.fire()
+    checkPlaces(!again.places.launched && again.saved == homes, "Locked during the pass: not done, nothing recorded")
+    await again.unlock()
+    again.places.move = move
+    await again.unlock()
+    checkPlaces(again.places.launched, "Finished after the unlock")
+
+    // Locked and unlocked while the pass is moving windows: the moves that failed are made again
+    let blink = start("blink")
+    blink.places.loadPrevious()
+    blink.engine.current = scattered(all)
+    let blinkMove = blink.places.move
+    blink.places.move = { id, workspace in
+        if id == 3 { blink.places.screenLockChanged(true) }
+        if id == 5 {
+            blink.places.screenLockChanged(false)
+            for _ in 0..<20 { await Task.yield() }
+        }
+        return (3...5).contains(id) && blink.moves[6] == nil ? false : await blinkMove(id, workspace)
+    }
+    await blink.places.engineReady()
+    checkPlaces(!blink.places.launched && blink.moves.count == 3, "The interrupted pass is not done: \(blink.moves)")
+    await blink.settled()
+    checkPlaces(blink.places.launched && blink.moves == homes, "The rest follows: \(blink.moves)")
+
+    // Locked while running: whatever the engine reports until the windows are back is not recorded
+    let running = start("running")
+    running.places.loadPrevious()
+    running.engine.current = home()
+    await running.places.engineReady()
+    checkPlaces(running.places.launched && running.moves.isEmpty, "Everything is where it was")
+    running.engine.current[0].workspace = "2"
+    running.places.note()
+    let expected = homes.merging([1: "2"]) { $1 }
+    running.locked = true
+    running.places.screenLockChanged(true)
+    running.fire()
+    checkPlaces(running.saved == expected, "A change noted before the lock is written")
+    for current in [[], scattered([1, 2])] {
+        running.engine.current = current
+        running.places.note()
+        running.fire()
+    }
+    checkPlaces(running.saved == expected, "Nothing seen while locked is")
+    let returned = running.engine
+    running.onWait = { waited in
+        if waited == 0.5 {
+            running.places.note()
+            running.fire()
+            checkPlaces(running.saved == expected, "Nor while the windows are coming back")
+        }
+        if waited == 1 {
+            returned.current = home()
+            returned.current[0].workspace = "2"
+            returned.current[1].workspace = "5"
+        }
+    }
+    await running.unlock()
+    running.fire()
+    checkPlaces(running.saved == expected.merging([2: "5"]) { $1 }, "Then it records again")
+    // Windows already disappearing when the last note was taken
+    returned.current = scattered([1])
+    running.places.note()
+    running.locked = true
+    running.fire()
+    checkPlaces(running.saved == expected.merging([2: "5"]) { $1 }, "A note that lost windows is dropped")
+
+    // Quit while locked: the record from before the lock stays, and the next launch puts everything back
+    returned.current = scattered([1])
+    returned.current[0].hiddenInCorner = true
+    running.places.quit()
+    checkPlaces(running.saved == expected.merging([2: "5"]) { $1 }, "Quitting while locked keeps the record")
+    checkPlaces(returned.restored?.count == 1, "It still tries to bring hidden windows back")
+    await running.unlock()
+    checkPlaces(running.places.settling == nil && running.saved.count == homes.count, "Nothing starts after quitting")
+    let next = Run(folder.appendingPathComponent("running.json"), boot: boot, screens: [landscape])
+    next.owners = running.owners
+    next.engine.current = scattered(all)
+    next.engine.spaces["8"] = launch.engine.spaces["8"]
+    next.places.loadPrevious()
+    let result = await next.places.engineReady()
+    checkPlaces(result == .init(rescued: 1, returned: 6) && next.moves == running.saved, "The next launch rescues them: \(result)")
+    checkPlaces(next.waited == 0, "Unlocked launches don't wait")
+
+    // Locked and paused: the pass waits for both
+    let paused = start("paused")
+    paused.locked = true
+    paused.engine.paused = true
+    paused.places.loadPrevious()
+    await paused.places.engineReady()
+    await paused.unlock()
+    checkPlaces(!paused.places.launched && paused.saved == homes, "Unlocked but still paused")
+    paused.engine.paused = false
+    paused.engine.current = scattered(all)
+    paused.places.note()
+    await paused.settled()
+    checkPlaces(paused.places.launched && paused.moves == homes, "Resumed: the pass runs")
+
+    // Without a record there is nothing to compare with: windows that stay the same for a second are enough
+    let none = Run(folder.appendingPathComponent("none.json"), boot: boot, screens: [landscape])
+    none.locked = true
+    none.places.loadPrevious()
+    await none.places.engineReady()
+    none.onWait = { if $0 == 1 { none.engine.current = scattered(all) } }
+    await none.unlock()
+    checkPlaces(none.places.launched && none.moves.isEmpty && none.waited == 2, "No record: \(none.waited)")
 }
 
 private final class SignalLog: @unchecked Sendable {
