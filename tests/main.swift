@@ -529,6 +529,7 @@ do {
             await testUnifiedPanel()
             await testLayoutFamilies()
             await testKeepLayoutWords()
+            testPermissionGuide()
             testFloatingHint()
             testMaximizedHint()
             testPanelTexts()
