@@ -81,7 +81,7 @@ struct HoldHint {
         /// Held, and nothing else has happened yet.
         case waiting
         case showing
-        /// Something was pressed during this hold; nothing shows until the modifier or button is let go.
+        /// Something was pressed during this hold; nothing shows until the modifier is let go.
         case blocked
     }
 
@@ -130,7 +130,7 @@ struct HoldHint {
 
     /// A key, a mouse press, a drag or a scroll.
     mutating func input() -> Effect {
-        phase == .idle ? .none : finish(.blocked)
+        phase == .idle ? .none : interrupt()
     }
 
     /// The delay passed. `flags` are the modifiers down right now, `interrupted` says that something was pressed
@@ -148,7 +148,7 @@ struct HoldHint {
     /// shortcut, secure input, the lock screen.
     mutating func check(flags: NSEvent.ModifierFlags, interrupted: Bool, mouseReleased: Bool = false) -> Effect {
         guard phase == .showing else { return .none }
-        if mouse { return mouseReleased ? mouseUp() : interrupted ? finish(.blocked) : .none }
+        if mouse { return mouseReleased ? mouseUp() : interrupted ? interrupt() : .none }
         let before = held
         held = flags.intersection(Self.modifiers)
         guard triggerHeld else { return finish(.idle) }
@@ -166,6 +166,12 @@ struct HoldHint {
         guard mouse else { return .none }
         mouse = false
         return finish(triggerHeld ? .blocked : .idle)
+    }
+
+    /// Something was pressed. A button's hold is over then, so nothing waits for its release, which may never arrive.
+    private mutating func interrupt() -> Effect {
+        guard mouse else { return finish(.blocked) }
+        return mouseUp()
     }
 
     /// Sleep, screen lock, another user's session, or the setting changed.
