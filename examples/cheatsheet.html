@@ -101,11 +101,11 @@
   </section>
   <section>
     <h2>焦点与尺寸</h2>
-    <p>H、J、K、L 依次对应左、下、上、右。减号缩小，等号放大。在按布局排列与手动摆放中同样生效（支持 2D 空间聚焦与槽位交换）。</p>
+    <p>H、J、K、L 依次对应左、下、上、右。减号缩小，等号放大。保持布局开或关都可用（关时按 2D 空间聚焦，保持布局时交换槽位）。</p>
     <ul>
       <li data-keys="alt-h alt-j alt-k alt-l">切换焦点（平铺 / 2D 空间） <kbd>⌥ H/J/K/L</kbd></li>
       <li data-keys="alt-shift-h alt-shift-j alt-shift-k alt-shift-l">移动或交换窗口 / 布局槽位 <kbd>⌥ ⇧ H/J/K/L</kbd></li>
-      <li data-keys="alt-ctrl-h alt-ctrl-j alt-ctrl-k alt-ctrl-l">与相邻窗口编组（自动平铺） <kbd>⌥ ⌃ H/J/K/L</kbd></li>
+      <li data-keys="alt-ctrl-h alt-ctrl-j alt-ctrl-k alt-ctrl-l">与相邻窗口编组（自由平铺） <kbd>⌥ ⌃ H/J/K/L</kbd></li>
       <li data-keys="alt-minus alt-equal">宽度调整 100（平铺 / 浮动通用） <kbd>⌥ - 或 =</kbd></li>
       <li data-keys="alt-shift-minus alt-shift-equal">高度调整 100（平铺 / 浮动通用） <kbd>⌥ ⇧ - 或 =</kbd></li>
       <li data-keys="alt-ctrl-minus alt-ctrl-equal">宽度调整 300（平铺 / 浮动通用） <kbd>⌥ ⌃ - 或 =</kbd></li>
@@ -113,7 +113,7 @@
   </section>
   <section>
     <h2>窗口与布局</h2>
-    <p>无现有配置的全新安装默认手动摆放，升级和已有配置保留原设置。按需从手动摆放到按布局排列，再到自动平铺。</p>
+    <p>每个工作区有一个「保持布局」开关。无现有配置的全新安装默认保持布局，用跟随屏幕的主窗口；已有配置时用自由平铺。升级保留每个工作区原来的样子。</p>
     <ul>
       <li data-keys="alt-f">最大化或还原原位置（不会被自动吸附拉回） <kbd>⌥ F</kbd></li>
       <li data-keys="alt-ctrl-shift-f">macOS 原生全屏 <kbd>⌥ ⌃ ⇧ F</kbd></li>
@@ -128,10 +128,10 @@
     <h2>快速排列与拖动吸附 · WorkspaceMenu</h2>
     <p>布局切换与浮动窗口直接复用上方 ⌥ /、⌥ \、⌥ T，不重复设键；以下仅补充配置里没有的操作。主窗口按 ⌘/ 可打开交互式使用指南。</p>
     <ul>
-      <li data-keys="ctrl-alt-m">切换自动平铺 ↔ 按布局排列 <kbd>⌃ ⌥ M</kbd></li>
+      <li data-keys="ctrl-alt-m">当前工作区保持布局开 ↔ 关 <kbd>⌃ ⌥ M</kbd></li>
       <li data-keys="ctrl-alt-backslash">立即按工作区布局重排 <kbd>⌃ ⌥ \</kbd></li>
       <li data-keys="ctrl-alt-z">撤销上次排列或吸附（最多 20 步） <kbd>⌃ ⌥ Z</kbd></li>
-      <li>边缘/角落拖动吸附（按布局模式） <kbd>拖至边缘 / 角落</kbd></li>
+      <li>边缘/角落拖动吸附（所有工作区） <kbd>拖至边缘 / 角落</kbd></li>
       <li>显示并直投当前布局全部编号槽位 <kbd>拖动时按住 ⌥</kbd></li>
     </ul>
   </section>
