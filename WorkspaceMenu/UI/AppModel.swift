@@ -93,6 +93,10 @@ enum AppAction {
     case select(String), moveWindow(to: String), togglePause, reload, reconnect, quit, quitAeroSpace, relaunch
     /// Window-list actions in the Panel, by window id.
     case moveWindowById(UInt64, to: String), toggleWindowFloating(UInt64, workspace: String)
+    /// Floats or returns one window in a workspace that keeps its layout: never a toggle, so the button says what it does.
+    case setWindowFloating(UInt64, workspace: String, floating: Bool)
+    /// Puts back every window a person floated in the workspace; dialogs and rule-floated windows stay.
+    case returnFloatingWindows(String)
     case openConfigFile, revealConfigFile, createConfigFile, openAccessibilitySettings, openDisplaysSettings, launchAeroSpace
     /// Turns window pictures on and brings up the Screen Recording prompt or its privacy pane.
     case allowWindowPictures
@@ -140,6 +144,10 @@ final class AppModel: ObservableObject {
     static let mouseSideButtonsKey = "workspaceMenu.mouseSideButtons"
     /// The Custom choice for each mouse button, kept while a preset is selected.
     static let mouseButtonsKey = "workspaceMenu.mouseButtons"
+
+    static let holdShortcutsKey = "workspaceMenu.holdShortcuts"
+    static let holdModifierKey = "workspaceMenu.holdShortcuts.modifier"
+    static let holdDelayKey = "workspaceMenu.holdShortcuts.delay"
 
     @Published var engine = EngineMode.integrated
     /// The engine the next launch uses.
@@ -207,6 +215,10 @@ final class AppModel: ObservableObject {
     var mouseBindings: MouseButtonBindings { MouseButtonBindings.preset(mouseSideButtons) ?? customMouseButtons }
     /// What the buttons actually do with the current engine. Layout actions need built-in tiling.
     var activeMouseBindings: MouseButtonBindings { mouseBindings.usable(integrated: integrated) }
+    /// Holding a modifier shows its shortcuts. On by default, for upgrades too.
+    @Published var holdShortcuts: Bool { didSet { defaults.set(holdShortcuts, forKey: Self.holdShortcutsKey) } }
+    @Published var holdModifier: HoldModifier { didSet { defaults.set(holdModifier.rawValue, forKey: Self.holdModifierKey) } }
+    @Published var holdDelay: HoldDelay { didSet { defaults.set(holdDelay.rawValue, forKey: Self.holdDelayKey) } }
     @Published var onboarded: Bool { didSet { defaults.set(onboarded, forKey: EngineMode.onboardedKey) } }
     /// The interface language (Settings → General). Views below `FollowsLanguage` rebuild when it changes.
     @Published private(set) var language: AppLanguage
@@ -275,6 +287,9 @@ final class AppModel: ObservableObject {
             .flatMap(MouseSideButtonsMode.init(rawValue:)) ?? .workspaces
         customMouseButtons = defaults.data(forKey: Self.mouseButtonsKey)
             .flatMap { try? JSONDecoder().decode(MouseButtonBindings.self, from: $0) } ?? .workspaces
+        holdShortcuts = defaults.object(forKey: Self.holdShortcutsKey) as? Bool ?? true
+        holdModifier = defaults.string(forKey: Self.holdModifierKey).flatMap(HoldModifier.init(rawValue:)) ?? .option
+        holdDelay = defaults.string(forKey: Self.holdDelayKey).flatMap(HoldDelay.init(rawValue:)) ?? .normal
         // Missing means an install from before the setup card, which needs no setup.
         onboarded = defaults.object(forKey: EngineMode.onboardedKey) as? Bool ?? true
         language = AppLanguage.load(defaults)
@@ -995,7 +1010,17 @@ final class AppModel: ObservableObject {
         runCommand(["list-windows", "--all"] + app + ["--format", "%{window-id}%{tab}%{window-title}"]) {
             [weak self] data in
             let ids = Self.matchingWindows(data.map { String(decoding: $0, as: UTF8.self) } ?? "", title: rule.title)
-            self?.run(ids.map { Self.ruleCommand(action, window: $0) }, applied: 0, completion: completion)
+            guard let self else { return completion(0) }
+            // An app rule moves these windows, not a person: no message, and they float by rule from now on.
+            let numbers = Set(ids.compactMap(UInt64.init))
+            self.quietFloating.formUnion(numbers)
+            self.run(ids.map { Self.ruleCommand(action, window: $0) }, applied: 0) { [weak self] count in
+                if let self {
+                    if case .float = action { numbers.forEach { self.modes?.engine?.noteRuleFloated($0) } }
+                    self.quietFloating.subtract(numbers)
+                }
+                completion(count)
+            }
         }
     }
 
@@ -1046,6 +1071,35 @@ final class AppModel: ObservableObject {
             if titles.count == 20 { break }
         }
         return titles
+    }
+
+    /// Windows whose float or return the app announces itself, or moves for an app rule: the engine's own message
+    /// is skipped for them. `quietFloatingAll` covers every window while the app's toggle runs.
+    var quietFloating: Set<UInt64> = []
+    var quietFloatingAll = 0
+
+    /// The engine reports that a person floated a window or returned it to the layout in a workspace that keeps
+    /// its layout (never for a rule, a dialog, a mode change or at launch). Says so briefly, in the Panel or the Hud,
+    /// with the toggle key when it would act on that window.
+    func windowFloatingChanged(_ id: UInt64, app: String, floating: Bool, focused: Bool) {
+        guard quietFloatingAll == 0, !quietFloating.contains(id) else { return }
+        let message = floatingMessage(app: app, floating: floating, key: focused ? effectiveShortcutDisplay(for: .toggleFloating) : nil,
+                                      window: id)
+        feedback.post(message.text, symbol: message.symbol, kind: .info, icon: message.icon, keyAction: message.key)
+    }
+
+    /// "YouTube is floating" with the app's icon, then the key that undoes it as a key cap ("⌥T Return").
+    func floatingMessage(app: String, floating: Bool, key: String?, window: UInt64? = nil, bundleId: String? = nil)
+        -> (text: String, symbol: String, icon: NSImage?, key: FeedbackCenter.KeyAction?) {
+        let name = app.isEmpty ? tr("The window", "窗口") : app
+        var icon: NSImage?
+        if let window, let pid = spaces.lazy.flatMap(\.windows).first(where: { $0.id == window })?.pid { icon = icons[pid] }
+        if icon == nil, let bundleId, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleId) {
+            icon = NSWorkspace.shared.icon(forFile: url.path)
+        }
+        return (floating ? L.windowFloated(name) : L.windowReturned(name),
+                floating ? "macwindow.on.rectangle" : "rectangle.split.2x1", icon,
+                key.map { FeedbackCenter.KeyAction(key: $0, label: floating ? L.keyReturns : L.keyFloats) })
     }
 
     /// Remembers a window the user stopped arranging, for the Suggested section. Keeps the last three.
@@ -1105,6 +1159,24 @@ final class AppModel: ObservableObject {
 
     var availableShortcuts: [String: Shortcut] {
         hotkeys.shortcuts.filter { !hotkeys.failed.contains($0.key) && hotkeys.isEnabled($0.key) }
+    }
+
+    /// What the shortcuts with these modifiers do, or every shortcut with nil.
+    func shortcutSheet(held: NSEvent.ModifierFlags?) -> ShortcutSheet {
+        ShortcutSheet(bindings: (keyMode == "main" ? nil : config.config.otherModes[keyMode]) ?? config.config.bindings,
+                      app: availableShortcuts, mouse: activeMouseBindings,
+                      mode: config.config.otherModes[keyMode] == nil ? "main" : keyMode, held: held, unified: unified,
+                      notes: config.config.notes[config.config.otherModes[keyMode] == nil ? "main" : keyMode] ?? [:])
+    }
+
+    /// Whether holding the chosen modifier would show anything, for lines that teach it.
+    var holdShortcutsWorks: Bool {
+        holdShortcuts && (!integrated || axTrusted) && shortcutFlags.contains { $0.isSuperset(of: holdModifier.flags) }
+    }
+
+    /// The modifiers of every active shortcut, from the config and from WorkspaceMenu.
+    var shortcutFlags: [NSEvent.ModifierFlags] {
+        config.config.bindings.keys.map(Shortcut.modifiers(aerospace:)) + availableShortcuts.values.map(\.flags)
     }
 
     /// Stores a shortcut, or clears it with nil. A combination another action held moves here; Undo restores
@@ -1219,6 +1291,18 @@ final class AppModel: ObservableObject {
         setPreference(\.stripIcons, value, L.settingNow(L.stripIconsTitle, L.stripIconsValue(value)))
     }
 
+    func setHoldShortcuts(_ value: Bool) {
+        setPreference(\.holdShortcuts, value, L.settingNow(HoldShortcutsText.title, L.onOff(value)))
+    }
+
+    func setHoldModifier(_ value: HoldModifier) {
+        setPreference(\.holdModifier, value, L.settingNow(HoldShortcutsText.modifier, value.title))
+    }
+
+    func setHoldDelay(_ value: HoldDelay) {
+        setPreference(\.holdDelay, value, L.settingNow(HoldShortcutsText.delay, value.title))
+    }
+
     func setMouseSideButtons(_ value: MouseSideButtonsMode) {
         setPreference(\.mouseSideButtons, value, L.settingNow(tr("Mouse buttons", "鼠标按键"), value.title))
     }
@@ -1232,7 +1316,7 @@ final class AppModel: ObservableObject {
         let previous = (mouseSideButtons, customMouseButtons)
         if bindings.mode == .custom { customMouseButtons = bindings }
         mouseSideButtons = bindings.mode
-        feedback.post(L.settingNow(button.title, action.title), symbol: "computermouse", kind: .success,
+        feedback.post(L.settingNow(button.title, action.title(unified: unified)), symbol: "computermouse", kind: .success,
                       undo: { [weak self] in
                           self?.customMouseButtons = previous.1
                           self?.mouseSideButtons = previous.0
@@ -1297,7 +1381,7 @@ final class AppModel: ObservableObject {
                              configChangedOutside: config.changedOutside, stageManagerWorkspace: stageManagerReason,
                              mouseSideButtons: mouseSideButtons, mouseButtonsActive: mouseButtonsActive,
                              fullscreenCount: presentedFullscreen.count, autoUpdates: updates.autoCheckUpdates,
-                             mouseBindings: activeMouseBindings)
+                             mouseBindings: activeMouseBindings, unified: unified)
     }
 
     /// The action behind a health row's fix. "Load changes" reloads the config, which also rereads the file.

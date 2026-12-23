@@ -23,6 +23,11 @@ struct Workspace: Equatable, Sendable {
         let pid: Int32
         var bundleId: String?
         var title: String = ""
+        /// The window floats (`%{window-layout}` is "floating").
+        var floating = false
+        /// A person floated it, in a workspace that keeps its layout: "Return all" puts it back. Only the built-in
+        /// engine knows; rule-floated windows and dialogs stay out.
+        var handFloated = false
     }
 
     private struct Row: Decodable {
@@ -48,6 +53,7 @@ struct Workspace: Equatable, Sendable {
         let id: UInt64?
         let bundleId: String?
         let title: String?
+        let layout: String?
 
         enum CodingKeys: String, CodingKey {
             case workspace
@@ -56,6 +62,7 @@ struct Workspace: Equatable, Sendable {
             case id = "window-id"
             case bundleId = "app-bundle-id"
             case title = "window-title"
+            case layout = "window-layout"
         }
     }
 
@@ -80,7 +87,7 @@ struct Workspace: Equatable, Sendable {
             for window in grouped[row.name, default: []] {
                 if let id = window.id {
                     space.windows.append(WindowEntry(id: id, app: window.app, pid: window.pid, bundleId: Self.bundleId(window.bundleId),
-                                                     title: window.title ?? ""))
+                                                     title: window.title ?? "", floating: window.layout == "floating"))
                 }
                 guard seen.insert(window.app).inserted else { continue }
                 space.apps.append(window.app)
@@ -94,6 +101,23 @@ struct Workspace: Equatable, Sendable {
             return left == right ? $0.name < $1.name : left < right
         }
     }
+}
+
+extension Workspace {
+    /// Marks the floating windows a person floated (from the built-in engine), for "Return all".
+    static func markingHandFloated(_ spaces: [Workspace], _ ids: Set<UInt64>) -> [Workspace] {
+        guard !ids.isEmpty else { return spaces }
+        return spaces.map { space in
+            var space = space
+            for index in space.windows.indices where space.windows[index].floating {
+                space.windows[index].handFloated = ids.contains(space.windows[index].id)
+            }
+            return space
+        }
+    }
+
+    /// The windows "Return all" puts back: floated by a person, still floating.
+    var handFloatedWindows: [WindowEntry] { windows.filter { $0.floating && $0.handFloated } }
 }
 
 struct WorkspaceCycle {
@@ -210,7 +234,7 @@ enum AeroSpace {
         let fields =
             "%{monitor-appkit-nsscreen-screens-id} %{workspace} %{workspace-is-visible} "
             + "%{workspace-is-focused} %{monitor-name}"
-        let apps = "%{workspace} %{app-name} %{app-pid} %{window-id} %{app-bundle-id} %{window-title}"
+        let apps = "%{workspace} %{app-name} %{app-pid} %{window-id} %{app-bundle-id} %{window-title} %{window-layout}"
         guard let workspaces = run(cli, ["list-workspaces", "--all", "--json", "--format", fields]),
             let windows = run(cli, ["list-windows", "--all", "--json", "--format", apps])
         else { return nil }
@@ -241,6 +265,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
     private let quitSignals = QuitSignals()
     private lazy var dragSnap = DragSnapController(modes: modes)
     private let mouseButtons = MouseButtonsController()
+    private lazy var holdShortcuts = HoldShortcutsController(model: model)
     private let stageManager = StageManagerGuard()
     private let feedback = FeedbackCenter()
     private lazy var model = AppModel(config: ConfigService(), health: HealthModel(), feedback: feedback)
@@ -285,6 +310,17 @@ final class MenuController: NSObject, NSApplicationDelegate {
         if engine.mode == .integrated {
             panel.observeMenuClicks(button)
             engine.handlingMenuClick = { [weak self] in self?.panel.handlingMenuClick == true }
+            engine.floatingChanged = { [weak self] id, app, floating, focused in
+                guard let self else { return }
+                self.model.windowFloatingChanged(id, app: app, floating: floating, focused: focused)
+                // A float sends no engine event, so the cards would not learn of it otherwise. The report comes before
+                // the window moves, and a returned window tiles in the next layout pass, so look again shortly after.
+                self.refresh()
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .milliseconds(400))
+                    self?.refresh()
+                }
+            }
         }
         stripHost.handle = { [weak self] click in self?.handle(click) }
         stripHost.debugExtra = { [weak self] in
@@ -328,6 +364,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
         }
         mouseButtons.onSelect = { [weak self] target in self?.go(target) }
         mouseButtons.onShortcut = { [weak self] key in self?.hotkey(key) }
+        mouseButtons.onHold = { [weak self] button in self?.holdShortcuts.mouse(button) }
         mouseButtons.onStateChange = { [weak self] in
             guard let self else { return }
             if self.model.mouseButtonsActive != self.mouseButtons.isRunning {
@@ -436,6 +473,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
     private func syncMouseButtons() {
         mouseButtons.sync(bindings: model.activeMouseBindings, canIntercept: ready && model.connection == .online,
                           axTrusted: Permission.trusted)
+        holdShortcuts.sync(canRun: ready && model.connection == .online && Permission.trusted)
         if model.mouseButtonsActive != mouseButtons.isRunning {
             model.mouseButtonsActive = mouseButtons.isRunning
         }
@@ -445,6 +483,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
         panel.stopObservingMenuClicks()
         model.updates.cancel()
         mouseButtons.stop()
+        holdShortcuts.stop()
         dragSnap.stop()
         HotkeyCenter.shared.stop()
         visibility?.invalidate()
@@ -702,7 +741,8 @@ final class MenuController: NSObject, NSApplicationDelegate {
                     self.unavailable(.unreadable)
                     return
                 }
-                self.loaded(result, native: native)
+                let hand = self.model.integrated ? self.modes.engine?.handFloatedWindows() ?? [] : []
+                self.loaded(Workspace.markingHandFloated(result, hand), native: native)
                 if self.pending {
                     self.pending = false
                     self.refresh()
@@ -854,21 +894,35 @@ final class MenuController: NSObject, NSApplicationDelegate {
         let stageBefore = stageManager.overriding
         Task { @MainActor [weak self] in
             guard let self else { return }
+            // The app's own toggle says what happened below, so the engine's report of it stays quiet.
+            if action == .toggleFloating { self.model.quietFloatingAll += 1 }
             let outcome = await self.modes.trigger(action, workspace: workspace, hotkey: hotkey)
+            if action == .toggleFloating { self.model.quietFloatingAll -= 1 }
             self.updateStageManager()
             let suffix = outcome.ok ? L.stageManagerSuffix(before: stageBefore, after: self.stageManager.overriding) : ""
             var text = outcome.message
             var followUps: [(String, () -> Void)] = []
             var toggledWindow: FocusedWindowInfo?
+            var icon: NSImage?
+            var keyAction: FeedbackCenter.KeyAction?
             if action == .toggleFloating, outcome.ok {
                 let info = await self.modes.focusedWindowState()
                 toggledWindow = info
+                // In a workspace that keeps its layout, say plainly whether the window now floats.
+                if outcome.toggled == .floated || outcome.toggled == .tiled {
+                    let message = self.model.floatingMessage(app: info.app ?? "", floating: outcome.toggled == .floated,
+                                                             key: self.model.effectiveShortcutDisplay(for: .toggleFloating),
+                                                             bundleId: info.bundleId)
+                    (text, icon, keyAction) = (message.text, message.icon, message.key)
+                }
                 if outcome.toggled == .floated || outcome.toggled == .excluded {
                     self.model.recordFloated(info)
                     // The question needs its buttons, which only the Panel and the window show.
                     if self.feedback.surface() != .none {
                         followUps = self.model.floatRuleFollowUps(info)
-                        if !followUps.isEmpty { text = L.doThisEveryTime }
+                        if !followUps.isEmpty {
+                            text = outcome.toggled == .floated ? text + tr(". ", "。") + L.doThisEveryTimeShort : L.doThisEveryTime
+                        }
                     }
                 }
             }
@@ -877,7 +931,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
                             previousStates: previousStates, outcome: outcome, window: toggledWindow)
                 : nil
             self.feedback.post(text + suffix, symbol: outcome.symbol, kind: outcome.ok ? .success : .warning,
-                               undo: undo, followUps: followUps)
+                               undo: undo, followUps: followUps, icon: icon, keyAction: followUps.isEmpty ? keyAction : nil)
             if action == .toggleFloating { await self.model.refreshFocusedWindowState() }
             self.refresh()
         }
@@ -1035,6 +1089,43 @@ final class MenuController: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Floats or returns one window, by id, in a workspace that keeps its layout. The engine announces the change
+    /// (`EngineSession.floatingChanged`); the separate AeroSpace app has no such report, so the app says it there.
+    private func setFloating(_ id: UInt64, workspace: String, floating: Bool) {
+        let app = model.spaces.first { $0.name == workspace }?.windows.first { $0.id == id }?.app ?? ""
+        command(WindowCardLabel.floatingCommand(id, floating: floating)) { [weak self] result in
+            guard let self else { return }
+            if result == nil {
+                self.feedback.post(L.windowGone, kind: .warning)
+            } else if !self.model.integrated {
+                let message = self.model.floatingMessage(app: app, floating: floating, key: nil, window: id)
+                self.feedback.post(message.text, symbol: message.symbol, kind: .info, icon: message.icon)
+            }
+            self.refresh()
+        }
+    }
+
+    /// "Return all": every window a person floated in the workspace goes back into the layout, with one message.
+    private func returnFloating(_ workspace: String) {
+        let ids = model.spaces.first { $0.name == workspace }?.handFloatedWindows.map(\.id) ?? []
+        guard !ids.isEmpty else { return }
+        model.quietFloating.formUnion(ids)
+        func next(_ rest: ArraySlice<UInt64>, returned: Int) {
+            guard let id = rest.first else {
+                model.quietFloating.subtract(ids)
+                if returned > 0 { feedback.post(L.returnedAll(returned), symbol: "rectangle.split.2x1", kind: .success) }
+                else { feedback.post(L.windowGone, kind: .warning) }
+                refresh()
+                return
+            }
+            command(WindowCardLabel.floatingCommand(id, floating: false)) { [weak self] result in
+                guard self != nil else { return }
+                next(rest.dropFirst(), returned: returned + (result == nil ? 0 : 1))
+            }
+        }
+        next(ids[...], returned: 0)
+    }
+
     private func moveWindow(to name: String) {
         command(["move-node-to-workspace", "--", name]) { [weak self] result in
             guard let self else { return }
@@ -1136,6 +1227,10 @@ final class MenuController: NSObject, NSApplicationDelegate {
             }
         case .toggleWindowFloating(let id, let workspace):
             toggleFloating(id, workspace: workspace)
+        case .setWindowFloating(let id, let workspace, let floating):
+            setFloating(id, workspace: workspace, floating: floating)
+        case .returnFloatingWindows(let workspace):
+            returnFloating(workspace)
         case .moveWindow(let name):
             moveWindow(to: name)
         case .togglePause:

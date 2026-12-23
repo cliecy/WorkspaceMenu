@@ -12,19 +12,34 @@ final class Hud {
     private var panel: NSPanel?
     private var image: NSImageView?
     private var label: NSTextField?
+    /// "⌥T" in a key cap and what it does, after the text; hidden for other messages.
+    private var keyCap: NSTextField?
+    private var keyLabel: NSTextField?
+    private var stack: NSStackView?
     private var hide: DispatchWorkItem?
     /// Increments on every show, so a fade that started for an older message never hides a newer one.
     private var generation = 0
 
-    func show(_ message: String, symbol: String, failed: Bool = false) {
+    func show(_ message: String, symbol: String, failed: Bool = false, icon: NSImage? = nil,
+              key: FeedbackCenter.KeyAction? = nil) {
         guard !message.isEmpty else { return }
         let panel = self.panel ?? make()
         self.panel = panel
-        guard let image, let label else { return }
-        image.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-        image.contentTintColor = failed ? DS.NS.warn : .labelColor
+        guard let image, let label, let keyCap, let keyLabel, let stack else { return }
+        if let icon {
+            image.image = icon
+            image.contentTintColor = nil
+        } else {
+            image.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            image.contentTintColor = failed ? DS.NS.warn : .labelColor
+        }
         label.stringValue = message
-        let size = NSSize(width: min(520, max(180, label.intrinsicContentSize.width + 64)), height: 44)
+        keyCap.stringValue = " \(key?.key ?? "") "
+        keyLabel.stringValue = key?.label ?? ""
+        keyCap.isHidden = key == nil
+        keyLabel.isHidden = key == nil
+        stack.layoutSubtreeIfNeeded()
+        let size = NSSize(width: min(520, max(180, stack.fittingSize.width + 2 * DS.Space.xl)), height: 44)
         let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
         if let frame = screen?.visibleFrame {
             panel.setFrame(NSRect(x: frame.midX - size.width / 2, y: frame.minY + frame.height * 0.12,
@@ -37,7 +52,7 @@ final class Hud {
         }
         panel.orderFrontRegardless()
         NSAccessibility.post(element: panel, notification: .announcementRequested,
-                             userInfo: [.announcement: message, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+                             userInfo: [.announcement: key.map { message + ". " + $0.key + " " + $0.label } ?? message, .priority: NSAccessibilityPriorityLevel.high.rawValue])
         hide?.cancel()
         generation += 1
         let shown = generation
@@ -57,8 +72,9 @@ final class Hud {
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.visible, execute: work)
     }
 
-    private func make() -> NSPanel {
-        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 220, height: 44),
+    /// A panel above other windows that never takes focus or clicks.
+    static func clickThroughPanel(_ size: NSSize) -> NSPanel {
+        let panel = NSPanel(contentRect: NSRect(origin: .zero, size: size),
                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         panel.level = .statusBar
         panel.isOpaque = false
@@ -67,6 +83,11 @@ final class Hud {
         panel.ignoresMouseEvents = true
         panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
+        return panel
+    }
+
+    private func make() -> NSPanel {
+        let panel = Self.clickThroughPanel(NSSize(width: 220, height: 44))
         let effect = NSVisualEffectView()
         effect.material = .hudWindow
         effect.blendingMode = .behindWindow
@@ -76,13 +97,32 @@ final class Hud {
         effect.layer?.masksToBounds = true
         let image = NSImageView()
         image.symbolConfiguration = .init(pointSize: 15, weight: .regular)
+        image.imageScaling = .scaleProportionallyUpOrDown
         image.setContentHuggingPriority(.required, for: .horizontal)
+        image.widthAnchor.constraint(lessThanOrEqualToConstant: 20).isActive = true
+        image.heightAnchor.constraint(lessThanOrEqualToConstant: 20).isActive = true
         let label = NSTextField(labelWithString: "")
         label.font = .systemFont(ofSize: 13, weight: .medium)
         label.textColor = .labelColor
         label.lineBreakMode = .byTruncatingTail
-        let stack = NSStackView(views: [image, label])
+        let keyCap = NSTextField(labelWithString: "")
+        keyCap.font = .monospacedSystemFont(ofSize: 12, weight: .medium)
+        keyCap.textColor = .secondaryLabelColor
+        keyCap.wantsLayer = true
+        keyCap.drawsBackground = true
+        keyCap.backgroundColor = NSColor.labelColor.withAlphaComponent(0.1)
+        keyCap.layer?.cornerRadius = DS.Radius.keyCap
+        keyCap.layer?.masksToBounds = true
+        keyCap.setContentHuggingPriority(.required, for: .horizontal)
+        keyCap.setContentCompressionResistancePriority(.required, for: .horizontal)
+        let keyLabel = NSTextField(labelWithString: "")
+        keyLabel.font = .systemFont(ofSize: 13, weight: .regular)
+        keyLabel.textColor = .secondaryLabelColor
+        keyLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        let stack = NSStackView(views: [image, label, keyCap, keyLabel])
         stack.spacing = DS.Space.m
+        stack.setCustomSpacing(DS.Space.l, after: label)
+        stack.setCustomSpacing(DS.Space.xs, after: keyCap)
         stack.translatesAutoresizingMaskIntoConstraints = false
         effect.addSubview(stack)
         NSLayoutConstraint.activate([
@@ -93,6 +133,9 @@ final class Hud {
         panel.contentView = effect
         self.image = image
         self.label = label
+        self.keyCap = keyCap
+        self.keyLabel = keyLabel
+        self.stack = stack
         return panel
     }
 }

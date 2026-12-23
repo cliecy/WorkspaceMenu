@@ -766,16 +766,23 @@ struct Chip: View {
 /// A key combination as a key cap: mono 11 on muted, radius 4.
 struct KeyHint: View {
     let text: String
+    /// Larger caps, for reading at a glance, use the text colour.
+    let size: CGFloat
 
-    init(_ text: String) { self.text = text }
+    init(_ text: String, size: CGFloat = 11) {
+        self.text = text
+        self.size = size
+    }
 
     var body: some View {
         Text(text)
-            .font(DS.Font.mono)
-            .foregroundStyle(DS.textMuted)
-            .padding(.horizontal, DS.Space.xs)
-            .frame(height: 16)
-            .background(RoundedRectangle(cornerRadius: DS.Radius.keyCap, style: .continuous).fill(DS.muted))
+            .font(.system(size: size, design: .monospaced))
+            .foregroundStyle(size > 11 ? DS.text : DS.textMuted)
+            .lineLimit(size > 11 ? 1 : nil)
+            .padding(.horizontal, size > 11 ? DS.Space.s : DS.Space.xs)
+            .frame(height: size > 11 ? size * 1.55 : 16)
+            .background(RoundedRectangle(cornerRadius: DS.Radius.keyCap, style: .continuous)
+                .fill(size > 11 ? DS.selected : DS.muted))
             .accessibilityLabel(text)
     }
 }
@@ -891,11 +898,25 @@ struct InlineNotice: View {
 
     var body: some View {
         HStack(spacing: DS.Space.s) {
-            Image(systemName: message.symbol)
-                .font(.system(size: DS.Icon.caption + 1))
-                .foregroundStyle(message.kind == .info ? DS.textMuted : message.kind.status.color)
+            if let icon = message.icon {
+                Image(nsImage: icon).resizable().interpolation(.high).frame(width: 16, height: 16)
+                    .accessibilityHidden(true)
+            } else {
+                Image(systemName: message.symbol)
+                    .font(.system(size: DS.Icon.caption + 1))
+                    .foregroundStyle(message.kind == .info ? DS.textMuted : message.kind.status.color)
+            }
             Text(message.text).font(DS.Font.caption).foregroundStyle(DS.text).lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
+            if let key = message.keyAction {
+                HStack(spacing: DS.Space.xs) {
+                    KeyHint(key.key)
+                    Text(key.label).font(DS.Font.caption).foregroundStyle(DS.textMuted).lineLimit(1)
+                }
+                .fixedSize()
+                .padding(.leading, DS.Space.xs)
+                .accessibilityElement(children: .combine)
+            }
             Spacer(minLength: DS.Space.xs)
             ForEach(message.followUps.indices, id: \.self) { index in
                 DSButton(message.followUps[index].0, kind: .secondary) {

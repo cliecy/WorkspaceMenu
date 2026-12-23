@@ -116,8 +116,8 @@ struct GuidePage: View, SettingsPageInfo {
                     title: tr("Built-in mouse buttons", "内置鼠标按键"),
                     detail: model.mouseSideButtons == .off
                         ? tr("Off — side buttons stay normal Back / Forward.", "已关闭 — 鼠标侧键保持默认前进/后退。")
-                        : tr("\(model.activeMouseBindings.summary) — works with any 5-button mouse, zero third-party tools needed (hold ⌘ to pass through).",
-                             "\(model.activeMouseBindings.summary) — 任意带侧键鼠标开箱即用，无需第三方工具（按住 ⌘ 透传给应用）。"),
+                        : tr("\(model.activeMouseBindings.summary(unified: model.unified)) — works with any 5-button mouse, zero third-party tools needed (hold ⌘ to pass through).",
+                             "\(model.activeMouseBindings.summary(unified: model.unified)) — 任意带侧键鼠标开箱即用，无需第三方工具（按住 ⌘ 透传给应用）。"),
                     button: model.mouseSideButtons == .off
                         ? (tr("Enable switching", "开启切换"), { model.setMouseSideButtons(.workspaces) })
                         : (Page.shortcuts.title, { model.perform(.showWindow(.shortcuts)) })
@@ -234,8 +234,8 @@ struct GuidePage: View, SettingsPageInfo {
          "把工作区拖到另一块屏上就固定在那里；把窗口卡片拖到别的工作区就把那个窗口移过去。"),
         ("Set each workspace to Manual, Arrange by layout or Auto-tile, and pick its layout.",
          "为每个工作区单独选择手动摆放、按布局排列或自动平铺，并选择它的布局。"),
-        ("⇆ flips the direction: side by side ⇄ stacked, like ⌥\\.",
-         "⇆ 翻转方向：左右排 ⇄ 上下排，和 ⌥\\ 一样。"),
+        ("The line under the layouts says which way windows run; its button changes the direction, like ⌥\\.",
+         "布局下面那行写出窗口怎么排，旁边的按钮改方向，和 ⌥\\ 一样。"),
         ("Switch workspaces with your shortcuts and mouse buttons. Nothing in the menu bar switches them. Return or Esc closes the panel.",
          "切换工作区请用快捷键和鼠标按键，菜单栏里的点击都不会切换。按回车或 Esc 关闭面板。"),
     ]
@@ -496,12 +496,17 @@ struct GuidePage: View, SettingsPageInfo {
             appShortcuts: model.availableShortcuts,
             configBindings: model.config.config.bindings,
             mouseSideButtons: model.mouseSideButtons,
-            mouseBindings: model.activeMouseBindings
+            mouseBindings: model.activeMouseBindings,
+            unified: model.unified,
+            notes: model.config.config.notes["main"] ?? [:]
         )
         return DSCard(header: tr("Your live shortcut cheatsheet", "你的快捷键速查表")) {
             DSButton(tr("View all shortcuts", "查看全部快捷键"), kind: .plain) { model.perform(.showWindow(.shortcuts)) }
         } content: {
             VStack(alignment: .leading, spacing: DS.Space.m) {
+                if model.holdShortcutsWorks {
+                    Text(HoldShortcutsText.tip(model.holdModifier)).dsBody().fixedSize(horizontal: false, vertical: true)
+                }
                 ForEach(Array(sections.enumerated()), id: \.element.id) { index, section in
                     if index > 0 { DSDivider() }
                     VStack(alignment: .leading, spacing: DS.Space.xs) {
@@ -513,8 +518,8 @@ struct GuidePage: View, SettingsPageInfo {
                                 if item.keys.isEmpty {
                                     Text(tr("Unassigned", "未设置")).dsCaption()
                                 } else {
-                                    HStack(spacing: DS.Space.xs) {
-                                        ForEach(item.keys.prefix(4), id: \.self) { KeyHint($0) }
+                                    PillFlow {
+                                        ForEach(item.keys.prefix(4), id: \.self) { KeyHint($0).fixedSize() }
                                     }
                                 }
                             }
@@ -544,7 +549,9 @@ struct GuidePage: View, SettingsPageInfo {
         appShortcuts: [String: Shortcut],
         configBindings: [String: [String]],
         mouseSideButtons: MouseSideButtonsMode = .workspaces,
-        mouseBindings: MouseButtonBindings = .workspaces
+        mouseBindings: MouseButtonBindings = .workspaces,
+        unified: Bool = false,
+        notes: [String: String] = [:]
     ) -> [CheatsheetSection] {
         func resolved(_ action: ModeAction) -> [String] {
             ConfigActionMap.effectiveKeys(for: action, appShortcuts: appShortcuts, configBindings: configBindings)
@@ -569,7 +576,7 @@ struct GuidePage: View, SettingsPageInfo {
             id: "layouts",
             title: tr("Quick arrange & window behaviour", "快速排列与窗口行为"),
             items: [
-                CheatsheetItem(id: "toggle", label: ModeAction.toggleAutomaticOnDemand.title, keys: resolved(.toggleAutomaticOnDemand)),
+                CheatsheetItem(id: "toggle", label: ModeAction.toggleAutomaticOnDemand.title(unified: unified), keys: resolved(.toggleAutomaticOnDemand)),
                 CheatsheetItem(id: "next", label: ModeAction.nextLayout.title, keys: resolved(.nextLayout)),
                 CheatsheetItem(id: "prev", label: ModeAction.previousLayout.title, keys: resolved(.previousLayout)),
                 CheatsheetItem(id: "flip", label: ModeAction.flipOrientation.title, keys: resolved(.flipOrientation)),
@@ -591,7 +598,7 @@ struct GuidePage: View, SettingsPageInfo {
         case .workspaces: [tr("Back / Forward (hold ⌘ to pass through)", "后退 / 前进（按住 ⌘ 透传）")]
         case .forwardOnly: [tr("Forward button (hold ⌘ to pass through)", "前进键（按住 ⌘ 透传）")]
         case .custom: MouseButton.allCases.filter { mouseBindings[$0] != .passThrough }
-            .map { tr("\($0.title): \(mouseBindings[$0].title)", "\($0.title)：\(mouseBindings[$0].title)") }
+            .map { tr("\($0.title): \(mouseBindings[$0].title(unified: unified))", "\($0.title)：\(mouseBindings[$0].title(unified: unified))") }
         case .off: [tr("Off", "已关闭")]
         }
 
@@ -629,7 +636,14 @@ struct GuidePage: View, SettingsPageInfo {
             ]
         )
 
-        return [layoutsSection, windowSection, workspaceSection, appSection]
+        // The commands the user wrote, under the names the shortcut panel gives them.
+        let own = configBindings.filter { $0.value.contains(where: CommandName.isCustom) }.sorted { $0.key < $1.key }.map { key, commands in
+            CheatsheetItem(id: "own-" + key, label: BindingText.describe(commands, unified: unified, note: notes[key]),
+                           keys: [Shortcut(aerospace: key)?.display ?? key])
+        }
+        let ownSection = CheatsheetSection(id: "own", title: tr("Your own commands", "你自己的命令"), items: own)
+
+        return [layoutsSection, windowSection, workspaceSection] + (own.isEmpty ? [] : [ownSection]) + [appSection]
     }
 
     // MARK: 5. Full documentation & quick links

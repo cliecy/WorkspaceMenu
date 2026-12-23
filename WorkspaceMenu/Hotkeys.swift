@@ -48,13 +48,19 @@ struct Shortcut: Codable, Hashable, Sendable {
         kVK_F14: "F14", kVK_F15: "F15", kVK_F16: "F16", kVK_F17: "F17", kVK_F18: "F18", kVK_F19: "F19", kVK_F20: "F20",
     ]
 
-    var display: String {
+    var display: String { Self.symbols(flags) + keyDisplay }
+
+    /// The key without its modifiers.
+    var keyDisplay: String { Self.names[Int(keyCode)] ?? Self.character(keyCode) ?? "#\(keyCode)" }
+
+    /// "⌃⌥⇧⌘", in the order macOS writes them.
+    static func symbols(_ flags: NSEvent.ModifierFlags) -> String {
         var text = ""
         if flags.contains(.control) { text += "⌃" }
         if flags.contains(.option) { text += "⌥" }
         if flags.contains(.shift) { text += "⇧" }
         if flags.contains(.command) { text += "⌘" }
-        return text + (Self.names[Int(keyCode)] ?? Self.character(keyCode) ?? "#\(keyCode)")
+        return text
     }
 
     /// The character the key produces on the current keyboard layout, without modifiers.
@@ -175,6 +181,9 @@ final class HotkeyCenter {
     func refresh() {
         if active { registerAll() }
     }
+
+    /// Whether a shortcut is being recorded.
+    var isSuspended: Bool { suspensions > 0 }
 
     /// Pauses delivery while a shortcut is being recorded. Calls nest; each suspend needs one resume.
     func suspend(_ suspended: Bool) {

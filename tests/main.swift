@@ -47,6 +47,7 @@ private func mockCLI(_ args: [String]) throws {
             row["window-id"] = 500 + index
             row["app-bundle-id"] = index == 2 ? "" : index == 1 ? "NULL-APP-BUNDLE-ID" : "test.app.\(row["app-pid"] ?? 0)"
             row["window-title"] = "Window \(index)"
+            row["window-layout"] = index == 1 ? "floating" : "h_tiles"
             return row
         }
     default:
@@ -477,7 +478,7 @@ private func testMouseSideButtons() {
           "Unknown or missing buttons keep their normal click")
     check(MouseButtonAction(rawValue: "key:next") == .shortcut("next") && MouseButtonAction(rawValue: "next") == .nextWorkspace
           && MouseButtonAction(rawValue: "key:") == nil, "Workspace steps and shortcut keys stay distinct")
-    check(MouseButtonAction.choices(integrated: false).count == 4
+    check(MouseButtonAction.choices(integrated: false).count == 5
           && MouseButtonAction.choices(integrated: true).contains(.shortcut(ModeAction.undoLayout.key)),
           "Window behaviour actions need built-in tiling")
     check((try? JSONDecoder().decode(MouseButtonBindings.self, from: Data(#"{"middle":"key:bogus","back":"key:panel"}"#.utf8)))
@@ -525,6 +526,8 @@ do {
             await testUnifiedHost()
             await testUnifiedPanel()
             await testLayoutFamilies()
+            testFloatingHint()
+            testPanelTexts()
             do {
                 try await testModelEdits()
                 try await testCleanInstall()
@@ -540,6 +543,8 @@ do {
             testMenuBar()
             await testWindowCards()
             testSettingsPages()
+            testHoldShortcuts()
+            testCommandNames()
             testMainWindow()
             await testSnapAndFixes()
             await testWindowPlaces()

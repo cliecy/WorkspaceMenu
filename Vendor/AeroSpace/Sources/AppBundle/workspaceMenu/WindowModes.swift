@@ -34,6 +34,18 @@ public enum WorkspaceMenuWindowMode: String, Sendable, CaseIterable {
 /// Windows the user floated on purpose: toggle floating, `layout floating` or an on-window-detected rule.
 /// They stay floating in automatic mode and are not moved by on-demand layouts.
 @MainActor private var pinnedWindows: Set<OpaqueWindowId> = []
+/// Windows floated on purpose by a person (toggle floating, `layout floating` from a key, the CLI or the host),
+/// not by an on-window-detected rule. The host offers to return these to the layout; rule-floated ones stay.
+@MainActor private var handFloatedWindows: Set<OpaqueWindowId> = []
+/// Windows whose on-window-detected callbacks are running now (`workspaceMenuRulesBegin`), with a depth count,
+/// so a float those callbacks request counts as a rule's.
+@MainActor private var windowsInRules: [OpaqueWindowId: Int] = [:]
+
+/// Called when a person floats a tiled window, or tiles a floating one, in an automatic workspace: from a key,
+/// the CLI, the host or toggle floating, never from a rule, a mode change or for a dialog. Installed by the host,
+/// which announces it, naming the toggle key when the window is the focused one. Runs before the window moves.
+@MainActor public var workspaceMenuWindowFloatingChanged: (@MainActor (_ windowId: UInt64, _ app: String, _ floating: Bool, _ focused: Bool) -> Void)? = nil
+
 /// Arrangeable floating windows already seen in each on-demand workspace, so startup and mode switches do
 /// not rearrange existing windows while newly opened or moved-in windows can auto-snap to the layout.
 @MainActor private var knownOnDemandWindows: [String: Set<OpaqueWindowId>] = [:]
@@ -130,16 +142,63 @@ enum NewWindowOrigin {
 }
 
 /// An explicit float request (`layout floating`, a config rule or toggle floating) wins over the mode.
+/// Call it before the window moves, so a tiled window that starts floating can be announced.
 @MainActor func recordExplicitFloating(_ id: OpaqueWindowId) {
+    let byRule = windowsInRules[id] != nil
+    let window = Window.get(byId: id)
+    if !byRule, let window, window.nodeWorkspace?.windowMode == .automatic, !dialogWindows.contains(id),
+       case .tilingContainer = window.windowParentCases
+    {
+        workspaceMenuWindowFloatingChanged?(id.rawId, window.app.name ?? "", true, globalFocus.windowOrNil === window)
+    }
     modeFloatedWindows.remove(id)
     pinnedWindows.insert(id)
+    if byRule { handFloatedWindows.remove(id) } else { handFloatedWindows.insert(id) }
 }
 
-/// An explicit tiling request clears every reason to float.
+/// An explicit tiling request clears every reason to float. Call it before the window moves.
 @MainActor func recordExplicitTiling(_ id: OpaqueWindowId) {
+    if windowsInRules[id] == nil, let window = Window.get(byId: id), window.nodeWorkspace?.windowMode == .automatic,
+       !dialogWindows.contains(id), case .floatingWindowsContainer = window.windowParentCases
+    {
+        workspaceMenuWindowFloatingChanged?(id.rawId, window.app.name ?? "", false, globalFocus.windowOrNil === window)
+    }
     modeFloatedWindows.remove(id)
     pinnedWindows.remove(id)
     dialogWindows.remove(id)
+    handFloatedWindows.remove(id)
+}
+
+/// Brackets a window's on-window-detected callbacks (`onWindowDetected` in `tree/MacWindow.swift`), so the floats
+/// they request count as a rule's, not a person's.
+@MainActor func workspaceMenuRulesBegin(_ id: OpaqueWindowId) { windowsInRules[id, default: 0] += 1 }
+@MainActor func workspaceMenuRulesEnd(_ id: OpaqueWindowId) {
+    let depth = (windowsInRules[id] ?? 1) - 1
+    windowsInRules[id] = depth > 0 ? depth : nil
+}
+
+/// The windows a person floated that still float in an automatic workspace, for the host's "Return all".
+/// Rule-floated windows, dialogs and windows floating because of their workspace's mode are left out.
+@MainActor public func workspaceMenuHandFloatedWindows() -> Set<UInt64> {
+    Set(handFloatedWindows.filter { id in
+        guard let window = Window.get(byId: id), window.nodeWorkspace?.windowMode == .automatic,
+              !dialogWindows.contains(id) else { return false }
+        if case .floatingWindowsContainer = window.windowParentCases { return true }
+        return false
+    }.map(\.rawId))
+}
+
+/// The host applied an app rule to an open window (`layout floating --window-id`): it floats by rule from now on.
+@MainActor public func workspaceMenuNoteRuleFloated(_ id: UInt64) { handFloatedWindows.remove(OpaqueWindowId(id)) }
+
+@MainActor func resetFloatingOriginsForTests() {
+    // Window ids repeat between tests, so a flag left by one test (a dialog, a pin) must not reach the next.
+    dialogWindows = []
+    pinnedWindows = []
+    modeFloatedWindows = []
+    handFloatedWindows = []
+    windowsInRules = [:]
+    workspaceMenuWindowFloatingChanged = nil
 }
 
 /// A native tab takes over another one's flags (NativeTabs.swift), so it floats, tiles or is left alone like the old one.
@@ -150,6 +209,7 @@ enum NewWindowOrigin {
     move(&modeFloatedWindows)
     move(&pinnedWindows)
     move(&dialogWindows)
+    move(&handFloatedWindows)
     floatingFullscreenRestoreFrames[new] = floatingFullscreenRestoreFrames.removeValue(forKey: old)
     // Never a new window for the on-demand arrangement
     for name in Array(knownOnDemandWindows.keys) { knownOnDemandWindows[name]?.remove(old) }
@@ -176,6 +236,7 @@ enum NewWindowOrigin {
     modeFloatedWindows = modeFloatedWindows.filter(keep)
     dialogWindows = dialogWindows.filter(keep)
     pinnedWindows = pinnedWindows.filter(keep)
+    handFloatedWindows = handFloatedWindows.filter(keep)
     floatingFullscreenRestoreFrames = floatingFullscreenRestoreFrames.filter { keep($0.key) }
 
     let activeOnDemand = Set(Workspace.all.filter { $0.windowMode == .onDemand }.map(\.name))
@@ -468,8 +529,8 @@ public enum WorkspaceMenuFloatingToggle: Sendable {
                 case .tilingContainer:
                     if let size = try? await window.getAxSize(.cancellable) { window.lastFloatingSize = size }
                     guard window.nodeWorkspace == workspace, !window.isFloating else { return .unsupported }
+                    recordExplicitFloating(window.windowId) // Before it moves, so the change is announced
                     floatKeepingGeometry(window, in: workspace, byMode: false)
-                    recordExplicitFloating(window.windowId)
                     return .floated
                 case .floatingWindowsContainer:
                     if let size = try? await window.getAxSize(.cancellable) { window.lastFloatingSize = size }
