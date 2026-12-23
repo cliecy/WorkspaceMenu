@@ -930,6 +930,9 @@ final class WindowModeController {
     private var autoSnapWork: [String: DispatchWorkItem] = [:]
     /// The last display bounds read for each workspace
     private(set) var knownBounds: [String: CGRect] = [:]
+    /// Whether the display a workspace is on is portrait, from the app's live workspaces and screens; nil
+    /// when unknown. Unlike `knownBounds`, it is current before anything has been arranged and after a rotation.
+    var displayPortrait: (String) -> Bool? = { _ in nil }
     /// The workspaces that exist now, for the unified mode's "all" actions (stored ones are added to them).
     var workspaceNames: () -> [String] = { [] }
     private var undo: [String: [UndoEntry]] = [:]
@@ -991,7 +994,7 @@ final class WindowModeController {
 
     /// Stores the layout exactly as given. nil returns the workspace to the default layout.
     func setPreferredLayout(_ id: String?, for workspace: String) {
-        settings.update(workspace) { $0.layout = id }
+        settings.update(workspace) { $0.layout = id; $0.followsDisplay = nil }
         settings.followVersion2Layout(of: workspace)
         commit()
     }
@@ -1171,7 +1174,12 @@ final class WindowModeController {
     /// The direction Grid and Centered main use on this workspace: the stored one, or without one the
     /// display's shape (stacked on portrait), like the Follow screen default.
     func layoutStacked(_ workspace: String, bounds: CGRect? = nil) -> Bool {
-        settings.workspaces[workspace]?.layoutStacked ?? LayoutSpec.isPortrait(bounds ?? knownBounds[workspace])
+        settings.workspaces[workspace]?.layoutStacked ?? (bounds.map { LayoutSpec.isPortrait($0) } ?? isPortrait(workspace))
+    }
+
+    /// The shape of the workspace's display: the live one when known, else that of its last arrangement.
+    func isPortrait(_ workspace: String) -> Bool {
+        displayPortrait(workspace) ?? LayoutSpec.isPortrait(knownBounds[workspace])
     }
 
     /// True when the workspace uses Grid or Centered main without a stored direction, so the direction
@@ -1205,7 +1213,7 @@ final class WindowModeController {
     /// follows the screen gets the layout for the new shape; one with its own layout keeps it and stays put.
     func displayShapeChanged(_ workspace: String) {
         knownBounds[workspace] = nil
-        let follows = unifiedActive ? settings.layoutChoice(for: workspace).followsDisplay == true
+        let follows = unifiedActive ? shownChoice(for: workspace).followsDisplay == true
             : followsScreen(workspace) || directionFollowsScreen(workspace)
         guard follows else { return }
         scheduleAutoSnap(workspace: workspace)
@@ -1348,7 +1356,7 @@ final class WindowModeController {
             return !LayoutFamily.virtualIds.contains(id) && !known.contains(id)
         }
         for name in pruned.workspaces.keys where isDead(pruned.workspaces[name]?.layout) {
-            pruned.update(name) { $0.layout = replacement }
+            pruned.update(name) { $0.layout = replacement; $0.followsDisplay = nil }
         }
         if pruned.isUnified {
             let newWorkspaceLayoutGone = isDead(pruned.newWorkspaceLayout)
@@ -1569,8 +1577,11 @@ final class WindowModeController {
     /// A nil layoutId arranges with the workspace's preferred layout for the display it is on now. `stacked`
     /// picks the direction of Grid or Centered main and stores it; nil keeps the workspace's stored direction
     /// (or, without one, follows the display).
+    /// `storing` replaces what `store` writes, for a choice that isn't the arranged spec's id (Even split, Main
+    /// window following the display); it is recorded for Undo the same way.
     func arrange(_ workspace: String, layoutId: String?, stacked: Bool? = nil, store: Bool = true,
-                         valid: () -> Bool = { true }) async -> Outcome {
+                 storing: ((inout WorkspacePreference) -> Void)? = nil,
+                 valid: () -> Bool = { true }) async -> Outcome {
         if let layoutId, layout(layoutId) == nil {
             return Outcome(ok: false, message: tr("Unknown layout \(layoutId)", "未知布局 \(layoutId)"), symbol: "questionmark")
         }
@@ -1584,7 +1595,11 @@ final class WindowModeController {
         let previous = settings.workspaces[workspace]?.layout
         let previousStacked = settings.workspaces[workspace]?.layoutStacked
         let previousFollows = settings.workspaces[workspace]?.followsDisplay
-        if store {
+        if let storing {
+            settings.update(workspace, storing)
+            settings.save(defaults)
+            changed()
+        } else if store {
             settings.update(workspace) {
                 $0.layout = spec.id // An explicit pick, even when it is the default
                 $0.followsDisplay = nil
@@ -1601,14 +1616,16 @@ final class WindowModeController {
         // a size or macOS may push a window back on screen, so the frames that actually resulted can differ
         // from the slots, and fresh matching would shuffle windows.
         let last = arranged[workspace].flatMap { $0.key == key ? $0 : nil }
-        if let last, Self.same(before, last.result) {
+        let now = settings.workspaces[workspace]
+        let choiceChanged = previous != now?.layout || previousStacked != now?.layoutStacked
+            || previousFollows != now?.followsDisplay
+        if let last, Self.same(before, last.result), !choiceChanged {
             return Outcome(ok: true, message: spec.title, symbol: spec.symbol) // Already arranged; nothing moves
         }
         let frames = last?.targets
             ?? LayoutMath.frames(spec, windows: state.windows, bounds: state.bounds, gapX: state.gapX, gapY: state.gapY)
         // Undo restores the frames and the layout name; an arrangement that moves nothing adds no step.
-        if !Self.same(before, frames) || previous != settings.workspaces[workspace]?.layout
-            || previousStacked != settings.workspaces[workspace]?.layoutStacked {
+        if !Self.same(before, frames) || choiceChanged {
             push(.frames(before, layout: previous, stacked: previousStacked, follows: previousFollows), workspace)
         }
         engine?.setFrames(frames, workspace: workspace)

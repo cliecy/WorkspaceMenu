@@ -9,7 +9,8 @@ import SwiftUI
 enum FillRows {
     /// How many items a row holds when none may be narrower than `minimum`.
     static func perRow(width: CGFloat, minimum: CGFloat, spacing: CGFloat) -> Int {
-        max(1, Int(((width + spacing) / (minimum + spacing)).rounded(.down)))
+        let fits = (width + spacing) / max(1, minimum + spacing)
+        return fits.isFinite ? max(1, Int(min(fits, 10_000).rounded(.down))) : 1
     }
 
     /// Items per row for `count` items, at most `perRow` in a row: as few rows as possible, their counts differing
@@ -94,7 +95,8 @@ struct FillRowsLayout: Layout {
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = proposal.width ?? CGFloat(perRow) * max(minimum, 64)
+        // An unbounded or missing proposal (a probe for the ideal size) gets a full row of minimum-width items.
+        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? CGFloat(perRow) * max(minimum, 64)
         let frames = frames(width: width, subviews: subviews)
         return CGSize(width: width, height: frames.map(\.maxY).max() ?? 0)
     }

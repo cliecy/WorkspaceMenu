@@ -233,7 +233,15 @@ final class AppModel: ObservableObject {
 
     var icons: [Int32: NSImage] = [:]
     var logo: NSImage = NSApp?.applicationIconImage ?? NSImage(size: NSSize(width: 22, height: 22))
-    var modes: WindowModeController?
+    var modes: WindowModeController? {
+        didSet { modes?.displayPortrait = { [weak self] in self?.isOnPortraitDisplay($0) } }
+    }
+    /// Whether the display AeroSpace has a workspace on is portrait; nil when the workspace or display is unknown.
+    func isOnPortraitDisplay(_ workspace: String) -> Bool? {
+        guard let screen = spaces.first(where: { $0.name == workspace })?.screen,
+              let frame = screens().first(where: { $0.index + 1 == screen })?.frame else { return nil }
+        return frame.height > frame.width
+    }
     var stageManager: StageManagerGuard?
     let config: ConfigService
     let health: HealthModel

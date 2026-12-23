@@ -22,6 +22,7 @@ func testLayoutFamilies() async {
     await testHostFlipAndReturn()
     await testOldIdsAndCommands()
     await testArrangeOnceWithFamilies()
+    await testLiveDisplayShape()
     testFillRows()
     testWindowCardsFill()
     testDisplayMapFills()
@@ -205,6 +206,14 @@ private func testAllAndRestoreKeepTheDirection() {
     a.setLayoutChoice(LayoutChoice(id: LayoutFamily.evenSplit), for: "1")
     b.setLayoutChoice(LayoutChoice(id: "columns"), for: "1")
     checkFamily(!WindowModeSettings.behaves(a.states, like: b.states), "Even split and Columns are different states for Restore")
+    // "All" stores a following Even split as what each display shows, for older versions.
+    var shaped = decoded(stored138)
+    shaped.setLayoutForAll(LayoutFamily.evenSplit, names: ["1", "2"], portrait: { $0 == "2" })
+    checkFamily(shaped.workspaces["1"]?.layout == "columns" && shaped.workspaces["2"]?.layout == "rows"
+                && shaped.unifiedLayout(for: "2") == LayoutFamily.evenSplit, "All: Even split stored as Rows on portrait")
+    // The three behaviours' layout setter leaves no following flag behind.
+    shaped.update("2") { $0.layout = "rows"; $0.followsDisplay = nil }
+    checkFamily(shaped.layoutChoice(for: "2").followsDisplay == false, "A plain Rows is fixed")
 }
 
 // MARK: Host
@@ -331,7 +340,30 @@ private func testArrangeOnceWithFamilies() async {
         result = await modes.handle(command: "arrange", action: "rows", workspace: "7")
         checkFamily(modes.settings.workspaces["7"]?.followsDisplay == nil && modes.settings.unifiedLayout(for: "7") == "rows",
                     "Off: an old id stores a fixed direction")
+        // Arranging once keeps a free tree and its proportions for later, and Undo puts the choice back.
+        modes.editSettings { $0.update("7") { $0.freeTiling = true; $0.ratios = [0.3, 0.7]; $0.layout = "columns" } }
+        _ = await modes.handle(command: "arrange", action: LayoutFamily.evenSplit, workspace: "7")
+        checkFamily(modes.settings.workspaces["7"]?.freeTiling == true && modes.settings.workspaces["7"]?.ratios == [0.3, 0.7]
+                    && modes.settings.workspaces["7"]?.followsDisplay == true, "Off: arranging once leaves the free tree")
+        _ = await modes.handle(command: "arrange", action: "undo", workspace: "7")
+        checkFamily(modes.settings.workspaces["7"]?.layout == "columns" && modes.settings.workspaces["7"]?.followsDisplay == nil
+                    && modes.settings.workspaces["7"]?.freeTiling == true, "Off: Undo puts it back whole")
     }
+}
+
+/// The direction line reads the display the workspace is on now, also before anything was arranged there.
+@MainActor
+private func testLiveDisplayShape() async {
+    await withController(stored138) { modes, _ in
+        checkFamily(modes.directionState("2") == .follows(stacked: false), "Unknown display: landscape")
+        modes.displayPortrait = { $0 == "2" || $0 == "1" ? true : nil }
+        checkFamily(modes.directionState("2") == .follows(stacked: true), "Follow screen on a portrait display reads stacked")
+        checkFamily(modes.directionState("1") == .fixed(stacked: false, likeDisplay: false), "Main and stack on portrait reads fixed")
+        checkFamily(modes.isPortrait("3") == false, "Other workspaces fall back to their last bounds")
+    }
+    // Unbounded widths (an ideal-size probe) never trap.
+    checkFamily(FillRows.perRow(width: .infinity, minimum: 0, spacing: 0) == 1
+                && FillRows.perRow(width: 460, minimum: 0, spacing: 0) >= 1, "perRow with no minimum or an unbounded width")
 }
 
 // MARK: Rows that fill

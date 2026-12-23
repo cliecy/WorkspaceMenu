@@ -163,7 +163,7 @@ extension WindowModeController {
         }
         let current = settings.layoutChoice(for: workspace)
         let choice = current.id == id ? current : LayoutChoice(id: id)
-        editSettings { $0.setLayoutChoice(choice, for: workspace, portrait: LayoutSpec.isPortrait(knownBounds[workspace])) }
+        editSettings { $0.setLayoutChoice(choice, for: workspace, portrait: isPortrait(workspace)) }
         commit()
         return Outcome(ok: true, message: L.layoutChosen(workspace, choiceTitle(choice)), symbol: choiceSymbol(id))
     }
@@ -277,7 +277,7 @@ struct LayoutChoices: View {
     private func drawing(_ family: LayoutFamily) -> LayoutThumb.Kind {
         guard let modes = model.modes else { return .free }
         let choice = modes.settings.layoutChoice(for: workspace)
-        let portrait = LayoutSpec.isPortrait(modes.knownBounds[workspace])
+        let portrait = modes.isPortrait(workspace)
         let stacked = choice.family == family ? (choice.isStacked(portrait: portrait) ?? portrait) : portrait
         switch family {
         case .free: return .free
@@ -299,15 +299,6 @@ struct LayoutChoices: View {
         let shown = model.unifiedLayout(workspace)
         let id = shown.flatMap(LayoutFamily.of) == family ? shown ?? family.id : family.id
         model.chooseUnifiedLayout(id, workspace)
-    }
-}
-
-extension WindowModeController {
-    /// The layout Follow screen uses on the workspace's last known display.
-    func followScreenSpec(_ workspace: String) -> LayoutSpec {
-        let bounds = knownBounds[workspace]
-        let spec = layout(LayoutSpec.followScreenLayout(bounds: bounds)) ?? LayoutSpec.builtIn[0]
-        return spec.with(stacked: LayoutSpec.isPortrait(bounds))
     }
 }
 

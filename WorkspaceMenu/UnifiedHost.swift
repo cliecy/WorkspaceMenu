@@ -114,7 +114,7 @@ extension WindowModeController {
 
     /// Which way the workspace's layout runs and whether that follows the display, for ⇆ and the list.
     func directionState(_ workspace: String) -> LayoutDirectionState {
-        let portrait = LayoutSpec.isPortrait(knownBounds[workspace])
+        let portrait = isPortrait(workspace)
         let choice = shownChoice(for: workspace)
         guard let stacked = choice.isStacked(portrait: portrait), let follows = choice.followsDisplay else { return .none }
         return follows ? .follows(stacked: stacked) : .fixed(stacked: stacked, likeDisplay: stacked == portrait)
@@ -176,7 +176,7 @@ extension WindowModeController {
                                symbol: spec.symbol)
             }
         }
-        let portrait = LayoutSpec.isPortrait(knownBounds[workspace])
+        let portrait = isPortrait(workspace)
         editSettings { $0.setLayoutChoice(choice, for: workspace, portrait: portrait) }
         commit()
         return Outcome(ok: true, message: choiceTitle(choice), symbol: choiceSymbol(id))
@@ -235,16 +235,17 @@ extension WindowModeController {
         guard let spec = spec(for: choice, bounds: bounds) else {
             return Outcome(ok: false, message: tr("Unknown layout \(choice.id)", "未知布局 \(choice.id)"), symbol: "questionmark")
         }
-        let previous = settings.workspaces[workspace]
+        // Only what the undo step restores (layout, direction, following) is stored, as `arrange` stores it: a
+        // free tree, proportions and the older versions' tiling stay for when Keep layout is turned on again.
+        let stored = WindowModeSettings.storedLayout(choice.id, portrait: LayoutSpec.isPortrait(bounds))
         let outcome = await arrange(workspace, layoutId: spec.id,
-                                    stacked: LayoutSpec.mirroredKinds.contains(spec.kind) ? spec.stacked : nil, store: false)
+                                    stacked: LayoutSpec.mirroredKinds.contains(spec.kind) ? spec.stacked : nil,
+                                    storing: { preference in
+                                        preference.layout = stored
+                                        preference.layoutStacked = LayoutSpec.directionIsStoredApart(choice.id) ? choice.stacked : nil
+                                        preference.followsDisplay = choice.id == LayoutFamily.evenSplit ? true : nil
+                                    })
         guard outcome.ok else { return outcome }
-        editSettings { $0.setLayoutChoice(choice, for: workspace, portrait: LayoutSpec.isPortrait(bounds)) }
-        // setUnifiedLayout drops ratios and tiling, which don't matter while windows stay where they are put.
-        if settings.workspaces[workspace] != previous {
-            settings.save(defaults)
-            changed()
-        }
         return Outcome(ok: true, message: choiceTitle(choice), symbol: outcome.symbol)
     }
 
@@ -255,7 +256,7 @@ extension WindowModeController {
         case .free: editSettings { $0.setUnifiedLayout(WindowModeSettings.freeLayout, for: workspace) }
         case .shaped(let recipe):
             guard let choice = recipe.layoutChoice else { return }
-            let portrait = LayoutSpec.isPortrait(knownBounds[workspace])
+            let portrait = isPortrait(workspace)
             editSettings { $0.setLayoutChoice(LayoutChoice(id: choice.id, stacked: choice.stacked), for: workspace, portrait: portrait) }
         }
         saveSettings()
@@ -338,7 +339,7 @@ extension WindowModeController {
         if !LayoutFamily.virtualIds.contains(id), layout(id) == nil {
             return Outcome(ok: false, message: tr("No such layout", "没有这个布局"), symbol: "questionmark")
         }
-        editSettings { $0.setLayoutForAll(id, stacked: stacked, names: names) }
+        editSettings { $0.setLayoutForAll(id, stacked: stacked, names: names, portrait: isPortrait) }
         commit()
         let title = choiceTitle(LayoutChoice(id: id, stacked: stacked))
         return Outcome(ok: true, message: tr("All workspaces: \(title)", "所有工作区：\(title)"), symbol: "rectangle.3.group")

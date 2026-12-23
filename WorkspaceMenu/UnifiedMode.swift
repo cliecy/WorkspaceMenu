@@ -245,9 +245,12 @@ extension WindowModeSettings {
     /// One layout in every workspace, in the same direction: following each display, or fixed like the selected
     /// workspace's (`stacked`, for Grid and Centered main; the other layouts carry it in their id). New workspaces
     /// start following the display.
-    mutating func setLayoutForAll(_ id: String, stacked: Bool? = nil, names: [String]) {
+    /// `portrait` says each workspace's display shape, so a following Even split is stored as what it shows there
+    /// (Rows on a portrait display) for older versions.
+    mutating func setLayoutForAll(_ id: String, stacked: Bool? = nil, names: [String],
+                                  portrait: (String) -> Bool = { _ in false }) {
         changeAll(names, layout: id) { settings, name in
-            settings.setLayoutChoice(LayoutChoice(id: id, stacked: stacked), for: name)
+            settings.setLayoutChoice(LayoutChoice(id: id, stacked: stacked), for: name, portrait: portrait(name))
         }
     }
 
