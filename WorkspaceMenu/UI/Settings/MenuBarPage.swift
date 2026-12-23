@@ -12,7 +12,7 @@ struct MenuBarPage: View, SettingsPageInfo {
     static var symbol: String { Page.menuBar.symbol }
     static var searchKeywords: [String] {
         ["strip", "numbers", "icons", "app icons", "notch", "empty", "current", "menu bar", "status", "编号", "图标", "应用图标", "刘海", "空工作区",
-         "当前工作区", "状态栏"]
+         "当前工作区", "状态栏", "window pictures", "screen recording", "窗口画面", "录屏"]
     }
 
     var body: some View {
@@ -39,6 +39,7 @@ struct MenuBarPage: View, SettingsPageInfo {
                 }
             }
             .onChange(of: model.stripIcons) { _, value in if value > 0 { lastIcons = value } }
+            WindowPicturesCard(model: model, pictures: model.pictures)
             DSCard(header: tr("Show", "显示")) {
                 VStack(alignment: .leading, spacing: DS.Space.m) {
                     DSToggleRow(title: tr("Show empty workspaces", "显示空工作区"),
@@ -75,6 +76,26 @@ struct MenuBarPage: View, SettingsPageInfo {
         .clipped()
         .accessibilityElement(children: .contain)
         .accessibilityLabel(dark ? tr("Dark menu bar preview", "深色菜单栏预览") : tr("Light menu bar preview", "浅色菜单栏预览"))
+    }
+}
+
+/// The Panel's window pictures: the switch, what it is for, and the permission when it is missing.
+private struct WindowPicturesCard: View {
+    @ObservedObject var model: AppModel
+    @ObservedObject var pictures: WindowPictures
+
+    var body: some View {
+        DSCard(header: tr("Panel", "面板")) {
+            VStack(alignment: .leading, spacing: DS.Space.m) {
+                DSToggleRow(title: L.showWindowPictures, caption: L.windowPicturesWhy,
+                            isOn: Binding(get: { pictures.enabled }, set: { on in
+                                if on { model.perform(.allowWindowPictures) } else { pictures.setEnabled(false) }
+                            }))
+                if pictures.status == .needsPermission {
+                    TextLink(tr("Open Screen Recording settings", "打开「录屏」设置")) { model.perform(.allowWindowPictures) }
+                }
+            }
+        }
     }
 }
 

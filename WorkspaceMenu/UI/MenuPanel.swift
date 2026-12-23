@@ -12,8 +12,16 @@ final class PanelState: ObservableObject {
     /// The workspace picked in the overview during this showing; nil shows the focused one.
     @Published var selected: String?
 
+    /// Whether the Panel is on screen.
+    @Published private(set) var open = false
+    /// Whether the text about window pictures and their permission is unfolded.
+    @Published var explainingPictures = false
+
     /// Height below the menu bar on the display where the panel opened.
     @Published var availableHeight: CGFloat = .infinity
+
+    /// The Panel's width, set for the connected displays each time it opens.
+    @Published var width: CGFloat = DS.Width.panel
 
     /// Asks the controller for a new height.
     var resize: (CGFloat) -> Void = { _ in }
@@ -30,7 +38,23 @@ final class PanelState: ObservableObject {
     /// nil shows the focused workspace.
     func shown(select: String? = nil) {
         selected = select
+        explainingPictures = false
+        places = [:]
+        open = true
         showing += 1
+    }
+
+    func hidden() {
+        open = false
+    }
+
+    /// Where each window's card stands, from its first showing until the Panel closes.
+    private var places: [UInt64: Int] = [:]
+
+    /// The engine sorts windows by title, which changes while the Panel is open; the cards stay where they are.
+    func steady(_ windows: [Workspace.WindowEntry]) -> [Workspace.WindowEntry] {
+        for window in windows where places[window.id] == nil { places[window.id] = places.count }
+        return windows.sorted { places[$0.id, default: 0] < places[$1.id, default: 0] }
     }
 
     /// Whether an action takes the user somewhere else, so the Panel closes first. Without a config file,
@@ -39,7 +63,7 @@ final class PanelState: ObservableObject {
         switch action {
         case .openConfigFile, .revealConfigFile:
             return configExists
-        case .switchTo(.fullscreen), .exitFullscreen, .showWindow, .editRule, .quit, .openAccessibilitySettings,
+        case .switchTo(.fullscreen), .exitFullscreen, .showWindow, .editRule, .quit, .openAccessibilitySettings, .allowWindowPictures,
              .openDisplaysSettings, .launchAeroSpace, .openURL, .relaunch, .select:
             return true
         default:
@@ -94,6 +118,7 @@ final class MenuPanelController: NSObject {
 
     private weak var anchor: NSStatusBarButton?
     private var monitors: [Any] = []
+    private var hideObserver: Any?
     private var top: CGFloat = 0
     /// When a mouse-down outside the Panel (in another app's window) last closed it.
     private var hiddenByOutsideClick: TimeInterval?
@@ -102,7 +127,7 @@ final class MenuPanelController: NSObject {
     private var height: CGFloat = 420
 
     private lazy var panel: MenuPanelWindow = {
-        let panel = MenuPanelWindow(contentRect: NSRect(x: 0, y: 0, width: DS.Width.panel, height: height),
+        let panel = MenuPanelWindow(contentRect: NSRect(x: 0, y: 0, width: state.width, height: height),
                                     styleMask: Self.styleMask, backing: .buffered, defer: true)
         panel.level = .popUpMenu
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
@@ -141,6 +166,10 @@ final class MenuPanelController: NSObject {
         self.model = model
         super.init()
         state.resize = { [weak self] height in self?.resize(to: height) }
+        hideObserver = NotificationCenter.default.addObserver(forName: NSApplication.didHideNotification, object: nil,
+                                                              queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.hide() }
+        }
         state.perform = { [weak self] action in
             guard let self else { return }
             if PanelState.leavesPanel(action, configExists: self.model.config.configFile != nil) { self.hide() }
@@ -186,6 +215,7 @@ final class MenuPanelController: NSObject {
         model.config.reloadIfChangedOnDisk()
 
         place(click: click, pointer: pointer)
+        model.pictures.stop()
         state.shown(select: select)
         panel.makeKeyAndOrderFront(nil)
         startMonitors()
@@ -193,9 +223,12 @@ final class MenuPanelController: NSObject {
     }
 
     func hide() {
-        guard panel.isVisible else { return }
+        // Hiding the app (⌘H) takes the window away first.
+        guard panel.isVisible || state.open else { return }
         stopMonitors()
         panel.orderOut(nil)
+        state.hidden()
+        model.pictures.stop()
         model.cancelPin(from: .panel)
         onVisibilityChange(false)
     }
@@ -226,7 +259,8 @@ final class MenuPanelController: NSObject {
             ? PanelPlacement.place(click: click, button: anchorFrame, home: home, screens: screens)
             : PanelPlacement.place(pointer: pointer, button: anchorFrame, home: home, screens: screens)
         visible = placed.screen?.visible ?? NSScreen.main?.visibleFrame ?? visible
-        let frame = Self.frame(anchor: placed.anchor, screen: visible, height: height)
+        state.width = Overview.panelWidth(frames: NSScreen.screens.map(\.frame), visible: visible.width)
+        let frame = Self.frame(anchor: placed.anchor, screen: visible, height: height, width: state.width)
         top = frame.maxY
         state.availableHeight = max(40, top - visible.minY)
         panel.setFrame(frame, display: true)

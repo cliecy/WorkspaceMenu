@@ -94,6 +94,8 @@ enum AppAction {
     /// Window-list actions in the Panel, by window id.
     case moveWindowById(UInt64, to: String), toggleWindowFloating(UInt64, workspace: String)
     case openConfigFile, revealConfigFile, createConfigFile, openAccessibilitySettings, openDisplaysSettings, launchAeroSpace
+    /// Turns window pictures on and brings up the Screen Recording prompt or its privacy pane.
+    case allowWindowPictures
     case setEngine(EngineMode)
     case windowMode(ModeAction, workspace: String?), setDefaultMode(WindowMode)
     case openURL(URL)
@@ -236,6 +238,8 @@ final class AppModel: ObservableObject {
     let config: ConfigService
     let health: HealthModel
     let updates: UpdateChecker
+    /// Not forwarded to `objectWillChange`: only the window cards redraw when a picture arrives.
+    let pictures: WindowPictures
     let feedback: FeedbackCenter
     let defaults: UserDefaults
     var hotkeys: HotkeyCenter = .shared
@@ -252,6 +256,7 @@ final class AppModel: ObservableObject {
         self.config = config
         self.health = health
         updates = UpdateChecker(defaults: defaults)
+        pictures = WindowPictures(defaults: defaults)
         self.feedback = feedback
         self.defaults = defaults
         // The old density, width, mode tag and number click preferences are ignored.

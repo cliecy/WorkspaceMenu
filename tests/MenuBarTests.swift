@@ -382,30 +382,31 @@ private func testPanelPlacement() {
 /// Both Panel drags start on a view with a tap gesture, never inside a Button: a macOS Button keeps the mouse
 /// for itself, so neither dragging a workspace chip nor dragging a window's app icon could begin.
 private func testPanelControls() {
-    guard let source = try? String(contentsOfFile: "WorkspaceMenu/UI/PanelView.swift", encoding: .utf8) else {
-        return checkMenuBar(false, "Read PanelView.swift")
+    guard let panel = try? String(contentsOfFile: "WorkspaceMenu/UI/PanelView.swift", encoding: .utf8),
+          let cards = try? String(contentsOfFile: "WorkspaceMenu/UI/WindowCards.swift", encoding: .utf8) else {
+        return checkMenuBar(false, "Read PanelView.swift and WindowCards.swift")
     }
+    let source = panel + cards
     func code(from start: String, to end: String) -> String? {
         guard let lower = source.range(of: start), let upper = source.range(of: end, range: lower.upperBound..<source.endIndex)
         else { return nil }
         return source[lower.upperBound..<upper.lowerBound].split(separator: "\n")
             .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }.joined(separator: "\n")
     }
-    let modes = code(from: "private struct ModeSection", to: "private struct WindowList")
+    let modes = code(from: "private struct ModeSection", to: "enum PanelWindowActions")
     checkMenuBar(modes?.contains("WindowMode.progressiveOrder.map") == true,
                  "The panel uses the same mode order as setup and settings")
-    let windows = code(from: "private struct WindowList", to: "enum PanelWindowActions")
-    checkMenuBar(windows?.contains("ScrollView") == true && windows?.contains("ForEach(space.windows)") == true,
-                 "Scroll the complete window list instead of dropping rows after the eighth")
+    let windows = code(from: "struct WindowCards", to: "struct WindowCard:")
+    checkMenuBar(windows?.contains("ScrollView") == true && windows?.contains("windows.dropFirst(row.first)") == true,
+                 "Scroll the complete window list instead of dropping windows")
     guard let chip = code(from: "private struct SpaceChip", to: "private struct ChipDropDelegate"),
-          let row = code(from: "private struct WindowRow", to: "private func small(") else {
-        return checkMenuBar(false, "Find the chip and the window row in PanelView.swift")
+          let row = code(from: "struct WindowCard:", to: "            .accessibilityElement(") else {
+        return checkMenuBar(false, "Find the chip and the window card")
     }
     checkMenuBar(chip.contains(".workspaceDraggable(") && chip.contains(".onTapGesture"), "The chip drags and taps")
-    let label = code(from: "            rowLabel", to: "            if hovering {")
-    checkMenuBar(label?.contains(".onDrag") == true && row.contains(".onTapGesture"),
-                 "The window row drags from its label and taps")
-    for (name, text) in [("chip", chip), ("window row", row)] {
+    checkMenuBar(row.contains(".onDrag") && row.contains("preview:") && row.contains(".onTapGesture"),
+                 "The whole window card drags, with a picture, and taps")
+    for (name, text) in [("chip", chip), ("window card", row)] {
         checkMenuBar(!text.contains("Button {") && !text.contains("Button("), "The \(name)'s drag source is not inside a Button")
     }
 }

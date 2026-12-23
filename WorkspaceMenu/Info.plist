@@ -30,5 +30,7 @@
 	<true/>
 	<key>NSHumanReadableCopyright</key>
 	<string>© 2026 cliecy and WorkspaceMenu contributors. MIT License.</string>
+	<key>NSScreenCaptureUsageDescription</key>
+	<string>WorkspaceMenu shows pictures of your windows in its panel while the panel is open. They stay in memory. 面板打开时显示窗口画面，画面只留在内存里。</string>
 </dict>
 </plist>

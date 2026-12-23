@@ -66,7 +66,7 @@ Inside the **Panel** (no menus):
 - An **overview** of your displays where they really are. **Click a workspace** to inspect its windows in the panel. All displays keep their current workspaces. Scroll to see more windows. Arrow keys, digits `1–9`/`0` or a first letter pick; `Return` or `Esc` closes the panel.
 - In the overview, a small lock on a workspace means it keeps its layout.
 - Below it, the selected workspace: the **Keep layout** switch with the **All workspaces** controls (**Keep all**, **Keep none**, **Use this layout**, **Restore previous**), layout thumbnails (Free tiling appears while Keep layout is on; **Custom…** opens Layouts), **⇆** side by side ⇄ stacked (like `⌥\`), and its windows with **Float** and **Always here**.
-- **Drag a workspace onto another display** to keep it there; **drag a window row onto another workspace** to move that window.
+- **Drag a workspace onto another display** to keep it there; **drag a window's card onto another workspace** to move that window.
 - **Pause tiling**, **Settings** and **Quit** sit at the bottom.
 
 ### 2. Main window (overview & all settings)

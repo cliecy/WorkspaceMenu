@@ -99,6 +99,24 @@ enum PanelProblem: Equatable {
     }
 }
 
+/// Offers its content the display's height and is exactly as tall as what the content made of it.
+private struct FittedHeight: Layout {
+    let limit: CGFloat
+
+    private func offered(_ proposal: ProposedViewSize) -> ProposedViewSize {
+        ProposedViewSize(width: proposal.width, height: limit)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let size = subviews.first?.sizeThatFits(offered(proposal)) ?? .zero
+        return CGSize(width: size.width, height: min(size.height, limit))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: offered(proposal))
+    }
+}
+
 struct PanelView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var state: PanelState
@@ -116,43 +134,15 @@ struct PanelView: View {
         return model.focused
     }
 
+    /// The windows to take pictures of, nil while the Panel is closed. Each opening counts as new, or closing and
+    /// opening again quickly would look like no change.
+    private struct Pictured: Equatable { var opening: Int, windows: [UInt64] }
+    private var pictured: Pictured? {
+        state.open && showsTiles ? Pictured(opening: state.showing, windows: selected?.windows.map(\.id) ?? []) : nil
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if let problem {
-                ProblemRow(model: model, state: state, problem: problem)
-                    .padding(DS.Space.m)
-                DSDivider()
-            }
-            if model.showsFullscreenBar {
-                FullscreenEscapeBar(model: model, inPanel: true, perform: state.perform)
-                    .id(state.showing)
-                    .padding(DS.Space.m)
-                DSDivider()
-            }
-            if showsTiles {
-                overview
-                    .padding(DS.Space.l)
-                DSDivider()
-                if let selected {
-                    WorkspaceDetail(model: model, state: state, space: selected)
-                        .padding(DS.Space.l)
-                    DSDivider()
-                }
-            }
-            if model.feedback.current != nil {
-                FeedbackRow(model: model)
-                    .padding(.horizontal, DS.Space.l)
-                    .padding(.vertical, DS.Space.s)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                DSDivider()
-            }
-            PanelFooter(model: model, state: state)
-                .padding(.horizontal, DS.Space.s)
-                .frame(height: 40)
-        }
-        .frame(width: DS.Width.panel, alignment: .topLeading)
-        .frame(maxHeight: state.availableHeight, alignment: .top)
-        .fixedSize(horizontal: false, vertical: true)
+        FittedHeight(limit: state.availableHeight) { content }
         .background(GeometryReader { proxy in
             Color.clear.onAppear { state.resize(proxy.size.height) }
                 .onChange(of: proxy.size.height) { _, height in state.resize(height) }
@@ -169,21 +159,72 @@ struct PanelView: View {
         .onChange(of: order) { _, newOrder in
             if let name = state.selected, !newOrder.contains(name) { state.selected = nil }
         }
+        // Pictures only of the workspace on show, and only while the Panel is open.
+        .onChange(of: pictured, initial: true) { _, now in
+            if let now { model.pictures.show(now.windows) } else { model.pictures.stop() }
+        }
         .onChange(of: state.showing) { _, _ in
             listFocused = showsTiles
+        }
+    }
+
+    private var content: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let problem {
+                ProblemRow(model: model, state: state, problem: problem)
+                    .padding(DS.Space.m)
+                DSDivider()
+            }
+            if model.showsFullscreenBar {
+                FullscreenEscapeBar(model: model, inPanel: true, perform: state.perform)
+                    .id(state.showing)
+                    .padding(DS.Space.m)
+                DSDivider()
+            }
+            if showsTiles {
+                // The footer always stays on screen: first the window cards get smaller, then the middle scrolls.
+                ViewThatFits(in: .vertical) {
+                    middle
+                    ScrollView(.vertical) { middle }
+                }
+            }
+            if model.feedback.current != nil {
+                FeedbackRow(model: model)
+                    .padding(.horizontal, DS.Space.l)
+                    .padding(.vertical, DS.Space.s)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                DSDivider()
+            }
+            PanelFooter(model: model, state: state)
+                .padding(.horizontal, DS.Space.s)
+                .frame(height: 40)
+        }
+        .frame(width: state.width, alignment: .topLeading)
+    }
+
+    private var middle: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            overview.padding(DS.Space.l)
+            DSDivider()
+            if let selected {
+                WorkspaceDetail(model: model, state: state, space: selected).padding(DS.Space.l)
+                DSDivider()
+            }
         }
     }
 
     private var overview: some View {
         VStack(alignment: .leading, spacing: DS.Space.s) {
             Overview(model: model, state: state, selected: selected?.name,
-                     width: DS.Width.panel - 2 * DS.Space.l)
+                     width: state.width - 2 * DS.Space.l)
             if let request = model.pinRequest, request.origin == .panel {
                 PinChoiceView(model: model, request: request).transition(.opacity)
             }
-            unplugged
-            Text(tr("Click for details · drag a window row onto another workspace to move its window · drag a workspace onto another display to keep it there",
-                    "单击查看详情 · 拖窗口行到别的工作区＝移动窗口 · 拖工作区到另一块屏＝长期放在那块屏"))
+            Text(model.displays.filter(\.connected).count > 1
+                ? tr("Click for details · drag a window below onto a workspace · drag a workspace to another display",
+                     "单击看详情 · 把下面的窗口拖到工作区上 · 把工作区拖到别的屏")
+                : tr("Click for details · drag a window below onto a workspace to move it",
+                     "单击看详情 · 把下面的窗口拖到工作区上可移动"))
                 .font(DS.Font.caption).foregroundStyle(DS.textFaint).fixedSize(horizontal: false, vertical: true)
         }
         .focusable()
@@ -201,18 +242,6 @@ struct PanelView: View {
         .onKeyPress(characters: .alphanumerics, phases: .down) { press in
             guard press.modifiers.isDisjoint(with: [.command, .control, .option]) else { return .ignored }
             return jump(press.characters)
-        }
-    }
-
-    /// Displays that are not connected but still keep workspaces, one caption each.
-    private var unplugged: some View {
-        ForEach(model.displays.filter { !$0.connected && !model.kept(for: $0).isEmpty }) { display in
-            HStack(alignment: .firstTextBaseline, spacing: DS.Space.s) {
-                Image(systemName: "display.trianglebadge.exclamationmark").font(.system(size: DS.Icon.caption))
-                    .foregroundStyle(DS.textMuted).accessibilityHidden(true)
-                Text(model.unpluggedNote(for: display)).dsCaption().fixedSize(horizontal: false, vertical: true)
-            }
-            .help(L.notConnected(display.name))
         }
     }
 
@@ -364,27 +393,43 @@ struct Overview: View {
         var columns: Int
     }
 
+    static let minBox = SpaceChip.minWidth + 2 * padding
+    /// Two chips side by side, what a landscape display asks for.
+    static let idealBox = 2 * SpaceChip.minWidth + gap + 2 * padding
+
+    private static func idealWidths(_ frames: [CGRect]) -> [CGFloat] {
+        frames.map { ($0.width < $0.height ? minBox : idealBox) + gap }
+    }
+
+    /// The Panel's width for the connected displays: it changes only when they do, never with workspaces or windows.
+    static func panelWidth(frames: [CGRect], visible: CGFloat) -> CGFloat {
+        let ideal = PanelGrid(frames.map { ($0.minX, $0.maxX) })
+            .sizes(scale: 0, needs: idealWidths(frames)).reduce(0, +) - gap
+        return min(max(ideal + 2 * DS.Space.l, DS.Width.panel), 720, visible - 16)
+    }
+
     /// Box rectangles in Panel coordinates (top-left origin) for display frames in AppKit coordinates
-    /// (bottom-left origin), and the overview's height. `chips` is each display's workspace count.
+    /// (bottom-left origin), and the overview's height. Every display keeps its place (left of, above, beside), its
+    /// width follows the real one but never drops below one readable chip, and its height is what its chips need.
     static func boxes(frames: [(String, CGRect)], chips: [String: Int], width: CGFloat) -> (boxes: [Box], height: CGFloat) {
-        let union = frames.map(\.1).reduce(CGRect.null) { $0.union($1) }
-        guard !frames.isEmpty, union.width > 0, union.height > 0 else { return ([], 0) }
-        let scale = width / union.width
-        var stretch: CGFloat = 1
-        var boxes: [Box] = frames.map { name, frame in
-            let rect = CGRect(x: (frame.minX - union.minX) * scale, y: (union.maxY - frame.maxY) * scale,
-                              width: frame.width * scale - gap, height: frame.height * scale - gap)
-            let columns = max(1, Int((rect.width - 2 * padding + gap) / (SpaceChip.minWidth + gap)))
-            let rows = CGFloat((chips[name, default: 0] + columns - 1) / columns)
-            let needed = 2 * padding + header + rows * (SpaceChip.height + gap)
-            stretch = max(stretch, needed / max(rect.height, 1))
-            return Box(display: name, rect: rect, columns: columns)
+        guard !frames.isEmpty else { return ([], 0) }
+        let columns = PanelGrid(frames.map { ($0.1.minX, $0.1.maxX) })
+        let ideal = idealWidths(frames.map(\.1))
+        let fits = columns.sizes(scale: 0, needs: ideal).reduce(0, +) <= width + gap + 0.5
+        let widths = columns.sizes(total: width + gap, needs: fits ? ideal : frames.map { _ in minBox + gap })
+        let counts = frames.indices.map { max(1, Int((columns.length($0, widths) - gap - 2 * padding + gap) / (SpaceChip.minWidth + gap))) }
+        let rows = PanelGrid(frames.map { (-$0.1.maxY, -$0.1.minY) })
+        let heights = rows.sizes(scale: 0, needs: frames.indices.map { index in
+            let lines = max(1, (chips[frames[index].0, default: 0] + counts[index] - 1) / counts[index])
+            return 2 * padding + header + CGFloat(lines) * (SpaceChip.height + gap)
+        })
+        let boxes = frames.indices.map { index in
+            Box(display: frames[index].0,
+                rect: CGRect(x: columns.start(index, widths), y: rows.start(index, heights),
+                             width: columns.length(index, widths) - gap, height: rows.length(index, heights) - gap),
+                columns: counts[index])
         }
-        for index in boxes.indices {
-            boxes[index].rect.origin.y *= stretch
-            boxes[index].rect.size.height = (boxes[index].rect.height + gap) * stretch - gap
-        }
-        return (boxes, union.height * scale * stretch)
+        return (boxes, heights.reduce(0, +) - gap)
     }
 
     var body: some View {
@@ -417,6 +462,50 @@ struct Overview: View {
     }
 }
 
+/// One axis of the overview: grid lines at the displays' edges. Resizing the strips between lines can never make two
+/// displays overlap or swap places.
+struct PanelGrid {
+    let raw: [CGFloat]
+    let spans: [Range<Int>]
+
+    init(_ edges: [(CGFloat, CGFloat)]) {
+        // Displays that are nearly aligned share a line, so a few points of offset don't make a strip.
+        let tolerance = (edges.map { $0.1 - $0.0 }.min() ?? 0) * 0.2
+        var lines: [CGFloat] = []
+        for edge in edges.flatMap({ [$0.0, $0.1] }).sorted() where lines.last.map({ edge - $0 > tolerance }) ?? true {
+            lines.append(edge)
+        }
+        func line(_ edge: CGFloat) -> Int { (lines.lastIndex { $0 <= edge }) ?? 0 }
+        raw = zip(lines, lines.dropFirst()).map { $1 - $0 }
+        spans = edges.map { line($0.0)..<max(line($0.1), line($0.0) + 1) }
+    }
+
+    /// Strip sizes at `scale`, grown until every display has what it needs.
+    func sizes(scale: CGFloat, needs: [CGFloat]) -> [CGFloat] {
+        var sizes = raw.map { $0 * scale }
+        for index in spans.indices.sorted(by: { spans[$0].count < spans[$1].count }) {
+            let missing = needs[index] - length(index, sizes), weight = spans[index].map { raw[$0] }.reduce(0, +)
+            guard missing > 0, weight > 0 else { continue }
+            for strip in spans[index] { sizes[strip] += missing * raw[strip] / weight }
+        }
+        return sizes
+    }
+
+    /// Strip sizes that fill `total`: as close to the real proportions as the needs allow.
+    func sizes(total: CGFloat, needs: [CGFloat]) -> [CGFloat] {
+        var low: CGFloat = 0, high = total / max(raw.reduce(0, +), 1)
+        for _ in 0..<30 {
+            let scale = (low + high) / 2
+            if sizes(scale: scale, needs: needs).reduce(0, +) > total { high = scale } else { low = scale }
+        }
+        let sizes = sizes(scale: low, needs: needs), sum = sizes.reduce(0, +)
+        return sizes.map { $0 * total / max(sum, 1) }
+    }
+
+    func start(_ index: Int, _ sizes: [CGFloat]) -> CGFloat { sizes[..<spans[index].lowerBound].reduce(0, +) }
+    func length(_ index: Int, _ sizes: [CGFloat]) -> CGFloat { sizes[spans[index]].reduce(0, +) }
+}
+
 /// One display in the overview: its name and its workspaces. Dropping a workspace here keeps it on this
 /// display (this display first, the others stay as fallbacks).
 private struct DisplayBox: View {
@@ -439,7 +528,7 @@ private struct DisplayBox: View {
             .foregroundStyle(DS.textMuted)
             .frame(height: Overview.header - Overview.gap, alignment: .leading)
             if spaces.isEmpty {
-                Text(L.noAppsOnDisplay).dsCaption()
+                Text(tr("Empty", "空")).dsCaption()
             } else {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Overview.gap), count: columns),
                           alignment: .leading, spacing: Overview.gap) {
@@ -449,9 +538,9 @@ private struct DisplayBox: View {
                     }
                 }
             }
-            Spacer(minLength: 0)
         }
         .padding(Overview.padding)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(shape.fill(DS.muted))
         .overlay(shape.strokeBorder(targeted ? DS.text : DS.hairline, lineWidth: targeted ? 1.5 : 1))
         .onDrop(of: [.text], delegate: PanelDropDelegate(targeted: $targeted) { drag in
@@ -477,7 +566,8 @@ private struct SpaceChip: View {
     @State private var targeted = false
 
     static let height: CGFloat = 26
-    static let minWidth: CGFloat = 78
+    /// Two digits, two icons, "+9" and the lock or behaviour letter, so a number is never cut.
+    static let minWidth: CGFloat = 96
 
     private var icons: [NSImage] {
         var seen: Set<Int32> = []
@@ -531,12 +621,13 @@ private struct SpaceChip: View {
         let width: CGFloat = selected || targeted ? 2 : 1
         return HStack(spacing: 3) {
             Text(L.stripName(space.name)).font(DS.Font.number).foregroundStyle(ink).lineLimit(1)
+                .frame(minWidth: 18, alignment: .leading)
             ForEach(Array(icons.prefix(2).enumerated()), id: \.offset) { _, icon in
                 Image(nsImage: icon).resizable().interpolation(.high).frame(width: 14, height: 14)
             }
             if icons.count > 2 {
                 Text("+\(icons.count - 2)").font(.system(size: 9.5, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(space.focus ? DS.onPrimary : DS.textMuted)
+                    .foregroundStyle(space.focus ? DS.onPrimary : DS.textMuted).fixedSize()
             }
             Spacer(minLength: 0)
             ModeBadge(model: model, workspace: space.name, onPrimary: space.focus)
@@ -608,16 +699,16 @@ private struct ModeBadge: View {
             if model.keepLayout(workspace) {
                 Image(systemName: "lock.fill").font(.system(size: 8, weight: .semibold))
                     .foregroundStyle(onPrimary ? DS.onPrimary : DS.textMuted)
-                    .frame(width: 17, height: 16)
-                    .background(RoundedRectangle(cornerRadius: 3).fill(onPrimary ? Color.white.opacity(0.18) : DS.selected))
+                    .frame(width: 10, height: 16)
                     .help(L.keepLayout)
                     .accessibilityLabel(L.keepLayout)
             }
         } else if let mode = model.mode(of: workspace) {
             let own = model.storedMode(workspace).map { $0 != model.defaultMode } ?? false
-            Text(Self.letter(mode)).font(.system(size: 10, weight: .semibold))
+            // As narrow as the lock, because SpaceChip.minWidth leaves room for no more.
+            Text(Self.letter(mode)).font(.system(size: 9, weight: .semibold)).fixedSize()
                 .foregroundStyle(own ? Color.white : onPrimary ? DS.onPrimary : DS.textMuted)
-                .frame(width: 17, height: 16)
+                .frame(width: 10, height: 16)
                 .background(RoundedRectangle(cornerRadius: 3)
                     .fill(own ? DS.info : onPrimary ? Color.white.opacity(0.18) : DS.selected))
                 .help(mode.title + (own ? tr(" · set for this workspace", " · 本工作区单独设置") : ""))
@@ -699,13 +790,21 @@ private struct WorkspaceDetail: View {
         return tr("Not currently visible", "当前未显示")
     }
 
+    /// Why the workspace is not on the display it prefers, only while that is so.
+    private var away: String {
+        guard let pattern = model.firstChoice(for: space.name) else { return "" }
+        let name = model.displayName(forPattern: pattern)
+        return tr(" · goes back to \(name) when it is connected", " · 接上 \(name) 后自动回去")
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Space.m) {
             HStack(alignment: .firstTextBaseline, spacing: DS.Space.s) {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(L.workspace(space.name) + " · " + displayName).font(DS.Font.title).foregroundStyle(DS.text)
                         .lineLimit(1).truncationMode(.middle)
-                    Text(caption).dsCaption().lineLimit(2)
+                    Text(caption + away).dsCaption().lineLimit(2)
+                        .help(model.pinnedPatterns(space.name).isEmpty ? "" : model.orderSentence(space.name))
                 }
                 Spacer(minLength: DS.Space.s)
             }
@@ -718,7 +817,7 @@ private struct WorkspaceDetail: View {
                 DirectionToggle(model: model, state: state, workspace: space.name)
             }
             DSDivider()
-            WindowList(model: model, state: state, space: space)
+            WindowCards(model: model, state: state, pictures: model.pictures, space: space)
         }
     }
 }
@@ -792,38 +891,6 @@ private struct ModeSection: View {
     }
 }
 
-/// Hover for Float and "Always put it here" (an app rule).
-/// Drag a window row onto another workspace in the overview to move that window.
-private struct WindowList: View {
-    @ObservedObject var model: AppModel
-    @ObservedObject var state: PanelState
-    let space: Workspace
-
-    static let rowHeight: CGFloat = 36
-
-    var body: some View {
-        if space.windows.isEmpty {
-            Text(tr("No windows. Select another workspace and drag a window row onto this workspace’s chip.",
-                    "没有窗口。选中其他工作区，再把窗口行拖到上方这个工作区的格子上。"))
-                .dsCaption().fixedSize(horizontal: false, vertical: true).padding(.vertical, DS.Space.xs)
-        } else {
-            // Only the rows scroll. Keep the workspace drop targets and the footer in place.
-            let height = Self.rowHeight * min(CGFloat(space.windows.count), 5.5)
-            ScrollView(.vertical) {
-                VStack(spacing: 0) {
-                    ForEach(space.windows) { window in
-                        WindowRow(model: model, state: state, window: window, workspace: space.name)
-                    }
-                }
-            }
-            .scrollBounceBehavior(.basedOnSize)
-            .frame(minHeight: Self.rowHeight, idealHeight: height, maxHeight: height)
-            .layoutPriority(-1)
-            .id(space.name)
-        }
-    }
-}
-
 /// Which window-list actions the Panel offers.
 enum PanelWindowActions {
     /// Float works by window id in Auto-tile and Manual (and the separate app). Arrange by layout keeps its
@@ -835,91 +902,6 @@ enum PanelWindowActions {
         case .onDemand?: return false
         case .automatic?, .native?, nil: return true
         }
-    }
-}
-
-private struct WindowRow: View {
-    @ObservedObject var model: AppModel
-    @ObservedObject var state: PanelState
-    let window: Workspace.WindowEntry
-    let workspace: String
-    @State private var hovering = false
-
-    var body: some View {
-        HStack(spacing: DS.Space.s) {
-            rowLabel
-                .contentShape(Rectangle())
-                .onTapGesture(perform: pick)
-                .onDrag {
-                    PinAnchors.shared.dragging = nil
-                    return NSItemProvider(object: PanelDrag.window(window.id).text as NSString)
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityAddTraits(.isButton)
-                .accessibilityAction(.default, pick)
-                .help(tr("Drag onto another workspace to move this window", "拖到别的工作区，把这个窗口移过去"))
-            if hovering {
-                if PanelWindowActions.canFloat(mode: model.mode(of: workspace)) {
-                    small(tr("Float", "浮动"), help: tr("Float or tile this window", "让这个窗口浮动或回到平铺")) {
-                        state.perform(.toggleWindowFloating(window.id, workspace: workspace))
-                    }
-                }
-                if window.bundleId != nil {
-                    small(tr("Always here", "以后都放这里"),
-                          help: tr("Add an app rule: new \(window.app) windows open on workspace \(workspace)",
-                                   "加一条应用规则：\(window.app) 的新窗口都放到工作区 \(workspace)")) {
-                        model.ruleForWindow(window, workspace: workspace)
-                    }
-                }
-            }
-        }
-        .padding(.horizontal, DS.Space.s)
-        .frame(height: WindowList.rowHeight)
-        .background(RoundedRectangle(cornerRadius: DS.Radius.control).fill(hovering ? DS.hover : .clear))
-        .onHover { hovering = $0 }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(window.title.isEmpty ? window.app : window.app + ", " + window.title)
-    }
-
-    private var rowLabel: some View {
-        HStack(spacing: DS.Space.s) {
-            icon
-            VStack(alignment: .leading, spacing: 0) {
-                Text(window.app).font(DS.Font.bodyStrong).foregroundStyle(DS.text).lineLimit(1)
-                if !window.title.isEmpty && window.title != window.app {
-                    Text(window.title).font(DS.Font.caption).foregroundStyle(DS.textMuted)
-                        .lineLimit(1).truncationMode(.tail)
-                }
-            }
-            Spacer(minLength: DS.Space.xs)
-        }
-    }
-
-    private func pick() {
-        state.pick(workspace)
-    }
-
-    @ViewBuilder
-    private var icon: some View {
-        Group {
-            if let image = model.icons[window.pid] {
-                Image(nsImage: image).resizable().interpolation(.high)
-            } else {
-                Image(systemName: "macwindow").foregroundStyle(DS.textMuted)
-            }
-        }
-        .frame(width: 18, height: 18)
-
-    }
-
-    private func small(_ title: String, help: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title).font(DS.Font.caption).foregroundStyle(DS.text)
-                .padding(.horizontal, 6).frame(height: 20)
-                .background(RoundedRectangle(cornerRadius: 5).fill(DS.muted))
-        }
-        .buttonStyle(.plain)
-        .help(help)
     }
 }
 
