@@ -23,6 +23,7 @@
 - **Hold ⌥ to see your shortcuts.** Hold `⌥` for half a second in any app and a panel lists what it can do: your config's shortcuts and WorkspaceMenu's, grouped by purpose, and your mouse buttons. Add `⇧`, `⌃` or `⌘` to see those combinations; let go or press a key and it is gone. It is on by default, also after upgrading. **Settings → Shortcuts** turns it off or changes the modifier and the wait. A mouse button can do the same: choose **Show shortcuts while held**.
 - **One name for each shortcut.** `⌥T` is **Float / Return to layout** everywhere, instead of "Don't arrange / arrange the focused window", and the guide's cheat sheet and the mouse button menus call `⌃⌥M` **Keep layout on or off**. **Settings → Shortcuts** shows whole keys such as `⌥⇧1` in the workspace table, also in the smallest window.
 - **Your own commands have readable names.** In the shortcut panel, the guide and **Settings → Shortcuts**, an `exec-and-forget` binding is called what the comment at the end of its line says, such as `# yazi`, or the comment right above it. Without a comment it says what it opens, such as "Open Ghostty: nvim" or "Open cheatsheet.html", and a shell script is "Run a custom script". Long names wrap to a second line instead of being cut. Settings shows the command itself below the name, and the guide's cheat sheet lists your own commands too.
+- **Windows keep their workspaces when WorkspaceMenu starts behind the lock screen.** After an update, a crash, a login or a relaunch while the screen was locked, windows ended up on one workspace after the unlock, and the note of where they belonged was lost. WorkspaceMenu now waits for the unlock and puts them back, and never saves what it sees while the screen is locked.
 
 ### v1.3.8
 
@@ -137,6 +138,7 @@
 - **按住 ⌥ 查看快捷键。** 在任何应用里按住 `⌥` 半秒，就会显示它能做什么：配置文件和 WorkspaceMenu 的快捷键按用途分组，还有你设置的鼠标按键。再按住 `⇧`、`⌃` 或 `⌘` 可以看对应的组合；松开或按下其他键就消失。默认开启，升级后也是。在**设置 → 快捷键**里可以关闭，或更改修饰键和等待时间。鼠标按键也可以：选择**按住显示快捷键**。
 - **每个快捷键只有一个名字。** `⌥T` 现在到处都叫**浮动 / 放回布局**，不再叫“不排列/排列当前窗口”；使用指南的速查表和鼠标按键菜单里，`⌃⌥M` 都叫**开关保持布局**。**设置 → 快捷键**的工作区表格完整显示 `⌥⇧1` 这样的按键，窗口最小时也一样。
 - **自己写的命令有了看得懂的名字。** 在快捷键面板、使用指南和**设置 → 快捷键**里，`exec-and-forget` 绑定会用该行末尾的注释（例如 `# yazi`）或紧挨在上方的注释作名字。没有注释时说明它打开什么，例如「打开 Ghostty：nvim」「打开 cheatsheet.html」；Shell 脚本显示为「运行自定义脚本」。名字太长会换到第二行，不再被截断。设置在名字下方显示命令原文，指南的速查表也会列出你自己的命令。
+- **锁屏时启动 WorkspaceMenu，窗口不再离开原来的工作区。** 以前在锁屏时更新、崩溃后重启、登录或重新打开，解锁后窗口会挤到同一个工作区，原来的位置记录也丢了。现在会等解锁后再把窗口放回去，锁屏期间看到的状态也不会存下来。
 
 ### v1.3.8
 

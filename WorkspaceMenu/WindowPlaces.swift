@@ -12,6 +12,9 @@ import Darwin
 //  - At launch, once the engine has taken over, windows that are still stuck off screen are pulled back onto
 //    their display, and windows from the record go back to the workspaces they were on.
 //
+// While the screen is locked the engine sees no windows, so nothing is recorded and the launch pass waits until the
+// screen is unlocked and the engine has found the windows again.
+//
 // All rects use the engine's coordinates: top-left origin, global, the same as Accessibility.
 
 /// What the engine knows about one window. Mirrors `WorkspaceMenuWindowPlacement`.
@@ -244,6 +247,8 @@ final class WindowRecorder {
     var schedule: (TimeInterval, @escaping @MainActor () -> Void) -> Void = { delay, work in
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { MainActor.assumeIsolated { work() } }
     }
+    /// True while what the engine sees can't be trusted (a locked screen).
+    var isHeld: @MainActor () -> Bool = { false }
     private(set) var writes = 0
     private var pending: WindowRecord?
     private var written: [WindowRecord.Entry]?
@@ -276,6 +281,11 @@ final class WindowRecorder {
     func flush() {
         guard let record = pending, let data = record.encoded() else { return }
         pending = nil
+        // Noted just before the screen locked: fine, unless windows were already disappearing.
+        if isHeld(), let kept = load()?.entries(boot: boot) {
+            let noted = record.entries(boot: boot)
+            guard kept.values.allSatisfy({ noted[$0.id]?.pid == $0.pid }) else { return }
+        }
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try data.write(to: url, options: .atomic)
@@ -344,13 +354,110 @@ final class WindowPlacesController {
     private(set) var resumed: Task<LaunchResult, Never>?
     private var running = false
 
+    // MARK: Locked screen
+
+    /// How long the engine may take to find the windows again after an unlock. One that never comes back (its app
+    /// hangs, or closed it meanwhile) holds up the others no longer than this.
+    static let settleTimeout: TimeInterval = 12
+    /// How long the system may still say "locked" after announcing the unlock.
+    static let unlockLag: TimeInterval = 2
+    private static let step: TimeInterval = 0.25
+
+    /// Whether the screen is locked now. The host connects it to `ScreenLock`.
+    var locked: () -> Bool = { false }
+    /// The windows that exist, with their processes, whether or not the engine has found them.
+    var windowOwners: () -> [UInt64: Int32] = { ScreenLock.windowOwners() }
+    /// Waits between two looks at the engine. Tests replace it.
+    var pause: (TimeInterval) async -> Void = { try? await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) }
+    /// The screen was locked and the engine has not found the windows again since. Nothing is recorded.
+    private(set) var holding = false
+    /// Waits for the windows after an unlock, then runs the launch pass or records again.
+    private(set) var settling: Task<Void, Never>?
+    private var settleAgain = false
+    /// The engine has started, and the app is not quitting.
+    private var ready = false
+
     init(recorder: WindowRecorder? = nil) {
         self.recorder = recorder ?? WindowRecorder()
+        self.recorder.isHeld = { [weak self] in self?.isHeld() ?? false }
     }
+
+    private func isHeld() -> Bool {
+        if locked() { holding = true }
+        return holding
+    }
+
+    /// The screen was locked or unlocked, or another user took over or gave back the screen.
+    func screenLockChanged(_ nowLocked: Bool) {
+        if nowLocked { holding = true } else { settle() }
+    }
+
+    /// After an unlock: waits until the engine shows every window on record that still exists, then goes on.
+    private func settle() {
+        guard holding, ready, let engine else { return }
+        guard settling == nil else {
+            settleAgain = true
+            return
+        }
+        settling = Task { @MainActor in
+            await waitForWindows(engine)
+            settling = nil
+            if settleAgain {
+                settleAgain = false
+                settle()
+            }
+        }
+    }
+
+    private func waitForWindows(_ engine: WindowPlacesEngine) async {
+        var lag: TimeInterval = 0
+        while locked() {
+            guard lag < Self.unlockLag else { return }
+            await pause(Self.step)
+            lag += Self.step
+        }
+        // A pass the lock interrupted ends first, still held, so it doesn't count as done.
+        while running { await pause(Self.step) }
+        // A session makes the engine look for windows. While tiling is paused there is none: `note()` starts this
+        // again once it resumes.
+        guard ready, await engine.session(hotkey: false, { (true, "") }) != nil else { return }
+        let record = launched ? recorder.load()?.entries(boot: recorder.boot) ?? [:] : previous
+        let owners = windowOwners()
+        let expected = record.values.filter { owners[$0.id] == $0.pid }
+        var waited: TimeInterval = 0
+        var seen: Set<UInt64> = []
+        var unchanged: TimeInterval = 0
+        while waited < Self.settleTimeout {
+            let current = Dictionary(engine.placements().map { ($0.id, $0.pid) }, uniquingKeysWith: { first, _ in first })
+            if !expected.isEmpty {
+                if expected.allSatisfy({ current[$0.id] == $0.pid }) { break }
+            } else {
+                // Nothing to compare with: some windows, and the same ones for a second.
+                unchanged = Set(current.keys) == seen ? unchanged + Self.step : 0
+                seen = Set(current.keys)
+                if !seen.isEmpty, unchanged >= 1 { break }
+            }
+            await pause(Self.step)
+            waited += Self.step
+            guard ready, !locked() else { return }
+            // Not more often: a new look cancels the one that is running.
+            if waited.truncatingRemainder(dividingBy: 4) == 0 { _ = await engine.session(hotkey: false) { (true, "") } }
+        }
+        guard ready, !locked() else { return }
+        holding = false
+        guard !launched else { return note() }
+        let result = await engineReady()
+        if result != LaunchResult() {
+            NSLog("WorkspaceMenu: after the unlock, brought back \(result.rescued) stuck windows, returned \(result.returned) to their workspaces")
+        }
+    }
+
+    // MARK: Launch
 
     /// Reads the previous run's record. Call once at launch, before the engine starts.
     func loadPrevious() {
         previous = recorder.load()?.entries(boot: recorder.boot) ?? [:]
+        _ = isHeld()
     }
 
     private var fallback: ScreenArea { screens().first ?? ScreenGeometry.primary }
@@ -363,10 +470,16 @@ final class WindowPlacesController {
     /// Once the engine has taken over: pulls windows that are still stuck off screen onto their workspace's
     /// display (where the record says they were, or centred), then moves recorded windows back to their
     /// workspaces. The engine then hides and lays them out by each workspace's mode as usual. While tiling is
-    /// paused nothing can move, so the pass waits, keeping the previous record, until tiling resumes.
+    /// paused nothing can move, so the pass waits, keeping the previous record, until tiling resumes. The same
+    /// goes for a locked screen, where the engine sees no windows: the pass runs after the unlock.
     @discardableResult
     func engineReady() async -> LaunchResult {
         guard let engine, !launched, !running else { return LaunchResult() }
+        ready = true
+        guard !isHeld() else {
+            if !locked() { settle() }
+            return LaunchResult()
+        }
         running = true
         defer { running = false }
         guard await engine.session(hotkey: false, { (true, "") }) != nil else {
@@ -375,10 +488,13 @@ final class WindowPlacesController {
         }
         waitingForResume = false
         defer {
-            previous = [:]
-            launched = true
-            recording = true
-            note()
+            // Locked meanwhile: the windows it didn't get to are still to do after the unlock.
+            if !isHeld() {
+                previous = [:]
+                launched = true
+                recording = true
+                note()
+            }
         }
         var result = LaunchResult()
         let screens = screens().map(\.frame)
@@ -408,6 +524,10 @@ final class WindowPlacesController {
 
     /// Notes the current windows; the recorder writes them a few seconds later if they changed.
     func note() {
+        guard !isHeld() else {
+            if !locked() { settle() }
+            return
+        }
         if waitingForResume, !running, resumed == nil {
             // Workspaces load again only while tiling runs, so this is the moment it resumed.
             resumed = Task { @MainActor in
@@ -421,12 +541,15 @@ final class WindowPlacesController {
         recorder.note(engine.placements(), fallback: fallback)
     }
 
-    /// Normal quit: saves the record, then moves parked windows back where they were, within `quitTimeout`.
+    /// Normal quit: saves the record, then moves parked windows back where they were, within `quitTimeout`. While the
+    /// screen is locked windows may not move; the next launch then pulls them back.
     func quit() {
         guard let engine else { return }
+        ready = false
         let placements = engine.placements()
         if recording {
-            recorder.note(placements, fallback: fallback)
+            // While locked, only what was noted before counts.
+            if !isHeld() { recorder.note(placements, fallback: fallback) }
             recorder.flush()
         }
         recording = false
