@@ -1062,7 +1062,6 @@ final class AppModel: ObservableObject {
         return titles
     }
 
-    /// Remembers a window the user stopped arranging, for the Suggested section. Keeps the last three.
     /// Windows whose float or return the app announces itself, or moves for an app rule: the engine's own message
     /// is skipped for them. `quietFloatingAll` covers every window while the app's toggle runs.
     var quietFloating: Set<UInt64> = []
@@ -1079,6 +1078,7 @@ final class AppModel: ObservableObject {
                       symbol: floating ? "macwindow.on.rectangle" : "rectangle.split.2x1", kind: .info)
     }
 
+    /// Remembers a window the user stopped arranging, for the Suggested section. Keeps the last three.
     func recordFloated(_ info: FocusedWindowInfo) {
         guard let bundleId = info.bundleId, !bundleId.isEmpty else { return }
         let window = FloatedWindow(name: info.app ?? appName(bundleId), bundleId: bundleId, title: info.title ?? "")
