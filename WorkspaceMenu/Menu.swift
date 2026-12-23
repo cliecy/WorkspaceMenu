@@ -799,6 +799,13 @@ final class MenuController: NSObject, NSApplicationDelegate {
                 }
             }
         }
+        places.float = { [weak self] id in
+            await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
+                guard let self else { return done.resume(returning: false) }
+                self.command(["layout", "floating", "--window-id", String(id)]) { done.resume(returning: $0 != nil) }
+            }
+        }
+        places.keepsLayout = { [weak self] in self?.modes.settings.mode(for: $0) == .automatic }
         modes.changed = { [weak self] in self?.modesChanged() }
         modes.workspaceNames = { [weak self] in self?.model.spaces.map(\.name) ?? [] }
         // Results of CLI bindings and other actions WorkspaceMenu did not start itself.
