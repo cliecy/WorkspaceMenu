@@ -91,6 +91,8 @@ struct Scenario {
     var windowCount: Int? = nil
     /// Starts from `unifiedSettings` (version 3, one state per workspace) instead of `mockSettings`.
     var perWorkspace = false
+    /// The first window of the selected workspace is maximized and covers the others.
+    var maximized = false
 }
 
 let scenarios: [Scenario] = [
@@ -109,6 +111,8 @@ let scenarios: [Scenario] = [
     Scenario(name: "keep-1-window", dark: false, unified: true, selected: nil, windowCount: 1, perWorkspace: true),
     Scenario(name: "keep-2-windows", dark: false, unified: true, selected: nil, windowCount: 2, perWorkspace: true),
     Scenario(name: "keep-5-windows", dark: false, unified: true, selected: nil, windowCount: 5, perWorkspace: true),
+    Scenario(name: "keep-maximized", dark: false, unified: true, selected: nil, windowCount: 3, perWorkspace: true, maximized: true),
+    Scenario(name: "keep-maximized-zh", dark: false, unified: true, selected: nil, chinese: true, windowCount: 3, perWorkspace: true, maximized: true),
     Scenario(name: "keep-empty", dark: false, unified: true, selected: "4", perWorkspace: true),
     Scenario(name: "keep-570", dark: false, unified: true, selected: nil, width: 570, perWorkspace: true),
     Scenario(name: "keep-720", dark: false, unified: true, selected: nil, width: 720, windowCount: 5, perWorkspace: true),
@@ -135,6 +139,12 @@ func makeModel(_ scenario: Scenario, defaults: UserDefaults, folder: URL) -> App
         spaces[index].apps = spaces[index].windows.map(\.app)
         spaces[index].pids = spaces[index].windows.map(\.pid)
     }
+    #if MAXIMIZED_HINT
+    if scenario.maximized, let index = spaces.firstIndex(where: { $0.name == (scenario.selected ?? "1") }) {
+        let window = spaces[index].windows[0]
+        spaces[index].maximized = MaximizedWindow(id: window.id, app: window.app, covered: spaces[index].windows.count - 1, focused: true)
+    }
+    #endif
     model.spaces = spaces
     return model
 }

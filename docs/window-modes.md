@@ -143,6 +143,8 @@ The **Float / Return to layout** shortcut (`⌥T` in the starter config) does th
 
 In a workspace that keeps its layout, the panel marks the card of a window you floated **Floating**; dialogs and windows floated by an `on-window-detected` rule or an app rule get no mark. A line under the layouts names the window ("YouTube is floating") with **Return**, or counts several ("3 windows are floating") with **Return all**; the others stay floating. Right-click a card for **Float this window** or **Return to layout**, with the shortcut shown when one is bound. Floating or returning a window with the shortcut or the panel shows a short message with the app's icon and the key that undoes it ("YouTube is floating  ⌥T Return"). Turn the message off outside the panel with **Settings → General → Show a heads-up for shortcut actions**.
 
+**A maximized window that covers others.** `fullscreen` (`⌥F` in the starter config) makes a tiled window fill the display, on top of the others. When you come back to such a workspace after more than a minute, or the screen wakes or is unlocked while it shows, a message says so once: "YouTube Music is maximized and covers 2 windows", with `⌥F Restore` when the key is bound and acts on that window. The panel's line under the layouts says the same for as long as it lasts, also right away, with **Restore**; it comes before the line about floating windows, which returns once the window is restored. Pressing `⌥F` to maximize shows "YouTube Music is maximized" with the key; going back shows nothing. WorkspaceMenu never restores the window by itself, but it returns to its place when you focus another tiled window of the workspace, as before. Windows stacked behind it by Maximize all are not counted, and macOS fullscreen windows and workspaces with Keep layout off get no such line. The heads-up setting above turns these messages off outside the panel too.
+
 ### Always do this
 
 A picture-in-picture window, a dialog or an overlay usually wants to float every time. Right after you leave a window out, the message offers two choices for ten seconds:
@@ -311,6 +313,8 @@ These come from how AeroSpace works and cannot be bypassed reliably:
 - 通过 `layout floating` 命令或 `on-window-detected` 规则设为浮动的窗口效果相同：窗口浮动，布局不移动它。在保持布局的工作区执行 `layout tiling` 可取消。
 
 在保持布局的工作区里，面板把你让它浮动的窗口的卡片标为**浮动中**；对话框和被 `on-window-detected` 规则或应用规则浮动的窗口不标。布局下方有一行写出窗口的名字（“YouTube 在浮动”）并提供**放回**，几个时写数量（“3 个窗口在浮动”）并提供**全部放回**；其余窗口保持浮动。在卡片上点右键有**浮动这个窗口**或**放回布局**，绑定了快捷键时会写出来。用快捷键或面板浮动或放回窗口时会短暂显示一条消息，带应用图标和撤销它的按键（“YouTube 已浮动  ⌥T 放回”）。面板外的这条消息可以在**设置 → 通用 → 使用快捷键时显示提示**里关掉。
+
+**最大化的窗口盖住了别的窗口。** `fullscreen`（初始配置里是 `⌥F`）让一个平铺的窗口铺满屏幕，盖在其他窗口上面。离开一分钟以上再回到这样的工作区，或者屏幕唤醒、解锁时它正显示着，会提示一次：“YouTube Music 已最大化，盖住了 2 个窗口”；绑定了按键而且按键作用在这个窗口上时，后面写出 `⌥F 还原`。只要还盖着，面板里布局下方的那一行就写着同样的话（不用等一分钟），并提供**还原**；它排在“在浮动”那一行前面，还原之后才显示浮动的那一行。按 `⌥F` 最大化时显示“YouTube Music 已最大化”和按键，还原时不提示。WorkspaceMenu 不会自动还原窗口；和以前一样，切到这个工作区里另一个平铺的窗口时，它会回到原来的位置。在全部最大化里叠在后面的窗口不算被盖住；macOS 原生全屏的窗口和保持布局关的工作区没有这一行。上面的提示开关同样可以关掉面板外的这些消息。
 
 #### 以后总是这样
 

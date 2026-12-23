@@ -106,13 +106,30 @@ private func testHoldHint() {
     off = HoldHint()
     checkHold(off.mouseDown() == .show(nil) && off.mouseUp() == .end && off.phase == .idle, "Down shows, up hides")
     _ = off.mouseDown()
-    checkHold(off.input() == .end && off.phase == .blocked && off.mouseUp() == .none && off.phase == .idle, "A key hides it until the button is up")
+    checkHold(off.input() == .end && off.phase == .idle && off.input() == .none && off.mouseUp() == .none && off.phase == .idle,
+              "A key hides it until the button is pressed again")
     _ = off.mouseDown()
     checkHold(off.check(flags: [], interrupted: false, mouseReleased: true) == .end && !off.mouse, "A lost button-up")
     hint = held()
     _ = hint.flagsChanged(.option, buttonDown: false)
     checkHold(hint.mouseDown() == .show(nil) && hint.flagsChanged([.option, .shift], buttonDown: true) == .none
               && hint.mouseUp() == .end && hint.phase == .blocked, "With ⌥ still down after the button, nothing flashes")
+
+    // A key ends a button's hold, and the button-up never arrives.
+    for unseen in [false, true] {
+        hint = HoldHint()
+        _ = hint.setTrigger(.option)
+        _ = hint.mouseDown()
+        checkHold((unseen ? hint.check(flags: [], interrupted: true) : hint.input()) == .end && !hint.mouse, "Hidden")
+        checkHold(hint.flagsChanged(.option, buttonDown: true) == .none && hint.phase == .blocked, "Not while the button is still down")
+        _ = hint.flagsChanged([], buttonDown: false)
+        checkHold(hint.flagsChanged(.option, buttonDown: false) == .wait, "⌥ works again without the button-up")
+        checkHold(hint.mouseUp() == .none && hint.phase == .waiting, "A late button-up changes nothing")
+    }
+    hint = held()
+    _ = hint.flagsChanged(.option, buttonDown: false)
+    _ = hint.mouseDown()
+    checkHold(hint.input() == .end && hint.phase == .blocked, "With ⌥ down too, ⌥ has to be let go first")
 }
 
 // MARK: Settings
@@ -141,6 +158,14 @@ private func testHoldSettings() {
     defer { defaults.removePersistentDomain(forName: suite) }
     let model = holdModel(defaults)
     checkHold(model.holdShortcuts && model.holdModifier == .option && model.holdDelay == .normal, "On with ⌥ by default, for upgrades too")
+    model.hotkeys.set("panel", Shortcut(aerospace: "alt-p"))
+    for integrated in [true, false] {
+        model.engine = integrated ? .integrated : .companion
+        model.axTrusted = false
+        checkHold(!model.holdShortcutsWorks, "Not taught without Accessibility, integrated: \(integrated)")
+        model.axTrusted = true
+        checkHold(model.holdShortcutsWorks, "Taught with it, integrated: \(integrated)")
+    }
     model.setHoldShortcuts(false)
     model.setHoldModifier(.control)
     model.setHoldDelay(.long)

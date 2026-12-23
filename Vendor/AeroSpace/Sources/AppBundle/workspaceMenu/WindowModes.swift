@@ -199,6 +199,8 @@ enum NewWindowOrigin {
     handFloatedWindows = []
     windowsInRules = [:]
     workspaceMenuWindowFloatingChanged = nil
+    workspaceMenuWindowMaximizedChanged = nil
+    floatingFullscreenRestoreFrames = [:]
 }
 
 /// A native tab takes over another one's flags (NativeTabs.swift), so it floats, tiles or is left alone like the old one.
@@ -591,6 +593,14 @@ enum FloatingFullscreenOutcome: Equatable {
     case noop(Bool)
 }
 
+/// Apps with character-cell or aspect-ratio size increments can sit slightly smaller than target.
+private func approximatelyMatches(_ rect: Rect, _ expected: CGRect) -> Bool {
+    abs(rect.topLeftX - expected.minX) <= 24
+        && abs(rect.topLeftY - expected.minY) <= 24
+        && abs(rect.width - expected.width) <= 48
+        && abs(rect.height - expected.height) <= 48
+}
+
 /// Toggles maximize/restore on a floating window (used by `fullscreen` in Arrange-by-layout, Manual, and
 /// floating windows in Auto-tile). Saves the pre-fullscreen frame and never flips `window.isFullscreen`,
 /// so on-demand `autoSnap` never fights the user's maximize request and pressing fullscreen again restores.
@@ -604,14 +614,6 @@ enum FloatingFullscreenOutcome: Equatable {
     let target = noOuterGaps ? monitor.visibleRect : monitor.visibleRectPaddedByOuterGaps
     let targetFrame = CGRect(x: target.topLeftX, y: target.topLeftY, width: target.width, height: target.height)
     let currentRect = try? await window.getAxRect(.nonCancellable)
-
-    func approximatelyMatches(_ rect: Rect, _ expected: CGRect) -> Bool {
-        // Apps with character-cell or aspect-ratio size increments can sit slightly smaller than target.
-        abs(rect.topLeftX - expected.minX) <= 24
-            && abs(rect.topLeftY - expected.minY) <= 24
-            && abs(rect.width - expected.width) <= 48
-            && abs(rect.height - expected.height) <= 48
-    }
 
     let alreadyFull = currentRect.map { approximatelyMatches($0, targetFrame) } ?? false
     let hasRestoreFrame = floatingFullscreenRestoreFrames[window.windowId] != nil
@@ -651,6 +653,7 @@ enum FloatingFullscreenOutcome: Equatable {
         window.setAxFrame(target.topLeftCorner, target.size)
         window.lastFloatingSize = target.size
         window.markAsMostRecentChild()
+        noteMaximizedChange(window, true)
         return .maximized
     } else {
         let saved = floatingFullscreenRestoreFrames.removeValue(forKey: window.windowId)
@@ -677,7 +680,83 @@ enum FloatingFullscreenOutcome: Equatable {
         window.setAxFrame(Point(x: restore.minX, y: restore.minY), restore.size)
         window.lastFloatingSize = restore.size
         window.markAsMostRecentChild()
+        noteMaximizedChange(window, false)
         return .restored
+    }
+}
+
+// MARK: - Maximized windows
+
+/// Called after `fullscreen` maximized or restored a window, from a key, the CLI or the host, tiled or floating.
+/// Never from an on-window-detected rule, and never when the engine ends the state itself because another tiled
+/// window got focus. Installed by the host, which announces a maximized window.
+@MainActor public var workspaceMenuWindowMaximizedChanged: (@MainActor (_ windowId: UInt64, _ app: String, _ maximized: Bool, _ focused: Bool) -> Void)? = nil
+
+@MainActor func noteMaximizedChange(_ window: Window, _ maximized: Bool) {
+    guard windowsInRules[window.windowId] == nil else { return }
+    workspaceMenuWindowMaximizedChanged?(window.windowId.rawId, window.app.name ?? "", maximized, globalFocus.windowOrNil === window)
+}
+
+public struct WorkspaceMenuMaximizedWindow: Sendable, Equatable {
+    public let workspace: String
+    public let id: UInt64
+    public let app: String
+    /// How many tiled windows it covers, at least 1.
+    public let covered: Int
+    public let focused: Bool
+    /// `fullscreen off` works on it now. A floating window parked in a corner has to be on screen for that.
+    public let restorable: Bool
+}
+
+/// The maximized window (`fullscreen`) of each automatic workspace that covers other tiled windows; hidden
+/// workspaces too. Native fullscreen windows are not in the tiling tree, and windows stacked with the maximized one
+/// in an accordion (Maximize all) were behind it anyway, so neither counts. Reads only; a frame is read only for a
+/// floating window that `fullscreen` enlarged and that was used last in its workspace. Empty while paused.
+@MainActor public func workspaceMenuMaximizedWindows() async -> [WorkspaceMenuMaximizedWindow] {
+    guard TrayMenuModel.shared.isEnabled else { return [] }
+    var result: [WorkspaceMenuMaximizedWindow] = []
+    for workspace in Workspace.all where workspace.windowMode == .automatic {
+        let root = workspace.rootTilingContainer
+        let tiled = root.allInhabitedLeafWindowsRecursive.filter { !NativeTabs.shared.isLeftOut($0.windowId) }
+        let window: Window
+        let covered: Int
+        if let floating = workspace.desktopMRU, floating.isFloating, await isFloatingMaximized(floating, workspace) {
+            window = floating
+            covered = root.layout == .accordion ? 0 : tiled.count
+        } else if let tile = root.mostRecentWindowRecursive, tile.isFullscreen {
+            window = tile
+            let ancestors = tile.parents
+            covered = tiled.filter { other in
+                guard other !== tile,
+                      let common = ancestors.first(where: { node in other.parents.contains { $0 === node } })
+                else { return false }
+                return (common as? TilingContainer)?.layout == .tiles
+            }.count
+        } else {
+            continue
+        }
+        guard covered > 0 else { continue }
+        result.append(WorkspaceMenuMaximizedWindow(
+            workspace: workspace.name,
+            id: window.windowId.rawId,
+            app: window.app.name ?? "",
+            covered: covered,
+            focused: globalFocus.windowOrNil === window,
+            restorable: !(window.isFloating && window.isHiddenInCorner),
+        ))
+    }
+    return result
+}
+
+/// `fullscreen` enlarged this floating window and it still fills its display. A window parked in a corner keeps its
+/// size, so only the size is compared there.
+@MainActor private func isFloatingMaximized(_ window: Window, _ workspace: Workspace) async -> Bool {
+    guard floatingFullscreenRestoreFrames[window.windowId] != nil,
+          let rect = try? await window.getAxRect(.cancellable), window.isFloating else { return false }
+    let monitor = workspace.workspaceMonitorInfo
+    return [monitor.visibleRectPaddedByOuterGaps, monitor.visibleRect].contains { target in
+        let origin = window.isHiddenInCorner ? rect.topLeftCorner : target.topLeftCorner
+        return approximatelyMatches(rect, CGRect(x: origin.x, y: origin.y, width: target.width, height: target.height))
     }
 }
 

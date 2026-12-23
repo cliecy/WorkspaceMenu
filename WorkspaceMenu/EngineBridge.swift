@@ -58,6 +58,13 @@ final class EmbeddedWindowEngine: WindowEngine {
 
     func handFloatedWindows() -> Set<UInt64> { workspaceMenuHandFloatedWindows() }
 
+    func maximizedWindows() async -> [String: MaximizedWindow] {
+        Dictionary(await workspaceMenuMaximizedWindows().map {
+            ($0.workspace, MaximizedWindow(id: $0.id, app: $0.app, covered: $0.covered, focused: $0.focused,
+                                           restorable: $0.restorable))
+        }, uniquingKeysWith: { first, _ in first })
+    }
+
     func noteRuleFloated(_ id: UInt64) { workspaceMenuNoteRuleFloated(id) }
 
     func toggleFloating() async -> FloatingToggle {

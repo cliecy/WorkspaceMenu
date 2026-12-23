@@ -15,6 +15,8 @@ struct Workspace: Equatable, Sendable {
     var pids: [Int32] = []
     /// Every window, for the Panel's window list. Titles stay in memory only.
     var windows: [WindowEntry] = []
+    /// A maximized window that covers other tiled windows here. Only the built-in engine knows.
+    var maximized: MaximizedWindow?
     var target: SwitchTarget { .workspace(name) }
 
     struct WindowEntry: Equatable, Sendable, Identifiable {
@@ -259,6 +261,8 @@ final class MenuController: NSObject, NSApplicationDelegate {
     private let nativeSpaces = NativeSpaces()
     private var collectionTask: Task<Void, Never>?
     private var settled: DispatchWorkItem?
+    private var screenReturn: DispatchWorkItem?
+    private var lockWatcher: ScreenLockWatcher?
     private var capturing: Task<Void, Never>?
     private let modes = WindowModeController()
     private let places = WindowPlacesController()
@@ -321,6 +325,11 @@ final class MenuController: NSObject, NSApplicationDelegate {
                     self?.refresh()
                 }
             }
+        }
+        // `fullscreen` sends no engine event either, so look again for the panel's line.
+        engine.maximizedChanged = { [weak self] id, app, maximized, focused in
+            self?.model.windowMaximizedChanged(id, app: app, maximized: maximized, focused: focused)
+            self?.refresh()
         }
         stripHost.handle = { [weak self] click in self?.handle(click) }
         stripHost.debugExtra = { [weak self] in
@@ -387,6 +396,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
             object: nil, suspensionBehavior: .deliverImmediately)
         center.addObserver(
             self, selector: #selector(rediagnose), name: NSWorkspace.didWakeNotification, object: nil)
+        if engine.mode == .integrated { observeScreenAbsence() }
         // Health rows hold their text; read them again in the new language.
         NotificationCenter.default.addObserver(
             self, selector: #selector(languageChanged), name: AppModel.languageChanged, object: model)
@@ -524,6 +534,32 @@ final class MenuController: NSObject, NSApplicationDelegate {
 
     @objc private func rediagnose() {
         model.health.refresh(after: 2)
+    }
+
+    /// The display slept or the screen was locked, and came back: a maximized window that was showing is announced.
+    private func observeScreenAbsence() {
+        let center = NSWorkspace.shared.notificationCenter
+        center.addObserver(self, selector: #selector(screenLeft), name: NSWorkspace.screensDidSleepNotification, object: nil)
+        center.addObserver(self, selector: #selector(screenReturned), name: NSWorkspace.screensDidWakeNotification, object: nil)
+        lockWatcher = ScreenLockWatcher { [weak self] locked in locked ? self?.screenLeft() : self?.screenReturned() }
+    }
+
+    @objc private func screenLeft() {
+        screenReturn?.cancel()
+        model.returnWatch.screenLeft()
+    }
+
+    /// Waits a moment, once, for the lock screen to fade out, so the message is not shown under it. Waking to the
+    /// lock screen does nothing; the unlock comes later.
+    @objc private func screenReturned() {
+        screenReturn?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.model.returnWatch.screenReturned(locked: ScreenLock.isLocked, paused: self.model.connection == .paused,
+                                                                  now: self.model.clock()) else { return }
+            self.refresh()
+        }
+        screenReturn = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: work)
     }
 
     @objc private func appDidBecomeActive() {
@@ -682,6 +718,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
                     self.nativeSpaces.cancel()
                     self.ready = false
                     self.set(.paused, problem: .none)
+                    self.model.returnWatch.settled()
                     self.syncMouseButtons()
                     self.model.retryAt = nil
                     self.reportAvailability()
@@ -725,12 +762,13 @@ final class MenuController: NSObject, NSApplicationDelegate {
         capturing = Task { @MainActor [weak self] in
             guard let self else { return }
             let native = self.model.integrated ? await self.nativeSpaces.capture() : []
+            let maximized = self.model.integrated ? await self.modes.engine?.maximizedWindows() ?? [:] : [:]
             guard !Task.isCancelled, self.subscription === process else { return }
-            self.readSnapshot(process, cli: cli, native: native)
+            self.readSnapshot(process, cli: cli, native: native, maximized: maximized)
         }
     }
 
-    private func readSnapshot(_ process: Process, cli: URL, native: [FullscreenSpace]) {
+    private func readSnapshot(_ process: Process, cli: URL, native: [FullscreenSpace], maximized: [String: MaximizedWindow]) {
         commands.async { [weak self] in
             let result = AeroSpace.snapshot(cli, excluding: Set(native.map(\.windowId)))
             DispatchQueue.main.async {
@@ -742,7 +780,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
                     return
                 }
                 let hand = self.model.integrated ? self.modes.engine?.handFloatedWindows() ?? [] : []
-                self.loaded(Workspace.markingHandFloated(result, hand), native: native)
+                self.loaded(Workspace.markingMaximized(Workspace.markingHandFloated(result, hand), maximized), native: native)
                 if self.pending {
                     self.pending = false
                     self.refresh()
@@ -773,6 +811,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
         // Focus moving between apps on one workspace changes no snapshot, so this runs on every one.
         model.noteFrontmost(NSWorkspace.shared.frontmostApplication?.processIdentifier)
         if model.retryAt != nil { model.retryAt = nil }
+        defer { model.noteReturns() }
         guard first else { return }
         ready = true
         syncMouseButtons()
@@ -1236,6 +1275,11 @@ final class MenuController: NSObject, NSApplicationDelegate {
             setFloating(id, workspace: workspace, floating: floating)
         case .returnFloatingWindows(let workspace):
             returnFloating(workspace)
+        case .restoreMaximized(let id):
+            command(MaximizedWindow.restoreCommand(id)) { [weak self] result in
+                if result == nil { self?.feedback.post(L.windowGone, kind: .warning) }
+                self?.refresh()
+            }
         case .moveWindow(let name):
             moveWindow(to: name)
         case .togglePause:

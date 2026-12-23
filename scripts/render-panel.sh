@@ -42,7 +42,10 @@ compile() {
     local tree=$1 binary=$2 shape
     shape="$tree/Vendor/AeroSpace/Sources/Common/workspaceMenu/LayoutShape.swift"
     [ -f "$shape" ] || shape=""
-    (cd "$tree" && xcrun swiftc -D TESTING -suppress-warnings -module-cache-path "$modules" \
+    # Older checkouts can't mark a maximized window; there the scenario shows the panel without the line.
+    local hint=""
+    [ ! -f "$tree/WorkspaceMenu/MaximizedHint.swift" ] || hint="-DMAXIMIZED_HINT"
+    (cd "$tree" && xcrun swiftc -D TESTING ${hint:+"$hint"} -suppress-warnings -module-cache-path "$modules" \
         $(find WorkspaceMenu -name '*.swift') ${shape:+"$shape"} "$harness" -o "$binary")
 }
 
