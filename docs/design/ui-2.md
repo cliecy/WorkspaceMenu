@@ -376,13 +376,13 @@ A. PROBLEM ROW (`PanelProblem.of(model)`, only when something needs the user; on
 B. MACOS FULLSCREEN (only when native fullscreen windows exist): FullscreenEscapeBar(inPanel: true). Several destinations are buttons, never a menu. Window rows offer Exit fullscreen only (macOS may bring the app to the front as it leaves fullscreen); Go would switch to that window's Space, so only the Workspaces page offers it.
 
 C. OVERVIEW (`Overview`)
-- Every connected display drawn where it really is: DisplayInfo.frame scaled to the Panel's inner width (Overview.boxes). When a box is too short for its chips, every box grows taller by the same factor. Displays without a frame stack below.
-- Box: glyph, name, "· main"; chips in a grid whose column count follows the box width (chip min 78 pt).
+- Every connected display drawn where it really is (Overview.boxes): beside, above or below the others. Its width follows the real one but never drops below one chip, and its height is what its chips need. The Panel is 460 pt wide, up to 720 with several displays side by side (Overview.panelWidth). Displays without a frame stack below.
+- Box: glyph, name, "· main"; chips in a grid whose column count follows the box width (chip min 96 pt).
 - Chip (26 pt): L.stripName, up to 2 app icons at 14 pt, "+n", and a mode letter (A/L/M, 自/布/手), filled in DS.info when the workspace's stored mode differs from the default. Focused is filled with primary, shown on another display has a muted ring, selected a 2 pt info ring.
-- Clicking a chip, a window row or navigating by keyboard calls PanelState.pick. It changes the selection in the panel only. No display changes workspace. The embedded engine skips move-mouse in automatic focus callbacks associated with a strip or panel click.
+- Clicking a chip, a window card or navigating by keyboard calls PanelState.pick. It changes the selection in the panel only. No display changes workspace. The embedded engine skips move-mouse in automatic focus callbacks associated with a strip or panel click.
 - Drag a chip (its name as text) onto a display box or one of its chips: AppModel.requestPanelPin, which puts that display first and keeps the others as fallbacks; it asks with PinChoiceView (Make first / Only) under the overview only when a current entry is not connected.
-- Drag a window row (text "window:<id>", PanelDrag) onto a chip: .moveWindowById.
-- Not-connected note: the §1 first-choice sentence. One caption line explains click, drag window and drag workspace.
+- Drag a window card (text "window:<id>", PanelDrag) onto a chip: .moveWindowById.
+- No not-connected note here: the selected workspace's caption says which display it goes back to. One caption line explains click, drag window and drag workspace.
 - Arrow keys, digits and letters select details. Return or Esc closes the panel.
 
 D. SELECTED WORKSPACE (`WorkspaceDetail`; PanelState.selected, else the focused workspace; set from the strip click on every showing, else reset)
@@ -390,7 +390,8 @@ D. SELECTED WORKSPACE (`WorkspaceDetail`; PanelState.selected, else the focused 
 - Integrated only: DSSegmented Manual / Arrange by layout / Auto-tile (InspectorView.setMode), the follow line with Use default, and "Make it the default for all workspaces" (.setDefaultMode) when the mode differs from the default.
 - Arrange by layout: LayoutThumb grid, 5 columns, at most two rows: built-in layouts, then custom ones, the last cell "Custom…" opens Layouts. Click applies (.applyLayout(id)) or, for a workspace that is not running, stores it.
 - On the focused workspace: the DirectionToggle.
-- Window list (Workspace.windows from list-windows: id, app, pid, bundle id, title; titles stay in memory): click → selects its workspace, like a chip; it never focuses the window. Hover: Float (.toggleWindowFloating: `layout floating tiling --window-id`; only in Auto-tile, Manual and the separate app, via PanelWindowActions.canFloat. Arrange by layout keeps its left-out state per focused window, so floating there would focus the window and an on-focus-changed callback could move the pointer; the Panel never offers it there, and ⌥T floats the focused window) and Always here (AppModel.ruleForWindow, an app rule with action workspace N; hidden without a bundle id). The icon and title both drag the window. All rows are reachable by scrolling.
+- Windows as cards (WindowCards; Workspace.windows from list-windows: id, app, pid, bundle id, title; titles stay in memory): click → selects its workspace, like a chip; it never focuses the window. Hover: Float (.toggleWindowFloating: `layout floating tiling --window-id`; only in Auto-tile, Manual and the separate app, via PanelWindowActions.canFloat. Arrange by layout keeps its left-out state per focused window, so floating there would focus the window and an on-focus-changed callback could move the pointer; the Panel never offers it there, and ⌥T floats the focused window) and Always here (AppModel.ruleForWindow, an app rule with action workspace N; hidden without a bundle id). The whole card drags the window. Up to four show without scrolling their list; all are reachable by scrolling. They keep their order while the Panel is open.
+- Window pictures (WindowPictures; off by default): with Screen Recording allowed, each card shows a still of its window and takes its shape (WindowCardLayout). One picture per window per opening, in memory only, dropped on close. Until they are on or declined, the line "Show window pictures…" / "显示窗口画面…" unfolds the explanation and the only button here that may bring up the system prompt; without the permission it reads "Window pictures need Screen Recording…" / "窗口画面需要「录屏」权限…".
 
 DirectionToggle ("▯ Side by side ⇆" / "▯ 左右排 ⇆"), ModeAction.flipOrientation, like ⌥\:
 - Auto-tile: flips the root with LayoutSpec.flipped (h_tiles ⇄ v_tiles, h_accordion ⇄ v_accordion) through setTiling, which records undo, stores settings.tiling and calls workspaceMenuSetRootLayout. The engine then treats the orientation as the user's (TilingContainer.autoRootOrientation = nil), so 'auto' never turns it back on a monitor of the other shape.
@@ -701,7 +702,7 @@ Toggle follow-up [R3]:
   - Message: "Window no longer arranged. Do this every time?" / "窗口不再参与排列。以后都这样？"
   - Shown for 10 s.
   - The follow-ups add the rule with applyNow false, because the current window is already done.
-- The Panel window row keeps "Always do this…" for as long as the state stays floating or excluded.
+- The Panel's window card keeps "Always do this…" for as long as the state stays floating or excluded.
 
 4.13 PAGE: SHORTCUTS / 快捷键
 Group "Workspaces" / "工作区" (both engines; keys "workspace.go.<name>" and "workspace.move.<name>"):
@@ -809,7 +810,7 @@ Debug / 调试: "Write a status file for debugging" / "写入调试状态文件"
   - The Window behaviour and Layouts pages and the mode/layout shortcut groups show a banner with their controls disabled.
   - Still working: display pins, spacing, App rules (including apply-now), Workspaces shortcuts, the panel shortcut, config bindings, and the General self-rule.
 - Companion, not running or not installed: as in §3.2.
-- No focused workspace: the Panel D caption. No focused window: the window row is disabled with its reason, and "Always do this…" is hidden.
+- No focused workspace: the Panel D caption. No windows: a line saying so instead of the cards.
 - Config:
   - Missing: controls stay enabled. The first change creates the file and says so. Health shows warn.
   - Duplicate or broken: config-backed controls are disabled with a link to the fix.

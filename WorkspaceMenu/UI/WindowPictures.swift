@@ -163,6 +163,8 @@ final class WindowPictures: ObservableObject {
     /// the window it is busy with would be captured twice.
     private func run() {
         guard enabled, access() else { return drop() }
+        // Once granted, macOS doesn't prompt again: if the permission goes later, `allow` opens the privacy pane.
+        if !defaults.bool(forKey: Self.askedKey) { defaults.set(true, forKey: Self.askedKey) }
         let new = !missing(tried: 0).isEmpty
         if !new { showTaken() }
         if waiting, new {

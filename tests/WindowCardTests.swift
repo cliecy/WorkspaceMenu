@@ -331,6 +331,16 @@ private func testPicturesNeverAskByThemselves() {
     checkCards(pictures.status == .off && pictures.offerHidden, "No thanks turns pictures and the offer off")
     let again = WindowPictures(defaults: fixture.defaults)
     checkCards(!again.enabled && again.offerHidden, "…also after a restart")
+
+    // Granted before pictures were turned on, so the app never asked, and turned off in System Settings later.
+    let granted = Fixture(enabled: false)
+    opened = 0
+    granted.pictures.allow { opened += 1 }
+    checkCards(granted.pictures.status == .on && granted.prompts == 0 && opened == 0, "Nothing to ask when macOS allows it already")
+    granted.pictures.stop()
+    granted.allowed = false
+    granted.pictures.allow { opened += 1 }
+    checkCards(granted.prompts == 0 && opened == 1, "The first click opens the privacy pane when a granted permission is gone")
     checkCards(PanelState.leavesPanel(.allowWindowPictures), "The Panel makes way for the system prompt")
 }
 

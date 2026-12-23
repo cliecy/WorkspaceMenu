@@ -566,7 +566,7 @@ private struct SpaceChip: View {
     @State private var targeted = false
 
     static let height: CGFloat = 26
-    /// Two digits, two icons, "+9" and the lock, so a number is never cut.
+    /// Two digits, two icons, "+9" and the lock or behaviour letter, so a number is never cut.
     static let minWidth: CGFloat = 96
 
     private var icons: [NSImage] {
@@ -705,9 +705,10 @@ private struct ModeBadge: View {
             }
         } else if let mode = model.mode(of: workspace) {
             let own = model.storedMode(workspace).map { $0 != model.defaultMode } ?? false
-            Text(Self.letter(mode)).font(.system(size: 10, weight: .semibold))
+            // As narrow as the lock, because SpaceChip.minWidth leaves room for no more.
+            Text(Self.letter(mode)).font(.system(size: 9, weight: .semibold)).fixedSize()
                 .foregroundStyle(own ? Color.white : onPrimary ? DS.onPrimary : DS.textMuted)
-                .frame(width: 17, height: 16)
+                .frame(width: 10, height: 16)
                 .background(RoundedRectangle(cornerRadius: 3)
                     .fill(own ? DS.info : onPrimary ? Color.white.opacity(0.18) : DS.selected))
                 .help(mode.title + (own ? tr(" · set for this workspace", " · 本工作区单独设置") : ""))
