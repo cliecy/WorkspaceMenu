@@ -164,7 +164,7 @@ Pin workspaces to specific displays in the **Inspector**, by dragging tiles on t
 
 - A workspace can list an ordered fallback chain — for example, *Workspace chat opens on LG ULTRAFINE, then DELL U2723QE, then Main display.*
 - **Fallback-safe pinning:** Dragging an unpinned workspace onto a display applies immediately. Dragging a workspace already pinned to one connected display asks **Replace** or **Add as a fallback**. When a workspace already lists multiple displays or its preferred display is unplugged, WorkspaceMenu asks **Add as a fallback**, **Make `<display>` the first choice**, or **Only `<display>`** — so dropping a home workspace onto an office monitor never wipes your home pin.
-- Workspaces sitting on a connected display only as a fallback display a fallback arrow (`↳`) instead of a lock (`🔒`), and unplugged display cards show where their workspaces currently open. Raw regex patterns are available under **More options**.
+- Workspaces sitting on a connected display only as a fallback display a fallback arrow (`↳`) instead of a pin (`📌`), and unplugged display cards list the workspaces that go back to them when they are connected. Raw regex patterns are available under **More options**.
 
 ### App rules
 

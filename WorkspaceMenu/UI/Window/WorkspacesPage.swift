@@ -281,7 +281,8 @@ private struct UnpluggedCard: View {
             if kept.isEmpty {
                 Text(L.noAppsOnDisplay).dsCaption()
             } else {
-                Text(model.unpluggedNote(for: display)).dsCaption().fixedSize(horizontal: false, vertical: true)
+                Text(L.goBackWhenConnected).dsCaption().fixedSize(horizontal: false, vertical: true)
+                    .help(model.unpluggedNote(for: display))
                 PillFlow(spacing: DS.Space.xs) {
                     ForEach(kept, id: \.self) { name in
                         EmptyPill(model: model, state: state, name: name)
@@ -372,8 +373,8 @@ extension View {
     }
 }
 
-/// One workspace: pill, Focused/Showing, a lock when it is kept on this display, app icons and names, and
-/// its window behaviour.
+/// One workspace: pill, Focused/Showing, a pin when it is kept on this display (an arrow when it waits for another
+/// display), app icons and names, and the layout it keeps after a lock, as in the Panel, or "Free placement".
 private struct WorkspaceTileView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var state: WindowState
@@ -391,6 +392,10 @@ private struct WorkspaceTileView: View {
     }
 
     private var behaviour: String? {
+        if model.unified {
+            let line = model.workspaceCardLine(space.name)
+            return model.keepLayout(space.name) ? L.keepLayout + " · " + line : line
+        }
         guard model.integrated, let modes = model.modes, let mode = model.mode(of: space.name) else { return nil }
         let layout: String?
         switch mode {
@@ -441,7 +446,15 @@ private struct WorkspaceTileView: View {
             topRow
             apps
             Spacer(minLength: 0)
-            if let behaviour {
+            if model.unified {
+                HStack(spacing: DS.Space.xs) {
+                    if model.keepLayout(space.name) {
+                        Image(systemName: "lock.fill").font(.system(size: 8, weight: .semibold)).foregroundStyle(DS.textMuted)
+                    }
+                    Text(model.workspaceCardLine(space.name)).dsCaption().lineLimit(1).truncationMode(.tail)
+                }
+                .help(behaviour ?? "")
+            } else if let behaviour {
                 Text(behaviour).dsCaption().lineLimit(1).truncationMode(.tail)
             }
         }
@@ -468,7 +481,7 @@ private struct WorkspaceTileView: View {
                     .accessibilityLabel(sentence)
             } else if keptHere {
                 let sentence = model.orderSentence(space.name)
-                Image(systemName: "lock.fill").font(.system(size: DS.Icon.caption)).foregroundStyle(DS.textMuted)
+                Image(systemName: "pin.fill").font(.system(size: DS.Icon.caption)).foregroundStyle(DS.textMuted)
                     .help(sentence + " " + L.dragToChange)
                     .accessibilityLabel(sentence)
             }

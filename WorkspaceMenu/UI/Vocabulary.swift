@@ -142,8 +142,12 @@ enum L {
     }
     static var notRunning: String { tr("Not running", "未运行") }
     static var notRunningCardCaption: String {
-        tr("These workspaces have their own settings but aren't open. Select one to see or reset them.",
-           "这些工作区有自己的设置，但目前没有打开。选中一个即可查看或重置。")
+        tr("These workspaces aren't open now. Select one to see or reset it.",
+           "这些工作区目前没有打开。选中一个即可查看或重置。")
+    }
+    /// Under a display that is not connected, above the workspaces whose first choice it is.
+    static var goBackWhenConnected: String {
+        tr("These workspaces go back to it when it is connected.", "接上这台显示器后，下面的工作区会回到它上面。")
     }
     static var notConnectedLabel: String { tr("Not connected", "未连接") }
     static var severalInOrder: String { tr("Several, in order…", "按顺序尝试多个…") }
