@@ -1122,7 +1122,8 @@ final class AppModel: ObservableObject {
     func shortcutSheet(held: NSEvent.ModifierFlags?) -> ShortcutSheet {
         ShortcutSheet(bindings: (keyMode == "main" ? nil : config.config.otherModes[keyMode]) ?? config.config.bindings,
                       app: availableShortcuts, mouse: activeMouseBindings,
-                      mode: config.config.otherModes[keyMode] == nil ? "main" : keyMode, held: held, unified: unified)
+                      mode: config.config.otherModes[keyMode] == nil ? "main" : keyMode, held: held, unified: unified,
+                      notes: config.config.notes[config.config.otherModes[keyMode] == nil ? "main" : keyMode] ?? [:])
     }
 
     /// Whether holding the chosen modifier would show anything, for lines that teach it.

@@ -541,6 +541,7 @@ do {
             await testWindowCards()
             testSettingsPages()
             testHoldShortcuts()
+            testCommandNames()
             testMainWindow()
             await testSnapAndFixes()
             await testWindowPlaces()

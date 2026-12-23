@@ -303,7 +303,7 @@ private func testHeldBindings() {
                      "alt-x": ["exec-and-forget ~/bin/x.sh now"], "alt-u": ["some-new-command --flag"], "alt-ö": ["close"],
                      "alt-left": ["focus --boundaries all-monitors-outer-frame left"]])
     let other = rows(own, .other)
-    checkHold(other.contains("⌥↩ = Open Ghostty") && other.contains("⌥B = Open Safari") && other.contains("⌥X = Run ~/bin/x.sh now"), "\(other)")
+    checkHold(other.contains("⌥↩ = Open Ghostty") && other.contains("⌥B = Open Safari") && other.contains("⌥X = Run x.sh: now"), "\(other)")
     checkHold(other.contains("⌥U = some-new-command --flag"), "Unknown commands as written")
     checkHold(rows(own, .windows) == ["⌥← = Focus the window left", "⌥Ö = Close window"], "\(rows(own, .windows))")
 
@@ -380,7 +380,7 @@ private func testSheetFit() {
                 checkHold(used <= fit.size.width - metrics.padding * 2 + 0.5, "\(name): columns inside the panel")
                 for column in fit.columns {
                     let height = column.sections.reduce(-metrics.sectionGap) {
-                        $0 + metrics.sectionGap + metrics.header + CGFloat($1.rows.count) * metrics.row
+                        $0 + metrics.sectionGap + metrics.header + $1.rows.reduce(0) { $0 + fit.height($1, metrics) }
                     }
                     checkHold(height <= fit.size.height - metrics.padding * 2 - metrics.heading, "\(name): a column inside the panel")
                 }

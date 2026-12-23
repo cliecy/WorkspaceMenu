@@ -59,10 +59,11 @@ struct ShortcutSheet: Equatable {
 
     /// `mode` is the engine's binding mode and `bindings` are that mode's. Outside main, all its keys are listed
     /// whatever is held, because they are what the keyboard does until the mode ends. `held` nil lists everything.
+    /// `notes` are the user's names for their own commands, by key.
     init(bindings: [String: [String]], app: [String: Shortcut], mouse: MouseButtonBindings, mode: String = "main",
-         held: NSEvent.ModifierFlags?, unified: Bool) {
+         held: NSEvent.ModifierFlags?, unified: Bool, notes: [String: String] = [:]) {
         let held = held.map { $0.intersection(HoldHint.modifiers) }
-        let config = bindings.map { Entry(notation: $0.key, commands: $0.value, unified: unified) }
+        let config = bindings.map { Entry(notation: $0.key, commands: $0.value, unified: unified, note: notes[$0.key]) }
         let own = app.map { Entry(action: $0.key, shortcut: $0.value, unified: unified) }
         let entries = (mode == "main" ? config + own : own)
         var shown = entries.filter { held == nil || $0.flags == held }
@@ -101,6 +102,8 @@ struct ShortcutSheet: Equatable {
         let key: String
         let keyName: String
         let title: String
+        /// What it does, to tell apart the user's own commands that have the same name.
+        let action: String
         let kind: Kind
         /// Place among the rows of its group: more used actions first.
         let rank: Int
@@ -111,12 +114,13 @@ struct ShortcutSheet: Equatable {
 
         var cap: String { Shortcut.symbols(flags) + key }
 
-        init(notation: String, commands: [String], unified: Bool) {
+        init(notation: String, commands: [String], unified: Bool, note: String? = nil) {
             let shortcut = Shortcut(aerospace: notation)
             flags = Shortcut.modifiers(aerospace: notation)
             keyName = notation.split(separator: "-").last.map(String.init) ?? notation
             key = shortcut?.keyDisplay ?? keyName.uppercased()
-            title = commands.map { ShortcutSheet.title($0, unified: unified) }.joined(separator: tr(", then ", "，然后"))
+            title = ShortcutSheet.title(commands, unified: unified, note: note)
+            action = commands.contains(where: CommandName.isCustom) ? commands.joined(separator: "\n") : title
             let words = commands.map(ConfigActionMap.tokens)
             (kind, rank) = Self.place(words.first?.first ?? "")
             workspace = Self.workspace(words)
@@ -131,6 +135,7 @@ struct ShortcutSheet: Equatable {
             key = shortcut.keyDisplay
             keyName = shortcut.aerospace?.split(separator: "-").last.map(String.init) ?? key
             title = ShortcutTitles.title(for: action, unified: unified)
+            self.action = title
             if action.hasPrefix("workspace.go.") {
                 workspace = (String(action.dropFirst("workspace.go.".count)), .go)
                 (kind, rank) = Self.place("workspace")
@@ -185,6 +190,11 @@ struct ShortcutSheet: Equatable {
         case .move: return tr("Move window to workspace \(names)", "把窗口移到工作区 \(names)")
         case .moveAndGo: return tr("Move window to workspace \(names) and follow it", "把窗口移到工作区 \(names) 并跟过去")
         }
+    }
+
+    /// The name of a config binding, in the panel and in Settings' list of the config's bindings.
+    static func title(_ commands: [String], unified: Bool, note: String?) -> String {
+        CommandName.joined(commands, note: note) { title($0, unified: unified) }
     }
 
     /// One action's name. Commands `BindingText` doesn't know stay as the config writes them.
@@ -291,11 +301,12 @@ struct ShortcutSheet: Equatable {
         var titles: [String: Int] = [:]
         for entry in rest {
             let title = entry.workspace.map { workspaceTitle($0.name, $0.verb) } ?? entry.title
-            if let index = titles[title] {
+            let action = entry.workspace == nil ? entry.action : title
+            if let index = titles[action] {
                 rows[index].row.keys.append(entry.cap)
                 rows[index].row.count += 1
             } else {
-                titles[title] = rows.count
+                titles[action] = rows.count
                 rows.append((entry.rank, entry.workspace?.verb.rawValue ?? 1, entry.keyName, Row(keys: [entry.cap], title: title)))
             }
         }
@@ -347,8 +358,10 @@ struct SheetFit: Equatable {
         var heading: CGFloat { 26 * scale }
         var headingGap: CGFloat { 14 * scale }
         var footer: CGFloat { 26 * scale }
-        var maxKeys: CGFloat { 230 * scale }
-        var maxTitle: CGFloat { 330 * scale }
+        /// A row whose name takes two lines.
+        var tallRow: CGFloat { 49 * scale }
+        /// How wide names may make a column before they wrap; the next one is tried when a display is too narrow.
+        var titleLimits: [CGFloat] { [360, 300, 250, 210].map { $0 * scale } }
 
         /// The text size the user chose for the system.
         static var system: Metrics {
@@ -360,6 +373,8 @@ struct SheetFit: Equatable {
 
     let columns: [Column]
     let size: CGSize
+    /// The names that take two lines.
+    let wrapped: Set<String>
     /// Shortcuts left out because they don't fit.
     let hidden: Int
 
@@ -388,35 +403,58 @@ struct SheetFit: Equatable {
         return ceil((text as NSString).size(withAttributes: [.font: font]).width) + (kind == .cap ? DS.Space.s * 2 : 0) + 1
     }
 
+    /// How many lines a name needs at a width.
+    static func lines(_ title: String, width: CGFloat, metrics: Metrics) -> Int {
+        let font = NSFont.systemFont(ofSize: metrics.text)
+        func height(_ text: String) -> CGFloat {
+            (text as NSString).boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude),
+                                            options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font]).height
+        }
+        let one = height("Ag国"), two = height("Ag国\nAg国")
+        return one > 0 && two > one ? max(1, 1 + Int(((height(title) - one) / (two - one)).rounded(.up))) : 1
+    }
+
+    func height(_ row: ShortcutSheet.Row, _ metrics: Metrics) -> CGFloat {
+        wrapped.contains(row.title) ? metrics.tallRow : metrics.row
+    }
+
     /// `visible` is the display's area without the menu bar and the Dock.
     init(_ sheet: ShortcutSheet, visible: CGSize, metrics: Metrics = Metrics(),
          measure: (Text, String, Metrics) -> CGFloat = SheetFit.measure) {
         let limit = CGSize(width: visible.width * 0.92 - metrics.padding * 2, height: visible.height * 0.88 - metrics.padding * 2)
         var sections = sheet.groups.map { Section(kind: $0.kind, rows: $0.rows) }
         var hidden = 0
+        var cap = metrics.titleLimits[0]
+        var wrapped: Set<String> = []
 
         func widths(_ row: ShortcutSheet.Row) -> (keys: CGFloat, title: CGFloat) {
             let caps = Self.caps(row).map { measure(.cap, $0, metrics) }
-            return (min(metrics.maxKeys, caps.reduce(0, +) + metrics.capGap * CGFloat(caps.count - 1)),
-                    min(metrics.maxTitle, measure(.title, row.title, metrics)))
+            return (caps.reduce(0, +) + metrics.capGap * CGFloat(caps.count - 1), measure(.title, row.title, metrics))
         }
         // Each row is measured once; packing tries many arrangements of the same rows.
         var known: [String: (keys: CGFloat, title: CGFloat)] = [:]
+        func natural(_ row: ShortcutSheet.Row) -> (keys: CGFloat, title: CGFloat) {
+            let id = row.title + "\u{0}" + row.keys.joined(separator: "\u{0}")
+            if let width = known[id] { return width }
+            let width = widths(row)
+            known[id] = width
+            return width
+        }
+        func rowHeight(_ row: ShortcutSheet.Row) -> CGFloat { wrapped.contains(row.title) ? metrics.tallRow : metrics.row }
+        func height(_ rows: [ShortcutSheet.Row]) -> CGFloat { rows.reduce(0) { $0 + rowHeight($1) } }
         func column(_ sections: [Section]) -> Column {
             var keys: CGFloat = 0, titles: CGFloat = 0
             for section in sections {
                 for row in section.rows {
-                    let id = row.title + "\u{0}" + row.keys.joined(separator: "\u{0}")
-                    let width = known[id] ?? widths(row)
-                    known[id] = width
+                    let width = natural(row)
                     keys = max(keys, width.keys)
-                    titles = max(titles, width.title)
+                    titles = max(titles, min(cap, width.title))
                 }
             }
             return Column(sections: sections, width: keys + metrics.keyGap + titles, keys: keys)
         }
         func height(_ sections: [Section]) -> CGFloat {
-            sections.reduce(-metrics.sectionGap) { $0 + metrics.sectionGap + metrics.header + CGFloat($1.rows.count) * metrics.row }
+            sections.reduce(-metrics.sectionGap) { $0 + metrics.sectionGap + metrics.header + height($1.rows) }
         }
         func width(_ columns: [Column]) -> CGFloat {
             columns.reduce(-metrics.columnGap) { $0 + metrics.columnGap + $1.width }
@@ -424,24 +462,29 @@ struct SheetFit: Equatable {
         /// Fills columns of this height in order. A group moves to the next column whole if it fits there, and is
         /// split, with its title repeated, if it is long and would leave a large gap or is taller than a column.
         func pack(_ max: CGFloat) -> [Column]? {
-            let most = Int((max - metrics.header) / metrics.row)
-            guard most >= 1 else { return nil }
+            let most = max - metrics.header
+            guard most >= (sections.flatMap(\.rows).map(rowHeight).max() ?? metrics.row) else { return nil }
             var result: [[Section]] = [[]]
             for section in sections {
                 var rest = section
                 while !rest.rows.isEmpty {
                     let used = result[result.count - 1].isEmpty ? 0 : height(result[result.count - 1]) + metrics.sectionGap
-                    let room = Int((max - used - metrics.header) / metrics.row)
-                    if room >= rest.rows.count {
+                    let room = max - used - metrics.header
+                    if room >= height(rest.rows) {
                         result[result.count - 1].append(rest)
                         break
                     }
-                    if used > 0, room < 3 || (rest.rows.count <= most && (rest.rows.count < 8 || room * 4 < most)) {
+                    if used > 0, room < metrics.row * 3 || (height(rest.rows) <= most && (rest.rows.count < 8 || room * 4 < most)) {
                         result.append([])
                         continue
                     }
-                    result[result.count - 1].append(Section(kind: rest.kind, rows: Array(rest.rows.prefix(room))))
-                    rest.rows.removeFirst(room)
+                    var filled: CGFloat = 0
+                    let count = rest.rows.prefix { row in
+                        filled += rowHeight(row)
+                        return filled <= room
+                    }.count
+                    result[result.count - 1].append(Section(kind: rest.kind, rows: Array(rest.rows.prefix(count))))
+                    rest.rows.removeFirst(count)
                     result.append([])
                 }
             }
@@ -453,6 +496,17 @@ struct SheetFit: Equatable {
             $0 + measure(.cap, $1.symbols, metrics) + measure(.caption, Self.moreText($1), metrics) + 24 * metrics.scale
         }
         let headingWidth = measure(.cap, sheet.held, metrics) * 1.2 + measure(.heading, sheet.heading, metrics) + 40 * metrics.scale + more
+
+        // Names wrap earlier rather than leave out shortcuts, as long as two lines still hold every one that fits now.
+        let titles = Set(sections.flatMap(\.rows).filter { natural($0).title > metrics.titleLimits.last! }.map(\.title))
+        let naturals = Dictionary(sections.flatMap(\.rows).map { ($0.title, natural($0).title) }, uniquingKeysWith: { a, _ in a })
+        func cut(_ limit: CGFloat) -> Int { titles.filter { Self.lines($0, width: limit, metrics: metrics) > 2 }.count }
+        let least = titles.isEmpty ? 0 : cut(cap)
+        for titleLimit in metrics.titleLimits where titleLimit == cap || (!titles.isEmpty && cut(titleLimit) == least) {
+            cap = titleLimit
+            wrapped = titles.filter { naturals[$0]! > cap }
+            if let columns = pack(limit.height - top), width(columns) <= limit.width { break }
+        }
 
         // Leave out the least used rows until the rest fits; the mouse buttons stay, they are few.
         var room = limit.height - top
@@ -490,6 +544,7 @@ struct SheetFit: Equatable {
         }
         self.columns = columns
         self.hidden = hidden
+        self.wrapped = wrapped
         size = CGSize(width: max(width(columns), min(headingWidth, limit.width)) + metrics.padding * 2,
                       height: (columns.isEmpty ? metrics.heading : top + (best?.height ?? 0)) + (hidden > 0 ? metrics.footer : 0)
                           + metrics.padding * 2)
@@ -555,9 +610,10 @@ struct ShortcutSheetView: View {
                             }
                             .frame(width: column.keys, alignment: .leading)
                             Text(row.title).font(.system(size: metrics.text)).foregroundStyle(DS.text)
-                                .lineLimit(1).truncationMode(.tail)
+                                .lineLimit(2).truncationMode(.tail)
+                                .frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        .frame(height: metrics.row)
+                        .frame(height: fit.height(row, metrics))
                     }
                 }
             }

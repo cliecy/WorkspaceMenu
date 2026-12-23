@@ -94,10 +94,13 @@ struct KeyRecorder: View {
 
     static var usedByConfig: String { tr("Used by your config file", "已被配置文件占用") }
     /// Why a combination is refused: "⌥3 is used in your config file for workspace 3".
-    static func reservedMessage(_ shortcut: Shortcut, bindings: [String: [String]]) -> String {
-        guard let command = bindings.filter({ Shortcut(aerospace: $0.key) == shortcut }).sorted(by: { $0.key < $1.key })
-            .first?.value.joined(separator: "; ")
+    static func reservedMessage(_ shortcut: Shortcut, bindings: [String: [String]], notes: [String: String] = [:]) -> String {
+        guard let binding = bindings.filter({ Shortcut(aerospace: $0.key) == shortcut }).sorted(by: { $0.key < $1.key })
+            .first
         else { return usedByConfig }
+        // The user's own commands by name: a script can be hundreds of characters long.
+        let command = binding.value.contains(where: CommandName.isCustom) ? BindingText.describe(binding.value, note: notes[binding.key])
+            : binding.value.joined(separator: "; ")
         return tr("\(shortcut.display) is used in your config file for \(command)",
                   "\(shortcut.display) 已在配置文件中用于 \(command)")
     }
@@ -150,7 +153,7 @@ struct KeyRecorder: View {
         case .unchanged:
             break
         case .reserved:
-            message = Self.reservedMessage(shortcut, bindings: model.config.config.bindings)
+            message = Self.reservedMessage(shortcut, bindings: model.config.config.bindings, notes: model.config.config.notes["main"] ?? [:])
         case .move(let owner):
             pendingMove = (shortcut, owner)
         case .save:

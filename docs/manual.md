@@ -326,6 +326,17 @@ Hold `⌥` for half a second in any app and a panel lists what your shortcuts wi
 
 In another key mode of your config, such as `service`, the panel lists that mode's keys. It only shows: it never takes focus, and clicks go through it. With the separate AeroSpace app it needs Accessibility for WorkspaceMenu, like the mouse buttons. To see every shortcut at once, set a mouse button to **Show shortcuts while held**; versions before 2.0 don't know that choice and keep the button's normal click.
 
+Commands of your own (`exec-and-forget`) are named by your comments: the one at the end of the binding's line, or else the one right above it. Section headings don't count, nor does a comment above a binding that is followed by another one on the very next line, unless the comment names the key.
+
+```toml
+alt-y = 'exec-and-forget open -na Ghostty --args -e /opt/homebrew/bin/yazi' # File manager
+
+# Read the text in a screenshot
+alt-shift-x = 'exec-and-forget screencapture -i /tmp/shot.png && ~/bin/ocr.sh'
+```
+
+Without a comment, the name says what the command opens ("Open Ghostty: yazi"), and a shell script is "Run a custom script". **Settings → Shortcuts** shows the command itself below the name.
+
 ### Built-in mouse buttons (zero external tools)
 
 Mouse switching is **off on a new install**. Upgrades keep your setting. Under **Settings → Shortcuts → Mouse buttons**, choose **Switch workspaces** for Back and Forward or **Forward only** to keep Back in your browser. To pick each button yourself, use the **Back button**, **Forward button** and **Middle button** menus (or choose **Custom**): each runs Previous or Next workspace, opens the panel, shows your shortcuts while held, runs Keep layout or any layout action, or keeps its normal click. Grant Accessibility to WorkspaceMenu, even with a separate AeroSpace app. No Karabiner or helper script is required.

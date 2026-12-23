@@ -801,6 +801,8 @@ struct WorkspaceConfig: Equatable {
     var bindings: [String: [String]] = [:]
     /// The bindings of the other key modes, such as service → esc → ["reload-config", "mode main"]. Read only.
     var otherModes: [String: [String: [String]]] = [:]
+    /// The user's own comments that name a binding, by mode (main too) and key.
+    var notes: [String: [String: String]] = [:]
 
     static let bindingTable = ["mode", "main", "binding"]
 
@@ -826,12 +828,15 @@ struct WorkspaceConfig: Equatable {
         outerGap = uniform(Self.outerKeys)
         rules = WindowRule.parse(document)
         for (key, value) in document.children(of: Self.bindingTable) {
-            if let commands = value.strings, value.integer == nil { bindings[key] = commands }
+            if let commands = value.commands { bindings[key] = commands }
         }
         for entry in document.entries where !entry.inArrayTable && entry.path.count == 4 {
             let path = entry.path
-            guard path[0] == "mode", path[1] != "main", path[2] == "binding",
-                  let commands = entry.value.strings, entry.value.integer == nil else { continue }
+            guard path[0] == "mode", path[2] == "binding", let commands = entry.value.commands else { continue }
+            if commands.contains(where: CommandName.isCustom), let note = document.note(for: entry) {
+                notes[path[1], default: [:]][path[3]] = note
+            }
+            guard path[1] != "main" else { continue }
             otherModes[path[1], default: [:]][path[3]] = commands
         }
     }

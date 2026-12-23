@@ -544,19 +544,31 @@ struct ShortcutsPage: View, SettingsPageInfo {
 
     private var configCard: some View {
         let bindings = model.config.config.bindings.sorted { $0.key < $1.key }
+        let notes = model.config.config.notes["main"] ?? [:]
         return DSCard(header: usingDefaults ? tr("Built-in shortcuts", "内置快捷键") : tr("From your config file", "来自配置文件"), badge: .config) {
             VStack(alignment: .leading, spacing: DS.Space.xs) {
                 if bindings.isEmpty {
                     Text(tr("Your config file has no key bindings.", "配置文件中没有按键绑定。")).dsCaption()
                 }
                 ForEach(bindings, id: \.key) { binding in
-                    HStack(spacing: DS.Space.m) {
+                    HStack(alignment: .top, spacing: DS.Space.m) {
                         KeyHint(Shortcut(aerospace: binding.key)?.display ?? binding.key)
                             .fixedSize()
-                            .frame(minWidth: 70, alignment: .leading)
+                            .frame(minWidth: 70, minHeight: 24, alignment: .leading)
                             .help(binding.key)
-                        Text(BindingText.describe(binding.value, unified: model.unified)).dsBody().lineLimit(1).truncationMode(.tail)
-                            .help(binding.value.joined(separator: "; "))
+                        VStack(alignment: .leading, spacing: DS.Space.xxs) {
+                            Text(ShortcutSheet.title(binding.value, unified: model.unified, note: notes[binding.key])).dsBody()
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(minHeight: 24)
+                            // What a named command really runs; long scripts show their start, and all of it on hover.
+                            if binding.value.contains(where: CommandName.isCustom) {
+                                Text(binding.value.map { $0.hasPrefix("exec-and-forget ") ? String($0.dropFirst(16)) : $0 }.joined(separator: "; "))
+                                    .font(DS.Font.mono).foregroundStyle(DS.textMuted).lineLimit(2).truncationMode(.tail)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .padding(.bottom, DS.Space.xs)
+                            }
+                        }
+                        .help(binding.value.joined(separator: "; "))
                         Spacer(minLength: 0)
                     }
                     .frame(minHeight: 24)
@@ -591,9 +603,9 @@ struct ShortcutsPage: View, SettingsPageInfo {
 /// Plain sentences for AeroSpace bindings, so the config's shortcuts read like the rest of the page.
 enum BindingText {
     /// "Go to workspace 3", "Move window left, then go to workspace 3". Commands it doesn't know stay as
-    /// written.
-    static func describe(_ commands: [String], unified: Bool = false) -> String {
-        commands.map { describe(command: $0, unified: unified) }.joined(separator: tr(", then ", "，然后"))
+    /// written. `note` is the user's own name for the commands they wrote (`WorkspaceConfig.notes`).
+    static func describe(_ commands: [String], unified: Bool = false, note: String? = nil) -> String {
+        CommandName.joined(commands, note: note) { describe(command: $0, unified: unified) }
     }
 
     static let directions = ["left", "down", "up", "right"]
@@ -609,24 +621,6 @@ enum BindingText {
         case "join-with": return tr("Join with the window \(way)", "与\(way)侧窗口合并")
         default: return nil
         }
-    }
-
-    /// "Open Safari" for `exec-and-forget open -a Safari`, otherwise the command that runs.
-    private static func launch(_ command: String) -> String {
-        let words = tokens(command)
-        if words.count > 2, words[1] == "open" {
-            if let flag = words.firstIndex(where: { $0.hasPrefix("-") && !$0.hasPrefix("--") && $0.hasSuffix("a") }), flag + 1 < words.count {
-                return tr("Open \(appName(words[flag + 1]))", "打开 \(appName(words[flag + 1]))")
-            }
-            if words.count == 3, !words[2].hasPrefix("-") { return tr("Open \(appName(words[2]))", "打开 \(appName(words[2]))") }
-        }
-        let line = words.dropFirst().joined(separator: " ")
-        return line.isEmpty ? tr("Run a command", "运行命令") : tr("Run \(line)", "运行 \(line)")
-    }
-
-    private static func appName(_ path: String) -> String {
-        let last = path.split(separator: "/").last.map(String.init) ?? path
-        return last.hasSuffix(".app") ? String(last.dropLast(4)) : last
     }
 
     static func describe(command: String, unified: Bool = false) -> String {
@@ -679,7 +673,7 @@ enum BindingText {
         case "summon-workspace":
             if let argument { return tr("Bring workspace \(argument) here", "把工作区 \(argument) 移到这里") }
         case "exec-and-forget":
-            return launch(command)
+            return CommandName.title(command)
         case "window-mode", "arrange":
             if let argument, let action = ModeAction.parse(command: verb, action: argument) { return action.title(unified: unified) }
         default:

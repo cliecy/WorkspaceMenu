@@ -497,7 +497,8 @@ struct GuidePage: View, SettingsPageInfo {
             configBindings: model.config.config.bindings,
             mouseSideButtons: model.mouseSideButtons,
             mouseBindings: model.activeMouseBindings,
-            unified: model.unified
+            unified: model.unified,
+            notes: model.config.config.notes["main"] ?? [:]
         )
         return DSCard(header: tr("Your live shortcut cheatsheet", "你的快捷键速查表")) {
             DSButton(tr("View all shortcuts", "查看全部快捷键"), kind: .plain) { model.perform(.showWindow(.shortcuts)) }
@@ -549,7 +550,8 @@ struct GuidePage: View, SettingsPageInfo {
         configBindings: [String: [String]],
         mouseSideButtons: MouseSideButtonsMode = .workspaces,
         mouseBindings: MouseButtonBindings = .workspaces,
-        unified: Bool = false
+        unified: Bool = false,
+        notes: [String: String] = [:]
     ) -> [CheatsheetSection] {
         func resolved(_ action: ModeAction) -> [String] {
             ConfigActionMap.effectiveKeys(for: action, appShortcuts: appShortcuts, configBindings: configBindings)
@@ -634,7 +636,14 @@ struct GuidePage: View, SettingsPageInfo {
             ]
         )
 
-        return [layoutsSection, windowSection, workspaceSection, appSection]
+        // The commands the user wrote, under the names the shortcut panel gives them.
+        let own = configBindings.filter { $0.value.contains(where: CommandName.isCustom) }.sorted { $0.key < $1.key }.map { key, commands in
+            CheatsheetItem(id: "own-" + key, label: BindingText.describe(commands, unified: unified, note: notes[key]),
+                           keys: [Shortcut(aerospace: key)?.display ?? key])
+        }
+        let ownSection = CheatsheetSection(id: "own", title: tr("Your own commands", "你自己的命令"), items: own)
+
+        return [layoutsSection, windowSection, workspaceSection] + (own.isEmpty ? [] : [ownSection]) + [appSection]
     }
 
     // MARK: 5. Full documentation & quick links
