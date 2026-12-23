@@ -584,31 +584,32 @@ enum L {
 
     // Floating windows in a workspace that keeps its layout
     static var floatingMark: String { tr("Floating", "浮动中") }
-    static var floatWindow: String { tr("Float", "浮动") }
-    static var returnToLayout: String { tr("Return to layout", "放回布局") }
-    static var floatHelp: String { tr("Take this window out of the layout; it floats where it is", "让这个窗口离开布局，停在原处浮动") }
-    static var returnHelp: String { tr("Put this window back into the layout", "把这个窗口放回布局") }
     static var floatingMarkHelp: String {
-        tr("This window floats and stays out of the layout", "这个窗口在浮动，不参与布局")
+        tr("You floated this window, so it stays out of the layout. Right-click the card to return it.",
+           "你让这个窗口浮动了，它不参与布局。在卡片上点右键可以放回。")
     }
-    static func floatingCount(_ count: Int) -> String {
-        count == 1 ? tr("1 window is floating and stays out of the layout", "1 个窗口在浮动，不参与布局")
-            : tr("\(count) windows are floating and stay out of the layout", "\(count) 个窗口在浮动，不参与布局")
+    // The card's right-click menu: one action per line, saying in full what it does.
+    static var floatThisWindow: String { tr("Float this window", "浮动这个窗口") }
+    static var returnToLayout: String { tr("Return to layout", "放回布局") }
+    static var floatOrTileWindow: String { tr("Float or tile this window", "让这个窗口浮动或回到平铺") }
+    static func alwaysOpenOn(_ app: String, workspace: String) -> String {
+        tr("Always open \(app) on workspace \(workspace)", "以后 \(app) 都在工作区 \(workspace) 打开")
     }
+    static var cardMenuHint: String { tr("Right-click for more", "右键有更多操作") }
+    /// The line under the layouts: one window by name, several by number.
+    static func floatingOne(_ name: String) -> String { tr("\(name) is floating", "\(name) 在浮动") }
+    static func floatingCount(_ count: Int) -> String { tr("\(count) windows are floating", "\(count) 个窗口在浮动") }
+    static var returnOne: String { tr("Return", "放回") }
     static var returnAll: String { tr("Return all", "全部放回") }
     static var returnAllHelp: String {
-        tr("Put the windows you floated back into the layout. Dialogs and windows an app rule floats stay floating.",
-           "把你让它浮动的窗口放回布局。对话框和应用规则让它浮动的窗口保持浮动。")
+        tr("Put the windows you floated back into the layout. Dialogs and windows a rule floats stay floating.",
+           "把你让它浮动的窗口放回布局。对话框和规则让它浮动的窗口保持浮动。")
     }
-    /// "YouTube is floating…", with the key that toggles it back when there is one.
-    static func windowFloated(_ app: String, key: String?) -> String {
-        tr("\(app) is floating and stays out of the layout", "\(app) 已浮动，不参与布局")
-            + (key.map { tr(" · \($0) puts it back", "，按 \($0) 放回") } ?? "")
-    }
-    static func windowReturned(_ app: String, key: String?) -> String {
-        tr("\(app) is back in the layout", "\(app) 已放回布局")
-            + (key.map { tr(" · \($0) floats it again", "，按 \($0) 再次浮动") } ?? "")
-    }
+    /// The message after a window floats or returns; the key that undoes it follows as a key cap.
+    static func windowFloated(_ app: String) -> String { tr("\(app) is floating", "\(app) 已浮动") }
+    static func windowReturned(_ app: String) -> String { tr("\(app) is back in the layout", "\(app) 已放回布局") }
+    static var keyReturns: String { tr("Return", "放回") }
+    static var keyFloats: String { tr("Float", "浮动") }
     static func returnedAll(_ count: Int) -> String {
         count == 1 ? tr("1 window is back in the layout", "已把 1 个窗口放回布局")
             : tr("\(count) windows are back in the layout", "已把 \(count) 个窗口放回布局")

@@ -312,7 +312,13 @@ final class MenuController: NSObject, NSApplicationDelegate {
             engine.floatingChanged = { [weak self] id, app, floating, focused in
                 guard let self else { return }
                 self.model.windowFloatingChanged(id, app: app, floating: floating, focused: focused)
-                self.refresh() // A float sends no engine event, so the cards would not learn of it otherwise
+                // A float sends no engine event, so the cards would not learn of it otherwise. The report comes before
+                // the window moves, and a returned window tiles in the next layout pass, so look again shortly after.
+                self.refresh()
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .milliseconds(400))
+                    self?.refresh()
+                }
             }
         }
         stripHost.handle = { [weak self] click in self?.handle(click) }
@@ -886,14 +892,18 @@ final class MenuController: NSObject, NSApplicationDelegate {
             var text = outcome.message
             var followUps: [(String, () -> Void)] = []
             var toggledWindow: FocusedWindowInfo?
+            var icon: NSImage?
+            var keyAction: FeedbackCenter.KeyAction?
             if action == .toggleFloating, outcome.ok {
                 let info = await self.modes.focusedWindowState()
                 toggledWindow = info
                 // In a workspace that keeps its layout, say plainly whether the window now floats.
-                let key = self.model.effectiveShortcutDisplay(for: .toggleFloating)
-                let app = info.app ?? tr("The window", "窗口")
-                if outcome.toggled == .floated { text = L.windowFloated(app, key: key) }
-                if outcome.toggled == .tiled { text = L.windowReturned(app, key: key) }
+                if outcome.toggled == .floated || outcome.toggled == .tiled {
+                    let message = self.model.floatingMessage(app: info.app ?? "", floating: outcome.toggled == .floated,
+                                                             key: self.model.effectiveShortcutDisplay(for: .toggleFloating),
+                                                             bundleId: info.bundleId)
+                    (text, icon, keyAction) = (message.text, message.icon, message.key)
+                }
                 if outcome.toggled == .floated || outcome.toggled == .excluded {
                     self.model.recordFloated(info)
                     // The question needs its buttons, which only the Panel and the window show.
@@ -910,7 +920,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
                             previousStates: previousStates, outcome: outcome, window: toggledWindow)
                 : nil
             self.feedback.post(text + suffix, symbol: outcome.symbol, kind: outcome.ok ? .success : .warning,
-                               undo: undo, followUps: followUps)
+                               undo: undo, followUps: followUps, icon: icon, keyAction: followUps.isEmpty ? keyAction : nil)
             if action == .toggleFloating { await self.model.refreshFocusedWindowState() }
             self.refresh()
         }
@@ -1077,8 +1087,8 @@ final class MenuController: NSObject, NSApplicationDelegate {
             if result == nil {
                 self.feedback.post(L.windowGone, kind: .warning)
             } else if !self.model.integrated {
-                self.feedback.post(floating ? L.windowFloated(app, key: nil) : L.windowReturned(app, key: nil),
-                                   symbol: floating ? "macwindow.on.rectangle" : "rectangle.split.2x1", kind: .info)
+                let message = self.model.floatingMessage(app: app, floating: floating, key: nil, window: id)
+                self.feedback.post(message.text, symbol: message.symbol, kind: .info, icon: message.icon)
             }
             self.refresh()
         }

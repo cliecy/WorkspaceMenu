@@ -1072,10 +1072,23 @@ final class AppModel: ObservableObject {
     /// with the toggle key when it would act on that window.
     func windowFloatingChanged(_ id: UInt64, app: String, floating: Bool, focused: Bool) {
         guard quietFloatingAll == 0, !quietFloating.contains(id) else { return }
-        let key = focused ? effectiveShortcutDisplay(for: .toggleFloating) : nil
+        let message = floatingMessage(app: app, floating: floating, key: focused ? effectiveShortcutDisplay(for: .toggleFloating) : nil,
+                                      window: id)
+        feedback.post(message.text, symbol: message.symbol, kind: .info, icon: message.icon, keyAction: message.key)
+    }
+
+    /// "YouTube is floating" with the app's icon, then the key that undoes it as a key cap ("⌥T Return").
+    func floatingMessage(app: String, floating: Bool, key: String?, window: UInt64? = nil, bundleId: String? = nil)
+        -> (text: String, symbol: String, icon: NSImage?, key: FeedbackCenter.KeyAction?) {
         let name = app.isEmpty ? tr("The window", "窗口") : app
-        feedback.post(floating ? L.windowFloated(name, key: key) : L.windowReturned(name, key: key),
-                      symbol: floating ? "macwindow.on.rectangle" : "rectangle.split.2x1", kind: .info)
+        var icon: NSImage?
+        if let window, let pid = spaces.lazy.flatMap(\.windows).first(where: { $0.id == window })?.pid { icon = icons[pid] }
+        if icon == nil, let bundleId, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleId) {
+            icon = NSWorkspace.shared.icon(forFile: url.path)
+        }
+        return (floating ? L.windowFloated(name) : L.windowReturned(name),
+                floating ? "macwindow.on.rectangle" : "rectangle.split.2x1", icon,
+                key.map { FeedbackCenter.KeyAction(key: $0, label: floating ? L.keyReturns : L.keyFloats) })
     }
 
     /// Remembers a window the user stopped arranging, for the Suggested section. Keeps the last three.

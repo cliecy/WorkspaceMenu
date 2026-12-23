@@ -1,7 +1,9 @@
 import AppKit
+import SwiftUI
 
-// Floating windows in a workspace that keeps its layout: the card's mark and its two commands, the count and
-// "Return all" (only windows a person floated), and when the app says a window floated or came back.
+// Floating windows in a workspace that keeps its layout: the card's mark (only windows a person floated), its
+// right-click items and their commands, the line under the layouts and its button, and the message after a window
+// floats or comes back.
 
 private func checkFloating(_ ok: Bool, _ msg: String, line: UInt = #line) {
     if !ok {
@@ -46,15 +48,27 @@ private func testWindowLayoutIsRead() {
 }
 
 private func testMarkAndButton() {
-    let floating = window(1, floating: true, hand: true), tiled = window(2)
-    checkFloating(WindowCardLabel.marksFloating(floating, keepsLayout: true), "A floating window is marked where the layout is kept")
+    let floating = window(1, floating: true, hand: true), tiled = window(2), dialog = window(3, floating: true)
+    checkFloating(WindowCardLabel.marksFloating(floating, keepsLayout: true), "A window a person floated is marked where the layout is kept")
     checkFloating(!WindowCardLabel.marksFloating(floating, keepsLayout: false), "…not where windows float anyway")
     checkFloating(!WindowCardLabel.marksFloating(tiled, keepsLayout: true), "A tiled window has no mark")
-    let back = WindowCardLabel.floatingButton(floating), away = WindowCardLabel.floatingButton(tiled)
+    checkFloating(!WindowCardLabel.marksFloating(dialog, keepsLayout: true), "A dialog or a rule float has no mark")
+    let back = WindowCardLabel.floatingItem(floating), away = WindowCardLabel.floatingItem(tiled)
     checkFloating(back.title == L.returnToLayout && back.command == ["layout", "tiling", "--window-id", "1"],
                   "Return to layout runs layout tiling: \(back)")
-    checkFloating(away.title == L.floatWindow && away.command == ["layout", "floating", "--window-id", "2"],
-                  "Float runs layout floating: \(away)")
+    checkFloating(away.title == L.floatThisWindow && away.command == ["layout", "floating", "--window-id", "2"],
+                  "Float this window runs layout floating: \(away)")
+    checkFloating(WindowCardLabel.floatingItem(dialog).title == L.returnToLayout, "A dialog's menu can still return it")
+    // The menu shows the bound key the way macOS draws menu shortcuts; named keys are left out.
+    checkFloating(WindowCardLabel.menuShortcut("⌥T") == KeyboardShortcut("t", modifiers: .option), "⌥T in the menu")
+    checkFloating(WindowCardLabel.menuShortcut("⌃⌥⇧M") == KeyboardShortcut("m", modifiers: [.control, .option, .shift]), "⌃⌥⇧M")
+    checkFloating(WindowCardLabel.menuShortcut("T") == nil && WindowCardLabel.menuShortcut("⌥Space") == nil
+                  && WindowCardLabel.menuShortcut(nil) == nil, "No modifier, a named key or no key: no menu shortcut")
+    AppLanguage.current = .chinese
+    checkFloating(L.floatThisWindow == "浮动这个窗口" && L.returnToLayout == "放回布局"
+                  && L.alwaysOpenOn("QQ", workspace: "1") == "以后 QQ 都在工作区 1 打开", "Chinese menu items")
+    AppLanguage.current = .english
+    checkFloating(L.alwaysOpenOn("QQ", workspace: "1") == "Always open QQ on workspace 1", "English rule item")
     checkFloating(!(back.command.contains("floating") && back.command.contains("tiling"))
                   && !(away.command.contains("floating") && away.command.contains("tiling")), "Never the toggle")
     // The mark keeps its full width on the smallest card, with or without pictures, in both languages: on the
@@ -86,16 +100,19 @@ private func testMarkAndButton() {
 private func testCountAndReturnAll() {
     var space = Workspace(screen: 1, name: "4", visible: true, focus: true, display: "Built-in")
     space.windows = [window(1, floating: true, hand: true), window(2), window(3, floating: true), window(4, floating: true, hand: true)]
-    checkFloating(FloatingLine.count(space, keepsLayout: true) == 2, "Two windows a person floated; the dialog is not counted")
-    checkFloating(FloatingLine.count(space, keepsLayout: false) == 0, "No line where windows float anyway")
-    space.windows = [window(2), window(3, floating: true)]
-    checkFloating(FloatingLine.count(space, keepsLayout: true) == 0, "No line when only a dialog or a rule floats")
-    AppLanguage.current = .english
-    checkFloating(L.floatingCount(1) == "1 window is floating and stays out of the layout"
-                  && L.floatingCount(3) == "3 windows are floating and stay out of the layout", "English count")
+    let two = FloatingLine.windows(space, keepsLayout: true)
+    checkFloating(two.map(\.id) == [1, 4], "Two windows a person floated; the dialog is not counted")
+    checkFloating(FloatingLine.windows(space, keepsLayout: false).isEmpty, "No line where windows float anyway")
     AppLanguage.current = .chinese
-    checkFloating(L.floatingCount(1) == "1 个窗口在浮动，不参与布局" && L.returnAll == "全部放回", "Chinese count")
+    checkFloating(FloatingLine.text(two) == ("2 个窗口在浮动", "全部放回"), "Several: a number and Return all: \(FloatingLine.text(two))")
+    let youTube = Workspace.WindowEntry(id: 5, app: "YouTube", pid: 5, bundleId: "test.5", title: "Home",
+                                        floating: true, handFloated: true)
+    checkFloating(FloatingLine.text([youTube]) == ("YouTube 在浮动", "放回"), "One: its name and Return: \(FloatingLine.text([youTube]))")
     AppLanguage.current = .english
+    checkFloating(FloatingLine.text(two) == ("2 windows are floating", "Return all")
+                  && FloatingLine.text([youTube]) == ("YouTube is floating", "Return"), "English line")
+    space.windows = [window(2), window(3, floating: true)]
+    checkFloating(FloatingLine.windows(space, keepsLayout: true).isEmpty, "No line when only a dialog or a rule floats")
 }
 
 @MainActor
@@ -106,19 +123,29 @@ private func testMessages() {
     let feedback = FeedbackCenter()
     feedback.surface = { .none }
     var hud: [String] = []
+    var keys: [FeedbackCenter.KeyAction?] = []
     feedback.hud = { text, _, _ in hud.append(text) }
+    feedback.hudWithKey = { text, _, _, key in hud.append(text); keys.append(key) }
     feedback.hudEnabled = { true }
     let model = AppModel(config: ConfigService(), health: HealthModel(), feedback: feedback, defaults: defaults)
     AppLanguage.current = .chinese
     let key = model.effectiveShortcutDisplay(for: .toggleFloating)
     model.windowFloatingChanged(11, app: "YouTube", floating: true, focused: true)
-    checkFloating(hud.last == L.windowFloated("YouTube", key: key) && hud.last?.hasPrefix("YouTube 已浮动，不参与布局") == true,
-                  "Floating is announced: \(hud)")
+    checkFloating(hud.last == "YouTube 已浮动", "Floating is announced in a few words, no joined sentence: \(hud)")
+    checkFloating(keys.last == key.map { FeedbackCenter.KeyAction(key: $0, label: "放回") }, "…then the key cap and 放回: \(keys)")
     model.windowFloatingChanged(11, app: "YouTube", floating: false, focused: false)
     checkFloating(hud.last == "YouTube 已放回布局", "Returned, without a key for a window that isn't focused: \(hud)")
-    checkFloating(L.windowFloated("YouTube", key: "⌥T") == "YouTube 已浮动，不参与布局，按 ⌥T 放回", "The key that undoes it")
+    let returned = model.floatingMessage(app: "YouTube", floating: false, key: "⌥T")
+    checkFloating(returned.text == "YouTube 已放回布局" && returned.key == FeedbackCenter.KeyAction(key: "⌥T", label: "浮动"),
+                  "Returned: the key floats it again: \(returned)")
+    checkFloating(model.floatingMessage(app: "YouTube", floating: false, key: nil).key == nil, "No key bound or not focused: no key cap")
     AppLanguage.current = .english
-    checkFloating(L.windowReturned("YouTube", key: "⌥T") == "YouTube is back in the layout · ⌥T floats it again", "English")
+    let floated = model.floatingMessage(app: "YouTube", floating: true, key: "⌥T")
+    checkFloating(floated.text == "YouTube is floating" && floated.key?.label == "Return", "English: \(floated)")
+    // Other messages still go to the plain heads-up.
+    let plain = hud.count, rich = keys.count
+    feedback.post("Something else", kind: .info)
+    checkFloating(hud.count == plain + 1 && keys.count == rich, "Other messages still use the plain heads-up")
     // The app's own toggle and app rules say nothing through this path.
     let before = hud.count
     model.quietFloatingAll += 1

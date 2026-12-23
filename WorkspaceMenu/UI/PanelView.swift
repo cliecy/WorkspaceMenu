@@ -904,31 +904,55 @@ private struct ModeSection: View {
     }
 }
 
-/// Which window-list actions the Panel offers.
-/// "1 window is floating and stays out of the layout · Return all": only in a workspace that keeps its layout, and
-/// only for windows a person floated. Dialogs and windows an app rule floats are not counted, and stay floating.
+/// "YouTube is floating · Return" or "3 windows are floating · Return all": the one place to put floated windows
+/// back. Only in a workspace that keeps its layout, and only for windows a person floated; dialogs and windows a
+/// rule floats are not counted, and stay floating.
 struct FloatingLine: View {
     @ObservedObject var model: AppModel
     @ObservedObject var state: PanelState
     let space: Workspace
 
-    static func count(_ space: Workspace, keepsLayout: Bool) -> Int { keepsLayout ? space.handFloatedWindows.count : 0 }
+    /// The windows a person floated, counted only where floating means something: a workspace that keeps its layout.
+    static func windows(_ space: Workspace, keepsLayout: Bool) -> [Workspace.WindowEntry] {
+        keepsLayout ? space.handFloatedWindows : []
+    }
+
+    /// "YouTube is floating" for one window, "3 windows are floating" for several, and the button that puts them back.
+    static func text(_ windows: [Workspace.WindowEntry]) -> (text: String, button: String) {
+        windows.count == 1 ? (L.floatingOne(windows[0].app), L.returnOne) : (L.floatingCount(windows.count), L.returnAll)
+    }
 
     var body: some View {
-        let count = Self.count(space, keepsLayout: model.mode(of: space.name) == .automatic)
-        if count > 0 {
+        let windows = Self.windows(space, keepsLayout: model.mode(of: space.name) == .automatic)
+        if !windows.isEmpty {
+            let line = Self.text(windows)
             HStack(spacing: DS.Space.s) {
-                Image(systemName: "macwindow.on.rectangle").font(DS.Font.caption).foregroundStyle(DS.info)
-                    .accessibilityHidden(true)
-                Text(L.floatingCount(count)).font(DS.Font.caption).foregroundStyle(DS.textMuted)
-                    .lineLimit(1).minimumScaleFactor(0.85)
+                if windows.count == 1, let icon = model.icons[windows[0].pid] {
+                    Image(nsImage: icon).resizable().interpolation(.high).frame(width: 14, height: 14)
+                        .accessibilityHidden(true)
+                } else {
+                    Image(systemName: "macwindow.on.rectangle").font(DS.Font.caption).foregroundStyle(DS.info)
+                        .accessibilityHidden(true)
+                }
+                // A long name shortens; the button never does.
+                Text(line.text).font(DS.Font.caption).foregroundStyle(DS.textMuted)
+                    .lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: DS.Space.s)
-                TextLink(L.returnAll, help: L.returnAllHelp) { state.perform(.returnFloatingWindows(space.name)) }
+                TextLink(line.button, help: windows.count == 1 ? L.returnToLayout : L.returnAllHelp) {
+                    if windows.count == 1 {
+                        state.perform(.setWindowFloating(windows[0].id, workspace: space.name, floating: false))
+                    } else {
+                        state.perform(.returnFloatingWindows(space.name))
+                    }
+                }
+                .fixedSize()
+                .layoutPriority(1)
             }
         }
     }
 }
 
+/// Which window-list actions the Panel offers.
 enum PanelWindowActions {
     /// Float works by window id in Auto-tile and Manual (and the separate app). Arrange by layout keeps its
     /// "left out" state per focused window, so floating there would focus the window first, and an

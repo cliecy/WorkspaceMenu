@@ -1,8 +1,8 @@
 import SwiftUI
 
 // The selected workspace's windows in the Panel, as cards big enough to recognise and drag. A card does what a
-// window row did: drag it onto a workspace to move the window, hover for Float and "Always here". Clicking it only
-// selects its workspace.
+// window row did: drag it onto a workspace to move the window. Float, return and the app rule are in its right-click
+// menu and its accessibility actions, never on the card. Clicking it only selects its workspace.
 
 /// How the cards of one workspace are laid out. It depends only on the windows' shapes and the space, never on
 /// whether a picture has arrived, so nothing moves while they load.
@@ -246,12 +246,29 @@ struct WindowCardLabel: Equatable {
     /// The app, only when a window of another app has the same title.
     var app: String?
 
-    /// A card is marked Floating only where floating means something: a workspace that keeps its layout.
-    static func marksFloating(_ window: Workspace.WindowEntry, keepsLayout: Bool) -> Bool { keepsLayout && window.floating }
+    /// A card is marked Floating only for a window a person floated, in a workspace that keeps its layout: the
+    /// windows the line under the layouts counts. Dialogs and rule floats float on purpose and get no mark.
+    static func marksFloating(_ window: Workspace.WindowEntry, keepsLayout: Bool) -> Bool {
+        keepsLayout && window.floating && window.handFloated
+    }
 
-    /// The card's button in a workspace that keeps its layout: what a press does, and the command it runs.
-    static func floatingButton(_ window: Workspace.WindowEntry) -> (title: String, command: [String]) {
-        (window.floating ? L.returnToLayout : L.floatWindow, floatingCommand(window.id, floating: !window.floating))
+    /// The card's float item in a workspace that keeps its layout: what choosing it does, and the command it runs.
+    static func floatingItem(_ window: Workspace.WindowEntry) -> (title: String, command: [String]) {
+        (window.floating ? L.returnToLayout : L.floatThisWindow, floatingCommand(window.id, floating: !window.floating))
+    }
+
+    /// A shortcut as macOS draws it in a menu ("⌥T"), or nil for keys a menu can't show (named keys such as Space).
+    static func menuShortcut(_ display: String?) -> KeyboardShortcut? {
+        guard let display else { return nil }
+        var modifiers: EventModifiers = []
+        var rest = Substring(display)
+        let symbols: [Character: EventModifiers] = ["⌃": .control, "⌥": .option, "⇧": .shift, "⌘": .command]
+        while let first = rest.first, let modifier = symbols[first] {
+            modifiers.insert(modifier)
+            rest = rest.dropFirst()
+        }
+        guard rest.count == 1, let key = rest.first, !modifiers.isEmpty else { return nil }
+        return KeyboardShortcut(KeyEquivalent(Character(key.lowercased())), modifiers: modifiers)
     }
 
     /// `layout floating` or `layout tiling` for one window, never the toggle.
@@ -391,15 +408,16 @@ struct WindowCard: View {
     private var expecting: Bool { pictures.status == .on }
 
     private var canFloat: Bool { PanelWindowActions.canFloat(mode: model.mode(of: workspace)) }
-    /// The workspace keeps its layout (or tiles): a floating window there is marked, and its button says what it does.
+    /// The workspace keeps its layout: a window floated there is marked, and its menu says Float or Return to layout.
     private var keepsLayout: Bool { model.mode(of: workspace) == .automatic }
     private var marked: Bool { WindowCardLabel.marksFloating(window, keepsLayout: keepsLayout) }
+    private var hasMenu: Bool { canFloat || window.bundleId != nil }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous)
         content
             .frame(width: card.width, height: row.height)
-            .background(shape.fill(hovering ? DS.hover : DS.card))
+            .background(shape.fill(DS.card))
             .clipShape(shape)
             .overlay(shape.strokeBorder(hovering ? DS.textMuted : DS.hairline, lineWidth: 1))
             .contentShape(shape)
@@ -411,18 +429,14 @@ struct WindowCard: View {
                 WindowDragPicture(images: pictures.shown, window: window.id, icon: model.icons[window.pid], title: label.title)
             }
             .help(tooltip)
-            .overlay(alignment: .topTrailing) { if hovering { actions.padding(4) } }
             .onHover { hovering = $0 }
+            .contextMenu { menu }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel((window.title.isEmpty ? window.app : window.app + ", " + window.title)
                 + (marked ? ", " + L.floatingMark : ""))
             .accessibilityAddTraits(.isButton)
             .accessibilityAction(.default, pick)
-            .accessibilityActions {
-                if keepsLayout { Button(window.floating ? L.returnToLayout : L.floatWindow, action: setFloating) }
-                else if canFloat { Button(tr("Float", "浮动"), action: float) }
-                if window.bundleId != nil { Button(tr("Always here", "以后都放这里"), action: keepHere) }
-            }
+            .accessibilityActions { menuItems(shortcuts: false) }
     }
 
     @ViewBuilder
@@ -460,8 +474,8 @@ struct WindowCard: View {
             .overlay {
                 WindowPictureView(images: pictures.shown, window: window.id) { icon(min(52, card.stage.height * 0.6, card.stage.width * 0.8)) }
             }
-            // On a card with the name below, the mark sits on the picture's lower corner, away from the buttons that
-            // appear at the top on hover, so the name keeps its line even on the smallest card.
+            // On a card with the name below, the mark sits on the picture's lower corner, so the name keeps its line
+            // even on the smallest card.
             .overlay(alignment: .bottomLeading) { if marked && !row.beside { FloatingMark(opaque: true).padding(4) } }
             .frame(width: card.stage.width, height: card.stage.height)
             .clipped()
@@ -484,31 +498,26 @@ struct WindowCard: View {
         (window.title.isEmpty || window.title == window.app ? window.app : window.app + " · " + window.title) + "\n"
             + (marked ? L.floatingMarkHelp + "\n" : "")
             + tr("Drag onto another workspace to move this window", "拖到别的工作区，把这个窗口移过去")
+            + (hasMenu ? "\n" + L.cardMenuHint : "")
     }
 
-    /// Side by side, or one above the other on a narrow card.
-    private var actions: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: DS.Space.xs) { buttons }
-            VStack(alignment: .trailing, spacing: DS.Space.xs) { buttons }
-        }
-        .frame(maxWidth: card.width - 8, alignment: .trailing)
-    }
-
+    /// The right-click menu: one action per line, each saying in full what it does, with its shortcut when bound.
     @ViewBuilder
-    private var buttons: some View {
-        Group {
-            if keepsLayout {
-                small(window.floating ? L.returnToLayout : L.floatWindow,
-                      help: window.floating ? L.returnHelp : L.floatHelp, action: setFloating)
-            } else if canFloat {
-                small(tr("Float", "浮动"), help: tr("Float or tile this window", "让这个窗口浮动或回到平铺"), action: float)
-            }
-            if window.bundleId != nil {
-                small(tr("Always here", "以后都放这里"),
-                      help: tr("Add an app rule: new \(window.app) windows open on workspace \(workspace)",
-                               "加一条应用规则：\(window.app) 的新窗口都放到工作区 \(workspace)"), action: keepHere)
-            }
+    private var menu: some View { menuItems(shortcuts: true) }
+
+    /// The same actions for the menu and for VoiceOver and keyboard users (accessibility actions).
+    @ViewBuilder
+    private func menuItems(shortcuts: Bool) -> some View {
+        if keepsLayout {
+            let item = WindowCardLabel.floatingItem(window)
+            let shortcut = shortcuts ? WindowCardLabel.menuShortcut(model.effectiveShortcutDisplay(for: .toggleFloating)) : nil
+            Button(item.title, action: setFloating).keyboardShortcut(shortcut)
+        } else if canFloat {
+            // The separate AeroSpace app, and Manual with the hidden three-behaviour flag: this one toggles.
+            Button(L.floatOrTileWindow, action: float)
+        }
+        if window.bundleId != nil {
+            Button(L.alwaysOpenOn(window.app, workspace: workspace), action: keepHere)
         }
     }
 
@@ -517,17 +526,6 @@ struct WindowCard: View {
     /// Never a toggle: the label says what the press does.
     private func setFloating() { state.perform(.setWindowFloating(window.id, workspace: workspace, floating: !window.floating)) }
     private func keepHere() { model.ruleForWindow(window, workspace: workspace) }
-
-    private func small(_ title: String, help: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title).font(DS.Font.caption).foregroundStyle(DS.text).lineLimit(1).fixedSize()
-                .padding(.horizontal, 6).frame(height: 20)
-                .background(RoundedRectangle(cornerRadius: 5).fill(DS.raised))
-                .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(DS.input, lineWidth: DS.hairlineWidth))
-        }
-        .buttonStyle(.plain)
-        .help(help)
-    }
 }
 
 /// "Floating" on a card whose window floats in a workspace that keeps its layout. It keeps its full width on the
