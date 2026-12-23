@@ -6,6 +6,8 @@
 
 ### Unreleased
 
+- **A drag helper for Screen Recording too.** When window pictures need Screen Recording, System Settings opens on that list with the same small helper as for Accessibility: click + below the list and drag WorkspaceMenu's icon into the window that opens. Both helpers say to remove an old WorkspaceMenu entry first, because after moving from another copy its switch can look on without working. The Screen Recording helper also offers to restart WorkspaceMenu, in case pictures only show after a restart; windows go back to their workspaces. A helper closes by itself when the permission is on, when System Settings quits, or when you turn pictures off. The Accessibility helper's longer steps no longer touch the edges of its window.
+
 - **The main window speaks of Keep layout only.** With Keep layout on, the workspaces in the main window no longer say Auto-tile: each shows the layout it keeps after a small lock, as in the panel, or "Free placement". A workspace pinned to a display shows a pin instead of the lock it used to share with Keep layout. The box of workspaces that aren't open no longer mentions settings of their own, and a display that isn't connected says in one line that its workspaces go back to it when it is connected. A move-slot key in a workspace that keeps its layout and the diagnostic report no longer name the former behaviours.
 
 ### v2.0.1
@@ -137,6 +139,8 @@ Coming from 1.3.8? 2.0 changes how windows are kept in order: read [what's new i
 ## 简体中文
 
 ### 未发布
+
+- **「录屏」权限也有拖动小帮手。** 窗口画面需要「录屏」权限时，系统设置会打开到那个列表，旁边是和辅助功能一样的小帮手：点列表下方的 +，把 WorkspaceMenu 的图标拖进打开的窗口。两个小帮手都会提醒先删掉旧的 WorkspaceMenu 条目，因为从别的副本换过来后，旧条目的开关可能看着开着却不起作用。「录屏」小帮手还提供重新启动 WorkspaceMenu，以防画面要重启后才出现；窗口会回到原来的工作区。权限打开、系统设置退出或你关掉窗口画面时，小帮手会自己关上。辅助功能小帮手较长的步骤也不再贴着窗口边缘。
 
 - **主窗口只说保持布局。** 保持布局时，主窗口里的工作区不再写「自动平铺」，而是像面板一样在小锁后面写出它保持的布局，或写「自由摆放」。固定到显示器的工作区改用图钉，不再和保持布局共用小锁。未打开的工作区那一栏不再提「自己的设置」，未连接的显示器只用一行说明接上后哪些工作区会回到它上面。保持布局的工作区里按移动槽位的键、以及诊断报告，都不再提原来的三种行为。
 

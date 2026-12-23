@@ -468,7 +468,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
         }.store(in: &observers)
         model.$axTrusted.dropFirst().sink { [weak self] trusted in
             DispatchQueue.main.async {
-                if trusted { PermissionGuide.shared.close() }
+                if trusted { PermissionGuide.shared.close(.accessibility) }
                 self?.syncMouseButtons()
             }
         }.store(in: &observers)
@@ -1311,11 +1311,15 @@ final class MenuController: NSObject, NSApplicationDelegate {
             // Register the app in the privacy pane only after the user asks.
             if model.integrated && !trusted { Permission.request() }
             // From macOS 27.3 this opens System & App Protection Override.
-            openURL("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
-            if !trusted { PermissionGuide.shared.show() }
+            openURL(GuidedPermission.accessibility.pane)
+            if !trusted { PermissionGuide.shared.show(.accessibility) }
         case .allowWindowPictures:
+            // The same guide as for Accessibility. It closes when pictures are allowed or turned off again, and
+            // offers a restart through the normal quit, so windows go back to their workspaces.
             model.pictures.allow {
-                openURL("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
+                openURL(GuidedPermission.screenRecording.pane)
+                PermissionGuide.shared.show(.screenRecording, wanted: { [weak self] in self?.model.pictures.enabled ?? false },
+                                            restart: { [weak self] in self?.model.perform(.relaunch) })
             }
         case .openDisplaysSettings:
             openURL("x-apple.systempreferences:com.apple.Displays-Settings.extension")

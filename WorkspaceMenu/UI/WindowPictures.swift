@@ -72,17 +72,16 @@ final class WindowPictures: ObservableObject {
     var status: Status { !enabled ? .off : access() ? .on : .needsPermission }
     var capturing: Bool { task != nil }
 
-    /// Turns pictures on after the user asked for them. macOS shows its prompt only once, so later this opens the
-    /// privacy pane instead.
+    /// Turns pictures on after the user asked for them. The first time this also asks macOS, which puts WorkspaceMenu
+    /// in the list; every time it opens the privacy pane with the guide, as for Accessibility.
     func allow(openSettings: () -> Void) {
         setEnabled(true)
         guard !access() else { return }
-        if defaults.bool(forKey: Self.askedKey) {
-            openSettings()
-        } else {
+        if !defaults.bool(forKey: Self.askedKey) {
             defaults.set(true, forKey: Self.askedKey)
             request()
         }
+        openSettings()
     }
 
     func setEnabled(_ on: Bool) {

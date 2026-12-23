@@ -39,33 +39,136 @@ enum Permission {
     }()
 }
 
-/// A small panel beside System Settings with WorkspaceMenu's icon. Before macOS 27.3 the user drags it into the
-/// Accessibility list. The 27.3 list takes no drops, so the user drags it into the app picker that + opens.
+/// A permission the guide helps with: where it lives in System Settings, what to do there, and how to tell it is on.
+enum GuidedPermission: Equatable {
+    case accessibility
+    /// Window pictures in the Panel.
+    case screenRecording
+
+    /// The privacy pane. From macOS 27.3 the Accessibility one opens System & App Protection Override.
+    var pane: String {
+        switch self {
+        case .accessibility: return "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+        case .screenRecording: return "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
+        }
+    }
+
+    /// Whether macOS allows it. Never asks the user.
+    @MainActor var allowed: Bool {
+        switch self {
+        case .accessibility: return Permission.trusted
+        case .screenRecording: return CGPreflightScreenCaptureAccess()
+        }
+    }
+
+    /// Screen Recording may only work after WorkspaceMenu starts again; Apple doesn't say when, so the guide offers it.
+    var offersRestart: Bool { self == .screenRecording }
+
+    /// What to do in the pane. Both panes add an app with + below the list, which opens a file picker; before
+    /// macOS 27.3 the Accessibility list also takes a dropped app.
+    static func steps(_ permission: GuidedPermission, protectionOverride: Bool) -> String {
+        switch permission {
+        case .accessibility where protectionOverride:
+            return tr("1. Click + below the list (then Choose App… if a menu opens).\n2. Drag this icon into the window that opens, then click Add.\n3. Choose Override System Protections, confirm each item and enter your password. Tiling has to reach every app's windows.",
+                      "1. 点击列表下方的 +（如弹出菜单，再选「选取App…」）。\n2. 把这个图标拖进打开的窗口，然后点「添加」。\n3. 选择「覆盖系统保护」，逐项确认并输入密码。平铺需要控制所有 App 的窗口。")
+        case .accessibility:
+            return tr("Drag this icon into the Accessibility list, then turn WorkspaceMenu on.",
+                      "把这个图标拖进「辅助功能」列表，然后打开 WorkspaceMenu 的开关。")
+        case .screenRecording:
+            return tr("1. Click + below the list.\n2. Drag this icon into the window that opens, then click Open.\n3. Turn WorkspaceMenu on.",
+                      "1. 点击列表下方的 +。\n2. 把这个图标拖进打开的窗口，然后点「打开」。\n3. 打开 WorkspaceMenu 的开关。")
+        }
+    }
+
+    /// After moving from another copy (a local build, an older release) its entry stays in the list and its switch can
+    /// look on without working for this one.
+    static var oldEntry: String {
+        tr("If WorkspaceMenu is already in the list, select it and click − to remove it first, even when its switch is on.",
+           "如果列表里已经有 WorkspaceMenu，先选中它点 − 删掉，即使它的开关是开着的。")
+    }
+
+    static var restartCaption: String {
+        tr("If pictures still don't show after you turn it on, restart WorkspaceMenu. Windows go back to their workspaces.",
+           "打开后如果还是看不到画面，请重新启动 WorkspaceMenu。窗口会回到原来的工作区。")
+    }
+
+    static var restartButton: String { tr("Restart WorkspaceMenu", "重新启动 WorkspaceMenu") }
+
+    enum Row: Equatable {
+        case text(String, secondary: Bool)
+        case button(String)
+    }
+
+    /// What the guide shows beside the icon: the steps, the line about an old entry and, where it helps, a restart.
+    func rows(protectionOverride: Bool) -> [Row] {
+        var rows: [Row] = [.text(Self.steps(self, protectionOverride: protectionOverride), secondary: false),
+                           .text(Self.oldEntry, secondary: true)]
+        if offersRestart { rows += [.text(Self.restartCaption, secondary: true), .button(Self.restartButton)] }
+        return rows
+    }
+}
+
+/// A small panel beside System Settings with WorkspaceMenu's icon, which the user drags into the list or into the
+/// app picker that + opens. One panel for every permission; it closes by itself when the permission is on, when
+/// System Settings quits, or when the user no longer wants what needs it.
 @MainActor
 final class PermissionGuide {
     static let shared = PermissionGuide()
 
     private var panel: NSPanel?
-    private var label: NSTextField?
+    private(set) var shown: GuidedPermission?
+    private var wanted: () -> Bool = { true }
+    private var restart: (() -> Void)?
+    private var timer: Timer?
+    /// System Settings was seen running since the guide opened, so its quitting closes the guide.
+    private var settingsSeen = false
     /// Increments on every show, so a placement retry for an older show never moves the panel.
     private var generation = 0
 
-    func show() {
+    /// `wanted` false closes the guide (pictures turned off); `restart` backs the restart button where there is one.
+    func show(_ permission: GuidedPermission, wanted: @escaping () -> Bool = { true }, restart: (() -> Void)? = nil) {
         let panel = self.panel ?? make()
         self.panel = panel
-        label?.stringValue = Permission.protectionOverride
-            ? tr("1. Click + below the list (then Choose App… if a menu opens).\n2. Drag this icon into the window that opens, then click Add.\n3. Choose Override System Protections, confirm each item and enter your password. Tiling has to reach every app's windows.",
-                 "1. 点击列表下方的 +（如弹出菜单，再选「选取App…」）。\n2. 把这个图标拖进打开的窗口，然后点「添加」。\n3. 选择「覆盖系统保护」，逐项确认并输入密码。平铺需要控制所有 App 的窗口。")
-            : tr("Drag this icon into the Accessibility list, then turn WorkspaceMenu on.",
-                 "把这个图标拖进「辅助功能」列表，然后打开 WorkspaceMenu 的开关。")
+        shown = permission
+        self.wanted = wanted
+        self.restart = restart
+        settingsSeen = false
+        panel.contentView = Self.content(for: permission, target: self, action: #selector(restartPressed))
         panel.setContentSize(panel.contentView?.fittingSize ?? panel.frame.size)
         generation += 1
         place(panel, generation: generation, attempts: 10)
         panel.orderFrontRegardless()
+        timer?.invalidate()
+        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.check() }
+        }
     }
 
-    func close() {
+    /// Closes the guide, or only when it shows this permission.
+    func close(_ permission: GuidedPermission? = nil) {
+        guard permission == nil || permission == shown else { return }
+        timer?.invalidate()
+        timer = nil
+        shown = nil
         panel?.orderOut(nil)
+    }
+
+    static func shouldClose(allowed: Bool, wanted: Bool, settingsRunning: Bool, settingsSeen: Bool) -> Bool {
+        allowed || !wanted || (settingsSeen && !settingsRunning)
+    }
+
+    private func check() {
+        guard let shown, panel?.isVisible == true else { return close() }
+        let running = !NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.systempreferences").isEmpty
+        settingsSeen = settingsSeen || running
+        if Self.shouldClose(allowed: shown.allowed, wanted: wanted(), settingsRunning: running, settingsSeen: settingsSeen) {
+            close()
+        }
+    }
+
+    @objc private func restartPressed() {
+        close()
+        restart?()
     }
 
     /// Sits under System Settings, or beside it when there is no room below. System Settings opens
@@ -125,25 +228,49 @@ final class PermissionGuide {
         panel.isReleasedWhenClosed = false
         panel.isMovableByWindowBackground = true
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        return panel
+    }
+
+    /// The icon to drag, the steps, the line about an old entry and, where it helps, a restart.
+    static func content(for permission: GuidedPermission, target: AnyObject?, action: Selector?,
+                        protectionOverride: Bool = Permission.protectionOverride) -> NSView {
         let icon = AppIconDragView()
         icon.image = NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath)
         icon.toolTip = tr("Drag into the list in System Settings", "拖进系统设置里的列表")
         icon.setAccessibilityLabel("WorkspaceMenu")
-        let label = NSTextField(wrappingLabelWithString: "")
-        label.font = .systemFont(ofSize: 13)
-        label.preferredMaxLayoutWidth = 320
-        let stack = NSStackView(views: [icon, label])
+        func text(_ string: String, secondary: Bool = false) -> NSTextField {
+            let label = NSTextField(wrappingLabelWithString: string)
+            label.font = .systemFont(ofSize: secondary ? 12 : 13)
+            if secondary { label.textColor = .secondaryLabelColor }
+            label.preferredMaxLayoutWidth = 320
+            label.widthAnchor.constraint(equalToConstant: 320).isActive = true
+            return label
+        }
+        let rows: [NSView] = permission.rows(protectionOverride: protectionOverride).map { row in
+            switch row {
+            case .text(let string, let secondary): return text(string, secondary: secondary)
+            case .button(let title):
+                let button = NSButton(title: title, target: target, action: action)
+                button.bezelStyle = .rounded
+                return button
+            }
+        }
+        let column = NSStackView(views: rows)
+        column.orientation = .vertical
+        column.alignment = .leading
+        column.spacing = DS.Space.s
+        let stack = NSStackView(views: [icon, column])
         stack.spacing = DS.Space.l
         stack.alignment = .centerY
         stack.edgeInsets = NSEdgeInsets(top: 12, left: 16, bottom: 12, right: 16)
         NSLayoutConstraint.activate([
             icon.widthAnchor.constraint(equalToConstant: 64),
             icon.heightAnchor.constraint(equalToConstant: 64),
-            label.widthAnchor.constraint(equalToConstant: 320),
+            // A stack aligned on centre lines doesn't keep its top and bottom insets for views taller than the icon.
+            column.topAnchor.constraint(greaterThanOrEqualTo: stack.topAnchor, constant: 12),
+            column.bottomAnchor.constraint(lessThanOrEqualTo: stack.bottomAnchor, constant: -12),
         ])
-        panel.contentView = stack
-        self.label = label
-        return panel
+        return stack
     }
 }
 
