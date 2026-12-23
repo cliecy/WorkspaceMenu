@@ -499,6 +499,8 @@ do {
         // for this release with the flag off, so they run with it off; the unified tests set it on in their own
         // defaults, which wins over this registration.
         UserDefaults.standard.register(defaults: [UnifiedMode.key: false])
+        // As the app does at launch: some tests below run off the main thread and read the key labels it makes.
+        MainActor.assumeIsolated { KeyboardLabels.refresh() }
         let spaces = try testCLI()
         try testParsing(spaces)
         testCycle(spaces)
@@ -537,6 +539,7 @@ do {
                 try await testFoundation()
                 try await testReviewFixes()
                 try await testUsabilityFixes()
+                try await testConfigReadOffMain()
             } catch {
                 fail("Unexpected test error: \(error)")
             }

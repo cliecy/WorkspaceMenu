@@ -14,7 +14,7 @@ New to WorkspaceMenu? With no existing `aerospace.toml`, a fresh install keeps l
 2. **Keep layout on** tiles the workspace and keeps the layout's shape as windows open, close or move. Try `⌥F` to maximize, `⌥H/J/K/L` to focus by direction and `⌥-` / `⌥=` to resize.
 3. **Keep layout off** leaves windows where you put them. Pick a layout to arrange them once and undo up to 20 steps.
 
-**WorkspaceMenu 2.0.0** runs on macOS 14+ and bundles AeroSpace. No separate installation or config file is required. Start with `⌥1–9`, `⌥Tab` and `⌥F`. One set of shortcuts adapts to each workspace, with your config taking priority. Press `⌘/` in the main window for the interactive **Quick guide** or set up mouse buttons in Settings.
+**WorkspaceMenu 2.0.1** runs on macOS 14+ and bundles AeroSpace. No separate installation or config file is required. Start with `⌥1–9`, `⌥Tab` and `⌥F`. One set of shortcuts adapts to each workspace, with your config taking priority. Press `⌘/` in the main window for the interactive **Quick guide** or set up mouse buttons in Settings.
 
 ## Why WorkspaceMenu?
 
@@ -38,12 +38,12 @@ Homebrew verifies the download. To adopt an identical manual installation, use `
 
 ### From [Releases](https://github.com/cliecy/WorkspaceMenu/releases)
 
-1. Download `WorkspaceMenu-2.0.0-macOS-universal.zip` and its matching `.sha256` file from the same release. Keep both in Downloads. The ZIP supports Apple silicon and Intel.
+1. Download `WorkspaceMenu-2.0.1-macOS-universal.zip` and its matching `.sha256` file from the same release. Keep both in Downloads. The ZIP supports Apple silicon and Intel.
 2. In Terminal, verify the archive before unzipping it. Continue only if you see `OK`.
 
    ```sh
    cd "$HOME/Downloads"
-   shasum -a 256 -c WorkspaceMenu-2.0.0-macOS-universal.zip.sha256
+   shasum -a 256 -c WorkspaceMenu-2.0.1-macOS-universal.zip.sha256
    ```
 
 3. Unzip the archive, drag the entire `WorkspaceMenu.app` into `/Applications` or `~/Applications`, and open it there. The command examples below assume `~/Applications`.
