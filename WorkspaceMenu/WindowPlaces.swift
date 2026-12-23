@@ -10,7 +10,8 @@ import Darwin
 //  - While running, a record of which workspace each window is on (by window number and process) is kept on
 //    disk, written at most every few seconds. A crash leaves the latest one behind.
 //  - At launch, once the engine has taken over, windows that are still stuck off screen are pulled back onto
-//    their display, and windows from the record go back to the workspaces they were on.
+//    their display, and windows from the record go back to the workspaces they were on. Some apps show their
+//    windows only seconds later, so for a while every recorded window that turns up still goes back.
 //
 // While the screen is locked the engine sees no windows, so nothing is recorded and the launch pass waits until the
 // screen is unlocked and the engine has found the windows again.
@@ -144,17 +145,6 @@ enum WindowPlaces {
         return centered(reasonableSize(frame.size, in: bounds), in: bounds)
     }
 
-    /// The windows to move back to the workspaces the record has them on. Only windows the engine shows as
-    /// normal windows, with the same number and the same process (and app, when both are known) as recorded:
-    /// a number that came back for another window is a new window and stays where the engine put it.
-    static func returns(_ record: [UInt64: WindowRecord.Entry], current: [WindowPlacement]) -> [(id: UInt64, workspace: String)] {
-        matching(record, current: current).compactMap { window, entry -> (id: UInt64, workspace: String)? in
-            guard window.state == .normal, !entry.workspace.isEmpty, entry.workspace != window.workspace else { return nil }
-            return (window.id, entry.workspace)
-        }
-        .sorted { $0.id < $1.id }
-    }
-
     /// Current windows that are the recorded window: the same number, the same process, and the same app when
     /// both are known. Window numbers are reused, so a number alone says nothing.
     static func matching(_ record: [UInt64: WindowRecord.Entry], current: [WindowPlacement])
@@ -180,6 +170,9 @@ struct WindowRecord: Codable, Equatable, Sendable {
         var workspace: String
         /// For a parked window, where it was before it was parked.
         var frame: CGRect?
+        /// Floated on purpose, or floating because its workspace doesn't keep a layout. Not set for dialogs, which
+        /// the engine floats by itself. Records written before 2.0 don't have it.
+        var floating: Bool?
     }
 
     var version = Self.currentVersion
@@ -194,14 +187,17 @@ struct WindowRecord: Codable, Equatable, Sendable {
         self.windows = windows
     }
 
-    /// Normal windows that are on a workspace, by number.
-    init(_ placements: [WindowPlacement], boot: TimeInterval, saved: Date, fallback: ScreenArea) {
+    /// Normal windows that are on a workspace, by number. Those in `missing` have yet to go back to where they were,
+    /// so their old entries stay, whether or not the engine shows them somewhere now.
+    init(_ placements: [WindowPlacement], missing: [UInt64: Entry] = [:], boot: TimeInterval, saved: Date, fallback: ScreenArea) {
         let windows = placements.compactMap { window -> Entry? in
             guard window.state == .normal, let workspace = window.workspace, !workspace.isEmpty else { return nil }
             return Entry(id: window.id, pid: window.pid, bundleId: window.bundleId, workspace: workspace,
-                         frame: window.hiddenInCorner ? WindowPlaces.unparkedFrame(window, fallback: fallback) : nil)
+                         frame: window.hiddenInCorner ? WindowPlaces.unparkedFrame(window, fallback: fallback) : nil,
+                         floating: window.floating && window.keepsGeometry ? true : nil)
         }
-        self.init(boot: boot, saved: saved, windows: windows.sorted { $0.id < $1.id })
+        self.init(boot: boot, saved: saved,
+                  windows: (windows.filter { missing[$0.id] == nil } + missing.values).sorted { $0.id < $1.id })
     }
 
     /// The entries, or nothing when the record is from another start of the Mac or another format.
@@ -265,8 +261,8 @@ final class WindowRecorder {
         (try? Data(contentsOf: url)).flatMap(WindowRecord.decode)
     }
 
-    func note(_ placements: [WindowPlacement], fallback: ScreenArea, now: Date = Date()) {
-        let record = WindowRecord(placements, boot: boot, saved: now, fallback: fallback)
+    func note(_ placements: [WindowPlacement], missing: [UInt64: WindowRecord.Entry] = [:], fallback: ScreenArea, now: Date = Date()) {
+        let record = WindowRecord(placements, missing: missing, boot: boot, saved: now, fallback: fallback)
         guard record.windows != (pending?.windows ?? written) else { return }
         pending = record
         guard !scheduled else { return }
@@ -341,6 +337,10 @@ final class WindowPlacesController {
     weak var engine: WindowPlacesEngine?
     /// Runs `move-node-to-workspace` for one window; true when it worked.
     var move: (_ id: UInt64, _ workspace: String) async -> Bool = { _, _ in false }
+    /// Runs `layout floating` for one window; true when it worked.
+    var float: (_ id: UInt64) async -> Bool = { _ in false }
+    /// Whether a workspace keeps its layout, so a window that should float there has to be floated.
+    var keepsLayout: (_ workspace: String) -> Bool = { _ in false }
     var screens: () -> [ScreenArea] = { ScreenGeometry.areas() }
     /// The previous run's windows, kept from launch until the launch pass has run.
     private var previous: [UInt64: WindowRecord.Entry] = [:]
@@ -353,6 +353,22 @@ final class WindowPlacesController {
     /// The launch pass started by `note()` after tiling resumed.
     private(set) var resumed: Task<LaunchResult, Never>?
     private var running = false
+
+    // MARK: Windows that turn up late
+
+    /// How long after the launch pass a recorded window still goes back to its workspace. Time spent locked or
+    /// paused doesn't count.
+    static let lateTimeout: TimeInterval = 60
+    /// Recorded windows that exist but have not gone back yet: the engine doesn't show them, or they couldn't move.
+    private(set) var missing: [UInt64: WindowRecord.Entry] = [:]
+    /// Where the engine put each missing window it has found since. Anywhere else is where the user moved it.
+    private var foundOn: [UInt64: String] = [:]
+    /// Found, but the move failed. Tried again at the next look.
+    private var failed: Set<UInt64> = []
+    /// Watches for the missing windows.
+    private(set) var late: Task<Void, Never>?
+    private var lateTime: TimeInterval = 0
+    private var nextLook: TimeInterval = 1
 
     // MARK: Locked screen
 
@@ -445,7 +461,11 @@ final class WindowPlacesController {
         }
         guard ready, !locked() else { return }
         holding = false
-        guard !launched else { return note() }
+        guard !launched else {
+            foundOn = [:] // The engine found every window anew
+            note()
+            return watchForLate()
+        }
         let result = await engineReady()
         if result != LaunchResult() {
             NSLog("WorkspaceMenu: after the unlock, brought back \(result.rescued) stuck windows, returned \(result.returned) to their workspaces")
@@ -471,7 +491,8 @@ final class WindowPlacesController {
     /// display (where the record says they were, or centred), then moves recorded windows back to their
     /// workspaces. The engine then hides and lays them out by each workspace's mode as usual. While tiling is
     /// paused nothing can move, so the pass waits, keeping the previous record, until tiling resumes. The same
-    /// goes for a locked screen, where the engine sees no windows: the pass runs after the unlock.
+    /// goes for a locked screen, where the engine sees no windows: the pass runs after the unlock. Recorded windows
+    /// the engine hasn't found by then go back when it does (`bringBackLate`).
     @discardableResult
     func engineReady() async -> LaunchResult {
         guard let engine, !launched, !running else { return LaunchResult() }
@@ -490,36 +511,151 @@ final class WindowPlacesController {
         defer {
             // Locked meanwhile: the windows it didn't get to are still to do after the unlock.
             if !isHeld() {
+                noteMissing(engine)
                 previous = [:]
                 launched = true
                 recording = true
                 note()
+                watchForLate()
             }
         }
-        var result = LaunchResult()
-        let screens = screens().map(\.frame)
+        failed = []
         let placements = engine.placements()
-        let visible = Set(placements.filter(\.workspaceVisible).compactMap(\.workspace))
-        // The record's spot is used only for the same window: same number and same process.
-        let same = Dictionary(WindowPlaces.matching(previous, current: placements).map { ($0.entry.id, $0.entry) },
-                              uniquingKeysWith: { first, _ in first })
-        for name in visible.sorted() {
+        let same = WindowPlaces.matching(previous, current: placements)
+        var result = LaunchResult()
+        result.rescued = await rescue(engine, placements, same)
+        for item in same where item.window.state == .normal {
+            switch await bringBack(item.window, item.entry, engine) {
+            case .moved: result.returned += 1
+            case .stays: break
+            case .failed: failed.insert(item.entry.id)
+            }
+        }
+        return result
+    }
+
+    /// Pulls windows that are stuck off screen onto their workspace's display: all of them, or only those in `ids`.
+    /// The record's spot is used only for the same window: same number and same process.
+    private func rescue(_ engine: WindowPlacesEngine, _ placements: [WindowPlacement],
+                        _ same: [(window: WindowPlacement, entry: WindowRecord.Entry)], only ids: Set<UInt64>? = nil) async -> Int {
+        let screens = screens().map(\.frame)
+        let shown = placements.filter { $0.workspaceVisible && ids?.contains($0.id) != false }
+        let recorded = Dictionary(same.map { ($0.entry.id, $0.entry.frame) }, uniquingKeysWith: { first, _ in first })
+        var rescued = 0
+        for name in Set(shown.compactMap(\.workspace)).sorted() {
             guard let space = await engine.workspace(name) else { continue }
             // All floating windows, dialogs and pinned ones included: any of them can be stuck after a crash.
             let windows = await engine.floatingWindows(name)
             var frames: [UInt64: CGRect] = [:]
-            for window in windows where WindowPlaces.isStuck(window.frame, screens: screens) {
-                frames[window.id] = WindowPlaces.rescueFrame(window.frame, recorded: same[window.id]?.frame,
+            for window in windows where ids?.contains(window.id) != false && WindowPlaces.isStuck(window.frame, screens: screens) {
+                frames[window.id] = WindowPlaces.rescueFrame(window.frame, recorded: recorded[window.id] ?? nil,
                                                              bounds: space.bounds, screens: screens)
             }
             guard !frames.isEmpty else { continue }
             let moved = await engine.session(hotkey: false) { (engine.setFrames(frames, workspace: name) > 0, "") }
-            if moved?.ok == true { result.rescued += frames.count }
+            if moved?.ok == true { rescued += frames.count }
         }
-        for item in WindowPlaces.returns(previous, current: engine.placements()) {
-            if await move(item.id, item.workspace) { result.returned += 1 }
+        return rescued
+    }
+
+    private enum Return { case moved, stays, failed }
+
+    /// Moves one window back to its recorded workspace, floating if it was. Focus and the shown workspaces stay.
+    /// `window` is where the engine showed it; if it is somewhere else by now, the user moved it and it stays there.
+    private func bringBack(_ window: WindowPlacement, _ entry: WindowRecord.Entry, _ engine: WindowPlacesEngine) async -> Return {
+        func untouched() -> Bool {
+            engine.placements().contains { $0.id == window.id && $0.pid == window.pid && $0.workspace == window.workspace && $0.state == .normal }
         }
-        return result
+        guard let from = window.workspace, !entry.workspace.isEmpty, untouched() else { return .stays }
+        // Where the workspace doesn't keep a layout, every window floats anyway. An app rule may have floated it already.
+        if entry.floating == true, keepsLayout(entry.workspace), !(window.floating && window.keepsGeometry && keepsLayout(from)) {
+            guard await float(window.id) else { return .failed }
+            // Tiling moved it; put it back before it is hidden with its workspace.
+            if let frame = entry.frame, window.workspaceVisible, untouched() {
+                _ = await engine.session(hotkey: false) { (engine.setFrames([window.id: frame], workspace: from) > 0, "") }
+            }
+            guard untouched() else { return .stays }
+        }
+        guard entry.workspace != from else { return .stays }
+        return await move(window.id, entry.workspace) ? .moved : .failed
+    }
+
+    /// After the launch pass: what is left of the previous record, without windows that are gone.
+    private func noteMissing(_ engine: WindowPlacesEngine) {
+        let owners = windowOwners()
+        let found = WindowPlaces.matching(previous, current: engine.placements()).filter { $0.window.state == .normal }
+        let done = Set(found.map(\.entry.id)).subtracting(failed)
+        missing = previous.filter { owners[$0.key] == $0.value.pid && !$0.value.workspace.isEmpty && !done.contains($0.key) }
+        foundOn = Dictionary(found.filter { failed.contains($0.entry.id) }.compactMap { item in item.window.workspace.map { (item.entry.id, $0) } },
+                             uniquingKeysWith: { first, _ in first })
+    }
+
+    private func watchForLate() {
+        guard late == nil, launched, ready, !missing.isEmpty, let engine else { return }
+        late = Task { @MainActor in
+            await bringBackLate(engine)
+            late = nil
+        }
+    }
+
+    /// Brings missing windows back as the engine finds them, for `lateTimeout` at most. Stops while the screen is
+    /// locked; `waitForWindows` starts it again.
+    private func bringBackLate(_ engine: WindowPlacesEngine) async {
+        while !missing.isEmpty, lateTime < Self.lateTimeout {
+            await pause(Self.step)
+            guard ready, !isHeld() else { return }
+            lateTime += Self.step
+            if lateTime >= nextLook {
+                // An app that didn't answer at first may not say when it does, so make the engine look again, less
+                // and less often. While tiling is paused there is no session, and nothing can move.
+                nextLook *= 2
+                while await engine.session(hotkey: false, { (true, "") }) == nil {
+                    await pause(4)
+                    guard ready, !isHeld() else { return }
+                }
+                guard ready, !isHeld() else { return }
+                let owners = windowOwners()
+                missing = missing.filter { owners[$0.key] == $0.value.pid }
+                failed = []
+            }
+            await bringBackFound(engine)
+            guard ready, !isHeld() else { return }
+        }
+        missing = [:]
+        foundOn = [:]
+        note()
+    }
+
+    private func bringBackFound(_ engine: WindowPlacesEngine) async {
+        forgetMoved(engine)
+        let placements = engine.placements()
+        let found = WindowPlaces.matching(missing, current: placements).filter { $0.window.state == .normal && !failed.contains($0.entry.id) }
+        guard !found.isEmpty else { return }
+        for item in found { foundOn[item.entry.id] = item.window.workspace }
+        var result = LaunchResult()
+        result.rescued = await rescue(engine, placements, found, only: Set(found.map(\.entry.id)))
+        for item in found {
+            guard ready, !isHeld() else { return }
+            switch await bringBack(item.window, item.entry, engine) {
+            case .moved: result.returned += 1
+            case .stays: break
+            case .failed:
+                failed.insert(item.entry.id)
+                continue
+            }
+            missing[item.entry.id] = nil
+        }
+        note()
+        if result != LaunchResult() {
+            NSLog("WorkspaceMenu: windows found late: brought back \(result.rescued) stuck ones, returned \(result.returned) to their workspaces")
+        }
+    }
+
+    /// A missing window that is no longer where the engine put it was moved by the user, who has the last word.
+    private func forgetMoved(_ engine: WindowPlacesEngine) {
+        for item in WindowPlaces.matching(missing, current: engine.placements()) {
+            if let place = foundOn[item.entry.id], item.window.state == .normal, item.window.workspace != place { missing[item.entry.id] = nil }
+        }
     }
 
     /// Notes the current windows; the recorder writes them a few seconds later if they changed.
@@ -538,7 +674,7 @@ final class WindowPlacesController {
             return
         }
         guard recording, let engine else { return }
-        recorder.note(engine.placements(), fallback: fallback)
+        recorder.note(engine.placements(), missing: missing, fallback: fallback)
     }
 
     /// Normal quit: saves the record, then moves parked windows back where they were, within `quitTimeout`. While the
@@ -549,7 +685,10 @@ final class WindowPlacesController {
         let placements = engine.placements()
         if recording {
             // While locked, only what was noted before counts.
-            if !isHeld() { recorder.note(placements, fallback: fallback) }
+            if !isHeld() {
+                forgetMoved(engine)
+                recorder.note(placements, missing: missing, fallback: fallback)
+            }
             recorder.flush()
         }
         recording = false
