@@ -6,7 +6,7 @@
 
 ### Unreleased
 
-- **A drag helper for Screen Recording too.** When window pictures need Screen Recording, System Settings opens on that list with the same small helper as for Accessibility: click + below the list and drag WorkspaceMenu's icon into the window that opens. Both helpers say to remove an old WorkspaceMenu entry first, because after moving from another copy its switch can look on without working. The Screen Recording helper also offers to restart WorkspaceMenu, in case pictures only show after a restart; windows go back to their workspaces. A helper closes by itself when the permission is on, when System Settings quits, or when you turn pictures off. The Accessibility helper's longer steps no longer touch the edges of its window.
+- **A drag helper for Screen Recording too.** When window pictures need Screen Recording, System Settings opens on that list with the same small helper as for Accessibility: turn WorkspaceMenu on, or, if it isn't listed, click + below the list and drag the helper's icon into the window that opens. Both helpers say what to do when the switch was already on but doesn't work, which happens after moving from another copy: remove the old entry with − and add WorkspaceMenu again. The Screen Recording helper also offers to restart WorkspaceMenu, in case pictures only show after a restart; windows go back to their workspaces. A helper closes by itself when the permission is on, when System Settings quits, or when you turn pictures off. The Accessibility helper's longer steps no longer touch the edges of its window.
 
 ### v2.0.2
 
@@ -144,7 +144,7 @@ Coming from 1.3.8? 2.0 changes how windows are kept in order: read [what's new i
 
 ### 未发布
 
-- **「录屏」权限也有拖动小帮手。** 窗口画面需要「录屏」权限时，系统设置会打开到那个列表，旁边是和辅助功能一样的小帮手：点列表下方的 +，把 WorkspaceMenu 的图标拖进打开的窗口。两个小帮手都会提醒先删掉旧的 WorkspaceMenu 条目，因为从别的副本换过来后，旧条目的开关可能看着开着却不起作用。「录屏」小帮手还提供重新启动 WorkspaceMenu，以防画面要重启后才出现；窗口会回到原来的工作区。权限打开、系统设置退出或你关掉窗口画面时，小帮手会自己关上。辅助功能小帮手较长的步骤也不再贴着窗口边缘。
+- **「录屏」权限也有拖动小帮手。** 窗口画面需要「录屏」权限时，系统设置会打开到那个列表，旁边是和辅助功能一样的小帮手：打开 WorkspaceMenu 的开关；列表里没有时，点列表下方的 +，把小帮手的图标拖进打开的窗口。从别的副本换过来后，旧条目的开关可能开着却不起作用，两个小帮手都会说明这时用 − 删掉旧条目再重新添加。「录屏」小帮手还提供重新启动 WorkspaceMenu，以防画面要重启后才出现；窗口会回到原来的工作区。权限打开、系统设置退出或你关掉窗口画面时，小帮手会自己关上。辅助功能小帮手较长的步骤也不再贴着窗口边缘。
 
 ### v2.0.2
 

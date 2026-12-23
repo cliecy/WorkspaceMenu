@@ -26,7 +26,11 @@ func testPermissionGuide() {
                == GuidedPermission.steps(.screenRecording, protectionOverride: true),
                "Screen Recording keeps its pane on macOS 27.3")
     checkGuide(GuidedPermission.steps(.screenRecording, protectionOverride: false).contains("+"), "Add with + below the list")
-    checkGuide(GuidedPermission.oldEntry.contains("−"), "Remove an old entry with −")
+    checkGuide(GuidedPermission.steps(.screenRecording, protectionOverride: false).split(separator: "\n").first?.contains("+") == false,
+               "Turning on the listed entry comes before adding it with +")
+    for permission in [GuidedPermission.accessibility, .screenRecording] {
+        checkGuide(GuidedPermission.oldEntry(permission).contains("−"), "Remove an old entry with − for \(permission)")
+    }
 
     // Both guides: the steps and the old-entry line; Screen Recording adds the restart. (Building the AppKit views
     // here would wait for the main thread, which this test binary leaves to dispatchMain.)
@@ -34,9 +38,9 @@ func testPermissionGuide() {
         let accessibility = GuidedPermission.accessibility.rows(protectionOverride: override)
         let screen = GuidedPermission.screenRecording.rows(protectionOverride: override)
         checkGuide(accessibility == [.text(GuidedPermission.steps(.accessibility, protectionOverride: override), secondary: false),
-                                     .text(GuidedPermission.oldEntry, secondary: true)], "Accessibility rows: \(accessibility)")
+                                     .text(GuidedPermission.oldEntry(.accessibility), secondary: true)], "Accessibility rows: \(accessibility)")
         checkGuide(screen == [.text(GuidedPermission.steps(.screenRecording, protectionOverride: override), secondary: false),
-                              .text(GuidedPermission.oldEntry, secondary: true),
+                              .text(GuidedPermission.oldEntry(.screenRecording), secondary: true),
                               .text(GuidedPermission.restartCaption, secondary: true),
                               .button(GuidedPermission.restartButton)], "Screen Recording rows: \(screen)")
     }

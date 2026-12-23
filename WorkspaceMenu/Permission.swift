@@ -64,7 +64,9 @@ enum GuidedPermission: Equatable {
     /// Screen Recording may only work after WorkspaceMenu starts again; Apple doesn't say when, so the guide offers it.
     var offersRestart: Bool { self == .screenRecording }
 
-    /// What to do in the pane. Both panes add an app with + below the list, which opens a file picker; before
+    /// What to do in the pane. Asking for the permission already puts WorkspaceMenu in the list, switched off, so
+    /// turning it on comes first; from macOS 27.3 the Accessibility request only lists it under Recently Requested,
+    /// so there it has to be added. Both panes add an app with + below the list, which opens a file picker; before
     /// macOS 27.3 the Accessibility list also takes a dropped app.
     static func steps(_ permission: GuidedPermission, protectionOverride: Bool) -> String {
         switch permission {
@@ -72,24 +74,30 @@ enum GuidedPermission: Equatable {
             return tr("1. Click + below the list (then Choose App… if a menu opens).\n2. Drag this icon into the window that opens, then click Add.\n3. Choose Override System Protections, confirm each item and enter your password. Tiling has to reach every app's windows.",
                       "1. 点击列表下方的 +（如弹出菜单，再选「选取App…」）。\n2. 把这个图标拖进打开的窗口，然后点「添加」。\n3. 选择「覆盖系统保护」，逐项确认并输入密码。平铺需要控制所有 App 的窗口。")
         case .accessibility:
-            return tr("Drag this icon into the Accessibility list, then turn WorkspaceMenu on.",
-                      "把这个图标拖进「辅助功能」列表，然后打开 WorkspaceMenu 的开关。")
+            return tr("Turn WorkspaceMenu on in the Accessibility list. If it isn't there, drag this icon into the list and turn it on.",
+                      "在「辅助功能」列表里打开 WorkspaceMenu 的开关。如果列表里没有，把这个图标拖进列表再打开开关。")
         case .screenRecording:
-            return tr("1. Click + below the list.\n2. Drag this icon into the window that opens, then click Open.\n3. Turn WorkspaceMenu on.",
-                      "1. 点击列表下方的 +。\n2. 把这个图标拖进打开的窗口，然后点「打开」。\n3. 打开 WorkspaceMenu 的开关。")
+            return tr("1. If WorkspaceMenu is in the list, turn it on.\n2. If it isn't, click + below the list, drag this icon into the window that opens, click Open and turn it on.",
+                      "1. 如果列表里有 WorkspaceMenu，打开它的开关。\n2. 如果没有，点击列表下方的 +，把这个图标拖进打开的窗口，点「打开」后打开开关。")
         }
     }
 
     /// After moving from another copy (a local build, an older release) its entry stays in the list and its switch can
-    /// look on without working for this one.
-    static var oldEntry: String {
-        tr("If WorkspaceMenu is already in the list, select it and click − to remove it first, even when its switch is on.",
-           "如果列表里已经有 WorkspaceMenu，先选中它点 − 删掉，即使它的开关是开着的。")
+    /// look on without working for this one. Only then does it need removing and adding again.
+    static func oldEntry(_ permission: GuidedPermission) -> String {
+        switch permission {
+        case .accessibility:
+            return tr("If its switch was already on but tiling doesn't work, select WorkspaceMenu, click − to remove it, then add it again.",
+                      "如果开关本来就开着，平铺却不起作用，选中 WorkspaceMenu 点 − 删掉，再重新添加。")
+        case .screenRecording:
+            return tr("If its switch was already on but pictures don't show, select WorkspaceMenu, click − to remove it, then add it again with +.",
+                      "如果开关本来就开着，却看不到画面，选中 WorkspaceMenu 点 − 删掉，再用 + 重新添加。")
+        }
     }
 
     static var restartCaption: String {
-        tr("If pictures still don't show after you turn it on, restart WorkspaceMenu. Windows go back to their workspaces.",
-           "打开后如果还是看不到画面，请重新启动 WorkspaceMenu。窗口会回到原来的工作区。")
+        tr("If pictures don't show right after you turn it on, restart WorkspaceMenu. Windows go back to their workspaces.",
+           "刚打开开关后如果看不到画面，请重新启动 WorkspaceMenu。窗口会回到原来的工作区。")
     }
 
     static var restartButton: String { tr("Restart WorkspaceMenu", "重新启动 WorkspaceMenu") }
@@ -102,7 +110,7 @@ enum GuidedPermission: Equatable {
     /// What the guide shows beside the icon: the steps, the line about an old entry and, where it helps, a restart.
     func rows(protectionOverride: Bool) -> [Row] {
         var rows: [Row] = [.text(Self.steps(self, protectionOverride: protectionOverride), secondary: false),
-                           .text(Self.oldEntry, secondary: true)]
+                           .text(Self.oldEntry(self), secondary: true)]
         if offersRestart { rows += [.text(Self.restartCaption, secondary: true), .button(Self.restartButton)] }
         return rows
     }
