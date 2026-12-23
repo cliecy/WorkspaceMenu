@@ -137,6 +137,7 @@ struct SetupCard: View {
                                 TextLink(tr("Set a shortcut", "设置快捷键")) { model.perform(.showWindow(.shortcuts)) }
                             }
                         }
+                        if model.holdShortcutsWorks { Text(HoldShortcutsText.tip(model.holdModifier)).dsCaption() }
                     } else {
                         Text(tr("You can try switching when a second workspace is available.",
                                 "有第二个工作区后，就可以练习切换。")).dsCaption()

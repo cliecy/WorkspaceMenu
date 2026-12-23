@@ -78,7 +78,23 @@ private func testBindingText(english: Bool) {
     checkPages(BindingText.describe(["move-node-to-workspace 3", "workspace 3"])
                == "Move window to workspace 3, then Go to workspace 3", "Several commands read in order")
     checkPages(BindingText.describe(["focus left"]) == "Focus the window left", "Focus direction")
-    checkPages(BindingText.describe(["layout floating tiling"]) == "Float or tile window", "Float toggle")
+    checkPages(BindingText.describe(["layout floating tiling"]) == "Float / Return to layout"
+               && ShortcutTitles.title(for: ModeAction.toggleFloating.key) == "Float / Return to layout"
+               && ShortcutSheet(bindings: ["alt-t": ["layout floating tiling"]], app: [:], mouse: .off, held: nil, unified: true)
+                   .groups.first?.rows.first?.title == "Float / Return to layout", "Float toggle, one name everywhere")
+    checkPages(BindingText.describe(["window-mode toggle"], unified: true) == "Keep layout on or off", "Config rows use the current name")
+    func guide(_ unified: Bool) -> [GuidePage.CheatsheetSection] {
+        GuidePage.cheatsheetSections(appShortcuts: [:], configBindings: [:], mouseSideButtons: .custom,
+                                     mouseBindings: MouseButtonBindings(back: .shortcut("toggle")), unified: unified)
+    }
+    checkPages(guide(true)[0].items[0].label == "Keep layout on or off"
+               && guide(true)[2].items.first { $0.id == "ws-mouse" }?.keys == ["Back button: Keep layout on or off"]
+               && guide(false)[0].items[0].label == ModeAction.toggleAutomaticOnDemand.title, "The guide names ⌃⌥M as the panel does")
+    let menu = MouseButtonAction.menu(integrated: true, unified: true, current: .passThrough)
+    checkPages(Set(menu.map { $0.title(unified: true) }).count == menu.count, "No two mouse choices share a name")
+    checkPages(MouseButtonAction.menu(integrated: true, unified: true, current: .shortcut("cycle")).contains(.shortcut("cycle"))
+               && MouseButtonAction.menu(integrated: true, unified: false, current: .passThrough) == MouseButtonAction.choices(integrated: true),
+               "A former action stays listed while a button has it")
     checkPages(BindingText.describe(["layout accordion horizontal vertical"]) == "Focus layout",
                "The accordion layout is called Focus")
     checkPages(BindingText.describe(["mode main"]) == "Back to normal keys", "Leaving a key mode")
