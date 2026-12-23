@@ -53,9 +53,9 @@ Keep layout on:
 9. `⌥⇧H/J/K/L` swaps windows between slots without changing the shape.
 10. Drag a window onto another: a slot preview shows while dragging, and the two swap.
 11. Switch away and back: nothing moves. A window closed while the workspace was hidden leaves it already in shape when you return, with no slide.
-12. With Follow screen, rotate a display to portrait, unplug a display or close the lid: the workspace becomes Main on top, and Main and stack again when you go back.
+12. With Main window following the screen, rotate a display to portrait, unplug a display or close the lid: the workspace becomes Main on top, and Main and stack again when you go back. Press ⇆: the line under the layouts says the direction is fixed, and it stays after rotating. Press ⇆ again: it follows the screen. On a portrait display, a workspace upgraded with Main and stack stays side by side and says fixed.
 13. Open 10 windows quickly: the layout settles without jitter and CPU use drops back.
-14. Columns, Rows, Grid, Centered main, Maximize all and a custom layout that can be kept: open and close 4 windows in each; the shape is right every time.
+14. Even split, Columns, Rows, Grid, Centered main, Maximize all and a custom layout that can be kept: open and close 4 windows in each; the shape is right every time.
 15. `join-with`: the workspace switches to Free tiling with a message, and `⌘Z` undoes it.
 
 Keep layout off:
@@ -75,13 +75,13 @@ All workspaces:
 22. After **Keep none**, turn one workspace on with `⌃⌥M`, then **Restore previous**: every workspace, that one included, is back as before **Keep none**; `⌘Z` undoes the restore. **Restore previous** is gone when there is nothing to restore.
 23. `⌃⌥⇧M` turns Keep layout off everywhere while any workspace keeps its layout, and on everywhere otherwise. A shortcut you recorded earlier for all workspaces keeps working, and nothing is bound twice.
 24. **Use this layout** on a workspace with Columns: every workspace uses Columns, also after a relaunch, and a workspace you haven't used yet starts with it.
-25. Delete a custom layout that a workspace uses: the workspace uses Follow screen.
+25. Delete a custom layout that a workspace uses: the workspace uses Main window, following the screen.
 
 Panel and the rest:
 
-26. The panel shows one Keep layout switch and the layout thumbnails. Clicking anything there neither switches workspaces nor moves focus.
+26. The panel shows one Keep layout switch, the five layouts and More on one row, in English and Chinese; More opens in place, and a workspace using Cascade shows it in More's place. With 1, 2, 3 and 5 windows the cards fill the width, and an empty workspace shows one line. Clicking anything there neither switches workspaces nor moves focus.
 27. The strip is unchanged and its width doesn't change with window counts. In the panel overview, chips show a lock only when the workspace keeps its layout.
-28. New install (settings deleted, no `aerospace.toml`): before access is granted, setup says windows will tile and lets you turn Keep layout off; after granting, the current desktop tiles with Follow screen and Stage Manager turns off with a message. A new install with an `aerospace.toml` defaults to Free tiling.
+28. New install (settings deleted, no `aerospace.toml`): before access is granted, setup says windows will tile and lets you turn Keep layout off; after granting, the current desktop tiles with Main window following the screen and Stage Manager turns off with a message. A new install with an `aerospace.toml` defaults to Free tiling.
 29. Stage Manager turns off while any visible workspace keeps its layout and comes back when none does.
 30. **Settings → Health → Copy diagnostic report** has a Keep layout line with counts and no window titles.
 31. Shortcuts bound to `window-mode cycle` or `window-mode automatic` in the config still work.

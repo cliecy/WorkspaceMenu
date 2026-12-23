@@ -40,17 +40,22 @@ A layout gives the same window positions in both states, apart from app minimum 
 
 ## Layouts
 
-One list serves both states, inside AeroSpace's gaps:
+One list serves both states, inside AeroSpace's gaps, and it is the same in the panel, the inspector and **Settings → Layouts**: five layouts and **More**.
 
-**Follow screen** · Columns · Rows · Grid · Main and stack · Main on top · Centered main · Maximize all · Cascade · your custom layouts · **Free tiling**
+**Free tiling** · **Main window** · **Even split** · **Grid** · **Centered main** · **More** (Maximize all · Cascade · your custom layouts)
 
-- **Follow screen** is *Main and stack* on a landscape display and *Main on top* on a portrait one. When such a workspace shows on a display of the other shape (a display unplugged, the lid closed, waking from sleep, or moving the workspace), it changes with it: at once with Keep layout on, at the next arrangement with it off. A layout picked for a workspace is kept on every display.
-- **Free tiling** is stock AeroSpace: the tree splits wherever windows open, and `join-with`, `split` and `default-root-container-layout` behave as configured. It is only offered while Keep layout is on. **Settings → Window behaviour → Free tiling options** sets the shape and direction of new Free tiling workspaces.
+- **Main window** is one large window with the others stacked beside it (*Main and stack*) or below it (*Main on top*). **Even split** gives every window the same size, side by side (*Columns*) or stacked (*Rows*). **Grid** puts windows in rows and columns. **Centered main** puts the main window in the middle and the others on both sides, or above and below.
+- **The direction follows the screen**: side by side on a landscape display, stacked on a portrait one. When such a workspace shows on a display of the other shape (a display unplugged, the lid closed, waking from sleep, or moving the workspace), it turns with it: at once with Keep layout on, at the next arrangement with it off. The line under the layouts says which way the workspace runs and whether it follows the screen.
+- **⇆** (side by side ⇄ stacked, like `⌥\` in the starter config) fixes the other direction, which then stays on every display. **Flipping back to the direction the screen gives follows the screen again**, so there is no separate setting: if the line says *fixed*, flip until it says *follows the screen*. A workspace upgraded from an earlier version keeps exactly what it had: a stored *Main and stack* stays side by side on a portrait display, and counts as a fixed direction until you flip it.
+- Commands that name a direction (`arrange columns`, `arrange main-top`, `layout h_tiles`, `layout vertical` and the like) fix that direction, as before. Toggles (⇆, `arrange flip`, `layout horizontal vertical`) follow the rule above.
+- **More** opens in place under the five, with *Maximize all*, *Cascade*, your custom layouts and **Custom…**, which opens **Settings → Layouts**. When a workspace uses one of them, it shows in More's place, so you see it without opening More.
+- **Free tiling** is stock AeroSpace: the tree splits wherever windows open, and `join-with`, `split` and `default-root-container-layout` behave as configured. It needs Keep layout on, so it is dimmed while Keep layout is off. **Settings → Window behaviour → Free tiling options** sets the shape and direction of new Free tiling workspaces.
 - **Cascade** and custom layouts that can't be cut into tiles can only be arranged once. While Keep layout is on they are dimmed; **Settings → Layouts** marks each custom layout **Can be kept** or **This layout can only be arranged once**.
 - **Main and stack**, **Main on top** and **Centered main** put the focused window in the main slot when arranging once.
 - Dialogs and windows you left out of layouts are never moved.
-- **Next** / **Previous** picks the neighbouring layout and stores it for the workspace (with Keep layout on, only layouts that can be kept).
-- **⇆** (side by side ⇄ stacked, like `⌥\` in the starter config) works in both states: it swaps *Columns* ⇄ *Rows* and *Main and stack* ⇄ *Main on top*, turns *Grid* between more columns and more rows, and moves *Centered main*'s other windows from left and right to above and below. Until you pick a direction, Grid and Centered main follow the screen. *Maximize all*, *Cascade*, custom layouts and Free tiling have no direction.
+- **Next** / **Previous** steps through the list in the panel's order and stores the layout for the workspace (with Keep layout on, only layouts that can be kept). A new layout starts following the screen.
+- ⇆ works in both states. *Maximize all*, *Cascade*, custom layouts and Free tiling have no direction.
+- **Use this layout** for all workspaces copies the direction too: following the screen, or the fixed one.
 
 **Your layouts** live in `~/Library/Application Support/WorkspaceMenu/layouts.json`. On **Settings → Layouts**, **Save current arrangement…** turns the windows of the focused workspace into a layout (WorkspaceMenu's own windows are never included), **New column layout** takes ratios such as `1:2:1`, and layouts can be renamed or deleted with Undo. You can also edit the file; it is reloaded while the page is open:
 
@@ -63,7 +68,7 @@ One list serves both states, inside AeroSpace's gaps:
 }
 ```
 
-`columns` holds 1 to 12 weights. `slots` holds up to 24 rectangles `[x, y, width, height]` as fractions of the workspace, top-left origin. With fewer windows than columns, the leading columns fill the width. Extra windows share the last slot, stacked vertically. Invalid entries are listed on the Layouts page and skipped. While the file has errors, WorkspaceMenu never rewrites it: adding or removing layouts is refused until you fix it. Ids are ASCII; a name that would clash with an `arrange` keyword or a built-in layout gets a `custom-` prefix, and a taken id gets a number. If a layout a workspace uses disappears, the workspace uses Follow screen.
+`columns` holds 1 to 12 weights. `slots` holds up to 24 rectangles `[x, y, width, height]` as fractions of the workspace, top-left origin. With fewer windows than columns, the leading columns fill the width. Extra windows share the last slot, stacked vertically. Invalid entries are listed on the Layouts page and skipped. While the file has errors, WorkspaceMenu never rewrites it: adding or removing layouts is refused until you fix it. Ids are ASCII; a name that would clash with an `arrange` keyword or a built-in layout gets a `custom-` prefix, and a taken id gets a number. If a layout a workspace uses disappears, the workspace uses Main window, following the screen.
 
 ## One workspace, or all of them
 
@@ -102,7 +107,7 @@ The bundled CLI adds two commands. **Restore previous** has no default shortcut;
 | Restore every workspace as before the last change to all | `window-mode restore-previous` |
 | Use a layout in all workspaces | `arrange all:<layout-id>`, for example `arrange all:columns` or `arrange all:free` |
 | Don't arrange / arrange the focused window | `window-mode toggle-floating` |
-| Use a layout: kept with Keep layout on, arranged once with it off | `arrange <layout-id>` |
+| Use a layout: kept with Keep layout on, arranged once with it off | `arrange <layout-id>`: `follow-screen` (Main window) and `even-split` (Even split) follow the screen; `main-left`, `main-top`, `columns` and `rows` fix a direction; `grid`, `centered`, `maximize`, `cascade` and custom ids as before |
 | Next / Previous layout | `arrange next`, `arrange prev` |
 | Flip side by side ⇄ stacked | `arrange flip` |
 | Use the workspace's layout now | `arrange apply` |
@@ -229,19 +234,24 @@ These come from how AeroSpace works and cannot be bypassed reliably:
 
 ### 布局
 
-开关两种状态共用一份布局列表，都在 AeroSpace 间距内排列：
+开关两种状态共用一份布局列表，都在 AeroSpace 间距内排列；面板、检查器和**设置 → 布局**里都是同一份：五种布局加**更多**。
 
-**跟随屏幕**· 等宽分列 · 等高分行 · 网格 · 主窗口与堆叠 · 主窗口在上 · 居中主窗口 · 全部最大化 · 层叠 · 你的自定义布局 · **自由平铺**
+**自由平铺** · **主窗口** · **平分** · **网格** · **居中主窗口** · **更多**（全部最大化 · 层叠 · 你的自定义布局）
 
-- **跟随屏幕**在横屏上是“主窗口与堆叠”，竖屏上是“主窗口在上”。这样的工作区在形状不同的屏幕上显示时（拔掉显示器、合盖、睡眠唤醒或移动工作区），布局跟着变：保持布局开时立即变，关时在下次排列时生效。为工作区单独选择的布局在任何屏幕上都保持不变。
-- **自由平铺**就是原版 AeroSpace：窗口在哪里打开就在哪里分割，`join-with`、`split` 和 `default-root-container-layout` 按配置工作。只有保持布局开时才提供。**设置 → 窗口行为 → 自由平铺选项**设置新的自由平铺工作区的形状和方向。
+- **主窗口**是一个大窗口，其余窗口叠在旁边（主窗口与堆叠）或下面（主窗口在上）。**平分**让每个窗口一样大，左右并排（等宽分列）或上下排列（等高分行）。**网格**把窗口排成行和列。**居中主窗口**把主窗口放在中间，其余窗口在左右两边或上下。
+- **方向跟随屏幕**：横屏左右排，竖屏上下排。这样的工作区在形状不同的屏幕上显示时（拔掉显示器、合盖、睡眠唤醒或移动工作区），方向跟着变：保持布局开时立即变，关时在下次排列时生效。布局下面的一行会写出工作区现在是左右排还是上下排，以及是否跟随屏幕。
+- **⇆**（左右排 ⇄ 上下排，和初始配置的 `⌥\` 一样）会固定成另一个方向，之后在任何屏幕上都不变。**翻回屏幕本来的方向，就重新跟随屏幕**，所以不需要单独的设置：那一行写着“固定”时，翻到它写“跟随屏幕”为止。从旧版本升级的工作区保持原样：存着的“主窗口与堆叠”在竖屏上仍然左右排，算作固定方向，直到你翻转它。
+- 指明方向的命令（`arrange columns`、`arrange main-top`、`layout h_tiles`、`layout vertical` 等）照旧固定那个方向。切换类的操作（⇆、`arrange flip`、`layout horizontal vertical`）遵循上面的规则。
+- **更多**在五种布局下方原地展开，里面是全部最大化、层叠、你的自定义布局和**自定义…**（打开**设置 → 布局**）。工作区用着其中一个时，它会显示在“更多”的位置上，不用展开也能看到。
+- **自由平铺**就是原版 AeroSpace：窗口在哪里打开就在哪里分割，`join-with`、`split` 和 `default-root-container-layout` 按配置工作。它需要打开保持布局，关时显示为灰色。**设置 → 窗口行为 → 自由平铺选项**设置新的自由平铺工作区的形状和方向。
 - **层叠**和不能切分成平铺的自定义布局只能排一次。保持布局开时它们显示为灰色；**设置 → 布局**为每个自定义布局标出**可以保持**或**这个布局只能排一次**。
 - 排一次时，“主窗口与堆叠”“主窗口在上”和“居中主窗口”会把当前窗口放在主位置。
 - 对话框和不参与布局的窗口不会被移动。
-- **下一个** / **上一个**选择相邻布局并为该工作区保存（保持布局开时只在可以保持的布局之间切换）。
-- **⇆**（左右排 ⇄ 上下排，和初始配置的 `⌥\` 一样）在两种状态下都可用：**等宽分列** ↔ **等高分行**、**主窗口与堆叠** ↔ **主窗口在上**，**网格**在横向多列和纵向多行之间切换，**居中主窗口**把其余窗口从左右移到上下。没单独选过方向时，网格和居中主窗口跟着屏幕走。全部最大化、层叠、自定义布局和自由平铺没有方向。
+- **下一个** / **上一个**按面板里的顺序选择相邻布局并为该工作区保存（保持布局开时只在可以保持的布局之间切换）。新选的布局先跟随屏幕。
+- ⇆ 在两种状态下都可用。全部最大化、层叠、自定义布局和自由平铺没有方向。
+- 对所有工作区**都用这个布局**时，方向也一起复制：跟随屏幕，或者同样的固定方向。
 
-**你的布局**保存在 `~/Library/Application Support/WorkspaceMenu/layouts.json`，格式见上文。在**设置 → 布局**中，**保存当前排列…**会把当前工作区的窗口保存为布局（不包括 WorkspaceMenu 自己的窗口），**新建分栏布局**接受 `1:2:1` 这样的比例，布局可以重命名或删除，均可撤销。也可以直接编辑文件，页面打开时会自动重新读取。`columns` 为 1 至 12 个权重，`slots` 为最多 24 个 `[x, y, 宽, 高]` 比例矩形，以左上角为原点。窗口少于列数时，前几列按比例占满宽度，多出的窗口共享最后一个槽位并纵向排列。无效条目会在布局页列出并被跳过。文件有错误时 WorkspaceMenu 不会改写它，在修正之前无法添加或删除布局。布局 id 只含 ASCII 字符；与 `arrange` 关键字或内置布局重名时会加上 `custom-` 前缀，id 已存在时会追加数字。工作区使用的布局被删除后，会改用**跟随屏幕**。
+**你的布局**保存在 `~/Library/Application Support/WorkspaceMenu/layouts.json`，格式见上文。在**设置 → 布局**中，**保存当前排列…**会把当前工作区的窗口保存为布局（不包括 WorkspaceMenu 自己的窗口），**新建分栏布局**接受 `1:2:1` 这样的比例，布局可以重命名或删除，均可撤销。也可以直接编辑文件，页面打开时会自动重新读取。`columns` 为 1 至 12 个权重，`slots` 为最多 24 个 `[x, y, 宽, 高]` 比例矩形，以左上角为原点。窗口少于列数时，前几列按比例占满宽度，多出的窗口共享最后一个槽位并纵向排列。无效条目会在布局页列出并被跳过。文件有错误时 WorkspaceMenu 不会改写它，在修正之前无法添加或删除布局。布局 id 只含 ASCII 字符；与 `arrange` 关键字或内置布局重名时会加上 `custom-` 前缀，id 已存在时会追加数字。工作区使用的布局被删除后，会改用跟随屏幕的**主窗口**。
 
 ### 单个工作区，或所有工作区
 
@@ -270,7 +280,7 @@ These come from how AeroSpace works and cannot be bypassed reliably:
 
 全新安装时鼠标侧键切换**默认关闭**，升级保留原设置。在**设置 → 快捷键 → 鼠标按键**选择**切换工作区**，后退和前进键就能切换工作区。选**仅前进键**可保留浏览器的后退功能。想逐个设置时，用**侧后键**、**侧前键**和**中键**三个菜单（或选**自定义**）：每个键可以切到指针所在屏幕的上一个或下一个工作区、打开面板、开关保持布局或执行任意布局操作，或保持原功能。即使使用独立 AeroSpace，也要为 WorkspaceMenu 授予辅助功能权限。无需 Karabiner 或辅助脚本。侧键只循环切换指针所在屏幕上有桌面窗口的数字工作区。这样的工作区不足两个、暂停、离线或按住 `⌘` 时，侧键交给原应用处理。
 
-内置命令行工具新增 `window-mode` 和 `arrange` 两条命令，用法见上文英文表格，也可以写进你自己的配置，例如 `alt-shift-m = 'window-mode keep-layout'`：`window-mode keep-layout` 开关保持布局，`keep-layout-on` / `keep-layout-off` 打开或关闭，`toggle-floating` 不排列/排列当前窗口；`arrange <布局 id>` 使用该布局（保持布局开时一直保持，关时排一次），`next` / `prev` 下一个 / 上一个布局，`flip` 翻转方向，`apply` 立即使用工作区的布局，`undo` 撤销上次排列，`free` 自由平铺，`promote` 设为主窗口。作用于所有工作区的有：`window-mode keep-layout-all` / `keep-layout-none` 在所有工作区打开 / 关闭保持布局，`keep-layout-all-toggle` 在两者之间切换，`restore-previous` 恢复上次修改全部之前的状态，`arrange all:<布局 id>`（例如 `arrange all:columns` 或 `arrange all:free`）让所有工作区使用该布局。**恢复之前**没有默认快捷键，可以在**设置 → 快捷键**中录制，或绑定这条命令。
+内置命令行工具新增 `window-mode` 和 `arrange` 两条命令，用法见上文英文表格，也可以写进你自己的配置，例如 `alt-shift-m = 'window-mode keep-layout'`：`window-mode keep-layout` 开关保持布局，`keep-layout-on` / `keep-layout-off` 打开或关闭，`toggle-floating` 不排列/排列当前窗口；`arrange <布局 id>` 使用该布局（保持布局开时一直保持，关时排一次；`follow-screen`（主窗口）和 `even-split`（平分）跟随屏幕，`main-left`、`main-top`、`columns`、`rows` 固定方向），`next` / `prev` 下一个 / 上一个布局，`flip` 翻转方向，`apply` 立即使用工作区的布局，`undo` 撤销上次排列，`free` 自由平铺，`promote` 设为主窗口。作用于所有工作区的有：`window-mode keep-layout-all` / `keep-layout-none` 在所有工作区打开 / 关闭保持布局，`keep-layout-all-toggle` 在两者之间切换，`restore-previous` 恢复上次修改全部之前的状态，`arrange all:<布局 id>`（例如 `arrange all:columns` 或 `arrange all:free`）让所有工作区使用该布局。**恢复之前**没有默认快捷键，可以在**设置 → 快捷键**中录制，或绑定这条命令。
 
 旧命令仍然可用：`window-mode automatic` 打开保持布局，`window-mode on-demand` 和 `window-mode native` 关闭，`window-mode toggle` 和 `window-mode cycle` 切换。两条命令默认作用于当前工作区，也可用 `--workspace <名称>` 指定；作用于所有工作区的命令作用于每个工作区。只有 WorkspaceMenu 使用内置引擎时可用，原版 AeroSpace 不识别。结果显示在简短提示中；每次更改保持布局或布局都可**撤销**（⌘Z），准确恢复之前保存的内容。
 

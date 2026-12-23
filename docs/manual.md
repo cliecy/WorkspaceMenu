@@ -86,8 +86,8 @@ The whole strip dims while tiling is paused or still connecting.
 
 **⇆** works on the focused workspace, like `⌥\`, with Keep layout on or off:
 
-- Swaps *Columns* ⇄ *Rows* and *Main and stack* ⇄ *Main on top* and saves the layout for that workspace. With Keep layout on the workspace keeps the new shape; with it off the windows are arranged once.
-- *Grid* switches between more columns than rows, filled row by row, and more rows than columns, filled column by column (5 windows: 3 columns × 2 rows ⇄ 2 columns × 3 rows; with a square grid such as 4 windows only the filling order changes). *Centered main* switches between the other windows on the left and right and above and below, which suits portrait displays. Both keep their layout and save the direction for that workspace; their thumbnails show the current direction. Until you pick a direction they follow the screen, like Follow screen: side by side on landscape, stacked on portrait. Switching between Grid and Centered main keeps the workspace's direction.
+- Swaps *Columns* ⇄ *Rows* (Even split) and *Main and stack* ⇄ *Main on top* (Main window) and saves the layout for that workspace. With Keep layout on the workspace keeps the new shape; with it off the windows are arranged once.
+- *Grid* switches between more columns than rows, filled row by row, and more rows than columns, filled column by column (5 windows: 3 columns × 2 rows ⇄ 2 columns × 3 rows; with a square grid such as 4 windows only the filling order changes). *Centered main* switches between the other windows on the left and right and above and below, which suits portrait displays. Both keep their layout and save the direction for that workspace; their thumbnails show the current direction. - Every layout with a direction follows the screen until you flip it: side by side on landscape, stacked on portrait. A flip fixes the other direction; flipping back to the direction the screen gives follows the screen again. The line under the layouts says which it is. Commands that name a direction (`arrange columns`, `layout h_tiles`, …) keep it fixed, as before. Switching between layouts that are fixed keeps the workspace's direction.
 - Layouts with no direction (*Maximize all*, *Cascade*, custom layouts, Free tiling) show the button dimmed, and `⌥\` does nothing there.
 - **Separate AeroSpace app:** runs `layout horizontal vertical` on the focused window's container.
 - From the CLI: `aerospace arrange flip`.
@@ -202,6 +202,8 @@ Release over the highlighted slot on the display where you started dragging. Mov
 
 | Layout | ID | How slots are arranged |
 | --- | --- | --- |
+| **Main window** (follows the screen) | `follow-screen` | *Main and stack* on landscape, *Main on top* on portrait |
+| **Even split** (follows the screen) | `even-split` | *Columns* on landscape, *Rows* on portrait |
 | **Columns** | `columns` | Equal-width vertical columns side by side |
 | **Rows** | `rows` | Equal-height horizontal bands stacked top to bottom |
 | **Grid** | `grid` | Balanced 2D grid (`2×1`, `2×2`, `3×2`, …); **⇆** makes it taller than wide (`2×3`, filled column by column) |
@@ -212,7 +214,7 @@ Release over the highlighted slot on the display where you started dragging. Mov
 | **Cascade** | `cascade` | 70%×70% windows stepped diagonally by `32 pt`; can only be arranged once |
 | **Free tiling** | `free` | Stock AeroSpace tree that splits wherever windows open; only with Keep layout on |
 
-**Follow screen** uses *Main and stack* on landscape displays and *Main on top* on portrait displays, and follows a workspace when it moves to a display of the other shape. New installs start every workspace with it.
+The panel and Settings show five layouts: **Free tiling**, **Main window** (*Main and stack* / *Main on top*), **Even split** (*Columns* / *Rows*), **Grid** and **Centered main**, plus **More** (*Maximize all*, *Cascade*, custom layouts), which opens in place; a workspace that uses one of those shows it in More's place. The ids above all keep working in commands and settings. New installs start every workspace with Main window following the screen.
 
 Every layout except *Cascade* can be kept. Custom layouts can be kept when their slots can be cut into tiles; **Settings → Layouts** marks each one **Can be kept** or **This layout can only be arranged once**, and the ones that can't are dimmed while Keep layout is on. A layout puts windows in the same places whether it is kept or arranged once, apart from app minimum sizes.
 
