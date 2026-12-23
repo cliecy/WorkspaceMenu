@@ -84,12 +84,15 @@ enum MouseButton: String, CaseIterable, Codable, Sendable {
     }
 }
 
-/// What one mouse button does. Stored as a string: `pass`, `previous`, `next`, or `key:<shortcut action>`
+/// What one mouse button does. Stored as a string: `pass`, `previous`, `next`, `hold-shortcuts` (versions before 2.0
+/// don't know it and keep the normal click), or `key:<shortcut action>`
 /// where the action is any key the keyboard shortcuts use (`panel`, a window behaviour or layout action).
 enum MouseButtonAction: Hashable, Sendable {
     case passThrough
     case previousWorkspace
     case nextWorkspace
+    /// Shows the shortcuts while the button is down.
+    case holdShortcuts
     case shortcut(String)
 
     init?(rawValue: String) {
@@ -97,6 +100,7 @@ enum MouseButtonAction: Hashable, Sendable {
         case "pass": self = .passThrough
         case "previous": self = .previousWorkspace
         case "next": self = .nextWorkspace
+        case "hold-shortcuts": self = .holdShortcuts
         default:
             guard rawValue.hasPrefix("key:"), rawValue.count > 4 else { return nil }
             self = .shortcut(String(rawValue.dropFirst(4)))
@@ -108,22 +112,26 @@ enum MouseButtonAction: Hashable, Sendable {
         case .passThrough: return "pass"
         case .previousWorkspace: return "previous"
         case .nextWorkspace: return "next"
+        case .holdShortcuts: return "hold-shortcuts"
         case .shortcut(let key): return "key:\(key)"
         }
     }
 
-    var title: String {
+    var title: String { title(unified: false) }
+
+    func title(unified: Bool) -> String {
         switch self {
         case .passThrough: return tr("Normal click", "保持原功能")
         case .previousWorkspace: return tr("Previous workspace", "上一个工作区")
         case .nextWorkspace: return tr("Next workspace", "下一个工作区")
-        case .shortcut(let key): return ShortcutTitles.title(for: key)
+        case .holdShortcuts: return tr("Show shortcuts while held", "按住显示快捷键")
+        case .shortcut(let key): return ShortcutTitles.title(for: key, unified: unified)
         }
     }
 
     /// The actions offered for a button, in menu order. Window behaviour and layout actions need built-in tiling.
     static func choices(integrated: Bool) -> [MouseButtonAction] {
-        let base: [MouseButtonAction] = [.passThrough, .previousWorkspace, .nextWorkspace, .shortcut("panel")]
+        let base: [MouseButtonAction] = [.passThrough, .previousWorkspace, .nextWorkspace, .shortcut("panel"), .holdShortcuts]
         guard integrated else { return base }
         return base + ModeAction.bindable.map { .shortcut($0.key) }
     }
@@ -260,6 +268,8 @@ final class MouseButtonsController {
     var onSelect: @MainActor (SwitchTarget) -> Void = { _ in }
     /// Runs a shortcut action key, the same keys the keyboard shortcuts use.
     var onShortcut: @MainActor (String) -> Void = { _ in }
+    /// A button set to show the shortcuts went down, or up (nil).
+    var onHold: @MainActor (MouseButton?) -> Void = { _ in }
     var onStateChange: @MainActor () -> Void = {}
 
     private(set) var bindings: MouseButtonBindings = .workspaces
@@ -269,6 +279,7 @@ final class MouseButtonsController {
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
     private var suppressedButtons: Set<Int64> = []
+    private var holding: MouseButton?
 
     /// Keeps the tap aligned with the user's buttons, Accessibility permission, and live engine state.
     func sync(bindings: MouseButtonBindings, canIntercept: Bool, axTrusted: Bool = Permission.trusted) {
@@ -297,6 +308,7 @@ final class MouseButtonsController {
             self.tap = nil
         }
         suppressedButtons.removeAll()
+        endHold()
         isRunning = false
         if wasRunning { onStateChange() }
     }
@@ -339,10 +351,17 @@ final class MouseButtonsController {
         onStateChange()
     }
 
+    private func endHold() {
+        guard holding != nil else { return }
+        holding = nil
+        DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.onHold(nil) } }
+    }
+
     func handle(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
             suppressedButtons.removeAll()
+            endHold()
             return Unmanaged.passUnretained(event)
         }
 
@@ -359,6 +378,10 @@ final class MouseButtonsController {
                 run = resolveTarget(direction, event.location).map { target in { [weak self] in self?.onSelect(target) } }
             case .shortcut(let key)?:
                 run = { [weak self] in self?.onShortcut(key) }
+            case .holdShortcuts?:
+                let pressed = MouseButton(number: button)
+                holding = pressed
+                run = { [weak self] in self?.onHold(pressed) }
             case .passThrough?, nil:
                 run = nil
             }
@@ -370,6 +393,7 @@ final class MouseButtonsController {
         case .otherMouseDragged:
             return suppressedButtons.contains(button) ? nil : Unmanaged.passUnretained(event)
         case .otherMouseUp:
+            if holding?.number == button { endHold() }
             if suppressedButtons.remove(button) != nil { return nil }
             return Unmanaged.passUnretained(event)
         default:

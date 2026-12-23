@@ -44,7 +44,7 @@ struct ShortcutsPage: View, SettingsPageInfo {
     static var searchKeywords: [String] {
         ["fullscreen", "全屏", "shortcut", "hotkey", "key", "keyboard", "binding", "record",
          "mouse", "side button", "middle button", "中键", "侧键", "快捷键", "按键", "键盘", "绑定", "录制", "鼠标",
-         "侧键", "workspace", "工作区"]
+         "侧键", "workspace", "工作区", "hold", "modifier", "forgot", "按住", "修饰键", "忘记"]
     }
 
     static let coreActions: [ModeAction] = [
@@ -81,6 +81,7 @@ struct ShortcutsPage: View, SettingsPageInfo {
                 .onAppear { scroll(proxy) }
                 .onChange(of: model.recordingKey) { _, _ in scroll(proxy) }
             conflictBanner
+            holdCard
             workspacesCard
             if model.integrated {
                 quickArrangeCard
@@ -184,6 +185,50 @@ struct ShortcutsPage: View, SettingsPageInfo {
         .id(action.key)
     }
 
+    // MARK: Hold to see shortcuts
+
+    private var holdCard: some View {
+        let flags = model.shortcutFlags
+        let most = HoldModifier.mostUsed(flags)
+        var modifiers: [HoldModifier] = [.option, .control, .command]
+        for other in [most, model.holdModifier].compactMap({ $0 }) where !modifiers.contains(other) { modifiers.append(other) }
+        return DSCard(header: tr("See your shortcuts anywhere", "随时查看快捷键"), badge: .app) {
+            VStack(alignment: .leading, spacing: DS.Space.s) {
+                DSToggleRow(title: HoldShortcutsText.title,
+                            caption: tr("Hold \(model.holdModifier.symbols) in any app and a panel lists what it can do. Let go or press a key and it is gone. Add ⇧, ⌃ or ⌘ to see those.",
+                                        "在任何应用里按住 \(model.holdModifier.symbols)，就会显示它能做什么；松开或按下其他键就消失。再按住 ⇧、⌃ 或 ⌘，可以看对应的组合。"),
+                            isOn: Binding(get: { model.holdShortcuts }, set: { model.setHoldShortcuts($0) }))
+                if model.holdShortcuts {
+                    DSPickerRow(title: HoldShortcutsText.modifier) {
+                        DSSegmented(selection: Binding(get: { model.holdModifier }, set: { model.setHoldModifier($0) }),
+                                    options: modifiers.map { ($0, $0.title, "") })
+                            .frame(width: CGFloat(modifiers.count) * 96)
+                    }
+                    if let most, most != .option, most != model.holdModifier {
+                        HStack(spacing: DS.Space.m) {
+                            Text(tr("Most of your shortcuts use \(most.symbols).", "你的快捷键大多用 \(most.symbols)。")).dsCaption()
+                            TextLink(tr("Hold \(most.symbols) instead", "改为按住 \(most.symbols)")) { model.setHoldModifier(most) }
+                        }
+                    } else if !flags.contains(where: { $0.isSuperset(of: model.holdModifier.flags) }) {
+                        Text(tr("No shortcut uses \(model.holdModifier.symbols), so nothing shows.",
+                                "没有快捷键用到 \(model.holdModifier.symbols)，按住时不会显示。")).dsCaption()
+                    }
+                    DSPickerRow(title: HoldShortcutsText.delay) {
+                        DSSegmented(selection: Binding(get: { model.holdDelay }, set: { model.setHoldDelay($0) }),
+                                    options: HoldDelay.allCases.map { ($0, $0.title, "") })
+                            .frame(width: 240)
+                    }
+                    if !model.axTrusted {
+                        DSBanner(status: .warn,
+                                 title: tr("Allow \(L.permission) so WorkspaceMenu can notice the held key.",
+                                           "请先授予\(L.permission)权限，WorkspaceMenu 才能知道你按住了按键。"),
+                                 primary: (L.openAccessibilitySettings, { model.perform(.openAccessibilitySettings) }))
+                    }
+                }
+            }
+        }
+    }
+
     // MARK: Mouse buttons
 
     private var mouseSideButtonsCard: some View {
@@ -227,7 +272,7 @@ struct ShortcutsPage: View, SettingsPageInfo {
             Spacer(minLength: DS.Space.m)
             Menu {
                 ForEach(choices, id: \.self) { action in
-                    if action == .shortcut("panel") || (action == choices.dropFirst(4).first) { Divider() }
+                    if action == .shortcut("panel") || (action == choices.dropFirst(5).first) { Divider() }
                     Button {
                         model.setMouseButton(button, action)
                     } label: {
@@ -256,7 +301,7 @@ struct ShortcutsPage: View, SettingsPageInfo {
         let conflicts = model.hotkeys.conflicts
         let failed = model.hotkeys.failed.subtracting(conflicts)
         if !conflicts.isEmpty || !failed.isEmpty {
-            let names = (conflicts.union(failed)).sorted().map(ShortcutTitles.title(for:)).joined(separator: tr(", ", "、"))
+            let names = (conflicts.union(failed)).sorted().map { ShortcutTitles.title(for: $0) }.joined(separator: tr(", ", "、"))
             let title = !conflicts.isEmpty
                 ? tr("Some WorkspaceMenu shortcuts are already used in your config file.",
                      "部分 WorkspaceMenu 快捷键已被你的配置文件占用。")
@@ -548,20 +593,46 @@ enum BindingText {
         commands.map(describe(command:)).joined(separator: tr(", then ", "，然后"))
     }
 
+    static let directions = ["left", "down", "up", "right"]
+
+    /// "Focus the window left", or for several directions "Focus the window left, down, up, right".
+    static func directional(_ verb: String, _ words: [String]) -> String? {
+        let names = ["left": tr("left", "左"), "right": tr("right", "右"), "up": tr("up", "上"), "down": tr("down", "下")]
+        let way = words.compactMap { names[$0] }.joined(separator: tr(", ", "、"))
+        switch verb {
+        case "focus": return tr("Focus the window \(way)", "聚焦\(way)侧窗口")
+        case "move": return tr("Move window \(way)", "向\(way)移动窗口")
+        case "swap": return tr("Swap with the window \(way)", "与\(way)侧窗口交换")
+        case "join-with": return tr("Join with the window \(way)", "与\(way)侧窗口合并")
+        default: return nil
+        }
+    }
+
+    /// "Open Safari" for `exec-and-forget open -a Safari`, otherwise the command that runs.
+    private static func launch(_ command: String) -> String {
+        let words = tokens(command)
+        if words.count > 2, words[1] == "open" {
+            if let flag = words.firstIndex(where: { $0.hasPrefix("-") && !$0.hasPrefix("--") && $0.hasSuffix("a") }), flag + 1 < words.count {
+                return tr("Open \(appName(words[flag + 1]))", "打开 \(appName(words[flag + 1]))")
+            }
+            if words.count == 3, !words[2].hasPrefix("-") { return tr("Open \(appName(words[2]))", "打开 \(appName(words[2]))") }
+        }
+        let line = words.dropFirst().joined(separator: " ")
+        return line.isEmpty ? tr("Run a command", "运行命令") : tr("Run \(line)", "运行 \(line)")
+    }
+
+    private static func appName(_ path: String) -> String {
+        let last = path.split(separator: "/").last.map(String.init) ?? path
+        return last.hasSuffix(".app") ? String(last.dropLast(4)) : last
+    }
+
     static func describe(command: String) -> String {
         let words = tokens(command)
         guard let verb = words.first else { return command }
         let rest = Array(words.dropFirst())
         let argument = rest.first { !$0.hasPrefix("-") }
-        func direction(_ word: String?) -> String? {
-            switch word {
-            case "left": return tr("left", "左")
-            case "right": return tr("right", "右")
-            case "up": return tr("up", "上")
-            case "down": return tr("down", "下")
-            default: return nil
-            }
-        }
+        // The direction is not always the first word: focus --boundaries all-monitors-outer-frame left.
+        if let word = rest.first(where: directions.contains), let title = directional(verb, [word]) { return title }
         switch verb {
         case "workspace":
             if rest.contains("next") { return tr("Next workspace", "下一个工作区") }
@@ -573,12 +644,6 @@ enum BindingText {
             if let argument { return tr("Move window to workspace \(argument)", "把窗口移到工作区 \(argument)") }
         case "workspace-back-and-forth":
             return tr("Back to the last workspace", "返回上一个工作区")
-        case "focus":
-            if let way = direction(argument) { return tr("Focus the window \(way)", "聚焦\(way)侧窗口") }
-        case "move":
-            if let way = direction(argument) { return tr("Move window \(way)", "向\(way)移动窗口") }
-        case "join-with":
-            if let way = direction(argument) { return tr("Join with the window \(way)", "与\(way)侧窗口合并") }
         case "resize":
             return tr("Resize window", "调整窗口大小")
         case "balance-sizes":
@@ -611,7 +676,7 @@ enum BindingText {
         case "summon-workspace":
             if let argument { return tr("Bring workspace \(argument) here", "把工作区 \(argument) 移到这里") }
         case "exec-and-forget":
-            return tr("Run a command", "运行命令")
+            return launch(command)
         case "window-mode", "arrange":
             if let argument, let action = ModeAction.parse(command: verb, action: argument) { return action.title }
         default:

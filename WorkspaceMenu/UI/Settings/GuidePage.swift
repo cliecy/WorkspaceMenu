@@ -502,6 +502,9 @@ struct GuidePage: View, SettingsPageInfo {
             DSButton(tr("View all shortcuts", "查看全部快捷键"), kind: .plain) { model.perform(.showWindow(.shortcuts)) }
         } content: {
             VStack(alignment: .leading, spacing: DS.Space.m) {
+                if model.holdShortcutsWorks {
+                    Text(HoldShortcutsText.tip(model.holdModifier)).dsBody().fixedSize(horizontal: false, vertical: true)
+                }
                 ForEach(Array(sections.enumerated()), id: \.element.id) { index, section in
                     if index > 0 { DSDivider() }
                     VStack(alignment: .leading, spacing: DS.Space.xs) {

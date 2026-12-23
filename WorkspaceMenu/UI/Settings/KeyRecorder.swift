@@ -183,13 +183,13 @@ struct KeyRecorder: View {
 
 /// The names of the actions shortcuts can run, as the Shortcuts page and its questions show them.
 enum ShortcutTitles {
-    static func title(for key: String) -> String {
+    static func title(for key: String, unified: Bool = false) -> String {
         if key == "panel" { return tr("Open the panel", "打开面板") }
         if key.hasPrefix("workspace.go.") { return L.goToWorkspace(String(key.dropFirst("workspace.go.".count))) }
         if key.hasPrefix("workspace.move.") {
             let name = String(key.dropFirst("workspace.move.".count))
             return tr("Move window to workspace \(name)", "把窗口移到工作区 \(name)")
         }
-        return ModeAction.bindable.first { $0.key == key }?.title ?? key
+        return ModeAction.bindable.first { $0.key == key }?.title(unified: unified) ?? key
     }
 }

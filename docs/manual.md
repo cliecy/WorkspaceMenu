@@ -48,7 +48,7 @@ WorkspaceMenu combines an embedded AeroSpace tiling engine, a native macOS menu 
 | Automatic Stage Manager cooperation | Yes | No |
 | Collect native fullscreen windows on a desktop | Yes | No |
 | GitHub update checks | Yes | Yes |
-| Accessibility permission for WorkspaceMenu | Required | Required only for built-in mouse buttons |
+| Accessibility permission for WorkspaceMenu | Required | Required only for built-in mouse buttons and for showing shortcuts while holding `⌥` |
 
 Switch engines anytime under **Settings → General → Tiling engine** and click **Relaunch now**.
 
@@ -320,9 +320,15 @@ The starter template already binds `⌥1–9`. **Fill ⌥1–⌥9** is disabled 
 
 Click **Restore defaults** on **Settings → Shortcuts** anytime to fill only the un-covered actions without duplicating your `aerospace.toml` bindings.
 
+### See your shortcuts while holding ⌥
+
+Hold `⌥` for half a second in any app and a panel lists what your shortcuts with it do, from your `aerospace.toml` and from WorkspaceMenu, with your mouse buttons. Add `⇧`, `⌃` or `⌘` to see those combinations. Let go and it is gone; pressing a key, clicking or scrolling hides it too, and the shortcut runs as always. **Settings → Shortcuts → See your shortcuts anywhere** turns it off, changes the modifier or sets a shorter or longer wait.
+
+In another key mode of your config, such as `service`, the panel lists that mode's keys. It only shows: it never takes focus, and clicks go through it. With the separate AeroSpace app it needs Accessibility for WorkspaceMenu, like the mouse buttons. To see every shortcut at once, set a mouse button to **Show shortcuts while held**; versions before 2.0 don't know that choice and keep the button's normal click.
+
 ### Built-in mouse buttons (zero external tools)
 
-Mouse switching is **off on a new install**. Upgrades keep your setting. Under **Settings → Shortcuts → Mouse buttons**, choose **Switch workspaces** for Back and Forward or **Forward only** to keep Back in your browser. To pick each button yourself, use the **Back button**, **Forward button** and **Middle button** menus (or choose **Custom**): each runs Previous or Next workspace, opens the panel, runs Keep layout or any layout action, or keeps its normal click. Grant Accessibility to WorkspaceMenu, even with a separate AeroSpace app. No Karabiner or helper script is required.
+Mouse switching is **off on a new install**. Upgrades keep your setting. Under **Settings → Shortcuts → Mouse buttons**, choose **Switch workspaces** for Back and Forward or **Forward only** to keep Back in your browser. To pick each button yourself, use the **Back button**, **Forward button** and **Middle button** menus (or choose **Custom**): each runs Previous or Next workspace, opens the panel, shows your shortcuts while held, runs Keep layout or any layout action, or keeps its normal click. Grant Accessibility to WorkspaceMenu, even with a separate AeroSpace app. No Karabiner or helper script is required.
 
 Side buttons cycle only occupied numbered desktop workspaces on the pointer’s display, including after upgrading. With fewer than two such workspaces, while paused or offline, or while holding `⌘`, clicks pass through to the app. The middle button keeps its normal click unless you give it an action.
 
