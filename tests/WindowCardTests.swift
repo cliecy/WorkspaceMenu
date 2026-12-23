@@ -39,7 +39,7 @@ private func checkRows(_ layout: Layout, count: Int, width: CGFloat, shapes: [CG
     for row in layout.rows {
         let used = row.cards.reduce(0) { $0 + $1.width } + Layout.gap * CGFloat(row.cards.count - 1)
         checkCards(used <= width + 0.5, "Cards fit \(width): \(row)")
-        if shapes != nil { checkCards(used >= min(width, count == 1 ? Layout.maxSingle : width) - 0.5, "Cards fill the row: \(used) of \(width)") }
+        checkCards(used >= width - 0.5, "Cards fill the row: \(used) of \(width)")
         for card in row.cards {
             checkCards(card.width >= Layout.minCard, "A card is easy to grab and holds its buttons: \(card)")
             checkCards(card.stage.width <= card.width && card.stage.height <= row.height, "The picture stays in its card: \(card)")
@@ -66,7 +66,7 @@ private func testCardLayout() {
     let narrow: CGFloat = 436, wide: CGFloat = 696
     checkCards(Layout.options(count: 0, width: narrow).isEmpty, "No windows, no cards")
     let columns = { (count: Int, width: CGFloat) in Layout.options(count: count, width: width)[0].rows[0].cards.count }
-    checkCards((1...7).map { columns($0, narrow) } == [1, 2, 2, 2, 2, 2, 2], "Two equal cards per row at 460 pt")
+    checkCards((1...7).map { columns($0, narrow) } == [1, 2, 3, 2, 3, 3, 3], "Up to three cards per row at 460 pt, rows even")
     checkCards(columns(3, wide) == 3 && columns(4, wide) == 4 && columns(8, wide) == 4, "More per row when the Panel is wider")
     checkCards(columns(4, 546) == 2 && columns(3, 546) == 3 && columns(5, 546) == 3, "Four are two by two, not three and one")
     for width in stride(from: narrow, through: wide, by: 20) {
@@ -74,17 +74,24 @@ private func testCardLayout() {
             let options = Layout.options(count: count, width: width)
             for option in options {
                 checkRows(option, count: count, width: width)
-                checkCards(Set(option.rows.flatMap(\.cards).map(\.width)).count == 1, "Without pictures every card is as wide")
+                for row in option.rows {
+                    let widths = row.cards.map(\.width)
+                    checkCards(widths.max()! - widths.min()! <= 1, "Without pictures a row's cards are as wide: \(widths)")
+                }
+                let counts = option.rows.map(\.cards.count)
+                checkCards(counts.max()! - counts.min()! <= 1, "Rows are even, no short last row: \(counts)")
             }
             checkCards(zip(options, options.dropFirst()).allSatisfy { $0.height > $1.height }, "Each fallback is shorter")
             if count <= 4 { checkCards(options.allSatisfy { !$0.scrolls }, "Up to four windows show without scrolling") }
             checkCards(options[0].height <= 256, "Many windows don't take over the Panel: \(options[0])")
         }
     }
-    checkCards(!Layout.options(count: 6, width: narrow)[0].scrolls && Layout.options(count: 7, width: narrow)[0].scrolls,
-               "Six windows still fit at 460 pt; more scroll")
-    checkCards(columns(1, wide) == 1 && Layout.options(count: 1, width: wide)[0].rows[0].cards[0].width == Layout.maxSingle,
-               "One window doesn't stretch across a wide Panel")
+    checkCards(!Layout.options(count: 9, width: narrow)[0].scrolls && Layout.options(count: 10, width: narrow)[0].scrolls,
+               "Nine windows still fit at 460 pt; more scroll")
+    let one = Layout.options(count: 1, width: wide)[0]
+    checkCards(columns(1, wide) == 1 && one.rows[0].cards[0].width == wide && one.height <= 112,
+               "One window gets a wide card across the Panel, not a giant one")
+    checkCards(Layout.options(count: 5, width: narrow)[0].rows.map(\.cards.count) == [3, 2], "Five are three and two")
 
     let four = Layout.options(count: 4, width: narrow)
     checkCards(WindowCardSpace.pick(four, in: 1000) == four[0] && WindowCardSpace.pick(four, in: four[1].height) == four[1]
@@ -125,7 +132,7 @@ private func testFittedCards() {
     for shape in [0.3, 1, 1.6, 4] as [CGFloat] {
         for width in [436, 696] as [CGFloat] {
             let one = Layout.options(count: 1, shapes: [shape], width: width)[0]
-            checkCards(one.height <= 150 && one.rows[0].cards[0].width == Layout.maxSingle, "One window isn't huge: \(one)")
+            checkCards(one.height <= 150 && one.rows[0].cards[0].width == width, "One window is wide, not huge: \(one)")
         }
     }
     checkCards(options[0].rows.map(\.cards.count) == [2, 2], "Four windows are two by two: \(options[0])")

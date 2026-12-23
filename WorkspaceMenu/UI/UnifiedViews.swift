@@ -17,13 +17,47 @@ extension L {
         tr("Windows stay where you put them. Pick a layout to arrange them once; dragging snaps.",
            "窗口留在你放的位置。点布局排一次；拖动可吸附。")
     }
+    static var freeTilingNeedsKeepLayout: String {
+        tr("Free tiling needs Keep layout. Turn it on to tile freely.", "自由平铺需要打开保持布局。")
+    }
     static var onlyArrangedOnce: String { tr("This layout can only be arranged once", "这个布局只能排一次") }
+
+    /// "Side by side, follows the screen", "Stacked, fixed".
+    static func directionState(_ state: LayoutDirectionState) -> String {
+        switch state {
+        case .none: return layoutHasNoDirection
+        case .follows(let stacked): return (stacked ? self.stacked : sideBySide) + tr(", follows the screen", "，跟随屏幕")
+        case .fixed(let stacked, _): return (stacked ? self.stacked : sideBySide) + tr(", fixed", "，固定")
+        }
+    }
+
+    /// What ⇆ does next, including how to get back to following the screen.
+    static func flipHelp(_ state: LayoutDirectionState) -> String {
+        switch state {
+        case .none: return layoutHasNoDirection
+        case .follows(let stacked):
+            return stacked ? tr("Flip to side by side. Flip back to follow the screen again.", "改成左右排。再翻回来就重新跟随屏幕。")
+                : tr("Flip to stacked. Flip back to follow the screen again.", "改成上下排。再翻回来就重新跟随屏幕。")
+        case .fixed(let stacked, let likeDisplay):
+            if likeDisplay {
+                return stacked ? tr("Flip to side by side; flip once more to follow the screen.", "改成左右排；再翻一次就跟随屏幕。")
+                    : tr("Flip to stacked; flip once more to follow the screen.", "改成上下排；再翻一次就跟随屏幕。")
+            }
+            return stacked ? tr("Flip back to side by side and follow the screen again.", "翻回左右排，重新跟随屏幕。")
+                : tr("Flip back to stacked and follow the screen again.", "翻回上下排，重新跟随屏幕。")
+        }
+    }
 
     static func keepLayoutTitle(_ keep: Bool) -> String { keep ? keepLayout : tr("Free placement", "自由摆放") }
 
     static func keepLayoutChanged(_ workspace: String, _ keep: Bool) -> String {
         keep ? tr("Workspace \(workspace) keeps its layout", "工作区 \(workspace) 保持布局")
             : tr("Windows on workspace \(workspace) stay where you put them", "工作区 \(workspace) 的窗口留在你放的位置")
+    }
+
+    static func layoutChoicesCaption(_ workspace: String) -> String {
+        tr("For the current workspace, \(workspace). The direction follows the screen until you flip it with ⇆.",
+           "用于当前工作区 \(workspace)。方向跟随屏幕，直到你用 ⇆ 翻转。")
     }
 
     static var allWorkspacesLabel: String { tr("All workspaces:", "所有工作区：") }
@@ -61,8 +95,8 @@ extension AppModel {
     /// Whether every workspace keeps its layout (true), none does (false), or some do (nil).
     var keepLayoutEverywhere: Bool? { modes?.settings.keepLayoutEverywhere(allWorkspaceNames) }
 
-    func usesLayoutEverywhere(_ id: String) -> Bool {
-        modes?.settings.usesLayoutEverywhere(id, allWorkspaceNames) ?? true
+    func usesLayoutEverywhere(_ choice: LayoutChoice) -> Bool {
+        modes?.settings.usesLayoutEverywhere(choice.id, stacked: choice.stacked, allWorkspaceNames) ?? true
     }
 
     var canRestorePrevious: Bool { modes?.settings.canRestore ?? false }
@@ -101,14 +135,16 @@ extension AppModel {
         if isRunning(workspace), connection == .online {
             return perform(.windowMode(.applyLayout(id), workspace: workspace))
         }
-        if keepLayout(workspace) {
-            let previous = modes.settings.workspaces[workspace]
-            let outcome = modes.setKeptLayout(id, for: workspace)
-            feedback.post(outcome.message, symbol: outcome.symbol, kind: outcome.ok ? .success : .warning,
-                          undo: outcome.ok ? { [weak self] in self?.modes?.restoreChoice(previous, for: workspace) } : nil)
-        } else if id != WindowModeSettings.freeLayout {
-            setPreferredLayout(id, workspace)
+        let keep = keepLayout(workspace)
+        guard keep || id != WindowModeSettings.freeLayout else {
+            feedback.post(L.freeTilingNeedsKeepLayout, symbol: "square.grid.2x2", kind: .warning)
+            return
         }
+        // Only stored: kept the next time the workspace runs, or used by Arrange.
+        let previous = modes.settings.workspaces[workspace]
+        let outcome = keep ? modes.setKeptLayout(id, for: workspace) : modes.storeLayout(id, for: workspace)
+        feedback.post(outcome.message, symbol: outcome.symbol, kind: outcome.ok ? .success : .warning,
+                      undo: outcome.ok ? { [weak self] in self?.modes?.restoreChoice(previous, for: workspace) } : nil)
     }
 }
 
@@ -119,92 +155,159 @@ extension WindowModeController {
         commit()
     }
 
+    /// Stores the layout of a workspace that doesn't keep its layout without arranging it. The same layout keeps
+    /// its direction.
+    func storeLayout(_ id: String, for workspace: String) -> Outcome {
+        guard LayoutFamily.virtualIds.contains(id) || layout(id) != nil else {
+            return Outcome(ok: false, message: tr("No such layout", "没有这个布局"), symbol: "questionmark")
+        }
+        let current = settings.layoutChoice(for: workspace)
+        let choice = current.id == id ? current : LayoutChoice(id: id)
+        editSettings { $0.setLayoutChoice(choice, for: workspace, portrait: isPortrait(workspace)) }
+        commit()
+        return Outcome(ok: true, message: L.layoutChosen(workspace, choiceTitle(choice)), symbol: choiceSymbol(id))
+    }
+
     /// Stores an "all" action while the engine isn't running. Nil for other actions.
     func storeForAll(_ action: ModeAction, names: [String]) -> Outcome? {
         switch action {
         case .allKeepLayout(let on):
             return setKeepLayoutForAll(on ?? (settings.keepLayoutEverywhere(names) == false), names: names)
-        case .allLayout(let id): return setLayoutForAll(id, names: names)
+        case .allLayout(let id, let stacked): return setLayoutForAll(id, stacked: stacked, names: names)
         case .restorePrevious: return restorePrevious()
         default: return nil
         }
     }
 }
 
-/// The unified list as thumbnails: Follow screen, every layout, and Free tiling while Keep layout is on. Layouts
-/// that can't be kept are dimmed while it is on and go last; clicking one says why. `limit` caps the cells (the
-/// panel's two rows), always keeping Follow screen, Free tiling and the chosen layout.
-struct UnifiedLayoutCells: View {
+/// One cell of the layout list.
+enum LayoutCell: Equatable {
+    case family(LayoutFamily, chosen: Bool, dimmed: Bool)
+    /// More, showing the layout under it that is in use, if any.
+    case more(inUse: String?, open: Bool)
+    case layout(String, chosen: Bool, dimmed: Bool)
+    /// Opens Settings › Layouts to make one.
+    case custom
+}
+
+/// The list everywhere a layout is chosen (the panel, the Inspector, Settings › Layouts): the five families and
+/// More in one row, and under it, once More is opened, Maximize all, Cascade, custom layouts and Custom…. A layout
+/// under More that is in use shows in More's place while it is closed, so it is visible without opening it. Every
+/// row fills the width; a short row under More spreads its cells, the size of those above, evenly over it.
+struct LayoutChoices: View {
     @ObservedObject var model: AppModel
     let workspace: String
-    var limit: Int? = nil
     var onHover: ((String?) -> Void)? = nil
+    /// Opens Settings › Layouts from the last cell under More; nil leaves the cell out (on that page itself).
+    var onCustom: (() -> Void)? = nil
+    /// Where More's state lives, such as the Panel's, which closes it with the Panel; nil keeps it here.
+    var moreOpen: Binding<Bool>? = nil
 
-    static func ids(layouts: [String], keepable: Set<String>, keep: Bool, chosen: String?, limit: Int?) -> [String] {
-        let first = [LayoutSpec.followScreen]
-        let last = keep ? [WindowModeSettings.freeLayout] : []
-        var middle = keep ? layouts.filter(keepable.contains) + layouts.filter { !keepable.contains($0) } : layouts
-        if let limit {
-            let room = max(0, limit - first.count - last.count)
-            let shown = Array(middle.prefix(room))
-            if let chosen, room > 0, middle.contains(chosen), !shown.contains(chosen) {
-                middle = Array(shown.dropLast()) + [chosen]
-            } else {
-                middle = shown
-            }
-        }
-        return first + middle + last
+    static let perRow = 6
+    @State private var ownMoreOpen = false
+    private var opened: Binding<Bool> { moreOpen ?? $ownMoreOpen }
+
+    /// The cells: the first row, then what More holds while open. `shown` is the layout the list shows as chosen
+    /// (`WindowModeController.shownLayout`).
+    static func cells(shown: String?, keep: Bool, more: [String], keepable: Set<String>, open: Bool, custom: Bool = true)
+        -> (row: [LayoutCell], more: [LayoutCell]) {
+        let family = shown.flatMap(LayoutFamily.of)
+        let row = LayoutFamily.allCases.map { item in
+            LayoutCell.family(item, chosen: family == item, dimmed: item == .free && !keep)
+        } + [.more(inUse: family == nil && !open ? shown : nil, open: open)]
+        let moreCells = open ? more.map { id in
+            LayoutCell.layout(id, chosen: shown == id, dimmed: keep && !keepable.contains(id))
+        } + (custom ? [.custom] : []) : []
+        return (row, moreCells)
     }
 
     var body: some View {
         let modes = model.modes
-        let keep = model.keepLayout(workspace)
-        let chosen = model.unifiedLayout(workspace)
-        let stacked = modes?.layoutStacked(workspace) ?? false
-        let layouts = modes?.layouts ?? []
-        let ids = Self.ids(layouts: layouts.map(\.id), keepable: Set(layouts.filter(\.canBeKept).map(\.id)), keep: keep,
-                           chosen: chosen, limit: limit)
-        ForEach(ids, id: \.self) { id in
-            if id == WindowModeSettings.freeLayout {
-                LayoutThumb(kind: .free, chosen: chosen == id, showsTitle: limit != nil,
-                            onHover: { onHover?($0 ? L.freeTiling : nil) }) {
-                    model.chooseUnifiedLayout(id, workspace)
+        let layouts = modes?.layouts ?? LayoutSpec.builtIn
+        let cells = Self.cells(shown: model.unifiedLayout(workspace), keep: model.keepLayout(workspace),
+                               more: LayoutFamily.moreIds(layouts), keepable: Set(layouts.filter(\.canBeKept).map(\.id)),
+                               open: opened.wrappedValue, custom: onCustom != nil)
+        VStack(alignment: .leading, spacing: DS.Space.s) {
+            FillRowsLayout(perRow: Self.perRow) {
+                ForEach(Array(cells.row.enumerated()), id: \.offset) { _, cell in self.cell(cell) }
+            }
+            if !cells.more.isEmpty {
+                FillRowsLayout(perRow: Self.perRow, sameSize: true) {
+                    ForEach(Array(cells.more.enumerated()), id: \.offset) { _, cell in self.cell(cell) }
                 }
-            } else if id == LayoutSpec.followScreen, let modes {
-                LayoutThumb(kind: .followScreen(modes.followScreenSpec(workspace)), chosen: chosen == id,
-                            showsTitle: limit != nil,
-                            onHover: { onHover?($0 ? LayoutSpec.followScreenTitle : nil) }) {
-                    model.chooseUnifiedLayout(id, workspace)
-                }
-            } else if let spec = modes?.layout(id) {
-                let dimmed = keep && !spec.canBeKept
-                LayoutThumb(kind: .spec(spec.with(stacked: stacked)), chosen: chosen == id, showsTitle: limit != nil,
-                            dimmed: dimmed, reason: dimmed ? L.onlyArrangedOnce : nil,
-                            onHover: { onHover?($0 ? (dimmed ? L.onlyArrangedOnce : spec.title) : nil) }) {
+                .transition(.opacity)
+            }
+        }
+        .onChange(of: workspace) { _, _ in opened.wrappedValue = false }
+    }
+
+    @ViewBuilder
+    private func cell(_ cell: LayoutCell) -> some View {
+        switch cell {
+        case .family(let family, let chosen, let dimmed):
+            let reason = dimmed ? L.freeTilingNeedsKeepLayout : nil
+            LayoutThumb(kind: drawing(family), chosen: chosen, dimmed: dimmed, reason: reason, title: family.title,
+                        elastic: true, onHover: { onHover?($0 ? (reason ?? help(family)) : nil) }) {
+                choose(family)
+            }
+        case .more(let inUse, let open):
+            let spec = inUse.flatMap { model.modes?.layout($0) }
+            let badge = open ? "chevron.up" : "chevron.down"
+            LayoutThumb(kind: spec.map { .spec($0) } ?? .symbol("ellipsis"), chosen: spec != nil,
+                        title: spec?.title ?? LayoutFamily.moreTitle, elastic: true, badge: badge,
+                        onHover: { onHover?($0 ? LayoutFamily.moreHelp : nil) }) {
+                withDSAnimation(DS.Motion.quick) { opened.wrappedValue.toggle() }
+            }
+            .accessibilityHint(LayoutFamily.moreHelp)
+        case .layout(let id, let chosen, let dimmed):
+            if let spec = model.modes?.layout(id) {
+                LayoutThumb(kind: .spec(spec), chosen: chosen, dimmed: dimmed, reason: dimmed ? L.onlyArrangedOnce : nil,
+                            elastic: true, onHover: { onHover?($0 ? (dimmed ? L.onlyArrangedOnce : spec.title) : nil) }) {
                     model.chooseUnifiedLayout(id, workspace)
                 }
             }
+        case .custom:
+            LayoutThumb(kind: .symbol("plus"), title: tr("Custom…", "自定义…"), elastic: true,
+                        onHover: { onHover?($0 ? tr("Make your own layouts in Settings › Layouts", "在设置 › 布局里自定义布局") : nil) },
+                        action: { onCustom?() })
         }
     }
-}
 
-extension WindowModeController {
-    /// The layout Follow screen uses on the workspace's last known display.
-    func followScreenSpec(_ workspace: String) -> LayoutSpec {
-        let bounds = knownBounds[workspace]
-        let spec = layout(LayoutSpec.followScreenLayout(bounds: bounds)) ?? LayoutSpec.builtIn[0]
-        return spec.with(stacked: LayoutSpec.isPortrait(bounds))
+    /// A family drawn in the direction it would have here: the workspace's own for its family, else the display's.
+    private func drawing(_ family: LayoutFamily) -> LayoutThumb.Kind {
+        guard let modes = model.modes else { return .free }
+        let choice = modes.settings.layoutChoice(for: workspace)
+        let portrait = modes.isPortrait(workspace)
+        let stacked = choice.family == family ? (choice.isStacked(portrait: portrait) ?? portrait) : portrait
+        switch family {
+        case .free: return .free
+        case .main, .even:
+            return modes.layout(family.id(stacked: stacked)).map { .spec($0) } ?? .free
+        case .grid, .centered:
+            return modes.layout(family.id).map { .spec($0.with(stacked: stacked)) } ?? .free
+        }
+    }
+
+    private func help(_ family: LayoutFamily) -> String {
+        guard family.hasDirection, let modes = model.modes,
+              modes.settings.layoutChoice(for: workspace).family == family else { return family.help }
+        return family.help + " · " + L.directionState(modes.directionState(workspace))
+    }
+
+    /// The workspace's own family keeps its direction; another one starts following the display.
+    private func choose(_ family: LayoutFamily) {
+        let shown = model.unifiedLayout(workspace)
+        let id = shown.flatMap(LayoutFamily.of) == family ? shown ?? family.id : family.id
+        model.chooseUnifiedLayout(id, workspace)
     }
 }
 
 /// The panel's selected-workspace section with the unified mode: Keep layout, the "all" actions next to it, and the
-/// layouts (at most two rows, the last cell opening Layouts).
+/// layouts (`LayoutChoices`).
 struct KeepLayoutSection: View {
     @ObservedObject var model: AppModel
     @ObservedObject var state: PanelState
     let workspace: String
-
-    static let columns = 5
 
     var body: some View {
         let keep = model.keepLayout(workspace)
@@ -218,30 +321,19 @@ struct KeepLayoutSection: View {
                     .toggleStyle(.switch).controlSize(.small).labelsHidden()
             }
             .help(keep ? L.keepLayoutOnSummary : L.keepLayoutOffSummary)
-            AllWorkspacesLine(model: model, layout: model.unifiedLayout(workspace))
-            LazyVGrid(columns: Array(repeating: GridItem(.fixed(64), spacing: DS.Space.xs), count: Self.columns),
-                      alignment: .leading, spacing: DS.Space.s) {
-                UnifiedLayoutCells(model: model, workspace: workspace, limit: 2 * Self.columns - 1)
-                Button { state.perform(.showWindow(.layouts)) } label: {
-                    VStack(spacing: DS.Space.xxs) {
-                        Image(systemName: "plus.square.dashed").font(.system(size: 18)).foregroundStyle(DS.textMuted)
-                            .frame(width: 44, height: 28)
-                        Text(tr("Custom…", "自定义…")).font(DS.Font.caption).foregroundStyle(DS.textMuted)
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(tr("Make your own layouts in Settings › Layouts", "在设置 › 布局里自定义布局"))
-            }
+            AllWorkspacesLine(model: model, layout: model.modes?.shownChoice(for: workspace))
+            LayoutChoices(model: model, workspace: workspace, onCustom: { state.perform(.showWindow(.layouts)) },
+                          moreOpen: $state.moreLayoutsOpen)
         }
     }
 }
 
 /// "All workspaces: Keep all · Keep none · Use this layout · Restore previous", each shown only when it would change
-/// something. One line, or two when it doesn't fit. `layout` is the selected workspace's layout, offered for all.
+/// something. One line, or two when it doesn't fit. `layout` is the selected workspace's layout and direction,
+/// offered for all.
 struct AllWorkspacesLine: View {
     @ObservedObject var model: AppModel
-    var layout: String?
+    var layout: LayoutChoice?
 
     var body: some View {
         let links = self.links
@@ -275,11 +367,10 @@ struct AllWorkspacesLine: View {
         if everywhere != true { links.append(Link(title: L.keepAll, help: L.keepAllHelp, action: .allKeepLayout(true))) }
         if everywhere != false { links.append(Link(title: L.keepNone, help: L.keepNoneHelp, action: .allKeepLayout(false))) }
         if let layout, !model.usesLayoutEverywhere(layout) {
-            let title = model.modes?.keptLayoutTitle(layout) ?? layout
-            let keepable = layout == LayoutSpec.followScreen || layout == WindowModeSettings.freeLayout
-                || model.modes?.layout(layout)?.canBeKept != false
+            let title = model.modes?.choiceTitle(layout) ?? layout.id
+            let keepable = LayoutFamily.virtualIds.contains(layout.id) || model.modes?.layout(layout.id)?.canBeKept != false
             links.append(Link(title: L.useLayoutForAll, help: L.useLayoutForAllHelp(title, keepable: keepable),
-                              action: .allLayout(layout)))
+                              action: .allLayout(layout.id, stacked: layout.stacked)))
         }
         if model.canRestorePrevious {
             links.append(Link(title: L.restorePrevious, help: L.restorePreviousHelp, action: .restorePrevious))

@@ -170,6 +170,21 @@ struct LayoutsPage: View, SettingsPageInfo {
         }
         return DSCard(header: tr("Built-in", "内置")) {
             VStack(alignment: .leading, spacing: DS.Space.s) {
+                if model.unified, let focused {
+                    // The same list as the panel, for the current workspace.
+                    LayoutChoices(model: model, workspace: focused.name, onHover: { hovered = $0 })
+                        .frame(maxWidth: 560, alignment: .leading)
+                    Text(hovered ?? L.layoutChoicesCaption(focused.name)).dsCaption()
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    builtInCatalogue(applies: applies, chosen: chosen)
+                }
+            }
+        }
+    }
+
+    private func builtInCatalogue(applies: Bool, chosen: String?) -> some View {
+            VStack(alignment: .leading, spacing: DS.Space.s) {
                 // A catalogue at full contrast; clicking arranges only while the current workspace uses
                 // Arrange by layout.
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 72), spacing: DS.Space.m, alignment: .top)], alignment: .leading,
@@ -185,7 +200,6 @@ struct LayoutsPage: View, SettingsPageInfo {
                      : tr("Workspaces that use Arrange by layout can use any of these.", "使用按布局排列的工作区都可以使用这些布局。"))
                     .dsCaption()
             }
-        }
     }
 
     // MARK: Your layouts

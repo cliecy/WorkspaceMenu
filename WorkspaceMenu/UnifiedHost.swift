@@ -10,6 +10,14 @@ import Common
 // (LayoutConform.swift), or a free tree. Off: windows float and are arranged once on request, like Arrange by
 // layout without auto-snap. Snapping works in both.
 
+/// Which way a workspace's layout runs: following the display, or fixed (and whether that is the display's own
+/// direction, which one more ⇆ turns into following).
+enum LayoutDirectionState: Equatable {
+    case none
+    case follows(stacked: Bool)
+    case fixed(stacked: Bool, likeDisplay: Bool)
+}
+
 /// The layout a tiling workspace keeps, as the engine takes it.
 enum KeptLayout: Equatable, Sendable {
     case free
@@ -50,6 +58,7 @@ extension LayoutRecipe {
         case .centered(let stacked): return ("centered", stacked)
         case .maximize: return ("maximize", nil)
         case .followScreen: return (LayoutSpec.followScreen, nil)
+        case .evenSplit: return (LayoutFamily.evenSplit, nil)
         case .customColumns, .customSlots: return nil
         }
     }
@@ -87,10 +96,28 @@ extension WindowModeController {
         if settings.keepLayout(for: workspace) {
             return keptLayout(for: workspace) == .free ? WindowModeSettings.freeLayout : id
         }
-        if id == LayoutSpec.followScreen || layout(id) != nil { return id }
-        if let own = settings.workspaces[workspace]?.layout, layout(own) != nil { return own }
-        let fallback = settings.newWorkspaceLayout ?? LayoutSpec.followScreen
-        return layout(fallback) != nil ? fallback : LayoutSpec.followScreen
+        if id != WindowModeSettings.freeLayout, LayoutFamily.virtualIds.contains(id) || layout(id) != nil { return id }
+        if let own = settings.workspaces[workspace]?.layout, layout(own) != nil {
+            return WindowModeSettings.choiceId(own, follows: settings.workspaces[workspace]?.followsDisplay)
+        }
+        let fallback = settings.newWorkspaceChoice
+        return fallback != WindowModeSettings.freeLayout && (LayoutFamily.virtualIds.contains(fallback) || layout(fallback) != nil)
+            ? fallback : LayoutSpec.followScreen
+    }
+
+    /// The choice the list shows: the stored one with its direction, or what `shownLayout` falls back to.
+    func shownChoice(for workspace: String) -> LayoutChoice {
+        let shown = shownLayout(for: workspace)
+        let stored = settings.layoutChoice(for: workspace)
+        return stored.id == shown ? stored : LayoutChoice(id: shown)
+    }
+
+    /// Which way the workspace's layout runs and whether that follows the display, for ⇆ and the list.
+    func directionState(_ workspace: String) -> LayoutDirectionState {
+        let portrait = isPortrait(workspace)
+        let choice = shownChoice(for: workspace)
+        guard let stacked = choice.isStacked(portrait: portrait), let follows = choice.followsDisplay else { return .none }
+        return follows ? .follows(stacked: stacked) : .fixed(stacked: stacked, likeDisplay: stacked == portrait)
     }
 
     /// The layout a workspace keeps. A layout that can't be kept (or a missing custom layout) keeps a free tree.
@@ -98,6 +125,7 @@ extension WindowModeController {
         let id = settings.unifiedLayout(for: workspace)
         if id == WindowModeSettings.freeLayout { return .free }
         if id == LayoutSpec.followScreen { return .shaped(.followScreen) }
+        if id == LayoutFamily.evenSplit { return .shaped(.evenSplit) }
         guard let recipe = layout(id)?.keptRecipe(stacked: settings.workspaces[workspace]?.layoutStacked) else { return .free }
         return .shaped(recipe)
     }
@@ -131,38 +159,94 @@ extension WindowModeController {
             : Outcome(ok: true, message: tr("Windows stay where you put them", "窗口留在你放的位置"), symbol: "lock.open")
     }
 
-    /// Chooses the layout a workspace keeps, including a free tree.
-    func setKeptLayout(_ id: String, stacked: Bool? = nil, for workspace: String) -> Outcome {
-        if id != WindowModeSettings.freeLayout, id != LayoutSpec.followScreen {
+    /// Chooses the layout a workspace keeps, including a free tree. The same layout keeps its direction; another
+    /// one starts following the display, like a pick in the list.
+    func setKeptLayout(_ id: String, for workspace: String) -> Outcome {
+        let current = settings.layoutChoice(for: workspace)
+        return setKeptChoice(current.id == id ? current : LayoutChoice(id: id), for: workspace)
+    }
+
+    /// Chooses the layout a workspace keeps and its direction.
+    func setKeptChoice(_ choice: LayoutChoice, for workspace: String) -> Outcome {
+        let id = choice.id
+        if !LayoutFamily.virtualIds.contains(id) {
             guard let spec = layout(id) else { return Outcome(ok: false, message: tr("No such layout", "没有这个布局"), symbol: "questionmark") }
             guard spec.canBeKept else {
                 return Outcome(ok: false, message: tr("This layout can only be arranged once", "这个布局只能排一次"),
                                symbol: spec.symbol)
             }
         }
-        editSettings { settings in
-            // A new layout starts from the display's direction unless one is given, like engine choices.
-            if let stacked {
-                settings.update(workspace) { $0.layoutStacked = stacked }
-            } else if settings.unifiedLayout(for: workspace) != id {
-                settings.update(workspace) { $0.layoutStacked = nil }
-            }
-            settings.setUnifiedLayout(id, for: workspace)
-        }
+        let portrait = isPortrait(workspace)
+        editSettings { $0.setLayoutChoice(choice, for: workspace, portrait: portrait) }
         commit()
-        return Outcome(ok: true, message: keptLayoutTitle(id), symbol: id == WindowModeSettings.freeLayout
-            ? "square.grid.2x2" : layout(id)?.symbol ?? "rectangle.3.group")
+        return Outcome(ok: true, message: choiceTitle(choice), symbol: choiceSymbol(id))
     }
 
     func keptLayoutTitle(_ id: String) -> String {
-        if id == WindowModeSettings.freeLayout { return tr("Free tiling", "自由平铺") }
-        if id == LayoutSpec.followScreen { return LayoutSpec.followScreenShortTitle }
+        if id == WindowModeSettings.freeLayout || id == LayoutSpec.followScreen || id == LayoutFamily.evenSplit {
+            return LayoutFamily.of(id)?.title ?? id
+        }
         return layout(id)?.title ?? id
     }
 
-    /// The layouts Keep layout can cycle through: Follow screen, the keepable layouts in list order, a free tree.
-    var keepableLayoutIds: [String] {
-        [LayoutSpec.followScreen] + layouts.filter(\.canBeKept).map(\.id) + [WindowModeSettings.freeLayout]
+    /// A choice's name for messages: the family for a following direction, else the layout with its direction.
+    func choiceTitle(_ choice: LayoutChoice) -> String {
+        let title = keptLayoutTitle(choice.id)
+        guard LayoutSpec.directionIsStoredApart(choice.id), let stacked = choice.stacked else { return title }
+        return title + " · " + (stacked ? L.stacked : L.sideBySide)
+    }
+
+    func choiceSymbol(_ id: String) -> String {
+        switch id {
+        case WindowModeSettings.freeLayout: return "square.grid.2x2"
+        case LayoutSpec.followScreen: return "rectangle.leadinghalf.inset.filled"
+        case LayoutFamily.evenSplit: return "rectangle.split.3x1"
+        default: return layout(id)?.symbol ?? "rectangle.3.group"
+        }
+    }
+
+    /// The list as Next and Previous layout step through it, the order the Panel shows: the five families, then
+    /// the layouts under More. With Keep layout on, those it can keep; with it off, those Arrange can use.
+    func cycleIds(keep: Bool) -> [String] {
+        let families = LayoutFamily.allCases.filter { keep || $0 != .free }.map(\.id)
+        let more = LayoutFamily.moreIds(keep ? layouts.filter(\.canBeKept) : layouts)
+        return families + more
+    }
+
+    /// The layouts Keep layout can cycle through.
+    var keepableLayoutIds: [String] { cycleIds(keep: true) }
+
+    /// The layout to arrange once for a choice, on a display with these bounds.
+    func spec(for choice: LayoutChoice, bounds: CGRect?) -> LayoutSpec? {
+        let portrait = LayoutSpec.isPortrait(bounds)
+        switch choice.id {
+        case LayoutSpec.followScreen: return layout(LayoutSpec.followScreenLayout(bounds: bounds))
+        case LayoutFamily.evenSplit: return layout(portrait ? "rows" : "columns")
+        default: return layout(choice.id)?.with(stacked: choice.stacked ?? portrait)
+        }
+    }
+
+    /// Arranges a workspace that doesn't keep its layout once, with a choice from the list, and stores the choice.
+    func arrangeChoice(_ choice: LayoutChoice, workspace: String) async -> Outcome {
+        guard choice.id != WindowModeSettings.freeLayout else {
+            return Outcome(ok: false, message: L.freeTilingNeedsKeepLayout, symbol: "square.grid.2x2")
+        }
+        let bounds = await readWorkspace(workspace)?.bounds
+        guard let spec = spec(for: choice, bounds: bounds) else {
+            return Outcome(ok: false, message: tr("Unknown layout \(choice.id)", "未知布局 \(choice.id)"), symbol: "questionmark")
+        }
+        // Only what the undo step restores (layout, direction, following) is stored, as `arrange` stores it: a
+        // free tree, proportions and the older versions' tiling stay for when Keep layout is turned on again.
+        let stored = WindowModeSettings.storedLayout(choice.id, portrait: LayoutSpec.isPortrait(bounds))
+        let outcome = await arrange(workspace, layoutId: spec.id,
+                                    stacked: LayoutSpec.mirroredKinds.contains(spec.kind) ? spec.stacked : nil,
+                                    storing: { preference in
+                                        preference.layout = stored
+                                        preference.layoutStacked = LayoutSpec.directionIsStoredApart(choice.id) ? choice.stacked : nil
+                                        preference.followsDisplay = choice.id == LayoutFamily.evenSplit ? true : nil
+                                    })
+        guard outcome.ok else { return outcome }
+        return Outcome(ok: true, message: choiceTitle(choice), symbol: outcome.symbol)
     }
 
     /// An engine command (`layout …`, `join-with`, `split`) changed the layout a workspace keeps: store it.
@@ -172,10 +256,8 @@ extension WindowModeController {
         case .free: editSettings { $0.setUnifiedLayout(WindowModeSettings.freeLayout, for: workspace) }
         case .shaped(let recipe):
             guard let choice = recipe.layoutChoice else { return }
-            editSettings { settings in
-                settings.update(workspace) { $0.layoutStacked = choice.stacked }
-                settings.setUnifiedLayout(choice.id, for: workspace)
-            }
+            let portrait = isPortrait(workspace)
+            editSettings { $0.setLayoutChoice(LayoutChoice(id: choice.id, stacked: choice.stacked), for: workspace, portrait: portrait) }
         }
         saveSettings()
         changed()
@@ -196,30 +278,41 @@ extension WindowModeController {
                 : Outcome(ok: false, message: tr("Only a tiled window that isn't main yet can become main",
                                                  "只有已平铺、还不是主窗口的窗口才能设为主窗口"), symbol: "arrow.up.left")
         case .nextLayout, .previousLayout:
-            guard keep else { return nil }
-            let ids = keepableLayoutIds
+            // Steps through the list the Panel shows; a fixed direction counts as its family.
+            let ids = cycleIds(keep: keep)
             let step = action == .nextLayout ? 1 : -1
-            let current = ids.firstIndex(of: shownLayout(for: workspace)) ?? (step > 0 ? -1 : 0)
-            return setKeptLayout(ids[((current + step) % ids.count + ids.count) % ids.count], for: workspace)
+            let shown = shownLayout(for: workspace)
+            let current = ids.firstIndex(of: LayoutFamily.of(shown)?.id ?? shown) ?? (step > 0 ? -1 : 0)
+            let id = ids[((current + step) % ids.count + ids.count) % ids.count]
+            return keep ? setKeptLayout(id, for: workspace) : await arrangeChoice(LayoutChoice(id: id), workspace: workspace)
         case .applyLayout(let id):
-            guard keep else { return nil }
+            guard keep else {
+                // "Arrange now" (no id) arranges with the stored choice, as before.
+                guard let id else { return nil }
+                let current = settings.layoutChoice(for: workspace)
+                return await arrangeChoice(current.id == id ? current : LayoutChoice(id: id), workspace: workspace)
+            }
             guard let id else { return Outcome(ok: true, message: keptLayoutTitle(settings.unifiedLayout(for: workspace)), symbol: "lock") }
             return setKeptLayout(id, for: workspace)
         case .flipOrientation:
-            guard keep else { return nil }
-            guard case .shaped(let recipe) = keptLayout(for: workspace) else {
+            if keep, keptLayout(for: workspace) == .free {
                 return Outcome(ok: false, message: tr("Free tiling has no direction", "自由平铺没有方向"), symbol: "arrow.left.arrow.right")
             }
-            let bounds = await readWorkspace(workspace)?.bounds ?? .zero
-            guard let flipped = recipe.flipped(portrait: bounds.height > bounds.width)?.layoutChoice else {
-                return Outcome(ok: false, message: tr("This layout has no direction", "这个布局没有方向"), symbol: "arrow.left.arrow.right")
+            // A layout that can't be kept shows as Free tiling; with Keep layout off it is arranged as shown.
+            let bounds = await readWorkspace(workspace)?.bounds
+            let current = settings.layoutChoice(for: workspace)
+            let shown = shownLayout(for: workspace)
+            let choice = shown == current.id ? current : LayoutChoice(id: shown)
+            guard let turned = choice.turned(portrait: LayoutSpec.isPortrait(bounds)) else {
+                // Maximize all, Cascade and custom layouts have no direction. Like the dimmed ⇆, ⌥\ does nothing.
+                return Outcome(ok: false, message: keep ? L.layoutHasNoDirection : "", symbol: "arrow.left.arrow.right")
             }
-            return setKeptLayout(flipped.id, stacked: flipped.stacked, for: workspace)
+            return keep ? setKeptChoice(turned, for: workspace) : await arrangeChoice(turned, workspace: workspace)
         case .allKeepLayout(let on):
             let names = workspaceNames()
             return setKeepLayoutForAll(on ?? (settings.keepLayoutEverywhere(names) == false), names: names)
-        case .allLayout(let id):
-            return setLayoutForAll(id, names: workspaceNames())
+        case .allLayout(let id, let stacked):
+            return setLayoutForAll(id, stacked: stacked, names: workspaceNames())
         case .restorePrevious:
             return restorePrevious()
         case .toggleFloating, .undoLayout, .moveSlot:
@@ -240,15 +333,16 @@ extension WindowModeController {
                                             "所有工作区的窗口都留在你放的位置"), symbol: "lock.open")
     }
 
-    /// One layout in every workspace and in new ones: kept where Keep layout is on, used by Arrange where it's off.
-    func setLayoutForAll(_ id: String, names: [String]) -> Outcome {
-        if id != WindowModeSettings.freeLayout, id != LayoutSpec.followScreen, layout(id) == nil {
+    /// One layout in every workspace and in new ones, in the same direction: kept where Keep layout is on, used by
+    /// Arrange where it's off.
+    func setLayoutForAll(_ id: String, stacked: Bool? = nil, names: [String]) -> Outcome {
+        if !LayoutFamily.virtualIds.contains(id), layout(id) == nil {
             return Outcome(ok: false, message: tr("No such layout", "没有这个布局"), symbol: "questionmark")
         }
-        editSettings { $0.setLayoutForAll(id, names: names) }
+        editSettings { $0.setLayoutForAll(id, stacked: stacked, names: names, portrait: isPortrait) }
         commit()
-        return Outcome(ok: true, message: tr("All workspaces: \(keptLayoutTitle(id))", "所有工作区：\(keptLayoutTitle(id))"),
-                       symbol: "rectangle.3.group")
+        let title = choiceTitle(LayoutChoice(id: id, stacked: stacked))
+        return Outcome(ok: true, message: tr("All workspaces: \(title)", "所有工作区：\(title)"), symbol: "rectangle.3.group")
     }
 
     /// Puts every workspace back as it was before the last "all" action.

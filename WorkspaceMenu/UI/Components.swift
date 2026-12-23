@@ -547,6 +547,8 @@ struct LayoutThumb: View {
         case free
         /// Follow screen in the unified window mode, drawn as the layout it uses on the workspace's display.
         case followScreen(LayoutSpec)
+        /// A cell that isn't a layout (More, Custom…), drawn as a symbol.
+        case symbol(String)
     }
 
     let kind: Kind
@@ -558,18 +560,30 @@ struct LayoutThumb: View {
     /// tooltip and the VoiceOver hint.
     var dimmed = false
     var reason: String?
+    /// Replaces the layout's own name, such as a family name.
+    var titleOverride: String?
+    /// Grows with the width it is offered (up to `maxElastic`), with a one-line title, instead of 44×28.
+    var elastic = false
+    /// A small symbol in the drawing's lower corner, such as the chevron that says More opens.
+    var badge: String?
     var onHover: ((Bool) -> Void)?
     let action: () -> Void
     @State private var hovering = false
 
+    static let maxElastic: CGFloat = 112
+
     init(kind: Kind, chosen: Bool = false, enabled: Bool = true, showsTitle: Bool = false, dimmed: Bool = false,
-         reason: String? = nil, onHover: ((Bool) -> Void)? = nil, action: @escaping () -> Void) {
+         reason: String? = nil, title: String? = nil, elastic: Bool = false, badge: String? = nil,
+         onHover: ((Bool) -> Void)? = nil, action: @escaping () -> Void) {
         self.kind = kind
         self.chosen = chosen
         self.enabled = enabled
         self.showsTitle = showsTitle
         self.dimmed = dimmed
         self.reason = reason
+        self.titleOverride = title
+        self.elastic = elastic
+        self.badge = badge
         self.onHover = onHover
         self.action = action
     }
@@ -581,7 +595,9 @@ struct LayoutThumb: View {
     }
 
     var title: String {
+        if let titleOverride { return titleOverride }
         switch kind {
+        case .symbol: return ""
         case .tiling(let id): return LayoutSpec.tilingTitle(id)
         case .spec(let spec): return spec.title
         case .free: return L.freeTiling
@@ -595,6 +611,7 @@ struct LayoutThumb: View {
         case .spec(let spec) where spec.kind == .cascade:
             return (0..<3).map { CGRect(x: 0.15 * CGFloat($0), y: 0.18 * CGFloat($0), width: 0.7, height: 0.64) }
         case .spec(let spec), .followScreen(let spec): return LayoutMath.slots(spec, count: 3)
+        case .symbol: return []
         case .free:
             return [CGRect(x: 0, y: 0, width: 0.5, height: 1), CGRect(x: 0.5, y: 0, width: 0.5, height: 0.5),
                     CGRect(x: 0.5, y: 0.5, width: 0.25, height: 0.5), CGRect(x: 0.75, y: 0.5, width: 0.25, height: 0.5)]
@@ -614,7 +631,16 @@ struct LayoutThumb: View {
     }
 
     var body: some View {
-        if showsTitle {
+        if elastic {
+            VStack(spacing: DS.Space.xxs) {
+                thumb
+                Text(title).font(DS.Font.caption).foregroundStyle(chosen ? DS.text : DS.textMuted)
+                    .lineLimit(1).minimumScaleFactor(0.8).frame(maxWidth: .infinity)
+                    .opacity(dimmed ? 0.6 : 1)
+                    .accessibilityHidden(true)
+            }
+            .frame(maxWidth: .infinity)
+        } else if showsTitle {
             VStack(spacing: DS.Space.xxs) {
                 thumb
                 // Two lines tall for every title, so a title that wraps doesn't make its cell taller than the rest.
@@ -653,6 +679,16 @@ struct LayoutThumb: View {
                         .position(x: rect.midX, y: rect.midY)
                     }
                 }
+                if case .symbol(let name) = kind {
+                    Image(systemName: name).font(.system(size: elastic ? 15 : 13, weight: .medium))
+                        .foregroundStyle(DS.textMuted).frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                if let badge {
+                    Image(systemName: badge).font(.system(size: 8, weight: .bold)).foregroundStyle(DS.textMuted)
+                        .frame(width: 14, height: 14).background(Circle().fill(DS.card))
+                        .padding(3)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                }
                 if chosen {
                     Image(systemName: "checkmark.circle.fill")
                         .font(.system(size: 9, weight: .bold))
@@ -660,7 +696,7 @@ struct LayoutThumb: View {
                         .offset(x: 4, y: -4)
                 }
             }
-            .frame(width: 44, height: 28)
+            .modifier(ThumbSize(elastic: elastic))
             .background(RoundedRectangle(cornerRadius: DS.Radius.keyCap + 1, style: .continuous)
                 .fill(hovering && enabled ? DS.hover : DS.muted))
             .overlay(RoundedRectangle(cornerRadius: DS.Radius.keyCap + 1, style: .continuous)
@@ -674,10 +710,23 @@ struct LayoutThumb: View {
             withDSAnimation(DS.Motion.quick) { hovering = inside }
             onHover?(inside)
         }
-        .help(reason.map { "\(title) · \($0)" } ?? title)
+        .help(reason.map { title.isEmpty ? $0 : "\(title) · \($0)" } ?? title)
         .accessibilityLabel(title)
         .accessibilityHint(reason ?? "")
         .accessibilityAddTraits(chosen ? .isSelected : [])
+    }
+}
+
+/// 44×28, or for elastic thumbs as wide as offered up to `LayoutThumb.maxElastic`, in the same 11:7 shape.
+private struct ThumbSize: ViewModifier {
+    let elastic: Bool
+
+    func body(content: Content) -> some View {
+        if elastic {
+            content.aspectRatio(44.0 / 28.0, contentMode: .fit).frame(maxWidth: LayoutThumb.maxElastic)
+        } else {
+            content.frame(width: 44, height: 28)
+        }
     }
 }
 

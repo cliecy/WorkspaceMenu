@@ -524,6 +524,7 @@ do {
             await testUnifiedModeMigration()
             await testUnifiedHost()
             await testUnifiedPanel()
+            await testLayoutFamilies()
             do {
                 try await testModelEdits()
                 try await testCleanInstall()

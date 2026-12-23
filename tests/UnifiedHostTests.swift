@@ -114,11 +114,13 @@ private func testLayoutActions() async {
         result = await modes.handle(command: "arrange", action: "flip", workspace: "3")
         checkHost(!result.ok, "A free tree has no direction")
 
-        // Next and Previous walk the keepable layouts, a free tree last.
+        // Next and Previous walk the list the panel shows: the families (Free tiling first), then the keepable
+        // layouts under More.
         let ids = modes.keepableLayoutIds
-        checkHost(ids.last == WindowModeSettings.freeLayout && !ids.contains("cascade"), "Keepable layouts")
+        checkHost(ids.prefix(5) == LayoutFamily.allCases.map(\.id)[...] && ids.contains("maximize") && !ids.contains("cascade")
+                  && !ids.contains("columns"), "Keepable layouts: \(ids)")
         result = await modes.handle(command: "arrange", action: "next", workspace: "3")
-        checkHost(result.ok && modes.settings.unifiedLayout(for: "3") == ids[0], "Next after free wraps to the first")
+        checkHost(result.ok && modes.settings.unifiedLayout(for: "3") == ids[1], "Next after free goes to Main window")
         result = await modes.handle(command: "arrange", action: "prev", workspace: "3")
         checkHost(result.ok && modes.settings.unifiedLayout(for: "3") == WindowModeSettings.freeLayout, "Previous goes back")
 

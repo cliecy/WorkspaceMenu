@@ -419,15 +419,25 @@ struct Overview: View {
         let widths = columns.sizes(total: width + gap, needs: fits ? ideal : frames.map { _ in minBox + gap })
         let counts = frames.indices.map { max(1, Int((columns.length($0, widths) - gap - 2 * padding + gap) / (SpaceChip.minWidth + gap))) }
         let rows = PanelGrid(frames.map { (-$0.1.maxY, -$0.1.minY) })
-        let heights = rows.sizes(scale: 0, needs: frames.indices.map { index in
-            let lines = max(1, (chips[frames[index].0, default: 0] + counts[index] - 1) / counts[index])
+        let needs = frames.indices.map { index in
+            let lines = max(1, FillRows.split(chips[frames[index].0, default: 0], perRow: counts[index]).count)
             return 2 * padding + header + CGFloat(lines) * (SpaceChip.height + gap)
-        })
+        }
+        let heights = rows.sizes(scale: 0, needs: needs)
+        let tops = frames.indices.map { rows.start($0, heights) }
         let boxes = frames.indices.map { index in
-            Box(display: frames[index].0,
-                rect: CGRect(x: columns.start(index, widths), y: rows.start(index, heights),
-                             width: columns.length(index, widths) - gap, height: rows.length(index, heights) - gap),
-                columns: counts[index])
+            // A box is as tall as its chips, not as the tallest display beside it, so it never shows a tall empty
+            // area. Only when another display starts lower down beside it does it keep its whole span, which
+            // says that it reaches down there.
+            let top = tops[index], span = rows.length(index, heights) - gap
+            let reaches = frames.indices.contains { other in
+                other != index && tops[other] > top + 0.5 && tops[other] < top + span
+                    && columns.spans[other].overlaps(columns.spans[index]) == false
+            }
+            return Box(display: frames[index].0,
+                       rect: CGRect(x: columns.start(index, widths), y: top, width: columns.length(index, widths) - gap,
+                                    height: reaches ? span : min(span, needs[index] - gap)),
+                       columns: counts[index])
         }
         return (boxes, heights.reduce(0, +) - gap)
     }
@@ -530,8 +540,8 @@ private struct DisplayBox: View {
             if spaces.isEmpty {
                 Text(tr("Empty", "空")).dsCaption()
             } else {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Overview.gap), count: columns),
-                          alignment: .leading, spacing: Overview.gap) {
+                // Even rows that fill the box (`FillRows`), so a short last row widens instead of leaving a gap.
+                FillRowsLayout(perRow: columns, spacing: Overview.gap, rowSpacing: Overview.gap) {
                     ForEach(spaces, id: \.name) { space in
                         SpaceChip(model: model, state: state, space: space, display: display, selected: selected == space.name,
                                   boxTargeted: $targeted)
@@ -813,7 +823,9 @@ private struct WorkspaceDetail: View {
             } else if model.integrated, let mode = model.mode(of: space.name) {
                 ModeSection(model: model, state: state, workspace: space.name, mode: mode)
             }
-            if space.focus, model.showsDesktopControls {
+            // With Keep layout on, ⇆ only changes what the workspace keeps, so it works for any workspace; arranging
+            // once needs the windows on screen.
+            if model.showsDesktopControls, space.focus || (model.unified && model.keepLayout(space.name)) {
                 DirectionToggle(model: model, state: state, workspace: space.name)
             }
             DSDivider()
@@ -936,14 +948,15 @@ struct DirectionToggle: View {
     }
 
     private var look: Look {
-        if model.unified { return unifiedLook }
         let mode = model.integrated ? model.mode(of: workspace) : nil
         let layout = mode == .onDemand ? model.modes?.preferredLayout(workspace) : nil
         return Self.look(integrated: model.integrated, mode: mode, rootLayout: model.focusedRootLayout, layout: layout)
     }
 
     var body: some View {
-        if case .shown(let stacked, let enabled) = look {
+        if model.unified {
+            unified
+        } else if case .shown(let stacked, let enabled) = look {
             let paused = model.connection == .paused
             HStack(spacing: DS.Space.xs) {
                 if let stacked {
@@ -963,15 +976,33 @@ struct DirectionToggle: View {
 
     private var disabledHelp: String { L.layoutHasNoDirection }
 
-    /// With the unified mode, the direction comes from the workspace's layout in both states; Follow screen flips
-    /// to the other direction of the display's main window layout.
-    private var unifiedLook: Look {
-        guard let modes = model.modes, let id = model.unifiedLayout(workspace) else { return .hidden }
-        // A free tree has no layout direction to flip (`arrange flip` refuses it), so ⇆ isn't shown.
-        if id == WindowModeSettings.freeLayout { return .hidden }
-        if id == LayoutSpec.followScreen { return .shown(stacked: nil, enabled: true) }
-        guard let layout = modes.layout(id)?.with(stacked: modes.layoutStacked(workspace)) else { return .hidden }
-        return .shown(stacked: layout.isStackedVersion, enabled: layout.hasDirection)
+    /// With the unified mode: which way the layout runs, whether it follows the screen, and ⇆, whose help says how
+    /// to get back to following the screen. Hidden for Free tiling, which has no layout direction (`arrange flip`
+    /// refuses it).
+    @ViewBuilder
+    private var unified: some View {
+        // Hidden too for a layout without a direction (Maximize all, Cascade, custom), whose cell says what it is.
+        if let modes = model.modes, model.unifiedLayout(workspace) != WindowModeSettings.freeLayout,
+           case let state = modes.directionState(workspace), state != .none {
+            let paused = model.connection == .paused
+            let enabled = true
+            HStack(spacing: DS.Space.xs) {
+                switch state {
+                case .follows(let stacked), .fixed(let stacked, _):
+                    Image(systemName: stacked ? "rectangle.split.1x2" : "rectangle.split.2x1")
+                        .font(.system(size: DS.Icon.caption)).foregroundStyle(DS.textMuted).accessibilityHidden(true)
+                    Text(L.directionState(state)).dsCaption().lineLimit(1)
+                case .none:
+                    EmptyView()
+                }
+                DSIconButton(symbol: ModeAction.flipOrientation.symbol, help: L.flipHelp(state)) {
+                    self.state.perform(.windowMode(.flipOrientation, workspace: workspace))
+                }
+                .disabled(paused || !enabled)
+                .accessibilityLabel(ModeAction.flipOrientation.title)
+            }
+            .opacity(paused || !enabled ? 0.5 : 1)
+        }
     }
 }
 
