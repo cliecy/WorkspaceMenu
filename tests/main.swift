@@ -527,6 +527,7 @@ do {
             await testUnifiedPanel()
             await testLayoutFamilies()
             testFloatingHint()
+            testPanelTexts()
             do {
                 try await testModelEdits()
                 try await testCleanInstall()

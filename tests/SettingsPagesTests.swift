@@ -217,8 +217,8 @@ private func testPageLabels(english: Bool) {
                "The panel card has an English and a Chinese line for every point")
     checkPages(points.contains { $0.en.contains("leaves every display unchanged") && $0.zh.contains("所有屏幕都保持原来的工作区") }
                && points.contains { $0.en.contains("shortcuts and mouse buttons") && $0.zh.contains("快捷键和鼠标按键") }
-               && points.contains { $0.en.contains("⇆") && $0.zh.contains("⇆") },
-               "The panel card covers looking, ⇆ and switching with shortcuts")
+               && points.contains { $0.en.contains("changes the direction") && $0.zh.contains("改方向") },
+               "The panel card covers looking, the direction button and switching with shortcuts")
     checkPages(!points.contains { $0.en.lowercased().contains("switch from the menu bar") || $0.zh.contains("从菜单栏切换") },
                "The panel card never tells people to switch from the menu bar")
     checkPages(GuidePage.searchKeywords.contains("panel") && GuidePage.searchKeywords.contains("面板"),

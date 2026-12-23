@@ -328,9 +328,8 @@ extension WindowModeController {
         editSettings { $0.setKeepLayoutForAll(keep, names: names) }
         commit()
         return keep
-            ? Outcome(ok: true, message: tr("All workspaces keep their layout", "所有工作区保持布局"), symbol: "lock")
-            : Outcome(ok: true, message: tr("In all workspaces, windows stay where you put them",
-                                            "所有工作区的窗口都留在你放的位置"), symbol: "lock.open")
+            ? Outcome(ok: true, message: ModeAction.allKeepLayout(true).title, symbol: "lock")
+            : Outcome(ok: true, message: ModeAction.allKeepLayout(false).title, symbol: "lock.open")
     }
 
     /// One layout in every workspace and in new ones, in the same direction: kept where Keep layout is on, used by

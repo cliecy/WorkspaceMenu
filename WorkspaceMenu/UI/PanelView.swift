@@ -220,11 +220,8 @@ struct PanelView: View {
             if let request = model.pinRequest, request.origin == .panel {
                 PinChoiceView(model: model, request: request).transition(.opacity)
             }
-            Text(model.displays.filter(\.connected).count > 1
-                ? tr("Click for details · drag a window below onto a workspace · drag a workspace to another display",
-                     "单击看详情 · 把下面的窗口拖到工作区上 · 把工作区拖到别的屏")
-                : tr("Click for details · drag a window below onto a workspace to move it",
-                     "单击看详情 · 把下面的窗口拖到工作区上可移动"))
+            // Dragging a workspace to another display is in the chips' tooltip; it is rare.
+            Text(L.panelHint)
                 .font(DS.Font.caption).foregroundStyle(DS.textFaint).fixedSize(horizontal: false, vertical: true)
         }
         .focusable()
@@ -596,6 +593,7 @@ private struct SpaceChip: View {
 
     private var tooltip: String {
         ([L.workspace(space.name)] + (space.apps.isEmpty ? [] : [space.apps.joined(separator: ", ")])).joined(separator: " · ")
+            + (model.displays.filter(\.connected).count > 1 ? "\n" + L.dragWorkspaceHint : "")
     }
 
     private var accessibilityText: String {
@@ -794,28 +792,20 @@ private struct WorkspaceDetail: View {
 
     private var displayName: String { model.display(of: space.name)?.label ?? space.display }
 
-    private var caption: String {
-        if space.focus { return tr("This is the current workspace", "这是当前工作区") }
-        if space.visible { return tr("Visible on this display", "正在这块屏上显示") }
-        return tr("Not currently visible", "当前未显示")
-    }
-
     /// Why the workspace is not on the display it prefers, only while that is so.
-    private var away: String {
-        guard let pattern = model.firstChoice(for: space.name) else { return "" }
-        let name = model.displayName(forPattern: pattern)
-        return tr(" · goes back to \(name) when it is connected", " · 接上 \(name) 后自动回去")
+    private var away: String? {
+        guard let pattern = model.firstChoice(for: space.name) else { return nil }
+        return L.goesBack(to: model.displayName(forPattern: pattern))
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Space.m) {
             HStack(alignment: .firstTextBaseline, spacing: DS.Space.s) {
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(L.workspace(space.name) + " · " + displayName).font(DS.Font.title).foregroundStyle(DS.text)
-                        .lineLimit(1).truncationMode(.middle)
-                    Text(caption + away).dsCaption().lineLimit(2)
-                        .help(model.pinnedPatterns(space.name).isEmpty ? "" : model.orderSentence(space.name))
+                    WorkspaceTitle(workspace: space.name, display: displayName, status: L.workspaceStatus(space))
+                    if let away { Text(away).dsCaption().lineLimit(2) }
                 }
+                .help(model.pinnedPatterns(space.name).isEmpty ? "" : model.orderSentence(space.name))
                 Spacer(minLength: DS.Space.s)
             }
             if model.unified {
@@ -1035,23 +1025,44 @@ struct DirectionToggle: View {
            case let state = modes.directionState(workspace), state != .none {
             let paused = model.connection == .paused
             let enabled = true
-            HStack(spacing: DS.Space.xs) {
+            HStack(spacing: DS.Space.s) {
                 switch state {
                 case .follows(let stacked), .fixed(let stacked, _):
                     Image(systemName: stacked ? "rectangle.split.1x2" : "rectangle.split.2x1")
                         .font(.system(size: DS.Icon.caption)).foregroundStyle(DS.textMuted).accessibilityHidden(true)
-                    Text(L.directionState(state)).dsCaption().lineLimit(1)
+                    Text(L.directionState(state)).dsCaption().lineLimit(1).truncationMode(.tail)
                 case .none:
                     EmptyView()
                 }
-                DSIconButton(symbol: ModeAction.flipOrientation.symbol, help: L.flipHelp(state)) {
+                // Says what the press does: the other direction, or following the screen again.
+                TextLink(L.flipButton(state), help: L.flipHelp(state)) {
                     self.state.perform(.windowMode(.flipOrientation, workspace: workspace))
                 }
+                .fixedSize()
+                .layoutPriority(1)
+                .padding(.leading, DS.Space.xs)
                 .disabled(paused || !enabled)
-                .accessibilityLabel(ModeAction.flipOrientation.title)
+                Spacer(minLength: 0)
             }
             .opacity(paused || !enabled ? 0.5 : 1)
         }
+    }
+}
+
+/// "Workspace 1 · Built-in Retina Display · current" on one line: the display name shortens first.
+struct WorkspaceTitle: View {
+    let workspace: String
+    let display: String
+    let status: String
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Text(L.workspace(workspace) + " · ").fixedSize()
+            Text(display).lineLimit(1).truncationMode(.middle)
+            Text(" · " + status).fixedSize()
+        }
+        .font(DS.Font.title).foregroundStyle(DS.text)
+        .accessibilityElement(children: .combine)
     }
 }
 

@@ -65,7 +65,7 @@ Inside the **Panel** (no menus):
 - A row at the top appears **only when something needs you**: permission, engine, paused (with **Resume**), a Health issue, or an available update.
 - An **overview** of your displays where they really are. **Click a workspace** to inspect its windows in the panel. All displays keep their current workspaces. Scroll to see more windows. Arrow keys, digits `1–9`/`0` or a first letter pick; `Return` or `Esc` closes the panel.
 - In the overview, a small lock on a workspace means it keeps its layout.
-- Below it, the selected workspace: the **Keep layout** switch with the **All workspaces** controls (**Keep all**, **Keep none**, **Use this layout**, **Restore previous**), layout thumbnails (Free tiling appears while Keep layout is on; **Custom…** opens Layouts), **⇆** side by side ⇄ stacked (like `⌥\`), and its windows as cards (right-click one to float it, return it or always open its app here).
+- Below it, the selected workspace: the **Keep layout** switch with the **All workspaces** controls (**Keep layout in all**, **Keep none**, **Use this layout**, **Restore previous**), layout thumbnails (Free tiling appears while Keep layout is on; **Custom…** opens Layouts), the direction line with its button (**Change to stacked**, **Follow the screen again**; like `⌥\`), and its windows as cards (right-click one to float it, return it or always open its app here).
 - **Drag a workspace onto another display** to keep it there; **drag a window's card onto another workspace** to move that window.
 - **Pause tiling**, **Settings** and **Quit** sit at the bottom.
 
@@ -106,21 +106,21 @@ Every workspace has one switch, **Keep layout**, and one list of layouts.
 2. **Keep layout on** tiles the workspace and keeps the layout's shape: new windows take their slot without jumping (in *Main and stack* they join the end of the stack), the others fill the gap when one closes, resizing a window moves its neighbours and your proportions are kept, dragging a window onto another swaps them, and apps that move their own window are pulled back.
 3. **Keep layout off** leaves windows where you put them. Pick a layout to arrange them once, and click **↶ Undo last arrangement** (or press **`⌘Z`** / **`⌃⌥Z`**) to step back through up to 20 previous frames. New windows are not snapped automatically; turn Keep layout on for that.
 
-Turn Keep layout on or off from the panel, the Inspector or `⌃⌥M`. Change every workspace at once with **Keep all**, **Keep none**, **Use this layout** or `⌃⌥⇧M`. **Settings → Window behaviour** holds **Keep all**, **Keep none** and **Restore previous**, **Snap windows while dragging**, **Free tiling options** and spacing. See [Layouts and Keep layout](window-modes.md) for how upgrades map the former Manual, Arrange by layout and Auto-tile.
+Turn Keep layout on or off from the panel, the Inspector or `⌃⌥M`. Change every workspace at once with **Keep layout in all**, **Keep none**, **Use this layout** or `⌃⌥⇧M`. **Settings → Window behaviour** holds **Keep layout in all**, **Keep none** and **Restore previous**, **Snap windows while dragging**, **Free tiling options** and spacing. See [Layouts and Keep layout](window-modes.md) for how upgrades map the former Manual, Arrange by layout and Auto-tile.
 
 ### One workspace or all of them
 
 - Each workspace has only its own state: Keep layout on or off, and a layout. The last thing you did applies.
-- A change in the panel, inspector, context menu, **⇆**, shortcut or CLI changes only that workspace.
-- **Keep all**, **Keep none** and **Use this layout** change every workspace and stay that way, also after a restart. Workspaces you haven't used yet start the same way.
+- A change in the panel, inspector, context menu, the direction button, shortcut or CLI changes only that workspace.
+- **Keep layout in all**, **Keep none** and **Use this layout** change every workspace and stay that way, also after a restart. Workspaces you haven't used yet start the same way.
 - **Restore previous** puts every workspace back as it was before the last change to all, including workspaces you changed one by one since. **Reset workspace…** (in the inspector footer or right-click menu) clears one workspace's Keep layout, layout, and display pin at once.
 
 ### The layout list
 
-- **Layouts:** **Free tiling** (stock AeroSpace: the tree splits wherever windows open; only with Keep layout on), **Main window**, **Even split**, **Grid** and **Centered main**, plus **More** with *Maximize all*, *Cascade* and your custom layouts. Each runs side by side on landscape displays and stacked on portrait ones, and turns when a workspace moves to a display of the other shape. **⇆** fixes the other direction; flipping back to the screen's direction follows the screen again. New installs start with Main window.
+- **Layouts:** **Free tiling** (stock AeroSpace: the tree splits wherever windows open; only with Keep layout on), **Main window**, **Even split**, **Grid** and **Centered main**, plus **More** with *Maximize all*, *Cascade* and your custom layouts. Each runs side by side on landscape displays and stacked on portrait ones, and turns when a workspace moves to a display of the other shape. **Change to stacked** (or side by side) fixes the other direction; **Follow the screen again** goes back. New installs start with Main window.
 - *Cascade* and custom layouts that can't be cut into tiles can only be arranged once, so they are dimmed while Keep layout is on.
 - `arrange promote` makes the focused window the main one (no default shortcut). `join-with` and `split` in a shaped layout switch the workspace to Free tiling, with Undo.
-- **⇆ / `⌥\` flips the direction** with Keep layout on or off: *Columns* ⇄ *Rows*, *Main and stack* ⇄ *Main on top*; *Grid* turns between more columns and more rows and *Centered main* moves its other windows from left and right to above and below. The choice is saved for that workspace. Until you pick one, *Grid* and *Centered main* follow the screen (side by side on landscape, stacked on portrait). *Maximize all*, *Cascade*, custom layouts and Free tiling have no direction.
+- **The direction button / `⌥\` flips the direction** with Keep layout on or off: *Columns* ⇄ *Rows*, *Main and stack* ⇄ *Main on top*; *Grid* turns between more columns and more rows and *Centered main* moves its other windows from left and right to above and below. The choice is saved for that workspace. Until you pick one, *Grid* and *Centered main* follow the screen (side by side on landscape, stacked on portrait). *Maximize all*, *Cascade*, custom layouts and Free tiling have no direction.
 
 Release over the highlighted slot on the display where you started dragging. Moving away from the target or releasing on another display cancels the snap. To snap on the other display, start a new drag there. If a workspace is hidden, switch back to it to undo. The undo step stays available. If all its windows have closed, undo leaves the current layout choice intact.
 

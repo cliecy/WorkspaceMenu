@@ -74,7 +74,7 @@ The whole strip dims while tiling is paused or still connecting.
 
 ### Panel and main window
 
-1. **Panel** (click the strip): a problem row that appears only when something needs you (permission, engine, paused, a Health issue); an overview of your displays drawn where they really are, each workspace a chip with app icons and a small lock when it keeps its layout; the selected workspace with its **Keep layout** switch (**All workspaces:** **Keep all**, **Keep none**, **Use this layout**, **Restore previous**), layout thumbnails (Free tiling appears while Keep layout is on; **Custom…** opens Layouts), the **⇆** side by side ⇄ stacked toggle and its windows; a feedback line with **Undo** right after an action; and **Pause tiling**, **Settings** and **Quit**. It has no menus, and nothing in it switches workspaces or moves focus.
+1. **Panel** (click the strip): a problem row that appears only when something needs you (permission, engine, paused, a Health issue); an overview of your displays drawn where they really are, each workspace a chip with app icons and a small lock when it keeps its layout; the selected workspace with its **Keep layout** switch (**All workspaces:** **Keep layout in all**, **Keep none**, **Use this layout**, **Restore previous**), layout thumbnails (Free tiling appears while Keep layout is on; **Custom…** opens Layouts), the direction line with its button (**Change to stacked**, **Follow the screen again**) and its windows; a feedback line with **Undo** right after an action; and **Pause tiling**, **Settings** and **Quit**. It has no menus, and nothing in it switches workspaces or moves focus.
    - **Click a chip** to inspect its windows and settings in the panel. Every display keeps its current workspace. `↑`/`↓`/`←`/`→`, digits `1–9`/`0` or a first letter select a workspace in the panel; `Return` or `Esc` closes the panel.
    - The workspace's windows are cards; scroll to see all of them when there are many. Clicking a card leaves the window inactive. Right-click a card to float it or return it to the layout (with the shortcut shown) or to always open that app on this workspace (an app rule); VoiceOver offers the same actions. In a workspace that keeps its layout, a window you floated is marked **Floating**, and a line under the layouts names it (or counts several) with **Return** (**Return all**). **Show window pictures…** (off by default) also shows what is in each window. macOS asks for Screen Recording when you turn it on. Each opening of the panel takes one picture of each window in the workspace you look at (up to 24); pictures stay in memory and are dropped when the panel closes. You can also change it in **Settings → Menu bar**.
    - **Drag a workspace onto another display** to keep it there (that display first, the others as fallbacks); **drag a window's card onto another workspace** to move that window.
@@ -82,9 +82,9 @@ The whole strip dims while tiling is paused or still connecting.
 3. Settings apply immediately. Reversible changes offer **Undo (`⌘Z`)**.
 4. **Language · 语言** (**Settings → General**, first row): **Follow system** (default), **English** or **简体中文**. Each choice is written in its own language and the label carries both, so you can find yours even when you can't read the current interface. The panel, menu bar tooltips, Settings, Quick guide and the setup card switch at once, with no relaunch. Follow system uses Chinese when your first preferred macOS language is Chinese and English otherwise.
 
-#### ⇆ Side by side ⇄ stacked
+#### Side by side ⇄ stacked
 
-**⇆** works on the focused workspace, like `⌥\`, with Keep layout on or off:
+The button on the direction line (**Change to stacked**, **Change to side by side** or **Follow the screen again**, saying what the press does) works like `⌥\`, with Keep layout on or off:
 
 - Swaps *Columns* ⇄ *Rows* (Even split) and *Main and stack* ⇄ *Main on top* (Main window) and saves the layout for that workspace. With Keep layout on the workspace keeps the new shape; with it off the windows are arranged once.
 - *Grid* switches between more columns than rows, filled row by row, and more rows than columns, filled column by column (5 windows: 3 columns × 2 rows ⇄ 2 columns × 3 rows; with a square grid such as 4 windows only the filling order changes). *Centered main* switches between the other windows on the left and right and above and below, which suits portrait displays. Both keep their layout and save the direction for that workspace; their thumbnails show the current direction. - Every layout with a direction follows the screen until you flip it: side by side on landscape, stacked on portrait. A flip fixes the other direction; flipping back to the direction the screen gives follows the screen again. The line under the layouts says which it is. Commands that name a direction (`arrange columns`, `layout h_tiles`, …) keep it fixed, as before. Switching between layouts that are fixed keeps the workspace's direction.
@@ -117,7 +117,7 @@ For scripts, `list-workspaces --monitor all --empty no` lists workspaces with li
 
 ## 2. Keep Layout & Shortcuts
 
-Every workspace can snap windows, and each has one switch, **Keep layout**. Change every workspace at once with **Keep all**, **Keep none**, **Use this layout** or `⌃⌥⇧M`, and go back with **Restore previous**. **Settings → Window behaviour** also holds **Snap windows while dragging**, **Free tiling options** and spacing. See [Layouts and Keep layout](window-modes.md) for the full rules.
+Every workspace can snap windows, and each has one switch, **Keep layout**. Change every workspace at once with **Keep layout in all**, **Keep none**, **Use this layout** or `⌃⌥⇧M`, and go back with **Restore previous**. **Settings → Window behaviour** also holds **Snap windows while dragging**, **Free tiling options** and spacing. See [Layouts and Keep layout](window-modes.md) for the full rules.
 
 | Keep layout | Good for | Core feel |
 | --- | --- | --- |
@@ -137,7 +137,7 @@ The table shows the bundled keys unless marked custom. Your own `aerospace.toml`
 | `move left/down/up/right` (`⌥⇧H/J/K/L`) & `swap` | **Moves or swaps** the focused window with the adjacent layout slot (undoable with `⌃⌥Z`) | **Swaps** the focused window with the window in the adjacent slot; the shape stays |
 | `resize smart / width / height` (`⌥-` / `⌥=`) | **Directly resizes** the focused window inside monitor bounds | Resizes the tile; neighbours follow and the proportion is kept |
 | `layout tiles …` (`⌥/`) | **Next layout**, arranged once | **Next layout**, kept |
-| `layout horizontal vertical` (`⌥\`) | Flips the direction (*Columns* ⇄ *Rows*, *Main and stack* ⇄ *Main on top*, *Grid* and *Centered main* in place), like **⇆** | Same, and the workspace keeps the flipped layout |
+| `layout horizontal vertical` (`⌥\`) | Flips the direction (*Columns* ⇄ *Rows*, *Main and stack* ⇄ *Main on top*, *Grid* and *Centered main* in place), like the direction button | Same, and the workspace keeps the flipped layout |
 | other single `layout …` keys; `arrange prev` (no default key) | **Previous layout** | **Previous layout** |
 | `layout floating tiling` (`⌥T`) | **Excludes / re-includes** focused window from snapping and layouts | Toggles focused window between floating & tiled |
 | `flatten-workspace-tree` (`⌥⇧; → R`) / `balance-sizes` | **Re-arranges** workspace immediately to its chosen layout | Restores the layout's shape / evens out the proportions |
@@ -149,7 +149,7 @@ The table shows the bundled keys unless marked custom. Your own `aerospace.toml`
 ### One workspace or all of them
 
 - Each workspace has only its own state: Keep layout on or off, and a layout. Changing one workspace changes only that one.
-- **Keep all**, **Keep none** and **Use this layout** change every workspace and stay that way, also after a restart. Workspaces you haven't used yet start the same way. `⌃⌥⇧M` turns Keep layout off everywhere when any workspace keeps its layout, and on everywhere otherwise.
+- **Keep layout in all**, **Keep none** and **Use this layout** change every workspace and stay that way, also after a restart. Workspaces you haven't used yet start the same way. `⌃⌥⇧M` turns Keep layout off everywhere when any workspace keeps its layout, and on everywhere otherwise.
 - **Restore previous** puts every workspace back as it was before the last change to all, including workspaces you changed one by one since, with Undo. **Reset workspace…** (in the Inspector or right-click menu) clears one workspace's Keep layout, layout, and display pin together.
 
 ### Recommended workflows
@@ -206,10 +206,10 @@ Release over the highlighted slot on the display where you started dragging. Mov
 | **Even split** (follows the screen) | `even-split` | *Columns* on landscape, *Rows* on portrait |
 | **Columns** | `columns` | Equal-width vertical columns side by side |
 | **Rows** | `rows` | Equal-height horizontal bands stacked top to bottom |
-| **Grid** | `grid` | Balanced 2D grid (`2×1`, `2×2`, `3×2`, …); **⇆** makes it taller than wide (`2×3`, filled column by column) |
+| **Grid** | `grid` | Balanced 2D grid (`2×1`, `2×2`, `3×2`, …); the direction button makes it taller than wide (`2×3`, filled column by column) |
 | **Main and stack** | `main-left` | Focused window gets 60% on the left; other windows stack on the right 40% |
 | **Main on top** | `main-top` | Focused window gets the top 60%; other windows sit side by side in the bottom 40% |
-| **Centered main** | `centered` | Focused window gets center 50%; remaining windows flank left 25% and right 25%, or with **⇆** sit above and below |
+| **Centered main** | `centered` | Focused window gets center 50%; remaining windows flank left 25% and right 25%, or with the direction button sit above and below |
 | **Maximize all** | `maximize` | Every window fills the workspace inside outer gaps |
 | **Cascade** | `cascade` | 70%×70% windows stepped diagonally by `32 pt`; can only be arranged once |
 | **Free tiling** | `free` | Stock AeroSpace tree that splits wherever windows open; only with Keep layout on |
@@ -298,7 +298,7 @@ You can create custom layouts three ways under **Settings → Layouts**:
 }
 ```
 
-Apply any custom layout from the panel's layout thumbnails, the Inspector, your next-layout shortcut (e.g. **`⌥/`**), or CLI (`aerospace arrange reading-notes`). Custom layouts have no direction, so **⇆** and `⌥\` leave them alone.
+Apply any custom layout from the panel's layout thumbnails, the Inspector, your next-layout shortcut (e.g. **`⌥/`**), or CLI (`aerospace arrange reading-notes`). Custom layouts have no direction, so the direction button and `⌥\` leave them alone.
 
 ---
 
@@ -437,7 +437,7 @@ cli="$HOME/Applications/WorkspaceMenu.app/Contents/Helpers/aerospace"
 # Layouts (add --workspace <name> for any workspace); kept with Keep layout on, arranged once with it off
 "$cli" arrange next                      # Next layout
 "$cli" arrange prev                      # Previous layout
-"$cli" arrange flip                      # Side by side ⇄ stacked, like ⇆
+"$cli" arrange flip                      # Side by side ⇄ stacked, like the panel's direction button
 "$cli" arrange apply                     # Use the workspace's layout now
 "$cli" arrange reading-notes             # Use a specific built-in or custom layout ID
 "$cli" arrange free                      # Free tiling (turns Keep layout on)
