@@ -46,15 +46,15 @@ One list serves both states, inside AeroSpace's gaps, and it is the same in the 
 
 - **Main window** is one large window with the others stacked beside it (*Main and stack*) or below it (*Main on top*). **Even split** gives every window the same size, side by side (*Columns*) or stacked (*Rows*). **Grid** puts windows in rows and columns. **Centered main** puts the main window in the middle and the others on both sides, or above and below.
 - **The direction follows the screen**: side by side on a landscape display, stacked on a portrait one. When such a workspace shows on a display of the other shape (a display unplugged, the lid closed, waking from sleep, or moving the workspace), it turns with it: at once with Keep layout on, at the next arrangement with it off. The line under the layouts says which way the workspace runs and whether it follows the screen.
-- **⇆** (side by side ⇄ stacked, like `⌥\` in the starter config) fixes the other direction, which then stays on every display. **Flipping back to the direction the screen gives follows the screen again**, so there is no separate setting: if the line says *fixed*, flip until it says *follows the screen*. A workspace upgraded from an earlier version keeps exactly what it had: a stored *Main and stack* stays side by side on a portrait display, and counts as a fixed direction until you flip it.
-- Commands that name a direction (`arrange columns`, `arrange main-top`, `layout h_tiles`, `layout vertical` and the like) fix that direction, as before. Toggles (⇆, `arrange flip`, `layout horizontal vertical`) follow the rule above.
+- **Change to stacked** or **Change to side by side** (the button on the direction line, like `⌥\` in the starter config) fixes the other direction, which then stays on every display. **Flipping back to the direction the screen gives follows the screen again**, so there is no separate setting: if the line says *fixed*, flip until it says *follows the screen*. A workspace upgraded from an earlier version keeps exactly what it had: a stored *Main and stack* stays side by side on a portrait display, and counts as a fixed direction until you flip it.
+- Commands that name a direction (`arrange columns`, `arrange main-top`, `layout h_tiles`, `layout vertical` and the like) fix that direction, as before. Toggles (the direction button, `arrange flip`, `layout horizontal vertical`) follow the rule above.
 - **More** opens in place under the five, with *Maximize all*, *Cascade*, your custom layouts and **Custom…**, which opens **Settings → Layouts**. When a workspace uses one of them, it shows in More's place, so you see it without opening More.
 - **Free tiling** is stock AeroSpace: the tree splits wherever windows open, and `join-with`, `split` and `default-root-container-layout` behave as configured. It needs Keep layout on, so it is dimmed while Keep layout is off. **Settings → Window behaviour → Free tiling options** sets the shape and direction of new Free tiling workspaces.
 - **Cascade** and custom layouts that can't be cut into tiles can only be arranged once. While Keep layout is on they are dimmed; **Settings → Layouts** marks each custom layout **Can be kept** or **This layout can only be arranged once**.
 - **Main and stack**, **Main on top** and **Centered main** put the focused window in the main slot when arranging once.
 - Dialogs and windows you left out of layouts are never moved.
 - **Next** / **Previous** steps through the list in the panel's order and stores the layout for the workspace (with Keep layout on, only layouts that can be kept). A new layout starts following the screen.
-- ⇆ works in both states. *Maximize all*, *Cascade*, custom layouts and Free tiling have no direction.
+- The direction button works in both states. *Maximize all*, *Cascade*, custom layouts and Free tiling have no direction.
 - **Use this layout** for all workspaces copies the direction too: following the screen, or the fixed one.
 
 **Your layouts** live in `~/Library/Application Support/WorkspaceMenu/layouts.json`. On **Settings → Layouts**, **Save current arrangement…** turns the windows of the focused workspace into a layout (WorkspaceMenu's own windows are never included), **New column layout** takes ratios such as `1:2:1`, and layouts can be renamed or deleted with Undo. You can also edit the file; it is reloaded while the page is open:
@@ -76,8 +76,8 @@ Each workspace has only its own state: Keep layout on or off, and a layout. The 
 
 | To | Do | Result |
 | --- | --- | --- |
-| Change one or a few workspaces | Use their own switch or layout: the panel, the inspector, a context menu, **⇆**, `⌃⌥M` or the CLI | Only those change |
-| Change all | **Keep all** or **Keep none** (next to the panel's Keep layout switch, in **Settings → Window behaviour**, or `⌃⌥⇧M`), or **Use this layout** for the selected workspace's layout | Every workspace changes and stays that way, also after a restart. You can still change a single workspace afterwards |
+| Change one or a few workspaces | Use their own switch or layout: the panel, the inspector, a context menu, the direction button, `⌃⌥M` or the CLI | Only those change |
+| Change all | **Keep layout in all** or **Keep none** (next to the panel's Keep layout switch, in **Settings → Window behaviour**, or `⌃⌥⇧M`), or **Use this layout** for the selected workspace's layout | Every workspace changes and stays that way, also after a restart. You can still change a single workspace afterwards |
 | Go back | **Restore previous** | Every workspace returns to what it was before the last change to all, including workspaces you changed one by one since |
 
 - `⌃⌥⇧M` turns Keep layout off everywhere when any workspace keeps its layout, and on everywhere otherwise.
@@ -140,6 +140,8 @@ The **Float / Return to layout** shortcut (`⌥T` in the starter config) does th
 - **Keep layout on:** the first press floats it where it is; the next returns it to the layout.
 - **Keep layout off:** the first press leaves it out of snapping and layouts; the next lets it join them again. It keeps floating either way, and stays floating if Keep layout is turned on later.
 - A `layout floating` command or `on-window-detected` rule has the same effect: the window floats and layouts leave it alone. `layout tiling` in a workspace that keeps its layout clears it.
+
+In a workspace that keeps its layout, the panel marks the card of a window you floated **Floating**; dialogs and windows floated by an `on-window-detected` rule or an app rule get no mark. A line under the layouts names the window ("YouTube is floating") with **Return**, or counts several ("3 windows are floating") with **Return all**; the others stay floating. Right-click a card for **Float this window** or **Return to layout**, with the shortcut shown when one is bound. Floating or returning a window with the shortcut or the panel shows a short message with the app's icon and the key that undoes it ("YouTube is floating  ⌥T Return"). Turn the message off outside the panel with **Settings → General → Show a heads-up for shortcut actions**.
 
 ### Always do this
 
@@ -240,15 +242,15 @@ These come from how AeroSpace works and cannot be bypassed reliably:
 
 - **主窗口**是一个大窗口，其余窗口叠在旁边（主窗口与堆叠）或下面（主窗口在上）。**平分**让每个窗口一样大，左右并排（等宽分列）或上下排列（等高分行）。**网格**把窗口排成行和列。**居中主窗口**把主窗口放在中间，其余窗口在左右两边或上下。
 - **方向跟随屏幕**：横屏左右排，竖屏上下排。这样的工作区在形状不同的屏幕上显示时（拔掉显示器、合盖、睡眠唤醒或移动工作区），方向跟着变：保持布局开时立即变，关时在下次排列时生效。布局下面的一行会写出工作区现在是左右排还是上下排，以及是否跟随屏幕。
-- **⇆**（左右排 ⇄ 上下排，和初始配置的 `⌥\` 一样）会固定成另一个方向，之后在任何屏幕上都不变。**翻回屏幕本来的方向，就重新跟随屏幕**，所以不需要单独的设置：那一行写着“固定”时，翻到它写“跟随屏幕”为止。从旧版本升级的工作区保持原样：存着的“主窗口与堆叠”在竖屏上仍然左右排，算作固定方向，直到你翻转它。
-- 指明方向的命令（`arrange columns`、`arrange main-top`、`layout h_tiles`、`layout vertical` 等）照旧固定那个方向。切换类的操作（⇆、`arrange flip`、`layout horizontal vertical`）遵循上面的规则。
+- **改成上下排**或**改成左右排**（方向那一行的按钮，和初始配置的 `⌥\` 一样）会固定成另一个方向，之后在任何屏幕上都不变。**翻回屏幕本来的方向，就重新跟随屏幕**，所以不需要单独的设置：那一行写着“固定”时，翻到它写“跟随屏幕”为止。从旧版本升级的工作区保持原样：存着的“主窗口与堆叠”在竖屏上仍然左右排，算作固定方向，直到你翻转它。
+- 指明方向的命令（`arrange columns`、`arrange main-top`、`layout h_tiles`、`layout vertical` 等）照旧固定那个方向。切换类的操作（方向按钮、`arrange flip`、`layout horizontal vertical`）遵循上面的规则。
 - **更多**在五种布局下方原地展开，里面是全部最大化、层叠、你的自定义布局和**自定义…**（打开**设置 → 布局**）。工作区用着其中一个时，它会显示在“更多”的位置上，不用展开也能看到。
 - **自由平铺**就是原版 AeroSpace：窗口在哪里打开就在哪里分割，`join-with`、`split` 和 `default-root-container-layout` 按配置工作。它需要打开保持布局，关时显示为灰色。**设置 → 窗口行为 → 自由平铺选项**设置新的自由平铺工作区的形状和方向。
 - **层叠**和不能切分成平铺的自定义布局只能排一次。保持布局开时它们显示为灰色；**设置 → 布局**为每个自定义布局标出**可以保持**或**这个布局只能排一次**。
 - 排一次时，“主窗口与堆叠”“主窗口在上”和“居中主窗口”会把当前窗口放在主位置。
 - 对话框和不参与布局的窗口不会被移动。
 - **下一个** / **上一个**按面板里的顺序选择相邻布局并为该工作区保存（保持布局开时只在可以保持的布局之间切换）。新选的布局先跟随屏幕。
-- ⇆ 在两种状态下都可用。全部最大化、层叠、自定义布局和自由平铺没有方向。
+- 方向按钮在两种状态下都可用。全部最大化、层叠、自定义布局和自由平铺没有方向。
 - 对所有工作区**都用这个布局**时，方向也一起复制：跟随屏幕，或者同样的固定方向。
 
 **你的布局**保存在 `~/Library/Application Support/WorkspaceMenu/layouts.json`，格式见上文。在**设置 → 布局**中，**保存当前排列…**会把当前工作区的窗口保存为布局（不包括 WorkspaceMenu 自己的窗口），**新建分栏布局**接受 `1:2:1` 这样的比例，布局可以重命名或删除，均可撤销。也可以直接编辑文件，页面打开时会自动重新读取。`columns` 为 1 至 12 个权重，`slots` 为最多 24 个 `[x, y, 宽, 高]` 比例矩形，以左上角为原点。窗口少于列数时，前几列按比例占满宽度，多出的窗口共享最后一个槽位并纵向排列。无效条目会在布局页列出并被跳过。文件有错误时 WorkspaceMenu 不会改写它，在修正之前无法添加或删除布局。布局 id 只含 ASCII 字符；与 `arrange` 关键字或内置布局重名时会加上 `custom-` 前缀，id 已存在时会追加数字。工作区使用的布局被删除后，会改用跟随屏幕的**主窗口**。
@@ -259,8 +261,8 @@ These come from how AeroSpace works and cannot be bypassed reliably:
 
 | 想要 | 操作 | 结果 |
 | --- | --- | --- |
-| 修改一个或几个工作区 | 用它们自己的开关或布局：面板、检查器、右键菜单、**⇆**、`⌃⌥M` 或命令行 | 只有这些工作区改变 |
-| 修改全部 | **全部保持**或**全部不保持**（在面板的保持布局开关旁、**设置 → 窗口行为**中，或 `⌃⌥⇧M`），或对所选工作区的布局点**都用这个布局** | 每个工作区都改变并一直保持，重启后也一样。之后仍可单独修改某个工作区 |
+| 修改一个或几个工作区 | 用它们自己的开关或布局：面板、检查器、右键菜单、方向按钮、`⌃⌥M` 或命令行 | 只有这些工作区改变 |
+| 修改全部 | **都保持布局**或**都不保持**（在面板的保持布局开关旁、**设置 → 窗口行为**中，或 `⌃⌥⇧M`），或对所选工作区的布局点**都用这个布局** | 每个工作区都改变并一直保持，重启后也一样。之后仍可单独修改某个工作区 |
 | 回到之前 | **恢复之前** | 每个工作区回到上次修改全部之前的样子，包括之后单独改过的工作区 |
 
 - 有任何工作区保持布局时，`⌃⌥⇧M` 在所有工作区关闭保持布局，否则在所有工作区打开。
@@ -268,7 +270,7 @@ These come from how AeroSpace works and cannot be bypassed reliably:
 - 还没用过的工作区按上一次修改全部的方式开始。新安装时为保持布局开、**跟随屏幕**。
 - 全部关闭时窗口留在原处。全部打开时，可见的工作区立即平铺，其他工作区在看不到移动的情况下平铺。
 - **重置工作区…**会清除它的保持布局、布局和显示器设置，可撤销。
-- 例如：工作区 1 保持“主窗口与堆叠”写代码，2 保持“等宽分列”读论文，3 的聊天窗口留在你放的位置，4 保持自定义三栏布局。共享屏幕前点**全部不保持**，它们都会放开；点**恢复之前**，每个都会回来。
+- 例如：工作区 1 保持“主窗口与堆叠”写代码，2 保持“等宽分列”读论文，3 的聊天窗口留在你放的位置，4 保持自定义三栏布局。共享屏幕前点**都不保持**，它们都会放开；点**恢复之前**，每个都会回来。
 
 设置按工作区名称保存，在引擎识别第一个窗口之前恢复，因此保持布局关的工作区在启动时不会被平铺。
 
@@ -307,6 +309,8 @@ These come from how AeroSpace works and cannot be bypassed reliably:
 - **保持布局开：** 第一次按让它原地浮动，再按一次把它放回布局。
 - **保持布局关：** 第一次按让它不参与吸附和布局，再按一次让它重新参与。窗口始终保持浮动，之后打开保持布局也仍然浮动。
 - 通过 `layout floating` 命令或 `on-window-detected` 规则设为浮动的窗口效果相同：窗口浮动，布局不移动它。在保持布局的工作区执行 `layout tiling` 可取消。
+
+在保持布局的工作区里，面板把你让它浮动的窗口的卡片标为**浮动中**；对话框和被 `on-window-detected` 规则或应用规则浮动的窗口不标。布局下方有一行写出窗口的名字（“YouTube 在浮动”）并提供**放回**，几个时写数量（“3 个窗口在浮动”）并提供**全部放回**；其余窗口保持浮动。在卡片上点右键有**浮动这个窗口**或**放回布局**，绑定了快捷键时会写出来。用快捷键或面板浮动或放回窗口时会短暂显示一条消息，带应用图标和撤销它的按键（“YouTube 已浮动  ⌥T 放回”）。面板外的这条消息可以在**设置 → 通用 → 使用快捷键时显示提示**里关掉。
 
 #### 以后总是这样
 

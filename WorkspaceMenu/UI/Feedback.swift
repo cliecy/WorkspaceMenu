@@ -9,6 +9,11 @@ import AppKit
 final class FeedbackCenter: ObservableObject {
     enum Kind: Equatable { case info, success, warning, error }
     enum Surface: Equatable { case panel, window, none }
+    /// A key and what it does, drawn as a key cap and a word after the text: "⌥T Return".
+    struct KeyAction: Equatable {
+        var key: String
+        var label: String
+    }
 
     struct Message: Identifiable {
         let id = UUID()
@@ -24,6 +29,9 @@ final class FeedbackCenter: ObservableObject {
         var duration: TimeInterval
         /// What Undo reports instead of "Undone", for example that open windows stay as they are.
         var undoMessage: String?
+        /// The app's icon, shown instead of the symbol.
+        var icon: NSImage? = nil
+        var keyAction: KeyAction? = nil
     }
 
     /// The heads-up preference (General › Heads-up).
@@ -44,6 +52,10 @@ final class FeedbackCenter: ObservableObject {
     /// Shows a heads-up. Injectable for tests.
     var hud: (_ text: String, _ symbol: String, _ failed: Bool) -> Void = { text, symbol, failed in
         Hud.shared.show(text, symbol: symbol, failed: failed)
+    }
+    /// A heads-up with the app's icon or a key cap. Injectable for tests.
+    var hudWithKey: (_ text: String, _ symbol: String, _ icon: NSImage?, _ key: KeyAction?) -> Void = { text, symbol, icon, key in
+        Hud.shared.show(text, symbol: symbol, icon: icon, key: key)
     }
 
     private var timer: DispatchWorkItem?
@@ -71,19 +83,22 @@ final class FeedbackCenter: ObservableObject {
     @discardableResult
     func post(_ text: String, symbol: String? = nil, kind: Kind = .info, undo: (() -> Void)? = nil,
               followUps: [(String, () -> Void)] = [], details: AppAction? = nil, duration: TimeInterval? = nil,
-              undoMessage: String? = nil) -> Message? {
+              undoMessage: String? = nil, icon: NSImage? = nil, keyAction: KeyAction? = nil) -> Message? {
         guard !text.isEmpty else { return nil }
         let symbol = symbol ?? Self.symbol(for: kind)
         if surface() == .none {
             // The Hud never shows Undo and never captures ⌘Z, so a message there drops its buttons.
             clear()
-            if hudEnabled() || kind == .error { hud(text, symbol, kind == .error || kind == .warning) }
+            if hudEnabled() || kind == .error {
+                if icon != nil || keyAction != nil { hudWithKey(text, symbol, icon, keyAction) }
+                else { hud(text, symbol, kind == .error || kind == .warning) }
+            }
             return nil
         }
         let message = Message(text: text, symbol: symbol, kind: kind, undo: undo, followUps: Array(followUps.prefix(2)),
                               details: details,
                               duration: duration ?? Self.duration(undo: undo != nil, followUps: !followUps.isEmpty),
-                              undoMessage: undoMessage)
+                              undoMessage: undoMessage, icon: icon, keyAction: keyAction)
         current = message
         remaining = message.duration
         if !hovering { resumeTimer() }

@@ -58,6 +58,8 @@ final class EngineSession {
     private(set) var mode: EngineMode = .companion
     private var lock: Int32 = -1
     var handlingMenuClick: @MainActor () -> Bool = { false }
+    /// A person floated a window or returned it to the layout in a workspace that keeps its layout (engine side).
+    var floatingChanged: @MainActor (_ id: UInt64, _ app: String, _ floating: Bool, _ focused: Bool) -> Void = { _, _, _, _ in }
     private var started = false
     private var lockWatcher: ScreenLockWatcher?
     private var observer: NSKeyValueObservation?
@@ -150,6 +152,9 @@ final class EngineSession {
             workspaceMenuWorkspaceShapeChanged = { [weak modes] workspace in
                 modes?.displayShapeChanged(workspace)
             }
+            workspaceMenuWindowFloatingChanged = { [weak self] id, app, floating, focused in
+                self?.floatingChanged(id, app, floating, focused)
+            }
             // Host shortcuts start after the engine registered its own bindings, and yield to them.
             HotkeyCenter.shared.reserved = {
                 workspaceMenuConfiguredShortcuts().map {
@@ -201,6 +206,7 @@ final class EngineSession {
             workspaceMenuActionHandler = nil
             workspaceMenuOnDemandWindowAdded = nil
             workspaceMenuTilingLayoutChosen = nil
+            workspaceMenuWindowFloatingChanged = nil
             workspaceMenuOnReady = nil
             workspaceMenuBindingsWillChange = nil
             HotkeyCenter.shared.stop()

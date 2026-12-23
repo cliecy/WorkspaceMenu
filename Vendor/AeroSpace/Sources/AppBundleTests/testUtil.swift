@@ -80,6 +80,7 @@ func setUpWorkspacesForTests() {
     resetWorkspaceMonitorShapesForTests()
     resetTilingLayoutsForTests()
     resetWorkspaceWindowSetsForTests()
+    resetFloatingOriginsForTests()
     nativeTabsServerForTests = nil
     NativeTabs.shared.reset()
 }
