@@ -380,7 +380,7 @@ Workspace 1:  EV3895 (Home)  →  DELL U2723QE (Office)  →  Main display
   - Dragging an unpinned workspace onto a display applies immediately.
   - Dragging a workspace already pinned to one connected display asks **Replace** or **Add as a fallback**.
   - Dragging a workspace with multiple displays or an unplugged first choice asks **Add as a fallback**, **Make `<display>` the first choice**, or **Only `<display>`** — so plugging in at the office never wipes your home monitor pin.
-- **Visual badges:** `🔒` = pinned to its current first-choice display · `↳` = temporarily resting on a fallback because its preferred display is unplugged.
+- **Visual badges:** `📌` = pinned to its current first-choice display · `↳` = temporarily resting on a fallback because its preferred display is unplugged.
 - **Identical monitor models:** macOS numbers identical monitors `Model (1)` and `Model (2)`, which can swap on replug. Add the sibling monitor (and **Main display**) as fallbacks in **Try in order**.
 
 ### The Free Bottom Corner rule (preventing window peeking)

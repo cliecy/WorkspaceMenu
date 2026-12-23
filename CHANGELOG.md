@@ -6,6 +6,8 @@
 
 ### Unreleased
 
+- **The main window speaks of Keep layout only.** With Keep layout on, the workspaces in the main window no longer say Auto-tile: each shows the layout it keeps after a small lock, as in the panel, or "Free placement". A workspace pinned to a display shows a pin instead of the lock it used to share with Keep layout. The box of workspaces that aren't open no longer mentions settings of their own, and a display that isn't connected says in one line that its workspaces go back to it when it is connected. A move-slot key in a workspace that keeps its layout and the diagnostic report no longer name the former behaviours.
+
 ### v2.0.1
 
 Coming from 1.3.8? 2.0 changes how windows are kept in order: read [what's new in 2.0.0 and what upgrading changes](https://github.com/cliecy/WorkspaceMenu/releases/tag/v2.0.0). All of it applies to 2.0.1.
@@ -135,6 +137,8 @@ Coming from 1.3.8? 2.0 changes how windows are kept in order: read [what's new i
 ## 简体中文
 
 ### 未发布
+
+- **主窗口只说保持布局。** 保持布局时，主窗口里的工作区不再写「自动平铺」，而是像面板一样在小锁后面写出它保持的布局，或写「自由摆放」。固定到显示器的工作区改用图钉，不再和保持布局共用小锁。未打开的工作区那一栏不再提「自己的设置」，未连接的显示器只用一行说明接上后哪些工作区会回到它上面。保持布局的工作区里按移动槽位的键、以及诊断报告，都不再提原来的三种行为。
 
 ### v2.0.1
 

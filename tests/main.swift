@@ -528,6 +528,7 @@ do {
             await testUnifiedHost()
             await testUnifiedPanel()
             await testLayoutFamilies()
+            await testKeepLayoutWords()
             testFloatingHint()
             testMaximizedHint()
             testPanelTexts()

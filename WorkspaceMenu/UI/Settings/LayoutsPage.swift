@@ -197,6 +197,7 @@ struct LayoutsPage: View, SettingsPageInfo {
                     }
                 }
                 Text(applies ? (hovered ?? L.clickLayoutToArrange)
+                     : model.unified ? tr("Every workspace can use any of these.", "每个工作区都可以使用这些布局。")
                      : tr("Workspaces that use Arrange by layout can use any of these.", "使用按布局排列的工作区都可以使用这些布局。"))
                     .dsCaption()
             }

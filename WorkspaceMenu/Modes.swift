@@ -1653,7 +1653,9 @@ final class WindowModeController {
         guard mode == .onDemand else {
             return mode == .native
                 ? nativeHasNoLayouts()
-                : Outcome(ok: false, message: tr("Auto-tile already moves windows directly.", "自动平铺下已可直接移动窗口。"),
+                : Outcome(ok: false, message: unifiedActive
+                          ? tr("With Keep layout on, move windows with the move keys.", "保持布局开着时，用移动键移动窗口。")
+                          : tr("Auto-tile already moves windows directly.", "自动平铺下已可直接移动窗口。"),
                           symbol: WindowMode.automatic.symbol)
         }
         guard let state = await readWorkspace(workspace) else { return missing(workspace) }

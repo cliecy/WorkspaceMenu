@@ -305,7 +305,9 @@ final class HealthModel: ObservableObject {
             "Mouse: \(mouse) | tap active: \(context.mouseButtonsActive)",
             "Fullscreen windows: \(context.fullscreenCount)",
             "Auto-check updates: \(context.autoUpdates)",
-            "Default: \(settings.defaultMode.rawValue) | drag-snap: \(settings.dragSnap) | auto-snap: \(settings.autoSnap)",
+            // With Keep layout the default behaviour and auto-snap are gone; the Keep layout line below says the rest.
+            context.unified ? "drag-snap: \(settings.dragSnap)"
+                : "Default: \(settings.defaultMode.rawValue) | drag-snap: \(settings.dragSnap) | auto-snap: \(settings.autoSnap)",
             "Config: \(config) | changed outside: \(context.configChangedOutside)",
             "Displays: \(displays.count) (AppKit points)",
         ]

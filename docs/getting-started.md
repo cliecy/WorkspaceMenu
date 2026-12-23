@@ -155,9 +155,9 @@ If you use external monitors — or carry your MacBook between home and work —
    - Dropping a workspace that already lists multiple displays, or whose preferred display is currently unplugged, asks **Add as a fallback**, **Make `<display>` the first choice**, or **Only `<display>`** — so pinning at the office never erases your home monitor.
    - Dropping onto the **Any display** zone removes display pins (asking first if multiple or unplugged entries exist).
 4. **Reading fallback indicators:**
-   - A **lock icon (`🔒`)** means the workspace is pinned to its current display.
+   - A **pin (`📌`)** means the workspace is pinned to its current display. The lock at the bottom of a workspace means it keeps its layout, as in the panel.
    - A **fallback arrow (`↳`)** means its first-choice display is unplugged, so it is temporarily open on a fallback display (hover to see the full priority chain).
-   - **Dashed unplugged display cards** group the workspaces whose first choice is currently disconnected.
+   - **Dashed unplugged display cards** group the workspaces that go back to that display when it is connected.
 
 > **Tip for identical monitor models:** macOS numbers identical monitors such as `DELL U2723QE (1)` and `DELL U2723QE (2)`, and those numbers can swap after replugging. Add the other display (or **Main display**) as a fallback in **Try in order** so workspaces always land cleanly.
 

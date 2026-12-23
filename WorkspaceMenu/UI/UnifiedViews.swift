@@ -116,6 +116,17 @@ extension AppModel {
     /// engine keeps, or what arranging once uses (`WindowModeController.shownLayout`).
     func unifiedLayout(_ workspace: String) -> String? { modes?.shownLayout(for: workspace) }
 
+    /// The name of the layout a workspace keeps ("Main window"), or nil when it doesn't keep one.
+    func keptLayoutName(_ workspace: String) -> String? {
+        guard keepLayout(workspace), let id = unifiedLayout(workspace) else { return nil }
+        return LayoutFamily.of(id)?.title ?? modes?.layout(id)?.title ?? id
+    }
+
+    /// The last line of a workspace card in the main window: the layout it keeps, after a lock, or "Free placement".
+    func workspaceCardLine(_ workspace: String) -> String {
+        keptLayoutName(workspace) ?? L.keepLayoutTitle(false)
+    }
+
     /// The workspaces an "all" action changes: the ones that exist now (stored ones are added by the settings).
     var allWorkspaceNames: [String] { spaces.map(\.name) }
 
