@@ -59,6 +59,7 @@ final class EngineSession {
     private var lock: Int32 = -1
     var handlingMenuClick: @MainActor () -> Bool = { false }
     private var started = false
+    private var lockWatcher: ScreenLockWatcher?
     private var observer: NSKeyValueObservation?
 
     static var externalRunning: Bool {
@@ -132,6 +133,8 @@ final class EngineSession {
             modes.installModes()
             // Read what the last run left before this run starts recording over it.
             places.engine = embedded
+            places.locked = { ScreenLock.isLocked }
+            lockWatcher = ScreenLockWatcher { [weak places] locked in places?.screenLockChanged(locked) }
             places.loadPrevious()
             workspaceMenuHandlingClick = { [weak self] in self?.handlingMenuClick() == true }
             workspaceMenuActionHandler = { [weak modes] command, action, workspace in

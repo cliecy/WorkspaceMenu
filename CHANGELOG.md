@@ -18,6 +18,7 @@
 - **Floating windows say so.** In a workspace that keeps its layout, a window you floated is marked **Floating** (dialogs and windows a rule floats are not), and a line under the layouts names it with **Return**, or counts several with **Return all**. Floating a window or putting it back with the shortcut (`⌥T` in the starter config) or the panel shows the app's icon, "YouTube is floating" and the key that undoes it (`⌥T Return`); **Settings → General → Show a heads-up for shortcut actions** turns it off outside the panel.
 - **Stage Manager follows Keep layout.** WorkspaceMenu turns Stage Manager off while any visible workspace keeps its layout and restores your setting when none does (before, while any workspace wasn't Manual). **Settings → General** explains this and lets you turn it off.
 - **Health report.** The diagnostic report adds a **Keep layout** line with counts only: how many workspaces keep their layout, how new workspaces start and whether Restore previous is available.
+- **Windows keep their workspaces when WorkspaceMenu starts behind the lock screen.** After an update, a crash, a login or a relaunch while the screen was locked, windows ended up on one workspace after the unlock, and the note of where they belonged was lost. WorkspaceMenu now waits for the unlock and puts them back, and never saves what it sees while the screen is locked.
 
 #### Upgrading from 1.3.8
 
@@ -136,6 +137,7 @@
 - **浮动的窗口会标出来。** 在保持布局的工作区里，你让它浮动的窗口标着**浮动中**（对话框和被规则浮动的窗口不标），布局下方有一行写出它的名字并提供**放回**，几个时写数量并提供**全部放回**。用快捷键（初始配置为 `⌥T`）或面板浮动或放回窗口时，会显示应用图标、“YouTube 已浮动”和撤销它的按键（`⌥T 放回`）；**设置 → 通用 → 使用快捷键时显示提示**可以关掉面板外的这条消息。
 - **台前调度跟随保持布局。** 只要有可见工作区保持布局，WorkspaceMenu 就关闭台前调度，没有时恢复你的设置（以前是只要有非手动摆放的工作区）。**设置 → 通用**中有说明，也可以在那里停用。
 - **诊断报告。** 诊断报告新增一行只含数量的 **Keep layout**：多少工作区保持布局、新工作区如何开始，以及能否恢复之前。
+- **锁屏时启动 WorkspaceMenu，窗口不再离开原来的工作区。** 以前在锁屏时更新、崩溃后重启、登录或重新打开，解锁后窗口会挤到同一个工作区，原来的位置记录也丢了。现在会等解锁后再把窗口放回去，锁屏期间看到的状态也不会存下来。
 
 #### 从 1.3.8 升级
 
