@@ -265,6 +265,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
     private let quitSignals = QuitSignals()
     private lazy var dragSnap = DragSnapController(modes: modes)
     private let mouseButtons = MouseButtonsController()
+    private lazy var holdShortcuts = HoldShortcutsController(model: model)
     private let stageManager = StageManagerGuard()
     private let feedback = FeedbackCenter()
     private lazy var model = AppModel(config: ConfigService(), health: HealthModel(), feedback: feedback)
@@ -363,6 +364,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
         }
         mouseButtons.onSelect = { [weak self] target in self?.go(target) }
         mouseButtons.onShortcut = { [weak self] key in self?.hotkey(key) }
+        mouseButtons.onHold = { [weak self] button in self?.holdShortcuts.mouse(button) }
         mouseButtons.onStateChange = { [weak self] in
             guard let self else { return }
             if self.model.mouseButtonsActive != self.mouseButtons.isRunning {
@@ -471,6 +473,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
     private func syncMouseButtons() {
         mouseButtons.sync(bindings: model.activeMouseBindings, canIntercept: ready && model.connection == .online,
                           axTrusted: Permission.trusted)
+        holdShortcuts.sync(canRun: ready && model.connection == .online && Permission.trusted)
         if model.mouseButtonsActive != mouseButtons.isRunning {
             model.mouseButtonsActive = mouseButtons.isRunning
         }
@@ -480,6 +483,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
         panel.stopObservingMenuClicks()
         model.updates.cancel()
         mouseButtons.stop()
+        holdShortcuts.stop()
         dragSnap.stop()
         HotkeyCenter.shared.stop()
         visibility?.invalidate()
