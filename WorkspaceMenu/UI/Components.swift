@@ -898,11 +898,25 @@ struct InlineNotice: View {
 
     var body: some View {
         HStack(spacing: DS.Space.s) {
-            Image(systemName: message.symbol)
-                .font(.system(size: DS.Icon.caption + 1))
-                .foregroundStyle(message.kind == .info ? DS.textMuted : message.kind.status.color)
+            if let icon = message.icon {
+                Image(nsImage: icon).resizable().interpolation(.high).frame(width: 16, height: 16)
+                    .accessibilityHidden(true)
+            } else {
+                Image(systemName: message.symbol)
+                    .font(.system(size: DS.Icon.caption + 1))
+                    .foregroundStyle(message.kind == .info ? DS.textMuted : message.kind.status.color)
+            }
             Text(message.text).font(DS.Font.caption).foregroundStyle(DS.text).lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
+            if let key = message.keyAction {
+                HStack(spacing: DS.Space.xs) {
+                    KeyHint(key.key)
+                    Text(key.label).font(DS.Font.caption).foregroundStyle(DS.textMuted).lineLimit(1)
+                }
+                .fixedSize()
+                .padding(.leading, DS.Space.xs)
+                .accessibilityElement(children: .combine)
+            }
             Spacer(minLength: DS.Space.xs)
             ForEach(message.followUps.indices, id: \.self) { index in
                 DSButton(message.followUps[index].0, kind: .secondary) {

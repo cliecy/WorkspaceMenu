@@ -47,6 +47,7 @@ private func mockCLI(_ args: [String]) throws {
             row["window-id"] = 500 + index
             row["app-bundle-id"] = index == 2 ? "" : index == 1 ? "NULL-APP-BUNDLE-ID" : "test.app.\(row["app-pid"] ?? 0)"
             row["window-title"] = "Window \(index)"
+            row["window-layout"] = index == 1 ? "floating" : "h_tiles"
             return row
         }
     default:
@@ -525,6 +526,8 @@ do {
             await testUnifiedHost()
             await testUnifiedPanel()
             await testLayoutFamilies()
+            testFloatingHint()
+            testPanelTexts()
             do {
                 try await testModelEdits()
                 try await testCleanInstall()

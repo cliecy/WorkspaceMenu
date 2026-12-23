@@ -22,29 +22,43 @@ extension L {
     }
     static var onlyArrangedOnce: String { tr("This layout can only be arranged once", "这个布局只能排一次") }
 
-    /// "Side by side, follows the screen", "Stacked, fixed".
+    /// "Side by side (follows the screen)", "Stacked (fixed)".
     static func directionState(_ state: LayoutDirectionState) -> String {
         switch state {
         case .none: return layoutHasNoDirection
-        case .follows(let stacked): return (stacked ? self.stacked : sideBySide) + tr(", follows the screen", "，跟随屏幕")
-        case .fixed(let stacked, _): return (stacked ? self.stacked : sideBySide) + tr(", fixed", "，固定")
+        case .follows(let stacked):
+            return stacked ? tr("Stacked (follows the screen)", "上下排（随屏幕方向）")
+                : tr("Side by side (follows the screen)", "左右排（随屏幕方向）")
+        case .fixed(let stacked, _):
+            return stacked ? tr("Stacked (fixed)", "上下排（固定）") : tr("Side by side (fixed)", "左右排（固定）")
         }
     }
 
-    /// What ⇆ does next, including how to get back to following the screen.
+    /// The direction line's button: what a press does, the same as ⌥\ (`LayoutRecipe.turned`). Following the screen,
+    /// it fixes the other direction. Fixed the other way from the screen, it follows the screen again. Fixed the same
+    /// way as the screen, it fixes the other direction (a second press then follows the screen).
+    static func flipButton(_ state: LayoutDirectionState) -> String {
+        switch state {
+        case .none: return ""
+        case .follows(let stacked), .fixed(let stacked, true):
+            return stacked ? tr("Change to side by side", "改成左右排") : tr("Change to stacked", "改成上下排")
+        case .fixed(_, false): return tr("Follow the screen again", "改回跟随屏幕")
+        }
+    }
+
+    /// The button's tooltip: what follows after the press.
     static func flipHelp(_ state: LayoutDirectionState) -> String {
         switch state {
         case .none: return layoutHasNoDirection
-        case .follows(let stacked):
-            return stacked ? tr("Flip to side by side. Flip back to follow the screen again.", "改成左右排。再翻回来就重新跟随屏幕。")
-                : tr("Flip to stacked. Flip back to follow the screen again.", "改成上下排。再翻回来就重新跟随屏幕。")
-        case .fixed(let stacked, let likeDisplay):
-            if likeDisplay {
-                return stacked ? tr("Flip to side by side; flip once more to follow the screen.", "改成左右排；再翻一次就跟随屏幕。")
-                    : tr("Flip to stacked; flip once more to follow the screen.", "改成上下排；再翻一次就跟随屏幕。")
-            }
-            return stacked ? tr("Flip back to side by side and follow the screen again.", "翻回左右排，重新跟随屏幕。")
-                : tr("Flip back to stacked and follow the screen again.", "翻回上下排，重新跟随屏幕。")
+        case .follows:
+            return tr("Fixes the other direction. It stays that way on any screen until you follow the screen again.",
+                      "固定成另一个方向，换到哪块屏都不变，直到你改回跟随屏幕。")
+        case .fixed(_, true):
+            return tr("Fixes the other direction. Pressing again then follows the screen.",
+                      "固定成另一个方向。之后再按一次就跟随屏幕。")
+        case .fixed(_, false):
+            return tr("Runs the way the screen does: side by side on landscape screens, stacked on portrait ones.",
+                      "按屏幕方向排：横屏左右排，竖屏上下排。")
         }
     }
 
@@ -56,13 +70,13 @@ extension L {
     }
 
     static func layoutChoicesCaption(_ workspace: String) -> String {
-        tr("For the current workspace, \(workspace). The direction follows the screen until you flip it with ⇆.",
-           "用于当前工作区 \(workspace)。方向跟随屏幕，直到你用 ⇆ 翻转。")
+        tr("For the current workspace, \(workspace). The direction follows the screen until you change it.",
+           "用于当前工作区 \(workspace)。方向随屏幕，直到你改成另一个方向。")
     }
 
     static var allWorkspacesLabel: String { tr("All workspaces:", "所有工作区：") }
-    static var keepAll: String { tr("Keep all", "全部保持") }
-    static var keepNone: String { tr("Keep none", "全部不保持") }
+    static var keepAll: String { tr("Keep layout in all", "都保持布局") }
+    static var keepNone: String { tr("Keep none", "都不保持") }
     static var useLayoutForAll: String { tr("Use this layout", "都用这个布局") }
     static var restorePrevious: String { tr("Restore previous", "恢复之前") }
     static var keepAllHelp: String { tr("Keep the layout in every workspace", "所有工作区都保持布局") }
@@ -73,6 +87,19 @@ extension L {
         keepable ? tr("Use \(title) in every workspace", "所有工作区都用\(title)")
             : tr("Use \(title) in every workspace. It can only be arranged once, so workspaces that keep their layout keep a free tiling tree.",
                  "所有工作区都用\(title)。它只能排一次，所以保持布局的工作区会保持自由平铺。")
+    }
+    static var panelHint: String {
+        tr("Drag a window onto a workspace to move it · right-click for more", "把窗口拖到工作区上就能移过去 · 右键有更多操作")
+    }
+    static var dragWorkspaceHint: String {
+        tr("Drag onto another display to open it there", "拖到另一块屏上，就在那块屏上打开")
+    }
+    static func goesBack(to display: String) -> String {
+        tr("Goes back to \(display) when it is connected", "接上 \(display) 后自动回去")
+    }
+    /// The end of the selected workspace's title: where it is shown.
+    static func workspaceStatus(_ space: Workspace) -> String {
+        space.focus ? tr("current", "当前") : space.visible ? tr("shown", "显示中") : tr("hidden", "未显示")
     }
     static var restorePreviousHelp: String {
         tr("Put every workspace back as it was before the last change to all", "把各工作区恢复到上次改全部之前的样子")
