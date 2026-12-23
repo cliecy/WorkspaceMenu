@@ -842,7 +842,12 @@ final class MenuController: NSObject, NSApplicationDelegate {
         places.float = { [weak self] id in
             await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
                 guard let self else { return done.resume(returning: false) }
-                self.command(["layout", "floating", "--window-id", String(id)]) { done.resume(returning: $0 != nil) }
+                // It floated before the start, so this is no news to the user.
+                self.model.quietFloating.insert(id)
+                self.command(["layout", "floating", "--window-id", String(id)]) { [weak self] in
+                    self?.model.quietFloating.remove(id)
+                    done.resume(returning: $0 != nil)
+                }
             }
         }
         places.keepsLayout = { [weak self] in self?.modes.settings.mode(for: $0) == .automatic }
