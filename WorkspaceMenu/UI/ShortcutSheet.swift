@@ -422,7 +422,7 @@ struct SheetFit: Equatable {
             columns.reduce(-metrics.columnGap) { $0 + metrics.columnGap + $1.width }
         }
         /// Fills columns of this height in order. A group moves to the next column whole if it fits there, and is
-        /// split, with its title repeated, if it is taller than a column.
+        /// split, with its title repeated, if it is long and would leave a large gap or is taller than a column.
         func pack(_ max: CGFloat) -> [Column]? {
             let most = Int((max - metrics.header) / metrics.row)
             guard most >= 1 else { return nil }
@@ -436,7 +436,7 @@ struct SheetFit: Equatable {
                         result[result.count - 1].append(rest)
                         break
                     }
-                    if used > 0, rest.rows.count <= most || room < 3 {
+                    if used > 0, room < 3 || (rest.rows.count <= most && (rest.rows.count < 8 || room * 4 < most)) {
                         result.append([])
                         continue
                     }
@@ -474,7 +474,9 @@ struct SheetFit: Equatable {
             let total = CGSize(width: max(width(columns), headingWidth), height: tallest + top)
             let area = columns.reduce(0) { $0 + $1.width * height($1.sections) }
             let blank = 1 - area / max(1, total.width * tallest)
-            let score = blank + 0.3 * abs(log(total.width / total.height / shape))
+            // Whole groups read better, so splitting one has to save some space.
+            let splits = columns.reduce(0) { $0 + $1.sections.count } - sections.count
+            let score = blank + 0.1 * CGFloat(splits) + 0.3 * abs(log(total.width / total.height / shape))
             if best == nil || score < best!.score - 0.001 { best = (score, columns, tallest) }
             seen += 1
             tall = min(tall, tallest) - metrics.row / 2
