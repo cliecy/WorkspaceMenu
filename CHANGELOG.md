@@ -27,6 +27,7 @@
 - **Your own commands have readable names.** In the shortcut panel, the guide and **Settings → Shortcuts**, an `exec-and-forget` binding is called what the comment at the end of its line says, such as `# yazi`, or the comment right above it. Without a comment it says what it opens, such as "Open Ghostty: nvim" or "Open cheatsheet.html", and a shell script is "Run a custom script". Long names wrap to a second line instead of being cut. Settings shows the command itself below the name, and the guide's cheat sheet lists your own commands too.
 - **Windows keep their workspaces when WorkspaceMenu starts behind the lock screen.** After an update, a crash, a login or a relaunch while the screen was locked, windows ended up on one workspace after the unlock, and the note of where they belonged was lost. WorkspaceMenu now waits for the unlock and puts them back, and never saves what it sees while the screen is locked.
 - **Every window returns to its workspace after a restart.** Windows of apps that answer slowly, often Electron and Chrome apps, could end up together on the current workspace after an update or a relaunch, and that place was then remembered. They now go back as soon as they appear, for up to a minute after the start. Windows you move in the meantime stay where you put them, and windows that floated return floating.
+- **What ends a shortcut hold, and what it needs.** Pressing a key while a mouse button shows your shortcuts closes the panel until you press the button again. The hold needs Accessibility, with the separate AeroSpace app too; without it, the Quick guide and setup don't suggest it.
 
 ### v1.3.8
 
@@ -145,6 +146,7 @@
 - **自己写的命令有了看得懂的名字。** 在快捷键面板、使用指南和**设置 → 快捷键**里，`exec-and-forget` 绑定会用该行末尾的注释（例如 `# yazi`）或紧挨在上方的注释作名字。没有注释时说明它打开什么，例如「打开 Ghostty：nvim」「打开 cheatsheet.html」；Shell 脚本显示为「运行自定义脚本」。名字太长会换到第二行，不再被截断。设置在名字下方显示命令原文，指南的速查表也会列出你自己的命令。
 - **锁屏时启动 WorkspaceMenu，窗口不再离开原来的工作区。** 以前在锁屏时更新、崩溃后重启、登录或重新打开，解锁后窗口会挤到同一个工作区，原来的位置记录也丢了。现在会等解锁后再把窗口放回去，锁屏期间看到的状态也不会存下来。
 - **重新启动后，每个窗口都会回到原来的工作区。** 以前更新或重新打开 WorkspaceMenu 后，响应较慢的应用（多为 Electron 和 Chrome 应用）的窗口可能都挤到当前工作区，还会被当成新位置记下来。现在启动后一分钟内，它们一出现就会放回去。这期间你自己移动过的窗口留在你放的地方，原来浮动的窗口放回后仍然浮动。
+- **按住查看快捷键：何时结束，需要什么。** 用鼠标按键查看快捷键时按下别的键，面板会关闭，再按一次那个按键才会重新显示。这个功能需要辅助功能权限，使用独立的 AeroSpace 应用时也一样；没有权限时，使用指南和新手引导不会提示它。
 
 ### v1.3.8
 

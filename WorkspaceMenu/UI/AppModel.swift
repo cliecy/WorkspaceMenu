@@ -1169,9 +1169,10 @@ final class AppModel: ObservableObject {
                       notes: config.config.notes[config.config.otherModes[keyMode] == nil ? "main" : keyMode] ?? [:])
     }
 
-    /// Whether holding the chosen modifier would show anything, for lines that teach it.
+    /// Whether holding the chosen modifier would show anything, for lines that teach it. Watching the modifiers needs
+    /// Accessibility with the separate AeroSpace app too.
     var holdShortcutsWorks: Bool {
-        holdShortcuts && (!integrated || axTrusted) && shortcutFlags.contains { $0.isSuperset(of: holdModifier.flags) }
+        holdShortcuts && axTrusted && shortcutFlags.contains { $0.isSuperset(of: holdModifier.flags) }
     }
 
     /// The modifiers of every active shortcut, from the config and from WorkspaceMenu.
