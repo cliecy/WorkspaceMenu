@@ -8,6 +8,8 @@
 
 ### v2.0.0
 
+2.0 changes how windows are kept in order. Each workspace has one switch to keep its layout or not, and five layouts that follow the screen's direction. The panel is wider and shows each workspace's windows as cards, and holding ⌥ shows your shortcuts. Nothing needs setting up after the update: each workspace keeps how it looked, and the few differences are under "Upgrading from 1.3.8".
+
 - **Breaking: one Keep layout switch replaces the three window behaviours.** Manual, Arrange by layout and Auto-tile are gone. Every workspace snaps windows you drag (hold ⌥ to pick any slot) and has one **Keep layout** switch. On, the workspace tiles and keeps its layout's shape: new windows take their slot, the others fill the gap when one closes, resizing keeps your proportions, dragging a window onto another swaps them, and apps that move their own window are pulled back. Off, windows stay where you put them and picking a layout arranges them once, with up to 20 steps of Undo. See [Layouts and Keep layout](https://github.com/cliecy/WorkspaceMenu/blob/v2.0.0/docs/window-modes.md).
 - **Each workspace has its own state, and you can change all at once.** Changing one workspace changes only that one; there is no default to follow. **Keep layout in all**, **Keep none** and **Use this layout** change every workspace, also the ones you haven't used yet, and last after a restart. **Restore previous** puts every workspace back as it was before the last change to all, also the ones you changed since. The default Keep layout switch, the Default layout setting and the list of workspaces with their own setting are gone.
 - **Five layouts, the same everywhere.** The panel, the inspector and **Settings → Layouts** offer **Free tiling** (stock AeroSpace tiling, with Keep layout on), **Main window**, **Even split**, **Grid** and **Centered main**; **More** opens in place with Maximize all, Cascade and your custom layouts. The others work with Keep layout on or off, except that Cascade and custom layouts that can't be cut into tiles only arrange once; **Settings → Layouts** says which ones can be kept. They replace the Auto-tile shapes (Side by side, Stacked, Focus).
@@ -129,6 +131,8 @@
 ### 未发布
 
 ### v2.0.0
+
+2.0 改变了窗口的排法：每个工作区用一个开关决定是否保持布局，五种布局跟随屏幕方向。面板更宽，用卡片显示每个工作区的窗口；按住 ⌥ 就能看到你的快捷键。更新后不用重新设置：每个工作区保持原来的样子，少数不同之处写在「从 1.3.8 升级」里。
 
 - **破坏性变化：一个「保持布局」开关取代三种窗口行为。** 手动摆放、按布局排列和自动平铺已移除。每个工作区都能拖动窗口吸附（按住 ⌥ 可选任意槽位），并有一个**保持布局**开关。打开时工作区平铺并保持布局的形状：新窗口直接进入槽位，关闭窗口后其余补位，调整大小时保留你调好的比例，把窗口拖到另一个窗口上会交换两者，App 自己挪动窗口会被拉回。关闭时窗口留在你放的位置，选一个布局会排列一次，最多可撤销 20 步。详见[布局与保持布局](https://github.com/cliecy/WorkspaceMenu/blob/v2.0.0/docs/window-modes.md#简体中文)。
 - **每个工作区有自己的状态，也可以一次改全部。** 修改一个工作区只改变它自己，没有需要跟随的默认。**都保持布局**、**都不保持**和**都用这个布局**改变每个工作区，包括还没用过的，重启后也一样。**恢复之前**让每个工作区回到上次修改全部之前的样子，之后单独改过的也一样。默认保持布局开关、默认布局设置和单独设置的工作区列表已移除。
