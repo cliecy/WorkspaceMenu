@@ -766,16 +766,23 @@ struct Chip: View {
 /// A key combination as a key cap: mono 11 on muted, radius 4.
 struct KeyHint: View {
     let text: String
+    /// Larger caps, for reading at a glance, use the text colour.
+    let size: CGFloat
 
-    init(_ text: String) { self.text = text }
+    init(_ text: String, size: CGFloat = 11) {
+        self.text = text
+        self.size = size
+    }
 
     var body: some View {
         Text(text)
-            .font(DS.Font.mono)
-            .foregroundStyle(DS.textMuted)
-            .padding(.horizontal, DS.Space.xs)
-            .frame(height: 16)
-            .background(RoundedRectangle(cornerRadius: DS.Radius.keyCap, style: .continuous).fill(DS.muted))
+            .font(.system(size: size, design: .monospaced))
+            .foregroundStyle(size > 11 ? DS.text : DS.textMuted)
+            .lineLimit(size > 11 ? 1 : nil)
+            .padding(.horizontal, size > 11 ? DS.Space.s : DS.Space.xs)
+            .frame(height: size > 11 ? size * 1.55 : 16)
+            .background(RoundedRectangle(cornerRadius: DS.Radius.keyCap, style: .continuous)
+                .fill(size > 11 ? DS.selected : DS.muted))
             .accessibilityLabel(text)
     }
 }

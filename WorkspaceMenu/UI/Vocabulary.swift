@@ -65,8 +65,8 @@ enum L {
 
     // MARK: The focused window
 
-    static var dontArrangeWindow: String { tr("Don't arrange this window", "不排列此窗口") }
-    static var arrangeWindow: String { tr("Arrange this window", "排列此窗口") }
+    static var dontArrangeWindow: String { tr("Float this window", "浮动此窗口") }
+    static var arrangeWindow: String { tr("Return this window to the layout", "把此窗口放回布局") }
 
     /// The state-aware toggle label.
     static func windowToggle(_ state: FocusedWindowState) -> String {
@@ -101,7 +101,7 @@ enum L {
     static func everyAppWindow(_ app: String) -> String { tr("Every \(app) window", "所有 \(app) 窗口") }
     static var editInAppRules: String { tr("Edit in App rules…", "在应用规则中编辑…") }
     static var doThisEveryTime: String {
-        tr("Window no longer arranged. Do this every time?", "窗口不再参与排列。以后都这样？")
+        tr("Window is floating. Do this every time?", "窗口已浮动。以后都这样？")
     }
     static var toggledWindowNotFocused: String {
         tr("Focus that window again to undo", "请先重新聚焦那个窗口再撤销")

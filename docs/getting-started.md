@@ -170,7 +170,7 @@ Some windows (Picture-in-Picture players, floating utilities, Steam overlays, lo
 ### One-off for the current window
 
 1. Focus the window.
-2. Press the **Don't arrange / arrange the focused window** shortcut (`⌥T` in the starter config).
+2. Press the **Float / Return to layout** shortcut (`⌥T` in the starter config).
    - With **Keep layout on**, the window floats in place.
    - With **Keep layout off**, snapping and future layouts skip it.
 3. Press it again later to bring it back.
@@ -229,7 +229,7 @@ Open **Settings → Shortcuts**:
 
 ### Built-in mouse buttons (no Karabiner needed)
 
-Mouse switching is **off on a new install**. Upgrades keep your setting. Under **Settings → Shortcuts → Mouse buttons**, choose **Switch workspaces** for Back and Forward or **Forward only** to keep Back in your browser. To pick each button yourself, use the **Back button**, **Forward button** and **Middle button** menus (or choose **Custom**): each can go to the previous or next workspace on the pointer's display, open the panel, run Keep layout or any layout action, or keep its normal click. Grant Accessibility to WorkspaceMenu, even with a separate AeroSpace app. No Karabiner or helper script is required.
+Mouse switching is **off on a new install**. Upgrades keep your setting. Under **Settings → Shortcuts → Mouse buttons**, choose **Switch workspaces** for Back and Forward or **Forward only** to keep Back in your browser. To pick each button yourself, use the **Back button**, **Forward button** and **Middle button** menus (or choose **Custom**): each can go to the previous or next workspace on the pointer's display, open the panel, show your shortcuts while held, run Keep layout or any layout action, or keep its normal click. Grant Accessibility to WorkspaceMenu, even with a separate AeroSpace app. No Karabiner or helper script is required.
 
 Side buttons cycle only occupied numbered desktop workspaces on the pointer’s display, including after upgrading. With fewer than two such workspaces, while paused or offline, or while holding `⌘`, clicks pass through to the app. The middle button keeps its normal click unless you give it an action.
 

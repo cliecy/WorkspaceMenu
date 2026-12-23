@@ -478,7 +478,7 @@ private func testMouseSideButtons() {
           "Unknown or missing buttons keep their normal click")
     check(MouseButtonAction(rawValue: "key:next") == .shortcut("next") && MouseButtonAction(rawValue: "next") == .nextWorkspace
           && MouseButtonAction(rawValue: "key:") == nil, "Workspace steps and shortcut keys stay distinct")
-    check(MouseButtonAction.choices(integrated: false).count == 4
+    check(MouseButtonAction.choices(integrated: false).count == 5
           && MouseButtonAction.choices(integrated: true).contains(.shortcut(ModeAction.undoLayout.key)),
           "Window behaviour actions need built-in tiling")
     check((try? JSONDecoder().decode(MouseButtonBindings.self, from: Data(#"{"middle":"key:bogus","back":"key:panel"}"#.utf8)))
@@ -544,6 +544,8 @@ do {
             testMenuBar()
             await testWindowCards()
             testSettingsPages()
+            testHoldShortcuts()
+            testCommandNames()
             testMainWindow()
             await testSnapAndFixes()
             await testWindowPlaces()

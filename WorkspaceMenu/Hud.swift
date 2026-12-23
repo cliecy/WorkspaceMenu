@@ -78,8 +78,9 @@ final class Hud {
         return (panel, NSSize(width: min(Self.maxWidth, max(180, stack.fittingSize.width + 2 * DS.Space.xl)), height: 44))
     }
 
-    private func make() -> NSPanel {
-        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 220, height: 44),
+    /// A panel above other windows that never takes focus or clicks.
+    static func clickThroughPanel(_ size: NSSize) -> NSPanel {
+        let panel = NSPanel(contentRect: NSRect(origin: .zero, size: size),
                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         panel.level = .statusBar
         panel.isOpaque = false
@@ -88,6 +89,11 @@ final class Hud {
         panel.ignoresMouseEvents = true
         panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
+        return panel
+    }
+
+    private func make() -> NSPanel {
+        let panel = Self.clickThroughPanel(NSSize(width: 220, height: 44))
         let effect = NSVisualEffectView()
         effect.material = .hudWindow
         effect.blendingMode = .behindWindow
