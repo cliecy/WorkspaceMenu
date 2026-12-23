@@ -46,11 +46,12 @@ func testWindowPlaces() async {
     testUnparkedFrames()
     testQuitFrames()
     testRecord()
-    testReturns()
+    await testReturns()
     testRescueFrames()
     testRecorder()
     await testLaunchAndQuit()
     await testLockedScreen()
+    await testLateWindows()
     testQuitSignals()
     print("PASS: window places (stuck windows, quit restore, the window record and relaunch)")
 }
@@ -182,7 +183,8 @@ private func testRecord() {
     checkPlaces(WindowRecord.bootTime > 1_000_000_000, "Boot time is read")
 }
 
-private func testReturns() {
+@MainActor
+private func testReturns() async {
     let record: [UInt64: WindowRecord.Entry] = [
         1: .init(id: 1, pid: 100, bundleId: "com.example.app", workspace: "3"),
         2: .init(id: 2, pid: 100, bundleId: "com.example.app", workspace: "1"),
@@ -204,9 +206,14 @@ private func testReturns() {
         placement(8, workspace: "1"),                           // new since the record
         // 9 closed before the crash: nothing to do
     ]
-    let moves = WindowPlaces.returns(record, current: current)
-    checkPlaces(moves.map(\.id) == [1, 5] && moves.map(\.workspace) == ["3", "6"], "Windows returned: \(moves)")
-    checkPlaces(WindowPlaces.returns([:], current: current).isEmpty, "No record, no moves")
+    for (windows, expected) in [(record, [1: "3", 5: "6"]), ([:], [:])] as [([UInt64: WindowRecord.Entry], [UInt64: String])] {
+        let run = PlacesRun(WindowRecord(boot: 1_790_000_000, saved: Date(), windows: Array(windows.values)))
+        defer { run.remove() }
+        run.engine.current = current
+        run.places.loadPrevious()
+        await run.places.engineReady()
+        checkPlaces(run.moves == expected, "Windows returned: \(run.moves)")
+    }
 }
 
 private func testRescueFrames() {
@@ -472,6 +479,97 @@ private func testLaunchAndQuit() async {
     WindowPlacesController(recorder: WindowRecorder(url: folder.appendingPathComponent("none.json"), boot: boot)).quit()
 }
 
+/// One run of the app on a stand-in engine, with a record left by the last run. Waiting takes no time.
+@MainActor
+private final class PlacesRun {
+    static let boot: TimeInterval = 1_790_000_000
+    let url: URL
+    let engine = FakePlacesEngine()
+    let places: WindowPlacesController
+    var locked = false
+    var owners: [UInt64: Int32] = [:]
+    var moves: [UInt64: String] = [:]
+    var moveCount = 0
+    var floated: [UInt64] = []
+    var timers: [@MainActor () -> Void] = []
+    /// Seconds waited for an unlock's windows since the last reset, and what happens at each look.
+    var waited: TimeInterval = 0
+    var onWait: (TimeInterval) -> Void = { _ in }
+    /// The same for windows that turn up after the launch pass.
+    var lateWaited: TimeInterval = 0
+    var onLate: (TimeInterval) -> Void = { _ in }
+
+    init(_ record: WindowRecord? = nil, url: URL? = nil) {
+        self.url = url ?? FileManager.default.temporaryDirectory
+            .appendingPathComponent("WorkspaceMenuTests-\(UUID().uuidString)", isDirectory: true).appendingPathComponent("record.json")
+        try? FileManager.default.createDirectory(at: self.url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? record?.encoded()?.write(to: self.url)
+        owners = (record?.windows ?? []).reduce(into: [:]) { $0[$1.id] = $1.pid }
+        places = WindowPlacesController(recorder: WindowRecorder(url: self.url, boot: Self.boot, delay: 3))
+        places.recorder.schedule = { [weak self] _, work in self?.timers.append(work) }
+        places.engine = engine
+        places.screens = { [landscape] }
+        places.locked = { [weak self] in self?.locked ?? false }
+        places.windowOwners = { [weak self] in self?.owners ?? [:] }
+        places.move = { [weak self] id, workspace in
+            guard let self, !engine.paused else { return false }
+            moves[id] = workspace
+            moveCount += 1
+            change(id) { $0.workspace = workspace }
+            return true
+        }
+        places.float = { [weak self] id in
+            guard let self, !engine.paused else { return false }
+            floated.append(id)
+            change(id) { ($0.floating, $0.keepsGeometry) = (true, true) }
+            return true
+        }
+        places.pause = { [weak self] seconds in
+            if let self {
+                if places.settling != nil {
+                    waited += seconds
+                    onWait(waited)
+                } else {
+                    lateWaited += seconds
+                    onLate(lateWaited)
+                }
+            }
+            await Task.yield()
+        }
+    }
+
+    func remove() { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+
+    func change(_ id: UInt64, _ edit: (inout WindowPlacement) -> Void) {
+        if let index = engine.current.firstIndex(where: { $0.id == id }) { edit(&engine.current[index]) }
+    }
+
+    var entries: [UInt64: WindowRecord.Entry] { places.recorder.load()?.entries(boot: Self.boot) ?? [:] }
+    var saved: [UInt64: String] { entries.mapValues(\.workspace) }
+    var shown: [UInt64: String] { engine.current.reduce(into: [:]) { $0[$1.id] = $1.workspace } }
+
+    func fire() {
+        let due = timers
+        timers = []
+        due.forEach { $0() }
+    }
+
+    func unlock() async {
+        waited = 0
+        locked = false
+        places.screenLockChanged(false)
+        await settled()
+    }
+
+    func settled() async {
+        while let task = places.settling { await task.value }
+    }
+
+    func finished() async {
+        while let task = places.late { await task.value }
+    }
+}
+
 /// The screen was locked: the engine sees no windows until the unlock, and a record taken then is worthless.
 @MainActor
 private func testLockedScreen() async {
@@ -481,77 +579,16 @@ private func testLockedScreen() async {
     checkPlaces(!ScreenLock.isLocked([kCGSessionOnConsoleKey as String: true, "CGSSessionScreenIsLocked": 0]), "Not locked")
     checkPlaces(ScreenLock.isLocked([kCGSessionOnConsoleKey as String: false]), "Another user is on the screen")
 
-    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("WorkspaceMenuTests-\(UUID().uuidString)", isDirectory: true)
-    defer { try? FileManager.default.removeItem(at: folder) }
-    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     let boot: TimeInterval = 1_790_000_000
     let size = CGSize(width: 800, height: 600)
     let bounds = CGRect(x: 0, y: 25, width: 1920, height: 1000)
     let homes: [UInt64: String] = [1: "1", 2: "3", 3: "4", 4: "7", 5: "9", 6: "S"]
 
-    /// One run of the app on a record that has every window in `homes`.
-    @MainActor
-    final class Run {
-        let engine = FakePlacesEngine()
-        let places: WindowPlacesController
-        var locked = false
-        var owners: [UInt64: Int32] = [:]
-        var moves: [UInt64: String] = [:]
-        var timers: [@MainActor () -> Void] = []
-        /// Seconds waited since the last reset, and what happens at each look.
-        var waited: TimeInterval = 0
-        var onWait: (TimeInterval) -> Void = { _ in }
-
-        init(_ url: URL, boot: TimeInterval, screens: [ScreenArea]) {
-            places = WindowPlacesController(recorder: WindowRecorder(url: url, boot: boot, delay: 3))
-            places.recorder.schedule = { [unowned self] _, work in timers.append(work) }
-            places.engine = engine
-            places.screens = { screens }
-            places.locked = { [unowned self] in locked }
-            places.windowOwners = { [unowned self] in owners }
-            places.move = { [unowned self] id, workspace in
-                moves[id] = workspace
-                if let index = engine.current.firstIndex(where: { $0.id == id }) { engine.current[index].workspace = workspace }
-                return true
-            }
-            places.pause = { [unowned self] seconds in
-                waited += seconds
-                onWait(waited)
-                await Task.yield()
-            }
-        }
-
-        var saved: [UInt64: String] {
-            (places.recorder.load()?.windows ?? []).reduce(into: [:]) { $0[$1.id] = $1.workspace }
-        }
-
-        func fire() {
-            let due = timers
-            timers = []
-            due.forEach { $0() }
-        }
-
-        func unlock() async {
-            waited = 0
-            locked = false
-            places.screenLockChanged(false)
-            await settled()
-        }
-
-        func settled() async {
-            while let task = places.settling { await task.value }
-        }
-    }
-
-    func start(_ name: String) -> Run {
-        let url = folder.appendingPathComponent(name + ".json")
-        try? WindowRecord(boot: boot, saved: Date(), windows: homes.sorted { $0.key < $1.key }.map {
+    func start() -> PlacesRun {
+        PlacesRun(WindowRecord(boot: boot, saved: Date(), windows: homes.sorted { $0.key < $1.key }.map {
             .init(id: $0.key, pid: 100, bundleId: "com.example.app", workspace: $0.value,
                   frame: $0.key == 1 ? nil : CGRect(x: 200, y: 100, width: 800, height: 600))
-        }).encoded()?.write(to: url)
-        let run = Run(url, boot: boot, screens: [landscape])
-        run.owners = homes.mapValues { _ in 100 }
-        return run
+        }))
     }
     // What the engine does with windows it first sees after the unlock: all on the focused workspace.
     func scattered(_ ids: [UInt64]) -> [WindowPlacement] { ids.map { placement($0, workspace: "8") } }
@@ -559,7 +596,7 @@ private func testLockedScreen() async {
     let all = homes.keys.sorted()
 
     // Launched behind the lock screen, then unlocked: the engine finds the windows bit by bit
-    let launch = start("launch")
+    let launch = start()
     launch.locked = true
     launch.places.loadPrevious()
     checkPlaces(await launch.places.engineReady() == .init() && !launch.places.launched, "Locked: the launch pass waits")
@@ -587,7 +624,7 @@ private func testLockedScreen() async {
     checkPlaces(launch.saved == homes, "And the record is still right")
 
     // Unlocked before the engine was ready: the pass still waits for the windows
-    let early = start("early")
+    let early = start()
     early.locked = true
     early.places.loadPrevious()
     await early.unlock()
@@ -598,7 +635,7 @@ private func testLockedScreen() async {
     checkPlaces(early.moves == homes && early.places.launched, "The pass runs once the windows are there")
 
     // One window never comes back: the others don't wait for it longer than the limit
-    let missing = start("missing")
+    let missing = start()
     missing.locked = true
     missing.places.loadPrevious()
     await missing.places.engineReady()
@@ -608,7 +645,7 @@ private func testLockedScreen() async {
     checkPlaces(missing.engine.sessions < 10, "The engine is asked to look only now and then: \(missing.engine.sessions)")
     checkPlaces(missing.places.launched && missing.moves.count == 5 && missing.moves[6] == nil, "The others go home")
     // One that was closed meanwhile isn't waited for at all
-    let closed = start("closed")
+    let closed = start()
     closed.locked = true
     closed.places.loadPrevious()
     await closed.places.engineReady()
@@ -619,7 +656,7 @@ private func testLockedScreen() async {
     checkPlaces(closed.waited == 0 && closed.moves.count == 4, "Closed windows are not waited for: \(closed.waited)")
 
     // The system still says "locked" for a moment after the unlock; if it stays so, nothing happens
-    let lagging = start("lagging")
+    let lagging = start()
     lagging.locked = true
     lagging.places.loadPrevious()
     await lagging.places.engineReady()
@@ -634,7 +671,7 @@ private func testLockedScreen() async {
     checkPlaces(lagging.places.launched && lagging.moves == homes, "Unlocked a second later")
 
     // Locked again in the middle of the pass: it is not over
-    let again = start("again")
+    let again = start()
     again.places.loadPrevious()
     again.engine.current = scattered(all)
     let move = again.places.move
@@ -651,7 +688,7 @@ private func testLockedScreen() async {
     checkPlaces(again.places.launched, "Finished after the unlock")
 
     // Locked and unlocked while the pass is moving windows: the moves that failed are made again
-    let blink = start("blink")
+    let blink = start()
     blink.places.loadPrevious()
     blink.engine.current = scattered(all)
     let blinkMove = blink.places.move
@@ -669,7 +706,7 @@ private func testLockedScreen() async {
     checkPlaces(blink.places.launched && blink.moves == homes, "The rest follows: \(blink.moves)")
 
     // Locked while running: whatever the engine reports until the windows are back is not recorded
-    let running = start("running")
+    let running = start()
     running.places.loadPrevious()
     running.engine.current = home()
     await running.places.engineReady()
@@ -718,7 +755,7 @@ private func testLockedScreen() async {
     checkPlaces(returned.restored?.count == 1, "It still tries to bring hidden windows back")
     await running.unlock()
     checkPlaces(running.places.settling == nil && running.saved.count == homes.count, "Nothing starts after quitting")
-    let next = Run(folder.appendingPathComponent("running.json"), boot: boot, screens: [landscape])
+    let next = PlacesRun(url: running.url)
     next.owners = running.owners
     next.engine.current = scattered(all)
     next.engine.spaces["8"] = launch.engine.spaces["8"]
@@ -728,7 +765,7 @@ private func testLockedScreen() async {
     checkPlaces(next.waited == 0, "Unlocked launches don't wait")
 
     // Locked and paused: the pass waits for both
-    let paused = start("paused")
+    let paused = start()
     paused.locked = true
     paused.engine.paused = true
     paused.places.loadPrevious()
@@ -742,13 +779,209 @@ private func testLockedScreen() async {
     checkPlaces(paused.places.launched && paused.moves == homes, "Resumed: the pass runs")
 
     // Without a record there is nothing to compare with: windows that stay the same for a second are enough
-    let none = Run(folder.appendingPathComponent("none.json"), boot: boot, screens: [landscape])
+    let none = PlacesRun(nil)
     none.locked = true
     none.places.loadPrevious()
     await none.places.engineReady()
     none.onWait = { if $0 == 1 { none.engine.current = scattered(all) } }
     await none.unlock()
     checkPlaces(none.places.launched && none.moves.isEmpty && none.waited == 2, "No record: \(none.waited)")
+}
+
+/// Apps that show their windows only after the launch pass: those still go back where they were.
+@MainActor
+private func testLateWindows() async {
+    let homes: [UInt64: String] = [1: "1", 2: "3", 3: "4", 4: "7", 5: "9"]
+    let spot = CGRect(x: 200, y: 100, width: 800, height: 600)
+    func start(floating: Set<UInt64> = []) -> PlacesRun {
+        PlacesRun(WindowRecord(boot: PlacesRun.boot, saved: Date(), windows: homes.sorted { $0.key < $1.key }.map {
+            .init(id: $0.key, pid: 100, bundleId: "com.example.app", workspace: $0.value, frame: $0.key == 1 ? nil : spot,
+                  floating: floating.contains($0.key) ? true : nil)
+        }))
+    }
+    /// The engine finds windows on the focused workspace, 8.
+    @MainActor func find(_ run: PlacesRun, _ ids: UInt64...) { run.engine.current += ids.map { placement($0, workspace: "8") } }
+
+    // In several steps: each goes home at once, and the record is right all the time
+    let steps = start()
+    find(steps, 1, 2)
+    steps.places.loadPrevious()
+    let first = await steps.places.engineReady()
+    checkPlaces(first.returned == 2 && steps.shown == [1: "1", 2: "3"], "Those that are there don't wait: \(steps.shown)")
+    steps.fire()
+    checkPlaces(steps.saved == homes, "The missing ones keep their entries: \(steps.saved)")
+    steps.onLate = { waited in
+        if waited == 0.5 {
+            find(steps, 3)
+            // A refresh notes the windows before the late one has gone back
+            steps.places.note()
+            steps.fire()
+            checkPlaces(steps.saved == homes, "A wrong place is never recorded")
+        }
+        if waited == 0.75 { checkPlaces(steps.moves[3] == "4" && steps.moves[4] == nil, "The next goes home at once: \(steps.moves)") }
+        if waited == 8 { find(steps, 4, 5) }
+    }
+    await steps.finished()
+    checkPlaces(steps.shown == homes && steps.moveCount == 5, "Every window went home once: \(steps.shown)")
+    checkPlaces(steps.lateWaited == 8, "Nothing to wait for any more: \(steps.lateWaited)")
+    checkPlaces(steps.engine.sessions < 10, "The engine is made to look only now and then: \(steps.engine.sessions)")
+    steps.fire()
+    checkPlaces(steps.saved == homes && steps.places.missing.isEmpty, "And recorded")
+    find(steps, 9)
+    steps.places.note()
+    checkPlaces(steps.moveCount == 5, "A new window stays where it opened")
+
+    // One never turns up: the wait has an end, and a window that comes after it is a new one
+    let never = start()
+    find(never, 1, 2, 3, 4)
+    never.places.loadPrevious()
+    await never.places.engineReady()
+    never.onLate = { waited in
+        never.fire()
+        checkPlaces(waited > 60 || never.saved == homes, "Kept until the end: \(waited)")
+    }
+    await never.finished()
+    checkPlaces(never.lateWaited == WindowPlacesController.lateTimeout, "The wait has a limit: \(never.lateWaited)")
+    never.fire()
+    checkPlaces(never.saved.keys.sorted() == [1, 2, 3, 4], "Then it is forgotten")
+    find(never, 5)
+    never.places.note()
+    checkPlaces(never.places.late == nil && never.moves[5] == nil, "Too late")
+    // One that was closed meanwhile ends the wait at the next look
+    let closed = start()
+    find(closed, 1, 2, 3, 4)
+    closed.places.loadPrevious()
+    await closed.places.engineReady()
+    closed.owners[5] = nil
+    await closed.finished()
+    checkPlaces(closed.lateWaited == 1, "Closed windows are not waited for: \(closed.lateWaited)")
+
+    // The user moves windows while others are on their way: they stay where the user put them
+    let user = start()
+    find(user, 1, 2, 3)
+    user.places.loadPrevious()
+    let move = user.places.move
+    user.places.move = { id, workspace in
+        if id == 2 { user.change(3) { $0.workspace = "5" } } // During the launch pass
+        if id == 4 { user.change(5) { $0.workspace = "6" } } // During a late one
+        return await move(id, workspace)
+    }
+    await user.places.engineReady()
+    checkPlaces(user.moves == [1: "1", 2: "3"], "Moved by the user during the pass: \(user.moves)")
+    user.onLate = { if $0 == 1 { find(user, 4, 5) } }
+    await user.finished()
+    checkPlaces(user.moves == [1: "1", 2: "3", 4: "7"] && user.shown[3] == "5" && user.shown[5] == "6",
+                "Moved by the user after the start: \(user.shown)")
+    user.fire()
+    checkPlaces(user.saved == [1: "1", 2: "3", 3: "5", 4: "7", 5: "6"], "The user's place is recorded: \(user.saved)")
+
+    // A move that fails is tried again, unless the user moved the window since
+    let failing = start()
+    find(failing, 1, 2, 3, 4, 5)
+    failing.places.loadPrevious()
+    let working = failing.places.move
+    failing.places.move = { id, workspace in id == 2 || id == 3 ? false : await working(id, workspace) }
+    await failing.places.engineReady()
+    checkPlaces(Set(failing.places.missing.keys) == [2, 3], "Still to do: \(failing.places.missing.keys)")
+    failing.onLate = { if $0 == 0.5 { failing.change(3) { $0.workspace = "6" }; failing.places.move = working } }
+    await failing.finished()
+    checkPlaces(failing.moves[2] == "3" && failing.moves[3] == nil && failing.shown[3] == "6", "Tried again: \(failing.moves)")
+
+    // Quit during the wait, twice in a row: nothing is lost
+    let quit = start()
+    find(quit, 1, 2, 3)
+    quit.places.loadPrevious()
+    await quit.places.engineReady()
+    quit.onLate = { if $0 == 0.5 { find(quit, 4); quit.change(1) { $0.workspace = "2" }; quit.places.quit() } }
+    await quit.finished()
+    let after = homes.merging([1: "2"]) { $1 }
+    checkPlaces(quit.saved == after && quit.moves[4] == nil, "Quitting keeps what is missing, and what the user changed: \(quit.saved)")
+    checkPlaces(quit.entries[5]?.frame == spot, "With where it was")
+    let second = PlacesRun(url: quit.url)
+    second.owners = quit.owners
+    second.places.loadPrevious()
+    await second.places.engineReady()
+    second.places.quit()
+    await second.finished()
+    checkPlaces(second.saved == after, "A second quick restart that finds no window at all: \(second.saved)")
+
+    // Floating windows return floating, where they were
+    let floats = start(floating: [1, 2, 3, 4, 5])
+    floats.places.keepsLayout = { $0 != "7" }
+    find(floats, 1, 2)
+    floats.places.loadPrevious()
+    await floats.places.engineReady()
+    checkPlaces(floats.floated == [1, 2] && floats.moves == [1: "1", 2: "3"], "At the launch pass: \(floats.floated)")
+    checkPlaces(floats.engine.setFrameCalls.map(\.frames) == [[2: spot]], "Back in its spot before it is hidden")
+    floats.onLate = { waited in
+        guard waited == 1 else { return }
+        find(floats, 3, 4, 5)
+        floats.change(5) { ($0.floating, $0.keepsGeometry) = (true, true) } // An app rule floated it already
+    }
+    await floats.finished()
+    checkPlaces(floats.floated == [1, 2, 3] && floats.moves == homes, "And later, where the workspace keeps a layout: \(floats.floated)")
+    floats.change(4) { ($0.floating, $0.keepsGeometry) = (true, true) }
+    find(floats, 6)
+    floats.change(6) { $0.floating = true } // A dialog
+    floats.places.note()
+    floats.fire()
+    checkPlaces(Set(floats.entries.filter { $0.value.floating == true }.keys) == [1, 2, 3, 4, 5], "Recorded as floating, dialogs not")
+    checkPlaces(WindowRecord.decode(Data(#"{"version":1,"boot":1,"saved":1,"windows":[{"id":1,"pid":2,"workspace":"3"}]}"#.utf8))?
+        .windows.first == .init(id: 1, pid: 2, bundleId: nil, workspace: "3"), "Records without the field are read")
+    // A stuck one is pulled back first
+    let stuck = start()
+    stuck.places.loadPrevious()
+    await stuck.places.engineReady()
+    stuck.engine.spaces["8"] = EngineWorkspace(name: "8", bounds: landscape.visible, gapX: 0, gapY: 0, windows: [2, 7].map {
+        LayoutWindow(id: $0, frame: parkedBottomLeft(spot.size, on: landscape), focused: false)
+    }, rootLayout: "h_tiles")
+    stuck.onLate = { if $0 == 1 { find(stuck, 1, 2, 3, 4, 5) } }
+    await stuck.finished()
+    checkPlaces(stuck.engine.setFrameCalls.map(\.frames) == [[2: spot]] && stuck.shown == homes, "Only the late one is pulled back")
+
+    // Locked during the wait: it goes on after the unlock, and the time in between doesn't count
+    let locked = start()
+    find(locked, 1, 2, 3)
+    locked.places.loadPrevious()
+    await locked.places.engineReady()
+    locked.onLate = { if $0 == 2 { locked.locked = true; locked.engine.current = [] } }
+    await locked.finished()
+    locked.places.note()
+    locked.fire()
+    checkPlaces(locked.saved == homes && locked.places.missing.count == 2, "Locked: nothing is lost")
+    locked.onWait = { if $0 == 1 { find(locked, 1, 2, 3); for id: UInt64 in 1...3 { locked.change(id) { $0.workspace = homes[id] } } } }
+    locked.onLate = { if $0 == 5 { find(locked, 4, 5) } }
+    await locked.unlock()
+    await locked.finished()
+    checkPlaces(locked.shown == homes, "After the unlock the others go home too: \(locked.shown)")
+
+    // Launched locked or paused: the pass waits as before, and windows that turn up after it still go back
+    let behind = start()
+    behind.locked = true
+    behind.places.loadPrevious()
+    await behind.places.engineReady()
+    find(behind, 1, 2, 3, 4)
+    behind.onLate = { if $0 == 3 { find(behind, 5) } }
+    await behind.unlock()
+    await behind.finished()
+    checkPlaces(behind.shown == homes, "Locked start: \(behind.shown)")
+    let paused = start()
+    paused.engine.paused = true
+    find(paused, 1, 2)
+    paused.places.loadPrevious()
+    await paused.places.engineReady()
+    checkPlaces(paused.places.waitingForResume && paused.places.late == nil && paused.saved == homes, "Paused start: nothing runs")
+    paused.engine.paused = false
+    paused.places.note()
+    _ = await paused.places.resumed?.value
+    paused.onLate = { waited in
+        // Paused again for ten minutes: the wait stands still
+        if waited == 1 { paused.engine.paused = true }
+        if waited == 601 { paused.engine.paused = false; find(paused, 3, 4, 5) }
+    }
+    await paused.finished()
+    checkPlaces(paused.shown == homes, "Paused start and pause: \(paused.shown)")
+    for run in [steps, never, closed, user, failing, quit, floats, stuck, locked, behind, paused] { run.remove() }
 }
 
 private final class SignalLog: @unchecked Sendable {
