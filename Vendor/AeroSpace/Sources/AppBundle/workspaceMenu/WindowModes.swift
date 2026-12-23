@@ -192,6 +192,10 @@ enum NewWindowOrigin {
 @MainActor public func workspaceMenuNoteRuleFloated(_ id: UInt64) { handFloatedWindows.remove(OpaqueWindowId(id)) }
 
 @MainActor func resetFloatingOriginsForTests() {
+    // Window ids repeat between tests, so a flag left by one test (a dialog, a pin) must not reach the next.
+    dialogWindows = []
+    pinnedWindows = []
+    modeFloatedWindows = []
     handFloatedWindows = []
     windowsInRules = [:]
     workspaceMenuWindowFloatingChanged = nil
