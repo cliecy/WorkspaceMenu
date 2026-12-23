@@ -141,7 +141,7 @@ struct InspectorView: View {
             }
             Text(keep ? L.keepLayoutOnSummary : L.keepLayoutOffSummary).dsCaption()
                 .fixedSize(horizontal: false, vertical: true)
-            AllWorkspacesLine(model: model, layout: model.unifiedLayout(workspace))
+            AllWorkspacesLine(model: model, layout: model.modes?.shownChoice(for: workspace))
         }
     }
 
@@ -153,9 +153,9 @@ struct InspectorView: View {
                 Spacer(minLength: DS.Space.s)
                 StorageBadge.app
             }
-            PillFlow(spacing: DS.Space.s) {
-                UnifiedLayoutCells(model: model, workspace: workspace, onHover: { hoveredLayout = $0 })
-            }
+            LayoutChoices(model: model, workspace: workspace, onHover: { hoveredLayout = $0 },
+                          onCustom: { state.navigate(model, to: .layouts) })
+                .frame(maxWidth: 560, alignment: .leading)
             Text(hoveredLayout ?? (keep ? tr("The workspace keeps the layout you pick.", "工作区会一直保持你选的布局。")
                                         : live ? L.clickLayoutToArrange : L.usedWhenYouGo))
                 .dsCaption().fixedSize(horizontal: false, vertical: true)

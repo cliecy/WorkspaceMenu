@@ -27,13 +27,11 @@ struct WindowCardLayout: Equatable {
     static let strip: CGFloat = 26
     /// Room for the name beside a picture.
     static let text: CGFloat = 84
-    /// Without pictures every card has the same width.
-    static let minEqual: CGFloat = 165
-    static let maxEqual: CGFloat = 270
+    /// Without pictures the cards of a row share it evenly; none is narrower than this, so three fit in the
+    /// narrowest Panel.
+    static let minEqual: CGFloat = 132
     /// A tall window's card is still easy to grab and has room for its name, and four fit in the narrowest Panel.
     static let minCard: CGFloat = 102
-    /// One window gets a wide card with its name beside the picture, not a poster.
-    static let maxSingle: CGFloat = 436
     static let maxHeight: CGFloat = 440
     static let maxPicture: CGFloat = 210
     static let maxSinglePicture: CGFloat = 150
@@ -56,34 +54,38 @@ struct WindowCardLayout: Equatable {
     static func options(count: Int, shapes: [CGFloat]? = nil, width: CGFloat) -> [WindowCardLayout] {
         guard count > 0 else { return [] }
         guard let shapes, shapes.count == count else { return equal(count: count, width: width) }
-        return fitted(shapes.map { min(4, max(0.2, $0)) }, width: count == 1 ? min(width, maxSingle) : width)
+        // One window gets the whole width, but a wide card with its name beside the picture, not a poster
+        // (`maxSinglePicture`).
+        return fitted(shapes.map { min(4, max(0.2, $0)) }, width: width)
     }
 
     // MARK: Without pictures
 
     private static func equal(count: Int, width: CGFloat) -> [WindowCardLayout] {
-        func grid(columns: Int, width: CGFloat, height: CGFloat, beside: Bool, shown: CGFloat? = nil) -> WindowCardLayout {
-            let stage = beside ? CGSize(width: (width * 0.44).rounded(), height: height) : CGSize(width: width, height: height - strip)
-            let rows = stride(from: 0, to: count, by: columns).map { first in
-                Row(first: first, cards: Array(repeating: Card(width: width, stage: stage), count: min(columns, count - first)),
-                    height: height, beside: beside)
+        // Even rows that each fill the width (`FillRows`): five as 3 and 2, four as 2 and 2.
+        let split = FillRows.split(count, perRow: FillRows.perRow(width: width, minimum: minEqual, spacing: gap))
+        func grid(height: CGFloat, beside: Bool, shown: CGFloat? = nil) -> WindowCardLayout {
+            var first = 0
+            let rows = split.map { items -> Row in
+                defer { first += items }
+                let cards = FillRows.widths(items, width: width, spacing: gap).map { card in
+                    Card(width: card, stage: beside ? CGSize(width: min((card * 0.44).rounded(), card - text, 2 * height), height: height)
+                                                    : CGSize(width: card, height: height - strip))
+                }
+                return Row(first: first, cards: cards, height: height, beside: beside)
             }
             return WindowCardLayout(rows: rows, height: shown.map { partly(rows, shown: $0) } ?? Self.height(of: rows))
         }
-        if count == 1 { return [112, 80].map { grid(columns: 1, width: min(width, maxSingle), height: $0, beside: true) } }
-        let fit = max(1, Int((width + gap) / (minEqual + gap)))
-        // Four windows read better as two by two than as three and one.
-        let columns = count == 4 && fit == 3 ? 2 : min(count, fit)
-        let rows = (count + columns - 1) / columns
-        let card = min(maxEqual, ((width - gap * CGFloat(columns - 1)) / CGFloat(columns)).rounded(.down))
+        if count == 1 { return [112, 80].map { grid(height: $0, beside: true) } }
+        let rows = split.count
         var options: [WindowCardLayout] = []
-        if rows <= 2 { options += [116, 100].map { grid(columns: columns, width: card, height: $0, beside: false) } }
+        if rows <= 2 { options += [116, 100].map { grid(height: $0, beside: false) } }
         if rows <= 3 {
-            options += [76, 60].map { grid(columns: columns, width: card, height: $0, beside: true) }
+            options += [76, 60].map { grid(height: $0, beside: true) }
         } else {
-            options.append(grid(columns: columns, width: card, height: 76, beside: true, shown: 2.5))
+            options.append(grid(height: 76, beside: true, shown: 2.5))
         }
-        if rows > 2 { options.append(grid(columns: columns, width: card, height: 76, beside: true, shown: 1.5)) }
+        if rows > 2 { options.append(grid(height: 76, beside: true, shown: 1.5)) }
         return options
     }
 
@@ -290,9 +292,8 @@ struct WindowCards: View {
                                                shapes: pictures.status == .on ? pictures.shape(of: state.steady(space.windows).map(\.id)) : nil,
                                                width: state.width - 2 * DS.Space.l)
         if options.isEmpty {
-            Text(tr("No windows. Select another workspace and drag a window onto this workspace’s chip.",
-                    "没有窗口。选中其他工作区，再把窗口拖到上方这个工作区的格子上。"))
-                .dsCaption().fixedSize(horizontal: false, vertical: true).padding(.vertical, DS.Space.xs)
+            // One short line; the caption above the map already says how to drag windows here.
+            Text(tr("No windows here", "这里没有窗口")).dsCaption().lineLimit(1)
         } else {
             let windows = state.steady(space.windows)
             VStack(alignment: .leading, spacing: DS.Space.m) {

@@ -274,6 +274,8 @@ public enum LayoutRecipe: Equatable, Sendable {
     case maximize
     /// Main and stack on a landscape display, Main on top on a portrait one.
     case followScreen
+    /// Columns on a landscape display, Rows on a portrait one: Even split following the display.
+    case evenSplit
     case customColumns([Double])
     /// Unit rectangles, top-left origin. Kept only when straight cuts separate them (`LayoutShapes.slots`).
     case customSlots([CGRect])
@@ -290,6 +292,7 @@ public enum LayoutRecipe: Equatable, Sendable {
             case .centered(let stacked): LayoutShapes.centered(n, stacked: stacked ?? portrait)
             case .maximize: LayoutShapes.maximize(n)
             case .followScreen: portrait ? LayoutShapes.mainTop(n) : LayoutShapes.main(n)
+            case .evenSplit: portrait ? LayoutShapes.rows(n) : LayoutShapes.columns(n)
             case .customColumns(let weights): LayoutShapes.columns(n, weights: weights)
             case .customSlots(let rects): LayoutShapes.slots(n, rects: rects)
         }
@@ -344,7 +347,7 @@ extension LayoutRecipe {
             case .columns, .main: false
             case .rows, .mainTop: true
             case .grid(let stacked), .centered(let stacked): stacked ?? portrait
-            case .followScreen: portrait
+            case .followScreen, .evenSplit: portrait
             case .maximize, .customColumns, .customSlots: nil
         }
     }
@@ -361,7 +364,31 @@ extension LayoutRecipe {
             case .grid(let stacked): .grid(stacked: !(stacked ?? portrait))
             case .centered(let stacked): .centered(stacked: !(stacked ?? portrait))
             case .followScreen: portrait ? .main : .mainTop
+            case .evenSplit: portrait ? .columns : .rows
             case .maximize, .customColumns, .customSlots: nil
         }
+    }
+
+    /// The same layout following the display: Follow screen, Even split, and Grid and Centered main without a
+    /// stored direction. Nil when the layout has no direction.
+    public var following: LayoutRecipe? {
+        switch self {
+            case .main, .mainTop, .followScreen: .followScreen
+            case .columns, .rows, .evenSplit: .evenSplit
+            case .grid: .grid(stacked: nil)
+            case .centered: .centered(stacked: nil)
+            case .maximize, .customColumns, .customSlots: nil
+        }
+    }
+
+    /// Whether the direction follows the display. Nil when the layout has no direction.
+    public var followsDisplay: Bool? { following.map { $0 == self } }
+
+    /// What turning the direction (⇆, ⌥\) keeps: the other direction, fixed, or the display's own direction
+    /// again, which follows the display from then on. Nothing moves differently at that moment; only a later move
+    /// to a display of the other shape tells them apart. Nil when the layout has no direction.
+    public func turned(portrait: Bool) -> LayoutRecipe? {
+        guard let flipped = flipped(portrait: portrait) else { return nil }
+        return flipped.isStacked(portrait: portrait) == portrait ? (flipped.following ?? flipped) : flipped
     }
 }

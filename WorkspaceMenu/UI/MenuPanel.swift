@@ -16,6 +16,8 @@ final class PanelState: ObservableObject {
     @Published private(set) var open = false
     /// Whether the text about window pictures and their permission is unfolded.
     @Published var explainingPictures = false
+    /// Whether More is open under the layouts. Closes with the Panel and when another workspace is selected.
+    @Published var moreLayoutsOpen = false
 
     /// Height below the menu bar on the display where the panel opened.
     @Published var availableHeight: CGFloat = .infinity
@@ -39,6 +41,7 @@ final class PanelState: ObservableObject {
     func shown(select: String? = nil) {
         selected = select
         explainingPictures = false
+        moreLayoutsOpen = false
         places = [:]
         open = true
         showing += 1

@@ -63,7 +63,7 @@ struct LayoutConformTest {
     @Test func everyRecipeHoldsItsShapeAndASecondPassChangesNothing() {
         let recipes: [LayoutRecipe] = [
             .columns, .rows, .grid(stacked: false), .grid(stacked: true), .main, .mainTop,
-            .centered(stacked: false), .centered(stacked: true), .maximize, .followScreen, .customColumns([1, 2, 1]),
+            .centered(stacked: false), .centered(stacked: true), .maximize, .followScreen, .evenSplit, .customColumns([1, 2, 1]),
             .customSlots([CGRect(x: 0, y: 0, width: 0.62, height: 1), CGRect(x: 0.62, y: 0, width: 0.38, height: 0.5),
                           CGRect(x: 0.62, y: 0.5, width: 0.38, height: 0.5)]),
         ]

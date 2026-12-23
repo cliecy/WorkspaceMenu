@@ -64,6 +64,16 @@ let mockScreens = [
     ScreenSnapshot(number: 2, index: 1, name: external, frame: CGRect(x: 1512, y: 0, width: 2560, height: 1440), builtIn: false),
 ]
 
+/// Settings as 1.3.8 writes them with one state per workspace: 1 keeps Follow screen, 2 keeps Maximize all,
+/// 3 doesn't keep its layout and arranges Columns.
+let unifiedSettings = #"{"defaultMode":"automatic","defaultLayout":"follow-screen","version":3,"newWorkspaceKeepLayout":true,"newWorkspaceLayout":"follow-screen","defaultKeepLayout":true,"workspaces":{"1":{"mode":"automatic","keepLayout":true,"layout":"follow-screen","freeTiling":false},"2":{"mode":"automatic","keepLayout":true,"layout":"maximize","freeTiling":false},"3":{"mode":"on-demand","keepLayout":false,"layout":"columns","freeTiling":false,"autoSnap":false}}}"#
+
+/// Made-up windows for the selected workspace when a scenario asks for a number of them.
+let titles = ["Notes from Monday", "Project plan", "zsh — 80×24", "Inbox", "Weekend playlist", "Recipes", "Reading list", "Budget"]
+func windows(_ count: Int) -> [Workspace.WindowEntry] {
+    (0..<count).map { window(UInt64(100 + $0), $0 % mockApps.count, titles[$0 % titles.count]) }
+}
+
 /// Window behaviour settings (version 2): workspace 1 Auto-tile, 2 Arrange by layout (Rows), 3 Manual.
 let mockSettings = #"{"defaultMode":"automatic","defaultLayout":"main-left","version":2,"autoSnap":true,"dragSnap":true,"workspaces":{"1":{"mode":"automatic"},"2":{"mode":"on-demand","layout":"rows"},"3":{"mode":"native"}}}"#
 
@@ -75,6 +85,12 @@ struct Scenario {
     let unified: Bool
     /// The workspace selected in the panel; nil shows the focused one.
     let selected: String?
+    var width: CGFloat = DS.Width.panel
+    var chinese = false
+    /// Replaces the selected (or focused) workspace's windows with this many made-up ones.
+    var windowCount: Int? = nil
+    /// Starts from `unifiedSettings` (version 3, one state per workspace) instead of `mockSettings`.
+    var perWorkspace = false
 }
 
 let scenarios: [Scenario] = [
@@ -85,13 +101,26 @@ let scenarios: [Scenario] = [
     // The hidden unified window mode flag (workspaceMenu.unifiedMode); ignored by checkouts without it.
     Scenario(name: "unified-autotile-light", dark: false, unified: true, selected: nil),
     Scenario(name: "unified-layout-light", dark: false, unified: true, selected: "2"),
+    // Keep layout as 1.3.8 stores it: the layout list, and how the Panel fills its width.
+    Scenario(name: "keep-3-windows", dark: false, unified: true, selected: nil, perWorkspace: true),
+    Scenario(name: "keep-3-windows-zh", dark: false, unified: true, selected: nil, chinese: true, perWorkspace: true),
+    Scenario(name: "keep-more-in-use", dark: false, unified: true, selected: "2", perWorkspace: true),
+    Scenario(name: "keep-off-columns-zh", dark: false, unified: true, selected: "3", chinese: true, perWorkspace: true),
+    Scenario(name: "keep-1-window", dark: false, unified: true, selected: nil, windowCount: 1, perWorkspace: true),
+    Scenario(name: "keep-2-windows", dark: false, unified: true, selected: nil, windowCount: 2, perWorkspace: true),
+    Scenario(name: "keep-5-windows", dark: false, unified: true, selected: nil, windowCount: 5, perWorkspace: true),
+    Scenario(name: "keep-empty", dark: false, unified: true, selected: "4", perWorkspace: true),
+    Scenario(name: "keep-570", dark: false, unified: true, selected: nil, width: 570, perWorkspace: true),
+    Scenario(name: "keep-720", dark: false, unified: true, selected: nil, width: 720, windowCount: 5, perWorkspace: true),
+    Scenario(name: "keep-720-dark", dark: true, unified: true, selected: nil, width: 720, windowCount: 2, perWorkspace: true),
 ]
 
 @MainActor
 func makeModel(_ scenario: Scenario, defaults: UserDefaults, folder: URL) -> AppModel {
-    defaults.set(Data(mockSettings.utf8), forKey: "workspaceMenu.windowModes")
+    defaults.set(Data((scenario.perWorkspace ? unifiedSettings : mockSettings).utf8), forKey: "workspaceMenu.windowModes")
     defaults.set(scenario.unified, forKey: "workspaceMenu.unifiedMode")
-    defaults.set("en", forKey: "workspaceMenu.language")
+    defaults.set(scenario.chinese ? "zh-Hans" : "en", forKey: "workspaceMenu.language")
+    AppLanguage.current = scenario.chinese ? .chinese : .english
     defaults.set(2, forKey: "workspaceMenu.strip.icons")
     let model = AppModel(config: ConfigService(), health: HealthModel(), feedback: FeedbackCenter(), defaults: defaults)
     model.engine = .integrated
@@ -100,7 +129,13 @@ func makeModel(_ scenario: Scenario, defaults: UserDefaults, folder: URL) -> App
     model.modes = WindowModeController(defaults: defaults, layoutsFile: folder.appendingPathComponent("layouts.json"))
     for app in mockApps { model.icons[app.pid] = NSWorkspace.shared.icon(forFile: app.path) }
     model.screens = { mockScreens }
-    model.spaces = mockSpaces
+    var spaces = mockSpaces
+    if let count = scenario.windowCount, let index = spaces.firstIndex(where: { $0.name == (scenario.selected ?? "1") }) {
+        spaces[index].windows = windows(count)
+        spaces[index].apps = spaces[index].windows.map(\.app)
+        spaces[index].pids = spaces[index].windows.map(\.pid)
+    }
+    model.spaces = spaces
     return model
 }
 
@@ -116,6 +151,7 @@ func writePNG(_ rep: NSBitmapImageRep, _ url: URL) {
 func renderPanel(_ model: AppModel, _ scenario: Scenario, to url: URL) {
     let state = PanelState()
     state.selected = scenario.selected
+    state.width = scenario.width
     let view = PanelView(model: model, state: state).background(Color(nsColor: .windowBackgroundColor))
     let host = NSHostingView(rootView: view)
     let appearance = NSAppearance(named: scenario.dark ? .darkAqua : .aqua)!

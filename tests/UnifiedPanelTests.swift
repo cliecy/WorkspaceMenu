@@ -24,28 +24,40 @@ func testUnifiedPanel() async {
 
 @MainActor
 private func testUnifiedLayoutIds() {
-    let free = WindowModeSettings.freeLayout
-    let follow = LayoutSpec.followScreen
-    let ids = (1...12).map { "l\($0)" }
-    let all = Set(ids)
-    func cells(_ keep: Bool, keepable: Set<String> = all, chosen: String? = nil, _ limit: Int?) -> [String] {
-        UnifiedLayoutCells.ids(layouts: ids, keepable: keepable, keep: keep, chosen: chosen, limit: limit)
+    let more = ["maximize", "cascade", "mine"]
+    let keepable: Set<String> = ["maximize", "mine"]
+    func cells(_ shown: String?, keep: Bool = true, open: Bool = false) -> (row: [LayoutCell], more: [LayoutCell]) {
+        LayoutChoices.cells(shown: shown, keep: keep, more: more, keepable: keepable, open: open)
     }
-    checkPanel(cells(false, nil) == [follow] + ids, "Off: Follow screen and every layout, no Free tiling")
-    checkPanel(cells(true, nil) == [follow] + ids + [free], "On: Free tiling last")
-    let capped = cells(true, 9)
-    checkPanel(capped.count == 9 && capped.first == follow && capped.last == free, "The cap keeps Follow screen and Free tiling")
-    checkPanel(cells(false, 9) == [follow] + Array(ids.prefix(8)), "Off: the rest of the cap is layouts")
-    checkPanel(UnifiedLayoutCells.ids(layouts: [], keepable: [], keep: true, chosen: nil, limit: 2) == [follow, free],
-               "Even two cells show Follow screen and Free tiling")
-    // Layouts that can't be kept go last while Keep layout is on, so they don't push keepable ones out.
-    let keepable = all.subtracting(["l1", "l2"])
-    let on = cells(true, keepable: keepable, 9)
-    checkPanel(!on.contains("l1") && !on.contains("l2") && on.contains("l3"), "Unkeepable layouts go last: \(on)")
-    checkPanel(cells(true, keepable: keepable, nil).suffix(3) == ["l1", "l2", free], "…before Free tiling")
-    // The chosen layout is always shown, even past the cap.
-    let chosen = cells(false, chosen: "l12", 9)
-    checkPanel(chosen.count == 9 && chosen.last == "l12", "The chosen layout past the cap is shown: \(chosen)")
+    // One row: the five families and More, whatever the number of layouts.
+    let row = cells(LayoutSpec.followScreen).row
+    checkPanel(row.count == LayoutChoices.perRow, "Five families and More in one row: \(row)")
+    checkPanel(row.first == .family(.free, chosen: false, dimmed: false) && row[1] == .family(.main, chosen: true, dimmed: false),
+               "Free tiling first; Follow screen is the Main window family: \(row)")
+    checkPanel(row.last == .more(inUse: nil, open: false), "More last, nothing under it in use")
+    // A fixed direction is its family.
+    for (id, family) in [("main-top", LayoutFamily.main), ("rows", .even), ("columns", .even), (LayoutFamily.evenSplit, .even),
+                         ("grid", .grid), ("centered", .centered), (WindowModeSettings.freeLayout, .free)] {
+        let chosen = cells(id).row.compactMap { cell -> LayoutFamily? in
+            if case .family(let family, true, _) = cell { return family }
+            return nil
+        }
+        checkPanel(chosen == [family], "\(id) ticks \(family): \(chosen)")
+    }
+    // A layout under More in use shows in More's place, so it is visible without opening More.
+    checkPanel(cells("maximize").row.last == .more(inUse: "maximize", open: false), "Maximize all shows in More's place")
+    checkPanel(!cells("maximize").row.contains { if case .family(_, true, _) = $0 { return true }; return false },
+               "…and no family is ticked")
+    // Opened in place: every layout without a family, then Custom….
+    let opened = cells("cascade", keep: false, open: true)
+    checkPanel(opened.more == [.layout("maximize", chosen: false, dimmed: false), .layout("cascade", chosen: true, dimmed: false),
+                               .layout("mine", chosen: false, dimmed: false), .custom], "More holds the rest: \(opened.more)")
+    checkPanel(cells(nil, open: true).more.contains(.layout("cascade", chosen: false, dimmed: true)), "On: Cascade is dimmed")
+    checkPanel(LayoutChoices.cells(shown: nil, keep: true, more: more, keepable: keepable, open: true, custom: false).more.last
+               == .layout("mine", chosen: false, dimmed: false), "Settings › Layouts leaves Custom… out")
+    // Free tiling needs Keep layout: dimmed, not moved, so the row never shifts.
+    checkPanel(cells("columns", keep: false).row.first == .family(.free, chosen: false, dimmed: true), "Off: Free tiling dimmed in place")
+    checkPanel(LayoutFamily.moreIds(LayoutSpec.builtIn) == ["maximize", "cascade"], "Built-in layouts under More")
 }
 
 @MainActor
@@ -130,7 +142,7 @@ private func testKeepLayoutModel() async {
         feedback.performUndo()
         checkPanel(model.keepLayoutEverywhere == false, "Undo of an \"all\" action")
         model.performForAll(.allLayout("columns"))
-        checkPanel(model.usesLayoutEverywhere("columns") && model.unifiedLayout("2") == "columns", "Use this layout for all")
+        checkPanel(model.usesLayoutEverywhere(LayoutChoice(id: "columns")) && model.unifiedLayout("2") == "columns", "Use this layout for all")
     }
 }
 
@@ -161,7 +173,7 @@ private func testShownLayout() async {
         checkPanel(model.unifiedLayout("4") == "main-left", "Off after Free tiling: the layout Arrange takes is ticked")
 
         // A new layout starts from the display's direction; the same layout keeps the stored one.
-        _ = modes.setKeptLayout("grid", stacked: true, for: "6")
+        _ = modes.setKeptChoice(LayoutChoice(id: "grid", stacked: true), for: "6")
         _ = modes.setKeptLayout("grid", for: "6")
         checkPanel(modes.settings.workspaces["6"]?.layoutStacked == true, "Choosing the same layout keeps its direction")
         _ = modes.setKeptLayout("columns", for: "6")

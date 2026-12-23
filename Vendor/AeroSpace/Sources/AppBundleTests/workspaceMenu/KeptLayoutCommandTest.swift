@@ -226,5 +226,114 @@ struct KeptLayoutCommandTest {
         assertNil(LayoutRecipe.maximize.flipped(portrait: false))
         assertEquals(LayoutRecipe.centered(stacked: nil).isStacked(portrait: true), true)
         assertNil(LayoutRecipe.customColumns([1, 2]).isStacked(portrait: false))
+        // Even split follows the display like Follow screen.
+        assertEquals(LayoutRecipe.evenSplit.isStacked(portrait: false), false)
+        assertEquals(LayoutRecipe.evenSplit.isStacked(portrait: true), true)
+        assertEquals(LayoutRecipe.evenSplit.flipped(portrait: false), .rows)
+        assertEquals(LayoutRecipe.evenSplit.flipped(portrait: true), .columns)
+        for n in 1 ... 5 {
+            assertEquals(LayoutRecipe.evenSplit.shape(n, portrait: false), LayoutRecipe.columns.shape(n))
+            assertEquals(LayoutRecipe.evenSplit.shape(n, portrait: true), LayoutRecipe.rows.shape(n))
+        }
+    }
+
+    /// `turned`: like `flipped`, but back in the display's own direction the layout follows the display again.
+    @Test func turningBackFollowsTheDisplay() {
+        assertEquals(LayoutRecipe.rows.turned(portrait: false), .evenSplit)
+        assertEquals(LayoutRecipe.columns.turned(portrait: false), .rows)
+        assertEquals(LayoutRecipe.columns.turned(portrait: true), .evenSplit)
+        assertEquals(LayoutRecipe.mainTop.turned(portrait: false), .followScreen)
+        assertEquals(LayoutRecipe.main.turned(portrait: false), .mainTop)
+        assertEquals(LayoutRecipe.main.turned(portrait: true), .followScreen)
+        assertEquals(LayoutRecipe.followScreen.turned(portrait: false), .mainTop)
+        assertEquals(LayoutRecipe.evenSplit.turned(portrait: true), .columns)
+        assertEquals(LayoutRecipe.grid(stacked: true).turned(portrait: false), .grid(stacked: nil))
+        assertEquals(LayoutRecipe.centered(stacked: nil).turned(portrait: false), .centered(stacked: true))
+        assertNil(LayoutRecipe.maximize.turned(portrait: false))
+        assertNil(LayoutRecipe.customColumns([1, 2]).turned(portrait: false))
+        // Nothing moves at the moment of turning: the shape is the flipped one.
+        let all: [LayoutRecipe] = [.columns, .rows, .main, .mainTop, .followScreen, .evenSplit, .grid(stacked: nil),
+                                   .grid(stacked: true), .centered(stacked: false)]
+        for recipe in all {
+            for portrait in [false, true] {
+                assertEquals(recipe.turned(portrait: portrait)?.shape(4, portrait: portrait),
+                             recipe.flipped(portrait: portrait)?.shape(4, portrait: portrait))
+            }
+        }
+        assertEquals(LayoutRecipe.evenSplit.following, .evenSplit)
+        assertEquals(LayoutRecipe.rows.followsDisplay, false)
+        assertEquals(LayoutRecipe.grid(stacked: nil).followsDisplay, true)
+        assertNil(LayoutRecipe.maximize.followsDisplay)
+    }
+
+    private func useDisplay(portrait: Bool) {
+        let rect = portrait ? Rect(topLeftX: 0, topLeftY: 0, width: 1080, height: 1920) : Rect(topLeftX: 0, topLeftY: 0, width: 1920, height: 1080)
+        unsafe testMonitorInfos = [makeTestMonitorInfo(id: 1, name: portrait ? "Portrait" : "Landscape", rect: rect)]
+        rearrangeMonitorsForTests()
+    }
+
+    private func columns(_ ws: Workspace) -> LayoutDescription { .h_tiles([.window(1), .window(2), .window(3)]) }
+    private func rows(_ ws: Workspace) -> LayoutDescription { .v_tiles([.window(1), .window(2), .window(3)]) }
+
+    private func threeWindows(_ recipe: LayoutRecipe) -> Workspace {
+        let ws = Workspace.get(byName: name)
+        assertTrue(ws.focusWorkspace())
+        keep(recipe, ws)
+        for id in 1 ... 3 { TestWindow.new(id: OpaqueWindowId(UInt64(id)), parent: ws.rootTilingContainer) }
+        ws.conformToLayout()
+        return ws
+    }
+
+    /// ⌥\ (a toggle) turns like ⇆ in the Panel: back in the display's direction it follows the display, and a
+    /// later move to a display of the other shape turns the windows with it.
+    @Test func aToggleBackFollowsTheDisplayOnLandscape() async {
+        useDisplay(portrait: false)
+        let ws = threeWindows(.evenSplit)
+        assertEquals(ws.rootTilingContainer.layoutDescription, columns(ws))
+        assertTrue(ok(await run("layout horizontal vertical")))
+        assertEquals(tilingLayout(of: ws.name), .shaped(.rows))
+        assertTrue(ok(await run("layout horizontal vertical")))
+        assertEquals(tilingLayout(of: ws.name), .shaped(.evenSplit))
+        useDisplay(portrait: true)
+        ws.conformToLayout()
+        assertEquals(ws.rootTilingContainer.layoutDescription, rows(ws))
+    }
+
+    @Test func aToggleBackFollowsTheDisplayOnPortrait() async {
+        useDisplay(portrait: true)
+        let ws = threeWindows(.followScreen)
+        assertTrue(ok(await run("layout horizontal vertical")))
+        assertEquals(tilingLayout(of: ws.name), .shaped(.main))
+        assertTrue(ok(await run("layout horizontal vertical")))
+        assertEquals(tilingLayout(of: ws.name), .shaped(.followScreen))
+        // A fixed Main and stack (as 1.3.8 stored it) on portrait: one toggle reaches the display's direction.
+        keep(.main, ws)
+        assertTrue(ok(await run("layout horizontal vertical")))
+        assertEquals(tilingLayout(of: ws.name), .shaped(.followScreen))
+        useDisplay(portrait: false)
+        ws.conformToLayout()
+        assertEquals(ws.rootTilingContainer.layoutDescription, .h_tiles([.window(1), .v_tiles([.window(2), .window(3)])]))
+    }
+
+    /// A command that names one direction keeps it fixed, as before: it doesn't turn when the display does.
+    @Test func aNamedDirectionStaysFixed() async {
+        useDisplay(portrait: false)
+        let ws = threeWindows(.evenSplit)
+        assertTrue(ok(await run("layout v_tiles")))
+        assertEquals(tilingLayout(of: ws.name), .shaped(.rows))
+        assertTrue(ok(await run("layout h_tiles")))
+        assertEquals(tilingLayout(of: ws.name), .shaped(.columns))
+        useDisplay(portrait: true)
+        ws.conformToLayout()
+        assertEquals(ws.rootTilingContainer.layoutDescription, columns(ws))
+        assertTrue(ok(await run("layout vertical")))
+        assertEquals(tilingLayout(of: ws.name), .shaped(.rows))
+        assertTrue(ok(await run("layout horizontal")))
+        assertEquals(tilingLayout(of: ws.name), .shaped(.columns))
+        // From following on portrait, a named direction fixes it too.
+        keep(.followScreen, ws)
+        assertTrue(ok(await run("layout horizontal")))
+        assertEquals(tilingLayout(of: ws.name), .shaped(.main))
+        useDisplay(portrait: false)
     }
 }

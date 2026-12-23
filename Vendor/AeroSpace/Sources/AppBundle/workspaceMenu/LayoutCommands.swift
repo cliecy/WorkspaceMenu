@@ -73,13 +73,17 @@ extension Workspace {
         }
     }
     guard let target = requested.first(where: { !matches($0) }) ?? requested.first else { return false }
+    // A toggle (⌥\, `layout horizontal vertical`) turns like ⇆: back in the display's direction it follows the
+    // display again. A command naming one direction keeps that direction fixed.
+    let other: () -> LayoutRecipe? = requested.count > 1
+        ? { recipe.turned(portrait: portrait) } : { recipe.flipped(portrait: portrait) }
     let chosen: LayoutRecipe? = switch target {
         case .accordion, .h_accordion, .v_accordion: .maximize
         case .tiles: recipe == .maximize ? .columns : recipe
-        case .h_tiles: recipe == .maximize ? .columns : stacked == true ? recipe.flipped(portrait: portrait) : recipe
-        case .v_tiles: recipe == .maximize ? .rows : stacked == false ? recipe.flipped(portrait: portrait) : recipe
-        case .horizontal: stacked == true ? recipe.flipped(portrait: portrait) : recipe
-        case .vertical: stacked == false ? recipe.flipped(portrait: portrait) : recipe
+        case .h_tiles: recipe == .maximize ? .columns : stacked == true ? other() : recipe
+        case .v_tiles: recipe == .maximize ? .rows : stacked == false ? other() : recipe
+        case .horizontal: stacked == true ? other() : recipe
+        case .vertical: stacked == false ? other() : recipe
         case .tiling, .floating: recipe
     }
     guard let chosen, chosen != recipe else { return false }
