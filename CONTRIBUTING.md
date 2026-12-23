@@ -88,6 +88,14 @@ Panel and the rest:
 32. Quitting WorkspaceMenu brings windows back the same way as the previous release.
 33. `defaults write local.cliecy.WorkspaceMenu workspaceMenu.unifiedMode -bool false` and a relaunch bring back the three behaviours; `defaults delete local.cliecy.WorkspaceMenu workspaceMenu.unifiedMode` and a relaunch return to Keep layout.
 
+Hold to see shortcuts ([HoldShortcuts.swift](WorkspaceMenu/HoldShortcuts.swift), [ShortcutSheet.swift](WorkspaceMenu/UI/ShortcutSheet.swift)):
+
+1. Hold `⌥` alone: the panel shows after half a second on the pointer's display and is gone when you let go. The app you were in keeps focus and a click goes through the panel.
+2. `⌥1`, typing `é`, `⌥`-click, `⌥`-scroll and dragging a window with `⌥` never flash it. A shortcut pressed while it shows runs at once.
+3. Add `⇧`, then `⌃`: the list follows. After `⌥⇧;` it lists the service keys.
+4. Set the middle button to **Show shortcuts while held**: down shows everything, up hides it.
+5. Lock the screen or put the Mac to sleep while it shows: it is gone afterwards.
+
 [Engine.swift](WorkspaceMenu/Engine.swift) handles launch mode and client selection. [Modes.swift](WorkspaceMenu/Modes.swift) holds Keep layout settings, layouts and actions, and [WindowModes.swift](Vendor/AeroSpace/Sources/AppBundle/workspaceMenu/WindowModes.swift) enforces them in the engine. [Menu.swift](WorkspaceMenu/Menu.swift) handles subscriptions and commands. [ConfigEditor.swift](WorkspaceMenu/ConfigEditor.swift) and [ConfigService.swift](WorkspaceMenu/UI/ConfigService.swift) handle lossless TOML editing and backups. The UI 2.0 menu bar strip, panel, main window, and settings pages live under [WorkspaceMenu/UI/](WorkspaceMenu/UI/) (see [docs/design/ui-2.md](docs/design/ui-2.md)). The [vendor notes](Vendor/AeroSpace/UPSTREAM.md) explain the separate sockets and the changes to the embedded AeroSpace sources. The [two-app handoff patch](integrations/README.md) is optional and belongs in a separate upstream checkout.
 
 ## Issues and pull requests

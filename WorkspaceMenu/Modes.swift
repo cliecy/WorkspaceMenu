@@ -729,7 +729,7 @@ enum ModeAction: Equatable, Sendable {
         case .setMode(.native): return tr("Use Manual", "使用手动摆放")
         case .nextLayout: return tr("Next layout", "下一个布局")
         case .previousLayout: return tr("Previous layout", "上一个布局")
-        case .toggleFloating: return tr("Don't arrange / arrange the focused window", "不排列/排列当前窗口")
+        case .toggleFloating: return tr("Float / Return to layout", "浮动 / 放回布局")
         case .undoLayout: return tr("Undo last arrangement", "撤销上次排列")
         case .applyLayout: return tr("Arrange now", "立即排列")
         case .moveSlot(.left): return tr("Move to left slot", "移到左侧槽位")
@@ -835,7 +835,7 @@ enum FocusedWindowState: Equatable, Sendable {
     /// Manual workspaces, dialogs and windows the engine cannot toggle.
     case unsupported
 
-    /// True when the window takes part in arrangement, so the toggle reads "Don't arrange this window".
+    /// True when the window takes part in arrangement, so the toggle floats it.
     var isArranged: Bool { self == .tiled || self == .arranged }
 
     /// The state phrase after "<App> · ", or nil when there is no window to describe.
@@ -1529,9 +1529,9 @@ final class WindowModeController {
         var outcome: Outcome
         switch result {
         case .floated, .excluded:
-            outcome = Outcome(ok: true, message: tr("Window no longer arranged", "窗口不再参与排列"), symbol: "pin")
+            outcome = Outcome(ok: true, message: tr("Window is floating and stays out of the layout", "窗口已浮动，不参与布局"), symbol: "pin")
         case .tiled, .included:
-            outcome = Outcome(ok: true, message: tr("Window arranged again", "窗口重新参与排列"), symbol: "pin.slash")
+            outcome = Outcome(ok: true, message: tr("Window is back in the layout", "窗口已放回布局"), symbol: "pin.slash")
         case .noWindow:
             outcome = Outcome(ok: false, message: tr("No window is focused", "没有聚焦的窗口"), symbol: "pin")
         case .unsupported:
