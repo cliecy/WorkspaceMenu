@@ -80,6 +80,8 @@ func setUpWorkspacesForTests() {
     resetWorkspaceMonitorShapesForTests()
     resetTilingLayoutsForTests()
     resetWorkspaceWindowSetsForTests()
+    nativeTabsServerForTests = nil
+    NativeTabs.shared.reset()
 }
 
 extension ParsedCmd {

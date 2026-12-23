@@ -81,6 +81,26 @@ private struct ConformedRecipe: Equatable {
     conformedWindows.removeValue(forKey: name)
 }
 
+/// A native tab takes over another one's slot (NativeTabs.swift). `order` is the order before the old tab closed.
+@MainActor func replaceSlot(_ old: OpaqueWindowId, by new: OpaqueWindowId, _ name: String, order before: [OpaqueWindowId]?) {
+    if var order = slotOrders[name] {
+        order.removeAll { $0 == new }
+        if let index = order.firstIndex(of: old) {
+            order[index] = new
+            order.append(old)
+        } else if let index = before?.filter({ $0 != new }).firstIndex(of: old) {
+            order.insert(new, at: min(index, order.count))
+        }
+        slotOrders[name] = order
+    }
+    if conformedWindows[name]?.remove(old) != nil { conformedWindows[name]?.insert(new) }
+}
+
+/// The tree was put back as it was: these windows are not new to it.
+@MainActor func noteConformed(_ name: String, _ windows: Set<OpaqueWindowId>) {
+    if conformedWindows[name] != nil { conformedWindows[name] = windows }
+}
+
 /// The slot order of a workspace, for the host and for tests.
 @MainActor public func workspaceMenuSlotOrder(_ name: String) -> [UInt64] {
     (slotOrders[name] ?? []).map(\.rawId)

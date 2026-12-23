@@ -43,9 +43,9 @@ public struct WorkspaceMenuWindowPlacement: Sendable, Equatable {
 
 /// Every window the engine manages, without asking any app over Accessibility. Safe to call on quit.
 @MainActor public func workspaceMenuWindowPlacements() -> [WorkspaceMenuWindowPlacement] {
-    workspaceMenuPlacements(of: isUnitTest
-        ? Workspace.all.flatMap { $0.allLeafWindowsRecursive }
-        : Array(MacWindow.allWindowsMap.values))
+    let windows: [Window] = isUnitTest ? Workspace.all.flatMap { $0.allLeafWindowsRecursive } : Array(MacWindow.allWindowsMap.values)
+    // A tab group is one window, the tab it shows.
+    return workspaceMenuPlacements(of: windows.filter { !NativeTabs.shared.isBackgroundTab($0.windowId) })
 }
 
 @MainActor func workspaceMenuPlacements(of windows: [Window]) -> [WorkspaceMenuWindowPlacement] {
@@ -123,7 +123,7 @@ func runQuitWrites(_ writes: [QuitWrite], timeout: TimeInterval) -> Int {
     guard let workspace = Workspace.all.first(where: { $0.name == name }) else { return [] }
     let focused = globalFocus.windowOrNil
     var windows: [WorkspaceMenuWindowInfo] = []
-    for window in workspace.floatingWindows where !window.isHiddenInCorner && !window.isFullscreen {
+    for window in workspace.floatingWindows where !window.isHiddenInCorner && !window.isFullscreen && window.lifeStatus.isInhabited {
         guard let frame = try? await window.getAxRect(.cancellable) else { continue }
         guard window.parent === workspace.floatingWindowsContainer else { continue } // Recheck after the suspension
         windows.append(WorkspaceMenuWindowInfo(

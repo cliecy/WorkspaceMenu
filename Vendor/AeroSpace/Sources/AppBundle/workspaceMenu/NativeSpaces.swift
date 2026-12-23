@@ -17,7 +17,7 @@ import Common
 
 @MainActor func publishNativeSpaceChanges() {
     guard let notify = workspaceMenuSpacesChanged else { return }
-    let current = Set(MacWindow.allWindows.filter { $0.inNativeSpace && $0.lifeStatus != .dead }.map(\.windowId))
+    let current = Set(MacWindow.allWindows.filter { $0.inNativeSpace && $0.lifeStatus != .dead && !NativeTabs.shared.isBackgroundTab($0.windowId) }.map(\.windowId))
     guard reportedSpaces != current else { return }
     reportedSpaces = current
     notify()
@@ -35,7 +35,9 @@ public struct NativeSpaceWindow: Sendable {
 @MainActor public func workspaceMenuNativeSpaces() -> [NativeSpaceWindow] {
     // .invisible includes windows on other macOS Spaces.
     MacWindow.allWindows.compactMap { window in
-        guard window.inNativeSpace, window.lifeStatus != .dead, let ws = window.nodeWorkspace else { return nil }
+        guard window.inNativeSpace, window.lifeStatus != .dead, let ws = window.nodeWorkspace,
+              // A fullscreen window's background tabs leave fullscreen with it.
+              !NativeTabs.shared.isBackgroundTab(window.windowId) else { return nil }
         let app = window.macApp
         return NativeSpaceWindow(id: window.windowId.rawId, nativeID: app.nativeWindowId(of: window.windowId),
                                  pid: app.pid, app: app.nsApp.localizedName ?? "", origin: ws.name,
