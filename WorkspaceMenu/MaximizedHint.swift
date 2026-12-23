@@ -1,4 +1,3 @@
-import CoreGraphics
 import Darwin
 import Foundation
 
@@ -37,34 +36,48 @@ struct MaximizedWindow: Equatable, Sendable {
 /// argument, so there is no timer.
 struct ReturnWatch {
     static let away: TimeInterval = 60
+    /// After an unlock the engine can take a while to find the windows again; until then a return stays open.
+    static let settle: TimeInterval = 12
 
     /// Since when each hidden workspace is away; nil before the first snapshot.
     private var hiddenSince: [String: TimeInterval]?
     private var screenAway = false
-    private var screenBack = false
+    /// When the screen came back, and the workspaces it came back with that still show.
+    private var screenBack: TimeInterval?
+    private var showing: Set<String>?
 
     mutating func screenLeft() {
         screenAway = true
-        screenBack = false
+        settled()
     }
 
     /// The screen woke or was unlocked. Waking to the lock screen is not a return yet. True once per absence.
-    mutating func screenReturned(locked: Bool, paused: Bool) -> Bool {
+    mutating func screenReturned(locked: Bool, paused: Bool, now: TimeInterval) -> Bool {
         guard screenAway, !locked else { return false }
         screenAway = false
-        screenBack = !paused
-        return screenBack
+        guard !paused else { return false }
+        screenBack = now
+        return true
     }
 
-    /// Nothing is said while tiling is paused, nor afterwards about what happened before.
-    mutating func paused() { screenBack = false }
+    /// The return was announced, tiling was paused, or the user maximized a window meanwhile: nothing more to say.
+    mutating func settled() {
+        screenBack = nil
+        showing = nil
+    }
 
     /// Takes a snapshot: the names of the workspaces, and those the user can see. Returns the ones they came back to.
     mutating func observe(all: Set<String>, visible: Set<String>, now: TimeInterval) -> Set<String> {
         let launch = hiddenSince == nil
         var hidden = hiddenSince ?? [:]
-        var back: Set<String> = screenBack && !launch ? visible : []
-        screenBack = false
+        var back: Set<String> = []
+        if let since = screenBack, !launch, now - since <= Self.settle {
+            let still = visible.intersection(showing ?? visible)
+            showing = still
+            back = still
+        } else {
+            settled()
+        }
         for name in visible {
             if let since = hidden.removeValue(forKey: name), now - since > Self.away { back.insert(name) }
         }
@@ -75,10 +88,6 @@ struct ReturnWatch {
 
     /// Seconds that go on while the Mac sleeps and don't jump when the clock is set.
     static func now() -> TimeInterval { TimeInterval(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)) / 1_000_000_000 }
-
-    static func screenIsLocked() -> Bool {
-        (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool ?? false
-    }
 }
 
 extension Workspace {

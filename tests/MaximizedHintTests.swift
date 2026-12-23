@@ -42,26 +42,35 @@ private func testReturnWatch() {
     checkMax(see(["3"], after: 10) == ["3"], "65 seconds over several snapshots")
 
     // The screen: asleep or locked and back, whatever time passed, once.
-    checkMax(!watch.screenReturned(locked: false, paused: false), "Waking without an absence is nothing")
+    func wake(locked: Bool = false, paused: Bool = false) -> Bool { watch.screenReturned(locked: locked, paused: paused, now: now) }
+    checkMax(!wake(), "Waking without an absence is nothing")
     watch.screenLeft()
     checkMax(see(["3"], after: 5).isEmpty, "Nothing while the screen is off")
-    checkMax(!watch.screenReturned(locked: true, paused: false) && see(["3"]).isEmpty, "Woke to the lock screen: not yet")
-    checkMax(watch.screenReturned(locked: false, paused: false) && see(["3"]) == ["3"], "Unlocked with 3 showing")
-    checkMax(!watch.screenReturned(locked: false, paused: false) && see(["3"]).isEmpty, "Unlock and wake together count once")
+    checkMax(!wake(locked: true) && see(["3"]).isEmpty, "Woke to the lock screen: not yet")
+    checkMax(wake() && see(["3"]) == ["3"], "Unlocked with 3 showing")
+    // The engine can need a few seconds to find the windows again, so the return stays open until it is announced.
+    checkMax(see(["3"], after: 5) == ["3"], "Still open while nothing was said")
+    watch.settled()
+    checkMax(!wake() && see(["3"]).isEmpty, "Announced: unlock and wake together count once")
+    watch.screenLeft()
+    checkMax(wake() && see(["3"], after: 13).isEmpty && see(["3"]).isEmpty, "Open for twelve seconds at most")
+    watch.screenLeft()
+    checkMax(wake() && see(["3"]) == ["3"] && see(["1"], after: 2).isEmpty, "1 did not show at the unlock")
+    checkMax(see(["3"], after: 2).isEmpty, "Left and came back at once: the unlock no longer counts")
     watch.screenLeft(); watch.screenLeft()
-    checkMax(watch.screenReturned(locked: false, paused: false), "Woke without a lock")
+    checkMax(wake(), "Woke without a lock")
     watch.screenLeft()
     checkMax(see(["3"]).isEmpty, "Off again before the message: nothing")
     // Paused: neither then nor when tiling resumes.
-    checkMax(!watch.screenReturned(locked: false, paused: true) && see(["3"]).isEmpty, "Woke while paused")
+    checkMax(!wake(paused: true) && see(["3"]).isEmpty, "Woke while paused")
     watch.screenLeft()
-    checkMax(watch.screenReturned(locked: false, paused: false), "Woke")
-    watch.paused()
+    checkMax(wake(), "Woke")
+    watch.settled()
     checkMax(see(["3"]).isEmpty, "Paused before the message, then resumed")
     // Woke before the first snapshot: still launch.
     var fresh = ReturnWatch()
     fresh.screenLeft()
-    _ = fresh.screenReturned(locked: false, paused: false)
+    _ = fresh.screenReturned(locked: false, paused: false, now: 0)
     checkMax(fresh.observe(all: all, visible: ["3"], now: 0).isEmpty, "The first snapshot is never a return")
     let first = ReturnWatch.now()
     checkMax(first > 0 && ReturnWatch.now() >= first, "The clock runs")
@@ -153,9 +162,23 @@ private func testMessages() {
     let two = [space("5", visible: true, screen: 2, maximized: mail), space("3", visible: true, focus: true, maximized: music)]
     show(two, after: 1)
     model.returnWatch.screenLeft()
-    checkMax(model.returnWatch.screenReturned(locked: false, paused: false), "Unlocked")
+    checkMax(model.returnWatch.screenReturned(locked: false, paused: false, now: now), "Unlocked")
     show(two, after: 5)
     checkMax(hud.count == 4 && hud.last == "YouTube Music 已最大化，盖住了 2 个窗口", "One message, the focused workspace: \(hud)")
+
+    // After the unlock the engine finds the windows a little later: announced then, once.
+    model.returnWatch.screenLeft()
+    _ = model.returnWatch.screenReturned(locked: false, paused: false, now: now)
+    show([space("1"), space("3", visible: true, focus: true)], after: 1)
+    show(here, after: 3); show(here, after: 1)
+    checkMax(hud.count == 5, "Windows found late: \(hud)")
+    // Maximizing right after the unlock says only that.
+    model.returnWatch.screenLeft()
+    _ = model.returnWatch.screenReturned(locked: false, paused: false, now: now)
+    show([space("1"), space("3", visible: true, focus: true)], after: 1)
+    model.windowMaximizedChanged(31, app: "YouTube Music", maximized: true, focused: true)
+    show(here, after: 1)
+    checkMax(hud.count == 6 && hud.last == "YouTube Music 已最大化", "One message, not two: \(hud)")
 
     // A native fullscreen Space hides the workspace of its display; leaving it is a return.
     let video = FullscreenSpace(windowId: 9, nativeWindowId: nil, originWorkspace: "3", title: "", screen: 1, appName: "TV",
@@ -163,26 +186,26 @@ private func testMessages() {
     model.fullscreenSpaces = [video]
     show(here, after: 1)
     model.returnWatch.screenLeft()
-    _ = model.returnWatch.screenReturned(locked: false, paused: false)
+    _ = model.returnWatch.screenReturned(locked: false, paused: false, now: now)
     show(here, after: 1)
-    checkMax(hud.count == 4, "Unlocked with native fullscreen in front")
+    checkMax(hud.count == 6, "Unlocked with native fullscreen in front")
     model.fullscreenSpaces = []
     show(here, after: 70)
-    checkMax(hud.count == 5, "Back from native fullscreen")
+    checkMax(hud.count == 7, "Back from native fullscreen")
 
     // Paused: snapshots stop, and nothing is said.
     show(away, after: 1)
     model.connection = .paused
     show(here, after: 61)
-    checkMax(hud.count == 5, "Paused")
+    checkMax(hud.count == 7, "Paused")
     model.connection = .online
 
     // ⌥F: maximizing says so with the key, going back says nothing.
     model.windowMaximizedChanged(31, app: "YouTube Music", maximized: true, focused: true)
-    checkMax(hud.count == 6 && hud.last == "YouTube Music 已最大化" && keys.last == back, "⌥F: \(hud) \(keys)")
+    checkMax(hud.count == 8 && hud.last == "YouTube Music 已最大化" && keys.last == back, "⌥F: \(hud) \(keys)")
     checkMax(durations.last == .some(nil), "As long as other messages")
     model.windowMaximizedChanged(31, app: "YouTube Music", maximized: false, focused: true)
-    checkMax(hud.count == 6, "Restoring is visible by itself")
+    checkMax(hud.count == 8, "Restoring is visible by itself")
     model.windowMaximizedChanged(31, app: "", maximized: true, focused: false)
     checkMax(hud.last == "窗口 已最大化" || hud.last == "窗口已最大化", "No app name: \(hud)")
     checkMax(keys.last == .some(nil), "Another window than the focused one: no key")

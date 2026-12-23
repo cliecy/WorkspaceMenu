@@ -262,6 +262,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
     private var collectionTask: Task<Void, Never>?
     private var settled: DispatchWorkItem?
     private var screenReturn: DispatchWorkItem?
+    private var lockWatcher: ScreenLockWatcher?
     private var capturing: Task<Void, Never>?
     private let modes = WindowModeController()
     private let places = WindowPlacesController()
@@ -535,12 +536,8 @@ final class MenuController: NSObject, NSApplicationDelegate {
     private func observeScreenAbsence() {
         let center = NSWorkspace.shared.notificationCenter
         center.addObserver(self, selector: #selector(screenLeft), name: NSWorkspace.screensDidSleepNotification, object: nil)
-        center.addObserver(self, selector: #selector(screenWoke), name: NSWorkspace.screensDidWakeNotification, object: nil)
-        let session = DistributedNotificationCenter.default()
-        session.addObserver(self, selector: #selector(screenLeft), name: .init("com.apple.screenIsLocked"),
-                            object: nil, suspensionBehavior: .deliverImmediately)
-        session.addObserver(self, selector: #selector(screenUnlocked), name: .init("com.apple.screenIsUnlocked"),
-                            object: nil, suspensionBehavior: .deliverImmediately)
+        center.addObserver(self, selector: #selector(screenReturned), name: NSWorkspace.screensDidWakeNotification, object: nil)
+        lockWatcher = ScreenLockWatcher { [weak self] locked in locked ? self?.screenLeft() : self?.screenReturned() }
     }
 
     @objc private func screenLeft() {
@@ -548,15 +545,13 @@ final class MenuController: NSObject, NSApplicationDelegate {
         model.returnWatch.screenLeft()
     }
 
-    @objc private func screenWoke() { screenReturned(checkLock: true) }
-    @objc private func screenUnlocked() { screenReturned(checkLock: false) }
-
-    /// Waits a moment, once, for the lock screen to fade out, so the message is not shown under it.
-    private func screenReturned(checkLock: Bool) {
+    /// Waits a moment, once, for the lock screen to fade out, so the message is not shown under it. Waking to the
+    /// lock screen does nothing; the unlock comes later.
+    @objc private func screenReturned() {
         screenReturn?.cancel()
         let work = DispatchWorkItem { [weak self] in
-            guard let self, self.model.returnWatch.screenReturned(locked: checkLock && ReturnWatch.screenIsLocked(),
-                                                                  paused: self.model.connection == .paused) else { return }
+            guard let self, self.model.returnWatch.screenReturned(locked: ScreenLock.isLocked, paused: self.model.connection == .paused,
+                                                                  now: self.model.clock()) else { return }
             self.refresh()
         }
         screenReturn = work
@@ -719,7 +714,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
                     self.nativeSpaces.cancel()
                     self.ready = false
                     self.set(.paused, problem: .none)
-                    self.model.returnWatch.paused()
+                    self.model.returnWatch.settled()
                     self.syncMouseButtons()
                     self.model.retryAt = nil
                     self.reportAvailability()

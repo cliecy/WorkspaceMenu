@@ -1093,6 +1093,7 @@ final class AppModel: ObservableObject {
         let back = returnWatch.observe(all: Set(spaces.map(\.name)), visible: Set(seen.map(\.name)), now: clock())
         let covered = seen.filter { back.contains($0.name) && $0.maximized != nil }
         guard let window = (covered.first(where: \.focus) ?? covered.first)?.maximized else { return }
+        returnWatch.settled()
         postMaximized(L.maximizedCovers(Self.windowName(window.app), window.covered), window: window.id,
                       focused: window.focused, hudDuration: 4)
     }
@@ -1101,6 +1102,7 @@ final class AppModel: ObservableObject {
     /// is visible by itself.
     func windowMaximizedChanged(_ id: UInt64, app: String, maximized: Bool, focused: Bool) {
         guard maximized else { return }
+        returnWatch.settled()
         postMaximized(L.windowMaximized(Self.windowName(app)), window: id, focused: focused)
     }
 
