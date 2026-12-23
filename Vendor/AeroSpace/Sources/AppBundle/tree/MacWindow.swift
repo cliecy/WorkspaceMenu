@@ -219,6 +219,8 @@ func runOnWindowDetected(ifConventional window: Window) async {
 
 @MainActor
 func onWindowDetected(_ env: CmdEnv, _ io: CmdIo, _ window: Window) async -> Int32ExitCode {
+    workspaceMenuRulesBegin(window.windowId) // WorkspaceMenu: floats requested by these callbacks are a rule's
+    defer { workspaceMenuRulesEnd(window.windowId) }
     broadcastEvent(.windowDetected(
         windowId: window.windowId,
         workspace: window.nodeWorkspace?.name,

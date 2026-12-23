@@ -886,6 +886,15 @@ protocol WindowEngine: AnyObject {
     func installKeptLayouts(default layout: KeptLayout, workspaces: [String: KeptLayout])
     /// Unified window mode: the focused window takes the main slot. False when it can't.
     func promoteFocusedWindow() -> Bool
+    /// Floating windows a person floated in workspaces that keep their layout (not rules, dialogs or modes).
+    func handFloatedWindows() -> Set<UInt64>
+    /// The host applied an app rule that floats this open window: it floats by rule from now on.
+    func noteRuleFloated(_ id: UInt64)
+}
+
+extension WindowEngine {
+    func handFloatedWindows() -> Set<UInt64> { [] }
+    func noteRuleFloated(_ id: UInt64) {}
 }
 
 // MARK: - Controller

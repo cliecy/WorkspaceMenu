@@ -828,6 +828,7 @@ private struct WorkspaceDetail: View {
             if model.showsDesktopControls, space.focus || (model.unified && model.keepLayout(space.name)) {
                 DirectionToggle(model: model, state: state, workspace: space.name)
             }
+            FloatingLine(model: model, state: state, space: space)
             DSDivider()
             WindowCards(model: model, state: state, pictures: model.pictures, space: space)
         }
@@ -904,6 +905,30 @@ private struct ModeSection: View {
 }
 
 /// Which window-list actions the Panel offers.
+/// "1 window is floating and stays out of the layout · Return all": only in a workspace that keeps its layout, and
+/// only for windows a person floated. Dialogs and windows an app rule floats are not counted, and stay floating.
+struct FloatingLine: View {
+    @ObservedObject var model: AppModel
+    @ObservedObject var state: PanelState
+    let space: Workspace
+
+    static func count(_ space: Workspace, keepsLayout: Bool) -> Int { keepsLayout ? space.handFloatedWindows.count : 0 }
+
+    var body: some View {
+        let count = Self.count(space, keepsLayout: model.mode(of: space.name) == .automatic)
+        if count > 0 {
+            HStack(spacing: DS.Space.s) {
+                Image(systemName: "macwindow.on.rectangle").font(DS.Font.caption).foregroundStyle(DS.info)
+                    .accessibilityHidden(true)
+                Text(L.floatingCount(count)).font(DS.Font.caption).foregroundStyle(DS.textMuted)
+                    .lineLimit(1).minimumScaleFactor(0.85)
+                Spacer(minLength: DS.Space.s)
+                TextLink(L.returnAll, help: L.returnAllHelp) { state.perform(.returnFloatingWindows(space.name)) }
+            }
+        }
+    }
+}
+
 enum PanelWindowActions {
     /// Float works by window id in Auto-tile and Manual (and the separate app). Arrange by layout keeps its
     /// "left out" state per focused window, so floating there would focus the window first, and an

@@ -141,6 +141,8 @@ The **Don't arrange / arrange the focused window** shortcut (`⌥T` in the start
 - **Keep layout off:** the first press leaves it out of snapping and layouts; the next lets it join them again. It keeps floating either way, and stays floating if Keep layout is turned on later.
 - A `layout floating` command or `on-window-detected` rule has the same effect: the window floats and layouts leave it alone. `layout tiling` in a workspace that keeps its layout clears it.
 
+In a workspace that keeps its layout, the panel marks a floating window's card **Floating**, and the card's button reads **Return to layout** for it and **Float** for a tiled window. While windows you floated yourself are there, one line under the layouts counts them and offers **Return all**; dialogs and windows floated by an `on-window-detected` rule or an app rule are not counted and stay floating. Floating or returning a window with the shortcut or the button shows a short message ("Safari is floating and stays out of the layout · ⌥T puts it back"). Turn the shortcut's message off with **Settings → General → Show a heads-up for shortcut actions**.
+
 ### Always do this
 
 A picture-in-picture window, a dialog or an overlay usually wants to float every time. Right after you leave a window out, the message offers two choices for ten seconds:
@@ -307,6 +309,8 @@ These come from how AeroSpace works and cannot be bypassed reliably:
 - **保持布局开：** 第一次按让它原地浮动，再按一次让它重新平铺。
 - **保持布局关：** 第一次按让它不参与吸附和布局，再按一次让它重新参与。窗口始终保持浮动，之后打开保持布局也仍然浮动。
 - 通过 `layout floating` 命令或 `on-window-detected` 规则设为浮动的窗口效果相同：窗口浮动，布局不移动它。在保持布局的工作区执行 `layout tiling` 可取消。
+
+在保持布局的工作区里，面板把浮动窗口的卡片标为**浮动中**，卡片上的按钮对它写**放回布局**，对平铺窗口写**浮动**。有你自己浮动的窗口时，布局下方有一行写明数量，并提供**全部放回**；对话框和被 `on-window-detected` 规则或应用规则浮动的窗口不计入，也保持浮动。用快捷键或按钮浮动或放回窗口时会短暂显示一条消息（“Safari 已浮动，不参与布局，按 ⌥T 放回”）。快捷键的这条消息可以在**设置 → 通用 → 使用快捷键时显示提示**里关掉。
 
 #### 以后总是这样
 

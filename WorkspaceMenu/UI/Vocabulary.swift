@@ -581,6 +581,39 @@ enum L {
 
     static var windowGone: String { tr("That window is gone", "那个窗口已经关闭") }
     static var toggledFloating: String { tr("Window floating changed", "已切换窗口浮动") }
+
+    // Floating windows in a workspace that keeps its layout
+    static var floatingMark: String { tr("Floating", "浮动中") }
+    static var floatWindow: String { tr("Float", "浮动") }
+    static var returnToLayout: String { tr("Return to layout", "放回布局") }
+    static var floatHelp: String { tr("Take this window out of the layout; it floats where it is", "让这个窗口离开布局，停在原处浮动") }
+    static var returnHelp: String { tr("Put this window back into the layout", "把这个窗口放回布局") }
+    static var floatingMarkHelp: String {
+        tr("This window floats and stays out of the layout", "这个窗口在浮动，不参与布局")
+    }
+    static func floatingCount(_ count: Int) -> String {
+        count == 1 ? tr("1 window is floating and stays out of the layout", "1 个窗口在浮动，不参与布局")
+            : tr("\(count) windows are floating and stay out of the layout", "\(count) 个窗口在浮动，不参与布局")
+    }
+    static var returnAll: String { tr("Return all", "全部放回") }
+    static var returnAllHelp: String {
+        tr("Put the windows you floated back into the layout. Dialogs and windows an app rule floats stay floating.",
+           "把你让它浮动的窗口放回布局。对话框和应用规则让它浮动的窗口保持浮动。")
+    }
+    /// "YouTube is floating…", with the key that toggles it back when there is one.
+    static func windowFloated(_ app: String, key: String?) -> String {
+        tr("\(app) is floating and stays out of the layout", "\(app) 已浮动，不参与布局")
+            + (key.map { tr(" · \($0) puts it back", "，按 \($0) 放回") } ?? "")
+    }
+    static func windowReturned(_ app: String, key: String?) -> String {
+        tr("\(app) is back in the layout", "\(app) 已放回布局")
+            + (key.map { tr(" · \($0) floats it again", "，按 \($0) 再次浮动") } ?? "")
+    }
+    static func returnedAll(_ count: Int) -> String {
+        count == 1 ? tr("1 window is back in the layout", "已把 1 个窗口放回布局")
+            : tr("\(count) windows are back in the layout", "已把 \(count) 个窗口放回布局")
+    }
+    static var doThisEveryTimeShort: String { tr("Do this every time?", "以后都这样？") }
     static func noBundleForRule(_ app: String) -> String {
         tr("\(app) has no bundle ID, so no rule was made", "\(app) 没有 bundle ID，无法建立规则")
     }

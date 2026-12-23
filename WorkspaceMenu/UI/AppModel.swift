@@ -93,6 +93,10 @@ enum AppAction {
     case select(String), moveWindow(to: String), togglePause, reload, reconnect, quit, quitAeroSpace, relaunch
     /// Window-list actions in the Panel, by window id.
     case moveWindowById(UInt64, to: String), toggleWindowFloating(UInt64, workspace: String)
+    /// Floats or returns one window in a workspace that keeps its layout: never a toggle, so the button says what it does.
+    case setWindowFloating(UInt64, workspace: String, floating: Bool)
+    /// Puts back every window a person floated in the workspace; dialogs and rule-floated windows stay.
+    case returnFloatingWindows(String)
     case openConfigFile, revealConfigFile, createConfigFile, openAccessibilitySettings, openDisplaysSettings, launchAeroSpace
     /// Turns window pictures on and brings up the Screen Recording prompt or its privacy pane.
     case allowWindowPictures
@@ -995,7 +999,17 @@ final class AppModel: ObservableObject {
         runCommand(["list-windows", "--all"] + app + ["--format", "%{window-id}%{tab}%{window-title}"]) {
             [weak self] data in
             let ids = Self.matchingWindows(data.map { String(decoding: $0, as: UTF8.self) } ?? "", title: rule.title)
-            self?.run(ids.map { Self.ruleCommand(action, window: $0) }, applied: 0, completion: completion)
+            guard let self else { return completion(0) }
+            // An app rule moves these windows, not a person: no message, and they float by rule from now on.
+            let numbers = Set(ids.compactMap(UInt64.init))
+            self.quietFloating.formUnion(numbers)
+            self.run(ids.map { Self.ruleCommand(action, window: $0) }, applied: 0) { [weak self] count in
+                if let self {
+                    if case .float = action { numbers.forEach { self.modes?.engine?.noteRuleFloated($0) } }
+                    self.quietFloating.subtract(numbers)
+                }
+                completion(count)
+            }
         }
     }
 
@@ -1049,6 +1063,22 @@ final class AppModel: ObservableObject {
     }
 
     /// Remembers a window the user stopped arranging, for the Suggested section. Keeps the last three.
+    /// Windows whose float or return the app announces itself, or moves for an app rule: the engine's own message
+    /// is skipped for them. `quietFloatingAll` covers every window while the app's toggle runs.
+    var quietFloating: Set<UInt64> = []
+    var quietFloatingAll = 0
+
+    /// The engine reports that a person floated a window or returned it to the layout in a workspace that keeps
+    /// its layout (never for a rule, a dialog, a mode change or at launch). Says so briefly, in the Panel or the Hud,
+    /// with the toggle key when it would act on that window.
+    func windowFloatingChanged(_ id: UInt64, app: String, floating: Bool, focused: Bool) {
+        guard quietFloatingAll == 0, !quietFloating.contains(id) else { return }
+        let key = focused ? effectiveShortcutDisplay(for: .toggleFloating) : nil
+        let name = app.isEmpty ? tr("The window", "窗口") : app
+        feedback.post(floating ? L.windowFloated(name, key: key) : L.windowReturned(name, key: key),
+                      symbol: floating ? "macwindow.on.rectangle" : "rectangle.split.2x1", kind: .info)
+    }
+
     func recordFloated(_ info: FocusedWindowInfo) {
         guard let bundleId = info.bundleId, !bundleId.isEmpty else { return }
         let window = FloatedWindow(name: info.app ?? appName(bundleId), bundleId: bundleId, title: info.title ?? "")

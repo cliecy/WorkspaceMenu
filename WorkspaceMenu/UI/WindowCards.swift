@@ -246,6 +246,19 @@ struct WindowCardLabel: Equatable {
     /// The app, only when a window of another app has the same title.
     var app: String?
 
+    /// A card is marked Floating only where floating means something: a workspace that keeps its layout.
+    static func marksFloating(_ window: Workspace.WindowEntry, keepsLayout: Bool) -> Bool { keepsLayout && window.floating }
+
+    /// The card's button in a workspace that keeps its layout: what a press does, and the command it runs.
+    static func floatingButton(_ window: Workspace.WindowEntry) -> (title: String, command: [String]) {
+        (window.floating ? L.returnToLayout : L.floatWindow, floatingCommand(window.id, floating: !window.floating))
+    }
+
+    /// `layout floating` or `layout tiling` for one window, never the toggle.
+    static func floatingCommand(_ id: UInt64, floating: Bool) -> [String] {
+        ["layout", floating ? "floating" : "tiling", "--window-id", String(id)]
+    }
+
     /// Windows of one app with the same title get a number.
     static func labels(_ windows: [Workspace.WindowEntry]) -> [UInt64: WindowCardLabel] {
         var result: [UInt64: WindowCardLabel] = [:]
@@ -378,6 +391,9 @@ struct WindowCard: View {
     private var expecting: Bool { pictures.status == .on }
 
     private var canFloat: Bool { PanelWindowActions.canFloat(mode: model.mode(of: workspace)) }
+    /// The workspace keeps its layout (or tiles): a floating window there is marked, and its button says what it does.
+    private var keepsLayout: Bool { model.mode(of: workspace) == .automatic }
+    private var marked: Bool { WindowCardLabel.marksFloating(window, keepsLayout: keepsLayout) }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous)
@@ -398,11 +414,13 @@ struct WindowCard: View {
             .overlay(alignment: .topTrailing) { if hovering { actions.padding(4) } }
             .onHover { hovering = $0 }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(window.title.isEmpty ? window.app : window.app + ", " + window.title)
+            .accessibilityLabel((window.title.isEmpty ? window.app : window.app + ", " + window.title)
+                + (marked ? ", " + L.floatingMark : ""))
             .accessibilityAddTraits(.isButton)
             .accessibilityAction(.default, pick)
             .accessibilityActions {
-                if canFloat { Button(tr("Float", "浮动"), action: float) }
+                if keepsLayout { Button(window.floating ? L.returnToLayout : L.floatWindow, action: setFloating) }
+                else if canFloat { Button(tr("Float", "浮动"), action: float) }
                 if window.bundleId != nil { Button(tr("Always here", "以后都放这里"), action: keepHere) }
             }
     }
@@ -414,6 +432,7 @@ struct WindowCard: View {
                 stage
                 VStack(alignment: .leading, spacing: DS.Space.xs) {
                     if expecting { icon(16) }
+                    if marked { FloatingMark() }
                     Text(name).lineLimit(row.height >= 100 ? 3 : row.height >= 70 ? 2 : 1)
                 }
                 .font(DS.Font.caption.weight(.medium)).foregroundStyle(DS.text)
@@ -441,6 +460,9 @@ struct WindowCard: View {
             .overlay {
                 WindowPictureView(images: pictures.shown, window: window.id) { icon(min(52, card.stage.height * 0.6, card.stage.width * 0.8)) }
             }
+            // On a card with the name below, the mark sits on the picture's lower corner, away from the buttons that
+            // appear at the top on hover, so the name keeps its line even on the smallest card.
+            .overlay(alignment: .bottomLeading) { if marked && !row.beside { FloatingMark(opaque: true).padding(4) } }
             .frame(width: card.stage.width, height: card.stage.height)
             .clipped()
             .accessibilityHidden(true)
@@ -460,6 +482,7 @@ struct WindowCard: View {
 
     private var tooltip: String {
         (window.title.isEmpty || window.title == window.app ? window.app : window.app + " · " + window.title) + "\n"
+            + (marked ? L.floatingMarkHelp + "\n" : "")
             + tr("Drag onto another workspace to move this window", "拖到别的工作区，把这个窗口移过去")
     }
 
@@ -475,7 +498,10 @@ struct WindowCard: View {
     @ViewBuilder
     private var buttons: some View {
         Group {
-            if canFloat {
+            if keepsLayout {
+                small(window.floating ? L.returnToLayout : L.floatWindow,
+                      help: window.floating ? L.returnHelp : L.floatHelp, action: setFloating)
+            } else if canFloat {
                 small(tr("Float", "浮动"), help: tr("Float or tile this window", "让这个窗口浮动或回到平铺"), action: float)
             }
             if window.bundleId != nil {
@@ -488,6 +514,8 @@ struct WindowCard: View {
 
     private func pick() { state.pick(workspace) }
     private func float() { state.perform(.toggleWindowFloating(window.id, workspace: workspace)) }
+    /// Never a toggle: the label says what the press does.
+    private func setFloating() { state.perform(.setWindowFloating(window.id, workspace: workspace, floating: !window.floating)) }
     private func keepHere() { model.ruleForWindow(window, workspace: workspace) }
 
     private func small(_ title: String, help: String, action: @escaping () -> Void) -> some View {
@@ -499,6 +527,32 @@ struct WindowCard: View {
         }
         .buttonStyle(.plain)
         .help(help)
+    }
+}
+
+/// "Floating" on a card whose window floats in a workspace that keeps its layout. It keeps its full width on the
+/// smallest card, with pictures on or off.
+struct FloatingMark: View {
+    /// On a picture: a solid backing so it reads over any window content.
+    var opaque = false
+
+    /// Its width at the caption size, for the layout tests.
+    static func width(_ text: String = L.floatingMark) -> CGFloat {
+        ceil(NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: 11, weight: .semibold)]).size().width) + 10
+    }
+
+    var body: some View {
+        Text(L.floatingMark)
+            .font(DS.Font.caption.weight(.semibold)).foregroundStyle(DS.info)
+            .lineLimit(1).fixedSize()
+            .padding(.horizontal, 5).frame(height: 16)
+            .background {
+                ZStack {
+                    if opaque { Capsule().fill(DS.card) }
+                    Capsule().fill(DS.statusTint(DS.info))
+                }
+            }
+            .help(L.floatingMarkHelp)
     }
 }
 
