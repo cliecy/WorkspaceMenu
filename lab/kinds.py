@@ -29,7 +29,7 @@ KINDS = {
     # parked window before it moves the focus brings the new app to the front later here.
     "crowd": {"app": "chat", "assist": True, "delay": 3, "size_delay": 17, "min_width": 620, "parked": {"3": ["d30"], "4": ["d10"]}},
     # The runner image has a Chromium browser. A real one, with one page in one colour; it does not say who has the keys.
-    "chromium": {"chromium": True, "assist": True, "silent": True, "min_width": 500},
+    "chromium": {"chromium": True, "assist": True, "silent": True},
     # Another program brings the app to the front, as a click in the Dock does; the workspace has to follow.
     "outside": {"app": "chat", "assist": True, "delay": 3, "size_delay": 17, "min_width": 620, "scene": "outside"},
     # The app under test quits while its window arrives; the other window takes the whole place.

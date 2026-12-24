@@ -167,6 +167,7 @@ class Scene:
         for ws in [ws for ws in self.where if ws != start] + [start]:
             self.go([ws], [self.manager.focus_command(self.ids[self.focus[ws]])], "first", "first", known=False)
             self.workspaces[ws] = self.expect(ws)
+        self.scenes.append(self.snapshot())
 
     def wait_for(self, role):
         # Seldom: each question makes some window managers start over looking at a slow app's windows, and then they
@@ -242,7 +243,7 @@ class Scene:
 
     def switch(self, targets, way, sort, gap=0.0, **more):
         if way == "outside":
-            commands = [["/usr/bin/open", "-b", f"lab.switch.{self.app_of[self.focus[ws]]}"] for ws in targets]
+            commands = [["/usr/bin/open", str((self.apps.folder / f"Lab-{self.app_of[self.focus[ws]]}.app").resolve())] for ws in targets]
         else:
             commands = [DIGITS[ws] if way == "key" else self.manager.switch_command(ws) for ws in targets]
         done = self.go(targets, commands, way, sort, gap, **more)

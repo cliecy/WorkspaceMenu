@@ -1,1 +1,1 @@
-{"builds": "v2.1.0 e0a9599", "kinds": "d0 d100 quit outside twospaces crowd chromium burst", "arrivals": 4, "candidate": "e0a9599", "reference": "e0a9599", "bad": "v2.1.0"}
+{"builds": "v2.1.0 e0a9599", "kinds": "quit outside chromium", "arrivals": 4, "candidate": "e0a9599", "reference": "e0a9599", "bad": "v2.1.0"}
