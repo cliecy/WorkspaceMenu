@@ -547,7 +547,8 @@ struct FramePlan {
 
     private typealias ParkingCorner = (display: Display, corner: OptimalHideCorner)
 
-    /// The first corner where no display shows more of the window than one point on one axis. If there is none, the first.
+    /// The first corner where no display shows more of the window than one point on one axis. The display that reaches
+    /// furthest right has one, unless its Dock is there. If there is none at all, today's place.
     private func parkingPlace(_ window: Window, _ slot: Rect?, _ corners: [ParkingCorner]) -> (display: CGDirectDisplayID, topLeft: Point) {
         let own = corners[0].display, size = parkingSize(window, slot, on: own)
         // Zoom will jump off if you do one pixel offset https://github.com/nikitabobko/AeroSpace/issues/527

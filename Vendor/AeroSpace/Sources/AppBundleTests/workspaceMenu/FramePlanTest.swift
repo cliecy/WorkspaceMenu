@@ -504,19 +504,14 @@ struct FramePlanTest {
         }
     }
 
-    /// Displays all around: nowhere is free, so it is as it always was.
-    @Test func withoutAnyFreeCornerWindowsWaitInTheirOwn() async throws {
-        let bench = try await PassBench([BenchDisplay(1, "Upper", 1000, 1000), BenchDisplay(2, "Lower", x: -4000, y: 1000, 9000, 1000)])
-        let free = bench.window("huge", on: "2", floating: true)
-        // Taller and wider than everything: from the lower corners it reaches no display, from the upper ones it does
-        let known: FramePlan.Knowledge = [free.windowId: .init(sight: .stays, seen: Self.rect(0, 100, 600, 400))]
-        #expect(waiting(FramePlan.make(known)) == ["huge on 2 4999,1999"])
-        // Two displays that cover each other's corners from the sides and below
-        bench.setDisplays([BenchDisplay(1, "Upper", 1000, 1000), BenchDisplay(2, "Lower", x: -4000, y: 1000, 9000, 1000),
-                           BenchDisplay(3, "Lowest left", x: -9000, y: 2000, 6000, 500), BenchDisplay(4, "Lowest right", x: 4000, y: 2000, 6000, 500),
-                           BenchDisplay(5, "Bottom", x: -12000, y: 2500, 24000, 100)])
-        FramePlan.prepareDisplays()
-        #expect(waiting(FramePlan.make(known)) == ["huge on 5 11999,2599"])
+    /// However large the window and wherever the displays are: nothing is right of the display that reaches furthest right,
+    /// so its right corner is free. Only a Dock there could take that away.
+    @Test func aHugeWindowFindsAFreeCornerToo() async throws {
+        var (bench, known) = try await hideOneOnEach([
+            BenchDisplay(1, "Upper", 1000, 1000), BenchDisplay(2, "Lower", x: -4000, y: 1000, 9000, 1000), BenchDisplay(3, "Lowest", x: -9000, y: 2000, 20000, 500),
+        ])
+        for id in known.keys { known[id]?.seen = Self.rect(100, 100, 30000, 9000) }
+        #expect(waiting(FramePlan.make(known)) == ["w1 on 3 10999,2499", "w2 on 3 10999,2499", "w3 on 3 10999,2499"])
         try await bench.finish()
     }
 
