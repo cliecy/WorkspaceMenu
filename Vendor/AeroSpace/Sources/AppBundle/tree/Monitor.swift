@@ -96,10 +96,14 @@ extension MonitorInfo {
         if let existing = pointToMonitor[rect.topLeftCorner] {
             return existing
         }
-        rearrangeMonitors() // If monitor configuration changed
-        // Normally, recursion should happen only once more because we must take the value from the cache
-        // (Unless, monitor configuration data race happens)
-        return self.toMonitorOrRearrangeMonitors()
+        // If monitor configuration changed. Without any display there is nothing to arrange the workspaces on
+        if !globalUnsortedMonitorInfos.isEmpty { rearrangeMonitors() }
+        if let existing = pointToMonitor[rect.topLeftCorner] {
+            return existing
+        }
+        // WorkspaceMenu: this display is gone, but the caller read it before it waited for something. Upstream tries
+        // again forever. The nearest display stands in for it
+        return pointToMonitor.minBy { ($0.key - rect.topLeftCorner).vectorLength }.orDie("No displays").value
     }
 
     @MainActor func setVisibleWorkspace(_ workspace: Workspace) -> Bool { // todo revisit this API (new name: setVisibleWorkspace)

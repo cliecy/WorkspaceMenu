@@ -379,12 +379,13 @@ private struct UpdateControls: View {
                          title: tr("WorkspaceMenu \(release.version) is available", "发现新版本 WorkspaceMenu \(release.version)"),
                          caption: release.notesPreview.isEmpty ? nil : release.notesPreview,
                          primary: (tr("Download ZIP", "下载安装包"), {
-                             model.perform(.openURL(release.downloadURL ?? release.releaseURL))
+                             model.perform(.openURL(release.downloadURL))
                          }))
                 DSButton(tr("Release notes", "查看更新说明"), kind: .plain) {
                     model.perform(.openURL(release.releaseURL))
                 }
             }
+            if let line = updates.unsupportedLine { Text(line).dsCaption() }
         }
     }
 }
