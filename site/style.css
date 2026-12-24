@@ -345,3 +345,5 @@ footer p{margin-top:10px;font-size:14px;color:#c9cffb;max-width:62em}
 }
 kbd{font:600 .92em/1 var(--text);background:#e7e9fb;color:var(--ink);border-radius:5px;padding:2px 6px;white-space:nowrap}
 .legend .no{visibility:hidden}
+/* Workspaces fly over both screens, whichever way they go. */
+.rig .lap,.rig .ext{position:relative;z-index:1}.rig .ext,.gone .lap{z-index:2}.gone .ext{z-index:1}
