@@ -6,13 +6,13 @@ import Testing
 struct FocusRequestsTest {
     private let requests = Rules()
     private let start = ContinuousClock.now
-    private let one = Self.target(1), two = Self.target(2), nine = Self.target(9)
+    private let one = Self.target(1), two = Self.target(2), nine = Self.target(9), desktop = FocusRequests.Target.desktop
 
     private static func target(_ number: UInt64, pid: Int32? = nil) -> FocusRequests.Target { .init(window: OpaqueWindowId(number), pid: pid ?? Int32(number)) }
     private func at(_ time: Int) -> ContinuousClock.Instant { start + .milliseconds(time) }
 
     /// A command decides, asks and sends.
-    private func go(_ target: FocusRequests.Target?, _ time: Int) -> [FocusRequests.Action] {
+    private func go(_ target: FocusRequests.Target, _ time: Int) -> [FocusRequests.Action] {
         requests.decided(by: requests.nextNumber())
         _ = requests.asked(target, now: at(time))
         return requests.send(requests.newest!.number, now: at(time))
@@ -152,13 +152,64 @@ struct FocusRequestsTest {
 
     @Test func anEmptyDesktopKeepsTheFocusFromLateApps() {
         _ = go(one, 0)
-        #expect(go(nil, 40) == [] && requests.newest?.state == .confirmed)
-        #expect(comes(1, 100) == [] && report(one, 101) == [])
-        #expect(requests.newest != nil && requests.newest?.target == nil)
-        // The desktop was clicked, or a panel was open, and macOS goes back to the app it had
-        _ = reportNothing(2000)
-        #expect(comes(1, 2100) == [] && report(one, 2101) == [])
-        #expect(follows(report(two, 2200)) == 2)
+        #expect(sends(go(.desktop, 40)) == [desktop.window])
+        #expect(comes(desktop.pid, 41) == [] && report(desktop, 42, here: true) == [] && requests.newest?.state == .confirmed)
+        #expect(sends(comes(1, 100)) == [desktop.window] && report(one, 101) == [])
+        #expect(comes(desktop.pid, 102) == [] && report(desktop, 103, here: true) == [] && requests.newest?.state == .confirmed)
+        // The Dock, also for the app that was just left: it is no longer in front
+        _ = requests.clicked(nil, now: at(400))
+        _ = comes(1, 410)
+        #expect(follows(report(one, 411)) == 1)
+    }
+
+    @Test func theEmptyDesktopIsAskedForOnce() {
+        arrive(one, 0)
+        let sent = check(go(.desktop, 2000))!
+        #expect(requests.due(sent.number, now: sent.at) == [] && requests.newest?.state == .missed)
+        #expect(report(one, 2600) == [] && requests.newest?.target == .desktop)
+    }
+
+    /// Our settings closed, and AppKit gave the keyboard to our next window.
+    @Test func theInvisibleWindowIsNeverFollowed() {
+        arrive(one, 0)
+        _ = requests.clicked(nil, now: at(3000))
+        _ = comes(desktop.pid, 3001)
+        #expect(follows(report(desktop, 3002)) == nil && requests.newest?.target != .desktop)
+        // It comes late, after a newer command
+        arrive(one, 4000)
+        _ = go(.desktop, 5000)
+        _ = go(two, 5040)
+        _ = requests.clicked(nil, now: at(5050))
+        #expect(sends(comes(desktop.pid, 5060)) == [2])
+    }
+
+    @Test func aSmallMovementAfterACommandIsNoHover() {
+        var hover = Hover()
+        #expect(hover.isNew(one.window) && !hover.isNew(one.window) && hover.isNew(two.window))
+        hover.commandRan()
+        #expect(!hover.isNew(nine.window) && !hover.isNew(nine.window) && hover.isNew(one.window))
+    }
+
+    @Test func aClickOnTheWindowInFrontOverrulesAnEarlierKey() {
+        arrive(one, 0)
+        let key = requests.nextNumber()
+        #expect(requests.clicked(one, now: at(10)) == [] && requests.isOverruled(key) && requests.newest?.state == .confirmed)
+        #expect(!requests.isUnasked && !requests.isOverruled(requests.nextNumber()))
+    }
+
+    @Test func aKeyAfterCmdTabDecidesAlsoIfTheAppAnswersLater() {
+        arrive(one, 0)
+        requests.pressed(isCommand: true)
+        _ = comes(2, 3000)
+        let key = requests.nextNumber()
+        #expect(follows(report(two, 3080)) == 2 && !requests.isOverruled(key))
+    }
+
+    @Test func anAppThatComesWhileTheDesktopIsEmptyIsNotTakenForAnEnd() {
+        arrive(one, 0)
+        _ = go(.desktop, 40); _ = comes(desktop.pid, 41); _ = report(desktop, 42, here: true)
+        #expect(requests.leaves(.window(two, isElsewhere: true), read: requests.nextNumber(), now: at(3000)) == nil)
+        #expect(follows(report(two, 3001)) == 2)
     }
 
     @Test func aLateWindowOfTheSameApp() {
@@ -371,7 +422,7 @@ private final class Rules {
     func isOverruled(_ command: Int) -> Bool { rules.isOverruled(command) }
     func decided(by command: Int) { rules.decided(by: command) }
     func due(_ check: Int, now: ContinuousClock.Instant) -> [FocusRequests.Action]? { rules.due(check, now: now) }
-    func asked(_ target: FocusRequests.Target?, now: ContinuousClock.Instant) -> [FocusRequests.Action] { rules.asked(target, now: now) }
+    func asked(_ target: FocusRequests.Target, now: ContinuousClock.Instant) -> [FocusRequests.Action] { rules.asked(target, now: now) }
     func send(_ number: Int, now: ContinuousClock.Instant) -> [FocusRequests.Action] { rules.send(number, now: now) }
     func reported(_ report: FocusRequests.Report, read: Int, now: ContinuousClock.Instant) -> [FocusRequests.Action] { rules.reported(report, read: read, now: now) }
     func leaves(_ report: FocusRequests.Report, read: Int, now: ContinuousClock.Instant) -> OpaqueWindowId? { rules.leaves(report, read: read, now: now) }

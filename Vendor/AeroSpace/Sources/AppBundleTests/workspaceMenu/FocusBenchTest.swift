@@ -207,12 +207,92 @@ struct FocusBenchTest {
             bench.app("w2").comesToFrontAfter = delay
             await press(["2", "8"], every: 40, bench)
             try await bench.settle()
-            #expect(globalFocus.workspace.name == "8" && globalFocus.windowOrNil == nil, "\(delay)")
+            #expect(globalFocus.workspace.name == "8" && globalFocus.windowOrNil == nil && bench.mac.isDesktop, "\(delay)")
             bench.command("workspace 1")
             try await bench.settle()
             expectEnd("1", bench, "back from the empty desktop")
             try await bench.finish()
         }
+    }
+
+    // MARK: - An empty workspace
+
+    @Test func theLastKeyWinsOnAnEmptyWorkspace() async throws {
+        for late in ["w4", "w3", "w2", "w1", "desktop"] {
+            for delay in Self.delays {
+                let bench = try await bench(["2", "3", "4", "1"])
+                if late == "desktop" { bench.mac.desktopComesAfter = delay } else { bench.app(late).comesToFrontAfter = delay }
+                await press(["4", "3", "2", "1", "9"], every: 40, bench)
+                try await bench.settle()
+                #expect(globalFocus.workspace.name == "9" && bench.mac.isDesktop, "\(late) comes \(delay) ms late\n\(bench.log.text)")
+                await press(["9", "2"], every: 40, bench)
+                try await bench.settle()
+                expectEnd("2", bench, "\(late) comes \(delay) ms late, on to 2")
+                try await bench.finish()
+            }
+        }
+    }
+
+    @Test(arguments: ["closes", "quits", "moves away"])
+    func noWindowHasTheKeyboardAfterTheLastOneHasGone(_ how: String) async throws {
+        let bench = try await bench(["2", "1"])
+        switch how {
+            case "closes": bench.close(bench.windows[1])
+            case "quits": bench.close(bench.windows[1], quits: true)
+            default: bench.command("move-node-to-workspace 2")
+        }
+        try await bench.settle()
+        #expect(globalFocus.workspace.name == "1" && globalFocus.windowOrNil == nil && bench.mac.isDesktop, "\(bench.log.text)")
+        try await bench.finish()
+    }
+
+    @Test func theAppThatWasJustLeftIsFollowedBack() async throws {
+        for pause in [50, 300, 2000] {
+            let bench = try await bench(["2", "1"])
+            bench.command("workspace 8")
+            await bench.pass(pause)
+            #expect(bench.mac.isDesktop)
+            bench.chooseApp(of: bench.windows[1])
+            try await bench.settle()
+            expectEnd("1", bench, "\(pause) ms on the empty workspace")
+            try await bench.finish()
+        }
+    }
+
+    @Test func aWindowThatOpensOnAnEmptyWorkspaceHasTheKeyboard() async throws {
+        let bench = try await bench(["2", "1"])
+        bench.command("workspace 8")
+        await bench.pass(100)
+        let new = bench.open("new")
+        try await bench.settle()
+        #expect(new.nodeWorkspace?.name == "8" && globalFocus.windowOrNil === new && bench.mac.front === new, "\(bench.log.text)")
+        try await bench.finish()
+    }
+
+    /// A workspace that is dropped while a command that began there still waits for an app.
+    @Test func aCommandKeepsItsWorkspaceWhileItWaits() async throws {
+        let bench = try await bench(["2", "1"])
+        config.persistentWorkspaces = []
+        let float = bench.window("float", on: "8", floating: true)
+        try await bench.show("8")
+        #expect(float.focusWindow())
+        try await bench.settle()
+        let eight = Workspace.get(byName: "8")
+        bench.command("focus --boundaries-action wrap-around-the-workspace up")
+        try await bench.until("it runs") { bench.log.has(.runs("focus --boundaries-action wrap-around-the-workspace up")) }
+        float.benchApp.answers = .held
+        bench.command("focus --boundaries-action wrap-around-the-workspace up")
+        await bench.pass(5)
+        bench.command("workspace 2")
+        await bench.pass(30)
+        bench.close(float)
+        bench.refresh()
+        await bench.pass(30)
+        float.benchApp.answers = .after(0)
+        try await bench.settle()
+        expectEnd("2", bench, "left")
+        #expect(!Workspace.all.contains(eight)) // Later it goes
+        try await bench.finish()
     }
 
     // MARK: - The user

@@ -266,6 +266,10 @@ struct RandomSequence {
         if !isPaused, !isMissed, let focused = globalFocus.windowOrNil, bench.mac.front !== focused {
             findings.append(BenchFinding(kind: .focusElsewhere, who: "model \(focused), macOS \(bench.mac.front?.label ?? "nothing")"))
         }
+        // On an empty workspace no window has the keyboard
+        if !isPaused, globalFocus.windowOrNil == nil, let front = bench.mac.front {
+            findings.append(BenchFinding(kind: .focusElsewhere, who: "model empty workspace \(globalFocus.workspace.name), macOS \(front.label)"))
+        }
         if !isPaused, let wish = bench.wish {
             // A window that has moved on since counts by the workspace it was on. Another tab may show in its place
             let shown = wish.window.flatMap { old in bench.windows.first { $0.place === old.place && !$0.isBackgroundTab } }

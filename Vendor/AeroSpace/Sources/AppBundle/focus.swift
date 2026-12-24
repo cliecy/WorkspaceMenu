@@ -66,7 +66,7 @@ struct FrozenFocus: AeroAny, Equatable, Sendable {
 @MainActor func settleFocus() { FocusOwner.shared.trace?("settle \(_focus) \(_focus.live.frozen)"); _focus = _focus.live.frozen }
 
 @MainActor func setFocus(to newFocus: LiveFocus) -> Bool {
-    FocusOwner.shared.trace?("setFocus \(newFocus.frozen) from \(_focus) \(Thread.callStackSymbols.dropFirst(1).prefix(4).map { String($0.split(separator: " ").dropFirst(3).first ?? "") })") // TRACE
+    FocusOwner.shared.trace?("setFocus \(newFocus.frozen) from \(_focus)") // TRACE
     guard FocusTurn.decide(newFocus.frozen) else { return true } // WorkspaceMenu: a newer command has decided
     if _focus == newFocus.frozen { return true }
     let oldFocus = globalFocus

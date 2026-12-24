@@ -36,7 +36,7 @@ final class FocusOwner {
 
     /// The next layout pass sends it, once the window has moved.
     func ask(_ window: Window?, raises: Bool = false, waitsForFrame: Bool = true) {
-        perform(requests.asked(window.map(target), raises: raises, waitsForFrame: waitsForFrame, now: now))
+        perform(requests.asked(target(window), raises: raises, waitsForFrame: waitsForFrame, now: now))
     }
 
     /// For a window that no layout pass moves.
@@ -64,7 +64,7 @@ final class FocusOwner {
         guard let request = requests.newest, request.number == number, request.state == .waiting, !requests.isUnasked else { return }
         // The window may have closed or gone elsewhere since. What has the focus on its workspace now takes its place
         let window = globalFocus.windowOrNil
-        if request.target != window.map(target) { ask(window, raises: request.raises, waitsForFrame: false) }
+        if request.target != target(window) { ask(window, raises: request.raises, waitsForFrame: false) }
         if let newest = requests.newest { perform(requests.send(newest.number, now: now)) }
     }
 
@@ -73,7 +73,7 @@ final class FocusOwner {
     func askIfUnasked() {
         settleFocus()
         let focus = currentFocus.live.windowOrNil
-        if !requests.isAskedFor(focus?.windowId) { ask(focus) }
+        if !isAskedFor(focus) { ask(focus) }
     }
 
     // MARK: Hearing from macOS
@@ -94,7 +94,10 @@ final class FocusOwner {
     }
 
     private func report(_ window: Window?) -> FocusRequests.Report {
-        guard let window else { return .nothing }
+        guard let window else {
+            if workspaceMenuDesktopHasKeyboard?() != true { return .nothing }
+            return .window(.desktop, isElsewhere: currentFocus.live.windowOrNil != nil)
+        }
         if window.parent is MacosPopupWindowsContainer { return .popup(pid: window.app.pid) }
         // A minimized window or one of a hidden app has no workspace to go to
         guard let workspace = window.toLiveFocusOrNil()?.workspace else { return .nothing }
@@ -146,7 +149,15 @@ final class FocusOwner {
     // MARK: Doing
 
     private var now: ContinuousClock.Instant { EngineTime.current.now() }
-    private func target(_ window: Window) -> FocusRequests.Target { .init(window: window.windowId, pid: window.app.pid) }
+    private func target(_ window: Window?) -> FocusRequests.Target { window.map { .init(window: $0.windowId, pid: $0.app.pid) } ?? .desktop }
+    /// Nil is an empty workspace.
+    fileprivate func isAskedFor(_ focus: Window?) -> Bool { requests.isAskedFor(target(focus).window) }
+    fileprivate func isInFront(_ focus: Window?) -> Bool { requests.isInFront(target(focus).window) }
+
+    private func holdDesktop() {
+        guard workspaceMenuHoldDesktop?(globalFocus.workspace.workspaceMonitorInfo.monitorAppKitNsScreenScreensId) == true else { return }
+        activate(FocusRequests.Target.desktop.pid)
+    }
 
     var trace: ((String) -> Void)? // TRACE
     private func perform(_ actions: [FocusRequests.Action], line: Int = #line) { // TRACE
@@ -155,6 +166,7 @@ final class FocusOwner {
             switch action {
                 case .withdraw: withdraw()
                 case .activate(let pid): activate(pid)
+                case .send(FocusRequests.Target.desktop.window, _): holdDesktop()
                 case .send(let id, let raise): Window.get(byId: id)?.nativeFocus(raise: raise)
                 case .check(let number, let time):
                     Task.startUnstructured { @MainActor in
@@ -308,14 +320,14 @@ final class FocusTurn {
         let focus = globalFocus.windowOrNil
         if isOverruled {
             // It can still have moved the focused window away. A click is newer than that
-            if !owner.requests.isAskedFor(currentFocus.live.windowOrNil?.windowId) { owner.ask(currentFocus.live.windowOrNil) }
+            if !owner.isAskedFor(currentFocus.live.windowOrNil) { owner.ask(currentFocus.live.windowOrNil) }
             return
         }
         let leavesNativeSpace = intent.desktop != nil && before?.inNativeSpace == true
         let entersNativeSpace = intent.fullscreen != nil && intent.fullscreen == focus?.windowId
         // Also without a change in the model, macOS can be elsewhere
-        let isElsewhere = (picksWorkspace || picksFocus) && !owner.requests.isInFront(focus?.windowId)
-        guard before != focus || entersNativeSpace || isElsewhere || !owner.requests.isAskedFor(focus?.windowId) else { return }
+        let isElsewhere = (picksWorkspace || picksFocus) && !owner.isInFront(focus)
+        guard before != focus || entersNativeSpace || isElsewhere || !owner.isAskedFor(focus) else { return }
         // From a native fullscreen Space macOS switches the Space first. Nothing slides in sight there.
         owner.ask(focus, raises: focus != nil && (leavesNativeSpace || entersNativeSpace), waitsForFrame: before?.inNativeSpace != true)
     }

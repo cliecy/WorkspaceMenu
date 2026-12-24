@@ -569,6 +569,10 @@ final class BenchMac {
     fileprivate(set) var order: [BenchWindow] = []
     /// The window with the keyboard.
     private(set) var front: BenchWindow?
+    /// The app's invisible window has the keyboard, as on an empty workspace.
+    private(set) var isDesktop = false
+    /// How long our own app takes to come to the front.
+    var desktopComesAfter = 0
     private var focusJob: RunLoopJob?
 
     fileprivate init(_ bench: PassBench) { self.bench = bench }
@@ -600,6 +604,18 @@ final class BenchMac {
     }
 
     fileprivate func activate(pid: Int32) {
+        if pid == myPid {
+            bench.log.add(.askFocus("desktop"))
+            bench.clock.after(desktopComesAfter) { [self] in
+                let isNew = !isDesktop
+                front = nil
+                isDesktop = true
+                bench.log.add(.focused("desktop"))
+                if isNew, TrayMenuModel.shared.isEnabled { FocusOwner.shared.cameToFront(pid: myPid) }
+                if isNew, bench.refreshesFollow { bench.refresh("after the desktop got the focus") }
+            }
+            return
+        }
         guard let app = bench.apps.first(where: { $0.pid == pid }), let window = app.focusedWindow else { return }
         bench.log.add(.askFocus(window.label), "its app")
         bench.clock.after(app.comesToFrontAfter) { [self] in bringToFront(window) }
@@ -616,6 +632,7 @@ final class BenchMac {
         window.benchApp.focusedWindow = window
         let isNew = front !== window, isNewApp = front?.benchApp !== window.benchApp
         front = window
+        isDesktop = false
         bench.log.add(.focused(window.label))
         if window.benchApp.getsAnimatesInFront, !window.benchApp.animates {
             window.benchApp.animates = true
@@ -806,6 +823,8 @@ final class PassBench {
         config.gaps = gaps
         currentlyManipulatedWithMouseWindowId = nil
         workspaceMenuSwitchRequested = nil
+        workspaceMenuHoldDesktop = { _ in true }
+        workspaceMenuDesktopHasKeyboard = { [weak self] in self?.mac.isDesktop == true }
         resetClosedWindowsCache()
         unsafe testMonitorInfos = displays
         rearrangeMonitorsForTests()
@@ -1211,6 +1230,8 @@ final class PassBench {
         TrayMenuModel.shared.isEnabled = true
         appForTests = nil
         nativeTabsServerForTests = nil
+        workspaceMenuHoldDesktop = nil
+        workspaceMenuDesktopHasKeyboard = nil
         EngineTime.current = .real
         FocusOwner.shared.reset()
         CornerArrivals.shared.forgetAll()

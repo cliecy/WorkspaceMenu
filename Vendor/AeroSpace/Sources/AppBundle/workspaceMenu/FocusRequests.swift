@@ -21,6 +21,8 @@ struct FocusRequests {
     struct Target: Hashable, Sendable {
         let window: OpaqueWindowId
         let pid: Int32
+        /// An empty workspace. Our invisible window has the keyboard there, so that no key reaches a hidden window.
+        static let desktop = Target(window: OpaqueWindowId(.max), pid: myPid)
     }
 
     enum State {
@@ -30,7 +32,7 @@ struct FocusRequests {
     }
 
     struct Request {
-        /// Nil is an empty desktop. There is nothing to ask macOS for, so it is confirmed from the start.
+        /// Nil while only the app is known, or if macOS picks the window (`app`, `isLeft`).
         let target: Target?
         fileprivate(set) var number: Int
         fileprivate(set) var state: State
@@ -144,7 +146,7 @@ struct FocusRequests {
     var isUnasked: Bool { decidedAt > newest?.number ?? 0 }
 
     /// The model has its focus here now. Replaces the request before it.
-    mutating func asked(_ target: Target?, raises: Bool = false, waitsForFrame: Bool = false, now: ContinuousClock.Instant) -> [Action] {
+    mutating func asked(_ target: Target, raises: Bool = false, waitsForFrame: Bool = false, now: ContinuousClock.Instant) -> [Action] {
         let number = nextNumber()
         if let newest, newest.target == target, !raises, newest.state == .waiting || newest.state == .sent && !newest.isClick {
             self.newest?.number = number
@@ -152,7 +154,7 @@ struct FocusRequests {
             return []
         }
         // An app that still has another window to raise doesn't say when it does
-        let isThere = target == nil || !raises && isInFront(target?.window) && !onTheWay.contains { $0 != target && $0.pid == target?.pid }
+        let isThere = !raises && isInFront(target.window) && !onTheWay.contains { $0 != target && $0.pid == target.pid }
         newest = Request(target: target, number: number, state: isThere ? .confirmed : .waiting, raises: raises, waitsForFrame: waitsForFrame, askedAt: now)
         return [.withdraw]
     }
@@ -179,8 +181,8 @@ struct FocusRequests {
 
     // MARK: macOS
 
-    /// The window has the keyboard, as far as macOS has said. Always true for an empty desktop.
-    func isInFront(_ window: OpaqueWindowId?) -> Bool { window == nil || window == front?.window && !isBlank }
+    /// The window has the keyboard, as far as macOS has said.
+    func isInFront(_ window: OpaqueWindowId) -> Bool { window == front?.window && !isBlank }
 
     /// A read that a command has overtaken names the window that was in front when its key was pressed.
     func isFromBefore(_ window: Target, read: Int) -> Bool { read < decidedAt && !onTheWay.contains(window) }
@@ -196,6 +198,9 @@ struct FocusRequests {
         guard read > lastRead else { return [] }
         lastRead = read
         switch report {
+            // Our window got the keyboard only because another one of ours has closed
+            case .window(.desktop, isElsewhere: true) where newest?.target != .desktop && !onTheWay.contains(.desktop):
+                return heardNothing(read, now)
             case .window(let window, let isElsewhere):
                 if let front, read < front.number, front.pid != window.pid { return [] } // Another app has come since
                 if read < decidedAt {
@@ -216,12 +221,16 @@ struct FocusRequests {
                 }
                 return []
             case .nothing:
-                if read > decidedAt {
-                    isBlank = true
-                    if newest?.app != nil { leaveToMacOS() } // An app without a window of ours
-                }
-                return missed(now)
+                return heardNothing(read, now)
         }
+    }
+
+    private mutating func heardNothing(_ read: Int, _ now: ContinuousClock.Instant) -> [Action] {
+        if read > decidedAt {
+            isBlank = true
+            if newest?.app != nil { leaveToMacOS() } // An app without a window of ours
+        }
+        return missed(now)
     }
 
     private mutating func put(_ window: Target, _ read: Int, _ now: ContinuousClock.Instant, isEcho: Bool = false) {
@@ -264,7 +273,8 @@ struct FocusRequests {
     }
 
     private func isChosen(_ window: Target, isDebt: Bool) -> Bool {
-        switch choice {
+        if isDebt, window.pid == Target.desktop.pid { return false } // Nobody can choose the empty desktop
+        return switch choice {
             case .app(let pid): pid == window.pid
             case .any: true
             case .key(let isCommand): isCommand || !isDebt
@@ -277,7 +287,8 @@ struct FocusRequests {
 
     private mutating func follow(_ window: Target, _ read: Int) -> [Action] {
         let askedAt = newest?.askedAt // Apps on the way are still late
-        decidedBy = max(decidedBy, read)
+        // The user chose the app earlier than it said which window it has
+        if newest?.app != window.pid { decidedBy = max(decidedBy, read) }
         decidedAt = nextNumber()
         choice = nil
         endedAt = nil
@@ -312,7 +323,7 @@ struct FocusRequests {
             decidedAt = nextNumber()
             return []
         }
-        if newest.isRepeated {
+        if newest.isRepeated || newest.target == .desktop { // Nothing there could be raised
             self.newest?.state = .missed
             return []
         }
@@ -358,7 +369,7 @@ struct FocusRequests {
     /// The window that had the keyboard, if `report` would take the focus from it to another workspace. If it has closed,
     /// that has to be said with `ended` before `reported`: then macOS chose the next one, and not the user.
     func leaves(_ report: Report, read: Int, now: ContinuousClock.Instant) -> OpaqueWindowId? {
-        guard case .window(let window, isElsewhere: true) = report, endedAt == nil, let last = lastKeyboard, last != window.window else { return nil }
+        guard case .window(let window, isElsewhere: true) = report, endedAt == nil, let last = lastKeyboard, last != window.window, last != Target.desktop.window else { return nil }
         var copy = self
         return copy.reported(report, read: read, now: now).contains(.follow(window.window)) ? last : nil
     }
@@ -389,7 +400,7 @@ struct FocusRequests {
     }
 
     /// The focus of the model is asked for, or needn't be.
-    func isAskedFor(_ focus: OpaqueWindowId?) -> Bool {
+    func isAskedFor(_ focus: OpaqueWindowId) -> Bool {
         if isUnasked { return false }
         guard let newest, !newest.isLeft, newest.app == nil, !newest.isClick || newest.state == .confirmed else { return true }
         return newest.target?.window == focus
@@ -402,8 +413,8 @@ struct FocusRequests {
         guard let window else { choice = .any; return [] }
         choice = .app(window.pid)
         endedAt = nil
+        decidedBy = nextNumber() // Also over a command that still waits, if the window has the focus already
         if !isUnasked, newest?.target == window { return [] }
-        decidedBy = nextNumber()
         decidedAt = decidedBy
         newest = Request(target: window, number: nextNumber(), state: .sent, isClick: true, askedAt: newest?.askedAt)
         return [.withdraw, check(at: now + Self.patience)]

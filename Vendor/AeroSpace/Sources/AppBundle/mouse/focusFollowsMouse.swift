@@ -44,7 +44,7 @@ import Common
             if window == nil {
                 window = location.findWindowRecursively(in: workspace.rootTilingContainer, virtual: false, fullscreenCoversAll: true)
             }
-            if let window {
+            if let window, hover.isNew(window.windowId) { // WorkspaceMenu
                 try await FocusTurn.$cause.withValue(number) {
                     try await runLightSession(.focusFollowsMouse, token) {
                         try checkCancellation(.cancellable)
@@ -56,7 +56,25 @@ import Common
     }
 }
 
-@MainActor func cancelFocusFollowsMouse() { focusFollowsTask?.cancel() } // WorkspaceMenu
+/// WorkspaceMenu: a window gets the focus when the pointer comes to it. What a command has put under the pointer doesn't
+/// get it by the next small movement.
+struct Hover {
+    private var last: OpaqueWindowId?
+    private var isAfterCommand = false
+
+    mutating func isNew(_ window: OpaqueWindowId) -> Bool {
+        defer { last = window; isAfterCommand = false }
+        return !isAfterCommand && window != last
+    }
+    mutating func commandRan() { isAfterCommand = true }
+}
+@MainActor private var hover = Hover()
+
+/// WorkspaceMenu: a command or a click is newer.
+@MainActor func cancelFocusFollowsMouse() {
+    focusFollowsTask?.cancel()
+    hover.commandRan()
+}
 
 @concurrent
 private nonisolated func isAxWindowUnderMouse(_ location: Point) async -> Bool? {
