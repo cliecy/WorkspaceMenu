@@ -6,6 +6,10 @@
 
 ### Unreleased
 
+### v2.1.0
+
+Coming from 1.3.8? 2.0 changes how windows are kept in order: read [what's new in 2.0.0 and what upgrading changes](https://github.com/cliecy/WorkspaceMenu/releases/tag/v2.0.0). All of it applies to 2.1.0.
+
 - **Clicking the menu bar opens the panel on the workspace you are using.** A click anywhere on the strip now selects the workspace shown on the display whose menu bar you clicked, instead of the one under the pointer. Other workspaces are one click away in the panel. To go back, choose **The workspace you click** under **Settings → Menu bar → Clicking the menu bar selects**. A click still never switches workspaces.
 
 ### v2.0.4
@@ -155,6 +159,10 @@ Coming from 1.3.8? 2.0 changes how windows are kept in order: read [what's new i
 ## 简体中文
 
 ### 未发布
+
+### v2.1.0
+
+从 1.3.8 升级？2.0 改变了窗口的排法，请先看 [2.0.0 的更新内容和升级会改变什么](https://github.com/cliecy/WorkspaceMenu/releases/tag/v2.0.0)，这些同样适用于 2.1.0。
 
 - **点菜单栏，面板直接打开你正在用的工作区。** 现在点菜单栏条的任何位置，面板都会选中那块屏上正在显示的工作区，而不是指针下的那个。其他工作区在面板里再点一下就到。想改回来，在**设置 → 菜单栏 → 点菜单栏时选中**里选**点到的工作区**。点击仍然不会切换工作区。
 
