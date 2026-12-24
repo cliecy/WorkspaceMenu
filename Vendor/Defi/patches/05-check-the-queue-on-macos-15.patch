@@ -1,8 +1,9 @@
-The queue behind NavigationActor is checked by Dispatch itself. On macOS 15 `preconditionIsolated` can fail for a
-plain Dispatch block on the right queue, and ends the app. The guarantee is the same.
+The queue behind NavigationActor is checked by Dispatch itself. In a program built with an SDK before 15, such as
+SwiftPM's test runner, macOS 15 lets `preconditionIsolated` fail in a plain Dispatch block on the right queue, and
+the program ends. The guarantee is the same.
 
 diff --git a/Sources/DefiModel/NavigationActor.swift b/Sources/DefiModel/NavigationActor.swift
-index 0211408..b1b02b1 100644
+index 0211408..3e41167 100644
 --- a/Sources/DefiModel/NavigationActor.swift
 +++ b/Sources/DefiModel/NavigationActor.swift
 @@ -17,7 +17,9 @@ public actor NavigationActor {
@@ -10,8 +11,8 @@ index 0211408..b1b02b1 100644
      _ operation: @NavigationActor () throws -> T
    ) rethrows -> T {
 -    shared.preconditionIsolated()
-+    // WorkspaceMenu: not `preconditionIsolated`, which on macOS 15 can stop the app here, outside of any task,
-+    // although this is the right queue.
++    // WorkspaceMenu: not `preconditionIsolated`. In a program built with an SDK before 15, such as SwiftPM's
++    // test runner, macOS 15 stops the program there, although this is the right queue.
 +    dispatchPrecondition(condition: .onQueue(shared.queue))
      return try withoutActuallyEscaping(operation) { isolatedOperation in
        try unsafeBitCast(isolatedOperation, to: (() throws -> T).self)()
