@@ -61,7 +61,7 @@ var experimentalNativeTabs: Bool { unsafe _experimentalNativeTabs == true }
 }
 
 @MainActor
-private func smartLayoutAtStartup() {
+func smartLayoutAtStartup() {
     let workspace = globalFocus.workspace
     let root = workspace.rootTilingContainer
     switch root.children.count <= 3 {

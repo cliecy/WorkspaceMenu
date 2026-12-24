@@ -358,6 +358,9 @@ final class BenchWindow: Window, CustomStringConvertible, @unchecked Sendable {
     /// Another tab of its group shows.
     @MainActor fileprivate(set) var isBackgroundTab = false
     @MainActor fileprivate var isDialog = false
+    /// In a native fullscreen Space of its own, for `PassBench.start`.
+    @MainActor var isNativeFullscreen = false
+    @MainActor var title: String
     @MainActor private var frameJob: (job: RunLoopJob, topLeft: Point?, size: CGSize?, isDone: Bool)?
     /// The last position and size the engine asked for, since `PassBench.forgetAsked()`.
     @MainActor fileprivate(set) var asked: (topLeft: Point?, size: CGSize?) = (nil, nil)
@@ -365,10 +368,19 @@ final class BenchWindow: Window, CustomStringConvertible, @unchecked Sendable {
     /// It isn't in the engine's tree before `PassBench.register`.
     @MainActor fileprivate init(_ id: UInt64, _ label: String, _ app: BenchApp, frame: Rect) {
         self.label = label
+        title = label
         bench = app.bench
         benchApp = app
         place = BenchPlace(frame)
         super.init(id: OpaqueWindowId(id), app, lastFloatingSize: frame.size, parent: NilTreeNode.instance, adaptiveWeight: 1, index: INDEX_BIND_LAST)
+    }
+
+    /// The same window of the Mac as the next run of the engine finds it: `PassBench.start`.
+    @MainActor fileprivate convenience init(foundAgain old: BenchWindow) {
+        self.init(old.windowId.rawId, old.label, old.benchApp, frame: old.place.end)
+        (place, title, smallest) = (old.place, old.title, old.smallest)
+        (refusesSizes, refusesPositions) = (old.refusesSizes, old.refusesPositions)
+        (isBackgroundTab, isDialog, isNativeFullscreen) = (old.isBackgroundTab, old.isDialog, old.isNativeFullscreen)
     }
 
     nonisolated var description: String { label }
@@ -438,7 +450,7 @@ final class BenchWindow: Window, CustomStringConvertible, @unchecked Sendable {
     }
 
     @MainActor override func getAxSize(_ cm: CancellationMode) async throws -> CGSize? { try await getAxRect(cm)?.size }
-    override func getTitle(_ cm: CancellationMode) async throws -> String { label }
+    override func getTitle(_ cm: CancellationMode) async throws -> String { await title }
     override func closeAxWindow() { MainActor.assumeIsolated { bench.close(self) } }
 
     @MainActor override func nativeFocus() { bench.mac.askFocus(self) }
@@ -633,6 +645,13 @@ final class BenchMac {
 
     fileprivate func add(_ window: BenchWindow) { order.append(window) }
 
+    /// The next run of the engine has its own objects for the same windows.
+    fileprivate func replace(_ new: [OpaqueWindowId: BenchWindow]) {
+        order = order.compactMap { new[$0.windowId] }
+        front = front.flatMap { new[$0.windowId] }
+        for app in bench.apps { app.focusedWindow = app.focusedWindow.flatMap { new[$0.windowId] } }
+    }
+
     fileprivate func remove(_ window: BenchWindow) {
         order.removeAll { $0 === window }
         let app = window.benchApp
@@ -781,6 +800,7 @@ final class PassBench {
     var engine = BenchEngine()
 
     private(set) var displays: [BenchDisplay]
+    private let gaps: Gaps
     private(set) var apps: [BenchApp] = []
     private(set) var windows: [BenchWindow] = []
     private(set) var sessions: [BenchSession] = []
@@ -796,11 +816,22 @@ final class PassBench {
     private var wishes = 0
     private var toRegister: [BenchWindow] = []
     private var toForget: [BenchWindow] = []
+    private var lastId: UInt64 = 0
 
     /// Use it in a suite with `.serializedGlobally`, and call `finish()` at the end.
     init(_ displays: [BenchDisplay] = .one, gaps: Gaps = .zero) async throws {
         self.displays = displays
+        self.gaps = gaps
         log = BenchLog(clock)
+        setUpEngine()
+        _ = arrivals
+        try await Self.parkRealRefreshes()
+        appForTests = frontApp
+        nativeTabsServerForTests = server.forNativeTabs
+    }
+
+    /// An engine that has just loaded its config and knows no window.
+    private func setUpEngine() {
         setUpWorkspacesForTests()
         TrayMenuModel.shared.isEnabled = true
         // As in the app. The callbacks could move the pointer or start programs.
@@ -821,10 +852,6 @@ final class PassBench {
         rearrangeMonitorsForTests()
         check(Workspace.get(byName: "1").focusWorkspace())
         Workspace.garbageCollectUnusedWorkspaces()
-        _ = arrivals
-        try await Self.parkRealRefreshes()
-        appForTests = frontApp
-        nativeTabsServerForTests = server.forNativeTabs
     }
 
     // MARK: Keeping away from the real Mac
@@ -876,8 +903,12 @@ final class PassBench {
         return window
     }
 
+    /// The window with this label, as the engine knows it now: `start` makes new objects.
+    subscript(_ label: String) -> BenchWindow { windows.last { $0.label == label }! }
+
     private func make(_ label: String, _ app: BenchApp, _ frame: Rect?) -> BenchWindow {
-        let id = UInt64(windows.count + 1)
+        lastId += 1
+        let id = lastId
         let origin = displays[0].visibleRect.topLeftCorner
         let frame = frame ?? Rect(topLeftX: origin.x + 40 * CGFloat(id), topLeftY: origin.y + 30 * CGFloat(id), width: 640, height: 480)
         let window = BenchWindow(id, label, app, frame: frame)
@@ -888,9 +919,10 @@ final class PassBench {
 
     /// As `MacWindow.getOrRegister`: a dialog and a window on a workspace that keeps no layout float, others are tiled
     /// behind the most recent window.
-    fileprivate func register(_ window: BenchWindow, on workspace: Workspace = globalFocus.workspace, floating: Bool = false) {
+    fileprivate func register(_ window: BenchWindow, on workspace: Workspace? = nil, floating: Bool = false) {
         toRegister.removeAll { $0 === window }
         guard !window.isBound, !window.isClosed else { return }
+        let workspace = workspace ?? (isStartup ? window.frame.center.monitorApproximation.visibleWorkspace : globalFocus.workspace)
         if floating || window.isDialog || workspace.floatsByMode {
             window.bindAsFloatingWindow(to: workspace)
             recordNewWindowOrigin(window.windowId, floating ? nil : window.isDialog ? .dialog : .modeFloat)
@@ -1019,6 +1051,53 @@ final class PassBench {
         let end = clock.now + limit
         while clock.fireNext(until: end) {}
         clock.skip(to: end)
+    }
+
+    // MARK: Starting again
+
+    /// The app is started anew after `quit()` or, without it, after a crash. The Mac has gone on: windows are where they
+    /// were left, and apps that were asked something no longer have to answer. `settings` is what the host installs before
+    /// the engine starts. `order` is how the apps answer: the engine finds their windows in that order.
+    func start(finding order: [String]? = nil, _ settings: @MainActor () -> Void = {}) async throws {
+        for session in sessions { session.cancel() }
+        for app in apps { app.forgetRequests(); app.lastFocusedId = nil }
+        await quiet()
+        for node in Workspace.all.flatMap(\.children) { node.unbindFromParent() }
+        (sessions, activeRefresh, toRegister, toForget, wish, hasQuit) = ([], nil, [], [], nil, false)
+        let again = Dictionary(uniqueKeysWithValues: windows.filter { !$0.isClosed }.map { ($0.windowId, BenchWindow(foundAgain: $0)) })
+        windows = windows.compactMap { again[$0.windowId] }
+        mac.replace(again)
+        setUpEngine()
+        nativeTabsServerForTests = server.forNativeTabs
+        settings()
+
+        // As `initAppBundle` in the app
+        let session = BenchSession("start")
+        sessions.append(session)
+        session.task = Task { @MainActor [self] in
+            defer { session.isDone = true; clock.activity += 1 }
+            let id = currentTaskId()!
+            frontApp.sessions.insert(id)
+            defer { frontApp.sessions.remove(id) }
+            log.add(.session("start"))
+            do {
+                for monitor in Monitor.all {
+                    _ = monitor.getWorkspacesContainerOrCreate().children.filterIsInstance(of: Workspace.self).min()?.focusWorkspace()
+                }
+                try await $refreshSessionEvent.withValue(.startup) {
+                    _ = try await frontApp.getFocusedWindow(.cancellable)
+                    await refreshModel_nonCancellable()
+                    let first = order?.map { self[$0] } ?? []
+                    for window in first + windows where !window.isBackgroundTab { register(window) }
+                    for window in windows where window.isNativeFullscreen { window.nodeWorkspace.map(window.enterNativeSpace) }
+                    Workspace.garbageCollectUnusedWorkspaces()
+                    gcMonitors()
+                }
+                try await runLightSession(.startup, .forceRun) { smartLayoutAtStartup() }
+            } catch { session.error = error }
+            log.add(.ended("start"))
+        }
+        try await settle()
     }
 
     // MARK: What happens to the Mac
