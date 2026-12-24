@@ -7,6 +7,11 @@
 ### Unreleased
 
 - **Move keys carry windows to the next display with Keep layout off too.** If your move shortcut allows crossing displays (`move --boundaries all-monitors-outer-frame left`, and the other directions), it now works like it does for tiled windows: the window moves between the layout's slots on its display, and from the last slot that way it goes on to the display on that side, onto the workspace shown there, and stays focused. It keeps its relative place and its size, and shrinks only when it doesn't fit. The opposite key takes it straight back to where it was, at its old size, unless you moved it in between. A window you floated in a workspace that keeps its layout goes to the next display directly. `move left` without the option stays on its display, and the starter shortcuts don't have the option.
+
+### v2.1.0
+
+Coming from 1.3.8? 2.0 changes how windows are kept in order: read [what's new in 2.0.0 and what upgrading changes](https://github.com/cliecy/WorkspaceMenu/releases/tag/v2.0.0). All of it applies to 2.1.0.
+
 - **A mouse button can go back to the workspace you were just on.** Choose **Last used workspace** for the Back, Forward or Middle button under **Settings → Shortcuts → Mouse buttons**. From workspace 2 to 5, the button returns to 2, and the next click to 5. It works across displays, like `⌥Tab` in the starter shortcuts. Your buttons stay as they are until you choose it. The other two choices are now called **Previous workspace (by number)** and **Next workspace (by number)**, and `workspace-back-and-forth` has the new name in the shortcut lists too.
 - **Clicking the menu bar opens the panel on the workspace you are using.** A click anywhere on the strip now selects the workspace shown on the display whose menu bar you clicked, instead of the one under the pointer. Other workspaces are one click away in the panel. To go back, choose **The workspace you click** under **Settings → Menu bar → Clicking the menu bar selects**. A click still never switches workspaces.
 
@@ -159,6 +164,11 @@ Coming from 1.3.8? 2.0 changes how windows are kept in order: read [what's new i
 ### 未发布
 
 - **保持布局关着时，移动键也能把窗口带到旁边的屏幕。** 如果你的移动快捷键允许跨屏（`move --boundaries all-monitors-outer-frame left` 以及其他方向），现在和平铺窗口一样：窗口先在自己屏幕的布局槽位之间移动，到了那个方向的最后一个槽位，再按就去那一侧的屏幕，进入那里正在显示的工作区，焦点跟着它走。相对位置和大小不变，放不下时才缩小。按相反方向的键，窗口直接回到原来的位置和大小；中间移动过它就按普通规则走。在保持布局的工作区里由你浮动的窗口，直接去旁边的屏幕。不带选项的 `move left` 仍然留在自己的屏幕上，初始快捷键不带这个选项。
+
+### v2.1.0
+
+从 1.3.8 升级？2.0 改变了窗口的排法，请先看 [2.0.0 的更新内容和升级会改变什么](https://github.com/cliecy/WorkspaceMenu/releases/tag/v2.0.0)，这些同样适用于 2.1.0。
+
 - **鼠标按键可以回到刚才的工作区。** 在**设置 → 快捷键 → 鼠标按键**里，给侧后键、侧前键或中键选**回到刚才的工作区**。从工作区 2 切到 5 后，按一下回到 2，再按一下又到 5。它不限屏幕，和初始快捷键 `⌥Tab` 一样。你不选它，按键就保持原样。另外两个选项改叫**上一个工作区（按编号）**和**下一个工作区（按编号）**，快捷键列表里的 `workspace-back-and-forth` 也用这个新名字。
 - **点菜单栏，面板直接打开你正在用的工作区。** 现在点菜单栏条的任何位置，面板都会选中那块屏上正在显示的工作区，而不是指针下的那个。其他工作区在面板里再点一下就到。想改回来，在**设置 → 菜单栏 → 点菜单栏时选中**里选**点到的工作区**。点击仍然不会切换工作区。
 

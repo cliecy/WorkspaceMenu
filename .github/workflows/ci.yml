@@ -1,7 +1,7 @@
 name: CI
 
 # One run per change: pushes to main and release tags, and pull requests (not every branch push too).
-# A pull request that only touches files the app build cannot see (docs, the review and release
+# A pull request that only touches files the app build cannot see (docs, the website, the review and release
 # automation other than this file) runs the Python tests on Linux in a minute or two. Everything else,
 # and every push to main, builds and packages the app on macOS, because releases sign that build.
 on:
@@ -46,7 +46,7 @@ jobs:
           while IFS= read -r f; do
             case "$f" in
               .github/workflows/ci.yml) build=true ;;
-              .github/*|docs/*|*.md|LICENSE) ;;
+              .github/*|docs/*|site/*|*.md|LICENSE) ;;
               scripts/release.sh|scripts/sign-package.sh|scripts/pr_gate.py|scripts/pr_report.py|scripts/prepare_release.py) ;;
               tests/test_*.py) ;;
               *) build=true ;;

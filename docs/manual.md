@@ -6,7 +6,7 @@ The complete handbook for **WorkspaceMenu** — covering Keep layout, the layout
 
 > **Tip inside the app:** Press **`⌘/`** anytime in WorkspaceMenu's main window (or open **Settings → Quick guide** from the menu bar panel) to open the interactive **Quick guide** with a live status checklist, drag-to-snap diagram, and your personal shortcut cheatsheet.
 
-[Install WorkspaceMenu](../README.md#install) on macOS 14 or later. Verify the ZIP against its SHA-256 file before extracting it. For an unverified developer warning on a trusted download, follow [Apple’s Open Anyway instructions](https://support.apple.com/en-us/102445) in **System Settings → Privacy & Security**. Stop if the checksum fails or macOS reports damage or malware.
+[Install WorkspaceMenu](install.md) on macOS 14 or later. Verify the ZIP against its SHA-256 file before extracting it. For an unverified developer warning on a trusted download, follow [Apple’s Open Anyway instructions](https://support.apple.com/en-us/102445) in **System Settings → Privacy & Security**. Stop if the checksum fails or macOS reports damage or malware.
 
 New to WorkspaceMenu? With no existing `aerospace.toml`, a fresh install keeps layouts by default: once you grant access, the windows of the current desktop tile into **Follow screen**. With an existing config it keeps layouts with **Free tiling**, so your config's tree settings apply. Upgrades convert the former window behaviours (see [Upgrading](window-modes.md#upgrading-from-the-three-window-behaviours)).
 
@@ -50,7 +50,7 @@ WorkspaceMenu combines an embedded AeroSpace tiling engine, a native macOS menu 
 | GitHub update checks | Yes | Yes |
 | Accessibility permission for WorkspaceMenu | Required | Required only for built-in mouse buttons and for showing shortcuts while holding `⌥` |
 
-Switch engines anytime under **Settings → General → Tiling engine** and click **Relaunch now**.
+If AeroSpace is already running when WorkspaceMenu launches, WorkspaceMenu attaches to it for that launch. Starting standalone AeroSpace while built-in tiling is active causes WorkspaceMenu to quit. Switch engines anytime under **Settings → General → Tiling engine** and click **Relaunch now**.
 
 ### Menu bar strip anatomy
 
@@ -80,7 +80,7 @@ The whole strip dims while tiling is paused or still connecting.
    - **Drag a workspace onto another display** to keep it there (that display first, the others as fallbacks); **drag a window's card onto another workspace** to move that window.
 2. **Main window** (**Settings** or `⌘,` in the panel): Multi-display map, right-hand **Inspector (`⌥⌘I`)**, and all 10 **Settings** pages (**General**, **Menu bar**, **Window behaviour**, **Displays**, **Layouts**, **App rules**, **Shortcuts**, **Health**, **Advanced**, **Quick guide**). Keep layout and layout per workspace, display pin details, rules, config reload and updates live here.
 3. Settings apply immediately. Reversible changes offer **Undo (`⌘Z`)**.
-4. **Language · 语言** (**Settings → General**, first row): **Follow system** (default), **English** or **简体中文**. Each choice is written in its own language and the label carries both, so you can find yours even when you can't read the current interface. The panel, menu bar tooltips, Settings, Quick guide and the setup card switch at once, with no relaunch. Follow system uses Chinese when your first preferred macOS language is Chinese and English otherwise.
+4. **Language · 语言** (**Settings → General**, first row): **Follow system** (default), **English** or **简体中文**. Each choice is written in its own language and the label carries both, so you can find yours even when you can't read the current interface. The panel, menu bar tooltips, Settings, Quick guide and the setup card switch at once, with no relaunch. Follow system uses Chinese when your first preferred macOS language is Chinese (Simplified or Traditional; both get the Simplified text) and English otherwise. If you can't reach Settings, `defaults write local.cliecy.WorkspaceMenu workspaceMenu.language en` (or `zh-Hans`) sets the same option before WorkspaceMenu starts.
 
 #### Side by side ⇄ stacked
 
@@ -147,7 +147,7 @@ The table shows the bundled keys unless marked custom. Your own `aerospace.toml`
 
 > **Why `⌥F` works cleanly everywhere:** On floating windows (Keep layout off, or windows you floated yourself), `fullscreen` remembers your window's exact frame before expanding it to the screen bounds (respecting outer gaps unless `--no-outer-gaps` is passed). Pressing `⌥F` a second time restores the saved frame. If you manually drag or resize the maximized window away, the next `⌥F` maximizes cleanly from its new position instead of jumping back to an outdated frame.
 >
-> When a window you maximized this way covers other tiled windows, WorkspaceMenu says so once when you come back to the workspace after more than a minute, or after the screen wakes or is unlocked, and the panel shows a line with **Restore** for as long as it lasts. See [A maximized window that covers others](window-modes.md#dont-arrange-this-window).
+> When a window you maximized this way covers other tiled windows, WorkspaceMenu says so once when you come back to the workspace after more than a minute, or after the screen wakes or is unlocked, and the panel shows a line with **Restore** for as long as it lasts. See [A maximized window that covers others](window-modes.md#float-a-window-or-return-it-to-the-layout).
 
 ### One workspace or all of them
 
@@ -434,7 +434,16 @@ If macOS's Display Arrangement blocks both bottom corners of any screen, **Setti
 - Built-in tiling reads **one** file: `~/.aerospace.toml` or `~/.config/aerospace/aerospace.toml` (`$XDG_CONFIG_HOME` replaces `~/.config`). Having both files triggers a Health alert.
 - Edits made in WorkspaceMenu rewrite **only the modified lines** — your comments, indentation, keybindings, and custom sections stay completely intact.
 - Before every write, WorkspaceMenu saves a backup beside the file (`aerospace.toml.bak-YYYYMMDD-HHMMSS`, at most one every 10 minutes, keeping the 20 newest), validates the output via `--check-config`, atomically replaces the file, and reloads the engine.
-- Manage and restore backups anytime under **Settings → Advanced** (including 1-click **Restore** with **Undo** and **Delete backups older than 30 days**).
+- **Settings → Advanced** shows your config path, recent backups with one-click **Restore** (with Undo), **Delete backups older than 30 days**, your `layouts.json` path, the bundled CLI reference, integrations info, and a debug status-file toggle.
+- Use **Open config file…** to edit in your default editor and **Reload config (`⌘R`)** to apply edits. Restart WorkspaceMenu to re-run `after-startup-command`.
+- With neither file, WorkspaceMenu uses its bundled defaults; the first config-backed setting you change creates `~/.config/aerospace/aerospace.toml` and lets you know.
+
+| Setting | Where in WorkspaceMenu | Config key in `aerospace.toml` |
+| --- | --- | --- |
+| Keep a workspace on a display | Inspector › Display, **Settings → Displays** | `[workspace-to-monitor-force-assignment]` |
+| Free tiling shape & direction in new workspaces | **Settings → Window behaviour → Free tiling options** | `default-root-container-layout`, `default-root-container-orientation` |
+| Window & screen-edge spacing | **Settings → Window behaviour** | `gaps.inner.*`, `gaps.outer.*` |
+| App rules | **Settings → App rules** | `[[on-window-detected]]` |
 
 ### Validate a config safely before loading
 
@@ -444,7 +453,7 @@ If macOS's Display Arrangement blocks both bottom corners of any screen, **Setti
 
 ### Bundled `aerospace` CLI reference
 
-WorkspaceMenu ships its own `aerospace` binary that talks directly to WorkspaceMenu's local socket (set `WORKSPACEMENU_EXTERNAL=1` to target a separate AeroSpace app):
+WorkspaceMenu ships its own `aerospace` binary that talks directly to WorkspaceMenu's local socket (set `WORKSPACEMENU_EXTERNAL=1` to target a separate AeroSpace app; [examples/README.md](../examples/README.md) covers `AEROSPACE_CLI` in external scripts):
 
 ```sh
 cli="$HOME/Applications/WorkspaceMenu.app/Contents/Helpers/aerospace"
@@ -486,6 +495,13 @@ Stage Manager is a system-wide macOS switch that fights tiled layouts. When **Se
 Open **Settings → General → About → Check for updates** or choose **Check for updates…** in the main window's status bar **⋯** menu. **Check for updates automatically** is on by default. It quietly checks [GitHub Releases](https://github.com/cliecy/WorkspaceMenu/releases) at most once every 24 hours, starting about 15 seconds after launch. Disable it in About to check only on demand. Requests include the app version and send no telemetry.
 
 When a stable update is available, look for the version beside **General** in the sidebar, in the status bar **⋯** menu or in the panel's top row. **Release notes** opens GitHub. **Download ZIP** opens the universal archive or the release page if the archive is missing. WorkspaceMenu checks that links point to this project’s GitHub releases. You download, verify the SHA-256 checksum and install the update yourself.
+
+### Health
+
+**Settings → Health** checks everything in plain language: Accessibility permission, tiling engine status, config file state, display arrangement, Stage Manager, and built-in mouse side buttons. Only genuine issues are counted and surfaced in the panel's problem row (expected states, such as having no config file yet, stay informational). Technical values live under **Details**.
+
+- **Display arrangement:** AeroSpace hides ordinary desktop windows just outside a bottom corner of their monitor, so each display needs a free bottom-left or bottom-right corner ([upstream guide](https://nikitabobko.github.io/AeroSpace/guide#proper-monitor-arrangement)). If another display blocks both bottom corners, Health names the monitor and the smallest adjustment that frees a corner.
+- **Mouse side buttons:** Shows whether the built-in mouse listener is active, paused, or turned off, with a one-click jump to **Settings → Shortcuts**.
 
 ### Diagnostics
 
