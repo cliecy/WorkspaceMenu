@@ -178,6 +178,23 @@ struct WindowPermissionTest {
         await runHeavyCompleteRefreshSession(.globalObserver("test"), assumeCancellable: true)
         #expect(front.questions == 2)
     }
+
+    /// The panel opens to say that the permission is missing. A question by macOS would close it again.
+    @Test func openingThePanelAsksNoApp() async {
+        let window = TestWindow.new(id: 1, parent: globalFocus.workspace.rootTilingContainer)
+        _ = window.focusWindow()
+        #expect(await workspaceMenuFocusedWindowState().title == window.description)
+
+        let ask = WindowPermission.shared.ask
+        WindowPermission.shared.ask = { false }
+        defer {
+            WindowPermission.shared.ask = ask
+            _ = WindowPermission.shared.mayRefresh()
+        }
+        let info = await workspaceMenuFocusedWindowState()
+        #expect(info.state == .tiled)
+        #expect(info.title == nil)
+    }
 }
 
 /// What the engine finds out from macOS.

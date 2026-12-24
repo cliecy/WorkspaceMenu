@@ -23,6 +23,7 @@ import Common
         let location = event.locationInWindow.asMyPoint.withYAxisFlipped
         focusFollowsTask?.cancel()
         guard let token: RunSessionGuard = .isServerEnabled else { return }
+        if !WindowPermission.shared.mayRun() { return } // WorkspaceMenu: the task asks every app the mouse passes
         focusFollowsTask = Task.startUnstructured { @MainActor in
             try checkCancellation(.cancellable)
             // Ignores macOS menubar dropdown, but, unfortunately, it doesn't ignore non-native menu-like fake windows.
