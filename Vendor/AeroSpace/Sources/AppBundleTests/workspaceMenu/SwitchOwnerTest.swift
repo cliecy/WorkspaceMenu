@@ -1,0 +1,713 @@
+@testable import AppBundle
+import CoreGraphics
+import Foundation
+import Testing
+
+/// `SwitchOwner` on a made-up Mac. "Cause" and its number: the map of faults of 2.x that 3.0 must make impossible.
+struct SwitchOwnerTest {
+    /// Two workspaces with one window each, the first one in view.
+    private func two(_ displays: [SwitchOwner.Display] = [SwitchWorld.main]) -> (world: SwitchWorld, old: UInt32, new: UInt32) {
+        let world = SwitchWorld(displays: displays)
+        let old = world.window(on: "1"), new = world.window(on: "2")
+        world.start("2")
+        world.start("1")
+        return (world, old, new)
+    }
+
+    private func end(_ world: SwitchWorld, _ comment: Comment? = nil, sourceLocation: SourceLocation = #_sourceLocation) {
+        #expect(world.settle(), comment, sourceLocation: sourceLocation)
+        let faults = world.check()
+        #expect(faults.isEmpty, "\(comment.map { "\($0): " } ?? "")\(faults.joined(separator: "\n"))\n\(world.text)", sourceLocation: sourceLocation)
+    }
+
+    // MARK: - Order without pictures
+
+    @Test func showThenFocusThenHide() {
+        let (world, old, new) = two()
+        world.switchTo("2")
+        end(world)
+        #expect(world.happened(.asked(new), .moved(new), .askedFocus(new), .front(new)))
+        #expect(world.happened(.askedFocus(new), .seen(new), .parked(old)))
+    }
+
+    /// Checks 1 and 4, cause 1: the desktop is never bare while the apps answer within the limit. The world checks the
+    /// real places whenever a window is parked.
+    @Test func aHundredSwitchesWithoutBareDesktop() {
+        let world = SwitchWorld()
+        for index in 0 ..< 9 {
+            let app = world.newApp()
+            app.delay = [2, 10, 30, 60, 100][index % 5]
+            app.slide = index == 7 ? 240 : 0
+            world.window(on: "\(index % 3 + 1)", app: app)
+        }
+        world.start("1")
+        var random = BenchRandom(seed: 1)
+        for _ in 0 ..< 100 {
+            world.switchTo("\(random.number(1 ... 3))")
+            world.pass(random.pick([700, 1200]))
+        }
+        end(world)
+    }
+
+    /// Cause 1: the limit is per display and counts from the newest command.
+    @Test func anAppThatHangsCostsItsLimitsAndNothingElse() {
+        let world = SwitchWorld(displays: [SwitchWorld.main, SwitchWorld.second])
+        let old = world.window(on: "1"), hung = world.window(on: "2"), neighbour = world.window(on: "2")
+        let other = world.window(on: "3"), otherNew = world.window(on: "4")
+        world.start("1")
+        world.app(of: hung).hangs = true
+        world.switchTo("2")
+        let start = world.now
+        world.pass(50)
+        world.switchTo("4")
+        world.pass(50)
+        // The other display is through
+        #expect(world.happened(.seen(otherNew), .parked(other)) && !world.happened(.parked(old)))
+        world.pass(2000)
+        #expect(world.count(.parked(old)) == 1 && world.time(.parked(old)) == start + SwitchOwner.Limit.hide)
+        #expect(world.count(.seen(neighbour)) == 1 && world.state.timer == nil, "Nothing waits for an app that hangs")
+        world.app(of: hung).hangs = false
+        end(world)
+    }
+
+    @Test func theFocusWaitsAtMostItsLimit() {
+        let (world, _, new) = two()
+        world.app(of: new).delay = 150
+        world.switchTo("2")
+        let start = world.now
+        end(world)
+        #expect(world.time(.askedFocus(new)) == start + SwitchOwner.Limit.focus)
+        #expect(world.happened(.askedFocus(new), .seen(new)))
+    }
+
+    @Test func aSlowNeighbourHoldsUpTheOldWindowsButNotTheKeys() {
+        let world = SwitchWorld()
+        let old = world.window(on: "1"), new = world.window(on: "2"), slow = world.window(on: "2")
+        world.start("1")
+        world.app(of: slow).delay = 200
+        world.switchTo("2")
+        end(world)
+        #expect(world.happened(.askedFocus(new), .seen(slow), .parked(old)))
+    }
+
+    /// Cause 2: windows that only grow are waited for like those from the corner.
+    @Test func windowsThatGrowIntoFreeSpaceAreWaitedFor() {
+        let world = SwitchWorld()
+        let first = world.window(on: "1"), second = world.window(on: "1")
+        world.start("1")
+        world.app(of: second).delay = 80
+        world.moveWindow(to: "2", follow: false)
+        end(world)
+        #expect(world.happened(.took(second), .parked(first)))
+    }
+
+    /// Cause 27 and the case of an empty workspace. Cause 16: the keys leave the hidden window.
+    @Test func anEmptyWorkspaceHidesAtOnceAndGivesTheKeysToTheDesktop() {
+        let world = SwitchWorld()
+        let old = world.window(on: "1")
+        world.start("1")
+        world.app(of: old).delay = 300 // Not even asked where it is
+        world.switchTo("2")
+        let start = world.now
+        #expect(world.time(.parked(old)) == start && world.count(.askedFocus(nil)) == 1)
+        end(world)
+        #expect(world.front == nil)
+    }
+
+    /// A workspace that scrolls has windows the plan parks. Showing one is an ordinary wish.
+    @Test func aParkedColumnOfAVisibleWorkspaceIsShownThenFocused() {
+        let world = SwitchWorld()
+        let columns = (0 ..< 4).map { _ in world.window(on: "1") }
+        world.strips = ["1"]
+        world.start("1")
+        #expect(!world.isHidden(columns[1]) && world.isHidden(columns[2]) && world.isHidden(columns[3]))
+        world.focusNext()
+        end(world)
+        world.clearLog()
+        world.focusNext()
+        end(world)
+        #expect(world.happened(.asked(columns[2]), .moved(columns[2]), .askedFocus(columns[2]), .parked(columns[0])))
+        #expect(world.happened(.seen(columns[2]), .parked(columns[0])))
+    }
+
+    /// The window that goes makes room for others: they are waited for, not only those of the old wish.
+    @Test func whenAWindowClosesNothingGoesBeforeTheNextWish() {
+        let world = SwitchWorld()
+        let old = world.window(on: "1"), closes = world.window(on: "2"), grows = world.window(on: "2")
+        world.start("1")
+        world.app(of: closes).delay = 150
+        world.app(of: grows).delay = 20
+        world.switchTo("2")
+        world.pass(60)
+        world.close(closes)
+        #expect(world.count(.parked(old)) == 0)
+        end(world)
+        #expect(world.happened(.took(grows), .parked(old)))
+    }
+
+    // MARK: - Sight, slides and sizes
+
+    /// Causes 3, 4 and 5 can't be prevented from here: whether an app slides is up to it. What it does to the switch can.
+    @Test func aSlideIsLeftAloneAndHidesNothingTooEarly() {
+        let (world, old, new) = two()
+        world.app(of: new).slide = 240
+        world.switchTo("2")
+        end(world)
+        #expect(world.count(.asked(new)) == 1)
+        #expect(world.happened(.took(new), .askedFocus(new), .seen(new), .parked(old)) || world.happened(.moved(new), .askedFocus(new), .seen(new), .parked(old)))
+        #expect(world.time(.parked(old))! - world.time(.moved(new))! >= 200)
+    }
+
+    /// Causes 7, 8, 9 and 10: a size the app chose is asked for once, and its window counts as there.
+    @Test func aSizeTheAppChoseIsAcceptedForTheWish() {
+        let world = SwitchWorld()
+        let old = world.window(on: "1"), wide = world.window(on: "2"), other = world.window(on: "2")
+        world.app(of: wide).smallestWidth = 900
+        world.start("1")
+        world.switchTo("2")
+        let start = world.now
+        end(world)
+        #expect(world.time(.parked(old))! < start + 100, "It doesn't wait for the limit")
+        for _ in 0 ..< 3 {
+            world.switchTo("1")
+            world.settle()
+            world.clearLog()
+            world.switchTo("2")
+            end(world)
+            // One write each, and only the position: a window with its size is not resized in view
+            #expect(world.count(.asked(wide)) == 1 && world.count(.asked(other)) == 1)
+            #expect(world.time(.moved(wide)) == world.time(.took(wide)))
+        }
+    }
+
+    /// Cause 32, and a window that stays away for good.
+    @Test func aFailedWriteIsRepeatedButNotForEver() {
+        let (world, old, new) = two()
+        world.app(of: new).failures = 1
+        world.switchTo("2")
+        end(world)
+        #expect(world.happened(.failed(new), .asked(new), .seen(new), .parked(old)))
+
+        world.switchTo("1")
+        world.settle()
+        world.clearLog()
+        world.app(of: new).failures = 100
+        world.switchTo("2")
+        let start = world.now
+        world.settle()
+        #expect(world.count(.asked(new)) == SwitchOwner.Limit.tries && world.state.timer == nil)
+        #expect(world.time(.parked(old)) == start + SwitchOwner.Limit.hide, "No answer counts as there")
+        world.app(of: new).failures = 0
+        world.switchTo("2")
+        end(world)
+    }
+
+    @Test func anAppThatInsistsOnItsPlaceIsLeftInPeace() {
+        let (world, _, new) = two()
+        world.switchTo("2")
+        world.settle()
+        world.clearLog()
+        for index in 0 ..< 10 {
+            world.movesItself(new, to: CGRect(x: 300, y: 300, width: 600 + CGFloat(index), height: 400))
+            world.pass(400)
+        }
+        world.settle()
+        #expect(world.count(.asked(new)) <= SwitchOwner.Limit.tries)
+        world.switchTo("2") // The user's next command counts again
+        end(world)
+    }
+
+    // MARK: - Parking and home
+
+    /// Cause 23 and a late write.
+    @Test func aHiddenWindowThatComesBackIsParkedAgainButNotInALoop() {
+        let (world, old, _) = two()
+        let home = world.frame(old)
+        world.switchTo("2")
+        world.settle()
+        world.clearLog()
+        world.movesItself(old, to: CGRect(x: 500, y: 300, width: 700, height: 500))
+        end(world)
+        #expect(world.count(.parked(old)) == 1)
+        world.clearLog()
+        for _ in 0 ..< 20 { world.movesItself(old, to: CGRect(x: 500, y: 300, width: 700, height: 500)); world.pass(350) }
+        world.settle()
+        #expect(world.count(.parked(old)) <= SwitchOwner.Limit.tries)
+        world.switchTo("1")
+        end(world)
+        #expect(world.frame(old).origin == home.origin)
+    }
+
+    @Test func anAppThatRefusesTheCornerIsNotAskedForEver() {
+        let (world, old, _) = two()
+        world.app(of: old).refusesParking = true
+        world.switchTo("2")
+        end(world)
+        #expect(world.count(.parked(old)) == SwitchOwner.Limit.tries)
+    }
+
+    /// Causes 23, 24 and 25: whatever happens on the way out or in, the place of a free window is kept.
+    @Test func theHomeOfAFreeWindowSurvivesEverything() {
+        let world = SwitchWorld()
+        let free = world.window(on: "1", free: true)
+        world.window(on: "2")
+        world.start("1")
+        let home = world.frame(free)
+        for slide in [0, 240] {
+            world.app(of: free).slide = slide
+            for time in stride(from: 0, through: 400, by: 20) { // Turned round at every moment of the way
+                world.switchTo("2")
+                world.pass(time)
+                world.switchTo("1")
+                world.pass(time)
+            }
+            end(world, "slide \(slide)")
+            #expect(world.frame(free) == home)
+        }
+        // Slow and silent
+        world.app(of: free).hangs = true
+        world.switchTo("2"); world.pass(700)
+        world.switchTo("1"); world.pass(700)
+        world.switchTo("2"); world.pass(30)
+        world.app(of: free).hangs = false
+        world.switchTo("1")
+        end(world)
+        #expect(world.frame(free) == home)
+        // And the user's own choice counts
+        world.drag(free, by: 150)
+        world.settle()
+        world.switchTo("2"); world.settle(); world.switchTo("1")
+        end(world)
+        #expect(world.frame(free).minX == home.minX + 150)
+    }
+
+    /// Cause 25: a window that was minimised in the corner has kept its place.
+    @Test func aWindowMinimisedInTheCornerComesBackToItsPlace() {
+        let world = SwitchWorld()
+        let free = world.window(on: "1", free: true)
+        world.window(on: "2")
+        world.start("1")
+        let home = world.frame(free)
+        world.switchTo("2")
+        world.settle()
+        world.leave(free)
+        world.settle()
+        world.comesBack(free)
+        world.switchTo("1")
+        end(world)
+        #expect(world.frame(free) == home)
+    }
+
+    @Test func aTabTakesOverEverything() {
+        let world = SwitchWorld()
+        let free = world.window(on: "1", free: true)
+        world.window(on: "2")
+        world.start("1")
+        let home = world.frame(free)
+        world.switchTo("2")
+        world.settle()
+        world.switchTo("1")
+        let tab = world.changesTab(free)! // In the middle of the switch
+        end(world)
+        #expect(world.frame(tab) == home && world.count(.asked(tab)) == 0)
+    }
+
+    @Test func missionControlChangesNothing() {
+        let (world, old, new) = two()
+        world.switchTo("2")
+        world.settle()
+        world.clearLog()
+        world.isScaled = true
+        world.pass(1000)
+        world.isScaled = false
+        end(world)
+        #expect(world.count(.parked(old)) == 0 && world.count(.asked(new)) == 0)
+    }
+
+    /// A list that is not believed must not stop everything for good.
+    @Test func windowsThatStaySmallAreBelievedInTheEnd() {
+        let world = SwitchWorld()
+        let windows = [world.window(on: "1"), world.window(on: "1"), world.window(on: "2")]
+        world.start("1")
+        for id in windows[0 ... 1] {
+            let frame = world.frame(id)
+            world.app(of: id).smallestWidth = 0
+            world.movesItself(id, to: CGRect(x: frame.minX, y: frame.minY, width: frame.width / 2, height: frame.height / 2))
+        }
+        world.pass(100)
+        world.switchTo("2")
+        #expect(world.settle(limit: 2 * SwitchOwner.Limit.scaled), "It ends")
+    }
+
+    @Test func withoutTheWindowListAnswersCount() {
+        let (world, old, new) = two()
+        world.isBlind = true
+        world.switchTo("2")
+        world.pass(400)
+        #expect(world.happened(.took(new), .parked(old)))
+        end(world)
+    }
+
+    // MARK: - Focus
+
+    /// Check 6: 4-3-2-1-9, 1-2-3 and 1-2-1, with apps that answer and come to the front at their own speed. Cause 6 too.
+    @Test func theLastKeyOfABurstWins() {
+        for seed in 1 ... 50 as ClosedRange<UInt64> {
+            for burst in [["4", "3", "2", "1", "9"], ["1", "2", "3"], ["1", "2", "1"]] {
+                var random = BenchRandom(seed: seed)
+                let world = SwitchWorld()
+                for name in ["1", "2", "3", "4", "9"] {
+                    let app = world.newApp()
+                    app.delay = random.number(1 ... 120)
+                    app.comesToFrontAfter = random.number(0 ... 300)
+                    app.queuesFocus = random.number(0 ... 1) == 1
+                    world.window(on: name, app: app)
+                }
+                world.start("4")
+                for name in burst { world.switchTo(name); world.pass(40) }
+                end(world, "seed \(seed), \(burst)")
+                #expect(world.workspace == burst.last)
+            }
+        }
+    }
+
+    /// Check 7, cause 14. The old rule followed such a report.
+    @Test func aLateAppChangesNothing() {
+        for late in stride(from: 0, through: 1000, by: 20) {
+            let world = SwitchWorld()
+            let windows = ["1", "2", "3"].map { world.window(on: $0) }
+            world.start("1")
+            world.app(of: windows[1]).comesToFrontAfter = late
+            world.switchTo("2")
+            world.pass(20)
+            world.switchTo("3")
+            end(world, "\(late) ms late")
+            #expect(world.workspace == "3" && world.front == windows[2])
+        }
+    }
+
+    /// Check 7, causes 15 and 18.
+    @Test func aClickOrCmdTabIsFollowed() {
+        for time in stride(from: 0, through: 980, by: 20) {
+            for isClick in [true, false] {
+                let world = SwitchWorld()
+                let first = world.window(on: "1"), second = world.window(on: "2")
+                let third = world.window(on: "1")
+                world.start("1")
+                world.app(of: second).comesToFrontAfter = 60
+                world.app(of: second).delay = 200
+                world.switchTo("2")
+                world.pass(time)
+                let target = world.front == first ? third : first
+                if isClick, !world.isHidden(target) { world.click(target) } else { world.bringsToFront(target, isKnown: true) }
+                end(world, "\(isClick ? "click" : "Cmd-Tab") after \(time) ms")
+                #expect(world.workspace == "1" && world.front == target)
+            }
+        }
+    }
+
+    /// Without a hint Cmd-Tab to an app we have just asked for looks like that app being late. It works the second time.
+    @Test func anUnknownWayToAnAppWeAskedForWorksTheSecondTime() {
+        typealias Owner = SwitchOwner
+        var state = Owner.State(displays: [SwitchWorld.main], now: 0), actions: [Owner.Action] = []
+        func step(_ event: Owner.Event, _ now: Int) { (state, actions) = Owner.step(state, event, now: now) }
+        func wish(_ number: Int, _ shown: UInt32, _ hidden: UInt32) -> Owner.Event {
+            .wish(.init(number: number, scenes: [1: .init(workspace: "\(shown)", windows: [.init(window: shown, app: Int32(shown), place: .ownPlace)])], hidden: [hidden: Int32(hidden)], focus: .window(shown)))
+        }
+        func places(_ shown: UInt32, _ hidden: UInt32) -> Owner.Event {
+            .looked([shown: CGRect(x: 100, y: 100, width: 500, height: 500), hidden: CGRect(x: 1599, y: 994, width: 500, height: 500)])
+        }
+        step(wish(1, 1, 2), 0)
+        step(places(1, 2), 0)
+        #expect(actions.contains { if case .focus(.window(1), _) = $0 { true } else { false } })
+        step(wish(2, 2, 1), 150) // 1 has not come to the front yet
+        step(.front(1), 300)
+        #expect(!actions.contains(.refresh(follow: 1)))
+        step(.front(2), 320)
+        step(.front(1), 340)
+        #expect(actions.contains(.refresh(follow: 1)))
+    }
+
+    /// Cause 12: every focus has a number, so an app that gets to an old one can drop it.
+    @Test func anAppThatWasBusyDoesNotComeToTheFrontForAnOldCommand() {
+        let world = SwitchWorld()
+        let windows = ["1", "2", "3"].map { world.window(on: $0) }
+        world.start("1")
+        let slow = world.app(of: windows[1])
+        slow.queuesFocus = true
+        slow.hangs = true
+        world.switchTo("2")
+        world.pass(150)
+        world.switchTo("3")
+        world.pass(3000)
+        slow.hangs = false
+        end(world)
+        #expect(world.count(.front(windows[1])) == 0)
+    }
+
+    /// The same, but the newest target is in front already, so no newer request replaces the old one.
+    @Test func anOpenRequestIsDroppedWhenTheTargetIsAlreadyInFront() {
+        let world = SwitchWorld()
+        let first = world.window(on: "1"), second = world.window(on: "2")
+        world.start("1")
+        let slow = world.app(of: second)
+        slow.queuesFocus = true
+        slow.hangs = true
+        world.switchTo("2")
+        world.pass(150)
+        world.switchTo("1")
+        world.pass(3000)
+        slow.hangs = false
+        end(world)
+        #expect(world.count(.front(second)) == 0 && world.front == first)
+    }
+
+    /// Cause 13: the app came with another of its windows.
+    @Test func theAppComesWithItsOtherWindow() {
+        let world = SwitchWorld()
+        let app = world.newApp()
+        app.comesToFrontAfter = 100
+        let old = world.window(on: "1"), wanted = world.window(on: "2", app: app), other = world.window(on: "2", app: app)
+        world.start("1")
+        world.switchTo("2")
+        world.pass(50)
+        world.feed(.front(other))
+        end(world)
+        #expect(world.count(.askedFocus(wanted)) == 2 && world.workspace == "2" && world.isHidden(old))
+    }
+
+    /// Causes 16 and 17: macOS picks an app when a window goes. That is nobody's wish.
+    @Test func closingAWindowDoesNotSwitch() {
+        for wait in [0, 20, 500, 3000] {
+            let world = SwitchWorld()
+            let windows = ["1", "2", "2", "3"].map { world.window(on: $0) }
+            world.start("1")
+            world.switchTo("2")
+            world.pass(wait)
+            world.close(windows[1])
+            world.pass(wait)
+            world.close(windows[2])
+            end(world, "after \(wait) ms")
+            #expect(world.workspace == "2" && world.front == nil)
+        }
+    }
+
+    /// Cause 29: nothing that only changes the focus stops what is on its way.
+    @Test func aClickInTheMiddleOfASwitchLosesNothing() {
+        let world = SwitchWorld()
+        world.window(on: "1")
+        let new = world.window(on: "2"), slow = world.window(on: "2")
+        world.start("1")
+        world.app(of: slow).delay = 200
+        world.switchTo("2")
+        world.pass(30)
+        world.click(new)
+        end(world)
+        #expect(world.workspace == "2")
+    }
+
+    // MARK: - Requests
+
+    /// Check 10: one write per window and switch, and then silence.
+    @Test func oneWriteForEachWindow() {
+        let world = SwitchWorld()
+        for name in ["1", "1", "2", "2", "2"] { world.window(on: name) }
+        world.start("2")
+        world.start("1")
+        for name in ["2", "1", "2", "1"] {
+            world.clearLog()
+            world.switchTo(name)
+            end(world)
+            for (id, window) in world.windows { #expect(world.count(window.workspace == name ? .asked(id) : .parked(id)) == 1) }
+            #expect(world.log.count { if case .asked = $0.what { true } else if case .parked = $0.what { true } else { false } } == 5)
+            #expect(world.log.count { if case .refresh = $0.what { true } else { false } } == 0, "Our own moves start no refresh")
+        }
+    }
+
+    @Test func aRefreshChangesNothing() {
+        let (world, _, _) = two()
+        world.switchTo("2")
+        world.settle()
+        world.clearLog()
+        world.feed(.opened)
+        end(world)
+        #expect(world.log.allSatisfy { if case .wish = $0.what { true } else { $0.what == .refresh } }, "\(world.text)")
+    }
+
+    @Test func anOlderWishIsIgnored() {
+        let (world, old, new) = two()
+        let before = world.wishes
+        world.switchTo("2")
+        world.settle()
+        world.clearLog()
+        world.feed(.wish(.init(number: before, scenes: [1: .init(workspace: "1", windows: [.init(window: old, app: 1, place: .ownPlace)])], hidden: [new: 2], focus: .window(old))))
+        end(world)
+        #expect(world.log.isEmpty)
+    }
+
+    // MARK: - Pause, quit, lock, displays
+
+    /// Cause 24: quitting at every moment of a switch. `check` finds windows that stay in the corner.
+    @Test func quittingLeavesNothingInTheCorner() {
+        for isPause in [false, true] {
+            for time in 0 ... 60 {
+                let (world, _, new) = two()
+                world.app(of: new).delay = 15
+                world.switchTo("2")
+                world.pass(time)
+                if isPause { world.pause() } else { world.quit() }
+                end(world, "\(isPause ? "pause" : "quit") after \(time) ms")
+            }
+        }
+    }
+
+    /// Nobody has seen yet where it is.
+    @Test func quittingRightAfterAWindowOpened() throws {
+        for name in ["1", "2"] {
+            let (world, old, _) = two()
+            let id = try #require(world.open(on: name, app: world.app(of: old)))
+            world.quit()
+            end(world, "on \(name)")
+            #expect(!world.isHidden(id))
+        }
+    }
+
+    @Test func afterPauseTheLastWishIsMadeAgain() {
+        let (world, old, _) = two()
+        world.pause()
+        world.settle()
+        world.resume()
+        end(world)
+        #expect(!world.isHidden(old))
+    }
+
+    /// Cause 28, check 11.
+    @Test func wakingAndDisplayChangesStartOver() {
+        let world = SwitchWorld(displays: [SwitchWorld.main, SwitchWorld.second])
+        let windows = ["1", "2", "3", "4"].map { world.window(on: $0) }
+        world.start("3")
+        world.lock()
+        world.movesItself(windows[0], to: CGRect(x: 1700, y: 50, width: 500, height: 400))
+        world.pass(5000)
+        #expect(world.count(.asked(windows[0])) == 0, "Nothing is written while locked")
+        world.wake()
+        let start = world.now
+        end(world)
+        #expect(world.lastTime(.seen(windows[0]))! <= start + 2000)
+        world.setDisplays([SwitchWorld.main])
+        end(world, "unplugged") // Cause 30: the workspace with the focus is in view
+        world.setDisplays([SwitchWorld.main, SwitchWorld.second])
+        end(world, "plugged in")
+    }
+
+    @Test func aFreeWindowKeepsItsPlaceInRelationToTheDisplay() {
+        let home = SwitchOwner.Home(frame: CGRect(x: 800, y: 525, width: 400, height: 300), display: SwitchWorld.main)
+        #expect(home.frame(on: SwitchWorld.main) == home.frame)
+        #expect(home.frame(on: SwitchWorld.second) == CGRect(x: 2300, y: 450, width: 400, height: 300))
+        // The Dock came: it still fits, so it stays
+        #expect(home.frame(on: .init(id: 1, area: CGRect(x: 0, y: 25, width: 1600, height: 900))) == home.frame)
+        // A smaller display: all of it is reachable
+        let small = SwitchOwner.Display(id: 1, area: CGRect(x: 0, y: 25, width: 900, height: 600))
+        #expect(small.area.contains(home.frame(on: small)))
+    }
+
+    // MARK: - Pictures
+
+    /// Check 12.
+    @Test func coverFirstThenEverythingAtOnce() {
+        for time in [1, 11, 50] {
+            let (world, old, new) = two()
+            world.app(of: new).delay = 40
+            world.pictures = .covers(after: time)
+            world.switchTo("2")
+            let start = world.now
+            end(world)
+            #expect(world.happened(.covers(1), .covered(1), .asked(new), .askedFocus(new), .parked(old), .seen(new), .lands(1), .lifted(1)))
+            #expect(Set([.asked(new), .askedFocus(new), .parked(old)].map { world.time($0) }) == [start + time])
+            #expect(world.count(.covers(1)) == 1)
+        }
+    }
+
+    @Test func aCoverThatRefusesOrHangsLeadsToThePlainWay() {
+        for (pictures, wait) in [(SwitchWorld.Pictures.plain, 1), (.hang, SwitchOwner.Limit.coverAnswer)] {
+            let (world, old, new) = two()
+            world.pictures = pictures
+            world.switchTo("2")
+            let start = world.now
+            end(world)
+            #expect(world.time(.asked(new)) == start + wait)
+            #expect(world.happened(.asked(new), .askedFocus(new), .seen(new), .parked(old)))
+            if wait > 1 {
+                world.switchTo("1")
+                end(world)
+                #expect(world.count(.covers(1)) == 1, "None for a while")
+            }
+        }
+    }
+
+    @Test func aCoverThatComesTooLateIsTakenAway() {
+        let (world, _, _) = two()
+        world.pictures = .covers(after: 300)
+        world.switchTo("2")
+        end(world)
+        #expect(world.happened(.covers(1), .cancels(1), .covered(1), .cancels(1)) && !world.isCovered(1))
+    }
+
+    @Test func aCoverNeverStaysLongerThanItsLimit() {
+        let (world, _, new) = two()
+        world.pictures = .covers(after: 5)
+        world.app(of: new).hangs = true
+        world.switchTo("2")
+        world.pass(10000)
+        #expect(!world.isCovered(1) && world.longestCover == SwitchOwner.Limit.cover)
+        world.app(of: new).hangs = false
+        end(world)
+    }
+
+    /// A new switch under a cover: the pictures go on from where they are, and nobody sees the windows.
+    @Test func anotherSwitchUnderTheCover() {
+        let world = SwitchWorld()
+        let windows = ["1", "2", "3"].map { world.window(on: $0) }
+        world.start("1")
+        world.pictures = .covers(after: 10)
+        for window in windows { world.app(of: window).delay = 60 }
+        world.switchTo("2")
+        world.pass(30)
+        world.switchTo("3")
+        end(world)
+        #expect(world.count(.lifted(1)) == 1 && world.count(.covers(1)) == 2 && world.front == windows[2])
+    }
+
+    /// The pictures give up: what is still open goes on as without them.
+    @Test func losingTheCoverLosesNothing() {
+        for time in 0 ... 40 {
+            let (world, _, new) = two()
+            world.pictures = .covers(after: 5)
+            world.app(of: new).delay = 20
+            world.switchTo("2")
+            world.pass(time)
+            world.losesCover(1)
+            end(world, "after \(time) ms")
+        }
+    }
+
+    // MARK: - Everything at once
+
+    /// Check 8. To look at one: `WM_SWITCH_SEED=17 swift test --scratch-path build/swiftpm-test --filter randomSequences`
+    /// prints the shortest sequence that still goes wrong, and its log.
+    @Test func randomSequences() {
+        if let seed = ProcessInfo.processInfo.environment["WM_SWITCH_SEED"].flatMap(UInt64.init) {
+            let sequence = SwitchSequence(seed: seed), world = sequence.run(), faults = world.check()
+            print("Seed \(seed): \(sequence.steps)\n\(world.text)\n\(faults.joined(separator: "\n"))")
+            if !faults.isEmpty {
+                let short = sequence.shortened { !$0.isEmpty }, world = short.run()
+                print("\nShortest: \(short.steps)\n\(world.text)\n\(world.check().joined(separator: "\n"))")
+            }
+            return
+        }
+        let count = ProcessInfo.processInfo.environment["WM_SWITCH_SEQUENCES"].flatMap(UInt64.init) ?? 10000
+        let failures = SwitchSequence.failures(1 ... count)
+        print("Random switch sequences, seeds 1 to \(count): \(failures.count) went wrong")
+        for (seed, faults) in failures.sorted(by: { $0.key < $1.key }).prefix(20) { Issue.record("Seed \(seed): \(faults.joined(separator: "; "))") }
+    }
+}
