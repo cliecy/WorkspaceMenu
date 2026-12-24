@@ -14,8 +14,7 @@ final class RefusedApps: Sendable {
     static let shared = RefusedApps()
 
     /// An app we have no thread for yet is tried again after this long, then each time after twice as long, up to
-    /// `longestWait`. Every refresh would try it otherwise. A try costs a thread, and the user may have told macOS to ask
-    /// them first.
+    /// `longestWait`. Every refresh would try it otherwise, and a try costs a thread.
     static let firstWait: Duration = .milliseconds(500)
     static let longestWait: Duration = .seconds(64)
 
