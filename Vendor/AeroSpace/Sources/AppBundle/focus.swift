@@ -101,7 +101,8 @@ extension Window {
         guard let workspace = nodeWorkspace, let parent else { return }
         switch parent.cases {
             case .tilingContainer, .floatingWindowsContainer, .macosHiddenAppsWindowsContainer, .macosFullscreenWindowsContainer:
-                if workspace == globalFocus.workspace { _ = setFocus(to: workspace.toLiveFocus()) }
+                // A focused window that is still there keeps the focus, also if a newer one has come beside it
+                if workspace == globalFocus.workspace { _ = setFocus(to: globalFocus) }
                 FocusOwner.shared.closed(self, on: workspace)
             case .macosPopupWindowsContainer, // Don't switch back on popup destruction
                  .workspace, // Workspace is invalid parent for windows

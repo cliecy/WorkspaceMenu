@@ -310,7 +310,8 @@ struct RandomSequence {
 ///
 /// A seed always gives the same steps, and nearly always the same events. The exception is several passes that go on in
 /// the same millisecond: the engine's task groups (`mapConcurrentlyOnMain`) leave the main actor for an instant, and
-/// Swift decides who is back first. If a finding doesn't come back, run the seed again. After a crash, WM_BENCH_LIVE=1
+/// Swift decides who is back first. If a finding doesn't come back, WM_BENCH_REPEAT=100 plays the seed until it does, and
+/// WM_BENCH_LOG=1 prints the log of every seed with a finding. After a crash, WM_BENCH_LIVE=1
 /// shows the last events and which session caused each.
 @MainActor
 @Suite(.serializedGlobally)
@@ -328,7 +329,8 @@ struct RandomSequencesTest {
         let slowCalls = Self.setting("WM_BENCH_SLOW_CALLS") != 0
         if let seed = Self.setting("WM_BENCH_SEED") {
             let sequence = RandomSequence(seed: UInt64(seed), length: length, slowCalls: slowCalls)
-            let outcome = try await sequence.run()
+            var outcome = try await sequence.run()
+            for _ in 1 ..< (Self.setting("WM_BENCH_REPEAT") ?? 1) where outcome.findings.isEmpty { outcome = try await sequence.run() }
             print("Seed \(seed): \(sequence.steps)\n\(outcome.log)\nFindings: \(outcome.findings)")
             for kind in Set(outcome.findings.map(\.kind)) {
                 let short = try await sequence.shortened(keeping: kind)
@@ -342,11 +344,13 @@ struct RandomSequencesTest {
         let first = UInt64(Self.setting("WM_BENCH_FIRST") ?? 1)
         for seed in first ..< first + UInt64(count) {
             if BenchLog.isLive || Self.setting("WM_BENCH_MARK") != nil { FileHandle.standardError.write(Data("running seed \(seed)\n".utf8)) }
-            let findings = try await RandomSequence(seed: seed, length: length, slowCalls: slowCalls).run().findings
+            let outcome = try await RandomSequence(seed: seed, length: length, slowCalls: slowCalls).run()
+            let findings = outcome.findings
             if findings.isEmpty { continue }
             defer { fflush(nil) }
             print("Seed \(seed): \(findings.map(\.description).joined(separator: "; "))")
             for kind in Set(findings.map(\.kind)) { seeds[kind, default: []].append(seed) }
+            if Self.setting("WM_BENCH_LOG") != nil { print(outcome.log) }
         }
         print("\(count) random sequences. " + seeds.map { "\($0.key.rawValue): seeds \($0.value)" }.sorted().joined(separator: "; "))
         if count != Self.defaultCount || length != 30 || first != 1 || !slowCalls { return } // The numbers are for the default run

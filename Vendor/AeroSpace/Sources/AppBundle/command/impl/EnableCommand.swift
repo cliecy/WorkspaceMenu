@@ -25,6 +25,7 @@ struct EnableCommand: Command {
 
         TrayMenuModel.shared.isEnabled = newState
         if newState {
+            FocusOwner.shared.resumed() // WorkspaceMenu
             await activateMode_nonCancellable(mainModeId)
         } else {
             await activateMode_nonCancellable(nil)

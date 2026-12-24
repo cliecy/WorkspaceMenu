@@ -23,6 +23,7 @@ struct FocusRequests {
         let pid: Int32
         /// An empty workspace. Our invisible window has the keyboard there, so that no key reaches a hidden window.
         static let desktop = Target(window: OpaqueWindowId(.max), pid: myPid)
+        fileprivate static func anyWindow(ofApp pid: Int32) -> Target { Target(window: OpaqueWindowId(0), pid: pid) }
     }
 
     enum State {
@@ -186,7 +187,7 @@ struct FocusRequests {
     func isInFront(_ window: OpaqueWindowId) -> Bool { window == front?.window && !isBlank }
 
     /// A read that a command has overtaken names the window that was in front when its key was pressed.
-    func isFromBefore(_ window: Target, read: Int) -> Bool { read < decidedAt && !onTheWay.contains(window) }
+    func isFromBefore(_ window: Target, read: Int) -> Bool { read < decidedAt && !isOnTheWay(window) }
 
     /// The window isn't known to be in front yet.
     func isNews(_ window: Target) -> Bool {
@@ -250,7 +251,7 @@ struct FocusRequests {
         let time = front.flatMap { $0.pid == window.pid && $0.window == nil ? $0.time : nil } ?? now
         let isNews = isNews(window) || isBlank && isChosen(window, isDebt: false)
         if let newest, newest.target == window {
-            if isNews { hasCome(window) }
+            if isNews, !isChosen(window, isDebt: true) { hasCome(window) } // What was sent for it can still come later
             put(window, read, now)
             self.newest?.state = .confirmed
             return newest.isClick && newest.state != .confirmed ? follow(window, read) : []
@@ -270,8 +271,7 @@ struct FocusRequests {
             decidedAt = nextNumber() // What is left on the workspace has to be asked for
             return []
         }
-        let isDebt = onTheWay.contains(window) && isRecent(time)
-        // What was sent for it can still come later
+        let isDebt = isOnTheWay(window) && isRecent(time)
         if newest?.app == window.pid || isChosen(window, isDebt: isDebt) { return follow(window, read) }
         hasCome(window)
         if isDebt { return echo(now, isDebt: true) }
@@ -284,7 +284,18 @@ struct FocusRequests {
 
     /// One that was sent for twice can also come twice.
     private mutating func hasCome(_ window: Target) {
-        if let index = onTheWay.firstIndex(of: window) { onTheWay.remove(at: index) }
+        let index = onTheWay.firstIndex(of: window) ?? onTheWay.firstIndex(of: .anyWindow(ofApp: window.pid))
+        if let index { onTheWay.remove(at: index) }
+    }
+
+    private func isOnTheWay(_ window: Target) -> Bool { onTheWay.contains { $0 == window || $0 == .anyWindow(ofApp: window.pid) } }
+
+    /// The user has done something since that can bring an app to the front.
+    private var isChoiceOpen: Bool {
+        switch choice {
+            case .key, .any: true
+            case .app, nil: false
+        }
     }
 
     private func isChosen(_ window: Target, isDebt: Bool) -> Bool {
@@ -314,7 +325,10 @@ struct FocusRequests {
     /// An earlier request has come to the front only now, on top of the newest one.
     private mutating func echo(_ now: ContinuousClock.Instant, isDebt: Bool = false) -> [Action] {
         front?.isEcho = true
-        if let app = newest?.app { return [.activate(pid: app)] }
+        if let app = newest?.app {
+            onTheWay.append(.anyWindow(ofApp: app))
+            return [.activate(pid: app)]
+        }
         guard let newest, let target = newest.target, newest.state != .waiting, !isUnasked else { return [] }
         // The late app covers the click
         let followed = newest.isClick && newest.state != .confirmed ? follow(target, decidedBy) : []
@@ -347,19 +361,19 @@ struct FocusRequests {
 
     /// macOS says that an app came to the front. Unlike a read, this doesn't wait for the app.
     mutating func cameToFront(pid: Int32, now: ContinuousClock.Instant) -> [Action] {
-        if front?.pid == pid, !isBlank || !isChosen(Target(window: OpaqueWindowId(0), pid: pid), isDebt: true) {
+        if front?.pid == pid, !isBlank || !isChosen(.anyWindow(ofApp: pid), isDebt: true) {
             isBlank = false // Back from the desktop or a panel
             return []
         }
         front = Front(pid: pid, before: front?.window ?? front?.before, number: nextNumber(), time: now)
         isBlank = false
-        if let newest, newest.app == pid { return [] }
+        if let newest, newest.app == pid, !isChoiceOpen { return [] }
         if let newest, let target = newest.target, target.pid == pid, newest.state == .sent || newest.state == .missed {
             return newest.isClick ? follow(target, decidedBy) : [] // A read says which window it has
         }
         // A read says which window it is. Only then is it no longer on the way
         let isDebt = isRecent(now) && onTheWay.contains { $0.pid == pid }
-        if isChosen(Target(window: OpaqueWindowId(0), pid: pid), isDebt: isDebt) {
+        if isChosen(.anyWindow(ofApp: pid), isDebt: isDebt) {
             decidedBy = nextNumber()
             decidedAt = decidedBy
             choice = .app(pid)
@@ -419,6 +433,15 @@ struct FocusRequests {
         if isUnasked { return false }
         guard let newest, !newest.isLeft, newest.app == nil, !newest.isClick || newest.state == .confirmed else { return true }
         return newest.target?.window == focus
+    }
+
+    /// After a pause, what macOS says next is followed.
+    mutating func resumed() {
+        var fresh = FocusRequests()
+        fresh.count = count
+        fresh.lastRead = lastRead
+        fresh.decidedBy = decidedBy
+        self = fresh
     }
 
     // MARK: The user
