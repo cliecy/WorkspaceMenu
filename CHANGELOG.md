@@ -6,6 +6,8 @@
 
 ### Unreleased
 
+- **Updates always fit your Mac.** The update check only offers versions that run on your Mac's chip and macOS. If a new major version needs more, one line in **Settings → General** says so, and you keep getting updates for the version you have.
+
 ### v2.1.0
 
 Coming from 1.3.8? 2.0 changes how windows are kept in order: read [what's new in 2.0.0 and what upgrading changes](https://github.com/cliecy/WorkspaceMenu/releases/tag/v2.0.0). All of it applies to 2.1.0.
@@ -160,6 +162,8 @@ Coming from 1.3.8? 2.0 changes how windows are kept in order: read [what's new i
 ## 简体中文
 
 ### 未发布
+
+- **只提示这台 Mac 能用的更新。** 检查更新时会看芯片和 macOS 版本，装不了的版本不再提示。如果新的大版本要求更高，**设置 → 通用**里会用一行字说明，你仍会收到现在这个大版本的更新。
 
 ### v2.1.0
 
