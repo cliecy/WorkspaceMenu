@@ -12,10 +12,11 @@ import Common
 /// 1. the window modes (`enforceWorkspaceWindowModes`), the only step that waits
 /// 2. `prepareDisplays()`
 /// 3. the kept layouts (`conformWorkspaceLayouts`)
-/// 4. `make`
-/// 5. `store`
-/// From 2 on without an `await` in between. Every window ends up exactly once in `windows`, `stays`, `hidden` or
-/// `leftAlone`.
+/// 4. the window list is read, and compared with the displays: if it was made for others, look again and plan nothing
+/// 5. `make`
+/// 6. `store`
+/// From 2 on without an `await` in between. Every window ends up exactly once in `windows`, `stays`, `hidden`,
+/// `leftAlone` or `broughtOut`.
 ///
 /// Whether a window is shown or hidden is said per window, never by its workspace: a scrolling workspace that is visible
 /// has columns out of view, which wait in the corner. All tiled frames of a workspace come from `Layout.addTiles`. A
@@ -24,7 +25,9 @@ import Common
 struct FramePlan {
     // MARK: What it is told
 
-    /// The place a window comes back to. It has no display: it is used on the one that has the workspace by then.
+    /// The place a window comes back to. It has no display: it is used on the one that has the workspace by then. A tile
+    /// that is hidden has one too, the newest `Hidden.slot`, place and size together. It counts when the window is free by
+    /// the time it is shown.
     struct Home {
         /// The top left corner, as shares of the width and height of the display's full rect.
         var position: Point
@@ -41,39 +44,65 @@ struct FramePlan {
             position = Point(x: (frame.minX - display.minX) / display.width, y: (frame.minY - display.minY) / display.height)
             size = frame.size
         }
+
+        /// The one way from a home to a frame, for a window of this size: all of it on the display, its title bar not
+        /// under the menu bar, and smaller only if it is larger than the display. `area` is for shares of another rect than
+        /// the full one.
+        func frame(on display: Rect, visible: Rect, size: CGSize, sharesOf area: Rect? = nil) -> Rect {
+            var size = size
+            if size.width > display.width { size.width = visible.width }
+            if size.height > display.height { size.height = visible.height }
+            let frame = (area ?? display).restoredFrame(position: position, size: size)
+            return Rect(Point(x: frame.minX, y: max(frame.minY, visible.minY)), size)
+        }
     }
 
-    /// What a command (Arrange, a snap, a resize, fullscreen) wants of a window, until the window is seen there, also if it
-    /// is hidden in between. Not what a plan wants of it: the way back home is no ask.
+    /// What a command (Arrange, a snap, a resize, fullscreen) wants of a free window, also if it is hidden in between. Not
+    /// what a plan wants of it: the way back home is no ask.
+    ///
+    /// It ends once the window is at rest outside the corner after its app has answered, wherever and however large that
+    /// is: what the app made of it is the window's place from then on. It also ends when the user takes hold of the window
+    /// and when it becomes a tile. A newer one replaces it. The plan can't see any of this. As long as it is handed in, the
+    /// window is sent there.
     struct Ask {
         /// Nil: only the size.
         var topLeft: Point?
         /// Nil: only the place.
         var size: CGSize?
+        /// The full rect of the display `topLeft` was meant for. If the window belongs to another one by now, or to this one
+        /// with another size, the place is converted like a home. Nil: the display it is on.
+        var display: Rect?
     }
 
+    /// `returns` and `appears` end when the window is seen at rest in sight, after its app has answered the newest ask. A
+    /// look while an older ask is still open proves nothing.
     enum Sight {
-        /// It is in sight and was not asked away. It stays where the user left it, even if that is only a strip.
+        /// It is in sight and was not asked away. It stays where the user left it, even if that is only a strip. If it is
+        /// hidden all the same (`isHidden`), it counts as `returns`.
         case stays
         /// It was asked away, and has not been seen back since. This goes before `appears`.
         case returns
-        /// It is new, or comes from the Dock, a hidden app or a native fullscreen Space.
+        /// Nobody can say how it got where it is: it is new, or comes from the Dock, a hidden app or a native fullscreen
+        /// Space, or the Mac woke up or its displays changed. In sight it stays, else it gets a place.
         case appears
     }
 
-    /// Any of it may be missing. Only `sight` decides whether a free window is given a place, and a window nobody says
-    /// anything about gets one.
+    /// Any of it may be missing. A window that was not asked away and that nobody has looked at yet is left where it is:
+    /// make another plan when it has been seen.
     struct Known {
         var sight = Sight.appears
-        /// Where the window list or its app last had it.
+        /// Where the window list last had it. If it has been sent somewhere in sight and isn't there yet, that place:
+        /// else each plan made on the way would send it elsewhere.
         var seen: Rect?
         var home: Home?
-        /// From before a restart, for a window without a home.
+        /// From before a restart, for a window without a home. Keep it until the window has been seen at rest in sight.
         var saved: Home?
         /// The newest one. For a free window it goes before everything else.
         var ask: Ask?
     }
 
+    /// By the tab in front. When another tab of the group comes to the front, the whole entry is handed over to it before
+    /// the next plan: the group keeps its place.
     typealias Knowledge = [OpaqueWindowId: Known]
 
     // MARK: What it says
@@ -84,8 +113,6 @@ struct FramePlan {
             case slot, fullscreen
             /// Free windows
             case ask, home, saved
-            /// It appears in sight, and stays there.
-            case ownPlace
             /// From the same place on another display, where its workspace isn't.
             case otherDisplay
             /// Nobody knew a place for it, so it goes to the middle of the display. That is its home from now on.
@@ -102,6 +129,7 @@ struct FramePlan {
 
     /// A free window that stays where it is.
     struct Staying {
+        /// Unknown: nobody has looked yet.
         enum Sight: String, CaseIterable { case inSight, onlyAStrip, unknown }
 
         let window: Window
@@ -129,8 +157,9 @@ struct FramePlan {
         /// The one it waits on. Not the one of its workspace if another display covers both bottom corners of that.
         let display: CGDirectDisplayID
         let topLeft: Point
-        /// The frame it will have when it is shown. It gets that size while nobody sees it. Nil for a window that has no
-        /// place in a layout: its size stays as it is.
+        /// The frame it will have when it is shown, and its home from now on. It gets that size while nobody sees it, from
+        /// whoever sends it to the corner, and again when the size changes. Nil for a window that has no place in a
+        /// layout: its size stays as it is.
         let slot: Rect?
         var size: CGSize? { slot?.size }
     }
@@ -144,6 +173,7 @@ struct FramePlan {
         case takesNoSpace
         /// A tiled window on a workspace whose windows float. The window modes have not been applied yet.
         case workspaceFloats
+        /// Whether its workspace is shown or not. The plan after it is let go says where it belongs.
         case heldByMouse
         /// Its display has no visible workspace yet, see `prepareDisplays()`.
         case displayShowsNothing
@@ -158,10 +188,22 @@ struct FramePlan {
         let reason: Reason
     }
 
+    /// Only while paused: a window that is hidden, and is in no place where a plan would show it, because it is minimized,
+    /// its app is hidden, or its workspace has no tiles any more. Nobody brings it back later, so it goes to its place now.
+    /// Don't wait to see it there.
+    struct BroughtOut {
+        let window: Window
+        let topLeft: Point
+        /// Nil: it keeps its own.
+        let size: CGSize?
+        let source: Shown.Source
+    }
+
     /// In the order of the screens. Empty while macOS lists none: then there is nothing to do.
     private(set) var displays: [Display]
     private(set) var hidden: [Hidden] = []
     private(set) var leftAlone: [LeftAlone] = []
+    private(set) var broughtOut: [BroughtOut] = []
 
     /// What `store` writes.
     struct Row {
@@ -185,6 +227,7 @@ struct FramePlan {
     private(set) var endFullscreen: [Window] = []
 
     private let known: Knowledge
+    private let held: OpaqueWindowId?
 
     // MARK: - Lengths
 
@@ -196,28 +239,37 @@ struct FramePlan {
     /// Mirroring) keep a sliver on screen in their corner.
     private static let sliver: CGFloat = 100
 
+    /// The one meaning of hidden: no display has more than this of it in its usable area, on one axis. Next to a Dock at
+    /// the side, apps stop above the corner, so there may be a patch of it beside the Dock.
+    nonisolated static func isHidden(_ frame: Rect, on usable: [Rect]) -> Bool {
+        usable.allSatisfy { shownLength(frame, on: $0) <= 2 }
+    }
+
     // MARK: - Making
 
-    /// Follows display changes and gives every display a visible workspace, which may create one. Not part of `make`,
-    /// because it changes the tree.
+    /// Follows display changes, also with the direction of the layouts that go by the shape of their display, and gives
+    /// every display a visible workspace, which may create one. Not part of `make`, because it changes the tree.
     static func prepareDisplays() {
         if globalUnsortedMonitorInfos.isEmpty { return } // For a moment, while displays change. The tree keeps the old ones
         gcMonitors()
         for info in globalUnsortedMonitorInfos { _ = info.visibleWorkspace }
+        for workspace in Workspace.all { workspace.alignAutoRootOrientationWithMonitorShape() }
     }
 
     /// Paused, every workspace is laid out and nothing is hidden. The same plan brings everything back before quitting.
-    static func make(_ known: Knowledge, paused: Bool = !TrayMenuModel.shared.isEnabled) -> FramePlan {
-        var plan = FramePlan(known)
+    /// `held` is the window under the mouse, tiled or free, on any workspace.
+    static func make(_ known: Knowledge, held: OpaqueWindowId?, paused: Bool = !TrayMenuModel.shared.isEnabled) -> FramePlan {
+        var plan = FramePlan(known, held)
         for workspace in Workspace.all { plan.add(workspace, paused: paused) }
-        plan.leave(macosMinimizedWindowsContainer.allLeafWindowsRecursive, .minimized)
+        let main = plan.displays.firstIndex { $0.info.isMain } ?? plan.displays.indices.first // They have no workspace
+        plan.leave(macosMinimizedWindowsContainer.allLeafWindowsRecursive, .minimized, bringOutOn: paused ? main : nil)
         plan.leave(macosPopupWindowsContainer.allLeafWindowsRecursive, .popup)
         return plan
     }
 
     /// The only place that reads the displays. The tree has rects of its own, from the last display change.
-    private init(_ known: Knowledge) {
-        self.known = known
+    private init(_ known: Knowledge, _ held: OpaqueWindowId?) {
+        (self.known, self.held) = (known, held)
         let monitors = Monitor.all
         displays = globalUnsortedMonitorInfos.map { info in
             let containers = monitors.first { $0.info.rect.topLeftCorner == info.rect.topLeftCorner }?
@@ -230,8 +282,17 @@ struct FramePlan {
         }
     }
 
-    private mutating func leave(_ windows: [Window], _ reason: Reason) {
-        leftAlone += windows.map { LeftAlone(window: $0, reason: reason) }
+    /// With a display: those that are hidden are brought out there.
+    private mutating func leave(_ windows: [Window], _ reason: Reason, bringOutOn display: Int? = nil) {
+        for window in windows {
+            if window.windowId == held {
+                leftAlone.append(LeftAlone(window: window, reason: .heldByMouse))
+            } else if let display, isAway(window), let place = freePlace(window, on: display) {
+                broughtOut.append(BroughtOut(window: window, topLeft: place.topLeft, size: place.size, source: place.source))
+            } else {
+                leftAlone.append(LeftAlone(window: window, reason: reason))
+            }
+        }
     }
 
     private mutating func add(_ workspace: Workspace, paused: Bool) {
@@ -251,11 +312,13 @@ struct FramePlan {
         let context = Context(
             workspace: workspace, display: index, area: displays[index].info.visibleRectPaddedByOuterGaps,
             gaps: ResolvedGaps(gaps: config.gaps, monitor: displays[index].info),
-            held: isShown ? currentlyManipulatedWithMouseWindowId : nil, mostRecentTiled: root?.mostRecentWindowRecursive,
+            held: held, isPaused: paused, mostRecentTiled: root?.mostRecentWindowRecursive,
         )
         let layout = Layout(root, context, fullscreenFrame)
         if isShown { show(workspace, root, layout, context) }
-        hide(isShown ? layout.slots.filter { !$0.isInView }.map(\.window) : others, layout, on: index)
+        if isShown { return hide(layout.slots.filter { !$0.isInView }.map(\.window), layout, on: index) }
+        leave(others.filter { $0.windowId == held }, .heldByMouse)
+        hide(others.filter { $0.windowId != held }, layout, on: index)
     }
 
     private struct Context {
@@ -264,8 +327,8 @@ struct FramePlan {
         /// Without the outer gaps.
         let area: Rect
         let gaps: ResolvedGaps
-        /// The window under the mouse, on a workspace that is shown.
         let held: OpaqueWindowId?
+        let isPaused: Bool
         let mostRecentTiled: Window?
     }
 
@@ -283,12 +346,13 @@ struct FramePlan {
         displays[context.display].windows += layout.slots.filter(\.isInView).map {
             Shown(window: $0.window, workspace: workspace, topLeft: $0.frame.topLeftCorner, size: $0.frame.size, source: $0.isFullscreen ? .fullscreen : .slot)
         }
-        if let root, workspace.floatsByMode { leave(root.allLeafWindowsRecursive, .workspaceFloats) }
+        let display = context.isPaused ? context.display : nil
+        if let root, workspace.floatsByMode { leave(root.allLeafWindowsRecursive, .workspaceFloats, bringOutOn: display) }
         for child in workspace.children {
             switch child.nodeCases {
                 case .floatingWindowsContainer(let container):
                     for window in container.children.filterIsInstance(of: Window.self) { addFree(window, context) }
-                case .macosHiddenAppsWindowsContainer(let container): leave(container.allLeafWindowsRecursive, .hiddenApp)
+                case .macosHiddenAppsWindowsContainer(let container): leave(container.allLeafWindowsRecursive, .hiddenApp, bringOutOn: display)
                 default: break
             }
         }
@@ -311,64 +375,51 @@ struct FramePlan {
         } else {
             let seen = known[window.windowId]?.seen
             displays[context.display].stays.append(Staying(
-                window: window, workspace: context.workspace, frame: seen, sight: seen.map { isInSight($0) ? .inSight : .onlyAStrip } ?? .unknown,
+                window: window, workspace: context.workspace, frame: seen, sight: seen.map { isInSight($0, on: displays) ? .inSight : .onlyAStrip } ?? .unknown,
             ))
         }
     }
 
-    /// The one rule for a free window on a shown workspace. Nil: it stays where it is.
-    private func freePlace(_ window: Window, on display: Int) -> (topLeft: Point, size: CGSize?, source: Shown.Source)? {
-        let it = known[window.windowId] ?? Known()
-        let size = it.ask?.size ?? ownSize(window, it)
-
-        // Where it is, or was sent
-        var current: (topLeft: Point, source: Shown.Source)?
-        if let topLeft = it.ask?.topLeft, isInSight(Rect(topLeft, size ?? Self.unknownSize), atLeast: 1) {
-            current = (topLeft, .ask)
-        } else if let seen = it.seen {
-            let frame = Rect(seen.topLeftCorner, size ?? seen.size) // A smaller size may take it out of sight
-            let isThere = switch it.sight {
-                case .stays: isInSight(frame, atLeast: 1) // Else its display is gone
-                case .appears: isInSight(frame)
-                case .returns: false
-            }
-            if isThere { current = (seen.topLeftCorner, it.ask == nil ? .ownPlace : .ask) }
-        } else if it.sight == .stays {
-            return nil // Nobody knows where, and a size alone waits until somebody does
-        }
-
-        if let current {
-            let there = index(at: Rect(current.topLeft, size ?? Self.unknownSize).center)
-            if let there, there != display {
-                // Its workspace is on this display and not there, so it follows. As today, by shares of the visible rects
-                let old = displays[there].visibleRect
-                let position = Point(x: (current.topLeft.x - old.minX) / old.width, y: (current.topLeft.y - old.minY) / old.height)
-                return fitted(displays[display].visibleRect, position, size, it.ask, on: display, .otherDisplay)
-            }
-            if it.sight == .stays, it.ask == nil { return nil }
-            return (current.topLeft, it.ask?.size, current.source)
-        }
-        for (home, source) in [(it.home, Shown.Source.home), (it.saved, .saved)] {
-            if let home, home.position.x.isFinite, home.position.y.isFinite {
-                return fitted(displays[display].rect, home.position, size, it.ask, on: display, source)
-            }
-        }
-        let area = displays[display].visibleRect
-        let shares = size.map { Point(x: (1 - $0.width / area.width) / 2, y: (1 - $0.height / area.height) / 2) } ?? Point(x: 1.0 / 6, y: 1.0 / 6)
-        return fitted(area, shares, size, it.ask, on: display, .middle)
+    /// It was asked away, or is in a corner without anybody having asked.
+    private func isAway(_ window: Window) -> Bool {
+        guard let it = known[window.windowId] else { return false }
+        return it.sight == .returns || it.seen.map { Self.isHidden($0, on: displays.map(\.visibleRect)) } ?? false
     }
 
-    /// `position` as shares of `rect`, moved so that the window is in there and its title bar not under the menu bar. It
-    /// only gets a size if it is larger than the display, or if one was asked for.
-    private func fitted(_ rect: Rect, _ position: Point, _ size: CGSize?, _ ask: Ask?, on display: Int,
-                        _ source: Shown.Source) -> (topLeft: Point, size: CGSize?, source: Shown.Source) {
-        let full = displays[display].rect, visible = displays[display].visibleRect
-        var fitting = size ?? Self.unknownSize
-        if fitting.width > full.width { fitting.width = visible.width }
-        if fitting.height > full.height { fitting.height = visible.height }
-        let frame = rect.restoredFrame(position: position, size: fitting)
-        let isTooLarge = size != nil && fitting != size
-        return (Point(x: frame.minX, y: max(frame.minY, visible.minY)), isTooLarge ? fitting : ask?.size, source)
+    /// The one rule for a free window on a shown workspace. Nil: it stays where it is.
+    private func freePlace(_ window: Window, on index: Int) -> (topLeft: Point, size: CGSize?, source: Shown.Source)? {
+        guard let it = known[window.windowId] else { return nil }
+        let size = it.ask?.size ?? ownSize(window, it), length = size ?? Self.unknownSize, display = displays[index]
+        /// It only gets a size if it is larger than the display, or if one was asked for.
+        func at(_ home: Home, sharesOf area: Rect? = nil, _ source: Shown.Source) -> (topLeft: Point, size: CGSize?, source: Shown.Source) {
+            let frame = home.frame(on: display.rect, visible: display.visibleRect, size: length, sharesOf: area)
+            return (frame.topLeftCorner, size != nil && frame.size != length ? frame.size : it.ask?.size, source)
+        }
+
+        if let topLeft = it.ask?.topLeft {
+            let frame = Rect(topLeft, length), there = self.index(at: frame.center) ?? index, meant = it.ask?.display ?? displays[there].rect
+            let isMeantHere = meant.topLeftCorner == display.rect.topLeftCorner && meant.size == display.rect.size
+            // Mostly on another display it would be sent back here as soon as the ask has ended
+            if isMeantHere, there == index, isInSight(frame, on: [display]) { return (topLeft, it.ask?.size, .ask) }
+            return at(Home(frame, on: meant), .ask)
+        }
+        if !isAway(window) {
+            guard let seen = it.seen else { return nil } // Nobody knows where, and a size alone waits until somebody does
+            let frame = Rect(seen.topLeftCorner, length) // A smaller size may take it out of sight
+            if it.sight == .stays && !Self.isHidden(frame, on: displays.map(\.visibleRect)) || isInSight(frame, on: displays) {
+                if let there = self.index(at: frame.center), there != index {
+                    // Its workspace is on this display and not there, so it follows. As today, by shares of the usable rects
+                    return at(Home(frame, on: displays[there].visibleRect), sharesOf: display.visibleRect, .otherDisplay)
+                }
+                return it.ask.map { (seen.topLeftCorner, $0.size, .ask) }
+            }
+        }
+        for (home, source) in [(it.home, Shown.Source.home), (it.saved, .saved)] {
+            if let home, home.position.x.isFinite, home.position.y.isFinite { return at(home, source) }
+        }
+        let area = display.visibleRect
+        let shares = size.map { Point(x: (1 - $0.width / area.width) / 2, y: (1 - $0.height / area.height) / 2) } ?? Point(x: 1.0 / 6, y: 1.0 / 6)
+        return at(Home(position: shares, size: length), sharesOf: area, .middle)
     }
 
     /// Its size as far as anybody knows. Windows keep it while they are hidden, so what was seen is newer than a home.
@@ -379,11 +430,11 @@ struct FramePlan {
     /// Of a window whose size nobody knows, this much is there to be seen from its top left corner on.
     private static let unknownSize = CGSize(width: sliver, height: sliver)
 
-    /// Whether some display shows this much of it on both axes, or all of it if it is smaller.
-    private func isInSight(_ frame: Rect, atLeast length: CGFloat = Self.sliver) -> Bool {
+    /// Whether one of them shows more than a sliver of it on both axes, or all of it if it is smaller.
+    private func isInSight(_ frame: Rect, on displays: [Display]) -> Bool {
         displays.contains { display in
-            min(frame.maxX, display.rect.maxX) - max(frame.minX, display.rect.minX) >= min(length, frame.width) &&
-                min(frame.maxY, display.rect.maxY) - max(frame.minY, display.rect.minY) >= min(length, frame.height)
+            min(frame.maxX, display.rect.maxX) - max(frame.minX, display.rect.minX) >= min(Self.sliver, frame.width) &&
+                min(frame.maxY, display.rect.maxY) - max(frame.minY, display.rect.minY) >= min(Self.sliver, frame.height)
         }
     }
 
@@ -545,7 +596,8 @@ struct FramePlan {
         }
     }
 
-    private typealias ParkingCorner = (display: Display, corner: OptimalHideCorner)
+    private enum ScreenCorner { case bottomLeftCorner, bottomRightCorner }
+    private typealias ParkingCorner = (display: Display, corner: ScreenCorner)
 
     /// The first corner where no display shows more of the window than one point on one axis. The display that reaches
     /// furthest right has one, unless its Dock is there. If there is none at all, today's place.
@@ -594,7 +646,7 @@ struct FramePlan {
     }
 
     /// The bottom corner with fewer other displays around it.
-    private func quieterCorner(of rect: Rect) -> OptimalHideCorner {
+    private func quieterCorner(of rect: Rect) -> ScreenCorner {
         let xOff = rect.width * 0.1, yOff = rect.height * 0.1
         /// `side` points away from the display.
         func crowd(_ corner: Point, _ side: CGFloat) -> Int {
@@ -605,7 +657,7 @@ struct FramePlan {
     }
 
     /// How much of a frame is on a display, on the axis where it is less.
-    private static func shownLength(_ frame: Rect, on rect: Rect) -> CGFloat {
+    nonisolated private static func shownLength(_ frame: Rect, on rect: Rect) -> CGFloat {
         max(0, min(min(frame.maxX, rect.maxX) - max(frame.minX, rect.minX), min(frame.maxY, rect.maxY) - max(frame.minY, rect.minY)))
     }
 
@@ -640,7 +692,7 @@ extension Rect {
 extension MonitorInfo {
     /// What macOS calls this display. Unlike the index of the screen it stays when other displays come and go. In tests
     /// it is the screen's number.
-    @MainActor fileprivate var displayID: CGDirectDisplayID {
+    @MainActor var displayID: CGDirectDisplayID {
         if isUnitTest { return CGDirectDisplayID(monitorAppKitNsScreenScreensId) }
         let screen = NSScreen.screens.getOrNil(atIndex: monitorAppKitNsScreenScreensId - 1)
         return (screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? kCGNullDirectDisplay
