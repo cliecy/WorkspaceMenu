@@ -132,6 +132,7 @@ final class SwitchWithoutDesktopTest {
     init() {
         setUpWorkspacesForTests()
         CornerArrivals.shared.limit = .seconds(60) // `until` gives up long before
+        CornerArrivals.shared.focusLimit = .seconds(60)
     }
 
     private func window(_ label: String, on workspace: String, app: GatedApp? = nil, floating: Bool = false) -> GatedWindow {
@@ -296,9 +297,9 @@ final class SwitchWithoutDesktopTest {
         // The focused app is quick, another one on the workspace is not: focus must not wait for it
         late.gated.isAnswering = false
         #expect(Workspace.get(byName: "b").focusWorkspace())
-        let pass = Task { @MainActor in try await layoutWorkspaces(afterShowing: { new.nativeFocus() }) }
+        let pass = Task { @MainActor in try await layoutWorkspaces(focusing: new, afterShowing: { new.nativeFocus() }) }
         try await until("the new window has the focus") { log.has("focused new") }
-        #expect(log.isInOrder("ask new", "ask focus new") && log.isInOrder("moved new", "focused new"))
+        #expect(log.isInOrder("moved new", "ask focus new"))
         #expect(!log.has("read old") && !log.has("ask old") && old.isOnScreen)
 
         late.gated.isAnswering = true
@@ -312,11 +313,104 @@ final class SwitchWithoutDesktopTest {
         try await show("b"); try await show("a")
         old.gated.isAnswering = false
         #expect(Workspace.get(byName: "b").focusWorkspace())
-        let pass = Task { @MainActor in try await layoutWorkspaces(afterShowing: { new.nativeFocus() }) }
+        let pass = Task { @MainActor in try await layoutWorkspaces(focusing: new, afterShowing: { new.nativeFocus() }) }
         try await until("the new window has the focus") { log.has("focused new") }
         #expect(old.isOnScreen)
         old.gated.isAnswering = true
         try await pass.value
+    }
+
+    /// Assistive programs react to an app coming to the front, and make its windows slide if they are still to move.
+    @Test func theAppComesToTheFrontOnlyAfterItsWindowMoved() async throws {
+        defer { finish() }
+        let old = window("old", on: "a"), new = window("new", on: "b")
+        try await show("b"); try await show("a")
+        new.gated.isAnswering = false
+        #expect(Workspace.get(byName: "b").focusWorkspace())
+        let pass = Task { @MainActor in try await layoutWorkspaces(focusing: new, afterShowing: { new.nativeFocus() }) }
+        try await until("the pass waits") { CornerArrivals.shared.waiterCount == 1 }
+        #expect(CornerArrivals.shared.isHoldingFocus && !log.has("ask focus new") && old.isOnScreen)
+
+        new.gated.isAnswering = true
+        try await pass.value
+        #expect(log.isInOrder("moved new", "ask focus new") && log.isInOrder("ask focus new", "read old"))
+        #expect(!CornerArrivals.shared.isHoldingFocus)
+    }
+
+    @Test func aSlowAppGetsTheFocusWhenItsTimeIsUp() async throws {
+        defer { finish() }
+        let old = window("old", on: "a"), new = window("new", on: "b")
+        try await show("b"); try await show("a")
+        new.gated.isAnswering = false
+        CornerArrivals.shared.focusLimit = .milliseconds(30)
+        #expect(Workspace.get(byName: "b").focusWorkspace())
+        let pass = Task { @MainActor in try await layoutWorkspaces(focusing: new, afterShowing: { new.nativeFocus() }) }
+        try await until("the focus is sent") { log.has("ask focus new") }
+        #expect(!log.has("moved new") && old.isOnScreen && !CornerArrivals.shared.isHoldingFocus)
+        new.gated.isAnswering = true
+        try await pass.value
+    }
+
+    @Test func theFocusLimitIsShort() { #expect(CornerArrivals.defaultFocusLimit <= .milliseconds(100)) }
+
+    @Test func aWindowAlreadyInPlaceGetsTheFocusAtOnce() async throws {
+        defer { finish() }
+        let one = window("one", on: "a"), two = window("two", on: "a")
+        try await show("a")
+        one.gated.isAnswering = false
+        two.gated.isAnswering = false
+        try await ends(Task { @MainActor in try await layoutWorkspaces(focusing: two, afterShowing: { log.add("focus") }) })
+        #expect(log.has("focus"))
+    }
+
+    @Test func aCanceledSwitchStillSendsItsFocus() async throws {
+        defer { finish() }
+        _ = window("old", on: "a"); let new = window("new", on: "b")
+        try await show("b"); try await show("a")
+        new.gated.isAnswering = false
+        #expect(Workspace.get(byName: "b").focusWorkspace())
+        let pass = Task { @MainActor in try await layoutWorkspaces(focusing: new, afterShowing: { log.add("focus") }) }
+        try await until("the pass waits") { CornerArrivals.shared.waiterCount == 1 }
+        pass.cancel()
+        await #expect(throws: CancellationError.self) { try await pass.value }
+        #expect(log.has("focus") && !CornerArrivals.shared.isHoldingFocus)
+    }
+
+    @Test func leavingAgainEndsTheWaitForTheFocus() async throws {
+        defer { finish() }
+        let one = window("one", on: "1"), two = window("two", on: "2")
+        try await show("2"); try await show("1")
+        two.gated.isAnswering = false
+        #expect(Workspace.get(byName: "2").focusWorkspace())
+        let first = Task { @MainActor in try await layoutWorkspaces(focusing: two) }
+        try await until("the first pass waits") { CornerArrivals.shared.waiterCount == 1 }
+        let second = startSwitch(to: "1")
+        try await until("the wait for the focus ends") { !CornerArrivals.shared.isHoldingFocus }
+        #expect(!log.has("moved two"))
+        two.gated.isAnswering = true // Parking it reads its size
+        try await first.value
+        try await second.value
+        try await settle()
+        #expect(one.isOnScreen && !two.isOnScreen)
+    }
+
+    /// The app of an earlier switch can come to the front while the last one still waits for its window.
+    @Test func anOlderFocusReportedDuringTheWaitDoesNotSwitchBack() async throws {
+        defer { finish() }
+        let one = window("one", on: "1"), two = window("two", on: "2"), three = window("three", on: "3")
+        try await show("3"); try await show("2"); try await show("1")
+        updateFocusCache(one)
+        three.gated.isAnswering = false
+        #expect(Workspace.get(byName: "3").focusWorkspace())
+        let pass = Task { @MainActor in try await layoutWorkspaces(focusing: three) }
+        try await until("the pass waits") { CornerArrivals.shared.waiterCount == 1 }
+        updateFocusCache(two)
+        #expect(globalFocus.workspace.name == "3")
+        three.gated.isAnswering = true
+        try await pass.value
+        updateFocusCache(three)
+        updateFocusCache(two) // Later on macOS is followed again
+        #expect(globalFocus.workspace.name == "2")
     }
 
     // MARK: - Fast repeated switches

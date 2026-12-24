@@ -173,13 +173,13 @@ final class MacApp: AbstractApp {
     }
 
     /// WorkspaceMenu: `moved` runs once the app has taken the position, or when it never will.
-    func setAxFrame(_ windowId: OpaqueWindowId, _ topLeft: Point?, _ size: CGSize?, moved: (@Sendable () -> Void)? = nil) {
+    func setAxFrame(_ windowId: OpaqueWindowId, _ topLeft: Point?, _ size: CGSize?, request: SizeRequest?, moved: (@Sendable () -> Void)? = nil) {
         let target = nativeWindowId(of: windowId).map { FrameJob.Target(nativeWindowId: $0, topLeft: topLeft, size: size) }
         // WorkspaceMenu: let the same move finish instead of starting it over
         if let target, setFrameJobs[windowId]?.isUnderWay(to: target) == true { return }
         setFrameJobs.removeValue(forKey: windowId)?.cancel()
         let job = withWindowAsync(windowId, .cancellable, orElse: moved) { [axApp, frameWriter] window, job in
-            try frameWriter.threadGuarded.write(to: AxFrameTarget(app: axApp.threadGuarded, window: window), topLeft, size, job, moved: moved)
+            try frameWriter.threadGuarded.write(to: AxFrameTarget(app: axApp.threadGuarded, window: window), topLeft, size, job, request: request, moved: moved)
         }
         if job.isCancelled { moved?() }
         setFrameJobs[windowId] = FrameJob(job: job, target: target)

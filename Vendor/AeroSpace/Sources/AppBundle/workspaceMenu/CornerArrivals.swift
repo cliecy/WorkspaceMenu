@@ -12,6 +12,9 @@ final class CornerArrivals {
     /// How long one window can hold back hiding, counted from when it was first asked to leave its corner.
     static let defaultLimit: Duration = .milliseconds(300)
     var limit = defaultLimit
+    /// How long the focused window can hold back the focus. Until then keys go to the old window.
+    static let defaultFocusLimit: Duration = .milliseconds(100)
+    var focusLimit = defaultFocusLimit
 
     private struct Arrival {
         let window: Window
@@ -19,6 +22,7 @@ final class CornerArrivals {
         /// `hiddenProportionalPosition` from before it was asked to leave.
         let position: Point
         let deadline: ContinuousClock.Instant
+        let focusDeadline: ContinuousClock.Instant
         /// Windows that are sent no frame (their app is hidden, they are being dragged) are never waited for.
         var isMoving = false
     }
@@ -26,11 +30,16 @@ final class CornerArrivals {
     private var arrivals: [OpaqueWindowId: Arrival] = [:]
     private var waiters: [Int: CheckedContinuation<Void, Never>] = [:]
     private var lastId = 0
+    private var focusWaits = 0
+
+    /// A session has decided on a focus that macOS doesn't know yet. What macOS says until then is out of date.
+    var isHoldingFocus: Bool { focusWaits > 0 }
 
     /// The window stops counting as hidden. Its frame follows.
     func leave(_ window: Window, position: Point) {
         lastId += 1
-        arrivals[window.windowId] = Arrival(window: window, generation: lastId, position: position, deadline: .now + limit)
+        arrivals[window.windowId] = Arrival(window: window, generation: lastId, position: position,
+                                            deadline: .now + limit, focusDeadline: .now + focusLimit)
     }
 
     /// A frame with a position is about to be sent. Call the result on any thread once the app has taken it. A frame
@@ -80,6 +89,20 @@ final class CornerArrivals {
             await waitForChange(until: deadline)
         }
         try checkCancellation(.cancellable)
+    }
+
+    /// Returns when the window's app has taken its new frame, or when its time is up. Assistive programs react to an app
+    /// coming to the front by switching on what makes its windows slide, so the move goes first (`FrameWriter`).
+    /// Never throws: a session that has decided on a focus also sends it.
+    func waitToFocus(_ window: Window) async {
+        guard let arrival = arrivals[window.windowId] else { return }
+        focusWaits += 1
+        defer { focusWaits -= 1 }
+        while !Task.isCancelled, .now < arrival.focusDeadline, window.nodeWorkspace?.isVisible == true,
+              let current = arrivals[window.windowId], current.generation == arrival.generation, current.isMoving
+        {
+            await waitForChange(until: arrival.focusDeadline)
+        }
     }
 
     // periphery:ignore - for tests

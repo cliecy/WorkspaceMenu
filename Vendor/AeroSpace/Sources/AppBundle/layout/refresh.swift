@@ -100,7 +100,9 @@ func runLightSession<T>(
         if event.isFocusFollowsMouse {
             syncFocusToMacOs()
         } else {
-            try await layoutWorkspaces(afterShowing: syncFocusToMacOs)
+            // From a native fullscreen Space macOS switches the Space first. Nothing slides in sight there.
+            let focusing = focusBefore != focusAfter && focusBefore?.inNativeSpace != true ? focusAfter : nil
+            try await layoutWorkspaces(focusing: focusing, afterShowing: syncFocusToMacOs)
         }
         if !event.isFocusFollowsMouse { scheduleCancellableCompleteRefreshSession(event) }
         return result
@@ -171,9 +173,10 @@ enum OptimalHideCorner {
     case bottomLeftCorner, bottomRightCorner
 }
 
-/// `afterShowing` runs once, when the frames of the windows to show are on their way and nothing is hidden yet.
+/// `afterShowing` runs once, when the frames of the windows to show are on their way and nothing is hidden yet. If
+/// `focusing` is coming out of its corner, its app has taken the frame by then, or its time was up.
 @MainActor
-func layoutWorkspaces(afterShowing: @MainActor () -> Void = {}) async throws {
+func layoutWorkspaces(focusing: Window? = nil, afterShowing: @MainActor () -> Void = {}) async throws {
     CornerArrivals.shared.forgetGone()
     if !TrayMenuModel.shared.isEnabled {
         for workspace in Workspace.all {
@@ -192,6 +195,7 @@ func layoutWorkspaces(afterShowing: @MainActor () -> Void = {}) async throws {
         for window in workspace.allLeafWindowsRecursive where !window.inNativeSpace { window.unhideFromCorner() }
         try await workspace.layoutWorkspace()
     }
+    if let focusing { await CornerArrivals.shared.waitToFocus(focusing) }
     afterShowing()
     // WorkspaceMenu: hide the old windows only once the new ones are out, or the desktop shows in between
     let hasWindowsToHide = Workspace.all.contains { workspace in
