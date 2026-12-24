@@ -1,5 +1,6 @@
 import AppKit
 import Common
+import Strip
 
 // WorkspaceMenu extension: a native macOS tab group counts as one window.
 //
@@ -369,7 +370,7 @@ final class NativeTabs {
         guard let workspace = Workspace.all.first(where: { $0.name == snapshot.workspace }), let place = snapshot.places[old] else { return }
         let focused = globalFocus.windowOrNil
         let previous = new.nodeWorkspace
-        replaceInState(old, by: new.windowId, workspace.name, order: snapshot.slotOrder)
+        replaceInState(old, by: new.windowId, workspace.name, before: snapshot)
         if place.fullscreen {
             if new.nodeWorkspace !== workspace { new.bind(to: workspace.macOsNativeFullscreenWindowsContainer, adaptiveWeight: WEIGHT_DOESNT_MATTER, index: INDEX_BIND_LAST) }
         } else if place.floating {
@@ -399,8 +400,8 @@ final class NativeTabs {
         if let focused, focused == new || focused.windowId == old { _ = new.focusWindow() }
     }
 
-    private func replaceInState(_ old: OpaqueWindowId, by new: OpaqueWindowId, _ workspace: String, order: [OpaqueWindowId]? = nil) {
-        replaceSlot(old, by: new, workspace, order: order)
+    private func replaceInState(_ old: OpaqueWindowId, by new: OpaqueWindowId, _ workspace: String, before: TreeSnapshot? = nil) {
+        replaceSlot(old, by: new, workspace, order: before?.slotOrder, strip: before?.strip)
         replaceWindowFlags(old, by: new, workspace)
         replaceInWindowSet(old, by: new, workspace)
     }
@@ -455,6 +456,7 @@ struct TreeSnapshot {
     let workspace: String
     let places: [OpaqueWindowId: Place]
     let slotOrder: [OpaqueWindowId]?
+    let strip: ColumnStrip?
     private let root: Node
     private let live: Set<OpaqueWindowId>
 
@@ -467,6 +469,7 @@ struct TreeSnapshot {
                                     tile: window.lastAppliedLayoutPhysicalRect?.cgRect))
         }, uniquingKeysWith: { first, _ in first })
         slotOrder = slotOrders[workspace.name]
+        strip = strips[workspace.name]?.strip
         root = Self.node(workspace.rootTilingContainer, weight: 1)
         live = Self.liveTiled(workspace)
     }

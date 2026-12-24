@@ -22,6 +22,7 @@ final class EmbeddedWindowEngine: WindowEngine {
         switch layout {
         case .free: return .free
         case .shaped(let recipe): return .shaped(recipe)
+        case .scrolling: return .scrolling
         }
     }
 
@@ -29,6 +30,7 @@ final class EmbeddedWindowEngine: WindowEngine {
         switch layout {
         case .free: return .free
         case .shaped(let recipe): return .shaped(recipe)
+        case .scrolling: return .scrolling
         }
     }
 

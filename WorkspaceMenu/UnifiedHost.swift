@@ -22,6 +22,8 @@ enum LayoutDirectionState: Equatable {
 enum KeptLayout: Equatable, Sendable {
     case free
     case shaped(LayoutRecipe)
+    /// Columns on a strip wider than the display. No setting names it yet.
+    case scrolling
 }
 
 extension LayoutSpec {
@@ -253,6 +255,7 @@ extension WindowModeController {
     func engineChose(_ layout: KeptLayout, for workspace: String) {
         guard unifiedActive else { return }
         switch layout {
+        case .scrolling: return // No engine command chooses it
         case .free: editSettings { $0.setUnifiedLayout(WindowModeSettings.freeLayout, for: workspace) }
         case .shaped(let recipe):
             guard let choice = recipe.layoutChoice else { return }

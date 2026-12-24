@@ -121,6 +121,9 @@ public struct ColumnStrip: Equatable, Sendable {
 
     public func contains(_ window: UInt64) -> Bool { location(of: window) != nil }
 
+    /// `order` with the windows that are away at their places.
+    public var orderWithAway: [UInt64] { arrangement.keys.compactMap { if case .window(let id) = $0 { id } else { nil } } }
+
     /// The windows that are away and have a place to come back to, from left to right.
     public var away: [UInt64] { (places ?? []).keys.compactMap { if case .window(let id) = $0, !contains(id) { id } else { nil } } }
 

@@ -1,0 +1,84 @@
+import AppKit
+import Common
+import Strip
+
+// WorkspaceMenu extension: scrolling workspaces, state and mirror.
+//
+// In a scrolling workspace the windows stand in columns on a strip that can be wider than the display. A
+// `ColumnStrip` (Sources/Strip) holds the columns, their widths, the focus and where the view is. It is the truth;
+// the tiling tree is its mirror: a root side by side, with a vertical container for each stack. So focus commands,
+// window lists and moves to other workspaces work through the tree as in every other workspace.
+//
+// Each layout pass tells the strip which windows are tiled now and which one has focus (`sync`), and rebuilds the tree
+// if it differs. A command that changes the tree of such a workspace is undone by the next pass, so commands have to
+// act on the strip.
+//
+// Not here yet: frames still come from the tree, which squeezes all columns into the display. No setting and no
+// command chooses this layout yet.
+
+struct KeptStrip {
+    var strip: ColumnStrip
+    /// Whether the workspace still is this strip, or was when its windows began to float. Otherwise another layout has
+    /// tiled them since, and only the widths and stacks count, not the order.
+    var isCurrent = true
+}
+
+/// The strip of each workspace that scrolls or did. It outlives a change of layout, so that coming back gives back the
+/// same columns.
+@MainActor var strips: [String: KeptStrip] = [:]
+
+/// The strip of a workspace that scrolls now.
+@MainActor func scrollingStrip(of name: String) -> ColumnStrip? {
+    tilingLayout(of: name) == .scrolling ? strips[name]?.strip : nil
+}
+
+extension Workspace {
+    /// Brings the strip in line with the windows, and the tree in line with the strip. `order` is the window order of
+    /// the layout the workspace had until now, if it kept one.
+    @MainActor func conformToStrip(order: [OpaqueWindowId]?) {
+        let recent = mostRecentWindowRecursive
+        normalizeContainers() // As for the other kept layouts: compare the tree in its normal form
+        recent?.markAsMostRecentChild() // Flattening a container makes its window the most recent, also if a floating one was
+        let root = rootTilingContainer
+        let live = root.allLeafWindowsRecursive.filter { $0.lifeStatus.isInhabited }
+        let ids = live.map(\.windowId.rawId), here = Set(ids)
+        // Floating, in native fullscreen, of a hidden app, or a tab in the background: they keep their places
+        let away = Set(allLeafWindowsRecursive.map(\.windowId.rawId)).subtracting(here)
+        let focused = (recent?.windowId.rawId).flatMap { here.contains($0) ? $0 : nil }
+
+        let kept = strips[name]
+        var strip = if let kept, kept.isCurrent {
+            kept.strip
+        } else {
+            ColumnStrip(order: (order?.map(\.rawId) ?? []).filter(here.contains) + ids, focused: focused, portrait: isPortrait,
+                        resuming: kept?.strip)
+        }
+        strip.sync(windows: ids, away: away, focused: focused, portrait: isPortrait)
+        strips[name] = KeptStrip(strip: strip)
+
+        guard let shape = strip.shape else { return }
+        let byId = Dictionary(live.map { ($0.windowId.rawId, $0) }, uniquingKeysWith: { first, _ in first })
+        let windows = strip.order.compactMap { byId[$0] }
+        if !root.matches(shape, windows) { rebuild(root, shape, windows) }
+    }
+
+    /// The order the next layout starts from after scrolling, places of floating windows included.
+    @MainActor func takeStripOrder() -> [OpaqueWindowId]? {
+        guard let kept = strips[name], kept.isCurrent else { return nil }
+        strips[name]?.isCurrent = false
+        return kept.strip.orderWithAway.map(OpaqueWindowId.init)
+    }
+}
+
+extension ColumnStrip {
+    /// The tree of this strip. A stack that is alone is the root itself, as normalization leaves it. Slot i is window
+    /// i of `order`. Nil without windows.
+    var shape: LayoutShape? {
+        if isEmpty { return nil }
+        var first = 0
+        return .tiles(vertical: false, weighted: columns.map { column in
+            defer { first += column.windows.count }
+            return LayoutShapePart(weight: column.width, shape: .run(vertical: true, from: first, count: column.windows.count))
+        })
+    }
+}

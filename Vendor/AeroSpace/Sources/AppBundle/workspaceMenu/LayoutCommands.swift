@@ -107,6 +107,10 @@ extension Workspace {
 /// The first slot order of a workspace whose floating windows are about to tile: each window goes to the slot
 /// nearest to where it floats. Positions are fractions of the workspace, top-left origin.
 @MainActor func seedSlotOrderFromFloating(_ workspace: Workspace, _ positions: [(id: OpaqueWindowId, x: CGFloat, y: CGFloat)]) {
+    if tilingLayout(of: workspace.name) == .scrolling, strips[workspace.name] == nil {
+        slotOrders[workspace.name] = positions.sorted { ($0.x, $0.y) < ($1.x, $1.y) }.map(\.id) // Columns from left to right
+        return
+    }
     guard let recipe = workspace.keptRecipe, slotOrders[workspace.name] == nil, positions.count > 1,
           let slots = recipe.shape(positions.count, portrait: workspace.isPortrait)?.unitRects
     else { return }
