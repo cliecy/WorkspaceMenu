@@ -341,9 +341,9 @@ Without a comment, the name says what the command opens ("Open Ghostty: yazi"), 
 
 ### Built-in mouse buttons (zero external tools)
 
-Mouse switching is **off on a new install**. Upgrades keep your setting. Under **Settings → Shortcuts → Mouse buttons**, choose **Switch workspaces** for Back and Forward or **Forward only** to keep Back in your browser. To pick each button yourself, use the **Back button**, **Forward button** and **Middle button** menus (or choose **Custom**): each runs Previous or Next workspace, opens the panel, shows your shortcuts while held, runs Keep layout or any layout action, or keeps its normal click. Grant Accessibility to WorkspaceMenu, even with a separate AeroSpace app. No Karabiner or helper script is required.
+Mouse switching is **off on a new install**. Upgrades keep your setting. Under **Settings → Shortcuts → Mouse buttons**, choose **Switch workspaces** for Back and Forward or **Forward only** to keep Back in your browser. To pick each button yourself, use the **Back button**, **Forward button** and **Middle button** menus (or choose **Custom**): each switches to the previous or next workspace by number, goes back to the last used workspace (on any display, like `⌥Tab`), opens the panel, shows your shortcuts while held, runs Keep layout or any layout action, or keeps its normal click. Grant Accessibility to WorkspaceMenu, even with a separate AeroSpace app. No Karabiner or helper script is required.
 
-Side buttons cycle only occupied numbered desktop workspaces on the pointer’s display, including after upgrading. With fewer than two such workspaces, while paused or offline, or while holding `⌘`, clicks pass through to the app. The middle button keeps its normal click unless you give it an action.
+Side buttons cycle only occupied numbered desktop workspaces on the pointer’s display, including after upgrading. With fewer than two such workspaces, while paused or offline, or while holding `⌘`, clicks pass through to the app. Last used workspace isn't tied to the pointer's display; until you have switched workspaces once, its click passes through too. The middle button keeps its normal click unless you give it an action.
 
 ### Inside WorkspaceMenu (Panel & Main Window)
 

@@ -5,7 +5,8 @@ import ApplicationServices
 // Works with any 5-button mouse out of the box — no Karabiner-Elements, VID/PID rules, or helper scripts.
 //
 // Back (button 3), Forward (button 4) and Middle (button 2) each run one action: keep the normal click,
-// the previous/next workspace on the display under the pointer, or any WorkspaceMenu shortcut action.
+// the previous/next workspace on the display under the pointer, the last used workspace on any display, or any
+// WorkspaceMenu shortcut action.
 // The presets set all three at once; Custom keeps the user's own choice.
 // - Hold ⌘ while clicking -> Passes straight through to apps
 // - While tiling is paused or offline -> Passes straight through untouched
@@ -85,12 +86,15 @@ enum MouseButton: String, CaseIterable, Codable, Sendable {
 }
 
 /// What one mouse button does. Stored as a string: `pass`, `previous`, `next`, `hold-shortcuts` (versions before 2.0
-/// don't know it and keep the normal click), or `key:<shortcut action>`
+/// don't know it and keep the normal click), `last-workspace` (the same for versions up to 2.0.3), or
+/// `key:<shortcut action>`
 /// where the action is any key the keyboard shortcuts use (`panel`, a window behaviour or layout action).
 enum MouseButtonAction: Hashable, Sendable {
     case passThrough
     case previousWorkspace
     case nextWorkspace
+    /// The workspace you were just on, on any display: `workspace-back-and-forth`.
+    case lastWorkspace
     /// Shows the shortcuts while the button is down.
     case holdShortcuts
     case shortcut(String)
@@ -100,6 +104,7 @@ enum MouseButtonAction: Hashable, Sendable {
         case "pass": self = .passThrough
         case "previous": self = .previousWorkspace
         case "next": self = .nextWorkspace
+        case "last-workspace": self = .lastWorkspace
         case "hold-shortcuts": self = .holdShortcuts
         default:
             guard rawValue.hasPrefix("key:"), rawValue.count > 4 else { return nil }
@@ -112,6 +117,7 @@ enum MouseButtonAction: Hashable, Sendable {
         case .passThrough: return "pass"
         case .previousWorkspace: return "previous"
         case .nextWorkspace: return "next"
+        case .lastWorkspace: return "last-workspace"
         case .holdShortcuts: return "hold-shortcuts"
         case .shortcut(let key): return "key:\(key)"
         }
@@ -122,8 +128,9 @@ enum MouseButtonAction: Hashable, Sendable {
     func title(unified: Bool) -> String {
         switch self {
         case .passThrough: return tr("Normal click", "保持原功能")
-        case .previousWorkspace: return tr("Previous workspace", "上一个工作区")
-        case .nextWorkspace: return tr("Next workspace", "下一个工作区")
+        case .previousWorkspace: return L.previousWorkspace
+        case .nextWorkspace: return L.nextWorkspace
+        case .lastWorkspace: return L.lastWorkspace
         case .holdShortcuts: return tr("Show shortcuts while held", "按住显示快捷键")
         case .shortcut(let key): return ShortcutTitles.title(for: key, unified: unified)
         }
@@ -131,7 +138,7 @@ enum MouseButtonAction: Hashable, Sendable {
 
     /// The actions offered for a button, in menu order. Window behaviour and layout actions need built-in tiling.
     static func choices(integrated: Bool) -> [MouseButtonAction] {
-        let base: [MouseButtonAction] = [.passThrough, .previousWorkspace, .nextWorkspace, .shortcut("panel"), .holdShortcuts]
+        let base: [MouseButtonAction] = [.passThrough, .previousWorkspace, .nextWorkspace, .lastWorkspace, .shortcut("panel"), .holdShortcuts]
         guard integrated else { return base }
         return base + ModeAction.bindable.map { .shortcut($0.key) }
     }
@@ -267,12 +274,28 @@ enum MouseSideButtons {
     }
 }
 
+/// Whether there is a workspace to go back to. The built-in engine starts with WorkspaceMenu, so its history is what
+/// the snapshots showed: once the focus moved to a second workspace there always is one.
+struct WorkspaceHistory {
+    private var focused: String?
+    private(set) var canGoBack = false
+
+    mutating func note(_ spaces: [Workspace]) {
+        guard let name = spaces.first(where: \.focus)?.name else { return }
+        if let focused, focused != name { canGoBack = true }
+        focused = name
+    }
+}
+
 /// Listens globally for mouse side buttons via a lightweight main-runloop CGEventTap.
 /// Stops completely (zero overhead, zero hook) when `mode == .off` or Accessibility is missing.
 @MainActor
 final class MouseButtonsController {
     var resolveTarget: @MainActor (MouseSideButtonAction, CGPoint) -> SwitchTarget? = { _, _ in nil }
     var onSelect: @MainActor (SwitchTarget) -> Void = { _ in }
+    /// Whether there is a last used workspace, and going back to it.
+    var canGoBack: @MainActor () -> Bool = { false }
+    var onGoBack: @MainActor () -> Void = {}
     /// Runs a shortcut action key, the same keys the keyboard shortcuts use.
     var onShortcut: @MainActor (String) -> Void = { _ in }
     /// A button set to show the shortcuts went down, or up (nil).
@@ -383,6 +406,9 @@ final class MouseButtonsController {
                     ? .previous : .next
                 // With fewer than two occupied workspaces on this display, the click goes to the app.
                 run = resolveTarget(direction, event.location).map { target in { [weak self] in self?.onSelect(target) } }
+            case .lastWorkspace?:
+                // With no workspace to go back to, the click goes to the app.
+                run = canGoBack() ? onGoBack : nil
             case .shortcut(let key)?:
                 run = { [weak self] in self?.onShortcut(key) }
             case .holdShortcuts?:

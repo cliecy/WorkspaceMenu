@@ -524,12 +524,12 @@ private func testHeldBindings() {
     let mouse = MouseButtonBindings(back: .previousWorkspace, middle: .holdShortcuts)
     let option = sheet(bindings, app: app, mouse: mouse)
     checkHold(option.groups.map(\.kind) == [.workspaces, .windows, .layout, .other, .mouse], "Groups in the order of use")
-    checkHold(rows(option, .workspaces) == ["⌥1–⌥9 = Go to workspace 1–9", "⌥⇥ = Back to the last workspace"], "\(rows(option, .workspaces))")
+    checkHold(rows(option, .workspaces) == ["⌥1–⌥9 = Go to workspace 1–9", "⌥⇥ = Last used workspace"], "\(rows(option, .workspaces))")
     checkHold(rows(option, .windows).first == "⌥H J K L = Focus the window left, down, up, right" && rows(option, .windows).count == 2,
               "\(rows(option, .windows))")
     checkHold(rows(option, .layout).count == 4 && rows(option, .layout).contains("⌥/ = Next layout") && rows(option, .layout).first == "⌥F = Maximize or restore window", "\(rows(option, .layout))")
     checkHold(rows(option, .other) == ["⌥P = Open the panel"], "WorkspaceMenu's own shortcuts are listed")
-    checkHold(rows(option, .mouse) == ["Back button = Previous workspace", "Middle button = Show shortcuts while held"], "Mouse buttons that do something")
+    checkHold(rows(option, .mouse) == ["Back button = Previous workspace (by number)", "Middle button = Show shortcuts while held"], "Mouse buttons that do something")
     checkHold(option.more == [.init(symbols: "⇧", count: 14), .init(symbols: "⌃", count: 1)], "More one modifier further")
 
     let shift = sheet(bindings, app: app, held: [.option, .shift])
@@ -659,4 +659,26 @@ private func testHoldMouseAction() {
     // 1.3.8 accepts pass, previous, next and key:<known action>; anything else keeps the normal click there.
     let stored = try! JSONDecoder().decode([String: String].self, from: data)
     checkHold(stored == ["back": "previous", "forward": "pass", "middle": "hold-shortcuts"], "Plain strings, so 1.3.8 reads the other buttons")
+
+    let last = MouseButtonAction.lastWorkspace
+    checkHold(last.rawValue == "last-workspace" && MouseButtonAction(rawValue: "last-workspace") == last, "Stored form")
+    checkHold(last.isAvailable(integrated: true) && last.isAvailable(integrated: false), "Offered with both engines")
+    checkHold(MouseSideButtonsMode.allCases.allSatisfy { mode in
+        MouseButtonBindings.preset(mode).map { preset in MouseButton.allCases.allSatisfy { preset[$0] != last } } ?? true
+    }, "Not a default")
+    let withLast = try! JSONEncoder().encode(MouseButtonBindings(back: last, forward: .nextWorkspace))
+    checkHold((try? JSONDecoder().decode(MouseButtonBindings.self, from: withLast)) == MouseButtonBindings(back: last, forward: .nextWorkspace), "Round trip")
+    // Like any value a version doesn't know, 2.0.3 reads it as the normal click and keeps the other buttons.
+    checkHold(try! JSONDecoder().decode([String: String].self, from: withLast) == ["back": "last-workspace", "forward": "next", "middle": "pass"], "Plain strings")
+    let newer = Data(#"{"back":"something-newer","forward":"next","middle":"pass"}"#.utf8)
+    checkHold((try? JSONDecoder().decode(MouseButtonBindings.self, from: newer)) == MouseButtonBindings(forward: .nextWorkspace), "An unknown value keeps the normal click")
+    // The names tell "by number" from "last used", and the keyboard's lists use the same ones.
+    let language = AppLanguage.current
+    defer { AppLanguage.current = language }
+    for (chosen, names) in [(AppLanguage.english, ["Previous workspace (by number)", "Last used workspace"]),
+                            (.chinese, ["上一个工作区（按编号）", "回到刚才的工作区"])] {
+        AppLanguage.current = chosen
+        checkHold([MouseButtonAction.previousWorkspace, last].map(\.title) == names, "\(chosen) mouse names")
+        checkHold(["workspace prev", "workspace-back-and-forth"].map { BindingText.describe([$0]) } == names, "\(chosen) keyboard names")
+    }
 }
