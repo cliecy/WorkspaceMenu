@@ -7,6 +7,7 @@
 ### Unreleased
 
 - **Switching workspaces no longer shows the empty desktop in between.** When an app was slow to bring its window back, the old windows were already gone and you saw the desktop for a moment, sometimes for half a second. The old windows now stay until the new ones are there, for at most 0.3 seconds, so only an app slower than that can still leave a gap. Keys you type right after a switch go to the new window without waiting for this. If you switch again before a slow app has answered, its windows no longer flash up on the way.
+- **Windows no longer slide in from the corner.** With a dictation, password or other assistive app running, windows of apps such as Slack and Chrome sometimes slid in from the bottom right corner when you switched workspaces. They should now appear in place, like all others.
 - **Less work on every switch.** If your config pins workspaces to displays (`[workspace-to-monitor-force-assignment]`), each switch and command is faster, and the most recently used workspace of a display is now really the one you used last. The menu bar also reads its lists without making every window lay out again.
 
 ### v2.1.0
@@ -165,6 +166,7 @@ Coming from 1.3.8? 2.0 changes how windows are kept in order: read [what's new i
 ### 未发布
 
 - **切换工作区时，中间不再露出空桌面。** 以前如果某个 App 把窗口放回来比较慢，旧窗口已经收走，你会看到一下桌面，有时长达半秒。现在旧窗口会等新窗口出来再走，最多等 0.3 秒，所以只有比这更慢的 App 才可能还有空档。切换后马上打的字会直接进新窗口，不用等这一步。如果慢的 App 还没反应你又切走了，它的窗口也不会再闪一下。
+- **窗口不再从角落滑进来。** 开着听写、密码管理或其他辅助类 App 时，切换工作区后，Slack、Chrome 这类 App 的窗口有时会从右下角滑进来。现在它们应该和其他窗口一样直接出现在原位。
 - **每次切换要做的事更少。** 如果你在配置里把工作区固定到了屏幕（`[workspace-to-monitor-force-assignment]`），每次切换和每条命令都更快，每块屏幕“最近用过的工作区”现在也真的是你最后用的那个。菜单栏读取列表时，也不再让所有窗口重新排一遍。
 
 ### v2.1.0

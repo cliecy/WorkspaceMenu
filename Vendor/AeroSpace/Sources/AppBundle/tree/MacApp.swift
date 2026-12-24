@@ -12,6 +12,7 @@ final class MacApp: AbstractApp {
     private let axApp: ThreadGuardedValue<AXUIElement>
     private let appAxSubscriptions: ThreadGuardedValue<[AxSubscription]> // keep subscriptions in memory
     private let windows: ThreadGuardedValue<[UInt32: AxWindow]> = .init([:])
+    private let frameWriter: ThreadGuardedValue<FrameWriter> = .init(FrameWriter()) // WorkspaceMenu
     private var windowsCount = 0
     var lastFocusedNativeWindowOpaqueId: OpaqueWindowId? = nil
     private var thread: Thread?
@@ -75,6 +76,7 @@ final class MacApp: AbstractApp {
                 let appAxSubscriptionsThreadGuarded = app?.appAxSubscriptions
                 let windowsThreadGuarded = app?.windows
                 let axAppThreadGuarded = app?.axApp
+                let frameWriterThreadGuarded = app?.frameWriter
 
                 Task.startUnstructured { @MainActor in
                     allAppsMap[pid] = app
@@ -88,6 +90,7 @@ final class MacApp: AbstractApp {
                     appAxSubscriptionsThreadGuarded?.destroy()
                     windowsThreadGuarded?.destroy()
                     axAppThreadGuarded?.destroy()
+                    frameWriterThreadGuarded?.destroy()
                 }
             }
         }
@@ -175,10 +178,8 @@ final class MacApp: AbstractApp {
         // WorkspaceMenu: let the same move finish instead of starting it over
         if let target, setFrameJobs[windowId]?.isUnderWay(to: target) == true { return }
         setFrameJobs.removeValue(forKey: windowId)?.cancel()
-        let job = withWindowAsync(windowId, .cancellable, orElse: moved) { [axApp] window, job in
-            try disableAnimations(app: axApp.threadGuarded, job) {
-                try setFrame(window, topLeft, size, job, moved: moved)
-            }
+        let job = withWindowAsync(windowId, .cancellable, orElse: moved) { [axApp, frameWriter] window, job in
+            try frameWriter.threadGuarded.write(to: AxFrameTarget(app: axApp.threadGuarded, window: window), topLeft, size, job, moved: moved)
         }
         if job.isCancelled { moved?() }
         setFrameJobs[windowId] = FrameJob(job: job, target: target)
@@ -189,10 +190,8 @@ final class MacApp: AbstractApp {
         let semaphore = DispatchSemaphore(value: 0)
         // WorkspaceMenu: signal when the window is gone too, and never block quitting for longer than a
         // second on one window. Without this, a window missing from the AX thread's map hangs quit forever.
-        let job = withWindowAsync(windowId, .nonCancellable, orElse: { semaphore.signal() }) { [axApp] window, job in
-            try? disableAnimations(app: axApp.threadGuarded, job) {
-                try setFrame(window, topLeft, size, job)
-            }
+        let job = withWindowAsync(windowId, .nonCancellable, orElse: { semaphore.signal() }) { [axApp, frameWriter] window, job in
+            try? frameWriter.threadGuarded.write(to: AxFrameTarget(app: axApp.threadGuarded, window: window), topLeft, size, job)
             semaphore.signal()
         }
         switch job.isCancelled {
@@ -206,10 +205,8 @@ final class MacApp: AbstractApp {
     /// gone or the app has no AX thread.
     func setAxFrameForQuit(_ windowId: OpaqueWindowId, _ topLeft: Point?, _ size: CGSize?, done: @Sendable @escaping () -> Void) {
         setFrameJobs.removeValue(forKey: windowId)?.cancel()
-        let job = withWindowAsync(windowId, .nonCancellable, orElse: done) { [axApp] window, job in
-            try? disableAnimations(app: axApp.threadGuarded, job) {
-                try setFrame(window, topLeft, size, job)
-            }
+        let job = withWindowAsync(windowId, .nonCancellable, orElse: done) { [axApp, frameWriter] window, job in
+            try? frameWriter.threadGuarded.write(to: AxFrameTarget(app: axApp.threadGuarded, window: window), topLeft, size, job)
             done()
         }
         if job.isCancelled { done() }
@@ -553,36 +550,8 @@ extension [UInt32: AxWindow] {
     }
 }
 
-private func getAxRect(window: AXUIElement) -> Rect? {
+func getAxRect(window: AXUIElement) -> Rect? {
     let (topLeftCorner, size) = window.getMultiple(Ax.topLeftCornerAttr, Ax.sizeAttr)
     guard let topLeftCorner = topLeftCorner.valueOrNil, let size = size.valueOrNil else { return nil }
     return Rect(topLeftX: topLeftCorner.x, topLeftY: topLeftCorner.y, width: size.width, height: size.height)
-}
-
-private func setFrame(_ window: AXUIElement, _ topLeft: Point?, _ size: CGSize?, _ job: RunLoopJob, moved: (@Sendable () -> Void)? = nil) throws {
-    // Set size and then the position. The order is important https://github.com/nikitabobko/AeroSpace/issues/143
-    //                                                        https://github.com/nikitabobko/AeroSpace/issues/335
-    if let size { window.set(Ax.sizeAttr, size) }
-    try job.checkCancellation()
-    if let topLeft { window.set(Ax.topLeftCornerAttr, topLeft) } else { return }
-    moved?()
-    try job.checkCancellation()
-    if let size { window.set(Ax.sizeAttr, size) }
-}
-
-// Some undocumented magic
-// References: https://github.com/koekeishiya/yabai/commit/3fe4c77b001e1a4f613c26f01ea68c0f09327f3a
-//             https://github.com/rxhanson/Rectangle/pull/285
-private func disableAnimations<T>(app: AXUIElement, _ job: RunLoopJob, _ body: () throws -> T) throws -> T {
-    let wasEnabled = app.getIndividual(Ax.enhancedUserInterfaceAttr).valueOrNil == true
-    if wasEnabled {
-        app.set(Ax.enhancedUserInterfaceAttr, false)
-    }
-    defer {
-        if wasEnabled {
-            app.set(Ax.enhancedUserInterfaceAttr, true)
-        }
-    }
-    try job.checkCancellation()
-    return try body()
 }
