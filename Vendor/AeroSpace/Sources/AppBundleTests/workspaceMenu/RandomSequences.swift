@@ -94,13 +94,17 @@ struct RandomSequence {
     private let layouts: [LayoutRecipe?]
     /// How long each app takes to come to the front.
     private let delays: [Int]
+    /// How long each app takes for every single call of a frame write, so that a size and a position are apart.
+    private let callTimes: [Int]
 
-    init(seed: UInt64, length: Int = 30) {
+    init(seed: UInt64, length: Int = 30, slowCalls: Bool = true) {
         self.seed = seed
         var random = BenchRandom(seed: seed)
         hasTwoDisplays = random.number(0 ... 1) == 1
         layouts = (1 ... 4).map { _ in random.pick([nil, .followScreen, .evenSplit, .grid(stacked: nil), .centered(stacked: nil)]) }
         delays = (0 ..< 5).map { _ in random.pick([0, 10, 30, 80]) }
+        var others = BenchRandom(seed: ~seed) // Its own numbers, so that the steps are the same with and without
+        callTimes = (0 ..< 5).map { _ in slowCalls ? others.pick([0, 1, 4, 15]) : 0 }
         steps = []
         while steps.count < length {
             // Someone looking for a workspace: several keys, 40 ms apart
@@ -158,6 +162,7 @@ struct RandomSequence {
         for number in 1 ... 4 { try await bench.show("\(number)") }
         try await bench.show("1")
         for (index, delay) in delays.enumerated() { bench.app("app\(index)").comesToFrontAfter = delay }
+        for (index, time) in callTimes.enumerated() { bench.app("app\(index)").callTakes = time }
         bench.refreshesFollow = true
         return bench
     }
@@ -192,6 +197,7 @@ struct RandomSequence {
     func run() async throws -> Outcome {
         let bench = try await makeBench()
         for step in steps {
+            if BenchLog.isLive { FileHandle.standardError.write(Data("-- \(step)\n".utf8)) }
             await play(step, bench)
             if bench.hasQuit { break }
         }
@@ -271,7 +277,8 @@ struct RandomSequence {
 ///     WM_BENCH_SEED=17 swift test --scratch-path build/swiftpm-test --filter RandomSequencesTest
 ///
 /// prints its steps, its log and, for each kind of finding, the shortest sequence that still has it. WM_BENCH_SEQUENCES
-/// sets how many seeds run (from 1), WM_BENCH_LENGTH how many steps each has.
+/// sets how many seeds run, WM_BENCH_FIRST the first of them, WM_BENCH_LENGTH how many steps each has. With
+/// WM_BENCH_SLOW_CALLS=0 every frame write is done at one moment, as in the first findings (#114).
 @MainActor
 @Suite(.serializedGlobally)
 struct RandomSequencesTest {
@@ -285,8 +292,9 @@ struct RandomSequencesTest {
 
     @Test func randomSequencesEndAsTheyShould() async throws {
         let length = Self.setting("WM_BENCH_LENGTH") ?? 30
+        let slowCalls = Self.setting("WM_BENCH_SLOW_CALLS") != 0
         if let seed = Self.setting("WM_BENCH_SEED") {
-            let sequence = RandomSequence(seed: UInt64(seed), length: length)
+            let sequence = RandomSequence(seed: UInt64(seed), length: length, slowCalls: slowCalls)
             let outcome = try await sequence.run()
             print("Seed \(seed): \(sequence.steps)\n\(outcome.log)\nFindings: \(outcome.findings)")
             for kind in Set(outcome.findings.map(\.kind)) {
@@ -298,14 +306,16 @@ struct RandomSequencesTest {
         }
         let count = Self.setting("WM_BENCH_SEQUENCES") ?? Self.defaultCount
         var seeds: [BenchFinding.Kind: [UInt64]] = [:]
-        for seed in 1 ... UInt64(count) {
-            let findings = try await RandomSequence(seed: seed, length: length).run().findings
+        let first = UInt64(Self.setting("WM_BENCH_FIRST") ?? 1)
+        for seed in first ..< first + UInt64(count) {
+            if BenchLog.isLive || Self.setting("WM_BENCH_MARK") != nil { FileHandle.standardError.write(Data("running seed \(seed)\n".utf8)) }
+            let findings = try await RandomSequence(seed: seed, length: length, slowCalls: slowCalls).run().findings
             if findings.isEmpty { continue }
             print("Seed \(seed): \(findings.map(\.description).joined(separator: "; "))")
             for kind in Set(findings.map(\.kind)) { seeds[kind, default: []].append(seed) }
         }
         print("\(count) random sequences. " + seeds.map { "\($0.key.rawValue): seeds \($0.value)" }.sorted().joined(separator: "; "))
-        if count != Self.defaultCount || length != 30 { return } // The numbers are for the default run
+        if count != Self.defaultCount || length != 30 || first != 1 || !slowCalls { return } // The numbers are for the default run
         for (kind, seeds) in seeds {
             #expect(seeds.count <= Self.today[kind] ?? 0, "More than before: \(kind.rawValue), seeds \(seeds)")
         }
