@@ -808,7 +808,7 @@ Debug / 调试: "Write a status file for debugging" / "写入调试状态文件"
   - Strip: the warning mark.
   - Panel and Window: the empty state, plus setup step 1.
   - The 2 s poll reconnects and posts "Permission granted. Workspace switching is ready."
-  - Lost while tiling runs: the same states, and "macOS no longer lets WorkspaceMenu move windows. Tiling goes on once you allow it again." / "macOS 不再允许 WorkspaceMenu 移动窗口。重新授权后，平铺会继续。"
+  - Lost while tiling runs: the same states at once. If it is still missing 2 s later, "macOS no longer lets WorkspaceMenu move windows. Tiling goes on once you allow it again." / "macOS 不再允许 WorkspaceMenu 移动窗口。重新授权后，平铺会继续。"
 - Companion online:
   - No tag in the strip. Panel D shows "needs built-in tiling · Switch…".
   - The Window behaviour and Layouts pages and the mode/layout shortcut groups show a banner with their controls disabled.
