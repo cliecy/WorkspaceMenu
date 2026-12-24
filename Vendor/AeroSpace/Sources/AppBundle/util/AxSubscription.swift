@@ -14,37 +14,38 @@ final class AxSubscription {
         self.ax = ax
     }
 
-    private func subscribe(_ key: String) throws -> Bool {
+    private func subscribe(_ key: String) -> AXError {
         axThreadToken.checkEquals(axTaskLocalAppThreadToken)
-        if AXObserverAddNotification(obs, ax, key as CFString, nil) == .success {
-            notifKeys.insert(key)
-            return true
-        } else {
-            return false
-        }
+        let error = AXObserverAddNotification(obs, ax, key as CFString, nil)
+        if error == .success { notifKeys.insert(key) }
+        return error
     }
 
+    /// Empty if it can't be subscribed to
     static func bulkSubscribe(
         _ nsApp: NSRunningApplication,
         _ ax: AXUIElement,
         _ job: RunLoopJob,
         _ handlerToNotifKeyMapping: HandlerToNotifKeyMapping,
-    ) throws -> [AxSubscription] {
+    ) throws -> ResOrTimeout<[AxSubscription]> {
         var result: [AxSubscription] = []
         var visitedNotifKeys: Set<String> = []
         for unsafe (handler, notifKeys) in unsafe handlerToNotifKeyMapping {
             try job.checkCancellation()
-            guard let obs = unsafe AXObserver.new(nsApp.processIdentifier, handler) else { return [] }
+            guard let obs = unsafe AXObserver.new(nsApp.processIdentifier, handler) else { return .succ([]) }
             let subscription = AxSubscription(obs: obs, ax: ax)
             for key: String in notifKeys {
                 try job.checkCancellation()
                 assert(visitedNotifKeys.insert(key).inserted)
-                if try !subscription.subscribe(key) { return [] }
+                switch subscription.subscribe(key) {
+                    case .success: break
+                    case let error: return error.isNoAnswer ? .timeout : .succ([])
+                }
             }
             CFRunLoopAddSource(CFRunLoopGetCurrent(), AXObserverGetRunLoopSource(obs), .defaultMode)
             result.append(subscription)
         }
-        return result
+        return .succ(result)
     }
 
     deinit {

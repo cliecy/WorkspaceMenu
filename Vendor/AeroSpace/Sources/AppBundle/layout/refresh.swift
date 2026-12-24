@@ -1,59 +1,41 @@
 import AppKit
 import Common
 
+/// WorkspaceMenu: takes what the apps have said, brings the tree up to date and lays the windows out. Nil if it was cut short.
+/// Only `RefreshOwner` starts one.
 @MainActor
-private var activeRefreshTask: Task<(), any Error>? = nil
-
-@MainActor
-func scheduleCancellableCompleteRefreshSession(
+func runRefreshPass(
+    _ work: RefreshRequests.Work,
+    from source: RefreshSource,
     _ event: RefreshSessionEvent,
-    optimisticallyPreLayoutWorkspaces: Bool = false,
-) {
-    activeRefreshTask?.cancel()
-    let prev = activeRefreshTask
-    activeRefreshTask = Task.startUnstructured { @MainActor in
-        _ = await prev?.result
-        try checkCancellation(.cancellable)
-        await runHeavyCompleteRefreshSession(
-            event,
-            assumeCancellable: true,
-            optimisticallyPreLayoutWorkspaces: optimisticallyPreLayoutWorkspaces,
-        )
-    }
-}
-
-@MainActor
-func runHeavyCompleteRefreshSession(
-    _ event: RefreshSessionEvent,
-    assumeCancellable: Bool,
     layoutWorkspaces shouldLayoutWorkspaces: Bool = true,
-    optimisticallyPreLayoutWorkspaces: Bool = false,
-) async {
+) async -> RefreshRequests.Unsettled? {
     let state = signposter.beginInterval(#function, "event: \(event) axTaskLocalAppThreadToken: \(axTaskLocalAppThreadToken?.idForDebug)")
     defer { signposter.endInterval(#function, state) }
-    if !TrayMenuModel.shared.isEnabled { return }
     let res = await Result {
         try await $refreshSessionEvent.withValue(event) {
+            gcMonitors()
             let nativeFocused = try await getNativeFocusedWindow(.cancellable)
             if let nativeFocused { try await debugWindowsIfRecording(nativeFocused, .cancellable) }
             updateFocusCache(nativeFocused)
 
-            if shouldLayoutWorkspaces && optimisticallyPreLayoutWorkspaces { try await layoutWorkspaces() }
-
             await refreshModel_nonCancellable()
-            try await refresh()
-            gcMonitors()
+            let unsettled = try await RefreshOwner.shared.take(work, from: source)
+            // Garbage collect workspaces after apps, because workspaces contain apps.
+            Workspace.garbageCollectUnusedWorkspaces()
+            normalizeContainers()
 
             updateTrayText()
             SecureInputPanel.shared.refresh()
-            try await normalizeLayoutReason()
+            try await normalizeLayoutReason(of: Window.all.filter { work.answers[$0.app.pid] != nil || work.windows[$0.windowId] != nil })
             publishNativeSpaceChanges()
             if shouldLayoutWorkspaces { try await layoutWorkspaces() }
+            return unsettled
         }
     }
     switch res {
-        case .success(()): break
-        case .failure(let err as CancellationError): check(assumeCancellable, "Non cancellable refresh session was canceled: \(err) (\(type(of: err)))")
+        case .success(let unsettled): return unsettled
+        case .failure(is CancellationError): return nil
         case .failure(let err): die("Illegal error: \(err)")
     }
 }
@@ -66,7 +48,8 @@ func runLightSession<T>(
 ) async throws -> T {
     let state = signposter.beginInterval(#function, "event: \(event) axTaskLocalAppThreadToken: \(axTaskLocalAppThreadToken?.idForDebug)")
     defer { signposter.endInterval(#function, state) }
-    activeRefreshTask?.cancel() // Give priority to runSession
+    if !event.isFocusFollowsMouse { RefreshOwner.shared.commandBegan() } // Give priority to runSession
+    defer { if !event.isFocusFollowsMouse { RefreshOwner.shared.commandEnded(event) } }
     return try await $refreshSessionEvent.withValue(event) {
         let nativeFocused = try await getNativeFocusedWindow(.cancellable)
         if let nativeFocused { try await debugWindowsIfRecording(nativeFocused, .cancellable) }
@@ -104,7 +87,6 @@ func runLightSession<T>(
             let focusing = focusBefore != focusAfter && focusBefore?.inNativeSpace != true ? focusAfter : nil
             try await layoutWorkspaces(focusing: focusing, afterShowing: syncFocusToMacOs)
         }
-        if !event.isFocusFollowsMouse { scheduleCancellableCompleteRefreshSession(event) }
         return result
     }
 }
@@ -131,42 +113,17 @@ func refreshModel_nonCancellable() async {
     } else {
         Workspace.garbageCollectUnusedWorkspaces()
         Workspace.forceAssignWorkspaces()
+        keepFocusedWorkspaceVisible() // WorkspaceMenu
         await checkOnFocusChangedCallbacks_nonCancellable()
         normalizeContainers()
         noteWorkspaceMonitorShapes() // WorkspaceMenu: layouts that follow the screen
     }
 }
 
-@MainActor
-private func refresh() async throws {
-    // Garbage collect terminated apps and windows before working with all windows
-    let mapping: [MacApp: ResOrTimeout<[OpaqueWindowId: WindowLifeStatus]>] = try await MacApp
-        .refreshAllAndGetAliveWindowIds(frontmostAppBundleId: NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
-    let aliveWindowIds = mapping.values.compactMap(\.valueOrNilIfTimeout).flatMap(\.keys).toSet()
-    let timedOutApps = mapping.filter { $0.value == .timeout }.keys.toSet()
-
-    for window in MacWindow.allWindows {
-        if !aliveWindowIds.contains(window.windowId) && !timedOutApps.contains(window.macApp) {
-            window.lifeStatus = .dead
-            window.garbageCollect(skipClosedWindowsCache: false)
-        }
-    }
-    for (app, windows) in mapping {
-        for (windowId, lifeStatus) in windows.valueOrNilIfTimeout ?? [:] {
-            try await MacWindow.getOrRegister(windowId: windowId, macApp: app)?.lifeStatus = lifeStatus
-        }
-    }
-
-    // Garbage collect workspaces after apps, because workspaces contain apps.
-    Workspace.garbageCollectUnusedWorkspaces()
-}
-
 func refreshObs(_: AXObserver, _: AXUIElement, notif: CFString, _: UnsafeMutableRawPointer?) {
     let notif = notif as String
-    Task.startUnstructured { @MainActor in
-        if !TrayMenuModel.shared.isEnabled { return }
-        scheduleCancellableCompleteRefreshSession(.ax(notif))
-    }
+    let pid = axTaskLocalAppThreadToken.orDie().pid
+    Task.startUnstructured { @MainActor in RefreshOwner.shared.request(.app(pid), .ax(notif)) }
 }
 
 enum OptimalHideCorner {

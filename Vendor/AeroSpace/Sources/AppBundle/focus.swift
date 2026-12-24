@@ -37,7 +37,7 @@ private struct FrozenFocus: AeroAny, Equatable, Sendable {
     let monitorId_oneBased: Int
 
     @MainActor var live: LiveFocus { // Important: don't access focus.monitorId here. monitorId is not part of the focus. Always prefer workspace
-        let window: Window? = windowId.flatMap { Window.get(byId: $0) }
+        let window: Window? = windowId.flatMap { Window.get(byId: $0) }?.takeIf { $0.lifeStatus != .dead }
         let workspace = Workspace.get(byName: workspaceName)
 
         let workspaceFocus = workspace.toLiveFocus()
@@ -86,6 +86,40 @@ extension Window {
     }
 
     @MainActor func toLiveFocusOrNil() -> LiveFocus? { visualWorkspace.map { LiveFocus(windowOrNil: self, workspace: $0) } }
+
+    /// WorkspaceMenu: call it when the window has just been closed. The focus stays on its workspace.
+    @MainActor func handOverFocus() {
+        guard let deadWindowWorkspace = nodeWorkspace, let parent else { return }
+        let focus = globalFocus
+        if deadWindowWorkspace == focus.workspace ||
+            deadWindowWorkspace == prevFocusedWorkspace && prevFocusedWorkspaceDate.distance(to: .now) < 1
+        {
+            switch parent.cases {
+                case .tilingContainer, .floatingWindowsContainer, .macosHiddenAppsWindowsContainer, .macosFullscreenWindowsContainer:
+                    let deadWindowFocus = deadWindowWorkspace.toLiveFocus()
+                    _ = setFocus(to: deadWindowFocus)
+                    // Guard against "Apple Reminders popup" bug: https://github.com/nikitabobko/AeroSpace/issues/201
+                    if focus.windowOrNil?.app.pid != app.pid {
+                        // Force focus to fix macOS annoyance with focused apps without windows.
+                        //   https://github.com/nikitabobko/AeroSpace/issues/65
+                        deadWindowFocus.windowOrNil?.nativeFocus()
+                    }
+                case .macosPopupWindowsContainer, // Don't switch back on popup destruction
+                     .workspace, // Workspace is invalid parent for windows
+                     .monitor, // Monitor is invalid parent for windows
+                     .workspacesContainer, // WorkspacesContainer is invalid parent for windows
+                     .macosMinimizedWindowsContainer: // Don't switch back on minimized windows destruction
+                    break
+            }
+        }
+    }
+}
+
+/// WorkspaceMenu: displays came or went, or a workspace has to be on another one. The keyboard must not stay in a window that
+/// nobody can see.
+@MainActor func keepFocusedWorkspaceVisible() {
+    let workspace = globalFocus.workspace
+    if !workspace.isVisible { _ = workspace.workspaceMonitorInfo.setVisibleWorkspace(workspace) }
 }
 extension Workspace {
     @MainActor func focusWorkspace(explicit: Bool = false) -> Bool {
