@@ -14,18 +14,105 @@ struct PassBenchTest {
         try await bench.show("2"); try await bench.show("1")
         #expect(new.isInCorner)
 
+        new.benchApp.answers = .after(40)
+        bench.command("workspace 2")
+        await bench.pass(39)
+        // Neither the focus nor the old window moves before the new one is out
+        #expect(!old.isInCorner && !bench.log.has(.askFocus("new")) && bench.mac.front === old)
+        try await bench.settle()
+        #expect(bench.log.inOrder(.ask("new"), .moved("new"), .askFocus("new"), .read("old"), .hide("old"), .ended("workspace 2")))
+        #expect(!new.isInCorner && old.isInCorner && bench.mac.front === new)
+        try await bench.finish()
+    }
+
+    /// The engine's limits (`CornerArrivals`) run on the bench's clock.
+    @Test func aStuckAppHoldsTheFocusFor100MillisecondsAndTheOldWindowFor300() async throws {
+        let bench = try await PassBench()
+        let old = bench.window("old", on: "1")
+        let new = bench.window("new", on: "2")
+        try await bench.show("2"); try await bench.show("1")
+
         new.benchApp.answers = .held
         let session = bench.command("workspace 2")
-        try await bench.until("the pass ends") { session.isDone }
-        // Nothing waits for the slow app: for a moment neither window is on screen
-        #expect(bench.log.inOrder(.ask("new"), .askFocus("new"), .read("old"), .hide("old"), .ended("workspace 2")))
-        await bench.pass(100)
-        #expect(new.isInCorner && old.isInCorner)
+        await bench.pass(99)
+        #expect(!bench.log.has(.askFocus("new")))
+        await bench.pass(1)
+        #expect(bench.log.has(.askFocus("new")) && !old.isInCorner)
+        await bench.pass(199)
+        #expect(!old.isInCorner && !session.isDone)
+        await bench.pass(2)
+        #expect(old.isInCorner && session.isDone)
 
-        new.benchApp.answers = .after(40)
+        // It answers in the end, and then its window comes out
+        new.benchApp.answers = .after(0)
         try await bench.settle()
-        #expect(bench.log.inOrder(.hide("old"), .moved("new")))
-        #expect(!new.isInCorner && bench.mac.front === new)
+        #expect(!new.isInCorner)
+        try await bench.finish()
+    }
+
+    /// The limits count from when a window was first asked to come out, also when more passes ask for it.
+    @Test func aSecondPassDoesNotStartTheLimitsAgain() async throws {
+        let bench = try await PassBench()
+        let old = bench.window("old", on: "1"), front = bench.window("front", on: "1")
+        let new = bench.window("new", on: "2")
+        try await bench.show("2"); try await bench.show("1")
+        bench.click(front)
+        try await bench.onePass()
+
+        new.benchApp.answers = .held
+        bench.command("workspace 2")
+        await bench.pass(200)
+        #expect(!old.isInCorner)
+        bench.click(new)
+        bench.session("another pass") {}
+        await bench.pass(101)
+        #expect(old.isInCorner)
+        new.benchApp.answers = .after(0)
+        try await bench.settle()
+        try await bench.finish()
+    }
+
+    /// As in a real app: the size and the position are two calls. In between the window has the new size at the old place.
+    @Test func aSizeAndAPositionAreTwoSteps() async throws {
+        let bench = try await PassBench()
+        let a = bench.window("a", on: "1", at: Rect(topLeftX: 100, topLeftY: 100, width: 640, height: 480))
+        a.benchApp.callTakes = 10
+        bench.command("workspace 1")
+        try await bench.until("the size is taken") { bench.log.has(.sized("a")) }
+        #expect(bench.server.row(a).frame == CGRect(x: 100, y: 100, width: 1920, height: 1054))
+        try await bench.settle()
+        #expect(bench.log.inOrder(.sized("a"), .moved("a")))
+        #expect(bench.server.row(a).frame == CGRect(x: 0, y: 25, width: 1920, height: 1054))
+        // An app with the flag on gets the position first
+        a.movesItself(to: Point(x: 300, y: 300)); a.smallest = CGSize(width: 2000, height: 100)
+        a.benchApp.animates = true
+        bench.log.clear()
+        try await bench.onePass()
+        #expect(bench.log.inOrder(.moved("a"), .sized("a")) && a.benchApp.animates)
+        try await bench.finish()
+    }
+
+    /// `MacApp.nativeFocus` on one display: an app whose window already has the focus, or that has only one, is brought
+    /// to the front without a question to it. Otherwise the app raises the window first.
+    @Test func anAppComesToTheFrontWithoutBeingAsked() async throws {
+        let bench = try await PassBench()
+        bench.window("front", on: "1")
+        let one = bench.window("one", on: "1")
+        let a = bench.window("a", on: "1", app: "two"), b = bench.window("b", on: "1", app: "two")
+        bench.click(b); try await bench.onePass()
+        bench.click(bench.windows[0]); try await bench.onePass()
+        one.benchApp.answers = .held; a.benchApp.answers = .held
+
+        bench.session("focus one") { _ = one.focusWindow() }
+        await bench.pass(1)
+        #expect(bench.mac.front === one)
+        one.benchApp.answers = .after(0)
+        bench.session("focus a") { _ = a.focusWindow() }
+        await bench.pass(1)
+        #expect(bench.log.has(.askFocus("a")) && bench.mac.front === one)
+        a.benchApp.answers = .after(0)
+        try await bench.settle()
+        #expect(bench.mac.front === a)
         try await bench.finish()
     }
 
