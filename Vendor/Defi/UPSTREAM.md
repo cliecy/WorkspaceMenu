@@ -1,0 +1,46 @@
+# Defi in WorkspaceMenu
+
+Parts of [Defi](https://github.com/qeude/Defi) by Quentin Eude, under its [MIT license](LICENSE), taken from commit `d908b15bce01ded67b1e0f2e1e394a6055aef4de` (2026-12-24, 27 commits after v0.19.0).
+
+Nothing in WorkspaceMenu calls this code yet.
+
+## Files
+
+[files.txt](files.txt) lists every file taken, with its original git blob hash. The paths are the same as in Defi.
+
+| Part | What it is |
+|---|---|
+| `Sources/DefiModel`, `Sources/DefiCore` | The column strip's maths and the types it uses. Complete |
+| `Sources/DefiMacOS/Motion` | The overlay that draws a motion. Complete |
+| `Sources/DefiMacOS/Capture` | Window and wallpaper pictures. Complete |
+| `Sources/DefiMacOS/Borders/TabIndicatorDrawing.swift` | The tab rail that Motion can draw. We give it no tabs |
+| `Tests` | All tests of DefiModel and DefiCore, and the tests of Motion and Capture |
+
+Two files are ours and hold only pieces copied from Defi, each marked with the file it comes from:
+
+- `Sources/DefiConfig/AnimationConfig.swift`: the spring's settings, the one thing Motion reads from Defi's configuration.
+- `Sources/DefiMacOS/WorkspaceMenu/Shim.swift`: the helpers that Motion and Capture call elsewhere in Defi (SkyLight loader, window list, overlay panel, ring style), and `windowProxyMotion`, which plans where each picture starts and ends.
+
+`Sources/DefiMacOS/WorkspaceMenu/Motion*.swift` and `Tests/WorkspaceMenu` are written by us. `MotionHost` is the only door to this code: the engine sees nothing else of Defi.
+
+The Defi targets are built with Defi's own settings (Swift 6 mode, macOS 15.4), without the strict memory safety and isolation flags of the engine.
+
+## Patches
+
+Every change to a listed file is in [patches](patches), applied in order.
+
+1. `01-no-screencapturekit.patch`: `slowCaptures` never takes a picture through ScreenCaptureKit, which lights the recording indicator and can ask for permission. The windows it is asked for count as failed, so a backlog ends as before.
+2. `02-names.patch`: the overlay window's title and the log subsystem, notification and capture queue names are ours. `DefiModel` stays unmodified, so its queue is still called `com.qeude.defi.navigation`; that name shows only in crash reports.
+3. `03-tests-without-the-rest.patch`: removes the tests below, and builds the border style in two tests directly because Defi's border settings stayed behind.
+
+## Tests left out
+
+- From `RibbonProxyTests`: seven tests of Defi's per-display layout planning (`windowProxyDisplayMoves`, `windowProxyDeferredMoves`, `windowProxyTuckedTabs`, `windowProxyRibbonHistory`, `windowProxyMovedFloats`, `windowProxyDockingLean`) and of `outgrowsBubble`. We did not take those functions.
+- From `OverviewPreviewTests`: nine tests of the Overview. The capture queue, picture budget and memory pressure tests of that file stay.
+- Every other `DefiMacOSTests` file, and the tests of DefiConfig, DefiRuntime, DefiIPC, DefiCLI and DefiDaemon: they test parts we did not take.
+
+## Checks and updates
+
+`python3 scripts/check_defi.py` undoes the patches on a copy and compares every file with its original hash. `make test` runs it. With `--upstream <clone of Defi>` it also compares the hashes themselves, and every copied piece, with that clone.
+
+To take a newer Defi: check out the listed files from the new commit, apply the patches, write the new hashes (`git ls-tree -r <commit>` prints them) and commit into `files.txt`, and run the check with `--upstream`.

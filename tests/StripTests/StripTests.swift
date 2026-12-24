@@ -1,0 +1,527 @@
+import CoreGraphics
+import Foundation
+import Testing
+@testable import Strip
+
+// Windows are numbers. `strip(1, 2, 3)` has them side by side at half the screen each, the first one focused.
+private func strip(_ windows: UInt64..., focused: UInt64? = nil, portrait: Bool = false) -> ColumnStrip {
+    ColumnStrip(order: windows, focused: focused, portrait: portrait)
+}
+
+extension ColumnStrip {
+    var stacks: [[UInt64]] { columns.map(\.windows) }
+    var shares: [Double] { columns.map(\.width) }
+}
+
+/// `#expect` for conditions that edit the strip, which the macro cannot take apart.
+private func check(_ condition: Bool, at location: SourceLocation = #_sourceLocation) {
+    #expect(condition, sourceLocation: location)
+}
+
+private func close(_ a: Double, _ b: Double) -> Bool { abs(a - b) < 1e-9 }
+private func close(_ a: [Double], _ b: [Double]) -> Bool { a.count == b.count && zip(a, b).allSatisfy { close($0, $1) } }
+
+private let laptop = CGRect(x: 0, y: 0, width: 1440, height: 900)
+
+/// A screen with a menu bar of 25 points, outer gaps of 8 and inner gaps of 10.
+func screen(_ frame: CGRect = laptop, others: [CGRect] = [], dock: CGFloat = 0) -> StripScreen {
+    let visible = CGRect(x: frame.minX + dock, y: frame.minY + 25, width: frame.width - dock, height: frame.height - 25)
+    return StripScreen(frame: frame, visible: visible, area: visible.insetBy(dx: 8, dy: 8), others: others, columnGap: 10, stackGap: 10)
+}
+
+@Suite struct WindowsComingAndGoing {
+    @Test func aNewWindowIsAColumnRightOfTheFocusedOneAndNoOtherChangesSize() {
+        var s = strip(1, 2, 3, focused: 2)
+        s.resize(by: 0.1)
+        check(s.add(4, portrait: false))
+        check(s.stacks == [[1], [2], [4], [3]])
+        check(close(s.shares, [0.5, 0.6, 0.5, 0.5]))
+        check(s.focusedWindow == 4)
+    }
+
+    @Test func aNewWindowBesideAStackDoesNotJoinIt() {
+        var s = strip(1, 2, 3, focused: 2)
+        s.join(.left)
+        s.add(4, portrait: false)
+        check(s.stacks == [[1, 2], [4], [3]])
+    }
+
+    @Test func aWindowCanComeWithoutTakingFocusOrMovingTheView() {
+        var s = strip(1, 2, 3, focused: 2)
+        let offset = s.offset
+        s.add(4, portrait: false, focus: false)
+        check(s.stacks == [[1], [2], [4], [3]])
+        check(s.focusedWindow == 2 && s.offset == offset)
+    }
+
+    @Test func aWindowIsNeverAddedTwice() {
+        var s = strip(1, 2)
+        let before = s
+        check(!s.add(2, portrait: false))
+        check(s == before)
+    }
+
+    @Test func newColumnsAreHalfWideOnLandscapeAndFullOnPortrait() {
+        var landscape = ColumnStrip(), portrait = ColumnStrip(), brought = ColumnStrip()
+        landscape.add(1, portrait: false)
+        portrait.add(1, portrait: true)
+        brought.add(1, width: 0.7, portrait: false)
+        check(landscape.shares == [0.5] && portrait.shares == [1] && brought.shares == [0.7])
+        check(strip(1, 2, portrait: true).shares == [1, 1])
+    }
+
+    @Test func removingTheFocusedColumnFocusesTheOneThatTakesItsPlace() {
+        var s = strip(1, 2, 3, focused: 2)
+        check(s.remove(2))
+        check(s.focusedWindow == 3)
+        s.remove(3)
+        check(s.focusedWindow == 1)
+        s.remove(1)
+        check(s == ColumnStrip() && s.focusedWindow == nil && s.focusedColumn == nil && s.order.isEmpty)
+        check(!s.remove(1))
+    }
+
+    @Test func removingCanNameTheNextFocus() {
+        var s = strip(1, 2, 3, 4, focused: 4)
+        s.remove(4, focusing: 1)
+        check(s.focusedWindow == 1 && s.offset == 0)
+    }
+
+    @Test func removingAColumnLeftOfTheFocusedOneLeavesThePictureAlone() {
+        var s = strip(1, 2, 3, 4, 5, focused: 4)
+        check(close(s.offset, 1))
+        s.remove(1)
+        check(close(s.offset, 0.5)) // Everything moved left by half a screen, and so did the view
+        check(s.focusedWindow == 4)
+    }
+
+    @Test func removingFromAStackKeepsTheColumn() {
+        var s = strip(1, 2, 3, focused: 2)
+        s.join(.left)
+        s.remove(2)
+        check(s.stacks == [[1], [3]] && s.focusedWindow == 1)
+    }
+
+    @Test func syncDropsWhatIsGoneAndAddsWhatIsNewInOrder() {
+        var s = strip(1, 2, 3, focused: 2)
+        s.useNextWidth()
+        check(s.sync(windows: [1, 2, 7, 8, 7], focused: 8, portrait: false))
+        check(s.stacks == [[1], [2], [7], [8]])
+        check(close(s.shares, [0.5, 2.0 / 3, 0.5, 0.5]))
+        check(s.focusedWindow == 8)
+        let settled = s
+        check(!s.sync(windows: [8, 7, 2, 1], focused: 8, portrait: false)) // The strip's order wins
+        check(s == settled)
+        s.sync(windows: [], focused: nil, portrait: false)
+        check(s.isEmpty)
+    }
+
+    @Test func syncWithAWindowThatIsNotInTheStripKeepsTheFocus() {
+        var s = strip(1, 2, focused: 2)
+        check(!s.sync(windows: [1, 2], focused: 99, portrait: false)) // A floating window has focus
+        check(s.focusedWindow == 2)
+    }
+
+    @Test func renumberKeepsEverythingButTheIds() {
+        var s = strip(1, 2, 3, focused: 2)
+        s.join(.left)
+        s.resizeHeight(by: 0.2)
+        s.center()
+        var renamed = s
+        renamed.renumber { $0 == 1 ? 2 : $0 == 2 ? 1 : $0 } // Swapped ids do not get mixed up
+        check(renamed.stacks == [[2, 1], [3]] && renamed.focusedWindow == 1 && renamed.offset == s.offset)
+        renamed.renumber { $0 == 1 ? 2 : $0 == 2 ? 1 : $0 }
+        check(renamed == s)
+        renamed.renumber { $0 == 3 ? nil : 5 } // One gone, two that claim the same id
+        check(renamed.order == [5])
+    }
+
+    @Test func renumberDoesNotConfuseAWindowThatLeftWithItsIdsNewOwner() {
+        var s = strip(1, 2, 3, focused: 1)
+        s.center()
+        s.renumber { $0 == 1 ? nil : $0 == 3 ? 1 : $0 }
+        check(s.order == [2, 1])
+        s.focus(1)
+        check(close(s.offset, 0)) // Shown, but not centred like the 1 that left
+    }
+}
+
+@Suite struct FocusAndView {
+    @Test func focusStopsAtTheEnds() {
+        var s = strip(1, 2, 3)
+        check(!s.focus(.left))
+        check(s.focus(.right) && s.focus(.right) && !s.focus(.right))
+        check(s.focusedWindow == 3)
+        check(s.focusFirstColumn() && s.focusedWindow == 1 && !s.focusFirstColumn())
+        check(s.focusLastColumn() && s.focusedWindow == 3 && !s.focusLastColumn())
+        check(!s.focus(99) && s.focus(2) && !s.focus(2))
+    }
+
+    @Test func aStackRemembersItsWindow() {
+        var s = strip(1, 2, 3, focused: 2)
+        s.join(.left)
+        check(s.focus(.up) && !s.focus(.up) && s.focusedWindow == 1)
+        s.focus(.right)
+        check(!s.focus(.up) && !s.focus(.down))
+        s.focus(.left)
+        check(s.focusedWindow == 1)
+        check(s.focus(.down) && !s.focus(.down) && s.focusedWindow == 2)
+    }
+
+    @Test func theViewMovesOnlyAsFarAsNeeded() {
+        var s = strip(1, 2, 3, 4)
+        check(s.offset == 0)
+        s.focus(.right)
+        check(s.offset == 0) // Two halves fit
+        s.focus(.right)
+        check(close(s.offset, 0.5)) // Just until the third is in
+        s.focus(.left)
+        check(close(s.offset, 0.5)) // The second is still in view
+        s.focus(.left)
+        check(close(s.offset, 0))
+    }
+
+    @Test func aSingleColumnSitsInTheMiddle() {
+        var s = strip(1)
+        check(close(s.offset, -0.25))
+        s.resize(by: 0.2)
+        check(close(s.offset, -0.15))
+        s.add(2, portrait: false)
+        check(close(s.offset, 0.2))
+        s.remove(1)
+        check(close(s.offset, -0.25))
+        // Also when the view was held by a centred column before
+        s = strip(1, 2, 3, focused: 2)
+        s.center()
+        s.focus(.left)
+        s.sync(windows: [1], focused: 1, portrait: false)
+        check(close(s.offset, -0.25))
+    }
+
+    @Test func centredColumnStaysInTheMiddleAndTheViewHoldsAfterwards() {
+        var s = ColumnStrip(order: [1, 2, 3, 4], focused: 2, portrait: false)
+        for window in 1 ... 4 { s.focus(UInt64(window)); s.useNextWidth(); s.useNextWidth(); s.useNextWidth() } // A third each
+        s.focus(3)
+        check(s.center())
+        check(close(s.offset, 2.0 / 3 + 1.0 / 6 - 0.5))
+        check(!s.center())
+        s.resize(by: 0.1)
+        check(close(s.offset, 2.0 / 3 + (1.0 / 3 + 0.1) / 2 - 0.5)) // Still centred
+        s.resize(by: -0.1)
+        let held = s.offset
+        s.focus(.left)
+        check(close(s.offset, held)) // The neighbour is in view, so nothing moves
+        s.focus(.left)
+        check(close(s.offset, 0))
+    }
+
+    @Test func theFirstColumnCanBeCentred() {
+        var s = strip(1, 2, 3)
+        s.center()
+        check(close(s.offset, -0.25))
+    }
+}
+
+@Suite struct Moving {
+    @Test func columnsSwapWithTheirNeighbour() {
+        var s = strip(1, 2, 3)
+        check(!s.moveColumn(.left))
+        check(s.moveColumn(.right) && s.order == [2, 1, 3] && s.focusedWindow == 1)
+        check(!s.moveColumn(.up) && !s.moveColumn(.down))
+        s.focus(3)
+        check(!s.moveColumn(.right))
+    }
+
+    @Test func aStackMovesWhole() {
+        var s = strip(1, 2, 3, focused: 2)
+        s.join(.left)
+        s.moveColumn(.right)
+        check(s.stacks == [[3], [1, 2]] && s.focusedWindow == 2)
+    }
+
+    @Test func windowsMoveWithinAStack() {
+        var s = strip(1, 2, 3, focused: 2)
+        check(!s.moveInStack(.up)) // Alone
+        s.join(.left)
+        check(s.moveInStack(.up) && s.stacks == [[2, 1], [3]] && s.focusedWindow == 2)
+        check(!s.moveInStack(.up) && !s.moveInStack(.left))
+        check(s.moveInStack(.down) && !s.moveInStack(.down))
+    }
+
+    @Test func joiningPutsTheWindowAtTheBottomOfTheNeighbour() {
+        var s = strip(1, 2, 3, focused: 2)
+        s.focus(1); s.useNextWidth()
+        s.focus(2)
+        check(!s.join(.up))
+        check(s.join(.left) && s.stacks == [[1, 2], [3]] && s.focusedWindow == 2)
+        check(close(s.shares, [2.0 / 3, 0.5])) // The neighbour keeps its width
+        check(!s.join(.left))
+        check(s.join(.right) && s.stacks == [[1], [3, 2]]) // Only the window goes, not the stack
+        check(!s.join(.right))
+    }
+
+    @Test func takingOutMakesAColumnAsWideAsTheStack() {
+        var s = strip(1, 2, 3, focused: 2)
+        check(!s.takeOut(.left)) // Not in a stack
+        s.join(.left)
+        s.useNextWidth()
+        var left = s
+        check(left.takeOut(.left) && left.stacks == [[2], [1], [3]] && left.focusedWindow == 2)
+        check(close(left.shares, [2.0 / 3, 2.0 / 3, 0.5]))
+        check(s.takeOut(.right) && s.stacks == [[1], [2], [3]])
+    }
+
+    @Test func moveDoesWhatTheShortcutsPromise() {
+        var s = strip(1, 2, 3, focused: 2)
+        check(s.move(.right) && s.order == [1, 3, 2]) // Alone: swaps places
+        check(!s.move(.right) && !s.move(.up))
+        s.join(.left)
+        check(s.move(.up) && s.stacks == [[1], [2, 3]])
+        check(s.move(.right) && s.stacks == [[1], [3], [2]]) // Stacked: leaves into its own column
+    }
+
+    @Test func flattenGivesEveryWindowAColumnAndKeepsTheFocusedOneInPlace() {
+        var s = strip(1, 2, 3, 4, 5, focused: 2)
+        s.join(.left)
+        s.focus(4)
+        s.join(.left)
+        s.focus(5)
+        check(s.stacks == [[1, 2], [3, 4], [5]] && close(s.offset, 0.5))
+        check(s.flatten())
+        check(s.stacks == [[1], [2], [3], [4], [5]] && s.focusedWindow == 5)
+        check(close(s.offset, 1.5)) // It was at the right edge and still is
+        check(s.shares == [0.5, 0.5, 0.5, 0.5, 0.5])
+        check(!s.flatten())
+    }
+
+    @Test func everyCommandLeavesAnEmptyStripAlone() {
+        var s = ColumnStrip()
+        check(!s.center() && !s.flatten() && !s.useNextWidth() && !s.resize(by: 0.1) && !s.resizeHeight(by: 0.1))
+        check(!s.toggleFullWidth(portrait: false) && !s.focusFirstColumn() && !s.focusLastColumn())
+        for direction in StripDirection.allCases {
+            check(!s.focus(direction) && !s.move(direction) && !s.join(direction) && !s.takeOut(direction))
+        }
+        check(s == ColumnStrip() && s.placements(on: screen()).isEmpty)
+    }
+}
+
+@Suite struct Sizes {
+    @Test func nextWidthGoesRound() {
+        var s = strip(1, 2)
+        var seen: [Double] = []
+        for _ in 0 ..< 5 { s.useNextWidth(); seen.append(s.shares[0]) }
+        check(seen == [2.0 / 3, 1, 1.0 / 3, 0.5, 2.0 / 3])
+        check(s.shares[1] == 0.5)
+    }
+
+    @Test func nextWidthFromAWidthOfOnesOwnIsTheNextWiderOne() {
+        var s = strip(1, 2)
+        s.resize(by: 0.05)
+        s.useNextWidth()
+        check(s.shares[0] == 2.0 / 3)
+        s = strip(1, 2)
+        s.resize(by: 0.1); s.resize(by: -0.1); s.useNextWidth() // Rounding is no width of one's own
+        check(s.shares[0] == 2.0 / 3)
+    }
+
+    @Test func resizingChangesOnlyThisColumnAndStopsAtTheLimits() {
+        var s = strip(1, 2, 3, focused: 2)
+        check(s.resize(by: 0.2) && close(s.shares, [0.5, 0.7, 0.5]))
+        check(s.resize(by: 5) && s.shares == [0.5, 1, 0.5] && !s.resize(by: 0.1))
+        check(s.resize(by: -5) && s.shares == [0.5, ColumnStrip.minimumWidth, 0.5] && !s.resize(by: -0.1))
+        check(!s.resize(by: .nan) && !s.resize(by: .infinity))
+    }
+
+    @Test func fullWidthAndBack() {
+        var s = strip(1, 2)
+        s.resize(by: 0.13)
+        let before = s
+        check(s.toggleFullWidth(portrait: false) && s.shares == [1, 0.5] && s.columns[0].isExpanded)
+        check(s.toggleFullWidth(portrait: false) && s == before)
+        // The next width after full is the narrowest, and there is nothing to go back to
+        s.toggleFullWidth(portrait: false)
+        s.useNextWidth()
+        check(s.shares[0] == 1.0 / 3 && !s.columns[0].isExpanded)
+    }
+
+    @Test func aColumnThatWasAlwaysFullGoesToTheWidthOfANewOne() {
+        var s = strip(1, portrait: true)
+        check(!s.toggleFullWidth(portrait: true) && s.shares == [1])
+        check(s.toggleFullWidth(portrait: false) && s.shares == [0.5])
+    }
+
+    @Test func heightsStayWithinTheStack() {
+        var s = strip(1, 2, 3, focused: 2)
+        check(!s.resizeHeight(by: 0.1)) // Alone
+        s.join(.left)
+        check(s.resizeHeight(by: 0.25))
+        let heights = s.placements(on: screen()).map(\.frame.height)
+        check(close(heights[0], 859 * 0.25 - 5) && close(heights[1], 859 * 0.75 - 5) && heights[2] == 859)
+        s.resizeHeight(by: 9)
+        check(s.placements(on: screen()).allSatisfy { $0.frame.height > 0 })
+        s.takeOut(.right)
+        check(s.placements(on: screen()).allSatisfy { $0.frame.height == 859 })
+    }
+}
+
+@Suite struct OrderAndSaving {
+    private var used: ColumnStrip {
+        var s = strip(1, 2, 3, 4, 5, focused: 2)
+        s.join(.left)
+        s.resizeHeight(by: 0.1)
+        s.toggleFullWidth(portrait: false)
+        s.focus(4)
+        s.join(.right)
+        s.resize(by: 0.07)
+        s.center()
+        return s
+    }
+
+    @Test func aPlainOrderBecomesColumnsAndComesBack() {
+        let s = ColumnStrip(order: [3, 1, 2, 1], focused: 1, portrait: false)
+        check(s.stacks == [[3], [1], [2]] && s.order == [3, 1, 2] && s.focusedWindow == 1)
+        check(ColumnStrip(order: [], portrait: false) == ColumnStrip())
+        check(ColumnStrip(order: [4, 5], focused: 9, portrait: false).focusedWindow == 4)
+    }
+
+    @Test func turningScrollingOffAndOnLosesNothing() {
+        check(used.stacks == [[1, 2], [3], [5, 4]])
+        check(ColumnStrip(order: used.order, portrait: false, resuming: used) == used)
+        check(ColumnStrip(order: used.order, focused: used.focusedWindow, portrait: true, resuming: used) == used)
+    }
+
+    @Test func whatChangedMeanwhileOnlyChangesItself() {
+        // 6 is new, 3 is gone, 5 and 4 swapped, and 6 now stands between 1 and 2.
+        let s = ColumnStrip(order: [1, 6, 2, 4, 5], focused: 5, portrait: false, resuming: used)
+        check(s.stacks == [[1], [6], [2], [4, 5]] && s.focusedWindow == 5)
+        check(close(s.shares, [1, 0.5, 1, 0.57]))
+    }
+
+    @Test func savedStripsReadBackTheSame() throws {
+        var held = used
+        held.focus(3)
+        for s in [used, held, ColumnStrip(), strip(1), strip(1, 2, 3, focused: 3)] {
+            #expect(try JSONDecoder().decode(ColumnStrip.self, from: JSONEncoder().encode(s)) == s)
+        }
+    }
+
+    @Test func theFileFormat() throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        var s = strip(1, 2, 3, focused: 2)
+        s.join(.left)
+        s.toggleFullWidth(portrait: false)
+        #expect(String(decoding: try encoder.encode(s), as: UTF8.self) == """
+        {"columns":[{"focused":1,"width":1,"widthBefore":0.5,"windows":[1,2]},{"focused":0,"width":0.5,"windows":[3]}],\
+        "focusedColumn":0,"offset":0}
+        """)
+    }
+
+    private static let odd: [(String, [[UInt64]], [Double], UInt64)] = [
+        // An older file with less, a later one with more
+        (#"{"columns":[{"windows":[1]},{"windows":[2,3]}]}"#, [[1], [2, 3]], [0.5, 0.5], 1),
+        (#"{"columns":[{"windows":[1],"width":0.4,"tint":"red"}],"offset":0,"pins":{"left":1}}"#, [[1]], [0.4], 1),
+        // Broken values, each on its own
+        (#"{"columns":[{"windows":[1],"width":"wide"},7,{"width":1},{"windows":[]},{"windows":[2,"x",1]}],"focusedColumn":4}"#, [[1], [2]], [0.5, 0.5], 2),
+        (#"{"columns":[{"windows":[1],"width":-3},{"windows":[2],"width":90,"widthBefore":-1}],"focusedColumn":-7,"offset":1e300,"view":"sideways"}"#, [[1], [2]], [0.5, 1], 1),
+        (#"{"columns":[{"windows":[1,2],"focused":9,"heights":[-1,0]}],"offset":"left"}"#, [[1, 2]], [0.5], 1),
+    ]
+
+    @Test(arguments: odd)
+    func brokenOrOtherVersionsKeepWhatCanBeRead(json: String, stacks: [[UInt64]], widths: [Double], focused: UInt64) throws {
+        let s = try JSONDecoder().decode(ColumnStrip.self, from: Data(json.utf8))
+        check(s.stacks == stacks && s.shares == widths && s.focusedWindow == focused)
+        check(problem(s, windows: Set(stacks.joined()), on: screen()) == nil)
+    }
+
+    @Test(arguments: ["{}", "[]", "7", "null", #""strip""#, #"{"columns":null}"#, #"{"columns":{"windows":[1]}}"#])
+    func garbageIsAnEmptyStrip(json: String) throws {
+        // As a field of the settings it must not take them down with it.
+        struct Settings: Decodable { let scrolling: ColumnStrip }
+        #expect(try JSONDecoder().decode(ColumnStrip.self, from: Data(json.utf8)) == ColumnStrip())
+        #expect(try JSONDecoder().decode(Settings.self, from: Data(#"{"scrolling":\#(json)}"#.utf8)).scrolling == ColumnStrip())
+    }
+}
+
+@Suite struct Frames {
+    @Test func gapsAreThoseOfTheOtherLayouts() {
+        // As the engine's layoutTiles: each window gets its share of the area and gives up half a gap to a neighbour.
+        var s = strip(1, 2, 3, focused: 2)
+        s.focus(3)
+        s.join(.left)
+        let frames = s.placements(on: screen())
+        check(frames.map(\.window) == [1, 2, 3])
+        check(frames.map(\.frame) == [
+            CGRect(x: 8, y: 33, width: 707, height: 859),
+            CGRect(x: 725, y: 33, width: 707, height: 424.5),
+            CGRect(x: 725, y: 467.5, width: 707, height: 424.5),
+        ])
+        check(frames.allSatisfy { !$0.isParked && $0.frame == $0.stripFrame })
+    }
+
+    @Test func aFullColumnFillsTheAreaAndASingleOneIsCentred() {
+        check(strip(1, portrait: true).placements(on: screen())[0].frame == screen().area)
+        let frame = strip(1).placements(on: screen())[0].frame
+        check(frame.midX == 720 && frame.width == 707)
+    }
+
+    @Test func aColumnHangsOverAFreeEdgeAndIsParkedAtASharedOne() {
+        var s = strip(1, 2, 3)
+        s.focus(1); s.useNextWidth() // Two thirds, then two halves
+        let free = s.placements(on: screen())
+        check(!free[1].isParked && free[1].frame.minX < 1440 && free[1].frame.maxX > 1440)
+        check(free[2].isParked)
+        let right = CGRect(x: 1440, y: 0, width: 1920, height: 1080)
+        let shared = s.placements(on: screen(others: [right]))
+        check(!shared[0].isParked && shared[1].isParked && shared[2].isParked)
+        check(shared[1].stripFrame == free[1].frame && shared[1].frame.size == free[1].frame.size)
+        check(shared.allSatisfy { !$0.frame.intersects(right) })
+        // The other edge is still free
+        s.focus(2)
+        let left = s.placements(on: screen(others: [right]))
+        check(!left[0].isParked && left[0].frame.minX < 0 && !left[1].isParked)
+        check(s.placements(on: screen(others: [CGRect(x: -900, y: 0, width: 900, height: 900)]))[0].isParked)
+    }
+
+    @Test func whichEdgesAreShared() {
+        func shared(_ others: CGRect...) -> [Bool] {
+            let s = screen(others: others)
+            return [s.sharesLeftEdge, s.sharesRightEdge]
+        }
+        check(shared() == [false, false])
+        check(shared(CGRect(x: 1440, y: 0, width: 800, height: 900)) == [false, true])
+        check(shared(CGRect(x: 1440, y: 850, width: 800, height: 900)) == [false, true]) // The last 50 rows
+        check(shared(CGRect(x: 1440, y: -1500, width: 800, height: 1501)) == [false, true]) // One row
+        check(shared(CGRect(x: -800, y: 300, width: 800, height: 200)) == [true, false]) // In the middle
+        check(shared(CGRect(x: 1600, y: 0, width: 800, height: 900)) == [false, true]) // Within reach
+        check(shared(CGRect(x: 1440, y: 900, width: 800, height: 900)) == [false, false]) // Corner
+        check(shared(CGRect(x: -500, y: -1000, width: 3000, height: 1000)) == [false, false]) // Above and wider
+        check(shared(CGRect(x: -500, y: 900, width: 3000, height: 1000)) == [false, false]) // Below and wider
+    }
+
+    @Test func aColumnUnderASideDockCountsAsHidden() {
+        var s = strip(1, 2, 3, focused: 3)
+        s.useNextWidth()
+        // 2 starts left of the visible part and still shows; 1 is only behind the Dock or further out.
+        let placements = s.placements(on: screen(dock: 80))
+        check(placements.map(\.isParked) == [true, false, false])
+        check(placements[0].frame.minX == 1439) // Not on the Dock's side, where macOS would pull it out
+    }
+
+    @Test func pointsBecomeShares() {
+        let on = screen()
+        var s = strip(1, 2)
+        s.resize(by: on.share(ofPoints: 50))
+        check(close(s.placements(on: on)[0].frame.width, 757))
+        check(on.heightShare(ofPoints: 859) == 1)
+    }
+
+    @Test func placingDoesNotDependOnTheDisplayTheStripWasEditedFor() {
+        // The same strip on another display is complete at once: nothing to settle after a display change.
+        var s = strip(1, 2, 3, 4, focused: 3)
+        s.useNextWidth()
+        for frame in [laptop, CGRect(x: 0, y: 0, width: 1080, height: 1920), CGRect(x: -3440, y: 200, width: 3440, height: 1440)] {
+            check(problem(s, windows: [1, 2, 3, 4], on: screen(frame)) == nil)
+        }
+    }
+}

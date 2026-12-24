@@ -1,0 +1,23 @@
+Never take a picture through ScreenCaptureKit: it lights the recording indicator and can ask for permission.
+A window or wallpaper that the direct capture cannot take stays without a picture; without a wallpaper,
+nothing moves on that display and the windows switch at once.
+
+diff --git a/Sources/DefiMacOS/Capture/WindowCapture.swift b/Sources/DefiMacOS/Capture/WindowCapture.swift
+index aa53e5c..26e1965 100644
+--- a/Sources/DefiMacOS/Capture/WindowCapture.swift
++++ b/Sources/DefiMacOS/Capture/WindowCapture.swift
+@@ -1158,6 +1158,14 @@ final package class WindowCaptureCache {
+   /// Returns the number of windows attempted, captured or failed.
+   @discardableResult
+   private func slowCaptures(displays: [RibbonProxyScreen], requests: [RibbonProxyRefresh]) async -> Int {
++    // WorkspaceMenu: never through ScreenCaptureKit. Counted as failed, so a backlog ends.
++    guard windowCaptureUsesScreenCaptureKit else {
++      for request in requests {
++        overviewRefreshes.remove(request.id)
++        fallbackFailures[request.id] = request.frame
++      }
++      return requests.count
++    }
+     let store = WindowCaptureStore.shared, ribbon = RibbonProxyStore.shared
+     var content: SCShareableContent?
+     if !displays.isEmpty || !requests.isEmpty {
