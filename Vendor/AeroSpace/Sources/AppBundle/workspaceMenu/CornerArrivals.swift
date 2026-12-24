@@ -30,16 +30,12 @@ final class CornerArrivals {
     private var arrivals: [OpaqueWindowId: Arrival] = [:]
     private var waiters: [Int: CheckedContinuation<Void, Never>] = [:]
     private var lastId = 0
-    private var focusWaits = 0
-
-    /// A session has decided on a focus that macOS doesn't know yet. What macOS says until then is out of date.
-    var isHoldingFocus: Bool { focusWaits > 0 }
 
     /// The window stops counting as hidden. Its frame follows.
     func leave(_ window: Window, position: Point) {
         lastId += 1
         arrivals[window.windowId] = Arrival(window: window, generation: lastId, position: position,
-                                            deadline: .now + limit, focusDeadline: .now + focusLimit)
+                                            deadline: EngineTime.current.now() + limit, focusDeadline: EngineTime.current.now() + focusLimit)
     }
 
     /// A frame with a position is about to be sent. Call the result on any thread once the app has taken it. A frame
@@ -96,9 +92,7 @@ final class CornerArrivals {
     /// Never throws: a session that has decided on a focus also sends it.
     func waitToFocus(_ window: Window) async {
         guard let arrival = arrivals[window.windowId] else { return }
-        focusWaits += 1
-        defer { focusWaits -= 1 }
-        while !Task.isCancelled, .now < arrival.focusDeadline, window.nodeWorkspace?.isVisible == true,
+        while !Task.isCancelled, EngineTime.current.now() < arrival.focusDeadline, window.nodeWorkspace?.isVisible == true,
               let current = arrivals[window.windowId], current.generation == arrival.generation, current.isMoving
         {
             await waitForChange(until: arrival.focusDeadline)
@@ -109,7 +103,7 @@ final class CornerArrivals {
     var waiterCount: Int { waiters.count }
 
     private var latestDeadline: ContinuousClock.Instant? {
-        let now = ContinuousClock.now
+        let now = EngineTime.current.now()
         return arrivals.values
             .filter { $0.isMoving && $0.deadline > now && $0.window.nodeWorkspace?.isVisible == true }
             .map(\.deadline)
@@ -120,7 +114,7 @@ final class CornerArrivals {
         lastId += 1
         let id = lastId
         let timer = Task.startUnstructured { @MainActor in
-            try? await Task.sleep(until: deadline, clock: .continuous)
+            await EngineTime.current.sleep(deadline)
             self.waiters.removeValue(forKey: id)?.resume()
         }
         await withTaskCancellationHandler {

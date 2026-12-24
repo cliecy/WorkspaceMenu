@@ -13,8 +13,6 @@ final class MacApp: AbstractApp {
     private let appAxSubscriptions: ThreadGuardedValue<[AxSubscription]> // keep subscriptions in memory
     private let windows: ThreadGuardedValue<[UInt32: AxWindow]> = .init([:])
     private let frameWriter: ThreadGuardedValue<FrameWriter> = .init(FrameWriter()) // WorkspaceMenu
-    private var windowsCount = 0
-    var lastFocusedNativeWindowOpaqueId: OpaqueWindowId? = nil
     private var thread: Thread?
     private var setFrameJobs: [OpaqueWindowId: FrameJob] = [:]
     private var windowIdMapping = BiDictionary<OpaqueWindowId, UInt32>()
@@ -142,33 +140,47 @@ final class MacApp: AbstractApp {
         return try await MacWindow.getOrRegister(windowId: getOrRegisterOpaqueWindowId(nativeWindowId), macApp: self)
     }
 
+    /// WorkspaceMenu: takes back what an app's thread hasn't got to. Checked again right before the app is activated.
+    @MainActor static func withdrawFocus() { focusJob?.cancel() }
+
     @MainActor func nativeFocus(_ windowId: OpaqueWindowId, forceRaise: Bool = false) {
         if serverArgs.isReadOnly { return }
         MacApp.focusJob?.cancel()
         // Performance optimization. If possible avoid doing AX requests
         // (important for apps which are slow at responding even such basic AX requests. E.g. Godot)
         // Beware of the macOS bug: https://github.com/nikitabobko/AeroSpace/issues/101
+        // WorkspaceMenu: only for an app with one window. Which of several has the focus isn't known for sure, and
+        // activating an app that is already in front would leave the keyboard where it is.
         if !forceRaise && (!NSScreen.screensHaveSeparateSpaces || globalUnsortedMonitorInfos.count == 1) &&
-            (lastFocusedNativeWindowOpaqueId == windowId || windowsCount == 1)
+            MacWindow.allWindows.count(where: { $0.macApp === self }) == 1
         {
-            if #available(macOS 14, *) {
-                nsApp.activate()
-            } else {
-                // Deprecated since #macos14
-                nsApp.activate(options: .activateIgnoringOtherApps)
-            }
+            nsApp.comeToFront()
         } else {
-            MacApp.focusJob = withWindowAsync(windowId, .cancellable) { [nsApp] window, job in
+            let job = withWindowAsync(windowId, .cancellable) { [nsApp] window, job in
                 // Raise firstly to make sure that by the time we activate the app, the window would be already on top
                 window.set(Ax.isMainAttr, true)
                 AXUIElementPerformAction(window, kAXRaiseAction as CFString)
-                if #available(macOS 14, *) {
-                    nsApp.activate()
-                } else {
-                    // Deprecated since #macos14
-                    nsApp.activate(options: .activateIgnoringOtherApps)
-                }
+                try job.checkCancellation() // WorkspaceMenu: a newer request can come while the app raises its window
+                nsApp.comeToFront()
             }
+            MacApp.focusJob = job
+            // WorkspaceMenu: an app that doesn't answer still comes to the front. The window follows
+            Task.startUnstructured { @MainActor [nsApp] in
+                try await Task.sleep(for: MacApp.raiseLimit)
+                if !job.isCancelled, !job.isFinished { nsApp.comeToFront() }
+            }
+        }
+    }
+
+    static let raiseLimit: Duration = .milliseconds(100) // WorkspaceMenu
+
+    /// WorkspaceMenu: the window is gone or minimized.
+    func hasEnded(_ windowId: OpaqueWindowId, _ cm: CancellationMode) async throws -> Bool {
+        guard let nativeWindowId = nativeWindowId(of: windowId), let thread else { return true }
+        return try await thread.runInLoop(cm) { [windows] _ in
+            guard let window = windows.threadGuarded[nativeWindowId]?.ax else { return true }
+            if case .fail = window.containingNativeWindowId() { return true }
+            return window.getIndividual(Ax.minimizedAttr).valueOrNil == true
         }
     }
 
@@ -396,7 +408,6 @@ final class MacApp: AbstractApp {
             }
         guard case .succ((var aliveOrInvisible, let fingerprints)) = refreshed else { return .timeout }
         bgTabsScheduledForPrune = []
-        windowsCount = aliveOrInvisible.count
 
         nonidempotentNativeTabSwapHeuristic(&aliveOrInvisible, fingerprints)
 
@@ -554,4 +565,16 @@ func getAxRect(window: AXUIElement) -> Rect? {
     let (topLeftCorner, size) = window.getMultiple(Ax.topLeftCornerAttr, Ax.sizeAttr)
     guard let topLeftCorner = topLeftCorner.valueOrNil, let size = size.valueOrNil else { return nil }
     return Rect(topLeftX: topLeftCorner.x, topLeftY: topLeftCorner.y, width: size.width, height: size.height)
+}
+
+extension NSRunningApplication {
+    /// WorkspaceMenu
+    func comeToFront() {
+        if #available(macOS 14, *) {
+            activate()
+        } else {
+            // Deprecated since #macos14
+            activate(options: .activateIgnoringOtherApps)
+        }
+    }
 }

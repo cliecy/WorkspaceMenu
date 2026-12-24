@@ -90,20 +90,12 @@ final class MacWindow: Window {
         if !skipClosedWindowsCache { cacheClosedWindowIfNeeded() }
         let parent = unbindFromParent().parent
         let deadWindowWorkspace = parent.nodeWorkspace
-        let focus = globalFocus
-        if let deadWindowWorkspace, deadWindowWorkspace == focus.workspace ||
-            deadWindowWorkspace == prevFocusedWorkspace && prevFocusedWorkspaceDate.distance(to: .now) < 1
-        {
+        if let deadWindowWorkspace {
             switch parent.cases {
                 case .tilingContainer, .floatingWindowsContainer, .macosHiddenAppsWindowsContainer, .macosFullscreenWindowsContainer:
-                    let deadWindowFocus = deadWindowWorkspace.toLiveFocus()
-                    _ = setFocus(to: deadWindowFocus)
-                    // Guard against "Apple Reminders popup" bug: https://github.com/nikitabobko/AeroSpace/issues/201
-                    if focus.windowOrNil?.app.pid != app.pid {
-                        // Force focus to fix macOS annoyance with focused apps without windows.
-                        //   https://github.com/nikitabobko/AeroSpace/issues/65
-                        deadWindowFocus.windowOrNil?.nativeFocus()
-                    }
+                    if deadWindowWorkspace == globalFocus.workspace { _ = setFocus(to: deadWindowWorkspace.toLiveFocus()) }
+                    // WorkspaceMenu: who gets the keyboard now, and that the focus stays on this workspace
+                    FocusOwner.shared.closed(self, on: deadWindowWorkspace)
                 case .macosPopupWindowsContainer, // Don't switch back on popup destruction
                      .workspace, // Workspace is invalid parent for windows
                      .monitor, // Monitor is invalid parent for windows
@@ -122,8 +114,14 @@ final class MacWindow: Window {
         try await macApp.getMacosWindowNativeState(windowId, cm) ?? .normal
     }
 
-    @MainActor override func nativeFocus() {
-        macApp.nativeFocus(windowId, forceRaise: inNativeSpace)
+    /// WorkspaceMenu: the app no longer has it, or the user put it away.
+    @MainActor override func hasEnded() async -> Bool {
+        if macApp.nsApp.isTerminated || macApp.nsApp.isHidden { return true }
+        return (try? await macApp.hasEnded(windowId, .cancellable)) ?? false
+    }
+
+    @MainActor override func nativeFocus(raise: Bool) {
+        macApp.nativeFocus(windowId, forceRaise: raise || inNativeSpace)
     }
 
     override func closeAxWindow() {
@@ -218,7 +216,7 @@ func runOnWindowDetected(ifConventional window: Window) async {
                 await LayoutCommand(args: LayoutCmdArgs(rawArgs: [], toggleBetween: [layout]))
                     .run(.defaultEnv.withWindowId(window.windowId), .emptyStdin)
             }
-            _ = await onWindowDetected(.defaultEnv, CmdIoImpl.emptyStdinIgnoringOut, window)
+            await FocusTurn.followUp { _ = await onWindowDetected(.defaultEnv, CmdIoImpl.emptyStdinIgnoringOut, window) }
         case .macosPopupWindowsContainer, nil:
             break
     }

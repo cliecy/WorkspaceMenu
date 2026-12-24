@@ -193,8 +193,8 @@ struct PassBenchTest {
         try await bench.finish()
     }
 
-    /// Measured on a Mac: 4, 3, 2, 1, 9 with 40 ms between the keys sometimes ends on 1 or 2, because the app of a
-    /// workspace that was only passed through comes to the front last, and the model follows it back.
+    /// Measured on a Mac: 4, 3, 2, 1, 9 with 40 ms between the keys sometimes ended on 1 or 2, because the app of a
+    /// workspace that was only passed through came to the front last, and the model followed it back.
     @Test(arguments: [false, true]) func aLateAppOfAWorkspacePassedThrough(comesLate: Bool) async throws {
         let bench = try await PassBench()
         for name in ["5", "4", "3", "2", "1", "9"] { bench.window("w\(name)", on: name) }
@@ -203,15 +203,10 @@ struct PassBenchTest {
         if comesLate { bench.app("w1").comesToFrontAfter = 100 }
         for name in ["4", "3", "2", "1", "9"] { bench.command("workspace \(name)"); await bench.pass(40) }
         try await bench.settle()
-        let last = globalFocus.workspace.name
         if comesLate {
-            #expect(bench.log.inOrder(.askFocus("w1"), .askFocus("w9"), .focused("w9"), .focused("w1")))
-            withKnownIssue("Today a late app pulls the model back. Take this out once focus requests have an owner (W5).", isIntermittent: true) {
-                #expect(last == "9")
-            }
-        } else {
-            #expect(last == "9")
+            #expect(bench.log.inOrder(.askFocus("w1"), .askFocus("w9"), .focused("w9"), .focused("w1"), .askFocus("w9"), .focused("w9")))
         }
+        #expect(globalFocus.workspace.name == "9" && bench.mac.front?.label == "w9")
         try await bench.finish()
     }
 

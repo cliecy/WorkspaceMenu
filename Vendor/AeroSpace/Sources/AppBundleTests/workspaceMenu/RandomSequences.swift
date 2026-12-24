@@ -31,6 +31,9 @@ enum BenchStep: Equatable, CustomStringConvertible {
     case animates(app: Int)
     case comesLate(app: Int, Int)
     case click(Int)
+    case chooses(Int)
+    case comesByItself(Int)
+    case ignoresFocus(app: Int)
     case open(app: Int)
     case close(Int)
     case tab(Int)
@@ -50,6 +53,9 @@ enum BenchStep: Equatable, CustomStringConvertible {
             case .animates(let app): "app \(app) starts to animate"
             case .comesLate(let app, let time): "app \(app) comes to the front \(time) ms after it was asked"
             case .click(let window): "click window \(window)"
+            case .chooses(let window): "Cmd-Tab to window \(window)"
+            case .comesByItself(let window): "the app of window \(window) comes to the front by itself"
+            case .ignoresFocus(let app): "app \(app) misses that it is asked to the front"
             case .open(let app): "app \(app) opens a window"
             case .close(let window): "window \(window) closes"
             case .tab(let window): "tab change in window \(window)"
@@ -72,6 +78,7 @@ struct BenchFinding: Hashable, CustomStringConvertible {
         case lateApp = "a late app pulled the focus back"
         case wishLost = "the last request of the user did not win"
         case waiting = "something still waits"
+        case restless = "sessions start one another without end"
         case inCornerAfterQuit = "a window is in a corner after quitting"
         /// Not one of the four checks of the specification, but the same rule seen from the other side.
         case leftOnScreen = "a window of a hidden workspace is on screen"
@@ -103,10 +110,20 @@ struct RandomSequence {
         hasTwoDisplays = random.number(0 ... 1) == 1
         layouts = (1 ... 4).map { _ in random.pick([nil, .followScreen, .evenSplit, .grid(stacked: nil), .centered(stacked: nil)]) }
         delays = (0 ..< 5).map { _ in random.pick([0, 10, 30, 80]) }
+        var added = 0
         var others = BenchRandom(seed: ~seed) // Its own numbers, so that the steps are the same with and without
         callTimes = (0 ..< 5).map { _ in slowCalls ? others.pick([0, 1, 4, 15]) : 0 }
         steps = []
-        while steps.count < length {
+        var count = 0
+        var user = BenchRandom(seed: seed &+ 1_000_000)
+        while count < length {
+            defer { count = steps.count - added }
+            switch user.number(0 ... 39) {
+                case 0, 1: steps.append(.chooses(user.number(0 ... 9))); added += 1
+                case 2: steps.append(.comesByItself(user.number(0 ... 9))); added += 1
+                case 3: steps.append(.ignoresFocus(app: user.number(0 ... 4))); added += 1
+                default: break
+            }
             // Someone looking for a workspace: several keys, 40 ms apart
             if random.number(0 ... 24) == 0 {
                 for _ in 0 ..< random.number(3 ... 5) { steps += [.command("workspace \(random.number(1 ... 4))"), .wait(40)] }
@@ -179,8 +196,11 @@ struct RandomSequence {
             case .animates(let app): bench.app("app\(app)").getsAnimatesInFront = true
             case .comesLate(let app, let time): bench.app("app\(app)").comesToFrontAfter = time
             case .click(let number): window(number).map(bench.click)
+            case .chooses(let number): window(number).map(bench.chooseApp)
+            case .comesByItself(let number): window(number).map(bench.comesByItself)
+            case .ignoresFocus(let app): bench.app("app\(app)").ignoresFocus = 1
             case .open(let app): bench.open("n\(bench.windows.count)", app: "app\(app)")
-            case .close(let number): if live.count > 3 { window(number).map(bench.close) }
+            case .close(let number): if live.count > 3 { window(number).map { bench.close($0, quits: $0.windowId.rawId % 2 == 0) } }
             case .tab(let number): if let old = window(number), old.isBound { bench.selectTab("t\(bench.windows.count)", insteadOf: old) }
             case .movesItself(let number): if let window = window(number), !window.isInCorner { window.movesItself(to: Point(x: window.frame.minX + 40, y: window.frame.minY + 20)) }
             case .pause: if TrayMenuModel.shared.isEnabled { _ = bench.pause() }
@@ -215,6 +235,7 @@ struct RandomSequence {
         // Give what waits for the real clock its time too
         for _ in 0 ..< 500 where !bench.waiting.isEmpty { try await Task.sleep(for: .milliseconds(1)); await bench.pass(1) }
         var findings = Self.check(bench)
+        if bench.isRestless { findings = [BenchFinding(kind: .restless, who: "at \(bench.clock.now) ms")] }
         let log = bench.log.text
         if !findings.isEmpty, !findings.contains(where: { $0.kind == .waiting }) {
             try await bench.onePass()
@@ -240,12 +261,19 @@ struct RandomSequence {
                 findings.append(BenchFinding(kind: .leftOnScreen, who: window.label))
             }
         }
-        if !isPaused, let focused = globalFocus.windowOrNil, bench.mac.front !== focused {
+        // The app may have missed both requests
+        let isMissed = FocusOwner.shared.requests.newest?.state == .missed && (globalFocus.windowOrNil?.app as? BenchApp)?.hasIgnoredFocus == true
+        if !isPaused, !isMissed, let focused = globalFocus.windowOrNil, bench.mac.front !== focused {
             findings.append(BenchFinding(kind: .focusElsewhere, who: "model \(focused), macOS \(bench.mac.front?.label ?? "nothing")"))
         }
+        // On an empty workspace no window has the keyboard
+        if !isPaused, globalFocus.windowOrNil == nil, let front = bench.mac.front {
+            findings.append(BenchFinding(kind: .focusElsewhere, who: "model empty workspace \(globalFocus.workspace.name), macOS \(front.label)"))
+        }
         if !isPaused, let wish = bench.wish {
-            // A window that has moved on since counts by the workspace it was on
-            let window = wish.window.flatMap { $0.nodeWorkspace?.name == wish.workspace ? $0 : nil }
+            // A window that has moved on since counts by the workspace it was on. Another tab may show in its place
+            let shown = wish.window.flatMap { old in bench.windows.first { $0.place === old.place && !$0.isBackgroundTab } }
+            let window = shown.flatMap { $0.nodeWorkspace?.name == wish.workspace ? $0 : nil }
             if globalFocus.workspace.name != wish.workspace || window != nil && globalFocus.windowOrNil !== window {
                 let last = bench.log.events.last { $0.mark.what == "focused" }?.mark.who
                 let asked = bench.log.events.last { ["ask focus", "clicked"].contains($0.mark.what) }?.mark.who
@@ -316,6 +344,7 @@ struct RandomSequencesTest {
             if BenchLog.isLive || Self.setting("WM_BENCH_MARK") != nil { FileHandle.standardError.write(Data("running seed \(seed)\n".utf8)) }
             let findings = try await RandomSequence(seed: seed, length: length, slowCalls: slowCalls).run().findings
             if findings.isEmpty { continue }
+            defer { fflush(nil) }
             print("Seed \(seed): \(findings.map(\.description).joined(separator: "; "))")
             for kind in Set(findings.map(\.kind)) { seeds[kind, default: []].append(seed) }
         }

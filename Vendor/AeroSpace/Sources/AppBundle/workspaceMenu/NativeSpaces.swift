@@ -12,6 +12,12 @@ import Common
 /// only if there is no desktop window for macOS to activate.
 @MainActor public var workspaceMenuSwitchRequested: (@MainActor (Int?) -> Void)?
 
+/// An empty workspace: the invisible window on this screen gets the keyboard once our app is in front, which the engine
+/// asks for. False if there is none, or if it isn't on the Space that is showing.
+@MainActor public var workspaceMenuHoldDesktop: (@MainActor (Int) -> Bool)?
+/// The invisible window has the keyboard.
+@MainActor public var workspaceMenuDesktopHasKeyboard: (@MainActor () -> Bool)?
+
 @MainActor public var workspaceMenuSpacesChanged: (@MainActor () -> Void)?
 @MainActor private var reportedSpaces = Set<OpaqueWindowId>()
 
@@ -59,8 +65,13 @@ public struct NativeSpaceWindow: Sendable {
           let window = MacWindow.allWindowsMap[OpaqueWindowId(id)], window.inNativeSpace,
           window.lifeStatus != .dead, window.macApp.pid == pid,
           window.macApp.nativeWindowId(of: window.windowId) == nativeID else { return false }
-    window.nativeFocus()
+    FocusOwner.shared.askAtOnce(window, raises: true)
     return true
+}
+
+/// Nothing newer has been asked for since `workspaceMenuRaiseSpace`.
+@MainActor public func workspaceMenuIsStillWanted(_ id: UInt64) -> Bool {
+    FocusOwner.shared.requests.isAskedFor(OpaqueWindowId(id)) && FocusOwner.shared.requests.newest?.target?.window.rawId == id
 }
 
 /// A short-lived capability for one visible desktop. Never recreate a vanished

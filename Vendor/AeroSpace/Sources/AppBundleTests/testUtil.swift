@@ -81,6 +81,7 @@ func setUpWorkspacesForTests() {
     resetTilingLayoutsForTests()
     resetWorkspaceWindowSetsForTests()
     resetFloatingOriginsForTests()
+    FocusOwner.shared.reset()
     CornerArrivals.shared.forgetAll()
     CornerArrivals.shared.limit = CornerArrivals.defaultLimit
     CornerArrivals.shared.focusLimit = CornerArrivals.defaultFocusLimit

@@ -65,6 +65,8 @@ open class Window: TreeNode, Hashable {
 
     var isHiddenInCorner: Bool { hiddenProportionalPosition != nil }
     @MainActor func nativeFocus() { die("Not implemented") }
+    @MainActor func nativeFocus(raise: Bool) { nativeFocus() } // WorkspaceMenu
+    @MainActor func hasEnded() async -> Bool { false } // WorkspaceMenu: closed, minimized or hidden
     func getAxRect(_ cm: CancellationMode) async throws -> Rect? { die("Not implemented") }
     func getCenter(_ cm: CancellationMode) async throws -> Point? { try await getAxRect(cm)?.center }
 

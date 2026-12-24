@@ -37,7 +37,10 @@ extension HotKey {
                         mode: activeMode,
                         binding: binding.descriptionWithKeyNotation,
                     ))
-                    try await runLightSession(.hotkeyBinding, .checkServerIsEnabledOrDie()) { () throws in
+                    let commands = config.modes[activeMode]?.bindings[binding.descriptionWithKeyCode]?.commands
+                    if commands?.startsOthers != true { FocusOwner.shared.usedShortcut() }
+                    try await runLightSession(.hotkeyBinding, .checkServerIsEnabledOrDie(), picksWorkspace: commands?.picksWorkspace == true,
+                                              picksFocus: commands?.picksFocus == true) { () throws in
                         _ = await config.modes[activeMode]?.bindings[binding.descriptionWithKeyCode]?.commands
                             .run(.defaultEnv, .emptyStdin)
                     }

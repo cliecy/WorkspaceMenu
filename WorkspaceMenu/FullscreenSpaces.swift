@@ -61,8 +61,11 @@ struct WindowKey: Hashable {
     }
 }
 
-private final class DesktopWindow: NSWindow {
+final class DesktopWindow: NSWindow {
     override var canBecomeKey: Bool { true }
+    /// On an empty workspace the keyboard belongs to no window. ⌘Q, ⌘W and ⌘H would otherwise reach our own menu.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool { true }
+    override func keyDown(with event: NSEvent) {} // No beep
 }
 
 /// An anchor belongs to a desktop before the slide starts. Creating one during
@@ -110,6 +113,18 @@ private final class DesktopWindow: NSWindow {
             windows[id] = window
         }
     }
+
+    /// Gives the keyboard to no window, on an empty workspace. The engine brings our app to the front.
+    func hold(screen: Int) -> Bool {
+        let screens = NSScreen.screens
+        guard screens.indices.contains(screen - 1), let id = display(screens[screen - 1]), let window = windows[id] else { return false }
+        if active === window { return true } // On its way back from a fullscreen Space
+        guard window.isOnActiveSpace else { return false } // macOS would switch the Space
+        window.makeKey()
+        return true
+    }
+
+    var hasKeyboard: Bool { NSApp.isActive && windows.values.contains(where: \.isKeyWindow) }
 
     func returnToDesktop(screen: Int, leaving: Set<WindowKey>) {
         cancel()
@@ -164,6 +179,8 @@ private final class DesktopWindow: NSWindow {
             self?.cancel()
             if let screen { self?.emptyDesktop(screen) }
         }
+        workspaceMenuHoldDesktop = { [weak self] in self?.anchor.hold(screen: $0) ?? false }
+        workspaceMenuDesktopHasKeyboard = { [weak self] in self?.anchor.hasKeyboard ?? false }
         #endif
     }
 
@@ -205,7 +222,7 @@ private final class DesktopWindow: NSWindow {
         let windows = native.isEmpty || own ? native : candidates()
         let frames = windows.isEmpty ? [:] : WindowKey.onScreen()
         latest = resolve(windows, frames: frames ?? [:], focus: front == current ? focus : nil,
-                         panel: current == ProcessInfo.processInfo.processIdentifier)
+                         panel: current == ProcessInfo.processInfo.processIdentifier && !anchor.hasKeyboard)
         previous = latest.first(where: \.focused)?.windowId
         if frames != nil && !windows.contains(where: { $0.nativeWindowId == nil }) {
             anchor.prepare(covered: Set(latest.filter(\.visible).map(\.screen)))
@@ -236,7 +253,8 @@ private final class DesktopWindow: NSWindow {
         #if INTEGRATED
         let initialPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
         switching = Task { @MainActor in
-            for _ in 0..<2 {
+            for attempt in 0..<2 {
+                if attempt > 0 && !workspaceMenuIsStillWanted(space.windowId) { return } // The user has gone on
                 guard !Task.isCancelled, workspaceMenuRaiseSpace(space.windowId, pid: space.pid,
                                                                   nativeID: space.nativeWindowId) else { break }
                 do { try await Task.sleep(nanoseconds: 350_000_000) } catch { return }
