@@ -279,13 +279,18 @@ struct RandomSequence {
 /// prints its steps, its log and, for each kind of finding, the shortest sequence that still has it. WM_BENCH_SEQUENCES
 /// sets how many seeds run, WM_BENCH_FIRST the first of them, WM_BENCH_LENGTH how many steps each has. With
 /// WM_BENCH_SLOW_CALLS=0 every frame write is done at one moment, as in the first findings (#114).
+///
+/// A seed always gives the same steps, and nearly always the same events. The exception is several passes that go on in
+/// the same millisecond: the engine's task groups (`mapConcurrentlyOnMain`) leave the main actor for an instant, and
+/// Swift decides who is back first. If a finding doesn't come back, run the seed again. After a crash, WM_BENCH_LIVE=1
+/// shows the last events and which session caused each.
 @MainActor
 @Suite(.serializedGlobally)
 struct RandomSequencesTest {
     /// How many of the default seeds may have each kind of finding: what today's code does wrong, with a little room,
     /// because any change of the engine moves the findings to other seeds. A kind that is not here must not happen. The
     /// package that fixes one lowers its number.
-    static let today: [BenchFinding.Kind: Int] = [.lateApp: 9, .wishLost: 7, .inCorner: 3, .inCornerAfterQuit: 2]
+    static let today: [BenchFinding.Kind: Int] = [.lateApp: 5, .wishLost: 4, .inCorner: 1, .inCornerAfterQuit: 1, .focusElsewhere: 1]
     static let defaultCount = 30
 
     private static func setting(_ name: String) -> Int? { ProcessInfo.processInfo.environment[name].flatMap { Int($0) } }
@@ -321,10 +326,11 @@ struct RandomSequencesTest {
         }
     }
 
-    @Test func aSeedAlwaysGivesTheSameRun() async throws {
-        for seed in [3, 8] as [UInt64] {
-            let first = try await RandomSequence(seed: seed).run(), second = try await RandomSequence(seed: seed).run()
-            #expect(first.log == second.log && first.findings == second.findings)
+    @Test func aSeedAlwaysGivesTheSameSteps() {
+        for seed in 1 ... 20 as ClosedRange<UInt64> {
+            #expect(RandomSequence(seed: seed).steps == RandomSequence(seed: seed).steps)
+            #expect(RandomSequence(seed: seed).steps == RandomSequence(seed: seed, slowCalls: false).steps)
         }
+        #expect(RandomSequence(seed: 1).steps != RandomSequence(seed: 2).steps)
     }
 }

@@ -81,7 +81,7 @@ final class BenchLog {
         static func ended(_ what: String) -> Mark { .init(what: "ended", who: what) }
     }
 
-    /// WM_BENCH_LIVE=1 prints everything at once, for a run that ends in a crash.
+    /// WM_BENCH_LIVE=1 prints everything at once and with the session behind it, for a run that ends in a crash.
     static let isLive = ProcessInfo.processInfo.environment["WM_BENCH_LIVE"] == "1"
 
     fileprivate let clock: BenchClock
@@ -92,7 +92,7 @@ final class BenchLog {
     func add(_ mark: Mark, _ detail: String = "") {
         clock.activity += 1
         events.append(Event(mark: mark, at: clock.now, detail: detail))
-        if Self.isLive { FileHandle.standardError.write(Data("\(events.last!)\n".utf8)) }
+        if Self.isLive { FileHandle.standardError.write(Data("\(events.last!)\(BenchSession.current.map { "   [\($0)]" } ?? "")\n".utf8)) }
     }
 
     func clear() { events = [] }
@@ -752,11 +752,15 @@ final class BenchPictures {
 /// One run of `runLightSession`.
 @MainActor
 final class BenchSession {
+    /// The session that the running code belongs to, for `BenchLog.isLive`.
+    @TaskLocal static var current: String?
+    private static var count = 0
     let what: String
+    fileprivate let name: String
     fileprivate(set) var isDone = false
     fileprivate(set) var error: (any Error)?
     fileprivate var task: Task<Void, Never>?
-    fileprivate init(_ what: String) { self.what = what }
+    fileprivate init(_ what: String) { self.what = what; Self.count += 1; name = "\(Self.count % 1000) \(what)" }
     func cancel() { task?.cancel() }
 }
 
@@ -921,7 +925,7 @@ final class PassBench {
             defer { frontApp.sessions.remove(id) }
             log.add(.session(what))
             do {
-                let isFollowed = try await runLightSession(event, .forceRun, body: body)
+                let isFollowed = try await BenchSession.$current.withValue(session.name) { try await runLightSession(event, .forceRun, body: body) }
                 if !hasQuit { log.add(.ended(what)) } // After quitting they end in any order
                 if isFollowed { refresh("after \(what)") }
             } catch {
