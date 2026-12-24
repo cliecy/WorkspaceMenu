@@ -6,6 +6,10 @@
 
 ### Unreleased
 
+### v2.0.4
+
+Coming from 1.3.8? 2.0 changes how windows are kept in order: read [what's new in 2.0.0 and what upgrading changes](https://github.com/cliecy/WorkspaceMenu/releases/tag/v2.0.0). All of it applies to 2.0.4.
+
 - **The shortcuts panel stays out of the way of other apps' shortcuts.** If another app uses a shortcut with `⌥`, such as `⌥V` for dictation, the panel you see while holding `⌥` no longer appears because of it or stays on the screen after you let go. Holding `⌥` alone works as before. WorkspaceMenu only notices that a key was pressed, never which one, and needs no new permission.
 
 ### v2.0.3
@@ -149,6 +153,10 @@ Coming from 1.3.8? 2.0 changes how windows are kept in order: read [what's new i
 ## 简体中文
 
 ### 未发布
+
+### v2.0.4
+
+从 1.3.8 升级？2.0 改变了窗口的排法，请先看 [2.0.0 的更新内容和升级会改变什么](https://github.com/cliecy/WorkspaceMenu/releases/tag/v2.0.0)，这些同样适用于 2.0.4。
 
 - **快捷键面板不再受其他应用快捷键的影响。** 其他应用使用带 `⌥` 的快捷键时（例如用 `⌥V` 听写），按住 `⌥` 显示的面板不会再因此弹出，松手后也不会停在屏幕上。单独按住 `⌥` 和以前一样。WorkspaceMenu 只知道有键按下，不看是哪个键，也不需要新的权限。
 
