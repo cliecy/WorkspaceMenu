@@ -1,5 +1,7 @@
 """The PR gate and the release preparation follow AGENTS.md."""
 from pathlib import Path
+import json
+import os
 import shutil
 import subprocess
 import sys
@@ -11,12 +13,26 @@ sys.path.insert(0, str(project / "scripts"))
 import pr_gate  # noqa: E402
 import pr_report  # noqa: E402
 import prepare_release  # noqa: E402
+import test_workflows as workflow  # noqa: E402
 
 
 def f(name, patch=""):
     return {"filename": name, "status": "modified", "patch": patch}
 
 
+def plist(old, new, build=("26", "27")):
+    """A patch of Info.plist that changes the version, and the build number if it is given."""
+    lines = [f"-\t<string>{old}</string>", f"+\t<string>{new}</string>", " \t<key>CFBundleVersion</key>"]
+    if build:
+        lines += [f"-\t<string>{build[0]}</string>", f"+\t<string>{build[1]}</string>"]
+    return f("WorkspaceMenu/Info.plist", "@@ -22,7 +22,7 @@\n \t<key>CFBundleShortVersionString</key>\n"
+             + "\n".join(lines))
+
+
+MINIMUM_ONLY = f("WorkspaceMenu/Info.plist", "@@ -24,5 +24,5 @@\n \t<string>26</string>\n"
+                 " \t<key>LSMinimumSystemVersion</key>\n-\t<string>14.0</string>\n+\t<string>15.4</string>\n")
+ENGINE = f("Vendor/AeroSpace/Sources/AppBundle/x.swift")
+UPSTREAM = f("Vendor/AeroSpace/UPSTREAM.md")
 CHANGELOG_BOTH = f("CHANGELOG.md", "@@ -7,2 +7,3 @@\n ### Unreleased\n+- Fix the strip.\n@@ -78 +79,2 @@\n+- 修复菜单栏。\n")
 
 
@@ -74,6 +90,160 @@ class Gate(unittest.TestCase):
         ok = [f("WorkspaceMenu/Info.plist"), f("CHANGELOG.md"), f("README.md"), f("README.zh-CN.md")]
         self.assertEqual(self.verdict(ok, external=False, release_pr=True), "ready")
         self.assertEqual(self.verdict(ok + [f("WorkspaceMenu/Snap.swift")], False, True), "owner")
+
+    def test_only_the_owner_starts_a_major_version(self):
+        for old, new, want in [("2.1.0", "2.1.1", "ready"), ("2.1.0", "2.2.0", "ready"), ("2.9.3", "3.0.0", "owner")]:
+            got = pr_gate.check([plist(old, new), f("CHANGELOG.md")], False, release_pr=True)
+            self.assertEqual(got["verdict"], want, new)
+            self.assertEqual(pr_report.final_verdict(got, owner_approved=True), "ready")
+
+
+class GateForNext(unittest.TestCase):
+    """Pull requests into the 3.0 line. Everything else keeps main's rules."""
+
+    def check(self, files, base="next", head="claude/3.0-focus", external=False, **more):
+        return pr_gate.check(files, external, base=base, head=head, **more)
+
+    def verdict(self, *args, **more):
+        return self.check(*args, **more)["verdict"]
+
+    def test_no_2x_changelog_and_no_upstream_line(self):
+        code = [f("WorkspaceMenu/Snap.swift"), ENGINE]
+        for base in ["next", "claude/3.0-base"]:
+            self.assertEqual(self.verdict(code, base=base), "ready", base)
+        for base in ["main", "release/2.x"]:
+            got = self.check(code, base=base, head="claude/fix")
+            self.assertEqual((got["verdict"], len(got["reasons"])), ("changes", 2), base)
+
+    def test_only_the_integrator_edits_the_shared_files(self):
+        for name in ["Vendor/AeroSpace/UPSTREAM.md", "CHANGELOG.md", "CHANGELOG-3.0.md"]:
+            self.assertEqual(self.verdict([f(name)]), "changes", name)
+            for head in ["claude/3.0-integration", "claude/3.0-sync-2.1.1", "main"]:
+                self.assertEqual(self.verdict([f(name)], head=head), "ready", (name, head))
+        # A fork's branch name is not passed on, so it cannot call itself the integrator.
+        self.assertEqual(self.verdict([UPSTREAM], head="", external=True), "changes")
+
+    def test_the_integrator_records_engine_changes(self):
+        self.assertEqual(self.verdict([ENGINE], head="claude/3.0-integration"), "changes")
+        self.assertEqual(self.verdict([ENGINE, UPSTREAM], head="claude/3.0-integration"), "ready")
+
+    def test_protected_files_and_menu_bar_still_ask_the_owner(self):
+        names = ["LICENSE", ".github/workflows/ci.yml", "scripts/release.sh", "Vendor/Defi/LICENSE",
+                 "scripts/release_plan.py", "WorkspaceMenu/UI/PanelView.swift"]
+        for name in names:
+            for head in ["claude/3.0-focus", "claude/3.0-integration"]:
+                self.assertEqual(self.verdict([f(name)], head=head), "owner", (name, head))
+        for name in names[:-1]:
+            self.assertEqual(self.verdict([f(name)], head="", external=True), "blocked", name)
+
+    def test_a_plain_sync_of_main_needs_no_second_approval(self):
+        release = [plist("2.1.0", "2.1.1"), f("CHANGELOG.md"), f(".github/workflows/ci.yml"), ENGINE, UPSTREAM]
+        self.assertEqual(self.verdict(release, head="main"), "ready")
+        # With conflicts resolved on a branch the content is no longer just main's.
+        self.assertEqual(self.verdict(release, head="claude/3.0-sync-2.1.1"), "owner")
+
+    def test_next_never_changes_the_version(self):
+        self.assertEqual(self.verdict([MINIMUM_ONLY]), "owner")
+        for patch in [plist("2.1.0", "3.0.0"), plist("2.1.0", "3.0.0-beta.1", build=None)]:
+            got = self.check([patch])
+            self.assertEqual(got["verdict"], "changes")
+            self.assertIn("next never changes them", got["reasons"][0])
+            self.assertEqual(pr_report.final_verdict(got, owner_approved=True), "changes")
+
+    def test_no_release_pr_into_next(self):
+        got = self.check([plist("2.1.0", "2.1.1"), f("CHANGELOG.md")], head="claude/release-2.1.1", release_pr=True)
+        self.assertEqual(got["verdict"], "changes")
+
+    def test_3_0_work_reaches_main_only_through_the_owner(self):
+        for head in ["next", "claude/3.0-focus"]:
+            for base in ["main", "release/2.x"]:
+                got = self.check([f("docs/manual.md")], base=base, head=head)
+                self.assertEqual(got["verdict"], "owner", (head, base))
+                self.assertNotIn("line", got)
+
+    def test_ready_for_next_is_not_ready_to_merge(self):
+        ready = self.check([f("WorkspaceMenu/Snap.swift")])
+        self.assertEqual(pr_report.final_verdict(ready), "next")
+        owner = self.check([MINIMUM_ONLY])
+        self.assertEqual(pr_report.final_verdict(owner), "owner")
+        self.assertEqual(pr_report.final_verdict(owner, owner_approved=True), "next")
+        text = pr_report.body("next", owner["reasons"], owner_approved=True)
+        self.assertIn("real merge commit", text)
+        self.assertIn("hourly maintainer leaves it alone", text)
+        self.assertIn("The owner accepted", text)
+
+    def test_main_keeps_its_list_of_protected_files(self):
+        self.assertEqual(pr_gate.PROTECTED, [
+            "LICENSE", "Vendor/AeroSpace/LICENSE.txt", "Vendor/AeroSpace/legal/*", ".github/workflows/*",
+            "scripts/package.sh", "scripts/sign-package.sh", "scripts/local-signing.sh", "scripts/release.sh",
+            ".github/*", "scripts/pr_gate.py", "scripts/pr_report.py", "scripts/prepare_release.py"])
+
+
+@unittest.skipUnless(workflow.modern_bash(), "the runner's shell is bash 4 or later")
+class GateWorkflow(unittest.TestCase):
+    """The step in pr-review.yml, run with a stand-in for gh: which label a pull request ends up with."""
+    script = workflow.step(project / ".github/workflows/pr-review.yml", "Check the merge bar, label and comment")
+
+    def run_checks(self, files, base, head, repo="cliecy/WorkspaceMenu", author="cliecy", labels=(),
+                   action="opened", old_base="", script=script):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        (tmp / "files.in").write_text(json.dumps([files]), encoding="utf-8")
+        (tmp / "labels").write_text("".join(l + "\n" for l in labels), encoding="utf-8")
+        workflow.tool(tmp, "gh", f"""
+            echo "$*" >> "{tmp}/log"
+            case "$*" in
+              *"-X DELETE"*labels/owner-approved*) sed -i.bak /^owner-approved$/d "{tmp}/labels" ;;
+              *pulls/7/files*) cat "{tmp}/files.in" ;;
+              *issues/7/labels\\ --jq*) cat "{tmp}/labels" ;;
+            esac
+            """)
+        done = workflow.run(script, project, {
+            "PATH": f"{tmp}:{os.environ['PATH']}", "RUNNER_TEMP": tmp, "REPO": "cliecy/WorkspaceMenu", "PR": 7,
+            "AUTHOR": author, "HEAD_REPO": repo, "HEAD_REF": head, "GITHUB_BASE_REF": base, "OLD_BASE": old_base,
+            "ACTION": action, "ATTEMPT": 1}, bash=workflow.modern_bash())
+        set_label = [l.split("labels[]=")[1] for l in (tmp / "log").read_text().splitlines() if "labels[]=" in l]
+        self.assertLessEqual(len(set_label), 1, done.stdout + done.stderr)
+        return set_label[0] if set_label else None, done.returncode
+
+    def test_labels(self):
+        code = [f("WorkspaceMenu/Snap.swift")]
+        for files, base, head, more, want in [
+            (code, "main", "claude/fix", {}, ("needs-changes", 1)),
+            (code + [CHANGELOG_BOTH], "main", "claude/fix", {}, ("ready-to-merge", 0)),
+            (code, "next", "claude/3.0-focus", {}, ("ready-for-next", 0)),
+            (code, "claude/3.0-base", "claude/3.0-focus", {}, ("ready-for-next", 0)),
+            (code + [CHANGELOG_BOTH], "main", "claude/3.0-focus", {}, ("needs-owner", 1)),
+            ([MINIMUM_ONLY], "next", "claude/3.0-base", {}, ("needs-owner", 1)),
+            ([MINIMUM_ONLY], "next", "claude/3.0-base", {"labels": ["owner-approved"]}, ("ready-for-next", 0)),
+            ([plist("2.1.0", "2.1.1")], "main", "claude/release-2.1.1", {}, ("ready-to-merge", 0)),
+            ([plist("2.1.0", "3.0.0")], "main", "claude/release-3.0.0", {}, ("needs-owner", 1)),
+            # A fork cannot borrow a branch name's rights.
+            ([UPSTREAM], "next", "claude/3.0-integration", {"repo": "x/WorkspaceMenu", "author": "x"},
+             ("needs-changes", 1)),
+            ([plist("2.1.0", "2.1.1")], "main", "claude/release-2.1.1", {"repo": "x/WorkspaceMenu", "author": "x"},
+             ("needs-owner", 1)),
+        ]:
+            self.assertEqual(self.run_checks(files, base, head, **more), want, (base, head, more))
+
+    def test_an_older_copy_of_the_workflow(self):
+        """next keeps its old copy until main is synced into it, and that copy does not know the label. Its pull
+        requests then stay red without a label: never ready-to-merge."""
+        old = self.script.replace(" [next]=ready-for-next", "").replace(" [next]=c2e0c6", "")
+        old = old.replace(' || [ "$final" = next ]', "")
+        self.assertEqual(old.count("next"), 0)
+        code = [f("WorkspaceMenu/Snap.swift")]
+        self.assertEqual(self.run_checks(code, "next", "claude/3.0-focus", script=old), (None, 1))
+        self.assertEqual(self.run_checks(code + [CHANGELOG_BOTH], "main", "claude/fix", script=old),
+                         ("ready-to-merge", 0))
+
+    def test_another_base_needs_a_new_owner_decision(self):
+        approved = {"labels": ["owner-approved"]}
+        docs = [f("docs/manual.md")]
+        args = (docs, "main", "claude/3.0-focus")
+        self.assertEqual(self.run_checks(*args, action="edited", **approved), ("ready-to-merge", 0))
+        self.assertEqual(self.run_checks(*args, action="edited", old_base="next", **approved), ("needs-owner", 1))
+        self.assertEqual(self.run_checks(*args, action="synchronize", **approved), ("needs-owner", 1))
 
 
 class Report(unittest.TestCase):
