@@ -41,6 +41,55 @@ public struct StripScreen: Equatable, Sendable {
     public func heightShare(ofPoints points: Double) -> Double { points / max(area.height, 1) }
 }
 
+/// The smallest sizes of a strip's windows on one screen.
+struct StripLimits: Equatable, Sendable {
+    /// As given, also when larger than this screen: another one may have the room.
+    var minimumSizes: [WindowID: CGSize]
+    /// What the layouts fill, and the gaps: all that matters of the screen here.
+    private var area: CGSize
+    private var columnGap: Double
+    private var stackGap: Double
+
+    /// Nil when none of the windows has a limit.
+    init?(_ screen: StripScreen, minimumSizes: [UInt64: CGSize], windows: [UInt64]) {
+        area = screen.area.size
+        columnGap = screen.columnGap
+        stackGap = screen.stackGap
+        self.minimumSizes = [:]
+        for window in windows {
+            guard let size = minimumSizes[window] else { continue }
+            let known = CGSize(width: size.width > 0 ? size.width : 0, height: size.height > 0 ? size.height : 0)
+            if known != .zero { self.minimumSizes[WindowID(rawValue: window)] = known }
+        }
+        if self.minimumSizes.isEmpty { return nil }
+    }
+
+    func only(_ windows: [WindowID]) -> StripLimits? {
+        let windows = Set(windows)
+        var limits = self
+        limits.minimumSizes = minimumSizes.filter { windows.contains($0.key) }
+        return limits.minimumSizes.isEmpty ? nil : limits
+    }
+
+    /// The narrowest column this window fits in, gaps included.
+    func minimumShare(_ window: WindowID) -> Double {
+        guard let width = minimumSizes[window]?.width, width > 0 else { return 0 }
+        return min((width + columnGap) / max(area.width + columnGap, 1), 1)
+    }
+
+    var viewport: Rect { Rect(x: 0, y: 0, width: area.width, height: area.height) }
+    var settings: LayoutSettings { ColumnStrip.settings(columnGap: columnGap, stackGap: stackGap) }
+
+    /// The heights as Defi takes them. The widths are not here: Defi forgives an app 16 points, which would then
+    /// lie on a neighbour or on the next display.
+    var windows: [WindowID: Window] {
+        minimumSizes.filter { $0.value.height > 0 }.reduce(into: [:]) { result, limit in
+            result[limit.key] = Window(id: limit.key, appID: "", title: "", frame: Rect(x: 0, y: 0, width: 0, height: 0),
+                                       minimumTiledHeight: min(limit.value.height, max(area.height, 1)))
+        }
+    }
+}
+
 public struct StripPlacement: Equatable, Sendable {
     public let window: UInt64
     /// Where the window goes. Parked: its own size, just outside a free edge.
@@ -55,17 +104,23 @@ extension ColumnStrip {
     ///
     /// A column is parked when nothing of it shows, and when it would hang over an edge shared with another
     /// display. Over a free edge it may hang. The focused column is always completely visible.
+    ///
+    /// Smallest sizes the strip was told with `fit` count here too, also on another screen.
     public func placements(on screen: StripScreen) -> [StripPlacement] {
-        var settings = Self.rules
-        // Defi puts its gap on both sides of a window, so half of ours; at the ends the area takes it back.
-        settings.innerHorizontalGap = screen.columnGap / 2
-        settings.innerVerticalGap = screen.stackGap / 2
+        var strip = self
+        if let limits {
+            strip.fit(on: screen, minimumSizes: Dictionary(
+                uniqueKeysWithValues: limits.minimumSizes.map { ($0.key.rawValue, $0.value) }))
+        }
+        let settings = Self.settings(columnGap: screen.columnGap, stackGap: screen.stackGap)
+        let windows = strip.limits.map { Array($0.windows.values) } ?? []
         let others = screen.others.map(Rect.init)
         let visible = screen.visible
         let tolerance = 0.01
         let sharesLeft = screen.sharesLeftEdge, sharesRight = screen.sharesRightEdge
 
-        return computeLayout(workspace: workspace, viewport: Rect(screen.area), settings: settings).map { assignment in
+        let assignments = computeLayout(workspace: strip.shownWorkspace, viewport: Rect(screen.area), windows: windows, settings: settings)
+        return assignments.map { assignment in
             let frame = CGRect(assignment.frame)
             let shows = min(frame.maxX, visible.maxX) - max(frame.minX, visible.minX)
             let isParked = shows <= parkedSliverWidth
@@ -81,6 +136,16 @@ extension ColumnStrip {
                 isParked: isParked,
             )
         }
+    }
+}
+
+extension ColumnStrip {
+    /// Defi puts its gap on both sides of a window, so half of ours; at the ends the area takes it back.
+    static func settings(columnGap: Double, stackGap: Double) -> LayoutSettings {
+        var settings = rules
+        settings.innerHorizontalGap = columnGap / 2
+        settings.innerVerticalGap = stackGap / 2
+        return settings
     }
 }
 

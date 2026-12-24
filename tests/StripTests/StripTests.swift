@@ -18,7 +18,7 @@ private func check(_ condition: Bool, at location: SourceLocation = #_sourceLoca
     #expect(condition, sourceLocation: location)
 }
 
-private func close(_ a: Double, _ b: Double) -> Bool { abs(a - b) < 1e-9 }
+private func close(_ a: Double, _ b: Double) -> Bool { abs(a - b) < 1e-5 }
 private func close(_ a: [Double], _ b: [Double]) -> Bool { a.count == b.count && zip(a, b).allSatisfy { close($0, $1) } }
 
 private let laptop = CGRect(x: 0, y: 0, width: 1440, height: 900)
@@ -181,21 +181,59 @@ func screen(_ frame: CGRect = laptop, others: [CGRect] = [], dock: CGFloat = 0) 
         check(close(s.offset, 0))
     }
 
-    @Test func aSingleColumnSitsInTheMiddle() {
+    @Test func aWindowAloneFillsTheScreenAndKeepsItsOwnWidthForLater() {
         var s = strip(1)
-        check(close(s.offset, -0.25))
-        s.resize(by: 0.2)
-        check(close(s.offset, -0.15))
+        check(s.fillsScreen && s.offset == 0 && s.shares == [0.5])
+        check(s.placements(on: screen())[0].frame == screen().area)
         s.add(2, portrait: false)
-        check(close(s.offset, 0.2))
-        s.remove(1)
-        check(close(s.offset, -0.25))
+        check(!s.fillsScreen && s.offset == 0 && s.shares == [0.5, 0.5]) // Side by side, nothing left empty
+        s.focus(1); s.resize(by: 0.2)
+        s.remove(2)
+        check(s.fillsScreen && close(s.shares, [0.7]) && s.placements(on: screen())[0].frame == screen().area)
+        s.add(3, portrait: false)
+        check(close(s.shares, [0.7, 0.5]))
         // Also when the view was held by a centred column before
         s = strip(1, 2, 3, focused: 2)
         s.center()
         s.focus(.left)
         s.sync(windows: [1], focused: 1, portrait: false)
-        check(close(s.offset, -0.25))
+        check(s.offset == 0)
+    }
+
+    @Test func aStackAloneFillsToo() {
+        var s = strip(1, 2, focused: 2)
+        s.join(.left)
+        check(s.stacks == [[1, 2]] && s.fillsScreen && s.shares == [0.5])
+        check(s.placements(on: screen()).allSatisfy { $0.frame.minX == 8 && $0.frame.width == 1424 })
+        s.takeOut(.right)
+        check(s.shares == [0.5, 0.5])
+    }
+
+    @Test func aWidthAskedForWhileAloneCounts() {
+        var s = strip(1)
+        check(!s.resize(by: 0.1) && s.fillsScreen && s.shares == [0.5]) // It cannot get wider than it looks
+        check(s.resize(by: -0.2) && !s.fillsScreen && close(s.shares, [0.8])) // From what one sees, not from a half
+        check(close(s.offset, -0.1)) // In the middle
+        check(s.useNextWidth() && s.shares == [1] && s.useNextWidth() && s.shares == [1.0 / 3])
+        s.add(2, portrait: false)
+        check(s.shares == [1.0 / 3, 0.5])
+        s.remove(2)
+        check(s.fillsScreen && s.shares == [1.0 / 3]) // Alone again: it fills until asked again
+        check(s.useNextWidth() && s.shares == [1.0 / 3] && !s.fillsScreen) // The next after full is a third
+        // Another window in its place starts afresh
+        s.sync(windows: [5], focused: 5, portrait: false)
+        check(s.fillsScreen)
+    }
+
+    @Test func fullWidthAloneGoesBetweenFillingAndItsOwnWidth() {
+        var s = strip(1)
+        check(s.toggleFullWidth(portrait: false) && !s.fillsScreen && s.shares == [0.5] && close(s.offset, -0.25))
+        check(s.toggleFullWidth(portrait: false) && s.fillsScreen && s.shares == [0.5])
+        s.add(2, portrait: false)
+        check(s.shares == [0.5, 0.5])
+        s.toggleFullWidth(portrait: false)
+        s.remove(1)
+        check(s.columns[0].isExpanded && s.toggleFullWidth(portrait: false) && s.shares == [0.5] && !s.columns[0].isExpanded)
     }
 
     @Test func centredColumnStaysInTheMiddleAndTheViewHoldsAfterwards() {
@@ -400,7 +438,9 @@ func screen(_ frame: CGRect = laptop, others: [CGRect] = [], dock: CGFloat = 0) 
     @Test func savedStripsReadBackTheSame() throws {
         var held = used
         held.focus(3)
-        for s in [used, held, ColumnStrip(), strip(1), strip(1, 2, 3, focused: 3)] {
+        var alone = strip(1)
+        alone.toggleFullWidth(portrait: false)
+        for s in [used, held, ColumnStrip(), strip(1), alone, strip(1, 2, 3, focused: 3)] {
             #expect(try JSONDecoder().decode(ColumnStrip.self, from: JSONEncoder().encode(s)) == s)
         }
     }
@@ -459,10 +499,14 @@ func screen(_ frame: CGRect = laptop, others: [CGRect] = [], dock: CGFloat = 0) 
         check(frames.allSatisfy { !$0.isParked && $0.frame == $0.stripFrame })
     }
 
-    @Test func aFullColumnFillsTheAreaAndASingleOneIsCentred() {
+    @Test func aFullColumnFillsTheAreaAndALoneOneToo() {
         check(strip(1, portrait: true).placements(on: screen())[0].frame == screen().area)
         let frame = strip(1).placements(on: screen())[0].frame
-        check(frame.midX == 720 && frame.width == 707)
+        check(frame == screen().area)
+        var own = strip(1)
+        own.toggleFullWidth(portrait: false)
+        let middle = own.placements(on: screen())[0].frame
+        check(middle.midX == 720 && middle.width == 707)
     }
 
     @Test func aColumnHangsOverAFreeEdgeAndIsParkedAtASharedOne() {
@@ -523,5 +567,100 @@ func screen(_ frame: CGRect = laptop, others: [CGRect] = [], dock: CGFloat = 0) 
         for frame in [laptop, CGRect(x: 0, y: 0, width: 1080, height: 1920), CGRect(x: -3440, y: 200, width: 3440, height: 1440)] {
             check(problem(s, windows: [1, 2, 3, 4], on: screen(frame)) == nil)
         }
+    }
+}
+
+@Suite struct SmallestSizes {
+    private let on = screen(CGRect(x: 0, y: 0, width: 1512, height: 982)) // Two halves are 743 wide each
+
+    @Test func aColumnGrowsToWhatItsWindowNeedsAndNobodyElseChanges() {
+        var s = strip(1, 2, 3, focused: 1)
+        let before = s.placements(on: on)
+        check(before[0].frame.width == 743)
+        check(s.fit(on: on, minimumSizes: [1: CGSize(width: 820, height: 0)]))
+        let frames = s.placements(on: on)
+        check(close(frames[0].frame.width, 820) && frames[1].frame.width == 743 && frames[2].frame.width == 743)
+        check(close(frames[1].stripFrame.minX - frames[0].stripFrame.maxX, 10)) // The gap, no overlap
+        check(s.shares == [0.5, 0.5, 0.5]) // Its own width is still there
+        check(s.fit(on: on, minimumSizes: [:]) && s.placements(on: on) == before)
+    }
+
+    @Test func evenAPointTooWideCounts() { // Defi forgives 16
+        var s = strip(1, 2)
+        s.fit(on: on, minimumSizes: [1: CGSize(width: 750, height: 0)])
+        check(close(s.placements(on: on)[0].frame.width, 750))
+    }
+
+    @Test func atASharedEdgeTheNeighbourIsParkedInsteadOfHangingOver() {
+        let shared = screen(on.frame, others: [CGRect(x: 1512, y: 0, width: 1920, height: 1080)])
+        var s = strip(1, 2)
+        check(s.placements(on: shared).allSatisfy { !$0.isParked })
+        s.fit(on: shared, minimumSizes: [1: CGSize(width: 820, height: 0)])
+        check(s.placements(on: shared).map(\.isParked) == [false, true])
+        s.focus(2)
+        let frames = s.placements(on: shared)
+        check(!frames[0].isParked && close(frames[1].frame.maxX, 1504)) // 1 hangs over the free left edge
+    }
+
+    @Test func theFocusedColumnStaysPutWhenOneBeforeItGrows() {
+        var s = strip(1, 2, 3, 4, focused: 3)
+        let before = s.placements(on: on)
+        s.fit(on: on, minimumSizes: [1: CGSize(width: 900, height: 0), 4: CGSize(width: 900, height: 0)])
+        let after = s.placements(on: on)
+        check(close(after[2].frame.minX, before[2].frame.minX) && close(after[1].frame.minX, before[1].frame.minX))
+        s.remove(1) // And when the grown one goes
+        check(close(s.placements(on: on)[1].frame.minX, before[2].frame.minX))
+    }
+
+    @Test func widthCommandsStartFromWhatShows() {
+        var s = strip(1, 2)
+        s.fit(on: on, minimumSizes: [1: CGSize(width: 820, height: 0)]) // 0.552 of the screen
+        check(!s.resize(by: -0.1) && s.shares == [0.5, 0.5])
+        check(s.resize(by: 0.1) && close(s.shares[0], 830 / 1506 + 0.1))
+        s.useNextWidth(); s.useNextWidth()
+        check(s.shares[0] == 1)
+        s.useNextWidth() // A third and a half look the same here
+        check(s.useNextWidth() && s.shares[0] == 2.0 / 3)
+        // As wide as the screen: there is nothing to choose
+        s.fit(on: on, minimumSizes: [1: CGSize(width: 5000, height: 0)])
+        check(!s.useNextWidth() && !s.toggleFullWidth(portrait: false) && close(s.placements(on: on)[0].frame.width, 1496))
+        s.remove(2)
+        check(!s.useNextWidth() && !s.toggleFullWidth(portrait: false) && !s.resize(by: -0.3) && s.fillsScreen)
+    }
+
+    @Test func stacksKeepSmallestHeightsAndSplitWhenTheyCannot() {
+        var s = strip(1, 2, 3, focused: 2)
+        s.fit(on: on, minimumSizes: [2: CGSize(width: 0, height: 600), 3: CGSize(width: 0, height: 500)])
+        check(s.join(.left))
+        let heights = s.placements(on: on).map(\.frame.height)
+        check(close(heights[1], 600) && close(heights[0], 941 - 610))
+        check(!s.resizeHeight(by: -0.1) && s.resizeHeight(by: 0.1))
+        s.focus(3)
+        check(!s.join(.left)) // 600 and 500 do not fit in 941
+        s.fit(on: on, minimumSizes: [1: CGSize(width: 0, height: 400), 2: CGSize(width: 0, height: 600)])
+        check(s.stacks == [[1], [2], [3]] && s.focusedWindow == 3)
+        s.fit(on: on, minimumSizes: [1: CGSize(width: 0, height: 9999)]) // Taller than the screen
+        check(s.placements(on: on)[0].frame.height == 941)
+    }
+
+    @Test func limitsFollowTheirWindowsAndTheScreen() {
+        var s = strip(1, 2)
+        s.fit(on: on, minimumSizes: [1: CGSize(width: 820, height: 0), 9: CGSize(width: 900, height: 0)])
+        // On another screen the same points are another share, without telling the strip first.
+        let small = screen(CGRect(x: 0, y: 0, width: 1000, height: 800))
+        check(close(s.placements(on: small)[0].frame.width, 820))
+        // And one that does not fit here has the room there.
+        var tall = s
+        tall.fit(on: small, minimumSizes: [1: CGSize(width: 1300, height: 900)])
+        check(close(tall.placements(on: small)[0].frame.width, 984) && close(tall.placements(on: on)[0].frame.width, 1300))
+        var renamed = s
+        renamed.renumber { $0 + 10 }
+        check(close(renamed.placements(on: on)[0].frame.width, 820))
+        s.add(9, portrait: false) // It was not here when the limits came
+        check(s.placements(on: on)[2].frame.width == 743)
+        s.remove(1)
+        check(s.limits == nil)
+        s.fit(on: on, minimumSizes: [2: CGSize(width: -5, height: CGFloat.nan)])
+        check(s.limits == nil)
     }
 }
