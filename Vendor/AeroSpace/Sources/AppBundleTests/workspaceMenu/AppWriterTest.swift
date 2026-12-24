@@ -250,12 +250,11 @@ struct AppWriterTest {
     }
 
     /// Both windows get a new frame every 16.7 ms for 3 seconds, as while a border is dragged.
-    private func stream(perCall: Duration, flag: Bool, withSizes: Bool, isToday: Bool) -> Stream {
+    private func stream(perCall: Duration, flag: Bool, withSizes: Bool) -> Stream {
         let clock = FakeClock()
         let app = FakeWriterApp(clock, flag: flag, windows: windows(2))
         app.takes = { _ in perCall }
         let writer = AppWriter(app: app, thread: clock, isAssisted: { false }, news: { _ in })
-        let today = TodaysWriter(app)
         let length = Duration.seconds(3)
         clock.pass(.seconds(1))
         app.forgetHistory()
@@ -268,7 +267,7 @@ struct AppWriterTest {
                         topLeft: Point(x: window == 1 ? 3 + CGFloat(index) * 6 : 9 + width, y: 36),
                         size: withSizes ? CGSize(width: width, height: 942) : nil,
                     )
-                    if isToday { today.ask(window, frame) } else { writer.ask(window, frame, isFocused: window == 1) }
+                    writer.ask(window, frame, isFocused: window == 1)
                 }
             }
         }
@@ -279,18 +278,15 @@ struct AppWriterTest {
             positions[window] = times.count
             for (a, b) in zip([start] + times, times + [start + length]) { gap = max(gap, b - a) }
         }
-        #expect(isToday || app.slides == 0)
+        #expect(app.slides == 0)
         return Stream(positions: positions, longestGap: gap, sizes: app.handled.count { $0.name.hasPrefix("size") })
     }
 
     @Test(arguments: [3, 5, 8, 15], [false, true])
-    func bothWindowsFollowAStreamAtLeastAsOftenAsToday(_ milliseconds: Int, _ flag: Bool) {
+    func bothWindowsFollowAStreamEvenly(_ milliseconds: Int, _ flag: Bool) {
         for withSizes in [false, true] {
-            let new = stream(perCall: .milliseconds(milliseconds), flag: flag, withSizes: withSizes, isToday: false)
-            let today = stream(perCall: .milliseconds(milliseconds), flag: flag, withSizes: withSizes, isToday: true)
-            // Today the first window can get all of them and the second none, so one alone can get more than here
-            #expect(new.positions.values.reduce(0, +) >= today.positions.values.reduce(0, +), "\(withSizes) \(new) \(today)")
-            #expect(new.positions.values.min()! >= max(today.positions.values.min()!, 30), "\(withSizes) \(new) \(today)")
+            let new = stream(perCall: .milliseconds(milliseconds), flag: flag, withSizes: withSizes)
+            #expect(new.positions.values.min()! >= 30, "\(withSizes) \(new)")
             #expect(new.positions.values.max()! - new.positions.values.min()! <= 2)
             #expect(new.longestGap <= .milliseconds(milliseconds * 14 + 17), "\(withSizes) \(new)")
             #expect(!withSizes || new.sizes >= 15)
@@ -640,40 +636,6 @@ struct AppWriterTest {
             writer.close()
             thread.stop()
         }
-    }
-}
-
-/// Today's way of writing frames, as in `MacApp.setAxFrame`: a job per window, canceled by the next frame.
-private final class TodaysWriter {
-    private struct Target: FrameTarget {
-        let app: FakeWriterApp
-        let window: UInt32
-        private func value<T>(_ reply: AppReply<T>) -> T? { if case .answer(let value) = reply { value } else { nil } }
-        private func isAnswered<T>(_ reply: AppReply<T>) -> Bool { if case .silent = reply { false } else { true } }
-
-        func readAnimates() -> Bool? { value(app.readFlag(limit: .seconds(1))) }
-        func setAnimates(_ value: Bool) -> Bool { isAnswered(app.setFlag(value, limit: .seconds(1))) }
-        func readFrame() -> Rect? {
-            value(app.readFrame(window, limit: .seconds(1))).map { Rect(topLeftX: $0.minX, topLeftY: $0.minY, width: $0.width, height: $0.height) }
-        }
-        func setSize(_ size: CGSize) -> Bool { isAnswered(app.setSize(window, size, limit: .seconds(1))) }
-        func setTopLeft(_ topLeft: Point) { _ = app.setTopLeft(window, topLeft, limit: .seconds(1)) }
-    }
-
-    private let app: FakeWriterApp
-    private let writer = Box(FrameWriter())
-    private var jobs: [UInt32: (job: RunLoopJob, isDone: Box<Bool>, wanted: WantedFrame)] = [:]
-    init(_ app: FakeWriterApp) { self.app = app }
-
-    func ask(_ window: UInt32, _ wanted: WantedFrame) {
-        if let last = jobs[window], last.wanted == wanted, !last.isDone.value { return }
-        jobs[window]?.job.cancel()
-        let job = RunLoopJob(.cancellable), isDone = Box(false), target = Target(app: app, window: window)
-        app.clock.run { [writer] in
-            if !job.isCancelled { try? writer.value.write(to: target, wanted.topLeft, wanted.size, job) }
-            isDone.value = true
-        }
-        jobs[window] = (job, isDone, wanted)
     }
 }
 

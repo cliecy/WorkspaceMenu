@@ -11,7 +11,7 @@ import Common
 /// in front, and its order to focus means "now", whatever is wanted by then.
 @MainActor
 final class SwitchDriver {
-    static let shared = SwitchDriver()
+    static var shared = SwitchDriver()
 
     /// What is outside the engine. Tests bring their own.
     struct Outside {
@@ -21,6 +21,8 @@ final class SwitchDriver {
         var writers: @MainActor () -> [AppWriter]
         /// Asks an app for the size of a window, off the main thread, and passes it on.
         var askSize: @MainActor (Window, @escaping @MainActor (CGSize?) -> Void) -> Void
+        /// Hears of every frame that is asked for.
+        var note: @MainActor (Window, WantedFrame) -> Void = { _, _ in }
 
         static let live = Outside(
             list: .live,
@@ -266,6 +268,7 @@ final class SwitchDriver {
         guard let window = windows[id], !window.inNativeSpace, let writer = outside.writer(window) else {
             return later { $0.tell(.answered(number, .failed)) }
         }
+        outside.note(window, wanted)
         // The home of a tile is its place in the layout
         let key = writer.ask(id, wanted, isFocused: currentFocus.live.windowOrNil === window, wantsFrameBefore: isParking && window.isFloating)
         let pid = window.app.pid, same = requests[pid]?[key]
@@ -387,13 +390,19 @@ final class SwitchDriver {
 
     /// `frames` go before what the owner wants. Needs no answer on the main thread, and never takes longer than `timeout`.
     func quit(_ frames: [UInt32: CGRect], timeout: Duration) {
+        askForQuit(frames)
+        _ = AppWriter.finish(outside.writers(), within: timeout)
+    }
+
+    func askForQuit(_ frames: [UInt32: CGRect]) {
         tell(.quit)
         nextLook?.cancel()
         for (id, frame) in frames.sorted(by: { $0.key < $1.key }) {
             guard let window = windows[id] ?? Window.all.first(where: { $0.number == id }), !window.inNativeSpace else { continue }
-            outside.writer(window)?.ask(id, WantedFrame(topLeft: Point(x: frame.minX, y: frame.minY), size: frame.size))
+            let wanted = WantedFrame(topLeft: Point(x: frame.minX, y: frame.minY), size: frame.size)
+            outside.note(window, wanted)
+            outside.writer(window)?.ask(id, wanted)
         }
-        _ = AppWriter.finish(outside.writers(), within: timeout)
     }
 
     // MARK: - What others ask
@@ -439,7 +448,10 @@ final class SwitchDriver {
     }
 
     // periphery:ignore - for tests
-    var isAtRest: Bool { timer == nil || state.timer == nil && nextLook == nil && state.windows.values.allSatisfy { $0.ask == nil } }
+    /// Nothing is on its way, and nothing will happen by itself. Paused, nobody waits.
+    var isAtRest: Bool {
+        state.hasQuit || state.timer == nil && nextLook == nil && !isWishDue && state.windows.values.allSatisfy { $0.ask == nil }
+    }
 }
 
 extension Window {
