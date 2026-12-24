@@ -39,7 +39,7 @@ let package = Package(
                 .product(name: "HotKey", package: "HotKey"),
                 .product(name: "ISSoundAdditions", package: "ISSoundAdditions"),
                 .product(name: "TOMLDecoder", package: "TOMLDecoder"),
-                "Common", "Macros", "PrivateApi",
+                "Common", "DefiMacOS", "Macros", "PrivateApi",
             ],
             path: engine + "AppBundle", swiftSettings: options
         ),
@@ -60,8 +60,14 @@ let package = Package(
         // Defi's files (Vendor/Defi/UPSTREAM.md) are built as Defi builds them, without `options`.
         .target(name: "DefiModel", path: defi + "Sources/DefiModel"),
         .target(name: "DefiCore", dependencies: ["DefiModel"], path: defi + "Sources/DefiCore"),
+        .target(name: "DefiConfig", path: defi + "Sources/DefiConfig"),
+        .target(name: "DefiMacOS", dependencies: ["DefiConfig", "DefiCore", "DefiModel"], path: defi + "Sources/DefiMacOS"),
         .testTarget(name: "DefiModelTests", dependencies: ["DefiModel"], path: defi + "Tests/DefiModelTests"),
         .testTarget(name: "DefiCoreTests", dependencies: ["DefiCore", "DefiModel"], path: defi + "Tests/DefiCoreTests"),
+        .testTarget(
+            name: "DefiMacOSTests", dependencies: ["DefiConfig", "DefiCore", "DefiMacOS", "DefiModel"],
+            path: defi + "Tests/DefiMacOSTests"
+        ),
 
         // Our strip logic on top of Defi's column maths (3.1). Not part of the app yet.
         .target(name: "Strip", dependencies: ["DefiCore", "DefiModel"], path: "Sources/Strip", swiftSettings: options),
