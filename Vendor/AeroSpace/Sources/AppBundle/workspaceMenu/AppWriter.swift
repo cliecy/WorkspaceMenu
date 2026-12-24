@@ -2,53 +2,58 @@ import AppKit
 import Common
 import Synchronization
 
-/// WorkspaceMenu: a frame to ask an app for, in global coordinates from the top left. Nil leaves that part alone.
+/// WorkspaceMenu: a frame to ask an app for, in global coordinates from the top left. Nil leaves that part alone: the
+/// writer sends what it is given and doesn't look first whether the window needs it.
 struct WantedFrame: Equatable, Sendable {
     var topLeft: Point?
     var size: CGSize?
 }
 
-/// WorkspaceMenu: what a write ends in. Every write ends in exactly one of these.
+/// WorkspaceMenu: what a request ends in. Every number that `AppWriter.ask` or `raise` returns ends exactly once.
 enum WriteEnd: Equatable, Sendable {
-    /// What the app says, never that the window is on screen there (`SeenWindows` knows that). `frame` is where the app
-    /// says the window is now, nil if it didn't say. `refusedSize` is set when the window is at the right place with
-    /// another size, as apps with a smallest size do.
-    case taken(frame: CGRect?, refusedSize: CGSize?)
-    /// The app didn't answer in time, or refused. It may still carry the write out later.
+    /// The app has answered. Never that the window is on screen there: `WindowSight` knows that. After a size, `frame`
+    /// is what the app said right afterwards. That can be a size of its own, or the old one if the app is late.
+    case taken(frame: CGRect?)
+    /// The app didn't answer in time, or answered with an error. It may still do it later.
     case failed
-    /// The window or its app no longer exists.
+    /// The window or its app no longer exists, or the writer is closed.
     case gone
-    /// A newer frame was asked for, or `withdraw` took this one back.
+    /// A newer request for the same window took its place. That one has its own end.
     case replaced
+    /// `withdraw` took it back. There is no newer one.
+    case withdrawn
 }
 
 struct WriteNews: Equatable, Sendable {
     enum What: Equatable, Sendable {
-        /// The app has confirmed the position and the size is still to come. Not an end. A write without a size to
-        /// change ends right away instead.
+        /// The app has confirmed the position. Comes at most once per number, always before its end, and also when no
+        /// size follows.
         case placed
-        case ended(WriteEnd)
+        /// `before` is the app's own frame from right before the position, for requests that wanted to know it.
+        case ended(WriteEnd, before: CGRect? = nil)
     }
 
     let window: UInt32
-    /// What `AppWriter.ask` returned.
-    let write: Int
+    let number: Int
     let what: What
 }
 
-/// WorkspaceMenu: one app's windows. Every call is one request that the app has to answer. Called on the app's thread.
+/// WorkspaceMenu: one app's windows. Every call is one question that the app has to answer, or `silent` after `limit`.
+/// Called on the app's thread.
 protocol WriterApp: Sendable {
     /// `AXEnhancedUserInterface`
-    func readFlag() -> AppReply<Bool>
-    func setFlag(_ value: Bool) -> AppReply<Void>
-    func readFrame(_ window: UInt32) -> AppReply<CGRect>
-    func setTopLeft(_ window: UInt32, _ topLeft: Point) -> AppReply<Void>
-    func setSize(_ window: UInt32, _ size: CGSize) -> AppReply<Void>
+    func readFlag(limit: Duration) -> AppReply<Bool>
+    func setFlag(_ value: Bool, limit: Duration) -> AppReply<Void>
+    func readFrame(_ window: UInt32, limit: Duration) -> AppReply<CGRect>
+    func setTopLeft(_ window: UInt32, _ topLeft: Point, limit: Duration) -> AppReply<Void>
+    func setSize(_ window: UInt32, _ size: CGSize, limit: Duration) -> AppReply<Void>
+    /// Makes it the app's main window and the first of its windows. Doesn't bring the app to the front.
+    func raise(_ window: UInt32, limit: Duration) -> AppReply<Void>
 }
 
 enum AppReply<Value: Sendable>: Sendable {
     case answer(Value)
-    /// An error. Some apps answer with one and do it all the same.
+    /// An error. Some apps answer with one and do it all the same. An app that has quit gives errors at once.
     case refused
     /// No answer in time. The request stays in the app's queue and is carried out later, in order.
     case silent
@@ -64,84 +69,147 @@ protocol WriterThread: Sendable {
     var now: ContinuousClock.Instant { get }
 }
 
-/// WorkspaceMenu: asks one app for the frames of its windows, on that app's own thread. Nothing here waits for another
-/// app. All functions return at once. Call them from one thread, in the app the main one.
+/// WorkspaceMenu: asks one app for the frames of its windows, on that app's own thread. Nothing here waits for another app.
 ///
-/// While `AXEnhancedUserInterface` is on, AppKit answers a change of position with a slide of a quarter of a second.
-/// Assistive programs switch it on whenever they like, mostly when an app comes to the front. So it is read before every
-/// single write, and switched off if it is on. It is given back once the app has had no write for a while. Only another
-/// program that switches it on between that last read and the write can still cause a slide.
+/// **It remembers nothing about where windows are.** Whoever asks decides whether a window needs a frame, and remembers
+/// which sizes an app refuses. The writer knows the requests that are still open, and whether it owes the app its flag.
 ///
-/// The positions of all windows go before their sizes: a position is quick, and a new size can take an app long.
+/// **Who calls what.** `ask`, `raise`, `withdraw`, `afterWrites`, `finish` and `close` are called by the owner of the
+/// switch, on one thread (the main one), and return at once. What becomes of a request comes back through `news`.
+///
+/// **Order in one app:** positions of all windows, the focused one first; then the raise; then sizes. A newer frame takes
+/// the place of the old one in the queue, and the newest is what gets sent. While new frames keep coming, a raise or a
+/// size waits for `patience` at most, but always for the positions that were there before it.
+///
+/// **The flag.** While `AXEnhancedUserInterface` is on, AppKit answers a change of position with a slide of a quarter of
+/// a second. Assistive programs switch it on whenever they like, mostly when an app comes to the front. So it is read
+/// before every position and size, and switched off if it is on. It is only ever switched off after the app has said that
+/// it was on, and that debt is noted first and always given back. What is left is another program that switches it on
+/// between the last read and the write, and an app whose flag went on unheard and that doesn't answer.
 final class AppWriter: Sendable {
     /// How long after the last write the flag is given back.
     static let holdsFlag: Duration = .milliseconds(250)
-    /// An app that takes longer to answer has other requests waiting, maybe one that switches the flag on.
+    /// An answer is slow if it took longer than this and more than twice as long as the app's answer before. Then other
+    /// requests were waiting in the app, maybe one that switches the flag on. An app that is always slow isn't asked again.
     static let slowAnswer: Duration = .milliseconds(2)
     static let extraChecks = 4
-    /// An app that didn't answer isn't asked questions for this long. Each one would take a second.
-    static let trustsSilence: Duration = .seconds(1)
+    static let patience: Duration = .milliseconds(100)
     /// After working this long without a break, the thread's other jobs get a turn.
     static let longestTurn: Duration = .milliseconds(100)
+    /// What an Accessibility request waits for its answer in this process (`initAppBundle`).
+    static let answerLimit: Duration = .seconds(1)
+    /// For this long after an unanswered request, the app is asked no questions, and requests wait only for `shortLimit`.
+    /// So "off" and the position reach the app's queue right after each other, and its other windows follow soon.
+    static let trustsSilence: Duration = .seconds(1)
+    static let shortLimit: Duration = .milliseconds(100)
     static let refusedGiveBacks = 6
-    /// A window whose turn never came before its next frames were asked for keeps its place after this many of them.
-    static let patience = 2
 
     private struct Write {
-        let id: Int
-        let window: UInt32
-        let wanted: WantedFrame
-        let isAssisted: Bool
-        /// The one it replaced was still waiting for its size. Then this size follows at once, or a window that is asked
-        /// for a new frame all the time would never get any.
-        let isSizeOverdue: Bool
-        /// The place in the queue: usually its own `id`.
-        let turn: Int
-        /// How many frames for this window were replaced without a single request since it last had its turn.
-        let passedOver: Int
-        var hasStarted = false
-        /// The position is done.
-        var needsOnlySize = false
-        /// Where the window was before the first request, as far as the app said.
+        var number: Int
+        var wanted: WantedFrame
+        var isFocused: Bool
+        var wantsBefore: Bool
+        /// Still to be sent.
+        var needsTopLeft: Bool
+        var needsSize: Bool
+        /// The place in the queue. A window goes to the back only when something was sent for it.
+        var turn: Int
+        /// Since when the size waits behind other windows' positions. Sizes that were replaced meanwhile count too.
+        var sizeSince: ContinuousClock.Instant?
+        var hasReadBefore = false
         var before: CGRect?
+        /// One of its requests has failed, and another is still to be sent.
+        var hasFailed = false
     }
 
-    /// How an app answered a frame, to not ask for the same again.
-    private struct Settled {
-        let wanted: WantedFrame
-        let took: CGRect
+    private struct Raise {
+        let number: Int
+        let window: UInt32
+        let since: ContinuousClock.Instant
+        let turn: Int
     }
+
+    private enum Errand {
+        case place(UInt32), raise(Raise), resize(UInt32)
+    }
+
+    /// What the app itself said about its flag, apart from our own "off". An app that was never asked is not one whose
+    /// flag was off.
+    private enum Heard { case nothing, off, on }
 
     private struct State {
-        var lastWrite = 0
+        var lastNumber = 0
+        var lastTurn = 0
         var writes: [UInt32: Write] = [:]
-        var settled: [UInt32: Settled] = [:]
-        /// The last frame whose size the window refused. Kept while the window is parked and comes back.
-        var refused: [UInt32: Settled] = [:]
-        /// What was sent to a window and hasn't been seen in its answers yet. Some apps carry a request out after
-        /// answering it. Until then they name the old frame, and that must not pass for "already there".
-        var underWay: [UInt32: WantedFrame] = [:]
+        var raise: Raise?
+        /// The window whose position was sent last. It lets the others go first, or it alone would get all of them.
+        var lastPlaced: UInt32?
+        /// To run when the write with that number has ended.
+        var waiting: [Int: [@Sendable () -> Void]] = [:]
         var isWorking = false
         var isClosed = false
+        var finishBy: ContinuousClock.Instant?
 
+        var heard = Heard.nothing
         /// The flag was on and we switched it off, or are about to. Set before "off" is sent: some apps answer with an
         /// error, or too late, and switch it off all the same.
         var owesFlag = false
-        /// The last answer that wasn't our own doing.
-        var wasOn = false
         var giveBackAt: ContinuousClock.Instant?
         /// The earliest timer that hasn't run yet.
         var timerAt: ContinuousClock.Instant?
         var failedGiveBacks = 0
         var refusedGiveBacks = 0
         var silentUntil: ContinuousClock.Instant?
+        /// How long the app took for its last answer.
+        var lastAnswer: Duration?
 
-        func isOpen(_ write: Write) -> Bool { writes[write.window]?.id == write.id }
+        /// News in the order they happened. Whoever adds some passes on all that is there.
+        var news: [WriteNews] = []
+        var isPassingOn = false
 
-        mutating func next() -> Write? {
-            let next = writes.values.min { ($0.needsOnlySize ? 1 : 0, $0.turn) < ($1.needsOnlySize ? 1 : 0, $1.turn) }
-            if let next { writes[next.window]?.hasStarted = true } else { isWorking = false }
-            return next
+        mutating func nextTurn() -> Int {
+            lastTurn += 1
+            return lastTurn
+        }
+
+        func isSilent(_ now: ContinuousClock.Instant) -> Bool { silentUntil.map { now < $0 } ?? false }
+
+        /// True if a job for the thread is needed.
+        mutating func startWork() -> Bool {
+            defer { isWorking = true }
+            return !isWorking
+        }
+
+        func next(_ now: ContinuousClock.Instant) -> Errand? {
+            if isClosed || finishBy != nil { return nil }
+            func first(_ writes: [UInt32: Write]) -> UInt32? {
+                writes.min { ($0.value.isFocused ? 0 : 1, $0.value.turn) < ($1.value.isFocused ? 0 : 1, $1.value.turn) }?.key
+            }
+            let places = writes.filter { $0.value.needsTopLeft }
+            /// It has waited long enough, and every position that was there before it has gone out.
+            func isOverdue(_ since: ContinuousClock.Instant, _ turn: Int) -> Bool {
+                now - since >= AppWriter.patience && !places.values.contains { $0.turn < turn }
+            }
+            if let raise, isOverdue(raise.since, raise.turn) { return .raise(raise) }
+            let sizes = writes.filter { $0.value.needsSize }
+            let overdue = sizes.filter { _, write in write.sizeSince.map { isOverdue($0, write.turn) } ?? false }
+            if let (window, _) = overdue.min(by: { $0.value.turn < $1.value.turn }) { return .resize(window) }
+            if let window = first(places.filter { $0.key != lastPlaced }) ?? places.first?.key { return .place(window) }
+            if let raise { return .raise(raise) }
+            return first(sizes).map { .resize($0) }
+        }
+
+        /// Removes a write. The jobs that waited for it are returned.
+        mutating func end(_ window: UInt32, _ end: WriteEnd) -> [@Sendable () -> Void] {
+            guard let write = writes.removeValue(forKey: window) else { return [] }
+            news.append(WriteNews(window: window, number: write.number, what: .ended(end, before: write.before)))
+            return waiting.removeValue(forKey: write.number) ?? []
+        }
+
+        mutating func endRaise(_ end: WriteEnd) {
+            guard let raise else { return }
+            self.raise = nil
+            news.append(WriteNews(window: raise.window, number: raise.number, what: .ended(end)))
         }
     }
 
@@ -154,319 +222,424 @@ final class AppWriter: Sendable {
     /// The flag is off because of this writer and not given back yet.
     var owesFlag: Bool { state.withLock { $0.owesFlag } }
 
-    /// `news` is called on the app's thread, or inside `ask`, `withdraw` and `close` on the caller's. So it should only
-    /// pass the news on. `isAssisted` says whether VoiceOver or Switch Control runs, which need the flag.
+    /// `news` is called on the app's thread or inside a call on the caller's, in the order things happened. It should
+    /// only pass them on, in order. `isAssisted` says whether VoiceOver or Switch Control runs, which need the flag. It
+    /// is called on the app's thread.
     init(
         app: any WriterApp,
         thread: any WriterThread,
-        isAssisted: @escaping @Sendable () -> Bool = { NSWorkspace.shared.isVoiceOverEnabled || NSWorkspace.shared.isSwitchControlEnabled },
+        isAssisted: @escaping @Sendable () -> Bool = { AssistiveTools.shared.areRunning },
         news: @escaping @Sendable (WriteNews) -> Void,
     ) {
         self.app = app
         self.thread = thread
         self.isAssisted = isAssisted
         self.news = news
-    }
-
-    /// Returns the number of the write. If the window is already being asked for this frame, that is the number of the
-    /// write under way, which still ends once. A frame that the app has answered before isn't sent again while the
-    /// window is where the app put it: the same answer comes back. The windows asked for first come first.
-    @discardableResult
-    func ask(_ window: UInt32, _ wanted: WantedFrame) -> Int {
-        let isAssisted = isAssisted()
-        let (id, replaced, isClosed, startsWork) = state.withLock { state in
-            let old = state.writes[window]
-            if let old, old.wanted == wanted { return (old.id, nil as Int?, false, false) }
-            state.lastWrite += 1
-            if state.isClosed { return (state.lastWrite, nil, true, false) }
-            let passedOver = old.map { $0.hasStarted ? 0 : $0.passedOver + 1 } ?? 0
-            state.writes[window] = Write(
-                id: state.lastWrite, window: window, wanted: wanted, isAssisted: isAssisted,
-                isSizeOverdue: old.map { $0.needsOnlySize || $0.isSizeOverdue } ?? false,
-                turn: passedOver >= Self.patience ? old?.turn ?? state.lastWrite : state.lastWrite, passedOver: passedOver,
-            )
-            defer { state.isWorking = true }
-            return (state.lastWrite, old?.id, false, !state.isWorking)
-        }
-        if let replaced { news(WriteNews(window: window, write: replaced, what: .ended(.replaced))) }
-        if isClosed { news(WriteNews(window: window, write: id, what: .ended(.gone))) }
-        if startsWork { thread.run { self.work() } }
-        return id
-    }
-
-    /// Sends nothing more for this window. What the app is handling right now can't be stopped.
-    func withdraw(_ window: UInt32) {
-        guard let old = state.withLock({ $0.writes.removeValue(forKey: window) }) else { return }
-        news(WriteNews(window: window, write: old.id, what: .ended(.replaced)))
-    }
-
-    /// The next frame is sent even if the app has answered it before. For a window that closed (its number is kept
-    /// otherwise), and without a window for all of them, after a wake, a display change or a change of layout.
-    func forget(_ window: UInt32? = nil) {
-        state.withLock { state in
-            if let window {
-                state.settled[window] = nil
-                state.refused[window] = nil
-                state.underWay[window] = nil
-            } else {
-                state.settled = [:]
-                state.refused = [:]
-            }
-        }
-    }
-
-    /// For pause and quit: does everything asked for so far, gives the flag back without the usual delay and then calls
-    /// `done` on the app's thread. An app that doesn't answer takes a second per request, so quitting needs a limit.
-    func finish(_ done: @escaping @Sendable () -> Void = {}) {
-        if state.withLock({ $0.isClosed }) { return done() }
+        // The app has just answered when its windows were registered. Later it may not, and then this is what we know.
         thread.run {
-            self.work(mayPause: false)
-            self.giveBack()
+            guard self.state.withLock({ $0.heard == .nothing && $0.finishBy == nil && !$0.isClosed }), !isAssisted() else { return }
+            _ = self.hearFlag()
+        }
+    }
+
+    /// The newest frame for a window counts, as a whole: a part that is nil isn't sent, even if the one before had it.
+    /// Returns the number under which `news` tells what became of it. If the same frame is still open for that window,
+    /// that is its number, and `.placed` may have been told already. A frame that has ended is sent again.
+    ///
+    /// `isFocused`: goes before the app's other windows. `wantsFrameBefore`: for parking, asks the app where the window
+    /// is right before it moves, and the end tells it. Nil there if the app didn't answer, or if this joined a request
+    /// whose position was already on its way.
+    @discardableResult
+    func ask(_ window: UInt32, _ wanted: WantedFrame, isFocused: Bool = false, wantsFrameBefore: Bool = false) -> Int {
+        let now = thread.now
+        let (number, jobs, startsWork) = state.withLock { state -> (Int, [@Sendable () -> Void], Bool) in
+            if let old = state.writes[window], old.wanted == wanted {
+                state.writes[window]?.isFocused = isFocused
+                if wantsFrameBefore { state.writes[window]?.wantsBefore = true }
+                return (old.number, [], false)
+            }
+            state.lastNumber += 1
+            let number = state.lastNumber
+            let old = state.writes[window]
+            let jobs = state.end(window, .replaced)
+            if state.isClosed || wanted == WantedFrame() {
+                state.news.append(WriteNews(window: window, number: number, what: .ended(state.isClosed ? .gone : .taken(frame: nil))))
+                return (number, jobs, false)
+            }
+            // The frame from before belongs to the new write only if nothing was sent since
+            let hasStillBefore = old.map { $0.needsTopLeft && $0.hasReadBefore } ?? false
+            state.writes[window] = Write(
+                number: number, wanted: wanted, isFocused: isFocused, wantsBefore: wantsFrameBefore,
+                needsTopLeft: wanted.topLeft != nil, needsSize: wanted.size != nil,
+                turn: old?.turn ?? state.nextTurn(),
+                sizeSince: wanted.size == nil ? nil : old?.sizeSince ?? (wanted.topLeft == nil ? now : nil),
+                hasReadBefore: hasStillBefore, before: hasStillBefore ? old?.before : nil,
+            )
+            return (number, jobs, state.startWork())
+        }
+        passOn(jobs)
+        if startsWork { thread.run { self.work() } }
+        return number
+    }
+
+    /// Makes it the app's first window, after the positions and before the sizes. The app isn't brought to the front:
+    /// that is for the caller to do when the raise has ended, or when it takes too long. A newer raise replaces an older one.
+    @discardableResult
+    func raise(_ window: UInt32) -> Int {
+        let now = thread.now
+        let (number, startsWork) = state.withLock { state in
+            if let open = state.raise, open.window == window { return (open.number, false) }
+            state.lastNumber += 1
+            state.endRaise(.replaced)
+            state.raise = Raise(number: state.lastNumber, window: window, since: now, turn: state.nextTurn())
+            if state.isClosed {
+                state.endRaise(.gone)
+                return (state.lastNumber, false)
+            }
+            return (state.lastNumber, state.startWork())
+        }
+        passOn()
+        if startsWork { thread.run { self.work() } }
+        return number
+    }
+
+    /// Before the window is closed, minimized or sent to native fullscreen: nothing more is sent for it, no raise either.
+    /// What the app is handling right now can't be stopped. A job queued on the thread after this comes after it.
+    func withdraw(_ window: UInt32) {
+        let jobs = state.withLock { state in
+            if state.raise?.window == window { state.endRaise(.withdrawn) }
+            return state.end(window, .withdrawn)
+        }
+        passOn(jobs)
+    }
+
+    /// For reading a frame back: runs `body` on the app's thread once the write that is open for this window has ended.
+    func afterWrites(of window: UInt32, _ body: @escaping @Sendable () -> Void) {
+        let isWaiting = state.withLock { state in
+            guard let write = state.writes[window] else { return false }
+            state.waiting[write.number, default: []].append(body)
+            return true
+        }
+        if !isWaiting { thread.run(body) }
+    }
+
+    /// For quitting, right after the last frames were asked for. Call it for **every** app, also one without a frame: it
+    /// may still owe its flag. On the app's thread it sends the open positions without looking at the flag, since a slide
+    /// does no harm any more, then gives the flag back, then sends sizes while there is time. Each request waits only for
+    /// its share of the time left, so that all are in the app's queue before the end even if the app answers none. Then
+    /// `done` runs on the app's thread. Nothing here needs the main thread. A request that is under way when this is
+    /// called can take up to `answerLimit`, so `limit` should be longer.
+    func finish(within limit: Duration, _ done: @escaping @Sendable () -> Void = {}) {
+        let end = thread.now + limit
+        let isClosed = state.withLock { state in
+            if state.isClosed { return true }
+            state.finishBy = end
+            state.endRaise(.withdrawn)
+            return false
+        }
+        passOn()
+        if isClosed { return done() }
+        thread.run {
+            self.finishNow(end)
             done()
         }
     }
 
-    /// The app has quit or isn't managed any more. Call it before the thread is told to stop. It gives the flag back.
+    /// Finishes all apps side by side and blocks until they are done or the time is over. Returns how many were done.
+    static func finish(_ writers: [AppWriter], within limit: Duration) -> Int {
+        let end = DispatchTime.now() + (limit / .seconds(1))
+        let isDone = DispatchSemaphore(value: 0)
+        for writer in writers { writer.finish(within: limit) { isDone.signal() } }
+        return writers.prefix { _ in isDone.wait(timeout: end) == .success }.count
+    }
+
+    /// The app has quit or isn't managed any more. Call it before the thread is told to stop. Ends everything as `gone`
+    /// and gives the flag back.
     func close() {
-        let open = state.withLock { state in
-            defer {
-                state.writes = [:]
-                state.settled = [:]
-                state.refused = [:]
-                state.isClosed = true
-            }
-            return state.isClosed ? nil : state.writes.values.sorted { $0.id < $1.id }
+        let jobs: [@Sendable () -> Void]? = state.withLock { state in
+            if state.isClosed { return nil }
+            state.isClosed = true
+            state.endRaise(.gone)
+            return state.writes.sorted { $0.value.number < $1.value.number }.flatMap { state.end($0.key, .gone) }
         }
-        guard let open else { return }
-        for write in open { news(WriteNews(window: write.window, write: write.id, what: .ended(.gone))) }
+        guard let jobs else { return }
+        passOn(jobs)
         thread.run {
             // No timer will run any more. An unanswered request stays in the app's queue, a refused one is sent again.
             for _ in 0 ..< 3 where self.owesFlag { self.giveBack() }
         }
     }
 
+    private func passOn(_ jobs: [@Sendable () -> Void] = []) {
+        for job in jobs { thread.run(job) }
+        let isMine = state.withLock { state in
+            defer { state.isPassingOn = true }
+            return !state.isPassingOn
+        }
+        if !isMine { return } // Another thread is at it, or this is called from `news`
+        while let next = state.withLock({ state -> WriteNews? in
+            if state.news.isEmpty {
+                state.isPassingOn = false
+                return nil
+            }
+            return state.news.removeFirst()
+        }) { news(next) }
+    }
+
     // MARK: - On the app's thread
 
-    private func work(mayPause: Bool = true) {
+    private func work() {
         let start = thread.now
-        while let write = state.withLock({ $0.next() }) {
-            if mayPause && thread.now - start > Self.longestTurn { return thread.run { self.work() } }
-            if write.needsOnlySize { resize(write) } else { place(write) }
-        }
-        setTimer()
-    }
-
-    private func place(_ write: Write) {
-        let before: CGRect?
-        switch ask({ app.readFrame(write.window) }) {
-            case .answer(let frame): before = frame
-            case .refused, .silent: before = nil
-            case .gone: return end(write, .gone)
-        }
-        var write = write
-        write.before = before
-        let (settled, refused, underWay) = state.withLock { ($0.settled[write.window], $0.refused[write.window], $0.underWay[write.window]) }
-        let isOriginSure = underWay?.topLeft == nil || underWay?.topLeft == write.wanted.topLeft
-        let isSizeSure = underWay?.size == nil || underWay?.size == write.wanted.size || write.wanted.size == nil
-        if let before, let settled, settled.wanted == write.wanted, before.isAbout(settled.took), isOriginSure, isSizeSure {
-            return end(write, write.wanted.taken(before))
-        }
-        var topLeft = write.wanted.topLeft, size = write.wanted.size
-        if let before {
-            if let wanted = topLeft, isOriginSure, before.origin.isAbout(wanted.asCGPoint) { topLeft = nil }
-            let hasRefused = refused.map { $0.wanted == write.wanted && before.size.isAbout($0.took.size) } ?? false
-            if let wanted = size, isSizeSure, hasRefused || before.size.isAbout(wanted) { size = nil }
-        }
-
-        var isRefused = false
-        if let topLeft {
-            switch sendTopLeft(write, topLeft) {
-                case nil: return
-                case .answer: break
-                case .refused: isRefused = true
-                case .silent: return end(write, .failed)
-                case .gone: return end(write, .gone)
+        while true {
+            let now = thread.now
+            if now - start > Self.longestTurn { return thread.run { self.work() } }
+            let errand = state.withLock { state in
+                let next = state.next(now)
+                if next == nil { state.isWorking = false }
+                return next
+            }
+            switch errand {
+                case nil: return setTimer()
+                case .place(let window): place(window)
+                case .raise(let raise): self.raise(raise)
+                case .resize(let window): resize(window)
             }
         }
-        guard size != nil else { return topLeft == nil ? end(write, write.wanted.taken(before)) : conclude(write, isRefused) }
-        write.needsOnlySize = true
-        write.hasStarted = true
-        let isOpen = state.withLock { [write] state in
-            guard state.isOpen(write) else { return false }
-            state.writes[write.window] = write
-            return true
-        }
-        guard isOpen else { return }
-        if !isRefused && write.wanted.topLeft != nil { news(WriteNews(window: write.window, write: write.id, what: .placed)) }
-        if topLeft == nil || write.isSizeOverdue || write.passedOver >= Self.patience { resize(write) }
     }
 
-    private func resize(_ write: Write) {
-        guard let size = write.wanted.size else { return }
-        var isRefused = false
-        for isSecond in [false, true] {
-            switch sendSize(write, size) {
-                case nil: return
-                case .answer: break
-                case .refused: isRefused = true
-                case .silent: return end(write, .failed)
-                case .gone: return end(write, .gone)
+    private func place(_ window: UInt32) {
+        if state.withLock({ $0.writes[window].map { $0.wantsBefore && !$0.hasReadBefore } ?? false }) {
+            let reply = request { app.readFrame(window, limit: $0) }
+            if case .gone = reply { return end(window, nil, .gone) }
+            state.withLock { state in
+                guard state.writes[window]?.needsTopLeft == true else { return }
+                state.writes[window]?.hasReadBefore = true
+                if case .answer(let frame) = reply { state.writes[window]?.before = frame }
             }
-            // With its old size the window may not have fitted at the new place, and the new size not at the wrong place
-            let reply = ask { app.readFrame(write.window) }
-            guard !isSecond, let topLeft = write.wanted.topLeft,
-                  case .answer(let now) = reply, !now.origin.isAbout(topLeft.asCGPoint) else { return conclude(write, isRefused, reply) }
-            switch sendTopLeft(write, topLeft) {
-                case nil: return
-                case .answer: break
-                case .refused: isRefused = true
-                case .silent: return end(write, .failed)
-                case .gone: return end(write, .gone)
-            }
-            if now.size.isAbout(size) { break }
         }
-        conclude(write, isRefused)
-    }
-
-    /// The app has answered. `reply` is what it says about the frame since then.
-    private func conclude(_ write: Write, _ isRefused: Bool, _ reply: AppReply<CGRect>? = nil) {
-        let now: CGRect
-        switch reply ?? ask({ app.readFrame(write.window) }) {
-            case .answer(let frame):
-                now = frame
-                state.withLock { state in
-                    if let sent = state.underWay[write.window]?.topLeft, frame.origin.isAbout(sent.asCGPoint) { state.underWay[write.window]?.topLeft = nil }
-                    if let sent = state.underWay[write.window]?.size, frame.size.isAbout(sent) { state.underWay[write.window]?.size = nil }
+        guard switchFlagOff(while: { $0.writes[window]?.needsTopLeft == true }) else { return }
+        // Not what was wanted when this began, but what is wanted now
+        guard let (number, topLeft) = takeTopLeft(window) else { return }
+        let reply = request { app.setTopLeft(window, topLeft, limit: $0) }
+        noteWrite()
+        switch reply {
+            case .answer: break
+            case .refused:
+                switch request({ app.readFrame(window, limit: $0) }) {
+                    case .answer(let frame) where frame.origin.isAbout(topLeft): break
+                    case .gone: return end(window, nil, .gone)
+                    default: return end(window, number, .failed)
                 }
-            case .refused, .silent: return end(write, isRefused ? .failed : .taken(frame: nil, refusedSize: nil))
-            case .gone: return end(write, .gone)
+            case .silent: return end(window, number, .failed)
+            case .gone: return end(window, nil, .gone)
         }
-        let isInPlace = write.wanted.topLeft.map { now.origin.isAbout($0.asCGPoint) } ?? true
-        if isRefused && !isInPlace { return end(write, .failed) }
-        // A window that didn't move at all may belong to an app that forgot the request. It must get the next one.
-        let hasMoved = write.before.map { !now.origin.isAbout($0.origin) } ?? false
-        end(write, write.wanted.taken(now), settled: isInPlace || hasMoved ? now : nil)
+        guard let write = state.withLock({ state -> Write? in
+            guard let write = state.writes[window], write.number == number else { return nil }
+            state.news.append(WriteNews(window: window, number: number, what: .placed))
+            return write
+        }) else { return }
+        passOn()
+        if write.needsSize { return }
+        if write.hasFailed { return end(window, number, .failed) }
+        write.wanted.size == nil ? end(window, number, .taken(frame: nil)) : conclude(window, number)
     }
 
-    private func end(_ write: Write, _ end: WriteEnd, settled: CGRect? = nil) {
-        let isOpen = state.withLock { state in
-            guard state.isOpen(write) else { return false }
-            state.writes[write.window] = nil
-            if let settled { state.settled[write.window] = Settled(wanted: write.wanted, took: settled) }
-            switch end {
-                case .taken(let frame?, _?): state.refused[write.window] = Settled(wanted: write.wanted, took: frame)
-                case .taken(_?, nil) where write.wanted.size != nil: state.refused[write.window] = nil
-                case .gone:
-                    state.settled[write.window] = nil
-                    state.refused[write.window] = nil
-                    state.underWay[write.window] = nil
-                default: break
-            }
-            return true
-        }
-        if isOpen { news(WriteNews(window: write.window, write: write.id, what: .ended(end))) }
-    }
-
-    private func sendTopLeft(_ write: Write, _ topLeft: Point) -> AppReply<Void>? {
-        send(write) {
-            state.withLock { $0.underWay[write.window, default: WantedFrame()].topLeft = topLeft }
-            return app.setTopLeft(write.window, topLeft)
-        }
-    }
-
-    private func sendSize(_ write: Write, _ size: CGSize) -> AppReply<Void>? {
-        send(write) {
-            state.withLock { $0.underWay[write.window, default: WantedFrame()].size = size }
-            return app.setSize(write.window, size)
-        }
-    }
-
-    /// Sends a position or a size once the flag is off. Nil if the write isn't wanted any more.
-    private func send(_ write: Write, _ body: () -> AppReply<Void>) -> AppReply<Void>? {
-        if !write.isAssisted && !switchFlagOff(for: write) { return nil }
-        guard state.withLock({ $0.isOpen(write) }) else { return nil }
-        let reply = ask(body)
-        let now = thread.now
-        if !write.isAssisted { state.withLock { $0.giveBackAt = now + Self.holdsFlag } }
-        return reply
-    }
-
-    /// False if the write isn't wanted any more.
-    private func switchFlagOff(for write: Write) -> Bool {
-        for _ in 0 ... Self.extraChecks {
-            let start = thread.now
-            let isSilent = state.withLock { state in state.silentUntil.map { start < $0 } ?? false }
-            let answer = isSilent ? .silent : ask { app.readFlag() }
-            let isSlow = thread.now - start > Self.slowAnswer
-            let mustSwitch = state.withLock { state -> Bool? in
-                // Heard is heard, also when the write was replaced while the app answered
-                if case .answer(let isOn) = answer, isOn || !state.owesFlag { state.wasOn = isOn }
-                guard state.isOpen(write) else { return nil }
-                switch answer {
-                    case .answer(true):
-                        state.owesFlag = true
-                        return true
-                    case .answer(false): return false
-                    case .refused, .silent, .gone: // Unknown. The last answer says whether it has to go on again.
-                        if state.wasOn { state.owesFlag = true }
-                        return true
-                }
-            }
-            guard let mustSwitch else { return false }
-            if mustSwitch {
-                state.withLock { $0.giveBackAt = start + Self.holdsFlag }
-                guard case .answer(true) = answer else {
-                    _ = ask { app.setFlag(false) }
+    private func resize(_ window: UInt32) {
+        guard switchFlagOff(while: { $0.writes[window]?.needsSize == true }) else { return }
+        guard let (number, size) = takeSize(window) else { return }
+        let reply = request { app.setSize(window, size, limit: $0) }
+        noteWrite()
+        switch reply {
+            case .answer, .refused: conclude(window, number, hasRefused: { if case .refused = reply { true } else { false } }())
+            case .silent:
+                let hasMore = state.withLock { state in
+                    guard state.writes[window]?.number == number, state.writes[window]?.needsTopLeft == true else { return false }
+                    state.writes[window]?.hasFailed = true
                     return true
                 }
-                if case .silent = ask({ app.setFlag(false) }) { return true }
-            } else if !isSlow {
-                return true
-            }
+                if !hasMore { end(window, number, .failed) }
+            case .gone: end(window, nil, .gone)
         }
-        return true
     }
 
-    /// One request, remembering whether the app answers at all.
-    private func ask<T>(_ body: () -> AppReply<T>) -> AppReply<T> {
-        let reply = body()
+    /// Position and size are out. Asks the app what became of them.
+    private func conclude(_ window: UInt32, _ number: Int, hasRefused: Bool = false) {
+        guard let wanted = state.withLock({ state in
+            state.writes[window].flatMap { $0.number == number && !$0.needsTopLeft ? $0.wanted : nil }
+        }) else { return }
+        for isSecond in [false, true] {
+            switch request({ app.readFrame(window, limit: $0) }) {
+                case .gone: return end(window, nil, .gone)
+                case .refused, .silent: return end(window, number, hasRefused ? .failed : .taken(frame: nil))
+                case .answer(let frame):
+                    guard let topLeft = wanted.topLeft, !frame.origin.isAbout(topLeft) else { return end(window, number, .taken(frame: frame)) }
+                    if isSecond { return end(window, number, hasRefused ? .failed : .taken(frame: frame)) }
+                    // With its old size the window may not have fitted there
+                    guard switchFlagOff(while: { $0.writes[window]?.number == number }) else { return end(window, number, .taken(frame: frame)) }
+                    let reply = request { app.setTopLeft(window, topLeft, limit: $0) }
+                    noteWrite()
+                    if case .silent = reply { return end(window, number, .failed) }
+            }
+        }
+    }
+
+    private func raise(_ raise: Raise) {
+        let reply = request { app.raise(raise.window, limit: $0) }
+        state.withLock { state in
+            guard state.raise?.number == raise.number else { return }
+            switch reply {
+                case .answer: state.endRaise(.taken(frame: nil))
+                case .refused, .silent: state.endRaise(.failed)
+                case .gone: state.endRaise(.gone)
+            }
+        }
+        passOn()
+    }
+
+    private func takeTopLeft(_ window: UInt32, isFinishing: Bool = false) -> (number: Int, topLeft: Point)? {
+        let now = thread.now
+        return state.withLock { state in
+            guard let write = state.writes[window], write.needsTopLeft, let topLeft = write.wanted.topLeft,
+                  isFinishing || state.finishBy == nil else { return nil }
+            state.writes[window]?.needsTopLeft = false
+            let turn = state.nextTurn()
+            state.writes[window]?.turn = turn
+            if write.needsSize && write.sizeSince == nil { state.writes[window]?.sizeSince = now }
+            state.lastPlaced = window
+            return (write.number, topLeft)
+        }
+    }
+
+    private func takeSize(_ window: UInt32, isFinishing: Bool = false) -> (number: Int, size: CGSize)? {
+        state.withLock { state in
+            guard let write = state.writes[window], write.needsSize, let size = write.wanted.size,
+                  isFinishing || state.finishBy == nil else { return nil }
+            state.writes[window]?.needsSize = false
+            state.writes[window]?.sizeSince = nil
+            let turn = state.nextTurn()
+            state.writes[window]?.turn = turn
+            return (write.number, size)
+        }
+    }
+
+    /// Ends the write unless a newer one has replaced it. Without a number it ends whatever is open: the window is gone.
+    private func end(_ window: UInt32, _ number: Int?, _ end: WriteEnd) {
+        let jobs = state.withLock { state in
+            guard number == nil || state.writes[window]?.number == number else { return [] as [@Sendable () -> Void] }
+            return state.end(window, end)
+        }
+        passOn(jobs)
+    }
+
+    /// One request. Remembers whether the app answers, and how fast.
+    private func request<T>(within share: Duration? = nil, _ body: (Duration) -> AppReply<T>) -> AppReply<T> {
+        let start = thread.now
+        let isSilent = state.withLock { $0.isSilent(start) }
+        let limit = share ?? (isSilent ? Self.shortLimit : Self.answerLimit)
+        let reply = body(limit)
         let now = thread.now
         state.withLock { state in
-            if case .silent = reply { state.silentUntil = now + Self.trustsSilence } else { state.silentUntil = nil }
+            if case .silent = reply {
+                if limit >= Self.answerLimit { state.silentUntil = now + Self.trustsSilence }
+            } else {
+                state.silentUntil = nil
+                state.lastAnswer = now - start
+            }
         }
         return reply
     }
 
-    // MARK: - Giving the flag back
+    // MARK: - The flag
 
-    private func giveBack() {
-        guard state.withLock({ $0.owesFlag }) else { return }
-        let hasFailed = switch ask({ app.setFlag(true) }) {
-            case .answer, .gone: false
-            case .silent: !state.withLock { $0.isClosed }
-            // Electron takes the value and answers with an error. So look, but not forever.
-            case .refused:
-                if case .answer(true) = ask({ app.readFlag() }) { false } else {
-                    state.withLock { state in
-                        state.refusedGiveBacks += 1
-                        return state.refusedGiveBacks < Self.refusedGiveBacks
-                    }
-                }
+    /// Asks for the flag unless the app is silent just now.
+    private func hearFlag() -> AppReply<Bool> {
+        let start = thread.now
+        if state.withLock({ $0.isSilent(start) }) { return .silent }
+        let reply = request { app.readFlag(limit: $0) }
+        if case .answer(let isOn) = reply {
+            // "Off" may be our own doing
+            state.withLock { if isOn { $0.heard = .on } else if !$0.owesFlag { $0.heard = .off } }
         }
-        if hasFailed {
-            let now = thread.now
-            state.withLock { state in
-                state.failedGiveBacks += 1
-                state.giveBackAt = now + .seconds(min(1 << min(state.failedGiveBacks - 1, 5), 30))
+        return reply
+    }
+
+    /// False if there is nothing to write any more.
+    private func switchFlagOff(while isNeeded: (State) -> Bool) -> Bool {
+        func mayGoOn() -> Bool { state.withLock { $0.finishBy == nil && !$0.isClosed && isNeeded($0) } }
+        for _ in 0 ... Self.extraChecks {
+            guard mayGoOn() else { return false }
+            if isAssisted() {
+                giveBack()
+                return mayGoOn()
             }
-            setTimer()
-        } else {
-            state.withLock { state in
+            let start = thread.now
+            let lastAnswer = state.withLock { $0.lastAnswer }
+            let reply = hearFlag()
+            let took = thread.now - start
+            switch reply {
+                case .answer(false):
+                    if took <= Self.slowAnswer || lastAnswer.map({ took <= $0 * 2 }) == true { return mayGoOn() }
+                case .answer(true):
+                    guard mayGoOn() else { return false }
+                    guard let off = sendOff() else { return mayGoOn() }
+                    if case .silent = off { return mayGoOn() }
+                case .refused, .silent, .gone:
+                    // Unknown. Switched off only if it was on when the app last said so: nobody could give back a flag
+                    // that we don't know of.
+                    if state.withLock({ $0.heard == .on }) && mayGoOn() { _ = sendOff() }
+                    return mayGoOn()
+            }
+        }
+        return mayGoOn()
+    }
+
+    /// Nil if VoiceOver or Switch Control has started in the meantime.
+    private func sendOff() -> AppReply<Void>? {
+        if isAssisted() {
+            giveBack()
+            return nil
+        }
+        let now = thread.now
+        state.withLock { state in
+            state.owesFlag = true
+            state.giveBackAt = now + Self.holdsFlag
+        }
+        return request { app.setFlag(false, limit: $0) }
+    }
+
+    private func noteWrite() {
+        let now = thread.now
+        state.withLock { $0.giveBackAt = now + Self.holdsFlag }
+    }
+
+    private func giveBack(within limit: Duration? = nil) {
+        guard var isRepeated = state.withLock({ $0.owesFlag ? $0.failedGiveBacks > 0 : nil }) else { return }
+        if limit != nil { isRepeated = false } // No time to look first
+        func isOn() -> Bool { if case .answer(true) = request(within: limit, { app.readFlag(limit: $0) }) { true } else { false } }
+        var isBack = isRepeated && isOn() // The last one was carried out after all, or somebody else has done it
+        var isRefused = false
+        if !isBack {
+            switch request(within: limit, { app.setFlag(true, limit: $0) }) {
+                case .answer, .gone: isBack = true
+                case .silent: isBack = state.withLock { $0.isClosed }
+                case .refused: // Electron takes the value and answers with an error
+                    isBack = isOn()
+                    isRefused = !isBack
+            }
+        }
+        let now = thread.now
+        state.withLock { state in
+            if isRefused { state.refusedGiveBacks += 1 }
+            if isBack || state.refusedGiveBacks >= Self.refusedGiveBacks {
                 state.owesFlag = false
                 state.failedGiveBacks = 0
                 state.refusedGiveBacks = 0
+            } else {
+                state.failedGiveBacks += 1
+                state.giveBackAt = now + .seconds(min(1 << min(state.failedGiveBacks - 1, 5), 30))
             }
         }
+        setTimer()
     }
 
     private func setTimer() {
@@ -488,26 +661,78 @@ final class AppWriter: Sendable {
             if isDue { self.giveBack() } else { self.setTimer() } // There was another write in the meantime
         }
     }
-}
 
-extension WantedFrame {
-    fileprivate func taken(_ now: CGRect?) -> WriteEnd {
-        let isInPlace = topLeft.flatMap { wanted in now.map { $0.origin.isAbout(wanted.asCGPoint) } } ?? true
-        let refused = size.flatMap { wanted in now.flatMap { $0.size.isAbout(wanted) ? nil : $0.size } }
-        return .taken(frame: now, refusedSize: isInPlace ? refused : nil)
+    // MARK: - Quitting
+
+    private func finishNow(_ end: ContinuousClock.Instant) {
+        func share(_ count: Int) -> Duration {
+            min(max((end - thread.now) / max(count, 1), .milliseconds(5)), Self.answerLimit)
+        }
+        func count() -> (positions: Int, sizes: Int) {
+            state.withLock { state in (state.writes.values.count { $0.needsTopLeft }, state.writes.values.count { $0.needsSize }) }
+        }
+        func note<T>(_ window: UInt32, _ number: Int, _ reply: AppReply<T>) {
+            if case .gone = reply { return self.end(window, nil, .gone) }
+            let hasFailed = if case .answer = reply { false } else { true }
+            let whole: WriteEnd? = state.withLock { state in
+                guard let write = state.writes[window], write.number == number else { return nil }
+                state.writes[window]?.hasFailed = write.hasFailed || hasFailed
+                if write.needsTopLeft || write.needsSize { return nil }
+                return write.hasFailed || hasFailed ? .failed : .taken(frame: nil)
+            }
+            if let whole { self.end(window, number, whole) }
+        }
+        func next(_ isWanted: (Write) -> Bool) -> UInt32? {
+            state.withLock { state in state.writes.filter { isWanted($0.value) }.min { $0.value.turn < $1.value.turn }?.key }
+        }
+
+        while let window = next({ $0.needsTopLeft }) {
+            let left = count().positions + (owesFlag ? 1 : 0)
+            guard let (number, topLeft) = takeTopLeft(window, isFinishing: true) else { continue }
+            note(window, number, request(within: share(left)) { app.setTopLeft(window, topLeft, limit: $0) })
+        }
+        for _ in 0 ..< 2 where owesFlag { giveBack(within: share(1 + count().sizes)) }
+        while let window = next({ $0.needsSize }) {
+            let left = count().sizes
+            guard let (number, size) = takeSize(window, isFinishing: true) else { continue }
+            if thread.now >= end { note(window, number, AppReply<Void>.silent) } else {
+                note(window, number, request(within: share(left)) { app.setSize(window, size, limit: $0) })
+            }
+        }
+        // If the process lives on after all, so does the writer
+        let startsWork = state.withLock { state in
+            state.finishBy = nil
+            return !state.writes.isEmpty || state.raise != nil ? state.startWork() : false
+        }
+        if startsWork { thread.run { self.work() } }
+        setTimer()
     }
 }
 
-extension CGSize {
-    fileprivate func isAbout(_ other: CGSize) -> Bool { abs(width - other.width) < 1 && abs(height - other.height) < 1 }
-}
-
-extension CGRect {
-    fileprivate func isAbout(_ other: CGRect) -> Bool { origin.isAbout(other.origin) && size.isAbout(other.size) }
-}
-
 extension CGPoint {
-    fileprivate func isAbout(_ other: CGPoint) -> Bool { abs(x - other.x) < 1 && abs(y - other.y) < 1 }
+    fileprivate func isAbout(_ other: Point) -> Bool { abs(x - other.x) < 1 && abs(y - other.y) < 1 }
+}
+
+/// WorkspaceMenu: whether VoiceOver or Switch Control runs, kept up to date so that every thread can ask at any time.
+final class AssistiveTools: Sendable {
+    static let shared = AssistiveTools()
+    private let isRunning = Mutex(false)
+    private let observations = Mutex<[NSKeyValueObservation]>([])
+
+    var areRunning: Bool { isRunning.withLock { $0 } }
+
+    private init() {
+        update()
+        let observations = [\NSWorkspace.isVoiceOverEnabled, \NSWorkspace.isSwitchControlEnabled].map {
+            NSWorkspace.shared.observe($0) { [weak self] _, _ in self?.update() }
+        }
+        self.observations.withLock { $0 = observations }
+    }
+
+    private func update() {
+        let isRunning = NSWorkspace.shared.isVoiceOverEnabled || NSWorkspace.shared.isSwitchControlEnabled
+        self.isRunning.withLock { $0 = isRunning }
+    }
 }
 
 // MARK: - The real app and its thread
@@ -518,46 +743,71 @@ struct AxWriterApp: WriterApp {
     /// Nil when the window is not known (any more).
     let window: @Sendable (UInt32) -> AXUIElement?
 
-    func readFlag() -> AppReply<Bool> {
-        var raw: AnyObject?
-        return switch unsafe AXUIElementCopyAttributeValue(app(), Ax.enhancedUserInterfaceAttr.key as CFString, &raw) {
-            case .success: .answer(raw as? Bool ?? false)
-            case .attributeUnsupported, .noValue, .notImplemented: .answer(false) // An app without the flag
-            case let error: AppReply(failure: error)
+    func readFlag(limit: Duration) -> AppReply<Bool> {
+        ask(app(), limit) { app in
+            var raw: AnyObject?
+            return switch unsafe AXUIElementCopyAttributeValue(app, Ax.enhancedUserInterfaceAttr.key as CFString, &raw) {
+                case .success: .success(raw as? Bool ?? false)
+                case .attributeUnsupported, .noValue, .notImplemented: .success(false) // An app without the flag
+                case let error: .failure(Failure(error))
+            }
         }
     }
-    func setFlag(_ value: Bool) -> AppReply<Void> { AppReply(app().setAndGetError(Ax.enhancedUserInterfaceAttr, value)) }
+    func setFlag(_ value: Bool, limit: Duration) -> AppReply<Void> {
+        ask(app(), limit) { result($0.setAndGetError(Ax.enhancedUserInterfaceAttr, value)) }
+    }
 
-    func readFrame(_ id: UInt32) -> AppReply<CGRect> {
+    func readFrame(_ id: UInt32, limit: Duration) -> AppReply<CGRect> {
         guard let window = window(id) else { return .gone }
-        switch window.getMultiple(Ax.topLeftCornerAttr, Ax.sizeAttr) {
-            case (.succ(let topLeft), .succ(let size)): return .answer(CGRect(origin: topLeft.asCGPoint, size: size))
-            case (.timeout, _), (_, .timeout): return .silent
-            default: break
-        }
-        var raw: AnyObject? // Only to learn whether the window still exists
-        return AppReply(failure: unsafe AXUIElementCopyAttributeValue(window, Ax.topLeftCornerAttr.key as CFString, &raw))
-    }
-    func setTopLeft(_ id: UInt32, _ topLeft: Point) -> AppReply<Void> {
-        window(id).map { AppReply($0.setAndGetError(Ax.topLeftCornerAttr, topLeft)) } ?? .gone
-    }
-    func setSize(_ id: UInt32, _ size: CGSize) -> AppReply<Void> {
-        window(id).map { AppReply($0.setAndGetError(Ax.sizeAttr, size)) } ?? .gone
-    }
-}
-
-extension AppReply {
-    fileprivate init(failure: AXError) {
-        self = switch failure {
-            case .cannotComplete: .silent
-            case .invalidUIElement: .gone
-            default: .refused
+        return ask(window, limit) { window in
+            switch window.getMultiple(Ax.topLeftCornerAttr, Ax.sizeAttr) {
+                case (.succ(let topLeft), .succ(let size)): return .success(CGRect(origin: topLeft.asCGPoint, size: size))
+                case (.timeout, _), (_, .timeout): return .failure(Failure(.cannotComplete))
+                default: break
+            }
+            var raw: AnyObject? // Only to learn whether the window still exists
+            return .failure(Failure(unsafe AXUIElementCopyAttributeValue(window, Ax.topLeftCornerAttr.key as CFString, &raw)))
         }
     }
-}
+    func setTopLeft(_ id: UInt32, _ topLeft: Point, limit: Duration) -> AppReply<Void> {
+        window(id).map { ask($0, limit) { result($0.setAndGetError(Ax.topLeftCornerAttr, topLeft)) } } ?? .gone
+    }
+    func setSize(_ id: UInt32, _ size: CGSize, limit: Duration) -> AppReply<Void> {
+        window(id).map { ask($0, limit) { result($0.setAndGetError(Ax.sizeAttr, size)) } } ?? .gone
+    }
+    func raise(_ id: UInt32, limit: Duration) -> AppReply<Void> {
+        guard let window = window(id) else { return .gone }
+        return ask(window, limit) { window in
+            // Not every window can be the main one. An app that doesn't answer isn't asked twice.
+            if window.setAndGetError(Ax.isMainAttr, true) == .cannotComplete { return .failure(Failure(.cannotComplete)) }
+            if serverArgs.isReadOnly { return .failure(Failure(.failure)) }
+            return result(AXUIElementPerformAction(window, kAXRaiseAction as CFString))
+        }
+    }
 
-extension AppReply<Void> {
-    fileprivate init(_ error: AXError) { self = error == .success ? .answer(()) : AppReply(failure: error) }
+    private struct Failure: Error {
+        let error: AXError
+        init(_ error: AXError) { self.error = error }
+    }
+
+    private func result(_ error: AXError) -> Result<Void, Failure> { error == .success ? .success(()) : .failure(Failure(error)) }
+
+    private func ask<T>(_ element: AXUIElement, _ limit: Duration, _ body: (AXUIElement) -> Result<T, Failure>) -> AppReply<T> {
+        let hasOwnLimit = limit < AppWriter.answerLimit
+        if hasOwnLimit { AXUIElementSetMessagingTimeout(element, Float(limit / .seconds(1))) }
+        defer { if hasOwnLimit { AXUIElementSetMessagingTimeout(element, 0) } } // Back to the one for the whole process
+        let start = ContinuousClock.now
+        switch body(element) {
+            case .success(let value): return .answer(value)
+            case .failure(let failure):
+                return switch failure.error {
+                    case .invalidUIElement: .gone
+                    // Also the error for a process that can't be reached. Only being too late takes its time.
+                    case .cannotComplete: .now - start >= limit / 2 ? .silent : .refused
+                    default: .refused
+                }
+        }
+    }
 }
 
 /// WorkspaceMenu: a thread that runs its run loop, as each `MacApp` has one. Nothing may be run after the loop has stopped.

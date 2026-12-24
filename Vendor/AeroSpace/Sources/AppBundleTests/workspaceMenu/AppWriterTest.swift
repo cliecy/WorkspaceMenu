@@ -3,120 +3,14 @@ import AppKit
 import Common
 import Testing
 
-/// Runs what it is given one after another, on a clock of its own.
-private final class ManualThread: WriterThread, @unchecked Sendable {
-    private var jobs: [@Sendable () -> Void] = []
-    private var timers: [(at: ContinuousClock.Instant, body: @Sendable () -> Void)] = []
-    private(set) var now = ContinuousClock.now
-
-    func run(_ body: @escaping @Sendable () -> Void) { jobs.append(body) }
-    func run(after delay: Duration, _ body: @escaping @Sendable () -> Void) { timers.append((now + delay, body)) }
-
-    func spend(_ time: Duration) { now += time }
-    func runJobs() { while !jobs.isEmpty { jobs.removeFirst()() } }
-    /// Runs the timers that are due on the way too.
-    func pass(_ time: Duration) {
-        runJobs()
-        let end = now + time
-        while let next = timers.indices.min(by: { timers[$0].at < timers[$1].at }), timers[next].at <= end {
-            now = max(now, timers[next].at)
-            timers.remove(at: next).body()
-            runJobs()
-        }
-        now = max(now, end)
-    }
-}
-
-/// Follows AppKit: size and position are separate requests, the flag counts when a position is handled, and a change of
-/// 5 points or more slides while it is on. Every other program can switch the flag on before any request.
-private final class FakeApp: WriterApp, @unchecked Sendable {
-    enum Fault: CaseIterable { case silentButDone, silentAndLost, refusedButDone, refused }
-
-    let thread: ManualThread
-    var flag: Bool
-    var frames: [UInt32: CGRect] = [1: parked, 2: parked, 3: parked]
-    var smallestWidth: CGFloat = 0
-    var isDead = false
-    var calls: [String] = []
-    var takes: (String) -> Duration = { _ in .microseconds(100) }
-    /// Runs before the app handles a request.
-    var before: (String) -> Void = { _ in }
-    var fault: (String) -> Fault? = { _ in nil }
-
-    /// The last thing the writer heard or did about the flag says that it is on.
-    private var isKnownOn = false
-    private(set) var writesUnderAKnownFlag = 0
-    private(set) var slides = 0
-    /// The writer switched off a flag it could not know was on, because every answer since then was missing.
-    private(set) var wasSwitchedOffUnheard = false
-    private var isOffByWriter = false
-    private var hasToldOn = false
-    private(set) var hasEverBeenOn: Bool
-
-    init(_ thread: ManualThread, flag: Bool) {
-        self.thread = thread
-        self.flag = flag
-        hasEverBeenOn = flag
-    }
-
-    func otherProgramSwitchesOn() {
-        flag = true
-        hasEverBeenOn = true
-        wasSwitchedOffUnheard = false
-    }
-
-    private func handle<T>(_ call: String, _ window: UInt32? = nil, _ body: () -> T) -> AppReply<T> {
-        before(call)
-        calls.append(call)
-        thread.spend(takes(call))
-        if isDead || window.map({ frames[$0] == nil }) == true { return .gone }
-        switch fault(call) {
-            case nil: return .answer(body())
-            case .silentButDone: _ = body(); return .silent
-            case .silentAndLost: return .silent
-            case .refusedButDone: _ = body(); return .refused
-            case .refused: return .refused
-        }
-    }
-
-    func readFlag() -> AppReply<Bool> {
-        let reply = handle("on?") { flag }
-        if case .answer(let value) = reply {
-            isKnownOn = value
-            if value { hasToldOn = true } else if !isOffByWriter { hasToldOn = false }
-        }
-        return reply
-    }
-    func setFlag(_ value: Bool) -> AppReply<Void> {
-        isKnownOn = value
-        let reply = handle(value ? "on" : "off") {
-            if !value && flag && !hasToldOn { wasSwitchedOffUnheard = true }
-            flag = value
-        }
-        isOffByWriter = !value
-        return reply
-    }
-    func readFrame(_ window: UInt32) -> AppReply<CGRect> {
-        handle("frame\(window)?", window) { frames[window]! }
-    }
-    func setTopLeft(_ window: UInt32, _ topLeft: Point) -> AppReply<Void> {
-        if isKnownOn { writesUnderAKnownFlag += 1 }
-        return handle("position\(window)", window) {
-            let old = frames[window]!.origin
-            if flag && max(abs(old.x - topLeft.x), abs(old.y - topLeft.y)) >= 5 { slides += 1 }
-            frames[window]!.origin = topLeft.asCGPoint
-        }
-    }
-    func setSize(_ window: UInt32, _ size: CGSize) -> AppReply<Void> {
-        if isKnownOn { writesUnderAKnownFlag += 1 }
-        return handle("size\(window)", window) { frames[window]!.size = CGSize(width: max(size.width, smallestWidth), height: size.height) }
-    }
-}
-
 private final class News: @unchecked Sendable {
     var all: [WriteNews] = []
-    func ends(_ write: Int) -> [WriteEnd] {
-        all.compactMap { if $0.write == write, case .ended(let end) = $0.what { end } else { nil } }
+    func of(_ number: Int) -> [WriteNews.What] { all.filter { $0.number == number }.map(\.what) }
+    func ends(_ number: Int) -> [WriteEnd] {
+        of(number).compactMap { if case .ended(let end, _) = $0 { end } else { nil } }
+    }
+    func before(_ number: Int) -> CGRect? {
+        of(number).lazy.compactMap { if case .ended(_, let before) = $0 { before } else { nil } }.first
     }
 }
 
@@ -127,443 +21,690 @@ private final class Box<T>: @unchecked Sendable {
 
 private let parked = CGRect(x: 1511, y: 950, width: 1506, height: 942)
 private let corner = WantedFrame(topLeft: Point(x: 1511, y: 950), size: nil)
-private let home = WantedFrame(topLeft: Point(x: 3, y: 36), size: CGSize(width: 1506, height: 942))
+private let home = WantedFrame(topLeft: Point(x: 3, y: 36), size: nil)
 private let half = WantedFrame(topLeft: Point(x: 3, y: 36), size: CGSize(width: 752, height: 942))
 private let otherHalf = WantedFrame(topLeft: Point(x: 758, y: 36), size: CGSize(width: 752, height: 942))
-private func rect(_ frame: WantedFrame) -> CGRect { CGRect(origin: frame.topLeft!.asCGPoint, size: frame.size!) }
+private func rect(_ frame: WantedFrame) -> CGRect { CGRect(origin: frame.topLeft!.asCGPoint, size: frame.size ?? parked.size) }
+private func windows(_ count: UInt32) -> [UInt32: CGRect] { Dictionary(uniqueKeysWithValues: (1 ... count).map { ($0, parked) }) }
+
+private struct World {
+    let clock = FakeClock()
+    let news = News()
+    let app: FakeWriterApp
+    let writer: AppWriter
+    let isAssisted = Box(false)
+
+    init(flag: Bool, windows count: UInt32 = 3, takes: Duration = .microseconds(200)) {
+        app = FakeWriterApp(clock, flag: flag, windows: windows(count))
+        app.takes = { _ in takes }
+        writer = AppWriter(app: app, thread: clock, isAssisted: { [isAssisted] in isAssisted.value }, news: { [news] in news.all.append($0) })
+        clock.pass(.seconds(3)) // Registering the windows is over
+        app.forgetHistory()
+    }
+
+    /// The requests for what `body` asks, without giving the flag back.
+    func requests(_ body: () -> Void) -> [String] {
+        app.forgetHistory()
+        body()
+        clock.pass(.milliseconds(200))
+        return app.requests.map(\.name)
+    }
+    func changes(_ body: () -> Void) -> [String] { requests(body).filter { !$0.hasSuffix("?") } }
+    /// When the app handled the first request with that name.
+    func time(_ name: String, since start: ContinuousClock.Instant) -> Duration? {
+        app.handled.first { $0.name == name }.map { $0.at - start }
+    }
+}
 
 @Suite
 struct AppWriterTest {
-    private let thread = ManualThread()
-    private let news = News()
-
-    private func make(flag: Bool, isAssisted: Bool = false) -> (FakeApp, AppWriter) {
-        let app = FakeApp(thread, flag: flag)
-        return (app, AppWriter(app: app, thread: thread, isAssisted: { isAssisted }, news: { [news] in news.all.append($0) }))
-    }
-    private func calls(_ app: FakeApp, _ body: () -> Void) -> [String] {
-        app.calls = []
-        body()
-        thread.runJobs()
-        return app.calls
-    }
-
     // MARK: - The order of requests
 
-    @Test(arguments: [false, true]) func thePositionGoesBeforeTheSizeAndEachIsChecked(_ flag: Bool) {
-        let (app, writer) = make(flag: flag)
-        let check = flag ? ["on?", "off", "on?"] : ["on?"]
-        let sent = calls(app) { writer.ask(1, half) }
-        #expect(sent == ["frame1?"] + check + ["position1", "on?", "size1", "frame1?"])
-        #expect(app.frames[1] == rect(half) && app.slides == 0)
-        #expect(news.all.map(\.what) == [.placed, .ended(.taken(frame: rect(half), refusedSize: nil))])
+    @Test func thePositionIsTheFourthRequestWithTheFlagAndTheSecondWithout() {
+        let on = World(flag: true), off = World(flag: false)
+        #expect(on.requests { on.writer.ask(1, home) } == ["on?", "off", "on?", "position1"])
+        #expect(off.requests { off.writer.ask(1, home) } == ["on?", "position1"])
+        #expect(off.requests { off.writer.ask(1, corner, wantsFrameBefore: true) } == ["frame1?", "on?", "position1"])
+        #expect(off.requests { off.writer.ask(1, half) } == ["on?", "position1", "on?", "size1", "frame1?"])
+        #expect(off.app.frames[1] == rect(half) && on.app.slides == 0)
     }
 
-    @Test func theSizeIsOnlySentIfItChanges() {
-        let (app, writer) = make(flag: false)
-        #expect(calls(app) { writer.ask(1, home) } == ["frame1?", "on?", "position1", "frame1?"])
-        #expect(calls(app) { writer.ask(1, half) } == ["frame1?", "on?", "size1", "frame1?"])
-        #expect(calls(app) { writer.ask(1, corner) } == ["frame1?", "on?", "position1", "frame1?"])
-        #expect(app.frames[1]?.width == 752)
-    }
-
-    @Test func theWindowAskedForFirstMovesFirstAndSizesWaitForAllPositions() {
-        let (app, writer) = make(flag: false)
-        let sent = calls(app) { writer.ask(2, half); writer.ask(1, otherHalf) }
-        #expect(sent.filter { !$0.hasSuffix("?") } == ["position2", "position1", "size2", "size1"])
-    }
-
-    @Test func aPositionThatOnlyFitsTheNewSizeIsSentAgain() {
-        let (app, writer) = make(flag: true)
-        app.before = { [app] call in if call == "size1" { app.frames[1]?.origin.y = 0 } }
-        let sent = calls(app) { writer.ask(1, half) }
-        #expect(sent.filter { !$0.hasSuffix("?") } == ["off", "position1", "size1", "position1"])
-        #expect(app.frames[1] == rect(half))
-    }
-
-    // MARK: - The flag
-
-    /// Another program switches it on before any single request. Only right before the position it can't be noticed.
-    @Test(arguments: [home, half], 0 ..< 14) func anotherProgramSwitchesItOnOnce(_ wanted: WantedFrame, _ index: Int) {
+    @Test func positionsThenTheRaiseThenSizes() {
         for flag in [false, true] {
-            let (app, writer) = make(flag: flag)
-            var isTheOpenGap = false
-            app.before = { [app] call in
-                guard app.calls.count == index else { return }
-                app.otherProgramSwitchesOn()
-                isTheOpenGap = call == "position1"
+            let world = World(flag: flag)
+            let sent = world.changes {
+                world.writer.ask(1, otherHalf)
+                world.writer.ask(2, half, isFocused: true)
+                world.writer.raise(2)
+                world.writer.ask(3, corner)
             }
-            writer.ask(1, wanted)
-            thread.pass(.seconds(2))
-            #expect(app.slides == 0 || isTheOpenGap)
-            #expect(app.writesUnderAKnownFlag == 0 && app.frames[1] == rect(wanted))
-            #expect(app.flag == (flag || app.calls.count > index) || !app.calls.contains("off"))
-            #expect(!writer.owesFlag)
+            #expect(sent.filter { $0 != "off" } == ["position2", "position1", "position3", "raise2", "size2", "size1"])
+            #expect(world.app.front == 2)
         }
     }
 
-    @Test func anotherProgramSwitchesItOnBeforeEveryRequest() {
-        let (app, writer) = make(flag: true)
-        app.before = { [app] _ in app.otherProgramSwitchesOn() }
-        let sent = calls(app) { writer.ask(1, home) }
-        // One check and four more, each with an answer, and then the window has to come all the same
-        #expect(sent == ["frame1?"] + (0 ..< 5).flatMap { _ in ["on?", "off"] } + ["position1", "frame1?"])
-        #expect(app.writesUnderAKnownFlag == 0)
+    @Test func aNewerFrameTakesTheOldPlaceInTheQueue() {
+        let world = World(flag: false)
+        let sent = world.changes {
+            world.writer.ask(1, half)
+            world.writer.ask(2, home)
+            world.writer.ask(1, otherHalf)
+        }
+        #expect(sent == ["position1", "position2", "size1"])
+        #expect(world.app.positions.first?.topLeft == rect(otherHalf).origin)
     }
 
-    @Test func aSlowOffAnswerIsCheckedAgain() {
-        let (app, writer) = make(flag: false)
-        app.takes = { [app] call in call == "on?" && app.calls.count == 2 ? .milliseconds(3) : .microseconds(100) }
-        app.before = { [app] _ in if app.calls.count == 2 { app.otherProgramSwitchesOn() } } // While the read was queued
-        #expect(calls(app) { writer.ask(1, home) } == ["frame1?", "on?", "on?", "off", "on?", "position1", "frame1?"])
-        #expect(app.slides == 0)
+    /// The frame that is wanted when the position goes out counts, not the one from when the app was asked for its flag.
+    @Test(arguments: 0 ..< 4) func theNewestFrameIsSentWheneverItComes(_ index: Int) {
+        let world = World(flag: true)
+        world.app.onRequest = { [app = world.app, writer = world.writer] _ in
+            if app.requests.count == index { writer.ask(1, otherHalf) }
+        }
+        let sent = world.changes { world.writer.ask(1, home) }
+        #expect(sent.filter { $0 == "position1" }.count == (index == 3 ? 2 : 1), "\(sent)")
+        #expect(world.app.frames[1] == rect(otherHalf) && world.app.slides == 0)
     }
 
-    @Test func noAnswerIsUnknownAndNotOff() {
-        let (app, writer) = make(flag: true)
-        app.fault = { $0 == "on?" ? .silentButDone : nil }
-        #expect(calls(app) { writer.ask(1, home) } == ["frame1?", "on?", "off", "position1", "frame1?"])
-        #expect(app.slides == 0)
-        // Not even the first question was answered: no more questions, each would take a second
-        app.fault = { _ in .silentButDone }
-        #expect(calls(app) { writer.ask(1, corner) } == ["frame1?", "off", "position1"])
-        #expect(news.all.last?.what == .ended(.failed))
+    @Test func aPositionThatOnlyFitsTheNewSizeIsSentAgain() {
+        let world = World(flag: true)
+        world.app.onRequest = { [app = world.app] in if $0 == "size1" { app.move(1, to: parked.offsetBy(dx: -1508, dy: -950)) } }
+        #expect(world.changes { world.writer.ask(1, half) } == ["off", "position1", "size1", "position1"])
+        #expect(world.app.frames[1] == rect(half))
     }
 
-    @Test func itIsGivenBackAQuarterSecondAfterTheLastWrite() {
-        let (app, writer) = make(flag: true)
-        writer.ask(1, home)
-        thread.pass(.milliseconds(200))
-        writer.ask(2, home)
-        thread.pass(.milliseconds(200))
-        #expect(!app.flag && writer.owesFlag && !app.calls.contains("on"))
-        thread.pass(.milliseconds(100))
-        #expect(app.flag && !writer.owesFlag && app.calls.count { $0 == "on" } == 1)
-        app.calls = []
-        thread.pass(.seconds(60))
-        #expect(app.calls == [])
+    // MARK: - What it doesn't remember (W1)
+
+    @Test func onlyAnOpenRequestIsJoined() {
+        let world = World(flag: true)
+        var first = 0
+        let changes = world.changes {
+            first = world.writer.ask(1, half)
+            #expect(world.writer.ask(1, half) == first)
+        }
+        #expect(changes == ["off", "position1", "size1"])
+        #expect(world.news.of(first) == [.placed, .ended(.taken(frame: rect(half)))])
+        world.app.move(1, to: parked)
+        var second = 0
+        #expect(world.changes { second = world.writer.ask(1, half) } == ["position1", "size1"] && second != first)
+        // Pulled out of the corner by macOS
+        _ = world.changes { world.writer.ask(1, corner) }
+        world.app.move(1, to: rect(half))
+        #expect(world.changes { world.writer.ask(1, corner) } == ["position1"])
+        #expect(world.app.frames[1]?.origin == parked.origin)
     }
 
-    @Test func itIsNotSwitchedOnIfItWasOff() {
-        let (app, writer) = make(flag: false)
-        writer.ask(1, home)
-        app.fault = { $0 == "on?" ? .silentButDone : nil }
-        writer.ask(2, home)
-        thread.pass(.seconds(60))
-        #expect(app.calls.contains("off") && !app.calls.contains("on") && !app.flag)
-    }
-
-    @Test(arguments: [FakeApp.Fault.silentAndLost, .refused]) fileprivate func givingItBackIsTriedAgain(_ fault: FakeApp.Fault) {
-        let (app, writer) = make(flag: true)
-        writer.ask(1, home)
-        app.fault = { $0 == "on" ? fault : nil }
-        thread.pass(.seconds(5))
-        #expect(!app.flag && writer.owesFlag)
-        // A write in between must not make it wait for the long timer
-        app.fault = { _ in nil }
-        writer.ask(1, corner)
-        thread.pass(.milliseconds(300))
-        #expect(app.flag && !writer.owesFlag)
-    }
-
-    @Test func voiceOverKeepsIt() {
-        let (app, writer) = make(flag: true, isAssisted: true)
-        #expect(calls(app) { writer.ask(1, half) } == ["frame1?", "position1", "size1", "frame1?"])
-        thread.pass(.seconds(1))
-        #expect(app.flag && !app.calls.contains("on"))
-    }
-
-    @Test func finishDoesEverythingFirstAndGivesItBackAtOnce() {
-        let (app, writer) = make(flag: true)
-        let done = Box([String]())
-        writer.ask(1, home)
-        writer.ask(2, half)
-        writer.finish { [app] in done.value = app.calls }
-        thread.runJobs()
-        #expect(done.value.last == "on" && app.flag)
-        #expect(app.frames[1] == rect(home) && app.frames[2] == rect(half))
-    }
-
-    @Test func closeEndsEverythingAndGivesItBack() {
-        for index in 0 ..< 12 {
-            let (app, writer) = make(flag: true)
-            news.all = []
-            app.before = { [app] _ in if app.calls.count == index { writer.close() } }
-            let writes = [writer.ask(1, half), writer.ask(2, half)]
-            thread.runJobs()
-            writer.close()
-            writer.close()
-            thread.runJobs()
-            #expect(app.flag && !writer.owesFlag, "\(index)")
-            #expect(writes.allSatisfy { news.ends($0).count == 1 })
-            let late = writer.ask(1, home)
-            app.calls = []
-            thread.pass(.seconds(60))
-            #expect(news.ends(late) == [.gone] && app.calls == [])
+    @Test func aRefusedSizeIsReportedEachTimeAndLeftToWhoeverAsks() {
+        let world = World(flag: false)
+        world.app.smallestSize = CGSize(width: 820, height: 0)
+        let took = CGRect(x: 3, y: 36, width: 820, height: 942)
+        for _ in 0 ..< 3 {
+            var number = 0
+            #expect(world.changes { number = world.writer.ask(1, half) } == ["position1", "size1"])
+            #expect(world.news.ends(number) == [.taken(frame: took)])
         }
     }
 
     // MARK: - Answers
 
-    @Test func theNewestFrameWins() {
-        let (app, writer) = make(flag: true)
-        let first = writer.ask(1, half), second = writer.ask(1, otherHalf)
-        #expect(news.ends(first) == [.replaced])
-        thread.runJobs()
-        #expect(news.ends(second) == [.taken(frame: rect(otherHalf), refusedSize: nil)])
-        #expect(app.calls.count { $0 == "position1" } == 1)
+    @Test func thePositionIsToldBeforeTheSizeIsSentAndAlsoWithoutOne() {
+        let world = World(flag: false)
+        let atSize = Box<[WriteNews.What]>([]), number = Box(0)
+        world.app.onRequest = { [news = world.news] in if $0 == "size1" { atSize.value = news.of(number.value) } }
+        number.value = world.writer.ask(1, half)
+        let withoutSize = world.writer.ask(2, home)
+        world.clock.pass(.seconds(1))
+        #expect(atSize.value == [.placed])
+        #expect(world.news.of(withoutSize) == [.placed, .ended(.taken(frame: nil))])
     }
 
-    @Test func aFrameReplacedAtAnyRequestIsNotContinued() {
-        for index in 0 ..< 12 {
-            let (app, writer) = make(flag: true)
-            news.all = []
-            let second = Box<Int?>(nil)
-            app.before = { [app] _ in if app.calls.count == index { second.value = writer.ask(1, corner) } }
-            let first = writer.ask(1, half)
-            thread.pass(.seconds(1))
-            #expect(news.ends(first).count == 1)
-            if let second = second.value {
-                #expect(news.ends(second).count == 1 && app.frames[1]?.origin == parked.origin)
-            }
-            #expect(app.flag && app.slides == 0)
+    /// Moved by the app itself, and no notice came.
+    @Test func parkingTellsWhereTheWindowWas() {
+        for flag in [false, true] {
+            let world = World(flag: flag)
+            let moved = CGRect(x: 400, y: 300, width: 500, height: 400)
+            world.app.move(1, to: moved)
+            var number = 0
+            #expect(world.requests { number = world.writer.ask(1, corner, wantsFrameBefore: true) }.first == "frame1?")
+            #expect(world.news.before(number) == moved)
+            // The next one doesn't get this answer
+            number = world.writer.ask(1, home)
+            world.clock.pass(.seconds(1))
+            #expect(world.news.before(number) == nil)
         }
     }
 
-    /// The app said "on" to a write that was replaced meanwhile, and nothing to the next one.
-    @Test func anAnswerToAReplacedWriteIsRemembered() {
-        let (app, writer) = make(flag: true)
-        app.before = { [app] call in if call == "on?", app.calls.count == 1 { writer.ask(1, half) } }
-        app.fault = { [app] call in call == "on?" && app.calls.count > 2 ? .silentButDone : nil }
-        writer.ask(1, home)
-        thread.pass(.seconds(3))
-        #expect(app.calls.contains("off") && app.flag)
-    }
-
-    @Test func theSameFrameIsNotAskedForTwice() {
-        let (app, writer) = make(flag: true)
-        let first = writer.ask(1, half)
-        #expect(writer.ask(1, half) == first)
-        thread.runJobs()
-        #expect(app.calls.count { $0 == "position1" } == 1 && news.ends(first).count == 1)
-        var again = 0
-        #expect(calls(app) { again = writer.ask(1, half) } == ["frame1?"])
-        #expect(again != first && news.ends(again) == news.ends(first))
-        // Somebody moved it: now it is worth asking again
-        app.frames[1]?.origin.x = 300
-        #expect(calls(app) { writer.ask(1, half) }.contains("position1"))
-    }
-
-    @Test func aRefusedSizeIsReportedAndNotSentAgainEvenAfterParking() {
-        let (app, writer) = make(flag: true)
-        app.smallestWidth = 820
-        let took = CGRect(x: 3, y: 36, width: 820, height: 942)
-        let refused = WriteEnd.taken(frame: took, refusedSize: took.size)
-        #expect(calls(app) { writer.ask(1, half) }.contains("size1"))
-        #expect(news.all.last?.what == .ended(refused))
-        #expect(calls(app) { writer.ask(1, half) } == ["frame1?"])
-        #expect(news.all.last?.what == .ended(refused))
-        _ = calls(app) { writer.ask(1, corner) }
-        let back = calls(app) { writer.ask(1, half) }
-        #expect(back.contains("position1") && !back.contains("size1"))
-        #expect(news.all.last?.what == .ended(refused))
-        // Another frame, another size of its own, or `forget` make it a new question
-        #expect(calls(app) { writer.ask(1, otherHalf) }.contains("size1"))
-        writer.forget(1)
-        #expect(calls(app) { writer.ask(1, otherHalf) }.contains("size1"))
-        app.frames[1]?.size.width = 1000
-        #expect(calls(app) { writer.ask(1, otherHalf) }.contains("size1"))
-    }
-
-    @Test func aWindowThatDidNotMoveGetsTheNextRequest() {
-        let (app, writer) = make(flag: false)
-        app.before = { [app] call in if call == "position1" { app.frames[1]?.origin = parked.origin } }
-        let lost = Box(true)
-        app.fault = { call in
-            defer { if call == "position1" { lost.value = false } }
-            return call == "position1" && lost.value ? .refused : nil
+    /// Before each request, and once the write has ended. Each has one end, the last one too.
+    @Test(arguments: 0 ..< 8) func withdrawnAtAnyTime(_ index: Int) {
+        let world = World(flag: true)
+        let others = Box(0)
+        world.app.onRequest = { [app = world.app, writer = world.writer] _ in
+            guard app.requests.count == index else { return }
+            writer.withdraw(1)
+            others.value = app.requests.count
         }
-        let first = writer.ask(1, home)
-        thread.runJobs()
-        #expect(news.ends(first) == [.failed])
-        #expect(calls(app) { writer.ask(1, home) }.contains("position1"))
-        #expect(app.frames[1] == rect(home))
+        let first = world.writer.ask(1, half), second = world.writer.ask(1, otherHalf), raise = world.writer.raise(1)
+        world.clock.pass(.seconds(1))
+        #expect(world.news.ends(first) == [.replaced])
+        #expect(world.news.ends(second).count == 1 && world.news.ends(raise).count == 1)
+        // Nothing for the window after that, except the request it interrupted
+        #expect(world.app.requests.dropFirst(others.value + 1).allSatisfy { !$0.name.hasSuffix("1") } || world.news.ends(second) != [.withdrawn])
+        #expect(world.app.flag)
+    }
+
+    /// Frame, native fullscreen and minimize in one turn: the direct requests come after `withdraw`.
+    @Test func nothingFollowsADirectRequest() {
+        let world = World(flag: true)
+        let number = world.writer.ask(1, half)
+        world.writer.withdraw(1)
+        world.clock.run { [app = world.app] in _ = app.raise(1, limit: .seconds(1)) } // Stands for the direct request
+        world.clock.pass(.seconds(1))
+        #expect(world.app.requests.map(\.name) == ["raise1"])
+        #expect(world.news.of(number) == [.ended(.withdrawn)])
+    }
+
+    @Test func aReadAfterTheRequestsSeesTheLastFrames() {
+        let world = World(flag: true, windows: 4, takes: .milliseconds(5))
+        let seen = Box<[CGRect?]>([])
+        for window in 1 ... 4 as ClosedRange<UInt32> { world.writer.ask(window, half) }
+        for window in 1 ... 4 as ClosedRange<UInt32> {
+            world.writer.afterWrites(of: window) { [app = world.app] in seen.value.append(app.frames[window]) }
+        }
+        world.writer.afterWrites(of: 9) { seen.value.append(nil) } // Nothing is open for it
+        world.clock.pass(.seconds(2))
+        #expect(seen.value.compactMap(\.self) == Array(repeating: rect(half), count: 4) && seen.value.count == 5)
     }
 
     /// Some apps answer with an error and do it all the same.
     @Test func anErrorIsNotBelievedBeforeLooking() {
-        let (app, writer) = make(flag: true)
-        app.fault = { ["position1", "size1", "off", "on"].contains($0) ? .refusedButDone : nil }
-        let write = writer.ask(1, half)
-        thread.pass(.seconds(1))
-        #expect(news.ends(write) == [.taken(frame: rect(half), refusedSize: nil)])
-        #expect(app.flag && !writer.owesFlag && app.slides == 0)
+        let world = World(flag: true)
+        world.app.fault = { $0.hasSuffix("?") ? nil : .refusedButDone }
+        let number = world.writer.ask(1, half)
+        world.clock.pass(.seconds(1))
+        #expect(world.news.ends(number) == [.taken(frame: rect(half))])
+        #expect(world.app.flag && !world.writer.owesFlag && world.app.slides == 0)
+        world.app.fault = { $0.hasPrefix("position") ? .refused : nil }
+        let refused = world.writer.ask(1, corner)
+        world.clock.pass(.seconds(1))
+        #expect(world.news.of(refused) == [.ended(.failed)])
     }
 
-    /// Its answer still names the corner, but the window is about to come out of it.
-    @Test func aWindowIsParkedAgainWhenItsAppIsLate() {
-        let (app, writer) = make(flag: true)
-        let late = Box<CGPoint?>(nil)
-        app.before = { [app] call in
-            switch call {
-                case "position1" where late.value == nil:
-                    late.value = home.topLeft?.asCGPoint
-                    writer.ask(1, corner)
-                case "frame1?" where late.value != nil && app.calls.count { $0 == "position1" } == 1:
-                    app.frames[1]?.origin = parked.origin // It hasn't got to the position yet
-                case "position1":
-                    app.frames[1]?.origin = late.value! // Now it has, and then comes the next one
-                default: break
+    @Test func aClosedWindowOrDeadAppHoldsUpNothing() {
+        let world = World(flag: true)
+        world.app.closeWindow(1)
+        let first = world.writer.ask(1, half), second = world.writer.ask(2, half)
+        world.clock.pass(.seconds(1))
+        #expect(world.news.ends(first) == [.gone] && world.news.ends(second) == [.taken(frame: rect(half))])
+        world.app.quit()
+        let start = world.clock.now
+        let late = (1 ... 3).map { world.writer.ask($0, corner) }
+        world.clock.pass(.milliseconds(10))
+        #expect(late.allSatisfy { world.news.ends($0) == [.failed] } && world.clock.now - start <= .milliseconds(11))
+    }
+
+    // MARK: - Streams of frames (threads-1, 3, 4)
+
+    private struct Stream {
+        var positions: [UInt32: Int]
+        var longestGap: Duration
+        var sizes: Int
+    }
+
+    /// Both windows get a new frame every 16.7 ms for 3 seconds, as while a border is dragged.
+    private func stream(perCall: Duration, flag: Bool, withSizes: Bool, isToday: Bool) -> Stream {
+        let clock = FakeClock()
+        let app = FakeWriterApp(clock, flag: flag, windows: windows(2))
+        app.takes = { _ in perCall }
+        let writer = AppWriter(app: app, thread: clock, isAssisted: { false }, news: { _ in })
+        let today = TodaysWriter(app)
+        let length = Duration.seconds(3)
+        clock.pass(.seconds(1))
+        app.forgetHistory()
+        let start = clock.now
+        for index in 0 ..< 180 {
+            clock.at(start + .microseconds(16700) * index) {
+                let width = 700 + CGFloat(index % 60) * 6
+                for window in [1, 2] as [UInt32] {
+                    let frame = WantedFrame(
+                        topLeft: Point(x: window == 1 ? 3 + CGFloat(index) * 6 : 9 + width, y: 36),
+                        size: withSizes ? CGSize(width: width, height: 942) : nil,
+                    )
+                    if isToday { today.ask(window, frame) } else { writer.ask(window, frame, isFocused: window == 1) }
+                }
             }
         }
-        writer.ask(1, home)
-        thread.runJobs()
-        #expect(app.calls.count { $0 == "position1" } == 2 && app.frames[1]?.origin == parked.origin)
-        // Seen there, so it isn't sent a third time
-        #expect(calls(app) { writer.ask(1, corner) } == ["frame1?"])
-    }
-
-    @Test func aWindowThatIsGoneDoesNotStopTheOthers() {
-        let (app, writer) = make(flag: true)
-        app.frames[1] = nil
-        let first = writer.ask(1, home), second = writer.ask(2, home)
-        thread.pass(.seconds(1))
-        #expect(news.ends(first) == [.gone] && app.frames[2] == rect(home) && app.flag)
-        #expect(news.ends(second) == [.taken(frame: rect(home), refusedSize: nil)])
-    }
-
-    /// While a border is dragged, the next frame can come before the app gets to the size of the last one.
-    @Test func aWindowThatGetsNewFramesAllTheTimeStillGetsSizes() {
-        let (app, writer) = make(flag: false)
-        let count = Box(0)
-        app.before = { call in
-            guard call == "size1", count.value < 50 else { return }
-            count.value += 1
-            let width = 900 - CGFloat(count.value) * 5
-            writer.ask(1, WantedFrame(topLeft: Point(x: 3, y: 36), size: CGSize(width: width, height: 942)))
-            writer.ask(2, WantedFrame(topLeft: Point(x: 3 + width, y: 36), size: CGSize(width: 1503 - width, height: 942)))
+        clock.pass(length)
+        var positions: [UInt32: Int] = [1: 0, 2: 0], gap = Duration.zero
+        for window in [1, 2] as [UInt32] {
+            let times = app.positions.filter { $0.window == window }.map(\.at)
+            positions[window] = times.count
+            for (a, b) in zip([start] + times, times + [start + length]) { gap = max(gap, b - a) }
         }
-        writer.ask(1, half)
-        writer.ask(2, otherHalf)
-        thread.runJobs()
-        #expect(count.value == 50 && app.calls.count { $0 == "size2" } > 10)
+        #expect(isToday || app.slides == 0)
+        return Stream(positions: positions, longestGap: gap, sizes: app.handled.count { $0.name.hasPrefix("size") })
     }
 
-    /// An app that is slower than the frames it is asked for must still answer the engine's other questions.
-    @Test func otherJobsGetATurn() {
-        let (app, writer) = make(flag: false)
-        app.takes = { _ in .milliseconds(30) }
-        let order = Box([Int]()), x = Box(CGFloat(100))
-        app.before = { [app] _ in
-            guard app.calls.count < 200 else { return }
-            x.value += 10
-            writer.ask(1, WantedFrame(topLeft: Point(x: x.value, y: 36), size: nil))
+    @Test(arguments: [3, 5, 8, 15], [false, true])
+    func bothWindowsFollowAStreamAtLeastAsOftenAsToday(_ milliseconds: Int, _ flag: Bool) {
+        for withSizes in [false, true] {
+            let new = stream(perCall: .milliseconds(milliseconds), flag: flag, withSizes: withSizes, isToday: false)
+            let today = stream(perCall: .milliseconds(milliseconds), flag: flag, withSizes: withSizes, isToday: true)
+            // Today the first window can get all of them and the second none, so one alone can get more than here
+            #expect(new.positions.values.reduce(0, +) >= today.positions.values.reduce(0, +), "\(withSizes) \(new) \(today)")
+            #expect(new.positions.values.min()! >= max(today.positions.values.min()!, 30), "\(withSizes) \(new) \(today)")
+            #expect(new.positions.values.max()! - new.positions.values.min()! <= 2)
+            #expect(new.longestGap <= .milliseconds(milliseconds * 14 + 17), "\(withSizes) \(new)")
+            #expect(!withSizes || new.sizes >= 15)
         }
-        writer.ask(1, home)
-        thread.run { [app] in order.value.append(app.calls.count) }
-        thread.runJobs()
-        #expect(app.calls.count >= 200 && order.value.count == 1 && order.value[0] < 20)
+    }
+
+    /// Window 1 is asked once, window 2 all the time.
+    @Test(arguments: [2, 5, 15, 40]) func aSizeWaitsForOtherWindowsAtMostAHundredMilliseconds(_ milliseconds: Int) {
+        let world = World(flag: true, takes: .milliseconds(milliseconds))
+        let start = world.clock.now
+        world.writer.ask(1, half)
+        for index in 0 ..< 180 {
+            world.clock.at(start + .microseconds(16700) * index) { [writer = world.writer] in
+                writer.ask(2, WantedFrame(topLeft: Point(x: CGFloat(index), y: 36), size: nil), isFocused: true)
+            }
+        }
+        world.clock.pass(.seconds(3))
+        let position = world.time("position1", since: start) ?? .zero, size = world.time("size1", since: start)
+        // Its own question and request, and the one it had to let finish
+        #expect(size.map { $0 - position } ?? .seconds(99) <= AppWriter.patience + .milliseconds(milliseconds * 4))
+        #expect(world.app.positions.count { $0.window == 2 } > 20)
+    }
+
+    @Test func aRaiseIsNotHeldUpByAStreamButNeverOvertakesAnOlderPosition() {
+        let world = World(flag: false, takes: .milliseconds(30))
+        let start = world.clock.now
+        for index in 0 ..< 60 {
+            world.clock.at(start + .microseconds(16700) * index) { [writer = world.writer] in
+                writer.ask(1, WantedFrame(topLeft: Point(x: CGFloat(index), y: 36), size: nil), isFocused: true)
+            }
+        }
+        world.writer.ask(2, home)
+        world.writer.ask(3, home)
+        world.writer.raise(3)
+        world.clock.pass(.seconds(2))
+        let names = world.app.handled.map(\.name)
+        #expect(names.filter { ["position2", "position3", "raise3"].contains($0) } == ["position2", "position3", "raise3"])
+        #expect(world.time("raise3", since: start) ?? .seconds(99) <= .milliseconds(400))
+    }
+
+    /// The engine's other questions to a slow app come through while a stream runs.
+    @Test func otherJobsOnTheThreadGetATurn() {
+        let world = World(flag: false, takes: .milliseconds(30))
+        let start = world.clock.now, ranAt = Box<ContinuousClock.Instant?>(nil)
+        for index in 0 ..< 60 {
+            world.clock.at(start + .microseconds(16700) * index) { [writer = world.writer] in
+                writer.ask(1, WantedFrame(topLeft: Point(x: CGFloat(index), y: 36), size: nil))
+            }
+        }
+        world.clock.at(start + .milliseconds(20)) { [clock = world.clock] in clock.run { ranAt.value = clock.now } }
+        world.clock.pass(.seconds(1))
+        #expect(ranAt.value.map { $0 - start <= .milliseconds(200) } == true)
+    }
+
+    // MARK: - The flag
+
+    /// Another program switches it on right before any single request. Only right before the position it can't be noticed.
+    @Test(arguments: [home, half], 0 ..< 12) func anotherProgramSwitchesItOnOnce(_ wanted: WantedFrame, _ index: Int) {
+        for flag in [false, true] {
+            let world = World(flag: flag)
+            let isTheOpenGap = Box(false)
+            world.app.onRequest = { [app = world.app] name in
+                guard app.requests.count == index else { return }
+                app.switchFlagOn()
+                isTheOpenGap.value = name == "position1"
+            }
+            world.writer.ask(1, wanted)
+            world.clock.pass(.seconds(2))
+            #expect(world.app.slides == 0 || isTheOpenGap.value)
+            #expect(world.app.positions.allSatisfy { !$0.wasKnownToSlide })
+            #expect(world.app.frames[1] == rect(wanted) && !world.writer.owesFlag)
+            #expect(world.app.flag == world.app.hasFlagEverBeenOn)
+        }
+    }
+
+    @Test func aProgramThatKeepsSwitchingItOnCannotHoldUpTheWindow() {
+        let world = World(flag: true)
+        world.app.onRequest = { [app = world.app] _ in app.switchFlagOn() }
+        #expect(world.requests { world.writer.ask(1, home) } == (0 ..< 5).flatMap { _ in ["on?", "off"] } + ["position1"])
+    }
+
+    @Test func oneAnswerMuchSlowerThanTheLastIsCheckedOnceMore() {
+        let world = World(flag: false)
+        var isSlow = true
+        world.app.takes = { _ in
+            defer { isSlow = false }
+            return isSlow ? .milliseconds(40) : .microseconds(200)
+        }
+        #expect(world.requests { world.writer.ask(1, home) } == ["on?", "on?", "position1"])
+    }
+
+    @Test(arguments: [10, 12, 15, 30, 70]) func anEvenlySlowAppIsNotAskedAgain(_ milliseconds: Int) {
+        for flag in [false, true] {
+            let world = World(flag: flag, takes: .milliseconds(milliseconds))
+            let start = world.clock.now
+            world.writer.ask(1, home)
+            world.clock.pass(.seconds(1))
+            #expect(world.time("position1", since: start) == .milliseconds(milliseconds * (flag ? 4 : 2)))
+        }
+    }
+
+    @Test func itIsGivenBackAQuarterSecondAfterTheLastWrite() {
+        let world = World(flag: true)
+        world.writer.ask(1, home)
+        world.clock.pass(.milliseconds(200))
+        world.writer.ask(2, home)
+        world.clock.pass(.milliseconds(200))
+        #expect(!world.app.flag && world.writer.owesFlag && !world.app.requests.contains { $0.name == "on" })
+        world.clock.pass(.milliseconds(100))
+        #expect(world.app.flag && !world.writer.owesFlag)
+        world.app.forgetHistory()
+        world.clock.pass(.seconds(60))
+        #expect(world.app.requests.isEmpty)
+    }
+
+    /// An app that never said anything about its flag could have it on. Nobody would know to give it back.
+    @Test func aFlagNobodyHeardOfIsNotSwitchedOff() {
+        let world = World(flag: false)
+        world.app.switchFlagOn()
+        world.app.fault = { $0 == "on?" ? .lost : nil }
+        #expect(world.changes { world.writer.ask(1, home); world.clock.pass(.seconds(3)) } == ["position1"])
+        #expect(world.app.flag)
+    }
+
+    /// It said "on" once. Now it hangs: "off" and the position are in its queue right after each other, then "on".
+    @Test func aHangingAppFindsTheRequestsInTheRightOrder() {
+        let world = World(flag: true)
+        world.app.hang(for: .seconds(5))
+        let numbers = [world.writer.ask(1, home), world.writer.ask(2, home)]
+        world.clock.pass(.seconds(40))
+        #expect(world.app.handled.map(\.name).filter { !$0.hasSuffix("?") }.prefix(4) == ["off", "position1", "off", "position2"])
+        #expect(numbers.allSatisfy { world.news.of($0) == [.ended(.failed)] })
+        #expect(world.app.slides == 0 && world.app.flag && !world.writer.owesFlag)
+    }
+
+    @Test(arguments: [FakeWriterApp.Fault.lost, .refused]) func givingItBackIsTriedAgain(_ fault: FakeWriterApp.Fault) {
+        let world = World(flag: true)
+        world.writer.ask(1, home)
+        world.app.fault = { $0 == "on" ? fault : nil }
+        world.clock.pass(.seconds(5))
+        #expect(!world.app.flag && world.writer.owesFlag)
+        // A write in between must not make it wait for the long timer
+        world.app.fault = { _ in nil }
+        world.writer.ask(1, corner)
+        world.clock.pass(.milliseconds(300))
+        #expect(world.app.flag && !world.writer.owesFlag)
+    }
+
+    /// VoiceOver starts right before any single request, also one that gets no answer. It needs the flag.
+    @Test(arguments: 0 ..< 12) func voiceOverGetsItWheneverItStarts(_ index: Int) {
+        for fault in [nil, .lost, .refused, .refusedButDone] as [FakeWriterApp.Fault?] {
+            for flag in [false, true] {
+                let world = World(flag: flag)
+                world.app.onRequest = { [app = world.app, isAssisted = world.isAssisted] _ in
+                    guard app.requests.count == index else { return }
+                    isAssisted.value = true
+                    app.switchFlagOn()
+                }
+                world.app.fault = { [app = world.app] _ in app.requests.count == index + 1 ? fault : nil }
+                world.writer.ask(1, half)
+                world.clock.pass(.seconds(40))
+                let hasStarted = world.isAssisted.value
+                #expect(world.app.flag == (flag || hasStarted) && !world.writer.owesFlag, "\(String(describing: fault)) \(flag)")
+                #expect(!hasStarted || !world.app.requests.dropFirst(index + 1).contains { $0.name == "off" })
+            }
+        }
+    }
+
+    // MARK: - Quitting (W4)
+
+    /// Runs `finish` with everything asked for just before. Returns how long it took and the flag at that moment, when
+    /// WorkspaceMenu quits and no timer runs any more.
+    private func finish(_ world: World, after delay: Duration = .zero) -> (took: Duration, flag: Bool)? {
+        let start = world.clock.now + delay, end = Box<(took: Duration, flag: Bool)?>(nil)
+        world.clock.at(start) { [writer = world.writer, clock = world.clock, app = world.app] in
+            writer.finish(within: .seconds(2)) { end.value = (clock.now - start, app.flag) }
+        }
+        world.clock.pass(.seconds(3) + delay)
+        return end.value
+    }
+
+    @Test(arguments: [(15, 100, false), (10, 30, true), (4, 36, true)] as [(UInt32, Int, Bool)])
+    func slowAppsAreFinishedInTime(_ count: UInt32, _ milliseconds: Int, _ withSizes: Bool) {
+        for flag in [false, true] {
+            let world = World(flag: flag, windows: count, takes: .milliseconds(milliseconds))
+            for window in 1 ... count { world.writer.ask(window, withSizes ? half : home) }
+            // In the middle of the first windows: with the flag, "off" has been sent
+            let delay = Duration.milliseconds(milliseconds * 5 / 2), start = world.clock.now + delay
+            let end = finish(world, after: delay)
+            #expect(!flag || world.app.requests.contains { $0.name == "off" })
+            #expect(end.map { $0.took <= .seconds(2) && $0.flag == flag } == true)
+            #expect(world.app.positions.count == Int(count) && world.app.positions.allSatisfy { $0.at - start <= .seconds(2) })
+            #expect(world.app.flag == flag && !world.writer.owesFlag)
+            #expect(!withSizes || world.app.frames.values.allSatisfy { $0.size == half.size })
+        }
+    }
+
+    @Test func aDebtFromAnEarlierWriteIsPaidWithoutAnyNewFrame() {
+        let world = World(flag: true)
+        _ = world.requests { world.writer.ask(1, home) }
+        #expect(!world.app.flag)
+        #expect(finish(world).map { $0.took < .milliseconds(5) && $0.flag } == true)
+        // Another app that owes nothing isn't bothered
+        world.app.forgetHistory()
+        _ = finish(world)
+        #expect(world.app.requests.isEmpty)
+    }
+
+    /// It answers nothing until after WorkspaceMenu is gone. All it needs is in its queue by then.
+    @Test(arguments: 0 ... 2) func aHangingAppIsLeftWithEverythingItNeeds(_ before: Int) {
+        let world = World(flag: true)
+        if before > 0 { _ = world.requests { world.writer.ask(3, home) } } // The flag is off already
+        world.app.forgetHistory()
+        let start = world.clock.now
+        world.app.hang(for: .seconds(5))
+        world.writer.ask(1, half)
+        world.writer.ask(2, half)
+        let delay = before == 2 ? Duration.milliseconds(10) : .zero // A request is under way
+        let end = finish(world, after: delay)
+        #expect(end.map { $0.took <= .seconds(2) + .milliseconds(20) } == true)
+        let sent = world.app.requests.filter { $0.at - start - delay <= .seconds(2) }.map(\.name)
+        #expect(sent.contains("position1") && sent.contains("position2"))
+        if before > 0 { #expect(sent.last { !$0.hasPrefix("size") } == "on", "\(sent)") }
+        world.clock.pass(.seconds(40))
+        #expect(world.app.flag && world.app.frames[1]?.origin == rect(half).origin && world.app.frames[2]?.origin == rect(half).origin)
+    }
+
+    @Test func aWriterThatLivesOnAfterFinishingWorksAsBefore() {
+        let world = World(flag: true)
+        world.writer.ask(1, home)
+        _ = finish(world)
+        #expect(world.changes { world.writer.ask(1, corner) } == ["off", "position1"])
+        world.clock.pass(.seconds(1))
+        #expect(world.app.flag)
+    }
+
+    @Test(arguments: 0 ..< 12) func closeEndsEverythingAndGivesItBack(_ index: Int) {
+        let world = World(flag: true)
+        world.app.onRequest = { [app = world.app, writer = world.writer] _ in if app.requests.count == index { writer.close() } }
+        let numbers = [world.writer.ask(1, half), world.writer.ask(2, half), world.writer.raise(1)]
+        world.clock.pass(.milliseconds(100))
+        world.writer.close()
+        world.writer.close()
+        world.clock.pass(.seconds(1))
+        #expect(world.app.flag && !world.writer.owesFlag)
+        #expect(numbers.allSatisfy { world.news.ends($0).count == 1 })
+        world.app.forgetHistory()
+        let late = world.writer.ask(1, home), raise = world.writer.raise(1), done = Box(false)
+        world.writer.finish(within: .seconds(1)) { done.value = true }
+        world.clock.pass(.seconds(60))
+        #expect(world.news.ends(late) == [.gone] && world.news.ends(raise) == [.gone] && world.app.requests.isEmpty && done.value)
     }
 
     // MARK: - Every order
 
+    /// Apps with every fault, others that switch the flag on at random and after activation, and all calls in any order.
     @Test func randomOrders() {
-        var unheard = 0
+        var problems: [String] = [], lost = 0
         for seed in 1 ... 10_000 as ClosedRange<UInt64> {
-            var random = Seeded(seed)
-            let thread = ManualThread(), news = News()
-            let app = FakeApp(thread, flag: random.chance(70))
-            let writer = AppWriter(app: app, thread: thread, isAssisted: { false }, news: { news.all.append($0) })
-            var writes: Set<Int> = []
+            var random = FakeChance(seed)
+            let clock = FakeClock(), news = News()
+            let app = FakeWriterApp(clock, flag: random.chance(70), windows: windows(3))
+            let isAssisted = Box(false)
+            let writer = AppWriter(app: app, thread: clock, isAssisted: { isAssisted.value }, news: { news.all.append($0) })
+            var numbers: Set<Int> = [], last: [UInt32: (number: Int, wanted: WantedFrame)] = [:], finishes = 0, isClosed = false
+            let finished = Box(0)
             let faults = random.chance(50) ? 0 : random.next(40), switches = random.next(30)
-            var isClosed = false
-            var smallest = CGFloat(0)
-            if random.chance(20) { smallest = 820 }
-            app.smallestWidth = smallest
+            let perCall = [100, 100, 2_000, 15_000, 80_000][random.next(5)]
+            app.takes = { _ in .microseconds(random.chance(5) ? perCall * 20 : perCall) }
+            app.lag = { .milliseconds(random.next(261)) }
+            app.flagAfterActivation = { random.chance(50) ? .milliseconds(5 + random.next(76)) : nil }
+            app.fault = { _ in random.chance(faults) ? FakeWriterApp.Fault.allCases[random.next(3)] : nil }
+            app.onRequest = { _ in if random.chance(switches) { app.switchFlagOn() } }
+            if random.chance(20) { app.smallestSize = CGSize(width: 820, height: 0) }
 
-            func act(_ random: inout Seeded) {
-                let window = UInt32(random.next(3) + 1)
-                switch random.next(100) {
-                    case ..<70: writes.insert(writer.ask(window, [corner, home, half, otherHalf][random.next(4)]))
-                    case ..<78: writer.withdraw(window)
-                    case ..<82: writer.forget(random.chance(50) ? window : nil)
-                    case ..<88: writer.finish()
-                    case ..<90: app.frames[window] = nil
-                    case ..<91: app.isDead = true
-                    case ..<92: isClosed = true; writer.close()
-                    default: app.frames[window]?.origin.x += 40 // The user
+            for _ in 0 ..< random.next(14) + 1 {
+                clock.after(.milliseconds(random.next(900))) {
+                    let window = UInt32(random.next(3) + 1)
+                    switch random.next(100) {
+                        case ..<62:
+                            let wanted = [corner, home, half, otherHalf][random.next(4)]
+                            last[window] = (writer.ask(window, wanted, isFocused: random.chance(30), wantsFrameBefore: random.chance(30)), wanted)
+                            numbers.insert(last[window]!.number)
+                        case ..<70: numbers.insert(writer.raise(window)); app.activate()
+                        case ..<76: writer.withdraw(window)
+                        case ..<80: finishes += 1; writer.finish(within: .seconds(2)) { finished.value += 1 }
+                        case ..<82: app.closeWindow(window)
+                        case ..<83: app.quit()
+                        case ..<85: isClosed = true; writer.close()
+                        case ..<87: app.hang(for: .milliseconds(random.next(3000)))
+                        case ..<88: isAssisted.value = true; app.switchFlagOn()
+                        default: last[window] = nil; app.move(window, to: parked.offsetBy(dx: CGFloat(random.next(500)), dy: 0))
+                    }
                 }
             }
-            var isActing = false
-            app.before = { _ in
-                if random.chance(switches) { app.otherProgramSwitchesOn() }
-                if !isActing && random.chance(15) { isActing = true; act(&random); isActing = false }
-            }
-            app.takes = { _ in random.chance(10) ? .milliseconds(5) : .microseconds(100) }
-            app.fault = { _ in
-                guard random.chance(faults) else { return nil }
-                // Nobody is left to try again after `close`. A late answer still means that it was done.
-                return isClosed ? [.silentButDone, .refusedButDone][random.next(2)] : FakeApp.Fault.allCases[random.next(4)]
-            }
-            for _ in 0 ..< random.next(12) + 1 {
-                act(&random)
-                switch random.next(3) {
-                    case 0: thread.runJobs()
-                    case 1: thread.pass(.milliseconds(random.next(400)))
-                    default: break
-                }
-            }
-            // How it ends: quit, the app dies or is let go, or nothing special
-            app.before = { _ in }
-            switch random.next(4) {
-                case 0: app.fault = { _ in nil }; writer.finish()
-                case 1: app.isDead = true; writer.close()
-                case 2: app.fault = { _ in nil }; writer.close()
-                default: thread.runJobs(); app.fault = { _ in nil }
-            }
-            thread.pass(.seconds(120))
+            clock.pass(.seconds(12))
+            // Then nothing special happens any more, or it ends
+            app.fault = { _ in nil }
+            app.onRequest = { _ in }
+            let wasClosedEarly = isClosed
+            let isClosing = random.chance(30)
+            if isClosing { writer.close() }
+            clock.pass(.seconds(120))
 
-            #expect(app.writesUnderAKnownFlag == 0, "seed \(seed)")
-            #expect(writes.allSatisfy { news.ends($0).count == 1 }, "seed \(seed)")
-            #expect(Set(news.all.map(\.write)).isSubset(of: writes), "seed \(seed)")
+            func check(_ isRight: Bool, _ what: String) { if !isRight { problems.append("seed \(seed): \(what) \(app.requests.suffix(8).map(\.name))") } }
+            check(numbers.allSatisfy { news.ends($0).count == 1 }, "ends")
+            check(Set(news.all.map(\.number)).isSubset(of: numbers), "unknown number")
+            check(numbers.allSatisfy { number in
+                let news = news.of(number)
+                return news.count { $0 == .placed } <= 1 && news.last != .placed
+            }, "placed after the end")
+            for (window, last) in last {
+                guard case .taken(let told)? = news.ends(last.number).first, let frame = app.frames[window] else { continue }
+                check(frame.origin == last.wanted.topLeft?.asCGPoint && (told == nil || told == frame), "not where it was taken")
+                check(app.screen[window] == frame, "never got there on the screen")
+            }
+            check(finished.value == finishes, "finish")
+            check(app.positions.allSatisfy { !$0.wasKnownToSlide || isAssisted.value || finishes > 0 }, "known to slide")
             if !app.isDead {
-                #expect(!writer.owesFlag, "seed \(seed)")
-                if app.wasSwitchedOffUnheard { unheard += 1 } else {
-                    #expect(app.flag == app.hasEverBeenOn, "seed \(seed) \(app.calls.suffix(12))")
+                check(!writer.owesFlag, "debt")
+                if app.flag != app.hasFlagEverBeenOn {
+                    // Only an app that loses requests while nobody is left to ask again, or refuses six times
+                    lost += 1
+                    check(faults > 0 && wasClosedEarly || app.handled.count { $0.name == "on" } >= AppWriter.refusedGiveBacks, "flag lost")
                 }
             }
-            app.before = { _ in }
         }
-        // The one case that can't be repaired. It needs an app that answered nothing since the flag went on.
-        #expect(unheard < 500, "\(unheard)")
+        #expect(problems.isEmpty, "\(problems.count): \(problems.prefix(12).joined(separator: "\n"))")
+        #expect(lost < 100, "\(lost)")
     }
 
     // MARK: - Real threads
 
-    @Test func aStuckAppDoesNotDelayAnother() async {
-        let slow = LoopThread(), fast = LoopThread()
-        let release = DispatchSemaphore(value: 0)
-        let (ends, end) = AsyncStream.makeStream(of: String.self)
-        let slowApp = FakeApp(ManualThread(), flag: true), fastApp = FakeApp(ManualThread(), flag: true)
-        slowApp.before = { [slowApp] _ in if slowApp.calls.isEmpty { end.yield("stuck"); release.wait() } }
-        let slowWriter = AppWriter(app: slowApp, thread: slow.writerThread, isAssisted: { false }) { if case .ended = $0.what { end.yield("slow") } }
-        let fastWriter = AppWriter(app: fastApp, thread: fast.writerThread, isAssisted: { false }) { if case .ended = $0.what { end.yield("fast") } }
-        slowWriter.ask(1, half)
-        var order: [String] = []
-        for await name in ends {
-            order.append(name)
-            if name == "stuck" { fastWriter.ask(1, half) }
-            if name == "fast" { release.signal() }
-            if name == "slow" { break }
+    /// The main thread waits in `finish`. A stuck app doesn't hold up the other one, and nothing needs the main thread.
+    @Test @MainActor func finishBlocksOnlyTheMainThread() {
+        let threads = [LoopThread(), LoopThread()]
+        let apps = [BlockingApp(isStuck: false), BlockingApp(isStuck: true)]
+        let writers = zip(apps, threads).map { app, thread in
+            AppWriter(app: app, thread: thread.writerThread, isAssisted: { false }, news: { _ in })
         }
-        #expect(order == ["stuck", "fast", "slow"])
-        // The real timer gives the flag back
-        while fastWriter.owesFlag || slowWriter.owesFlag { try? await Task.sleep(for: .milliseconds(10)) }
-        for (writer, thread) in [(slowWriter, slow), (fastWriter, fast)] {
+        for writer in writers { writer.ask(1, home) }
+        for app in apps { app.hasBegun.wait() }
+        #expect(AppWriter.finish(writers, within: .seconds(2)) == 1)
+        #expect(apps[0].log.contains("position") && apps[0].flag && !apps[1].log.contains("position"))
+        apps[1].release.signal()
+        for (writer, thread) in zip(writers, threads) {
             writer.close()
             thread.stop()
         }
     }
+}
+
+/// Today's way of writing frames, as in `MacApp.setAxFrame`: a job per window, canceled by the next frame.
+private final class TodaysWriter {
+    private struct Target: FrameTarget {
+        let app: FakeWriterApp
+        let window: UInt32
+        private func value<T>(_ reply: AppReply<T>) -> T? { if case .answer(let value) = reply { value } else { nil } }
+        private func isAnswered<T>(_ reply: AppReply<T>) -> Bool { if case .silent = reply { false } else { true } }
+
+        func readAnimates() -> Bool? { value(app.readFlag(limit: .seconds(1))) }
+        func setAnimates(_ value: Bool) -> Bool { isAnswered(app.setFlag(value, limit: .seconds(1))) }
+        func readFrame() -> Rect? {
+            value(app.readFrame(window, limit: .seconds(1))).map { Rect(topLeftX: $0.minX, topLeftY: $0.minY, width: $0.width, height: $0.height) }
+        }
+        func setSize(_ size: CGSize) -> Bool { isAnswered(app.setSize(window, size, limit: .seconds(1))) }
+        func setTopLeft(_ topLeft: Point) { _ = app.setTopLeft(window, topLeft, limit: .seconds(1)) }
+    }
+
+    private let app: FakeWriterApp
+    private let writer = Box(FrameWriter())
+    private var jobs: [UInt32: (job: RunLoopJob, isDone: Box<Bool>, wanted: WantedFrame)] = [:]
+    init(_ app: FakeWriterApp) { self.app = app }
+
+    func ask(_ window: UInt32, _ wanted: WantedFrame) {
+        if let last = jobs[window], last.wanted == wanted, !last.isDone.value { return }
+        jobs[window]?.job.cancel()
+        let job = RunLoopJob(.cancellable), isDone = Box(false), target = Target(app: app, window: window)
+        app.clock.run { [writer] in
+            if !job.isCancelled { try? writer.value.write(to: target, wanted.topLeft, wanted.size, job) }
+            isDone.value = true
+        }
+        jobs[window] = (job, isDone, wanted)
+    }
+}
+
+/// For real threads. If it is stuck, its first request blocks until `release`.
+private final class BlockingApp: WriterApp, @unchecked Sendable {
+    let hasBegun = DispatchSemaphore(value: 0)
+    let release = DispatchSemaphore(value: 0)
+    private let isStuck: Bool
+    private let lock = NSLock()
+    private var _flag = true
+    private var _log: [String] = []
+    var flag: Bool { lock.withLock { _flag } }
+    var log: [String] { lock.withLock { _log } }
+    init(isStuck: Bool) { self.isStuck = isStuck }
+
+    private func answer<T>(_ name: String, _ body: () -> T) -> AppReply<T> {
+        if log.isEmpty {
+            hasBegun.signal()
+            if isStuck { release.wait() }
+        }
+        return lock.withLock {
+            _log.append(name)
+            return .answer(body())
+        }
+    }
+    func readFlag(limit _: Duration) -> AppReply<Bool> { answer("on?") { _flag } }
+    func setFlag(_ value: Bool, limit _: Duration) -> AppReply<Void> { answer(value ? "on" : "off") { _flag = value } }
+    func readFrame(_: UInt32, limit _: Duration) -> AppReply<CGRect> { answer("frame?") { parked } }
+    func setTopLeft(_: UInt32, _: Point, limit _: Duration) -> AppReply<Void> { answer("position") {} }
+    func setSize(_: UInt32, _: CGSize, limit _: Duration) -> AppReply<Void> { answer("size") {} }
+    func raise(_: UInt32, limit _: Duration) -> AppReply<Void> { answer("raise") {} }
 }
 
 private final class LoopThread: @unchecked Sendable {
@@ -577,17 +718,4 @@ private final class LoopThread: @unchecked Sendable {
         thread.start()
     }
     func stop() { writerThread.run { CFRunLoopStop(CFRunLoopGetCurrent()) } }
-}
-
-private struct Seeded {
-    private var state: UInt64
-    init(_ seed: UInt64) { state = seed &* 0x9E37_79B9_7F4A_7C15 }
-    mutating func next(_ limit: Int) -> Int {
-        state = state &+ 0x9E37_79B9_7F4A_7C15
-        var z = state
-        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
-        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
-        return Int((z ^ (z >> 31)) % UInt64(limit))
-    }
-    mutating func chance(_ percent: Int) -> Bool { next(100) < percent }
 }
