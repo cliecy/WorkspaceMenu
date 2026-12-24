@@ -26,11 +26,21 @@ TWO_LINES = """\
 {two_intel}
   end
 """
+# Without this, Homebrew takes the highest version tag for the newest version of both, and its audit fails.
+LIVECHECK = """
+  livecheck do
+    url :url
+    regex(/^v?(#{version.major}(?:\\.\\d+)+)$/i)
+  end
+"""
+SYSTEMS = {"15": ":sequoia", "26": ":tahoe"}
 ENTRY = re.compile(r'^( *)version "([^"]+)"\n\1sha256 "([0-9a-f]{64})"\n', re.M)
 
 
-def entry(version, sha256, url, indent):
-    return (f'{indent}version "{version}"\n{indent}sha256 "{sha256}"\n\n{indent}url "{url}"')
+def entry(version, sha256, url, system, indent):
+    """`depends_on` belongs to each version: Homebrew's audit compares it with the app it downloads."""
+    return (f'{indent}version "{version}"\n{indent}sha256 "{sha256}"\n\n{indent}url "{url}"\n\n'
+            f'{indent}depends_on macos: {system}')
 
 
 def number(version):
@@ -64,15 +74,21 @@ def update(text, version, sha256, zip_name):
     # The first version 3: `text` is the cask of 2.x, with one version for every Mac.
     minimum = re.fullmatch(r"WorkspaceMenu-%s-macOS([\d.]+)-arm64\.zip" % re.escape(version), zip_name)
     old = re.compile(r'^  version "([^"]+)"\n  sha256 "([0-9a-f]{64})"\n\n  url "([^"]+)"\n', re.M)
-    if not minimum or len(old.findall(text)) != 1:
+    needs = re.compile(r"^  depends_on macos: (:\w+)\n\n", re.M)
+    home = re.compile(r'^  homepage "[^"]+"\n', re.M)
+    system = SYSTEMS.get(minimum[1].split(".")[0]) if minimum else None
+    if not system or any(len(part.findall(text)) != 1 for part in (old, needs, home)):
         raise SystemExit("Cannot turn this cask into one with two versions. Edit it by hand.")
+    old_system = needs.search(text)[1]
 
     def two_lines(m):
-        old_url = m[3]
-        return TWO_LINES.format(
-            minimum=minimum[1],
-            three=entry(version, sha256, URL + f"WorkspaceMenu-#{{version}}-macOS{minimum[1]}-arm64.zip", " " * 6),
-            two=entry(m[1], m[2], old_url, " " * 6), two_intel=entry(m[1], m[2], old_url, " " * 4)) + "\n"
+        two = (m[1], m[2], m[3], old_system)
+        url = URL + f"WorkspaceMenu-#{{version}}-macOS{minimum[1]}-arm64.zip"
+        return TWO_LINES.format(minimum=minimum[1], three=entry(version, sha256, url, system, " " * 6),
+                                two=entry(*two, " " * 6), two_intel=entry(*two, " " * 4)) + "\n"
+    text = needs.sub("", text)
+    if "  livecheck do\n" not in text:
+        text = home.sub(lambda m: m[0] + LIVECHECK, text)
     text = old.sub(two_lines, text)
     return re.sub(r"\n\n\n+", "\n\n", text)
 

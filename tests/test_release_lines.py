@@ -804,7 +804,18 @@ class Cask(unittest.TestCase):
         self.assertEqual([v for _, v, _ in cask.ENTRY.findall(both)], ["3.0.0", "2.1.0", "2.1.0"])
         self.assertEqual(both.count("-macOS-universal.zip"), 2)
         self.assertEqual(both.count("-macOS15.4-arm64.zip"), 1)
-        self.assertEqual(both.split('  name "WorkspaceMenu"')[1], self.old.split('  name "WorkspaceMenu"')[1])
+        # Homebrew's audit compares each app's minimum macOS with the one its own version declares.
+        self.assertEqual(re.findall(r"^( *)depends_on macos: (.+)$", both, re.M),
+                         [(" " * 6, ":sequoia"), (" " * 6, ":sonoma"), (" " * 4, ":sonoma")])
+        # And the version with the newest tag, which must be one of the same line.
+        self.assertIn("\n  livecheck do\n    url :url\n    regex(/^v?(#{version.major}(?:\\.\\d+)+)$/i)\n  end\n", both)
+        rest = both.split('  name "WorkspaceMenu"')[1]
+        self.assertEqual(rest.replace(cask.LIVECHECK, ""),
+                         self.old.split('  name "WorkspaceMenu"')[1].replace("  depends_on macos: :sonoma\n\n", ""))
+        # A cask that got its livecheck earlier keeps that one.
+        early = self.old.replace('/WorkspaceMenu"\n', '/WorkspaceMenu"\n' + cask.LIVECHECK)
+        self.assertNotEqual(early, self.old)
+        self.assertEqual(cask.update(early, "3.0.0", SHA_A, self.zip3), both)
         # From here on each line touches only its own entries.
         two = cask.update(both, "2.1.1", SHA_B, "WorkspaceMenu-2.1.1-macOS-universal.zip")
         self.assertEqual([e[1:] for e in cask.ENTRY.findall(two)],
