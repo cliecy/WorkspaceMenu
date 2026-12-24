@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// Settings › Menu bar (§4.8): a live preview on light and dark samples, how many app icons each workspace
-/// shows, and which workspaces the strip shows.
+/// shows, which workspaces the strip shows, and which one a click selects in the panel.
 struct MenuBarPage: View, SettingsPageInfo {
     @ObservedObject var model: AppModel
     /// The count to go back to when icons are turned on again.
@@ -12,7 +12,7 @@ struct MenuBarPage: View, SettingsPageInfo {
     static var symbol: String { Page.menuBar.symbol }
     static var searchKeywords: [String] {
         ["strip", "numbers", "icons", "app icons", "notch", "empty", "current", "menu bar", "status", "编号", "图标", "应用图标", "刘海", "空工作区",
-         "当前工作区", "状态栏", "window pictures", "screen recording", "窗口画面", "录屏"]
+         "当前工作区", "状态栏", "click", "select", "点击", "选中", "window pictures", "screen recording", "窗口画面", "录屏"]
     }
 
     var body: some View {
@@ -47,8 +47,16 @@ struct MenuBarPage: View, SettingsPageInfo {
                         .disabled(model.currentOnly)
                     DSToggleRow(title: L.currentWorkspaceOnly,
                                 isOn: Binding(get: { model.currentOnly }, set: { model.setCurrentOnly($0) }))
-                    Text(tr("Clicking anywhere in the strip opens the panel on that display; clicking a workspace selects it there. Switch with your shortcuts or mouse buttons.",
-                            "单击工作区只在面板里查看详情。切换工作区请用快捷键或鼠标侧键。"))
+                }
+            }
+            DSCard(header: tr("Clicks", "点击")) {
+                VStack(alignment: .leading, spacing: DS.Space.m) {
+                    DSPickerRow(title: L.stripSelectsTitle) {
+                        DSSegmented(selection: Binding(get: { model.stripSelects }, set: { model.setStripSelects($0) }),
+                                    options: StripSelects.allCases.map { ($0, $0.title, "") })
+                    }
+                    Text(tr("A click opens the panel on that display and never switches workspaces. Switch with your shortcuts or mouse buttons.",
+                            "单击会在那块屏上打开面板，不会切换工作区。切换请用快捷键或鼠标侧键。"))
                         .dsCaption().fixedSize(horizontal: false, vertical: true)
                 }
             }
