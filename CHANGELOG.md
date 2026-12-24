@@ -6,6 +6,8 @@
 
 ### Unreleased
 
+- **Move keys carry floating windows to the next display.** If your move shortcut allows crossing displays (`move --boundaries all-monitors-outer-frame left`, and the other directions), it now works on floating windows too: every window where Keep layout is off, and windows you floated yourself. The window goes to the display on that side, onto the workspace shown there, and stays focused. It keeps its relative place and its size, shrinks only when it doesn't fit, and gets its old size and place back when you return it. In a workspace with Keep layout off, a shortcut with this option used to move the window between the layout's slots; `move left` without the option still does. The starter shortcuts don't have the option.
+
 ### v2.0.3
 
 Coming from 1.3.8? 2.0 changes how windows are kept in order: read [what's new in 2.0.0 and what upgrading changes](https://github.com/cliecy/WorkspaceMenu/releases/tag/v2.0.0). All of it applies to 2.0.3.
@@ -147,6 +149,8 @@ Coming from 1.3.8? 2.0 changes how windows are kept in order: read [what's new i
 ## 简体中文
 
 ### 未发布
+
+- **移动键能把浮动窗口带到旁边的屏幕。** 如果你的移动快捷键允许跨屏（`move --boundaries all-monitors-outer-frame left` 以及其他方向），现在对浮动窗口也有效：保持布局关着时的所有窗口，以及你自己浮动的窗口。窗口会去那一侧的屏幕，进入那里正在显示的工作区，焦点跟着它走。相对位置和大小不变，放不下时才缩小，移回来时恢复原来的大小和位置。在保持布局关着的工作区里，带这个选项的快捷键以前是在布局槽位之间移动窗口；不带选项的 `move left` 仍然如此。初始快捷键不带这个选项。
 
 ### v2.0.3
 
