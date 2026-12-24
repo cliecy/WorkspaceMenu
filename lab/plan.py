@@ -1,0 +1,24 @@
+"""Reads the inputs (or lab/run.json) and prints the job matrix as GitHub outputs."""
+import json, os, pathlib, re, subprocess, sys
+from kinds import GROUPS, KINDS
+
+settings = json.loads((pathlib.Path(__file__).parent / "run.json").read_text())
+builds = []
+for ref in (os.environ.get("BUILDS") or settings["builds"]).split():
+    if not re.fullmatch(r"[A-Za-z0-9._/-]+", ref) or ref.startswith("-"):
+        sys.exit(f"Not a commit or tag: {ref}")
+    for name in (ref, f"origin/{ref}"):
+        p = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"{name}^{{commit}}"], capture_output=True, text=True)
+        if p.returncode == 0:
+            break
+    else:
+        sys.exit(f"No such commit, tag or branch here: {ref}")
+    builds.append({"name": ref.replace("/", "-"), "sha": p.stdout.strip()})
+wanted = (os.environ.get("KINDS") or settings.get("kinds") or " ".join(KINDS)).split()
+if unknown := set(wanted) - set(KINDS):
+    sys.exit(f"Unknown kinds: {sorted(unknown)}; there are {list(KINDS)}")
+arrivals = int(os.environ.get("ARRIVALS") or settings["arrivals"])
+jobs = [{"name": str(i + 1), "kinds": " ".join(k for k in g if k in wanted)} for i, g in enumerate(GROUPS)]
+print("builds=" + json.dumps(builds))
+print("jobs=" + json.dumps([j for j in jobs if j["kinds"]]))
+print(f"arrivals={arrivals}")

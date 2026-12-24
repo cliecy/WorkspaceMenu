@@ -1,0 +1,130 @@
+// A test app whose windows behave like the difficult ones. Runs only on hosted runners (see lab/README.md).
+// One binary; make-apps.sh makes a copy per kind with its own bundle id and these Info.plist keys:
+//   LabDelay      every Accessibility request is answered after this many ms (the main thread is busy meanwhile)
+//   LabSizeDelay  a size request takes this many ms more
+//   LabMinWidth   the window refuses to become narrower than this
+//   LabDraw       drawing at a new size takes this many ms
+//   LabWindows    number of windows, LabColor "r,g,b" the solid colour of their content
+// Every window is one solid colour, so a picture of the screen shows whose window is where.
+// Writes one JSON line per event (window became key, frame request, ...) to /tmp/lab/events/<kind>.jsonl.
+import AppKit
+
+let info = Bundle.main.infoDictionary ?? [:]
+func number(_ key: String) -> Double { (info[key] as? NSNumber)?.doubleValue ?? 0 }
+let kind = info["LabKind"] as? String ?? "?"
+let delay = number("LabDelay"), sizeDelay = number("LabSizeDelay"), minWidth = number("LabMinWidth"), drawDelay = number("LabDraw")
+let color: NSColor = {
+    let c = (info["LabColor"] as? String ?? "200,0,0").split(separator: ",").compactMap { Double($0) }.map { $0 / 255 }
+    return NSColor(srgbRed: c[0], green: c[1], blue: c[2], alpha: 1)
+}()
+func busy(_ ms: Double) { if ms > 0 { usleep(UInt32(ms * 1000)) } }
+
+/// Buffered so writing costs nothing while a window is being moved.
+@MainActor enum Log {
+    static let file: FileHandle? = {
+        let path = "/tmp/lab/events/\(kind).jsonl"
+        try? FileManager.default.createDirectory(atPath: "/tmp/lab/events", withIntermediateDirectories: true)
+        if !FileManager.default.fileExists(atPath: path) { FileManager.default.createFile(atPath: path, contents: nil) }
+        let file = FileHandle(forWritingAtPath: path)
+        _ = try? file?.seekToEnd()
+        return file
+    }()
+    static func write(_ event: String, window: Int = 0, _ value: String = "") {
+        let line = "{\"t\":\(ProcessInfo.processInfo.systemUptime),\"kind\":\"\(kind)\",\"pid\":\(getpid()),\"e\":\"\(event)\",\"w\":\(window),\"v\":\"\(value)\"}\n"
+        file?.write(Data(line.utf8))
+    }
+}
+
+/// One pause per Accessibility request, however many attributes AppKit looks up to answer it. Each request arrives as
+/// its own run loop pass, so the pause is taken at the first lookup of a pass.
+@MainActor enum Request {
+    static var pass = 0, answered = -1
+    static func watch() {
+        let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity([.beforeTimers, .afterWaiting]).rawValue, true, 0) { _, _ in
+            MainActor.assumeIsolated { pass += 1 }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+    }
+    static func arrived() {
+        guard answered != pass else { return }
+        answered = pass
+        busy(delay)
+    }
+}
+
+let enhanced = NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface")
+@MainActor var enhancedOn = false
+
+final class LabApplication: NSApplication {
+    override func accessibilityAttributeValue(_ attribute: NSAccessibility.Attribute) -> Any? {
+        Request.arrived()
+        return super.accessibilityAttributeValue(attribute)
+    }
+    override func accessibilitySetValue(_ value: Any?, forAttribute attribute: NSAccessibility.Attribute) {
+        Request.arrived()
+        super.accessibilitySetValue(value, forAttribute: attribute)
+        if attribute == enhanced {
+            enhancedOn = (value as? Bool) == true
+            Log.write("flag", enhancedOn ? "on" : "off")
+        }
+    }
+}
+
+final class LabWindow: NSWindow {
+    override func accessibilityAttributeValue(_ attribute: NSAccessibility.Attribute) -> Any? {
+        Request.arrived()
+        return super.accessibilityAttributeValue(attribute)
+    }
+    override func accessibilitySetValue(_ value: Any?, forAttribute attribute: NSAccessibility.Attribute) {
+        Request.arrived()
+        if attribute == .size { busy(sizeDelay) }
+        let position = (value as? NSValue).map { attribute == .size ? "\($0.sizeValue)" : attribute == .position ? "\($0.pointValue)" : "" } ?? ""
+        Log.write("set", window: windowNumber, "\(attribute.rawValue) \(position) flag \(enhancedOn ? "on" : "off")")
+        super.accessibilitySetValue(value, forAttribute: attribute)
+    }
+}
+
+final class SolidView: NSView {
+    private var drawn = NSSize.zero
+    override var isOpaque: Bool { true }
+    override var acceptsFirstResponder: Bool { true }
+    override func keyDown(with event: NSEvent) { Log.write("typed", window: window?.windowNumber ?? 0, event.characters ?? "") }
+    override func draw(_ dirty: NSRect) {
+        if drawn != bounds.size { drawn = bounds.size; busy(drawDelay) }
+        color.setFill()
+        bounds.fill()
+    }
+}
+
+@MainActor final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    var windows: [NSWindow] = []
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        for i in 0..<max(1, Int(number("LabWindows"))) {
+            let w = LabWindow(contentRect: NSRect(x: 160 + 40 * i, y: 200 - 30 * i, width: 420, height: 360),
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+            w.title = "Lab \(kind) \(i + 1)"
+            w.isReleasedWhenClosed = false
+            w.isRestorable = false
+            if minWidth > 0 { w.minSize = NSSize(width: minWidth, height: 200) }
+            let view = SolidView()
+            w.contentView = view
+            w.delegate = self
+            w.makeKeyAndOrderFront(nil)
+            w.makeFirstResponder(view)
+            windows.append(w)
+        }
+        Log.write("ready", windows.map { String($0.windowNumber) }.joined(separator: " "))
+    }
+    func windowDidBecomeKey(_ n: Notification) { Log.write("key", window: (n.object as? NSWindow)?.windowNumber ?? 0) }
+    func windowDidResignKey(_ n: Notification) { Log.write("unkey", window: (n.object as? NSWindow)?.windowNumber ?? 0) }
+    func applicationDidBecomeActive(_ n: Notification) { Log.write("active") }
+    func applicationDidResignActive(_ n: Notification) { Log.write("inactive") }
+}
+
+MainActor.assumeIsolated {
+    let app = LabApplication.shared, delegate = Delegate()
+    app.delegate = delegate
+    app.setActivationPolicy(.regular)
+    Request.watch()
+    withExtendedLifetime(delegate) { app.run() }
+}

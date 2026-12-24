@@ -1,0 +1,189 @@
+"""Turns one recording into numbers per switch. Pure: reads lists of events, starts nothing (test_analyse.py covers it).
+
+A window is `parked` when at most 5 points of it are on the display. All times are ms after `go`, the moment the key
+was pressed or the command was started."""
+import statistics
+
+PARKED, OFF = 5, 2
+GAP = 10  # Between and around tiled windows; every window manager's config in the lab uses it
+
+
+def slots(area, count):
+    """Where `count` windows side by side belong."""
+    x, y, w, h = area
+    width = (w - GAP * (count + 1)) / count
+    return [(x + GAP + i * (width + GAP), y + GAP, width, h - 2 * GAP) for i in range(count)]
+
+
+def overlap(rect, screen):
+    x, y, w, h = rect
+    sx, sy, sw, sh = screen
+    return min(x + w, sx + sw) - max(x, sx), min(y + h, sy + sh) - max(y, sy)
+
+
+def parked(rect, screen):
+    return min(overlap(rect, screen)) <= PARKED
+
+
+def covers(rect, point):
+    return rect[0] <= point[0] < rect[0] + rect[2] and rect[1] <= point[1] < rect[1] + rect[3]
+
+
+def near(a, b, count=4):
+    return all(abs(p - q) <= OFF for p, q in zip(a[:count], b[:count]))
+
+
+def timeline(events, windows):
+    """[(time, {window: rect})]: the state after each change, for the lab's own windows."""
+    state, out = {}, []
+    for e in events:
+        if e["e"] != "win":
+            continue
+        for key, v in e["w"].items():
+            if int(key) in windows:
+                state[int(key)] = tuple(v[1:5]) if v[5] else (0, 0, 0, 0)
+        for gone in e["gone"]:
+            state.pop(gone, None)
+        out.append((e["t"], dict(state)))
+    return out
+
+
+def at(steps, t):
+    last = {}
+    for time, state in steps:
+        if time > t:
+            break
+        last = state
+    return last
+
+
+def uncovered(steps, start, end, points, whole):
+    """ms between start and end in which no window covers any of the points (`whole`) or at least one of them is open."""
+    cuts = [(start, at(steps, start))] + [(t, s) for t, s in steps if start < t < end] + [(end, None)]
+    total = 0
+    for (t, state), (following, _) in zip(cuts, cuts[1:]):
+        open_points = [not any(covers(r, p) for r in state.values()) for p in points]
+        if all(open_points) if whole else any(open_points):
+            total += following - t
+    return round(total * 1000, 1)
+
+
+def seen_uncovered(events, start, end, colors):
+    """The same from pictures of the screen: ms in which some point shows none of the lab's colours. None without pictures."""
+    seen = [e for e in events if e["e"] == "seen"]
+    if not seen:
+        return None
+    def bare(e):
+        return any(c and min(max(abs(a - b) for a, b in zip(c, k)) for k in colors) > 40 for c in e["c"])
+    before = [e for e in seen if e["t"] <= start]
+    cuts = [(start, bare(before[-1]) if before else False)] + [(e["t"], bare(e)) for e in seen if start < e["t"] < end] + [(end, False)]
+    return round(sum(b[0] - a[0] for a, b in zip(cuts, cuts[1:]) if a[1]) * 1000, 1)
+
+
+def switch(events, app_events, scene, go, end, target):
+    """One switch. `scene`: screen, windows {id: {pid, role}}, workspaces {name: {windows: {id: expected rect}, focus, points}}."""
+    screen, place = scene["screen"], scene["workspaces"][target]
+    steps = timeline(events, scene["windows"])
+    ms = lambda t: None if t is None else round((t - go) * 1000, 1)
+    first, final = at(steps, go), at(steps, end)
+    result = {"to": target, "windows": {}}
+    placed_times = []
+    for w, expected in place["windows"].items():
+        path = [(t, s[w]) for t, s in steps if go < t <= end and w in s]
+        came_from_corner = w in first and parked(first[w], screen)
+        shown = next((t for t, r in path if not parked(r, screen)), None) if came_from_corner else None
+        # In place: the start of the last stretch in which the frame no longer changes by more than 2 points.
+        placed, now = None, final.get(w)
+        if now and not parked(now, screen):
+            placed = go if w in first and near(first[w], now) else None
+            for t, r in path:
+                placed = None if not near(r, now) else t if placed is None else placed
+        places = []
+        for t, r in path:
+            if shown is not None and t >= shown and (not places or places[-1][1] != r[:2]):
+                places.append((t, r[:2]))
+        sizes = {r[2:] for t, r in path if shown is not None and t >= shown}
+        wrong = []
+        if not now or parked(now, screen):
+            wrong.append("in corner")
+        elif not near(now, expected, 2):
+            wrong.append("wrong place")
+        elif not near(now, expected):
+            wrong.append("wrong size")
+        result["windows"][scene["windows"][w]["role"]] = {
+            "shown": ms(shown), "placed": ms(placed), "steps": len(places), "sizes": len(sizes),
+            "slide_ms": round((places[-1][0] - places[0][0]) * 1000, 1) if len(places) > 1 else 0, "wrong": wrong, "final": now}
+        if placed is not None and came_from_corner:
+            placed_times.append(placed)
+    windows = result["windows"].values()
+    result["slides"] = sum(w["steps"] > 1 for w in windows)
+    result["long_slides"] = sum(w["steps"] > 3 for w in windows)
+    result["slide_ms"] = max((w["slide_ms"] for w in windows), default=0)
+    result["resized_in_view"] = sum(w["sizes"] > 1 for w in windows)
+    result["spread"] = round((max(placed_times) - min(placed_times)) * 1000, 1) if placed_times else None
+    result["ready"] = ms(max(placed_times)) if placed_times else None
+    result["bare"] = uncovered(steps, go, end, place["points"], whole=True)
+    result["partly_bare"] = uncovered(steps, go, end, place["points"], whole=False)
+    result["seen_bare"] = seen_uncovered(events, go, end, scene["colors"])
+    result["in_corner"] = sum("in corner" in w["wrong"] for w in windows)
+    result["off"] = sum(bool(set(w["wrong"]) & {"wrong place", "wrong size"}) for w in windows)
+    others = [w for w in scene["windows"] if w not in place["windows"]]
+    result["left_over"] = sum(w in final and not parked(final[w], screen) for w in others)
+    leaves = [next((t for t, s in steps if go < t <= end and w in s and parked(s[w], screen)), None)
+              for w in others if w in first and not parked(first[w], screen)]
+    result["old_gone"] = ms(max(t for t in leaves if t)) if any(leaves) else None
+
+    # Left to right order of the tiled windows, compared with the order they were put in.
+    order = lambda frames: [w for w in sorted(place["tiled"], key=lambda w: frames.get(w, (0,))[0])]
+    result["order_wrong"] = order(final) != order(place["windows"])
+
+    focus, pid = place["focus"], scene["windows"][place["focus"]]["pid"]
+    fronts = [e for e in events if e["e"] == "front" and e["t"] <= end]
+    before = [e["pid"] for e in fronts if e["t"] <= go]
+    came = [e["t"] for e in fronts if e["t"] > go and e["pid"] == pid]
+    same_app = bool(before) and before[-1] == pid
+    result["front"] = 0 if same_app else ms(came[0]) if came else None
+    result["front_wrong_after"] = bool(fronts) and fronts[-1]["pid"] != pid
+    result["front_changes"] = sum(e["t"] > go for e in fronts)
+    place_time = result["windows"][scene["windows"][focus]["role"]]["placed"]
+    result["front_before_placed"] = (round(place_time - result["front"], 1)
+                                     if not same_app and result["front"] is not None and place_time is not None
+                                     and result["front"] < place_time else 0)
+    # Keys go to the window that is key in the active app; the apps themselves say when that is.
+    keys = [e["t"] for e in app_events if e["e"] == "key" and e["w"] == focus and go < e["t"] <= end]
+    result["keys_late"] = ms(keys[0]) if keys else None
+    result["ok"] = not (result["in_corner"] or result["off"] or result["left_over"] or result["order_wrong"] or result["front_wrong_after"])
+    return result
+
+
+def middle(values):
+    values = [v for v in values if v is not None]
+    return round(statistics.median(values), 1) if values else None
+
+
+def high(values):
+    """The value that nine in ten stay at or below."""
+    values = sorted(v for v in values if v is not None)
+    return values[min(len(values) - 1, int(len(values) * 0.9))] if values else None
+
+
+def summary(results):
+    """One row for many switches of the same sort."""
+    n = len(results)
+    col = lambda key: [r[key] for r in results]
+    return {
+        "n": n,
+        "bare_n": sum(r["bare"] > 0 for r in results), "bare_median": middle(col("bare")), "bare_90": high(col("bare")), "bare_max": max(col("bare"), default=None),
+        "partly_bare_n": sum(r["partly_bare"] > 0 for r in results), "partly_bare_median": middle(col("partly_bare")), "partly_bare_90": high(col("partly_bare")),
+        "seen_bare_median": middle(col("seen_bare")), "seen_bare_n": sum((r["seen_bare"] or 0) > 0 for r in results),
+        "slides_n": sum(r["slides"] > 0 for r in results), "long_slides_n": sum(r["long_slides"] > 0 for r in results),
+        "slide_ms_max": max(col("slide_ms"), default=None),
+        "resized_n": sum(r["resized_in_view"] > 0 for r in results),
+        "spread_median": middle(col("spread")), "ready_median": middle(col("ready")), "ready_90": high(col("ready")),
+        "front_median": middle(col("front")), "keys_median": middle(col("keys_late")), "keys_90": high(col("keys_late")), "keys_never": sum(r["keys_late"] is None for r in results),
+        "front_first_n": sum(r["front_before_placed"] > 0 for r in results), "front_first_median": middle([r["front_before_placed"] for r in results if r["front_before_placed"] > 0]),
+        "old_gone_median": middle(col("old_gone")),
+        "in_corner": sum(r["in_corner"] > 0 for r in results), "off": sum(r["off"] > 0 for r in results),
+        "left_over": sum(r["left_over"] > 0 for r in results), "order_wrong": sum(r["order_wrong"] for r in results),
+        "front_wrong": sum(r["front_wrong_after"] for r in results), "failed": sum(not r["ok"] for r in results),
+    }
