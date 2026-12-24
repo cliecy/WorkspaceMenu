@@ -131,6 +131,10 @@ jobs:
           xcodebuild -version
           toolchain="$(swiftly use --print-location)"
           export SWIFT_EXECUTABLE="$toolchain/usr/bin/swift"
+          # The host tests use `xcrun swiftc`: that must be the pinned Swift too, not Xcode 26.3's older one.
+          TOOLCHAINS="$(plutil -extract CFBundleIdentifier raw "$toolchain/Info.plist")"
+          export TOOLCHAINS
+          xcrun swiftc --version
           make test
 
   # The app that would be released, not a rebuild: it must start on macOS 15 and read its config there.
