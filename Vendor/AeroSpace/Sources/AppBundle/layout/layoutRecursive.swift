@@ -35,7 +35,10 @@ extension TreeNode {
                 // todo make it parallel among different workspaces. Get rid of 'try await'
                 let cm = CancellationMode.cancellable
                 let rects = try await windows.mapConcurrentlyOnMain(cm) { try await $0.getAxRect(cm) } // Probably not idempotent
-                for (window, windowRect) in zip(windows, rects) {
+                // WorkspaceMenu: another session may have dropped the workspace or moved a window on while the apps
+                // answered. That session lays them out where they are now.
+                guard context.workspace.nodeMonitorInfo != nil else { return }
+                for (window, windowRect) in zip(windows, rects) where window.nodeWorkspace === context.workspace {
                     window.lastAppliedLayoutPhysicalRect = nil
                     window.lastAppliedLayoutVirtualRect = nil
                     window.layoutFloatingWindow(context, windowRect.flatMap { window.cornerSafeRect($0) })

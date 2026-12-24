@@ -3,6 +3,7 @@ import CompilerPluginSupport
 import PackageDescription
 
 let engine = "Vendor/AeroSpace/Sources/"
+let defi = "Vendor/Defi/"
 let options: [SwiftSetting] = [
     .enableUpcomingFeature("NonisolatedNonsendingByDefault"),
     .strictMemorySafety(),
@@ -10,7 +11,7 @@ let options: [SwiftSetting] = [
 
 let package = Package(
     name: "WorkspaceMenu",
-    platforms: [.macOS(.v14)],
+    platforms: [.macOS("15.4")],
     products: [
         .executable(name: "WorkspaceMenu", targets: ["WorkspaceMenu"]),
         .executable(name: "aerospace", targets: ["Cli"]),
@@ -38,7 +39,7 @@ let package = Package(
                 .product(name: "HotKey", package: "HotKey"),
                 .product(name: "ISSoundAdditions", package: "ISSoundAdditions"),
                 .product(name: "TOMLDecoder", package: "TOMLDecoder"),
-                "Common", "Macros", "PrivateApi",
+                "Common", "DefiMacOS", "Macros", "PrivateApi",
             ],
             path: engine + "AppBundle", swiftSettings: options
         ),
@@ -55,5 +56,25 @@ let package = Package(
             path: "WorkspaceMenu", exclude: ["Info.plist", "default-config.toml"],
             swiftSettings: [.define("INTEGRATED"), .swiftLanguageMode(.v5)]
         ),
+
+        // Defi's files (Vendor/Defi/UPSTREAM.md) are built as Defi builds them, without `options`.
+        .target(name: "DefiModel", path: defi + "Sources/DefiModel"),
+        .target(name: "DefiCore", dependencies: ["DefiModel"], path: defi + "Sources/DefiCore"),
+        .target(name: "DefiConfig", path: defi + "Sources/DefiConfig"),
+        .target(name: "DefiMacOS", dependencies: ["DefiConfig", "DefiCore", "DefiModel"], path: defi + "Sources/DefiMacOS"),
+        .testTarget(name: "DefiModelTests", dependencies: ["DefiModel"], path: defi + "Tests/DefiModelTests"),
+        .testTarget(name: "DefiCoreTests", dependencies: ["DefiCore", "DefiModel"], path: defi + "Tests/DefiCoreTests"),
+        .testTarget(
+            name: "DefiMacOSTests", dependencies: ["DefiConfig", "DefiCore", "DefiMacOS", "DefiModel"],
+            path: defi + "Tests/DefiMacOSTests"
+        ),
+        // Our own door to Defi's motion.
+        .testTarget(
+            name: "MotionHostTests", dependencies: ["DefiMacOS", "DefiModel"], path: defi + "Tests/WorkspaceMenu"
+        ),
+
+        // Our strip logic on top of Defi's column maths (3.1). Not part of the app yet.
+        .target(name: "Strip", dependencies: ["DefiCore", "DefiModel"], path: "Sources/Strip", swiftSettings: options),
+        .testTarget(name: "StripTests", dependencies: ["Strip"], path: "tests/StripTests", swiftSettings: options),
     ]
 )

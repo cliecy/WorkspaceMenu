@@ -6,6 +6,18 @@
 
 ### Unreleased
 
+- **Two rare crashes are fixed.** WorkspaceMenu could quit by itself when you moved on to another workspace while a slow app had not yet said where its floating window was, or when you disconnected a display at that moment. Windows of hidden workspaces then stayed in the corner of the screen until you opened WorkspaceMenu again.
+
+### v2.1.1
+
+Coming from 1.3.8? 2.0 changes how windows are kept in order: read [what's new in 2.0.0 and what upgrading changes](https://github.com/cliecy/WorkspaceMenu/releases/tag/v2.0.0). All of it applies to 2.1.1.
+
+2.1.1 runs on the same Macs as 2.1.0: macOS 14 or later, on Apple silicon or Intel.
+
+- **Switching workspaces shows the empty desktop far less often.** The old windows now stay until the new ones are there, for at most 0.3 seconds. Before, they left at once, and you could see the desktop for a moment. Now only an app slower than that can still leave a short gap. In our test on one Mac, the desktop showed in 15 of 81 switches before and in 3 of 82 with this change, and the new app came to the front in about 0.05 seconds or less instead of 0.08 (median).
+- **Less work on every switch.** If your config pins workspaces to displays (`[workspace-to-monitor-force-assignment]`), each switch and command is faster, and the most recently used workspace of a display is now really the one you used last. The menu bar also reads its lists without making every window lay out again.
+- **Updates always fit your Mac.** The update check only offers versions that run on your Mac's chip and macOS. If a new major version needs more, one line in **Settings → General** says so, and you keep getting updates for the version you have.
+
 ### v2.1.0
 
 Coming from 1.3.8? 2.0 changes how windows are kept in order: read [what's new in 2.0.0 and what upgrading changes](https://github.com/cliecy/WorkspaceMenu/releases/tag/v2.0.0). All of it applies to 2.1.0.
@@ -160,6 +172,18 @@ Coming from 1.3.8? 2.0 changes how windows are kept in order: read [what's new i
 ## 简体中文
 
 ### 未发布
+
+- **修复了两种少见的崩溃。** 某个反应慢的 App 还没报告浮动窗口的位置时，如果你切到了别的工作区，或者刚好断开了一块屏幕，WorkspaceMenu 可能会自己退出。这时隐藏工作区的窗口会一直留在屏幕角落，直到你重新打开 WorkspaceMenu。
+
+### v2.1.1
+
+从 1.3.8 升级？2.0 改变了窗口的排法，请先看 [2.0.0 的更新内容和升级会改变什么](https://github.com/cliecy/WorkspaceMenu/releases/tag/v2.0.0)，这些同样适用于 2.1.1。
+
+2.1.1 能用的 Mac 和 2.1.0 一样：macOS 14 或更高版本，Apple 芯片和 Intel 都可以。
+
+- **切换工作区时，很少再露出空桌面。** 现在旧窗口会等新窗口出来再走，最多等 0.3 秒。以前旧窗口会马上收走，你可能会看到一下桌面；现在只有比这更慢的 App 才可能留下短暂的空档。我们在一台 Mac 上测过：以前 81 次切换有 15 次露出桌面，改动后 82 次里有 3 次；新 App 来到最前面的时间，中位数从 0.08 秒降到约 0.05 秒或更短。
+- **每次切换要做的事更少。** 如果你在配置里把工作区固定到了屏幕（`[workspace-to-monitor-force-assignment]`），每次切换和每条命令都更快，每块屏幕“最近用过的工作区”现在也真的是你最后用的那个。菜单栏读取列表时，也不再让所有窗口重新排一遍。
+- **只提示这台 Mac 能用的更新。** 检查更新时会看芯片和 macOS 版本，装不了的版本不再提示。如果新的大版本要求更高，**设置 → 通用**里会用一行字说明，你仍会收到现在这个大版本的更新。
 
 ### v2.1.0
 

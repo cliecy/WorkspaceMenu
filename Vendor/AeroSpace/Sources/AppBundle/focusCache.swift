@@ -10,8 +10,9 @@ import Common
         return
     }
     if nativeFocused?.windowId != lastKnownNativeFocusedWindowId {
-        _ = nativeFocused?.focusWindow()
+        // WorkspaceMenu: a focus that is on its way wins over an older one that macOS reports only now
+        if !CornerArrivals.shared.isHoldingFocus { _ = nativeFocused?.focusWindow() }
         lastKnownNativeFocusedWindowId = nativeFocused?.windowId
     }
-    nativeFocused?.macAppUnsafe.lastFocusedNativeWindowOpaqueId = nativeFocused?.windowId
+    (nativeFocused?.app as? MacApp)?.lastFocusedNativeWindowOpaqueId = nativeFocused?.windowId
 }

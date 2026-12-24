@@ -82,15 +82,27 @@ func runLightSession<T>(
 
         updateTrayText()
         SecureInputPanel.shared.refresh()
-        if !event.isFocusFollowsMouse { try await layoutWorkspaces() }
-        if intent.desktop != nil || intent.fullscreen != nil {
-            let empty = intent.desktop == globalFocus.workspace.name && focusAfter == nil
-            workspaceMenuSwitchRequested?(empty ? globalFocus.workspace.workspaceMonitorInfo.monitorAppKitNsScreenScreensId : nil)
+        // WorkspaceMenu: the focus goes out behind the frames of the windows to show and before the old ones are
+        // hidden, which can wait for a slow app. Keys typed right after a switch must not go to the old window.
+        let syncFocusToMacOs: @MainActor () -> Void = {
+            if intent.desktop != nil || intent.fullscreen != nil {
+                let empty = intent.desktop == globalFocus.workspace.name && focusAfter == nil
+                workspaceMenuSwitchRequested?(empty ? globalFocus.workspace.workspaceMonitorInfo.monitorAppKitNsScreenScreensId : nil)
+            }
+            // A later session may have moved the focus on while this one read frames
+            guard globalFocus.windowOrNil == focusAfter else { return }
+            if let window = focusAfter as? MacWindow, intent.desktop != nil && focusBefore?.inNativeSpace == true {
+                window.macApp.nativeFocus(window.windowId, forceRaise: true)
+            } else if focusBefore != focusAfter || (intent.fullscreen != nil && intent.fullscreen == focusAfter?.windowId) {
+                focusAfter?.nativeFocus()
+            }
         }
-        if let window = focusAfter as? MacWindow, intent.desktop != nil && focusBefore?.inNativeSpace == true {
-            window.macApp.nativeFocus(window.windowId, forceRaise: true)
-        } else if focusBefore != focusAfter || (intent.fullscreen != nil && intent.fullscreen == focusAfter?.windowId) {
-            focusAfter?.nativeFocus() // syncFocusToMacOs
+        if event.isFocusFollowsMouse {
+            syncFocusToMacOs()
+        } else {
+            // From a native fullscreen Space macOS switches the Space first. Nothing slides in sight there.
+            let focusing = focusBefore != focusAfter && focusBefore?.inNativeSpace != true ? focusAfter : nil
+            try await layoutWorkspaces(focusing: focusing, afterShowing: syncFocusToMacOs)
         }
         if !event.isFocusFollowsMouse { scheduleCancellableCompleteRefreshSession(event) }
         return result
@@ -161,17 +173,39 @@ enum OptimalHideCorner {
     case bottomLeftCorner, bottomRightCorner
 }
 
+/// `afterShowing` runs once, when the frames of the windows to show are on their way and nothing is hidden yet. If
+/// `focusing` is coming out of its corner, its app has taken the frame by then, or its time was up.
 @MainActor
-private func layoutWorkspaces() async throws {
+func layoutWorkspaces(focusing: Window? = nil, afterShowing: @MainActor () -> Void = {}) async throws {
+    CornerArrivals.shared.forgetGone()
     if !TrayMenuModel.shared.isEnabled {
         for workspace in Workspace.all {
             for window in workspace.allLeafWindowsRecursive where !window.inNativeSpace { window.unhideFromCorner() }
             try await workspace.layoutWorkspace() // Unhide tiling windows from corner
         }
+        CornerArrivals.shared.forgetAll() // Nothing gets hidden while paused
+        afterShowing()
         return
     }
     try await enforceWorkspaceWindowModes() // WorkspaceMenu: apply per-workspace modes before any frame
     conformWorkspaceLayouts() // WorkspaceMenu: keep shaped workspaces in their layout's shape
+    // to reduce flicker, first unhide visible workspaces, then hide invisible ones
+    for monitor in globalUnsortedMonitorInfos {
+        // WorkspaceMenu: the display may be gone since the pass waited for an app
+        guard globalUnsortedMonitorInfos.contains(where: { $0.rect.topLeftCorner == monitor.rect.topLeftCorner }) else { continue }
+        let workspace = monitor.visibleWorkspace
+        for window in workspace.allLeafWindowsRecursive where !window.inNativeSpace { window.unhideFromCorner() }
+        try await workspace.layoutWorkspace()
+    }
+    if let focusing { await CornerArrivals.shared.waitToFocus(focusing) }
+    afterShowing()
+    // WorkspaceMenu: hide the old windows only once the new ones are out, or the desktop shows in between
+    let hasWindowsToHide = Workspace.all.contains { workspace in
+        !workspace.isVisible && workspace.allLeafWindowsRecursive.contains { !$0.inNativeSpace && !$0.isHiddenInCorner }
+    }
+    if hasWindowsToHide { try await CornerArrivals.shared.wait() }
+
+    // The displays may have changed during the wait
     let monitors = globalUnsortedMonitorInfos
     var monitorToOptimalHideCorner: [Point: OptimalHideCorner] = [:]
     for monitor in monitors {
@@ -198,22 +232,17 @@ private func layoutWorkspaces() async throws {
         monitorToOptimalHideCorner[monitor.rect.topLeftCorner] = corner
     }
 
-    // to reduce flicker, first unhide visible workspaces, then hide invisible ones
-    for monitor in monitors {
-        let workspace = monitor.visibleWorkspace
-        for window in workspace.allLeafWindowsRecursive where !window.inNativeSpace { window.unhideFromCorner() }
-        try await workspace.layoutWorkspace()
-    }
+    var windowsToHide: [(window: Window, corner: OptimalHideCorner)] = []
     for workspace in Workspace.all where !workspace.isVisible {
-
-        // hotfix: A concurrent refresh session may garbage collect the workspace while this loop is suspended
-        // todo: drop this hotfix after we linearize all sessions
         guard let monitorInfo = workspace.nodeMonitorInfo else { continue }
-
         let corner = monitorToOptimalHideCorner[monitorInfo.rect.topLeftCorner] ?? .bottomRightCorner
-        for window in workspace.allLeafWindowsRecursive where !window.inNativeSpace {
-            try await window.hideInCorner(corner)
-        }
+        windowsToHide += workspace.allLeafWindowsRecursive.filter { !$0.inNativeSpace }.map { ($0, corner) }
+    }
+    // WorkspaceMenu: all at once, so an app that doesn't answer only holds up its own windows
+    _ = try await windowsToHide.mapConcurrentlyOnMain(.cancellable) { window, corner in
+        // A concurrent session may show the workspace, pause tiling or close the window in the meantime
+        let isWanted: @MainActor () -> Bool = { TrayMenuModel.shared.isEnabled && window.nodeWorkspace?.isVisible == false }
+        if isWanted() { try await window.hideInCorner(corner, isWanted: isWanted) }
     }
 }
 
