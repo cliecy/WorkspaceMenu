@@ -331,9 +331,9 @@ private func testPicturesNeverAskByThemselves() {
                "Launching, opening the Panel and the stored choice never bring up the prompt")
     var opened = 0
     pictures.allow { opened += 1 }
-    checkCards(fixture.prompts == 1 && opened == 0, "The button asks macOS once")
+    checkCards(fixture.prompts == 1 && opened == 1, "The button asks macOS once, which lists the app, and opens the pane with the guide")
     pictures.allow { opened += 1 }
-    checkCards(fixture.prompts == 1 && opened == 1, "Later it opens the privacy pane, because macOS doesn't prompt again")
+    checkCards(fixture.prompts == 1 && opened == 2, "Later it only opens the pane with the guide, because macOS doesn't prompt again")
     pictures.hideOffer()
     checkCards(pictures.status == .off && pictures.offerHidden, "No thanks turns pictures and the offer off")
     let again = WindowPictures(defaults: fixture.defaults)
