@@ -183,6 +183,59 @@ struct FocusRequestsTest {
         #expect(sends(comes(desktop.pid, 5060)) == [2])
     }
 
+    @Test func theChosenAppsAnswerCountsAlsoIfAnotherAppAnsweredFirst() {
+        arrive(one, 0)
+        requests.pressed(isCommand: true)
+        _ = comes(2, 200)
+        let read = requests.nextNumber()
+        _ = comes(9, 201)
+        #expect(report(nine, 202) == [.activate(pid: 2)])
+        _ = comes(2, 210)
+        #expect(follows(requests.reported(.window(two, isElsewhere: true), read: read, now: at(215))) == 2)
+    }
+
+    @Test func anAppThatWasSentForTwiceComesTwice() {
+        _ = go(two, 0)
+        #expect(sends(report(one, 1)) == [2]) // Another one was on top
+        _ = go(nine, 40); _ = comes(9, 41); _ = report(nine, 42)
+        for time in [60, 80] {
+            #expect(sends(comes(2, time)) == [9]); _ = report(two, time + 1, here: true)
+            _ = comes(9, time + 2); _ = report(nine, time + 3)
+        }
+        #expect(requests.newest?.target == nine)
+    }
+
+    /// The user went there before the app got to it, and has gone on.
+    @Test func whatTheUserHasOvertakenIsStillOnTheWay() {
+        _ = go(two, 0)
+        _ = go(nine, 40); _ = comes(9, 41); _ = report(nine, 42)
+        requests.pressed(isCommand: true); _ = comes(2, 100); #expect(follows(report(two, 101)) == 2)
+        requests.pressed(isCommand: true); _ = comes(9, 200); #expect(follows(report(nine, 201)) == 9)
+        #expect(report(nine, 202) == [] && requests.newest?.target == nine)
+    }
+
+    /// The hand was on its way to a window that is hidden now. That says nothing about the app chosen before.
+    @Test func aMisplacedClickDoesNotUndoCmdTab() {
+        _ = go(one, 0); _ = comes(1, 1); _ = report(one, 2)
+        requests.pressed(isCommand: true); _ = comes(2, 100)
+        #expect(requests.isMisplaced(nine, now: at(101)))
+        #expect(comes(9, 102) == [.activate(pid: 2)])
+        _ = comes(2, 110)
+        #expect(follows(report(two, 111)) == 2)
+    }
+
+    /// A new window of the same app comes first. The one that was asked for is still on its way.
+    @Test func aLateWindowIsStillLateAfterAnotherOneOfItsApp() {
+        let new = Self.target(3, pid: 2)
+        _ = go(two, 0)
+        _ = go(one, 40)
+        #expect(sends(comes(2, 41)) == [1]); _ = report(new, 42)
+        _ = comes(1, 43); _ = report(one, 44)
+        requests.pressed(isCommand: true); _ = comes(9, 100); #expect(follows(report(nine, 101)) == 9)
+        _ = comes(2, 200)
+        #expect(follows(report(two, 201)) == nil && requests.newest?.target == nine)
+    }
+
     @Test func aSmallMovementAfterACommandIsNoHover() {
         var hover = Hover()
         #expect(hover.isNew(one.window) && !hover.isNew(one.window) && hover.isNew(two.window))
@@ -429,6 +482,7 @@ private final class Rules {
     func ended(_ window: OpaqueWindowId, now: ContinuousClock.Instant) -> Bool { rules.ended(window, now: now) }
     func leaveToMacOS() { rules.leaveToMacOS() }
     func cameToFront(pid: Int32, now: ContinuousClock.Instant) -> [FocusRequests.Action] { rules.cameToFront(pid: pid, now: now) }
+    func isMisplaced(_ window: FocusRequests.Target, now: ContinuousClock.Instant) -> Bool { rules.isMisplaced(window, now: now) }
     func clicked(_ window: FocusRequests.Target?, now: ContinuousClock.Instant) -> [FocusRequests.Action] { rules.clicked(window, now: now) }
     func pressed(isCommand: Bool) { rules.pressed(isCommand: isCommand) }
     func usedShortcut() { rules.usedShortcut() }

@@ -621,6 +621,13 @@ final class BenchMac {
         bench.clock.after(app.comesToFrontAfter) { [self] in bringToFront(window) }
     }
 
+    /// A panel or our settings open: no window that the engine knows has the keyboard.
+    func openPanel() {
+        front = nil
+        isDesktop = false
+        bench.log.add(.focused("a panel"))
+    }
+
     /// As `MacApp.withdrawFocus`.
     fileprivate func withdrawFocus() { focusJob?.cancel() }
 
@@ -980,8 +987,10 @@ final class PassBench {
         activeRefresh?.cancel()
         let previous = activeRefresh
         let session = start(why.hasPrefix("refresh") ? why : "refresh \(why)", .globalObserver("bench"), after: previous) { [self] in
-            for window in toForget { forget(window) }
-            for window in toRegister { register(window) }
+            FocusTurn.$current.withValue(nil) { // The engine does this outside a command
+                for window in toForget { forget(window) }
+                for window in toRegister { register(window) }
+            }
             for window in Workspace.all.flatMap(\.allLeafWindowsRecursive) { window.lifeStatus = .alive }
             gcMonitors()
             return false
@@ -1086,6 +1095,8 @@ final class PassBench {
         log.add(.closed(window.label))
         window.isClosed = true
         wish = wish.map { ($0.workspace, nil) } // The user stays there, whatever macOS brings to the front
+        // Cmd-Tab a moment ago looks the same to the engine as Cmd-W, after which macOS picked that app
+        if FocusOwner.shared.requests.newest?.app != nil { wish = nil }
         mac.remove(window, quits: quits)
         toRegister.removeAll { $0 === window }
         toForget.append(window)
