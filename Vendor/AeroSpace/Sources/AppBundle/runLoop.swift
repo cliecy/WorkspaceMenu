@@ -54,6 +54,7 @@ private final class RunLoopAction: NSObject, Sendable {
         if autoCheckCancelled && job.isCancelled { return }
         $refreshSessionEvent.withValue(_refreshSessionEvent) {
             _action(job)
+            job.finish()
         }
     }
 }
@@ -70,6 +71,11 @@ final class RunLoopJob: Sendable, AeroAny {
             unsafe OSAtomicCompareAndSwapInt(0, 1, &_isCancelled)
         }
     }
+
+    /// WorkspaceMenu: the body ran to its end. A job canceled before it started never finishes.
+    nonisolated(unsafe) private var _isFinished: Int32 = 0
+    var isFinished: Bool { unsafe _isFinished == 1 }
+    fileprivate func finish() { unsafe OSAtomicCompareAndSwapInt(0, 1, &_isFinished) }
 
     let cm: CancellationMode
     public init(_ cm: CancellationMode) { self.cm = cm }

@@ -55,7 +55,11 @@ final class Workspace: TreeNode, NonLeafTreeNodeObject, Hashable, Comparable {
     @MainActor static func forceAssignWorkspaces() {
         for wsName in config.workspaceToMonitorForceAssignment.keys {
             let ws = Workspace.get(byName: wsName)
-            check(ws.forceAssignedMonitorInfo?.bindWorkspace(ws) != false)
+            guard let monitor = ws.forceAssignedMonitorInfo else { continue }
+            // WorkspaceMenu: already there. Binding again would only mark it as the most recently used one, in the
+            // dictionary's order, and this runs twice in every session.
+            if ws.parent === monitor.toMonitorOrRearrangeMonitors().getWorkspacesContainerOrCreate() { continue }
+            check(monitor.bindWorkspace(ws))
         }
     }
 
