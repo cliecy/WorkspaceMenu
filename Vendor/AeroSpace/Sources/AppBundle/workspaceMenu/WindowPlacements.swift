@@ -86,6 +86,7 @@ public struct WorkspaceMenuWindowPlacement: Sendable, Equatable {
 /// `timeout` seconds, whichever comes first, so quitting never hangs. Returns how many writes finished.
 @MainActor @discardableResult
 public func workspaceMenuRestoreFramesForQuit(_ frames: [UInt64: CGRect], timeout: TimeInterval) -> Int {
+    RefreshOwner.shared.stop()
     let writes: [QuitWrite] = MacWindow.allWindowsMap.values.compactMap { window in
         guard !window.inNativeSpace, let frame = frames[window.windowId.rawId] else { return nil }
         return { done in

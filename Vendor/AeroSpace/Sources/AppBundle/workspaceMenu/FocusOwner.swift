@@ -18,7 +18,7 @@ final class FocusOwner {
     fileprivate var lastTurn: FocusTurn?
 
     // For tests
-    static let realRefresh: @MainActor () -> Void = { scheduleCancellableCompleteRefreshSession(.globalObserver("focus")) }
+    static let realRefresh: @MainActor () -> Void = { RefreshOwner.shared.request(.layout, .globalObserver("focus")) }
     static let realWithdraw: @MainActor () -> Void = { MacApp.withdrawFocus() }
     /// Asks macOS again where the focus is.
     var refresh = realRefresh

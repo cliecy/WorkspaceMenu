@@ -80,30 +80,11 @@ final class MacWindow: Window {
         macApp.setNativeMinimized(windowId, value)
     }
 
-    // skipClosedWindowsCache is an optimization when it's definitely not necessary to cache closed window.
-    //                        If you are unsure, it's better to pass `false`
-    @MainActor
-    func garbageCollect(skipClosedWindowsCache: Bool) {
+    @MainActor override func garbageCollect() {
         if MacWindow.allWindowsMap.removeValue(forKey: windowId) == nil {
             return
         }
-        if !skipClosedWindowsCache { cacheClosedWindowIfNeeded() }
-        let parent = unbindFromParent().parent
-        let deadWindowWorkspace = parent.nodeWorkspace
-        if let deadWindowWorkspace {
-            switch parent.cases {
-                case .tilingContainer, .floatingWindowsContainer, .macosHiddenAppsWindowsContainer, .macosFullscreenWindowsContainer:
-                    if deadWindowWorkspace == globalFocus.workspace { _ = setFocus(to: deadWindowWorkspace.toLiveFocus()) }
-                    // WorkspaceMenu: who gets the keyboard now, and that the focus stays on this workspace
-                    FocusOwner.shared.closed(self, on: deadWindowWorkspace)
-                case .macosPopupWindowsContainer, // Don't switch back on popup destruction
-                     .workspace, // Workspace is invalid parent for windows
-                     .monitor, // Monitor is invalid parent for windows
-                     .workspacesContainer, // WorkspacesContainer is invalid parent for windows
-                     .macosMinimizedWindowsContainer: // Don't switch back on minimized windows destruction
-                    break
-            }
-        }
+        unbindFromParent()
     }
 
     override func getTitle(_ cm: CancellationMode) async throws -> String { try await macApp.getAxTitle(windowId, cm) ?? "" }
@@ -125,7 +106,7 @@ final class MacWindow: Window {
     }
 
     override func closeAxWindow() {
-        garbageCollect(skipClosedWindowsCache: true)
+        RefreshOwner.shared.closing(self) // WorkspaceMenu: it keeps its place, because its app can refuse
         macApp.closeAndUnregisterAxWindow(windowId)
     }
 
@@ -173,7 +154,9 @@ extension Window {
 private func unbindAndGetBindingDataForNewWindow(_ windowId: OpaqueWindowId, _ macApp: MacApp, _ workspace: Workspace, window: Window?, _ cm: CancellationMode) async throws -> ResOrTimeout<BindingData> {
     let windowLevel = try await macApp.getWindowLevel(windowId, cm)
     return try await macApp.getAxUiElementWindowType(windowId, windowLevel, cm).map { windowType in
-        switch windowType {
+        // WorkspaceMenu: an empty workspace that the user left while the app took its time doesn't exist any more
+        let workspace = Workspace.get(byName: workspace.name)
+        return switch windowType {
             case .popup: BindingData(parent: macosPopupWindowsContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
             case .dialog: BindingData(parent: workspace.floatingWindowsContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST, origin: .dialog)
             // WorkspaceMenu: a window placed in an on-demand or native workspace floats from the start.

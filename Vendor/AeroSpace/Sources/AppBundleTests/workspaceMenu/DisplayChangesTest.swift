@@ -3,107 +3,136 @@ import AppKit
 import Common
 import Testing
 
-/// By order: the test says when the displays have settled.
+/// Displays that come, go and wake up, on the bench. Its notifications go through `GlobalObserver` as those of macOS do.
 @MainActor
 @Suite(.serializedGlobally)
-final class DisplayChangesTest {
-    private let changes = DisplayChanges()
-    private let app = NotificationCenter(), workspace = NotificationCenter()
-    private var waiting: [CheckedContinuation<Void, Never>] = []
-    private var refreshes: [String] = []
-
-    init() {
-        setUpWorkspacesForTests()
-        changes.untilSettled = { [unowned self] in await withCheckedContinuation { waiting.append($0) } }
-        changes.refresh = { [unowned self] in refreshes.append($0.description) }
-        changes.observe(app: app, workspace: workspace)
-    }
-
-    private func screensChanged() { app.post(name: NSApplication.didChangeScreenParametersNotification, object: nil) }
-    private func woke() { workspace.post(name: NSWorkspace.didWakeNotification, object: nil) }
-
-    private func until(_ what: String, _ condition: @MainActor () -> Bool) async throws {
-        for _ in 0 ..< 5000 {
-            if condition() { return }
-            try await Task.sleep(for: .milliseconds(1))
-        }
-        Issue.record("Never happened: \(what)")
-        throw CancellationError()
-    }
-
-    /// Everything waiting so far settles, oldest first, and has run when this returns.
-    private func settle() async {
-        let all = waiting
-        waiting = []
-        for one in all { one.resume() }
-        for _ in 0 ..< 20 { await Task.yield() }
-    }
-
+struct DisplayChangesTest {
+    /// macOS reports one change in several steps.
     @Test func aBurstGetsOneRefreshAfterItsLastNotification() async throws {
-        woke()
-        try await until("the first one waits") { waiting.count == 1 }
-        screensChanged()
-        try await until("the second one waits") { waiting.count == 2 }
-        screensChanged()
-        try await until("the third one waits") { waiting.count == 3 }
-        #expect(refreshes.isEmpty)
-        let last = waiting.removeLast()
-        await settle()
-        #expect(refreshes.isEmpty)
-        waiting = [last]
-        await settle()
-        #expect(refreshes.count == 1)
+        let bench = try await makeBench(.one)
+        for _ in 0 ..< 3 { bench.wake(); await bench.pass(200); bench.setDisplays(.one); await bench.pass(250) }
+        await bench.pass(49)
+        #expect(!bench.log.has(.readWindows("a")) && !bench.log.has(.readFocus("a")))
+        await bench.pass(1)
+        #expect(bench.log.has(.readFocus("a")))
+        try await bench.settle()
+        #expect(bench.log.count(.readWindows("a")) == 1 && bench.log.count(.readWindows("b")) == 1)
 
-        woke() // Another time
-        try await until("it waits") { waiting.count == 1 }
-        await settle()
-        #expect(refreshes.count == 2)
+        bench.log.clear()
+        bench.wake() // Another time
+        try await bench.settle()
+        #expect(bench.log.count(.readWindows("a")) == 1)
+        try await bench.finish()
     }
 
-    @Test func nothingHappensWhilePaused() async throws {
-        defer { TrayMenuModel.shared.isEnabled = true }
-        screensChanged()
-        try await until("it waits") { waiting.count == 1 }
-        TrayMenuModel.shared.isEnabled = false // Also when paused only during the wait
-        await settle()
-        woke()
-        try await until("it waits") { waiting.count == 1 }
-        await settle()
-        #expect(refreshes.isEmpty)
+    @Test(arguments: [false, true]) func nothingHappensWhilePaused(pausesDuringTheWait: Bool) async throws {
+        let bench = try await makeBench(.one)
+        if pausesDuringTheWait { bench.wake() }
+        _ = bench.pause()
+        try await bench.settle()
+        bench.log.clear()
+        bench.setDisplays(.portrait)
+        bench.wake()
+        await bench.pass(5000)
+        #expect(bench.log.all("read windows").isEmpty && bench.log.all("read focus").isEmpty)
+        try await bench.finish()
     }
 
-    /// The one refresh is enough: what it does first already sees the new displays.
+    /// The one refresh is enough, also when no app says anything.
     @Test func workspacesAreOnTheRightDisplayAndInItsDirectionAfterOneRefresh() async throws {
-        let landscape = makeTestMonitorInfo(id: 1, name: "Built-in", rect: Rect(topLeftX: 0, topLeftY: 0, width: 1512, height: 982))
-        let portrait = makeTestMonitorInfo(id: 2, name: "Portrait", rect: Rect(topLeftX: 1512, topLeftY: 0, width: 1440, height: 2560))
-        unsafe testMonitorInfos = [landscape]
-        rearrangeMonitorsForTests()
-        config.defaultRootContainerOrientation = .auto
-        config.workspaceToMonitorForceAssignment = ["9": [.pattern("Portrait")!, .pattern("Built-in")!]]
-        let nine = Workspace.get(byName: "9")
-        TestWindow.new(id: 1, parent: nine.rootTilingContainer)
-        TestWindow.new(id: 2, parent: nine.rootTilingContainer)
-        await refreshModel_nonCancellable()
-        #expect(nine.workspaceMonitorInfo.name == "Built-in" && nine.rootTilingContainer.orientation == .h)
+        let bench = try await makeBench([.wide], on: ["9", "9", "free", "free"])
+        config.workspaceToMonitorForceAssignment = ["9": [.pattern("Tall")!, .pattern("Wide")!]]
+        let nine = Workspace.get(byName: "9"), free = Workspace.get(byName: "free")
+        for app in bench.apps.dropFirst() { app.answers = .held }
+        bench.setDisplays(.wideAndTall)
+        await bench.pass(301)
+        #expect(nine.workspaceMonitorInfo.name == "Tall" && nine.rootTilingContainer.orientation == .v)
+        #expect(free.workspaceMonitorInfo.name == "Wide" && free.rootTilingContainer.orientation == .h)
 
-        for (displays, name, orientation) in [([landscape, portrait], "Portrait", Orientation.v), ([landscape], "Built-in", .h)] {
-            refreshes = []
-            unsafe testMonitorInfos = displays
-            screensChanged()
-            try await until("it waits") { waiting.count == 1 }
-            await settle()
-            #expect(refreshes.count == 1)
-            await refreshModel_nonCancellable() // How every refresh starts, before it lays windows out
-            #expect(nine.workspaceMonitorInfo.name == name && nine.rootTilingContainer.orientation == orientation, "\(name)")
-            // One that isn't pinned, opened on the portrait display before it goes away
-            let free = Workspace.get(byName: "free")
-            if name == "Portrait" {
-                #expect(portrait.bindWorkspace(free))
-                TestWindow.new(id: 3, parent: free.rootTilingContainer)
-                TestWindow.new(id: 4, parent: free.rootTilingContainer)
-                await refreshModel_nonCancellable()
-            }
-            #expect(free.workspaceMonitorInfo.name == name && free.rootTilingContainer.orientation == orientation, "\(name)")
+        // One that isn't pinned, on the display that goes
+        #expect(bench.displays[1].bindWorkspace(free))
+        bench.session("moved") {}
+        await bench.pass(1000)
+        #expect(free.workspaceMonitorInfo.name == "Tall" && free.rootTilingContainer.orientation == .v)
+        bench.setDisplays([.wide])
+        await bench.pass(301)
+        for workspace in [nine, free] {
+            #expect(workspace.workspaceMonitorInfo.name == "Wide" && workspace.rootTilingContainer.orientation == .h, "\(workspace.name)")
         }
+        try await bench.finish()
+    }
+
+    /// The lid closes before the other display is ready, or a switch between two Macs. For a moment macOS lists nothing.
+    @Test func withoutAnyDisplayEverythingStays() async throws {
+        let bench = try await makeBench(.sideBySide)
+        let before = arrangement(bench)
+        bench.setDisplays([])
+        await bench.pass(1000)
+        gcMonitors()
+        bench.refresh()
+        await bench.pass(1000)
+        #expect(arrangement(bench) == before)
+        bench.setDisplays(.sideBySide)
+        try await bench.settle()
+        #expect(arrangement(bench) == before)
+        try await bench.finish()
+    }
+
+    @Test func twoDisplaysInOnePlaceCountAsOne() async throws {
+        let bench = try await makeBench(.sideBySide)
+        bench.setDisplays([.wide, BenchDisplay(2, "Right", 1600, 900)]) // The second one isn't arranged yet
+        await bench.pass(1000)
+        #expect(globalUnsortedMonitorInfos.map(\.name) == ["Wide"])
+        bench.setDisplays(.sideBySide)
+        try await bench.settle()
+        #expect(bench.windows.allSatisfy { $0.isInCorner == !$0.nodeWorkspace!.isVisible })
+        try await bench.finish()
+    }
+
+    /// The keyboard must not stay in a window that nobody can see.
+    @Test(arguments: [0, 1]) func theFocusedWorkspaceStaysVisibleWhenADisplayGoes(focused: Int) async throws {
+        let bench = try await makeBench(.sideBySide)
+        let window = bench.windows[focused]
+        bench.click(window)
+        try await bench.settle()
+        #expect(globalFocus.windowOrNil === window)
+        // The other display goes, and then this one instead
+        for left in [[bench.displays[focused]], [bench.displays[1 - focused]]] {
+            bench.setDisplays(left)
+            try await bench.settle()
+            #expect(globalFocus.windowOrNil === window && globalFocus.workspace.isVisible && !window.isInCorner, "\(left[0].name)")
+        }
+        try await bench.finish()
+    }
+
+    /// The config is read again, and says that the focused workspace belongs on the other display.
+    @Test func theFocusedWorkspaceStaysVisibleWhenItHasToMove() async throws {
+        let bench = try await makeBench(.sideBySide)
+        bench.click(bench.windows[0])
+        try await bench.settle()
+        config.workspaceToMonitorForceAssignment = ["1": [.pattern("Right")!]]
+        bench.session("reload", .configAutoReload) {}
+        try await bench.settle()
+        #expect(globalFocus.workspace.name == "1" && globalFocus.workspace.isVisible && globalFocus.workspace.workspaceMonitorInfo.name == "Right")
+        #expect(!bench.windows[0].isInCorner && bench.windows[0].frame.minX >= 1920)
+        try await bench.finish()
+    }
+
+    // MARK: Helpers
+
+    /// A window for each of these workspaces, in an app of its own. On two displays, workspace 2 shows on the second.
+    private func makeBench(_ displays: [BenchDisplay], on workspaces: [String] = ["1", "2"]) async throws -> PassBench {
+        let bench = try await PassBench(displays)
+        for (label, workspace) in zip("abcdefg", workspaces) { bench.window(String(label), on: workspace) }
+        if displays.count > 1 { #expect(displays[1].setVisibleWorkspace(Workspace.get(byName: "2"))) }
+        bench.click(bench.windows[0])
+        bench.refreshesFollow = true
+        for name in Set(workspaces).sorted().reversed() { try await bench.show(name) }
+        return bench
+    }
+
+    private func arrangement(_ bench: PassBench) -> [String] {
+        bench.windows.map { "\($0.label) on \($0.nodeWorkspace?.name ?? "none") at \(benchText($0.frame.topLeftCorner, $0.frame.size))" }
+            + globalUnsortedMonitorInfos.map { "\($0.name) shows \($0.visibleWorkspace.name)" }
     }
 }

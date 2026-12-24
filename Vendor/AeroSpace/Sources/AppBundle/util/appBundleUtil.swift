@@ -32,6 +32,7 @@ public func workspaceMenuWillQuit() {
 private struct AppServerTerminationHandler: TerminationHandler {
     @MainActor
     func beforeTermination() {
+        RefreshOwner.shared.stop() // WorkspaceMenu
         // Make all windows fullscreen before Quit
         for window in MacWindow.allWindowsMap.values where !window.inNativeSpace {
             // WorkspaceMenu: a visible window that floats because of its workspace's window mode already has

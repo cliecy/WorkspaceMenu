@@ -82,11 +82,8 @@ final class NativeTabs {
     /// Every workspace before this refresh changed it, and the one a closed window was on.
     private var snapshots: [String: TreeSnapshot] = [:]
     private var closed: [OpaqueWindowId: TreeSnapshot] = [:]
-    private var recheck: Task<Void, Never>?
 
     func reset() {
-        recheck?.cancel()
-        recheck = nil
         groups = [:]
         stopObserving()
     }
@@ -136,7 +133,7 @@ final class NativeTabs {
         return nativeTabsServerForTests ?? (isUnitTest ? nil : .live)
     }
 
-    /// Start of every model refresh, before commands run: `refresh()` made every window alive again. No query.
+    /// Start of every model refresh, before commands run: the answers of the apps made windows alive again. No query.
     func beforeModelChanges() {
         guard observing else { return }
         applyStatuses()
@@ -162,7 +159,7 @@ final class NativeTabs {
     private func managedWindows() -> [Window] {
         Workspace.all.flatMap(\.allLeafWindowsRecursive).filter {
             ($0.parent is TilingContainer || $0.parent is FloatingWindowsContainer || $0.inNativeSpace) &&
-                ($0.app as? MacApp)?.nsApp.isHidden != true
+                $0.lifeStatus != .dead && !$0.app.isHidden
         }
     }
 
@@ -267,33 +264,25 @@ final class NativeTabs {
         observing = true
         applyStatuses()
         publishNativeSpaceChanges()
-        if !held.isEmpty || !suspected.isEmpty { scheduleRecheck() }
+        if !held.isEmpty || !suspected.isEmpty {
+            RefreshOwner.shared.request(.layout, .globalObserver("nativeTabs"), .after(.milliseconds(Int(Self.settle * 1000) + 30)))
+        }
     }
 
     private func applyStatuses() {
         var changed: Set<Workspace> = []
         for id in Set(background.keys).union(held.keys) {
-            guard let window = Window.get(byId: id), !window.inNativeSpace else { continue }
+            guard let window = Window.get(byId: id), !window.inNativeSpace, window.lifeStatus != .dead else { continue }
             window.lifeStatus = .invisible
             if let workspace = window.nodeWorkspace { changed.insert(workspace) }
         }
         for workspace in changed { workspace.normalizeContainers() }
     }
 
-    /// Windows that were in the tree at the last snapshot and are gone from the engine: closed.
+    /// Windows that were in the tree at the last snapshot and that are gone from the engine, or count as closed.
     private func noteClosedWindows() {
         for snapshot in snapshots.values {
-            for id in snapshot.allIds where closed[id] == nil && Window.get(byId: id) == nil { closed[id] = snapshot }
-        }
-    }
-
-    private func scheduleRecheck() {
-        if isUnitTest { return }
-        recheck?.cancel()
-        recheck = Task { @MainActor in
-            do { try await Task.sleep(for: .milliseconds(Int(Self.settle * 1000) + 30)) } catch { return }
-            guard TrayMenuModel.shared.isEnabled else { return }
-            scheduleCancellableCompleteRefreshSession(.globalObserver("nativeTabs"))
+            for id in snapshot.allIds where closed[id] == nil && Window.get(byId: id)?.lifeStatus ?? .dead == .dead { closed[id] = snapshot }
         }
     }
 

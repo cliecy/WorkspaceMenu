@@ -412,15 +412,18 @@ extension AXUIElement: AxUiElementMock {
     }
 }
 
+extension AXError {
+    /// AXUIElementSetMessagingTimeout docs: "If the timeout is exceeded, kAXErrorCannotComplete is returned"
+    /// WorkspaceMenu: without the permission, no app was asked at all. That says nothing about its windows either.
+    var isNoAnswer: Bool { self == .cannotComplete || self == .apiDisabled }
+}
+
 enum AxResult<T> {
     case succ(T)
     case fail
     case timeout
 
-    fileprivate init(_ error: AXError) {
-        // AXUIElementSetMessagingTimeout docs: "If the timeout is exceeded, kAXErrorCannotComplete is returned"
-        self = error == .cannotComplete ? .timeout : .fail
-    }
+    fileprivate init(_ error: AXError) { self = error.isNoAnswer ? .timeout : .fail }
 
     var valueOrNil: T? {
         switch self {

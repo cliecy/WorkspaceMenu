@@ -33,13 +33,7 @@ var experimentalNativeTabs: Bool { unsafe _experimentalNativeTabs == true }
                 .min()?
                 .focusWorkspace()
         }
-        await runHeavyCompleteRefreshSession(
-            .startup,
-            // It's important for the first initialization to be non cancellable
-            // to make sure that isStartup propagates to all places
-            assumeCancellable: false,
-            layoutWorkspaces: false,
-        )
+        await RefreshOwner.shared.start(.live)
         try await runLightSession(.startup, .forceRun) {
             smartLayoutAtStartup()
             _ = await config.afterStartupCommand.run(.defaultEnv, .emptyStdin)

@@ -31,6 +31,9 @@ open class Window: TreeNode, Hashable {
     @MainActor
     func closeAxWindow() { die("Not implemented") }
 
+    /// WorkspaceMenu: it is gone for good (`RefreshOwner`).
+    @MainActor func garbageCollect() { unbindFromParent() }
+
     public func hash(into hasher: inout Hasher) {
         hasher.combine(windowId)
     }

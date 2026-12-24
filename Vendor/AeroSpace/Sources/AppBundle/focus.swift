@@ -37,7 +37,7 @@ struct FrozenFocus: AeroAny, Equatable, Sendable {
     let monitorId_oneBased: Int
 
     @MainActor var live: LiveFocus { // Important: don't access focus.monitorId here. monitorId is not part of the focus. Always prefer workspace
-        let window: Window? = windowId.flatMap { Window.get(byId: $0) }
+        let window: Window? = windowId.flatMap { Window.get(byId: $0) }?.takeIf { $0.lifeStatus != .dead }
         let workspace = Workspace.get(byName: workspaceName)
 
         let workspaceFocus = workspace.toLiveFocus()
@@ -94,6 +94,30 @@ extension Window {
     }
 
     @MainActor func toLiveFocusOrNil() -> LiveFocus? { visualWorkspace.map { LiveFocus(windowOrNil: self, workspace: $0) } }
+
+    /// WorkspaceMenu: call it when the window has just been closed. The focus stays on its workspace, and `FocusOwner` says who
+    /// gets the keyboard now.
+    @MainActor func handOverFocus() {
+        guard let workspace = nodeWorkspace, let parent else { return }
+        switch parent.cases {
+            case .tilingContainer, .floatingWindowsContainer, .macosHiddenAppsWindowsContainer, .macosFullscreenWindowsContainer:
+                if workspace == globalFocus.workspace { _ = setFocus(to: workspace.toLiveFocus()) }
+                FocusOwner.shared.closed(self, on: workspace)
+            case .macosPopupWindowsContainer, // Don't switch back on popup destruction
+                 .workspace, // Workspace is invalid parent for windows
+                 .monitor, // Monitor is invalid parent for windows
+                 .workspacesContainer, // WorkspacesContainer is invalid parent for windows
+                 .macosMinimizedWindowsContainer: // Don't switch back on minimized windows destruction
+                break
+        }
+    }
+}
+
+/// WorkspaceMenu: displays came or went, or a workspace has to be on another one. The keyboard must not stay in a window that
+/// nobody can see.
+@MainActor func keepFocusedWorkspaceVisible() {
+    let workspace = globalFocus.workspace
+    if !workspace.isVisible { _ = workspace.workspaceMonitorInfo.setVisibleWorkspace(workspace) }
 }
 extension Workspace {
     @MainActor func focusWorkspace(explicit: Bool = false) -> Bool {
