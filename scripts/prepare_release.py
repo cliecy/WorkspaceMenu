@@ -208,7 +208,7 @@ CI 在打标签的提交上运行了 `make test`（应用、引擎、交接及 P
 def beta_notes(version, minimum, zip_name, en, zh):
     return f"""## WorkspaceMenu {version}
 
-**A test version for people who want to try 3.0 early.** It needs macOS {minimum} or later and Apple silicon. Things can still break. Neither the update check nor Homebrew offers it, and it does not tell you about the next one. To go back, quit WorkspaceMenu and replace it with the newest [release of version 2]({OLDER}).
+**A test version for people who want to try 3.0 early.** It needs macOS {minimum} or later and Apple silicon. Things can still break. Its update check tells you about the next test version and about 3.0.0. Copies of version 2 and Homebrew do not offer it. To go back, quit WorkspaceMenu and replace it with the newest [release of version 2]({OLDER}).
 
 ### New in 3.0 so far
 
@@ -216,7 +216,7 @@ def beta_notes(version, minimum, zip_name, en, zh):
 
 ---
 
-**给想提前试用 3.0 的人的测试版。**需要 macOS {minimum} 或更高版本和 Apple 芯片，仍可能出问题。检查更新和 Homebrew 都不会提供它，它也不会提醒你有下一个测试版。想换回去时，退出 WorkspaceMenu，用最新的[版本 2]({OLDER}) 替换即可。
+**给想提前试用 3.0 的人的测试版。**需要 macOS {minimum} 或更高版本和 Apple 芯片，仍可能出问题。它的检查更新会告诉你下一个测试版和 3.0.0 正式版。版本 2 的检查更新和 Homebrew 都不会提供它。想换回去时，退出 WorkspaceMenu，用最新的[版本 2]({OLDER}) 替换即可。
 
 ### 3.0 目前的新内容
 

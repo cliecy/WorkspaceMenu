@@ -867,6 +867,8 @@ class Notes(unittest.TestCase):
 
     def test_beta_notes(self):
         text = prepare_release.notes(self.folder("2.1.0", "15.4", CHANGELOG_3), "3.0.0-beta.1")
+        self.assertIn("tells you about the next test version and about 3.0.0", text)
+        self.assertIn("会告诉你下一个测试版和 3.0.0 正式版", text)
         self.assertIn("WorkspaceMenu-3.0.0-beta.1-macOS15.4-arm64.zip.sha256", text)
         for part in ["- Windows glide.", "- 窗口会滑动。", "test version", "测试版", "not notarized", "未经 Apple 公证"]:
             self.assertIn(part, text)
