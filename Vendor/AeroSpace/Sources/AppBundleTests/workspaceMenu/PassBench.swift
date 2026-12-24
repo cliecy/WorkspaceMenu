@@ -18,8 +18,9 @@ import Testing
 //     try await bench.finish()
 //
 // Time is the bench's own (`BenchClock`, in milliseconds). It only moves when every task waits, so an app that takes
-// 200 ms takes no time in the test, and the log is the same on every machine. The engine still reads the real clock in
-// one place, `cornerSafeRect` (half a second after a window leaves its corner).
+// 200 ms takes no time in the test, and the log is the same on every machine. The engine's own limits run on the same
+// clock (`EngineTime`). It still reads the real one in one place, `cornerSafeRect` (half a second after a window leaves its
+// corner).
 
 // MARK: - Log
 
@@ -137,6 +138,34 @@ final class BenchClock {
     }
 
     fileprivate func skip(to time: Int) { now = max(now, time) }
+
+    /// The same time for the engine's limits.
+    fileprivate var engineTime: EngineTime {
+        let start = ContinuousClock.now
+        return EngineTime(
+            now: { [self] in start + .milliseconds(now) },
+            sleep: { [self] until in
+                let time = Int((until - start) / .milliseconds(1))
+                let sleeper = Sleeper()
+                await withTaskCancellationHandler {
+                    await withCheckedContinuation { continuation in
+                        sleeper.continuation = continuation
+                        if Task.isCancelled { sleeper.wake(); return }
+                        after(time - now) { sleeper.wake() }
+                        sleeper.timer = order
+                    }
+                } onCancel: {
+                    Task { @MainActor in self.timers.removeAll { $0.order == sleeper.timer }; sleeper.wake() }
+                }
+            },
+        )
+    }
+
+    private final class Sleeper: @unchecked Sendable {
+        @MainActor var continuation: CheckedContinuation<Void, Never>?
+        @MainActor var timer = 0
+        @MainActor func wake() { continuation?.resume(); continuation = nil }
+    }
     fileprivate func forgetAll() { timers = [] }
 }
 
@@ -218,6 +247,7 @@ final class BenchApp: AbstractApp {
     @MainActor fileprivate(set) var focusedWindow: BenchWindow?
     /// The engine's `lastFocusedNativeWindowOpaqueId`.
     @MainActor fileprivate var lastFocusedId: OpaqueWindowId?
+    @MainActor fileprivate let frameWriter = FrameWriter()
 
     fileprivate struct Request { let job: RunLoopJob; let body: @MainActor (RunLoopJob) -> Void; let forgotten: (@MainActor () -> Void)? }
     @MainActor private var requests: [Request] = []
@@ -425,10 +455,9 @@ final class BenchWindow: Window, CustomStringConvertible, @unchecked Sendable {
     @MainActor override func nativeFocus() { bench.mac.askFocus(self) }
 }
 
-/// The single Accessibility calls of one frame write. The names are those of the frame writer of the 2.x fix for
-/// sliding windows, so that writer can be used on the bench as it is.
+/// The single Accessibility calls of one frame write.
 @MainActor
-final class BenchAx {
+final class BenchAx: @MainActor FrameTarget {
     /// How long AppKit slides a window.
     static let slide = 230
 
@@ -482,27 +511,16 @@ final class BenchAx {
 /// today's code. A package that changes one of them on its branch changes it here, or sets it in its test.
 @MainActor
 struct BenchEngine {
-    /// `setFrame` and `disableAnimations` in tree/MacApp.swift. The last argument is called once the position is taken.
-    var write: @MainActor (BenchAx, Point?, CGSize?, RunLoopJob, () -> Void) throws -> Void = { ax, topLeft, size, job, moved in
-        let animates = ax.readAnimates() == true
-        if animates { _ = ax.setAnimates(false) }
-        defer { if animates { _ = ax.setAnimates(true) } }
-        try job.checkCancellation()
-        if let size { _ = ax.setSize(size) }
-        try job.checkCancellation()
-        guard let topLeft else { return }
-        ax.setTopLeft(topLeft)
-        moved()
-        try job.checkCancellation()
-        if let size { _ = ax.setSize(size) }
+    /// `MacApp.setAxFrame`: the app's own `FrameWriter`. The last argument is called once the position is taken.
+    var write: @MainActor (BenchAx, Point?, CGSize?, RunLoopJob, @escaping () -> Void) throws -> Void = { ax, topLeft, size, job, moved in
+        let window = ax.window
+        let request = size.map { SizeRequest(window: window.windowId, topLeft: topLeft, size: $0) }
+        try window.benchApp.frameWriter.write(to: ax, topLeft, size, job, request: request, moved: moved)
     }
     /// Told before a frame with a position is sent. What it returns is called once the app has taken it.
-    var willMove: (@MainActor (BenchWindow) -> (@MainActor () -> Void)?)?
-    /// Asking again for a frame that is still on its way sends nothing.
-    var joinsSameFrame = false
-    /// `updateFocusCache` only takes a `MacApp`'s window today and stops the program for any other, so the bench does its
-    /// three lines itself. Set it to true once focusCache.swift takes any window.
-    var updatesFocusCache = false
+    var willMove: (@MainActor (BenchWindow) -> (@Sendable () -> Void)?)? = { CornerArrivals.shared.willMove($0) }
+    /// Asking again for a frame that is still on its way sends nothing (`FrameJob`).
+    var joinsSameFrame = true
 }
 
 // MARK: - The Mac
@@ -572,7 +590,6 @@ private final class BenchFront: AbstractApp {
     let pid: Int32 = -1
     let name: String? = nil, rawAppBundleId: String? = nil, execPath: String? = nil, bundlePath: String? = nil
     private unowned let bench: PassBench
-    @MainActor private var lastKnownId: OpaqueWindowId?
     @MainActor var sessions: Set<Int> = []
 
     init(_ bench: PassBench) { self.bench = bench }
@@ -588,16 +605,10 @@ private final class BenchFront: AbstractApp {
         return report(window)
     }
 
-    /// `updateFocusCache`, which runs right after this.
     @MainActor private func report(_ window: BenchWindow?) -> Window? {
         if let window, !window.isBound, !window.isClosed { bench.register(window) } // As `MacApp.getFocusedWindow`
         if let window { window.benchApp.lastFocusedId = window.windowId }
-        if bench.engine.updatesFocusCache { return window }
-        if window?.windowId != lastKnownId {
-            _ = window?.focusWindow()
-            lastKnownId = window?.windowId
-        }
-        return nil
+        return window
     }
 }
 
@@ -748,6 +759,7 @@ final class PassBench {
         try await Self.parkRealRefreshes()
         appForTests = frontApp
         nativeTabsServerForTests = server.forNativeTabs
+        EngineTime.current = clock.engineTime
     }
 
     // MARK: Keeping away from the real Mac
@@ -1108,6 +1120,7 @@ final class PassBench {
         TrayMenuModel.shared.isEnabled = true
         appForTests = nil
         nativeTabsServerForTests = nil
+        EngineTime.current = .real
         NativeTabs.shared.reset()
         // Whole trees: unbinding a window looks up the names in its call stack, which takes milliseconds
         for node in Workspace.all.flatMap(\.children) { node.unbindFromParent() }
