@@ -78,10 +78,10 @@ struct MotionPlannerTests {
     }
 
     @Test func emptyWorkspacesAreTheirOwnCase() throws {
-        // To an empty one, and from an empty one, without any picture: still a slide.
+        // To an empty one without any picture, and from an empty one: still a slide.
         let none = planner(pictures: [])
         #expect(none.plan(switching([leaving(1)]), in: scene(), running: nil).slide?.ids == [1])
-        #expect(none.plan(switching([arriving(2)]), in: scene(), running: nil).slide?.ids == [2])
+        #expect(planner().plan(switching([arriving(2)]), in: scene(), running: nil).slide?.ids == [2])
         // From empty to empty nothing moves.
         #expect(none.plan(switching([]), in: scene(), running: nil).plain == MotionReason.nothingMoves)
     }
@@ -95,11 +95,49 @@ struct MotionPlannerTests {
     }
 
     @Test func aMissingPictureGetsTheAppsIcon() throws {
-        let slide = try #require(planner(pictures: []).plan(
-            switching([arriving(2, app: "")]), in: scene(), running: nil).slide)
+        let slide = try #require(planner(pictures: [3]).plan(
+            switching([arriving(2, app: ""), arriving(3, rightHalf)]), in: scene(), running: nil).slide)
         // Defi puts the icon on a window without a picture only if it has an app id.
         #expect(slide.windows.first?.appID == "?")
         #expect(slide.windows.first?.unmanaged == false)
+    }
+
+    @Test func aWorkspaceWithoutAnyPictureIsPlain() {
+        let plan = switching([leaving(1), arriving(2), arriving(3, rightHalf)])
+        // The picture of the leaving window does not help.
+        #expect(planner(pictures: [1]).plan(plan, in: scene(), running: nil).plain == MotionReason.noPictures)
+        #expect(planner(pictures: [3]).plan(plan, in: scene(), running: nil).slide != nil)
+        // An empty workspace has nothing to show, and a layout or a strip shows windows that are there already.
+        #expect(planner(pictures: []).plan(switching([leaving(1)]), in: scene(), running: nil).slide != nil)
+        var layout = plan
+        layout.kind = .layout
+        #expect(planner(pictures: []).plan(layout, in: scene(), running: nil).slide != nil)
+    }
+
+    @Test func onlyAPictureThatWouldSlideInCounts() {
+        // 3 does not slide in, so its picture is no help.
+        let zoom = arriving(3, rightHalf, app: "us.zoom.xos")
+        #expect(planner(pictures: [3]).plan(switching([arriving(2), zoom]), in: scene(), running: nil).plain == MotionReason.noPictures)
+        #expect(planner(pictures: [3]).plan(switching([arriving(2), arriving(3, rightHalf)]), in: scene(hide: [3]),
+            running: nil).plain == MotionReason.noPictures)
+    }
+
+    @Test func turningBackInABurstNeedsNoPicture() throws {
+        let none = planner(pictures: [])
+        let first = try #require(planner(pictures: [2]).plan(switching([leaving(1), arriving(2)]), in: scene(), running: nil).slide)
+        // 1-2-1: window 1 is on its way out, drawn by the running motion.
+        let back = switching([leaving(2), arriving(1)], CGVector(dx: 0, dy: 1))
+        #expect(none.plan(back, in: scene(), running: first.run).slide != nil)
+        // 1-2-3: nothing of 3 was drawn yet.
+        #expect(none.plan(switching([leaving(2), arriving(3)]), in: scene(), running: first.run).plain == MotionReason.noPictures)
+        // The same target again is not a new motion.
+        #expect(none.plan(switching([leaving(1), arriving(2)]), in: scene(), running: first.run).isRunning)
+    }
+
+    @Test func countsTheAgesOfThePictures() {
+        let ages = PictureAges([nil, 0, 990, 400], now: 1000)
+        #expect([ages.count, ages.missing, ages.expired, ages.oldest] == [4, 1, 1, 600])
+        #expect(PictureAges([0, nil], now: 1000).oldest == 0)
     }
 
     @Test func ourOwnWindowsStandStill() throws {

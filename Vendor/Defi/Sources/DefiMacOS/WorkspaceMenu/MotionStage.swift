@@ -1,5 +1,6 @@
 import AppKit
 import DefiModel
+import OSLog
 import Synchronization
 
 /// Everything the host needs from Defi and from the system. Tests put a fake in its place.
@@ -21,7 +22,13 @@ protocol MotionStage: AnyObject, Sendable {
 
     // On the main thread.
     /// What keeps motion off as a whole, apart from the user's own choice.
+    /// Quick to answer; the permission is asked for apart.
     @MainActor func obstacle() -> String?
+    /// Asks for the Screen Recording permission away from the main thread and answers on it. Never prompts.
+    @MainActor func askPermission(_ answer: @escaping @MainActor @Sendable (Bool) -> Void)
+    @MainActor var displays: [MotionDisplay] { get }
+    /// Drops every wallpaper picture and takes new ones. Until then no display can be covered.
+    @MainActor func renewWallpapers()
     /// Runs Defi's overlays and captures. Off drops every picture.
     @MainActor func setRunning(_ running: Bool)
     /// Reads the displays again and prepares an overlay and a wallpaper for each.
@@ -37,6 +44,32 @@ protocol MotionStage: AnyObject, Sendable {
     var missingCalls: [String] { get }
 }
 
+/// What of a display matters to a motion. An HDR display's headroom does not.
+struct MotionDisplay: Equatable, Sendable {
+    var id: CGDirectDisplayID
+    var frame: CGRect
+    var visibleFrame: CGRect
+    var scale: CGFloat
+    var refreshRate: Int
+}
+
+/// How old the pictures of one motion are, for the log. A limit would keep every workspace plain on its first
+/// visit after a while, so there is none.
+struct PictureAges: Equatable {
+    var count = 0
+    var missing = 0
+    /// Taken before the last change between light and dark. Defi marks them with the time 0.
+    var expired = 0
+    var oldest = 0
+
+    init(_ takenAt: [TimeInterval?], now: TimeInterval) {
+        count = takenAt.count
+        missing = takenAt.count { $0 == nil }
+        expired = takenAt.count { $0 == 0 }
+        oldest = Int(takenAt.compactMap { $0 }.filter { $0 > 0 }.map { now - $0 }.max() ?? 0)
+    }
+}
+
 /// The real one.
 final class DefiStage: MotionStage {
     private struct Root: @unchecked Sendable { let layer: CALayer }
@@ -44,6 +77,7 @@ final class DefiStage: MotionStage {
     @MainActor private var running = false
     @MainActor private var pressure: (any DispatchSourceMemoryPressure)?
     @NavigationActor private var submissions: UInt64 = 0
+    private static let logger = Logger(subsystem: "local.cliecy.WorkspaceMenu", category: "motion")
 
     var isMoving: Bool { RibbonProxyStore.shared.isMoving }
 
@@ -99,7 +133,13 @@ final class DefiStage: MotionStage {
             managedWindowIDs: slide.managed, hiddenWindowIDs: Set(closed.map(\.motion)),
             isLayoutTransform: slide.isLayout
         )
-        return covered ? nil : presenter.lastFallback
+        guard covered else { return presenter.lastFallback }
+        let ages = PictureAges(slide.windows.map { WindowCaptureStore.shared.picture($0.id)?.capturedAt },
+            now: CACurrentMediaTime())
+        Self.logger.notice("""
+            covered pictures=\(ages.count) missing=\(ages.missing) expired=\(ages.expired) oldest=\(ages.oldest)s
+            """)
+        return nil
     }
 
     @NavigationActor func cancel(_ reason: String, on display: CGDirectDisplayID, fading: Bool) {
@@ -119,9 +159,28 @@ final class DefiStage: MotionStage {
         if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { return MotionReason.reduceMotion }
         if ProcessInfo.processInfo.isLowPowerModeEnabled { return MotionReason.lowPower }
         if !windowCaptureService.canCaptureDirect { return MotionReason.captureCall }
-        // While granted, this is a cached answer; while denied, it asks the system every time (10 to 30 ms).
-        if !ScreenCaptureAccess.shared.isGranted() { return MotionReason.permission }
         return nil
+    }
+
+    @MainActor func askPermission(_ answer: @escaping @MainActor @Sendable (Bool) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            // Defi's own question, so that Defi finds the answer already there.
+            let granted = ScreenCaptureAccess.shared.isGranted()
+            DispatchQueue.main.async { answer(granted) }
+        }
+    }
+
+    @MainActor var displays: [MotionDisplay] {
+        NSScreen.screens.map { screen in
+            let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
+            return MotionDisplay(id: number?.uint32Value ?? 0, frame: screen.frame, visibleFrame: screen.visibleFrame,
+                scale: screen.backingScaleFactor, refreshRate: screen.maximumFramesPerSecond)
+        }
+    }
+
+    @MainActor func renewWallpapers() {
+        WindowCaptureStore.shared.retainBackgrounds([])
+        for screen in RibbonProxyStore.shared.allScreens { WindowCaptureCache.shared.requestBackground(screen, force: true) }
     }
 
     @MainActor func setRunning(_ running: Bool) {
@@ -226,6 +285,7 @@ final class DefiStage: MotionStage {
         on(app, [NSApplication.willTerminateNotification], .quit)
         on(app, [.NSProcessInfoPowerStateDidChange], .settings)
         on(workspace, [NSWorkspace.accessibilityDisplayOptionsDidChangeNotification], .settings)
+        on(workspace, [NSWorkspace.activeSpaceDidChangeNotification], .space)
         on(workspace, [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification], .sleep)
         on(workspace, [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification], .wake)
         on(workspace, [NSWorkspace.sessionDidResignActiveNotification], .sessionLeft)

@@ -77,7 +77,7 @@ final class MotionStart: Sendable {
 @MainActor public final class MotionHost: MotionHosting {
     public static let shared = MotionHost(stage: DefiStage(), clock: .live)
 
-    enum SystemEvent: Sendable { case displays, settings, lock, unlock, sessionLeft, sessionBack, sleep, wake, quit }
+    enum SystemEvent: Sendable { case displays, settings, space, lock, unlock, sessionLeft, sessionBack, sleep, wake, quit }
 
     private nonisolated let stage: any MotionStage
     private nonisolated let clock: MotionClock
@@ -94,7 +94,19 @@ final class MotionStart: Sendable {
     private var running = false
     private var travelling = false
     private var obstacle: String?
-    private var obstacleReadAt: ContinuousClock.Instant?
+    /// The last known answer about the Screen Recording permission. Nil: not known yet, which counts as no.
+    private var permitted: Bool?
+    private var askedAt: ContinuousClock.Instant?
+    private var asking = false
+    /// Something happened while the question was on its way: its answer may be older than that.
+    private var askAgain = false
+    /// The displays at the last change that counted.
+    private var displays: [MotionDisplay] = []
+    /// The wallpaper pictures may show the Space before the last change, or the slide between the two.
+    private var wallpaperIsOld = false
+    private var spaceChanges = 0
+    /// The windows as last told, for the moment motion can run again: its pictures are gone by then.
+    private var noted: [MotionWindow] = []
     private var covered = 0
     private var plain: [String: Int] = [:]
     private var watchdogs = 0
@@ -105,7 +117,8 @@ final class MotionStart: Sendable {
         didSet {
             guard enabled != oldValue else { return }
             if enabled, !observing { observing = true; stage.observe(self) }
-            if !enabled { cancel(MotionReason.off, on: nil, fading: false) }
+            if enabled { displays = stage.displays }
+            if !enabled { noted = []; cancel(MotionReason.off, on: nil, fading: false) }
             update(readAgain: true)
         }
     }
@@ -145,7 +158,7 @@ final class MotionStart: Sendable {
         let plans = Dictionary(plans.map { ($0.display, $0) }, uniquingKeysWith: { $1 })
         var refused: [CGDirectDisplayID: String] = [:]
         for display in plans.keys {
-            if let reason = standstill {
+            if let reason = standstill ?? (wallpaperIsOld ? MotionReason.wallpaper : nil) {
                 refused[display] = reason
             } else if fullscreen.contains(display) {
                 refused[display] = MotionReason.fullscreen
@@ -255,6 +268,7 @@ final class MotionStart: Sendable {
         if !enabled { return MotionReason.off }
         if away.contains(.locked) || away.contains(.session) { return MotionReason.locked }
         if let obstacle { return obstacle }
+        if permitted != true { return MotionReason.permission }
         return away.contains(.asleep) ? MotionReason.asleep : nil
     }
 
@@ -262,12 +276,8 @@ final class MotionStart: Sendable {
     /// except sleep, after which they are still good.
     private func update(readAgain: Bool = false) {
         if enabled {
-            let now = clock.now()
-            // An obstacle is read again only every 5 s, because asking for a denied permission is slow.
-            if readAgain || obstacle == nil || obstacleReadAt.map({ now >= $0 + .seconds(5) }) ?? true {
-                obstacle = stage.obstacle()
-                obstacleReadAt = now
-            }
+            obstacle = stage.obstacle()
+            askPermission(readAgain)
         }
         let reason = standstill
         let run = reason == nil || reason == MotionReason.asleep
@@ -275,12 +285,41 @@ final class MotionStart: Sendable {
         running = run
         if !run, let reason { cancel(reason, on: nil, fading: false) }
         stage.setRunning(run)
+        // Defi turns on by way of its queue and the main thread, and takes no pictures before that.
+        guard run else { return }
+        NavigationActor.enqueue { DispatchQueue.main.async { self.noteAgain() } }
+    }
+
+    private func noteAgain() {
+        if running, !noted.isEmpty { stage.noteWindows(noted) }
+    }
+
+    /// Asking the system can take 10 to 30 ms, so nobody waits for it: the answer counts from the next motion on.
+    private func askPermission(_ now: Bool) {
+        guard !asking else { askAgain = askAgain || now; return }
+        let time = clock.now(), pause: Duration = permitted == true ? .seconds(1) : .seconds(5)
+        guard now || askedAt.map({ time >= $0 + pause }) ?? true else { return }
+        asking = true
+        askedAt = time
+        stage.askPermission { [weak self] granted in self?.permissionIs(granted) }
+    }
+
+    private func permissionIs(_ granted: Bool) {
+        asking = false
+        if askAgain {
+            askAgain = false
+            askPermission(true)
+        } else {
+            permitted = granted
+            update()
+        }
     }
 
     func system(_ event: SystemEvent) {
         switch event {
         case .displays: displaysChanged()
         case .settings: update(readAgain: true)
+        case .space: spaceChanged()
         case .lock: leave(.locked, MotionReason.locked)
         case .unlock: comeBack(.locked)
         case .sessionLeft: leave(.session, MotionReason.locked)
@@ -302,10 +341,34 @@ final class MotionStart: Sendable {
 
     private func comeBack(_ kind: Away) {
         guard away.remove(kind) != nil else { return }
+        if kind == .asleep, wallpaperIsOld { spaceChanged() }
         update(readAgain: true)
     }
 
+    /// The notice does not say on which display. Defi waits 1 s here as well, so that the new picture shows
+    /// the desktop and nothing in between.
+    private func spaceChanged() {
+        wallpaperIsOld = true
+        spaceChanges += 1
+        let change = spaceChanges
+        clock.at(clock.now() + .seconds(1)) { [weak self] in
+            DispatchQueue.main.async { self?.spaceSettled(change) }
+        }
+    }
+
+    private func spaceSettled(_ change: Int) {
+        // A picture taken of a sleeping display would be black. Waking starts the wait again.
+        guard change == spaceChanges, !away.contains(.asleep) else { return }
+        // From here on the missing picture itself keeps the answers plain, until the new one is there.
+        if running { stage.renewWallpapers() }
+        wallpaperIsOld = false
+    }
+
     public func displaysChanged() {
+        let now = stage.displays
+        // macOS also sends this notice for each step of an HDR display's brightness.
+        guard now != displays else { return update(readAgain: true) }
+        displays = now
         cancel(MotionReason.displays, on: nil, fading: false)
         update(readAgain: true)
         if running { stage.refreshDisplays() }
@@ -318,6 +381,7 @@ final class MotionStart: Sendable {
     }
 
     public func noteWindows(_ windows: [MotionWindow]) {
+        if enabled { noted = windows }
         update()
         if running { stage.noteWindows(windows) }
     }
@@ -345,6 +409,9 @@ final class MotionRunner: Sendable {
     private let watchdog: MotionWatchdog
     @NavigationActor private var runs: [CGDirectDisplayID: MotionPlanner.Run] = [:]
     @NavigationActor private var managedBefore: Set<CGWindowID> = []
+    @NavigationActor private var tracked: Set<CGWindowID> = []
+    /// Closed windows that macOS still lists, because it is animating them out.
+    @NavigationActor private var gone: Set<CGWindowID> = []
     /// Every display that was ever covered, for whoever cannot wait for the queue.
     private let known = Mutex<Set<CGDirectDisplayID>>([])
 
@@ -360,6 +427,11 @@ final class MotionRunner: Sendable {
         refused: (CGDirectDisplayID) -> String?) -> [CGDirectDisplayID: MotionAnswer] {
         let rows = MotionPlanner.rows(scene, before: stage.lastRows, managedBefore: managedBefore)
         managedBefore = scene.managed
+        let managed = plans.values.reduce(scene.managed.union(scene.hideAtOnce)) { $0.union($1.windows.map(\.id)) }
+        gone.formUnion(tracked.subtracting(managed))
+        gone.subtract(managed)
+        if !scene.onScreen.isEmpty { gone.formIntersection(scene.onScreen.map(\.id)) }
+        tracked = managed
         var answers: [CGDirectDisplayID: MotionAnswer] = [:]
         // In a fixed order, so that two displays always start the same way.
         for (display, plan) in plans.sorted(by: { $0.key < $1.key }) {
@@ -387,7 +459,11 @@ final class MotionRunner: Sendable {
         case .slide(let slide):
             _ = known.withLock { $0.insert(display) }
             watchdog.starting(display)
-            if let reason = stage.begin(slide, rows: rows, floating: scene.floating, closed: scene.closed, on: display) {
+            // The closing picture belongs into a layout that closes the gap. Over a workspace that slides away
+            // the window would flash up once more.
+            let isWorkspace = if case .workspace = plan.kind { true } else { false }
+            if let reason = stage.begin(slide, rows: isWorkspace ? scene.onScreen : rows, floating: scene.floating,
+                closed: isWorkspace ? scene.closed.union(gone) : scene.closed, on: display) {
                 watchdog.refused(display)
                 runs[display] = nil
                 return .plain(reason)

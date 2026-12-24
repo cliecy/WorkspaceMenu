@@ -21,7 +21,8 @@ import CoreGraphics
     /// From any thread, for each input event. A click fades a running motion.
     nonisolated func noteInput(click: Bool)
 
-    /// The displays or their arrangement changed. The host also notices this by itself.
+    /// The displays or their arrangement may have changed. The host also notices this by itself.
+    /// Without a real change a running motion goes on.
     func displaysChanged()
 
     /// Displays that show a fullscreen Space: they answer plain.
@@ -161,6 +162,8 @@ public enum MotionReason {
     public static let fullscreen = "fullscreen"
     public static let display = "display not ready"
     public static let displays = "displays changed"
+    public static let wallpaper = "wallpaper of another Space"
+    public static let noPictures = "no pictures yet"
     public static let nothingMoves = "nothing moves"
     public static let late = "late"
     public static let click = "click"

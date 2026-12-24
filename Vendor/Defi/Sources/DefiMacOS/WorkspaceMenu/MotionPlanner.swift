@@ -90,6 +90,14 @@ struct MotionPlanner {
             }
             if goesTo(run, already: running) { return .running }
         }
+        // A workspace of which nothing can be shown would slide in as grey cards. What the running motion already
+        // draws counts as shown, so that turning back in a burst does not cut it.
+        if case .workspace = plan.kind {
+            let arriving = plan.windows.filter { $0.role == .arrives && run.ends[$0.id] != nil }.map(\.id)
+            if !arriving.isEmpty, !arriving.contains(where: { hasPicture($0) || running?.ends[$0] != nil }) {
+                return .plain(MotionReason.noPictures)
+            }
+        }
         // Bending back to where the real windows still are moves pictures, though no window.
         guard !windows.isEmpty, moves || running != nil else { return .plain(MotionReason.nothingMoves) }
 
