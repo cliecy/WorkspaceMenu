@@ -161,6 +161,9 @@ struct FramePlanTest {
         #expect(plan(.stays, nil, wide) == ["w from ask 700,300 900x500"])
         #expect(plan(.returns, nil, wide) == ["w from home 480,540 900x500"])
         #expect(plan(.stays, Point(x: 5000, y: 40), wide) == ["w from ask 700,300 900x500"]) // On a display that is gone: only the size counts
+        // Pushed out to the left until a strip is in sight. That small it would be gone
+        let known = FramePlan.Known(sight: .stays, seen: Self.rect(-540, 300, 600, 400), home: home, ask: .init(size: CGSize(width: 500, height: 400)))
+        #expect(shown(FramePlan.make([window.windowId: known])) == ["w from home 480,540 500x400"])
         try await bench.finish()
     }
 
@@ -210,7 +213,8 @@ struct FramePlanTest {
         ]
         bench.setDisplays(.one)
         let before = FramePlan.make(known) // The tree has not heard of it
-        #expect(reasons(before) == ["shown": .displayGone, "tiled": .displayGone] && before.hidden.isEmpty)
+        #expect(reasons(before) == ["shown": .displayGone, "tiled": .displayGone])
+        #expect(before.hidden.isEmpty)
 
         FramePlan.prepareDisplays()
         let hidden = FramePlan.make(known)
@@ -593,8 +597,9 @@ extension FramePlanTest {
         return frames
     }
 
+    /// Of the windows on workspaces. Other suites leave minimized windows and popups behind, which are in every plan too.
     private func reasons(_ plan: FramePlan) -> [String: FramePlan.Reason] {
-        Dictionary(uniqueKeysWithValues: plan.leftAlone.map { ("\($0.window)", $0.reason) })
+        Dictionary(uniqueKeysWithValues: plan.leftAlone.filter { $0.window.nodeWorkspace != nil }.map { ("\($0.window)", $0.reason) })
     }
 
     /// Every number of the plan, unrounded.
@@ -1019,7 +1024,7 @@ private final class RandomTrees {
                 if !far(topLeft.x, pushed.x), !far(topLeft.y, pushed.y), shown?.size == nil { return (new, .pausedInPlace) }
             }
             if known[window.windowId]?.sight == .stays {
-                let touches = globalUnsortedMonitorInfos.contains { $0.rect.minX < frame.maxX && $0.rect.maxX > frame.minX && $0.rect.minY < frame.maxY && $0.rect.maxY > frame.minY }
+                let touches = globalUnsortedMonitorInfos.contains { $0.rect.minX + 1 <= frame.maxX && $0.rect.maxX >= frame.minX + 1 && $0.rect.minY + 1 <= frame.maxY && $0.rect.maxY >= frame.minY + 1 }
                 if !touches { return (new, .onNoDisplay) } // `faults` checks where it goes
             }
             guard let topLeft = old.topLeft, shown?.source != .fullscreen else { return nil }

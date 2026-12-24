@@ -17,9 +17,9 @@ import Common
 /// From 2 on without an `await` in between. Every window ends up exactly once in `windows`, `stays`, `hidden` or
 /// `leftAlone`.
 ///
-/// Room for scrolling workspaces: all tiled frames of a workspace come from `addTiles`. A strip takes its place there
-/// with one `Shown` for each column in view and one `Hidden` for each column out of view, or, while paused, only `Shown`.
-/// Nothing here assumes that the windows of a visible workspace are all shown.
+/// Whether a window is shown or hidden is said per window, never by its workspace: a scrolling workspace that is visible
+/// has columns out of view, which wait in the corner. All tiled frames of a workspace come from `Layout.addTiles`. A
+/// strip takes its place there, with one `Slot` per window that says whether it is in view. While paused all of them are.
 @MainActor
 struct FramePlan {
     // MARK: What it is told
@@ -254,7 +254,8 @@ struct FramePlan {
             held: isShown ? currentlyManipulatedWithMouseWindowId : nil, mostRecentTiled: root?.mostRecentWindowRecursive,
         )
         let layout = Layout(root, context, fullscreenFrame)
-        if isShown { show(workspace, root, layout, context) } else { hide(others, layout, on: index) }
+        if isShown { show(workspace, root, layout, context) }
+        hide(isShown ? layout.slots.filter { !$0.isInView }.map(\.window) : others, layout, on: index)
     }
 
     private struct Context {
@@ -279,7 +280,7 @@ struct FramePlan {
         rows += layout.rows
         endFullscreen += layout.endFullscreen
         leftAlone += layout.leftAlone
-        displays[context.display].windows += layout.slots.map {
+        displays[context.display].windows += layout.slots.filter(\.isInView).map {
             Shown(window: $0.window, workspace: workspace, topLeft: $0.frame.topLeftCorner, size: $0.frame.size, source: $0.isFullscreen ? .fullscreen : .slot)
         }
         if let root, workspace.floatsByMode { leave(root.allLeafWindowsRecursive, .workspaceFloats) }
@@ -325,9 +326,10 @@ struct FramePlan {
         if let topLeft = it.ask?.topLeft, isInSight(Rect(topLeft, size ?? Self.unknownSize), atLeast: 1) {
             current = (topLeft, .ask)
         } else if let seen = it.seen {
+            let frame = Rect(seen.topLeftCorner, size ?? seen.size) // A smaller size may take it out of sight
             let isThere = switch it.sight {
-                case .stays: isInSight(seen, atLeast: 1) // Else its display is gone
-                case .appears: isInSight(seen)
+                case .stays: isInSight(frame, atLeast: 1) // Else its display is gone
+                case .appears: isInSight(frame)
                 case .returns: false
             }
             if isThere { current = (seen.topLeftCorner, it.ask == nil ? .ownPlace : .ask) }
@@ -392,9 +394,17 @@ struct FramePlan {
 
     // MARK: - Tiles
 
+    private struct Slot {
+        let window: Window
+        let frame: Rect
+        let isFullscreen: Bool
+        /// False for a column that is scrolled out of a visible workspace. No layout here has one yet.
+        var isInView = true
+    }
+
     /// The tiled windows of a workspace, shown or not. `store` writes it only for shown ones.
     private struct Layout {
-        private(set) var slots: [(window: Window, frame: Rect, isFullscreen: Bool)] = []
+        private(set) var slots: [Slot] = []
         private(set) var rows: [Row] = []
         private(set) var rects: [Rects] = []
         private(set) var endFullscreen: [Window] = []
@@ -434,7 +444,7 @@ struct FramePlan {
                     let isFullscreen = window.isFullscreen && window == context.mostRecentTiled
                     note(window, isFullscreen ? nil : room.rect, virtual)
                     if window.isFullscreen && !isFullscreen { endFullscreen.append(window) }
-                    slots.append((window, isFullscreen ? fullscreenFrame(window, context) : room.rect, isFullscreen))
+                    slots.append(Slot(window: window, frame: isFullscreen ? fullscreenFrame(window, context) : room.rect, isFullscreen: isFullscreen))
                 case .tilingContainer(let container):
                     note(container, room.rect, virtual)
                     let children = container.inhabitedChildren
@@ -496,6 +506,7 @@ struct FramePlan {
     // MARK: - Hidden windows
 
     private mutating func hide(_ windows: [Window], _ layout: Layout, on index: Int) {
+        if windows.isEmpty { return }
         let display = displays[index], corner = parkingCorner(of: display.rect)
         let slots = Dictionary(uniqueKeysWithValues: layout.slots.map { (ObjectIdentifier($0.window), $0.frame) })
         hidden += windows.map { window in
