@@ -197,7 +197,8 @@ final class AppModel: ObservableObject {
     @Published var focusMode: WindowMode?
     /// Changes whenever window behaviour settings change, so views reading `modes` refresh.
     @Published var modeRevision = 0
-    @Published private(set) var axTrusted = Permission.trusted
+    /// Set by `noteAccess`, and by the image tool (tools/render-panel).
+    @Published var axTrusted = Permission.trusted
     /// From macOS 27.3: allowed for the apps the user chose only. That is not enough for tiling, so `axTrusted` is false.
     @Published private(set) var axChosenAppsOnly = false
     /// Apps whose windows macOS keeps from WorkspaceMenu although it has the permission, by name.
