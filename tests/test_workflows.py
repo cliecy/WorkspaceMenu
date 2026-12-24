@@ -36,7 +36,8 @@ def step(path, name):
 
 def modern_bash():
     """Bash 4 or later, as on GitHub's runners. macOS still ships 3.2."""
-    for path in filter(None, [shutil.which("bash"), "/opt/homebrew/bin/bash", "/usr/local/bin/bash"]):
+    # which() leaves out the ones that are not installed.
+    for path in filter(None, map(shutil.which, ["bash", "/opt/homebrew/bin/bash", "/usr/local/bin/bash"])):
         out = subprocess.run([path, "-c", "echo ${BASH_VERSINFO[0]}"], capture_output=True, text=True).stdout
         if out.strip().isdigit() and int(out) >= 4:
             return path
