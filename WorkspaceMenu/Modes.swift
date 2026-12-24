@@ -891,6 +891,8 @@ protocol WindowEngine: AnyObject {
     func handFloatedWindows() -> Set<UInt64>
     /// The maximized window that covers other tiled windows, by workspace name.
     func maximizedWindows() async -> [String: MaximizedWindow]
+    /// What `list-workspaces` or `list-windows` prints, without running a layout pass as the command line does.
+    func list(_ arguments: [String]) async -> Data?
     /// The host applied an app rule that floats this open window: it floats by rule from now on.
     func noteRuleFloated(_ id: UInt64)
 }
@@ -899,6 +901,7 @@ extension WindowEngine {
     func handFloatedWindows() -> Set<UInt64> { [] }
     func noteRuleFloated(_ id: UInt64) {}
     func maximizedWindows() async -> [String: MaximizedWindow] { [:] }
+    func list(_ arguments: [String]) async -> Data? { nil }
 }
 
 // MARK: - Controller

@@ -232,14 +232,18 @@ enum AeroSpace {
         return process.terminationStatus == 0 ? (data ?? Data()) : nil
     }
 
+    static let listWorkspaces = [
+        "list-workspaces", "--all", "--json", "--format",
+        "%{monitor-appkit-nsscreen-screens-id} %{workspace} %{workspace-is-visible} "
+            + "%{workspace-is-focused} %{monitor-name}",
+    ]
+    static let listWindows = [
+        "list-windows", "--all", "--json", "--format",
+        "%{workspace} %{app-name} %{app-pid} %{window-id} %{app-bundle-id} %{window-title} %{window-layout}",
+    ]
+
     static func snapshot(_ cli: URL, excluding: Set<UInt64> = []) -> [Workspace]? {
-        let fields =
-            "%{monitor-appkit-nsscreen-screens-id} %{workspace} %{workspace-is-visible} "
-            + "%{workspace-is-focused} %{monitor-name}"
-        let apps = "%{workspace} %{app-name} %{app-pid} %{window-id} %{app-bundle-id} %{window-title} %{window-layout}"
-        guard let workspaces = run(cli, ["list-workspaces", "--all", "--json", "--format", fields]),
-            let windows = run(cli, ["list-windows", "--all", "--json", "--format", apps])
-        else { return nil }
+        guard let workspaces = run(cli, listWorkspaces), let windows = run(cli, listWindows) else { return nil }
         return try? Workspace.parse(workspaces: workspaces, windows: windows, excluding: excluding)
     }
 }
@@ -773,13 +777,26 @@ final class MenuController: NSObject, NSApplicationDelegate {
             let native = self.model.integrated ? await self.nativeSpaces.capture() : []
             let maximized = self.model.integrated ? await self.modes.engine?.maximizedWindows() ?? [:] : [:]
             guard !Task.isCancelled, self.subscription === process else { return }
-            self.readSnapshot(process, cli: cli, native: native, maximized: maximized)
+            let excluded = Set(native.map(\.windowId))
+            guard self.model.integrated, let engine = self.modes.engine else {
+                self.readSnapshot(process, native: native, maximized: maximized) { AeroSpace.snapshot(cli, excluding: excluded) }
+                return
+            }
+            // The embedded engine answers in this process. Its command line would lay every window out again.
+            let workspaces = await engine.list(AeroSpace.listWorkspaces)
+            let windows = await engine.list(AeroSpace.listWindows)
+            guard !Task.isCancelled, self.subscription === process else { return }
+            self.readSnapshot(process, native: native, maximized: maximized) {
+                guard let workspaces, let windows else { return nil }
+                return try? Workspace.parse(workspaces: workspaces, windows: windows, excluding: excluded)
+            }
         }
     }
 
-    private func readSnapshot(_ process: Process, cli: URL, native: [FullscreenSpace], maximized: [String: MaximizedWindow]) {
+    private func readSnapshot(_ process: Process, native: [FullscreenSpace], maximized: [String: MaximizedWindow],
+                              read: @escaping @Sendable () -> [Workspace]?) {
         commands.async { [weak self] in
-            let result = AeroSpace.snapshot(cli, excluding: Set(native.map(\.windowId)))
+            let result = read()
             DispatchQueue.main.async {
                 guard let self, self.subscription === process else { return }
                 self.refreshing = false
