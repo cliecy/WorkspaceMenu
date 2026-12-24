@@ -40,6 +40,7 @@ final class MacWindow: Window {
         let window = MacWindow(windowId, macApp, lastFloatingSize: rect?.size, parent: data.parent, adaptiveWeight: data.adaptiveWeight, index: data.index)
         allWindowsMap[windowId] = window
         recordNewWindowOrigin(windowId, data.origin)
+        SwitchDriver.shared.appears(window.number, at: rect) // WorkspaceMenu
 
         try await debugWindowsIfRecording(window, .cancellable)
         if try await !restoreClosedWindowsCacheIfNeeded(newlyDetectedWindow: window) {
@@ -110,25 +111,14 @@ final class MacWindow: Window {
         macApp.closeAndUnregisterAxWindow(windowId)
     }
 
-    override func getAxSize(_ cm: CancellationMode) async throws -> CGSize? {
-        try await macApp.getAxSize(windowId, cm)
+    /// WorkspaceMenu: where it is as far as commands are concerned, hidden or on its way as it may be (`SwitchDriver`). While the
+    /// mouse moves it, only the app knows.
+    @MainActor override func getAxRect(_ cm: CancellationMode) async throws -> Rect? {
+        if !isLeftMouseButtonDown, let frame = SwitchDriver.shared.frame(of: self) { return frame }
+        return try await macApp.getAxRect(windowId, cm)
     }
 
-    @MainActor override func setAxFrame(_ topLeft: Point?, _ size: CGSize?) {
-        guard !inNativeSpace else { return }
-        let request = size.map { size in
-            let display = nodeMonitorInfo?.rect
-            let tiling = parent as? TilingContainer
-            return SizeRequest(window: windowId, topLeft: topLeft, size: size,
-                               display: display.map { CGRect(x: $0.minX, y: $0.minY, width: $0.width, height: $0.height) },
-                               layout: tiling.map { "\($0.layout) \($0.orientation) \($0.children.count)" })
-        }
-        macApp.setAxFrame(windowId, topLeft, size, request: request, moved: topLeft == nil ? nil : CornerArrivals.shared.willMove(self))
-    }
-
-    override func getAxRect(_ cm: CancellationMode) async throws -> Rect? {
-        try await macApp.getAxRect(windowId, cm)
-    }
+    @MainActor override func getAxSize(_ cm: CancellationMode) async throws -> CGSize? { try await getAxRect(cm)?.size }
 }
 
 extension Window {

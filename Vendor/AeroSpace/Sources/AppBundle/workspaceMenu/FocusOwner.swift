@@ -48,17 +48,7 @@ final class FocusOwner {
         if let newest = requests.newest { perform(requests.send(newest.number, now: now)) }
     }
 
-    /// Runs in the middle of a layout pass: the windows to show have their frames, and nothing is hidden yet.
-    func sendInPass(_ before: @MainActor () -> Void) async {
-        guard let request = requests.newest, request.state == .waiting else { return before() }
-        if request.waitsForFrame, let window = request.target.flatMap({ Window.get(byId: $0.window) }) {
-            await CornerArrivals.shared.waitToFocus(window)
-        }
-        before()
-        send(request.number)
-    }
-
-    /// The pass was cut short. Its focus still goes out.
+    /// The newest request goes out, if it hasn't yet.
     func sendNow() {
         if let request = requests.newest, request.state == .waiting { send(request.number) }
     }

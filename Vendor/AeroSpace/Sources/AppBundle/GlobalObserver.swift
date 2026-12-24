@@ -10,7 +10,7 @@ enum GlobalObserver {
         if app?.bundleIdentifier == lockScreenAppBundleId { return }
         let pid = app?.processIdentifier, name = notification.name
         MainActor.assumeIsolated {
-            if let pid, notification.name == NSWorkspace.didActivateApplicationNotification, TrayMenuModel.shared.isEnabled {
+            if let pid, name == NSWorkspace.didActivateApplicationNotification, TrayMenuModel.shared.isEnabled {
                 FocusOwner.shared.cameToFront(pid: pid)
             }
             RefreshOwner.shared.request(pid.map { .app($0) } ?? .everything, .globalObserver(name.rawValue),
@@ -31,7 +31,11 @@ enum GlobalObserver {
     /// comes after the last of them, and before the menu bar reads its lists again (0.45 s, `MenuController.spaceChanged`).
     fileprivate static func onDisplayChange(_ notification: Notification) {
         let event = RefreshSessionEvent.globalObserver(notification.name.rawValue)
-        MainActor.assumeIsolated { RefreshOwner.shared.request(.displays, event, .afterQuiet(.milliseconds(300))) }
+        let hasWoken = notification.name != NSApplication.didChangeScreenParametersNotification
+        MainActor.assumeIsolated {
+            if hasWoken { SwitchDriver.shared.woke() } else { SwitchDriver.shared.takeDisplays() }
+            RefreshOwner.shared.request(.displays, event, .afterQuiet(.milliseconds(300)))
+        }
     }
 
     private static func onHideApp(_ notification: Notification) {
@@ -90,6 +94,9 @@ enum GlobalObserver {
         unsafe CFNotificationCenterAddObserver(CFNotificationCenterGetDistributedCenter(), nil, { _, _, name, _, _ in
             GlobalObserver.onDisplayChange(Notification(name: .init(name.map { $0.rawValue as String } ?? "")))
         }, "com.apple.screenIsUnlocked" as CFString, nil, .deliverImmediately)
+        unsafe CFNotificationCenterAddObserver(CFNotificationCenterGetDistributedCenter(), nil, { _, _, _, _, _ in
+            MainActor.assumeIsolated { SwitchDriver.shared.locked() }
+        }, "com.apple.screenIsLocked" as CFString, nil, .deliverImmediately)
 
         // WorkspaceMenu: a click wins over an app that comes to the front late, and so does Cmd-Tab
         NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { event in

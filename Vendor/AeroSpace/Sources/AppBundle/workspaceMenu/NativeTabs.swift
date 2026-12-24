@@ -348,6 +348,7 @@ final class NativeTabs {
         new.layoutReason = old.layoutReason
         old.isFullscreen = false
         replaceInState(old.windowId, by: new.windowId, workspace.name)
+        SwitchDriver.shared.tabChanged(from: old.number, to: new.number)
         for window in recency.reversed() where window.nodeWorkspace === workspace { window.markAsMostRecentChild() }
         previous?.normalizeContainers() // The container the new tab left may be empty
         refocus(focused, old.windowId, new)
@@ -359,6 +360,7 @@ final class NativeTabs {
         let focused = globalFocus.windowOrNil
         let previous = new.nodeWorkspace
         replaceInState(old, by: new.windowId, workspace.name, order: snapshot.slotOrder)
+        SwitchDriver.shared.tabChanged(from: UInt32(truncatingIfNeeded: old.rawId), to: new.number)
         if place.fullscreen {
             if new.nodeWorkspace !== workspace { new.bind(to: workspace.macOsNativeFullscreenWindowsContainer, adaptiveWeight: WEIGHT_DOESNT_MATTER, index: INDEX_BIND_LAST) }
         } else if place.floating {

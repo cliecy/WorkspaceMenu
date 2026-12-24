@@ -43,7 +43,8 @@ final class RefreshOwner {
 
     /// For the owner of the switch: whether a window that has just moved did so because the engine asked for it. Then nobody
     /// needs to look after it.
-    var isOurs: @MainActor (Window) -> Bool = { _ in false }
+    var isOurs = realIsOurs
+    static let realIsOurs: @MainActor (Window) -> Bool = { SwitchDriver.shared.isOurs($0) }
 
     /// Without one nothing is read. The engine brings it when it starts, so unit tests never ask the apps of this Mac.
     var source: RefreshSource? { didSet { step() } }
@@ -115,7 +116,7 @@ final class RefreshOwner {
         stop()
         alarm?.task.cancel()
         alarm = nil
-        isOurs = { _ in false }
+        isOurs = Self.realIsOurs
         requests = RefreshRequests()
         doubts = WindowDoubts()
         before = [:]

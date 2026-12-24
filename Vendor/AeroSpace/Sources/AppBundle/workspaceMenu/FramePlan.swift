@@ -631,6 +631,10 @@ struct FramePlan {
     }
 }
 
+enum OptimalHideCorner {
+    case bottomLeftCorner, bottomRightCorner
+}
+
 extension Rect {
     fileprivate init(_ topLeft: Point, _ size: CGSize) {
         self.init(topLeftX: topLeft.x, topLeftY: topLeft.y, width: size.width, height: size.height)
@@ -640,7 +644,7 @@ extension Rect {
 extension MonitorInfo {
     /// What macOS calls this display. Unlike the index of the screen it stays when other displays come and go. In tests
     /// it is the screen's number.
-    @MainActor fileprivate var displayID: CGDirectDisplayID {
+    @MainActor var displayID: CGDirectDisplayID {
         if isUnitTest { return CGDirectDisplayID(monitorAppKitNsScreenScreensId) }
         let screen = NSScreen.screens.getOrNil(atIndex: monitorAppKitNsScreenScreensId - 1)
         return (screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? kCGNullDirectDisplay
