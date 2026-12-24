@@ -104,6 +104,12 @@ class Release(unittest.TestCase):
             a, b = prepare_release.section(text, head)
             text = text[:a] + "\n" + text[b:]
         path.write_text(text, encoding="utf-8")
+        # Until 3.0.0 is out, `next` has a 2.x version with the minimum of 3.0. That state cannot be released
+        # (tests/test_release_lines.py); these tests are about a line that can.
+        plist = self.root / prepare_release.PLIST
+        text = plist.read_text(encoding="utf-8")
+        if prepare_release.plist_value(text, "CFBundleShortVersionString").startswith("2."):
+            plist.write_text(prepare_release.set_plist_value(text, "LSMinimumSystemVersion", "14.0"), encoding="utf-8")
         self.version = prepare_release.plist_value(
             (project / prepare_release.PLIST).read_text(encoding="utf-8"), "CFBundleShortVersionString")
 
@@ -137,7 +143,8 @@ class Release(unittest.TestCase):
             (self.assertNotIn if rel.startswith("README") else self.assertIn)(new, text, rel)
             self.assertNotIn(self.version, text, rel)
         notes = prepare_release.notes(self.root, new)
-        self.assertIn(f"WorkspaceMenu-{new}-macOS-universal.zip.sha256", notes)
+        self.assertIn(f"{prepare_release.package(new, prepare_release.plist_value(plist, 'LSMinimumSystemVersion'))[1]}.sha256",
+                      notes)
         self.assertIn("not notarized", notes)
         self.assertIn("未经 Apple 公证", notes)
 

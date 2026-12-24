@@ -33,7 +33,8 @@ else
 fi
 identity=$found
 [[ $identity =~ ^[A-F0-9]{40}$ ]] || { echo "Expected one $name identity in $keychain, found $(grep -c . <<<"$identity")" >&2; exit 1; }
-version=$(plutil -extract CFBundleShortVersionString raw WorkspaceMenu/Info.plist)
+source_version=$(plutil -extract CFBundleShortVersionString raw WorkspaceMenu/Info.plist)
+version=${WORKSPACEMENU_VERSION:-$source_version}  # set for a test version, see scripts/build.sh
 minimum=$(plutil -extract LSMinimumSystemVersion raw WorkspaceMenu/Info.plist)
 zip="WorkspaceMenu-$version-macOS$minimum-arm64.zip"
 out="$PWD/build/$1-$version"
@@ -48,7 +49,8 @@ contents="$app/Contents"
 license="$contents/Resources/AeroSpace/legal/LICENSE.txt"
 [[ $(find "$app" -type l) == "$license" && $(readlink "$license") == ../LICENSE.txt ]] || { echo "Unexpected bundle links" >&2; exit 1; }
 codesign --verify --deep --strict --all-architectures "$app"
-cmp "$contents/Info.plist" ../../../WorkspaceMenu/Info.plist
+sed "s|<string>$source_version</string>|<string>$version</string>|" ../../../WorkspaceMenu/Info.plist \
+    | cmp - "$contents/Info.plist"
 sign() {
     codesign --force --keychain "$keychain" --sign "$identity" --timestamp=none "$1"
     codesign --verify --strict --all-architectures -R="certificate leaf = H\"$identity\"" "$1"

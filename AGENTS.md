@@ -35,7 +35,7 @@ make test                      # scripts/test.sh
 5. Python tests. `python3 -B -m unittest discover -s tests` covers the cheatsheet, examples and position script.
 6. Karabiner lint of `examples/karabiner/workspace.json`, if `karabiner_cli` is installed.
 
-Every PR needs both `bash scripts/build.sh native` and `make test` to pass locally. Changes under `Vendor/AeroSpace` especially need both, because the host tests don't compile the engine. CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs `make test` and `make package` on macOS for every push to `main`, every `v*` tag and every pull request, once per change (branch pushes alone do not run it, and a new push to a pull request cancels its older run). A pull request that only changes docs, Markdown, `.github/` (except `ci.yml`) or the review and release scripts runs the Python tests on Linux instead; its `test-and-package` check still reports.
+Every PR needs both `bash scripts/build.sh native` and `make test` to pass locally. Changes under `Vendor/AeroSpace` especially need both, because the host tests don't compile the engine. CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs `make test` and `make package` on macOS for every push to `main`, every `v*` tag and every pull request, once per change (branch pushes alone do not run it, and a new push to a pull request cancels its older run). On the 3.0 line it also runs for pushes to `next`, runs the tests on macOS 15 as well, and checks there that the packaged app starts. A pull request that only changes docs, Markdown, `.github/` (except `ci.yml`) or the review and release scripts runs the Python tests on Linux instead; its `test-and-package` check still reports.
 
 ## Upstream sync (nikitabobko/AeroSpace)
 
@@ -115,12 +115,32 @@ Release a small version as soon as merged changes are worth one, such as an upst
 Releases are "bump" style: merging the release PR publishes the release.
 
 1. Open a release PR from `claude/release-X.Y.Z`: `python3 scripts/prepare_release.py prepare --bump patch` (or `minor` or `major`) bumps the version, moves both `Unreleased` sections under the new version and updates the version shown in the docs. Merge it once CI and Merge checks are green. The maintainers' scheduled Claude Code task (see "Scheduled maintainer" below) does this step.
-2. When CI passes on `main` for the release commit (the last commit that changed `Info.plist`) and its version has no tag, the [Release workflow](.github/workflows/release.yml) runs on a macOS runner in the `release` environment. It downloads that CI run's `WorkspaceMenu-universal` artifact, imports the WorkspaceMenu Release Signing identity into a temporary keychain, runs `scripts/sign-package.sh release` (checks the CI checksum, signs with the pinned identity, packages a fresh ZIP and checksum), deletes the keychain, tags the release commit `vX.Y.Z`, creates the release as a draft with the signed ZIP, checksum and notes from `scripts/prepare_release.py notes`, downloads the files again and compares, publishes it, and opens the `Casks/workspacemenu.rb` PR in cliecy/homebrew-tap when `TAP_TOKEN` is set. PRs merged after the release PR wait for the next release. Because every passing CI run on `main` checks for an untagged release commit, a release that failed is retried by the next push to `main`, or at once with Actions → Release → Run workflow. Never publish the raw CI ZIP.
+2. When CI passes on `main` for the release commit (the last commit that changed `Info.plist`) and its version has no tag, the [Release workflow](.github/workflows/release.yml) runs on a macOS runner in the `release` environment. It downloads that CI run's artifact, imports the WorkspaceMenu Release Signing identity into a temporary keychain, runs `scripts/sign-package.sh release` (checks the CI checksum, signs with the pinned identity, packages a fresh ZIP and checksum), deletes the keychain, tags the release commit `vX.Y.Z`, creates the release as a draft with the signed ZIP, checksum and notes from `scripts/prepare_release.py notes`, downloads the files again and compares, publishes it, and opens the `Casks/workspacemenu.rb` PR in cliecy/homebrew-tap when `TAP_TOKEN` is set. It does the same for `release/2.x`; "Two lines" below says what differs for 3.x. PRs merged after the release PR wait for the next release. Because every passing CI run on `main` checks for an untagged release commit, a release that failed is retried by the next push to `main`, or at once with Actions → Release → Run workflow. Never publish the raw CI ZIP.
 3. If the workflow cannot run (for example the signing secrets are missing), a maintainer with the signing identity runs `bash scripts/release.sh vX.Y.Z` on their Mac instead. It tags the release commit, drafts the release, waits for the tag's CI, signs, uploads, asks before publishing and opens the tap PR. Use `bash scripts/sign-package.sh local` only for the owner's separate local copy.
 
 The `release` environment holds `RELEASE_P12_BASE64`, `RELEASE_P12_PASSWORD` and the optional `TAP_TOKEN`, and only `main` may use it. Both maintainers hold the signing identity. If the key is missing, restore the original identity; never sign a release with another one. Changes that users notice in a release (defaults, removed settings, macOS caveats) belong in the CHANGELOG lines, because the published notes come from them.
 
-The built-in update checker (`WorkspaceMenu/UpdateChecker.swift`) compares stable version tags and expects exactly this ZIP name in the release. Don't rename the assets.
+The built-in update checker (`WorkspaceMenu/UpdateChecker.swift`) reads from the ZIP's name what a release needs, and offers nothing with another name. `package()` in `scripts/release_plan.py` is the one place that knows the names. Don't rename the assets.
+
+### Two lines
+
+Version 2 needs macOS 14 on either chip, version 3 needs macOS 15.4 and Apple silicon. `scripts/release_plan.py` holds the rules below and `tests/test_release_lines.py` checks them.
+
+| | Version 2 | Version 3 | Test version |
+|---|---|---|---|
+| Branch | `main`, later `release/2.x` | `next`, later `main` | `next` |
+| ZIP | `WorkspaceMenu-2.1.2-macOS-universal.zip` | `WorkspaceMenu-3.0.0-macOS15.4-arm64.zip` | `WorkspaceMenu-3.0.0-beta.1-macOS15.4-arm64.zip` |
+| Published by | the Release workflow | the Release workflow | a maintainer, on their Mac |
+| Marks | normal | pre-release until the owner promotes one, normal after that | always pre-release |
+| Homebrew PR | yes | from the promotion on | never |
+
+- **A version never goes out with the other line's build.** The release tools refuse 2.x built for macOS 15.4 and 3.x built for macOS 14.
+- **Test versions.** `bash scripts/release.sh v3.0.0-beta.1` tags the tip of `next`, waits for that tag's CI, signs and publishes. The number exists only in the tag: `Info.plist` on `next` keeps a released version, because the commit that changes it is what the Release workflow publishes. The notes come from `CHANGELOG-3.0.md`. Put `--dry-run` first to see the plan without changing anything.
+- **Merging `next` into `main` publishes nothing.** Merge with a merge commit when no 2.x release is waiting to be published. Do these before the merge: cut `release/2.x` from `main`, and add `release/2.x` to `push: branches:` in its `ci.yml`; without that line its releases wait forever.
+- **3.0.0** is a normal release PR with `prepare --bump major`, which the owner decides. It also moves `CHANGELOG-3.0.md` into `CHANGELOG.md`. No other version can follow the merge.
+- **Promoting.** 3.0.0 comes out as a pre-release, which nobody is offered. `bash scripts/release.sh --promote v3.0.0` is the one switch: from then on updated copies of 2.x offer it on Macs that can run it, and it opens the Homebrew PR. Later 3.x releases are normal ones. The owner decides when.
+- **Latest never moves between the lines by itself.** Copies up to 2.1.0 offer whatever is Latest, on every Mac. So Latest stays on 2.x and each 2.x release takes it over. If the owner moves it to 3.x (`gh release edit v3.0.0 --latest`), 3.x releases take it over from there and 2.x releases no longer do.
+- **2.x after 3.0.** Fix on `main` first, copy the fix to `release/2.x`, and open the release PR into `release/2.x`. Its files, notes and Homebrew entries are what they were.
 
 ### Release notes
 

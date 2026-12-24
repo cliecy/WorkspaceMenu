@@ -1,22 +1,26 @@
 name: Release
 
-# Publishes a release when the "Release X.Y.Z" commit lands on main ("bump" style):
-# when CI passes on main for the last commit that changed Info.plist and its version has no tag yet,
-# this signs CI's universal ZIP with the release identity, tags that commit, publishes the GitHub
-# release with notes from CHANGELOG and opens the Homebrew tap PR.
+# Publishes a release when the "Release X.Y.Z" commit lands on main or release/2.x ("bump" style):
+# when CI passes there for the last commit that changed Info.plist and its version has no tag yet,
+# this signs CI's ZIP with the release identity, tags that commit, publishes the GitHub release with
+# notes from CHANGELOG and opens the Homebrew tap PR. scripts/release_plan.py decides all of it and has
+# the rules: version 3 stays a pre-release without a tap PR until the owner promotes one, and the
+# Latest mark never moves between version 2 and version 3 by itself.
+# Test versions (3.0.0-beta.N) never come through here: a maintainer publishes them with scripts/release.sh.
 #
-# Secrets live in the `release` environment, which only main can use:
+# Secrets live in the `release` environment, which only main can use (this workflow always runs from main,
+# also for a commit on release/2.x):
 #   RELEASE_P12_BASE64   the WorkspaceMenu Release Signing identity (.p12), base64-encoded
 #   RELEASE_P12_PASSWORD its export password
 #   TAP_TOKEN            optional: fine-grained token for cliecy/homebrew-tap (contents and pull requests)
-# Every passing CI run on main also publishes an earlier release commit that has no tag yet.
+# Every passing CI run on either branch also publishes an earlier release commit that has no tag yet.
 # Run it by hand (Actions → Release → Run workflow) to retry without waiting for the next push.
 
 on:
   workflow_run:
     workflows: [CI]
     types: [completed]
-    branches: [main]
+    branches: [main, 'release/2.x']
   workflow_dispatch:
 
 permissions: {}
@@ -40,11 +44,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
     outputs:
-      release: ${{ steps.find.outputs.release }}
-      sha: ${{ steps.find.outputs.sha }}
-      version: ${{ steps.find.outputs.version }}
-      tag: ${{ steps.find.outputs.tag }}
-      run: ${{ steps.find.outputs.run }}
+      releases: ${{ steps.find.outputs.releases }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -52,46 +52,22 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Find the release commit
+      - name: Find the release commits
         id: find
-        run: |
-          set -euo pipefail
-          # The last commit that changed Info.plist. Any passing CI run on main checks it, so a release
-          # that failed before (or was merged while this workflow was broken) goes out with the next one.
-          sha=$(git log -1 --format=%H origin/main -- WorkspaceMenu/Info.plist)
-          git checkout --quiet "$sha"
-          version=$(python3 -B scripts/prepare_release.py version)
-          tag="v$version"
-          if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
-            echo "$tag already exists. Nothing to release."
-            exit 0
-          fi
-          python3 -B scripts/prepare_release.py notes "$version" >/dev/null
-          # This workflow runs on the latest main, so CI for an earlier commit can finish while the release
-          # commit's own CI is still running. Then wait for that run, which triggers this workflow again.
-          latest=$(gh run list -R "$REPO" --workflow ci.yml --commit "$sha" --event push --limit 1 \
-                     --json databaseId,status,conclusion --jq '.[0] // empty | "\(.databaseId) \(.status) \(.conclusion)"')
-          read -r run status conclusion <<<"$latest"
-          if [ -z "$latest" ] && [ "${{ github.event_name }}" = workflow_dispatch ]; then
-            echo "::error::No CI run for the release commit $sha"; exit 1
-          fi
-          if [ -z "$latest" ] || [ "$status" != completed ]; then
-            echo "::notice::CI for the release commit $sha has not finished; its completion releases $tag."
-            exit 0
-          fi
-          [ "$conclusion" = success ] || { echo "::error::CI for the release commit $sha concluded $conclusion"; exit 1; }
-          {
-            echo "release=true"
-            echo "sha=$sha"
-            echo "version=$version"
-            echo "tag=$tag"
-            echo "run=$run"
-          } >> "$GITHUB_OUTPUT"
-          echo "Releasing $tag from $sha (CI run $run)"
+        env:
+          BY_HAND: ${{ github.event_name == 'workflow_dispatch' && 'yes' || '' }}
+        # Any passing CI run checks both branches, so a release that failed before (or was merged while
+        # this workflow was broken) goes out with the next one.
+        run: python3 -B scripts/release_plan.py --repo "$REPO" find ${BY_HAND:+--by-hand} >> "$GITHUB_OUTPUT"
 
   release:
     needs: check
-    if: needs.check.outputs.release == 'true'
+    if: needs.check.outputs.releases != '' && needs.check.outputs.releases != '[]'
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        release: ${{ fromJSON(needs.check.outputs.releases) }}
     runs-on: macos-26
     timeout-minutes: 30
     environment: release
@@ -101,6 +77,13 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
+      SHA: ${{ matrix.release.sha }}
+      VERSION: ${{ matrix.release.version }}
+      TAG: ${{ matrix.release.tag }}
+      RUN: ${{ matrix.release.run }}
+      BRANCH: ${{ matrix.release.branch }}
+      ARTIFACT: ${{ matrix.release.artifact }}
+      ZIP: ${{ matrix.release.zip }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -108,20 +91,18 @@ jobs:
           fetch-depth: 0
 
       - name: Check out the release commit
-        env:
-          SHA: ${{ needs.check.outputs.sha }}
-          VERSION: ${{ needs.check.outputs.version }}
         run: |
           set -euo pipefail
+          # A commit on release/2.x does not have these two.
+          mkdir "$RUNNER_TEMP/tools"
+          cp scripts/release_plan.py scripts/cask.py "$RUNNER_TEMP/tools/"
           git checkout --quiet "$SHA"
-          # Sign with the scripts from main: fixes to signing then apply to releases already merged.
-          git checkout --quiet origin/main -- scripts/sign-package.sh scripts/package.sh
+          # Sign with the scripts from the branch's tip: fixes to signing then apply to releases already merged.
+          git checkout --quiet "origin/$BRANCH" -- scripts/sign-package.sh scripts/package.sh
           python3 -B scripts/prepare_release.py notes "$VERSION" > "$RUNNER_TEMP/notes.md"
 
       - name: Download the CI build
-        env:
-          RUN: ${{ needs.check.outputs.run }}
-        run: gh run download "$RUN" -R "$REPO" -n WorkspaceMenu-universal -D build/ci
+        run: gh run download "$RUN" -R "$REPO" -n "$ARTIFACT" -D build/ci
 
       - name: Import the signing identity into a temporary keychain
         env:
@@ -161,14 +142,13 @@ jobs:
         run: security delete-keychain "$SIGNING_KEYCHAIN" || true
 
       - name: Tag, upload and publish
-        env:
-          SHA: ${{ needs.check.outputs.sha }}
-          VERSION: ${{ needs.check.outputs.version }}
-          TAG: ${{ needs.check.outputs.tag }}
+        id: publish
         run: |
           set -euo pipefail
-          zip="WorkspaceMenu-$VERSION-macOS-universal.zip"
+          zip="$ZIP"
           out="build/release-$VERSION"
+          how=$(python3 -B "$RUNNER_TEMP/tools/release_plan.py" --repo "$REPO" marks "$TAG")
+          read -r -a flags <<<"$(sed -n 's/^flags=//p' <<<"$how")"
           (cd "$out" && shasum -a 256 -c "$zip.sha256")
           git tag "$TAG" "$SHA"
           git push origin "refs/tags/$TAG"
@@ -179,27 +159,27 @@ jobs:
           gh release download "$TAG" -R "$REPO" -p "$zip" -p "$zip.sha256" -D "$check"
           cmp "$check/$zip" "$out/$zip"
           cmp "$check/$zip.sha256" "$out/$zip.sha256"
-          gh release edit "$TAG" -R "$REPO" --draft=false --latest
-          echo "Published https://github.com/$REPO/releases/tag/$TAG"
+          gh release edit "$TAG" -R "$REPO" --draft=false "${flags[@]}"
+          sed -n '/^homebrew=/p' <<<"$how" >> "$GITHUB_OUTPUT"
+          echo "Published https://github.com/$REPO/releases/tag/$TAG (${flags[*]})"
 
       - name: Open the Homebrew tap PR
+        if: steps.publish.outputs.homebrew == 'yes'
         env:
           TAP_TOKEN: ${{ secrets.TAP_TOKEN }}
-          VERSION: ${{ needs.check.outputs.version }}
-          TAG: ${{ needs.check.outputs.tag }}
         run: |
           set -euo pipefail
           if [ -z "$TAP_TOKEN" ]; then
             echo "::notice::TAP_TOKEN is not set. Update Casks/workspacemenu.rb in cliecy/homebrew-tap by hand."
             exit 0
           fi
-          sha256=$(awk '{print $1}' "build/release-$VERSION/WorkspaceMenu-$VERSION-macOS-universal.zip.sha256")
+          sha256=$(awk '{print $1}' "build/release-$VERSION/$ZIP.sha256")
           tap="$RUNNER_TEMP/tap"
           git clone --quiet "https://x-access-token:$TAP_TOKEN@github.com/cliecy/homebrew-tap.git" "$tap"
           cd "$tap"
           branch="workspacemenu-$VERSION"
           git switch -c "$branch"
-          sed -i '' -E "s/^  version \"[^\"]+\"/  version \"$VERSION\"/; s/^  sha256 \"[0-9a-f]+\"/  sha256 \"$sha256\"/" Casks/workspacemenu.rb
+          python3 -B "$RUNNER_TEMP/tools/cask.py" Casks/workspacemenu.rb "$VERSION" "$sha256" "$ZIP"
           grep -q "version \"$VERSION\"" Casks/workspacemenu.rb
           grep -q "sha256 \"$sha256\"" Casks/workspacemenu.rb
           git -c user.name="WorkspaceMenu release" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
