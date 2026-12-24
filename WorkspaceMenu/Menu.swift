@@ -713,8 +713,9 @@ final class MenuController: NSObject, NSApplicationDelegate {
             if permissionWait.missing(wasManaging: wasManaging) { feedback.post(L.permissionLost, kind: .error) }
             announceConnection = true
             disconnect()
-            clearWorkspaces()
+            // The reason first: with it the mouse tap ends too, even while macOS itself still says yes.
             set(.offline, problem: .accessibility)
+            clearWorkspaces()
             let check = DispatchWorkItem { [weak self] in self?.connect() }
             retry = check
             model.retryAt = Date().addingTimeInterval(2)
