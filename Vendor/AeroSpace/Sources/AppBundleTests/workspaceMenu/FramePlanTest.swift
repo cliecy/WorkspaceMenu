@@ -426,6 +426,100 @@ struct FramePlanTest {
         try await bench.finish()
     }
 
+    /// "w on 1 1919,1079" for every hidden window.
+    private func waiting(_ plan: FramePlan) -> [String] { plan.hidden.map { "\($0.window) on \($0.display) \(benchText($0.topLeft, nil))" } }
+
+    /// A window of 600 x 400 on a hidden workspace of each display, "w1" on the first and so on.
+    private func hideOneOnEach(_ displays: [BenchDisplay]) async throws -> (PassBench, FramePlan.Knowledge) {
+        let bench = try await PassBench(displays)
+        FramePlan.prepareDisplays()
+        var known: FramePlan.Knowledge = [:]
+        for (index, display) in displays.enumerated() {
+            let workspace = Workspace.get(byName: "hidden\(index + 1)")
+            #expect(display.bindWorkspace(workspace))
+            let window = bench.window("w\(index + 1)", on: workspace.name, floating: true)
+            known[window.windowId] = .init(sight: .stays, seen: Self.rect(display.rect.minX + 100, display.rect.minY + 100, 600, 400))
+        }
+        return (bench, known)
+    }
+
+    private static let upper = BenchDisplay(2, "Upper", x: 160, y: -900, 1600, 900)
+
+    /// The lower one covers both bottom corners of the upper one, and would show its hidden windows whole.
+    @Test func twoDisplaysAboveEachOther() async throws {
+        let (bench, known) = try await hideOneOnEach([.wide, Self.upper])
+        #expect(waiting(FramePlan.make(known)) == ["w1 on 1 1919,1079", "w2 on 1 1919,1079"])
+        // A tile keeps the size of its slot on its own display
+        bench.window("tiled", on: "hidden2")
+        let tiled = FramePlan.make(known).hidden.first { "\($0.window)" == "tiled" }
+        #expect(tiled?.display == 1 && tiled?.size == CGSize(width: 1600, height: 874))
+        try await bench.finish()
+    }
+
+    /// One above the main display and one on its right, so windows wait in the left corner, by their width.
+    @Test func threeDisplaysInAnL() async throws {
+        let (bench, known) = try await hideOneOnEach([.wide, Self.upper, BenchDisplay(3, "Right", x: 1920, y: 0, 1920, 1080)])
+        #expect(waiting(FramePlan.make(known)) == ["w1 on 1 -599,1079", "w2 on 1 -599,1079", "w3 on 3 3839,1079"])
+        var wider = known
+        wider[bench.windows[1].windowId]?.ask = .init(size: CGSize(width: 900, height: 400))
+        #expect(waiting(FramePlan.make(wider))[1] == "w2 on 1 -899,1079")
+        try await bench.finish()
+    }
+
+    @Test func aWideDisplayBelowTwoNarrowOnes() async throws {
+        func narrow(_ id: Int, _ x: CGFloat) -> BenchDisplay { BenchDisplay(id, "Narrow \(id)", x: x, y: -1000, 1700, 1000) }
+        // The lower one is wider than both together
+        let (bench, known) = try await hideOneOnEach([BenchDisplay(1, "Low", 3840, 1440), narrow(2, 220), narrow(3, 1920)])
+        #expect(waiting(FramePlan.make(known)) == ["w1 on 1 3839,1439", "w2 on 1 3839,1439", "w3 on 1 3839,1439"])
+        try await bench.finish()
+        // As wide as both together: each has its outer corner, with one point in sight
+        let (other, there) = try await hideOneOnEach([BenchDisplay(1, "Low", 3400, 1440), narrow(2, 0), narrow(3, 1700)])
+        #expect(waiting(FramePlan.make(there)) == ["w1 on 1 3399,1439", "w2 on 2 -599,-1", "w3 on 3 3399,-1"])
+        try await other.finish()
+    }
+
+    /// The windows of the upper display that wait on the lower one get a corner of their own display, and come home.
+    @Test func theLowerDisplayIsUnpluggedWhileWindowsWaitThere() async throws {
+        for lowerIsMain in [true, false] {
+            let displays = lowerIsMain ? [.wide, Self.upper]
+                : [BenchDisplay(1, "Lower", x: -160, y: 900, 1920, 1080), BenchDisplay(2, "Upper", x: 0, y: 0, 1600, 900)]
+            var (bench, known) = try await hideOneOnEach(displays)
+            let window = bench.windows[1], id = window.windowId, home = FramePlan.Home(known[id]!.seen!, on: displays[1].rect)
+            let before = FramePlan.make(known).hidden.first { $0.window === window }
+            #expect(before?.display == 1)
+            let corner = before?.topLeft ?? .zero
+            // macOS leaves it there, or brings it to the display that is left
+            for seen in [Self.rect(corner.x, corner.y, 600, 400), Self.rect(500, 300, 600, 400)] {
+                known[id] = .init(sight: .returns, seen: seen, home: home)
+                bench.setDisplays([BenchDisplay(2, "Upper", 1600, 900)])
+                if !lowerIsMain { // It has not moved, so it counts before the tree has heard of the change
+                    #expect(waiting(FramePlan.make(known)).contains("w2 on 2 1599,899"))
+                }
+                FramePlan.prepareDisplays()
+                #expect(waiting(FramePlan.make(known)).contains("w2 on 2 1599,899"))
+                let paused = shown(FramePlan.make(known, paused: true))
+                #expect(paused.contains("w2 from home 100,100"))
+            }
+            try await bench.finish()
+        }
+    }
+
+    /// Displays all around: nowhere is free, so it is as it always was.
+    @Test func withoutAnyFreeCornerWindowsWaitInTheirOwn() async throws {
+        let bench = try await PassBench([BenchDisplay(1, "Upper", 1000, 1000), BenchDisplay(2, "Lower", x: -4000, y: 1000, 9000, 1000)])
+        let free = bench.window("huge", on: "2", floating: true)
+        // Taller and wider than everything: from the lower corners it reaches no display, from the upper ones it does
+        let known: FramePlan.Knowledge = [free.windowId: .init(sight: .stays, seen: Self.rect(0, 100, 600, 400))]
+        #expect(waiting(FramePlan.make(known)) == ["huge on 2 4999,1999"])
+        // Two displays that cover each other's corners from the sides and below
+        bench.setDisplays([BenchDisplay(1, "Upper", 1000, 1000), BenchDisplay(2, "Lower", x: -4000, y: 1000, 9000, 1000),
+                           BenchDisplay(3, "Lowest left", x: -9000, y: 2000, 6000, 500), BenchDisplay(4, "Lowest right", x: 4000, y: 2000, 6000, 500),
+                           BenchDisplay(5, "Bottom", x: -12000, y: 2500, 24000, 100)])
+        FramePlan.prepareDisplays()
+        #expect(waiting(FramePlan.make(known)) == ["huge on 5 11999,2599"])
+        try await bench.finish()
+    }
+
     /// One on the left, and one that touches the main display only at its bottom right corner.
     fileprivate static let displayBehindTheCorner: [BenchDisplay] = [
         .wide, BenchDisplay(2, "Left", x: -1512, y: 98, 1512, 982), BenchDisplay(3, "Diagonal", x: 1920, y: 1080, 1600, 900),
@@ -467,6 +561,42 @@ struct FramePlanTest {
             }
             try await bench.finish()
         }
+    }
+
+    /// Sizes from a larger display. Spreading the difference evenly, as today, gives the small window less than nothing.
+    @Test func noTileGetsLessThanNothing() async throws {
+        for (stored, wanted) in [([1700, 200], [966.3, 113.7]), ([5000, 100], [980, 100]), ([700, 460], [660, 420]),
+                                 ([3000, 40, 30, 1000], [660, 100, 100, 220]), ([-50, 1000], [100, 980])] as [([CGFloat], [CGFloat])] {
+            for orientation in [Orientation.h, .v] {
+                // 1080 points for the tiles on both axes: one point less than the display for a column
+                let bench = try await PassBench([BenchDisplay(1, "Square", 1080, 1081, menuBar: 0)])
+                for i in stored.indices { bench.window("w\(i)", on: "1") }
+                let root = Workspace.get(byName: "1").rootTilingContainer
+                root.changeOrientation(orientation)
+                for (window, weight) in zip(root.children, stored) { window.setWeight(orientation, weight) }
+                let plan = FramePlan.make([:])
+                func lengths(_ plan: FramePlan) -> [CGFloat] { plan.displays[0].windows.map { (orientation == .h ? $0.size!.width : $0.size!.height) } }
+                #expect(zip(lengths(plan), wanted).allSatisfy { abs($0 - $1) < 0.1 }, "\(stored) \(orientation): \(lengths(plan))")
+                #expect(abs(lengths(plan).reduce(0, +) - 1080) < 0.01)
+                #expect(plan.store())
+                #expect(root.children.map { $0.getWeight(orientation) } == plan.rows[0].weights)
+                let next = FramePlan.make([:])
+                #expect(frameDifferences(next, plan) == [] && next.rows[0].weights == plan.rows[0].weights)
+                try await bench.finish()
+            }
+        }
+    }
+
+    /// Too many windows for the smallest size: they are all the same, and there is something of each.
+    @Test func twentyWindowsInASmallRow() async throws {
+        let bench = try await PassBench([BenchDisplay(1, "Small", 1000, 800)])
+        for i in 0 ..< 20 { bench.window("w\(i)", on: "1") }
+        let root = Workspace.get(byName: "1").rootTilingContainer
+        for (i, window) in root.children.enumerated() { window.setWeight(root.orientation, i == 0 ? 900 : 5) }
+        let plan = FramePlan.make([:])
+        #expect(plan.displays[0].windows.allSatisfy { abs($0.size!.width - 50) < 0.01 } && plan.store())
+        #expect(frameDifferences(FramePlan.make([:]), plan) == [])
+        try await bench.finish()
     }
 
     @Test func anOldPlanIsNotStored() async throws {
@@ -631,6 +761,7 @@ extension FramePlanTest {
     /// is where it was sent, and keeps its home. The next plan asks for the same frames, and once everything is shown every
     /// free window that was hidden is home.
     private func lostOnTheWay(after plan: FramePlan, _ known: FramePlan.Knowledge, _ bench: PassBench, paused: Bool) -> [String] {
+        let sizes = known.mapValues { $0.seen?.size }
         var known = known, homes: [(window: Window, home: FramePlan.Home)] = [], found: [String] = []
         for shown in plan.displays.flatMap(\.windows) {
             let id = shown.window.windowId, size = shown.size ?? known[id]?.seen?.size
@@ -664,6 +795,8 @@ extension FramePlanTest {
         }
         if next.hidden.map(\.window) != plan.hidden.map(\.window) { found.append("other windows are hidden") }
         for (new, old) in zip(next.hidden, plan.hidden) where !isNear(new.topLeft, old.topLeft) {
+            // Smaller than before it may fit in a better corner
+            if let was = sizes[old.window.windowId] ?? nil, let size = new.size, size.width < was.width || size.height < was.height { continue }
             // In the left corner a window that was wider than its slot comes closer once it has the new size
             if new.topLeft.y != old.topLeft.y || new.topLeft.x < old.topLeft.x || new.size == nil { found.append("\(new.window) waits elsewhere: \(old.topLeft), \(new.topLeft)") }
         }
@@ -717,6 +850,10 @@ extension FramePlanTest {
             window.nodeWorkspace?.nodeMonitorInfo.flatMap { monitor in bench.displays.first { $0.rect.topLeftCorner == monitor.rect.topLeftCorner } }
         }
 
+        for row in plan.rows { // Nobody gets less than the smallest size, or than an even share of a room too small for that
+            let smallest = min(100, row.weights.reduce(0, +) / CGFloat(row.weights.count) / 2)
+            if row.weights.min()! < smallest - 0.01 { found.append("a row has a window too small: \(row.weights)") }
+        }
         for (planned, display) in zip(plan.displays, bench.displays) {
             for window in planned.windows.map(\.window) + planned.stays.map(\.window) where ownDisplay(window)?.monitorAppKitNsScreenScreensId != display.monitorAppKitNsScreenScreensId {
                 found.append("\(window) is planned for display \(planned.id)")
@@ -752,17 +889,36 @@ extension FramePlanTest {
         }
 
         for hidden in plan.hidden {
-            guard let own = ownDisplay(hidden.window), own.monitorAppKitNsScreenScreensId == Int(hidden.display) else { found.append("\(hidden.window) hides on display \(hidden.display)"); continue }
+            guard let own = ownDisplay(hidden.window), let there = bench.displays.first(where: { $0.monitorAppKitNsScreenScreensId == Int(hidden.display) }) else {
+                found.append("\(hidden.window) hides on display \(hidden.display)"); continue
+            }
             // With the size it has, and with the one it will have
             for size in [known[hidden.window.windowId]?.seen?.size, hidden.size].compactMap({ $0 }) {
-                func isSeen(at x: CGFloat, _ y: CGFloat) -> Bool {
-                    bench.displays.contains { showing(Rect(topLeftX: x, topLeftY: y, width: size.width, height: size.height), on: $0) > 2 }
+                func isSeen(at topLeft: Point) -> Bool {
+                    bench.displays.contains { showing(Rect(topLeftX: topLeft.x, topLeftY: topLeft.y, width: size.width, height: size.height), on: $0) > 2 }
                 }
-                if !isSeen(at: hidden.topLeft.x, hidden.topLeft.y) { continue }
-                // A display below that covers both corners shows the window, today as well: there is no better corner
-                let area = own.visibleRect
-                if isSeen(at: area.maxX - 1, area.maxY - 1), isSeen(at: area.minX + 1 - size.width, area.maxY - 1) { continue }
-                found.append("\(hidden.window) hides in sight at \(hidden.topLeft) with \(size), and the other corner is free")
+                func corners(_ display: BenchDisplay) -> [Point] {
+                    let area = display.visibleRect
+                    return [Point(x: area.maxX - 1, y: area.maxY - 1), Point(x: area.minX + 1 - size.width, y: area.maxY - 1)]
+                }
+                if isSeen(at: hidden.topLeft), let free = bench.displays.flatMap(corners).first(where: { !isSeen(at: $0) }) {
+                    // The larger of two sizes counts, so a corner may be free for one of them only
+                    let largest = CGSize(width: max(size.width, known[hidden.window.windowId]?.seen?.width ?? 0, known[hidden.window.windowId]?.ask?.size?.width ?? 0, hidden.size?.width ?? 0),
+                                         height: max(size.height, known[hidden.window.windowId]?.seen?.height ?? 0, known[hidden.window.windowId]?.ask?.size?.height ?? 0, hidden.size?.height ?? 0))
+                    if largest == size { found.append("\(hidden.window) hides in sight at \(hidden.topLeft) with \(size), and \(free) is free") }
+                }
+            }
+            let area = there.visibleRect
+            if abs(hidden.topLeft.y - area.maxY) > 1 || hidden.topLeft.x > area.minX + 1 && abs(hidden.topLeft.x - area.maxX) > 1 { found.append("\(hidden.window) is in no corner of \(there.name)") }
+            // On another display only if both corners of its own show it
+            if there.monitorAppKitNsScreenScreensId != own.monitorAppKitNsScreenScreensId {
+                let it = known[hidden.window.windowId], sizes = [it?.seen?.size, it?.ask?.size, hidden.size].compactMap { $0 }
+                if let width = sizes.map(\.width).max(), let height = sizes.map(\.height).max() {
+                    let free = [own.visibleRect.maxX - 1, own.visibleRect.minX + 1 - width].contains { x in
+                        bench.displays.allSatisfy { showing(Rect(topLeftX: x, topLeftY: own.visibleRect.maxY - 1, width: width, height: height), on: $0) <= 1 }
+                    }
+                    if free { found.append("\(hidden.window) waits on \(there.name), and a corner of \(own.name) is free") }
+                }
             }
         }
         return found
@@ -782,13 +938,14 @@ private final class OtherApp: AbstractApp {
 
 /// The sizes and rects in the tree, rounded, by place in the tree. With a plan: as they will be once it is stored.
 @MainActor
-private func layoutState(storing plan: FramePlan? = nil) -> [String] {
+private func layoutState(storing plan: FramePlan? = nil, without other: Set<ObjectIdentifier> = []) -> [String] {
     let weights = Dictionary(uniqueKeysWithValues: (plan?.rows ?? []).flatMap { zip($0.children.map { ObjectIdentifier($0) }, $0.weights) })
     let rects = Dictionary(uniqueKeysWithValues: (plan?.rects ?? []).map { (ObjectIdentifier($0.node), $0) })
     let ended = Set((plan?.endFullscreen ?? []).map { ObjectIdentifier($0) })
     func text(_ rect: Rect?) -> String { rect.map { benchText($0.topLeftCorner, $0.size) } ?? "-" }
     func visit(_ node: TreeNode, _ path: String) -> [String] {
         let id = ObjectIdentifier(node), rect = rects[id]
+        if other.contains(id) { return ["\(path) is another one"] }
         var line = "\(path) \(node is Window ? "\(node)" : "\(type(of: node))") "
         line += text(rect == nil ? node.lastAppliedLayoutPhysicalRect : rect?.physical) + " | " + text(rect == nil ? node.lastAppliedLayoutVirtualRect : rect?.virtual)
         if let parent = node.parent as? TilingContainer { line += " weight \(benchText(nil, CGSize(width: weights[id] ?? node.getWeight(parent.orientation), height: 0)))" }
@@ -873,6 +1030,8 @@ private final class RandomTrees {
         [.wide, BenchDisplay(2, "Below", x: 200, y: 1080, 1512, 982)],
         [.wide, BenchDisplay(2, "Left", x: -1512, y: 0, 1512, 982), BenchDisplay(3, "Right", x: 1920, y: 100, 1080, 1920)],
         FramePlanTest.displayBehindTheCorner,
+        [.wide, BenchDisplay(2, "Upper", x: 160, y: -900, 1600, 900), BenchDisplay(3, "Right", x: 1920, y: 0, 1920, 1080)],
+        [BenchDisplay(1, "Low", 3840, 1440), BenchDisplay(2, "Narrow", x: 220, y: -1000, 1700, 1000), BenchDisplay(3, "Narrow too", x: 1920, y: -1000, 1700, 1000)],
         [BenchDisplay(7, "Main", 1920, 1080), BenchDisplay(3, "Above", x: 100, y: -900, 1600, 900)], // Their numbers are not their places in the list
     ]
     /// What the plan does otherwise than today's pass, on purpose.
@@ -882,6 +1041,8 @@ private final class RandomTrees {
         case tooLarge = "today a window stays larger than its display"
         case widerInTheCorner = "today a hidden tile waits by its old width"
         case alreadyThere = "today says nothing about a window that is in its corner"
+        case tooSmall = "today a tile gets less than 100 points or less than nothing"
+        case freeCorner = "today a hidden window is in sight on another display"
         case onNoDisplay = "today a shown window stays on no display"
         case pausedInPlace = "today pausing pushes a free window out from under the Dock and the menu bar"
     }
@@ -998,7 +1159,18 @@ private final class RandomTrees {
         for shown in plan.displays.flatMap(\.windows) { wanted[ObjectIdentifier(shown.window)] = GoldenFrame(topLeft: shown.topLeft, size: shown.size) }
         for hidden in plan.hidden { wanted[ObjectIdentifier(hidden.window)] = GoldenFrame(topLeft: hidden.topLeft) }
         let slots = Dictionary(uniqueKeysWithValues: plan.hidden.map { (ObjectIdentifier($0.window), $0.slot) })
-        let state = layoutState(storing: plan)
+        // Rows where spreading the difference evenly leaves a window too little. What is inside gets other rooms than today
+        var other: Set<ObjectIdentifier> = [], found: [String] = []
+        for row in plan.rows {
+            let stored = row.children.map { $0.getWeight(row.orientation) }, length = row.weights.reduce(0, +)
+            let even = stored.map { $0 + (length - stored.reduce(0, +)) / CGFloat(stored.count) }
+            if zip(row.weights, even).allSatisfy({ abs($0 - $1) < 0.01 }) { continue }
+            if even.min()! >= 160 { found.append("a row with room for all is shared otherwise: \(even), planned \(row.weights)") } // 100 and the largest gap
+            seen[Difference.tooSmall.rawValue, default: 0] += 1
+            func add(_ node: TreeNode) { other.insert(ObjectIdentifier(node)); node.children.forEach(add) }
+            row.children.forEach(add)
+        }
+        let state = layoutState(storing: plan, without: other)
 
         try await layoutWorkspaces()
 
@@ -1007,6 +1179,13 @@ private final class RandomTrees {
         func onPurpose(_ window: PlanWindow, _ old: GoldenFrame, _ new: GoldenFrame) -> (GoldenFrame, Difference)? {
             let id = ObjectIdentifier(window)
             guard let frame = frames[id], let display = window.nodeMonitorInfo else { return nil }
+            if slots.keys.contains(id), let now = new.topLeft {
+                func isSeen(_ topLeft: Point) -> Bool {
+                    let size = CGSize(width: max(frame.width, (slots[id] ?? nil)?.width ?? 0), height: max(frame.height, (slots[id] ?? nil)?.height ?? 0))
+                    return globalUnsortedMonitorInfos.contains { min(topLeft.x + size.width, $0.rect.maxX) - max(topLeft.x, $0.rect.minX) > 1.01 && min(topLeft.y + size.height, $0.rect.maxY) - max(topLeft.y, $0.rect.minY) > 1.01 }
+                }
+                if isSeen(old.topLeft ?? frame.topLeftCorner), !isSeen(now) { return (new, .freeCorner) }
+            }
             if slots.keys.contains(id), old == GoldenFrame(), let there = new.topLeft, known[window.windowId]?.sight == .returns {
                 let wider = there.x < display.rect.minX ? max(0, ((slots[id] ?? nil)?.width ?? 0) - frame.width) : 0
                 return max(abs(there.x + wider - frame.minX), abs(there.y - frame.minY)) <= 100 ? (new, .alreadyThere) : nil
@@ -1043,13 +1222,15 @@ private final class RandomTrees {
             !far(old.topLeft?.x, new.topLeft?.x) && !far(old.topLeft?.y, new.topLeft?.y)
                 && !far(old.size.map { max($0.width, 0) }, new.size?.width) && !far(old.size.map { max($0.height, 0) }, new.size?.height)
         }
-        var found = used.compactMap { window -> String? in
+        found += used.compactMap { window -> String? in
+            if other.contains(ObjectIdentifier(window)) { return nil }
+            seen["compared with today", default: 0] += 1
             let old = window.asked, new = wanted[ObjectIdentifier(window)] ?? GoldenFrame()
             if isSame(old, new) { return nil }
             if let (expected, difference) = onPurpose(window, old, new), isSame(expected, new) { seen[difference.rawValue, default: 0] += 1; return nil }
             return "\(window): today \(GoldenFrames.text(old)), planned \(GoldenFrames.text(new)), known \(known[window.windowId] as Any), size \(frames[ObjectIdentifier(window)]?.size as Any), \(plan.displays.flatMap(\.windows).first { $0.window === window }.map { "\($0.source)" } ?? "-")"
         }
-        found += zip(state, layoutState()).filter { $0 != $1 }.map { "planned \($0), today \($1)" }
+        found += zip(state, layoutState(without: other)).filter { $0 != $1 }.map { "planned \($0), today \($1)" }
         return found
     }
 

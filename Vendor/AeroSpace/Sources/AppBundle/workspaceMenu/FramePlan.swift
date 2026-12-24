@@ -126,7 +126,7 @@ struct FramePlan {
     /// A window that is not to be seen, in every plan, wherever it is now.
     struct Hidden {
         let window: Window
-        /// The one it waits on.
+        /// The one it waits on. Not the one of its workspace if another display covers both bottom corners of that.
         let display: CGDirectDisplayID
         let topLeft: Point
         /// The frame it will have when it is shown. It gets that size while nobody sees it. Nil for a window that has no
@@ -460,22 +460,19 @@ struct FramePlan {
 
         @MainActor private mutating func addRow(_ container: TilingContainer, _ children: [TreeNode], _ room: Room, virtual: Rect) {
             let orientation = container.orientation
-            guard var delta = ((orientation == .h ? room.width : room.height) - CGFloat(children.sumOfDouble { $0.getWeight(orientation) }))
-                .div(children.count) else { return }
-            // Else a stored plan would move its own windows by their last digit, again and again
-            if abs(delta) <= FramePlan.tolerance { delta = 0 }
-            let weights = children.map { $0.getWeight(orientation) + delta }
-            rows.append(Row(container: container, orientation: orientation, children: children, weights: weights))
+            if children.isEmpty { return }
             let rawGap = CGFloat(context.gaps.inner.get(orientation))
+            // Half a gap on each side that has a neighbour
+            let gaps = children.indices.map { i in rawGap - (i == 0 ? rawGap / 2 : 0) - (i == children.count - 1 ? rawGap / 2 : 0) }
+            let weights = FramePlan.shared(orientation == .h ? room.width : room.height, stored: children.map { $0.getWeight(orientation) }, gaps: gaps)
+            rows.append(Row(container: container, orientation: orientation, children: children, weights: weights))
             var point = room.topLeft, virtualPoint = virtual.topLeftCorner
             for (i, (child, weight)) in zip(children, weights).enumerated() {
-                // Half a gap on each side that has a neighbour
-                let gap = rawGap - (i == 0 ? rawGap / 2 : 0) - (i == children.count - 1 ? rawGap / 2 : 0)
                 let topLeft = i == 0 ? point : point.addingOffset(orientation, rawGap / 2)
                 func part(_ topLeft: Point, _ length: CGFloat) -> Room {
                     Room(topLeft: topLeft, width: orientation == .h ? length : room.width, height: orientation == .v ? length : room.height)
                 }
-                addTiles(child, part(topLeft, weight - gap), virtual: part(virtualPoint, weight).rect)
+                addTiles(child, part(topLeft, weight - gaps[i]), virtual: part(virtualPoint, weight).rect)
                 point = point.addingOffset(orientation, weight)
                 virtualPoint = virtualPoint.addingOffset(orientation, weight)
             }
@@ -503,42 +500,100 @@ struct FramePlan {
         }
     }
 
+    /// The smallest width or height a window in a row or column is given, unless there is too little room for all.
+    private static let smallestTile: CGFloat = 100
+
+    /// Shares a length among the children of a row or column. The difference to their stored sizes is spread evenly, as
+    /// upstream does. That can take more from a small window than it has, for example on a smaller display. Then all are
+    /// shared in proportion to their stored sizes, and none gets less than `smallestTile`.
+    private static func shared(_ length: CGFloat, stored: [CGFloat], gaps: [CGFloat]) -> [CGFloat] {
+        var delta = (length - stored.reduce(0, +)) / CGFloat(stored.count)
+        // Else a stored plan would move its own windows by their last digit, again and again
+        if abs(delta) <= tolerance { delta = 0 }
+        let even = stored.map { $0 + delta }
+        var smallest = gaps.map { smallestTile + $0 }
+        let needed = smallest.reduce(0, +)
+        if needed > length { smallest = smallest.map { $0 * length / needed } }
+        if zip(even, smallest).allSatisfy({ $0 >= $1 - tolerance }) { return even }
+        if needed >= length { return smallest }
+
+        var result = smallest
+        var open = Array(stored.indices) // Those that get their share, and not the smallest size
+        while true {
+            let rest = length - result.indices.filter { !open.contains($0) }.map { result[$0] }.reduce(0, +)
+            let total = open.map { max(stored[$0], 1) }.reduce(0, +)
+            let shares = open.map { ($0, rest * max(stored[$0], 1) / total) }
+            let enough = shares.filter { $0.1 >= smallest[$0.0] }
+            if enough.count == open.count {
+                for (i, share) in shares { result[i] = share }
+                return result
+            }
+            open = enough.map(\.0) // Never empty: together they have more than their smallest sizes
+        }
+    }
+
     // MARK: - Hidden windows
 
     private mutating func hide(_ windows: [Window], _ layout: Layout, on index: Int) {
         if windows.isEmpty { return }
-        let display = displays[index], corner = parkingCorner(of: display.rect)
+        let corners = parkingCorners(for: index)
         let slots = Dictionary(uniqueKeysWithValues: layout.slots.map { (ObjectIdentifier($0.window), $0.frame) })
         hidden += windows.map { window in
             let slot = slots[ObjectIdentifier(window)]
-            let isZoom = window.app.rawAppBundleId == KnownBundleId.zoom.rawValue
-            let topLeft = Self.parkingPlace(corner, display.visibleRect, width: parkingWidth(window, slot, on: display), isZoom: isZoom)
-            return Hidden(window: window, display: display.id, topLeft: topLeft, slot: slot)
+            let place = parkingPlace(window, slot, corners)
+            return Hidden(window: window, display: place.display, topLeft: place.topLeft, slot: slot)
         }
     }
 
-    /// For the left corner. The app may take the size it is asked for or keep the one it has, so the larger one counts:
-    /// too large only leaves it further out.
-    private func parkingWidth(_ window: Window, _ slot: Rect?, on display: Display) -> CGFloat {
-        let it = known[window.windowId]
-        return [slot?.width, it?.ask?.size?.width, it?.seen?.width].compactMap { $0 }.max()
-            ?? it.flatMap { ownSize(window, $0) }?.width ?? window.lastFloatingSize?.width ?? window.lastAppliedLayoutPhysicalRect?.width
-            // Not the other corner: a display beside it would show the whole window
-            ?? display.rect.width
+    private typealias ParkingCorner = (display: Display, corner: OptimalHideCorner)
+
+    /// The first corner where no display shows more of the window than one point on one axis. If there is none, the first.
+    private func parkingPlace(_ window: Window, _ slot: Rect?, _ corners: [ParkingCorner]) -> (display: CGDirectDisplayID, topLeft: Point) {
+        let own = corners[0].display, size = parkingSize(window, slot, on: own)
+        // Zoom will jump off if you do one pixel offset https://github.com/nikitabobko/AeroSpace/issues/527
+        let offset: CGFloat = window.app.rawAppBundleId == KnownBundleId.zoom.rawValue ? 0 : 1
+        func topLeft(_ place: ParkingCorner) -> Point {
+            let area = place.display.visibleRect
+            return switch place.corner {
+                case .bottomLeftCorner: area.bottomLeftCorner + Point(x: offset - size.width, y: -offset)
+                case .bottomRightCorner: area.bottomRightCorner - Point(x: offset, y: offset)
+            }
+        }
+        let place = corners.first { corner in
+            let frame = Rect(topLeft(corner), size)
+            return displays.allSatisfy { Self.shownLength(frame, on: $0.rect) <= 1 + Self.tolerance }
+        } ?? corners[0]
+        return (place.display.id, topLeft(place))
     }
 
-    /// The top left corner of a window that waits in a corner with one point of it in sight.
-    private static func parkingPlace(_ corner: OptimalHideCorner, _ visibleRect: Rect, width: CGFloat, isZoom: Bool) -> Point {
-        // Zoom will jump off if you do one pixel offset https://github.com/nikitabobko/AeroSpace/issues/527
-        let offset: CGFloat = isZoom ? 0 : 1
-        return switch corner {
-            case .bottomLeftCorner: visibleRect.bottomLeftCorner + Point(x: offset - width, y: -offset)
-            case .bottomRightCorner: visibleRect.bottomRightCorner - Point(x: offset, y: offset)
+    /// The app may take the size it is asked for or keep the one it has, so the larger one counts on each axis: with the
+    /// smaller one it is only further out.
+    private func parkingSize(_ window: Window, _ slot: Rect?, on display: Display) -> CGSize {
+        let it = known[window.windowId] ?? Known()
+        let sizes = [slot?.size, it.ask?.size, it.seen?.size].compactMap { $0 }
+        if let width = sizes.map(\.width).max(), let height = sizes.map(\.height).max() { return CGSize(width: width, height: height) }
+        // Not known: as large as the display, or it could be in sight
+        return ownSize(window, it) ?? window.lastAppliedLayoutPhysicalRect?.size ?? display.rect.size
+    }
+
+    /// The bottom corners where windows of a display may wait, the best ones first: its own, then those of the other
+    /// displays from the nearest on. A display below another one can cover both corners of the upper one.
+    private func parkingCorners(for index: Int) -> [ParkingCorner] {
+        let own = displays[index].rect
+        func distance(_ display: Display) -> (gap: CGFloat, centers: CGFloat, id: CGDirectDisplayID) {
+            let rect = display.rect
+            let gap = Point(x: max(0, rect.minX - own.maxX, own.minX - rect.maxX), y: max(0, rect.minY - own.maxY, own.minY - rect.maxY))
+            return (gap.vectorLength, (rect.center - own.center).vectorLength, display.id)
+        }
+        let others = displays.indices.filter { $0 != index }.map { displays[$0] }.sorted { distance($0) < distance($1) }
+        return ([displays[index]] + others).flatMap { display -> [ParkingCorner] in
+            let first = quieterCorner(of: display.rect)
+            return [(display, first), (display, first == .bottomLeftCorner ? .bottomRightCorner : .bottomLeftCorner)]
         }
     }
 
     /// The bottom corner with fewer other displays around it.
-    private func parkingCorner(of rect: Rect) -> OptimalHideCorner {
+    private func quieterCorner(of rect: Rect) -> OptimalHideCorner {
         let xOff = rect.width * 0.1, yOff = rect.height * 0.1
         /// `side` points away from the display.
         func crowd(_ corner: Point, _ side: CGFloat) -> Int {
@@ -546,6 +601,11 @@ struct FramePlan {
             return count(2 * side, -yOff) + count(-xOff * side, 2) + 10 * count(2 * side, 2)
         }
         return crowd(rect.bottomLeftCorner, -1) < crowd(rect.bottomRightCorner, 1) ? .bottomLeftCorner : .bottomRightCorner
+    }
+
+    /// How much of a frame is on a display, on the axis where it is less.
+    private static func shownLength(_ frame: Rect, on rect: Rect) -> CGFloat {
+        max(0, min(min(frame.maxX, rect.maxX) - max(frame.minX, rect.minX), min(frame.maxY, rect.maxY) - max(frame.minY, rect.minY)))
     }
 
     // MARK: - Storing
