@@ -3,11 +3,11 @@
 //   gatetool record        prints one JSON line per change; takes the commands below on standard input
 //   gatetool burn <pid>    keeps one core busy until that process ends
 // Commands: "wm <pid>" the window manager, "own <pid> ..." the lab's own apps (nothing else is ever ended or clicked),
-// "display x y w h" the part in use, "key <code> <tag>" Option and that key, "probe <tag>" the test key F20 while an own
+// "display x y w h" one line per display, "key <code> <tag>" Option and that key, "probe <tag>" the test key F20 while an own
 // app is in front, "probe <tag> empty" while no window should have the keys, "click <x> <y> <tag>" on an own window,
-// "run <tag> <program> <arguments>", "end <pid>" asks an own app to quit, "leave" asks the window manager to quit,
+// "rest on|off" looks only 4 times a second, "run <tag> <program> <arguments>", "end <pid>" asks an own app to quit, "leave" asks the window manager to quit,
 // "assist <pid>" plays the second program that switches AXEnhancedUserInterface on after every activation,
-// "points x,y ..." where colours are read, "quit".
+// "points <display> x,y ..." where colours are read, counted from its corner, "quit".
 // It never reads a window title. Colours come from a stream that contains the lab's own apps and the window manager's
 // cover only; single points of it are read and the picture is dropped.
 import AppKit
@@ -25,10 +25,11 @@ func r1(_ v: Double) -> Double { (v * 10).rounded() / 10 }
 
 final class Shared: @unchecked Sendable {
     private let lock = NSLock()
-    private var _wm: pid_t = 0, _own: Set<pid_t> = [], _display = CGRect.zero, _lastPost = 0.0
+    private var _rest = false, _wm: pid_t = 0, _own: Set<pid_t> = [], _displays: [CGRect] = [], _lastPost = 0.0
     var wm: pid_t { get { lock.withLock { _wm } } set { lock.withLock { _wm = newValue } } }
+    var rest: Bool { get { lock.withLock { _rest } } set { lock.withLock { _rest = newValue } } }
     var own: Set<pid_t> { get { lock.withLock { _own } } set { lock.withLock { _own = newValue } } }
-    var display: CGRect { get { lock.withLock { _display } } set { lock.withLock { _display = newValue } } }
+    var displays: [CGRect] { get { lock.withLock { _displays } } set { lock.withLock { _displays = newValue } } }
     var lastPost: Double { get { lock.withLock { _lastPost } } set { lock.withLock { _lastPost = newValue } } }
 }
 let shared = Shared()
@@ -124,12 +125,12 @@ func beRegular() {
 /// Every 3 ms where the known windows are, every 9 ms which are on screen, their order and the cover, 5 times a second all.
 func sample() {
     beRegular()
-    var before: [Int: [Int]] = [:], front: pid_t = -1, top = -1, cover = false, last = now(), nextAll = 0.0, look = 0
+    var before: [Int: [Int]] = [:], front: pid_t = -1, top = -1, cover: Set<Int> = [], last = now(), nextAll = 0.0, look = 0
     var gaps: [Double] = [], nextReport = last + 5
     while true {
         let t = now()
         gaps.append((t - last) * 1000)
-        if t - last > 0.012 { emit(["t": t, "e": "blind", "ms": r1((t - last) * 1000)]) }
+        if t - last > 0.008 { emit(["t": t, "e": "blind", "ms": r1((t - last) * 1000)]) }
         last = t
         look += 1
         var live = before
@@ -149,12 +150,14 @@ func sample() {
             let ids = Set(shown.filter { ordinary($0) && $0.alpha > 0 }.map(\.id))
             for (id, old) in live { live[id]![5] = ids.contains(id) ? 1 : 0; if old[5] != live[id]![5], !ids.contains(id) { nextAll = 0 } }
             for s in shown where ordinary(s) && live[s.id] == nil { live[s.id] = row(s) }
-            let display = shared.display, wm = Int(shared.wm)
-            let covered = shown.contains { s in
-                let part = s.rect.intersection(display)
-                return s.pid == wm && s.layer > 0 && s.alpha > 0.05 && !part.isNull && part.width * part.height > 0.6 * display.width * display.height
+            let wm = Int(shared.wm), own = shown.filter { $0.pid == wm && $0.layer > 0 && $0.alpha > 0.05 }
+            for (d, display) in shared.displays.enumerated() {
+                let covered = own.contains { let part = $0.rect.intersection(display); return !part.isNull && part.width * part.height > 0.6 * display.width * display.height }
+                if covered != cover.contains(d) {
+                    if covered { cover.insert(d) } else { cover.remove(d) }
+                    emit(["t": t, "e": "cover", "d": d, "on": covered])
+                }
             }
-            if covered != cover { cover = covered; emit(["t": t, "e": "cover", "on": covered]) }
             if let pid, let w = shown.first(where: { ordinary($0) && $0.pid == Int(pid) })?.id, w != top { top = w; emit(["t": t, "e": "top", "w": w]) }
         }
         let changed = live.filter { before[$0.key] != $0.value }, gone = before.keys.filter { live[$0] == nil }
@@ -168,6 +171,7 @@ func sample() {
             emit(["t": t, "e": "rate", "median": r1(gaps[gaps.count / 2]), "p99": r1(gaps[gaps.count * 99 / 100]), "max": r1(gaps.last!)])
             gaps = []; nextReport = t + 5
         }
+        if shared.rest { usleep(250_000); last = now(); continue }  // Looking costs processor time, also in the window server
         let left = 0.003 - (now() - t)
         if left > 0 { mach_wait_until(mach_absolute_time() + UInt64(left * perSecond)) }
     }
@@ -176,15 +180,16 @@ func sample() {
 // MARK: Colours at single points
 
 final class Eyes: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
-    let lock = NSLock()
+    let lock = NSLock(), index: Int
     var points: [(Int, Int)] = [], last = "", stream: SCStream?
+    init(_ index: Int) { self.index = index }
     func start() async {
         // Asking without the permission would bring up the system's question, so this only looks whether it is there.
-        guard CGPreflightScreenCaptureAccess() else { return emit(["t": now(), "e": "eyes", "ok": false, "why": "no permission"]) }
+        guard CGPreflightScreenCaptureAccess() else { return emit(["t": now(), "e": "eyes", "d": index, "ok": false, "why": "no permission"]) }
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
-            let area = shared.display, wanted = shared.own.union([shared.wm])
-            guard let display = content.displays.first(where: { $0.frame == area }) else { return emit(["t": now(), "e": "eyes", "ok": false, "why": "no display"]) }
+            let area = shared.displays[index], wanted = shared.own.union([shared.wm])
+            guard let display = content.displays.first(where: { $0.frame == area }) else { return emit(["t": now(), "e": "eyes", "d": index, "ok": false, "why": "no display"]) }
             let apps = content.applications.filter { wanted.contains($0.processID) }
             let c = SCStreamConfiguration()
             c.width = display.width; c.height = display.height
@@ -197,11 +202,11 @@ final class Eyes: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendabl
             try s.addStreamOutput(self, type: .screen, sampleHandlerQueue: DispatchQueue(label: "eyes", qos: .userInteractive))
             try await s.startCapture()
             stream = s
-            emit(["t": now(), "e": "eyes", "ok": true])
-        } catch { emit(["t": now(), "e": "eyes", "ok": false, "why": "\(error)"]) }
+            emit(["t": now(), "e": "eyes", "d": index, "ok": true])
+        } catch { emit(["t": now(), "e": "eyes", "d": index, "ok": false, "why": "\(error)"]) }
     }
     func stop() async { try? await stream?.stopCapture(); stream = nil }
-    func stream(_ stream: SCStream, didStopWithError error: Error) { emit(["t": now(), "e": "eyes", "ok": false, "why": "\(error)"]) }
+    func stream(_ stream: SCStream, didStopWithError error: Error) { emit(["t": now(), "e": "eyes", "d": index, "ok": false, "why": "\(error)"]) }
     func stream(_ stream: SCStream, didOutputSampleBuffer buffer: CMSampleBuffer, of type: SCStreamOutputType) {
         let points = lock.withLock { self.points }
         guard !points.isEmpty, let image = buffer.imageBuffer else { return }
@@ -215,7 +220,7 @@ final class Eyes: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendabl
             return [Int(p[2]), Int(p[1]), Int(p[0])]
         }
         let text = "\(colors)"
-        if text != last { last = text; emit(["t": CMTimeGetSeconds(buffer.presentationTimeStamp), "e": "seen", "c": colors]) }
+        if text != last { last = text; emit(["t": CMTimeGetSeconds(buffer.presentationTimeStamp), "e": "seen", "d": index, "c": colors]) }
     }
 }
 
@@ -226,6 +231,8 @@ func post(_ e: CGEvent?) {
     shared.lastPost = now()
     e?.post(tap: .cghidEventTap)
 }
+/// Not sent, but no reason to stop: a build that puts another app in front is a finding.
+func skip(_ tag: String, _ why: String) { emit(["t": now(), "e": "unsent", "tag": tag, "why": why]) }
 func refuse(_ tag: String, _ why: String) { emit(["t": now(), "e": "refused", "tag": tag, "why": why]) }
 func press(_ code: CGKeyCode, option: Bool) {
     let source = CGEventSource(stateID: .hidSystemState)
@@ -242,7 +249,7 @@ func press(_ code: CGKeyCode, option: Bool) {
 func click(_ p: CGPoint, _ tag: String) {
     // Whatever is drawn on top there has to be ours
     guard let s = list(.optionOnScreenOnly).first(where: { $0.alpha > 0 && $0.rect.contains(p) }), shared.own.contains(pid_t(s.pid)) else {
-        return refuse(tag, "another program's window is there")
+        return skip(tag, "another program's window is there")
     }
     emit(["t": now(), "e": "go", "tag": tag])
     for type in [CGEventType.leftMouseDown, .leftMouseUp] {
@@ -256,8 +263,8 @@ func setFlag(_ pid: pid_t) {
 }
 
 func record() {
-    let eyes = Eyes(), waits = [5, 8, 12, 20, 35, 55, 80]
-    var assisted: [pid_t: Int] = [:]
+    let waits = [5, 8, 12, 20, 35, 55, 80]
+    var assisted: [pid_t: Int] = [:], eyes: [Eyes] = []
     let assistLock = NSLock()
     watchPerson()
     let sampler = Thread { sample() }
@@ -267,17 +274,20 @@ func record() {
         while let line = readLine() {
             let p = line.split(separator: line.contains("\t") ? "\t" : " ").map(String.init)  // Tabs where a path can have spaces
             switch p.first {
+            case "rest": shared.rest = p[1] == "on"
             case "wm": shared.wm = pid_t(p[1])!
             case "own": shared.own = Set(p.dropFirst().compactMap { pid_t($0) })
-            case "display": shared.display = CGRect(x: Double(p[1])!, y: Double(p[2])!, width: Double(p[3])!, height: Double(p[4])!)
-            case "eyes": Task { await eyes.start() }
-            case "blind": Task { await eyes.stop() }
+            case "display":
+                eyes.append(Eyes(eyes.count))
+                shared.displays.append(CGRect(x: Double(p[1])!, y: Double(p[2])!, width: Double(p[3])!, height: Double(p[4])!))
+            case "eyes": for e in eyes { Task { await e.start() } }
+            case "blind": for e in eyes { Task { await e.stop() } }
             case "key":
                 guard shared.wm != 0, kill(shared.wm, 0) == 0 else { refuse(p[2], "the window manager is not running"); break }
                 emit(["t": now(), "e": "go", "tag": p[2]])
                 press(CGKeyCode(UInt16(p[1])!), option: true)
             case "probe":
-                guard p.count > 2 || frontPid().map({ shared.own.contains($0) }) == true else { refuse(p[1], "another program is in front"); break }
+                guard p.count > 2 || frontPid().map({ shared.own.contains($0) }) == true else { skip(p[1], "another program is in front"); break }
                 emit(["t": now(), "e": "go", "tag": p[1]])
                 press(90, option: false)
             case "click": click(CGPoint(x: Double(p[1])!, y: Double(p[2])!), p[3])
@@ -299,7 +309,8 @@ func record() {
                 assistLock.withLock { assisted[pid] = 0 }
                 setFlag(pid)
             case "points":
-                eyes.lock.withLock { eyes.points = p.dropFirst().map { let c = $0.split(separator: ","); return (Int(c[0])!, Int(c[1])!) }; eyes.last = "" }
+                let e = eyes[Int(p[1])!]
+                e.lock.withLock { e.points = p.dropFirst(2).map { let c = $0.split(separator: ","); return (Int(c[0])!, Int(c[1])!) }; e.last = "" }
             case "quit": exit(0)
             default: break
             }
@@ -324,11 +335,12 @@ case "burn":
     var x = 1.0, next = 0.0
     while true { for _ in 0..<1_000_000 { x = (x * 1.0000001).truncatingRemainder(dividingBy: 7) + 1 }; if now() > next { next = now() + 0.5; if kill(parent, 0) != 0 || x < 0 { exit(0) } } }
 default:
-    var count: UInt32 = 0
-    CGGetActiveDisplayList(0, nil, &count)
-    let r = CGDisplayBounds(CGMainDisplayID()), v = NSScreen.screens[0].visibleFrame
+    let height = NSScreen.screens[0].frame.height
+    let flip = { (r: CGRect) in [r.minX, height - r.maxY, r.width, r.height] }
+    let displays: [[String: Any]] = NSScreen.screens.map {
+        ["name": $0.localizedName, "screen": flip($0.frame), "area": flip($0.visibleFrame), "hz": $0.maximumFramesPerSecond]
+    }
     let wm = NSRunningApplication.runningApplications(withBundleIdentifier: "local.cliecy.WorkspaceMenu")
-    emit(["idle": idle(), "locked": locked(), "displays": Int(count), "accessibility": AXIsProcessTrusted(), "pictures": CGPreflightScreenCaptureAccess(),
-          "screen": [r.minX, r.minY, r.width, r.height], "area": [v.minX, r.height - v.maxY, v.width, v.height],
+    emit(["idle": idle(), "locked": locked(), "displays": displays, "accessibility": AXIsProcessTrusted(), "pictures": CGPreflightScreenCaptureAccess(),
           "wm": wm.map { Int($0.processIdentifier) }, "app": wm.first?.bundleURL?.path ?? "", "macOS": ProcessInfo.processInfo.operatingSystemVersionString])
 }

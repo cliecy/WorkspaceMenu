@@ -11,7 +11,6 @@ TOOL = BUILD / "GateTool"
 IDLE = float(os.environ.get("GATE_IDLE", 30))  # Seconds without a key, click or scroll before it starts
 CODES = {"1": 18, "2": 19, "3": 20, "4": 21, "5": 23, "6": 22, "7": 26, "8": 28, "9": 25, "10": 29, "S": 1}
 PARTS = ["switch", "burst", "keys", "move", "load", "energy", "life"]
-READY = {"switch", "burst"}  # The others are not written yet
 # Colours are far apart and none is dark: black is where none of these apps is.
 APPS = {
     "plain": ({}, (60, 90, 230)),
@@ -20,6 +19,7 @@ APPS = {
     "web": ({"assist": True, "delay": 1, "size_delay": 8, "min_width": 500}, (230, 210, 40)),
     "narrow": ({"min_width": 900}, (200, 60, 210)),
     "slider": ({"assist": True}, (60, 210, 220)),
+    "extra": ({}, (240, 130, 60)),  # Only opened by `move`, to be closed again
 }
 SETS = [["plain"], ["chat", "mate"], ["web", "narrow"], ["slider"]]
 clock = lambda: time.clock_gettime(time.CLOCK_UPTIME_RAW)
@@ -41,7 +41,7 @@ class Tool:
 
     def __init__(self):
         self.events, self.rects, self.on, self.owners, self.changed, self.stopped = [], {}, {}, {}, 0, None
-        self.armed, self.count, self.watched = True, 0, set()
+        self.armed, self.count, self.watched, self.front, self.top = True, 0, set(), None, None
         self.process = subprocess.Popen([str(TOOL), "record"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, start_new_session=True)
         threading.Thread(target=self._read, daemon=True).start()
         self.pid = self.process.pid
@@ -61,6 +61,7 @@ class Tool:
                     self.owners[int(w)], self.rects[int(w)], self.on[int(w)] = v[0], v[1:5], v[5]
             elif kind in ("front", "top", "cover"):
                 self.changed = e["t"]
+                self.front, self.top = e.get("pid", self.front), e.get("w", self.top)
             elif kind in ("person", "locked", "wm gone", "refused") and not self.stopped:
                 self.stopped = {"person": "somebody touched the Mac", "locked": "the screen is locked", "wm gone": "WorkspaceMenu ended",
                                 "refused": f"an input was refused: {e.get('why')}"}[kind]
@@ -112,10 +113,11 @@ class Gate:
         self.out = RESULTS / label / time.strftime("%Y%m%d-%H%M%S")
         self.tool, self.pids, self.windows, self.helpers = None, {}, {}, []
         self.switches, self.scenes, self.notes, self.rows = [], [], [], []
-        self.home = self.home_window = None
+        self.home = self.home_window = self.last = None
         self.places = {}   # workspace: what it shows when all is well
         self.own_ws, self.owner_ws, self.where = [], [], {}
-        self.eyes = False
+        self.shown, self.display_of, self.displays = {}, {}, []  # What each display shows now, and which one a workspace belongs to
+        self.eyes = self.paused = self.down = False
 
     # ---- the window manager
 
@@ -126,7 +128,31 @@ class Gate:
             raise Stop("WorkspaceMenu does not answer")
         if p.returncode and fail:
             raise Stop(f"WorkspaceMenu refused '{' '.join(map(str, args))}': {p.stderr.strip()[:200]}")
+        if args[0] == "workspace":
+            self.shows(args[1])
         return p.stdout.strip()
+
+    def shows(self, ws):
+        self.shown[self.display_of[ws]] = ws
+
+    def hidden(self, rect):
+        """At most 2 points visible, on every display."""
+        return all(analyse.parked(rect, d["screen"]) for d in self.displays)
+
+    def read_displays(self):
+        """Which workspace belongs to which display. The window manager counts displays its own way, so names decide."""
+        names = [d["name"] for d in self.displays]
+        number = {}
+        for line in self.cli("list-monitors", "--format", "%{monitor-id}|%{monitor-appkit-nsscreen-screens-id}|%{monitor-name}").splitlines():
+            monitor, index, name = line.split("|", 2)
+            number[monitor] = names.index(name) if names.count(name) == 1 else int(index) - 1
+        if sorted(number.values()) != list(range(len(names))):
+            raise Stop("the displays of WorkspaceMenu and macOS do not match")
+        for line in self.cli("list-workspaces", "--all", "--format", "%{workspace}|%{monitor-id}|%{workspace-is-visible}").splitlines():
+            ws, monitor, visible = line.split("|")
+            self.display_of[ws] = number[monitor]
+            if visible == "true":
+                self.shown[number[monitor]] = ws
 
     def current(self):
         return self.cli("list-workspaces", "--focused")
@@ -155,35 +181,45 @@ class Gate:
             raise Stop("the screen is locked")
         if info["idle"] < IDLE and clock() - info["idle"] > last + 0.5:
             raise Stop(f"somebody used the Mac {info['idle']:.0f} s ago (GATE_IDLE={IDLE:.0f})")
-        if info["displays"] != 1:
-            raise Stop(f"{info['displays']} displays are connected; this gate can judge one")
         if len(info["wm"]) != 1:
             raise Stop(f"{len(info['wm'])} copies of WorkspaceMenu are running, not one")
         if not info["accessibility"]:
             raise Stop("this terminal has no Accessibility permission, so no key can be pressed")
-        self.info, self.wm = info, info["wm"][0]
+        self.info, self.wm, self.displays = info, info["wm"][0], info["displays"]
         self.command = f"{info['app']}/Contents/Helpers/aerospace"
         self.home = self.current()
         if not self.home or self.cli("list-modes", "--current") != "main":
             raise Stop("WorkspaceMenu is paused or in another mode")
         self.home_window = self.cli("list-windows", "--focused", "--format", "%{window-id}", fail=False)
+        self.read_displays()
+        self.home_shown = dict(self.shown)
         self.keys = self.bound()
         before = self.listed()
         used = {ws for ws, _, _ in before.values()}
-        free = [ws for ws in ("5", "8", "10", "S", "7", "6", "4", "3", "2", "1", "9") if ws not in used and ws in self.keys and ws != self.home]
-        if len(free) < 3:
-            raise Stop(f"only {len(free)} workspaces with a shortcut are empty; 3 are needed")
-        self.own_ws = free[:4]
+        free = [ws for ws in ("5", "8", "10", "S", "7", "6", "4", "3", "2", "1", "9") if ws in self.display_of and ws not in used and ws in self.keys and ws != self.home]
+        self.own_ws = self.choose(free)
+        if len(self.own_ws) < 2:
+            raise Stop(f"only {len(self.own_ws)} workspaces with a shortcut are empty; 2 are needed, better 4")
         self.owner_ws = sorted(used, key=lambda w: (len(w), w))
         self.out.mkdir(parents=True)
         subprocess.Popen(["/usr/bin/caffeinate", "-di", "-w", str(os.getpid())])
         self.tool = Tool()
         self.tool.tell(f"wm {self.wm}")
-        self.tool.tell("display " + " ".join(map(str, info["screen"])))
+        for d in self.displays:
+            self.tool.tell("display " + " ".join(map(str, d["screen"])))
         self.tool.sleep(0.6)
         if not any(e["e"] == "up" for e in self.tool.events):
             raise Stop("the recorder did not start")
         self.start_apps()
+
+    def choose(self, free):
+        """At most 4 empty workspaces, two on each display where there are two."""
+        each = [[ws for ws in free if self.display_of[ws] == d] for d in range(len(self.displays))]
+        for d, some in enumerate(each):
+            if len(some) < 2 and len(self.displays) > 1:
+                self.notes.append(f"Display {d + 1} ({self.displays[d]['name']}) has {len(some)} empty workspace(s) for the test apps, so fewer of their switches happen there.")
+        chosen = [ws for turn in range(2) for some in each for ws in some[turn:turn + 1]]
+        return (chosen + [ws for ws in free if ws not in chosen])[:4]
 
     def start_apps(self):
         EVENTS.mkdir(parents=True, exist_ok=True)
@@ -196,20 +232,22 @@ class Gate:
             self.tool.sleep(0.2)
         self.tool.tell("own " + " ".join(map(str, self.pids.values())))
         for name, (k, _) in APPS.items():
-            if k.get("assist"):
+            if k.get("assist") and name in self.pids:
                 self.tool.tell(f"assist {self.pids[name]}")
         self.where = plan
         if self.info["pictures"]:
             self.tool.tell("eyes")
             end = clock() + 5
-            while clock() < end and not any(e["e"] == "eyes" for e in self.tool.events):
+            answered = lambda: {e["d"]: e["ok"] for e in self.tool.events if e["e"] == "eyes"}
+            while clock() < end and len(answered()) < len(self.displays):
                 self.tool.sleep(0.05)
-            self.eyes = any(e["e"] == "eyes" and e["ok"] for e in self.tool.events)
+            self.eyes = len(answered()) == len(self.displays) and all(answered().values())
         if not self.eyes:
             self.notes.append("Colours could not be read (no Screen Recording permission for this terminal, or the stream failed), so check 1 rests on the window list alone.")
         else:
-            points = analyse.grid(self.info["area"])
-            self.tool.tell("points " + " ".join(f"{x},{y}" for x, y in points))
+            for i, d in enumerate(self.displays):
+                x, y, _, _ = d["screen"]
+                self.tool.tell(f"points {i} " + " ".join(f"{px - x:.0f},{py - y:.0f}" for px, py in analyse.grid(d["area"])))
         for ws in [*self.own_ws, *self.owner_ws]:
             self.learn(ws)
 
@@ -256,8 +294,7 @@ class Gate:
             t.quiet(clock(), 0.4, 0.3, 2)
         if self.current() != ws:
             raise Stop(f"workspace {ws} did not stay in front")
-        screen = self.info["screen"]
-        shown = {}
+        screen, shown = self.displays[self.display_of[ws]]["screen"], {}
         for w, (at, pid, app) in self.listed().items():
             r = t.rects.get(w)
             if at == ws and r and t.on.get(w):
@@ -265,24 +302,23 @@ class Gate:
                     self.notes.append(f"Before the first check: a window of {app} was already in a corner of workspace {ws}.")
                 else:
                     shown[w] = {"rect": r, "pid": pid, "app": app}
-        front = next((e["pid"] for e in reversed(t.events) if e["e"] == "front"), None)
-        top = next((e["w"] for e in reversed(t.events) if e["e"] == "top"), None)
+        front, top = t.front, t.top
         if ws in self.own_ws and (len(shown) != len(self.where[ws]) or top != self.windows[self.where[ws][0]]):
             raise Stop(f"the test windows on workspace {ws} did not settle")
         if top not in shown or shown[top]["pid"] != front:
             self.notes.append(f"Workspace {ws} is left out: none of its windows was in front at the first visit.")
             return
-        self.places[ws] = {"windows": shown, "focus": top}
+        self.places[ws] = {"windows": shown, "focus": top, "display": self.display_of[ws]}
 
     def scene(self):
         """What analyse.switch has to know. Roles are unique; names (apps) are only for the table."""
         names = {w: n for n, w in self.windows.items()}
         all_windows = {w: x for p in self.places.values() for w, x in p["windows"].items()}
         role = lambda w: names.get(w, f"{all_windows[w]['app']} {w}")
-        return {"screen": self.info["screen"], "area": self.info["area"], "points": analyse.grid(self.info["area"]), "eyes": False,
+        return {"displays": [{"screen": d["screen"], "area": d["area"], "hz": d["hz"] or 60, "points": analyse.grid(d["area"])} for d in self.displays], "eyes": False,
                 "colors": [list(c) for _, c in APPS.values()],
                 "windows": {w: {"role": role(w), "pid": x["pid"], "silent": w not in names} for w, x in all_windows.items()},
-                "workspaces": {ws: {"windows": {w: x["rect"] for w, x in p["windows"].items()}, "tiled": [], "focus": p["focus"]} for ws, p in self.places.items()}}
+                "workspaces": {ws: {"windows": {w: x["rect"] for w, x in p["windows"].items()}, "tiled": [], "focus": p["focus"], "display": p["display"]} for ws, p in self.places.items()}}
 
     def end(self):
         """Always runs, also after a person's touch. Then only our own things are taken away."""
@@ -296,10 +332,18 @@ class Gate:
         for helper in self.helpers:
             helper.kill()
         try:
-            t.process.stdin.write("blind\npoints\n")
+            t.process.stdin.write("blind\n")
             t.process.stdin.flush()
         except OSError:
             pass
+        # The window manager itself comes first, also for somebody who just came back.
+        try:
+            if self.down:
+                self.launch()
+            if self.paused:
+                self.cli("enable", "on", fail=False)
+        except (Stop, OSError, subprocess.SubprocessError) as e:
+            print(f"NOTE: WorkspaceMenu could not be brought back: {e}. Open it by hand.")
         # A person who is already somewhere else is left there.
         try:
             back = not person or self.current() in self.own_ws
@@ -314,6 +358,9 @@ class Gate:
                 os.kill(pid, signal.SIGKILL)
         try:
             if back and self.home:
+                for d, ws in self.home_shown.items():
+                    if ws != self.home and self.shown.get(d) != ws:
+                        self.cli("workspace", ws, fail=False)
                 self.cli("workspace", self.home, fail=False)
                 if self.home_window:
                     self.cli("focus", "--window-id", self.home_window, fail=False)
@@ -347,50 +394,72 @@ class Gate:
             tags.append(t.tag())
             t.tell(f"key {CODES[ws]} {tags[-1]}" if how == "key" else "\t".join(["run", tags[-1], self.command, "workspace", ws]))
         start, go = t.when("go", tags[0])["t"], t.when("go", tags[-1])["t"]
-        want, screen = set(self.places[path[-1]]["windows"]), self.info["screen"]
-        known = {w for p in self.places.values() for w in p["windows"]}
-        arrived = lambda: all((w in t.rects and not analyse.parked(t.rects[w], screen)) == (w in want) for w in known)
+        before = dict(self.shown)
+        for ws in path:
+            self.shows(ws)
+        kind = "focus" if len(path) == 1 and before == self.shown else "switch"
+        known = {w: ws for ws, p in self.places.items() for w in p["windows"]}
+        visible = lambda w: not self.hidden(t.rects[w])
+        arrived = lambda: all(w in t.rects and visible(w) == (ws in self.shown.values()) for w, ws in known.items())
         end = t.quiet(go, least, still, max(3.0, least + 0.5), arrived)
         self.switches.append({"part": part, "group": group, "how": how, "to": path[-1], "path": path, "gap": gap, "start": start, "go": go, "end": end,
-                              "scene": len(self.scenes) - 1, **more})
+                              "scene": len(self.scenes) - 1, "kind": kind,
+                              "before": {str(d): ws for d, ws in before.items()}, "after": {str(d): ws for d, ws in self.shown.items()}, **more})
         return self.switches[-1]
 
     def answers(self):
         if self.current() == "":
             raise Stop("WorkspaceMenu does not answer")
 
-    def tour(self, places, count):
-        """`count` switches in which every workspace follows every other one."""
-        pairs = [(a, b) for i in range(1, len(places)) for a in places for b in [places[(places.index(a) + i) % len(places)]]]
-        out, at, left = [], places[0], list(pairs)
-        for _ in range(count):
-            left = left or list(pairs)
-            step = next((p for p in left if p[0] == at), None)
-            if not step:
-                step = (at, next(b for a, b in pairs if a == at))
-            else:
-                left.remove(step)
-            out.append(step[1])
-            at = step[1]
-        return out
+    def next(self, places, used):
+        """The step made least often so far that really changes a display."""
+        at = self.last if self.last in places else None
+        ws = min((ws for ws in places if ws not in self.shown.values()), key=lambda ws: (used.get((at, ws), 0), sum(n for (_, b), n in used.items() if b == ws)))
+        used[at, ws] = used.get((at, ws), 0) + 1
+        self.last = ws
+        return ws
 
     def part_switch(self, part="switch", own=64, owner=42):
         ours = [ws for ws in self.own_ws if ws in self.places]
         theirs = [ws for ws in self.owner_ws if ws in self.places]
-        for group, places, count in (("own", ours, own), ("owner", theirs, owner)):
-            if len(places) < 2:
-                self.notes.append(f"{group}: fewer than 2 workspaces to switch between.")
+        # Where a display has a single test workspace, one of the owner's takes turns with it.
+        partners = []
+        for d in range(len(self.displays)):
+            here = [ws for ws in ours if self.display_of[ws] == d]
+            if len(here) == 1:
+                partners += [ws for ws in theirs if self.display_of[ws] == d][:1]
+        for group, places, count in (("own", ours + partners, own), ("owner", theirs, owner)):
+            here = [self.display_of[ws] for ws in places]
+            if all(here.count(d) < 2 for d in set(here)):
+                self.notes.append(f"{group}: no display has 2 workspaces to switch between.")
                 continue
-            self.go([places[0]], "cli", part, "way")
-            for i, ws in enumerate(self.tour(places, count)):
-                if i % 8 == 0:
+            self.last, used, made, turn = None, {}, 0, 0
+            while made < count:
+                ws = self.next([ws for ws in places if here.count(self.display_of[ws]) > 1], used)
+                if turn % 8 == 0:
                     self.answers()
-                # The owner's apps are in front there, so no key is pressed: a command switches.
-                self.go([ws], "key" if group == "own" else "cli", part, group)
+                turn += 1
+                mine = ws in ours
+                made += mine == (group == "own")
+                # Over the owner's windows a command switches, so no key is needed there.
+                self.go([ws], "key" if mine else "cli", part, "own" if mine else "owner")
+        if len(self.displays) > 1:
+            for i in range(12):  # From display to display, between workspaces that are visible already
+                d = (self.display_of[self.switches[-1]["to"]] + 1) % len(self.displays)
+                ws = self.shown.get(d)
+                if ws not in self.places:
+                    ws = next((ws for ws in self.places if self.display_of[ws] == d), None)
+                    if not ws:
+                        continue
+                    self.visit(ws)
+                    self.visit(self.shown[(d + 1) % len(self.displays)])
+                self.go([ws], "key" if ws in ours else "cli", part, "own" if ws in ours else "owner")
 
     def part_burst(self, count=50):
         ours = [ws for ws in self.own_ws if ws in self.places]
-        a, b, c = ours[:3]
+        # Two of the same display where there are two, so both have to change
+        a, b = next(((x, y) for x in ours for y in ours if x != y and self.display_of[x] == self.display_of[y]), ours[:2])
+        c = next((ws for ws in ours if ws not in (a, b)), a)
         usable = lambda path: all(ws in self.keys and ws in self.places for ws in path)
         sorts = []
         if usable("43219"):
@@ -407,8 +476,327 @@ class Gate:
             self.answers()  # Right before keys are pressed over the owner's windows
             w = self.go(path, "key", "burst", "burst", gap, least=2.5, still=0, burst=name)
             w["model"] = self.current()
-            if w["model"] != path[-1]:
-                self.go([path[-1]], "cli", "burst", "way")
+            if w["model"] != path[-1] or any(self.hidden(self.tool.rects.get(i, [0, 0, 0, 0])) for i in self.places[path[-1]]["windows"]):
+                for ws in [*(ws for ws in self.shown.values() if ws != path[-1]), path[-1]]:
+                    self.visit(ws)
+
+    # ---- smaller tools of the parts below
+
+    def settle(self, least=0.4, most=2.5):
+        self.tool.quiet(clock(), least, 0.3, most)
+
+    def visit(self, ws, how="cli"):
+        """There without judging the way."""
+        self.go([ws], how, "", "way")
+
+    def faults(self, ws, moved=()):
+        """What is wrong on the display while `ws` should show what it always shows. `moved`: windows not looked at."""
+        t, out = self.tool, []
+        expected = {**self.shown, self.display_of[ws]: ws}
+        for at, place in self.places.items():
+            for w, x in place["windows"].items():
+                if w in moved:
+                    continue
+                r, name = t.rects.get(w), x["app"]
+                if not r:
+                    out.append(f"{name} is gone")
+                elif expected[place["display"]] != at:
+                    if not self.hidden(r):
+                        out.append(f"{name} of workspace {at} still visible")
+                elif self.hidden(r):
+                    out.append(f"{name} in a corner")
+                elif not analyse.near(r, x["rect"]):
+                    out.append(f"{name} at {list(r)}, not {list(x['rect'])}")
+        now = self.current()
+        return ([f"workspace {now} shown, not {ws}"] if now != ws else []) + out
+
+    def tally(self, name, tries, need=1, limit="0 wrong"):
+        """`tries`: a list of faults per try, None where nothing could be tried."""
+        done = [f for f in tries if f is not None]
+        self.rows.append(judge.count(name, limit, sum(bool(f) for f in done), len(done), need))
+        for text in list(dict.fromkeys("; ".join(f) for f in done if f))[:3]:
+            self.notes.append(f"{name}: {text}")
+
+    def lab_ws(self, name):
+        return next(ws for ws, names in self.where.items() if name in names)
+
+    def bring(self, name):
+        """As a click in the Dock does: another program brings the app to the front."""
+        t, tag = self.tool, self.tool.tag()
+        t.tell("\t".join(["run", tag, "/usr/bin/open", str(BUILD / f"Lab-{name}.app")]))
+        t.when("go", tag)
+
+    # ---- the parts that need more than a switch
+
+    def part_keys(self):
+        """The test key every 15 ms while a switch runs: who gets it, and from when on. F20 types nothing anywhere."""
+        t, ours = self.tool, [ws for ws in self.own_ws if ws in self.places]
+        self.visit(ours[0])
+        firsts, wrong = [], []
+        for i in range(1, 21):
+            ws = ours[i % len(ours)]
+            self.answers()
+            tag, last = t.tag(), None
+            t.tell(f"key {CODES[ws]} {tag}")
+            self.shows(ws)
+            go = t.when("go", tag)["t"]
+            for n in range(28):
+                while clock() < go + 0.01 + n * 0.015:
+                    time.sleep(0.001)
+                last = t.tag()
+                t.tell(f"probe {last}")
+            t.sleep(0.25)
+            focus = self.places[ws]["focus"]
+            got = sorted((e["t"], e["w"]) for name in self.pids for e in self.read(name) if e["e"] == "typed" and e["v"] == "probe" and e["t"] > go)
+            firsts.append(next((round((at - go) * 1000, 1) for at, w in got if w == focus), None))
+            unsent = any(e["e"] == "unsent" and e["tag"] == last for e in t.events[-200:])
+            wrong.append(["another app was in front 0.4 s after the switch"] if unsent else [] if got and got[-1][1] == focus else
+                         ["nobody got the last key"] if not got or got[-1][0] < go + 0.35 else ["another window got the last key"])
+        self.rows.append(judge.times("5 First key that reaches the new window", firsts, 60, 100, 20))
+        self.tally("5 A key 0.4 s after a switch reaches the new window", wrong, 20)
+        # An empty workspace: the last test app moves out for a moment
+        slider, there = self.windows["slider"], self.lab_ws("slider")
+        base = next(ws for ws in ours if ws != there)
+        beside = [n for n in self.where[there] if n != "slider"]
+        for n in ["slider", *beside]:
+            self.cli("move-node-to-workspace", "--window-id", self.windows[n], base)
+        tries, others = [], {x["pid"] for ws in self.owner_ws if ws in self.places for x in self.places[ws]["windows"].values()}
+        for _ in range(5):
+            self.cli("workspace", base)
+            self.settle()
+            self.cli("workspace", there)
+            self.settle()
+            tag = t.tag()
+            t.tell(f"probe {tag} empty")
+            go = t.when("go", tag)["t"]
+            t.sleep(0.25)
+            got = [name for name in self.pids for e in self.read(name) if e["e"] == "typed" and e["t"] >= go]
+            tries.append([f"{got[0]} on a hidden workspace got the key"] if got else ["an app with only hidden windows was in front"] if t.front in others else [])
+        self.tally("5 On an empty workspace nobody gets the key", tries, 5)
+        for n in [*beside, "slider"]:
+            self.cli("move-node-to-workspace", "--window-id", self.windows[n], there)
+        self.cli("workspace", there)
+        self.settle()
+
+    def part_move(self):
+        t, w = self.tool, self.windows
+        a, c = self.lab_ws("plain"), self.lab_ws("chat")
+        there = self.lab_ws("slider")
+        # Where two test apps share a workspace the right one moves, so that the order is the same afterwards.
+        mover = self.where[a][-1]
+        beside = {w[n] for n in self.where[there]} | {i for i in self.places[c]["windows"]}
+        corner = lambda name, ws: analyse.parked(t.rects[w[name]], self.displays[self.display_of[ws]]["screen"])
+        follow, home, stay = [], [], []
+        for _ in range(5):
+            self.visit(a)
+            self.cli("focus", "--window-id", w[mover])
+            self.cli("move-node-to-workspace", "--focus-follows-window", "--window-id", w[mover], c)
+            self.shows(c)
+            self.settle()
+            bad = [f"workspace {self.current()} shown, not {c}"] if self.current() != c else []
+            if corner(mover, c):
+                bad.append("the moved window is in a corner")
+            follow.append(bad + (["another window is on top"] if t.top != w[mover] else []))
+            self.cli("move-node-to-workspace", "--focus-follows-window", "--window-id", w[mover], a)
+            self.shows(a)
+            self.settle()
+            self.cli("focus", "--window-id", self.places[a]["focus"])
+            back = self.faults(a)
+            self.visit(c)
+            home.append(back + self.faults(c))
+            # Not followed: the window goes, the workspace stays
+            self.visit(there)
+            self.cli("move-node-to-workspace", "--window-id", w["slider"], c)
+            self.settle()
+            stay.append(self.faults(there, beside) + ([] if corner("slider", there) else ["the window that left is still visible"]))
+            self.cli("move-node-to-workspace", "--window-id", w["slider"], there)
+            self.settle()
+        self.tally("8 A window moved to another workspace, followed", follow, 5)
+        self.tally("8 And back: both workspaces as before", home, 5)
+        self.tally("8 A window moved away, not followed", stay, 5)
+        # A free window keeps its place
+        self.visit(there)
+        free = []
+        self.cli("layout", "--window-id", w["slider"], "floating")
+        self.settle()
+        place = t.rects[w["slider"]]
+        for _ in range(5):
+            self.visit(c)
+            self.visit(there)
+            now = t.rects[w["slider"]]
+            free.append([] if analyse.near(now, place) else [f"at {list(now)}, not {list(place)}"])
+        self.cli("layout", "--window-id", w["slider"], "tiling")
+        self.settle()
+        self.tally("8 A free window keeps its place", free, 5)
+        # Closing
+        closed = []
+        for _ in range(3):
+            self.start_app("extra", a)
+            t.tell("own " + " ".join(map(str, self.pids.values())))
+            self.settle()
+            t.tell(f"end {self.pids['extra']}")
+            self.settle(1.0)
+            closed.append(self.faults(a) + (["the window left over is not in front"] if t.top != w["plain"] else []))
+            self.windows.pop("extra")
+            if not self.is_ours(self.pids["extra"], "extra"):
+                self.pids.pop("extra")
+        self.tally("8 A window is closed, the other takes its place", closed, 3)
+        # Late, wanted and clicked
+        late, wanted, clicked = [], [], []
+        for _ in range(8):
+            self.visit(c)
+            self.answers()
+            tag = t.tag()
+            t.tell(f"key {CODES[a]} {tag}")
+            self.shows(a)
+            t.when("go", tag)
+            t.sleep(0.3)
+            self.bring("chat")
+            t.sleep(1.5)
+            late.append(self.faults(a))
+        for _ in range(5):
+            self.visit(a)
+            t.sleep(1.2)
+            self.bring("chat")
+            t.sleep(1.2)
+            self.shows(c)
+            wanted.append(self.faults(c))
+        x, y, width, height = self.places[c]["windows"][w["mate"]]["rect"]
+        for _ in range(5):
+            self.visit(a)
+            self.visit(c)
+            tag = t.tag()
+            t.tell(f"click {x + width * 0.85:.0f} {y + height / 2:.0f} {tag}")
+            t.sleep(1)
+            sent = any(e["e"] == "go" and e["tag"] == tag for e in t.events[-300:])
+            clicked.append(self.faults(c) + (["the clicked window is not on top"] if t.top != w["mate"] else []) if sent else None)
+            self.cli("focus", "--window-id", self.places[c]["focus"])
+            self.settle()
+        self.tally("7 An app that comes forward 0.3 s after a key changes nothing", late, 8)
+        self.tally("7 An app brought forward later is followed", wanted, 5)
+        self.tally("7 A click on the other window counts", clicked, 5)
+
+    def part_load(self):
+        for _ in range(8):
+            self.helpers.append(subprocess.Popen([str(TOOL), "burn", str(os.getpid())]))
+        try:
+            self.part_switch("load")
+        finally:
+            for helper in self.helpers:
+                helper.kill()
+                helper.wait()
+            self.helpers = []
+
+    def usage(self):
+        """{program: (processor seconds so far, MB)}"""
+        server = subprocess.run(["/usr/bin/pgrep", "-x", "WindowServer"], capture_output=True, text=True).stdout.split()
+        out = {}
+        for name, pid in (("WorkspaceMenu", self.wm), ("WindowServer", server[0] if server else None)):
+            line = subprocess.run(["/bin/ps", "-o", "time=,rss=", "-p", str(pid)], capture_output=True, text=True).stdout.split() if pid else []
+            if line:
+                seconds = 0.0
+                for part in line[0].replace("-", ":").split(":"):
+                    seconds = seconds * 60 + float(part)
+                out[name] = (seconds, int(line[1]) / 1024)
+        return out
+
+    def part_energy(self, seconds=20):
+        t, ours = self.tool, [ws for ws in self.own_ws if ws in self.places]
+        self.visit(ours[0])
+        t.tell("blind")
+        t.tell("rest on")
+        t.sleep(1.5)
+        for name, busy in (("at rest", False), ("while switching twice a second", True)):
+            before, start, i = self.usage(), clock(), 0
+            while clock() - start < seconds:
+                if busy:
+                    i += 1
+                    self.shows(ours[i % len(ours)])
+                    t.tell(f"key {CODES[ours[i % len(ours)]]} {t.tag()}")
+                t.sleep(0.5)
+            after, took = self.usage(), clock() - start
+            for program in after:
+                if program in before:
+                    self.rows.append([f"13 {program} {name}", f"{(after[program][0] - before[program][0]) / took * 100:.1f} % of a core, {after[program][1]:.0f} MB", "beside the other build", "info"])
+        t.tell("rest off")
+        if self.eyes:
+            t.tell("eyes")
+        t.sleep(0.5)
+
+    def launch(self):
+        """Starts WorkspaceMenu again and waits until it answers."""
+        subprocess.run(["/usr/bin/open", self.info["app"]], check=True, timeout=20)
+        end = clock() + 40
+        while clock() < end:
+            time.sleep(0.5)
+            self.tool.check()
+            if self.cli("list-workspaces", "--focused", fail=False):
+                info = json.loads(subprocess.run([str(TOOL), "idle"], capture_output=True, text=True, timeout=20).stdout)
+                self.wm, self.down = info["wm"][0], False
+                self.tool.process.stdin.write(f"wm {self.wm}\n")
+                self.tool.process.stdin.flush()
+                return
+        raise Stop("WorkspaceMenu did not answer 40 s after its start")
+
+    def part_life(self):
+        t = self.tool
+        known = {w: x["app"] for p in self.places.values() for w, x in p["windows"].items()}
+        corner = lambda: [f"{app} in a corner" for w, app in known.items() if w in t.rects and self.hidden(t.rects[w])]
+        before, at = {w: v[0] for w, v in self.listed().items()}, self.lab_ws("chat")
+
+        before_shown = [ws for ws in self.shown.values() if ws in self.places]
+
+        def same():
+            now = {w: v[0] for w, v in self.listed().items()}
+            moved = [f"{known[w]} on workspace {now.get(w, 'none')}, not {before[w]}" for w in known if now.get(w) != before.get(w)]
+            places = []
+            for ws in before_shown:  # First what every display showed, then all
+                self.visit(ws)
+            for ws in self.places:
+                self.visit(ws)
+                places += self.faults(ws)
+            return moved, places
+
+        for ws in [ws for d, ws in self.shown.items() if d != self.display_of[at]] + [at]:
+            self.visit(ws)
+        self.paused = True
+        self.cli("enable", "off")
+        t.sleep(2)
+        out = corner()
+        self.cli("enable", "on")
+        self.paused = False
+        t.sleep(2)
+        shown = self.current()
+        moved, places = same()
+        self.tally("8 Paused: no window in a corner", [out])
+        self.tally("8 Resumed: the same workspace in front", [[] if shown == at else [f"workspace {shown}, not {at}"]])
+        self.tally("8 Resumed: every window on its workspace and in its place", [moved + places])
+        self.visit(at)
+        self.down = True
+        old = self.wm
+        t.tell("leave")
+        end = clock() + 12
+        while clock() < end:
+            t.sleep(0.1)
+            try:
+                os.kill(old, 0)
+            except ProcessLookupError:
+                break
+        else:
+            self.down = False
+            self.rows.append(["8 WorkspaceMenu quits when asked", "not within 12 s", "", "FAIL"])
+            t.tell(f"wm {old}")
+            return
+        t.sleep(1.5)
+        out = corner()
+        self.launch()
+        t.sleep(3)
+        shown = self.current()
+        moved, places = same()
+        self.tally("8 Quit: no window in a corner", [out])
+        self.tally("8 Started again: the same workspace in front", [[] if shown == at else [f"workspace {shown}, not {at}"]])
+        self.tally("8 Started again: every window on its workspace", [moved])
+        self.tally("8 Started again: every window in its place", [places])
 
     def run(self):
         self.begin()
@@ -416,9 +804,6 @@ class Gate:
         scene["eyes"] = self.eyes
         self.scenes.append(scene)
         for part in self.parts:
-            if part not in READY:
-                self.rows.append([f"- {part}", "–", "", "not measured"])
-                continue
             print(f"{part} …", flush=True)
             self.done.append(part)
             getattr(self, f"part_{part}")()
@@ -448,7 +833,7 @@ def report(folder):
             scene = {**scene, "eyes": False}
         names = {v["role"]: v["role"].rsplit(" ", 1)[0] if v["silent"] else v["role"] for v in scene["windows"].values()}
         judged.append({**judge.switch(raw["events"], raw["apps"], scene, w), "names": names})
-    rows = judge.rows({**raw, "switches": judged})
+    rows = judge.rows({**raw, "switches": judged, "displays": raw["scenes"][-1]["displays"]})
     (folder / "rows.json").write_text(json.dumps(rows, indent=1))
     others = sorted((p for p in RESULTS.glob("*/*/rows.json") if p.parent.parent.name != raw["label"] and p.parent.name < folder.name), key=lambda p: p.parent.name)
     # For every part the last run of another label that had it
@@ -459,6 +844,7 @@ def report(folder):
     if raw["stopped"]:
         text += [f"**Stopped early: {raw['stopped']}.** What was measured until then:", ""]
     text += [judge.table(raw["label"], rows, other, then), ""]
+    text += [f"- Display {i + 1}: {d['name']}, {d['screen'][2]:.0f}x{d['screen'][3]:.0f}, {d['hz']} Hz" for i, d in enumerate(raw["info"]["displays"])]
     text += [f"- {n}" for n in raw["notes"]]
     rate = [e for e in raw["events"] if e["e"] == "rate"]
     if rate:
@@ -466,6 +852,9 @@ def report(folder):
     bad = [judge.why(w) for w in judged if not w["ok"]]
     if bad:
         text += ["", f"Wrong at the end ({len(bad)}):", *[f"- {b}" for b in bad[:25]]]
+    touched = [w for w in judged if w["other"] and w["kind"] == "switch" and w["group"] != "burst"]
+    if touched:
+        text += ["", f"Changes on the other display ({len(touched)}):", *[f"- {'-'.join(w['path'])} at {w['go']:.3f}: {'; '.join(w['other'][:4])}" for w in touched[:25]]]
     shown = [w for w in judged if w["measured"] and (w["partly_bare"] or 0) > 0 or w["slides"]]
     if shown:
         text += ["", f"Bare or sliding ({len(shown)}):", *[f"- {'-'.join(w['path'])} at {w['go']:.3f}: bare {w['partly_bare']} ms, "

@@ -6,24 +6,31 @@ import gate, judge
 
 SCREEN, AREA = [0, 0, 1000, 800], [0, 30, 1000, 770]
 A, B = 1, 2
-SCENE = {"screen": SCREEN, "area": AREA, "points": [(500, 400)], "colors": [[200, 0, 0], [0, 0, 200]], "eyes": True,
+SCENE = {"displays": [{"screen": SCREEN, "area": AREA, "points": [(500, 400)], "hz": 60}], "colors": [[200, 0, 0], [0, 0, 200]], "eyes": True,
          "windows": {A: {"pid": 11, "role": "a", "silent": False}, B: {"pid": 12, "role": "b", "silent": False}},
-         "workspaces": {"1": {"windows": {A: [0, 30, 1000, 770]}, "tiled": [], "focus": A}, "2": {"windows": {B: [0, 30, 1000, 770]}, "tiled": [], "focus": B}}}
+         "workspaces": {"1": {"windows": {A: [0, 30, 1000, 770]}, "tiled": [], "focus": A, "display": 0},
+                        "2": {"windows": {B: [0, 30, 1000, 770]}, "tiled": [], "focus": B, "display": 0}}}
+# A second display to the right, with window 3 on workspace 3 in view and window 4 on workspace 4 hidden
+FAR, FAR_OUT = [1000, 30, 800, 570], [1799, 599, 800, 570]
+TWO = {**SCENE, "displays": [*SCENE["displays"], {"screen": [1000, 0, 800, 600], "area": [1000, 30, 800, 570], "points": [(1400, 300)], "hz": 120}],
+       "windows": {**SCENE["windows"], 3: {"pid": 13, "role": "c", "silent": False}, 4: {"pid": 14, "role": "d", "silent": False}},
+       "workspaces": {**SCENE["workspaces"], "3": {"windows": {3: FAR}, "tiled": [], "focus": 3, "display": 1}, "4": {"windows": {4: FAR_OUT[:0] + FAR}, "tiled": [], "focus": 4, "display": 1}}}
 IN, OUT = [0, 30, 1000, 770], [999, 799, 1000, 770]
 win = lambda t, w, r: {"t": t, "e": "win", "w": {str(w): [10 + w, *r, 1]}, "gone": []}
+BOTH = [win(1, 3, FAR), win(1, 4, FAR_OUT)]
 
 
 def recording(steps, focus=0.03):
     """A switch from 1 to 2 at second 10. `steps`: (seconds after it, window, place)"""
-    start = [win(1, A, IN), win(1, B, OUT), {"t": 1, "e": "front", "pid": 11}, {"t": 1, "e": "top", "w": A}, {"t": 1, "e": "seen", "c": [[200, 0, 0]]}]
+    start = [win(1, A, IN), win(1, B, OUT), {"t": 1, "e": "front", "pid": 11}, {"t": 1, "e": "top", "w": A}, {"t": 1, "e": "seen", "d": 0, "c": [[200, 0, 0]]}]
     return sorted(start + [win(10 + t, w, r) for t, w, r in steps] + ([{"t": 10 + focus, "e": "front", "pid": 12}, {"t": 10 + focus, "e": "top", "w": B}] if focus else []),
                   key=lambda e: e["t"])
 
 
-def judged(events, **more):
-    w = {"go": 10, "start": 10, "end": 12, "to": "2", "path": ["2"], **more}
+def judged(events, scene=SCENE, **more):
+    w = {"go": 10, "start": 10, "end": 12, "to": "2", "path": ["2"], "kind": "switch", "before": {"0": "1", "1": "3"}, "after": {"0": "2", "1": "3"}, **more}
     keys = [{"t": 10.05, "e": "key", "w": B}]
-    return judge.switch(events, keys, SCENE, w)
+    return judge.switch(sorted(events, key=lambda e: e["t"]), keys, scene, w)
 
 
 GOOD = [(0.02, B, IN), (0.06, A, OUT)]
@@ -44,13 +51,13 @@ class Judging(unittest.TestCase):
     def test_what_happens_under_a_cover_does_not_count(self):
         bad = recording([(0.02, A, OUT), (0.06, B, [300, 30, 1000, 770]), (0.07, B, [100, 30, 1000, 770]), (0.08, B, IN)])
         self.assertGreater(judged(bad)["partly_bare"], 0)
-        cover = [{"t": 10.01, "e": "cover", "on": True}, {"t": 10.3, "e": "cover", "on": False}, {"t": 10.1, "e": "seen", "c": [[90, 90, 90]]}]
+        cover = [{"t": 10.01, "e": "cover", "d": 0, "on": True}, {"t": 10.3, "e": "cover", "d": 0, "on": False}, {"t": 10.1, "e": "seen", "d": 0, "c": [[90, 90, 90]]}]
         r = judged(sorted(bad + cover, key=lambda e: e["t"]))
         self.assertEqual((r["partly_bare"], r["slides"], r["old_after"], r["first"]), (0, 0, 0, 60))
         self.assertEqual(r["cover"], {"longest": 290, "count": 1, "in_time": True, "drawn": True})
 
     def test_a_cover_that_comes_late_or_draws_nothing_fails(self):
-        cover = [{"t": 10.05, "e": "cover", "on": True}, {"t": 10.3, "e": "cover", "on": False}, {"t": 10.1, "e": "seen", "c": [[0, 0, 0]]}]
+        cover = [{"t": 10.05, "e": "cover", "d": 0, "on": True}, {"t": 10.3, "e": "cover", "d": 0, "on": False}, {"t": 10.1, "e": "seen", "d": 0, "c": [[0, 0, 0]]}]
         r = judged(sorted(recording([(0.02, A, OUT), (0.1, B, IN)]) + cover, key=lambda e: e["t"]))
         self.assertEqual((r["cover"]["in_time"], r["cover"]["drawn"]), (False, False))
         self.assertGreater(r["partly_bare"], 0)  # Between the first write and the cover
@@ -63,6 +70,32 @@ class Judging(unittest.TestCase):
     def test_the_wrong_window_in_front(self):
         self.assertFalse(judged(recording(GOOD, focus=0))["ok"])
 
+    def test_the_other_display_stays_as_it_is(self):
+        r = judged(recording(GOOD) + BOTH, TWO)
+        self.assertTrue(r["ok"])
+        self.assertEqual((r["other"], r["partly_bare"]), ([], 0))
+
+    def test_changes_on_the_other_display_are_seen(self):
+        for more, text in (([win(10.1, 3, [1010, 30, 800, 570]), win(10.2, 3, FAR)], "c moved"), ([win(10.1, 4, [1700, 30, 800, 570]), win(10.2, 4, FAR_OUT)], "d showed up"),
+                           ([win(10.01, B, [900, 30, 1000, 770]), win(10.015, B, OUT)], "b showed up"), ([win(10.1, 3, FAR_OUT), win(10.15, 3, FAR)], "bare for 50"),
+                           ([{"t": 10.1, "e": "cover", "d": 1, "on": True}, {"t": 10.2, "e": "cover", "d": 1, "on": False}], "a cover came up")):
+            r = judged(recording(GOOD) + BOTH + more, TWO)
+            self.assertIn(text, "; ".join(r["other"]))
+            self.assertTrue(r["ok"], text)  # It ended right
+
+    def test_a_burst_over_two_displays(self):
+        path = {"path": ["4", "2"], "after": {"0": "2", "1": "4"}}
+        right = [win(10.01, 4, FAR), win(10.02, 3, FAR_OUT)]
+        self.assertTrue(judged(recording(GOOD) + BOTH + right, TWO, **path)["ok"])
+        self.assertFalse(judged(recording(GOOD) + BOTH, TWO, **path)["ok"])  # The other display never followed
+
+    def test_only_the_focus_moves(self):
+        events = [win(1, A, OUT), win(1, B, IN), *BOTH, {"t": 1, "e": "front", "pid": 13}, {"t": 1, "e": "top", "w": 3}, {"t": 10.03, "e": "front", "pid": 12}, {"t": 10.03, "e": "top", "w": B}]
+        same = {"kind": "focus", "before": {"0": "2", "1": "3"}}
+        r = judged(events, TWO, **same)
+        self.assertEqual((r["ok"], r["moved"], r["window_front"]), (True, False, 30))
+        self.assertTrue(judged(events + [win(10.1, 3, [1001, 30, 800, 570])], TWO, **same)["moved"])
+
     def test_nothing_measured_is_never_a_pass(self):
         self.assertEqual(judge.count("x", "0", 0, 0, 1)[3], "not measured")
         self.assertEqual(judge.times("x", [None], 1, 1, 1)[3], "not measured")
@@ -71,14 +104,13 @@ class Judging(unittest.TestCase):
 
 
 class FakeTool(gate.Tool):
-    """A Mac in which every switch takes 1 ms. `pull`: a late app brings that workspace back after a burst."""
+    """The simulated Mac's recorder. Every command takes effect at once."""
 
     def __init__(self, mac):
         self.events, self.rects, self.on, self.owners, self.changed, self.stopped = [], {}, {}, {}, 0, None
-        self.armed, self.count, self.watched, self.mac, self.pid = True, 0, set(), mac, 0
+        self.armed, self.count, self.watched, self.mac, self.pid, self.front, self.top = True, 0, set(), mac, 0, None, None
         self.process = self
         self.stdin = self
-        self.events.append({"t": self.t(), "e": "up"})
         self.show()
 
     t = staticmethod(gate.clock)
@@ -86,41 +118,89 @@ class FakeTool(gate.Tool):
     flush = lambda self: None
     wait = lambda self, seconds=0: 0
     kill = lambda self: None
+    sleep = lambda self, seconds: gate.Tool.sleep(self, seconds * 0.01)
+    quiet = lambda self, start, least, still, most=4, arrived=lambda: True: gate.Tool.quiet(self, start, least * 0.01, still * 0.01, 0.3, arrived)
 
     def show(self):
-        m = self.mac
-        moved = {}
-        for w, (ws, pid, app, rect) in m.windows.items():
-            r = rect if ws == m.at else [999, 799, rect[2], rect[3]]
+        m, moved, now = self.mac, {}, self.t()
+        beside = {}
+        for w, v in m.windows.items():
+            ws, pid, app = v
+            x, y, width, height = m.displays[m.display(ws)]["screen"]
+            if m.shown[m.display(ws)] != ws and not m.paused and not m.left:
+                r = [x + 1 - width if m.display(ws) == 0 else x + width - 1, y + height - 1, width, height]
+            else:
+                n = sum(o[0] == ws for o in m.windows.values())
+                i = beside[ws] = beside.get(ws, -1) + 1
+                r = [x + i * width // n, y, width // n, height]
+            if w in m.free:
+                r = m.free[w] if r[1] == y else r
             if self.rects.get(w) != r:
                 moved[str(w)] = [pid, *r, 1]
                 self.rects[w], self.on[w] = r, 1
-        top = next((w for w, v in m.windows.items() if v[0] == m.at), None)
-        now = self.t()
-        self.events.append({"t": now, "e": "win", "w": moved, "gone": []})
-        if top:
-            self.events += [{"t": now, "e": "front", "pid": m.windows[top][1]}, {"t": now, "e": "top", "w": top}]
-            m.keys.append({"t": now, "e": "key", "w": top})
+        gone = [w for w in self.rects if w not in m.windows]
+        for w in gone:
+            del self.rects[w]
+        self.events.append({"t": now, "e": "win", "w": moved, "gone": gone})
+        here = [w for w, v in m.windows.items() if v[0] == m.at]
+        top = m.focus.get(m.at) if m.focus.get(m.at) in here else next(iter(here), None)
+        if top and top != self.top:
+            self.top, self.front = top, m.windows[top][1]
+            self.events += [{"t": now, "e": "front", "pid": self.front}, {"t": now, "e": "top", "w": top}]
+            m.said.append({"t": now, "e": "key", "w": top, "v": ""})
+        if not here:
+            self.top = self.front = None
         self.changed = now
 
     def tell(self, line):
         self.check()
-        self.mac.log.append(line)
+        m = self.mac
+        m.log.append(line)
         p = line.split("\t" if "\t" in line else " ")
-        if p[0] in ("key", "run"):
+        tag = {"key": p[-1], "run": p[1] if len(p) > 1 else "", "probe": p[1] if len(p) > 1 else "", "click": p[-1]}.get(p[0])
+        if tag:
+            self.events.append({"t": self.t(), "e": "go", "tag": tag})
+        if p[0] == "probe" and self.top:
+            m.said.append({"t": self.t(), "e": "typed", "w": self.top, "v": "probe"})
+        if p[0] == "click":
+            m.focus[m.at] = next(w for w, r in self.rects.items() if m.windows[w][0] == m.at and analyse_covers(r, (float(p[1]), float(p[2]))))
+        if p[0] == "end":
+            m.windows = {w: v for w, v in m.windows.items() if v[1] != int(p[1])}
+        if p[0] == "leave":
+            m.left = True
+        if p[0] == "run" and p[2] == "/usr/bin/open":
+            name = p[3].rsplit("Lab-")[1][:-4]
+            if not m.stubborn or self.t() - m.asked > 0.005:  # Late activations are the ones that come right after a key
+                m.go(next(v[0] for v in m.windows.values() if v[2] == name))
+        elif p[0] in ("key", "run"):
             ws = next(k for k, v in gate.CODES.items() if v == int(p[1])) if p[0] == "key" else p[-1]
-            self.events.append({"t": self.t(), "e": "go", "tag": p[2] if p[0] == "key" else p[1]})
-            self.mac.switched += 1
-            if self.mac.touched_at == self.mac.switched:
+            m.switched += 1
+            m.asked = self.t()
+            if m.touched_at == m.switched:
                 self.stopped = "somebody touched the Mac"
-            self.mac.at = ws
-            self.show()
+            m.go(ws)
+        self.show()
+
+
+analyse_covers = judge.analyse.covers
+ONE = [{"name": "Main", "screen": SCREEN, "area": AREA, "hz": 60}]
+PAIR = [*ONE, {"name": "Built-in", "screen": [1000, 0, 800, 600], "area": [1000, 30, 800, 570], "hz": 120}]
 
 
 class Mac:
-    def __init__(self, touched_at=0):
-        self.at, self.log, self.keys, self.switched, self.touched_at = "6", [], [], 0, touched_at
-        self.windows = {100 + i: (ws, 900 + i, f"App{i}", [0, 30, 1000, 770]) for i, ws in enumerate(["1", "2", "3", "4", "9", "6"])}
+    """`stubborn`: an app that comes forward right after a key does not change the workspace, as it should be."""
+
+    def __init__(self, displays=ONE, touched_at=0, stubborn=True):
+        self.displays, self.log, self.said, self.switched, self.touched_at, self.stubborn = displays, [], [], 0, touched_at, stubborn
+        self.at, self.focus, self.free, self.paused, self.left, self.asked = "6", {}, {}, False, False, 0
+        self.shown = ["6"] if len(displays) == 1 else ["1", "6"]
+        self.windows = {100 + i: (ws, 900 + i, f"App{i}") for i, ws in enumerate(["1", "2", "3", "4", "9", "6"])}
+
+    def display(self, ws):
+        return 1 if len(self.displays) == 2 and ws in ("6", "7", "8", "9", "10") else 0
+
+    def go(self, ws):
+        self.at = self.shown[self.display(ws)] = ws
 
 
 class FakeGate(gate.Gate):
@@ -129,33 +209,65 @@ class FakeGate(gate.Gate):
         self.mac = mac
 
     def begin(self):
-        self.info = {"screen": SCREEN, "area": AREA, "pictures": False, "macOS": "simulated"}
+        self.displays = self.mac.displays
+        self.info = {"displays": self.displays, "pictures": False, "macOS": "simulated"}
+        ended = gate.subprocess.Popen(["/usr/bin/true"])
+        ended.wait()
+        self.wm = ended.pid
         self.command, self.home, self.home_window, self.keys = "/a path/aerospace", self.current(), "105", set(gate.CODES)
-        self.own_ws, self.owner_ws = ["5", "8", "10", "S"], ["1", "2", "3", "4", "6", "9"]
+        self.read_displays()
+        self.home_shown = dict(self.shown)
+        used = {v[0] for v in self.mac.windows.values()}
+        self.own_ws = self.choose([ws for ws in ("5", "8", "10", "S") if ws not in used])
+        self.owner_ws = sorted(used)
         self.out.mkdir(parents=True)
         self.tool = FakeTool(self.mac)
         self.start_apps()
 
     def cli(self, *args, fail=True):
         m = self.mac
+        window = int(args[args.index("--window-id") + 1]) if "--window-id" in args else None
         if args[0] == "workspace":
-            m.at = args[1]
-            self.tool.show()
-        if args[0] == "list-workspaces":
+            m.go(args[1])
+            self.shows(args[1])
+        elif args[0] == "list-monitors":
+            return "\n".join(f"{i + 1}|{i + 1}|{d['name']}" for i, d in enumerate(m.displays))
+        elif args[0] == "list-workspaces" and "--all" in args:
+            return "\n".join(f"{ws}|{m.display(ws) + 1}|{'true' if ws in m.shown else 'false'}" for ws in gate.CODES)
+        elif args[0] == "list-workspaces":
             return m.at
-        if args[0] == "list-windows":
-            return "\n".join(f"{w}|{ws}|{pid}|{app}" for w, (ws, pid, app, _) in m.windows.items())
-        m.log.append(" ".join(map(str, args)))
+        elif args[0] == "list-windows":
+            return "\n".join(f"{w}|{ws}|{pid}|{app}" for w, (ws, pid, app) in m.windows.items())
+        elif args[0] == "focus":
+            m.focus[m.windows[window][0]] = window
+        elif args[0] == "enable":
+            m.paused = args[1] == "off"
+        elif args[0] == "layout":
+            m.free = {window: list(self.tool.rects[window])} if args[-1] == "floating" else {}
+        elif args[0] == "move-node-to-workspace":
+            _, pid, app = m.windows.pop(window)
+            m.windows[window] = (args[-1], pid, app)  # Last there
+            if "--focus-follows-window" in args:
+                m.go(args[-1])
+                m.focus[args[-1]] = window
+        self.tool.show()
         return ""
 
     def start_app(self, name, ws):
-        n = len(self.pids)
-        self.pids[name], self.windows[name] = 500 + n, 200 + n
-        beside = [w for w, v in self.mac.windows.items() if v[0] == ws]
-        self.mac.windows[200 + n] = (ws, 500 + n, name, [505 if beside else 0, 30, 495, 770])
+        self.cli("workspace", ws)
+        n = 200 + len(self.mac.said) + len(self.pids)
+        while n in self.mac.windows:
+            n += 1
+        self.pids[name], self.windows[name] = 5000 + n, n
+        self.mac.windows[n] = (ws, 5000 + n, name)
+        self.tool.show()
+
+    def launch(self):
+        self.mac.left = self.down = False
+        self.tool.show()
 
     def read(self, name):
-        return [e for e in self.mac.keys if e["w"] == self.windows[name]]
+        return [e for e in self.mac.said if e["w"] == self.windows.get(name)]
 
     is_ours = lambda self, pid, name: False
 
@@ -164,9 +276,6 @@ class Flow(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory()
         self.kept, gate.RESULTS = gate.RESULTS, pathlib.Path(self.folder.name)
-        real = gate.Gate.go
-        self.addCleanup(setattr, gate.Gate, "go", real)
-        gate.Gate.go = lambda s, path, how, part, group, gap=0.0, least=0, still=0, **more: real(s, path, how, part, group, 0.001 * bool(gap), 0.003, 0.002, **more)
 
     def tearDown(self):
         gate.RESULTS = self.kept
@@ -188,19 +297,38 @@ class Flow(unittest.TestCase):
         return g, stopped, said.getvalue()
 
     def test_a_whole_run(self):
-        mac = Mac()
-        g, stopped, said = self.run_gate(mac)
+        for displays, shown in ((PAIR, ["1", "6"]), (ONE, ["6"])):
+            mac = Mac(displays)
+            g, stopped, said = self.run_gate(mac, ["switch", "burst", "keys", "move", "life"])
+            self.assertIsNone(stopped)
+            self.assertEqual((mac.at, mac.shown), ("6", shown))
+            real = [w for w in g.switches if w["kind"] == "switch"]
+            self.assertEqual(sum(w["group"] == "own" for w in real), 64)
+            self.assertGreaterEqual(sum(w["group"] == "owner" for w in real), 42)
+            self.assertEqual(sum(w["group"] == "burst" for w in g.switches), 50)
+            self.assertIn("6 Last key wins, all | 0 of 50 | 0 wrong | pass", said)
+            self.assertNotIn("FAIL", said, said)
+            self.assertNotIn("Wrong at the end", said)
+            for line in ("8 Started again: every window in its place", "7 A click on the other window counts", "5 On an empty workspace nobody gets the key"):
+                self.assertIn(line, said)
+            if len(displays) == 2:
+                self.assertEqual(sum(w["kind"] == "focus" for w in g.switches if w["group"] != "way"), 12)
+                self.assertIn("windows moved | 0 of 12 | 0 | pass", said)
+                self.assertRegex(said, r"changes nothing on the other display \| 0 of \d+ \| 0 \| pass")
+
+    def test_energy_is_only_reported(self):
+        real, gate.Gate.part_energy = gate.Gate.part_energy, lambda g: real(g, 0.05)
+        self.addCleanup(setattr, gate.Gate, "part_energy", real)
+        _, stopped, said = self.run_gate(Mac(PAIR), ["energy"])
         self.assertIsNone(stopped)
-        self.assertEqual(mac.at, "6")
-        self.assertEqual(sum(w["group"] == "own" for w in g.switches), 64)
-        self.assertEqual(sum(w["group"] == "owner" for w in g.switches), 42)
-        self.assertEqual(sum(w["group"] == "burst" for w in g.switches), 50)
-        for line in ("6 Last key wins, all | 0 of 50 | 0 wrong | pass", "1 Bare desktop, own windows | 0 of 64 | 0 | pass", "by colour, own windows | – | 0 | not measured"):
-            self.assertIn(line, said)
-        self.assertNotIn("Wrong at the end", said)
+        self.assertRegex(said, r"13 WindowServer at rest \| .* % of a core, \d+ MB \|.*\| info")
+
+    def test_a_late_app_that_wins_is_found(self):
+        _, _, said = self.run_gate(Mac(stubborn=False), ["move"])
+        self.assertIn("comes forward 0.3 s after a key changes nothing | 8 of 8 | 0 wrong | **FAIL**", said)
 
     def test_over_the_owners_windows_only_bursts_press_keys(self):
-        g, _, _ = self.run_gate(Mac(), ["switch"])
+        g, _, _ = self.run_gate(Mac(PAIR), ["switch"])
         self.assertEqual({w["how"] for w in g.switches if w["group"] == "owner"}, {"cli"})
 
     def test_a_touch_stops_everything_and_judges_the_rest(self):

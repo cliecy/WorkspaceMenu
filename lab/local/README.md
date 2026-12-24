@@ -11,19 +11,26 @@ It uses the WorkspaceMenu that is running; it never installs or starts one. **It
 
 | Part | What | Time (estimate) |
 |---|---|---|
-| start | opens 6 test apps on 3 or 4 empty workspaces, then looks at every workspace once | 25 s |
-| `switch` | 64 switches among the test apps with the real shortcuts, 42 among the owner's workspaces by command | 80 s |
+| start | opens 6 test apps on up to 4 empty workspaces, two per display if there are, then looks at every workspace once | 25 s |
+| `switch` | 64 switches to the test apps with the real shortcuts, 42 to the owner's workspaces by command; with two displays 12 more from one to the other between workspaces that are visible already | 90 s |
 | `burst` | 50 quick bursts with the real shortcuts, each judged 2.5 s after its last key | 150 s |
-| `keys` `move` `load` `energy` `life` | not written yet: the table says "not measured" | |
+| `keys` | F20, which types nothing, every 15 ms during 20 switches: which test window gets it; 5 times on an empty workspace | 30 s |
+| `move` | test windows moved with and without following, a free one, one closed; the chat app coming forward 0.3 s after a key and later; a click | 90 s |
+| `load` | `switch` again while 8 cores are busy | 90 s |
+| `energy` | processor time and memory of WorkspaceMenu and the window server, 20 s at rest and 20 s switching; the recorder looks only 4 times a second then | 45 s |
+| `life` | pause and resume, **quit and start WorkspaceMenu**: every window where it was | 60 s |
+
+With two displays every row says which one it is about, each is judged by its own refresh rate, and the rows starting with D say what a switch did to the other display. A burst over both is right when the last workspace asked for is in front, and the other display shows the last one asked for there.
 
 ## What it does not do
 
-- It does not start when the screen is locked, more than one display is connected, somebody touched the Mac in the last 30 s (`GATE_IDLE`), WorkspaceMenu is paused, or fewer than 3 workspaces with a shortcut are empty.
+- It does not start when the screen is locked, somebody touched the Mac in the last 30 s (`GATE_IDLE`), WorkspaceMenu is paused, or fewer than 2 workspaces with a shortcut are empty.
 - It stops at a key, click or scroll that no program made, when the screen locks, and when WorkspaceMenu ends or needs more than 4 s for an answer. Moving the pointer alone does not stop it, because WorkspaceMenu moves the pointer itself.
 - It checks that WorkspaceMenu runs before every shortcut, and that it answers before every burst.
+- No Cmd-Tab is pressed, because it could bring up any app: `move` brings a test app forward through the system instead, as a click in the Dock does.
 - It never closes, moves or resizes a window that isn't its own. Its apps open on a workspace that is in front and empty.
-- It reads no window titles. Colours come from a stream with only the test apps and WorkspaceMenu in it; 12 single points are read and the picture is dropped. While that runs, macOS shows its recording dot. Without the permission this check is "not measured", and no question comes up.
-- At the end, also after a stop, it ends the apps it started by their process ids and brings back the workspace and window from before. After a person's touch it only switches back if a test workspace is still in front. The apps also end by themselves when the gate is gone.
+- It reads no window titles. Colours come from a stream with only the test apps and WorkspaceMenu in it; 12 single points per display are read and the picture is dropped. While that runs, macOS shows its recording dot. Without the permission this check is "not measured", and no question comes up.
+- At the end, also after a stop, it ends the apps it started by their process ids and brings back the workspaces and the window from before. If WorkspaceMenu is paused or closed at that moment because of `life`, it is resumed or started first. After a person's touch it only switches back if a test workspace is still in front. The apps also end by themselves when the gate is gone.
 
 ## Reading the table
 
