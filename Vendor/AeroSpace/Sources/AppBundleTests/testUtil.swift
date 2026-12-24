@@ -62,6 +62,7 @@ func setUpWorkspacesForTests() {
             child.unbindFromParent()
         }
     }
+    FocusOwner.shared.reset()
     check(Workspace.get(byName: "setUpWorkspacesForTests").focusWorkspace())
     Workspace.garbageCollectUnusedWorkspaces()
     check(globalFocus.workspace.isEffectivelyEmpty)
@@ -81,7 +82,6 @@ func setUpWorkspacesForTests() {
     resetTilingLayoutsForTests()
     resetWorkspaceWindowSetsForTests()
     resetFloatingOriginsForTests()
-    FocusOwner.shared.reset()
     CornerArrivals.shared.forgetAll()
     CornerArrivals.shared.limit = CornerArrivals.defaultLimit
     CornerArrivals.shared.focusLimit = CornerArrivals.defaultFocusLimit

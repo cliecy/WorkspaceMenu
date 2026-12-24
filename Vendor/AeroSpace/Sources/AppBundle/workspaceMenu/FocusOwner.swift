@@ -9,6 +9,8 @@ final class FocusOwner {
 
     /// How long a command that picks a workspace waits to hear what is in front. It doesn't need to know.
     static let frontLimit: Duration = .milliseconds(20)
+    /// How long a command waits for the body of the one before it, which can wait for an app itself.
+    static let bodyLimit: Duration = .milliseconds(500)
     /// How long an app has to say whether its window is still there. One that hangs keeps its windows.
     private static let endLimit: Duration = .milliseconds(100)
 
@@ -27,6 +29,7 @@ final class FocusOwner {
     func reset() {
         requests = FocusRequests()
         lastTurn = nil
+        FocusTurn.bodies = []
         refresh = Self.realRefresh
         withdraw = Self.realWithdraw
         activate = Self.realActivate
@@ -60,7 +63,7 @@ final class FocusOwner {
         if let request = requests.newest, request.state == .waiting { send(request.number) }
     }
 
-    private func send(_ number: Int) {
+    func send(_ number: Int) {
         guard let request = requests.newest, request.number == number, request.state == .waiting, !requests.isUnasked else { return }
         // The window may have closed or gone elsewhere since. What has the focus on its workspace now takes its place
         let window = globalFocus.windowOrNil
@@ -155,7 +158,7 @@ final class FocusOwner {
     fileprivate func isInFront(_ focus: Window?) -> Bool { requests.isInFront(target(focus).window) }
 
     private func holdDesktop() {
-        guard workspaceMenuHoldDesktop?(globalFocus.workspace.workspaceMonitorInfo.monitorAppKitNsScreenScreensId) == true else { return }
+        guard !serverArgs.isReadOnly, workspaceMenuHoldDesktop?(globalFocus.workspace.workspaceMonitorInfo.monitorAppKitNsScreenScreensId) == true else { return }
         activate(FocusRequests.Target.desktop.pid)
     }
 
@@ -198,8 +201,9 @@ final class FocusTurn {
     private let deadline: ContinuousClock.Instant?
     private var previous: FocusTurn?
     private let begun = Signal()
-    private static var bodies = 0
-    static var isAnyInBody: Bool { bodies > 0 }
+    private let done = Signal()
+    fileprivate static var bodies: Set<ObjectIdentifier> = []
+    static var isAnyInBody: Bool { !bodies.isEmpty }
     private(set) var isInBody = false
     /// It ended before its body ran.
     private var isOver = false
@@ -270,6 +274,8 @@ final class FocusTurn {
         }
         while let last = previous {
             await last.begun.wait(until: deadline)
+            // The others go on from where the one before has left the focus and the windows
+            if !picksWorkspace { await last.done.wait(until: EngineTime.current.now() + FocusOwner.bodyLimit) }
             previous = last.isOver ? last.previous : nil // It never ran: then the one before it counts
         }
         before = globalFocus.windowOrNil
@@ -300,16 +306,17 @@ final class FocusTurn {
         defer {
             if picksWorkspace { FocusOwner.shared.decided(by: self) }
             settleFocus()
+            done.fire()
         }
         return try await inBody(body)
     }
 
     private func inBody<T>(_ body: @MainActor () async throws -> T) async rethrows -> T {
         isInBody = true
-        Self.bodies += 1
+        Self.bodies.insert(ObjectIdentifier(self))
         defer {
             isInBody = false
-            Self.bodies -= 1
+            Self.bodies.remove(ObjectIdentifier(self))
         }
         return try await Self.$current.withValue(self) { try await body() }
     }
@@ -337,6 +344,7 @@ final class FocusTurn {
         if begun.isFired { return }
         isOver = true
         begun.fire()
+        done.fire()
     }
 }
 
