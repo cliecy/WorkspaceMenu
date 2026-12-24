@@ -297,6 +297,33 @@ struct FocusRequestsTest {
         #expect(sends(report(left, 60)) == [2])
     }
 
+    @Test func theAnswerOfAChosenAppCountsAlsoWhenALateAppHasComeOnTop() {
+        arrive(one, 0)
+        _ = go(two, 100)
+        requests.pressed(isCommand: true); _ = comes(9, 110)
+        let read = requests.nextNumber()
+        #expect(comes(2, 120) == [.activate(pid: 9)])
+        #expect(follows(requests.reported(.window(nine, isElsewhere: true), read: read, now: at(130))) == 9)
+        #expect(requests.newest?.state == .sent && !requests.isInFront(9)) // Its app is still on its way back
+        _ = comes(9, 140)
+        #expect(report(nine, 141, here: true) == [] && requests.newest?.state == .confirmed)
+    }
+
+    @Test func aChosenAppWithoutAWindowIsNotLostToALateApp() {
+        arrive(one, 0)
+        _ = go(two, 100)
+        requests.pressed(isCommand: true); _ = comes(9, 110)
+        #expect(reportNothing(111) == [])
+        #expect(comes(2, 120) == [.activate(pid: 9)])
+        #expect(report(two, 121) == [])
+        // Two apps that both want to be in front aren't asked for ever
+        let answers = (0 ..< 20).map { i in
+            _ = comes(9, 130 + i * 2); _ = reportNothing(130 + i * 2)
+            return comes(7, 131 + i * 2) + report(Self.target(7), 131 + i * 2)
+        }
+        #expect(answers.first == [.activate(pid: 9)] && answers.last == [] && answers.count { !$0.isEmpty } == 3)
+    }
+
     // MARK: Apps that don't come
 
     @Test func anAppThatDoesNotComeIsAskedOnceMoreAndRaised() {

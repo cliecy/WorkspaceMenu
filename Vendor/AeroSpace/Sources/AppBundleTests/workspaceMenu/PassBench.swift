@@ -807,8 +807,10 @@ final class PassBench {
     private var activeRefresh: BenchSession?
     /// Where the focus belongs after the user's last command or click: a workspace and, if it is known, a window. Nil
     /// after something else that may move the focus, such as a window that opens or closes.
+    /// Where the user wants to be. Without a workspace it is the window, wherever a command that was under way has put it.
     private(set) var wish: (workspace: String?, window: BenchWindow?)? { didSet { wishes += 1 } }
     private var wishes = 0
+    private var resumedAt: ContinuousClock.Instant?
     private var toRegister: [BenchWindow] = []
     private var toForget: [BenchWindow] = []
 
@@ -968,6 +970,7 @@ final class PassBench {
             return ignored
         }
         let words = raw.split(separator: " ")
+        let before = wish
         wish = words.count == 2 && words[0] == "workspace" && Int(words[1]) != nil ? (String(words[1]), nil) : nil
         let number = wishes
         let command = parseCommand(raw).cmdOrDie
@@ -976,7 +979,11 @@ final class PassBench {
             log.add(.runs(raw))
             _ = await command.run(.defaultEnv, .emptyStdin)
             // The others depend on where the focus was. Their result counts unless the user has asked for more since.
-            if number == wishes, wish == nil { wish = (globalFocus.workspace.name, globalFocus.windowOrNil as? BenchWindow); wishes = number }
+            if number == wishes, wish == nil {
+                // One that left the focus alone while the app chosen before it hasn't said which window it has
+                wish = FocusOwner.shared.requests.newest?.app != nil ? before : (globalFocus.workspace.name, globalFocus.windowOrNil as? BenchWindow)
+                wishes = number
+            }
         }
     }
 
@@ -1018,6 +1025,8 @@ final class PassBench {
             guard !TrayMenuModel.shared.isEnabled else { return }
             TrayMenuModel.shared.isEnabled = true
             FocusOwner.shared.resumed()
+            self.resumedAt = EngineTime.current.now()
+            self.wish = nil
             for window in Workspace.all.flatMap(\.allLeafWindowsRecursive) where window.isFloating {
                 window.lastFloatingSize = (try? await window.getAxSize(.nonCancellable)) ?? window.lastFloatingSize
             }
@@ -1055,7 +1064,7 @@ final class PassBench {
         let decision = FocusOwner.shared.requests.newest?.number
         if TrayMenuModel.shared.isEnabled { FocusOwner.shared.clicked(window.isBound ? window : nil) }
         // Not on a window that is just being hidden: that was meant for what is there now
-        if !TrayMenuModel.shared.isEnabled || window.nodeWorkspace?.isVisible != false || decision != FocusOwner.shared.requests.newest?.number { wish = (window.nodeWorkspace?.name, window) }
+        if !TrayMenuModel.shared.isEnabled || window.nodeWorkspace?.isVisible != false || decision != FocusOwner.shared.requests.newest?.number { wish = (nil, window) }
         mac.bringToFront(window)
     }
 
@@ -1064,9 +1073,12 @@ final class PassBench {
     func chooseApp(of window: BenchWindow) {
         guard !window.isClosed, mac.front?.benchApp !== window.benchApp else { return }
         log.add(.chosen(window.label))
-        wish = (window.nodeWorkspace?.name, window)
-        // The same app was asked for a moment ago, and macOS says nothing that tells the two apart
-        if let newest = FocusOwner.shared.requests.newest, newest.state == .sent, newest.target?.pid == window.app.pid { wish = nil }
+        wish = (nil, window)
+        // The same app was asked for a moment ago, perhaps for another window, and macOS says nothing that tells the two apart
+        let requests = FocusOwner.shared.requests
+        if let newest = requests.newest, newest.state == .sent, newest.target?.pid == window.app.pid { wish = nil }
+        if requests.onTheWay.contains(where: { $0.pid == window.app.pid }) { wish = nil }
+        if let resumedAt, EngineTime.current.now() < resumedAt + .seconds(1) { wish = nil } // What was asked for before the pause is forgotten
         if !toForget.isEmpty { wish = nil } // The engine hears of the closed window only later: as after Cmd-W, see `close`
         FocusOwner.shared.pressed(isCommand: true)
         mac.bringToFront(window)
@@ -1075,6 +1087,8 @@ final class PassBench {
     /// The app comes to the front without the user: a link that was clicked a while ago, or a program that wants to.
     func comesByItself(_ window: BenchWindow) {
         guard !window.isClosed, window.isBound, mac.front?.benchApp !== window.benchApp else { return }
+        // An app that was asked for comes once. Twice looks as if the user had chosen it
+        if FocusOwner.shared.requests.onTheWay.contains(where: { $0.pid == window.app.pid }) { return }
         log.add(.chosen(window.label), "by itself")
         // Right after a command that is no reason to leave the workspace. Later it is
         if let asked = FocusOwner.shared.requests.newest?.askedAt, EngineTime.current.now() < asked + .milliseconds(900), window.nodeWorkspace != globalFocus.workspace {} else { wish = nil }
@@ -1098,7 +1112,8 @@ final class PassBench {
         guard !window.isClosed else { return }
         log.add(.closed(window.label))
         window.isClosed = true
-        wish = wish.map { ($0.workspace, nil) } // The user stays there, whatever macOS brings to the front
+        // The user stays there, whatever macOS brings to the front
+        wish = wish.flatMap { wish in (wish.workspace ?? wish.window?.nodeWorkspace?.name).map { ($0, nil) } }
         // Cmd-Tab a moment ago looks the same to the engine as Cmd-W, after which macOS picked that app
         if FocusOwner.shared.requests.newest?.app != nil { wish = nil }
         mac.remove(window, quits: quits)

@@ -273,8 +273,8 @@ struct RandomSequence {
         if !isPaused, let wish = bench.wish {
             // A window that has moved on since counts by the workspace it was on. Another tab may show in its place
             let shown = wish.window.flatMap { old in bench.windows.first { $0.place === old.place && !$0.isBackgroundTab } }
-            let window = shown.flatMap { $0.nodeWorkspace?.name == wish.workspace ? $0 : nil }
-            if globalFocus.workspace.name != wish.workspace || window != nil && globalFocus.windowOrNil !== window {
+            let window = shown.flatMap { $0.nodeWorkspace != nil && [nil, $0.nodeWorkspace?.name].contains(wish.workspace) ? $0 : nil }
+            if wish.workspace != nil && globalFocus.workspace.name != wish.workspace || window != nil && globalFocus.windowOrNil !== window {
                 let last = bench.log.events.last { $0.mark.what == "focused" }?.mark.who
                 let asked = bench.log.events.last { ["ask focus", "clicked"].contains($0.mark.what) }?.mark.who
                 findings.append(BenchFinding(kind: last == asked ? .wishLost : .lateApp, who: "workspace \(wish.workspace ?? "")\(window.map { " \($0)" } ?? ""), but it is on \(globalFocus.workspace.name)\(globalFocus.windowOrNil.map { " \($0)" } ?? "")"))

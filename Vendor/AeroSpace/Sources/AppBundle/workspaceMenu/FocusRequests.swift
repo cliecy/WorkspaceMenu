@@ -121,7 +121,7 @@ struct FocusRequests {
     private var lastRead = 0
     private var lastCheck = 0
     /// Sent, and the app hasn't come to the front since, as far as anybody can tell. Oldest first.
-    private var onTheWay: [Target] = []
+    private(set) var onTheWay: [Target] = []
 
     mutating func nextNumber() -> Int {
         count += 1
@@ -204,7 +204,12 @@ struct FocusRequests {
             case .window(.desktop, isElsewhere: true) where newest?.target != .desktop && !onTheWay.contains(.desktop):
                 return heardNothing(read, now)
             case .window(let window, let isElsewhere):
-                if let front, read < front.number, front.pid != window.pid { return [] } // Another app has come since
+                if let front, read < front.number, front.pid != window.pid { // Another app has come since
+                    guard newest?.app == window.pid, read > decidedAt else { return [] }
+                    let followed = follow(window, read)
+                    newest?.state = .sent // `echo` has asked its app to come back
+                    return followed + [check(at: now + Self.patience)]
+                }
                 if read < decidedAt {
                     // From before the last decision. Unless its app came once more since, it is no news
                     if let front, front.window == nil, !front.isEcho { return [] }
@@ -214,7 +219,7 @@ struct FocusRequests {
                 return found(window, isElsewhere, read, now)
             case .popup(let pid):
                 guard let newest, newest.state == .sent, !newest.isClick else { return [] }
-                if newest.app == pid { leaveToMacOS() }
+                if newest.app == pid { self.newest?.state = .confirmed }
                 if newest.target?.pid == pid {
                     self.newest?.state = .confirmed
                     onTheWay.removeAll { $0.pid == pid }
@@ -236,7 +241,7 @@ struct FocusRequests {
     private mutating func heardNothing(_ read: Int, _ now: ContinuousClock.Instant) -> [Action] {
         if read > decidedAt {
             isBlank = true
-            if newest?.app != nil { leaveToMacOS() } // An app without a window of ours
+            if newest?.app != nil { newest?.state = .confirmed } // An app without a window of ours
         }
         return missed(now)
     }
@@ -325,7 +330,12 @@ struct FocusRequests {
     /// An earlier request has come to the front only now, on top of the newest one.
     private mutating func echo(_ now: ContinuousClock.Instant, isDebt: Bool = false) -> [Action] {
         front?.isEcho = true
-        if let app = newest?.app {
+        if let request = newest, let app = request.app {
+            if !isDebt {
+                if request.echoes == Self.mostEchoes { return [] }
+                newest?.echoes += 1
+            }
+            newest?.state = .sent
             onTheWay.append(.anyWindow(ofApp: app))
             return [.activate(pid: app)]
         }
@@ -425,7 +435,7 @@ struct FocusRequests {
 
     /// macOS has it too. A new tab that landed on an empty workspace is in focus there only for want of another window.
     func isSettled(on window: OpaqueWindowId) -> Bool {
-        newest.map { $0.isLeft || $0.target?.window == window && $0.state == .confirmed } ?? true
+        newest.map { $0.isLeft || $0.state == .confirmed && ($0.app != nil || $0.target?.window == window) } ?? true
     }
 
     /// The focus of the model is asked for, or needn't be.
