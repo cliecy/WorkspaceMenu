@@ -224,8 +224,8 @@ struct GuidePage: View, SettingsPageInfo {
     /// What the panel card says, as (English, Chinese) pairs: open it from the strip, browse details, what it
     /// can adjust, and that switching stays on shortcuts and mouse buttons.
     static let panelPoints: [(en: String, zh: String)] = [
-        ("Click the menu bar strip, left or right, to open the panel on that display. Clicking a workspace in the strip opens the panel with it selected.",
-         "单击菜单栏条（左键右键都一样），面板会在那块屏上打开；单击条上的某个工作区，面板打开时就选中它。"),
+        ("Click the menu bar strip, left or right, to open the panel on that display. It starts with the workspace shown there, or with the one you clicked if you choose that in Settings › Menu bar.",
+         "单击菜单栏条（左键右键都一样），面板会在那块屏上打开，先选中那里正在显示的工作区。也可以在设置 › 菜单栏里改成选中你点到的工作区。"),
         ("Click a workspace to see its details in the panel. Browsing workspaces and windows leaves every display unchanged.",
          "单击工作区可在面板里查看详情。浏览工作区和窗口时，所有屏幕都保持原来的工作区。"),
         ("See every display where it really is, with each workspace's apps.",

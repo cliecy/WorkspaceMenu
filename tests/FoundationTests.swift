@@ -210,6 +210,7 @@ private func testModelEdits() async throws {
                     "The icon count is clamped to 3 and stored")
     model.setStripIcons(0)
     checkFoundation(defaults.object(forKey: AppModel.stripIconsKey) as? Int == 0, "Icons off is stored as 0")
+    checkFoundation(model.stripSelects == .display, "A click on the strip selects its display's workspace by default")
     // The removed menu bar preferences are ignored, not migrated.
     let oldSuite = "FoundationTests.old.\(UUID().uuidString)"
     let old = UserDefaults(suiteName: oldSuite)!

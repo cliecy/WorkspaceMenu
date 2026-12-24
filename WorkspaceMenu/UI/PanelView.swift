@@ -128,11 +128,8 @@ struct PanelView: View {
         return true
     }
 
-    /// The workspace the detail shows: the one picked in this showing, or the focused one.
-    private var selected: Workspace? {
-        if let name = state.selected, let space = model.spaces.first(where: { $0.name == name }) { return space }
-        return model.focused
-    }
+    /// The workspace the detail shows.
+    private var selected: Workspace? { state.workspace(in: model) }
 
     /// The windows to take pictures of, nil while the Panel is closed. Each opening counts as new, or closing and
     /// opening again quickly would look like no change.

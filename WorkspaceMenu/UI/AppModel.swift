@@ -141,6 +141,7 @@ final class AppModel: ObservableObject {
     static let showEmptyKey = "workspaceMenu.strip.showEmpty"
     static let currentOnlyKey = "workspaceMenu.strip.currentOnly"
     static let stripIconsKey = "workspaceMenu.strip.icons"
+    static let stripSelectsKey = "workspaceMenu.strip.selects"
     /// App icons per workspace in the Strip: 0 (numbers only) to 3.
     static let stripIconChoices = [0, 1, 2, 3]
     static let mouseSideButtonsKey = "workspaceMenu.mouseSideButtons"
@@ -206,6 +207,8 @@ final class AppModel: ObservableObject {
     @Published var currentOnly: Bool { didSet { defaults.set(currentOnly, forKey: Self.currentOnlyKey) } }
     /// App icons next to each number in the Strip, 0 to 3. Default 2.
     @Published var stripIcons: Int { didSet { defaults.set(stripIcons, forKey: Self.stripIconsKey) } }
+    /// Which workspace a click on the Strip selects in the Panel. The clicked display's by default, for upgrades too.
+    @Published var stripSelects: StripSelects { didSet { defaults.set(stripSelects.rawValue, forKey: Self.stripSelectsKey) } }
     @Published var mouseSideButtons: MouseSideButtonsMode {
         didSet { defaults.set(mouseSideButtons.rawValue, forKey: Self.mouseSideButtonsKey) }
     }
@@ -285,6 +288,7 @@ final class AppModel: ObservableObject {
         showEmpty = defaults.object(forKey: Self.showEmptyKey) as? Bool ?? false
         currentOnly = defaults.object(forKey: Self.currentOnlyKey) as? Bool ?? false
         stripIcons = min(3, max(0, defaults.object(forKey: Self.stripIconsKey) as? Int ?? 2))
+        stripSelects = defaults.string(forKey: Self.stripSelectsKey).flatMap(StripSelects.init(rawValue:)) ?? .display
         mouseSideButtons = defaults.string(forKey: Self.mouseSideButtonsKey)
             .flatMap(MouseSideButtonsMode.init(rawValue:)) ?? .workspaces
         customMouseButtons = defaults.data(forKey: Self.mouseButtonsKey)
@@ -1331,6 +1335,10 @@ final class AppModel: ObservableObject {
     func setStripIcons(_ value: Int) {
         let value = min(3, max(0, value))
         setPreference(\.stripIcons, value, L.settingNow(L.stripIconsTitle, L.stripIconsValue(value)))
+    }
+
+    func setStripSelects(_ value: StripSelects) {
+        setPreference(\.stripSelects, value, L.settingNow(L.stripSelectsTitle, value.title))
     }
 
     func setHoldShortcuts(_ value: Bool) {

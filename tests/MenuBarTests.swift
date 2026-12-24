@@ -14,6 +14,7 @@ private func checkMenuBar(_ ok: Bool, _ message: String, line: UInt = #line) {
 func testMenuBar() {
     testStripLayout()
     testStripClicks()
+    testPanelSelection()
     testPanelBody()
     testPanelProblem()
     testDirectionToggle()
@@ -174,15 +175,31 @@ private func testStripLayout() {
 
 @MainActor
 private func testStripClicks() {
-    // Every click on the Strip opens or closes the Panel; a click on a workspace only selects it there.
-    checkMenuBar(MenuBarStrip.click(.workspace("3"), secondary: false) == .togglePanel(select: "3"),
+    // Every click on the Strip opens or closes the Panel. By default it selects the clicked display's workspace.
+    for target in [StripTarget.workspace("3"), .panel, nil] {
+        for secondary in [false, true] {
+            checkMenuBar(MenuBarStrip.click(target, secondary: secondary, selects: .display) == .togglePanel(select: .display),
+                         "Left or right, anywhere on the Strip: this display's workspace")
+        }
+    }
+    // With "The workspace you click", a click on a workspace selects it.
+    checkMenuBar(MenuBarStrip.click(.workspace("3"), secondary: false, selects: .clicked) == .togglePanel(select: .workspace("3")),
                  "A number opens the Panel with that workspace selected")
-    checkMenuBar(MenuBarStrip.click(.workspace("3"), secondary: true) == .togglePanel(select: "3"),
+    checkMenuBar(MenuBarStrip.click(.workspace("3"), secondary: true, selects: .clicked) == .togglePanel(select: .workspace("3")),
                  "Right-click does the same as a left click")
-    checkMenuBar(MenuBarStrip.click(.panel, secondary: false) == .togglePanel(select: nil)
-                 && MenuBarStrip.click(.panel, secondary: true) == .togglePanel(select: nil),
+    checkMenuBar(MenuBarStrip.click(.panel, secondary: false, selects: .clicked) == .togglePanel(select: .focused)
+                 && MenuBarStrip.click(.panel, secondary: true, selects: .clicked) == .togglePanel(select: .focused),
                  "The warning mark toggles the Panel")
-    checkMenuBar(MenuBarStrip.click(nil, secondary: false) == .togglePanel(select: nil), "Anywhere else toggles the Panel")
+    checkMenuBar(MenuBarStrip.click(nil, secondary: false, selects: .clicked) == .togglePanel(select: .focused),
+                 "Anywhere else toggles the Panel")
+    // VoiceOver hears what a press selects, which by default is not the workspace the element names.
+    let language = AppLanguage.current
+    AppLanguage.current = .english
+    defer { AppLanguage.current = language }
+    checkMenuBar(MenuBarStrip.pressHelp(.workspace("3"), selects: .display).contains("this display's workspace")
+                 && MenuBarStrip.pressHelp(.workspace("3"), selects: .clicked).contains("this workspace")
+                 && MenuBarStrip.pressHelp(.panel, selects: .clicked) == "Opens the panel",
+                 "The accessibility help is true in both settings")
 
     // Opening from a number selects the workspace and sends nothing to the engine: no workspace, no focus.
     let suite = "MenuBarTests.click.\(UUID().uuidString)"
@@ -195,7 +212,7 @@ private func testStripClicks() {
     model.runCommand = { args, done in commands.append(args); done(nil) }
     let state = PanelState()
     state.perform = { model.perform($0) }
-    guard case .togglePanel(let select) = MenuBarStrip.click(.workspace("6"), secondary: false) else { return }
+    guard case .togglePanel(let select) = MenuBarStrip.click(.workspace("6"), secondary: false, selects: .clicked) else { return }
     state.shown(select: select)
     checkMenuBar(state.selected == "6" && state.showing == 1, "The Panel opens with workspace 6 selected")
     checkMenuBar(actions.isEmpty && commands.isEmpty, "Opening from the Strip sends no commands")
@@ -212,6 +229,72 @@ private func testStripClicks() {
                  && !MenuPanelController.closedByThisClick(hiddenAt: 10, now: 11)
                  && !MenuPanelController.closedByThisClick(hiddenAt: nil, now: 10),
                  "A click whose mouse-down closed the Panel does not reopen it on mouse-up")
+}
+
+/// Which workspace the Panel opens with: a 1920 × 1080 main display with the focus, a smaller one above it and a
+/// portrait one on the right.
+@MainActor
+private func testPanelSelection() {
+    let suite = "MenuBarTests.selection.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    // An earlier version's settings, without this one
+    defaults.set(1, forKey: AppModel.stripIconsKey)
+    let feedback = FeedbackCenter()
+    feedback.hud = { _, _, _ in }
+    let model = AppModel(config: ConfigService(), health: HealthModel(), feedback: feedback, defaults: defaults)
+    checkMenuBar(model.stripSelects == .display, "This display's workspace by default, for upgrades too")
+    model.setStripSelects(.clicked)
+    checkMenuBar(defaults.string(forKey: AppModel.stripSelectsKey) == "clicked", "The choice is stored")
+    checkMenuBar(AppModel(config: ConfigService(), health: HealthModel(), feedback: FeedbackCenter(), defaults: defaults).stripSelects == .clicked,
+                 "And read back")
+    defaults.set("something", forKey: AppModel.stripSelectsKey)
+    checkMenuBar(AppModel(config: ConfigService(), health: HealthModel(), feedback: FeedbackCenter(), defaults: defaults).stripSelects == .display,
+                 "An unknown value is the default")
+
+    let screens = [NSRect(x: 0, y: 0, width: 1920, height: 1080), NSRect(x: 204, y: 1080, width: 1512, height: 982),
+                   NSRect(x: 1920, y: -473, width: 1080, height: 1920)]
+        .map { PanelPlacement.Screen(frame: $0, visible: $0.insetBy(dx: 0, dy: 12)) }
+    let button = NSRect(x: 1500, y: 1058, width: 200, height: 22)
+    func clicked(_ point: NSPoint?) -> Int? {
+        PanelPlacement.number(of: PanelPlacement.place(click: point, button: button, home: screens[0], screens: screens).screen,
+                              in: screens)
+    }
+    checkMenuBar(clicked(NSPoint(x: 1600, y: 1070)) == 1 && clicked(NSPoint(x: 1500, y: 2050)) == 2
+                 && clicked(NSPoint(x: 2800, y: 1440)) == 3, "The display is the one whose menu bar was clicked")
+    checkMenuBar(clicked(nil) == 1, "Without a pointer (VoiceOver) it is the button's display")
+    checkMenuBar(PanelPlacement.number(of: nil, in: screens) == nil, "No screen, no number")
+
+    func space(_ name: String, _ screen: Int, visible: Bool = false, focus: Bool = false) -> Workspace {
+        Workspace(screen: screen, name: name, visible: visible, focus: focus, display: "Display \(screen)")
+    }
+    model.engine = .integrated
+    model.spaces = [space("1", 1, visible: true, focus: true), space("2", 1), space("4", 2, visible: true),
+                    space("7", 3), space("8", 3, visible: true)]
+    let state = PanelState()
+    func shows(_ select: PanelSelection, on display: Int?) -> String? {
+        state.shown(select: select, display: display)
+        return state.workspace(in: model)?.name
+    }
+    checkMenuBar(shows(.display, on: 1) == "1" && shows(.display, on: 2) == "4" && shows(.display, on: 3) == "8",
+                 "Each display's visible workspace, not the focused one")
+    checkMenuBar(shows(.workspace("7"), on: 1) == "7", "The clicked workspace, wherever it is")
+    checkMenuBar(shows(.focused, on: 3) == "1", "The panel shortcut shows the focused workspace on any display")
+    checkMenuBar(shows(.display, on: nil) == "1" && shows(.display, on: 9) == "1" && shows(.workspace("gone"), on: 3) == "1",
+                 "An unknown display or workspace falls back to the focused one")
+
+    // It follows a switch made with a shortcut while the Panel is open; a pick stays.
+    _ = shows(.display, on: 3)
+    model.spaces = [space("1", 1, visible: true, focus: true), space("4", 2, visible: true), space("7", 3, visible: true), space("8", 3)]
+    checkMenuBar(state.workspace(in: model)?.name == "7", "The Panel follows that display's workspace")
+    state.pick("4")
+    checkMenuBar(state.workspace(in: model)?.name == "4", "Other workspaces are one click away")
+    checkMenuBar(shows(.display, on: 3) == "7", "A new showing forgets the pick")
+
+    // A native fullscreen window covers the display's workspace, so none is selected there.
+    model.fullscreenSpaces = [FullscreenSpace(windowId: 5, nativeWindowId: 50, originWorkspace: "7", title: "Film", screen: 3,
+                                              appName: "Player", pid: 9, visible: true, focused: false)]
+    checkMenuBar(shows(.display, on: 3) == nil && shows(.display, on: 2) == "4", "Not a workspace hidden behind a fullscreen window")
 }
 
 @MainActor

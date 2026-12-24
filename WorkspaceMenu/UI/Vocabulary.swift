@@ -636,6 +636,7 @@ enum L {
            "试试切到访达，给菜单栏腾出空间。看到 WorkspaceMenu 后，按住 ⌘ Command，把它向右拖到时钟旁。")
     }
     static var openSetup: String { tr("Open setup guide", "打开新手引导") }
+    static var stripSelectsTitle: String { tr("Clicking the menu bar selects", "点菜单栏时选中") }
     static var stripIconsTitle: String { tr("Menu bar app icons", "菜单栏应用图标") }
     /// The language picker's label carries both languages, so it can be found in either.
     static var languagePicker: String { tr("Language · 语言", "语言 · Language") }
