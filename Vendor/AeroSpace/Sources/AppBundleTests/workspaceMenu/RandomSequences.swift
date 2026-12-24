@@ -326,6 +326,19 @@ struct RandomSequencesTest {
         }
     }
 
+    /// These ended the engine before `PassChangesTest` and its fix, or, for 174, never came to an end because the
+    /// bench's app took rounding for a move. They must get to their end with every window on a workspace. What else they
+    /// find is counted by `randomSequencesEndAsTheyShould` and is not looked at here.
+    @Test(arguments: [
+        134, 209, 626, 753, 1066, 1377, // A workspace was dropped while a pass waited
+        163, 241, 438, 688, 735, 843, 890, 1398, 1432, // A display went while a pass waited
+        174,
+    ] as [UInt64])
+    func theEngineOutlivesWhatEndedItOnce(seed: UInt64) async throws {
+        let findings = try await RandomSequence(seed: seed).run().findings
+        #expect(!findings.contains { [.lost, .waiting, .leftOnScreen].contains($0.kind) }, "\(findings)")
+    }
+
     @Test func aSeedAlwaysGivesTheSameSteps() {
         for seed in 1 ... 20 as ClosedRange<UInt64> {
             #expect(RandomSequence(seed: seed).steps == RandomSequence(seed: seed).steps)

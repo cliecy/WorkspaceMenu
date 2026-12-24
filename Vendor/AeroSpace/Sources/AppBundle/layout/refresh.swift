@@ -193,6 +193,8 @@ func layoutWorkspaces(focusing: Window? = nil, afterShowing: @MainActor () -> Vo
     conformWorkspaceLayouts() // WorkspaceMenu: keep shaped workspaces in their layout's shape
     // to reduce flicker, first unhide visible workspaces, then hide invisible ones
     for monitor in globalUnsortedMonitorInfos {
+        // WorkspaceMenu: the display may be gone since the pass waited for an app
+        guard globalUnsortedMonitorInfos.contains(where: { $0.rect.topLeftCorner == monitor.rect.topLeftCorner }) else { continue }
         let workspace = monitor.visibleWorkspace
         for window in workspace.allLeafWindowsRecursive where !window.inNativeSpace { window.unhideFromCorner() }
         try await workspace.layoutWorkspace()
