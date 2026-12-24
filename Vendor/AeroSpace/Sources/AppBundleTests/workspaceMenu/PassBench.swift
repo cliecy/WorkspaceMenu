@@ -485,6 +485,9 @@ final class BenchWindow: Window, CustomStringConvertible, @unchecked Sendable {
 final class BenchAx: @MainActor FrameTarget {
     /// How long AppKit slides a window.
     static let slide = 230
+    /// The engine's weights drift in their last decimals with every layout. macOS puts windows on whole points and says
+    /// nothing about that; without this each layout would report a move, and each report ask for a layout.
+    private static let noChange: CGFloat = 0.01
 
     let window: BenchWindow
     private var calls = 0
@@ -515,7 +518,7 @@ final class BenchAx: @MainActor FrameTarget {
         let old = window.place.end
         let took = window.refusesSizes ? old.size : CGSize(width: max(size.width, window.smallest.width), height: max(size.height, window.smallest.height))
         if abs(took.width - size.width) > 0.5 || abs(took.height - size.height) > 0.5 { log(.refused(window.label), "took \(benchText(nil, took))") }
-        guard took != old.size else { return true }
+        guard abs(took.width - old.width) > Self.noChange || abs(took.height - old.height) > Self.noChange else { return true }
         _ = window.place.move(to: Rect(topLeftX: old.minX, topLeftY: old.minY, width: took.width, height: took.height), at: bench.clock.now + takes, slide: 0)
         log(.sized(window.label), benchText(nil, took))
         whenDone { [bench, window] in bench.noteMove(window) }
@@ -528,7 +531,7 @@ final class BenchAx: @MainActor FrameTarget {
         let old = window.place.end
         let distance = max(abs(old.minX - topLeft.x), abs(old.minY - topLeft.y))
         let isSlide = window.benchApp.animates && distance >= 5
-        if distance > 0 {
+        if distance > Self.noChange {
             let end = window.place.move(to: Rect(topLeftX: topLeft.x, topLeftY: topLeft.y, width: old.width, height: old.height),
                                         at: bench.clock.now + takes, slide: isSlide ? Self.slide : 0)
             if isSlide {

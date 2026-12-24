@@ -186,6 +186,8 @@ final class FocusTurn {
     private let deadline: ContinuousClock.Instant?
     private var previous: FocusTurn?
     private let begun = Signal()
+    private static var bodies = 0
+    static var isAnyInBody: Bool { bodies > 0 }
     private(set) var isInBody = false
     /// It ended before its body ran.
     private var isOver = false
@@ -215,14 +217,13 @@ final class FocusTurn {
         number = cause
         deadline = nil
         focus = currentFocus
-        isInBody = true
     }
 
     /// Callbacks and rules that run in a session or refresh, outside the command itself.
     static func followUp<T>(_ body: @MainActor () async -> T) async -> T {
         if current?.isInBody == true { return await body() }
         let turn = FocusTurn(following: cause ?? FocusOwner.shared.nextRead())
-        return await $current.withValue(turn) { await body() }
+        return await turn.inBody(body)
     }
 
     var isOverruled: Bool { FocusOwner.shared.requests.isOverruled(number) }
@@ -282,13 +283,21 @@ final class FocusTurn {
     /// Runs the command. One that picks a workspace also decides when it finds that workspace already in front.
     func run<T>(_ body: @MainActor () async throws -> T) async rethrows -> T {
         if !isOverruled { focus = currentFocus }
-        isInBody = true
         begun.fire()
         previous = nil
         defer {
             if picksWorkspace { FocusOwner.shared.decided(by: self) }
-            isInBody = false
             settleFocus()
+        }
+        return try await inBody(body)
+    }
+
+    private func inBody<T>(_ body: @MainActor () async throws -> T) async rethrows -> T {
+        isInBody = true
+        Self.bodies += 1
+        defer {
+            isInBody = false
+            Self.bodies -= 1
         }
         return try await Self.$current.withValue(self) { try await body() }
     }
