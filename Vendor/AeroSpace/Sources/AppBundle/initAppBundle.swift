@@ -2,9 +2,6 @@ import AppKit
 import Common
 import Foundation
 
-nonisolated(unsafe) var _experimentalNativeTabs: Bool? = nil
-var experimentalNativeTabs: Bool { unsafe _experimentalNativeTabs == true }
-
 @MainActor public func initAppBundle(promptForAccessibility: Bool = true) {
     // During onboarding, let the host show the behaviour picker before asking.
     if !promptForAccessibility { TrayMenuModel.shared.axPermissionStatus = .waiting }

@@ -417,9 +417,11 @@ enum AxResult<T> {
     case fail
     case timeout
 
-    fileprivate init(_ error: AXError) {
+    init(_ error: AXError) {
         // AXUIElementSetMessagingTimeout docs: "If the timeout is exceeded, kAXErrorCannotComplete is returned"
-        self = error == .cannotComplete ? .timeout : .fail
+        // WorkspaceMenu: a request that macOS refuses says as little about the app (workspaceMenu/RefusedApps.swift)
+        if error == .apiDisabled { RefusedApps.shared.refused() }
+        self = error == .cannotComplete || error == .apiDisabled ? .timeout : .fail
     }
 
     var valueOrNil: T? {

@@ -55,6 +55,7 @@ final class MacApp: AbstractApp {
 
         if let existing = allAppsMap[pid] { return existing }
         try checkCancellation(.cancellable)
+        if !RefusedApps.shared.mayTry(pid) { return nil } // WorkspaceMenu
         if let wip = wipPids[pid] {
             try await wip.await(.cancellable)
             return allAppsMap[pid]
@@ -298,13 +299,12 @@ final class MacApp: AbstractApp {
         }
     }
 
-    func getMacosWindowNativeState(_ windowId: OpaqueWindowId, _ cm: CancellationMode) async throws -> MacosWindowNativeState? {
+    /// WorkspaceMenu: nil stands for no answer.
+    func getMacosWindowNativeState(_ windowId: OpaqueWindowId, _ cm: CancellationMode) async throws -> (isFullscreen: Bool?, isMinimized: Bool?) {
         try await withWindow(windowId, cm) { window, job in
             let (isFullscreen, isMinimized) = window.getMultiple(Ax.isFullscreenAttr, Ax.minimizedAttr)
-            if isFullscreen.valueOrNil == true { return .nativeFullscreen }
-            if isMinimized.valueOrNil == true { return .nativeMinimized }
-            return .normal
-        }
+            return (isFullscreen.answer, isMinimized.answer)
+        } ?? (nil, nil)
     }
 
     @MainActor func getWindowLevel(_ windowId: OpaqueWindowId, _ cm: CancellationMode) async throws -> MacOsWindowLevel? {
@@ -321,6 +321,7 @@ final class MacApp: AbstractApp {
                 await app.destroy()
             }
         }
+        RefusedApps.shared.forgetQuit(running: NSWorkspace.shared.runningApplications.map(\.processIdentifier)) // WorkspaceMenu
         return try await withThrowingTaskGroup(
             of: (MainActorRef<MacApp>, ResOrTimeout<[OpaqueWindowId: WindowLifeStatus]>).self,
             returning: [MacApp: ResOrTimeout<[OpaqueWindowId: WindowLifeStatus]>].self,
@@ -368,6 +369,7 @@ final class MacApp: AbstractApp {
                     case .fail: axWindows = []
                     case .timeout: return .timeout
                 }
+                RefusedApps.shared.answered(nsApp.processIdentifier) // WorkspaceMenu
                 var aliveOrInvisible: [UInt32: AxWindow] = windows.threadGuarded.filter { !bgTabsScheduledForPrune.contains($0.key) }
                 // Second line of defence against lock screen. See the first line of defence: closedWindowsCache
                 // Second and third lines of defence are technically needed only to avoid potential flickering

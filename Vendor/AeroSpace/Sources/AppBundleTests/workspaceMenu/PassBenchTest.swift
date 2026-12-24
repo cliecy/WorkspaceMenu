@@ -7,7 +7,7 @@ import Testing
 @MainActor
 @Suite(.serializedGlobally)
 struct PassBenchTest {
-    @Test func aSwitchAsksThenHidesThenFocuses() async throws {
+    @Test func aSwitchAsksThenFocusesThenHides() async throws {
         let bench = try await PassBench()
         let old = bench.window("old", on: "1")
         let new = bench.window("new", on: "2")
@@ -18,7 +18,7 @@ struct PassBenchTest {
         let session = bench.command("workspace 2")
         try await bench.until("the pass ends") { session.isDone }
         // Nothing waits for the slow app: for a moment neither window is on screen
-        #expect(bench.log.inOrder(.ask("new"), .read("old"), .hide("old"), .askFocus("new"), .ended("workspace 2")))
+        #expect(bench.log.inOrder(.ask("new"), .askFocus("new"), .read("old"), .hide("old"), .ended("workspace 2")))
         await bench.pass(100)
         #expect(new.isInCorner && old.isInCorner)
 

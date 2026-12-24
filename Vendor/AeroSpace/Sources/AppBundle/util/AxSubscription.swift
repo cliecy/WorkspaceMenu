@@ -16,10 +16,12 @@ final class AxSubscription {
 
     private func subscribe(_ key: String) throws -> Bool {
         axThreadToken.checkEquals(axTaskLocalAppThreadToken)
-        if AXObserverAddNotification(obs, ax, key as CFString, nil) == .success {
+        let error = AXObserverAddNotification(obs, ax, key as CFString, nil)
+        if error == .success {
             notifKeys.insert(key)
             return true
         } else {
+            if error == .apiDisabled { RefusedApps.shared.refused(axThreadToken.pid) } // WorkspaceMenu
             return false
         }
     }
