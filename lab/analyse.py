@@ -1,10 +1,10 @@
 """Turns one recording into numbers per switch. Pure: reads lists of events, starts nothing (test_analyse.py covers it).
 
-A window is `parked` when at most 5 points of it are on the display. All times are ms after `go`, the moment the key
+A window is `parked` when at most 2 points of it are on the display. All times are ms after `go`, the moment the key
 was pressed or the command was started."""
 import statistics
 
-PARKED, OFF = 5, 2
+PARKED, OFF = 2, 2
 GAP = 10  # Between and around tiled windows; every window manager's config in the lab uses it
 
 
@@ -13,6 +13,12 @@ def slots(area, count):
     x, y, w, h = area
     width = (w - GAP * (count + 1)) / count
     return [(x + GAP + i * (width + GAP), y + GAP, width, h - 2 * GAP) for i in range(count)]
+
+
+def grid(area):
+    """The points that are watched: 4 across and 3 down, none near an edge."""
+    x, y, w, h = area
+    return [(int(x + w * (2 * i + 1) / 8), int(y + h * (2 * j + 1) / 6)) for j in range(3) for i in range(4)]
 
 
 def overlap(rect, screen):
@@ -57,8 +63,17 @@ def at(steps, t):
     return last
 
 
+def resting(states, points):
+    """Points that some window covers both before the first key and after the last change. Only these can be bare: a gap
+    between two windows, or an empty workspace, is not a fault."""
+    return [p for p in points if all(any(covers(r, p) for r in state.values()) for state in states)]
+
+
 def uncovered(steps, start, end, points, whole):
     """ms between start and end in which no window covers any of the points (`whole`) or at least one of them is open."""
+    points = resting([at(steps, start), at(steps, end)], points)
+    if not points:
+        return None
     cuts = [(start, at(steps, start))] + [(t, s) for t, s in steps if start < t < end] + [(end, None)]
     total = 0
     for (t, state), (following, _) in zip(cuts, cuts[1:]):
@@ -68,24 +83,36 @@ def uncovered(steps, start, end, points, whole):
     return round(total * 1000, 1)
 
 
-def seen_uncovered(events, start, end, colors):
-    """The same from pictures of the screen: ms in which some point shows none of the lab's colours. None without pictures."""
-    seen = [e for e in events if e["e"] == "seen"]
-    if not seen:
-        return None
-    def bare(e):
-        return any(c and min(max(abs(a - b) for a, b in zip(c, k)) for k in colors) > 40 for c in e["c"])
-    before = [e for e in seen if e["t"] <= start]
-    cuts = [(start, bare(before[-1]) if before else False)] + [(e["t"], bare(e)) for e in seen if start < e["t"] < end] + [(end, False)]
-    return round(sum(b[0] - a[0] for a, b in zip(cuts, cuts[1:]) if a[1]) * 1000, 1)
+def pictures(events, start, go, end, colors):
+    """What the pictures of the screen show: ms in which a point that has a window before and after shows none, and when
+    the first and the last point got its final colour. Empty without pictures."""
+    seen = [e for e in events if e["e"] == "seen" and e["t"] <= end]
+    before = [e["c"] for e in seen if e["t"] <= start]
+    if not before:
+        return {"seen_bare": None, "seen_first": None, "seen_last": None}
+    same = lambda a, b: max(abs(x - y) for x, y in zip(a, b)) <= 40
+    lab = lambda c: bool(c) and any(same(c, k) for k in colors)
+    old, final = before[-1], seen[-1]["c"]
+    rest = [i for i in range(len(final)) if lab(old[i]) and lab(final[i])]
+    cuts = [(start, old)] + [(e["t"], e["c"]) for e in seen if start < e["t"]] + [(end, final)]
+    bare = sum(b[0] - a[0] for a, b in zip(cuts, cuts[1:]) if any(not lab(a[1][i]) for i in rest))
+    changed = [i for i in rest if not same(old[i], final[i])]
+    times = [next((t for t, c in cuts if t > go and same(c[i], final[i])), None) for i in changed]
+    # The last point counts from when it stays right
+    stays = [max([t for (_, c), (t, _) in zip(cuts, cuts[1:]) if not same(c[i], final[i])], default=go) for i in changed]
+    ms = lambda t: round((t - go) * 1000, 1)
+    return {"seen_bare": round(bare * 1000, 1) if rest else None,
+            "seen_first": ms(min(t for t in times if t)) if any(times) else None, "seen_last": ms(max(stays)) if stays else None}
 
 
 def pairs(values):
     return zip(values, values[1:])
 
 
-def switch(events, app_events, scene, go, end, target):
-    """One switch. `scene`: screen, windows {id: {pid, role}}, workspaces {name: {windows: {id: expected rect}, focus, points}}."""
+def switch(events, app_events, scene, go, end, target, start=None):
+    """One switch, or a burst whose first key was at `start` and last at `go`. `scene`: screen, points, windows {id: {pid,
+    role}}, workspaces {name: {windows: {id: expected rect}, focus}}."""
+    start = go if start is None else start
     screen, place = scene["screen"], scene["workspaces"][target]
     steps = timeline(events, scene["windows"])
     ms = lambda t: None if t is None else round((t - go) * 1000, 1)
@@ -135,9 +162,9 @@ def switch(events, app_events, scene, go, end, target):
     result["resized_in_view"] = sum(w["sizes"] > 1 for w in windows)
     result["spread"] = round((max(placed_times) - min(placed_times)) * 1000, 1) if placed_times else None
     result["ready"] = ms(max(placed_times)) if placed_times else None
-    result["bare"] = uncovered(steps, go, end, place["points"], whole=True)
-    result["partly_bare"] = uncovered(steps, go, end, place["points"], whole=False)
-    result["seen_bare"] = seen_uncovered(events, go, end, scene["colors"])
+    result["bare"] = uncovered(steps, start, end, scene["points"], whole=True)
+    result["partly_bare"] = uncovered(steps, start, end, scene["points"], whole=False)
+    result |= pictures(events, start, go, end, scene["colors"])
     result["in_corner"] = sum("in corner" in w["wrong"] for w in windows)
     result["off"] = sum(bool(set(w["wrong"]) & {"wrong place", "wrong size"}) for w in windows)
     others = [w for w in scene["windows"] if w not in place["windows"]]
@@ -168,8 +195,19 @@ def switch(events, app_events, scene, go, end, target):
     # Keys go to the window that is key in the active app; the apps themselves say when that is.
     keys = [e["t"] for e in app_events if e["e"] == "key" and e["w"] == focus and go < e["t"] <= end]
     result["keys_late"] = ms(keys[0]) if keys else None
-    result["blind"] = max((e["ms"] for e in events if e["e"] == "blind" and go < e["t"] < go + 0.6), default=0)
-    result["ok"] = not (result["in_corner"] or result["off"] or result["left_over"] or result["order_wrong"] or result["front_wrong_after"])
+    # Whose keyboard it is at the end, and which window of the front app is on top. Another program's app may not say.
+    last_key = max((e for e in app_events if e["e"] == "key" and e["t"] <= end), key=lambda e: e["t"], default=None)
+    result["keys_wrong"] = not scene["windows"][focus].get("silent") and (last_key is None or last_key["w"] != focus)
+    tops = [e for e in events if e["e"] == "top" and e["t"] <= end]
+    result["top_wrong"] = bool(tops) and tops[-1]["w"] != focus
+    # How often each arriving window was told where to go
+    told = [sum(e["e"] == "set" and e["w"] == w and e["v"].startswith("AXPosition") and go < e["t"] <= end for e in app_events)
+            for w in place["windows"] if not scene["windows"][w].get("silent")]
+    result["writes"] = max(told, default=None)
+    # A look that came more than a picture (1/60 s) late could have missed something: not measured rather than clean.
+    result["blind"] = max((e["ms"] for e in events if e["e"] == "blind" and start < e["t"] < go + 0.6), default=0)
+    result["measured"] = result["blind"] <= 17
+    result["ok"] = not (result["keys_wrong"] or result["top_wrong"] or result["in_corner"] or result["off"] or result["left_over"] or result["order_wrong"] or result["front_wrong_after"])
     return result
 
 
@@ -184,27 +222,36 @@ def high(values):
     return values[min(len(values) - 1, int(len(values) * 0.9))] if values else None
 
 
+def p95(values):
+    values = sorted(v for v in values if v is not None)
+    return values[max(0, -(-len(values) * 95 // 100) - 1)] if values else None
+
+
 def summary(results):
-    """One row for many switches of the same sort."""
-    n = len(results)
-    col = lambda key: [r[key] for r in results]
+    """One row for many switches of the same sort. How it looked counts only where it was measured, how it ended always."""
+    seen = [r for r in results if r["measured"]]
+    col = lambda key: [r[key] for r in seen]
+    many = lambda key: sum((r[key] or 0) > 0 for r in seen)
+    gap = lambda a, b: [r[a] - r[b] for r in seen if r[a] is not None and r[b] is not None]
+    longest = lambda key: max((v for v in col(key) if v is not None), default=None)
     return {
-        "n": n,
-        "bare_n": sum(r["bare"] > 0 for r in results), "bare_median": middle(col("bare")), "bare_90": high(col("bare")), "bare_max": max(col("bare"), default=None),
-        "partly_bare_n": sum(r["partly_bare"] > 0 for r in results), "partly_bare_median": middle(col("partly_bare")), "partly_bare_90": high(col("partly_bare")),
-        "seen_bare_median": middle(col("seen_bare")), "seen_bare_n": sum((r["seen_bare"] or 0) > 0 for r in results),
-        "slides_n": sum(r["slides"] > 0 for r in results), "long_slides_n": sum(r["long_slides"] > 0 for r in results),
-        "slide_ms_max": max(col("slide_ms"), default=None),
-        "bounced_n": sum(r["bounced"] for r in results), "late_n": sum((r["ready"] or 0) > 300 for r in results),
-        "resized_n": sum(r["resized_in_view"] > 0 for r in results),
+        "n": len(seen), "not_measured": len(results) - len(seen), "ended": len(results),
+        "bare_n": many("bare"), "bare_median": middle(col("bare")), "bare_90": high(col("bare")), "bare_max": longest("bare"),
+        "partly_bare_n": many("partly_bare"), "partly_bare_median": middle(col("partly_bare")), "partly_bare_90": high(col("partly_bare")),
+        "seen_bare_n": many("seen_bare"), "seen_bare_of": sum(r["seen_bare"] is not None for r in seen),
+        "seen_bare_median": middle(col("seen_bare")), "seen_bare_max": longest("seen_bare"),
+        "seen_first_median": middle(col("seen_first")), "seen_first_95": p95(col("seen_first")),
+        "seen_spread_median": middle(gap("seen_last", "seen_first")), "seen_spread_95": p95(gap("seen_last", "seen_first")),
+        "old_after_median": middle(gap("old_gone", "seen_first")), "old_after_95": p95(gap("old_gone", "seen_first")),
+        "slides_n": many("slides"), "long_slides_n": many("long_slides"), "slide_ms_max": longest("slide_ms"),
+        "bounced_n": many("bounced"), "late_n": sum((r["ready"] or 0) > 300 for r in seen), "resized_n": many("resized_in_view"),
+        "writes_median": middle(col("writes")), "writes_over_1": sum((r["writes"] or 0) > 1 for r in seen),
         "spread_median": middle(col("spread")), "ready_median": middle(col("ready")), "ready_90": high(col("ready")),
-        "front_median": middle(col("front")), "keys_median": middle(col("keys_late")), "keys_90": high(col("keys_late")), "keys_never": sum(r["keys_late"] is None for r in results),
-        "front_first_n": sum(r["front_before_placed"] > 0 for r in results), "front_first_median": middle([r["front_before_placed"] for r in results if r["front_before_placed"] > 0]),
+        "front_median": middle(col("front")), "keys_median": middle(col("keys_late")), "keys_90": high(col("keys_late")), "keys_95": p95(col("keys_late")),
+        "front_first_n": many("front_before_placed"), "front_first_median": middle([v for v in col("front_before_placed") if v]),
         "old_gone_median": middle(col("old_gone")),
-        "in_corner": sum(r["in_corner"] > 0 for r in results), "off": sum(r["off"] > 0 for r in results),
-        "left_over": sum(r["left_over"] > 0 for r in results), "order_wrong": sum(r["order_wrong"] for r in results),
+        **{k: sum(bool(r[k]) for r in results) for k in ("in_corner", "off", "left_over", "order_wrong", "keys_wrong", "top_wrong")},
         "front_wrong": sum(r["front_wrong_after"] for r in results), "failed": sum(not r["ok"] for r in results),
         # The model of the window manager itself, where it was asked: did the last request win?
-        "blind_n": sum(r["blind"] > 20 for r in results),
         "pulled_back": sum(r.get("model", r["to"]) != r["to"] for r in results),
     }

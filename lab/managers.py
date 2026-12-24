@@ -72,11 +72,11 @@ class WorkspaceMenu:
     def make_free(self, window):
         run(self.cli, "layout", "--window-id", window, "floating")
 
-    def focus(self, window):
-        run(self.cli, "focus", "--window-id", window, check=True)
-
     def switch_command(self, workspace):
         return [str(self.cli), "workspace", str(workspace)]
+
+    def focus_command(self, window):
+        return [str(self.cli), "focus", "--window-id", str(window)]
 
     def current(self):
         return run(self.cli, "list-workspaces", "--focused")

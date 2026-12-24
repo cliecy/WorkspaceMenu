@@ -17,12 +17,21 @@ on:
       arrivals:
         description: Arrivals per kind of app, by command and again by key (empty = lab/run.json)
         default: ''
+      blocks:
+        description: Go through the builds this many times in turn, with the arrivals shared out (empty = lab/run.json)
+        default: ''
+      candidate:
+        description: Build to judge, one of the builds above (empty = lab/run.json)
+        default: ''
+      reference:
+        description: Build it must not be worse than, one of the builds above (empty = lab/run.json)
+        default: ''
 
 permissions:
   contents: read
 
 concurrency:
-  # One run at a time, so there are never more than 4 macOS jobs.
+  # One run at a time and at most 2 Mac jobs in it, so pull request checks and releases always find a free machine.
   group: switch-lab
   cancel-in-progress: false
 
@@ -34,23 +43,25 @@ jobs:
       builds: ${{ steps.plan.outputs.builds }}
       jobs: ${{ steps.plan.outputs.jobs }}
       arrivals: ${{ steps.plan.outputs.arrivals }}
+      blocks: ${{ steps.plan.outputs.blocks }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
           fetch-depth: 0
-      - run: python3 -B lab/test_analyse.py
+      - run: python3 -B lab/test_analyse.py && python3 -B lab/test_gate.py
       - id: plan
         env:
           BUILDS: ${{ inputs.builds }}
           KINDS: ${{ inputs.kinds }}
           ARRIVALS: ${{ inputs.arrivals }}
+          BLOCKS: ${{ inputs.blocks }}
         run: python3 -B lab/plan.py >> "$GITHUB_OUTPUT"
 
   build:
     needs: plan
     strategy:
-      max-parallel: 4
+      max-parallel: 2
       matrix:
         build: ${{ fromJSON(needs.plan.outputs.builds) }}
     runs-on: macos-26
@@ -86,12 +97,12 @@ jobs:
     needs: [plan, build]
     strategy:
       fail-fast: false
-      max-parallel: 4
+      max-parallel: 2
       matrix:
         runner: [macos-26, xcode-27]
         job: ${{ fromJSON(needs.plan.outputs.jobs) }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -114,11 +125,12 @@ jobs:
           KINDS: ${{ matrix.job.kinds }}
           BUILDS: ${{ needs.plan.outputs.builds }}
           ARRIVALS: ${{ needs.plan.outputs.arrivals }}
+          BLOCKS: ${{ needs.plan.outputs.blocks }}
         run: |
           builds=()
           for name in $(jq -r '.[].name' <<<"$BUILDS"); do builds+=("$name=/tmp/lab/builds/$name/WorkspaceMenu.app"); done
           read -ra kinds <<<"$KINDS"
-          python3 -B lab/drive.py --apps /tmp/lab/bin --builds "${builds[@]}" --kinds "${kinds[@]}" --arrivals "$ARRIVALS" --out out
+          python3 -B lab/drive.py --apps /tmp/lab/bin --builds "${builds[@]}" --kinds "${kinds[@]}" --arrivals "$ARRIVALS" --blocks "$BLOCKS" --out out
       - if: always()
         run: python3 -B lab/report.py out out/summary.md out/summary.json && cat out/summary.md
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -141,7 +153,11 @@ jobs:
         with:
           pattern: measured-*
           path: measured
-      - run: |
+      - env:
+          BUILDS: ${{ inputs.builds }}
+          CANDIDATE: ${{ inputs.candidate }}
+          REFERENCE: ${{ inputs.reference }}
+        run: |
           python3 -B lab/report.py measured summary.md summary.json
           cat summary.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

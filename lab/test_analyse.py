@@ -12,7 +12,8 @@ FULL = (10, 40, 980, 700)
 SCENE = {
     "screen": SCREEN, "colors": [[30, 60, 200], [20, 160, 60], [210, 30, 30]],
     "windows": {1: {"role": "home", "pid": 11}, 2: {"role": "kind", "pid": 12}, 3: {"role": "mate", "pid": 13}},
-    "workspaces": {"2": {"windows": {2: list(LEFT), 3: list(RIGHT)}, "tiled": [2, 3], "focus": 2, "points": [(252, 390), (747, 390)]}},
+    "workspaces": {"2": {"windows": {2: list(LEFT), 3: list(RIGHT)}, "tiled": [2, 3], "focus": 2}},
+    "points": [(252, 390), (500, 390), (747, 390)],
 }
 
 
@@ -27,7 +28,7 @@ def front(t, pid):
 START = [win(0, w1=FULL, w2=CORNER, w3=CORNER), front(0, 11)]
 
 
-def judge(*events, keys=(), scene=SCENE):
+def judge(*events, keys=((1.03, 2),), scene=SCENE):
     apps = [{"t": t, "e": "key", "w": w} for t, w in keys]
     return analyse.switch(START + list(events), apps, scene, 1.0, 3.0, "2")
 
@@ -69,14 +70,44 @@ class SwitchTests(unittest.TestCase):
         self.assertEqual(swapped["off"], 2)
 
     def test_window_that_never_left_view(self):
-        r = analyse.switch([win(0, w1=CORNER, w2=LEFT, w3=RIGHT), front(0, 12)], [], SCENE, 1.0, 3.0, "2")
+        r = analyse.switch([win(0, w1=CORNER, w2=LEFT, w3=RIGHT), front(0, 12)], [{"t": 0, "e": "key", "w": 2}], SCENE, 1.0, 3.0, "2")
         self.assertEqual((r["spread"], r["slides"], r["front"], r["ok"]), (None, 0, 0, True))
 
+    def test_gap_between_windows_is_not_bare(self):
+        """Leaving two windows for one: the middle of the one lies in the gap between the two."""
+        scene = SCENE | {"workspaces": {"2": {"windows": {1: list(FULL)}, "tiled": [1], "focus": 1}}}
+        r = analyse.switch([win(0, w1=CORNER, w2=LEFT, w3=RIGHT), front(0, 12), win(1.03, w1=FULL), win(1.04, w2=CORNER, w3=CORNER), front(1.02, 11)],
+                           [], scene, 1.0, 3.0, "2")
+        self.assertEqual((r["bare"], r["partly_bare"]), (0, 0))
+
+    def test_burst_is_one_piece(self):
+        """Bare between the first key and the last counts, too."""
+        events = START + [win(1.1, w1=CORNER), win(1.15, w1=FULL), win(1.22, w2=LEFT, w3=RIGHT, w1=CORNER), front(1.2, 12)]
+        self.assertEqual(analyse.switch(events, [], SCENE, 1.2, 3.0, "2", start=1.0)["bare"], 50)
+        self.assertEqual(analyse.switch(events, [], SCENE, 1.2, 3.0, "2")["bare"], 0)
+
     def test_pictures(self):
-        blue, red, black = [30, 60, 200], [208, 33, 30], [0, 0, 0]
-        seen = [{"t": 0.5, "e": "seen", "c": [blue, blue]}, {"t": 1.1, "e": "seen", "c": [black, red]}, {"t": 1.15, "e": "seen", "c": [red, red]}]
-        self.assertEqual(analyse.seen_uncovered(seen, 1.0, 3.0, SCENE["colors"]), 50)
-        self.assertIsNone(analyse.seen_uncovered([], 1.0, 3.0, SCENE["colors"]))
+        blue, red, green, black = [30, 60, 200], [208, 33, 30], [20, 160, 60], [0, 0, 0]
+        look = lambda t, *c: {"t": t, "e": "seen", "c": list(c)}
+        # The middle point shows the desktop in the end (a gap), so black there is no fault.
+        seen = [look(0.5, blue, blue, blue), look(1.1, black, black, green), look(1.15, red, black, green)]
+        r = analyse.pictures(seen, 1.0, 1.0, 3.0, SCENE["colors"])
+        self.assertEqual(r, {"seen_bare": 50, "seen_first": 100, "seen_last": 150})
+        self.assertIsNone(analyse.pictures([], 1.0, 1.0, 3.0, SCENE["colors"])["seen_bare"])
+
+    def test_keys_must_reach_the_window(self):
+        clean = [win(1.02, w2=LEFT, w3=RIGHT, w1=CORNER), front(1.02, 12)]
+        self.assertTrue(judge(*clean)["ok"])
+        self.assertFalse(judge(*clean, keys=())["ok"])
+        self.assertFalse(judge(*clean, keys=[(1.03, 2), (1.2, 1)])["ok"])
+        self.assertFalse(judge(*clean, {"t": 1.5, "e": "top", "w": 3})["ok"])
+
+    def test_late_look_is_not_measured(self):
+        r = judge(win(1.02, w2=LEFT, w3=RIGHT, w1=CORNER), front(1.02, 12), {"t": 1.02, "e": "blind", "ms": 40})
+        self.assertEqual((r["measured"], analyse.summary([r])["n"], analyse.summary([r])["not_measured"]), (False, 0, 1))
+
+    def test_window_showing_five_points_is_left_over(self):
+        self.assertEqual(judge(win(1.02, w2=LEFT, w3=RIGHT, w1=(995, 40, 980, 700)), front(1.02, 12))["left_over"], 1)
 
     def test_late_app_pulls_back(self):
         r = judge(win(1.02, w2=LEFT, w3=RIGHT), win(1.03, w1=CORNER), front(1.02, 12), front(1.1, 11))
@@ -88,7 +119,7 @@ class SwitchTests(unittest.TestCase):
 
     def test_summary(self):
         s = analyse.summary([judge(win(1.02, w2=LEFT, w3=RIGHT), win(1.03, w1=CORNER), front(1.02, 12))] * 3)
-        self.assertEqual((s["n"], s["bare_n"], s["failed"], s["keys_never"]), (3, 0, 0, 3))
+        self.assertEqual((s["n"], s["bare_n"], s["failed"], s["keys_median"]), (3, 0, 0, 30))
 
 
 if __name__ == "__main__":

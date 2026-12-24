@@ -3,9 +3,11 @@
 //   labtool record                  prints one JSON line per change; takes commands on standard input (below)
 //   labtool assist <pid>            plays the second program: switches AXEnhancedUserInterface on in that app now, and
 //                                   again 5 to 80 ms after each time it comes to the front
+//   labtool flag <pid>              switches it on once
 //   labtool ax <pid>                times every kind of Accessibility request the engine sends to that app, then moves
 //                                   its window once with AXEnhancedUserInterface off and once with it on
 // Recorder commands: "key <code> <tag>" presses Option and that key, "run <tag> <program> <arguments>" starts a command,
+// "end <pid>" asks an app to quit,
 // "points x,y x,y" sets where the picture of the screen is looked at, "quit".
 import AppKit
 import ApplicationServices
@@ -84,7 +86,14 @@ func quickList(_ before: [Int: [Int]], _ nextFull: inout Double, _ t: Double) ->
     return out
 }
 
+/// The topmost ordinary window of an app: in front is not enough when it is the wrong one of its windows.
+func topWindow(_ pid: pid_t) -> Int? {
+    let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+    return list.first { ($0["kCGWindowLayer"] as? Int) == 0 && ($0["kCGWindowOwnerPID"] as? Int) == Int(pid) }?["kCGWindowNumber"] as? Int
+}
+
 func sample() {
+    var top = -1
     beRegular()
     var nextFull = 0.0
     var before: [Int: [Int]] = [:], front: pid_t = -1, last = now(), gaps: [Double] = [], nextReport = last + 5
@@ -94,6 +103,7 @@ func sample() {
         // Said separately, so a switch in which the recorder was held up can be told from a clean one
         if t - last > 0.012 { emit(["t": t, "e": "blind", "ms": r1((t - last) * 1000)]) }
         last = t
+        let full = nextFull
         let live = quickList(before, &nextFull, t)
         let changed = live.filter { before[$0.key] != $0.value }, gone = before.keys.filter { live[$0] == nil }
         if !changed.isEmpty || !gone.isEmpty {
@@ -101,6 +111,7 @@ func sample() {
             before = live
         }
         if let pid = frontPid(), pid != front { front = pid; emit(["t": t, "e": "front", "pid": Int(pid)]) }
+        if nextFull != full, let w = topWindow(front), w != top { top = w; emit(["t": t, "e": "top", "w": w]) }
         if t > nextReport {
             gaps.sort()
             emit(["t": t, "e": "rate", "median": r1(gaps[gaps.count / 2]), "p99": r1(gaps[gaps.count * 99 / 100]), "max": r1(gaps.last!), "quick": boundsCall != nil])
@@ -192,6 +203,9 @@ func record() {
                 process.terminationHandler = { emit(["t": now(), "e": "ran", "tag": tag, "status": Int($0.terminationStatus)]) }
                 emit(["t": now(), "e": "go", "tag": tag])
                 do { try process.run() } catch { emit(["t": now(), "e": "ran", "tag": tag, "status": -1]) }
+            case "end":
+                NSRunningApplication(processIdentifier: pid_t(p[1])!)?.terminate()
+                emit(["t": now(), "e": "end", "pid": Int(p[1])!])
             case "points":
                 eyes.lock.withLock { eyes.points = p.dropFirst().map { let c = $0.split(separator: ","); return (Int(c[0])!, Int(c[1])!) }; eyes.last = "" }
             case "quit": exit(0)
@@ -280,6 +294,7 @@ let arguments = CommandLine.arguments
 switch arguments.dropFirst().first {
 case "record": record()
 case "assist": assist(pid_t(arguments[2])!)
+case "flag": setFlag(pid_t(arguments[2])!, true)
 case "ax": calibrate(pid_t(arguments[2])!)
 default:
     let screen = NSScreen.screens[0], f = screen.frame, v = screen.visibleFrame
