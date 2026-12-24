@@ -3,8 +3,11 @@ import Carbon.HIToolbox
 import Combine
 
 // Hold a modifier (⌥ by default) and a panel shows what the shortcuts with it do; let go and it is gone.
-// It only looks: passive event monitors, no event tap, nothing swallowed, no focus taken. `HoldHint` decides,
+// It only looks: passive event monitors, nothing swallowed or changed, no focus taken. `HoldHint` decides,
 // `HoldShortcutsController` feeds it events and shows the panel, `ShortcutSheet` says what is on it.
+//
+// Another app may drop the keys of its own shortcut before any monitor sees them, the modifier's release included.
+// So a listen-only tap (`HoldKeyTap`) runs while the modifier is down, ahead of the taps that are already there.
 
 /// The modifiers to hold. Stored in AeroSpace's notation ("alt", "ctrl-alt"); anything unknown means Option.
 struct HoldModifier: Hashable, Sendable {
@@ -195,6 +198,22 @@ final class HoldShortcutsController {
         var flags: () -> NSEvent.ModifierFlags = {
             NSEvent.ModifierFlags(rawValue: UInt(CGEventSource.flagsState(.combinedSessionState).rawValue))
         }
+        /// The modifiers the hardware reports. Not those another program holds down, as remote control does.
+        var hardwareFlags: () -> NSEvent.ModifierFlags = {
+            NSEvent.ModifierFlags(rawValue: UInt(CGEventSource.flagsState(.hidSystemState).rawValue))
+        }
+        /// Whether any key that isn't a modifier is down. `lastPress` misses a key another app dropped.
+        var keyDown: () -> Bool = {
+            // Key codes 54 to 63 are the modifiers, Caps Lock and fn.
+            (CGKeyCode(0)..<128).contains { key in
+                !(54...63).contains(key) && (CGEventSource.keyState(.hidSystemState, key: key)
+                    || CGEventSource.keyState(.combinedSessionState, key: key))
+            }
+        }
+        /// The clock of `NSEvent.timestamp`.
+        var now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+        /// Listens to the keyboard ahead of other apps. Nil if macOS doesn't allow it.
+        var tap: @MainActor (@escaping @MainActor (HoldKeyTap.Event) -> Void) -> HoldKeyTapping? = { HoldKeyTap($0) }
         var buttonsDown: () -> Bool = { NSEvent.pressedMouseButtons != 0 }
         /// Whether the hardware reports this button down.
         var buttonDown: (MouseButton) -> Bool = { button in
@@ -229,6 +248,8 @@ final class HoldShortcutsController {
     }
 
     static let checkInterval: TimeInterval = 0.1
+    /// A modifier we hear of later than this may have been released, or used, before the tap could listen.
+    static let lateStart: TimeInterval = 0.1
 
     private let model: AppModel
     private let system: System
@@ -242,7 +263,16 @@ final class HoldShortcutsController {
     private var checks: Timer?
     private var hotkeys: EventHandlerRef?
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
+    private var tap: HoldKeyTapping?
     private var began: TimeInterval = 0
+    /// When the last modifier change we know of happened.
+    private var changed: TimeInterval = 0
+    /// The hardware reported the modifier down during this hold; software modifiers may never be reported.
+    private var hardwareHeld = false
+    /// A key was down when the hold began, so its release, or its being down, says nothing about this hold.
+    private var keyWasDown = false
+    /// The hold may have been over, or used for a shortcut, before the tap listened.
+    private var startedLate = false
     /// The held mouse button, and whether the hardware reported it down; software buttons may never do.
     private var button: (MouseButton, seen: Bool)?
     private var settings: AnyCancellable?
@@ -279,9 +309,43 @@ final class HoldShortcutsController {
         sync(canRun: false)
     }
 
+    /// The tap and the monitors both report a change, the tap first.
     func flagsChanged(_ flags: NSEvent.ModifierFlags, at time: TimeInterval) {
-        if hint.phase == .idle { began = time }
-        perform(hint.flagsChanged(flags, buttonDown: system.buttonsDown()))
+        let now = system.now()
+        let time = time > 0 ? min(time, now) : now // Some posted events carry no time.
+        guard time >= changed else { return } // The tap already told something newer.
+        changed = time
+        let starts = hint.phase == .idle
+        if starts { began = time }
+        let effect = hint.flagsChanged(flags, buttonDown: system.buttonsDown())
+        if starts, hint.phase != .idle {
+            listen()
+            startedLate = tap != nil && now - time > Self.lateStart
+        }
+        perform(effect)
+    }
+
+    /// Watches the keyboard until the hold is over, also after a key hid the panel: the release may be dropped too.
+    private func listen() {
+        keyWasDown = system.keyDown()
+        hardwareHeld = false
+        startedLate = false
+        _ = released // Notes whether the hardware reports the modifier.
+        guard tap == nil else { return }
+        tap = system.tap { [weak self] in self?.heard($0) }
+    }
+
+    func heard(_ event: HoldKeyTap.Event) {
+        switch event {
+        case .modifiers(let flags, let time): flagsChanged(flags, at: time)
+        case .key(let down, let flags, let time):
+            // A key without the modifier: its release got lost.
+            if let flags, !hint.mouse, let trigger = hint.trigger, !flags.isSuperset(of: trigger) {
+                return flagsChanged(flags, at: time)
+            }
+            if down || !keyWasDown { input() }
+        case .lost: input()
+        }
     }
 
     /// A mouse button set to "Show shortcuts while held" went down (its button) or up (nil).
@@ -291,17 +355,37 @@ final class HoldShortcutsController {
             return perform(hint.mouseUp())
         }
         guard canRun else { return }
-        began = ProcessInfo.processInfo.systemUptime
+        began = system.now()
         button = (pressed, system.buttonDown(pressed))
+        listen()
         perform(hint.mouseDown())
     }
 
     func input() { perform(hint.input()) }
 
-    private var interrupted: Bool { system.lastPress(hint.mouse) > began }
+    private var interrupted: Bool {
+        system.lastPress(hint.mouse) > began || !keyWasDown && system.keyDown() || startedLate || tap?.isListening == false
+    }
+
+    /// Whether the system or the hardware says that the modifier is up. Either may miss a release another app dropped.
+    private var released: Bool {
+        guard let trigger = hint.trigger else { return true }
+        if system.hardwareFlags().isSuperset(of: trigger) {
+            hardwareHeld = true
+        } else if hardwareHeld {
+            return true
+        }
+        return !system.flags().isSuperset(of: trigger)
+    }
+
+    /// The modifiers down right now. The tap knows best which; without it, the system's word has to do.
+    private var flags: NSEvent.ModifierFlags {
+        if released { return [] }
+        return tap == nil ? system.flags() : hint.held
+    }
 
     func delayPassed() {
-        let flags = system.flags()
+        let flags = flags
         // Recording a shortcut needs the modifiers for itself.
         let available = !model.hotkeys.isSuspended && model.shortcutSheet(held: flags).hasShortcuts
         perform(hint.delayPassed(flags: flags, interrupted: interrupted, available: available))
@@ -309,7 +393,7 @@ final class HoldShortcutsController {
 
     func check() {
         let released = button.map { $0.seen && !system.buttonDown($0.0) } ?? false
-        perform(hint.check(flags: system.flags(), interrupted: interrupted, mouseReleased: released))
+        perform(hint.check(flags: flags, interrupted: interrupted, mouseReleased: released))
     }
 
     private func perform(_ effect: HoldHint.Effect) {
@@ -339,6 +423,10 @@ final class HoldShortcutsController {
             checks = nil
             panel.hide()
             unwatch()
+        }
+        if hint.phase == .idle, let tap {
+            self.tap = nil
+            tap.stop()
         }
     }
 
@@ -397,4 +485,74 @@ final class HoldShortcutsController {
 private func holdHotkeyEvent(_: EventHandlerCallRef?, _: EventRef?, _: UnsafeMutableRawPointer?) -> OSStatus {
     MainActor.assumeIsolated { HoldShortcutsController.hotkeyPressed?() }
     return OSStatus(eventNotHandledErr)
+}
+
+@MainActor
+protocol HoldKeyTapping: AnyObject {
+    /// False once macOS turned it off, so events may be missing.
+    var isListening: Bool { get }
+    func stop()
+}
+
+/// Hears of the keyboard before other apps' taps can drop an event. Listen-only: it cannot change or stop one, and
+/// it never looks at which key it was. It needs no permission beyond Accessibility.
+@MainActor
+final class HoldKeyTap: HoldKeyTapping {
+    enum Event {
+        case modifiers(NSEvent.ModifierFlags, at: TimeInterval)
+        /// A key went down or up. `flags` are the modifiers with it, nil if a program posted it.
+        case key(down: Bool, flags: NSEvent.ModifierFlags?, at: TimeInterval)
+        /// macOS turned the tap off for a moment, so something may be missing.
+        case lost
+    }
+
+    private let handler: @MainActor (Event) -> Void
+    private var port: CFMachPort?
+
+    init?(_ handler: @escaping @MainActor (Event) -> Void) {
+        self.handler = handler
+        // Creating one without this access could make macOS ask for it.
+        guard CGPreflightListenEventAccess() else { return nil }
+        let mask: CGEventMask = [CGEventType.keyDown, .keyUp, .flagsChanged].reduce(0) { $0 | 1 << $1.rawValue }
+        let callback: CGEventTapCallBack = { _, type, event, info in
+            if let info {
+                let tap = Unmanaged<HoldKeyTap>.fromOpaque(info).takeUnretainedValue()
+                MainActor.assumeIsolated { tap.hear(type, event) }
+            }
+            return Unmanaged.passUnretained(event)
+        }
+        // At the head of the first place events pass; the header reserves it for root, so the session is the fallback.
+        for place in [CGEventTapLocation.cghidEventTap, .cgSessionEventTap] where port == nil {
+            port = CGEvent.tapCreate(tap: place, place: .headInsertEventTap, options: .listenOnly, eventsOfInterest: mask,
+                                     callback: callback, userInfo: Unmanaged.passUnretained(self).toOpaque())
+        }
+        guard let port, let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, port, 0) else { return nil }
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+    }
+
+    var isListening: Bool { port.map { CGEvent.tapIsEnabled(tap: $0) } ?? false }
+
+    func stop() {
+        guard let port else { return }
+        self.port = nil
+        // Also ends its run loop source.
+        CFMachPortInvalidate(port)
+    }
+
+    private func hear(_ type: CGEventType, _ event: CGEvent) {
+        guard let port else { return }
+        let flags = NSEvent.ModifierFlags(rawValue: UInt(event.flags.rawValue))
+        // NSEvent's clock, which the monitors use as well.
+        let time = NSEvent(cgEvent: event)?.timestamp ?? 0
+        switch type {
+        case .flagsChanged: handler(.modifiers(flags, at: time))
+        case .keyDown, .keyUp:
+            let hardware = event.getIntegerValueField(.eventSourceUnixProcessID) == 0
+            handler(.key(down: type == .keyDown, flags: hardware ? flags : nil, at: time))
+        case .tapDisabledByTimeout, .tapDisabledByUserInput:
+            CGEvent.tapEnable(tap: port, enable: true)
+            handler(.lost)
+        default: break
+        }
+    }
 }
