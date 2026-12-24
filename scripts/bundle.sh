@@ -9,13 +9,14 @@ trap 'rm -rf "$stage"' EXIT
 app="$stage/WorkspaceMenu.app"
 contents="$app/Contents"
 res="$contents/Resources"
-mkdir -p "$contents"/{MacOS,Helpers,Frameworks} "$res/AeroSpace"
+mkdir -p "$contents"/{MacOS,Helpers,Frameworks} "$res"/{AeroSpace,Defi}
 cp WorkspaceMenu/Info.plist "$contents/"
 plutil -lint "$contents/Info.plist"
 cp LICENSE "$res/"
 cp WorkspaceMenu/default-config.toml "$res/"
 cp Vendor/AeroSpace/{LICENSE.txt,UPSTREAM.md} "$res/AeroSpace/"
 cp -R Vendor/AeroSpace/legal "$res/AeroSpace/"
+cp Vendor/Defi/{LICENSE,UPSTREAM.md} "$res/Defi/"
 xcrun swift -module-cache-path "$PWD/build/modules" scripts/Icon.swift \
     assets/WorkspaceMenu.png "$res/WorkspaceMenu.icns"
 # Sign with the local identity from scripts/local-signing.sh when it exists, so privacy permissions
