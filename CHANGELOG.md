@@ -6,6 +6,8 @@
 
 ### Unreleased
 
+- **Move keys carry windows to the next display with Keep layout off too.** If your move shortcut allows crossing displays (`move --boundaries all-monitors-outer-frame left`, and the other directions), it now works like it does for tiled windows: the window moves between the layout's slots on its display, and from the last slot that way it goes on to the display on that side, onto the workspace shown there, and stays focused. It keeps its relative place and its size, and shrinks only when it doesn't fit. The opposite key takes it straight back to where it was, at its old size, unless you moved it in between. A window you floated in a workspace that keeps its layout goes to the next display directly. `move left` without the option stays on its display, and the starter shortcuts don't have the option.
+
 ### v2.1.0
 
 Coming from 1.3.8? 2.0 changes how windows are kept in order: read [what's new in 2.0.0 and what upgrading changes](https://github.com/cliecy/WorkspaceMenu/releases/tag/v2.0.0). All of it applies to 2.1.0.
@@ -160,6 +162,8 @@ Coming from 1.3.8? 2.0 changes how windows are kept in order: read [what's new i
 ## 简体中文
 
 ### 未发布
+
+- **保持布局关着时，移动键也能把窗口带到旁边的屏幕。** 如果你的移动快捷键允许跨屏（`move --boundaries all-monitors-outer-frame left` 以及其他方向），现在和平铺窗口一样：窗口先在自己屏幕的布局槽位之间移动，到了那个方向的最后一个槽位，再按就去那一侧的屏幕，进入那里正在显示的工作区，焦点跟着它走。相对位置和大小不变，放不下时才缩小。按相反方向的键，窗口直接回到原来的位置和大小；中间移动过它就按普通规则走。在保持布局的工作区里由你浮动的窗口，直接去旁边的屏幕。不带选项的 `move left` 仍然留在自己的屏幕上，初始快捷键不带这个选项。
 
 ### v2.1.0
 

@@ -145,6 +145,9 @@ final class EngineSession {
                 guard let modes else { return (false, "WorkspaceMenu is quitting") }
                 return await modes.handle(command: command, action: action, workspace: workspace)
             }
+            workspaceMenuMoveSlotHandler = { [weak modes] direction, workspace in
+                await modes?.moveBetweenSlots(direction, workspace: workspace) ?? false
+            }
             workspaceMenuOnDemandWindowAdded = { [weak modes] workspace in
                 modes?.scheduleAutoSnap(workspace: workspace)
             }
@@ -209,6 +212,7 @@ final class EngineSession {
             started = false
             workspaceMenuHandlingClick = nil
             workspaceMenuActionHandler = nil
+            workspaceMenuMoveSlotHandler = nil
             workspaceMenuOnDemandWindowAdded = nil
             workspaceMenuTilingLayoutChosen = nil
             workspaceMenuWindowFloatingChanged = nil
