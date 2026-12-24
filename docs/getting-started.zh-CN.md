@@ -4,7 +4,7 @@
 
 本指南将带你从首次启动一步步建立顺手的日常工作流——无论你是第一次接触 macOS 窗口平铺、经常在多台显示器之间切换，还是准备迁移现有的 AeroSpace 配置。
 
-在 macOS 14 或更高版本上[安装 WorkspaceMenu](../README.zh-CN.md#安装)。使用 Homebrew 时运行 `brew install --cask cliecy/tap/workspacemenu`，它会自动校验。手动下载时请先核对 SHA-256。若来源可信且仅提示无法验证开发者，可按 [Apple 官方说明](https://support.apple.com/en-us/102445)在**系统设置 → 隐私与安全性**中选择**仍要打开**。校验失败或系统提示损坏、恶意软件时请停止。
+在 macOS 14 或更高版本上[安装 WorkspaceMenu](install.zh-CN.md)。使用 Homebrew 时运行 `brew install --cask cliecy/tap/workspacemenu`，它会自动校验。手动下载时请先核对 SHA-256。若来源可信且仅提示无法验证开发者，可按 [Apple 官方说明](https://support.apple.com/en-us/102445)在**系统设置 → 隐私与安全性**中选择**仍要打开**。校验失败或系统提示损坏、恶意软件时请停止。
 
 ---
 

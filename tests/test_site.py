@@ -1,6 +1,7 @@
 """The website's two languages stay in step, and everything a page points to exists."""
 from html.parser import HTMLParser
 from pathlib import Path
+import re
 import unittest
 
 project = Path(__file__).resolve().parents[1]
@@ -60,6 +61,28 @@ class Site(unittest.TestCase):
         self.assertIn(command, (project / "README.md").read_text(encoding="utf-8"))
         for page in self.pages:
             self.assertIn(command, page.path.read_text(encoding="utf-8"))
+
+
+class Readme(unittest.TestCase):
+    """The READMEs are posters; their pictures and links, and those of the install guide, exist."""
+
+    def targets(self, name):
+        text = (project / name).read_text(encoding="utf-8")
+        return ["".join(pair) for pair in re.findall(r'\]\(([^)\s]+)\)|(?:href|src)="([^"]+)"', text)]
+
+    def test_links_and_pictures_exist(self):
+        for name in ("README.md", "README.zh-CN.md", "docs/install.md", "docs/install.zh-CN.md"):
+            for link in self.targets(name):
+                target = link.partition("#")[0]
+                if target and not target.startswith("http"):
+                    with self.subTest(file=name, target=target):
+                        self.assertTrue(((project / name).parent / target).exists())
+
+    def test_both_languages_show_the_same(self):
+        shapes = [[re.sub(r"\.zh-CN|-zh\b|-en\b|zh/$|#.*", "", link) for link in self.targets(name)]
+                  for name in ("README.md", "README.zh-CN.md")]
+        self.assertGreater(len(shapes[0]), 10)
+        self.assertEqual(*shapes)
 
 
 if __name__ == "__main__":

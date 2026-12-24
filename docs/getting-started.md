@@ -4,7 +4,7 @@
 
 This guide walks you from first launch to a comfortable daily setup — whether you are trying macOS window tiling for the first time, switching between multiple monitors, or bringing over an existing AeroSpace configuration.
 
-[Install WorkspaceMenu](../README.md#install) on macOS 14 or later. Use `brew install --cask cliecy/tap/workspacemenu` for automatic checksum verification. For manual downloads verify the ZIP against its SHA-256 file before extracting it. For an unverified developer warning on a trusted download, follow [Apple’s Open Anyway instructions](https://support.apple.com/en-us/102445) in **System Settings → Privacy & Security**. Stop if the checksum fails or macOS reports damage or malware.
+[Install WorkspaceMenu](install.md) on macOS 14 or later. Use `brew install --cask cliecy/tap/workspacemenu` for automatic checksum verification. For manual downloads verify the ZIP against its SHA-256 file before extracting it. For an unverified developer warning on a trusted download, follow [Apple’s Open Anyway instructions](https://support.apple.com/en-us/102445) in **System Settings → Privacy & Security**. Stop if the checksum fails or macOS reports damage or malware.
 
 ---
 

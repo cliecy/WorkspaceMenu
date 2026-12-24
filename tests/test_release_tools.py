@@ -133,7 +133,8 @@ class Release(unittest.TestCase):
         self.assertEqual(prepare_release.plist_value(plist, "CFBundleShortVersionString"), new)
         for rel in prepare_release.VERSION_FILES:
             text = (self.root / rel).read_text(encoding="utf-8")
-            self.assertIn(new, text, rel)
+            # The READMEs are posters and show no version; every other file must show the new one.
+            (self.assertNotIn if rel.startswith("README") else self.assertIn)(new, text, rel)
             self.assertNotIn(self.version, text, rel)
         notes = prepare_release.notes(self.root, new)
         self.assertIn(f"WorkspaceMenu-{new}-macOS-universal.zip.sha256", notes)
