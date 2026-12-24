@@ -21,12 +21,15 @@ final class FocusOwner {
     /// Asks macOS again where the focus is.
     var refresh = realRefresh
     var withdraw = realWithdraw
+    static let realActivate: @MainActor (Int32) -> Void = { NSRunningApplication(processIdentifier: $0)?.comeToFront() }
+    var activate = realActivate
 
     func reset() {
         requests = FocusRequests()
         lastTurn = nil
         refresh = Self.realRefresh
         withdraw = Self.realWithdraw
+        activate = Self.realActivate
     }
 
     // MARK: Asking
@@ -151,6 +154,7 @@ final class FocusOwner {
         for action in actions {
             switch action {
                 case .withdraw: withdraw()
+                case .activate(let pid): activate(pid)
                 case .send(let id, let raise): Window.get(byId: id)?.nativeFocus(raise: raise)
                 case .check(let number, let time):
                     Task.startUnstructured { @MainActor in
@@ -183,6 +187,8 @@ final class FocusTurn {
     private var previous: FocusTurn?
     private let begun = Signal()
     private(set) var isInBody = false
+    /// It ended before its body ran.
+    private var isOver = false
     /// It goes to a workspace, whatever is in front.
     private let picksWorkspace: Bool
     /// It says where the focus goes, also if the model has it there already.
@@ -249,8 +255,10 @@ final class FocusTurn {
         } else {
             await heard(try await focusedWindow())
         }
-        await previous?.begun.wait(until: deadline)
-        previous = nil
+        while let last = previous {
+            await last.begun.wait(until: deadline)
+            previous = last.isOver ? last.previous : nil // It never ran: then the one before it counts
+        }
         before = globalFocus.windowOrNil
     }
 
@@ -276,6 +284,7 @@ final class FocusTurn {
         if !isOverruled { focus = currentFocus }
         isInBody = true
         begun.fire()
+        previous = nil
         defer {
             if picksWorkspace { FocusOwner.shared.decided(by: self) }
             isInBody = false
@@ -302,14 +311,18 @@ final class FocusTurn {
         owner.ask(focus, raises: focus != nil && (leavesNativeSpace || entersNativeSpace), waitsForFrame: before?.inNativeSpace != true)
     }
 
-    /// It ended early. Nobody has to wait for it.
-    func end() { begun.fire(); previous = nil }
+    /// Nobody has to wait for it any more.
+    func end() {
+        if begun.isFired { return }
+        isOver = true
+        begun.fire()
+    }
 }
 
 /// Something that happens once.
 @MainActor
 final class Signal {
-    private var isFired = false
+    private(set) var isFired = false
     private var waiters: [Int: CheckedContinuation<Void, Never>] = [:]
     private var lastId = 0
 

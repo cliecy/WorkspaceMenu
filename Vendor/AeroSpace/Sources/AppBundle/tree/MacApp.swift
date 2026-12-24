@@ -154,20 +154,20 @@ final class MacApp: AbstractApp {
         if !forceRaise && (!NSScreen.screensHaveSeparateSpaces || globalUnsortedMonitorInfos.count == 1) &&
             MacWindow.allWindows.count(where: { $0.macApp === self }) == 1
         {
-            activate(nsApp)
+            nsApp.comeToFront()
         } else {
             let job = withWindowAsync(windowId, .cancellable) { [nsApp] window, job in
                 // Raise firstly to make sure that by the time we activate the app, the window would be already on top
                 window.set(Ax.isMainAttr, true)
                 AXUIElementPerformAction(window, kAXRaiseAction as CFString)
                 try job.checkCancellation() // WorkspaceMenu: a newer request can come while the app raises its window
-                activate(nsApp)
+                nsApp.comeToFront()
             }
             MacApp.focusJob = job
             // WorkspaceMenu: an app that doesn't answer still comes to the front. The window follows
             Task.startUnstructured { @MainActor [nsApp] in
                 try await Task.sleep(for: MacApp.raiseLimit)
-                if !job.isCancelled, !job.isFinished { activate(nsApp) }
+                if !job.isCancelled, !job.isFinished { nsApp.comeToFront() }
             }
         }
     }
@@ -567,11 +567,14 @@ func getAxRect(window: AXUIElement) -> Rect? {
     return Rect(topLeftX: topLeftCorner.x, topLeftY: topLeftCorner.y, width: size.width, height: size.height)
 }
 
-private func activate(_ app: NSRunningApplication) {
-    if #available(macOS 14, *) {
-        app.activate()
-    } else {
-        // Deprecated since #macos14
-        app.activate(options: .activateIgnoringOtherApps)
+extension NSRunningApplication {
+    /// WorkspaceMenu
+    func comeToFront() {
+        if #available(macOS 14, *) {
+            activate()
+        } else {
+            // Deprecated since #macos14
+            activate(options: .activateIgnoringOtherApps)
+        }
     }
 }

@@ -269,20 +269,20 @@ struct FocusRequestsTest {
         _ = go(one, 0); _ = comes(1, 5); _ = report(one, 6)
         arrive(nine, 40)
         requests.pressed(isCommand: true)
-        #expect(comes(1, 300) == [] && follows(report(one, 301)) == 1)
+        #expect(comes(1, 300) == [.withdraw] && follows(report(one, 301)) == 1)
     }
 
     /// The app was asked for, never came, and is now chosen by the user.
     @Test func cmdTabToAnAppThatIsLateIsFollowed() {
         _ = go(one, 0); arrive(nine, 40)
         requests.pressed(isCommand: true)
-        #expect(comes(1, 300) == [] && follows(report(one, 301)) == 1)
+        #expect(comes(1, 300) == [.withdraw] && follows(report(one, 301)) == 1)
     }
 
     @Test func oneCmdTabIsNotTwo() {
         _ = go(one, 0); arrive(nine, 40)
         requests.pressed(isCommand: true)
-        #expect(comes(2, 300) == [] && follows(report(two, 301)) == 2)
+        #expect(comes(2, 300) == [.withdraw] && follows(report(two, 301)) == 2)
         #expect(sends(comes(1, 320)) == [2])
     }
 

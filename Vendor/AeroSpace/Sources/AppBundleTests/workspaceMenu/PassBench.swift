@@ -255,7 +255,8 @@ final class BenchApp: AbstractApp {
     /// that time: an app that is late comes to the front after a newer request, and on top of its window.
     @MainActor var comesToFrontAfter = 0
     /// This many requests from now on to come to the front are lost.
-    @MainActor var ignoresFocus = 0
+    @MainActor var ignoresFocus = 0 { didSet { hasIgnoredFocus = true } }
+    @MainActor private(set) var hasIgnoredFocus = false
     /// Runs before each single Accessibility call of a frame write, with the calls of this write before it. For what
     /// happens in the middle of a write: a cancellation, or `animates` coming back on.
     @MainActor var beforeCall: (@MainActor (_ call: String, _ index: Int) -> Void)?
@@ -595,6 +596,12 @@ final class BenchMac {
         if !isRaised { bench.clock.after(100) { if !isRaised, !job.isCancelled { activate(nil) } } }
     }
 
+    fileprivate func activate(pid: Int32) {
+        guard let app = bench.apps.first(where: { $0.pid == pid }), let window = app.focusedWindow else { return }
+        bench.log.add(.askFocus(window.label), "its app")
+        bench.clock.after(app.comesToFrontAfter) { [self] in bringToFront(window) }
+    }
+
     /// As `MacApp.withdrawFocus`.
     fileprivate func withdrawFocus() { focusJob?.cancel() }
 
@@ -807,6 +814,7 @@ final class PassBench {
         EngineTime.current = clock.engineTime
         FocusOwner.shared.refresh = { [weak self] in if self?.refreshesFollow == true { self?.refresh("to check the focus") } }
         FocusOwner.shared.trace = { [weak self] in self?.log.add(.init(what: "TRACE", who: $0)) } // TRACE
+        FocusOwner.shared.activate = { [weak self] pid in self?.mac.activate(pid: pid) }
         FocusOwner.shared.withdraw = { [weak self] in self?.mac.withdrawFocus() }
     }
 
@@ -1020,11 +1028,21 @@ final class PassBench {
     }
 
     /// Cmd-Tab or the Dock: the app comes to the front without a click on a window of it.
+    /// Nothing happens, and nobody is told, if it is there already: also if another app is on its way.
     func chooseApp(of window: BenchWindow) {
-        guard !window.isClosed else { return }
+        guard !window.isClosed, mac.front?.benchApp !== window.benchApp else { return }
         log.add(.chosen(window.label))
         wish = (window.nodeWorkspace?.name, window)
         FocusOwner.shared.pressed(isCommand: true)
+        mac.bringToFront(window)
+    }
+
+    /// The app comes to the front without the user: a link that was clicked a while ago, or a program that wants to.
+    func comesByItself(_ window: BenchWindow) {
+        guard !window.isClosed, window.isBound, mac.front?.benchApp !== window.benchApp else { return }
+        log.add(.chosen(window.label), "by itself")
+        // Right after a command that is no reason to leave the workspace. Later it is
+        if let asked = FocusOwner.shared.requests.newest?.askedAt, EngineTime.current.now() < asked + .milliseconds(900), window.nodeWorkspace != globalFocus.workspace {} else { wish = nil }
         mac.bringToFront(window)
     }
 
@@ -1045,7 +1063,7 @@ final class PassBench {
         guard !window.isClosed else { return }
         log.add(.closed(window.label))
         window.isClosed = true
-        wish = nil
+        wish = wish.map { ($0.workspace, nil) } // The user stays there, whatever macOS brings to the front
         mac.remove(window, quits: quits)
         toRegister.removeAll { $0 === window }
         toForget.append(window)
