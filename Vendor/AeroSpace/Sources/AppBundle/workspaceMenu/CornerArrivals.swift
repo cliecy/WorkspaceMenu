@@ -132,9 +132,9 @@ final class CornerArrivals {
     }
 
     private func wakeWaiters() {
-        let woken = waiters.values
+        let woken = waiters.sorted { $0.key < $1.key } // First come, first served, so that a run of tests can be repeated
         waiters = [:]
-        for waiter in woken { waiter.resume() }
+        for (_, waiter) in woken { waiter.resume() }
     }
 }
 
