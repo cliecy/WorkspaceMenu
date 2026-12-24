@@ -11,6 +11,7 @@ struct SwitchSequence {
         case delay(Int, Int), hangs(Int), answers(Int), fails(Int, Int), slides(Int, Int), comesLate(Int, Int), queuesFocus(Int)
         case opens(Int, String, free: Bool), closes(Int), leaves(Int), comesBack(Int), tab(Int)
         case drags(Int, Int), pulled(Int), movesItself(Int), missionControl, blind
+        case arranges(Int, Int), activatesItself(Int)
         case pause, resume, lock, wake, unplug, plug, losesCover, quit
     }
 
@@ -35,6 +36,8 @@ struct SwitchSequence {
             case ..<36: return .move(workspace, follow: random.number(0 ... 1) == 1)
             case ..<39: return .click(window)
             case ..<42: return .cmdTab(window, isKnown: random.number(0 ... 1) == 1)
+            case ..<43: return .arranges(window, random.number(0 ... 600))
+            case ..<44: return .activatesItself(window)
             case ..<58: return .wait(random.pick([0, 1, 5, 20, 40, 90, 150, 400, 700, 2500]))
             case ..<62: return .delay(app, random.pick([0, 2, 5, 10, 30, 80, 150, 600]))
             case ..<64: return .hangs(app)
@@ -111,6 +114,8 @@ struct SwitchSequence {
             case .comesBack(let number): world.comesBack(window(number))
             case .tab(let number): _ = world.changesTab(window(number))
             case .drags(let number, let offset): world.drag(window(number), by: CGFloat(offset))
+            case .arranges(let number, let x): world.arrange(window(number), x: CGFloat(x))
+            case .activatesItself(let number): world.activatesItself(window(number))
             case .pulled(let number): if world.isHidden(window(number)) { world.movesItself(window(number), to: CGRect(origin: CGPoint(x: 400, y: 300), size: world.frame(window(number)).size)) }
             case .movesItself(let number): if world.windows[window(number)]?.isFree == false { world.movesItself(window(number), to: world.frame(window(number)).offsetBy(dx: 50, dy: 40)) }
             case .missionControl: world.isScaled = true; world.pass(300); world.isScaled = false

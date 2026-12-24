@@ -27,6 +27,8 @@ enum SwitchOwner {
         static let hide = 500
         /// A slide takes 212 to 258 ms. Nothing is judged earlier than this after an answer.
         static let rest = 300
+        /// A window that slides can be at its place in one look and gone in the next. It must have been there this long.
+        static let still = 16
         /// Between two looks while something waits for a window to be seen.
         static let look = 10
         /// How often a window is asked for the same goal: once, and twice more if it doesn't stay there.
@@ -37,9 +39,10 @@ enum SwitchOwner {
         static let scaled = 30000
         /// For this long after our last request, an app we asked for may still come to the front late.
         static let echo = 1000
+        /// If another window is still in front this long after our request, it is made once more.
+        static let focusAgain = 500
         /// The cover gets 12 ms, and 100 more in case it hangs.
         static let coverAnswer = 112
-        static let cover = 4500
         static let pauseAfterHungCover = 30000
         /// No slides for this long after waking or a display change.
         static let calm = 2000
@@ -55,7 +58,8 @@ enum SwitchOwner {
 
     enum Place: Equatable {
         case frame(CGRect)
-        /// Where it was, or where the user leaves it: free windows, and any window under the mouse.
+        /// Where it was, or where the user leaves it: free windows, and any window under the mouse. To put a free window
+        /// somewhere, one wish gives it a frame; that is then its own place.
         case ownPlace
     }
 
@@ -68,6 +72,8 @@ enum SwitchOwner {
     struct Scene: Equatable {
         var workspace: String
         var windows: [Shown]
+        /// A native fullscreen Space is in front of it, so nobody sees the order and the window list doesn't have it.
+        var isOutOfSight = false
     }
 
     enum Focus: Equatable {
@@ -147,7 +153,7 @@ enum SwitchOwner {
         /// Nil after waking: it may still be carried out, or be lost.
         var goal: Goal?
         var hasMoved = false
-        /// At its place in a list that is newer than the answer.
+        /// At its place, with its size, in a list that is newer than the answer, and it wasn't passing by.
         var isSeen = false
         var doneAt: Time?
     }
@@ -168,6 +174,8 @@ enum SwitchOwner {
         var ask: Ask?
         var tries = 0
         var seen: CGRect?
+        /// Since when it has been seen there, whatever its size.
+        var stillSince = 0
         /// Since when it has been at its goal.
         var reachedAt: Time?
         /// What it made of a goal: another size, or a place it insists on.
@@ -190,8 +198,6 @@ enum SwitchOwner {
         var askedAt: Time
         /// `Stage.version` it was asked for.
         var version: Int
-        /// Since when there are pictures, also across a change.
-        var upSince: Time?
     }
 
     struct Stage {
@@ -205,20 +211,28 @@ enum SwitchOwner {
         var cover: Cover?
         /// One that lands may be gone before the next window has moved, so it hides nothing any more.
         var phase: Cover.Phase? { cover?.phase == .landing ? nil : cover?.phase }
+        var isOutOfSight: Bool { scene?.isOutOfSight ?? false }
     }
 
-    enum Echo: Equatable {
-        /// We asked for it.
-        case app(AppId), desktop
-        /// What macOS picks after the window in front went.
-        case anyApp
+    struct Echo {
+        enum From: Equatable {
+            /// We asked for it.
+            case app(AppId), desktop
+            /// What macOS picks after the window in front went.
+            case anyApp
+        }
+
+        let from: From
+        let until: Time
     }
 
     struct OwedFocus {
         let target: Focus
         var since: Time
-        var isSent = false
+        var sentAt: Time?
         var isConfirmed = false
+        var tries = 0
+        var isSent: Bool { sentAt != nil }
     }
 
     struct State {
@@ -234,7 +248,6 @@ enum SwitchOwner {
         var isFocusOpen = false
         /// What may still come to the front, but not because the user wants it.
         var echoes: [Echo] = []
-        var echoUntil = 0
         var chosenUntil: Time?
         var isPaused = false, isLocked = false, hasQuit = false
         /// No list yet since the start, waking or a display change.
@@ -289,9 +302,7 @@ private struct Step {
             case .lifted(let display):
                 guard let index = stage(display), let cover = state.stages[index].cover else { break }
                 switch cover.phase {
-                    case .asked, .changing: // The one before
-                        state.stages[index].cover!.phase = .asked
-                        state.stages[index].cover!.upSince = nil
+                    case .asked, .changing: state.stages[index].cover!.phase = .asked // The one before
                     case .up, .landing: state.stages[index].cover = nil
                 }
             case .displays(let displays):
@@ -335,7 +346,7 @@ private struct Step {
                 state.windows[new] = window
                 if state.front == old { state.front = new }
                 if let focus = state.focus, focus.target == .window(old) {
-                    state.focus = Owner.OwedFocus(target: .window(new), since: focus.since, isSent: focus.isSent, isConfirmed: focus.isConfirmed)
+                    state.focus = Owner.OwedFocus(target: .window(new), since: focus.since, sentAt: focus.sentAt, isConfirmed: focus.isConfirmed, tries: focus.tries)
                 }
         }
     }
@@ -370,7 +381,7 @@ private struct Step {
                 stage.isFresh = false
             }
             switch stage.phase {
-                case nil, .landing: if isSwitch, wish.slides, !state.isLocked, now >= state.noCoverUntil { askCover(&stage, .asked) }
+                case nil, .landing: if isSwitch, wish.slides, !scene.isOutOfSight, !state.isLocked, now >= state.noCoverUntil { askCover(&stage, .asked) }
                 case .up: askCover(&stage, .changing)
                 case .asked, .changing: break // Again when it has answered
             }
@@ -435,14 +446,12 @@ private struct Step {
 
     private mutating func owe(_ target: Owner.Focus) {
         let isInFront = state.front.map { target == .window($0) } ?? false
-        state.echoUntil = now + Limit.echo
         state.chosenUntil = nil
         if let focus = state.focus, focus.target == target, !focus.isSent, !focus.isConfirmed, !isInFront { return }
-        if isInFront { dropFocus() }
+        dropFocus() // The new one may have to wait, and an app that wakes up must not take the old one meanwhile
         state.focus = Owner.OwedFocus(target: target, since: now, isConfirmed: isInFront)
     }
 
-    /// Nothing newer will replace it.
     private mutating func dropFocus() {
         if state.isFocusOpen { actions.append(.dropFocus) }
         state.isFocusOpen = false
@@ -462,8 +471,8 @@ private struct Step {
         guard !state.isPaused else { return }
         let app = window.flatMap { state.windows[$0]?.app }
         if window != nil, app == nil { return }
-        let echo = app.map { Owner.Echo.app($0) } ?? .desktop
-        if now > state.echoUntil { state.echoes = [] }
+        let echo = app.map { Owner.Echo.From.app($0) } ?? .desktop
+        state.echoes.removeAll { now > $0.until }
         let wasChosen = state.chosenUntil.map { now <= $0 } ?? false
 
         if let focus = state.focus, focus.target == window.map({ .window($0) }) ?? .desktop {
@@ -471,23 +480,28 @@ private struct Step {
             if focus.isSent { state.isFocusOpen = false }
             state.chosenUntil = nil
             // If the user was faster, ours is still to come
-            if !wasChosen, let index = state.echoes.firstIndex(of: echo) { state.echoes.remove(at: index) }
-        } else if !wasChosen, state.echoes.contains(where: { $0 == echo || $0 == .anyApp && window != nil }) {
+            if !wasChosen, let index = state.echoes.firstIndex(where: { $0.from == echo }) { state.echoes.remove(at: index) }
+        } else if !wasChosen, isLate(window) || state.echoes.contains(where: { $0.from == echo || $0.from == .anyApp && window != nil }) {
             // If it can be either, the other one may still come
-            let isEither = state.echoes.contains(echo) && state.echoes.contains(.anyApp)
-            if !isEither, let index = state.echoes.firstIndex(where: { $0 == echo || $0 == .anyApp }) { state.echoes.remove(at: index) }
+            let isEither = state.echoes.contains { $0.from == echo } && state.echoes.contains { $0.from == .anyApp }
+            if !isEither, !isLate(window), let index = state.echoes.firstIndex(where: { $0.from == echo || $0.from == .anyApp }) { state.echoes.remove(at: index) }
             if let focus = state.focus { state.focus = Owner.OwedFocus(target: focus.target, since: focus.since) }
         } else if let window {
             follow(window)
         }
     }
 
+    /// A link, a script or a slow app right after a command: without a click or key it doesn't show another workspace.
+    private func isLate(_ window: Owner.WindowId?) -> Bool {
+        guard let window, state.windows[window]?.wanted == .hidden, let focus = state.focus else { return false }
+        return now <= focus.since + Limit.echo
+    }
+
     /// macOS now brings something else to the front. That is nobody's wish.
     private mutating func left(_ window: Owner.WindowId) {
         if state.front == window {
             state.front = nil
-            state.echoes.append(.anyApp)
-            state.echoUntil = now + Limit.echo
+            state.echoes.append(Owner.Echo(from: .anyApp, until: now + Limit.echo))
         }
         if state.focus?.target == .window(window) { dropFocus() }
         needsRefresh = true
@@ -499,7 +513,7 @@ private struct Step {
 
     private mutating func askCover(_ stage: inout Owner.Stage, _ phase: Owner.Cover.Phase) {
         state.lastNumber += 1
-        stage.cover = Owner.Cover(phase: phase, number: state.lastNumber, askedAt: now, version: stage.version, upSince: stage.cover?.upSince)
+        stage.cover = Owner.Cover(phase: phase, number: state.lastNumber, askedAt: now, version: stage.version)
         actions.append(.cover(stage.display.id, number: state.lastNumber))
     }
 
@@ -509,7 +523,6 @@ private struct Step {
             return
         }
         guard cover.number == number else { return }
-        state.stages[index].cover!.upSince = cover.upSince ?? now
         if !isUp {
             state.stages[index].cover = nil
         } else if cover.version < state.stages[index].version {
@@ -551,7 +564,7 @@ private struct Step {
         state.lastLook = now
         if let frames, isScaled(frames) {
             state.scaledSince = state.scaledSince ?? now
-            if now < state.scaledSince! + Limit.scaled { return }
+            if now < state.scaledSince! + Limit.scaled { return cancelCovers() }
         }
         state.scaledSince = nil
         state.hasLooked = true
@@ -578,14 +591,19 @@ private struct Step {
         if window.seen != nil, inView == nil { (window.isFromHome, window.isAdrift) = (true, false) }
         if !window.isWanted, let inView, let place = home(inView) { window.display = place.display.id } // The one it covers
 
-        if let ask = window.ask, ask.hasMoved, case .at(let frame) = ask.goal { window.ask!.isSeen = inView?.isAt(frame) ?? false }
+        if let before, let seen = window.seen, before.isAt(seen, 1, 1) {} else { window.stillSince = now }
+        if let ask = window.ask, ask.hasMoved, case .at(let frame) = ask.goal {
+            // The place it insisted on the last time will do
+            let isThere = inView.map { $0.isAt(frame) && $0.hasSize(of: frame) || window.settled?.goal == ask.goal && $0.isSame(window.settled!.at) } ?? false
+            window.ask!.isSeen = isThere && now - window.stillSince >= Limit.still
+        }
         if let ask = window.ask, let doneAt = ask.doneAt {
             let isAtRest = now - doneAt >= Limit.rest
-            if case .at(let frame) = ask.goal, let inView, inView.isAt(frame), isAtRest || inView.hasSize(of: frame) && !state.isBlind {
+            if case .at(let frame) = ask.goal, let inView, isAtRest && inView.isAt(frame) || ask.isSeen && !state.isBlind {
                 window.ask = nil
                 window.settled = (.at(frame), inView)
                 window.isFromHome = false
-                window.home = home(CGRect(origin: frame.origin, size: inView.size))
+                window.home = home(CGRect(origin: inView.isAt(frame) ? frame.origin : inView.origin, size: inView.size))
             } else if ask.goal == .hidden, inView == nil {
                 window.ask = nil
             } else if isAtRest {
@@ -600,11 +618,12 @@ private struct Step {
         if window.ask == nil, let inView {
             if window.goal != nil, window.goal != .hidden, isReached(window) { window.isFromHome = false }
             if !window.isFromHome {
+                let hasMoved = before.map { !$0.isSame(inView) } ?? true
                 // Nobody asked it to go there, so it is the user's or the app's choice
                 let isKnown = [window.settled?.at, window.home?.frame].contains { $0.map(inView.isSame) ?? false }
-                if !isKnown { window.home = home(inView) }
+                if hasMoved, !isKnown { window.home = home(inView) }
                 window.goal = goal(window)
-                if window.goal != nil, window.goal != .hidden, !isReached(window), let before, !before.isSame(inView) {
+                if window.goal != nil, window.goal != .hidden, !isReached(window), before != nil, hasMoved {
                     window.isAdrift = true
                     needsRefresh = needsRefresh || !state.isPaused
                 }
@@ -641,8 +660,7 @@ private struct Step {
     private func hasArrived(_ window: Owner.Window) -> Bool {
         guard case .at(let frame) = window.goal else { return true }
         guard let ask = window.ask else { return isReached(window) || window.seen?.isAt(frame) ?? false }
-        guard ask.goal == window.goal, ask.isSeen, let seen = window.seen else { return false }
-        return ask.doneAt != nil || seen.hasSize(of: frame)
+        return ask.goal == window.goal && ask.isSeen
     }
 
     private func goal(_ window: Owner.Window) -> Owner.Goal? {
@@ -696,17 +714,21 @@ private struct Step {
 
     private mutating func setGoals() {
         for id in state.windows.keys {
-            let goal = goal(state.windows[id]!)
-            if goal != state.windows[id]!.goal { (state.windows[id]!.goal, state.windows[id]!.tries, state.windows[id]!.reachedAt) = (goal, 0, nil) }
+            let window = state.windows[id]!, goal = goal(window)
+            guard goal != window.goal else { continue }
+            (state.windows[id]!.goal, state.windows[id]!.tries, state.windows[id]!.reachedAt) = (goal, 0, nil)
+            // Also if it is hidden again before it gets there
+            if case .at(let frame) = goal, window.home == nil || window.wanted == .shown(.frame(frame)), let index = stage(window.display) {
+                state.windows[id]!.home = Owner.Home(frame: frame, display: state.stages[index].display)
+            }
         }
     }
 
     private mutating func endCovers() {
         for index in state.stages.indices {
             guard let cover = state.stages[index].cover else { continue }
-            let hangs = (cover.phase == .asked || cover.phase == .changing) && now >= cover.askedAt + Limit.coverAnswer
-            guard hangs || cover.upSince.map({ now >= $0 + Limit.cover }) ?? false else { continue }
-            if hangs { state.noCoverUntil = now + Limit.pauseAfterHungCover }
+            guard cover.phase == .asked || cover.phase == .changing, now >= cover.askedAt + Limit.coverAnswer else { continue }
+            state.noCoverUntil = now + Limit.pauseAfterHungCover
             state.stages[index].cover = nil
             actions.append(.cancelCover(state.stages[index].display.id))
         }
@@ -721,6 +743,7 @@ private struct Step {
     private func mayGo(_ window: Owner.Window) -> Bool {
         guard let index = stage(window.display) else { return true }
         let stage = state.stages[index]
+        if stage.isOutOfSight { return true }
         if stage.phase == .asked { return false }
         if window.goal != .hidden { return true }
         // Asked for, but not in view yet: away before anyone sees it
@@ -749,28 +772,35 @@ private struct Step {
     }
 
     private mutating func sendFocus() {
-        guard let focus = state.focus, !focus.isSent, !focus.isConfirmed, canSend(focus) else { return }
-        state.focus!.isSent = true
+        guard let focus = state.focus, let at = dueTime(focus), canSend(focus), !focus.isSent || now >= at else { return }
+        state.focus!.sentAt = now
+        state.focus!.tries += 1
         state.isFocusOpen = true
         state.lastNumber += 1
-        state.echoUntil = now + Limit.echo
-        switch focus.target {
-            case .window(let id): if let app = state.windows[id]?.app { state.echoes.append(.app(app)) }
-            case .desktop: state.echoes.append(.desktop)
-        }
+        let from: Owner.Echo.From = if case .window(let id) = focus.target, let app = state.windows[id]?.app { .app(app) } else { .desktop }
+        state.echoes.append(Owner.Echo(from: from, until: now + Limit.echo))
         actions.append(.focus(focus.target, number: state.lastNumber))
     }
 
     private func canSend(_ focus: Owner.OwedFocus) -> Bool {
         guard case .window(let id) = focus.target, let window = state.windows[id] else { return true }
-        let phase = stage(window.display).flatMap { state.stages[$0].phase }
-        if phase == .asked { return false }
-        return phase != nil || window.ask?.hasMoved ?? (window.goal != nil && hasArrived(window)) || now >= focus.since + Limit.focus
+        let stage = stage(window.display).map { state.stages[$0] }
+        if stage?.phase == .asked { return false }
+        return stage?.phase != nil || stage?.isOutOfSight ?? false || window.ask?.hasMoved ?? (window.goal != nil && hasArrived(window)) || now >= focus.since + Limit.focus
+    }
+
+    /// When it goes out at the latest. Nil if there is nothing more to do for it.
+    private func dueTime(_ focus: Owner.OwedFocus) -> Owner.Time? {
+        if focus.isConfirmed { return nil }
+        guard let sentAt = focus.sentAt else { return focus.since + Limit.focus }
+        // A dialog or another window that isn't managed may have the keys on purpose
+        guard focus.tries < 2, let front = state.front, state.windows[front] != nil else { return nil }
+        return sentAt + Limit.focusAgain
     }
 
     /// Windows a cover or the old windows wait for.
     private func isAwaited(_ window: Owner.Window) -> Bool {
-        guard let index = stage(window.display) else { return false }
+        guard let index = stage(window.display), !state.stages[index].isOutOfSight else { return false }
         switch state.stages[index].phase {
             case .up, .changing: return !isReached(window) && !(window.goal != .hidden && hasArrived(window))
             case .asked: return false
@@ -785,9 +815,10 @@ private struct Step {
     private mutating func land() {
         for index in state.stages.indices {
             let stage = state.stages[index]
-            guard let cover = stage.cover, cover.phase == .up, stage.isFresh else { continue }
-            let isDone = state.windows.values.allSatisfy { $0.display != stage.display.id || ($0.goal == .hidden ? isReached($0) : hasArrived($0)) }
-            guard isDone else { continue }
+            guard stage.cover?.phase == .up else { continue }
+            let isDone = stage.isFresh && state.windows.values.allSatisfy { $0.display != stage.display.id || ($0.goal == .hidden ? isReached($0) : hasArrived($0)) }
+            // Still pictures while the user types are worse than an old window
+            guard isDone || now >= stage.since + Limit.hide else { continue }
             state.stages[index].cover!.phase = .landing
             actions.append(.land(stage.display.id))
         }
@@ -805,14 +836,13 @@ private struct Step {
 
     private var nextTime: Owner.Time? {
         var times = [nextLook].compactMap { $0 }
-        if let focus = state.focus, !focus.isSent, !focus.isConfirmed { times.append(focus.since + Limit.focus) }
+        if let focus = state.focus, let at = dueTime(focus) { times.append(at) }
         for stage in state.stages {
             switch stage.phase {
                 case .asked, .changing: times.append(stage.cover!.askedAt + Limit.coverAnswer)
-                case .up: break
+                case .up: times.append(stage.since + Limit.hide)
                 case nil, .landing: if hasOldWindows(stage.display.id) { times.append(stage.since + Limit.hide) }
             }
-            if let since = stage.cover?.upSince { times.append(since + Limit.cover) }
         }
         return times.filter { $0 > now }.min()
     }
@@ -835,7 +865,7 @@ extension SwitchOwner.Home {
 
 extension CGRect {
     // Apps round, and some keep a distance from the menu bar
-    fileprivate func isAt(_ other: CGRect) -> Bool { abs(minX - other.minX) <= 3 && abs(minY - other.minY) <= 12 }
+    fileprivate func isAt(_ other: CGRect, _ x: CGFloat = 3, _ y: CGFloat = 12) -> Bool { abs(minX - other.minX) <= x && abs(minY - other.minY) <= y }
     fileprivate func hasSize(of other: CGRect) -> Bool { abs(width - other.width) <= 3 && abs(height - other.height) <= 12 }
     fileprivate func isSame(_ other: CGRect) -> Bool {
         abs(minX - other.minX) <= 1 && abs(minY - other.minY) <= 1 && abs(width - other.width) <= 1 && abs(height - other.height) <= 1

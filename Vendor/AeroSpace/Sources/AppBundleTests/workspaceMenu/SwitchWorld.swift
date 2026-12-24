@@ -95,6 +95,12 @@ final class SwitchWorld {
         /// The focus waits behind its other work, as with several displays or windows.
         var queuesFocus = false
         var smallestWidth: CGFloat = 0
+        /// It says that it has the new size, and draws it this much later.
+        var sizeLag = 0
+        /// Every place it is asked for ends up this far to the right.
+        var shift: CGFloat = 0
+        /// So many requests to come to the front get lost.
+        var lostFocus = 0
         /// Parked windows of real apps sit this far above the corner they were asked for.
         var parkedHeight: CGFloat = 31
         /// It says yes and goes back to its place when parked.
@@ -168,6 +174,13 @@ final class SwitchWorld {
         noticeMove()
     }
 
+    /// Before the start: what an engine that crashed left behind.
+    func isFoundInTheCorner(_ id: WindowId) {
+        let window = windows[id]!
+        windows[id]!.to.origin = corner(window.to.size, display(of: window.workspace), window.app)
+        windows[id]!.place = nil
+    }
+
     private var willLook = false
     /// Apps tell about each move, whoever caused it.
     private func noticeMove() {
@@ -202,7 +215,7 @@ final class SwitchWorld {
                     let size = windows[id]!.to.size
                     let isRefused = ask.frame == nil && app.refusesParking
                     strayed.remove(id)
-                    if !isRefused { move(id, CGRect(origin: ask.frame?.origin ?? corner(size, ask.display, app), size: size), slide: app.slide) }
+                    if !isRefused { move(id, CGRect(origin: ask.frame.map { CGPoint(x: $0.minX + app.shift, y: $0.minY) } ?? corner(size, ask.display, app), size: size), slide: app.slide) }
                     note(.moved(id))
                     feed(.answered(ask.number, .moved))
                     guard ask.sizing, let frame = ask.frame else {
@@ -212,9 +225,12 @@ final class SwitchWorld {
                     }
                     after(app.delay) { [self] in answer(app) { [self] in
                         if windows[id] != nil {
-                            windows[id]!.to.size = CGSize(width: max(frame.width, app.smallestWidth), height: frame.height)
-                            moved.insert(id)
-                            noticeMove()
+                            after(app.sizeLag) { [self] in
+                                guard windows[id] != nil else { return }
+                                windows[id]!.to.size = CGSize(width: max(frame.width, app.smallestWidth), height: frame.height)
+                                moved.insert(id)
+                                noticeMove()
+                            }
                             note(.took(id))
                             feed(.answered(ask.number, .done))
                         }
@@ -236,6 +252,7 @@ final class SwitchWorld {
     private(set) var front: WindowId?
 
     private func activate(_ window: WindowId) {
+        if app(of: tabs[window] ?? window).lostFocus > 0 { return app(of: tabs[window] ?? window).lostFocus -= 1 }
         after(app(of: tabs[window] ?? window).comesToFrontAfter) { [self] in comesToFront(window) }
     }
 
@@ -303,7 +320,7 @@ final class SwitchWorld {
 
     private func uncover(_ display: DisplayId) {
         guard let cover = covers.removeValue(forKey: display) else { return }
-        longestCover = max(longestCover, now - cover.since)
+        longestCover = max(longestCover, now - max(cover.since, changedAt[display, default: 0]))
     }
 
     /// The pictures give up by themselves.
@@ -463,6 +480,20 @@ final class SwitchWorld {
         displays.contains { display in layout(visible[display.id]!, display.area).contains { $0.window == id } }
     }
 
+    /// Only for one wish. After that the place is the window's own.
+    private var arranged: [WindowId: CGRect] = [:]
+
+    /// The user has a free window of the workspace put somewhere.
+    func arrange(_ id: WindowId, x: CGFloat) {
+        guard takesCommands, let window = windows[id], window.isFree, isShown(id), let area = displays.first(where: { $0.id == displayOf(id) })?.area else { return }
+        let frame = CGRect(x: area.minX + x, y: area.minY + 130, width: 640, height: 480)
+        note(.command("arrange \(id)"))
+        arranged = [id: frame]
+        windows[id]!.place = isBlind ? nil : frame
+        wish(isCommand: true)
+        arranged = [:]
+    }
+
     private func order(of workspace: String, _ change: (inout [WindowId]) -> Void) { change(&workspaces[workspace, default: []]) }
 
     /// Workspaces 3 and up live on the second display while there is one.
@@ -480,7 +511,7 @@ final class SwitchWorld {
         let width = area.width / CGFloat(max(1, columns.count))
         return present.filter { columns.contains($0) || windows[$0]!.isFree }.map { id in
             let place: Owner.Place = columns.firstIndex(of: id).map { .frame(CGRect(x: area.minX + CGFloat($0) * width, y: area.minY, width: width, height: area.height)) } ?? .ownPlace
-            return Owner.Shown(window: id, app: windows[id]!.app.id, place: place)
+            return Owner.Shown(window: id, app: windows[id]!.app.id, place: arranged[id].map { .frame($0) } ?? place)
         }
     }
 
@@ -614,8 +645,17 @@ final class SwitchWorld {
         treeBefore = (workspace, visible, focused, last)
         if !isPaused { wants(window) }
         // While its app may still come to the front because of us, only a hint tells the two apart
-        let isLate = !state.echoes.isEmpty && now <= state.echoUntil
+        let isLate = state.echoes.contains { now <= $0.until } || state.focus.map { now <= $0.since + Owner.Limit.echo } ?? false
         if isKnown || isLate { feed(.chosen(nil)) }
+        comesToFront(window)
+    }
+
+    /// Nobody clicked or pressed anything: a link, a script, or an app that likes to be in front. That is followed, but
+    /// not right after a command.
+    func activatesItself(_ window: WindowId, always: Bool = false) {
+        let isRecent = state.focus.map { now <= $0.since + Owner.Limit.echo } ?? false
+        guard !isLocked, !hasQuit, !isPaused, windows[window]?.isAway == false, isHidden(window), !isShown(window), isRecent || always else { return }
+        note(.command("\(window) activates itself"))
         comesToFront(window)
     }
 
@@ -677,6 +717,7 @@ final class SwitchWorld {
         if asked.window == id { asked.window = new }
         if lastTarget == id { lastTarget = new }
         if front == id { front = new }
+        if strayed.remove(id) != nil { strayed.insert(new) }
         feed(.tab(from: id, to: new))
         if !isPaused { wish(isCommand: false) }
         return new
@@ -777,7 +818,7 @@ final class SwitchWorld {
         if state.timer != nil { add("a timer is left") }
         if let focus = state.focus, !focus.isSent, !focus.isConfirmed { add("a focus is left") }
         if state.stages.contains(where: { $0.cover != nil }) || !covers.isEmpty { add("a cover is left") }
-        if longestCover > Owner.Limit.cover { add("a cover was up for \(longestCover) ms") }
+        if longestCover > Owner.Limit.coverAnswer + Owner.Limit.hide + 250 { add("a cover was up for \(longestCover) ms") }
         for (id, window) in windows.sorted(by: { $0.key < $1.key }) where !window.isAway {
             let isInView = !isHidden(id)
             if hasQuit || isPaused {
