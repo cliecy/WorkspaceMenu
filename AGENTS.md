@@ -136,6 +136,14 @@ Write the notes in both English and Simplified Chinese, following the format of 
 
 [CHANGELOG.md](CHANGELOG.md) has an English and a Simplified Chinese part. Each starts with an `Unreleased` section (`未发布` in the Chinese part). Every merged PR that users would notice adds one line to both `Unreleased` sections, in the PR itself. When you release, rename `Unreleased` to the version and start a new empty `Unreleased`.
 
+## Website
+
+[site/](site/) is the website, published at <https://cliecy.github.io/WorkspaceMenu/> by [pages.yml](.github/workflows/pages.yml) on every push to `main` that changes it. It is plain HTML, CSS and one script, with no build step. To look at it, run `python3 -m http.server -d site`.
+
+- `site/index.html` (English) and `site/zh/index.html` (Simplified Chinese) have the same structure. Change both in the same PR; `tests/test_site.py` checks this.
+- The page sells the app, so keep the text short, but everything it says must be true of the latest release. The desktop in it follows the app's real rules: a click on the strip only opens the panel, a click in the panel only selects, and shortcuts switch. When a release changes the strip, the panel, a layout or a default shortcut, change the page too.
+- Use made-up apps and drawings in the demo, not other companies' icons.
+
 ## Issues and pull requests
 
 Check open items with `gh issue list --state open` and `gh pr list --state open`. Reply in the language the person wrote in.
