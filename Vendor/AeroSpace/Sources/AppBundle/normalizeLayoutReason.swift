@@ -26,7 +26,7 @@ import Common
         let workspace = window.nodeWorkspace ?? globalFocus.workspace
         let isMacosFullscreen = state == .nativeFullscreen
         let isMacosMinimized = state == .nativeMinimized
-        let isAppHidden = window.macAppUnsafe.nsApp.isHidden
+        let isAppHidden = window.app.isHidden
         // WorkspaceMenu: an app that hid itself on `close` stays hidden even with automatic unhide on
         // (workspaceMenu/CloseHides.swift).
         let keptHiddenByClose = CloseHides.shared.keepsHidden(pid: window.app.pid, isHidden: isAppHidden)

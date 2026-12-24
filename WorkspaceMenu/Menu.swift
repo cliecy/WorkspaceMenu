@@ -338,6 +338,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
             self?.model.windowMaximizedChanged(id, app: app, maximized: maximized, focused: focused)
             self?.refresh()
         }
+        engine.windowsChanged = { [weak self] in self?.refresh() }
         stripHost.handle = { [weak self] click in self?.handle(click) }
         stripHost.debugExtra = { [weak self] in
             guard let self else { return "" }

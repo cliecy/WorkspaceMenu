@@ -62,6 +62,8 @@ final class EngineSession {
     var floatingChanged: @MainActor (_ id: UInt64, _ app: String, _ floating: Bool, _ focused: Bool) -> Void = { _, _, _, _ in }
     /// `fullscreen` maximized or restored a window; never a rule, or the engine ending it by itself.
     var maximizedChanged: @MainActor (_ id: UInt64, _ app: String, _ maximized: Bool, _ focused: Bool) -> Void = { _, _, _, _ in }
+    /// A window came to a workspace or left it. Engine events don't say so for a window that closes in the background.
+    var windowsChanged: @MainActor () -> Void = {}
     private var started = false
     private var lockWatcher: ScreenLockWatcher?
     private var observer: NSKeyValueObservation?
@@ -160,6 +162,7 @@ final class EngineSession {
             workspaceMenuWindowMaximizedChanged = { [weak self] id, app, maximized, focused in
                 self?.maximizedChanged(id, app, maximized, focused)
             }
+            workspaceMenuWorkspaceWindowsChanged = { [weak self] _ in self?.windowsChanged() }
             // Host shortcuts start after the engine registered its own bindings, and yield to them.
             HotkeyCenter.shared.reserved = {
                 workspaceMenuConfiguredShortcuts().map {
@@ -213,6 +216,7 @@ final class EngineSession {
             workspaceMenuTilingLayoutChosen = nil
             workspaceMenuWindowFloatingChanged = nil
             workspaceMenuWindowMaximizedChanged = nil
+            workspaceMenuWorkspaceWindowsChanged = nil
             workspaceMenuOnReady = nil
             workspaceMenuBindingsWillChange = nil
             HotkeyCenter.shared.stop()

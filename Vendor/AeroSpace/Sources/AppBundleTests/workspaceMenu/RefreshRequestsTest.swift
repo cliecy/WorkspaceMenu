@@ -252,11 +252,16 @@ struct RefreshRequestsTest {
     @Test func anAppHasAMomentToCloseAWindowAndCanRefuse() {
         var doubts = WindowDoubts()
         doubts.closing(one, now: at(0))
-        let slow = [look(&doubts, asked: 100, has), look(&doubts, asked: 200, .silent), look(&doubts, asked: 210, lacks)]
-        #expect(slow == [.out, .unknown, .gone])
+        let slow = [look(&doubts, asked: 100, has), look(&doubts, asked: 200, .silent), look(&doubts, asked: 210, lacks), look(&doubts, asked: 310, lacks)]
+        #expect(slow == [.out, .unknown, .out, .gone])
         doubts.closing(one, now: at(0))
         let refused = [look(&doubts, asked: 299, has), look(&doubts, asked: 300, has), look(&doubts, asked: 400, lacks)]
         #expect(refused == [.out, .there, .unknown])
+        // It refuses, and its answers miss the window now and then
+        doubts = WindowDoubts()
+        doubts.closing(one, now: at(0))
+        let mistakes = [look(&doubts, asked: 10, lacks), look(&doubts, asked: 120, has), look(&doubts, asked: 240, lacks), look(&doubts, asked: 340, has)]
+        #expect(mistakes == [.out, .out, .out, .there])
     }
 
     @Test func theSecondLookFollowsByItself() {
@@ -520,7 +525,7 @@ private struct PretendMac {
     private mutating func run(until end: Int) {
         while true {
             let due = isPaused ? nil : requests.due.map(self.time)
-            let next = (questions.map(\.ends) + commands + closing.map(\.at) + [pass?.ends, due].compactMap(\.self)).min()
+            let next = (questions.map(\.ends) + commands + closing.map { $0.at } + [pass?.ends, due].compactMap(\.self)).min()
             guard let next, next <= end else { break }
             now = max(now, next)
             if let index = closing.firstIndex(where: { $0.at <= now }) {
@@ -645,7 +650,7 @@ private struct PretendMac {
         }
         for one in made {
             let isServed = switch one.subject {
-                case .app(let pid): isAsked(pid, since: one.from)
+                case .app(let pid), .again(let pid): isAsked(pid, since: one.from)
                 case .window(let id, of: let pid):
                     done.contains { $0.at >= one.from && $0.work.windows[id] != nil } || isAsked(pid, since: one.from)
                 case .layout: done.contains { $0.at >= one.from }

@@ -133,7 +133,7 @@ final class NativeTabs {
         return nativeTabsServerForTests ?? (isUnitTest ? nil : .live)
     }
 
-    /// Start of every model refresh, before commands run: `refresh()` made every window alive again. No query.
+    /// Start of every model refresh, before commands run: the answers of the apps made windows alive again. No query.
     func beforeModelChanges() {
         guard observing else { return }
         applyStatuses()
@@ -159,7 +159,7 @@ final class NativeTabs {
     private func managedWindows() -> [Window] {
         Workspace.all.flatMap(\.allLeafWindowsRecursive).filter {
             ($0.parent is TilingContainer || $0.parent is FloatingWindowsContainer || $0.inNativeSpace) &&
-                $0.lifeStatus != .dead && ($0.app as? MacApp)?.nsApp.isHidden != true
+                $0.lifeStatus != .dead && !$0.app.isHidden
         }
     }
 

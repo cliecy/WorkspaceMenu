@@ -37,8 +37,6 @@ struct RefreshSource {
 
 /// WorkspaceMenu: keeps the tree in line with the apps. `RefreshRequests` says when, and this does it: it asks the apps, runs
 /// the passes, and lets windows into the tree and out of it.
-///
-/// Without a source nothing is read. The engine brings it when it starts, so unit tests never ask the apps of this Mac.
 @MainActor
 final class RefreshOwner {
     static let shared = RefreshOwner()
@@ -47,7 +45,8 @@ final class RefreshOwner {
     /// needs to look after it.
     var isOurs: @MainActor (Window) -> Bool = { _ in false }
 
-    private var source: RefreshSource?
+    /// Without one nothing is read. The engine brings it when it starts, so unit tests never ask the apps of this Mac.
+    var source: RefreshSource? { didSet { step() } }
     private var requests = RefreshRequests()
     /// Of the newest request. The next pass runs with it.
     private var event = RefreshSessionEvent.startup
@@ -103,7 +102,6 @@ final class RefreshOwner {
         }
         _ = await runRefreshPass(work, from: source, .startup, layoutWorkspaces: false)
         self.source = source
-        step()
     }
 
     /// The engine is about to quit. Nothing may touch the windows after it has put them back.
@@ -121,6 +119,11 @@ final class RefreshOwner {
         requests = RefreshRequests()
         doubts = WindowDoubts()
         before = [:]
+    }
+
+    /// For tests.
+    var isAtRest: Bool {
+        questions.isEmpty && !requests.isPassRunning && (source == nil || !TrayMenuModel.shared.isEnabled || requests.due == nil)
     }
 
     // MARK: Carrying out

@@ -258,8 +258,8 @@ struct WindowDoubts {
     }
 
     private struct Doubt {
-        /// It is gone if an answer lacks it that was asked for from then on.
-        let goneFrom: ContinuousClock.Instant
+        /// It is gone if an answer lacks it that was asked for from then on. Nil until one lacks it.
+        var goneFrom: ContinuousClock.Instant?
         /// It is there if an answer has it that was asked for from then on.
         let thereFrom: ContinuousClock.Instant
         var isOut: Bool
@@ -274,12 +274,12 @@ struct WindowDoubts {
 
     /// Its app was told to close it.
     mutating func closing(_ id: OpaqueWindowId, now: ContinuousClock.Instant) {
-        doubts[id] = Doubt(goneFrom: now, thereFrom: now + Self.closeTime, isOut: true)
+        doubts[id] = Doubt(thereFrom: now + Self.closeTime, isOut: true)
     }
 
-    /// A window that is missing goes at the second look. If its app had news, it counts as closed from the first one on:
-    /// the windows next to it take its space without waiting. If the app was only asked with the others, nothing happens
-    /// until then.
+    /// A window goes when it is missing at two looks in a row. If its app had news, it counts as closed from the first one
+    /// on: the windows next to it take its space without waiting. If the app was only asked with the others, nothing
+    /// happens until then.
     mutating func find(_ id: OpaqueWindowId, in answer: RefreshRequests.Answer, now: ContinuousClock.Instant) -> Finding {
         switch answer.windows {
             case .silent: return .unknown
@@ -287,16 +287,20 @@ struct WindowDoubts {
                 doubts[id] = nil
                 return .gone
             case .has(let windows, _, _) where windows[id] != nil:
-                if let doubt = doubts[id], answer.asked < doubt.thereFrom { return doubt.isOut ? .out : .unknown }
+                if let doubt = doubts[id], answer.asked < doubt.thereFrom {
+                    doubts[id]?.goneFrom = nil
+                    return doubt.isOut ? .out : .unknown
+                }
                 doubts[id] = nil
                 return .there
             case .has(_, let missing, _):
                 guard missing.contains(id) else { return .unknown }
-                if let doubt = doubts[id], answer.asked >= doubt.goneFrom {
+                var doubt = doubts[id] ?? Doubt(thereFrom: answer.asked, isOut: false)
+                if let goneFrom = doubt.goneFrom, answer.asked >= goneFrom {
                     doubts[id] = nil
                     return .gone
                 }
-                var doubt = doubts[id] ?? Doubt(goneFrom: now + RefreshRequests.secondLook, thereFrom: answer.asked, isOut: false)
+                doubt.goneFrom = doubt.goneFrom ?? now + RefreshRequests.secondLook
                 doubt.isOut = doubt.isOut || answer.hasNews
                 doubts[id] = doubt
                 return doubt.isOut ? .out : .unknown
