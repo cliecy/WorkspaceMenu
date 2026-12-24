@@ -56,7 +56,7 @@ In the **menu bar**, displays appear in physical left-to-right desk order, separ
 
 Each workspace with windows also shows up to two app icons by default, stacked with the app you last used there on top, then "+n" (Settings → Menu bar: off, 1, 2 or 3). How to interact with it:
 
-- **Click anywhere on the strip** (left or right click) to open the panel on that display. Clicking a workspace opens it with that workspace selected.
+- **Click anywhere on the strip** (left or right click) to open the panel on that display. The panel starts with the workspace shown on that display; **Settings → Menu bar → Clicking the menu bar selects** can make it the workspace you click instead.
 - The menu bar never switches workspaces; use your shortcuts or mouse buttons for that.
 - WorkspaceMenu keeps the icon count you choose. If the strip disappears, try switching to Finder. When the strip is visible, hold `⌘` and [drag it toward the clock](position.md). Hover over a number for the full workspace name.
 

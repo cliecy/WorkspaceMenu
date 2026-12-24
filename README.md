@@ -14,7 +14,7 @@ New to WorkspaceMenu? With no existing `aerospace.toml`, a fresh install keeps l
 2. **Keep layout on** tiles the workspace and keeps the layout's shape as windows open, close or move. Try `⌥F` to maximize, `⌥H/J/K/L` to focus by direction and `⌥-` / `⌥=` to resize.
 3. **Keep layout off** leaves windows where you put them. Pick a layout to arrange them once and undo up to 20 steps.
 
-**WorkspaceMenu 2.0.3** runs on macOS 14+ and bundles AeroSpace. No separate installation or config file is required. Start with `⌥1–9`, `⌥Tab` and `⌥F`. One set of shortcuts adapts to each workspace, with your config taking priority. Press `⌘/` in the main window for the interactive **Quick guide** or set up mouse buttons in Settings.
+**WorkspaceMenu 2.0.4** runs on macOS 14+ and bundles AeroSpace. No separate installation or config file is required. Start with `⌥1–9`, `⌥Tab` and `⌥F`. One set of shortcuts adapts to each workspace, with your config taking priority. Press `⌘/` in the main window for the interactive **Quick guide** or set up mouse buttons in Settings.
 
 ## Why WorkspaceMenu?
 
@@ -38,12 +38,12 @@ Homebrew verifies the download. To adopt an identical manual installation, use `
 
 ### From [Releases](https://github.com/cliecy/WorkspaceMenu/releases)
 
-1. Download `WorkspaceMenu-2.0.3-macOS-universal.zip` and its matching `.sha256` file from the same release. Keep both in Downloads. The ZIP supports Apple silicon and Intel.
+1. Download `WorkspaceMenu-2.0.4-macOS-universal.zip` and its matching `.sha256` file from the same release. Keep both in Downloads. The ZIP supports Apple silicon and Intel.
 2. In Terminal, verify the archive before unzipping it. Continue only if you see `OK`.
 
    ```sh
    cd "$HOME/Downloads"
-   shasum -a 256 -c WorkspaceMenu-2.0.3-macOS-universal.zip.sha256
+   shasum -a 256 -c WorkspaceMenu-2.0.4-macOS-universal.zip.sha256
    ```
 
 3. Unzip the archive, drag the entire `WorkspaceMenu.app` into `/Applications` or `~/Applications`, and open it there. The command examples below assume `~/Applications`.
@@ -90,10 +90,10 @@ Choose the interface language under **Settings → General → Language · 语�
 The menu bar strip shows one group of workspaces per display in physical desk order, separated by a thin line. Each workspace with windows shows its number and up to two app icons by default, stacked with the app you last used there on top, then "+n" for the other apps. Every number and every icon is the same width, so the strip's width depends only on the workspaces it shows and how many apps each has, up to that cap:
 
 - **Filled tab** = focused workspace · **Outlined** = showing on another display · **Plain number** = has windows · **Faint number** = empty (optional).
-- **Click anywhere on the strip** (left or right click) to open the panel on that display, under the menu bar you clicked. Clicking a workspace opens the panel with it selected. The menu bar never switches workspaces: use your shortcuts or mouse buttons for that.
+- **Click anywhere on the strip** (left or right click) to open the panel on that display, under the menu bar you clicked. The panel starts with the workspace shown on that display; **Settings → Menu bar → Clicking the menu bar selects** can make it the workspace you click instead. The menu bar never switches workspaces: use your shortcuts or mouse buttons for that.
 - The strip dims while tiling is paused or still connecting. A ⚠ mark appears at its end when something needs you; click it for the panel's problem row.
 - WorkspaceMenu keeps the icon count you choose. If the strip disappears, try switching to Finder. When the strip is visible, hold `⌘` and drag it toward the clock. Hover over a number for the full workspace name.
-- **Settings → Menu bar** has a light/dark preview, **App icons** (off, 1, 2 or 3 per workspace), **Show empty workspaces** and **Show only the current workspace**.
+- **Settings → Menu bar** has a light/dark preview, **App icons** (off, 1, 2 or 3 per workspace), **Show empty workspaces**, **Show only the current workspace** and **Clicking the menu bar selects** (this display's workspace, or the one you click).
 
 ### Panel
 

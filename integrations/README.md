@@ -1,8 +1,8 @@
 # Optional handoff for two apps · 双应用菜单栏接管（可选）
 
-[WorkspaceMenu 2.0.3](../README.md) includes a tiling engine and a single menu bar item. **Built-in tiling needs no patch.** This page is for people who compile a separate AeroSpace app and want its native menu to disappear while WorkspaceMenu is connected in **Separate AeroSpace app** mode.
+[WorkspaceMenu 2.0.4](../README.md) includes a tiling engine and a single menu bar item. **Built-in tiling needs no patch.** This page is for people who compile a separate AeroSpace app and want its native menu to disappear while WorkspaceMenu is connected in **Separate AeroSpace app** mode.
 
-[WorkspaceMenu 2.0.3](../README.zh-CN.md) 已内置平铺引擎，只有一个菜单栏项目。**内置平铺无需补丁。** 本页仅适用于自行编译独立版 AeroSpace、希望在 WorkspaceMenu 的**独立 AeroSpace 应用**模式连接后自动隐藏原菜单的用户。
+[WorkspaceMenu 2.0.4](../README.zh-CN.md) 已内置平铺引擎，只有一个菜单栏项目。**内置平铺无需补丁。** 本页仅适用于自行编译独立版 AeroSpace、希望在 WorkspaceMenu 的**独立 AeroSpace 应用**模式连接后自动隐藏原菜单的用户。
 
 Leave AeroSpace enabled in System Settings → Menu Bar. Turning it off on stock 0.22.1-Beta can quit the window manager. Stock 0.22.1-Beta and WorkspaceMenu’s embedded engine do not support the `show-menu-bar-icon` key.
 

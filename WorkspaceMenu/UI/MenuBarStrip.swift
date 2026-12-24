@@ -15,9 +15,24 @@ enum StripTarget: Equatable {
 }
 
 /// What a click on the Strip should do. Every click opens or closes the Panel and never switches
-/// workspaces; a click on a workspace selects it in the Panel (only selects: it neither shows nor goes).
+/// workspaces; what it selects there neither shows nor goes.
 enum StripClick: Equatable {
-    case togglePanel(select: String?)
+    case togglePanel(select: PanelSelection)
+}
+
+/// Settings → Menu bar: which workspace the Panel shows after a click on the Strip.
+enum StripSelects: String, CaseIterable {
+    /// The workspace visible on the display whose menu bar was clicked, wherever on the Strip the click landed.
+    case display
+    /// The workspace clicked; the focused one when the click was on none.
+    case clicked
+
+    var title: String {
+        switch self {
+        case .display: return tr("This display's workspace", "当前显示器的工作区")
+        case .clicked: return tr("The workspace you click", "点到的工作区")
+        }
+    }
 }
 
 /// Plain values the Strip draws, read from the model once per render. Kept separate from the model so the
@@ -123,12 +138,29 @@ struct MenuBarStrip {
         layout(content).last.map { ceil($0.x + $0.width) } ?? 0
     }
 
-    /// What a click does: left, right and control-click all toggle the Panel. On a workspace, the Panel opens
-    /// with that workspace selected. Nothing in the menu bar (strip or Panel) switches workspaces or moves focus;
-    /// switching is for shortcuts and mouse buttons.
-    static func click(_ target: StripTarget?, secondary: Bool) -> StripClick {
-        if case .workspace(let name)? = target { return .togglePanel(select: name) }
-        return .togglePanel(select: nil)
+    /// What a click does: left, right and control-click all toggle the Panel. It opens with the clicked display's
+    /// workspace selected, or with the clicked workspace if the user chose that. Nothing in the menu bar (strip or
+    /// Panel) switches workspaces or moves focus; switching is for shortcuts and mouse buttons.
+    static func click(_ target: StripTarget?, secondary: Bool, selects: StripSelects) -> StripClick {
+        switch selects {
+        case .display: return .togglePanel(select: .display)
+        case .clicked:
+            if case .workspace(let name)? = target { return .togglePanel(select: .workspace(name)) }
+            return .togglePanel(select: .focused)
+        }
+    }
+
+    /// What VoiceOver says pressing a part of the Strip does. The label names the part, which with `.display` is
+    /// not what the Panel selects.
+    static func pressHelp(_ target: StripTarget, selects: StripSelects) -> String {
+        switch (selects, target) {
+        case (.display, _):
+            return tr("Opens the panel with this display's workspace selected", "打开面板，选中当前显示器的工作区")
+        case (.clicked, .workspace):
+            return tr("Opens the panel with this workspace selected", "打开面板，选中这个工作区")
+        case (.clicked, .panel):
+            return tr("Opens the panel", "打开面板")
+        }
     }
 
     // MARK: Content
@@ -391,10 +423,11 @@ struct MenuBarStrip {
 final class StripElement: NSAccessibilityElement {
     private var press: () -> Void = {}
 
-    static func make(label: String, frame: NSRect, parent: NSView, press: @escaping () -> Void) -> StripElement {
+    static func make(label: String, help: String, frame: NSRect, parent: NSView, press: @escaping () -> Void) -> StripElement {
         let element = StripElement()
         element.setAccessibilityRole(.button)
         element.setAccessibilityLabel(label)
+        element.setAccessibilityHelp(help)
         element.setAccessibilityParent(parent)
         element.setAccessibilityFrameInParentSpace(frame)
         element.press = press
@@ -426,6 +459,7 @@ final class MenuBarStripHost {
     private struct RenderKey: Equatable {
         var content: StripContent
         var dark: Bool
+        var selects: StripSelects
     }
 
     init(model: AppModel) {
@@ -435,7 +469,8 @@ final class MenuBarStripHost {
     func render(button: NSStatusBarButton) {
         let content = MenuBarStrip.content(model)
         let dark = button.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        let key = RenderKey(content: content, dark: dark)
+        let selects = model.stripSelects
+        let key = RenderKey(content: content, dark: dark, selects: selects)
         if key == lastRenderKey, strip != nil { return }
         lastRenderKey = key
         let strip = MenuBarStrip(content: content, appearance: button.effectiveAppearance,
@@ -454,10 +489,10 @@ final class MenuBarStripHost {
         }
         button.setAccessibilityLabel(strip.accessibilityLabel)
         button.setAccessibilityChildren(strip.accessibilityItems.map { rect, label, target in
-            StripElement.make(label: label, frame: Self.frame(rect, offset: offset, in: button), parent: button) {
-                [weak self] in
+            StripElement.make(label: label, help: MenuBarStrip.pressHelp(target, selects: selects),
+                              frame: Self.frame(rect, offset: offset, in: button), parent: button) { [weak self] in
                 guard let self else { return }
-                self.handle(MenuBarStrip.click(target, secondary: false))
+                self.handle(MenuBarStrip.click(target, secondary: false, selects: self.model.stripSelects))
             }
         })
         if UserDefaults.standard.bool(forKey: Self.debugStatusKey) {
@@ -503,7 +538,7 @@ final class MenuBarStripHost {
                 return button.convert(window.convertPoint(fromScreen: mouse), from: nil)
             }
         )
-        return MenuBarStrip.click(target(at: point, in: button), secondary: secondary)
+        return MenuBarStrip.click(target(at: point, in: button), secondary: secondary, selects: model.stripSelects)
     }
 
     private func offset(of strip: MenuBarStrip, in button: NSStatusBarButton) -> CGFloat {
