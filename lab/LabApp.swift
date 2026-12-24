@@ -1,9 +1,11 @@
-// A test app whose windows behave like the difficult ones. Runs only on hosted runners (see lab/README.md).
+// A test app whose windows behave like the difficult ones. Runs on hosted runners (lab/README.md) and,
+// started by lab/local/gate.sh only, on a Mac in use.
 // One binary; make-apps.sh makes a copy per kind with its own bundle id and these Info.plist keys:
 //   LabDelay      every Accessibility request is answered after this many ms (the main thread is busy meanwhile)
 //   LabSizeDelay  a size request takes this many ms more
 //   LabMinWidth   the window refuses to become narrower than this
 //   LabDraw       drawing at a new size takes this many ms
+//   LabEvents     folder for the event files
 //   LabWindows    number of windows, LabColor "r,g,b" the solid colour of their content
 // Every window is one solid colour, so a picture of the screen shows whose window is where.
 // Writes one JSON line per event (window became key, frame request, ...) to /tmp/lab/events/<kind>.jsonl.
@@ -22,8 +24,8 @@ func busy(_ ms: Double) { if ms > 0 { usleep(UInt32(ms * 1000)) } }
 /// Buffered so writing costs nothing while a window is being moved.
 @MainActor enum Log {
     static let file: FileHandle? = {
-        let path = "/tmp/lab/events/\(kind).jsonl"
-        try? FileManager.default.createDirectory(atPath: "/tmp/lab/events", withIntermediateDirectories: true)
+        let folder = info["LabEvents"] as? String ?? "/tmp/lab/events", path = "\(folder)/\(kind).jsonl"
+        try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
         if !FileManager.default.fileExists(atPath: path) { FileManager.default.createFile(atPath: path, contents: nil) }
         let file = FileHandle(forWritingAtPath: path)
         _ = try? file?.seekToEnd()
@@ -50,6 +52,15 @@ func busy(_ ms: Double) { if ms > 0 { usleep(UInt32(ms * 1000)) } }
         answered = pass
         busy(delay)
     }
+}
+
+/// "--watch <pid>": the app ends as soon as that process does, however it ended.
+let watched: pid_t? = CommandLine.arguments.firstIndex(of: "--watch").flatMap { pid_t(CommandLine.arguments[$0 + 1]) }
+let watcher = DispatchSource.makeTimerSource(queue: .global())
+if let watched {
+    watcher.schedule(deadline: .now() + 1, repeating: 1)
+    watcher.setEventHandler { if kill(watched, 0) != 0 { exit(0) } }
+    watcher.resume()
 }
 
 let enhanced = NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface")
@@ -88,7 +99,8 @@ final class SolidView: NSView {
     private var drawn = NSSize.zero
     override var isOpaque: Bool { true }
     override var acceptsFirstResponder: Bool { true }
-    override func keyDown(with event: NSEvent) { Log.write("typed", window: window?.windowNumber ?? 0, event.characters ?? "") }
+    /// Says only whether it was the lab's own test key (F20), never what was typed.
+    override func keyDown(with event: NSEvent) { Log.write("typed", window: window?.windowNumber ?? 0, event.keyCode == 90 ? "probe" : "other") }
     override func draw(_ dirty: NSRect) {
         if drawn != bounds.size { drawn = bounds.size; busy(drawDelay) }
         color.setFill()
@@ -109,7 +121,7 @@ final class SolidView: NSView {
             let view = SolidView()
             w.contentView = view
             w.delegate = self
-            w.makeKeyAndOrderFront(nil)
+            if watched == nil { w.makeKeyAndOrderFront(nil) } else { w.orderFront(nil) }  // In the background on a Mac in use
             w.makeFirstResponder(view)
             windows.append(w)
         }
