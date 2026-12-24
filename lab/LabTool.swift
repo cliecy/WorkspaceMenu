@@ -215,7 +215,7 @@ func setFlag(_ pid: pid_t, _ on: Bool) {
     AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, on as CFBoolean)
 }
 func assist(_ pid: pid_t) {
-    let waits = [5, 10, 20, 30, 45, 60, 80]
+    let waits = [5, 8, 12, 20, 35, 55, 80]
     var turn = 0
     setFlag(pid, true)
     NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: nil) {

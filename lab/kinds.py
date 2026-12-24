@@ -22,6 +22,9 @@ KINDS = {
     # Closest to what the owner's chat apps showed: the flag comes back, a size takes about 20 ms, and it refuses to
     # become as narrow as asked.
     "chat": {"assist": True, "delay": 3, "size_delay": 17, "min_width": 620},
+    # The same app, while slower apps are parked on the other workspaces, as on a Mac in use. A build that asks each
+    # parked window before it moves the focus brings the new app to the front later here.
+    "crowd": {"app": "chat", "assist": True, "delay": 3, "size_delay": 17, "min_width": 620, "parked": {"3": ["d30"], "4": ["d10"]}},
 }
 
 # Not a kind of app but a scene: a different app on each of 5 workspaces, passed through in a hurry (4, 3, 2, 1, 9). An
@@ -30,6 +33,7 @@ BURST = {"1": "assist", "2": "d60", "3": "chat", "4": "d30", "9": "home"}
 SCENES = [*KINDS, "burst"]
 
 # Jobs of about the same length. Every build runs in the same job, so all builds share one machine.
-GROUPS = [["d0", "d60", "flag"], ["d10", "d100", "assist", "burst"], ["d30", "d150", "minwidth"], ["slowdraw", "twospaces", "free", "chat"]]
+GROUPS = [["d0", "d60", "flag"], ["d10", "d100", "assist"], ["d30", "d150"], ["slowdraw", "twospaces", "free"],
+          ["minwidth", "chat", "crowd", "burst"]]
 
 HELPERS = {"home": HOME, "mate": MATE, "other": OTHER}

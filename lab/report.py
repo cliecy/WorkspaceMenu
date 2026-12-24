@@ -44,6 +44,7 @@ arrival = [
     ("part bare: times, median ms", lambda s: f"{s['partly_bare_n']}, {show(s['partly_bare_median'])}"),
     ("on pictures: median ms", lambda s: show(s["seen_bare_median"])),
     ("slides (over 3 steps), longest ms", lambda s: f"{s['slides_n']} ({s['long_slides_n']}), {show(s['slide_ms_max'])}"),
+    ("went back and forth", lambda s: show(s["bounced_n"])), ("over 0.3 s", lambda s: show(s["late_n"])),
     ("size changed in view", lambda s: show(s["resized_n"])),
     ("spread ms", lambda s: show(s["spread_median"])),
     ("all in place ms, 9 in 10", lambda s: f"{show(s['ready_median'])}, {show(s['ready_90'])}"),
@@ -54,10 +55,10 @@ arrival = [
 ]
 wrong = [("wrong", lambda s: show(s["failed"])), ("ended on another workspace", lambda s: show(s["pulled_back"])), ("in corner", lambda s: show(s["in_corner"])), ("off by over 2", lambda s: show(s["off"])),
          ("left over", lambda s: show(s["left_over"])), ("order", lambda s: show(s["order_wrong"])), ("front app", lambda s: show(s["front_wrong"])),
-         ("bare: times, median ms", lambda s: f"{s['bare_n']}, {show(s['bare_median'])}"), ("slides", lambda s: show(s["slides_n"]))]
+         ("bare: times, median ms", lambda s: f"{s['bare_n']}, {show(s['bare_median'])}"), ("slides", lambda s: show(s["slides_n"])), ("back and forth", lambda s: show(s["bounced_n"]))]
 short = [
     ("bare desktop", lambda s: f"{s['bare_n']} (longest {show(s['bare_max'])} ms)"), ("part of it bare", lambda s: show(s["partly_bare_n"])),
-    ("slides", lambda s: f"{s['slides_n']} (longest {show(s['slide_ms_max'])} ms)"), ("all in place", lambda s: f"{show(s['ready_median'])} ms"),
+    ("slides", lambda s: f"{s['slides_n']} (longest {show(s['slide_ms_max'])} ms)"), ("went back and forth", lambda s: show(s["bounced_n"])), ("over 0.3 s", lambda s: show(s["late_n"])), ("all in place", lambda s: f"{show(s['ready_median'])} ms"),
     ("new app in front", lambda s: f"{show(s['front_median'])} ms"), ("front app changed first", lambda s: show(s["front_first_n"])),
     ("keys to old window", lambda s: f"{show(s['keys_median'])} ms, 9 in 10 under {show(s['keys_90'])}"), ("wrong at the end", lambda s: show(s["failed"]))]
 for system, system_runs in sorted(runs.items()):

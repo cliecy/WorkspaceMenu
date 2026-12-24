@@ -36,14 +36,17 @@ The driver goes 1 → 2 → 1 with the bundled command line, then again with rea
 | `twospaces` | has a window on workspace 1, too, and that one has the focus there |
 | `free` | a floating window over the tiled one |
 | `chat` | flag as in `assist`, 3 ms per request, 17 ms more for a size, smallest width 620: the times seen in real chat apps |
+| `crowd` | `chat`, with two slower apps parked on workspaces 3 and 4 |
 
 ## The numbers
 
 Times count from the key press or the start of the command, so they include about 10 to 30 ms for starting the command.
 
-- **bare:** no window covers the middle of any place on the new workspace. **Part bare:** at least one place is open.
+- **bare:** no window covers the middle of the left or of the right half of the area. **Part bare:** one of them is open.
 - **on pictures:** the same as part bare, but judged by the colours in pictures of the screen, about 60 a second.
 - **slides:** the window was seen in more than one position on its way in. Over 3 steps it is a visible slide rather than a correction.
+- **went back and forth:** a window came out of the corner twice, or an old one came back: the workspace changed more than once.
+- **over 0.3 s:** switches that took longer than that until all windows were in place.
 - **size changed in view:** the window came out with one size and got another.
 - **spread:** between the first and the last window in place. **All in place:** the last one.
 - **front before in place:** the new app was in front while its window was still on its way.

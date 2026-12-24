@@ -11,7 +11,7 @@ def make(out):
             for name in ("LabApp", "LabTool")]
     if any(j.wait() for j in jobs):
         sys.exit("The lab's programs did not compile.")
-    apps = {name: ({}, color) for name, color in HELPERS.items()} | {name: (k, KIND) for name, k in KINDS.items()}
+    apps = {name: ({}, color) for name, color in HELPERS.items()} | {name: (k, KIND) for name, k in KINDS.items() if "app" not in k}
     for name, (k, color) in apps.items():
         app = out / f"Lab-{name}.app"
         shutil.rmtree(app, ignore_errors=True)

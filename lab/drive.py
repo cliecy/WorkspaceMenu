@@ -14,7 +14,7 @@ EVENTS = pathlib.Path("/tmp/lab/events")
 
 class Recorder:
     def __init__(self, tool):
-        self.events, self.changed, self.ran = [], 0, {}
+        self.events, self.changed, self.rects = [], 0, {}
         self.process = subprocess.Popen([tool, "record"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         threading.Thread(target=self._read, daemon=True).start()
 
@@ -24,6 +24,7 @@ class Recorder:
             self.events.append(e)
             if e["e"] in ("win", "front"):
                 self.changed = e["t"]
+                self.rects |= {int(w): v[1:5] for w, v in e.get("w", {}).items()}
 
     def tell(self, line):
         self.process.stdin.write(line + "\n")
@@ -37,10 +38,10 @@ class Recorder:
             time.sleep(0.002)
         raise RuntimeError(f"The recorder never started {tag}")
 
-    def quiet(self, start, least, still, most=5):
-        """Waits until nothing has moved for `still` seconds, at least `least` and at most `most` after `start`."""
+    def quiet(self, start, least, still, most=5, arrived=lambda state: True):
+        """Waits until `arrived` and nothing has moved for `still` seconds, at least `least` and at most `most` after `start`."""
         while clock() - start < most:
-            if clock() - start > least and clock() - max(self.changed, start) > still:
+            if clock() - start > least and clock() - max(self.changed, start) > still and arrived(self.rects):
                 break
             time.sleep(0.01)
         return clock()
@@ -93,20 +94,29 @@ def scene(manager, apps, recorder, tool, kind, info):
     k = {} if burst else KINDS[kind]
     # Roles from left to right per workspace, the app behind each role, and the role that has the focus there.
     where = {ws: [app] for ws, app in BURST.items()} if burst else {"1": ["home"], "2": ["kind", "mate"], "3": ["other"]}
-    app_of = {r: r for roles in where.values() for r in roles} | ({} if burst else {"kind": kind})
+    app_of = {r: r for roles in where.values() for r in roles}
+    if not burst:
+        app_of["kind"] = k.get("app", kind)
+        for ws, names in k.get("parked", {}).items():
+            where.setdefault(ws, []).extend(names)
+            app_of |= {n: n for n in names}
     ids, helpers = {}, []
     for role, name in app_of.items():
         ids[role], *more = apps.start(name, KINDS.get(name, {}).get("windows", 1))
         if more:
             ids["kind2"] = more[0]
     if "kind2" in ids:
-        app_of["kind2"] = kind
+        app_of["kind2"] = app_of["kind"]
         where["1"].append("kind2")
+    first = next(iter(ids.values()))
     for w in ids.values():
-        for _ in range(100):
+        # Seldom: each question makes some window managers start over looking at a slow app's windows, and then they
+        # never finish.
+        for _ in range(12):
+            time.sleep(1.5 if w == first else 0.1)
             if manager.knows(w):
                 break
-            time.sleep(0.1)
+            time.sleep(2)
         else:
             raise RuntimeError(f"The window manager never took window {w}")
     if k.get("free"):
@@ -145,7 +155,7 @@ def scene(manager, apps, recorder, tool, kind, info):
                 expected[ids["kind"]][2] = max(expected[ids["kind"]][2], k["min_width"])
             for w in here:
                 expected.setdefault(w, list(state[w]))
-            points = [(int(x + w / 2), int(y + h / 2)) for x, y, w, h in slots(info["area"], len(tiled))]
+            points = [(int(x + w / 2), int(y + h / 2)) for x, y, w, h in slots(info["area"], 2)]  # The same two for one window: its middle can be the gap between two
             workspaces[ws] = {"windows": expected, "tiled": tiled, "focus": ids[focus[ws]], "points": points}
         return helpers, {"screen": info["screen"], "area": info["area"], "workspaces": workspaces,
                          "colors": [list(c) for c in HELPERS.values()] + [list(KIND)],
@@ -160,7 +170,7 @@ def measure(manager, apps, tool, kind, info, arrivals, out, label):
     manager.start()
     recorder = Recorder(tool)
     helpers, switches, count = [], [], 0
-    names = set(BURST.values()) if kind == "burst" else {*HELPERS, kind}
+    names = set(BURST.values()) if kind == "burst" else {*HELPERS, KINDS[kind].get("app", kind), *(n for p in KINDS[kind].get("parked", {}).values() for n in p)}
     # An app that needs 150 ms per answer pauses between two steps of the same move.
     still = 0.35 + 5 * max(KINDS.get(n, {}).get("delay", 0) for n in names) / 1000
     try:
@@ -178,7 +188,10 @@ def measure(manager, apps, tool, kind, info, arrivals, out, label):
                 tags.append(str(count))
                 recorder.tell(f"key {DIGITS[ws]} {count}" if way == "key" else f"run {count} " + " ".join(manager.switch_command(ws)))
             started = recorder.go(tags[0]), recorder.go(tags[-1])
-            end = recorder.quiet(started[1], 0.5, still)
+            shown = s["workspaces"][targets[-1]]["windows"]
+            # A switch that starts late is late, not wrong
+            end = recorder.quiet(started[1], 0.5, still, 4, lambda state: all(
+                w in state and analyse.parked(state[w], s["screen"]) != (w in shown) for w in s["windows"]))
             done = {"sort": sort, "way": way, "to": targets[-1], "path": targets, "gap": gap, "start": started[0], "go": started[1], "end": end}
             if len(targets) > 1:  # Only here: asking makes some window managers lay everything out again
                 done["model"] = manager.current()
@@ -249,7 +262,7 @@ def main():
     apps, tool, manager = Apps(a.apps), str(a.apps / "LabTool"), MANAGERS[a.manager]()
     info = json.loads(run(tool, "info"))
     print(info, flush=True)
-    result = {"info": info, "calibration": calibrate(apps, tool, [k for k in a.kinds if k in KINDS]), "runs": [], "problems": []}
+    result = {"info": info, "calibration": calibrate(apps, tool, [k for k in a.kinds if "app" not in KINDS.get(k, {"app": ""})]), "runs": [], "problems": []}
     print(json.dumps(result["calibration"], indent=1), flush=True)
     builds = [b.split("=", 1) for b in a.builds]
     for i, kind in enumerate(a.kinds):

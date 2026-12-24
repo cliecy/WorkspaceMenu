@@ -80,6 +80,10 @@ def seen_uncovered(events, start, end, colors):
     return round(sum(b[0] - a[0] for a, b in zip(cuts, cuts[1:]) if a[1]) * 1000, 1)
 
 
+def pairs(values):
+    return zip(values, values[1:])
+
+
 def switch(events, app_events, scene, go, end, target):
     """One switch. `scene`: screen, windows {id: {pid, role}}, workspaces {name: {windows: {id: expected rect}, focus, points}}."""
     screen, place = scene["screen"], scene["workspaces"][target]
@@ -98,11 +102,20 @@ def switch(events, app_events, scene, go, end, target):
             placed = go if w in first and near(first[w], now) else None
             for t, r in path:
                 placed = None if not near(r, now) else t if placed is None else placed
-        places = []
+        # Each time it comes out of the corner is a visit; more than one means the workspace went back and forth.
+        visits, hidden = [], came_from_corner
         for t, r in path:
-            if shown is not None and t >= shown and (not places or places[-1][1] != r[:2]):
-                places.append((t, r[:2]))
-        sizes = {r[2:] for t, r in path if shown is not None and t >= shown}
+            if parked(r, screen):
+                hidden = True
+                continue
+            if hidden:
+                visits.append([])
+                hidden = False
+            if visits and (not visits[-1] or visits[-1][-1][1][:2] != r[:2] or visits[-1][-1][1][2:] != r[2:]):
+                visits[-1].append((t, r))
+        moves = [[v[0], *(b for a, b in zip(v, v[1:]) if a[1][:2] != b[1][:2])] for v in visits]
+        places = max(moves, key=len, default=[])
+        sizes = max(({r[2:] for _, r in v} for v in visits), key=len, default=set())
         wrong = []
         if not now or parked(now, screen):
             wrong.append("in corner")
@@ -111,7 +124,7 @@ def switch(events, app_events, scene, go, end, target):
         elif not near(now, expected):
             wrong.append("wrong size")
         result["windows"][scene["windows"][w]["role"]] = {
-            "shown": ms(shown), "placed": ms(placed), "steps": len(places), "sizes": len(sizes),
+            "shown": ms(shown), "placed": ms(placed), "steps": len(places), "visits": len(visits), "sizes": len(sizes),
             "slide_ms": round((places[-1][0] - places[0][0]) * 1000, 1) if len(places) > 1 else 0, "wrong": wrong, "final": now}
         if placed is not None and came_from_corner:
             placed_times.append(placed)
@@ -129,6 +142,8 @@ def switch(events, app_events, scene, go, end, target):
     result["off"] = sum(bool(set(w["wrong"]) & {"wrong place", "wrong size"}) for w in windows)
     others = [w for w in scene["windows"] if w not in place["windows"]]
     result["left_over"] = sum(w in final and not parked(final[w], screen) for w in others)
+    back = lambda w: sum(parked(a, screen) and not parked(b, screen) for a, b in pairs([s[w] for t, s in steps if go < t <= end and w in s]))
+    result["bounced"] = any(w["visits"] > 1 for w in windows) or any(back(w) for w in others if w in first and not parked(first[w], screen))
     leaves = [next((t for t, s in steps if go < t <= end and w in s and parked(s[w], screen)), None)
               for w in others if w in first and not parked(first[w], screen)]
     result["old_gone"] = ms(max(t for t in leaves if t)) if any(leaves) else None
@@ -180,6 +195,7 @@ def summary(results):
         "seen_bare_median": middle(col("seen_bare")), "seen_bare_n": sum((r["seen_bare"] or 0) > 0 for r in results),
         "slides_n": sum(r["slides"] > 0 for r in results), "long_slides_n": sum(r["long_slides"] > 0 for r in results),
         "slide_ms_max": max(col("slide_ms"), default=None),
+        "bounced_n": sum(r["bounced"] for r in results), "late_n": sum((r["ready"] or 0) > 300 for r in results),
         "resized_n": sum(r["resized_in_view"] > 0 for r in results),
         "spread_median": middle(col("spread")), "ready_median": middle(col("ready")), "ready_90": high(col("ready")),
         "front_median": middle(col("front")), "keys_median": middle(col("keys_late")), "keys_90": high(col("keys_late")), "keys_never": sum(r["keys_late"] is None for r in results),

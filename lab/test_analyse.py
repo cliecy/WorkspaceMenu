@@ -51,6 +51,11 @@ class SwitchTests(unittest.TestCase):
         self.assertEqual(r["slide_ms"], 110)
         self.assertEqual(r["windows"]["kind"]["placed"], 150)
 
+    def test_going_back_and_forth_is_not_a_slide(self):
+        r = judge(win(1.02, w2=LEFT, w3=RIGHT, w1=CORNER), win(1.1, w1=FULL, w2=CORNER), win(1.2, w2=LEFT, w1=CORNER), front(1.0, 12))
+        self.assertEqual((r["bounced"], r["slides"], r["windows"]["kind"]["visits"], r["ready"]), (True, 0, 2, 200))
+        self.assertFalse(judge(win(1.02, w2=LEFT, w3=RIGHT, w1=CORNER), front(1.0, 12))["bounced"])
+
     def test_resizing_in_place_is_not_a_slide(self):
         r = judge(win(1.02, w2=(10, 40, 980, 700), w3=RIGHT), win(1.05, w2=LEFT), win(1.06, w1=CORNER), front(1.0, 12))
         self.assertEqual((r["slides"], r["resized_in_view"], r["ready"]), (0, 1, 50))
