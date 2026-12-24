@@ -47,7 +47,7 @@ Every PR needs both `bash scripts/build.sh native` and `make test` to pass local
 - **Fixes go to `main` first.** They reach `next` through a sync pull request from `main`, or from a `claude/3.0-sync…` branch when there are conflicts to resolve.
 - **Never change the version or the build number in `Info.plist` on `next`.** The version there stays one that is already published, so merging `next` into `main` publishes nothing by itself. Nothing is released from `next` either: release PRs go into `main`.
 - **The hourly maintainer leaves `next` alone.** It does not review, label, merge, sync or release anything on `next` or on a `claude/3.0-*` branch, never changes the base branch of such a pull request, and never opens or merges the pull request from `next` into `main`.
-- Everything else in this file still applies, including the menu bar budget and the protected files. `Vendor/Defi/LICENSE` is protected too.
+- Everything else in this file still applies, including the menu bar budget and the protected files. `Vendor/Defi/LICENSE`, `scripts/release_plan.py` and `scripts/cask.py` are protected too.
 
 The PR checks know these rules by the base branch. A pull request that passes gets the label `ready-for-next`, never `ready-to-merge`. One that would bring a 3.0 branch into any other branch gets `needs-owner`.
 

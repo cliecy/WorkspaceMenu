@@ -129,11 +129,11 @@ class GateForNext(unittest.TestCase):
 
     def test_protected_files_and_menu_bar_still_ask_the_owner(self):
         names = ["LICENSE", ".github/workflows/ci.yml", "scripts/release.sh", "Vendor/Defi/LICENSE",
-                 "WorkspaceMenu/UI/PanelView.swift"]
+                 "scripts/release_plan.py", "WorkspaceMenu/UI/PanelView.swift"]
         for name in names:
             for head in ["claude/3.0-focus", "claude/3.0-integration"]:
                 self.assertEqual(self.verdict([f(name)], head=head), "owner", (name, head))
-        for name in names[:4]:
+        for name in names[:-1]:
             self.assertEqual(self.verdict([f(name)], head="", external=True), "blocked", name)
 
     def test_a_plain_sync_of_main_needs_no_second_approval(self):
