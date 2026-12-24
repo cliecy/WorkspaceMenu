@@ -95,6 +95,7 @@ Hold to see shortcuts ([HoldShortcuts.swift](WorkspaceMenu/HoldShortcuts.swift),
 3. Add `⇧`, then `⌃`: the list follows. After `⌥⇧;` it lists the service keys.
 4. Set the middle button to **Show shortcuts while held**: down shows everything, up hides it.
 5. Lock the screen or put the Mac to sleep while it shows: it is gone afterwards.
+6. With an app that takes a shortcut with `⌥` for itself (such as a dictation app on `⌥V`), press and release it, then hold it: no panel either way, none left on the screen, and holding `⌥` alone afterwards shows it as usual.
 
 [Engine.swift](WorkspaceMenu/Engine.swift) handles launch mode and client selection. [Modes.swift](WorkspaceMenu/Modes.swift) holds Keep layout settings, layouts and actions, and [WindowModes.swift](Vendor/AeroSpace/Sources/AppBundle/workspaceMenu/WindowModes.swift) enforces them in the engine. [Menu.swift](WorkspaceMenu/Menu.swift) handles subscriptions and commands. [ConfigEditor.swift](WorkspaceMenu/ConfigEditor.swift) and [ConfigService.swift](WorkspaceMenu/UI/ConfigService.swift) handle lossless TOML editing and backups. The UI 2.0 menu bar strip, panel, main window, and settings pages live under [WorkspaceMenu/UI/](WorkspaceMenu/UI/) (see [docs/design/ui-2.md](docs/design/ui-2.md)). The [vendor notes](Vendor/AeroSpace/UPSTREAM.md) explain the separate sockets and the changes to the embedded AeroSpace sources. The [two-app handoff patch](integrations/README.md) is optional and belongs in a separate upstream checkout.
 
