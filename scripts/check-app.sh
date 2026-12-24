@@ -7,6 +7,12 @@ main="$app/Contents/MacOS/WorkspaceMenu"
 cli="$app/Contents/Helpers/aerospace"
 resources="$app/Contents/Resources"
 codesign --verify --deep --strict --all-architectures "$app"
+# Apple silicon only, and the executables accept the same oldest macOS as Info.plist.
+minimum=$(plutil -extract LSMinimumSystemVersion raw "$app/Contents/Info.plist")
+for tool in "$main" "$cli"; do
+    test "$(xcrun lipo -archs "$tool")" = arm64
+    test "$(xcrun otool -l "$tool" | awk '$1 == "minos" { print $2 }')" = "$minimum"
+done
 test -s "$resources/WorkspaceMenu.icns"
 test -s "$resources/AeroSpace/LICENSE.txt"
 for file in Vendor/AeroSpace/legal/third-party-license/*.txt; do

@@ -4,7 +4,7 @@
 
 ## Build 2.1.0 locally
 
-Use macOS 14 or later, Xcode with the macOS SDK, [Swift 6.4.2](.swift-version), and Python 3.11 or later as `python3`. Swift Package Manager downloads the versions pinned in [Package.resolved](Package.resolved) on the first build. No separate AeroSpace installation is required.
+Use macOS 15.4 or later on Apple silicon, Xcode with the macOS SDK, [Swift 6.4.2](.swift-version), and Python 3.11 or later as `python3`. Swift Package Manager downloads the versions pinned in [Package.resolved](Package.resolved) on the first build. No separate AeroSpace installation is required.
 
 Run commands from the repository root. If your default `swift` points to another toolchain, set `SWIFT_EXECUTABLE` to the absolute path of the Swift 6.4.2 executable. The build also uses Xcode tools through `xcrun`.
 
@@ -13,7 +13,7 @@ Run commands from the repository root. If your default `swift` points to another
 | `make test` | Run Swift tests with a mock CLI, the embedded engine's own test suite, isolated handoff checks, and Python tests. Lint Karabiner rules when `karabiner_cli` is available. |
 | `make build` | Compile the integrated app and its matching CLI for your Mac in `build/WorkspaceMenu.app`. |
 | `make run` | Build and launch a local copy. Quit an installed copy first. |
-| `make package` | Build for Apple silicon and Intel, verify both executables, and produce a universal ZIP and SHA-256 checksum under `build/`. |
+| `make package` | Build, verify both executables, and produce an Apple silicon ZIP and SHA-256 checksum under `build/`. |
 
 The build runs [bundle checks](scripts/check-app.sh) for signatures, the CLI, configuration parsing, and license files. CI uses ad hoc signing. The maintainer signs the verified tag artifact locally with a pinned release certificate using `scripts/sign-package.sh release` before publication. Keep the private key in the maintainer’s login keychain. Never upload it to CI or commit it. They do not notarize, install, or publish the ZIP. Run `make build` as well as `make test` for changes to the embedded engine. The menu tests compile without the full engine. The engine tests live in `Vendor/AeroSpace/Sources/AppBundleTests` and run with `swift test`, without Accessibility access or a running window manager.
 

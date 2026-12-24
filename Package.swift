@@ -10,7 +10,7 @@ let options: [SwiftSetting] = [
 
 let package = Package(
     name: "WorkspaceMenu",
-    platforms: [.macOS(.v14)],
+    platforms: [.macOS("15.4")],
     products: [
         .executable(name: "WorkspaceMenu", targets: ["WorkspaceMenu"]),
         .executable(name: "aerospace", targets: ["Cli"]),

@@ -1,12 +1,13 @@
 name: CI
 
-# One run per change: pushes to main and release tags, and pull requests (not every branch push too).
+# One run per change: pushes to main, next (the 3.0 line) and release tags, and pull requests (not every
+# branch push too). A push to next never releases: release.yml only follows CI on main.
 # A pull request that only touches files the app build cannot see (docs, the website, the review and release
 # automation other than this file) runs the Python tests on Linux in a minute or two. Everything else,
-# and every push to main, builds and packages the app on macOS, because releases sign that build.
+# and every push to main or next, builds and packages the app on macOS, because releases sign that build.
 on:
   push:
-    branches: [main]
+    branches: [main, next]
     tags: ['v*']
   pull_request:
 
@@ -84,7 +85,7 @@ jobs:
           toolchain="$(swiftly use --print-location)"
           export SWIFT_EXECUTABLE="$toolchain/usr/bin/swift"
           make test
-      - name: Package universal app
+      - name: Package app
         if: needs.changes.outputs.build == 'true'
         run: |
           toolchain="$(swiftly use --print-location)"
@@ -94,8 +95,8 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: needs.changes.outputs.build == 'true'
         with:
-          name: WorkspaceMenu-universal
+          name: WorkspaceMenu-arm64
           path: |
-            build/WorkspaceMenu-*-macOS-universal.zip
-            build/WorkspaceMenu-*-macOS-universal.zip.sha256
+            build/WorkspaceMenu-*-macOS*-arm64.zip
+            build/WorkspaceMenu-*-macOS*-arm64.zip.sha256
           if-no-files-found: error

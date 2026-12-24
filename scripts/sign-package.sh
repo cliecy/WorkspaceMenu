@@ -34,7 +34,8 @@ fi
 identity=$found
 [[ $identity =~ ^[A-F0-9]{40}$ ]] || { echo "Expected one $name identity in $keychain, found $(grep -c . <<<"$identity")" >&2; exit 1; }
 version=$(plutil -extract CFBundleShortVersionString raw WorkspaceMenu/Info.plist)
-zip="WorkspaceMenu-$version-macOS-universal.zip"
+minimum=$(plutil -extract LSMinimumSystemVersion raw WorkspaceMenu/Info.plist)
+zip="WorkspaceMenu-$version-macOS$minimum-arm64.zip"
 out="$PWD/build/$1-$version"
 cd build/ci
 [[ $(shasum -a 256 "$zip") == "$(cat "$zip.sha256")" ]] || { echo "Bad checksum" >&2; exit 1; }
