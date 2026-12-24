@@ -4,10 +4,10 @@ drive.py --apps <folder from make_apps.py> --builds <label>=<app bundle> ... --k
 import argparse, json, os, pathlib, subprocess, sys, threading, time
 import analyse
 from analyse import slots
-from kinds import HELPERS, KIND, KINDS
+from kinds import BURST, HELPERS, KIND, KINDS, SCENES
 from managers import MANAGERS, run
 
-DIGITS = {"1": 18, "2": 19, "3": 20, "4": 21}
+DIGITS = {"1": 18, "2": 19, "3": 20, "4": 21, "9": 25}
 clock = lambda: time.clock_gettime(time.CLOCK_UPTIME_RAW)  # The same clock as systemUptime and the recorder
 EVENTS = pathlib.Path("/tmp/lab/events")
 
@@ -87,15 +87,21 @@ class Apps:
 
 
 def scene(manager, apps, recorder, tool, kind, info):
-    """Puts the windows on their workspaces: 1 home, 2 the kind under test beside a fast app, 3 another fast app."""
-    k = KINDS[kind]
-    ids = {}
-    ids["home"], = apps.start("home")
-    ids["other"], = apps.start("other")
-    ids["kind"], *more = apps.start(kind, k.get("windows", 1))
-    ids["mate"], = apps.start("mate")
-    if more:
-        ids["kind2"] = more[0]
+    """Puts the windows on their workspaces: 1 a fast app, 2 the kind under test beside a fast one, 3 another fast one.
+    For "burst" one app on each workspace. Returns the helper programs and what analyse.switch needs to know."""
+    burst = kind == "burst"
+    k = {} if burst else KINDS[kind]
+    # Roles from left to right per workspace, the app behind each role, and the role that has the focus there.
+    where = {ws: [app] for ws, app in BURST.items()} if burst else {"1": ["home"], "2": ["kind", "mate"], "3": ["other"]}
+    app_of = {r: r for roles in where.values() for r in roles} | ({} if burst else {"kind": kind})
+    ids, helpers = {}, []
+    for role, name in app_of.items():
+        ids[role], *more = apps.start(name, KINDS.get(name, {}).get("windows", 1))
+        if more:
+            ids["kind2"] = more[0]
+    if "kind2" in ids:
+        app_of["kind2"] = kind
+        where["1"].append("kind2")
     for w in ids.values():
         for _ in range(100):
             if manager.knows(w):
@@ -105,98 +111,108 @@ def scene(manager, apps, recorder, tool, kind, info):
             raise RuntimeError(f"The window manager never took window {w}")
     if k.get("free"):
         manager.make_free(ids["kind"])
-    manager.place(ids["other"], "3")
-    for role in ("kind", "mate"):
-        manager.place(ids[role], "2")
-        time.sleep(0.4)
-    helper = None
-    if k.get("assist"):
-        helper = subprocess.Popen([tool, "assist", str(apps.pids[kind])])
-    elif k.get("flag"):
-        helper = subprocess.Popen([tool, "assist", str(apps.pids[kind])])
-        time.sleep(1)
-        helper.kill()
-        helper = None
+    for ws, roles in where.items():
+        for role in roles:
+            manager.place(ids[role], ws)
+            time.sleep(0.4)
     try:
-        for ws, w in (("3", ids["other"]), ("2", ids["kind"]), ("1", ids.get("kind2", ids["home"]))):
-            manager.focus(w)
+        for name in set(app_of.values()):
+            behaviour = KINDS.get(name, {})
+            if behaviour.get("assist") or behaviour.get("flag"):
+                helper = subprocess.Popen([tool, "assist", str(apps.pids[name])])
+                helpers.append(helper)
+                if behaviour.get("flag"):
+                    time.sleep(1)
+                    helper.kill()
+        start = "9" if burst else "1"
+        visit = [ws for ws in where if ws != start] + [start]
+        focus = {ws: "kind2" if "kind2" in roles else roles[0] for ws, roles in where.items()}
+        for ws in visit:
+            manager.focus(ids[focus[ws]])
             recorder.quiet(clock(), 1, 0.7)
-        area, screen = info["area"], info["screen"]
-        steps = analyse.timeline(recorder.events, ids.values())
+        info = json.loads(run(tool, "info"))  # The area can have changed since the start
         # Go and look at each workspace once: that is also where a free window's own place comes from.
         workspaces = {}
-        for ws in ("2", "3", "1"):
+        for ws in visit:
             run(*manager.switch_command(ws), check=True)
             recorder.quiet(clock(), 1, 0.7)
             state = analyse.at(analyse.timeline(recorder.events, ids.values()), clock())
-            here = {"1": ["home", "kind2"], "2": ["kind", "mate"], "3": ["other"]}[ws]
-            here = [ids[r] for r in here if r in ids]
+            here = [ids[r] for r in where[ws]]
             tiled = [w for w in here if not (k.get("free") and w == ids["kind"])]
             tiled.sort(key=lambda w: state[w][0])
-            expected = {w: list(s) for w, s in zip(tiled, slots(area, len(tiled)))}
+            expected = {w: list(s) for w, s in zip(tiled, slots(info["area"], len(tiled)))}
             if k.get("min_width") and ids["kind"] in expected:
                 expected[ids["kind"]][2] = max(expected[ids["kind"]][2], k["min_width"])
             for w in here:
                 expected.setdefault(w, list(state[w]))
-            points = [(int(x + w / 2), int(y + h / 2)) for x, y, w, h in slots(area, len(tiled))]
-            focus = {"1": ids.get("kind2", ids["home"]), "2": ids["kind"], "3": ids["other"]}[ws]
-            workspaces[ws] = {"windows": expected, "tiled": tiled, "focus": focus, "points": points}
-        names = {"home": "home", "mate": "mate", "other": "other", "kind": kind, "kind2": kind}
-        return helper, {"screen": screen, "area": area, "workspaces": workspaces, "colors": [list(c) for c in HELPERS.values()] + [list(KIND)],
-                        "windows": {w: {"role": r, "pid": apps.pids[names[r]]} for r, w in ids.items()}}
+            points = [(int(x + w / 2), int(y + h / 2)) for x, y, w, h in slots(info["area"], len(tiled))]
+            workspaces[ws] = {"windows": expected, "tiled": tiled, "focus": ids[focus[ws]], "points": points}
+        return helpers, {"screen": info["screen"], "area": info["area"], "workspaces": workspaces,
+                         "colors": [list(c) for c in HELPERS.values()] + [list(KIND)],
+                         "windows": {w: {"role": r, "pid": apps.pids[app_of[r]]} for r, w in ids.items()}}
     except BaseException:
-        if helper:
+        for helper in helpers:
             helper.kill()
         raise
 
 
 def measure(manager, apps, tool, kind, info, arrivals, out, label):
-    k = KINDS[kind]
     manager.start()
     recorder = Recorder(tool)
-    helper = None
+    helpers, switches, count = [], [], 0
+    names = set(BURST.values()) if kind == "burst" else {*HELPERS, kind}
     # An app that needs 150 ms per answer pauses between two steps of the same move.
-    still = 0.35 + 5 * k.get("delay", 0) / 1000
-    switches, count = [], 0
+    still = 0.35 + 5 * max(KINDS.get(n, {}).get("delay", 0) for n in names) / 1000
     try:
-        helper, s = scene(manager, apps, recorder, tool, kind, info)
+        helpers, s = scene(manager, apps, recorder, tool, kind, info)
 
         def switch(targets, way, sort, gap=0.0):
             nonlocal count
             recorder.tell("points " + " ".join(f"{x},{y}" for x, y in s["workspaces"][targets[-1]]["points"]))
             time.sleep(0.03 + 0.017 * (count % 7))  # Not in step with anything
-            tags = []
-            for i, ws in enumerate(targets):
-                if i:
-                    time.sleep(gap)
+            tags, due = [], clock()
+            for ws in targets:
+                time.sleep(max(0, due - clock()))
+                due += gap
                 count += 1
-                tags.append(f"{count}")
+                tags.append(str(count))
                 recorder.tell(f"key {DIGITS[ws]} {count}" if way == "key" else f"run {count} " + " ".join(manager.switch_command(ws)))
             started = recorder.go(tags[0]), recorder.go(tags[-1])
             end = recorder.quiet(started[1], 0.5, still)
-            switches.append({"sort": sort, "way": way, "to": targets[-1], "path": targets, "gap": gap, "start": started[0], "go": started[1], "end": end})
+            done = {"sort": sort, "way": way, "to": targets[-1], "path": targets, "gap": gap, "start": started[0], "go": started[1], "end": end}
+            if len(targets) > 1:  # Only here: asking makes some window managers lay everything out again
+                done["model"] = manager.current()
+            switches.append(done)
 
-        for way in ("cli", "key"):
-            for _ in range(arrivals):
-                switch(["2"], way, "arrive")
-                switch(["1"], way, "leave")
-        for i in range(max(1, arrivals // 2)):
-            gap = [0.03, 0.06, 0.1, 0.16, 0.25][i % 5]
-            switch(["2", "3"], "key", "1-2-3", gap)
-            switch(["1"], "key", "back")
-            switch(["2", "1"], "key", "1-2-1", gap)
+        if kind == "burst":
+            for _ in range(max(1, arrivals * 4 // 5)):
+                switch(["4", "3", "2", "1", "9"], "key", "burst", 0.04)
+                if switches[-1]["model"] != "9":  # Start the next one from the same place
+                    switch(["9"], "cli", "again")
+        else:
+            for way in ("cli", "key"):
+                for _ in range(arrivals):
+                    switch(["2"], way, "arrive")
+                    switch(["1"], way, "leave")
+            for i in range(max(1, arrivals // 2)):
+                gap = [0.03, 0.06, 0.1, 0.16, 0.25][i % 5]
+                switch(["2", "3"], "key", "1-2-3", gap)
+                switch(["1"], "key", "back")
+                switch(["2", "1"], "key", "1-2-1", gap)
+                if switches[-1]["model"] != "1":
+                    switch(["1"], "cli", "again")
         described = manager.describe()
         run("screencapture", "-x", out / f"{label}-{kind}.png")
     finally:
         recorder.stop()
-        if helper:
+        for helper in helpers:
             helper.kill()
-        app_events = [e for name in (*HELPERS, kind) for e in apps.events(name)]
+        app_events = [e for name in names for e in apps.events(name)]
         apps.stop()
         manager.stop()
     for w in switches:
         w |= analyse.switch(recorder.events, app_events, s, w["go"], w["end"], w["to"])
-        w["bare_from_first"] = analyse.uncovered(analyse.timeline(recorder.events, s["windows"]), w["start"], w["end"], s["workspaces"][w["to"]]["points"], True)
+        w["ok"] = w["ok"] and w.get("model", w["to"]) == w["to"]
     raw = {"label": label, "kind": kind, "scene": s, "events": recorder.events, "apps": app_events, "described": described}
     (out / f"{label}-{kind}.raw.json").write_text(json.dumps(raw))
     return {"label": label, "kind": kind, "switches": switches,
@@ -219,7 +235,7 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--apps", type=pathlib.Path, required=True)
     p.add_argument("--builds", nargs="+", required=True)
-    p.add_argument("--kinds", nargs="+", required=True)
+    p.add_argument("--kinds", nargs="+", choices=SCENES, required=True)
     p.add_argument("--arrivals", type=int, default=20)
     p.add_argument("--out", type=pathlib.Path, required=True)
     p.add_argument("--manager", choices=MANAGERS, default="workspacemenu")
@@ -230,7 +246,7 @@ def main():
     apps, tool, manager = Apps(a.apps), str(a.apps / "LabTool"), MANAGERS[a.manager]()
     info = json.loads(run(tool, "info"))
     print(info, flush=True)
-    result = {"info": info, "calibration": calibrate(apps, tool, a.kinds), "runs": [], "problems": []}
+    result = {"info": info, "calibration": calibrate(apps, tool, [k for k in a.kinds if k in KINDS]), "runs": [], "problems": []}
     print(json.dumps(result["calibration"], indent=1), flush=True)
     builds = [b.split("=", 1) for b in a.builds]
     for i, kind in enumerate(a.kinds):
@@ -243,7 +259,7 @@ def main():
                     r = measure(manager, apps, tool, kind, info, a.arrivals, a.out, label)
                     r["version"] = version
                     result["runs"].append(r)
-                    row = analyse.summary([w for w in r["switches"] if w["sort"] == "arrive"])
+                    row = analyse.summary([w for w in r["switches"] if w["sort"] in ("arrive", "burst")])
                     print(f"{kind} {label}: {time.time() - start:.0f} s {json.dumps(row)}", flush=True)
                     break
                 except Exception as error:  # One broken scene must not lose the others, but it must be reported

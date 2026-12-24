@@ -73,6 +73,11 @@ class SwitchTests(unittest.TestCase):
         self.assertEqual(analyse.seen_uncovered(seen, 1.0, 3.0, SCENE["colors"]), 50)
         self.assertIsNone(analyse.seen_uncovered([], 1.0, 3.0, SCENE["colors"]))
 
+    def test_late_app_pulls_back(self):
+        r = judge(win(1.02, w2=LEFT, w3=RIGHT), win(1.03, w1=CORNER), front(1.02, 12), front(1.1, 11))
+        self.assertEqual((r["front_wrong_after"], r["ok"], r["front_log"]), (True, False, [[20, "kind"], [100, "home"]]))
+        self.assertEqual(analyse.summary([r | {"model": "1"}])["pulled_back"], 1)
+
     def test_slots(self):
         self.assertEqual(slots([0, 30, 1000, 720], 2), [(10, 40, 485, 700), (505, 40, 485, 700)])
 

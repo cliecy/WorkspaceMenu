@@ -1,6 +1,6 @@
 """Reads the inputs (or lab/run.json) and prints the job matrix as GitHub outputs."""
 import json, os, pathlib, re, subprocess, sys
-from kinds import GROUPS, KINDS
+from kinds import GROUPS, SCENES
 
 settings = json.loads((pathlib.Path(__file__).parent / "run.json").read_text())
 builds = []
@@ -14,9 +14,9 @@ for ref in (os.environ.get("BUILDS") or settings["builds"]).split():
     else:
         sys.exit(f"No such commit, tag or branch here: {ref}")
     builds.append({"name": ref.replace("/", "-"), "sha": p.stdout.strip()})
-wanted = (os.environ.get("KINDS") or settings.get("kinds") or " ".join(KINDS)).split()
-if unknown := set(wanted) - set(KINDS):
-    sys.exit(f"Unknown kinds: {sorted(unknown)}; there are {list(KINDS)}")
+wanted = (os.environ.get("KINDS") or settings.get("kinds") or " ".join(SCENES)).split()
+if unknown := set(wanted) - set(SCENES):
+    sys.exit(f"Unknown kinds: {sorted(unknown)}; there are {SCENES}")
 arrivals = int(os.environ.get("ARRIVALS") or settings["arrivals"])
 jobs = [{"name": str(i + 1), "kinds": " ".join(k for k in g if k in wanted)} for i, g in enumerate(GROUPS)]
 print("builds=" + json.dumps(builds))

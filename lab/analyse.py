@@ -144,7 +144,8 @@ def switch(events, app_events, scene, go, end, target):
     same_app = bool(before) and before[-1] == pid
     result["front"] = 0 if same_app else ms(came[0]) if came else None
     result["front_wrong_after"] = bool(fronts) and fronts[-1]["pid"] != pid
-    result["front_changes"] = sum(e["t"] > go for e in fronts)
+    roles = {w["pid"]: w["role"] for w in scene["windows"].values()}
+    result["front_log"] = [[ms(e["t"]), roles.get(e["pid"], str(e["pid"]))] for e in fronts if e["t"] > go]
     place_time = result["windows"][scene["windows"][focus]["role"]]["placed"]
     result["front_before_placed"] = (round(place_time - result["front"], 1)
                                      if not same_app and result["front"] is not None and place_time is not None
@@ -152,6 +153,7 @@ def switch(events, app_events, scene, go, end, target):
     # Keys go to the window that is key in the active app; the apps themselves say when that is.
     keys = [e["t"] for e in app_events if e["e"] == "key" and e["w"] == focus and go < e["t"] <= end]
     result["keys_late"] = ms(keys[0]) if keys else None
+    result["blind"] = max((e["ms"] for e in events if e["e"] == "blind" and go < e["t"] < go + 0.6), default=0)
     result["ok"] = not (result["in_corner"] or result["off"] or result["left_over"] or result["order_wrong"] or result["front_wrong_after"])
     return result
 
@@ -186,4 +188,7 @@ def summary(results):
         "in_corner": sum(r["in_corner"] > 0 for r in results), "off": sum(r["off"] > 0 for r in results),
         "left_over": sum(r["left_over"] > 0 for r in results), "order_wrong": sum(r["order_wrong"] for r in results),
         "front_wrong": sum(r["front_wrong_after"] for r in results), "failed": sum(not r["ok"] for r in results),
+        # The model of the window manager itself, where it was asked: did the last request win?
+        "blind_n": sum(r["blind"] > 20 for r in results),
+        "pulled_back": sum(r.get("model", r["to"]) != r["to"] for r in results),
     }

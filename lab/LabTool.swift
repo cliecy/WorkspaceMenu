@@ -51,13 +51,50 @@ func windowList() -> [Int: [Int]] {
     return out
 }
 
+// The full list costs too much to read every 3 ms while screen pictures are taken, so known windows are asked one by one.
+typealias ConnectionCall = @convention(c) () -> Int32
+typealias BoundsCall = @convention(c) (Int32, UInt32, UnsafeMutablePointer<CGRect>) -> Int32
+let skylight = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY)
+let connection = dlsym(skylight, "SLSMainConnectionID").map { unsafeBitCast($0, to: ConnectionCall.self)() }
+let boundsCall = dlsym(skylight, "SLSGetWindowBounds").map { unsafeBitCast($0, to: BoundsCall.self) }
+
+/// Asks the scheduler for a fixed 3 ms rhythm; ordinary threads are woken late on these small machines.
+func beRegular() {
+    var base = mach_timebase_info_data_t()
+    mach_timebase_info(&base)
+    let ms = { (v: Double) in UInt32(v * 1_000_000 * Double(base.denom) / Double(base.numer)) }
+    var policy = thread_time_constraint_policy_data_t(period: ms(3), computation: ms(1), constraint: ms(2), preemptible: 1)
+    let count = mach_msg_type_number_t(MemoryLayout<thread_time_constraint_policy_data_t>.size / MemoryLayout<integer_t>.size)
+    _ = withUnsafeMutablePointer(to: &policy) {
+        $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+            thread_policy_set(mach_thread_self(), thread_policy_flavor_t(THREAD_TIME_CONSTRAINT_POLICY), $0, count)
+        }
+    }
+}
+
+/// The windows now: the whole list ten times a second, in between only where the known ones are.
+func quickList(_ before: [Int: [Int]], _ nextFull: inout Double, _ t: Double) -> [Int: [Int]] {
+    guard let connection, let boundsCall, t < nextFull, !before.isEmpty else { nextFull = t + 0.1; return windowList() }
+    var out = before
+    for (id, old) in before {
+        var r = CGRect.zero
+        guard boundsCall(connection, UInt32(id), &r) == 0 else { nextFull = 0; continue }
+        out[id] = [old[0], Int(r.minX.rounded()), Int(r.minY.rounded()), Int(r.width.rounded()), Int(r.height.rounded()), old[5]]
+    }
+    return out
+}
+
 func sample() {
+    beRegular()
+    var nextFull = 0.0
     var before: [Int: [Int]] = [:], front: pid_t = -1, last = now(), gaps: [Double] = [], nextReport = last + 5
     while true {
         let t = now()
         gaps.append((t - last) * 1000)
+        // Said separately, so a switch in which the recorder was held up can be told from a clean one
+        if t - last > 0.012 { emit(["t": t, "e": "blind", "ms": r1((t - last) * 1000)]) }
         last = t
-        let live = windowList()
+        let live = quickList(before, &nextFull, t)
         let changed = live.filter { before[$0.key] != $0.value }, gone = before.keys.filter { live[$0] == nil }
         if !changed.isEmpty || !gone.isEmpty {
             emit(["t": t, "e": "win", "w": Dictionary(uniqueKeysWithValues: changed.map { (String($0.key), $0.value) }), "gone": gone])
@@ -66,13 +103,18 @@ func sample() {
         if let pid = frontPid(), pid != front { front = pid; emit(["t": t, "e": "front", "pid": Int(pid)]) }
         if t > nextReport {
             gaps.sort()
-            emit(["t": t, "e": "rate", "median": r1(gaps[gaps.count / 2]), "p99": r1(gaps[gaps.count * 99 / 100]), "max": r1(gaps.last!)])
+            emit(["t": t, "e": "rate", "median": r1(gaps[gaps.count / 2]), "p99": r1(gaps[gaps.count * 99 / 100]), "max": r1(gaps.last!), "quick": boundsCall != nil])
             gaps = []; nextReport = t + 5
         }
         let left = 0.003 - (now() - t)
-        if left > 0 { usleep(UInt32(left * 1_000_000)) }
+        if left > 0 { mach_wait_until(mach_absolute_time() + UInt64(left * perSecond)) }
     }
 }
+let perSecond: Double = {
+    var base = mach_timebase_info_data_t()
+    mach_timebase_info(&base)
+    return 1_000_000_000 * Double(base.denom) / Double(base.numer)
+}()
 
 /// Looks at single points of every new picture of the screen, about 60 a second. Independent of the window list: it shows
 /// what a person would see there.

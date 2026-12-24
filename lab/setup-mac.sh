@@ -53,7 +53,9 @@ case ${1:?} in
         # The runner image turns motion off. A Mac in use has it on, and AppKit's window animation is what we measure.
         defaults write com.apple.universalaccess reduceMotion -bool false
         defaults write com.apple.universalaccess reduceTransparency -bool false
-        killall cfprefsd 2>/dev/null || true
+        # The Dock changes its height with every app that starts, and with it the area for windows.
+        defaults write com.apple.dock autohide -bool true
+        killall cfprefsd Dock 2>/dev/null || true
         caffeinate -dimsu -t 20000 >/dev/null 2>&1 &
         disown
         ;;

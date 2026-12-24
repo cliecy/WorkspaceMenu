@@ -24,7 +24,12 @@ KINDS = {
     "chat": {"assist": True, "delay": 3, "size_delay": 17, "min_width": 620},
 }
 
+# Not a kind of app but a scene: a different app on each of 5 workspaces, passed through in a hurry (4, 3, 2, 1, 9). An
+# app that is slow to come to the front must not pull the workspace back once a later one was asked for.
+BURST = {"1": "assist", "2": "d60", "3": "chat", "4": "d30", "9": "home"}
+SCENES = [*KINDS, "burst"]
+
 # Jobs of about the same length. Every build runs in the same job, so all builds share one machine.
-GROUPS = [["d0", "d60", "flag"], ["d10", "d100", "assist"], ["d30", "d150", "minwidth"], ["slowdraw", "twospaces", "free", "chat"]]
+GROUPS = [["d0", "d60", "flag"], ["d10", "d100", "assist", "burst"], ["d30", "d150", "minwidth"], ["slowdraw", "twospaces", "free", "chat"]]
 
 HELPERS = {"home": HOME, "mate": MATE, "other": OTHER}

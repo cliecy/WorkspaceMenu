@@ -1,5 +1,5 @@
 """What the driver needs to know about a window manager. To add one, write a class with the same methods and put it in
-MANAGERS; nothing else in the lab knows which one runs. Workspaces are "1" to "4", Option and the digit switch to them,
+MANAGERS; nothing else in the lab knows which one runs. Workspaces are "1" to "4" and "9", Option and the digit switch to them,
 10 points (analyse.GAP) lie around and between tiled windows, and a window is placed by its window-server number."""
 import os, pathlib, plistlib, shutil, subprocess, time
 
@@ -67,7 +67,7 @@ class WorkspaceMenu:
         return str(window) in run(self.cli, "list-windows", "--all", "--format", "%{window-id}").split()
 
     def place(self, window, workspace):
-        run(self.cli, "move-node-to-workspace", "--window-id", window, workspace, check=True)
+        run(self.cli, "move-node-to-workspace", "--window-id", window, workspace)  # Fails when it is there already
 
     def make_free(self, window):
         run(self.cli, "layout", "--window-id", window, "floating")
