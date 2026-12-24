@@ -3,6 +3,7 @@ set -eu
 cd "$(dirname "$0")/.."
 
 plutil -lint WorkspaceMenu/Info.plist
+python3 -B scripts/check_defi.py
 mkdir -p build/modules
 # LayoutShape.swift is shared with the engine and has no engine dependencies.
 xcrun swiftc -D TESTING -module-cache-path "$PWD/build/modules" \

@@ -18,6 +18,7 @@ test -s "$resources/AeroSpace/LICENSE.txt"
 for file in Vendor/AeroSpace/legal/third-party-license/*.txt; do
     cmp "$file" "$resources/AeroSpace/legal/third-party-license/$(basename "$file")"
 done
+cmp Vendor/Defi/LICENSE "$resources/Defi/LICENSE"
 "$cli" --help >/dev/null
 "$main" --check-config "$resources/default-config.toml"
 "$main" --check-config examples/aerospace.toml

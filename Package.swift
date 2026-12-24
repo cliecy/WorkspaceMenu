@@ -3,6 +3,7 @@ import CompilerPluginSupport
 import PackageDescription
 
 let engine = "Vendor/AeroSpace/Sources/"
+let defi = "Vendor/Defi/"
 let options: [SwiftSetting] = [
     .enableUpcomingFeature("NonisolatedNonsendingByDefault"),
     .strictMemorySafety(),
@@ -55,5 +56,15 @@ let package = Package(
             path: "WorkspaceMenu", exclude: ["Info.plist", "default-config.toml"],
             swiftSettings: [.define("INTEGRATED"), .swiftLanguageMode(.v5)]
         ),
+
+        // Defi's files (Vendor/Defi/UPSTREAM.md) are built as Defi builds them, without `options`.
+        .target(name: "DefiModel", path: defi + "Sources/DefiModel"),
+        .target(name: "DefiCore", dependencies: ["DefiModel"], path: defi + "Sources/DefiCore"),
+        .testTarget(name: "DefiModelTests", dependencies: ["DefiModel"], path: defi + "Tests/DefiModelTests"),
+        .testTarget(name: "DefiCoreTests", dependencies: ["DefiCore", "DefiModel"], path: defi + "Tests/DefiCoreTests"),
+
+        // Our strip logic on top of Defi's column maths (3.1). Not part of the app yet.
+        .target(name: "Strip", dependencies: ["DefiCore", "DefiModel"], path: "Sources/Strip", swiftSettings: options),
+        .testTarget(name: "StripTests", dependencies: ["Strip"], path: "tests/StripTests", swiftSettings: options),
     ]
 )
