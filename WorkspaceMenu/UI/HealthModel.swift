@@ -11,7 +11,7 @@ enum HealthStatus: Equatable {
 
 /// The one action a health row offers. The app model maps each to an AppAction.
 enum HealthFix: Equatable {
-    case openAccessibility, reconnect, resume, createConfig, revealConfigs([URL]), openConfig, loadConfigChanges
+    case openAccessibility, restart, reconnect, resume, createConfig, revealConfigs([URL]), openConfig, loadConfigChanges
     case openDisplays, openGuide, openGeneral, openShortcuts
 }
 
@@ -42,6 +42,12 @@ struct HealthContext {
 
     var integrated: Bool
     var accessibility: Bool
+    /// From macOS 27.3: the user allowed only some apps, so `accessibility` is false.
+    var chosenAppsOnly = false
+    /// Apps that macOS keeps from WorkspaceMenu although it has the permission.
+    var refusedApps: [String] = []
+    /// Another version took this one's place while it was running.
+    var replacedOnDisk = false
     var engine: Engine
     var config: ConfigService.State
     var configChangedOutside: Bool
@@ -120,10 +126,12 @@ final class HealthModel: ObservableObject {
             rows.append(HealthCheck(id: "accessibility", status: .ok, title: accessibility, detail: tr("Allowed", "已允许")))
         } else {
             rows.append(HealthCheck(id: "accessibility", status: .error, title: accessibility,
-                                    detail: tr("Not allowed. WorkspaceMenu can't move windows.", "未允许，WorkspaceMenu 无法移动窗口。"),
+                                    detail: context.chosenAppsOnly ? L.chosenAppsOnly
+                                        : tr("Not allowed. WorkspaceMenu can't move windows.", "未允许，WorkspaceMenu 无法移动窗口。"),
                                     fix: .openAccessibility,
                                     fixTitle: L.openAccessibilitySettings))
         }
+        if let refused = Self.refusedCheck(context) { rows.append(refused) }
 
         let engine = tr("Tiling engine", "平铺引擎")
         switch context.engine {
@@ -170,6 +178,22 @@ final class HealthModel: ObservableObject {
 
         rows.append(Self.mouseCheck(context))
         return rows
+    }
+
+    /// Only while an app refuses. macOS keeps newly opened apps from a WorkspaceMenu whose files were replaced, for
+    /// example by an update, until it restarts. Otherwise there is nothing the user has to do.
+    nonisolated static func refusedCheck(_ context: HealthContext) -> HealthCheck? {
+        guard context.integrated, context.accessibility, !context.refusedApps.isEmpty else { return nil }
+        let title = tr("Apps that can't be moved", "无法移动的 App")
+        let apps = L.names(context.refusedApps)
+        guard context.replacedOnDisk else {
+            return HealthCheck(id: "refused", status: .info, title: title,
+                               detail: tr("macOS keeps the windows of \(apps) from WorkspaceMenu.", "macOS 不让 WorkspaceMenu 控制\(apps)的窗口。"))
+        }
+        return HealthCheck(id: "refused", status: .warn, title: title,
+                           detail: tr("WorkspaceMenu was updated while it was running. Until it restarts, macOS keeps the windows of \(apps) from it.",
+                                      "WorkspaceMenu 在运行时被更新了。重新启动之前，macOS 不让它控制\(apps)的窗口。"),
+                           fix: .restart, fixTitle: GuidedPermission.restartButton)
     }
 
     nonisolated static func mouseCheck(_ context: HealthContext) -> HealthCheck {
@@ -298,10 +322,11 @@ final class HealthModel: ObservableObject {
         let mouse = context.mouseSideButtons == .custom
             ? MouseButton.allCases.map { "\($0.rawValue)=\(context.mouseBindings[$0].rawValue)" }.joined(separator: " ")
             : context.mouseSideButtons.rawValue
+        let chosen = context.chosenAppsOnly ? " (chosen apps only)" : ""
         var lines = [
             "WorkspaceMenu \(version) (build \(build))",
             "macOS \(macOS) | \(architecture)",
-            "Engine: \(engine) | connection: \(connection) | accessibility: \(context.accessibility)",
+            "Engine: \(engine) | connection: \(connection) | accessibility: \(context.accessibility)\(chosen)",
             "Mouse: \(mouse) | tap active: \(context.mouseButtonsActive)",
             "Fullscreen windows: \(context.fullscreenCount)",
             "Auto-check updates: \(context.autoUpdates)",
@@ -327,7 +352,9 @@ final class HealthModel: ObservableObject {
             let id = check.id.hasPrefix("arrangement.") ? "arrangement" : check.id
             let summary: String
             switch id {
-            case "accessibility": summary = "Accessibility permission: " + (context.accessibility ? "granted" : "not granted")
+            case "accessibility": summary = "Accessibility permission: " + (context.accessibility ? "granted" : "not granted") + chosen
+            // How many, not which: the names of someone's apps can be personal.
+            case "refused": summary = "Apps that refuse: \(context.refusedApps.count), app replaced on disk: \(context.replacedOnDisk)"
             case "engine": summary = "Tiling engine: \(engine), \(connection)"
             case "mouse": summary = "Mouse side buttons: \(mouse), tap active: \(context.mouseButtonsActive)"
             case "config": summary = "Config file: \(config)" + (context.configChangedOutside ? " (external changes)" : "")

@@ -95,7 +95,8 @@ struct GuidePage: View, SettingsPageInfo {
                         ? tr("Handled by the separate AeroSpace app.", "由独立 AeroSpace 应用处理。")
                         : model.axTrusted
                             ? tr("Granted. You can switch workspaces.", "已授权，可以切换工作区。")
-                            : tr("Required to switch workspaces.", "切换工作区需要授权。"),
+                            : model.axChosenAppsOnly ? L.chosenAppsOnly
+                                : tr("Required to switch workspaces.", "切换工作区需要授权。"),
                     button: model.integrated && !model.axTrusted
                         ? (L.openAccessibilitySettings, { model.perform(.openAccessibilitySettings) })
                         : nil

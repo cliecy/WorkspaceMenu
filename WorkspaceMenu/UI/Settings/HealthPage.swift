@@ -87,7 +87,7 @@ struct HealthPage: View, SettingsPageInfo {
     }
 
     private func refresh() {
-        model.axTrusted = Permission.trusted
+        model.noteAccess()
         model.config.reloadIfChangedOnDisk()
         model.health.refresh()
     }

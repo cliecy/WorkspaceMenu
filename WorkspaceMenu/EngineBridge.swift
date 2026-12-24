@@ -69,6 +69,10 @@ final class EmbeddedWindowEngine: WindowEngine {
 
     func noteRuleFloated(_ id: UInt64) { workspaceMenuNoteRuleFloated(id) }
 
+    func canMoveWindows() -> Bool { workspaceMenuCanMoveWindows() }
+
+    func refusedApps() -> [String] { workspaceMenuRefusedApps() }
+
     func toggleFloating() async -> FloatingToggle {
         switch await workspaceMenuToggleFocusedFloating() {
         case .floated: return .floated

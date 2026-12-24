@@ -350,9 +350,11 @@ final class WindowPlacesController {
     private(set) var launched = false
     /// Tiling was paused when the engine became ready: the launch pass runs once it resumes.
     private(set) var waitingForResume = false
-    /// The launch pass started by `note()` after tiling resumed.
+    /// The pass started by `note()` after tiling resumed, or after macOS let the engine move windows again.
     private(set) var resumed: Task<LaunchResult, Never>?
     private var running = false
+    /// Set by `permissionReturned()` until a pass has looked for stuck windows.
+    private var mayBeStuck = false
 
     // MARK: Windows that turn up late
 
@@ -658,6 +660,25 @@ final class WindowPlacesController {
         }
     }
 
+    // MARK: Permission
+
+    /// macOS lets the engine move windows again. If the permission went in the middle of a switch, a floating window on
+    /// its way out of its corner never left it, and the engine takes it for shown. So the next `note()` first pulls the
+    /// windows stuck on the workspaces on screen back, as at launch, and only then records where the windows are.
+    func permissionReturned() { if launched { mayBeStuck = true } }
+
+    private func pullBackStuck() async -> LaunchResult {
+        running = true
+        defer { running = false }
+        guard let engine, await engine.session(hotkey: false, { (true, "") }) != nil else { return LaunchResult() }
+        let placements = engine.placements()
+        let record = recorder.load()?.entries(boot: recorder.boot) ?? [:]
+        let rescued = await rescue(engine, placements, WindowPlaces.matching(record, current: placements))
+        // Locked meanwhile: the windows it didn't get to are still to do after the unlock.
+        mayBeStuck = isHeld()
+        return LaunchResult(rescued: rescued)
+    }
+
     /// Notes the current windows; the recorder writes them a few seconds later if they changed.
     func note() {
         guard !isHeld() else {
@@ -669,6 +690,16 @@ final class WindowPlacesController {
             resumed = Task { @MainActor in
                 let result = await engineReady()
                 resumed = nil
+                return result
+            }
+            return
+        }
+        if mayBeStuck {
+            guard !running, resumed == nil else { return }
+            resumed = Task { @MainActor in
+                let result = await pullBackStuck()
+                resumed = nil
+                if !mayBeStuck { note() }
                 return result
             }
             return

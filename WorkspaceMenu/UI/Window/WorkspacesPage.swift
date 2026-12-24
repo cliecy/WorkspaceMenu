@@ -608,7 +608,8 @@ struct WindowEmptyState: View {
                              primary: (L.tryAgainNow, { model.perform(.reconnect) }))
             }
         case .accessibility:
-            DSEmptyState(symbol: "hand.raised", title: L.allowToArrange, message: L.allowMessage,
+            DSEmptyState(symbol: "hand.raised", title: L.allowToArrange,
+                         message: L.allowMessage(chosenAppsOnly: model.axChosenAppsOnly),
                          caption: L.waitingForPermission,
                          primary: (L.openAccessibilitySettings, { model.perform(.openAccessibilitySettings) }))
         case .notRunning:

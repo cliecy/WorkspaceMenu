@@ -51,6 +51,12 @@ private func testDiagnosticReport() {
         checkPages(text.contains(field), "Diagnostic report missing \(field)")
     }
     checkPages(text == report(), "Deterministic report")
+    context.refusedApps = [secret, secret]
+    context.replacedOnDisk = true
+    checkPages(report().contains("refused [warn] Apps that refuse: 2, app replaced on disk: true"), "How many apps refuse")
+    context.replacedOnDisk = false
+    context.chosenAppsOnly = true
+    checkPages(report().contains("accessibility: true (chosen apps only)"), "Chosen apps")
     for state in [ConfigService.State.ready(url), .broken(url, secret), .duplicate([url]), .missing] {
         context.config = state
         let output = report()

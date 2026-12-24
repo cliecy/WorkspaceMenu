@@ -301,6 +301,10 @@ final class MouseButtonsController {
     /// A button set to show the shortcuts went down, or up (nil).
     var onHold: @MainActor (MouseButton?) -> Void = { _ in }
     var onStateChange: @MainActor () -> Void = {}
+    /// Whether macOS still lets WorkspaceMenu hold back a click.
+    var isAllowed: @MainActor () -> Bool = { Permission.trusted }
+    /// macOS stopped the tap, and it isn't allowed any more.
+    var onAccessLost: @MainActor () -> Void = {}
 
     private(set) var bindings: MouseButtonBindings = .workspaces
     private(set) var canIntercept = false
@@ -389,6 +393,13 @@ final class MouseButtonsController {
 
     func handle(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            // Without the permission, a click that comes to this tap holds up all input until macOS stops the tap.
+            // Turned on again, the tap would do that with every click.
+            guard isAllowed() else {
+                stop()
+                onAccessLost()
+                return Unmanaged.passUnretained(event)
+            }
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
             suppressedButtons.removeAll()
             endHold()

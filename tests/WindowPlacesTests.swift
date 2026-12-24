@@ -52,6 +52,7 @@ func testWindowPlaces() async {
     await testLaunchAndQuit()
     await testLockedScreen()
     await testLateWindows()
+    await testPermissionReturns()
     testQuitSignals()
     print("PASS: window places (stuck windows, quit restore, the window record and relaunch)")
 }
@@ -994,6 +995,102 @@ private final class SignalLog: @unchecked Sendable {
 }
 
 /// The real signal path, on SIGUSR1 and SIGUSR2 so the test process itself is never asked to quit.
+/// The permission went while the engine brought window 2 out of its corner: the engine takes it for shown, and it is stuck.
+@MainActor
+private func testPermissionReturns() async {
+    let size = CGSize(width: 800, height: 600)
+    let spot = CGRect(x: 200, y: 100, width: 800, height: 600)
+    func run() async -> PlacesRun {
+        let run = PlacesRun(WindowRecord(boot: PlacesRun.boot, saved: Date(), windows: [
+            .init(id: 1, pid: 100, bundleId: "com.example.app", workspace: "1"),
+            .init(id: 2, pid: 100, bundleId: "com.example.app", workspace: "3", frame: spot),
+        ]))
+        run.engine.current = [placement(1, floating: true, keeps: true),
+                              placement(2, workspace: "3", visible: false, floating: true, keeps: true, hidden: true,
+                                        position: CGPoint(x: 200.0 / 1920, y: 100.0 / 1080), size: size)]
+        run.places.loadPrevious()
+        await run.places.engineReady()
+        run.fire()
+        // On to workspace 3
+        run.change(1) { ($0.workspaceVisible, $0.hiddenInCorner) = (false, true) }
+        run.change(2) { ($0.workspaceVisible, $0.hiddenInCorner) = (true, false) }
+        run.engine.spaces["3"] = EngineWorkspace(name: "3", bounds: landscape.visible, gapX: 0, gapY: 0, windows: [
+            LayoutWindow(id: 2, frame: parkedBottomLeft(size, on: landscape), focused: true),
+        ], rootLayout: "h_tiles")
+        return run
+    }
+    /// Lets a pass that has started end, and says where it put windows.
+    func pulledBack(_ run: PlacesRun) async -> [[UInt64: CGRect]] {
+        while let task = run.places.resumed { _ = await task.value }
+        return run.engine.setFrameCalls.map(\.frames)
+    }
+
+    // As usual nothing looks for stuck windows after a switch
+    let usual = await run()
+    defer { usual.remove() }
+    usual.places.note()
+    checkPlaces(usual.places.resumed == nil && usual.engine.setFrameCalls.isEmpty, "Only after the permission was away")
+
+    let back = await run()
+    defer { back.remove() }
+    back.places.permissionReturned()
+    checkPlaces(back.places.resumed == nil, "The host says when the workspaces are there")
+    back.places.note()
+    back.places.note()
+    checkPlaces(back.timers.isEmpty, "The record with the old spot stays until the window is back")
+    checkPlaces(back.places.resumed != nil, "The pass has begun")
+    checkPlaces(await pulledBack(back) == [[2: spot]], "The window is where it was before: \(back.engine.setFrameCalls)")
+    checkPlaces(back.timers.count == 1 && back.moves.isEmpty, "Then it records again, and no window changes its workspace")
+    back.places.note()
+    checkPlaces(back.places.resumed == nil, "Once")
+
+    // Taken away again before the pass: it waits for the next time the workspaces load, and doesn't try in a loop
+    let twice = await run()
+    defer { twice.remove() }
+    twice.places.permissionReturned()
+    twice.engine.paused = true
+    twice.places.note()
+    _ = await twice.places.resumed?.value
+    checkPlaces(twice.places.resumed == nil, "One try")
+    checkPlaces(twice.engine.setFrameCalls.isEmpty && twice.timers.isEmpty, "Nothing moves, and nothing is recorded")
+    twice.engine.paused = false
+    twice.places.permissionReturned()
+    twice.places.note()
+    checkPlaces(await pulledBack(twice) == [[2: spot]], "Then it does")
+
+    // Given back behind the lock screen, where the engine sees no windows
+    let locked = await run()
+    defer { locked.remove() }
+    locked.locked = true
+    locked.places.screenLockChanged(true)
+    locked.places.permissionReturned()
+    locked.places.note()
+    checkPlaces(locked.places.resumed == nil && locked.engine.setFrameCalls.isEmpty, "Locked: waits")
+    await locked.unlock()
+    checkPlaces(await pulledBack(locked) == [[2: spot]], "After the unlock")
+
+    // Locked during the pass
+    let during = await run()
+    defer { during.remove() }
+    during.places.permissionReturned()
+    during.places.note()
+    during.locked = true
+    during.places.screenLockChanged(true)
+    _ = await pulledBack(during)
+    checkPlaces(during.timers.isEmpty, "Nothing is recorded behind the lock")
+    during.engine.setFrameCalls = [] // Behind the lock the engine reaches no window
+    await during.unlock()
+    checkPlaces(await pulledBack(during) == [[2: spot]] && during.timers.count == 1, "It looks again after the unlock")
+
+    // The launch pass looks for stuck windows itself
+    let launch = PlacesRun()
+    defer { launch.remove() }
+    launch.places.permissionReturned()
+    await launch.places.engineReady()
+    launch.places.note()
+    checkPlaces(launch.places.resumed == nil, "No second pass right after the launch")
+}
+
 @MainActor
 private func testQuitSignals() {
     // The main thread hangs: the quit it was asked for never happens, and the process still ends in time

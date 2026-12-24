@@ -189,6 +189,19 @@ private func testMouseRouting() async {
     await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } }
     precondition(shortcuts == ["panel"] && selected.count == 2)
 
+    // macOS stopped the listener. Allowed, it goes on; a button that was down comes up in the app. Not allowed, it ends.
+    var lost = 0
+    mouse.onAccessLost = { lost += 1 }
+    for allowed in [true, false] {
+        mouse.isAllowed = { allowed }
+        precondition(mouse.handle(type: .otherMouseDown, event: middle) == nil)
+        precondition(mouse.handle(type: allowed ? .tapDisabledByTimeout : .tapDisabledByUserInput, event: middle) != nil)
+        precondition(lost == (allowed ? 0 : 1) && !mouse.isRunning)
+        precondition(mouse.handle(type: .otherMouseUp, event: middle) != nil)
+    }
+    await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } }
+    precondition(shortcuts.count == 3)
+
     // Last used workspace: with none the click goes to the app; otherwise it goes back, wherever the pointer is.
     var history = WorkspaceHistory()
     var wentBack = 0

@@ -34,7 +34,7 @@ WorkspaceMenu then opens its setup card. [Getting Started](getting-started.md#st
 
 Quit any running copy of WorkspaceMenu before updating. If you already have an AeroSpace configuration, review its `after-startup-command` entries before choosing built-in tiling — they can run shell scripts on your Mac.
 
-Homebrew and the ZIP deliver the same self-signed app without Apple notarization. If window control stops after upgrading from 1.3.1 or earlier or switching to a local build, quit the app, remove and re-add WorkspaceMenu under **System Settings → Privacy & Security → Accessibility**, enable it and reopen. Subsequent updates with the same signing identity can usually retain permission.
+Homebrew and the ZIP deliver the same self-signed app without Apple notarization. If window control stops after upgrading from 1.3.1 or earlier or switching to a local build, quit the app, remove and re-add WorkspaceMenu under **System Settings → Privacy & Security → Accessibility** (**Device Control and Data Access** in macOS 27.0 to 27.2, **System & App Protection Override** from 27.3), enable it and reopen. Subsequent updates with the same signing identity can usually retain permission.
 
 [Check for updates](manual.md#check-for-updates) describes the built-in update check.
 

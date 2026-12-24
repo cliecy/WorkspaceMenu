@@ -197,7 +197,11 @@ final class AppModel: ObservableObject {
     @Published var focusMode: WindowMode?
     /// Changes whenever window behaviour settings change, so views reading `modes` refresh.
     @Published var modeRevision = 0
-    @Published var axTrusted = Permission.trusted
+    @Published private(set) var axTrusted = Permission.trusted
+    /// From macOS 27.3: allowed for the apps the user chose only. That is not enough for tiling, so `axTrusted` is false.
+    @Published private(set) var axChosenAppsOnly = false
+    /// Apps whose windows macOS keeps from WorkspaceMenu although it has the permission, by name.
+    @Published var refusedApps: [String] = []
     /// True while the built-in CGEventTap for mouse side buttons is active.
     @Published var mouseButtonsActive = false
 
@@ -1417,6 +1421,14 @@ final class AppModel: ObservableObject {
         NotificationCenter.default.post(name: Self.languageChanged, object: self)
     }
 
+    /// Notes what macOS allows now. It can still say yes when no app lets WorkspaceMenu in any more, for example once
+    /// WorkspaceMenu was removed from the list. The engine finds that out, and `problem` says so.
+    func noteAccess(_ access: Permission.Access = Permission.access) {
+        let trusted = access == .all && problem != .accessibility
+        if axTrusted != trusted { axTrusted = trusted }
+        if axChosenAppsOnly != (access == .chosenApps) { axChosenAppsOnly = access == .chosenApps }
+    }
+
     // MARK: Health
 
     func healthContext() -> HealthContext {
@@ -1427,7 +1439,8 @@ final class AppModel: ObservableObject {
         case .connecting: engineState = problem == .none ? .connecting : .problem(L.problemSentence(problem))
         case .offline: engineState = .problem(L.status(.offline, engine: engine, problem: problem))
         }
-        return HealthContext(integrated: integrated, accessibility: axTrusted, engine: engineState, config: config.state,
+        return HealthContext(integrated: integrated, accessibility: axTrusted, chosenAppsOnly: axChosenAppsOnly, refusedApps: refusedApps,
+                             replacedOnDisk: !refusedApps.isEmpty && AppFiles.replaced, engine: engineState, config: config.state,
                              configChangedOutside: config.changedOutside, stageManagerWorkspace: stageManagerReason,
                              mouseSideButtons: mouseSideButtons, mouseButtonsActive: mouseButtonsActive,
                              fullscreenCount: presentedFullscreen.count, autoUpdates: updates.autoCheckUpdates,
@@ -1438,6 +1451,7 @@ final class AppModel: ObservableObject {
     func action(for fix: HealthFix) -> AppAction? {
         switch fix {
         case .openAccessibility: return .openAccessibilitySettings
+        case .restart: return .relaunch
         case .reconnect: return .reconnect
         case .resume: return .togglePause
         case .createConfig: return .createConfigFile

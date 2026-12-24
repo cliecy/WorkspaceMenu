@@ -333,6 +333,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
                 }
             }
         }
+        engine.accessChanged = { [weak self] in self?.accessChanged() }
         // `fullscreen` sends no engine event either, so look again for the panel's line.
         engine.maximizedChanged = { [weak self] id, app, maximized, focused in
             self?.model.windowMaximizedChanged(id, app: app, maximized: maximized, focused: focused)
@@ -387,6 +388,8 @@ final class MenuController: NSObject, NSApplicationDelegate {
         mouseButtons.onGoBack = { [weak self] in self?.goBack() }
         mouseButtons.onShortcut = { [weak self] key in self?.hotkey(key) }
         mouseButtons.onHold = { [weak self] button in self?.holdShortcuts.mouse(button) }
+        mouseButtons.isAllowed = { [weak self] in self?.canMoveWindows ?? false }
+        mouseButtons.onAccessLost = { [weak self] in self?.accessChanged() }
         mouseButtons.onStateChange = { [weak self] in
             guard let self else { return }
             if self.model.mouseButtonsActive != self.mouseButtons.isRunning {
@@ -407,6 +410,11 @@ final class MenuController: NSObject, NSApplicationDelegate {
         DistributedNotificationCenter.default().addObserver(
             self, selector: #selector(reportAvailability), name: .init("local.cliecy.WorkspaceMenu.query"),
             object: nil, suspensionBehavior: .deliverImmediately)
+        // Not documented, so only a hint: macOS sends it when the permission of any app changes. Without it the engine
+        // finds out with the next thing it does.
+        DistributedNotificationCenter.default().addObserver(
+            self, selector: #selector(permissionsChanged), name: .init("com.apple.accessibility.api"),
+            object: nil, suspensionBehavior: .deliverImmediately)
         center.addObserver(
             self, selector: #selector(rediagnose), name: NSWorkspace.didWakeNotification, object: nil)
         if engine.mode == .integrated { observeScreenAbsence() }
@@ -414,7 +422,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
         NotificationCenter.default.addObserver(
             self, selector: #selector(languageChanged), name: AppModel.languageChanged, object: model)
         NotificationCenter.default.addObserver(
-            self, selector: #selector(appDidBecomeActive), name: NSApplication.didBecomeActiveNotification, object: nil)
+            self, selector: #selector(accessChanged), name: NSApplication.didBecomeActiveNotification, object: nil)
         model.health.start()
         model.config.load()
         render()
@@ -494,9 +502,10 @@ final class MenuController: NSObject, NSApplicationDelegate {
     }
 
     private func syncMouseButtons() {
+        let trusted = Permission.trusted && model.problem != .accessibility
         mouseButtons.sync(bindings: model.activeMouseBindings, canIntercept: ready && model.connection == .online,
-                          axTrusted: Permission.trusted)
-        holdShortcuts.sync(canRun: ready && model.connection == .online && Permission.trusted)
+                          axTrusted: trusted)
+        holdShortcuts.sync(canRun: ready && model.connection == .online && trusted)
         if model.mouseButtonsActive != mouseButtons.isRunning {
             model.mouseButtonsActive = mouseButtons.isRunning
         }
@@ -575,10 +584,26 @@ final class MenuController: NSObject, NSApplicationDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: work)
     }
 
-    @objc private func appDidBecomeActive() {
-        let trusted = Permission.trusted
-        if model.axTrusted != trusted { model.axTrusted = trusted }
-        syncMouseButtons()
+    // MARK: - Permission
+
+    /// Asks the engine each time, which notices this way that the permission went or came back.
+    private var canMoveWindows: Bool { modes.engine?.canMoveWindows() ?? Permission.trusted }
+
+    /// macOS may have taken or given the permission, or an app may refuse the engine or let it in again.
+    @objc private func accessChanged() {
+        let refused = modes.engine?.refusedApps() ?? []
+        if model.refusedApps != refused { model.refusedApps = refused }
+        guard model.integrated, canMoveWindows == (model.problem == .accessibility) else {
+            model.noteAccess()
+            return syncMouseButtons()
+        }
+        reconnect()
+    }
+
+    /// The notification can come a moment before the answer changes.
+    @objc private func permissionsChanged() {
+        accessChanged()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.accessChanged() }
     }
 
     @objc private func appChanged(_ notification: Notification) {
@@ -668,8 +693,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
     private func set(_ connection: AppModel.Connection, problem: Problem) {
         if model.connection != connection { model.connection = connection }
         if model.problem != problem { model.problem = problem }
-        let trusted = Permission.trusted
-        if model.axTrusted != trusted { model.axTrusted = trusted }
+        model.noteAccess()
     }
 
     /// Why the separate AeroSpace app can't be reached.
@@ -683,10 +707,11 @@ final class MenuController: NSObject, NSApplicationDelegate {
 
     private func connect() {
         guard subscription == nil else { return }
-        if engine.mode == .integrated && !Permission.trusted {
+        if engine.mode == .integrated && !canMoveWindows {
             // Poll the permission every 2 s, so granting it starts tiling without a relaunch.
+            let wasManaging = model.connection == .online || model.connection == .paused
+            if permissionWait.missing(wasManaging: wasManaging) { feedback.post(L.permissionLost, kind: .error) }
             announceConnection = true
-            didWaitForPermission = true
             disconnect()
             clearWorkspaces()
             set(.offline, problem: .accessibility)
@@ -829,6 +854,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
                 icons[pid] = model.icons[pid] ?? NSRunningApplication(processIdentifier: pid)?.icon
             }
             model.icons = icons
+            if first, permissionWait != .none { places.permissionReturned() }
             if model.spaces != result { model.spaces = result }
             if model.keyMode != keyMode { model.keyMode = keyMode }
             updateFocusMode()
@@ -850,16 +876,16 @@ final class MenuController: NSObject, NSApplicationDelegate {
             self.resuming = nil
             feedback.post(L.tilingResumed + L.stageManagerSuffix(before: resuming.stageManager, after: stageManager.overriding),
                           symbol: "play.circle", kind: .success)
-        } else if announceConnection {
-            feedback.post(didWaitForPermission ? L.permissionGranted : L.connected, symbol: "checkmark.circle",
+        } else if announceConnection, permissionWait != .unconfirmed {
+            feedback.post(permissionWait == .known ? L.permissionGranted : L.connected, symbol: "checkmark.circle",
                           kind: .success)
         }
         announceConnection = false
-        didWaitForPermission = false
+        permissionWait = .none
     }
 
-    /// Set while the app waited for Accessibility permission, so the next connection says it was granted.
-    private var didWaitForPermission = false
+    /// Whether the app waited for the permission before this connection, so it can say that it was granted.
+    private var permissionWait = PermissionWait.none
 
     // MARK: - Rendering
 
@@ -1131,7 +1157,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
     private func go(_ name: String) {
         nativeSpaces.cancel()
         guard ready, let process = subscription, let cli = process.executableURL else {
-            feedback.post(L.switchFailed(name), kind: .warning)
+            feedback.post(model.problem == .accessibility ? L.problemSentence(.accessibility) : L.switchFailed(name), kind: .warning)
             return
         }
         changes += 1
@@ -1216,7 +1242,8 @@ final class MenuController: NSObject, NSApplicationDelegate {
         command(["move-node-to-workspace", "--", name]) { [weak self] result in
             guard let self else { return }
             if result == nil {
-                self.feedback.post(tr("Couldn't move the window to workspace \(name)", "无法把窗口移到工作区 \(name)"),
+                self.feedback.post(self.model.problem == .accessibility ? L.problemSentence(.accessibility)
+                                       : tr("Couldn't move the window to workspace \(name)", "无法把窗口移到工作区 \(name)"),
                                    kind: .error)
             } else {
                 self.feedback.post(L.movedWindow(name), symbol: "macwindow", kind: .success)
@@ -1347,12 +1374,12 @@ final class MenuController: NSObject, NSApplicationDelegate {
         case .createConfigFile:
             createConfigFile()
         case .openAccessibilitySettings:
-            let trusted = Permission.trusted
+            let allowed = canMoveWindows
             // Register the app in the privacy pane only after the user asks.
-            if model.integrated && !trusted { Permission.request() }
+            if model.integrated && !allowed { Permission.request() }
             // From macOS 27.3 this opens System & App Protection Override.
             openURL(GuidedPermission.accessibility.pane)
-            if !trusted { PermissionGuide.shared.show(.accessibility) }
+            if !allowed { PermissionGuide.shared.show(.accessibility, allowed: { [weak self] in self?.canMoveWindows ?? true }) }
         case .allowWindowPictures:
             // The same guide as for Accessibility. It closes when pictures are allowed or turned off again, and
             // offers a restart through the normal quit, so windows go back to their workspaces.
@@ -1507,7 +1534,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
 
     private func launchAeroSpace() {
         if engine.mode == .integrated {
-            if !Permission.trusted {
+            if !canMoveWindows {
                 perform(.openAccessibilitySettings)
             } else {
                 announceConnection = true

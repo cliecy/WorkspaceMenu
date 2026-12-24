@@ -417,13 +417,11 @@ enum L {
     static var quitAeroSpace: String { tr("Quit AeroSpace", "退出 AeroSpace") }
     static var quitAeroSpaceEllipsis: String { tr("Quit AeroSpace…", "退出 AeroSpace…") }
     static var quitAeroSpaceExplanation: String { tr("Tiling stops; WorkspaceMenu stays open.", "平铺将停止，WorkspaceMenu 继续运行。") }
-    /// What System Settings calls the permission: System & App Protection Override from macOS 27.3, Accessibility before.
-    static var permission: String {
-        Permission.protectionOverride ? tr("System & App Protection Override", "系统与App保护覆盖") : tr("Accessibility", "辅助功能")
-    }
+    /// What System Settings calls the permission on this macOS.
+    static var permission: String { Permission.Pane.current.name }
     static var permissionTitle: String { tr("\(permission) permission", "\(permission)权限") }
     static var openAccessibilitySettings: String {
-        Permission.protectionOverride ? tr("Open Privacy Settings", "打开隐私设置") : tr("Open Accessibility Settings", "打开辅助功能设置")
+        Permission.Pane.current == .accessibility ? tr("Open Accessibility Settings", "打开辅助功能设置") : tr("Open Privacy Settings", "打开隐私设置")
     }
     static var openDisplaysSettings: String { tr("Open Displays Settings", "打开显示器设置") }
 
@@ -463,8 +461,13 @@ enum L {
     // MARK: Panel and window states
 
     static var allowToArrange: String { tr("Allow WorkspaceMenu to arrange windows", "允许 WorkspaceMenu 排列窗口") }
-    static var allowMessage: String {
-        tr("macOS needs your permission first. This updates by itself once you allow it.", "macOS 需要你先授权。授权后这里会自动更新。")
+    static func allowMessage(chosenAppsOnly: Bool) -> String {
+        chosenAppsOnly ? Self.chosenAppsOnly
+            : tr("macOS needs your permission first. This updates by itself once you allow it.", "macOS 需要你先授权。授权后这里会自动更新。")
+    }
+    /// The permission of macOS 27.3 for chosen apps.
+    static var chosenAppsOnly: String {
+        tr("Only the apps you chose are allowed. Tiling needs all of them.", "只允许了你选取的 App。平铺需要控制所有 App。")
     }
     static var waitingForPermission: String { tr("Waiting for permission…", "等待授权…") }
     static var openAeroSpace: String { tr("Open AeroSpace", "打开 AeroSpace") }
@@ -693,6 +696,12 @@ enum L {
     }
     static var connected: String { tr("Connected", "已连接") }
     static var permissionGranted: String { tr("Permission granted. Workspace switching is ready.", "已授权，可以切换工作区。") }
+    static var permissionLost: String {
+        tr("macOS no longer lets WorkspaceMenu move windows. Tiling goes on once you allow it again.",
+           "macOS 不再允许 WorkspaceMenu 移动窗口。重新授权后，平铺会继续。")
+    }
+    /// "Notes, Slack" / 「备忘录、Slack」.
+    static func names(_ names: [String]) -> String { names.joined(separator: tr(", ", "、")) }
     static var shortcutSaved: String { tr("Shortcut saved", "已保存快捷键") }
     static var shortcutRemoved: String { tr("Shortcut removed", "已移除快捷键") }
     static func shortcutsFilled(_ count: Int) -> String {
