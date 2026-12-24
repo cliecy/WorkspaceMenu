@@ -119,7 +119,7 @@ def scene(manager, apps, recorder, tool, kind, info):
         for name in set(app_of.values()):
             behaviour = KINDS.get(name, {})
             if behaviour.get("assist") or behaviour.get("flag"):
-                helper = subprocess.Popen([tool, "assist", str(apps.pids[name])])
+                helper = subprocess.Popen([tool, "assist", str(apps.pids[name])], stdout=open(EVENTS / f"assist-{name}.jsonl", "w"))
                 helpers.append(helper)
                 if behaviour.get("flag"):
                     time.sleep(1)
@@ -208,12 +208,15 @@ def measure(manager, apps, tool, kind, info, arrivals, out, label):
         for helper in helpers:
             helper.kill()
         app_events = [e for name in names for e in apps.events(name)]
+        assists = [e for name in names if KINDS.get(name, {}).get("assist") for e in apps.events(f"assist-{name}")]
         apps.stop()
         manager.stop()
     for w in switches:
         w |= analyse.switch(recorder.events, app_events, s, w["go"], w["end"], w["to"])
+        # How long after this activation the second program switched the flag on
+        w["assist"] = next((e["wait"] for e in assists if w["go"] < e["t"] < w["end"]), None)
         w["ok"] = w["ok"] and w.get("model", w["to"]) == w["to"]
-    raw = {"label": label, "kind": kind, "scene": s, "events": recorder.events, "apps": app_events, "described": described}
+    raw = {"label": label, "kind": kind, "scene": s, "events": recorder.events, "apps": app_events, "assists": assists, "described": described}
     (out / f"{label}-{kind}.raw.json").write_text(json.dumps(raw))
     return {"label": label, "kind": kind, "switches": switches,
             "rate": [e for e in recorder.events if e["e"] == "rate"], "eyes": [e for e in recorder.events if e["e"] == "eyes"]}

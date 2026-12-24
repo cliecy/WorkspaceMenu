@@ -222,6 +222,7 @@ func assist(_ pid: pid_t) {
         guard ($0.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.processIdentifier == pid else { return }
         let wait = waits[turn % waits.count]
         turn += 1
+        emit(["t": now(), "e": "assist", "pid": Int(pid), "wait": wait])
         DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + .milliseconds(wait)) { setFlag(pid, true) }
     }
     RunLoop.main.run()
@@ -256,9 +257,10 @@ func calibrate(_ pid: pid_t) {
         Thread {
             let end = now() + 0.8
             while now() < end {
-                if let w = windowList().values.first(where: { $0[0] == Int(pid) }) {
-                    let text = "\(w[1]),\(w[2])"
-                    if seen.last != text { seen.append(text); last = now(); if seen.count == 2 { first = last } }
+                let own = windowList().filter { $0.value[0] == Int(pid) }.sorted { $0.key < $1.key }
+                if !own.isEmpty {
+                    let text = own.map { "\($0.value[1]),\($0.value[2])" }.joined(separator: " ")
+                    if seen.last != text { seen.append(text); if seen.count > 1 { last = now() }; if seen.count == 2 { first = last } }
                 }
                 usleep(2000)
             }
@@ -268,7 +270,7 @@ func calibrate(_ pid: pid_t) {
         point = CGPoint(x: 330, y: 260); write("AXPosition", AXValueCreate(.cgPoint, &point)!)
         done.wait()
         out[on ? "steps with flag" : "steps without flag"] = seen.count - 1
-        out[on ? "slide ms with flag" : "slide ms without flag"] = r1((last - first) * 1000)
+        out[on ? "slide ms with flag" : "slide ms without flag"] = r1(max(0, last - first) * 1000)
     }
     setFlag(pid, false)
     emit(out)

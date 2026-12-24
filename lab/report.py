@@ -55,23 +55,53 @@ arrival = [
 wrong = [("wrong", lambda s: show(s["failed"])), ("ended on another workspace", lambda s: show(s["pulled_back"])), ("in corner", lambda s: show(s["in_corner"])), ("off by over 2", lambda s: show(s["off"])),
          ("left over", lambda s: show(s["left_over"])), ("order", lambda s: show(s["order_wrong"])), ("front app", lambda s: show(s["front_wrong"])),
          ("bare: times, median ms", lambda s: f"{s['bare_n']}, {show(s['bare_median'])}"), ("slides", lambda s: show(s["slides_n"]))]
+short = [
+    ("bare desktop", lambda s: f"{s['bare_n']} (longest {show(s['bare_max'])} ms)"), ("part of it bare", lambda s: show(s["partly_bare_n"])),
+    ("slides", lambda s: f"{s['slides_n']} (longest {show(s['slide_ms_max'])} ms)"), ("all in place", lambda s: f"{show(s['ready_median'])} ms"),
+    ("new app in front", lambda s: f"{show(s['front_median'])} ms"), ("front app changed first", lambda s: show(s["front_first_n"])),
+    ("keys to old window", lambda s: f"{show(s['keys_median'])} ms, 9 in 10 under {show(s['keys_90'])}"), ("wrong at the end", lambda s: show(s["failed"]))]
 for system, system_runs in sorted(runs.items()):
-    lines += [f"## {system}", ""]
+    lines += [f"## {system}", "", "All kinds of app together, there and back. Counts are switches.", "",
+              "| build | switches | " + " | ".join(c[0] for c in short) + " | quick succession wrong | five in a hurry wrong |", "|---|---|" + "---|" * (len(short) + 2)]
+    for label in order:
+        of = lambda *sorts: [w for (_, l), run in system_runs.items() if l == label for w in run["switches"] if w["sort"] in sorts]
+        if single := of("arrive", "leave"):
+            cells = [c[1](summary(single)) for c in short]
+        else:
+            cells = ["–"] * len(short)
+        bad = lambda found: f"{sum(not w['ok'] for w in found)} of {len(found)}"
+        lines.append(f"| {label[:7]} | {len(single)} | " + " | ".join(cells + [bad(of("1-2-3", "1-2-1")), bad(of("burst"))]) + " |")
+    lines += ["", "<details><summary>Per kind of app</summary>", ""]
+    for way in ("cli", "key"):  # Only in the JSON
+        for sort in ("arrive", "leave"):
+            for kind, label in system_runs:
+                found = [w for w in system_runs[(kind, label)]["switches"] if w["sort"] == sort and w["way"] == way]
+                if found:
+                    out["systems"].setdefault(system, {}).setdefault(f"{sort} {way}", {}).setdefault(kind, {})[label] = summary(found)
     rows("Arriving at the app under test", "Medians over all arrivals, by command and by key together. Times count from the key press or the start of the command.", arrival, ["arrive"])
     rows("Leaving it", "Back to a fast app (for `twospaces`: to another window of the same app).", arrival, ["leave", "back"])
     rows("Quick succession, by key", "1-2-3 and 1-2-1 with 30 to 250 ms in between, judged after everything is still.", wrong, ["1-2-3", "1-2-1"])
     rows("Five in a hurry, by key", "4, 3, 2, 1, 9 with 40 ms in between, a different app on each. The last one asked for must win.", wrong, ["burst"])
+    waits = sorted({w["assist"] for run in system_runs.values() for w in run["switches"] if w.get("assist")})
+    if waits:
+        lines += ["### Slides by how soon the second program switches the flag on", "", "Arrivals that slid, of all, by the ms between the activation and the second program's request.", "",
+                  "| app | build | " + " | ".join(f"{w} ms" for w in waits) + " |", "|---|---|" + "---|" * len(waits)]
+        for (kind, label), run in sorted(system_runs.items(), key=lambda i: (kinds.index(i[0][0]), order.index(i[0][1]))):
+            cells = [[w["slides"] > 0 for w in run["switches"] if w["sort"] == "arrive" and w.get("assist") == wait] for wait in waits]
+            if any(cells):
+                lines.append(f"| {kind} | {label[:7]} | " + " | ".join(f"{sum(c)} of {len(c)}" for c in cells) + " |")
+        lines.append("")
     lines += ["### How the test apps really answer", "", "Without a window manager. Median ms per request, then steps of one move with AXEnhancedUserInterface off and on.", "",
               "| app | read flag | set flag | read frame | set position | set size | steps, off | steps, on (ms) |", "|---|---|---|---|---|---|---|---|"]
     for kind in kinds:
-        if c := calibration[system].get(kind):
+        if c := calibration.get(system, {}).get(kind):
             lines.append("| " + " | ".join([kind] + [show(c.get(k)) for k in ("read flag", "set flag", "read frame", "set position", "set size", "steps without flag")]
                                            + [f"{show(c.get('steps with flag'))} ({show(c.get('slide ms with flag'))})"]) + " |")
     rate = [e for run in system_runs.values() for e in run["rate"]]
     lines += ["", f"Recorder: one look at the windows every {show(middle([e['median'] for e in rate]))} ms (median), 99 in 100 within {show(middle([e['p99'] for e in rate]))} ms, longest pause {show(max((e['max'] for e in rate), default=None))} ms. "
               f"Switches in which it was held up for more than 20 ms: {sum(w['blind'] > 20 for run in system_runs.values() for w in run['switches'])} of {sum(len(run['switches']) for run in system_runs.values())}. "
-              f"Pictures of the screen: {sum(any(e['ok'] for e in run['eyes']) for run in system_runs.values())} of {len(system_runs)} runs.", ""]
-    out["systems"].setdefault(system, {})["calibration"] = calibration[system]
+              f"Pictures of the screen: {sum(any(e['ok'] for e in run['eyes']) for run in system_runs.values())} of {len(system_runs)} runs.", "", "</details>", ""]
+    out["systems"].setdefault(system, {})["calibration"] = calibration.get(system, {})
 if notes:
     lines += ["## Problems", ""] + [f"- {n}" for n in notes]
 table.write_text("\n".join(lines) + "\n")
