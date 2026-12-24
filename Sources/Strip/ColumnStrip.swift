@@ -1,3 +1,4 @@
+import CoreGraphics
 import DefiCore
 import DefiModel
 
@@ -8,7 +9,8 @@ public struct StripColumn: Equatable, Sendable {
     public let windows: [UInt64]
     /// The window that gets focus when the column does.
     public let focusedWindow: UInt64
-    /// Share of the screen's width, gaps included.
+    /// The column's own share of the screen's width, gaps included. It shows wider when it is alone
+    /// (`ColumnStrip.fillsScreen`) or when a window in it does not get that narrow (`ColumnStrip.fit`).
     public let width: Double
     /// Whether the column is at full width and remembers the width to go back to.
     public let isExpanded: Bool
@@ -18,7 +20,8 @@ public struct StripColumn: Equatable, Sendable {
 ///
 /// It is the truth about a scrolling workspace: the engine tells it what happened, then asks where each window
 /// goes (`placements(on:)`). After every change the focused column is completely in view, so there is no separate
-/// step to settle it. Widths are shares of the screen, so none of this depends on the size of a display.
+/// step to settle it. Widths are shares of the screen, so none of this depends on the size of a display. Only the
+/// smallest sizes of windows do, and the strip learns those with the display they apply to (`fit`).
 ///
 /// Windows are known by the engine's window ids. The maths is Defi's (DefiCore); this file holds our rules.
 public struct ColumnStrip: Equatable, Sendable {
@@ -32,6 +35,10 @@ public struct ColumnStrip: Equatable, Sendable {
 
     /// Defi's value. Only its columns, focused column, scroll offset and scroll focus are used.
     var workspace = ColumnStrip.emptyWorkspace
+    /// The smallest sizes in effect, nil while none is known.
+    var limits: StripLimits?
+    /// The only column shows at its own width because the user asked for one while it was alone.
+    var ownWidthAlone = false
 
     static let emptyWorkspace = Workspace(id: WorkspaceID(rawValue: ""))
     /// No column size depends on a gap here: gaps only matter for frames.
@@ -75,6 +82,8 @@ public struct ColumnStrip: Equatable, Sendable {
         }
         workspace.scrollOffset = old?.workspace.scrollOffset ?? 0
         workspace.scrollFocus = old?.workspace.scrollFocus
+        limits = old?.limits
+        ownWidthAlone = old?.ownWidthAlone == true && workspace.columns.first.map { oldIndex[$0.windows[0]] != nil } == true
         if !select(focused) { select(old?.focusedWindow) }
         settle()
     }
@@ -98,8 +107,12 @@ public struct ColumnStrip: Equatable, Sendable {
     /// The index of the focused column, nil without windows.
     public var focusedColumn: Int? { isEmpty ? nil : workspace.focusedColumn }
 
-    /// Where the view starts, in screen widths from the left end of the first column. Below zero when the
-    /// columns sit in the middle of the screen.
+    /// Whether there is one column and it fills the screen instead of leaving most of it empty. Its own width
+    /// comes back with a second column, or when the user asks for a width.
+    public var fillsScreen: Bool { workspace.columns.count == 1 && !ownWidthAlone }
+
+    /// Where the view starts, in screen widths from the left end of the first column. Below zero when a centred
+    /// column has room to its left.
     public var offset: Double { workspace.scrollOffset }
 
     public func contains(_ window: UInt64) -> Bool { location(of: window) != nil }
@@ -163,6 +176,12 @@ public struct ColumnStrip: Equatable, Sendable {
             }
         }
         settle() // The view must not refer to a window that just left: its old id may be somebody's new one.
+        if var known = limits {
+            known.minimumSizes = Dictionary(
+                uniqueKeysWithValues: known.minimumSizes.compactMap { old, size in ids[old].map { ($0, size) } },
+            )
+            limits = known
+        }
         for index in workspace.columns.indices {
             workspace.columns[index].windows = workspace.columns[index].windows.compactMap { ids[$0] }
             if let heights = workspace.columns[index].windowHeights {
@@ -173,6 +192,27 @@ public struct ColumnStrip: Equatable, Sendable {
         }
         if let id = workspace.scrollFocus.flatMap({ ids[$0.windowID] }) { workspace.scrollFocus?.windowID = id }
         settle()
+    }
+
+    /// Tells the strip which windows do not get smaller than some size, in points, and on which screen.
+    /// A window that is not named has no limit. Call it in every pass, after `sync`.
+    ///
+    /// A column shows at least as wide as its widest limit and keeps its own width for when the limit is gone.
+    /// The others keep theirs and make room, and the focused column stays where it is as long as it is in view.
+    /// A stack that is too low for its windows is split into columns. A limit larger than the screen counts as the
+    /// whole screen.
+    @discardableResult
+    public mutating func fit(on screen: StripScreen, minimumSizes: [UInt64: CGSize]) -> Bool {
+        let old = self
+        return change { strip in
+            let before = strip.leftEdgeOfFocus
+            strip.limits = StripLimits(screen, minimumSizes: minimumSizes, windows: strip.order)
+            if let limits = strip.limits {
+                separateInfeasibleStacks(in: &strip.workspace, viewport: limits.viewport, windowsByID: limits.windows,
+                                         settings: limits.settings)
+            }
+            strip.moveView(by: strip.leftEdgeOfFocus - before, from: old)
+        }
     }
 
     // MARK: Focus
@@ -231,10 +271,17 @@ public struct ColumnStrip: Equatable, Sendable {
     }
 
     /// Puts the focused window at the bottom of the neighbouring column, which keeps its width.
+    /// False when the windows are known to be too tall for one column.
     @discardableResult
     public mutating func join(_ direction: StripDirection) -> Bool {
         guard direction.isHorizontal else { return false }
-        return change { try joinFocusedWindow(direction.defi, in: &$0.workspace, settings: Self.rules) }
+        let limits = limits
+        return change {
+            try joinFocusedWindow(direction.defi, in: &$0.workspace, settings: Self.rules) { windows in
+                guard let limits else { return .fits }
+                return stackFit(windows, windowsByID: limits.windows, viewport: limits.viewport, settings: limits.settings)
+            }
+        }
     }
 
     /// Takes the focused window out of its stack into a column of its own beside it, as wide as the stack.
@@ -247,25 +294,26 @@ public struct ColumnStrip: Equatable, Sendable {
     /// Gives every window its own column, as wide as the stack it was in. The focused window stays where it is.
     @discardableResult
     public mutating func flatten() -> Bool {
-        change { strip in
+        let old = self
+        return change { strip in
             let focused = strip.focusedWindow
             let before = strip.leftEdgeOfFocus
             strip.workspace.columns = strip.workspace.columns.flatMap { column in
                 column.windows.map { Column(window: $0, width: column.width, preMaximizedWidth: column.preMaximizedWidth) }
             }
             strip.select(focused)
-            let shift = strip.leftEdgeOfFocus - before
-            strip.workspace.scrollOffset += shift
-            strip.workspace.scrollFocus?.heldOffset? += shift
+            strip.moveView(by: strip.leftEdgeOfFocus - before, from: old)
         }
     }
 
     // MARK: Sizes and view
 
-    /// The next of `widths`, and the narrowest after full width.
+    /// The next of `widths`, and the narrowest after full width. Widths that would look the same are left out.
     @discardableResult
     public mutating func useNextWidth() -> Bool {
-        changeFocusedColumn { cycleWidth(of: &$0, direction: .next, presets: Self.widths, viewportWidth: 1000) }
+        changeWidth { column, minimum in
+            cycleWidth(of: &column, direction: .next, presets: Self.widths, minimumFraction: minimum, viewportWidth: 1000)
+        }
     }
 
     /// Makes the focused column wider or narrower by a share of the screen (`StripScreen.share(ofPoints:)`).
@@ -273,8 +321,9 @@ public struct ColumnStrip: Equatable, Sendable {
     @discardableResult
     public mutating func resize(by share: Double) -> Bool {
         guard share.isFinite else { return false }
-        return changeFocusedColumn {
-            setWidth(of: &$0, .adjust(.fraction(share)), stripWidth: 1, gaps: 0, minimumFraction: Self.minimumWidth)
+        return changeWidth { column, minimum in
+            setWidth(of: &column, .adjust(.fraction(share)), stripWidth: 1, gaps: 0,
+                     minimumFraction: max(minimum, Self.minimumWidth))
         }
     }
 
@@ -282,24 +331,37 @@ public struct ColumnStrip: Equatable, Sendable {
     /// The others in the stack share what is left as they did before.
     @discardableResult
     public mutating func resizeHeight(by share: Double) -> Bool {
-        guard share.isFinite else { return false }
-        return changeFocusedColumn { column in
+        guard share.isFinite, !isEmpty else { return false }
+        return change { strip in
+            var column = strip.workspace.columns[strip.workspace.focusedColumn]
             guard column.windows.count > 1 else { return }
-            let current = stackWindowShares(column.windows, proportions: column.windowHeights, windowsByID: [:],
-                                            viewport: nil, settings: Self.rules)
+            let current = strip.shownHeights(column)
             let shares = stackShares(current, setting: column.focusedWindow, to: current[column.focusedWindow] + share)
             column.windowHeights = Dictionary(uniqueKeysWithValues: zip(column.windows, shares))
+            // A window that is already as small as it gets keeps its share, so the way back is not longer.
+            if zip(current, strip.shownHeights(column)).contains(where: { abs($0 - $1) > 1e-9 }) {
+                strip.workspace.columns[strip.workspace.focusedColumn] = column
+            }
         }
     }
 
     /// Full width, and back to the width before. A column that was never narrower goes to a new column's width.
+    /// For a column alone on the screen this goes between filling it and its own width.
     @discardableResult
     public mutating func toggleFullWidth(portrait: Bool) -> Bool {
-        changeFocusedColumn { column in
-            let width = Self.newColumnWidth(portrait: portrait)
-            if column.share == 1, column.preMaximizedWidth == nil, width == 1 { return }
-            maximizeColumn(&column, defaultWidth: width)
+        if workspace.columns.count == 1 {
+            return change { strip in
+                let before = strip, column = strip.workspace.columns[0]
+                strip.ownWidthAlone.toggle()
+                if strip.ownWidthAlone, column.share == 1 {
+                    strip.workspace.columns[0].width = column.preMaximizedWidth ?? .fraction(Self.newColumnWidth(portrait: portrait))
+                    strip.workspace.columns[0].preMaximizedWidth = nil
+                }
+                // Neither width may be there to choose: a portrait screen, or a window that does not get narrower.
+                if strip.ownWidthAlone, strip.shownWidth(0) == 1 { strip = before }
+            }
         }
+        return changeWidth { column, _ in maximizeColumn(&column, defaultWidth: Self.newColumnWidth(portrait: portrait)) }
     }
 
     /// Puts the focused column in the middle of the screen. It stays there while it is focused, and the view
@@ -324,9 +386,23 @@ extension ColumnStrip {
         return true
     }
 
-    private mutating func changeFocusedColumn(_ edit: (inout Column) -> Void) -> Bool {
+    /// Edits the width of the focused column, given the narrowest it can show. An edit nobody could see is dropped.
+    private mutating func changeWidth(_ edit: (inout Column, _ minimum: Double) -> Void) -> Bool {
         guard !isEmpty else { return false }
-        return change { edit(&$0.workspace.columns[$0.workspace.focusedColumn]) }
+        return change { strip in
+            let index = strip.workspace.focusedColumn
+            let shown = strip.shownWidth(index)
+            var column = strip.workspace.columns[index]
+            if strip.fillsScreen { // The user sees a full column, so that is what the command starts from
+                column.width = .fraction(1)
+                column.preMaximizedWidth = nil
+            }
+            let minimum = strip.minimumShare(column)
+            edit(&column, minimum)
+            guard abs(max(column.share, minimum) - shown) > 1e-9 else { return }
+            strip.workspace.columns[index] = column
+            strip.ownWidthAlone = strip.workspace.columns.count == 1
+        }
     }
 
     private func location(of window: UInt64) -> (column: Int, row: Int)? {
@@ -346,13 +422,45 @@ extension ColumnStrip {
         return true
     }
 
-    /// Removes a window. When its column goes and was left of the focused one, what is on screen stays put.
+    /// Removes a window. What is on screen stays put when something left of the focused column goes.
     private mutating func drop(_ window: UInt64) {
+        guard let column = location(of: window)?.column else { return }
+        let old = self, before = leftEdgeOfFocus
         removeWindow(WindowID(rawValue: window), from: &workspace, settings: Self.rules)
+        // Defi moves the view by the column's own width, which need not be the one it showed.
+        moveView(by: column < old.workspace.focusedColumn ? leftEdgeOfFocus - before : 0, from: old)
+        if isEmpty { ownWidthAlone = false }
+    }
+
+    /// Puts the view where it was in `old`, moved by a share of the screen.
+    private mutating func moveView(by shift: Double, from old: ColumnStrip) {
+        workspace.scrollOffset = old.workspace.scrollOffset + shift
+        workspace.scrollFocus?.heldOffset = old.workspace.scrollFocus?.heldOffset.map { $0 + shift }
     }
 
     private var leftEdgeOfFocus: Double {
-        workspace.columns.prefix(workspace.focusedColumn).reduce(0) { $0 + $1.share }
+        (0 ..< workspace.focusedColumn).reduce(0) { $0 + shownWidth($1) }
+    }
+
+    /// The narrowest a column can show, 0 without a limit.
+    private func minimumShare(_ column: Column) -> Double {
+        limits.map { limits in column.windows.map(limits.minimumShare).max() ?? 0 } ?? 0
+    }
+
+    private func shownWidth(_ index: Int) -> Double {
+        fillsScreen ? 1 : max(workspace.columns[index].share, minimumShare(workspace.columns[index]))
+    }
+
+    private func shownHeights(_ column: Column) -> [Double] {
+        stackWindowShares(column.windows, proportions: column.windowHeights, windowsByID: limits?.windows ?? [:],
+                          viewport: limits?.viewport, settings: limits?.settings ?? Self.rules)
+    }
+
+    /// Defi's value with the widths that show, for everything that is about places on the screen.
+    var shownWorkspace: Workspace {
+        var shown = workspace
+        for index in shown.columns.indices { shown.columns[index].width = .fraction(shownWidth(index)) }
+        return shown
     }
 
     /// Moves the view as little as needed to show the focused column, and leaves only what a strip needs, so that
@@ -364,11 +472,13 @@ extension ColumnStrip {
                 workspace.columns[index].windowHeights = nil
             }
         }
+        if let known = limits { limits = known.only(workspace.columns.flatMap(\.windows)) }
+        if workspace.columns.count != 1 { ownWidthAlone = false }
         // A single column is always in the middle, wherever the view was held before.
         if workspace.columns.count < 2 { workspace.scrollFocus = nil }
         if workspace.columns.isEmpty { workspace.scrollOffset = 0 }
         workspace.targetScrollOffset = workspace.scrollOffset
-        let target = focusedColumnScrollTarget(workspace: workspace, settings: Self.rules)
+        let target = focusedColumnScrollTarget(workspace: shownWorkspace, settings: Self.rules)
         // Sums of thirds leave crumbs that would make the view creep from one settling to the next.
         let offset = (target.offset * 1e9).rounded() / 1e9
         workspace.scrollOffset = offset

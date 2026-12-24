@@ -51,6 +51,9 @@ final class BenchLog {
         // The app gets to it
         /// It took the position. A slide that this starts ends with `landed`.
         static func moved(_ window: String) -> Mark { .init(what: "moved", who: window) }
+        /// It took a size: a step of its own, before or after `moved`. In between the window has the new size at the old
+        /// place, or the other way round.
+        static func sized(_ window: String) -> Mark { .init(what: "sized", who: window) }
         static func slides(_ window: String) -> Mark { .init(what: "slides", who: window) }
         static func landed(_ window: String) -> Mark { .init(what: "landed", who: window) }
         /// It took another size than the one it was asked for.
@@ -82,6 +85,9 @@ final class BenchLog {
         static func runs(_ command: String) -> Mark { .init(what: "runs", who: command) }
     }
 
+    /// WM_BENCH_LIVE=1 prints everything at once and with the session behind it, for a run that ends in a crash.
+    static let isLive = ProcessInfo.processInfo.environment["WM_BENCH_LIVE"] == "1"
+
     fileprivate let clock: BenchClock
     private(set) var events: [Event] = []
 
@@ -90,6 +96,7 @@ final class BenchLog {
     func add(_ mark: Mark, _ detail: String = "") {
         clock.activity += 1
         events.append(Event(mark: mark, at: clock.now, detail: detail))
+        if Self.isLive { FileHandle.standardError.write(Data("\(events.last!)\(BenchSession.current.map { "   [\($0)]" } ?? "")\n".utf8)) }
     }
 
     func clear() { events = [] }
@@ -118,16 +125,17 @@ final class BenchClock {
     private(set) var now = 0
     /// Goes up with everything that happens, so the bench can tell when nothing more does.
     fileprivate(set) var activity = 0
-    private var timers: [(at: Int, order: Int, action: @MainActor () -> Void)] = []
+    private var timers: [(at: Int, order: Int, isLimit: Bool, action: @MainActor () -> Void)] = []
     private var order = 0
 
-    func after(_ milliseconds: Int, _ action: @escaping @MainActor () -> Void) {
+    /// `isLimit`: the end of someone's patience. `settle` doesn't wait for it when everything else is done.
+    func after(_ milliseconds: Int, isLimit: Bool = false, _ action: @escaping @MainActor () -> Void) {
         order += 1
         activity += 1
-        timers.append((now + max(0, milliseconds), order, action))
+        timers.append((now + max(0, milliseconds), order, isLimit, action))
     }
 
-    fileprivate var next: Int? { timers.map(\.at).min() }
+    fileprivate var next: Int? { timers.filter { !$0.isLimit }.map(\.at).min() }
 
     /// Moves on to the next thing that is due, but not past `limit`. False when there is none.
     fileprivate func fireNext(until limit: Int = .max) -> Bool {
@@ -154,7 +162,7 @@ final class BenchClock {
                     await withCheckedContinuation { continuation in
                         sleeper.continuation = continuation
                         if Task.isCancelled { sleeper.wake(); return }
-                        after(time - now) { sleeper.wake() }
+                        after(time - now, isLimit: true) { sleeper.wake() }
                         sleeper.timer = order
                     }
                 } onCancel: {
@@ -235,6 +243,10 @@ final class BenchApp: AbstractApp {
     @MainActor var answers: Answers = .after(0) { didSet { handleNext() } }
     /// This many requests from now on fail: frames are not taken and reads return nothing.
     @MainActor var failures = 0
+    /// How long each single call of a frame write takes: reading, the size, the position. The window list shows what is
+    /// in between, for example a window at its new place with its old size.
+    @MainActor var callTakes = 0
+    /// As `MacApp.frameWriter`.
     /// `AXEnhancedUserInterface`. While it is on, a window that is asked to move 5 points or more slides there.
     @MainActor var animates = false
     /// Another program, such as a screen reader, switches `animates` on when the app comes to the front.
@@ -409,7 +421,12 @@ final class BenchWindow: Window, CustomStringConvertible, @unchecked Sendable {
     @MainActor private func send(_ topLeft: Point?, _ size: CGSize?) {
         guard !inNativeSpace, !bench.hasQuit else { return }
         asked = (topLeft ?? asked.topLeft, size ?? asked.size)
-        let moved = topLeft == nil ? nil : bench.engine.willMove?(self)
+        let moved = topLeft == nil ? nil : bench.engine.willMove(self)
+        let request = size.map { size in // As `MacWindow.setAxFrame`
+            let tiling = parent as? TilingContainer
+            return SizeRequest(window: windowId, topLeft: topLeft, size: size, display: nodeMonitorInfo?.rect.cgRect,
+                               layout: tiling.map { "\($0.layout) \($0.orientation) \($0.children.count)" })
+        }
         if bench.engine.joinsSameFrame, let frameJob, !frameJob.isDone, !frameJob.job.isCancelled, frameJob.topLeft == topLeft, frameJob.size == size { return }
         frameJob?.job.cancel()
         let frame = Rect(topLeftX: topLeft?.x ?? place.end.minX, topLeftY: topLeft?.y ?? place.end.minY,
@@ -419,14 +436,15 @@ final class BenchWindow: Window, CustomStringConvertible, @unchecked Sendable {
         frameJob = (job, topLeft, size, false)
         benchApp.send(job) { [self] job in
             if self.frameJob?.job === job { self.frameJob?.isDone = true }
-            if isClosed { return }
+            if isClosed { moved?(); return }
             if job.isCancelled { bench.log.add(.dropped(label)); return }
             if benchApp.takesFailure() {
                 bench.log.add(.failed(label))
                 moved?() // `MacWindow` says so too when the app doesn't answer
                 return
             }
-            try? bench.engine.write(BenchAx(window: self), topLeft, size, job, { moved?() })
+            let ax = BenchAx(window: self)
+            try? bench.engine.write(ax, topLeft, size, job, request) { ax.whenDone { moved?() } }
         }
     }
 
@@ -438,7 +456,7 @@ final class BenchWindow: Window, CustomStringConvertible, @unchecked Sendable {
         benchApp.send(RunLoopJob(.nonCancellable)) { [self] job in
             if benchApp.takesFailure() { bench.log.add(.failed(label)); return }
             isRestored = true
-            try? bench.engine.write(BenchAx(window: self), topLeft, frame.size, job, {})
+            try? bench.engine.write(BenchAx(window: self), topLeft, frame.size, job, nil) {}
         }
     }
 
@@ -459,7 +477,9 @@ final class BenchWindow: Window, CustomStringConvertible, @unchecked Sendable {
     @MainActor override func hasEnded() async -> Bool { (try? await benchApp.ask(.cancellable) { self.isClosed }) ?? false }
 }
 
-/// The single Accessibility calls of one frame write.
+/// The single Accessibility calls of one frame write, as the engine's `FrameWriter` makes them. The size and the
+/// position are two steps, as in every real app. The writer itself runs at one moment of the bench's clock, so with
+/// `callTakes` a newer request can't stop it in the middle; `beforeCall` can.
 @MainActor
 final class BenchAx: @MainActor FrameTarget {
     /// How long AppKit slides a window.
@@ -467,6 +487,7 @@ final class BenchAx: @MainActor FrameTarget {
 
     let window: BenchWindow
     private var calls = 0
+    private var takes = 0
     private var bench: PassBench { window.bench }
 
     fileprivate init(window: BenchWindow) { self.window = window }
@@ -474,7 +495,15 @@ final class BenchAx: @MainActor FrameTarget {
     private func handle(_ call: String) {
         window.benchApp.beforeCall?(call, calls)
         calls += 1
+        takes += window.benchApp.callTakes
     }
+
+    /// Now, or once the calls so far have taken their time.
+    fileprivate func whenDone(_ action: @escaping @MainActor () -> Void) {
+        if takes == 0 { action() } else { bench.clock.after(takes, action) }
+    }
+
+    private func log(_ mark: BenchLog.Mark, _ detail: String = "") { whenDone { [bench] in bench.log.add(mark, detail) } }
 
     func readAnimates() -> Bool? { handle("animates?"); return window.benchApp.animates }
     func setAnimates(_ value: Bool) -> Bool { handle(value ? "on" : "off"); window.benchApp.animates = value; return true }
@@ -484,30 +513,31 @@ final class BenchAx: @MainActor FrameTarget {
         handle("size")
         let old = window.place.end
         let took = window.refusesSizes ? old.size : CGSize(width: max(size.width, window.smallest.width), height: max(size.height, window.smallest.height))
-        if abs(took.width - size.width) > 0.5 || abs(took.height - size.height) > 0.5 { bench.log.add(.refused(window.label), "took \(benchText(nil, took))") }
+        if abs(took.width - size.width) > 0.5 || abs(took.height - size.height) > 0.5 { log(.refused(window.label), "took \(benchText(nil, took))") }
         guard took != old.size else { return true }
-        _ = window.place.move(to: Rect(topLeftX: old.minX, topLeftY: old.minY, width: took.width, height: took.height), at: bench.clock.now, slide: 0)
-        bench.noteMove(window)
+        _ = window.place.move(to: Rect(topLeftX: old.minX, topLeftY: old.minY, width: took.width, height: took.height), at: bench.clock.now + takes, slide: 0)
+        log(.sized(window.label), benchText(nil, took))
+        whenDone { [bench, window] in bench.noteMove(window) }
         return true
     }
 
     func setTopLeft(_ topLeft: Point) {
         handle("position")
-        if window.refusesPositions { bench.log.add(.moved(window.label), "not really"); return }
+        if window.refusesPositions { log(.moved(window.label), "not really"); return }
         let old = window.place.end
         let distance = max(abs(old.minX - topLeft.x), abs(old.minY - topLeft.y))
         let isSlide = window.benchApp.animates && distance >= 5
         if distance > 0 {
             let end = window.place.move(to: Rect(topLeftX: topLeft.x, topLeftY: topLeft.y, width: old.width, height: old.height),
-                                        at: bench.clock.now, slide: isSlide ? Self.slide : 0)
+                                        at: bench.clock.now + takes, slide: isSlide ? Self.slide : 0)
             if isSlide {
-                bench.log.add(.slides(window.label))
+                log(.slides(window.label))
                 bench.clock.after(end - bench.clock.now) { [bench, window] in bench.log.add(.landed(window.label)); bench.noteMove(window) }
             } else {
-                bench.noteMove(window)
+                whenDone { [bench, window] in bench.noteMove(window) }
             }
         }
-        bench.log.add(.moved(window.label))
+        log(.moved(window.label))
     }
 }
 
@@ -515,14 +545,12 @@ final class BenchAx: @MainActor FrameTarget {
 /// today's code. A package that changes one of them on its branch changes it here, or sets it in its test.
 @MainActor
 struct BenchEngine {
-    /// `MacApp.setAxFrame`: the app's own `FrameWriter`. The last argument is called once the position is taken.
-    var write: @MainActor (BenchAx, Point?, CGSize?, RunLoopJob, @escaping () -> Void) throws -> Void = { ax, topLeft, size, job, moved in
-        let window = ax.window
-        let request = size.map { SizeRequest(window: window.windowId, topLeft: topLeft, size: $0) }
-        try window.benchApp.frameWriter.write(to: ax, topLeft, size, job, request: request, moved: moved)
+    /// `MacApp.setAxFrame`, on the app's thread. The last argument is called once the position is taken.
+    var write: @MainActor (BenchAx, Point?, CGSize?, RunLoopJob, SizeRequest?, @escaping () -> Void) throws -> Void = { ax, topLeft, size, job, request, moved in
+        try ax.window.benchApp.frameWriter.write(to: ax, topLeft, size, job, request: request, moved: moved)
     }
     /// Told before a frame with a position is sent. What it returns is called once the app has taken it.
-    var willMove: (@MainActor (BenchWindow) -> (@Sendable () -> Void)?)? = { CornerArrivals.shared.willMove($0) }
+    var willMove: (@MainActor (BenchWindow) -> (@Sendable () -> Void)?) = { CornerArrivals.shared.willMove($0) }
     /// Asking again for a frame that is still on its way sends nothing (`FrameJob`).
     var joinsSameFrame = true
 }
@@ -621,7 +649,8 @@ private final class BenchFront: AbstractApp {
     }
 
     @MainActor private func report(_ window: BenchWindow?) -> Window? {
-        if let window, !window.isBound, !window.isClosed { bench.register(window) } // As `MacApp.getFocusedWindow`
+        guard let window, !window.isClosed else { return nil }
+        if !window.isBound { bench.register(window) } // As `MacApp.getFocusedWindow`
         return window
     }
 }
@@ -708,11 +737,15 @@ final class BenchPictures {
 /// One run of `runLightSession`.
 @MainActor
 final class BenchSession {
+    /// The session that the running code belongs to, for `BenchLog.isLive`.
+    @TaskLocal static var current: String?
+    private static var count = 0
     let what: String
+    fileprivate let name: String
     fileprivate(set) var isDone = false
     fileprivate(set) var error: (any Error)?
     fileprivate var task: Task<Void, Never>?
-    fileprivate init(_ what: String) { self.what = what }
+    fileprivate init(_ what: String) { self.what = what; Self.count += 1; name = "\(Self.count % 1000) \(what)" }
     func cancel() { task?.cancel() }
 }
 
@@ -876,7 +909,9 @@ final class PassBench {
             if Task.isCancelled || hasQuit || (previous != nil || event.isRefresh) && !TrayMenuModel.shared.isEnabled { return }
             log.add(.session(what))
             do {
-                let isFollowed = try await runLightSession(event, .forceRun, picksWorkspace: picksWorkspace, picksFocus: picksFocus, body: body)
+                let isFollowed = try await BenchSession.$current.withValue(session.name) {
+                    try await runLightSession(event, .forceRun, picksWorkspace: picksWorkspace, picksFocus: picksFocus, body: body)
+                }
                 if !hasQuit { log.add(.ended(what)) } // After quitting they end in any order
                 if isFollowed { refresh("after \(what)") }
             } catch {
@@ -1157,6 +1192,7 @@ final class PassBench {
         nativeTabsServerForTests = nil
         EngineTime.current = .real
         FocusOwner.shared.reset()
+        CornerArrivals.shared.forgetAll()
         NativeTabs.shared.reset()
         // Whole trees: unbinding a window looks up the names in its call stack, which takes milliseconds
         for node in Workspace.all.flatMap(\.children) { node.unbindFromParent() }
