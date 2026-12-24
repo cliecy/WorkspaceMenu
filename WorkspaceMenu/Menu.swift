@@ -450,6 +450,8 @@ final class MenuController: NSObject, NSApplicationDelegate {
         model.config.running = { [weak self] in self?.spaces.map(\.name) ?? [] }
         model.config.reloaded = { [weak self] in self?.refresh() }
         #if INTEGRATED
+        model.switchStyleChanged = EmbeddedWindowEngine.setSwitchStyle
+        EmbeddedWindowEngine.setSwitchStyle(model.switchStyle)
         EngineMessages.report = { [weak self] in
             self?.model.config.load()
             self?.feedback.post(L.configReloadFailed, kind: .error, details: .showWindow(.health, select: "config"))
@@ -1359,6 +1361,12 @@ final class MenuController: NSObject, NSApplicationDelegate {
             model.pictures.allow {
                 openURL(GuidedPermission.screenRecording.pane)
                 PermissionGuide.shared.show(.screenRecording, wanted: { [weak self] in self?.model.pictures.enabled ?? false },
+                                            restart: { [weak self] in self?.model.perform(.relaunch) })
+            }
+        case .allowSliding:
+            model.pictures.askAccess {
+                openURL(GuidedPermission.screenRecording.pane)
+                PermissionGuide.shared.show(.screenRecording, wanted: { [weak self] in self?.model.switchStyle == .slide },
                                             restart: { [weak self] in self?.model.perform(.relaunch) })
             }
         case .openDisplaysSettings:

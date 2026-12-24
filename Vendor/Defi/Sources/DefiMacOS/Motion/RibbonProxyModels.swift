@@ -316,6 +316,8 @@ final package class RibbonProxyStore: @unchecked Sendable {
   /// Captures load the WindowServer, which also composites the motion: none run while
   /// any display moves.
   package var isMoving: Bool { locked { movingLocked } }
+  /// WorkspaceMenu: each display has an end of its own.
+  func isMoving(_ display: CGDirectDisplayID) -> Bool { locked { movingDisplays.contains(display) } }
   private var movingLocked: Bool { !movingDisplays.isEmpty || !zoomingOverviews.isEmpty || !movingOverviews.isEmpty }
   private var stillWaiters: [@Sendable () -> Void] = []
   /// Returns once nothing moves, woken by the change itself rather than a poll.

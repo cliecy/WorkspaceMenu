@@ -24,6 +24,7 @@ func testSettingsPages() {
     testUnwrappingBinding()
     testDisplayHelpers()
     testPageLabels(english: english)
+    testSwitchStyle()
 }
 
 @MainActor
@@ -316,4 +317,37 @@ private func testPageLabels(english: Bool) {
     guard english else { return }
     checkPages(AdvancedPage.backupCount(12) == "12 backups next to your config", "Backup count")
     checkPages(AdvancedPage.backupCount(1) == "1 backup next to your config", "One backup")
+}
+
+/// Switching workspaces: slide, soft or off.
+@MainActor
+private func testSwitchStyle() {
+    checkPages(SwitchStyle.shown(nil, allowed: true) == .slide && SwitchStyle.shown(nil, allowed: false) == .soft,
+               "Until the user chooses, windows slide only where macOS already allows it")
+    for style in SwitchStyle.allCases {
+        checkPages(SwitchStyle.shown(style, allowed: false) == style, "A choice stays the choice")
+        let line = SwitchStyle.caption(style, allowed: false, reduceMotion: true)
+        checkPages((line != nil) == (style == .slide), "Only Slide needs a line")
+        checkPages(SwitchStyle.caption(style, allowed: true, reduceMotion: false) == nil, "No line where the choice does what it says")
+    }
+    checkPages(SwitchStyle.caption(.slide, allowed: true, reduceMotion: true) != SwitchStyle.caption(.slide, allowed: false, reduceMotion: true),
+               "The missing permission goes before Reduce Motion")
+
+    let suite = "WorkspaceMenuTests.switchStyle", defaults = UserDefaults(suiteName: suite)!
+    defaults.removePersistentDomain(forName: suite)
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let feedback = FeedbackCenter()
+    let model = AppModel(config: ConfigService(), health: HealthModel(), feedback: feedback, defaults: defaults)
+    var told: [SwitchStyle?] = [], asked = 0
+    model.switchStyleChanged = { told.append($0) }
+    model.perform = { if case .allowSliding = $0 { asked += 1 } }
+    checkPages(model.switchStyle == nil, "Nothing is stored before the user chooses")
+    model.setSwitchStyle(.slide)
+    model.setSwitchStyle(.slide)
+    model.setSwitchStyle(.off)
+    checkPages(told == [.slide, .off] && model.switchStyle == .off && SwitchStyle.load(defaults) == .off, "The engine hears each change once")
+    checkPages(asked == 0, "Choosing Slide asks for nothing")
+    checkPages(PanelState.leavesPanel(.allowSliding), "Like the button for window pictures")
+    defaults.set("something newer", forKey: SwitchStyle.key)
+    checkPages(model.switchStyle == nil, "An unknown value counts as no choice")
 }

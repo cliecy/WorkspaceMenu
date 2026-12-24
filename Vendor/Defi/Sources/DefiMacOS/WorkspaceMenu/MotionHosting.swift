@@ -15,6 +15,10 @@ import CoreGraphics
     /// For what only the engine knows: a pause, the start of a drag. The host itself watches displays, lock, sleep and quit.
     func cancel(_ reason: String, on display: CGDirectDisplayID?, fading: Bool)
 
+    /// The engine is done under this cover: every window is in place, or will not get there. The cover goes as soon
+    /// as its own pictures stand still, even if Defi goes on waiting for a window. A new `begin` takes this back.
+    func land(_ display: CGDirectDisplayID)
+
     /// Tells which windows exist, on every workspace, so that their pictures and icons are ready. Cheap; call it after each layout.
     func noteWindows(_ windows: [MotionWindow])
 
@@ -27,6 +31,10 @@ import CoreGraphics
 
     /// Displays that show a fullscreen Space: they answer plain.
     func setFullscreenDisplays(_ displays: Set<CGDirectDisplayID>)
+
+    /// Why every display answers plain at the moment, one of `MotionReason`. Nil: motion can run.
+    /// It is what the host last heard, so it is quick, and it never asks for a permission.
+    var standstill: String? { get }
 
     /// Pictures are travelling on some display.
     nonisolated var isMoving: Bool { get }
@@ -166,6 +174,7 @@ public enum MotionReason {
     public static let noPictures = "no pictures yet"
     public static let nothingMoves = "nothing moves"
     public static let late = "late"
+    public static let landed = "landed without a window"
     public static let watchdog = "watchdog"
 }
 

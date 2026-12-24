@@ -1,0 +1,132 @@
+import CoreGraphics
+import DefiMacOS
+
+/// WorkspaceMenu: how a change of the workspace looks. Nil, as long as nobody has chosen, is the same as `slide`: the
+/// windows slide if macOS allows pictures of them, and otherwise it is `soft`.
+public enum WorkspaceMenuSwitchStyle: String, CaseIterable, Sendable {
+    /// Pictures of the windows slide. Needs the Screen Recording permission, which is never asked for here.
+    case slide
+    /// A short blur over the display while its windows change.
+    case soft
+    case off
+}
+
+@MainActor public func workspaceMenuSetSwitchStyle(_ style: WorkspaceMenuSwitchStyle?) { SwitchMotion.style = style }
+
+/// WorkspaceMenu: everything to be seen between two workspaces: the sliding pictures (`SwitchCover`) or the blur
+/// (`SwitchBlur`). `SwitchOwner` doesn't know the blur, which only lies on top of the plain order and holds nothing up.
+///
+/// For whoever runs the owner:
+/// - Set `Wish.slides` to `slides`.
+/// - Call `carryOut` once after every `SwitchOwner.step`, before its other actions. It does `cover`, `land` and
+///   `cancelCover`.
+/// - `tell` brings the answers. It is never called from inside `carryOut`.
+/// - Call `dragBegan` when the user takes hold of a window.
+/// - Leave out the windows in `overlayWindows` wherever windows are listed.
+@MainActor
+final class SwitchMotion {
+    static var style: WorkspaceMenuSwitchStyle? { didSet { current?.apply() } }
+    private static weak var current: SwitchMotion?
+
+    private let host: any MotionHosting
+    private let blurring: any SoftBlurring
+    private let cover: SwitchCover
+    private let blur: SwitchBlur
+
+    init(host: any MotionHosting = MotionHost.shared, blur: any SoftBlurring = SoftBlur.shared, world: @escaping () -> SwitchCover.World,
+         isDragging: @escaping () -> Bool, tell: @escaping (SwitchOwner.Event) -> Void) {
+        (self.host, blurring) = (host, blur)
+        cover = SwitchCover(host: host, world: world, isDragging: isDragging, tell: tell)
+        self.blur = SwitchBlur(blur, isDragging: isDragging)
+        Self.current = self
+        apply()
+    }
+
+    /// Pictures may cover a display that changes its workspace.
+    var slides: Bool { cover.canSlide }
+
+    var overlayWindows: Set<CGWindowID> { host.overlayWindows.union(blurring.overlayWindows) }
+
+    func carryOut(_ actions: [SwitchOwner.Action], from before: SwitchOwner.State, to after: SwitchOwner.State) {
+        cover.carryOut(actions, from: before, to: after)
+        if Self.style != .off { blur.follow(from: before, to: after) }
+    }
+
+    func dragBegan() {
+        cover.dragBegan()
+        blur.end()
+    }
+
+    private func apply() {
+        let slides = Self.style ?? .slide == .slide
+        if host.enabled != slides { host.enabled = slides }
+        if slides { cover.noteWindows() }
+        blur.end()
+        // Also for `slide`, which falls back on it
+        if Self.style == .off { blurring.dismantle() } else { blurring.prepare() }
+    }
+}
+
+/// WorkspaceMenu: when the blur comes and goes. It only watches the owner.
+@MainActor
+final class SwitchBlur {
+    private typealias DisplayId = SwitchOwner.DisplayId
+
+    private let blur: any SoftBlurring
+    private let isDragging: () -> Bool
+    private var pressed: [DisplayId: Int] = [:]
+
+    init(_ blur: any SoftBlurring, isDragging: @escaping () -> Bool) { (self.blur, self.isDragging) = (blur, isDragging) }
+
+    func follow(from before: SwitchOwner.State, to after: SwitchOwner.State) {
+        if after.isLocked || after.isPaused || after.hasQuit { return end() }
+        for stage in after.stages {
+            let display = stage.display.id
+            if comes(before.stages.first { $0.display.id == display }, stage), !isDone(display, after), !isDragging(), let press = blur.press(display) {
+                pressed[display] = press
+            }
+        }
+        for (display, press) in pressed where hasArrived(display, after) {
+            pressed[display] = nil
+            blur.lift(display, press)
+        }
+    }
+
+    func end() {
+        if pressed.isEmpty { return }
+        pressed = [:]
+        blur.liftAll()
+    }
+
+    /// The display changes its workspace, and no pictures cover that.
+    private func comes(_ old: SwitchOwner.Stage?, _ new: SwitchOwner.Stage) -> Bool {
+        guard new.cover == nil, !new.isOutOfSight, let old, let before = old.scene, let after = new.scene else { return false }
+        // Asked for pictures, and there are none
+        return before.workspace != after.workspace || old.cover?.phase == .asked || old.cover?.phase == .changing
+    }
+
+    /// Nothing will change there, for example from one empty workspace to another.
+    private func isDone(_ display: DisplayId, _ state: SwitchOwner.State) -> Bool {
+        state.windows.values.allSatisfy { $0.display != display || isShown($0) && isGone($0, state) }
+    }
+
+    /// The new windows are seen at their places. The old ones go right after that, while the blur fades. On an empty
+    /// workspace there is only their end to wait for.
+    private func hasArrived(_ display: DisplayId, _ state: SwitchOwner.State) -> Bool {
+        if state.stages.first(where: { $0.display.id == display })?.scene?.windows.isEmpty ?? true { return isDone(display, state) }
+        return state.windows.values.allSatisfy { $0.display != display || isShown($0) }
+    }
+
+    /// Without an ask it is there, or the owner has given up on it.
+    private func isShown(_ window: SwitchOwner.Window) -> Bool {
+        guard case .at = window.goal, let ask = window.ask else { return true }
+        return ask.goal == window.goal && ask.isSeen
+    }
+
+    private func isGone(_ window: SwitchOwner.Window, _ state: SwitchOwner.State) -> Bool {
+        guard window.goal == .hidden, let seen = window.seen else { return true }
+        // Nobody looks after it any more once the new windows are seen, so the app's word has to do
+        if let ask = window.ask, ask.goal == .hidden, ask.hasMoved { return true }
+        return state.stages.allSatisfy { !SwitchCover.shows(seen, on: $0.display.area) }
+    }
+}

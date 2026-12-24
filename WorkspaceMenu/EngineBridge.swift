@@ -32,6 +32,10 @@ final class EmbeddedWindowEngine: WindowEngine {
         }
     }
 
+    static func setSwitchStyle(_ style: SwitchStyle?) {
+        workspaceMenuSetSwitchStyle(style.flatMap { WorkspaceMenuSwitchStyle(rawValue: $0.rawValue) })
+    }
+
     func promoteFocusedWindow() -> Bool { workspaceMenuPromoteFocusedWindow() }
 
     func focusedWorkspace() -> String { workspaceMenuFocusedWorkspace() }

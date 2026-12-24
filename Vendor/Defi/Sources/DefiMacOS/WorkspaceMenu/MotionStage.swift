@@ -7,6 +7,7 @@ import Synchronization
 protocol MotionStage: AnyObject, Sendable {
     // From any thread.
     var isMoving: Bool { get }
+    func isMoving(_ display: CGDirectDisplayID) -> Bool
     /// The overlay itself is up, asked of its layer.
     func isCovering(_ display: CGDirectDisplayID) -> Bool
     /// Takes the overlay away without asking Defi, the main thread or anything else that may hang.
@@ -80,6 +81,7 @@ final class DefiStage: MotionStage {
     private static let logger = Logger(subsystem: "local.cliecy.WorkspaceMenu", category: "motion")
 
     var isMoving: Bool { RibbonProxyStore.shared.isMoving }
+    func isMoving(_ display: CGDirectDisplayID) -> Bool { RibbonProxyStore.shared.isMoving(display) }
 
     func isCovering(_ display: CGDirectDisplayID) -> Bool {
         roots.withLock { $0[display] }.map { Self.isUp($0.layer) } ?? false

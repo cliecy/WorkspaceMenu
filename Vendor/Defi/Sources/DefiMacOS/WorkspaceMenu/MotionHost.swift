@@ -224,6 +224,11 @@ final class MotionStart: Sendable {
         NavigationActor.enqueue { runner.cancel(reason, on: display, fading: fading) }
     }
 
+    public func land(_ display: CGDirectDisplayID) {
+        let runner = runner, clock = clock
+        NavigationActor.enqueue { runner.land(display, clock) }
+    }
+
     public nonisolated var isMoving: Bool { stage.isMoving }
     public nonisolated func isCovered(_ display: CGDirectDisplayID) -> Bool { stage.isCovering(display) }
 
@@ -262,8 +267,7 @@ final class MotionStart: Sendable {
 
     // MARK: - State
 
-    /// Why no display can be covered at the moment.
-    private var standstill: String? {
+    public var standstill: String? {
         if away.contains(.quitting) { return MotionReason.quitting }
         if !enabled { return MotionReason.off }
         if away.contains(.locked) || away.contains(.session) { return MotionReason.locked }
@@ -403,6 +407,8 @@ final class MotionRunner: Sendable {
     private let stage: any MotionStage
     private let watchdog: MotionWatchdog
     @NavigationActor private var runs: [CGDirectDisplayID: MotionPlanner.Run] = [:]
+    /// Counts the starts and the landings of each display, so that a newer one ends the wait of an older one.
+    @NavigationActor private var landings: [CGDirectDisplayID: Int] = [:]
     @NavigationActor private var managedBefore: Set<CGWindowID> = []
     @NavigationActor private var tracked: Set<CGWindowID> = []
     /// Closed windows that macOS still lists, because it is animating them out.
@@ -430,6 +436,7 @@ final class MotionRunner: Sendable {
         var answers: [CGDirectDisplayID: MotionAnswer] = [:]
         // In a fixed order, so that two displays always start the same way.
         for (display, plan) in plans.sorted(by: { $0.key < $1.key }) {
+            landings[display, default: 0] += 1
             answers[display] = begin(plan, on: display, in: scene, rows: rows, refused: refused(display))
         }
         return answers
@@ -470,6 +477,24 @@ final class MotionRunner: Sendable {
             }
             runs[display] = slide.run
             return .covered
+        }
+    }
+
+    /// Defi ends a motion by itself within 50 ms after the pictures stop, unless a window is not where it was asked to be.
+    static let grace: Duration = .milliseconds(60)
+
+    @NavigationActor func land(_ display: CGDirectDisplayID, _ clock: MotionClock) {
+        landings[display, default: 0] += 1
+        land(display, landings[display]!, stillSince: nil, clock)
+    }
+
+    @NavigationActor private func land(_ display: CGDirectDisplayID, _ number: Int, stillSince: ContinuousClock.Instant?,
+        _ clock: MotionClock) {
+        guard landings[display] == number, stage.isCovering(display) else { return }
+        let now = clock.now(), since = stage.isMoving(display) ? nil : stillSince ?? now
+        if let since, now >= since + Self.grace { return leave([display], MotionReason.landed) }
+        clock.at(now + .milliseconds(15)) {
+            NavigationActor.enqueue { self.land(display, number, stillSince: since, clock) }
         }
     }
 

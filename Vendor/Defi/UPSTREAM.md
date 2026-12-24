@@ -32,6 +32,9 @@ Every change to a listed file is in [patches](patches), applied in order.
 1. `01-no-screencapturekit.patch`: `slowCaptures` never takes a picture through ScreenCaptureKit, which lights the recording indicator and can ask for permission. The windows it is asked for count as failed, so a backlog ends as before.
 2. `02-names.patch`: the overlay window's title and the log subsystem, notification and capture queue names are ours. `DefiModel` stays unmodified, so its queue is still called `com.qeude.defi.navigation`; that name shows only in crash reports.
 3. `03-tests-without-the-rest.patch`: removes the tests below, and builds the border style in two tests directly because Defi's border settings stayed behind.
+4. `04-protected-windows.patch`: a window that its app protects from capture counts as failed, instead of showing what lies behind it.
+5. `05-check-the-queue-on-macos-15.patch`: `NavigationActor` checks its queue with Dispatch, because macOS 15 can end SwiftPM's test runner in `preconditionIsolated`.
+6. `06-moving-on-one-display.patch`: says whether pictures travel on one display, so that two displays end their motions independently.
 
 ## Tests left out
 

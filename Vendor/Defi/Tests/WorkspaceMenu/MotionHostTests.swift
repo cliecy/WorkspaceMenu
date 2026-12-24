@@ -11,6 +11,8 @@ final class FakeStage: MotionStage {
     struct State: Sendable {
         var covering: Set<CGDirectDisplayID> = []
         var moving = false
+        /// Displays whose pictures stand still while others move.
+        var still: Set<CGDirectDisplayID> = []
         var refuses: [CGDirectDisplayID: String] = [:]
         var begun: [(CGDirectDisplayID, MotionPlanner.Run)] = []
         /// What Defi was told about windows that are gone, with each start.
@@ -35,6 +37,7 @@ final class FakeStage: MotionStage {
     let state = Box(State())
 
     var isMoving: Bool { state.value.moving }
+    func isMoving(_ display: CGDirectDisplayID) -> Bool { let now = state.value; return now.moving && !now.still.contains(display) }
     func isCovering(_ display: CGDirectDisplayID) -> Bool { state.value.covering.contains(display) }
     func hide(_ display: CGDirectDisplayID) { state.change { $0.covering.remove(display) } }
     func planner(for display: CGDirectDisplayID) -> MotionPlanner? {
@@ -447,6 +450,60 @@ private func fakePlanner(_ area: CGRect) -> MotionPlanner { planner(area) }
         host.lookAtOverlays()
         await settle()
         #expect(told.value == ["still", "lifted 1"])
+    }
+
+    /// In steps of the clock, each with whatever it sets off.
+    private func pass(_ milliseconds: Int) async {
+        for _ in 0..<(milliseconds / 15) { clock.advance(.milliseconds(15)); await settle() }
+    }
+
+    @Test func aLandingWaitsForItsOwnPicturesOnly() async {
+        _ = await begin(switching([leaving(1)]), switching([leaving(3, portrait)], on: 2))
+        host.land(1)
+        host.land(2)
+        await settle()
+        await pass(300)
+        // Pictures that travel are never cut.
+        #expect(cancelled.isEmpty)
+        stage.state.change { $0.still = [1] }
+        await pass(45)
+        // Defi has its chance to end it as it always does.
+        #expect(cancelled.isEmpty)
+        await pass(60)
+        #expect(cancelled == ["1 \(MotionReason.landed) fading"])
+        #expect(host.isCovered(2))
+    }
+
+    @Test func aMotionThatDefiEndedIsNotEndedAgain() async {
+        _ = await begin(switching([leaving(1)]))
+        host.land(1)
+        stage.state.change { $0.moving = false }
+        stage.hide(1)
+        await pass(150)
+        #expect(cancelled.isEmpty)
+    }
+
+    @Test func aNewStartTakesTheLandingBack() async {
+        _ = await begin(switching([leaving(1), arriving(2)]))
+        host.land(1)
+        await pass(30)
+        _ = await begin(switching([leaving(2), arriving(3)]))
+        // Also with the pictures already still: the engine is not done under the new one.
+        stage.state.change { $0.still = [1] }
+        await pass(150)
+        #expect(cancelled.isEmpty)
+        host.land(1)
+        await pass(90)
+        #expect(cancelled == ["1 \(MotionReason.landed) fading"])
+    }
+
+    @Test func itSaysWhetherMotionCanRun() async {
+        #expect(host.standstill == nil)
+        stage.state.change { $0.granted = false }
+        host.system(.settings)
+        #expect(host.standstill == MotionReason.permission)
+        host.enabled = false
+        #expect(host.standstill == MotionReason.off)
     }
 
     @Test func theWatchdogEndsAForgottenCover() async {

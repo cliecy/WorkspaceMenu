@@ -1,0 +1,226 @@
+import CoreGraphics
+import DefiMacOS
+import Foundation
+
+/// WorkspaceMenu: between `SwitchOwner` and the pictures that slide (`MotionHosting`). The only engine file that knows both.
+///
+/// The owner says when a display gets a cover and when the cover may go. This works out what the pictures do: which windows
+/// leave, arrive or stay, and which way they travel. It decides nothing about real windows and moves none.
+///
+/// Ids are the window server's numbers, in `SwitchOwner.WindowId` as well. How to call it: see `SwitchMotion`.
+@MainActor
+final class SwitchCover {
+    typealias WindowId = SwitchOwner.WindowId
+    typealias DisplayId = SwitchOwner.DisplayId
+
+    /// What the owner doesn't know.
+    struct World {
+        struct Window: Equatable {
+            var pid: Int32
+            var bundleId: String
+            /// Not tiled.
+            var isFree = false
+            /// Minimised, or its app is hidden.
+            var isClosed = false
+            /// The corner it waits in (`FramePlan.Hidden.topLeft`). Nil: the bottom right one of its display.
+            var parking: CGPoint?
+        }
+
+        /// One row of the window list.
+        struct Row: Equatable {
+            var id: WindowId
+            var pid: Int32
+            var layer: Int
+            var frame: CGRect
+        }
+
+        /// All of them in their order, also the empty ones that exist.
+        var workspaces: [String] = []
+        /// Every tiled and free window on every workspace, and the closed ones. Leave out popups and windows in native
+        /// fullscreen: what is on screen and not in here is drawn standing still.
+        var windows: [WindowId: Window] = [:]
+        /// Every window on screen, front to back, read just now. Empty: the list can't be read.
+        var onScreen: [Row] = []
+        /// Has the keys, or gets them with this switch.
+        var focused: WindowId?
+    }
+
+    private let host: any MotionHosting
+    private let world: () -> World
+    /// The mouse holds a window.
+    private let isDragging: () -> Bool
+    private let tell: (SwitchOwner.Event) -> Void
+    private let sleep: (Duration) async -> Void
+
+    init(host: any MotionHosting, world: @escaping () -> World, isDragging: @escaping () -> Bool, tell: @escaping (SwitchOwner.Event) -> Void,
+         sleep: @escaping (Duration) async -> Void = { try? await Task.sleep(for: $0) }) {
+        (self.host, self.world, self.isDragging, self.tell, self.sleep) = (host, world, isDragging, tell, sleep)
+        host.onLifted = { [weak self] in self?.lifted($0) }
+    }
+
+    /// Whether to ask for covers at all. Without one the plain order starts at once, a turn or two earlier.
+    var canSlide: Bool { host.enabled && host.standstill == nil }
+
+    /// What the pictures on a display show, or will show if the host agrees.
+    private struct Pictures {
+        var workspace: String
+        var goesUp: Bool
+        var roles: [WindowId: MotionWindow.Role]
+    }
+    private var pictures: [DisplayId: Pictures] = [:]
+    /// The question that is on its way to the host.
+    private var asking: [DisplayId: Int] = [:]
+    private var outOfSight: Set<DisplayId> = []
+    private var noting = false
+
+    // MARK: - What the owner wants
+
+    func carryOut(_ actions: [SwitchOwner.Action], from before: SwitchOwner.State, to after: SwitchOwner.State) {
+        let fullscreen = Set(after.stages.filter(\.isOutOfSight).map(\.display.id))
+        if fullscreen != outOfSight {
+            outOfSight = fullscreen
+            host.setFullscreenDisplays(fullscreen)
+        }
+        var asks: [(display: DisplayId, number: Int)] = []
+        for action in actions {
+            switch action {
+                case .cover(let display, let number): asks.append((display, number))
+                case .land(let display): host.land(display)
+                case .cancelCover(let display):
+                    pictures[display] = nil
+                    host.cancel("the engine", on: display, fading: false)
+                default: break
+            }
+        }
+        if !asks.isEmpty { ask(asks, before, after) }
+        if after.wish != before.wish { noteWindows() }
+    }
+
+    /// The user takes hold of a window. No picture may hide what they do with it.
+    func dragBegan() {
+        pictures = [:]
+        host.cancel("dragging", on: nil, fading: false)
+    }
+
+    /// All displays of one step in one start: each start has a deadline of its own.
+    private func ask(_ asks: [(display: DisplayId, number: Int)], _ before: SwitchOwner.State, _ after: SwitchOwner.State) {
+        let world = world(), isDragging = isDragging()
+        var plans: [MotionPlan] = []
+        for (display, number) in asks {
+            asking[display] = number
+            if !isDragging, !world.onScreen.isEmpty, let plan = plan(display, before, after, world) { plans.append(plan) }
+        }
+        let scene = scene(world)
+        Task {
+            let answers = plans.isEmpty ? [:] : await host.begin(plans, in: scene)
+            for (display, number) in asks {
+                let isUp = answers[display] == .covered
+                if asking[display] == number {
+                    asking[display] = nil
+                    if !isUp { pictures[display] = nil }
+                }
+                // An old picture must not stay over windows that are about to change without a plan.
+                if !isUp, !plans.contains(where: { $0.display == display }) { host.cancel("no plan", on: display, fading: true) }
+                tell(.cover(display, number: number, isUp: isUp))
+            }
+        }
+    }
+
+    private func lifted(_ display: DisplayId) {
+        // The end of an older cover, and the next one is up already. That one will have its own end.
+        if host.isCovered(display) { return }
+        if asking[display] == nil { pictures[display] = nil }
+        tell(.lifted(display))
+    }
+
+    // MARK: - The plan
+
+    private func plan(_ display: DisplayId, _ before: SwitchOwner.State, _ after: SwitchOwner.State, _ world: World) -> MotionPlan? {
+        guard let stage = after.stages.first(where: { $0.display.id == display }), let scene = stage.scene else { return nil }
+        let running = host.isCovered(display) ? pictures[display] : nil
+        // The pictures may be on their way to a workspace the owner has left again since.
+        guard let old = (running?.workspace ?? before.stages.first { $0.display.id == display }?.scene?.workspace) else { return nil }
+        // The same workspace again: a window opened or closed on it meanwhile. The rest goes on its way.
+        let goesUp = old == scene.workspace ? running?.goesUp ?? true : isEarlier(old, than: scene.workspace, world.workspaces)
+        let rows = Dictionary(world.onScreen.map { ($0.id, $0.frame) }, uniquingKeysWith: { first, _ in first })
+
+        var windows: [MotionWindow] = []
+        for (id, window) in after.windows.sorted(by: { $0.key < $1.key }) {
+            guard let known = world.windows[id], !known.isClosed else { continue }
+            let wasDrawn = running?.roles[id]
+            let isInView = rows[id].map { Self.shows($0, on: stage.display.area) } ?? false
+            // Under a cover the real windows are anywhere, and only the pictures count.
+            let isThere = running == nil ? isInView : wasDrawn != nil
+
+            let role: MotionWindow.Role
+            if window.isWanted, window.display == display {
+                let isNew = before.windows[id].map { $0.wanted == .nothing } ?? true
+                role = switch wasDrawn {
+                    case .arrives where old == scene.workspace: .arrives
+                    case .arrives, .moves, .still, .opens: .moves
+                    case .leaves: .arrives
+                    case nil: isInView && (isNew || running != nil) ? .opens : isThere ? .moves : .arrives
+                }
+            } else if isThere, window.goal != nil {
+                role = .leaves
+            } else {
+                continue
+            }
+
+            let parked = parkingPlace(window, known, after)
+            guard let now = rows[id] ?? window.seen ?? frame(window.goal) else { continue }
+            let asked = frame(window.goal) ?? (role == .leaves ? CGRect(origin: parked, size: now.size) : now)
+            windows.append(MotionWindow(id: id, pid: known.pid, bundleId: known.bundleId, now: now, asked: asked, role: role))
+        }
+        pictures[display] = Pictures(workspace: scene.workspace, goesUp: goesUp,
+                                     roles: Dictionary(uniqueKeysWithValues: windows.map { ($0.id, $0.role) }))
+        return MotionPlan(display: display, kind: .workspace(travel: CGVector(dx: 0, dy: goesUp ? -1 : 1)), windows: windows,
+                          focused: world.focused.flatMap { id in windows.contains { $0.id == id && $0.role != .leaves } ? id : nil })
+    }
+
+    private func scene(_ world: World) -> MotionScene {
+        MotionScene(
+            onScreen: world.onScreen.map { .init(id: $0.id, pid: $0.pid, layer: $0.layer, frame: $0.frame) },
+            managed: Set(world.windows.keys), closed: Set(world.windows.filter(\.value.isClosed).keys),
+            floating: Set(world.windows.filter(\.value.isFree).keys),
+        )
+    }
+
+    private func isEarlier(_ old: String, than new: String, _ order: [String]) -> Bool {
+        if let old = order.firstIndex(of: old), let new = order.firstIndex(of: new) { return old < new }
+        return old.localizedStandardCompare(new) == .orderedAscending // An empty one that was left is gone from the list
+    }
+
+    private func frame(_ goal: SwitchOwner.Goal?) -> CGRect? { if case .at(let frame) = goal { frame } else { nil } }
+
+    private func parkingPlace(_ window: SwitchOwner.Window, _ known: World.Window, _ state: SwitchOwner.State) -> CGPoint {
+        if let parking = known.parking { return parking }
+        let area = (state.stages.first { $0.display.id == window.display } ?? state.stages.first)?.display.area ?? .zero
+        return CGPoint(x: area.maxX - 1, y: area.maxY - 1)
+    }
+
+    /// More than the sliver of a parked window.
+    static func shows(_ frame: CGRect, on area: CGRect) -> Bool {
+        let visible = frame.intersection(area)
+        return !visible.isNull && visible.width > 2 && visible.height > 2
+    }
+
+    // MARK: - Pictures ahead of time
+
+    /// Tells the host which windows there are. Soon and together, because wishes come in bursts, and never during a slide.
+    func noteWindows() {
+        guard host.enabled, !noting else { return }
+        noting = true
+        Task {
+            repeat { await sleep(.milliseconds(120)) } while host.isMoving
+            noting = false
+            guard host.enabled else { return }
+            let world = world()
+            host.noteWindows(world.onScreen.compactMap { row in
+                world.windows[row.id].flatMap { window in
+                    window.isClosed ? nil : MotionWindow(id: row.id, pid: window.pid, bundleId: window.bundleId, now: row.frame, asked: row.frame, role: .still)
+                }
+            })
+        }
+    }
+}
