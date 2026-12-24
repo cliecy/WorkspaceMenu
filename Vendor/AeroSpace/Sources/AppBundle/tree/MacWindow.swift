@@ -135,9 +135,9 @@ final class MacWindow: Window {
         try await macApp.getAxSize(windowId, cm)
     }
 
-    override func setAxFrame(_ topLeft: Point?, _ size: CGSize?) {
+    @MainActor override func setAxFrame(_ topLeft: Point?, _ size: CGSize?) {
         guard !inNativeSpace else { return }
-        macApp.setAxFrame(windowId, topLeft, size)
+        macApp.setAxFrame(windowId, topLeft, size, moved: topLeft == nil ? nil : CornerArrivals.shared.willMove(self))
     }
 
     override func getAxRect(_ cm: CancellationMode) async throws -> Rect? {

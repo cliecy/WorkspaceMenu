@@ -15,7 +15,7 @@ final class MacApp: AbstractApp {
     private var windowsCount = 0
     var lastFocusedNativeWindowOpaqueId: OpaqueWindowId? = nil
     private var thread: Thread?
-    private var setFrameJobs: [OpaqueWindowId: RunLoopJob] = [:]
+    private var setFrameJobs: [OpaqueWindowId: FrameJob] = [:]
     private var windowIdMapping = BiDictionary<OpaqueWindowId, UInt32>()
     @MainActor private static var focusJob: RunLoopJob? = nil
 
@@ -169,13 +169,19 @@ final class MacApp: AbstractApp {
         }
     }
 
-    func setAxFrame(_ windowId: OpaqueWindowId, _ topLeft: Point?, _ size: CGSize?) {
+    /// WorkspaceMenu: `moved` runs once the app has taken the position, or when it never will.
+    func setAxFrame(_ windowId: OpaqueWindowId, _ topLeft: Point?, _ size: CGSize?, moved: (@Sendable () -> Void)? = nil) {
+        let target = nativeWindowId(of: windowId).map { FrameJob.Target(nativeWindowId: $0, topLeft: topLeft, size: size) }
+        // WorkspaceMenu: let the same move finish instead of starting it over
+        if let target, setFrameJobs[windowId]?.isUnderWay(to: target) == true { return }
         setFrameJobs.removeValue(forKey: windowId)?.cancel()
-        setFrameJobs[windowId] = withWindowAsync(windowId, .cancellable) { [axApp] window, job in
+        let job = withWindowAsync(windowId, .cancellable, orElse: moved) { [axApp] window, job in
             try disableAnimations(app: axApp.threadGuarded, job) {
-                try setFrame(window, topLeft, size, job)
+                try setFrame(window, topLeft, size, job, moved: moved)
             }
         }
+        if job.isCancelled { moved?() }
+        setFrameJobs[windowId] = FrameJob(job: job, target: target)
     }
 
     func setAxFrameForTermination(_ windowId: OpaqueWindowId, _ topLeft: Point?, _ size: CGSize?) {
@@ -260,9 +266,9 @@ final class MacApp: AbstractApp {
 
     func setNativeMinimized(_ windowId: OpaqueWindowId, _ value: Bool) {
         setFrameJobs.removeValue(forKey: windowId)?.cancel()
-        setFrameJobs[windowId] = withWindowAsync(windowId, .cancellable) { window, job in
+        setFrameJobs[windowId] = FrameJob(job: withWindowAsync(windowId, .cancellable) { window, job in
             window.set(Ax.minimizedAttr, value)
-        }
+        })
     }
 
     func dumpWindowAxInfo(windowId: OpaqueWindowId, _ cm: CancellationMode) async throws -> [String: Json] {
@@ -553,12 +559,13 @@ private func getAxRect(window: AXUIElement) -> Rect? {
     return Rect(topLeftX: topLeftCorner.x, topLeftY: topLeftCorner.y, width: size.width, height: size.height)
 }
 
-private func setFrame(_ window: AXUIElement, _ topLeft: Point?, _ size: CGSize?, _ job: RunLoopJob) throws {
+private func setFrame(_ window: AXUIElement, _ topLeft: Point?, _ size: CGSize?, _ job: RunLoopJob, moved: (@Sendable () -> Void)? = nil) throws {
     // Set size and then the position. The order is important https://github.com/nikitabobko/AeroSpace/issues/143
     //                                                        https://github.com/nikitabobko/AeroSpace/issues/335
     if let size { window.set(Ax.sizeAttr, size) }
     try job.checkCancellation()
     if let topLeft { window.set(Ax.topLeftCornerAttr, topLeft) } else { return }
+    moved?()
     try job.checkCancellation()
     if let size { window.set(Ax.sizeAttr, size) }
 }

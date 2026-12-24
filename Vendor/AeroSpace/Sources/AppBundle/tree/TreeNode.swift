@@ -18,7 +18,8 @@ open class TreeNode: Equatable, AeroAny {
     // - move-mouse command
     // - focus-follows-mouse
     var lastAppliedLayoutPhysicalRect: Rect? = nil // with real inner gaps
-    final var unboundStacktrace: String? = nil
+    /// WorkspaceMenu: addresses only. Looking up their names takes milliseconds, and only a crash needs them.
+    private final var unboundStack: [NSNumber] = []
     var isBound: Bool { parent != nil } // todo drop, once https://github.com/nikitabobko/AeroSpace/issues/1215 is fixed
 
     @MainActor
@@ -93,7 +94,7 @@ open class TreeNode: Equatable, AeroAny {
         }
         newParent._children.insert(self, at: index != INDEX_BIND_LAST ? index : newParent._children.count)
         _parent = newParent
-        unboundStacktrace = nil
+        unboundStack = []
         // todo consider disabling automatic mru propogation
         // 1. "floating windows" in FocusCommand break the MRU because of that :(
         // 2. Misbehaved apps that abuse real window as popups https://github.com/nikitabobko/AeroSpace/issues/106 (the
@@ -108,7 +109,7 @@ open class TreeNode: Equatable, AeroAny {
         let index = _parent._children.remove(element: self) ?? dieT("Can't find child in its parent")
         check(_parent._mruChildren.remove(self))
         self._parent = nil
-        unboundStacktrace = getStringStacktrace()
+        unboundStack = Thread.callStackReturnAddresses
 
         return BindingData(parent: _parent, adaptiveWeight: adaptiveWeight, index: index)
     }
@@ -131,7 +132,18 @@ open class TreeNode: Equatable, AeroAny {
 
     @discardableResult
     func unbindFromParent() -> BindingData {
-        unbindIfBound() ?? dieT("\(self) is already unbound. The stacktrace where it was unbound:\n\(unboundStacktrace.prettyDescription)")
+        unbindIfBound() ?? dieT("\(self) is already unbound. The stacktrace where it was unbound:\n\(symbolicated(unboundStack))")
+    }
+
+    private func symbolicated(_ stack: [NSNumber]) -> String {
+        let addresses = unsafe stack.map { unsafe UnsafeMutableRawPointer(bitPattern: $0.uintValue) }
+        guard let names = unsafe backtrace_symbols(addresses, Int32(stack.count)) else { return "unknown" }
+        defer { unsafe free(names) }
+        var lines: [String] = []
+        for index in stack.indices {
+            if let name = unsafe names[index] { lines.append(unsafe String(cString: name)) }
+        }
+        return lines.joined(separator: "\n")
     }
 
     nonisolated public static func == (lhs: TreeNode, rhs: TreeNode) -> Bool {

@@ -6,6 +6,9 @@
 
 ### Unreleased
 
+- **Switching workspaces no longer shows the empty desktop in between.** When an app was slow to bring its window back, the old windows were already gone and you saw the desktop for a moment, sometimes for half a second. The old windows now stay until the new ones are there, for at most 0.3 seconds, so only an app slower than that can still leave a gap. Keys you type right after a switch go to the new window without waiting for this. If you switch again before a slow app has answered, its windows no longer flash up on the way.
+- **Less work on every switch.** If your config pins workspaces to displays (`[workspace-to-monitor-force-assignment]`), each switch and command is faster, and the most recently used workspace of a display is now really the one you used last. The menu bar also reads its lists without making every window lay out again.
+
 ### v2.1.0
 
 Coming from 1.3.8? 2.0 changes how windows are kept in order: read [what's new in 2.0.0 and what upgrading changes](https://github.com/cliecy/WorkspaceMenu/releases/tag/v2.0.0). All of it applies to 2.1.0.
@@ -160,6 +163,9 @@ Coming from 1.3.8? 2.0 changes how windows are kept in order: read [what's new i
 ## 简体中文
 
 ### 未发布
+
+- **切换工作区时，中间不再露出空桌面。** 以前如果某个 App 把窗口放回来比较慢，旧窗口已经收走，你会看到一下桌面，有时长达半秒。现在旧窗口会等新窗口出来再走，最多等 0.3 秒，所以只有比这更慢的 App 才可能还有空档。切换后马上打的字会直接进新窗口，不用等这一步。如果慢的 App 还没反应你又切走了，它的窗口也不会再闪一下。
+- **每次切换要做的事更少。** 如果你在配置里把工作区固定到了屏幕（`[workspace-to-monitor-force-assignment]`），每次切换和每条命令都更快，每块屏幕“最近用过的工作区”现在也真的是你最后用的那个。菜单栏读取列表时，也不再让所有窗口重新排一遍。
 
 ### v2.1.0
 
