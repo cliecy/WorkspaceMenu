@@ -9,7 +9,7 @@ struct SwitchSequence {
         case click(Int), cmdTab(Int, isKnown: Bool)
         case wait(Int)
         case delay(Int, Int), hangs(Int), answers(Int), fails(Int, Int), slides(Int, Int), comesLate(Int, Int), queuesFocus(Int)
-        case opens(Int, String, free: Bool), closes(Int), leaves(Int), comesBack(Int), tab(Int)
+        case opens(Int, String, free: Bool, isFrontFirst: Bool), closes(Int), leaves(Int), comesBack(Int), tab(Int)
         case drags(Int, Int), pulled(Int), movesItself(Int), missionControl, blind
         case arranges(Int, Int), activatesItself(Int)
         case pause, resume, lock, wake, unplug, plug, losesCover, quit
@@ -46,7 +46,7 @@ struct SwitchSequence {
             case ..<69: return .slides(app, random.pick([0, 230, 250]))
             case ..<71: return .comesLate(app, random.number(0 ... 900))
             case ..<72: return .queuesFocus(app)
-            case ..<74: return .opens(app, workspace, free: random.number(0 ... 2) == 0)
+            case ..<74: return .opens(app, workspace, free: random.number(0 ... 2) == 0, isFrontFirst: random.number(0 ... 1) == 0)
             case ..<76: return .closes(window)
             case ..<78: return .leaves(window)
             case ..<80: return .comesBack(window)
@@ -108,7 +108,7 @@ struct SwitchSequence {
             case .slides(let app, let time): world.apps[app].slide = time
             case .comesLate(let app, let time): world.apps[app].comesToFrontAfter = time
             case .queuesFocus(let app): world.apps[app].queuesFocus.toggle()
-            case .opens(let app, let name, let free): _ = world.open(on: name, app: world.apps[app], free: free)
+            case .opens(let app, let name, let free, let isFrontFirst): _ = world.open(on: name, app: world.apps[app], free: free, isFrontFirst: isFrontFirst)
             case .closes(let number): if present.count > 4 { world.close(window(number)) }
             case .leaves(let number): world.leave(window(number))
             case .comesBack(let number): world.comesBack(window(number))

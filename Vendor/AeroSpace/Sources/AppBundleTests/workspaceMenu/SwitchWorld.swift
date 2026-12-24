@@ -257,6 +257,8 @@ final class SwitchWorld {
 
     private var newestFocus = 0
     private(set) var front: WindowId?
+    /// The invisible window has the keys. Without it and without a window in front, they may go anywhere.
+    private(set) var isDesktopHeld = false
 
     private func activate(_ window: WindowId) {
         if app(of: tabs[window] ?? window).lostFocus > 0 { return app(of: tabs[window] ?? window).lostFocus -= 1 }
@@ -268,6 +270,7 @@ final class SwitchWorld {
         if let window, windows[window] == nil || windows[window]!.isAway { return }
         guard front != window else { return }
         front = window
+        if window != nil { isDesktopHeld = false }
         note(.front(window))
         feed(.front(window))
     }
@@ -390,7 +393,7 @@ final class SwitchWorld {
             case .focus(let target, let number):
                 newestFocus = number
                 switch target {
-                    case .desktop: note(.askedFocus(nil)); after(1) { [self] in comesToFront(nil) }
+                    case .desktop: note(.askedFocus(nil)); after(1) { [self] in isDesktopHeld = number == newestFocus || isDesktopHeld; if number == newestFocus { comesToFront(nil) } }
                     case .window(let id):
                         note(.askedFocus(id))
                         guard let app = windows[id]?.app else { break }
@@ -557,12 +560,17 @@ final class SwitchWorld {
         feed(.wish(Owner.Wish(number: wishes, scenes: scenes, hidden: hidden, focus: isCommand ? window.map { .window($0) } ?? .desktop : nil, slides: canSlide)))
     }
 
+    private var openedInFront: WindowId?
+
     private func refresh(follow window: WindowId?) {
         if let window, windows[window] != nil {
             go(to: windows[window]!.workspace)
             focused[workspace] = window
             wish(isCommand: true)
         } else {
+            // The tree gives a new window that is in front the focus of its workspace
+            if let new = openedInFront, new == front, windows[new]?.workspace == workspace { focused[workspace] = new }
+            openedInFront = nil
             // The window with the focus went: its neighbour gets it
             let isGone = focused[workspace].map { windows[$0]?.isAway ?? true } ?? false
             wish(isCommand: isGone)
@@ -652,6 +660,7 @@ final class SwitchWorld {
         treeBefore = (workspace, visible, focused, last)
         if !isPaused { wants(window) }
         front = window
+        isDesktopHeld = false
         feed(.chosen(window))
         feed(.front(window))
     }
@@ -677,11 +686,19 @@ final class SwitchWorld {
         comesToFront(window)
     }
 
-    func open(on name: String, app: App, free: Bool = false) -> WindowId? {
+    /// `isFrontFirst`: macOS says that it is in front before the engine knows the window, and nobody saw a click or key.
+    func open(on name: String, app: App, free: Bool = false, isFrontFirst: Bool = false) -> WindowId? {
         guard !isLocked, !hasQuit else { return nil }
         let id = window(on: name, app: app, free: free)
+        let isRecent = state.focus.map { now <= $0.since + Owner.Limit.echo } ?? false
+        if isFrontFirst, name == workspace || isRecent && !isShown(id) { // Elsewhere: a rule sends it there
+            note(.command("open \(id)"))
+            treeBefore = (workspace, visible, focused, last)
+            if !isPaused, name == workspace { wants(id); openedInFront = id }
+            comesToFront(id)
+        }
         feed(.opened)
-        if name == workspace { bringsToFront(id, isKnown: true) }
+        if name == workspace, !isFrontFirst { bringsToFront(id, isKnown: true) }
         return id
     }
 
@@ -860,6 +877,7 @@ final class SwitchWorld {
         }
         if workspace != asked.workspace { add("workspace \(workspace), but \(asked.workspace) was asked for") }
         if focusedWindow != asked.window { add("focus on \(String(describing: focusedWindow)), but \(String(describing: asked.window)) was asked for") }
+        if focusedWindow == nil, !isDesktopHeld { add("nobody holds the keys for the empty workspace") }
         if front != focusedWindow { add("the keys go to \(String(describing: front)), not to \(String(describing: focusedWindow))") }
         return found
     }
