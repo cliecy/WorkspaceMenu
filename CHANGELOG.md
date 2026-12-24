@@ -6,6 +6,10 @@
 
 ### Unreleased
 
+### v2.0.3
+
+Coming from 1.3.8? 2.0 changes how windows are kept in order: read [what's new in 2.0.0 and what upgrading changes](https://github.com/cliecy/WorkspaceMenu/releases/tag/v2.0.0). All of it applies to 2.0.3.
+
 - **A drag helper for Screen Recording too.** When window pictures need Screen Recording, System Settings opens on that list with the same small helper as for Accessibility: turn WorkspaceMenu on, or, if it isn't listed, click + below the list and drag the helper's icon into the window that opens. Both helpers say what to do when the switch was already on but doesn't work, which happens after moving from another copy: remove the old entry with − and add WorkspaceMenu again. The Screen Recording helper also offers to restart WorkspaceMenu, in case pictures only show after a restart; windows go back to their workspaces. A helper closes by itself when the permission is on, when System Settings quits, or when you turn pictures off. The Accessibility helper's longer steps no longer touch the edges of its window.
 
 ### v2.0.2
@@ -143,6 +147,10 @@ Coming from 1.3.8? 2.0 changes how windows are kept in order: read [what's new i
 ## 简体中文
 
 ### 未发布
+
+### v2.0.3
+
+从 1.3.8 升级？2.0 改变了窗口的排法，请先看 [2.0.0 的更新内容和升级会改变什么](https://github.com/cliecy/WorkspaceMenu/releases/tag/v2.0.0)，这些同样适用于 2.0.3。
 
 - **「录屏」权限也有拖动小帮手。** 窗口画面需要「录屏」权限时，系统设置会打开到那个列表，旁边是和辅助功能一样的小帮手：打开 WorkspaceMenu 的开关；列表里没有时，点列表下方的 +，把小帮手的图标拖进打开的窗口。从别的副本换过来后，旧条目的开关可能开着却不起作用，两个小帮手都会说明这时用 − 删掉旧条目再重新添加。「录屏」小帮手还提供重新启动 WorkspaceMenu，以防画面要重启后才出现；窗口会回到原来的工作区。权限打开、系统设置退出或你关掉窗口画面时，小帮手会自己关上。辅助功能小帮手较长的步骤也不再贴着窗口边缘。
 
