@@ -138,8 +138,12 @@ enum GuidedPermission: Equatable {
 
     /// After moving from another copy (a local build, an older release) its entry stays in the list and its switch can
     /// look on without working for this one. Only then does it need removing and adding again.
-    static func oldEntry(_ permission: GuidedPermission) -> String {
+    static func oldEntry(_ permission: GuidedPermission, pane: Permission.Pane) -> String {
         switch permission {
+        // Apple describes no switch in the list of macOS 27.3: an app in it is allowed.
+        case .accessibility where pane == .protectionOverride:
+            return tr("If WorkspaceMenu is already in the list but tiling doesn't work, select it, click − to remove it, then add it again.",
+                      "如果 WorkspaceMenu 已经在列表里，平铺却不起作用，选中它点 − 删掉，再重新添加。")
         case .accessibility:
             return tr("If its switch was already on but tiling doesn't work, select WorkspaceMenu, click − to remove it, then add it again.",
                       "如果开关本来就开着，平铺却不起作用，选中 WorkspaceMenu 点 − 删掉，再重新添加。")
@@ -165,7 +169,7 @@ enum GuidedPermission: Equatable {
     func rows(pane: Permission.Pane, access: Permission.Access = .none) -> [Row] {
         var rows: [Row] = [.text(Self.steps(self, pane: pane, access: access), secondary: false)]
         // Limited to chosen apps, the entry works and the steps already say to remove it.
-        if self != .accessibility || access != .chosenApps { rows.append(.text(Self.oldEntry(self), secondary: true)) }
+        if self != .accessibility || access != .chosenApps { rows.append(.text(Self.oldEntry(self, pane: pane), secondary: true)) }
         if offersRestart { rows += [.text(Self.restartCaption, secondary: true), .button(Self.restartButton)] }
         return rows
     }

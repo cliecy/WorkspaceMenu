@@ -29,7 +29,9 @@ func testPermissionGuide() {
     checkGuide(GuidedPermission.steps(.screenRecording, pane: .accessibility).split(separator: "\n").first?.contains("+") == false,
                "Turning on the listed entry comes before adding it with +")
     for permission in [GuidedPermission.accessibility, .screenRecording] {
-        checkGuide(GuidedPermission.oldEntry(permission).contains("−"), "Remove an old entry with − for \(permission)")
+        for pane in Permission.Pane.allCases {
+            checkGuide(GuidedPermission.oldEntry(permission, pane: pane).contains("−"), "Remove an old entry with − for \(permission), \(pane)")
+        }
     }
 
     // Both guides: the steps and the old-entry line; Screen Recording adds the restart. (Building the AppKit views
@@ -38,9 +40,9 @@ func testPermissionGuide() {
         let accessibility = GuidedPermission.accessibility.rows(pane: pane)
         let screen = GuidedPermission.screenRecording.rows(pane: pane, access: .chosenApps)
         checkGuide(accessibility == [.text(GuidedPermission.steps(.accessibility, pane: pane), secondary: false),
-                                     .text(GuidedPermission.oldEntry(.accessibility), secondary: true)], "Accessibility rows: \(accessibility)")
+                                     .text(GuidedPermission.oldEntry(.accessibility, pane: pane), secondary: true)], "Accessibility rows: \(accessibility)")
         checkGuide(screen == [.text(GuidedPermission.steps(.screenRecording, pane: pane), secondary: false),
-                              .text(GuidedPermission.oldEntry(.screenRecording), secondary: true),
+                              .text(GuidedPermission.oldEntry(.screenRecording, pane: pane), secondary: true),
                               .text(GuidedPermission.restartCaption, secondary: true),
                               .button(GuidedPermission.restartButton)], "Screen Recording rows: \(screen)")
     }
@@ -73,6 +75,8 @@ private func testChosenApps() {
         checkGuide(Permission.access(all: false, any: true, pane: pane) == .none, "No chosen apps in \(pane)")
     }
     checkGuide(Set(Permission.Pane.allCases.map(\.name)).count == 3, "Three names")
+    checkGuide(GuidedPermission.oldEntry(.accessibility, pane: .protectionOverride) != GuidedPermission.oldEntry(.accessibility, pane: .deviceControl),
+               "The list of 27.3 has no switch to speak of")
     for pane in [Permission.Pane.accessibility, .deviceControl] {
         checkGuide(GuidedPermission.steps(.accessibility, pane: pane).contains(pane.name), "The steps name the list in \(pane)")
     }
