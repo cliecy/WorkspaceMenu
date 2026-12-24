@@ -1,0 +1,54 @@
+name: Switch lab
+on:
+  push:
+    branches: ['claude/switch-lab*']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: switch-lab-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        runner: [macos-26, xcode-27]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: bash lab/setup-mac.sh report
+      - run: swiftc -O lab/Probe.swift -o /tmp/probe && /tmp/probe
+      - name: Try the released app
+        run: |
+          set -x
+          mkdir -p /tmp/rel shots ~/.config/aerospace
+          curl -fsSL -o /tmp/rel/a.zip https://github.com/cliecy/WorkspaceMenu/releases/download/v2.1.0/WorkspaceMenu-2.1.0-macOS-universal.zip
+          ditto -x -k /tmp/rel/a.zip /tmp/rel/x
+          app=$(find /tmp/rel/x -maxdepth 2 -name WorkspaceMenu.app); cp -R "$app" /Applications/
+          xattr -dr com.apple.quarantine /Applications/WorkspaceMenu.app || true
+          codesign -d -r- /Applications/WorkspaceMenu.app
+          cp examples/aerospace.toml ~/.config/aerospace/aerospace.toml
+          bash lab/setup-mac.sh settings
+          bash lab/setup-mac.sh allow /Applications/WorkspaceMenu.app
+          open -a TextEdit README.md; open -a Calculator; sleep 5
+          open /Applications/WorkspaceMenu.app
+          sleep 12
+          cli=/Applications/WorkspaceMenu.app/Contents/Helpers/aerospace
+          for i in 1 2 3; do $cli --version && break; sleep 5; done || true
+          $cli list-windows --all || true
+          $cli list-workspaces --focused || true
+          $cli workspace 2 || true; sleep 1; $cli list-workspaces --focused || true; /tmp/probe
+          $cli workspace 1 || true; sleep 1; /tmp/probe
+          screencapture -x shots/after.png || true
+          defaults read local.cliecy.WorkspaceMenu || true
+          log show --last 3m --predicate 'process == "WorkspaceMenu" OR (process == "tccd" AND eventMessage CONTAINS "WorkspaceMenu")' --style compact | tail -40 || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: probe-${{ matrix.runner }}
+          path: shots
