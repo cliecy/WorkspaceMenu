@@ -16,6 +16,7 @@ The rules only look at branch names, file names and added CHANGELOG and Info.pli
 import argparse
 import fnmatch
 import json
+import os
 import re
 import sys
 
@@ -41,7 +42,6 @@ NEXT_PROTECTED = ["Vendor/Defi/LICENSE", "scripts/release_plan.py", "scripts/cas
 INTEGRATOR_FILES = ["Vendor/AeroSpace/UPSTREAM.md", "CHANGELOG.md", "CHANGELOG-3.0.md"]
 # The integrator's pull requests into `next`: the collected 3.0 work, and main's fixes.
 INTEGRATOR_HEADS = re.compile(r"(main|claude/3\.0-(integration|sync)(-.+)?)")
-RELEASE_HEAD = re.compile(r"claude/release-[0-9]+\.[0-9]+\.[0-9]+")
 # The strip and the panel: AGENTS.md "Menu bar budget" asks the owner first.
 MENU_BAR = [
     "WorkspaceMenu/Menu.swift",
@@ -172,8 +172,12 @@ def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("files", help="JSON file from the pulls/{n}/files API, or - for stdin")
     p.add_argument("--external", action="store_true", help="the author is not the owner")
-    p.add_argument("--base", default="main", help="the branch the PR goes into")
-    p.add_argument("--head", default="", help="the PR's branch; leave out for a fork, whose names mean nothing here")
+    p.add_argument("--release-pr", action="store_true", help="the PR is the bot's release PR")
+    # The runner sets GITHUB_BASE_REF; pr-review.yml sets the others. A fork's branch names mean nothing here.
+    env = os.environ
+    own = env.get("REPO") and env.get("HEAD_REPO") == env.get("REPO")
+    p.add_argument("--base", default=env.get("GITHUB_BASE_REF") or "main", help="the branch the PR goes into")
+    p.add_argument("--head", default=env.get("HEAD_REF", "") if own else "", help="the PR's branch, not for a fork")
     p.add_argument("--no-changelog", action="store_true",
                    help="a maintainer labelled the PR no-changelog: users cannot notice the change")
     args = p.parse_args(argv)
@@ -182,8 +186,7 @@ def main(argv=None):
     # `gh api --paginate --slurp` gives a list of pages.
     if data and isinstance(data[0], list):
         data = [f for page in data for f in page]
-    result = check(data, args.external, bool(RELEASE_HEAD.fullmatch(args.head)), args.no_changelog,
-                   args.base, args.head)
+    result = check(data, args.external, args.release_pr, args.no_changelog, args.base, args.head)
     print(json.dumps(result, ensure_ascii=False))
     return 0
 

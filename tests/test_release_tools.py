@@ -185,7 +185,7 @@ class GateWorkflow(unittest.TestCase):
     script = workflow.step(project / ".github/workflows/pr-review.yml", "Check the merge bar, label and comment")
 
     def run_checks(self, files, base, head, repo="cliecy/WorkspaceMenu", author="cliecy", labels=(),
-                   action="opened", old_base=""):
+                   action="opened", old_base="", script=script):
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, tmp)
         (tmp / "files.in").write_text(json.dumps([files]), encoding="utf-8")
@@ -198,13 +198,13 @@ class GateWorkflow(unittest.TestCase):
               *issues/7/labels\\ --jq*) cat "{tmp}/labels" ;;
             esac
             """)
-        done = workflow.run(self.script, project, {
+        done = workflow.run(script, project, {
             "PATH": f"{tmp}:{os.environ['PATH']}", "RUNNER_TEMP": tmp, "REPO": "cliecy/WorkspaceMenu", "PR": 7,
-            "AUTHOR": author, "HEAD_REPO": repo, "HEAD_REF": head, "BASE_REF": base, "OLD_BASE": old_base,
+            "AUTHOR": author, "HEAD_REPO": repo, "HEAD_REF": head, "GITHUB_BASE_REF": base, "OLD_BASE": old_base,
             "ACTION": action, "ATTEMPT": 1}, bash=workflow.modern_bash())
         set_label = [l.split("labels[]=")[1] for l in (tmp / "log").read_text().splitlines() if "labels[]=" in l]
-        self.assertEqual(len(set_label), 1, done.stdout + done.stderr)
-        return set_label[0], done.returncode
+        self.assertLessEqual(len(set_label), 1, done.stdout + done.stderr)
+        return set_label[0] if set_label else None, done.returncode
 
     def test_labels(self):
         code = [f("WorkspaceMenu/Snap.swift")]
@@ -225,6 +225,17 @@ class GateWorkflow(unittest.TestCase):
              ("needs-owner", 1)),
         ]:
             self.assertEqual(self.run_checks(files, base, head, **more), want, (base, head, more))
+
+    def test_an_older_copy_of_the_workflow(self):
+        """next keeps its old copy until main is synced into it, and that copy does not know the label. Its pull
+        requests then stay red without a label: never ready-to-merge."""
+        old = self.script.replace(" [next]=ready-for-next", "").replace(" [next]=c2e0c6", "")
+        old = old.replace(' || [ "$final" = next ]', "")
+        self.assertEqual(old.count("next"), 0)
+        code = [f("WorkspaceMenu/Snap.swift")]
+        self.assertEqual(self.run_checks(code, "next", "claude/3.0-focus", script=old), (None, 1))
+        self.assertEqual(self.run_checks(code + [CHANGELOG_BOTH], "main", "claude/fix", script=old),
+                         ("ready-to-merge", 0))
 
     def test_another_base_needs_a_new_owner_decision(self):
         approved = {"labels": ["owner-approved"]}
