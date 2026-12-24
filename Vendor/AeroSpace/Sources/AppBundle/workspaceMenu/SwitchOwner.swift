@@ -37,6 +37,8 @@ enum SwitchOwner {
         static let stable = 2000
         /// Windows that are all reported small for this long really are.
         static let scaled = 30000
+        /// If the list can't be read for this long after an answer, the answer has to do.
+        static let blind = 2000
         /// For this long after our last request, an app we asked for may still come to the front late.
         static let echo = 1000
         /// If another window is still in front this long after our request, it is made once more.
@@ -95,14 +97,24 @@ enum SwitchOwner {
 
     // MARK: - Events and actions
 
-    enum Answer { case moved, done, failed }
+    enum Answer: Equatable {
+        /// The app took the position.
+        case moved
+        case done
+        /// The end of `park`, with the frame the app itself named right before.
+        case parked(from: CGRect?)
+        /// Refused or withdrawn: nothing is on its way any more, and there is no newer ask.
+        case failed
+    }
 
     enum Event {
         case wish(Wish)
-        /// `moved` when the app took the position, `done` when it has finished, both for the ask with this number.
+        /// For the ask with this number. The newest one always gets an end, or its app hangs.
         case answered(Int, Answer)
-        /// Every window on screen, or nil if the list can't be read. Also after a notice that a window moved.
-        case looked([WindowId: CGRect]?)
+        /// Where windows are. Nil for a window: it isn't on screen. Left out: nobody looked, which must not
+        /// happen to a known window after `Action.look`. Nil for all: the list can't be
+        /// read, and that says nothing. Also after a notice that a window moved.
+        case looked([WindowId: CGRect?]?)
         /// What macOS says is in front. Nil for windows that are not managed.
         case front(WindowId?)
         /// The user did this: a click, Cmd-Tab, the Dock. Nil if it isn't known what it leads to.
@@ -153,6 +165,8 @@ enum SwitchOwner {
         /// Nil after waking: it may still be carried out, or be lost.
         var goal: Goal?
         var hasMoved = false
+        /// The frame an app has when it is asked away is no place to come back to: it wasn't there yet.
+        var isOnItsWay = false
         /// At its place, with its size, in a list that is newer than the answer, and it wasn't passing by.
         var isSeen = false
         var doneAt: Time?
@@ -401,8 +415,14 @@ private struct Step {
             case .done:
                 state.windows[id]!.ask!.hasMoved = true
                 state.windows[id]!.ask!.doneAt = now
-            case .failed: state.windows[id]!.ask = nil
+            case .parked(let from):
+                state.windows[id]!.ask!.hasMoved = true
+                state.windows[id]!.ask!.doneAt = now
+                // Newer than any list: it may have been dragged right before
+                if let from, !state.windows[id]!.ask!.isOnItsWay, !isHidden(from) { state.windows[id]!.home = home(from) }
+            case .failed: return state.windows[id]!.ask = nil
         }
+        if state.isBlind { state.windows[id]!.seen = nil } // It was seen before that
     }
 
     /// Everything is unknown, and macOS may have moved it: every window goes back to its place. The last wish was made for
@@ -412,7 +432,7 @@ private struct Step {
             var window = state.windows[id]!
             if !state.isPaused { window.wanted = .nothing }
             window.isFromHome = window.isFromHome || window.home != nil
-            window.ask = window.ask.map { Owner.Ask(number: $0.number, goal: nil) }
+            window.ask = window.ask.map { Owner.Ask(number: $0.number, goal: nil, isOnItsWay: true) }
             (window.seen, window.settled, window.reachedAt) = (nil, nil, nil)
             (window.tries, window.isAdrift) = (0, false)
             state.windows[id] = window
@@ -551,16 +571,16 @@ private struct Step {
     }
 
     /// Mission Control reports every window smaller, also those in the corner. Such a list says nothing.
-    private func isScaled(_ frames: [Owner.WindowId: CGRect]) -> Bool {
+    private func isScaled(_ frames: [Owner.WindowId: CGRect?]) -> Bool {
         let shrunk = state.windows.filter { id, window in
-            guard !window.isSizeOpen, let old = window.seen, let new = frames[id], old.width > 0, old.height > 0 else { return false }
+            guard !window.isSizeOpen, let old = window.seen, let new = frames[id] ?? nil, old.width > 0, old.height > 0 else { return false }
             let ratio = new.width / old.width
             return ratio < 0.95 && abs(ratio - new.height / old.height) < 0.03
         }
-        return shrunk.count > 1 || shrunk.contains { id, window in isHidden(window.seen!) && !isHidden(frames[id]!) }
+        return shrunk.count > 1 || shrunk.contains { id, window in isHidden(window.seen!) && !isHidden(frames[id]!!) }
     }
 
-    private mutating func look(_ frames: [Owner.WindowId: CGRect]?) {
+    private mutating func look(_ frames: [Owner.WindowId: CGRect?]?) {
         state.lastLook = now
         if let frames, isScaled(frames) {
             state.scaledSince = state.scaledSince ?? now
@@ -575,8 +595,10 @@ private struct Step {
             var window = state.windows[id]!
             let before = window.seen
             if let frames {
-                window.seen = frames[id]
-            } else if let ask = window.ask, ask.doneAt != nil {
+                guard let seen = frames[id] else { continue }
+                window.seen = seen
+            } else {
+                guard let ask = window.ask, let doneAt = ask.doneAt, now >= doneAt + Limit.blind else { continue }
                 window.seen = if case .at(let frame) = ask.goal { frame } else { nil }
             }
             let hadAsk = window.ask != nil
@@ -599,7 +621,7 @@ private struct Step {
         }
         if let ask = window.ask, let doneAt = ask.doneAt {
             let isAtRest = now - doneAt >= Limit.rest
-            if case .at(let frame) = ask.goal, let inView, isAtRest && inView.isAt(frame) || ask.isSeen && !state.isBlind {
+            if case .at(let frame) = ask.goal, let inView, ask.isSeen || isAtRest && inView.isAt(frame) && (inView.hasSize(of: frame) || window.tries > 1) { // A size can get lost
                 window.ask = nil
                 window.settled = (.at(frame), inView)
                 window.isFromHome = false
@@ -756,6 +778,7 @@ private struct Step {
         var window = state.windows[id]!
         guard let goal = window.goal, needsAsk(window), mayGo(window) || state.hasQuit else { return }
         state.lastNumber += 1
+        var isOnItsWay = false
         switch goal {
             case .at(let frame):
                 let sizes = [frame.size] + (window.settled?.goal == goal ? [window.settled!.at.size] : [])
@@ -763,10 +786,13 @@ private struct Step {
                 window.isSizeOpen = window.isSizeOpen || !hasSize
                 actions.append(.ask(id, frame, sizing: window.isSizeOpen, number: state.lastNumber))
             case .hidden:
+                // Also if it was given a place and hasn't been asked to go there yet
+                let isHome = window.home.flatMap { home in window.seen.map { $0.isAt(home.frame) && $0.hasSize(of: home.frame) } } ?? true
+                isOnItsWay = window.isFromHome || window.ask != nil || !isHome
                 window.isFromHome = true
                 actions.append(.park(id, on: window.display, number: state.lastNumber))
         }
-        window.ask = Owner.Ask(number: state.lastNumber, goal: goal)
+        window.ask = Owner.Ask(number: state.lastNumber, goal: goal, isOnItsWay: isOnItsWay)
         window.tries += 1
         state.windows[id] = window
     }

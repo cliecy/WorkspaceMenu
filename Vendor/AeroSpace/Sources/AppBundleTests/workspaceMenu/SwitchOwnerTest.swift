@@ -425,13 +425,54 @@ struct SwitchOwnerTest {
         #expect(world.settle(limit: 2 * SwitchOwner.Limit.scaled), "It ends")
     }
 
-    @Test func withoutTheWindowListAnswersCount() {
+    /// A list that can't be read says neither that the new windows are there nor that they aren't.
+    @Test func withoutTheWindowListTheLimitDecides() {
         let (world, old, new) = two()
         world.isBlind = true
         world.switchTo("2")
+        let start = world.now
         world.pass(400)
-        #expect(world.happened(.took(new), .parked(old)))
+        #expect(world.count(.took(new)) == 1 && world.count(.parked(old)) == 0)
         end(world)
+        #expect(world.time(.parked(old)) == start + SwitchOwner.Limit.hide && world.count(.asked(new)) == 1)
+    }
+
+    /// The end of a parking write names the place, so a list that is late doesn't matter.
+    @Test func aPlaceNobodyHasSeenYetIsKept() {
+        let world = SwitchWorld()
+        let free = world.window(on: "1", free: true)
+        world.window(on: "2")
+        world.start("1")
+        let home = world.frame(free)
+        world.isBlind = true
+        world.movesItself(free, to: home.offsetBy(dx: 300, dy: 0))
+        world.switchTo("2")
+        world.settle()
+        world.isBlind = false
+        world.switchTo("1")
+        #expect(world.settle())
+        #expect(world.frame(free) == home.offsetBy(dx: 300, dy: 0))
+    }
+
+    @Test func aSizeThatGetsLostIsAskedForOnceMore() {
+        let world = SwitchWorld()
+        world.window(on: "1")
+        let new = world.window(on: "2")
+        world.start("1")
+        world.app(of: new).lostSizes = 1
+        world.switchTo("2")
+        end(world)
+        #expect(world.count(.asked(new)) == 2)
+    }
+
+    /// A close or fullscreen command took the write back, and then the app refused it.
+    @Test func aWriteThatWasWithdrawnIsMadeAgain() {
+        let (world, _, new) = two()
+        world.switchTo("2")
+        world.pass(2)
+        world.withdraw(new)
+        end(world)
+        #expect(world.count(.asked(new)) == 2)
     }
 
     // MARK: - Focus
@@ -869,7 +910,7 @@ struct SwitchOwnerTest {
         }
         step(wish(1, 1, 2, isOutOfSight: false), 0)
         step(.looked([1: SwitchWorld.main.area, 2: SwitchWorld.main.area.offsetBy(dx: 1599, dy: 969)]), 0)
-        step(.looked([:]), 3000)
+        step(.looked([1: nil, 2: nil]), 3000)
         step(wish(2, 2, 1, isOutOfSight: true), 3100)
         let kinds = actions.compactMap { action -> String? in
             switch action { case .ask: "ask"; case .focus: "focus"; case .park: "park"; case .cover: "cover"; default: nil }

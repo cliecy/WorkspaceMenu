@@ -146,13 +146,23 @@ struct SwitchSequence {
         }
     }
 
-    /// Plays these seeds on all cores. Returns what went wrong, by seed.
+    /// Plays these seeds on threads of its own with two cores to spare: other tests measure time.
+    /// Returns what went wrong, by seed.
     static func failures(_ seeds: ClosedRange<UInt64>, length: Int = 24) -> [UInt64: [String]] {
-        let all = Array(seeds), found = Found()
-        DispatchQueue.concurrentPerform(iterations: all.count) { index in
-            let faults = SwitchSequence(seed: all[index], length: length).run().check()
-            if !faults.isEmpty { found.add(all[index], faults) }
+        let found = Found(), done = DispatchSemaphore(value: 0)
+        let count = max(1, ProcessInfo.processInfo.activeProcessorCount - 2)
+        for index in 0 ..< count {
+            let thread = Thread {
+                for seed in stride(from: seeds.lowerBound + UInt64(index), through: seeds.upperBound, by: count) {
+                    let faults = SwitchSequence(seed: seed, length: length).run().check()
+                    if !faults.isEmpty { found.add(seed, faults) }
+                }
+                done.signal()
+            }
+            thread.stackSize = 4 << 20
+            thread.start()
         }
+        for _ in 0 ..< count { done.wait() }
         return found.all
     }
 

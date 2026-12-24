@@ -99,6 +99,8 @@ final class SwitchWorld {
         var sizeLag = 0
         /// Every place it is asked for ends up this far to the right.
         var shift: CGFloat = 0
+        /// So many sizes it says yes to and forgets.
+        var lostSizes = 0
         /// So many requests to come to the front get lost.
         var lostFocus = 0
         /// Parked windows of real apps sit this far above the corner they were asked for.
@@ -206,13 +208,14 @@ final class SwitchWorld {
                 windows[id]!.open = nil
                 after(app.delay) { [self] in answer(app) { [self] in
                     guard windows[id] != nil else { return finish() }
+                    if ask.number == withdrawn { return finish() }
                     if app.failures > 0 || isLocked {
                         app.failures = max(0, app.failures - 1)
                         note(.failed(id))
                         feed(.answered(ask.number, .failed))
                         return finish()
                     }
-                    let size = windows[id]!.to.size
+                    let size = windows[id]!.to.size, before = windows[id]!.to
                     let isRefused = ask.frame == nil && app.refusesParking
                     strayed.remove(id)
                     if !isRefused { move(id, CGRect(origin: ask.frame.map { CGPoint(x: $0.minX + app.shift, y: $0.minY) } ?? corner(size, ask.display, app), size: size), slide: app.slide) }
@@ -220,11 +223,15 @@ final class SwitchWorld {
                     feed(.answered(ask.number, .moved))
                     guard ask.sizing, let frame = ask.frame else {
                         note(.took(id))
-                        feed(.answered(ask.number, .done))
+                        feed(.answered(ask.number, ask.frame == nil ? .parked(from: before) : .done))
                         return finish()
                     }
                     after(app.delay) { [self] in answer(app) { [self] in
-                        if windows[id] != nil {
+                        if app.lostSizes > 0, windows[id] != nil {
+                            app.lostSizes -= 1
+                            note(.took(id))
+                            feed(.answered(ask.number, .done))
+                        } else if windows[id] != nil {
                             after(app.sizeLag) { [self] in
                                 guard windows[id] != nil else { return }
                                 windows[id]!.to.size = CGSize(width: max(frame.width, app.smallestWidth), height: frame.height)
@@ -280,8 +287,9 @@ final class SwitchWorld {
         guard !hasQuit else { return }
         if isBlind { return feed(.looked(nil)) }
         if !isScaled { moved = [] }
-        var frames: [WindowId: CGRect] = [:]
-        for (id, window) in windows where !window.isAway {
+        var frames: [WindowId: CGRect?] = [:]
+        for (id, window) in windows {
+            if window.isAway { frames[id] = .some(nil); continue }
             let frame = frame(id)
             frames[id] = isScaled ? CGRect(x: 300 + frame.minX / 10, y: 300 + frame.minY / 10, width: frame.width / 3, height: frame.height / 3) : frame
             if !isScaled, let target = window.target, isNear(frame, target) { windows[id]!.target = nil; note(.seen(id)) }
@@ -410,6 +418,16 @@ final class SwitchWorld {
         windows[id]!.open = ask
         handleNext(window.app)
     }
+
+    /// The writer takes back what the app has not done yet.
+    func withdraw(_ id: WindowId) {
+        withdrawn = state.windows[id]?.ask?.number
+        guard let withdrawn else { return }
+        note(.failed(id))
+        feed(.answered(withdrawn, .failed))
+    }
+
+    private var withdrawn: Int?
 
     private func isHiding(_ frame: CGRect) -> Bool { displays.allSatisfy { let part = $0.area.intersection(frame); return part.isNull || part.width <= 2 || part.height <= 2 } }
 
