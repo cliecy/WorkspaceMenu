@@ -17,7 +17,7 @@ struct LiveFocus: AeroAny, Equatable {
     let windowOrNil: Window?
     var workspace: Workspace
 
-    @MainActor fileprivate var frozen: FrozenFocus {
+    @MainActor var frozen: FrozenFocus {
         return FrozenFocus(
             windowId: windowOrNil?.windowId,
             workspaceName: workspace.name,
@@ -30,7 +30,7 @@ struct LiveFocus: AeroAny, Equatable {
 /// It's safe to keep a hard reference to this object.
 /// Unlike in LiveFocus, information inside FrozenFocus isn't guaranteed to be self-consistent.
 /// window - workspace - monitor relation could change since the moment object was created
-private struct FrozenFocus: AeroAny, Equatable, Sendable {
+struct FrozenFocus: AeroAny, Equatable, Sendable {
     let windowId: OpaqueWindowId?
     let workspaceName: String
     // monitorId is not part of the focus. We keep it here only for 'on-focused-monitor-changed' to work
@@ -58,9 +58,12 @@ private struct FrozenFocus: AeroAny, Equatable, Sendable {
 /// Commands must be cautious about accessing this property directly. There are legitimate cases.
 /// But, in general, commands must firstly check --window-id, --workspace, AEROSPACE_WINDOW_ID env and
 /// AEROSPACE_WORKSPACE env before accessing the global focus.
-@MainActor var globalFocus: LiveFocus { _focus.live }
+/// WorkspaceMenu: an older command that a newer one has overruled sees the focus as it was for it (FocusOwner.swift).
+@MainActor var globalFocus: LiveFocus { (FocusTurn.overruled?.focus ?? _focus).live }
+@MainActor var currentFocus: FrozenFocus { _focus }
 
 @MainActor func setFocus(to newFocus: LiveFocus) -> Bool {
+    guard FocusTurn.decide(newFocus.frozen) else { return true } // WorkspaceMenu: a newer command has decided
     if _focus == newFocus.frozen { return true }
     let oldFocus = globalFocus
     // Normalize mruWindow when focus away from a workspace

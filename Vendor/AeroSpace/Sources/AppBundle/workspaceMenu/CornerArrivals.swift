@@ -30,10 +30,6 @@ final class CornerArrivals {
     private var arrivals: [OpaqueWindowId: Arrival] = [:]
     private var waiters: [Int: CheckedContinuation<Void, Never>] = [:]
     private var lastId = 0
-    private var focusWaits = 0
-
-    /// A session has decided on a focus that macOS doesn't know yet. What macOS says until then is out of date.
-    var isHoldingFocus: Bool { focusWaits > 0 }
 
     /// The window stops counting as hidden. Its frame follows.
     func leave(_ window: Window, position: Point) {
@@ -96,8 +92,6 @@ final class CornerArrivals {
     /// Never throws: a session that has decided on a focus also sends it.
     func waitToFocus(_ window: Window) async {
         guard let arrival = arrivals[window.windowId] else { return }
-        focusWaits += 1
-        defer { focusWaits -= 1 }
         while !Task.isCancelled, EngineTime.current.now() < arrival.focusDeadline, window.nodeWorkspace?.isVisible == true,
               let current = arrivals[window.windowId], current.generation == arrival.generation, current.isMoving
         {

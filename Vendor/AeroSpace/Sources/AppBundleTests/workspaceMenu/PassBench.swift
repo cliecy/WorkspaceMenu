@@ -64,6 +64,7 @@ final class BenchLog {
         // From outside the engine
         static func movedItself(_ window: String) -> Mark { .init(what: "moved itself", who: window) }
         static func clicked(_ window: String) -> Mark { .init(what: "clicked", who: window) }
+        static func chosen(_ window: String) -> Mark { .init(what: "chosen", who: window) }
         static func opened(_ window: String) -> Mark { .init(what: "opened", who: window) }
         static func closed(_ window: String) -> Mark { .init(what: "closed", who: window) }
         /// `AXEnhancedUserInterface`, switched by another program.
@@ -77,6 +78,8 @@ final class BenchLog {
         // The test
         static func session(_ what: String) -> Mark { .init(what: "session", who: what) }
         static func ended(_ what: String) -> Mark { .init(what: "ended", who: what) }
+        /// The command itself starts, after the engine has asked what is in front.
+        static func runs(_ command: String) -> Mark { .init(what: "runs", who: command) }
     }
 
     fileprivate let clock: BenchClock
@@ -239,6 +242,8 @@ final class BenchApp: AbstractApp {
     /// From the moment macOS or the app takes the engine's request until the app is in front. Nothing stops it any more in
     /// that time: an app that is late comes to the front after a newer request, and on top of its window.
     @MainActor var comesToFrontAfter = 0
+    /// This many requests from now on to come to the front are lost.
+    @MainActor var ignoresFocus = 0
     /// Runs before each single Accessibility call of a frame write, with the calls of this write before it. For what
     /// happens in the middle of a write: a cancellation, or `animates` coming back on.
     @MainActor var beforeCall: (@MainActor (_ call: String, _ index: Int) -> Void)?
@@ -544,12 +549,14 @@ final class BenchMac {
         focusJob?.cancel()
         bench.log.add(.askFocus(window.label))
         let app = window.benchApp
+        if app.ignoresFocus > 0 { app.ignoresFocus -= 1; return }
         let windows = bench.windows.count { $0.benchApp === app && $0.isBound }
         if bench.displays.count == 1, app.lastFocusedId == window.windowId || windows == 1 {
             bench.clock.after(app.comesToFrontAfter) { [self] in bringToFront(window) }
         } else {
             let job = RunLoopJob(.cancellable)
             focusJob = job
+            app.lastFocusedId = nil
             app.send(job) { [self] job in
                 if job.isCancelled || app.takesFailure() { return }
                 bench.clock.after(app.comesToFrontAfter) { [self] in bringToFront(window) }
@@ -557,19 +564,23 @@ final class BenchMac {
         }
     }
 
+    /// As `MacApp.withdrawFocus`.
+    fileprivate func withdrawFocus() { focusJob?.cancel() }
+
     fileprivate func bringToFront(_ window: BenchWindow) {
         guard !window.isClosed else { return }
         let window = window.isBackgroundTab ? order.first { $0.place === window.place && !$0.isBackgroundTab } ?? window : window
         order.removeAll { $0 === window }
         order.insert(window, at: 0)
         window.benchApp.focusedWindow = window
-        let isNew = front !== window
+        let isNew = front !== window, isNewApp = front?.benchApp !== window.benchApp
         front = window
         bench.log.add(.focused(window.label))
         if window.benchApp.getsAnimatesInFront, !window.benchApp.animates {
             window.benchApp.animates = true
             bench.log.add(.animates(window.benchApp.name ?? ""))
         }
+        if isNewApp, TrayMenuModel.shared.isEnabled { FocusOwner.shared.cameToFront(pid: window.app.pid) }
         // macOS tells the engine about every app that comes to the front, also about one it asked for itself
         if isNew, bench.refreshesFollow { bench.refresh("after \(window.label) got the focus") }
     }
@@ -590,12 +601,11 @@ private final class BenchFront: AbstractApp {
     let pid: Int32 = -1
     let name: String? = nil, rawAppBundleId: String? = nil, execPath: String? = nil, bundlePath: String? = nil
     private unowned let bench: PassBench
-    @MainActor var sessions: Set<Int> = []
 
     init(_ bench: PassBench) { self.bench = bench }
 
     @MainActor func getFocusedWindow(_ cm: CancellationMode) async throws -> Window? {
-        guard let task = currentTaskId(), sessions.contains(task) else {
+        guard FocusTurn.isReading else {
             Issue.record("A real refresh got through. The bench must never let it reach the apps of this Mac.")
             throw CancellationError()
         }
@@ -611,8 +621,6 @@ private final class BenchFront: AbstractApp {
         return window
     }
 }
-
-private func currentTaskId() -> Int? { unsafe withUnsafeCurrentTask { unsafe $0?.hashValue } }
 
 // MARK: - The window server
 
@@ -760,6 +768,8 @@ final class PassBench {
         appForTests = frontApp
         nativeTabsServerForTests = server.forNativeTabs
         EngineTime.current = clock.engineTime
+        FocusOwner.shared.refresh = { [weak self] in if self?.refreshesFollow == true { self?.refresh("to check the focus") } }
+        FocusOwner.shared.withdraw = { [weak self] in self?.mac.withdrawFocus() }
     }
 
     // MARK: Keeping away from the real Mac
@@ -839,17 +849,17 @@ final class PassBench {
     // MARK: What the engine does
 
     @discardableResult
-    func session(_ what: String, _ event: RefreshSessionEvent = .hotkeyBinding, _ body: @escaping @MainActor () async throws -> Void) -> BenchSession {
+    func session(_ what: String, _ event: RefreshSessionEvent = .hotkeyBinding, picksWorkspace: Bool = false, _ body: @escaping @MainActor () async throws -> Void) -> BenchSession {
         activeRefresh?.cancel()
         activeRefresh = nil
-        return start(what, event, after: nil) { [self] in
+        return start(what, event, picksWorkspace: picksWorkspace, after: nil) { [self] in
             try await body()
             return refreshesFollow
         }
     }
 
     /// `body` returns whether a refresh follows.
-    private func start(_ what: String, _ event: RefreshSessionEvent, after previous: BenchSession?,
+    private func start(_ what: String, _ event: RefreshSessionEvent, picksWorkspace: Bool = false, after previous: BenchSession?,
                        _ body: @escaping @MainActor () async throws -> Bool) -> BenchSession {
         let session = BenchSession(what)
         sessions.removeAll(where: \.isDone)
@@ -858,12 +868,9 @@ final class PassBench {
             defer { session.isDone = true; clock.activity += 1 }
             await previous?.task?.value
             if Task.isCancelled || hasQuit || (previous != nil || event.isRefresh) && !TrayMenuModel.shared.isEnabled { return }
-            let id = currentTaskId()!
-            frontApp.sessions.insert(id)
-            defer { frontApp.sessions.remove(id) }
             log.add(.session(what))
             do {
-                let isFollowed = try await runLightSession(event, .forceRun, body: body)
+                let isFollowed = try await runLightSession(event, .forceRun, picksWorkspace: picksWorkspace, body: body)
                 if !hasQuit { log.add(.ended(what)) } // After quitting they end in any order
                 if isFollowed { refresh("after \(what)") }
             } catch {
@@ -885,8 +892,10 @@ final class PassBench {
         let words = raw.split(separator: " ")
         wish = words.count == 2 && words[0] == "workspace" && Int(words[1]) != nil ? (String(words[1]), nil) : nil
         let number = wishes
-        return session(raw) { [self] in
-            _ = await parseCommand(raw).cmdOrDie.run(.defaultEnv, .emptyStdin)
+        let command = parseCommand(raw).cmdOrDie
+        return session(raw, picksWorkspace: command.picksWorkspace) { [self] in
+            log.add(.runs(raw))
+            _ = await command.run(.defaultEnv, .emptyStdin)
             // The others depend on where the focus was. Their result counts unless the user has asked for more since.
             if number == wishes, wish == nil { wish = (globalFocus.workspace.name, globalFocus.windowOrNil as? BenchWindow); wishes = number }
         }
@@ -918,7 +927,11 @@ final class PassBench {
         window.unbindFromParent()
         guard let workspace, workspace == focus.workspace else { return }
         _ = setFocus(to: workspace.toLiveFocus())
-        if focus.windowOrNil?.app.pid != window.app.pid { workspace.toLiveFocus().windowOrNil?.nativeFocus() }
+        if focus.windowOrNil?.app.pid != window.app.pid {
+            FocusOwner.shared.ask(workspace.toLiveFocus().windowOrNil)
+        } else if FocusOwner.shared.requests.newest?.target?.window == window.windowId {
+            FocusOwner.shared.leaveToMacOS()
+        }
     }
 
     func pause() -> BenchSession { wish = nil; return session("pause") { TrayMenuModel.shared.isEnabled = false } }
@@ -962,6 +975,15 @@ final class PassBench {
     func click(_ window: BenchWindow) {
         guard !window.isClosed, !window.isInCorner else { return }
         log.add(.clicked(window.label))
+        wish = (window.nodeWorkspace?.name, window)
+        if TrayMenuModel.shared.isEnabled { FocusOwner.shared.clicked(window.isBound ? window : nil) }
+        mac.bringToFront(window)
+    }
+
+    /// Cmd-Tab or the Dock: the app comes to the front without a click on a window of it.
+    func chooseApp(of window: BenchWindow) {
+        guard !window.isClosed else { return }
+        log.add(.chosen(window.label))
         wish = (window.nodeWorkspace?.name, window)
         mac.bringToFront(window)
     }
@@ -1043,12 +1065,18 @@ final class PassBench {
     /// How often every task gets its turn without anything happening before that counts as all of them waiting. The
     /// engine takes about four turns to start and end a group of tasks.
     private static let calm = 16
+    /// Sessions started one another without end while no time passed. The bench broke the circle.
+    private(set) var isRestless = false
+    private var turns = 0, turnsAt = 0
 
     /// Lets every task run until all of them wait for something. No time passes.
     func quiet() async {
         var calm = 0, last = clock.activity
         while calm < Self.calm {
             await Task.yield()
+            if clock.now != turnsAt { turns = 0; turnsAt = clock.now }
+            turns += 1
+            if turns > 50_000, refreshesFollow { isRestless = true; refreshesFollow = false }
             if clock.activity == last { calm += 1 } else { calm = 0; last = clock.activity }
         }
     }
@@ -1074,6 +1102,7 @@ final class PassBench {
     var waiting: [String] {
         sessions.filter { !$0.isDone }.map { "session \($0.what)" }
             + apps.filter { $0.openRequests > 0 }.map { "\($0.openRequests) requests to \($0.name ?? "")" }
+            + (FocusOwner.shared.requests.newest.map { $0.state != .confirmed && TrayMenuModel.shared.isEnabled } == true && refreshesFollow ? ["focus request"] : [])
             + (pictures.openCalls > 0 ? ["\(pictures.openCalls) picture calls"] : [])
     }
 
@@ -1121,6 +1150,7 @@ final class PassBench {
         appForTests = nil
         nativeTabsServerForTests = nil
         EngineTime.current = .real
+        FocusOwner.shared.reset()
         NativeTabs.shared.reset()
         // Whole trees: unbinding a window looks up the names in its call stack, which takes milliseconds
         for node in Workspace.all.flatMap(\.children) { node.unbindFromParent() }

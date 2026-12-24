@@ -46,7 +46,6 @@ import Common
             if let window {
                 try await runLightSession(.focusFollowsMouse, token) {
                     _ = window.focusWindow()
-                    window.nativeFocus()
                 }
             }
         }

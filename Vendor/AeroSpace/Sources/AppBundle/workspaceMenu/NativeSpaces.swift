@@ -59,7 +59,7 @@ public struct NativeSpaceWindow: Sendable {
           let window = MacWindow.allWindowsMap[OpaqueWindowId(id)], window.inNativeSpace,
           window.lifeStatus != .dead, window.macApp.pid == pid,
           window.macApp.nativeWindowId(of: window.windowId) == nativeID else { return false }
-    window.nativeFocus()
+    FocusOwner.shared.askAtOnce(window, raises: true)
     return true
 }
 

@@ -10,8 +10,12 @@ enum GlobalObserver {
             return
         }
         let notifName = notification.name.rawValue
+        let activatedPid = notification.name == NSWorkspace.didActivateApplicationNotification
+            ? (notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.processIdentifier
+            : nil
         Task.startUnstructured { @MainActor in
             if !TrayMenuModel.shared.isEnabled { return }
+            if let activatedPid { FocusOwner.shared.cameToFront(pid: activatedPid) }
             if notifName == NSWorkspace.activeSpaceDidChangeNotification.rawValue {
                 settled?.cancel()
                 settled = Task { @MainActor in
@@ -48,9 +52,8 @@ enum GlobalObserver {
                        // "Hide app" (cmd-h) -> force focus
                        unhidable.count(where: { $0.nsApp.isHidden }) == 1
                     {
-                        // Force focus
+                        // Force focus. The session asks macOS for it
                         _ = w.focusWindow()
-                        w.nativeFocus()
                     }
                     for app in unhidable {
                         app.nsApp.unhide()
@@ -70,6 +73,14 @@ enum GlobalObserver {
         nc.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main, using: onNotif)
         nc.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main, using: onNotif)
         DisplayChanges.shared.observe() // WorkspaceMenu
+
+        // WorkspaceMenu: a click wins over an app that comes to the front late
+        NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { _ in
+            MainActor.assumeIsolated {
+                if !TrayMenuModel.shared.isEnabled { return }
+                FocusOwner.shared.clicked(windowUnderPointer())
+            }
+        }
 
         NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { _ in
             guard let token: RunSessionGuard = .isServerEnabled else { return }
@@ -97,6 +108,11 @@ enum GlobalObserver {
             }
         }
     }
+}
+
+@MainActor private func windowUnderPointer() -> Window? {
+    let number = NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0)
+    return MacWindow.allWindows.first { $0.macApp.nativeWindowId(of: $0.windowId).map(Int.init) == number }
 }
 
 // WorkspaceMenu: NSScreen.visibleFrame doesn't always leave out the menu bar (on some secondary displays it equals

@@ -68,19 +68,201 @@ struct FocusBenchTest {
         }
     }
 
-    /// Bench seeds 4, 24, 28 …: the older command waits for the slow app in front, the newer one doesn't.
-    @Test(arguments: [80, 300]) func anOlderCommandThatWaitsLonger(answersIn: Int) async throws {
-        let bench = try await bench(["4", "2", "1", "3"])
-        bench.app("w3").answers = .after(answersIn)
-        bench.command("workspace 1") // Asks the slow app in front
-        await bench.pass(1)
-        bench.click(bench.windows[3])
-        bench.app("w4").comesToFrontAfter = 0
-        bench.command("workspace 2")
+    /// Bench seeds 4, 24, 28 …: an older command still waits for a slow app when a newer one is through.
+    @Test(arguments: ["focus-monitor --wrap-around next", "move-node-to-workspace --focus-follows-window 2", "focus left"])
+    func anOlderCommandThatWaitsLongerDoesNotDecide(_ older: String) async throws {
+        let bench = try await bench(["4", "2", "1"], .sideBySide)
+        bench.window("beside", on: "1")
+        try await bench.show("1")
+        let front = bench.mac.front!
+        front.benchApp.answers = .held
+        bench.command(older)
         await bench.pass(5)
         bench.command("workspace 4")
+        try await bench.until("the newer one is through") { globalFocus.workspace.name == "4" }
+        #expect(!bench.log.has(.runs(older)))
+        front.benchApp.answers = .after(0)
         try await bench.settle()
-        expectEnd("4", bench, "w3 answers in \(answersIn) ms")
+        #expect(bench.log.inOrder(.runs("workspace 4"), .runs(older)))
+        expectEnd("4", bench, older)
+        // What it does apart from that, it does to the window it was meant for
+        if older.hasPrefix("move") { #expect(front.nodeWorkspace?.name == "2") }
+        #expect(bench.windows[0].nodeWorkspace?.name == "4")
+        try await bench.finish()
+    }
+
+    @Test func aCommandForTheWorkspaceInFrontAlsoDecides() async throws {
+        let bench = try await bench(["2", "1"], .sideBySide)
+        #expect(bench.displays[1].setVisibleWorkspace(Workspace.get(byName: "2")))
+        try await bench.show("1")
+        bench.app("w1").answers = .held
+        bench.command("focus-monitor --wrap-around next")
+        await bench.pass(5)
+        bench.command("workspace 1") // Changes its mind
+        await bench.pass(100)
+        bench.app("w1").answers = .after(0)
+        try await bench.settle()
+        expectEnd("1", bench, "stayed")
+        try await bench.finish()
+    }
+
+    // MARK: - A silent app in front
+
+    @Test func aSilentAppInFrontDoesNotHoldUpASwitch() async throws {
+        let bench = try await bench(["2", "3", "1"])
+        bench.app("w1").answers = .held
+        for name in ["2", "3"] {
+            let key = bench.clock.now
+            bench.command("workspace \(name)")
+            try await bench.until("the command runs") { bench.log.has(.runs("workspace \(name)")) }
+            #expect(bench.clock.now - key <= 20)
+        }
+        try await bench.until("the new window has the focus") { bench.mac.front?.label == "w3" }
+        #expect(bench.windows[1].frame.minX == 0)
+        bench.app("w1").answers = .after(0) // The answers to all the questions come only now
+        try await bench.settle()
+        expectEnd("3", bench, "w1 was silent")
+        try await bench.finish()
+    }
+
+    /// The engine has never heard of the window in front, because its app didn't answer.
+    @Test func whatWasInFrontUnheardOfDoesNotPullBack() async throws {
+        let bench = try await bench(["2", "3", "1"])
+        let two = bench.windows[0]
+        two.benchApp.answers = .held
+        bench.chooseApp(of: two)
+        await bench.pass(30)
+        #expect(globalFocus.workspace.name == "1")
+        bench.app("w3").comesToFrontAfter = 200
+        bench.command("workspace 3")
+        await bench.pass(60)
+        two.benchApp.answers = .after(0)
+        try await bench.settle()
+        expectEnd("3", bench, "w2 was in front")
+        try await bench.finish()
+    }
+
+    // MARK: - Lost requests
+
+    @Test func anAppThatDoesNotComeIsAskedOnceMore() async throws {
+        let bench = try await bench(["2", "1"])
+        bench.app("w2").ignoresFocus = 1
+        bench.command("workspace 2")
+        try await bench.settle()
+        #expect(bench.log.count(.askFocus("w2")) == 2)
+        expectEnd("2", bench, "the first request was lost")
+        try await bench.finish()
+    }
+
+    @Test func anAppThatNeverComesLeavesTheFocusWhereItIs() async throws {
+        let bench = try await bench(["2", "1"])
+        bench.app("w2").ignoresFocus = 10
+        bench.command("workspace 2")
+        try await bench.settle()
+        #expect(bench.log.count(.askFocus("w2")) == 2)
+        expectEnd("1", bench, "macOS doesn't let w2 come")
+        try await bench.finish()
+    }
+
+    @Test func theTargetClosesBeforeItIsAsked() async throws {
+        let bench = try await bench(["2", "1"])
+        let next = bench.window("next", on: "2"), target = bench.windows[0]
+        #expect(target.focusWindow())
+        try await bench.show("1")
+        #expect(Workspace.get(byName: "2").toLiveFocus().windowOrNil === target)
+        target.benchApp.answers = .held
+        bench.command("workspace 2")
+        await bench.pass(30)
+        #expect(!bench.log.has(.askFocus("w2")))
+        bench.close(target)
+        try await bench.until("the next window has it") { bench.mac.front === next }
+        target.benchApp.answers = .after(0)
+        try await bench.settle()
+        #expect(globalFocus.windowOrNil === next && !bench.log.has(.askFocus("w2")))
+        try await bench.finish()
+    }
+
+    @Test func aCanceledPassSendsItsFocusOnce() async throws {
+        let bench = try await bench(["2", "1"])
+        bench.app("w2").answers = .held
+        let session = bench.command("workspace 2")
+        await bench.pass(30)
+        #expect(!bench.log.has(.askFocus("w2")))
+        session.cancel()
+        await bench.pass(30)
+        #expect(bench.log.count(.askFocus("w2")) == 1)
+        bench.app("w2").answers = .after(0)
+        try await bench.settle()
+        #expect(bench.log.count(.askFocus("w2")) == 1)
+        expectEnd("2", bench, "canceled")
+        try await bench.finish()
+    }
+
+    @Test func aLateAppDoesNotPullBackFromAnEmptyDesktop() async throws {
+        for delay in [0, 100, 1000] {
+            let bench = try await bench(["2", "1"])
+            bench.app("w2").comesToFrontAfter = delay
+            await press(["2", "8"], every: 40, bench)
+            try await bench.settle()
+            #expect(globalFocus.workspace.name == "8" && globalFocus.windowOrNil == nil, "\(delay)")
+            bench.command("workspace 1")
+            try await bench.settle()
+            expectEnd("1", bench, "back from the empty desktop")
+            try await bench.finish()
+        }
+    }
+
+    // MARK: - The user
+
+    @Test func aClickAfterARequestWins() async throws {
+        for delay in [0, 30, 100, 300, 1000] {
+            let bench = try await bench(["2", "3", "1"], .sideBySide)
+            #expect(bench.displays[1].setVisibleWorkspace(Workspace.get(byName: "3")))
+            try await bench.onePass()
+            bench.app("w2").comesToFrontAfter = delay
+            bench.command("workspace 2")
+            await bench.pass(10)
+            let click = bench.clock.now
+            bench.click(bench.windows[1])
+            try await bench.until("it is followed") { globalFocus.workspace.name == "3" }
+            #expect(bench.clock.now == click)
+            try await bench.settle()
+            expectEnd("3", bench, "clicked, w2 comes \(delay) ms late")
+            try await bench.finish()
+        }
+    }
+
+    @Test func cmdTabAndTheDockAreFollowed() async throws {
+        for pause in [0, 20, 100, 300, 600, 1500] {
+            for back in [true, false] {
+                let bench = try await bench(["2", "3", "1"])
+                bench.command("workspace 2")
+                await bench.pass(5)
+                await bench.pass(pause)
+                let time = bench.clock.now
+                let window = bench.windows[back ? 2 : 1]
+                bench.chooseApp(of: window)
+                try await bench.until("it is followed") { globalFocus.windowOrNil === window }
+                #expect(bench.clock.now - time <= 500)
+                try await bench.settle()
+                expectEnd(back ? "1" : "3", bench, "Cmd-Tab \(pause) ms after the switch")
+                try await bench.finish()
+            }
+        }
+    }
+
+    @Test func theFocusFollowsTheMouse() async throws {
+        let bench = try await bench(["2", "1"], .sideBySide)
+        let one = bench.windows[1], two = bench.windows[0]
+        #expect(bench.displays[1].setVisibleWorkspace(Workspace.get(byName: "2")))
+        try await bench.onePass()
+        one.benchApp.comesToFrontAfter = 100
+        for window in [two, one, two] {
+            bench.session("mouse", .focusFollowsMouse) { _ = window.focusWindow() }
+            await bench.pass(20)
+        }
+        try await bench.settle()
+        expectEnd("2", bench, "the mouse went back")
         try await bench.finish()
     }
 }

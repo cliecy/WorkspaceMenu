@@ -38,6 +38,8 @@ extension TreeNode {
                 for (window, windowRect) in zip(windows, rects) {
                     window.lastAppliedLayoutPhysicalRect = nil
                     window.lastAppliedLayoutVirtualRect = nil
+                    // WorkspaceMenu: a newer command can have taken it elsewhere during the read, and the workspace may be gone
+                    guard window.nodeWorkspace === context.workspace, context.workspace.parent != nil else { continue }
                     window.layoutFloatingWindow(context, windowRect.flatMap { window.cornerSafeRect($0) })
                 }
             case .window(let window):

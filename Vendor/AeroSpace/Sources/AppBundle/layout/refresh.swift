@@ -14,11 +14,13 @@ func scheduleCancellableCompleteRefreshSession(
     activeRefreshTask = Task.startUnstructured { @MainActor in
         _ = await prev?.result
         try checkCancellation(.cancellable)
-        await runHeavyCompleteRefreshSession(
-            event,
-            assumeCancellable: true,
-            optimisticallyPreLayoutWorkspaces: optimisticallyPreLayoutWorkspaces,
-        )
+        await FocusTurn.$current.withValue(nil) { // WorkspaceMenu: not part of the command that scheduled it
+            await runHeavyCompleteRefreshSession(
+                event,
+                assumeCancellable: true,
+                optimisticallyPreLayoutWorkspaces: optimisticallyPreLayoutWorkspaces,
+            )
+        }
     }
 }
 
@@ -34,9 +36,10 @@ func runHeavyCompleteRefreshSession(
     if !TrayMenuModel.shared.isEnabled { return }
     let res = await Result {
         try await $refreshSessionEvent.withValue(event) {
+            let read = FocusOwner.shared.nextRead()
             let nativeFocused = try await getNativeFocusedWindow(.cancellable)
             if let nativeFocused { try await debugWindowsIfRecording(nativeFocused, .cancellable) }
-            updateFocusCache(nativeFocused)
+            FocusOwner.shared.reported(nativeFocused, read: read)
 
             if shouldLayoutWorkspaces && optimisticallyPreLayoutWorkspaces { try await layoutWorkspaces() }
 
@@ -62,47 +65,44 @@ func runHeavyCompleteRefreshSession(
 func runLightSession<T>(
     _ event: RefreshSessionEvent,
     _: RunSessionGuard,
+    picksWorkspace: Bool = false, // WorkspaceMenu: see FocusTurn
     body: @MainActor () async throws -> T,
 ) async throws -> T {
     let state = signposter.beginInterval(#function, "event: \(event) axTaskLocalAppThreadToken: \(axTaskLocalAppThreadToken?.idForDebug)")
     defer { signposter.endInterval(#function, state) }
     activeRefreshTask?.cancel() // Give priority to runSession
     return try await $refreshSessionEvent.withValue(event) {
-        let nativeFocused = try await getNativeFocusedWindow(.cancellable)
-        if let nativeFocused { try await debugWindowsIfRecording(nativeFocused, .cancellable) }
-        updateFocusCache(nativeFocused)
-        let focusBefore = globalFocus.windowOrNil
-
+        let turn = FocusTurn(picksWorkspace: picksWorkspace, isMouse: event.isFocusFollowsMouse)
+        defer { turn.end() }
+        try await turn.readFront()
         await refreshModel_nonCancellable()
         let intent = SwitchIntent()
-        let result = try await SwitchIntent.$current.withValue(intent) { try await body() }
-        await refreshModel_nonCancellable()
-
-        let focusAfter = globalFocus.windowOrNil
-
-        updateTrayText()
-        SecureInputPanel.shared.refresh()
-        // WorkspaceMenu: the focus goes out behind the frames of the windows to show and before the old ones are
-        // hidden, which can wait for a slow app. Keys typed right after a switch must not go to the old window.
-        let syncFocusToMacOs: @MainActor () -> Void = {
-            if intent.desktop != nil || intent.fullscreen != nil {
-                let empty = intent.desktop == globalFocus.workspace.name && focusAfter == nil
-                workspaceMenuSwitchRequested?(empty ? globalFocus.workspace.workspaceMonitorInfo.monitorAppKitNsScreenScreensId : nil)
+        let result: T
+        do {
+            result = try await turn.run {
+                try await SwitchIntent.$current.withValue(intent) { try await body() }
             }
-            // A later session may have moved the focus on while this one read frames
-            guard globalFocus.windowOrNil == focusAfter else { return }
-            if let window = focusAfter as? MacWindow, intent.desktop != nil && focusBefore?.inNativeSpace == true {
-                window.macApp.nativeFocus(window.windowId, forceRaise: true)
-            } else if focusBefore != focusAfter || (intent.fullscreen != nil && intent.fullscreen == focusAfter?.windowId) {
-                focusAfter?.nativeFocus()
+            await refreshModel_nonCancellable()
+            // WorkspaceMenu: the focus goes out in the layout pass below: behind the frames of the windows to show and
+            // before the old ones are hidden, which can wait for a slow app. Keys typed right after a switch must not go
+            // to the old window.
+            turn.ask(intent)
+
+            updateTrayText()
+            SecureInputPanel.shared.refresh()
+            if event.isFocusFollowsMouse {
+                FocusOwner.shared.sendNow()
+            } else {
+                try await layoutWorkspaces(beforeFocus: {
+                    guard intent.desktop != nil || intent.fullscreen != nil else { return }
+                    let empty = intent.desktop == globalFocus.workspace.name && globalFocus.windowOrNil == nil
+                    workspaceMenuSwitchRequested?(empty ? globalFocus.workspace.workspaceMonitorInfo.monitorAppKitNsScreenScreensId : nil)
+                })
             }
-        }
-        if event.isFocusFollowsMouse {
-            syncFocusToMacOs()
-        } else {
-            // From a native fullscreen Space macOS switches the Space first. Nothing slides in sight there.
-            let focusing = focusBefore != focusAfter && focusBefore?.inNativeSpace != true ? focusAfter : nil
-            try await layoutWorkspaces(focusing: focusing, afterShowing: syncFocusToMacOs)
+        } catch {
+            turn.ask(intent)
+            FocusOwner.shared.sendNow()
+            throw error
         }
         if !event.isFocusFollowsMouse { scheduleCancellableCompleteRefreshSession(event) }
         return result
@@ -173,10 +173,11 @@ enum OptimalHideCorner {
     case bottomLeftCorner, bottomRightCorner
 }
 
-/// `afterShowing` runs once, when the frames of the windows to show are on their way and nothing is hidden yet. If
-/// `focusing` is coming out of its corner, its app has taken the frame by then, or its time was up.
+/// The focus that a command asked for goes out when the frames of the windows to show are on their way and nothing is
+/// hidden yet. `beforeFocus` runs right before that. If the window is coming out of its corner, its app has taken the frame
+/// by then, or its time was up (`FocusOwner.sendInPass`).
 @MainActor
-func layoutWorkspaces(focusing: Window? = nil, afterShowing: @MainActor () -> Void = {}) async throws {
+func layoutWorkspaces(beforeFocus: @MainActor () -> Void = {}) async throws {
     CornerArrivals.shared.forgetGone()
     if !TrayMenuModel.shared.isEnabled {
         for workspace in Workspace.all {
@@ -184,7 +185,8 @@ func layoutWorkspaces(focusing: Window? = nil, afterShowing: @MainActor () -> Vo
             try await workspace.layoutWorkspace() // Unhide tiling windows from corner
         }
         CornerArrivals.shared.forgetAll() // Nothing gets hidden while paused
-        afterShowing()
+        beforeFocus()
+        FocusOwner.shared.sendNow()
         return
     }
     try await enforceWorkspaceWindowModes() // WorkspaceMenu: apply per-workspace modes before any frame
@@ -195,8 +197,7 @@ func layoutWorkspaces(focusing: Window? = nil, afterShowing: @MainActor () -> Vo
         for window in workspace.allLeafWindowsRecursive where !window.inNativeSpace { window.unhideFromCorner() }
         try await workspace.layoutWorkspace()
     }
-    if let focusing { await CornerArrivals.shared.waitToFocus(focusing) }
-    afterShowing()
+    await FocusOwner.shared.sendInPass(beforeFocus)
     // WorkspaceMenu: hide the old windows only once the new ones are out, or the desktop shows in between
     let hasWindowsToHide = Workspace.all.contains { workspace in
         !workspace.isVisible && workspace.allLeafWindowsRecursive.contains { !$0.inNativeSpace && !$0.isHiddenInCorner }

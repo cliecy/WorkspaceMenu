@@ -72,6 +72,7 @@ struct BenchFinding: Hashable, CustomStringConvertible {
         case lateApp = "a late app pulled the focus back"
         case wishLost = "the last request of the user did not win"
         case waiting = "something still waits"
+        case restless = "sessions start one another without end"
         case inCornerAfterQuit = "a window is in a corner after quitting"
         /// Not one of the four checks of the specification, but the same rule seen from the other side.
         case leftOnScreen = "a window of a hidden workspace is on screen"
@@ -209,6 +210,7 @@ struct RandomSequence {
         // Give what waits for the real clock its time too
         for _ in 0 ..< 500 where !bench.waiting.isEmpty { try await Task.sleep(for: .milliseconds(1)); await bench.pass(1) }
         var findings = Self.check(bench)
+        if bench.isRestless { findings = [BenchFinding(kind: .restless, who: "at \(bench.clock.now) ms")] }
         let log = bench.log.text
         if !findings.isEmpty, !findings.contains(where: { $0.kind == .waiting }) {
             try await bench.onePass()
@@ -271,7 +273,7 @@ struct RandomSequence {
 ///     WM_BENCH_SEED=17 swift test --scratch-path build/swiftpm-test --filter RandomSequencesTest
 ///
 /// prints its steps, its log and, for each kind of finding, the shortest sequence that still has it. WM_BENCH_SEQUENCES
-/// sets how many seeds run (from 1), WM_BENCH_LENGTH how many steps each has.
+/// sets how many seeds run (from WM_BENCH_FIRST, or 1), WM_BENCH_LENGTH how many steps each has.
 @MainActor
 @Suite(.serializedGlobally)
 struct RandomSequencesTest {
@@ -298,14 +300,16 @@ struct RandomSequencesTest {
         }
         let count = Self.setting("WM_BENCH_SEQUENCES") ?? Self.defaultCount
         var seeds: [BenchFinding.Kind: [UInt64]] = [:]
-        for seed in 1 ... UInt64(count) {
+        let first = UInt64(Self.setting("WM_BENCH_FIRST") ?? 1)
+        for seed in first ..< first + UInt64(count) {
             let findings = try await RandomSequence(seed: seed, length: length).run().findings
             if findings.isEmpty { continue }
+            defer { fflush(nil) }
             print("Seed \(seed): \(findings.map(\.description).joined(separator: "; "))")
             for kind in Set(findings.map(\.kind)) { seeds[kind, default: []].append(seed) }
         }
         print("\(count) random sequences. " + seeds.map { "\($0.key.rawValue): seeds \($0.value)" }.sorted().joined(separator: "; "))
-        if count != Self.defaultCount || length != 30 { return } // The numbers are for the default run
+        if count != Self.defaultCount || length != 30 || first != 1 { return } // The numbers are for the default run
         for (kind, seeds) in seeds {
             #expect(seeds.count <= Self.today[kind] ?? 0, "More than before: \(kind.rawValue), seeds \(seeds)")
         }

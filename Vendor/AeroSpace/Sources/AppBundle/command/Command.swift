@@ -24,6 +24,8 @@ extension Command {
 
 extension Command {
     var info: CmdStaticInfo { T.info }
+    /// WorkspaceMenu: it goes to a workspace, whatever window has the focus.
+    var picksWorkspace: Bool { self is WorkspaceCommand || self is WorkspaceBackAndForthCommand }
 }
 
 extension Command {
@@ -32,4 +34,9 @@ extension Command {
     func run(_ env: CmdEnv, _ stdin: consuming CmdStdin) async -> CmdResult {
         return await Shell.cmd(self).run(env, stdin)
     }
+}
+
+extension Shell where T == any Command {
+    /// WorkspaceMenu: what follows the first command works with the workspace that one picked.
+    var picksWorkspace: Bool { flatten().first?.picksWorkspace == true }
 }

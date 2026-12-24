@@ -142,6 +142,9 @@ final class MacApp: AbstractApp {
         return try await MacWindow.getOrRegister(windowId: getOrRegisterOpaqueWindowId(nativeWindowId), macApp: self)
     }
 
+    /// WorkspaceMenu: takes back what an app's thread hasn't got to. Checked again right before the app is activated.
+    @MainActor static func withdrawFocus() { focusJob?.cancel() }
+
     @MainActor func nativeFocus(_ windowId: OpaqueWindowId, forceRaise: Bool = false) {
         if serverArgs.isReadOnly { return }
         MacApp.focusJob?.cancel()
@@ -158,10 +161,12 @@ final class MacApp: AbstractApp {
                 nsApp.activate(options: .activateIgnoringOtherApps)
             }
         } else {
+            lastFocusedNativeWindowOpaqueId = nil // WorkspaceMenu: from here on, only a report knows
             MacApp.focusJob = withWindowAsync(windowId, .cancellable) { [nsApp] window, job in
                 // Raise firstly to make sure that by the time we activate the app, the window would be already on top
                 window.set(Ax.isMainAttr, true)
                 AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+                try job.checkCancellation() // WorkspaceMenu: a newer request can come while the app raises its window
                 if #available(macOS 14, *) {
                     nsApp.activate()
                 } else {

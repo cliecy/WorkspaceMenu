@@ -7,25 +7,32 @@ import Testing
 @MainActor
 @Suite(.serializedGlobally)
 struct PassBenchTest {
-    @Test func aSwitchAsksThenHidesThenFocuses() async throws {
+    @Test func aSwitchAsksThenFocusesThenHides() async throws {
         let bench = try await PassBench()
         let old = bench.window("old", on: "1")
         let new = bench.window("new", on: "2")
         try await bench.show("2"); try await bench.show("1")
         #expect(new.isInCorner)
 
-        new.benchApp.answers = .held
-        let session = bench.command("workspace 2")
-        try await bench.until("the pass ends") { session.isDone }
-        // Nothing waits for the slow app: for a moment neither window is on screen
-        #expect(bench.log.inOrder(.ask("new"), .read("old"), .hide("old"), .askFocus("new"), .ended("workspace 2")))
-        await bench.pass(100)
-        #expect(new.isInCorner && old.isInCorner)
-
         new.benchApp.answers = .after(40)
+        bench.command("workspace 2")
         try await bench.settle()
-        #expect(bench.log.inOrder(.hide("old"), .moved("new")))
-        #expect(!new.isInCorner && bench.mac.front === new)
+        #expect(bench.log.inOrder(.ask("new"), .moved("new"), .askFocus("new"), .read("old"), .hide("old"), .ended("workspace 2")))
+        #expect(!new.isInCorner && old.isInCorner && bench.mac.front === new)
+        try await bench.finish()
+    }
+
+    @Test func aSlowAppHoldsTheFocusAndTheOldWindowsOnlySoLong() async throws {
+        let bench = try await PassBench()
+        let old = bench.window("old", on: "1"), new = bench.window("new", on: "2")
+        try await bench.show("2"); try await bench.show("1")
+        new.benchApp.answers = .held
+        bench.command("workspace 2")
+        try await bench.until("old is hidden") { bench.log.has(.hide("old")) }
+        #expect(bench.log.inOrder(.ask("new"), .askFocus("new"), .hide("old")) && !bench.log.has(.moved("new")))
+        new.benchApp.answers = .after(0)
+        try await bench.settle()
+        #expect(!new.isInCorner && old.isInCorner)
         try await bench.finish()
     }
 
@@ -104,8 +111,8 @@ struct PassBenchTest {
         try await bench.finish()
     }
 
-    /// Measured on a Mac: 4, 3, 2, 1, 9 with 40 ms between the keys sometimes ends on 1 or 2, because the app of a
-    /// workspace that was only passed through comes to the front last, and the model follows it back.
+    /// Measured on a Mac: 4, 3, 2, 1, 9 with 40 ms between the keys sometimes ended on 1 or 2, because the app of a
+    /// workspace that was only passed through came to the front last, and the model followed it back.
     @Test(arguments: [false, true]) func aLateAppOfAWorkspacePassedThrough(comesLate: Bool) async throws {
         let bench = try await PassBench()
         for name in ["5", "4", "3", "2", "1", "9"] { bench.window("w\(name)", on: name) }
@@ -114,15 +121,10 @@ struct PassBenchTest {
         if comesLate { bench.app("w1").comesToFrontAfter = 100 }
         for name in ["4", "3", "2", "1", "9"] { bench.command("workspace \(name)"); await bench.pass(40) }
         try await bench.settle()
-        let last = globalFocus.workspace.name
         if comesLate {
-            #expect(bench.log.inOrder(.askFocus("w1"), .askFocus("w9"), .focused("w9"), .focused("w1")))
-            withKnownIssue("Today a late app pulls the model back. Take this out once focus requests have an owner (W5).", isIntermittent: true) {
-                #expect(last == "9")
-            }
-        } else {
-            #expect(last == "9")
+            #expect(bench.log.inOrder(.askFocus("w1"), .askFocus("w9"), .focused("w9"), .focused("w1"), .askFocus("w9"), .focused("w9")))
         }
+        #expect(globalFocus.workspace.name == "9" && bench.mac.front?.label == "w9")
         try await bench.finish()
     }
 

@@ -92,7 +92,8 @@ final class MacWindow: Window {
         let deadWindowWorkspace = parent.nodeWorkspace
         let focus = globalFocus
         if let deadWindowWorkspace, deadWindowWorkspace == focus.workspace ||
-            deadWindowWorkspace == prevFocusedWorkspace && prevFocusedWorkspaceDate.distance(to: .now) < 1
+            deadWindowWorkspace == prevFocusedWorkspace && prevFocusedWorkspaceDate.distance(to: .now) < 1 &&
+            !FocusOwner.shared.requests.isDecidedByCommand // WorkspaceMenu: macOS left the workspace, not the user
         {
             switch parent.cases {
                 case .tilingContainer, .floatingWindowsContainer, .macosHiddenAppsWindowsContainer, .macosFullscreenWindowsContainer:
@@ -102,7 +103,9 @@ final class MacWindow: Window {
                     if focus.windowOrNil?.app.pid != app.pid {
                         // Force focus to fix macOS annoyance with focused apps without windows.
                         //   https://github.com/nikitabobko/AeroSpace/issues/65
-                        deadWindowFocus.windowOrNil?.nativeFocus()
+                        FocusOwner.shared.ask(deadWindowFocus.windowOrNil)
+                    } else if FocusOwner.shared.requests.newest?.target?.window == windowId {
+                        FocusOwner.shared.leaveToMacOS()
                     }
                 case .macosPopupWindowsContainer, // Don't switch back on popup destruction
                      .workspace, // Workspace is invalid parent for windows
