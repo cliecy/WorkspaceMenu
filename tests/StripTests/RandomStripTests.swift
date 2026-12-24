@@ -4,8 +4,17 @@ import Testing
 @testable import Strip
 
 /// What is wrong with a strip on a screen, nil if every rule holds.
-func problem(_ strip: ColumnStrip, windows: Set<UInt64>, on screen: StripScreen) -> String? {
+func problem(_ strip: ColumnStrip, windows: Set<UInt64>, away: Set<UInt64> = [], on screen: StripScreen) -> String? {
     let order = strip.order, columns = strip.columns
+    if Set(strip.away) != away || strip.away.count != away.count { return "\(strip.away) are away, not \(away.sorted())" }
+    if let places = strip.places {
+        // The places are the strip with the others in between
+        if places.filter({ key in order.contains { key == .window($0) } }).map(\.slots.count) != columns.map(\.windows.count)
+            || places.keys.compactMap({ if case .window(let id) = $0, order.contains(id) { id } else { nil } }) != order {
+            return "places \(places.keys) do not fit the strip \(order)"
+        }
+        if Set(places.keys).count != places.keys.count || places.keys.count == order.count { return "places \(places.keys)" }
+    }
     if order.count != windows.count || Set(order) != windows { return "windows \(order), not \(windows.sorted())" }
     let placements = strip.placements(on: screen)
     if placements.map(\.window) != order { return "placed \(placements.map(\.window)), not \(order)" }
@@ -61,7 +70,49 @@ private func widths(_ strip: ColumnStrip) -> [UInt64: Double] {
     Dictionary(uniqueKeysWithValues: strip.columns.flatMap { column in column.windows.map { ($0, column.width) } })
 }
 
-private struct SeededGenerator: RandomNumberGenerator { // SplitMix64
+private func describe(_ strip: ColumnStrip) -> String {
+    strip.arrangement.map { column in
+        let slots = column.slots.map { slot in "\(slot.key)" + (slot.key == column.focused ? "*" : "") + (slot.height.map { " \($0)" } ?? "") }
+        return "[\(slots.joined(separator: ", "))] \(column.width)"
+    }.joined(separator: " ")
+}
+
+/// Saves a strip, reads it in a new run where only some of its windows are there yet, and lets the others come one by
+/// one, before or after a pass has seen them. In the end everything is as it was.
+func restartProblem(_ strip: ColumnStrip, using random: inout SeededGenerator) -> String? {
+    var saved = strip
+    saved.renumber { $0 + 500 }
+    guard let data = try? JSONEncoder().encode(saved), var next = try? JSONDecoder().decode(ColumnStrip.self, from: data) else { return "unreadable" }
+    let away = Set(strip.away.map { $0 + 100 })
+    var there = Set((strip.order + strip.away).filter { _ in Bool.random(using: &random) })
+    // Numbers of the new run may be those of the saved file
+    next.renumber(awaitingOthers: true) { there.contains($0 - 500) ? $0 - 400 : nil }
+    func pass(_ more: Set<UInt64> = []) {
+        let windows = Set(there.map { $0 + 100 }).union(more)
+        next.sync(windows: windows.subtracting(away).sorted(), away: away.intersection(windows), focused: strip.focusedWindow.map { $0 + 100 }, portrait: false)
+    }
+    pass()
+    // Whether a window had focus meanwhile that does not have it in the end. Its stack then prefers that one.
+    var lookedElsewhere = !there.contains(strip.focusedWindow ?? 0)
+    let missing = Set(strip.order + strip.away).subtracting(there).shuffled(using: &random)
+    if Set(next.awaited) != Set(missing.map { $0 + 500 }) { return "awaits \(next.awaited), not \(missing.map { $0 + 500 })" }
+    for window in missing {
+        if Bool.random(using: &random) { pass([window + 100]) }
+        if !next.arrived(window + 500, as: window + 100) { return "\(window) was not awaited" }
+        there.insert(window)
+        pass()
+        if Bool.random(using: &random) { next.focus(.left); lookedElsewhere = true }
+    }
+    pass()
+    next.renumber { $0 - 100 }
+    func places(_ strip: ColumnStrip) -> [PlaceColumn] {
+        strip.arrangement.map { lookedElsewhere ? PlaceColumn(slots: $0.slots, width: $0.width, widthBefore: $0.widthBefore) : $0 }
+    }
+    if places(next) != places(strip) { return "\(describe(next)), not \(describe(strip)); \(missing) came late" }
+    return next.focusedWindow == strip.focusedWindow ? nil : "another focus"
+}
+
+struct SeededGenerator: RandomNumberGenerator { // SplitMix64
     var state: UInt64
     mutating func next() -> UInt64 {
         state &+= 0x9E37_79B9_7F4A_7C15
@@ -119,7 +170,7 @@ func randomCommandSequencesKeepEveryRule(batch: Int) throws {
                 limits[window] = CGSize(width: Double.random(in: 0 ... 1700, using: &random), height: Double.random(in: 0 ... 1100, using: &random))
             }
         }
-        var windows: Set<UInt64> = []
+        var windows: Set<UInt64> = [], away: Set<UInt64> = []
         var log: [String] = []
         func fail(_ problem: String) {
             Issue.record("seed \(seed), sequence \(sequence), display \(arrangement.name): \(problem)\nafter \(log.joined(separator: ", "))")
@@ -130,24 +181,70 @@ func randomCommandSequencesKeepEveryRule(batch: Int) throws {
             let any = (0 ..< 12).randomElement(using: &random)! as UInt64
             var onlyFocus = false
             var untouched: Set<UInt64> = [] // Windows whose column must keep its width
-            switch Int.random(in: 0 ..< 21, using: &random) {
-                case 0 ... 3:
+            switch Int.random(in: 0 ..< 32, using: &random) {
+                case 0 ... 3, 23:
                     let focus = Bool.random(using: &random)
                     log.append("add \(any) focus \(focus)")
                     strip.add(any, portrait: isPortrait, focus: focus)
                     untouched = windows
-                    windows.insert(any)
+                    if windows.insert(any).inserted { away.remove(any) }
                 case 4:
                     log.append("remove \(any)")
                     strip.remove(any, focusing: Bool.random(using: &random) ? windows.sorted().randomElement(using: &random) : nil)
                     windows.remove(any)
+                    away.remove(any)
                     untouched = windows
                 case 5:
                     let next = (UInt64(0) ..< 12).filter { _ in Bool.random(using: &random) }.shuffled(using: &random)
-                    log.append("sync \(next) focused \(any)")
-                    strip.sync(windows: next, focused: any, portrait: isPortrait)
+                    let floating = Set((UInt64(0) ..< 12).filter { !next.contains($0) && Bool.random(using: &random) })
+                    log.append("sync \(next) away \(floating.sorted()) focused \(any)")
+                    strip.sync(windows: next, away: floating, focused: any, portrait: isPortrait)
                     untouched = windows.intersection(next)
+                    away = away.union(windows).intersection(floating)
                     windows = Set(next)
+                case 21, 22: // A window floats or goes to native fullscreen
+                    let leaving = windows.filter { _ in Int.random(in: 0 ..< 5, using: &random) == 0 }
+                    log.append("\(leaving.sorted()) leave")
+                    windows.subtract(leaving); away.formUnion(leaving)
+                    strip.sync(windows: windows.sorted(), away: away, focused: nil, portrait: isPortrait)
+                    untouched = windows
+                case 24, 25: // Some of them come back
+                    let back = away.filter { _ in Bool.random(using: &random) }
+                    log.append("\(back.sorted()) come back")
+                    away.subtract(back)
+                    let expected = strip.arrangement.keys.filter { key in windows.union(back).contains { key == .window($0) } }
+                    strip.sync(windows: windows.union(back).shuffled(using: &random), away: away, focused: back.min(), portrait: isPortrait)
+                    if strip.order.map(StripKey.window) != expected { fail("they came back as \(strip.order), not \(expected)"); return }
+                    untouched = windows
+                    windows.formUnion(back)
+                case 26:
+                    let other = UInt64.random(in: 0 ..< 12, using: &random)
+                    log.append("swap \(any) \(other)")
+                    let expected = strip.order.map { $0 == any ? other : $0 == other ? any : $0 }
+                    if strip.swap(any, other), strip.order != expected || strip.columns.map(\.width) != before.columns.map(\.width) {
+                        fail("swapped to \(strip.order), not \(expected)"); return
+                    }
+                case 27: log.append("balance"); strip.balance(portrait: isPortrait)
+                case 28, 29:
+                    let share = Double.random(in: -0.4 ... 0.4, using: &random)
+                    log.append("edge \(direction) of \(any) by \(share)")
+                    strip.moveEdge(direction, of: any, by: share)
+                    untouched = direction.isHorizontal
+                        ? windows.subtracting(before.columns.first { $0.windows.contains(any) }?.windows ?? []) : windows
+                case 30:
+                    log.append("on \(any): move \(direction)")
+                    strip.act(on: any) { $0.move(direction) }
+                    if strip.focusedWindow != before.focusedWindow { fail("a command for another window took the focus"); return }
+                    untouched = windows
+                case 31: // A tab, new or one of the others, takes over a place
+                    let tab = UInt64.random(in: 0 ..< 12, using: &random)
+                    log.append("tab \(tab) for \(any)")
+                    let wasHere = windows.contains(any), wasAway = away.contains(any), tabWasHere = windows.contains(tab)
+                    strip.replace(any, by: tab)
+                    if tab != any, wasHere || wasAway {
+                        windows.remove(any); away.remove(any)
+                        if wasHere || tabWasHere { windows.insert(tab); away.remove(tab) } else { away.insert(tab) }
+                    }
                 case 6: log.append("focus \(any)"); strip.focus(any); onlyFocus = true; untouched = windows
                 case 7, 8: log.append("focus \(direction)"); strip.focus(direction); onlyFocus = true; untouched = windows
                 case 9: log.append("first"); strip.focusFirstColumn(); onlyFocus = true; untouched = windows
@@ -179,7 +276,7 @@ func randomCommandSequencesKeepEveryRule(batch: Int) throws {
                 let index = told.order.firstIndex(of: focused)!
                 let grew = zip(old, new).allSatisfy { $1.width >= $0.width - 0.01 }
                 if grew, abs(old[index].width - new[index].width) < 0.01, abs(old[index].minX - new[index].minX) > 0.1 {
-                    fail("others grew and moved the focused column from \(old[index].minX) to \(new[index].minX)"); return
+                    fail("others grew and moved the focused column from \(old[index].minX) to \(new[index].minX): \(told.columns.map(\.width)) \(told.offset) \(old.map(\.width)) \(new.map(\.width)) \(strip.offset)"); return
                 }
             }
             // Nothing changed, so nothing new can be wrong; the window set must still be the expected one.
@@ -191,7 +288,7 @@ func randomCommandSequencesKeepEveryRule(batch: Int) throws {
                 let old = widths(before), new = widths(strip)
                 if let window = untouched.first(where: { old[$0] != new[$0] }) { fail("\(window) changed its width"); return }
             }
-            if let problem = problem(strip, windows: windows, on: screen) { fail(problem); return }
+            if let problem = problem(strip, windows: windows, away: away, on: screen) { fail(problem); return }
             most = max(most, windows.count)
         }
         // A display the strip was not told about gets the same frames as one it was fitted to.
@@ -200,7 +297,7 @@ func randomCommandSequencesKeepEveryRule(batch: Int) throws {
             var fitted = strip
             fitted.fit(on: other, minimumSizes: limits)
             if fitted.placements(on: other) != strip.placements(on: other) { fail("other frames on \(frame) than after fit"); return }
-            if let problem = problem(fitted, windows: windows, on: other) { fail("on \(frame): \(problem)"); return }
+            if let problem = problem(fitted, windows: windows, away: away, on: other) { fail("on \(frame): \(problem)"); return }
         }
         let placements = strip.placements(on: screen)
         if strip.placements(on: screen) != placements { fail("placements differ for the same input"); return }
@@ -212,9 +309,10 @@ func randomCommandSequencesKeepEveryRule(batch: Int) throws {
         saved.settle()
         if limits.isEmpty ? reread != strip : reread.columns != saved.columns || reread.focusedWindow != saved.focusedWindow { fail("not the same after saving"); return }
         if ColumnStrip(order: strip.order, portrait: isPortrait, resuming: strip) != strip { fail("not the same after off and on"); return }
+        if let problem = restartProblem(saved, using: &random) { fail("after a restart: \(problem)"); return }
     }
     // The sequences did reach the interesting cases.
-    #expect(most >= 10 && parked > 1000 && hanging > 500)
+    #expect(most >= 10 && parked > 1000 && hanging > 300, "\(most) \(parked) \(hanging)")
 }
 
 /// 60 windows on one strip: every rule holds, and what it costs. The times are printed, not judged.
@@ -253,4 +351,17 @@ func randomCommandSequencesKeepEveryRule(batch: Int) throws {
     command("sync, all new") { $0.sync(windows: windows.map { $0 + 100 }, focused: 130, portrait: false) }
     command("fit, nothing new") { $0.fit(on: screen, minimumSizes: limits) }
     measure("placements") { _ = start.placements(on: screen) }
+
+    // The same after a restart, with 20 of the windows not back yet
+    var waiting = start
+    waiting.renumber(awaitingOthers: true) { $0 % 3 == 1 ? nil : $0 }
+    #expect(waiting.awaited.count == 20 && problem(waiting, windows: Set(waiting.order), on: screen) == nil)
+    let there = waiting.order
+    measure("focus, 20 awaited") { var strip = waiting; strip.focus(.right) }
+    measure("sync, 20 awaited") { var strip = waiting; strip.sync(windows: there, focused: 30, portrait: false) }
+    measure("one arrives") { var strip = waiting; strip.arrived(1, as: 1); strip.sync(windows: there + [1], focused: 30, portrait: false) }
+    let file = try! JSONEncoder().encode(waiting)
+    print("StripTests: 60 windows, file: \(file.count) bytes")
+    measure("save") { _ = try! JSONEncoder().encode(waiting) }
+    measure("read") { _ = try! JSONDecoder().decode(ColumnStrip.self, from: file) }
 }
