@@ -191,6 +191,28 @@ struct RefreshRequestsTest {
         #expect(world.asks.count == asks + 2)
     }
 
+    // MARK: What an app answers
+
+    /// Its list leaves out windows on another Space. They answer all the same, and so they stay, however often they are not
+    /// in the list.
+    @Test func aWindowIsThereIfItAnswers() {
+        let reading = WindowReading(
+            known: [1: "listed", 2: "on another Space", 3: "slow", 4: "closed", 5: "closed long ago", 6: "with a new element"],
+            listed: [(1, "listed"), (6, "its new element"), (7, "new"), (8, "new and slow"), (9, "not a window")],
+            inTree: [1, 2, 3, 4, 6, 10],
+            answers: { ["listed", "on another Space"].contains($0) ? .succ(1) : $0 == "slow" ? .timeout : .fail },
+            add: { _, window in window == "new and slow" ? .timeout : .succ(window == "not a window" ? nil : window) },
+        )
+        #expect(reading.there == [1: "listed", 2: "on another Space", 3: "slow", 6: "its new element", 7: "new"])
+        #expect(reading.missing == [4: "closed", 5: "closed long ago"] && reading.unread == [8])
+    }
+
+    /// The tree has it, and the app lists it. Then it is not missing, even if nothing can be done with it.
+    @Test func aWindowOfTheTreeThatCanNotBeReadIsNotMissing() {
+        let reading = WindowReading(known: [1: "old element"], listed: [(1, "new element")], inTree: [1], answers: { _ in .fail }, add: { _, _ in .succ(nil) })
+        #expect(reading.there.isEmpty && reading.missing.isEmpty && reading.unread == [1])
+    }
+
     // MARK: Missing windows
 
     private static let start = ContinuousClock.now

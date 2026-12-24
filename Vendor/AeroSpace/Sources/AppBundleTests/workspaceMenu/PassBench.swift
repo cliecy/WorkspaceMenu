@@ -69,8 +69,11 @@ final class BenchLog {
         // From outside the engine
         static func movedItself(_ window: String) -> Mark { .init(what: "moved itself", who: window) }
         static func clicked(_ window: String) -> Mark { .init(what: "clicked", who: window) }
+        static func chosen(_ window: String) -> Mark { .init(what: "chosen", who: window) }
         static func opened(_ window: String) -> Mark { .init(what: "opened", who: window) }
         static func closed(_ window: String) -> Mark { .init(what: "closed", who: window) }
+        /// A refresh takes a new window into the tree. Its rules run then.
+        static func joined(_ window: String) -> Mark { .init(what: "joined", who: window) }
         /// `AXEnhancedUserInterface`, switched by another program.
         static func animates(_ app: String) -> Mark { .init(what: "animates", who: app) }
         static let displays = Mark(what: "displays", who: "")
@@ -350,9 +353,9 @@ final class BenchApp: AbstractApp {
         return try await askForASecond(orElse: .silent) { [self] in
             if takesFailure() { return .silent }
             let windows = windowsNow
-            guard case .has(let has, let missing, _) = windows else { return windows }
+            guard case .has(let has, let missing, let unread) = windows else { return windows }
             for window in bench.windows where missing.contains(window.windowId) && window.isLeftOut > 0 { window.isLeftOut -= 1 }
-            return .has(has, missing: missing.intersection(known))
+            return .has(has, missing: missing.intersection(known), unread: unread)
         }
     }
 
@@ -360,9 +363,10 @@ final class BenchApp: AbstractApp {
     @MainActor fileprivate var windowsNow: AppWindows {
         if hasQuit { return .quit }
         let mine = bench.windows.filter { $0.benchApp === self }
-        let there = mine.filter { !$0.isClosed && $0.isLeftOut == 0 && ($0.isBound || !$0.isBackgroundTab) }
-        return .has(Dictionary(uniqueKeysWithValues: there.map { ($0.windowId, .alive) }),
-                    missing: Set(mine.map(\.windowId)).subtracting(there.map(\.windowId)).filter { id in mine.contains { $0.windowId == id && $0.isBound } })
+        let listed = mine.filter { !$0.isClosed && $0.isLeftOut == 0 && ($0.isBound || !$0.isBackgroundTab) }
+        return .has(Dictionary(uniqueKeysWithValues: listed.filter { !$0.isUnread }.map { ($0.windowId, .alive) }),
+                    missing: Set(mine.filter(\.isBound).map(\.windowId)).subtracting(listed.map(\.windowId)),
+                    unread: Set(listed.filter(\.isUnread).map(\.windowId)))
     }
 
     /// The engine waits a second for an answer (`AXUIElementSetMessagingTimeout`).
@@ -438,6 +442,8 @@ final class BenchWindow: Window, CustomStringConvertible, @unchecked Sendable {
     @MainActor fileprivate var isDialog = false
     /// Its app leaves it out of this many answers although it is there.
     @MainActor var isLeftOut = 0
+    /// Its app lists it but says nothing about it, or the mouse button is down.
+    @MainActor var isUnread = false
     /// It stays although its close button is pressed.
     @MainActor var refusesToClose = false
     @MainActor var nativeState = MacosWindowNativeState.normal
@@ -932,6 +938,7 @@ final class PassBench {
             let workspace = globalFocus.workspace.name
             guard try await window.benchApp.askForASecond(orElse: false, { !window.isClosed }) else { return nil }
             register(window, on: Workspace.get(byName: workspace))
+            log.add(.joined(window.label))
             return window
         },
         isAway: { [unowned self] in isAway },
@@ -1074,17 +1081,29 @@ final class PassBench {
         mac.bringToFront(window)
     }
 
-    /// A window opens in front. The engine hears of it with the next refresh.
+    /// Cmd-Tab or the Dock: the app comes to the front without a click on a window of it.
+    /// Nothing happens, and nobody is told, if it is there already: also if another app is on its way.
+    func chooseApp(of window: BenchWindow) {
+        guard !window.isClosed, mac.front?.benchApp !== window.benchApp else { return }
+        log.add(.chosen(window.label))
+        wish = (window.nodeWorkspace?.name, window)
+        mac.bringToFront(window)
+    }
+
+    /// A window opens, usually in front. The engine hears of it with the next refresh.
     @discardableResult
-    func open(_ label: String, app name: String? = nil, dialog: Bool = false) -> BenchWindow {
+    func open(_ label: String, app name: String? = nil, dialog: Bool = false, inFront: Bool = true) -> BenchWindow {
         let window = make(label, app(name ?? label), nil)
         window.isDialog = dialog
         log.add(.opened(label))
         wish = nil
         report(window.benchApp, kAXWindowCreatedNotification)
-        mac.bringToFront(window)
+        if inFront { mac.bringToFront(window) }
         return window
     }
+
+    /// Its app says that something changed, without a window that opens or closes.
+    func changeTitle(of window: BenchWindow) { report(window.benchApp, kAXFocusedWindowChangedNotification) }
 
     func close(_ window: BenchWindow) {
         guard !window.isClosed else { return }
@@ -1137,8 +1156,8 @@ final class PassBench {
         log.add(.displays, new.map(\.name).joined(separator: ", "))
         for window in mac.order {
             let frame = window.place.end
-            guard let old = removed.first(where: { $0.rect.cgRect.contains(CGPoint(x: frame.minX, y: frame.minY)) }) else { continue }
-            let area = new[0].visibleRect
+            guard let area = new.first?.visibleRect,
+                  let old = removed.first(where: { $0.rect.cgRect.contains(CGPoint(x: frame.minX, y: frame.minY)) }) else { continue }
             window.movesItself(to: Point(x: min(area.minX + frame.minX - old.rect.minX, area.maxX - 1), y: min(max(area.minY, area.minY + frame.minY - old.rect.minY), area.maxY - 1)))
         }
         appCenter.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)

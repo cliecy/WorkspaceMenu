@@ -245,6 +245,39 @@ enum AppWindows: Equatable, Sendable {
     case quit
 }
 
+/// Which windows an app has, by what it answers. By their CGWindowIDs.
+struct WindowReading<Element> {
+    private(set) var there: [UInt32: Element] = [:]
+    private(set) var missing: [UInt32: Element] = [:]
+    /// The app lists them but doesn't answer for them, or it isn't the time to ask.
+    private(set) var unread: Set<UInt32> = []
+
+    /// `known` are the windows it had so far, and `listed` those in its list now. The list leaves out windows on another
+    /// Space, but they still answer. `add` gives nil for a window that can't be managed.
+    init<Listed>(
+        known: [UInt32: Element],
+        listed: [(id: UInt32, window: Listed)],
+        inTree: Set<UInt32>,
+        answers: (Element) throws -> AxResult<UInt32>,
+        add: (UInt32, Listed) throws -> ResOrTimeout<Element?>,
+    ) rethrows {
+        for (id, window) in known {
+            switch try answers(window) {
+                case .succ, .timeout: there[id] = window
+                case .fail: missing[id] = window
+            }
+        }
+        for (id, window) in listed where there[id] == nil {
+            switch try add(id, window) {
+                case .succ(let window?): there[id] = window
+                case .succ(nil) where !inTree.contains(id): continue
+                case .succ(nil), .timeout: unread.insert(id)
+            }
+            missing[id] = nil
+        }
+    }
+}
+
 /// Windows of the tree that may be gone. One look doesn't settle that: an app can leave out a window by mistake, and one that
 /// was told to close a window needs a moment for it, or refuses.
 struct WindowDoubts {

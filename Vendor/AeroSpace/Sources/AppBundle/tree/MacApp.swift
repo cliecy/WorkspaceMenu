@@ -339,35 +339,20 @@ final class MacApp: AbstractApp {
                     case .fail: axWindows = []
                     case .timeout: return nil
                 }
-                // A window on another Space isn't in the app's list, but still answers
-                var aliveOrInvisible: [UInt32: AxWindow] = [:]
-                var missing: [UInt32: AxWindow] = [:]
-                for (id, window) in windows.threadGuarded where !bgTabsScheduledForPrune.contains(id) {
-                    try job.checkCancellation()
-                    switch window.ax.containingNativeWindowId() {
-                        case .succ, .timeout: aliveOrInvisible[id] = window
-                        case .fail: missing[id] = window
-                    }
-                }
-
-                var aliveWindowIds: Set<UInt32> = []
-                var unread: Set<UInt32> = []
-                for (id, window) in axWindows {
-                    try job.checkCancellation()
-                    switch try aliveOrInvisible.getOrRegisterAxWindow(windowId: id, window, nsApp, job) {
-                        case .succ(nil) where !nativeInTree.contains(id): break // Not a window we can manage
-                        case .succ(nil), .timeout: unread.insert(id)
-                        case .succ: missing[id] = nil
-                    }
-                    aliveWindowIds.insert(id)
-                }
-
+                let reading = try WindowReading(
+                    known: windows.threadGuarded.filter { !bgTabsScheduledForPrune.contains($0.key) },
+                    listed: axWindows.map { ($0.windowId, $0.ax) },
+                    inTree: nativeInTree,
+                    answers: { try job.checkCancellation(); return $0.ax.containingNativeWindowId() },
+                    add: { try job.checkCancellation(); return try AxWindow.new(windowId: $0, $1, nsApp, job) },
+                )
                 // As long as the tree has a missing window, it can be asked once more
-                windows.threadGuarded = aliveOrInvisible.merging(missing.filter { nativeInTree.contains($0.key) }) { new, _ in new }
+                windows.threadGuarded = reading.there.merging(reading.missing.filter { nativeInTree.contains($0.key) }) { there, _ in there }
+                let listed = axWindows.map(\.windowId).toSet()
                 return (
-                    aliveOrInvisible.keys.associate(with: { it in !experimentalNativeTabs || aliveWindowIds.contains(it) ? .alive : .invisible }),
-                    aliveOrInvisible.mapValues(\.fingerprint),
-                    unread,
+                    reading.there.keys.associate(with: { it in !experimentalNativeTabs || listed.contains(it) ? .alive : .invisible }),
+                    reading.there.mapValues(\.fingerprint),
+                    reading.unread,
                 )
             }
         guard case (var aliveOrInvisible, let fingerprints, let unread)? = read else { return .silent }
@@ -478,6 +463,11 @@ private final class AxWindow {
 
     /// Nil if it can't be subscribed to
     static func new(windowId: UInt32, _ ax: AXUIElement, _ nsApp: NSRunningApplication, _ job: RunLoopJob) throws -> ResOrTimeout<AxWindow?> {
+        // Delay new window detection if mouse is down
+        // It helps with apps that allow dragging their tabs out to create new windows
+        // https://github.com/nikitabobko/AeroSpace/issues/1001
+        if isLeftMouseButtonDown { return .timeout }
+
         let (subrole, closeButton, fullscreenButton, minimizeButton) = ax.getMultiple(
             Ax.subroleAttr,
             Ax.closeButtonAttr,
@@ -513,11 +503,6 @@ extension [UInt32: AxWindow] {
         _ job: RunLoopJob,
     ) throws -> ResOrTimeout<AxWindow?> {
         if let existing = self[id] { return .succ(existing) }
-        // Delay new window detection if mouse is down
-        // It helps with apps that allow dragging their tabs out to create new windows
-        // https://github.com/nikitabobko/AeroSpace/issues/1001
-        if isLeftMouseButtonDown { return .timeout }
-
         let window = try AxWindow.new(windowId: id, axWindow, nsApp, job)
         if case .succ(let window?) = window { self[id] = window }
         return window
