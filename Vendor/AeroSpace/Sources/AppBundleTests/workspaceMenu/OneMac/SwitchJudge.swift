@@ -116,6 +116,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
 
     /// A key of ours goes down.
     func presses(_ raw: String) {
+        if isPaused { return }
         begins(isPlain: true)
         lastCommand = mac.clock.now
         pressed.append((raw, mac.clock.now))
@@ -564,7 +565,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     private func isAway(_ window: FakeWindow) -> Bool {
         let sliver = window.app.traits.sliver ?? .zero
         return mac.displays.allSatisfy { display in
-            let part = display.frame.intersection(window.shown)
+            let part = display.area.intersection(window.shown)
             return part.isNull || min(part.width, part.height) <= 2 || part.width <= sliver.width + 1 && part.height <= sliver.height + 1
         }
     }
@@ -578,10 +579,10 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
             homes[window.id] = workspace.name
             let isAway = isAway(window)
             guard workspace.isVisible else {
-                if !isAway { find(.inView, "window \(window.id) of workspace \(workspace.name)") }
+                if !isAway { find(.inView, "window \(window.id) of workspace \(workspace.name) at \(Self.text(window.shown))") }
                 continue
             }
-            if isAway { find(.corner, "window \(window.id) of workspace \(workspace.name)"); continue }
+            if isAway { find(.corner, "window \(window.id) of workspace \(workspace.name) at \(Self.text(window.shown))"); continue }
             if let slot = slots[window.id] {
                 if window.app.failures == 0, !window.shown.isAbout(window.app.outcome(of: slot, for: window)) { find(.place, "window \(window.id) is at \(Self.text(window.shown)), not \(Self.text(window.app.outcome(of: slot, for: window)))") }
             } else {

@@ -160,10 +160,10 @@ final class FakeMac: @unchecked Sendable {
 
     // MARK: What is where
 
-    /// At most two points of it are on any display.
+    /// At most two points of it are in the usable part of any display. Beside a Dock at the side there can be more.
     func isOutOfSight(_ frame: CGRect) -> Bool {
         displays.allSatisfy { display in
-            let part = display.frame.intersection(frame)
+            let part = display.area.intersection(frame)
             return part.isNull || min(part.width, part.height) <= 2
         }
     }
