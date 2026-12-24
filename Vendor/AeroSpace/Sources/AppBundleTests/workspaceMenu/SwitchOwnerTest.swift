@@ -114,6 +114,72 @@ struct SwitchOwnerTest {
         #expect(world.front == nil)
     }
 
+    /// Decided for 3.0: on an empty workspace the keys belong to no window, however it became empty.
+    @Test func theEmptyDesktopIsATargetLikeAnyOther() {
+        for how in ["switch", "close", "move", "minimise"] {
+            let (world, old, _) = two()
+            switch how {
+                case "switch": world.switchTo("3")
+                case "close": world.close(old)
+                case "move": world.moveWindow(to: "2", follow: false)
+                default: world.leave(old)
+            }
+            end(world, "\(how)")
+            #expect(world.isDesktopHeld && world.count(.askedFocus(nil)) <= 2, "\(how)") // Twice if macOS picked a window meanwhile
+        }
+    }
+
+    /// With the keys on the desktop, the Dock and Cmd-Tab bring the app that was just left back.
+    @Test func theAppJustLeftComesBackFromTheEmptyDesktop() {
+        for wait in [100, 3000] {
+            let (world, old, _) = two()
+            world.switchTo("3")
+            world.pass(wait)
+            world.bringsToFront(old, isKnown: wait == 100)
+            end(world, "after \(wait) ms")
+            #expect(world.workspace == "1" && world.front == old)
+        }
+    }
+
+    /// One try, and an app that comes late doesn't take the keys from the new window either.
+    @Test func aWindowOpenedOnTheEmptyDesktopKeepsTheKeys() throws {
+        for late in [0, 600] {
+            for isClosed in [false, true] {
+                let world = SwitchWorld()
+                let old = world.window(on: "1"), passed = world.window(on: "2")
+                let last = world.window(on: "3")
+                world.start("3")
+                if isClosed { world.close(last) } else { world.app(of: passed).comesToFrontAfter = late; world.switchTo("2"); world.pass(20); world.switchTo("4") }
+                world.pass(300)
+                let new = try #require(world.open(on: isClosed ? "3" : "4", app: world.app(of: old), isFrontFirst: true))
+                end(world, "\(late) ms, closed \(isClosed)")
+                #expect(world.front == new)
+            }
+        }
+    }
+
+    /// A rule sends the window of a slow app to another workspace. That doesn't take the user there right after a command.
+    @Test func aNewWindowForAnotherWorkspaceDoesNotTakeTheKeys() throws {
+        for name in ["1", "3"] {
+            let (world, old, _) = two()
+            world.switchTo(name)
+            world.pass(200)
+            let new = try #require(world.open(on: "4", app: world.newApp(), isFrontFirst: true))
+            end(world, "\(name)")
+            #expect(world.workspace == name && world.isHidden(new) && world.front == (name == "1" ? old : nil))
+        }
+    }
+
+    @Test func aLauncherOnTheEmptyDesktopIsLeftAlone() {
+        let (world, _, _) = two()
+        world.switchTo("3")
+        world.settle()
+        world.clearLog()
+        world.feed(.front(nil))
+        world.pass(3000)
+        #expect(world.count(.askedFocus(nil)) == 0 && world.state.timer == nil)
+    }
+
     /// A workspace that scrolls has windows the plan parks. Showing one is an ordinary wish.
     @Test func aParkedColumnOfAVisibleWorkspaceIsShownThenFocused() {
         let world = SwitchWorld()

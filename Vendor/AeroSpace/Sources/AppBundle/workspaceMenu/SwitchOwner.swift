@@ -80,6 +80,7 @@ enum SwitchOwner {
 
     enum Focus: Equatable {
         case window(WindowId)
+        /// The keys belong to no window: the workspace is empty, also after its last window closed or moved away.
         case desktop
     }
 
@@ -376,6 +377,7 @@ private struct Step {
             state.windows[id]!.isAdrift = false
             if isCommand { state.windows[id]!.tries = 0 }
         }
+        let known = Set(state.windows.keys)
         for (id, app) in wish.hidden {
             state.windows[id, default: Owner.Window(app: app, display: state.stages.first?.display.id ?? 0)].wanted = .hidden
         }
@@ -401,7 +403,12 @@ private struct Step {
             }
             state.stages[index] = stage
         }
-        if let target = wish.focus { owe(target) }
+        if let target = wish.focus {
+            owe(target)
+        } else if let front = state.front, !known.contains(front), let window = state.windows[front] {
+            // It came to the front before anyone knew it. If it is in view, it keeps the keys
+            if window.isWanted { follow(front) } else { state.front = nil; self.front(front) }
+        }
         needsLook = true
     }
 
@@ -819,6 +826,8 @@ private struct Step {
     private func dueTime(_ focus: Owner.OwedFocus) -> Owner.Time? {
         if focus.isConfirmed { return nil }
         guard let sentAt = focus.sentAt else { return focus.since + Limit.focus }
+        // Nobody but a window that was opened there can want the keys of the empty desktop
+        if focus.target == .desktop { return nil }
         // A dialog or another window that isn't managed may have the keys on purpose
         guard focus.tries < 2, let front = state.front, state.windows[front] != nil else { return nil }
         return sentAt + Limit.focusAgain
