@@ -462,14 +462,12 @@ private func fakePlanner(_ area: CGRect) -> MotionPlanner { planner(area) }
         #expect(cancelled == ["1 watchdog"])
     }
 
-    @Test func aClickFades() async {
-        _ = await begin(switching([leaving(1)]))
-        host.noteInput(click: false)
-        await settle()
-        #expect(host.isCovered(1))
+    @Test func aClickLeavesTheCoverUp() async {
+        _ = await begin(switching([leaving(1)]), switching([leaving(3, portrait)], on: 2))
         host.noteInput(click: true)
         await settle()
-        #expect(cancelled == ["1 click fading"])
+        #expect(host.isCovered(1) && host.isCovered(2))
+        #expect(cancelled.isEmpty)
     }
 
     @Test func cancelsOneDisplayOrAll() async {

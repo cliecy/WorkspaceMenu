@@ -386,12 +386,7 @@ final class MotionStart: Sendable {
         if running { stage.noteWindows(windows) }
     }
 
-    public nonisolated func noteInput(click: Bool) {
-        stage.noteInput()
-        guard click, !runner.displays.isEmpty else { return }
-        let runner = runner
-        NavigationActor.enqueue { runner.cancel(MotionReason.click, on: nil, fading: true) }
-    }
+    public nonisolated func noteInput(click: Bool) { stage.noteInput() }
 
     public var overlayWindows: Set<CGWindowID> { stage.overlayWindows }
 

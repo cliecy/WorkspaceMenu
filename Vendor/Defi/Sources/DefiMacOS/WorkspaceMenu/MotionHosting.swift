@@ -18,7 +18,7 @@ import CoreGraphics
     /// Tells which windows exist, on every workspace, so that their pictures and icons are ready. Cheap; call it after each layout.
     func noteWindows(_ windows: [MotionWindow])
 
-    /// From any thread, for each input event. A click fades a running motion.
+    /// From any thread, for each input event. A click does not end a motion: the windows are still on their way.
     nonisolated func noteInput(click: Bool)
 
     /// The displays or their arrangement may have changed. The host also notices this by itself.
@@ -166,7 +166,6 @@ public enum MotionReason {
     public static let noPictures = "no pictures yet"
     public static let nothingMoves = "nothing moves"
     public static let late = "late"
-    public static let click = "click"
     public static let watchdog = "watchdog"
 }
 
