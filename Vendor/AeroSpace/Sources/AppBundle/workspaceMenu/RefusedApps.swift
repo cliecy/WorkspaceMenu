@@ -24,59 +24,94 @@ final class RefusedApps: Sendable {
         var nextTry: ContinuousClock.Instant
     }
 
-    private let refusals = Mutex<[pid_t: Refusal]>([:])
+    private struct Notes {
+        var refusals: [pid_t: Refusal] = [:]
+        /// They may answer now, but macOS may have dropped what we registered for with them.
+        var lapsed: Set<pid_t> = []
+    }
+
+    private let notes = Mutex(Notes())
 
     /// Runs after an app was refused for the first time, and after one that was refused answers again.
-    @MainActor var onChange: (@MainActor () -> Void)?
+    @MainActor var onChange: @MainActor () -> Void = { workspaceMenuAccessChanged?() }
 
-    var all: Set<pid_t> { refusals.withLock { Set($0.keys) } }
+    var all: Set<pid_t> { notes.withLock { Set($0.refusals.keys) } }
 
     /// Called on the app's thread, like `answered`, so that the later one of the two counts.
     func refused(_ pid: pid_t? = axTaskLocalAppThreadToken?.pid, now: ContinuousClock.Instant = .now) {
         guard let pid else { return }
-        let isNew = refusals.withLock { refusals in
-            guard var refusal = refusals[pid] else {
-                refusals[pid] = Refusal(nextTry: now + Self.firstWait)
+        let isNew = notes.withLock { notes in
+            guard var refusal = notes.refusals[pid] else {
+                notes.refusals[pid] = Refusal(nextTry: now + Self.firstWait)
                 return true
             }
             // One try can bring several refusals
             guard now >= refusal.nextTry else { return false }
             refusal.wait = min(refusal.wait * 2, Self.longestWait)
             refusal.nextTry = now + refusal.wait
-            refusals[pid] = refusal
+            notes.refusals[pid] = refusal
             return false
         }
         if isNew { changed() }
     }
 
-    func answered(_ pid: pid_t) {
-        if refusals.withLock({ $0.removeValue(forKey: pid) != nil }) { changed() }
+    /// The app has answered, and we have just registered with it.
+    func answered(_ pid: pid_t) { answered(pid) { true } }
+
+    /// The app has answered. After a refusal nothing may tell us about its windows any more, so `register` registers for
+    /// them anew. Until that has worked, each answer tries again. False if it hasn't worked.
+    @discardableResult
+    func answered(_ pid: pid_t, register: () throws -> Bool) rethrows -> Bool {
+        let (wasRefused, hadLapsed) = notes.withLock { notes in
+            (notes.refusals.removeValue(forKey: pid) != nil, notes.lapsed.remove(pid) != nil)
+        }
+        if wasRefused { changed() }
+        if !wasRefused && !hadLapsed { return true }
+        var isRegistered = false
+        defer { if !isRegistered { notes.withLock { _ = $0.lapsed.insert(pid) } } }
+        isRegistered = try register()
+        return isRegistered
     }
 
     func mayTry(_ pid: pid_t, now: ContinuousClock.Instant = .now) -> Bool {
-        refusals.withLock { $0[pid].map { now >= $0.nextTry } ?? true }
+        notes.withLock { $0.refusals[pid].map { now >= $0.nextTry } ?? true }
     }
 
-    /// The permission has changed: every app may be tried again right away.
-    func tryAllAgain(now: ContinuousClock.Instant = .now) {
-        refusals.withLock { refusals in
-            for pid in refusals.keys { refusals[pid] = Refusal(nextTry: now) }
+    /// The permission has been away, or may have been. Every app may be tried right away, and those we had registered with
+    /// are registered with anew.
+    func startOver(registered: Set<pid_t>) {
+        let hadRefusals = notes.withLock { notes in
+            defer { notes.refusals = [:] }
+            notes.lapsed.formUnion(registered)
+            notes.lapsed.formUnion(notes.refusals.keys)
+            return !notes.refusals.isEmpty
         }
+        if hadRefusals { changed() }
     }
 
     /// Forgets the apps that have quit. A new one can get the same process number.
     func forgetQuit(running: @autoclosure () -> [pid_t]) {
-        let known = all
+        let known = notes.withLock { $0.lapsed.union($0.refusals.keys) }
         if known.isEmpty { return }
         let quit = known.subtracting(running())
         if quit.isEmpty { return }
-        refusals.withLock { refusals in quit.forEach { refusals[$0] = nil } }
-        changed()
+        let hadRefusals = notes.withLock { notes in
+            notes.lapsed.subtract(quit)
+            let before = notes.refusals.count
+            quit.forEach { notes.refusals[$0] = nil }
+            return notes.refusals.count != before
+        }
+        if hadRefusals { changed() }
     }
 
     private func changed() {
-        Task.startUnstructured { @MainActor in self.onChange?() }
+        Task.startUnstructured { @MainActor in self.onChange() }
     }
+}
+
+extension AXError {
+    /// Whether the app has dealt with the request at all: it wasn't too slow, and macOS didn't refuse.
+    var isAnswer: Bool { self != .cannotComplete && self != .apiDisabled }
 }
 
 extension AxResult<Bool> {

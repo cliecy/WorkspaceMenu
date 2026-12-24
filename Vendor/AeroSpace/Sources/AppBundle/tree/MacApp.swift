@@ -66,12 +66,10 @@ final class MacApp: AbstractApp {
         let thread = Thread {
             $axTaskLocalAppThreadToken.withValue(AxAppThreadToken(pid: pid, idForDebug: nsApp.idForDebug)) {
                 let axApp = AXUIElementCreateApplication(nsApp.processIdentifier)
-                let handlers: HandlerToNotifKeyMapping = unsafe [
-                    (refreshObs, [kAXWindowCreatedNotification, kAXFocusedWindowChangedNotification] + (experimentalNativeTabs ? [kAXMainWindowChangedNotification] : [])),
-                ]
                 let job = RunLoopJob(.cancellable)
-                let subscriptions = (try? unsafe AxSubscription.bulkSubscribe(nsApp, axApp, job, handlers)) ?? []
+                let subscriptions = (try? subscribe(nsApp, axApp, job)) ?? []
                 let isGood = !subscriptions.isEmpty
+                if isGood { RefusedApps.shared.answered(pid) } // WorkspaceMenu
                 let app = isGood ? MacApp(nsApp, axApp, subscriptions, Thread.current) : nil
 
                 let appAxSubscriptionsThreadGuarded = app?.appAxSubscriptions
@@ -100,6 +98,13 @@ final class MacApp: AbstractApp {
 
         try await wip.await(.cancellable)
         return allAppsMap[pid]
+    }
+
+    private static func subscribe(_ nsApp: NSRunningApplication, _ axApp: AXUIElement, _ job: RunLoopJob) throws -> [AxSubscription] {
+        let handlers: HandlerToNotifKeyMapping = unsafe [
+            (refreshObs, [kAXWindowCreatedNotification, kAXFocusedWindowChangedNotification] + (experimentalNativeTabs ? [kAXMainWindowChangedNotification] : [])),
+        ]
+        return try unsafe AxSubscription.bulkSubscribe(nsApp, axApp, job, handlers)
     }
 
     func nativeWindowId(of windowId: OpaqueWindowId) -> UInt32? { experimentalNativeTabs ? windowIdMapping.forward[windowId] : UInt32.init(windowId.rawId) }
@@ -362,14 +367,24 @@ final class MacApp: AbstractApp {
         }
         guard let thread else { return .succ([:]) }
         let refreshed = try await thread
-            .runInLoop(.cancellable) { [nsApp, windows, axApp, bgTabsScheduledForPrune] (job) -> ResOrTimeout<([UInt32: WindowLifeStatus], [UInt32: AxNativeTabGroupFingerprint])> in
+            .runInLoop(.cancellable) { [nsApp, windows, axApp, appAxSubscriptions, bgTabsScheduledForPrune] (job) -> ResOrTimeout<([UInt32: WindowLifeStatus], [UInt32: AxNativeTabGroupFingerprint])> in
                 let axWindows: [WindowIdAndAxUiElement]
                 switch axApp.threadGuarded.getIndividual(Ax.windowsAttr) {
                     case .succ(let it): axWindows = it
                     case .fail: axWindows = []
                     case .timeout: return .timeout
                 }
-                RefusedApps.shared.answered(nsApp.processIdentifier) // WorkspaceMenu
+                // WorkspaceMenu: after a refusal, register for the app and its windows anew
+                let isRegistered = try RefusedApps.shared.answered(nsApp.processIdentifier) {
+                    let subscriptions = try MacApp.subscribe(nsApp, axApp.threadGuarded, job)
+                    if subscriptions.isEmpty { return false }
+                    appAxSubscriptions.threadGuarded = subscriptions
+                    for (id, window) in windows.threadGuarded {
+                        windows.threadGuarded[id] = try AxWindow.new(windowId: id, window.ax, nsApp, job) ?? window
+                    }
+                    return true
+                }
+                if !isRegistered { return .timeout }
                 var aliveOrInvisible: [UInt32: AxWindow] = windows.threadGuarded.filter { !bgTabsScheduledForPrune.contains($0.key) }
                 // Second line of defence against lock screen. See the first line of defence: closedWindowsCache
                 // Second and third lines of defence are technically needed only to avoid potential flickering

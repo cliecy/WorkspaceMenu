@@ -68,7 +68,6 @@ Sort the new commits into bug fixes, macOS accessibility changes, features, refa
 
 Upstream's commits after the reviewed one that matter to us, as of 2026-12-25. Compare each with our own patches first:
 
-- `0c77cf6f`: a hint to restart once macOS refuses apps because the app's files were replaced. The engine notes such apps already (`workspaceMenu/RefusedApps.swift`, see UPSTREAM.md).
 - `6d4865a9`: a fix, empty workspaces with a fixed display were never removed. We patched the same function, `Workspace.forceAssignWorkspaces`.
 - `a3852575` and `30ba9bfa`: windows come back when a signal ends the app. Our quit goes through the host.
 - `f53f54e5`: Typeless' status window counts as a popup.

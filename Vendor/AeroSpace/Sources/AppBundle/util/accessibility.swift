@@ -17,7 +17,7 @@ func waitForAccessibilityPermission_nonCancellable() async {
     }
 }
 
-private func axTrustedCheckOptions(prompt: Bool) -> CFDictionary {
+func axTrustedCheckOptions(prompt: Bool) -> CFDictionary {
     var options: [String: Any] = [axTrustedCheckOptionPrompt: prompt]
     if #available(macOS 27.3, *) {
         // #macos27 Resolve the 27.3 constants at runtime for builds made with older SDKs
@@ -421,7 +421,7 @@ enum AxResult<T> {
         // AXUIElementSetMessagingTimeout docs: "If the timeout is exceeded, kAXErrorCannotComplete is returned"
         // WorkspaceMenu: a request that macOS refuses says as little about the app (workspaceMenu/RefusedApps.swift)
         if error == .apiDisabled { RefusedApps.shared.refused() }
-        self = error == .cannotComplete || error == .apiDisabled ? .timeout : .fail
+        self = error.isAnswer ? .fail : .timeout
     }
 
     var valueOrNil: T? {

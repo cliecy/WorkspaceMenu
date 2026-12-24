@@ -127,9 +127,9 @@ struct AxFrameTarget: FrameTarget {
     }
     func setAnimates(_ value: Bool) -> Bool {
         // Electron takes the value and answers "not implemented"
-        app.setAndGetError(Ax.enhancedUserInterfaceAttr, value) != .cannotComplete
+        app.setAndGetError(Ax.enhancedUserInterfaceAttr, value).isAnswer
     }
     func readFrame() -> Rect? { getAxRect(window: window) }
-    func setSize(_ size: CGSize) -> Bool { window.setAndGetError(Ax.sizeAttr, size) != .cannotComplete }
+    func setSize(_ size: CGSize) -> Bool { window.setAndGetError(Ax.sizeAttr, size).isAnswer }
     func setTopLeft(_ topLeft: Point) { window.set(Ax.topLeftCornerAttr, topLeft) }
 }

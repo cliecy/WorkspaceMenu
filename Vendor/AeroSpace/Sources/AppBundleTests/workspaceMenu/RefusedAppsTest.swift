@@ -19,6 +19,9 @@ struct RefusedAppsTest {
         // These are answers: the window is gone, the app doesn't have it
         #expect(AxResult<Int>(.invalidUIElement).asResOrTimeout == .succ(nil))
         #expect(AxResult<Int>(.attributeUnsupported).asResOrTimeout == .succ(nil))
+        // `FrameWriter` owes an app its animations until the app has taken them back. Electron does, and says this
+        #expect(AXError.success.isAnswer && AXError.notImplemented.isAnswer)
+        #expect(!AXError.apiDisabled.isAnswer && !AXError.cannotComplete.isAnswer)
     }
 
     @Test func refusalIsNotedForTheAppThatWasAsked() {
@@ -93,23 +96,82 @@ struct RefusedAppsTest {
         #expect(apps.mayTry(1, now: now + RefusedApps.firstWait))
     }
 
-    @Test func changedPermissionLetsEveryAppBeTriedAtOnce() {
-        for _ in 1 ... 5 { apps.refused(1, now: start) }
-        apps.refused(2, now: start)
-        apps.tryAllAgain(now: start)
-        #expect(apps.mayTry(1, now: start) && apps.mayTry(2, now: start))
-        #expect(apps.all == [1, 2]) // Still refused until they answer
-        apps.refused(1, now: start) // The permission was not for this app
-        #expect(!apps.mayTry(1, now: start))
-        #expect(apps.mayTry(2, now: start))
+    @Test func everyAppMayBeTriedAtOnceWhenThePermissionIsBack() {
+        var now = start
+        for _ in 1 ... 5 {
+            apps.refused(1, now: now)
+            now += RefusedApps.longestWait
+        }
+        apps.refused(1, now: now)
+        apps.refused(2, now: now)
+        apps.startOver(registered: [])
+        #expect(apps.mayTry(1, now: now) && apps.mayTry(2, now: now))
+        #expect(apps.all.isEmpty)
+        apps.refused(1, now: now) // The permission was not for this app
+        #expect(!apps.mayTry(1, now: now))
+        #expect(apps.mayTry(1, now: now + RefusedApps.firstWait))
+        #expect(apps.mayTry(2, now: now))
     }
 
     @Test func appThatQuitIsForgotten() {
+        apps.startOver(registered: [1, 2])
         apps.refused(1, now: start)
         apps.refused(2, now: start)
         apps.forgetQuit(running: [2, 3])
         #expect(apps.all == [2])
-        #expect(apps.mayTry(1, now: start)) // A new app with the same number
+        // A new app with the same number
+        #expect(apps.mayTry(1, now: start))
+        #expect(registrations(whenAnswered: 1) == 0)
+        #expect(registrations(whenAnswered: 2) == 1)
+    }
+
+    // MARK: - When we register with an app anew
+
+    /// How often `answered` asked to register, which it did with this outcome.
+    private func registrations(whenAnswered pid: pid_t, works: Bool = true) -> Int {
+        var count = 0
+        let isRegistered = apps.answered(pid) {
+            count += 1
+            return works
+        }
+        #expect(isRegistered == (works || count == 0))
+        return count
+    }
+
+    @Test func appIsRegisteredAnewAfterARefusal() {
+        #expect(registrations(whenAnswered: 1) == 0) // It has answered all along
+        apps.refused(1, now: start)
+        #expect(registrations(whenAnswered: 1) == 1)
+        #expect(registrations(whenAnswered: 1) == 0)
+        #expect(registrations(whenAnswered: 2) == 0)
+    }
+
+    @Test func registeringGoesOnUntilItHasWorked() {
+        apps.refused(1, now: start)
+        #expect(registrations(whenAnswered: 1, works: false) == 1)
+        #expect(apps.all.isEmpty) // It did answer
+        // A newer refresh takes over in the middle
+        #expect(throws: CancellationError.self) { try apps.answered(1) { throw CancellationError() } }
+        #expect(registrations(whenAnswered: 1) == 1)
+        #expect(registrations(whenAnswered: 1) == 0)
+    }
+
+    @Test func refusalInTheMiddleOfRegisteringCounts() {
+        apps.refused(1, now: start)
+        apps.answered(1) {
+            apps.refused(1, now: start) // One of the app's windows
+            return true
+        }
+        #expect(apps.all == [1])
+        #expect(registrations(whenAnswered: 1) == 1)
+        #expect(registrations(whenAnswered: 1) == 0)
+    }
+
+    @Test func everyAppIsRegisteredAnewWhenThePermissionIsBack() {
+        apps.refused(3, now: start) // Never registered: it refused from the start
+        apps.startOver(registered: [1, 2])
+        for pid: pid_t in 1 ... 3 { #expect(registrations(whenAnswered: pid) == 1) }
+        for pid: pid_t in 1 ... 4 { #expect(registrations(whenAnswered: pid) == 0) }
     }
 
     // MARK: - News
@@ -137,6 +199,13 @@ struct RefusedAppsTest {
         #expect(await told() == [])
         apps.forgetQuit(running: [])
         #expect(await told() == [[]])
+        apps.startOver(registered: [4, 5])
+        apps.answered(4)
+        apps.forgetQuit(running: [])
+        #expect(await told() == []) // None of them was refused
+        apps.refused(6, now: start)
+        apps.startOver(registered: [])
+        #expect(await told() == [[], []])
     }
 }
 

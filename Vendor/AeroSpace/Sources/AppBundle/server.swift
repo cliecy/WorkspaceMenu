@@ -89,7 +89,7 @@ private func newConnection(_ connection: NWConnection) async { // todo add exit 
                     .get { err in
                         ServerAnswer(
                             exitCode: command.args.failExitCode,
-                            stderr: "Fail to await main thread. \(err.localizedDescription)",
+                            stderr: err is WindowPermissionMissing ? err.localizedDescription : "Fail to await main thread. \(err.localizedDescription)",
                             serverVersionAndHash: serverVersionAndHash,
                         )
                     }
