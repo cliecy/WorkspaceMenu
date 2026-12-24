@@ -5,9 +5,9 @@ import DefiModel
 ///
 /// Reading never fails: a field that is missing or broken gets its default, a broken column is left out, and
 /// fields of a later version are ignored. The worst case is an empty strip, which `sync` fills again. Window ids
-/// are saved as they are; whoever saves across runs turns them into lasting ones with `renumber`.
+/// are saved as they are, and smallest sizes not at all; whoever saves across runs turns them into lasting ones with `renumber`.
 extension ColumnStrip: Codable {
-    private enum Key: String, CodingKey { case columns, focusedColumn, offset, view }
+    private enum Key: String, CodingKey { case columns, focusedColumn, offset, view, ownWidthAlone }
     /// Why the view is where it is, when not just as far as it had to move.
     private enum View: String, Codable { case centered, held }
 
@@ -38,6 +38,7 @@ extension ColumnStrip: Codable {
             if index == focusedColumn { focused = windows[row] }
         }
         select(focused)
+        ownWidthAlone = (try? values.decode(Bool.self, forKey: .ownWidthAlone)) ?? false
 
         let offset = (try? values.decode(Double.self, forKey: .offset)) ?? 0
         // Far outside is as broken as not a number: the view would lose all precision.
@@ -58,6 +59,7 @@ extension ColumnStrip: Codable {
         try values.encode(workspace.scrollOffset, forKey: .offset)
         let view: View? = workspace.scrollFocus.map { $0.pinned == true ? .centered : .held }
         try values.encodeIfPresent(view, forKey: .view)
+        if ownWidthAlone { try values.encode(true, forKey: .ownWidthAlone) }
     }
 }
 
