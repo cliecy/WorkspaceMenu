@@ -67,10 +67,10 @@ Displays appear in physical left-to-right desk order, separated by a thin line. 
 
 The whole strip dims while tiling is paused or still connecting.
 
-- **Click anywhere on the strip** (left or right click) to open the panel on that display, under the menu bar you clicked. Clicking a workspace opens the panel with it selected. The menu bar never switches workspaces: use your shortcuts or mouse buttons for that.
+- **Click anywhere on the strip** (left or right click) to open the panel on that display, under the menu bar you clicked. The panel starts with the workspace shown on that display; **Settings → Menu bar → Clicking the menu bar selects** can make it the workspace you click instead. The menu bar never switches workspaces: use your shortcuts or mouse buttons for that.
 - **Width:** Every number and every icon is the same width, so the width depends only on which workspaces show and how many apps each has, up to the icon count you chose; more windows of the same app, or more apps than the cap (they become "+n"), never change it. Names show up to 2 characters (hover for the full name).
 - WorkspaceMenu keeps the icon count you choose. If the strip disappears, try switching to Finder. When the strip is visible, hold `⌘` and drag it toward the clock. Hover over a number for the full workspace name.
-- **Settings → Menu bar:** preview, **App icons** (off, 1, 2 or 3 per workspace), **Show empty workspaces**, **Show only the current workspace**.
+- **Settings → Menu bar:** preview, **App icons** (off, 1, 2 or 3 per workspace), **Show empty workspaces**, **Show only the current workspace**, **Clicking the menu bar selects** (this display's workspace, or the one you click).
 
 ### Panel and main window
 
@@ -342,9 +342,9 @@ Without a comment, the name says what the command opens ("Open Ghostty: yazi"), 
 
 ### Built-in mouse buttons (zero external tools)
 
-Mouse switching is **off on a new install**. Upgrades keep your setting. Under **Settings → Shortcuts → Mouse buttons**, choose **Switch workspaces** for Back and Forward or **Forward only** to keep Back in your browser. To pick each button yourself, use the **Back button**, **Forward button** and **Middle button** menus (or choose **Custom**): each runs Previous or Next workspace, opens the panel, shows your shortcuts while held, runs Keep layout or any layout action, or keeps its normal click. Grant Accessibility to WorkspaceMenu, even with a separate AeroSpace app. No Karabiner or helper script is required.
+Mouse switching is **off on a new install**. Upgrades keep your setting. Under **Settings → Shortcuts → Mouse buttons**, choose **Switch workspaces** for Back and Forward or **Forward only** to keep Back in your browser. To pick each button yourself, use the **Back button**, **Forward button** and **Middle button** menus (or choose **Custom**): each switches to the previous or next workspace by number, goes back to the last used workspace (on any display, like `⌥Tab`), opens the panel, shows your shortcuts while held, runs Keep layout or any layout action, or keeps its normal click. Grant Accessibility to WorkspaceMenu, even with a separate AeroSpace app. No Karabiner or helper script is required.
 
-Side buttons cycle only occupied numbered desktop workspaces on the pointer’s display, including after upgrading. With fewer than two such workspaces, while paused or offline, or while holding `⌘`, clicks pass through to the app. The middle button keeps its normal click unless you give it an action.
+Side buttons cycle only occupied numbered desktop workspaces on the pointer’s display, including after upgrading. With fewer than two such workspaces, while paused or offline, or while holding `⌘`, clicks pass through to the app. Last used workspace isn't tied to the pointer's display; until you have switched workspaces once, its click passes through too. The middle button keeps its normal click unless you give it an action.
 
 ### Inside WorkspaceMenu (Panel & Main Window)
 

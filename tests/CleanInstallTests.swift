@@ -188,4 +188,38 @@ private func testMouseRouting() async {
     precondition(mouse.handle(type: .otherMouseDown, event: event) == nil)
     await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } }
     precondition(shortcuts == ["panel"] && selected.count == 2)
+
+    // Last used workspace: with none the click goes to the app; otherwise it goes back, wherever the pointer is.
+    var history = WorkspaceHistory()
+    var wentBack = 0
+    mouse.canGoBack = { history.canGoBack }
+    mouse.onGoBack = { wentBack += 1 }
+    mouse.sync(bindings: MouseButtonBindings(back: .lastWorkspace), canIntercept: true, axTrusted: false)
+    func focus(_ name: String?) {
+        history.note(["2", "5"].map { Workspace(screen: 1, name: $0, visible: $0 == name, focus: $0 == name, display: "") })
+    }
+    func press() -> Bool {
+        let swallowed = mouse.handle(type: .otherMouseDown, event: event) == nil
+        let released = mouse.handle(type: .otherMouseUp, event: event) == nil
+        precondition(swallowed == released)
+        return swallowed
+    }
+    precondition(!press())
+    focus("2")
+    focus("2")
+    focus(nil) // A native fullscreen window has the focus
+    focus("2")
+    precondition(!press())
+    focus("5")
+    event.location = CGPoint(x: 9999, y: 9999)
+    precondition(press())
+    focus("2")
+    precondition(press())
+    event.flags = .maskCommand
+    precondition(!press())
+    event.flags = []
+    mouse.sync(bindings: MouseButtonBindings(back: .lastWorkspace), canIntercept: false, axTrusted: false)
+    precondition(!press())
+    await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } }
+    precondition(wentBack == 2 && selected.count == 2)
 }

@@ -4,13 +4,24 @@ import SwiftUI
 // The Panel (spec §3.2): a popover-style panel under the status item. It does not activate the app, so the
 // window the user was working in keeps focus and the direction toggle acts on its workspace.
 
+/// The workspace the Panel opens with.
+enum PanelSelection: Equatable {
+    /// The focused one: the panel shortcut, mouse buttons and `.showPanel`.
+    case focused
+    /// The one visible on the display the Panel opens on.
+    case display
+    case workspace(String)
+}
+
 /// State the Panel's view shares with its controller.
 @MainActor
 final class PanelState: ObservableObject {
     /// Changes with every showing, so the view can reset its keyboard focus.
     @Published private(set) var showing = 0
-    /// The workspace picked in the overview during this showing; nil shows the focused one.
+    /// The workspace picked in the overview or clicked in the Strip; nil shows the one `workspace(in:)` falls back to.
     @Published var selected: String?
+    /// The display whose workspace shows until one is picked (NSScreen.screens index + 1); nil follows the focus.
+    @Published private(set) var display: Int?
 
     /// Whether the Panel is on screen.
     @Published private(set) var open = false
@@ -36,10 +47,25 @@ final class PanelState: ObservableObject {
         selected = name
     }
 
-    /// A new showing. `select` is the workspace clicked in the Strip;
-    /// nil shows the focused workspace.
-    func shown(select: String? = nil) {
-        selected = select
+    /// The workspace the details show: the picked one, else the one visible on `display`, else the focused one.
+    /// Read live, so it follows a switch made while the Panel is open. Nil where a native fullscreen window covers
+    /// the display, as when one is focused.
+    func workspace(in model: AppModel) -> Workspace? {
+        if let selected, let space = model.spaces.first(where: { $0.name == selected }) { return space }
+        if let display {
+            if model.presentedFullscreen.contains(where: { $0.visible && $0.screen == display }) { return nil }
+            if let space = model.spaces.first(where: { $0.visible && $0.screen == display }) { return space }
+        }
+        return model.focused
+    }
+
+    /// A new showing. `display` is the number of the display the Panel opens on.
+    func shown(select: PanelSelection = .focused, display: Int? = nil) {
+        switch select {
+        case .focused: (selected, self.display) = (nil, nil)
+        case .display: (selected, self.display) = (nil, display)
+        case .workspace(let name): (selected, self.display) = (name, nil)
+        }
         explainingPictures = false
         moreLayoutsOpen = false
         places = [:]
@@ -184,11 +210,11 @@ final class MenuPanelController: NSObject {
     var isVisible: Bool { panel.isVisible }
 
     /// `click` is the pointer location of the click that asked for the Panel (screen coordinates), so it
-    /// opens on that display; `select` is the workspace clicked in the Strip.
+    /// opens on that display; `select` is the workspace it opens with.
     /// `click` is where a click on the status item happened; `pointer` is the mouse location for the panel
     /// shortcut and mouse buttons. Without either (VoiceOver, .showPanel) the Panel opens under the button.
     func toggle(relativeTo button: NSStatusBarButton?, click: NSPoint? = nil, pointer: NSPoint? = nil,
-                select: String? = nil) {
+                select: PanelSelection = .focused) {
         if isVisible {
             hide()
         } else if click != nil, Self.closedByThisClick(hiddenAt: hiddenByOutsideClick, now: ProcessInfo.processInfo.systemUptime) {
@@ -207,7 +233,7 @@ final class MenuPanelController: NSObject {
     }
 
     func show(relativeTo button: NSStatusBarButton?, click: NSPoint? = nil, pointer: NSPoint? = nil,
-              select: String? = nil) {
+              select: PanelSelection = .focused) {
         if let button { anchor = button }
         if isVisible { return }
         if let app = NSWorkspace.shared.frontmostApplication, app != NSRunningApplication.current {
@@ -217,9 +243,9 @@ final class MenuPanelController: NSObject {
         model.health.refresh(after: 0)
         model.config.reloadIfChangedOnDisk()
 
-        place(click: click, pointer: pointer)
+        let display = place(click: click, pointer: pointer)
         model.pictures.stop()
-        state.shown(select: select)
+        state.shown(select: select, display: display)
         panel.makeKeyAndOrderFront(nil)
         startMonitors()
         onVisibilityChange(true)
@@ -255,7 +281,8 @@ final class MenuPanelController: NSObject {
         return NSRect(x: x, y: y, width: width, height: height)
     }
 
-    private func place(click: NSPoint?, pointer: NSPoint?) {
+    /// Puts the Panel in place and returns the number of the display it is on.
+    private func place(click: NSPoint?, pointer: NSPoint?) -> Int? {
         let screens = NSScreen.screens.map { PanelPlacement.Screen(frame: $0.frame, visible: $0.visibleFrame) }
         let home = anchor?.window?.screen.map { PanelPlacement.Screen(frame: $0.frame, visible: $0.visibleFrame) }
         let placed = click != nil
@@ -267,6 +294,7 @@ final class MenuPanelController: NSObject {
         top = frame.maxY
         state.availableHeight = max(40, top - visible.minY)
         panel.setFrame(frame, display: true)
+        return PanelPlacement.number(of: placed.screen, in: screens)
     }
 
     private func resize(to newHeight: CGFloat) {
@@ -400,6 +428,11 @@ enum PanelPlacement {
         var frame: NSRect
         /// The frame minus the menu bar and the Dock.
         var visible: NSRect
+    }
+
+    /// A display's number as the engine counts them: its place in `NSScreen.screens`, from 1.
+    static func number(of screen: Screen?, in screens: [Screen]) -> Int? {
+        screens.firstIndex { $0.frame == screen?.frame }.map { $0 + 1 }
     }
 
     /// The status item's copy on another display: same distance from the right and top edges.
