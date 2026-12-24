@@ -65,6 +65,8 @@ final class EmbeddedWindowEngine: WindowEngine {
         }, uniquingKeysWith: { first, _ in first })
     }
 
+    func list(_ arguments: [String]) async -> Data? { await workspaceMenuList(arguments) }
+
     func noteRuleFloated(_ id: UInt64) { workspaceMenuNoteRuleFloated(id) }
 
     func toggleFloating() async -> FloatingToggle {

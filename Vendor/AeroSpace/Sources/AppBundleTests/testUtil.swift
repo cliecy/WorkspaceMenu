@@ -81,6 +81,9 @@ func setUpWorkspacesForTests() {
     resetTilingLayoutsForTests()
     resetWorkspaceWindowSetsForTests()
     resetFloatingOriginsForTests()
+    CornerArrivals.shared.forgetAll()
+    CornerArrivals.shared.limit = CornerArrivals.defaultLimit
+    CornerArrivals.shared.focusLimit = CornerArrivals.defaultFocusLimit
     nativeTabsServerForTests = nil
     NativeTabs.shared.reset()
 }

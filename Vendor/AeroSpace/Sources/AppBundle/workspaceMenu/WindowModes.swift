@@ -371,6 +371,17 @@ enum NewWindowOrigin {
     return try? await runLightSession(hotkey ? .hotkeyBinding : .menuBarButton, token) { await body() }
 }
 
+/// Runs `list-workspaces` or `list-windows` for the host and returns what the command prints. It only reads: over the
+/// socket, every command also gets a layout pass and a refresh, in the middle of the switch the host reads about.
+/// Nil while the window manager is paused, for any other command, and when the command fails.
+@MainActor public func workspaceMenuList(_ arguments: [String]) async -> Data? {
+    guard workspaceMenuEngineReady || isUnitTest, TrayMenuModel.shared.isEnabled,
+          let command = parseCommand(arguments).cmdOrNil, command is ListWorkspacesCommand || command is ListWindowsCommand
+    else { return nil }
+    let result = await command.run(.defaultEnv, .emptyStdin)
+    return result.exitCode.rawValue == 0 ? Data(result.stdout.joined(separator: "\n").utf8) : nil
+}
+
 /// Handles the `window-mode` and `arrange` subcommands. Installed by the host.
 @MainActor public var workspaceMenuActionHandler:
     (@MainActor (_ command: String, _ action: String, _ workspace: String) async -> (ok: Bool, message: String))? = nil

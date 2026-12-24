@@ -390,11 +390,15 @@ extension AXUIElement: AxUiElementMock {
     }
 
     @discardableResult func set<Attr: WritableAttr>(_ attr: Attr, _ value: Attr.T) -> Bool {
-        if serverArgs.isReadOnly { return false }
+        setAndGetError(attr, value) == .success
+    }
+
+    @discardableResult func setAndGetError<Attr: WritableAttr>(_ attr: Attr, _ value: Attr.T) -> AXError {
+        if serverArgs.isReadOnly { return .failure }
         let state = signposter.beginInterval(#function, "attr: \(attr.key) axTaskLocalAppThreadToken: \(axTaskLocalAppThreadToken?.idForDebug)")
         defer { signposter.endInterval(#function, state) }
-        guard let value = attr.setter(value) else { return false }
-        return AXUIElementSetAttributeValue(self, attr.key as CFString, value) == .success
+        guard let value = attr.setter(value) else { return .failure }
+        return AXUIElementSetAttributeValue(self, attr.key as CFString, value)
     }
 
     func containingNativeWindowId() -> AxResult<CGWindowID> {

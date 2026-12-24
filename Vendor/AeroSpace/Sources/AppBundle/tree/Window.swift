@@ -57,6 +57,7 @@ open class Window: TreeNode, Hashable {
         hiddenProportionalPosition = nil
         hiddenCornerOrigin = nil
         recentUnhide = nil
+        CornerArrivals.shared.forget(windowId)
         lastAppliedLayoutPhysicalRect = nil
         lastAppliedLayoutVirtualRect = nil
         bind(to: workspace.macOsNativeFullscreenWindowsContainer, adaptiveWeight: WEIGHT_DOESNT_MATTER, index: INDEX_BIND_LAST)
@@ -67,7 +68,7 @@ open class Window: TreeNode, Hashable {
     func getAxRect(_ cm: CancellationMode) async throws -> Rect? { die("Not implemented") }
     func getCenter(_ cm: CancellationMode) async throws -> Point? { try await getAxRect(cm)?.center }
 
-    func setAxFrame(_ topLeft: Point?, _ size: CGSize?) { die("Not implemented") }
+    @MainActor func setAxFrame(_ topLeft: Point?, _ size: CGSize?) { die("Not implemented") }
 }
 
 extension Rect {
@@ -85,12 +86,19 @@ private let cornerSettleDistance: CGFloat = 100
 
 @MainActor
 extension Window {
-    func hideInCorner(_ corner: OptimalHideCorner) async throws {
+    /// `isWanted` is asked again after each Accessibility read: the workspace may be back on screen by then.
+    func hideInCorner(_ corner: OptimalHideCorner, isWanted: @MainActor () -> Bool = { true }) async throws {
         guard !inNativeSpace, let nodeMonitorInfo else { return }
+        // WorkspaceMenu: asked to come out, but its app has not moved it yet. The parking frame below replaces that
+        // request, so a workspace passed through quickly doesn't flash up.
+        if !isHiddenInCorner, let position = CornerArrivals.shared.positionIfStillParked(self) {
+            hiddenProportionalPosition = position
+        }
+        CornerArrivals.shared.forget(windowId)
         // Don't accidentally override prevUnhiddenEmulationPosition in case of subsequent `hideInCorner` calls
         if !isHiddenInCorner {
             guard let live = try await getAxRect(.cancellable),
-                  !inNativeSpace, let windowRect = cornerSafeRect(live) else { return }
+                  !inNativeSpace, isWanted(), let windowRect = cornerSafeRect(live) else { return }
             noAwait {
                 // Check for isHiddenInCorner for the second time because of the suspension point above
                 if isHiddenInCorner { return }
@@ -127,7 +135,7 @@ extension Window {
             return
         }
         // A size or frame read may have suspended across an unhide.
-        guard !inNativeSpace, isHiddenInCorner else { return }
+        guard !inNativeSpace, isHiddenInCorner, isWanted() else { return }
         recentUnhide = nil
         hiddenCornerOrigin = p
         setAxFrame(p, nil)
@@ -135,6 +143,7 @@ extension Window {
 
     func unhideFromCorner(now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         guard !inNativeSpace, let position = hiddenProportionalPosition, let nodeWorkspace, parent != nil else { return }
+        CornerArrivals.shared.leave(self, position: position)
         // Tiled windows are positioned by layoutRecursive. Until then a nil target is safer
         // than centering the pointer on a parked AX window.
         let restored = isFloating

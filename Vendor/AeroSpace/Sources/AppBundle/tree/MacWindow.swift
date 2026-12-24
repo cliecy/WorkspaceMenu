@@ -135,9 +135,16 @@ final class MacWindow: Window {
         try await macApp.getAxSize(windowId, cm)
     }
 
-    override func setAxFrame(_ topLeft: Point?, _ size: CGSize?) {
+    @MainActor override func setAxFrame(_ topLeft: Point?, _ size: CGSize?) {
         guard !inNativeSpace else { return }
-        macApp.setAxFrame(windowId, topLeft, size)
+        let request = size.map { size in
+            let display = nodeMonitorInfo?.rect
+            let tiling = parent as? TilingContainer
+            return SizeRequest(window: windowId, topLeft: topLeft, size: size,
+                               display: display.map { CGRect(x: $0.minX, y: $0.minY, width: $0.width, height: $0.height) },
+                               layout: tiling.map { "\($0.layout) \($0.orientation) \($0.children.count)" })
+        }
+        macApp.setAxFrame(windowId, topLeft, size, request: request, moved: topLeft == nil ? nil : CornerArrivals.shared.willMove(self))
     }
 
     override func getAxRect(_ cm: CancellationMode) async throws -> Rect? {
