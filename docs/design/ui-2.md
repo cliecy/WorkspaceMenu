@@ -737,7 +737,7 @@ Each row has a StatusDot, a title, a detail, at most one fix, and a Details disc
    - error: "Not allowed. WorkspaceMenu can't move windows." / "未允许，WorkspaceMenu 无法移动窗口。" → Open Accessibility Settings
    - error, allowed for chosen apps only (macOS 27.3): "Only the apps you chose are allowed. Tiling needs all of them." / "只允许了你选取的 App。平铺需要控制所有 App。" → the same
    - The name is the pane's in System Settings (`Permission.Pane`): it changed in macOS 27.0 and again in 27.3.
-   - Apps that can't be moved / 无法移动的 App, a row of its own while macOS keeps apps from the engine. info: "macOS keeps the windows of <apps> from WorkspaceMenu." / "macOS 不让 WorkspaceMenu 控制<App>的窗口。" warn, when the app's files were replaced while it runs: the reason → "Restart WorkspaceMenu" / "重新启动 WorkspaceMenu"
+   - Apps that can't be moved / 无法移动的 App, a row of its own while macOS keeps apps from the engine. info: "macOS keeps the windows of <apps> from WorkspaceMenu." / "macOS 不让 WorkspaceMenu 控制 <App> 的窗口。" warn, when the app's files were replaced while it runs: the reason → "Restart WorkspaceMenu" / "重新启动 WorkspaceMenu"
 2. Tiling engine / 平铺引擎
    - ok: "Running" / "运行中"
    - idle: "Paused" / "已暂停" → resume

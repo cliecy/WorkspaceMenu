@@ -188,11 +188,11 @@ final class HealthModel: ObservableObject {
         let apps = L.names(context.refusedApps)
         guard context.replacedOnDisk else {
             return HealthCheck(id: "refused", status: .info, title: title,
-                               detail: tr("macOS keeps the windows of \(apps) from WorkspaceMenu.", "macOS 不让 WorkspaceMenu 控制\(apps)的窗口。"))
+                               detail: tr("macOS keeps the windows of \(apps) from WorkspaceMenu.", "macOS 不让 WorkspaceMenu 控制 \(apps) 的窗口。"))
         }
         return HealthCheck(id: "refused", status: .warn, title: title,
                            detail: tr("WorkspaceMenu was updated while it was running. Until it restarts, macOS keeps the windows of \(apps) from it.",
-                                      "WorkspaceMenu 在运行时被更新了。重新启动之前，macOS 不让它控制\(apps)的窗口。"),
+                                      "WorkspaceMenu 在运行时被更新了。重新启动之前，macOS 不让它控制 \(apps) 的窗口。"),
                            fix: .restart, fixTitle: GuidedPermission.restartButton)
     }
 

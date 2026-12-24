@@ -994,7 +994,6 @@ private final class SignalLog: @unchecked Sendable {
     var state: (quits: Int, forced: [Int32]) { lock.withLock { (quits, forced) } }
 }
 
-/// The real signal path, on SIGUSR1 and SIGUSR2 so the test process itself is never asked to quit.
 /// The permission went while the engine brought window 2 out of its corner: the engine takes it for shown, and it is stuck.
 @MainActor
 private func testPermissionReturns() async {
@@ -1091,6 +1090,7 @@ private func testPermissionReturns() async {
     checkPlaces(launch.places.resumed == nil, "No second pass right after the launch")
 }
 
+/// The real signal path, on SIGUSR1 and SIGUSR2 so the test process itself is never asked to quit.
 @MainActor
 private func testQuitSignals() {
     // The main thread hangs: the quit it was asked for never happens, and the process still ends in time
