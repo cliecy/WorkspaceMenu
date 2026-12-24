@@ -1006,7 +1006,7 @@ final class PassBench {
         let workspace = window.nodeWorkspace
         window.unbindFromParent()
         guard let workspace else { return }
-        if workspace == globalFocus.workspace { _ = setFocus(to: workspace.toLiveFocus()) }
+        if workspace == globalFocus.workspace { _ = setFocus(to: globalFocus) }
         FocusOwner.shared.closed(window, on: workspace)
     }
 
@@ -1017,6 +1017,7 @@ final class PassBench {
         return session("resume") {
             guard !TrayMenuModel.shared.isEnabled else { return }
             TrayMenuModel.shared.isEnabled = true
+            FocusOwner.shared.resumed()
             for window in Workspace.all.flatMap(\.allLeafWindowsRecursive) where window.isFloating {
                 window.lastFloatingSize = (try? await window.getAxSize(.nonCancellable)) ?? window.lastFloatingSize
             }
@@ -1064,6 +1065,9 @@ final class PassBench {
         guard !window.isClosed, mac.front?.benchApp !== window.benchApp else { return }
         log.add(.chosen(window.label))
         wish = (window.nodeWorkspace?.name, window)
+        // The same app was asked for a moment ago, and macOS says nothing that tells the two apart
+        if let newest = FocusOwner.shared.requests.newest, newest.state == .sent, newest.target?.pid == window.app.pid { wish = nil }
+        if !toForget.isEmpty { wish = nil } // The engine hears of the closed window only later: as after Cmd-W, see `close`
         FocusOwner.shared.pressed(isCommand: true)
         mac.bringToFront(window)
     }

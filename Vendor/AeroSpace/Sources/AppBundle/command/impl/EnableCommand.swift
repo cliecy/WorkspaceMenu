@@ -25,6 +25,7 @@ struct EnableCommand: Command {
 
         TrayMenuModel.shared.isEnabled = newState
         if newState {
+            FocusOwner.shared.resumed() // WorkspaceMenu
             for workspace in Workspace.all {
                 for window in workspace.allLeafWindowsRecursive where window.isFloating {
                     window.lastFloatingSize = (try? await window.getAxSize(.nonCancellable)) ?? window.lastFloatingSize

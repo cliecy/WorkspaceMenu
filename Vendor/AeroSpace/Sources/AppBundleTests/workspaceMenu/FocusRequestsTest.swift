@@ -214,6 +214,30 @@ struct FocusRequestsTest {
         #expect(sends(comes(2, 500)) == [9] && report(two, 501, here: true) == [] && requests.newest?.target == nine)
     }
 
+    @Test func cmdTabToTheSameAppAgainIsNewerThanTheKeyBefore() {
+        arrive(one, 0)
+        requests.pressed(isCommand: true); _ = comes(2, 3000)
+        _ = comes(9, 3001) // By itself
+        let key = requests.nextNumber()
+        requests.pressed(isCommand: true); _ = comes(2, 3010)
+        #expect(requests.isOverruled(key))
+    }
+
+    @Test func anAppThatWasBroughtBackCanStillComeLate() {
+        _ = go(one, 0); _ = comes(1, 1); _ = report(one, 2)
+        requests.pressed(isCommand: true); _ = comes(2, 100)
+        #expect(comes(9, 101) == [] && report(nine, 102) == [.activate(pid: 2)])
+        _ = go(one, 120); _ = comes(1, 121); _ = report(one, 122)
+        #expect(sends(comes(2, 220)) == [1] && report(two, 221, here: true) == [])
+    }
+
+    @Test func afterAPauseMacOSIsFollowed() {
+        arrive(one, 0)
+        _ = go(two, 100)
+        requests.resumed()
+        #expect(follows(report(nine, 200)) == 9)
+    }
+
     /// The hand was on its way to a window that is hidden now. That says nothing about the app chosen before.
     @Test func aMisplacedClickDoesNotUndoCmdTab() {
         _ = go(one, 0); _ = comes(1, 1); _ = report(one, 2)
@@ -486,4 +510,5 @@ private final class Rules {
     func clicked(_ window: FocusRequests.Target?, now: ContinuousClock.Instant) -> [FocusRequests.Action] { rules.clicked(window, now: now) }
     func pressed(isCommand: Bool) { rules.pressed(isCommand: isCommand) }
     func usedShortcut() { rules.usedShortcut() }
+    func resumed() { rules.resumed() }
 }

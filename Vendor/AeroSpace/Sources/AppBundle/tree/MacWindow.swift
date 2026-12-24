@@ -93,7 +93,8 @@ final class MacWindow: Window {
         if let deadWindowWorkspace {
             switch parent.cases {
                 case .tilingContainer, .floatingWindowsContainer, .macosHiddenAppsWindowsContainer, .macosFullscreenWindowsContainer:
-                    if deadWindowWorkspace == globalFocus.workspace { _ = setFocus(to: deadWindowWorkspace.toLiveFocus()) }
+                    // WorkspaceMenu: a focused window that is still there keeps the focus, also if a newer one has come beside it
+                    if deadWindowWorkspace == globalFocus.workspace { _ = setFocus(to: globalFocus) }
                     // WorkspaceMenu: who gets the keyboard now, and that the focus stays on this workspace
                     FocusOwner.shared.closed(self, on: deadWindowWorkspace)
                 case .macosPopupWindowsContainer, // Don't switch back on popup destruction
