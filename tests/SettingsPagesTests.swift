@@ -337,6 +337,7 @@ private func testSwitchStyle() {
     defaults.removePersistentDomain(forName: suite)
     defer { defaults.removePersistentDomain(forName: suite) }
     let feedback = FeedbackCenter()
+    feedback.hudEnabled = { false } // No window on screen
     let model = AppModel(config: ConfigService(), health: HealthModel(), feedback: feedback, defaults: defaults)
     var told: [SwitchStyle?] = [], asked = 0
     model.switchStyleChanged = { told.append($0) }
@@ -346,6 +347,8 @@ private func testSwitchStyle() {
     model.setSwitchStyle(.slide)
     model.setSwitchStyle(.off)
     checkPages(told == [.slide, .off] && model.switchStyle == .off && SwitchStyle.load(defaults) == .off, "The engine hears each change once")
+    feedback.current?.undo?()
+    checkPages(told.last == .slide && model.switchStyle == .slide, "Undo brings the last choice back")
     checkPages(asked == 0, "Choosing Slide asks for nothing")
     checkPages(PanelState.leavesPanel(.allowSliding), "Like the button for window pictures")
     defaults.set("something newer", forKey: SwitchStyle.key)

@@ -23,6 +23,7 @@ public enum WorkspaceMenuSwitchStyle: String, CaseIterable, Sendable {
 /// - `tell` brings the answers. It is never called from inside `carryOut`.
 /// - Call `dragBegan` when the user takes hold of a window.
 /// - Leave out the windows in `overlayWindows` wherever windows are listed.
+/// - Tests bring their own `host` and `blur`: the live ones put windows on screen.
 @MainActor
 final class SwitchMotion {
     static var style: WorkspaceMenuSwitchStyle? { didSet { current?.apply() } }
