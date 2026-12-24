@@ -553,6 +553,7 @@ do {
             testCommandNames()
             testMainWindow()
             await testSnapAndFixes()
+            await testMoveBetweenSlots()
             await testWindowPlaces()
             print("PASS: window modes, layout math, custom layouts, shortcuts, hotkeys, Stage Manager, edge cases, undo, pinning, drag-snap and the UI 2.0 surfaces")
             exit(0)

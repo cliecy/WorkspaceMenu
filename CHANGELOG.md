@@ -6,7 +6,7 @@
 
 ### Unreleased
 
-- **Move keys carry floating windows to the next display.** If your move shortcut allows crossing displays (`move --boundaries all-monitors-outer-frame left`, and the other directions), it now works on floating windows too: every window where Keep layout is off, and windows you floated yourself. The window goes to the display on that side, onto the workspace shown there, and stays focused. It keeps its relative place and its size, shrinks only when it doesn't fit, and gets its old size and place back when you return it. In a workspace with Keep layout off, a shortcut with this option used to move the window between the layout's slots; `move left` without the option still does. The starter shortcuts don't have the option.
+- **Move keys carry windows to the next display with Keep layout off too.** If your move shortcut allows crossing displays (`move --boundaries all-monitors-outer-frame left`, and the other directions), it now works like it does for tiled windows: the window moves between the layout's slots on its display, and from the last slot that way it goes on to the display on that side, onto the workspace shown there, and stays focused. It keeps its relative place and its size, and shrinks only when it doesn't fit. The opposite key takes it straight back to where it was, at its old size, unless you moved it in between. A window you floated in a workspace that keeps its layout goes to the next display directly. `move left` without the option stays on its display, and the starter shortcuts don't have the option.
 - **The shortcuts panel stays out of the way of other apps' shortcuts.** If another app uses a shortcut with `⌥`, such as `⌥V` for dictation, the panel you see while holding `⌥` no longer appears because of it or stays on the screen after you let go. Holding `⌥` alone works as before. WorkspaceMenu only notices that a key was pressed, never which one, and needs no new permission.
 
 ### v2.0.3
@@ -151,7 +151,7 @@ Coming from 1.3.8? 2.0 changes how windows are kept in order: read [what's new i
 
 ### 未发布
 
-- **移动键能把浮动窗口带到旁边的屏幕。** 如果你的移动快捷键允许跨屏（`move --boundaries all-monitors-outer-frame left` 以及其他方向），现在对浮动窗口也有效：保持布局关着时的所有窗口，以及你自己浮动的窗口。窗口会去那一侧的屏幕，进入那里正在显示的工作区，焦点跟着它走。相对位置和大小不变，放不下时才缩小，移回来时恢复原来的大小和位置。在保持布局关着的工作区里，带这个选项的快捷键以前是在布局槽位之间移动窗口；不带选项的 `move left` 仍然如此。初始快捷键不带这个选项。
+- **保持布局关着时，移动键也能把窗口带到旁边的屏幕。** 如果你的移动快捷键允许跨屏（`move --boundaries all-monitors-outer-frame left` 以及其他方向），现在和平铺窗口一样：窗口先在自己屏幕的布局槽位之间移动，到了那个方向的最后一个槽位，再按就去那一侧的屏幕，进入那里正在显示的工作区，焦点跟着它走。相对位置和大小不变，放不下时才缩小。按相反方向的键，窗口直接回到原来的位置和大小；中间移动过它就按普通规则走。在保持布局的工作区里由你浮动的窗口，直接去旁边的屏幕。不带选项的 `move left` 仍然留在自己的屏幕上，初始快捷键不带这个选项。
 - **快捷键面板不再受其他应用快捷键的影响。** 其他应用使用带 `⌥` 的快捷键时（例如用 `⌥V` 听写），按住 `⌥` 显示的面板不会再因此弹出，松手后也不会停在屏幕上。单独按住 `⌥` 和以前一样。WorkspaceMenu 只知道有键按下，不看是哪个键，也不需要新的权限。
 
 ### v2.0.3

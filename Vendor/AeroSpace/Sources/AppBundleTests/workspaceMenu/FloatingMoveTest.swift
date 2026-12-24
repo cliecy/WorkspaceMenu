@@ -7,6 +7,8 @@ import Testing
 private final class FrameWindow: Window {
     var rect: Rect?
     var writes = 0
+    /// The app doesn't get smaller than this.
+    var minimum = CGSize.zero
 
     @MainActor init(id: OpaqueWindowId, parent: NonLeafTreeNodeObject, rect: Rect) {
         self.rect = rect
@@ -20,7 +22,7 @@ private final class FrameWindow: Window {
     override func setAxFrame(_ topLeft: Point?, _ size: CGSize?) {
         writes += 1
         rect = Rect(topLeftX: topLeft?.x ?? rect!.topLeftX, topLeftY: topLeft?.y ?? rect!.topLeftY,
-                    width: size?.width ?? rect!.width, height: size?.height ?? rect!.height)
+                    width: max(size?.width ?? rect!.width, minimum.width), height: max(size?.height ?? rect!.height, minimum.height))
     }
 }
 
@@ -176,9 +178,174 @@ struct FloatingMoveTest {
         try await cross("right")
         assertEquals(window.nodeWorkspace?.name, "7")
         assertEquals(window.rect!.width, 1080) // Too wide for the portrait display
+        // Back the way it came, although the main display shares more of the portrait one's edge
         try await cross("left")
+        assertEquals(window.nodeWorkspace?.name, "4")
+        assertEquals(window.rect!.size, CGSize(width: 1500, height: 900))
+        try await cross("down")
         assertEquals(window.nodeWorkspace?.name, "1")
         assertTrue(same(window.rect, start)) // Its size and place are back
+    }
+
+    @Test func goingOnKeepsTheFirstSize() async throws {
+        let window = floating(1, on: "7", frame(1950, 0, 1000, 950))
+        try await cross("left")
+        try await cross("up")
+        assertEquals(window.nodeWorkspace?.name, "4")
+        assertEquals(window.rect!.size, CGSize(width: 1000, height: 950))
+        try await cross("down")
+        try await cross("right")
+        assertTrue(same(window.rect, frame(1950, 0, 1000, 950)))
+    }
+
+    @Test func anAppThatStaysLargerThanTheDisplayStillGoesStraightBack() async throws {
+        let start = frame(100, 125, 1500, 900)
+        let window = floating(1, start)
+        window.minimum = CGSize(width: 1300, height: 200)
+        try await cross("right")
+        assertEquals(window.rect!.width, 1300)
+        try await cross("left")
+        assertEquals(window.nodeWorkspace?.name, "1")
+        assertTrue(same(window.rect, start))
+    }
+
+    @Test func theWayBackEndsWhenItsDisplayIsGone() async throws {
+        let window = floating()
+        try await cross("up")
+        try await cross("right")
+        assertEquals(window.nodeWorkspace?.name, "7")
+        unsafe testMonitorInfos = [
+            Display(monitorAppKitNsScreenScreensId: 1, name: "Main", rect: main),
+            Display(monitorAppKitNsScreenScreensId: 3, name: "Portrait", rect: portrait),
+        ]
+        rearrangeMonitorsForTests()
+        try await cross("left")
+        assertTrue(window.nodeWorkspace?.workspaceMonitorInfo.rect.topLeftCorner == main.topLeftCorner)
+        assertTrue(inside(window.rect, frame(0, 25, 1920, 1055)))
+    }
+
+    // MARK: Keep layout off: between slots first
+
+    /// Stands in for the host with two halves on every display, side by side or stacked on the portrait one.
+    private final class Halves {
+        var asked: [String] = []
+
+        @MainActor func move(_ direction: String, _ workspace: String) -> Bool {
+            asked.append("\(direction) \(workspace)")
+            let space = Workspace.get(byName: workspace), area = space.workspaceMonitorInfo.visibleRect
+            guard let window = space.floatingWindows.first(where: { $0 == globalFocus.windowOrNil }) as? FrameWindow else { return false }
+            let stacked = area.height > area.width
+            let half: Rect
+            switch direction {
+                case "left" where !stacked: half = frame(area.minX, area.minY, area.width / 2, area.height)
+                case "right" where !stacked: half = frame(area.minX + area.width / 2, area.minY, area.width / 2, area.height)
+                case "up" where stacked: half = frame(area.minX, area.minY, area.width, area.height / 2)
+                case "down" where stacked: half = frame(area.minX, area.minY + area.height / 2, area.width, area.height / 2)
+                default: return false
+            }
+            if same(window.rect, half) { return false }
+            window.setAxFrame(half.topLeftCorner, half.size)
+            return true
+        }
+    }
+
+    private func keepLayoutOff() -> Halves {
+        let halves = Halves()
+        workspaceMenuMoveSlotHandler = { halves.move($0, $1) }
+        workspaceMenuSetWindowModes(default: .onDemand, workspaces: [:], tiling: [:])
+        return halves
+    }
+
+    @Test func movesBetweenSlotsAndCrossesAtTheEdge() async throws {
+        let halves = keepLayoutOff()
+        let left = frame(0, 25, 960, 1055), right = frame(960, 25, 960, 1055)
+        let window = floating(1, left)
+        try await cross("right")
+        assertEquals(window.nodeWorkspace?.name, "1")
+        assertTrue(same(window.rect, right))
+        try await cross("right") // One press at the edge
+        assertEquals(window.nodeWorkspace?.name, "7")
+        assertTrue(globalFocus.windowOrNil === window)
+        assertEquals(halves.asked, ["right 1", "right 1"])
+        // Straight back to the slot it left, without a stop on the portrait display
+        try await cross("left")
+        assertEquals(window.nodeWorkspace?.name, "1")
+        assertTrue(same(window.rect, right))
+        assertEquals(halves.asked.count, 2)
+        // and from there the slots count again
+        try await cross("left")
+        assertTrue(same(window.rect, left))
+        assertEquals(window.nodeWorkspace?.name, "1")
+        // Nothing to the left of the main display
+        let writes = window.writes
+        assertEquals(try await run("move --boundaries all-monitors-outer-frame left"), 0)
+        assertEquals(window.writes, writes)
+    }
+
+    @Test func aMoveOnTheOtherDisplayEndsTheWayBack() async throws {
+        let halves = keepLayoutOff()
+        let window = floating(1, frame(960, 25, 960, 1055))
+        try await cross("right")
+        try await cross("down") // The lower half of the portrait display
+        assertEquals(window.nodeWorkspace?.name, "7")
+        assertTrue(same(window.rect, frame(1920, 605.5, 1080, 947.5)))
+        try await cross("up")
+        assertEquals(window.nodeWorkspace?.name, "7")
+        try await cross("left") // No slot to the left there: the normal rule crosses, with the size it has now
+        assertEquals(window.nodeWorkspace?.name, "1")
+        assertEquals(window.rect!.width, 1080)
+        assertEquals(halves.asked, ["right 1", "down 7", "up 7", "left 7"])
+    }
+
+    @Test func onTheOwnersThreeDisplays() async throws {
+        _ = keepLayoutOff()
+        let window = floating(1, frame(960, 25, 960, 1055))
+        for (direction, workspace) in [
+            ("up", "4"), ("right", "4"), ("right", "7"), // Its right half first, then across
+            ("left", "4"), ("left", "4"), // Straight back, then the left half
+            ("down", "1"), ("left", "1"), // The landing place, then the left half
+            ("right", "1"), ("right", "7"), ("down", "7"), ("down", "7"), // Nothing below
+        ] {
+            try await cross(direction)
+            assertEquals(window.nodeWorkspace?.name, workspace)
+        }
+    }
+
+    @Test func aWindowWithoutSlotsCrossesDirectly() async throws {
+        let halves = keepLayoutOff()
+        // Only the workspace of the window counts; this one keeps its layout and the window was floated in it.
+        workspaceMenuSetWindowModes(default: .onDemand, workspaces: ["1": .automatic], tiling: [:])
+        let window = floating()
+        recordExplicitFloating(window.windowId)
+        try await cross("right")
+        assertEquals(window.nodeWorkspace?.name, "7")
+        assertEquals(halves.asked, [])
+    }
+
+    @Test func theHostIsNotAskedForAWindowWithoutFocus() async throws {
+        let halves = keepLayoutOff()
+        let window = floating(1, frame(0, 25, 960, 1055))
+        _ = floating(2)
+        try await run("move --window-id 1 --boundaries all-monitors-outer-frame right")
+        assertEquals(window.nodeWorkspace?.name, "7")
+        assertEquals(halves.asked, [])
+    }
+
+    @Test func atTheOuterEdgeNothingHappensQuietly() async throws {
+        let halves = keepLayoutOff()
+        workspaceMenuActionHandler = { _, _, _ in
+            Issue.record("Only a move without the option goes here")
+            return (true, "")
+        }
+        let window = floating(1, frame(0, 25, 960, 1055))
+        for direction in ["left", "down"] {
+            let result = try await parseCommand("move --boundaries all-monitors-outer-frame \(direction)").cmdOrDie.run(.defaultEnv, .emptyStdin)
+            assertEquals(result.exitCode.rawValue, 0)
+            assertEquals(result.stdout, [])
+            assertEquals(result.stderr, [])
+        }
+        assertEquals(window.writes, 0)
+        assertEquals(halves.asked.count, 2)
     }
 
     @Test func aWindowResizedThereKeepsItsNewSize() async throws {
@@ -208,7 +375,7 @@ struct FloatingMoveTest {
         assertEquals(window.nodeWorkspace?.name, "1")
         assertEquals(window.writes, 0)
 
-        // Keep layout off: the host moves it between slots, only without the option
+        // Keep layout off: `arrange` moves it between slots, as before; the option uses its own question to the host
         var calls: [String] = []
         workspaceMenuActionHandler = { command, action, _ in
             calls.append("\(command) \(action)")

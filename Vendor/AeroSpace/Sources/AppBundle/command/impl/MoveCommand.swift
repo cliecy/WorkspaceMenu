@@ -47,7 +47,7 @@ struct MoveCommand: Command {
                     return moveOut(tilingWindow: currentWindow, direction: direction, io, args, env)
                 }
             case .floatingWindowsContainer: // floating window
-                // WorkspaceMenu: with the option for crossing displays, it goes to the next display (FloatingMoves.swift).
+                // WorkspaceMenu: with the option for crossing displays, it can go to the next display (FloatingMoves.swift).
                 if let result = await moveFloatingWindowAcrossDisplays(currentWindow, args, io) { return result }
                 if let workspace = currentWindow.nodeWorkspace, workspace.windowMode == .onDemand,
                    let handler = workspaceMenuActionHandler
