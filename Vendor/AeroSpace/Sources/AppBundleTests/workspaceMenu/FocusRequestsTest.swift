@@ -211,7 +211,7 @@ struct FocusRequestsTest {
         _ = go(nine, 40); _ = comes(9, 41); _ = report(nine, 42)
         requests.pressed(isCommand: true); _ = comes(2, 100); #expect(follows(report(two, 101)) == 2)
         requests.pressed(isCommand: true); _ = comes(9, 200); #expect(follows(report(nine, 201)) == 9)
-        #expect(report(nine, 202) == [] && requests.newest?.target == nine)
+        #expect(sends(comes(2, 500)) == [9] && report(two, 501, here: true) == [] && requests.newest?.target == nine)
     }
 
     /// The hand was on its way to a window that is hidden now. That says nothing about the app chosen before.
