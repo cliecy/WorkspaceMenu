@@ -68,6 +68,10 @@ let package = Package(
             name: "DefiMacOSTests", dependencies: ["DefiConfig", "DefiCore", "DefiMacOS", "DefiModel"],
             path: defi + "Tests/DefiMacOSTests"
         ),
+        // Our own door to Defi's motion.
+        .testTarget(
+            name: "MotionHostTests", dependencies: ["DefiMacOS", "DefiModel"], path: defi + "Tests/WorkspaceMenu"
+        ),
 
         // Our strip logic on top of Defi's column maths (3.1). Not part of the app yet.
         .target(name: "Strip", dependencies: ["DefiCore", "DefiModel"], path: "Sources/Strip", swiftSettings: options),
