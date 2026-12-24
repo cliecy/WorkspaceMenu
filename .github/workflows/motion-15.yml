@@ -26,7 +26,9 @@ jobs:
         run: |
           DEVELOPER_DIR="$(printf '%s\n' /Applications/Xcode_26.*.app | sort -V | tail -n1)/Contents/Developer"
           toolchain="$(swiftly use --print-location)"
+          export DEVELOPER_DIR
           echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          echo "SDKROOT=$(xcrun --sdk macosx --show-sdk-path)" >> "$GITHUB_ENV"
           echo "SWIFT=$toolchain/usr/bin/swift" >> "$GITHUB_ENV"
           sw_vers; "$toolchain/usr/bin/swift" --version
       - name: Which isolation checks hold here
@@ -56,7 +58,15 @@ jobs:
           S
           "$SWIFT" --version >/dev/null
           "$(dirname "$SWIFT")/swiftc" -swift-version 6 -target arm64-apple-macosx15.4 probe.swift -o probe || exit 0
-          for way in none queue precondition assume; do ./probe $way || echo "$way ENDS with $?"; done
+          for sdk in own 14.0 15.0; do
+            cp probe p
+            if [ $sdk != own ]; then vtool -set-build-version macos 14.0 $sdk -replace -output p probe; codesign -f -s - p; fi
+            otool -l p | grep -A4 LC_BUILD_VERSION | grep sdk
+            for way in none queue precondition assume; do ./p $way || echo "sdk $sdk: $way ENDS with $?"; done
+          done
+          for f in "$(dirname "$SWIFT")/../libexec/swift/pm/swiftpm-testing-helper" "$(dirname "$SWIFT")/swift-package"; do
+            echo "$f"; otool -l "$f" | grep -A4 LC_BUILD_VERSION | grep -E "minos|sdk"
+          done
       - name: What a protected window gives
         run: |
           cd /tmp/probe
@@ -100,6 +110,7 @@ jobs:
           "$(dirname "$SWIFT")/swiftc" -swift-version 5 -target arm64-apple-macosx15.4 share.swift -o share && perl -e 'alarm 60; exec @ARGV' ./share || true
       - name: Motion suites
         run: |
+          unset SDKROOT
           code=0
           for suite in MotionHostTests DefiMacOSTests; do
             "$SWIFT" test --scratch-path build/swiftpm-test --filter "^$suite\." > "/tmp/$suite.log" 2>&1 || code=1

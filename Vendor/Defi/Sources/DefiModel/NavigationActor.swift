@@ -17,7 +17,9 @@ public actor NavigationActor {
   public nonisolated static func assumeIsolated<T>(
     _ operation: @NavigationActor () throws -> T
   ) rethrows -> T {
-    shared.preconditionIsolated()
+    // WorkspaceMenu: not `preconditionIsolated`, which on macOS 15 can stop the app here, outside of any task,
+    // although this is the right queue.
+    dispatchPrecondition(condition: .onQueue(shared.queue))
     return try withoutActuallyEscaping(operation) { isolatedOperation in
       try unsafeBitCast(isolatedOperation, to: (() throws -> T).self)()
     }
