@@ -6,6 +6,8 @@
 
 ### Unreleased
 
+- **A mouse button can go back to the workspace you were just on.** Choose **Last used workspace** for the Back, Forward or Middle button under **Settings → Shortcuts → Mouse buttons**. From workspace 2 to 5, the button returns to 2, and the next click to 5. It works across displays, like `⌥Tab` in the starter shortcuts. Your buttons stay as they are until you choose it. The other two choices are now called **Previous workspace (by number)** and **Next workspace (by number)**, and `workspace-back-and-forth` has the new name in the shortcut lists too.
+
 ### v2.0.3
 
 Coming from 1.3.8? 2.0 changes how windows are kept in order: read [what's new in 2.0.0 and what upgrading changes](https://github.com/cliecy/WorkspaceMenu/releases/tag/v2.0.0). All of it applies to 2.0.3.
@@ -147,6 +149,8 @@ Coming from 1.3.8? 2.0 changes how windows are kept in order: read [what's new i
 ## 简体中文
 
 ### 未发布
+
+- **鼠标按键可以回到刚才的工作区。** 在**设置 → 快捷键 → 鼠标按键**里，给侧后键、侧前键或中键选**回到刚才的工作区**。从工作区 2 切到 5 后，按一下回到 2，再按一下又到 5。它不限屏幕，和初始快捷键 `⌥Tab` 一样。你不选它，按键就保持原样。另外两个选项改叫**上一个工作区（按编号）**和**下一个工作区（按编号）**，快捷键列表里的 `workspace-back-and-forth` 也用这个新名字。
 
 ### v2.0.3
 

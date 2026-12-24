@@ -610,7 +610,7 @@ struct GuidePage: View, SettingsPageInfo {
                 example("ws-move", tr("Move window", "移动窗口"), workspaceKeys.move),
                 CheatsheetItem(
                     id: "ws-back",
-                    label: tr("Back to previous workspace", "返回上一个工作区"),
+                    label: L.lastWorkspace,
                     keys: backAndForth
                 ),
                 CheatsheetItem(

@@ -246,8 +246,8 @@ struct ShortcutsPage: View, SettingsPageInfo {
                         mouseButtonRow(button)
                     }
                 }
-                Text(tr("Previous and Next switch workspaces on the display under the pointer. With fewer than two occupied numbered workspaces there, the click goes to your app.",
-                        "上一个/下一个工作区作用于指针所在屏幕；该屏幕上有窗口的数字工作区不足两个时，点击仍交给应用处理。"))
+                Text(tr("Previous and Next switch workspaces on the display under the pointer. With fewer than two occupied numbered workspaces there, the click goes to your app. Last used workspace goes back on whichever display that workspace is; with none yet, the click goes to your app too.",
+                        "上一个/下一个工作区作用于指针所在屏幕；该屏幕上有窗口的数字工作区不足两个时，点击仍交给应用处理。「回到刚才的工作区」不限屏幕；还没有可以回去的工作区时，点击也交给应用。"))
                     .dsCaption().fixedSize(horizontal: false, vertical: true)
                 Text(tr("Built-in — works with any 5-button mouse with no third-party tools or helper scripts.",
                         "内置支持 — 任意带侧键鼠标即插即用，无需安装第三方软件或外部脚本。"))
@@ -273,7 +273,7 @@ struct ShortcutsPage: View, SettingsPageInfo {
             Spacer(minLength: DS.Space.m)
             Menu {
                 ForEach(choices, id: \.self) { action in
-                    if action == .shortcut("panel") || (action == choices.dropFirst(5).first) { Divider() }
+                    if action == .shortcut("panel") || (action == choices.dropFirst(MouseButtonAction.choices(integrated: false).count).first) { Divider() }
                     Button {
                         model.setMouseButton(button, action)
                     } label: {
@@ -632,15 +632,15 @@ enum BindingText {
         if let word = rest.first(where: directions.contains), let title = directional(verb, [word]) { return title }
         switch verb {
         case "workspace":
-            if rest.contains("next") { return tr("Next workspace", "下一个工作区") }
-            if rest.contains("prev") { return tr("Previous workspace", "上一个工作区") }
+            if rest.contains("next") { return L.nextWorkspace }
+            if rest.contains("prev") { return L.previousWorkspace }
             if let argument { return L.goToWorkspace(argument) }
         case "move-node-to-workspace":
             if rest.contains("next") { return tr("Move window to the next workspace", "把窗口移到下一个工作区") }
             if rest.contains("prev") { return tr("Move window to the previous workspace", "把窗口移到上一个工作区") }
             if let argument { return tr("Move window to workspace \(argument)", "把窗口移到工作区 \(argument)") }
         case "workspace-back-and-forth":
-            return tr("Back to the last workspace", "返回上一个工作区")
+            return L.lastWorkspace
         case "resize":
             return tr("Resize window", "调整窗口大小")
         case "balance-sizes":
