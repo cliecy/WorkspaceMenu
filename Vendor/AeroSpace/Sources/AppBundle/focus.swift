@@ -61,8 +61,12 @@ struct FrozenFocus: AeroAny, Equatable, Sendable {
 /// WorkspaceMenu: an older command that a newer one has overruled sees the focus as it was for it (FocusOwner.swift).
 @MainActor var globalFocus: LiveFocus { (FocusTurn.overruled?.focus ?? _focus).live }
 @MainActor var currentFocus: FrozenFocus { _focus }
+/// WorkspaceMenu: when the focused window has left the workspace, the next one there has the focus for good. Otherwise
+/// each window that registers there would take it over.
+@MainActor func settleFocus() { FocusOwner.shared.trace?("settle \(_focus) \(_focus.live.frozen)"); _focus = _focus.live.frozen }
 
 @MainActor func setFocus(to newFocus: LiveFocus) -> Bool {
+    FocusOwner.shared.trace?("setFocus \(newFocus.frozen) from \(_focus) \(Thread.callStackSymbols.dropFirst(1).prefix(4).map { String($0.split(separator: " ").dropFirst(3).first ?? "") })") // TRACE
     guard FocusTurn.decide(newFocus.frozen) else { return true } // WorkspaceMenu: a newer command has decided
     if _focus == newFocus.frozen { return true }
     let oldFocus = globalFocus
@@ -72,6 +76,7 @@ struct FrozenFocus: AeroAny, Equatable, Sendable {
     }
 
     _focus = newFocus.frozen
+    if FocusCallback.isRunning { toldFocus = _focus } // WorkspaceMenu
     let status = newFocus.workspace.workspaceMonitorInfo.setVisibleWorkspace(newFocus.workspace)
 
     newFocus.windowOrNil?.markAsMostRecentChild()
@@ -125,6 +130,10 @@ extension Workspace {
 @MainActor var prevFocus: LiveFocus? { _prevFocus?.live.takeIf { $0 != globalFocus } }
 
 @MainActor private var onFocusChangedRecursionGuard = false
+/// WorkspaceMenu: what the callbacks and events have told last. A callback can wait for a slow app, and what other
+/// commands change in the meantime is told after it. What it changes itself isn't.
+@MainActor private var toldFocus: FrozenFocus = _focus
+private enum FocusCallback { @TaskLocal static var isRunning = false }
 
 /// WorkspaceMenu identifies its own clicks. A shortcut or explicit command still owns its pointer policy.
 @MainActor public var workspaceMenuHandlingClick: (@MainActor () -> Bool)?
@@ -143,36 +152,39 @@ extension Workspace {
     if refreshSessionEvent?.isStartup == true {
         return
     }
-    let focus = globalFocus
+    let focus = currentFocus.live
     let frozenFocus = focus.frozen
-    var hasFocusChanged = false
-    var hasFocusedMonitorChanged = false
     if frozenFocus != _lastKnownFocus {
         _prevFocus = _lastKnownFocus
-        hasFocusChanged = true
     }
-    let previousName = _lastKnownFocus.workspaceName
     if focus.windowOrNil?.inNativeSpace != true, frozenFocus.workspaceName != lastDesktop {
         _prevFocusedWorkspaceName = lastDesktop
         lastDesktop = frozenFocus.workspaceName
     }
-    let hasFocusedWorkspaceChanged = frozenFocus.workspaceName != previousName
-    if frozenFocus.monitorId_oneBased != _lastKnownFocus.monitorId_oneBased {
-        hasFocusedMonitorChanged = true
-    }
     _lastKnownFocus = frozenFocus
 
+    if FocusCallback.isRunning { toldFocus = frozenFocus }
     if onFocusChangedRecursionGuard { return }
     onFocusChangedRecursionGuard = true
     defer { onFocusChangedRecursionGuard = false }
-    let env = hasFocusChanged || hasFocusedMonitorChanged ? automaticFocusEnv(refreshSessionEvent) : .defaultEnv
-    if hasFocusChanged {
-        _ = await onFocusChanged(env, CmdIoImpl.emptyStdinIgnoringOut, focus)
+    while toldFocus != currentFocus.live.frozen {
+        let previous = toldFocus
+        let focus = currentFocus.live
+        toldFocus = focus.frozen
+        await FocusCallback.$isRunning.withValue(true) {
+            await FocusTurn.followUp { await tellFocusChanged(from: previous, to: focus) }
+        }
     }
-    if hasFocusedWorkspaceChanged {
-        onWorkspaceChanged(previousName, frozenFocus.workspaceName, focus)
+}
+
+@MainActor private func tellFocusChanged(from previous: FrozenFocus, to focus: LiveFocus) async {
+    let frozenFocus = focus.frozen
+    let env = automaticFocusEnv(refreshSessionEvent)
+    _ = await onFocusChanged(env, CmdIoImpl.emptyStdinIgnoringOut, focus)
+    if frozenFocus.workspaceName != previous.workspaceName {
+        onWorkspaceChanged(previous.workspaceName, frozenFocus.workspaceName, focus)
     }
-    if hasFocusedMonitorChanged {
+    if frozenFocus.monitorId_oneBased != previous.monitorId_oneBased {
         _ = await onFocusedMonitorChanged(env, CmdIoImpl.emptyStdinIgnoringOut, focus)
     }
 }

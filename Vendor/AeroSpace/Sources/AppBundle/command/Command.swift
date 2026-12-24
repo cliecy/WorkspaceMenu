@@ -26,6 +26,8 @@ extension Command {
     var info: CmdStaticInfo { T.info }
     /// WorkspaceMenu: it goes to a workspace, whatever window has the focus.
     var picksWorkspace: Bool { self is WorkspaceCommand || self is WorkspaceBackAndForthCommand }
+    /// WorkspaceMenu: it says where the focus goes.
+    var picksFocus: Bool { self is FocusCommand || self is FocusMonitorCommand || self is FocusBackAndForthCommand }
 }
 
 extension Command {
@@ -39,4 +41,7 @@ extension Command {
 extension Shell where T == any Command {
     /// WorkspaceMenu: what follows the first command works with the workspace that one picked.
     var picksWorkspace: Bool { flatten().first?.picksWorkspace == true }
+    var picksFocus: Bool { flatten().contains { $0.picksFocus } }
+    /// WorkspaceMenu: a shortcut that starts something else. What comes to the front next can be that.
+    var startsOthers: Bool { flatten().contains { $0 is ExecAndForgetCommand } }
 }

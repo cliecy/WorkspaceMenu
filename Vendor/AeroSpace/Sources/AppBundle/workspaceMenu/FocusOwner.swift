@@ -9,6 +9,8 @@ final class FocusOwner {
 
     /// How long a command that picks a workspace waits to hear what is in front. It doesn't need to know.
     static let frontLimit: Duration = .milliseconds(20)
+    /// How long an app has to say whether its window is still there. One that hangs keeps its windows.
+    private static let endLimit: Duration = .milliseconds(100)
 
     private(set) var requests = FocusRequests()
     fileprivate var lastTurn: FocusTurn?
@@ -63,53 +65,104 @@ final class FocusOwner {
         if let newest = requests.newest { perform(requests.send(newest.number, now: now)) }
     }
 
+    /// At the end of a refresh, which may have changed the tree: a window closed or opened, or a click didn't take. The
+    /// newest request is always for the window that the model has.
+    func askIfUnasked() {
+        settleFocus()
+        let focus = currentFocus.live.windowOrNil
+        if !requests.isAskedFor(focus?.windowId) { ask(focus) }
+    }
+
     // MARK: Hearing from macOS
 
     func nextRead() -> Int { requests.nextNumber() }
 
-    /// The data should flow (from nativeFocused to focused) and (from nativeFocused to lastKnown).
-    func reported(_ window: Window?, read: Int) {
-        if window?.parent is MacosPopupWindowsContainer { return }
-        perform(requests.reported(window.map(target), read: read, now: now))
-        if requests.lastRead == read { (window?.app as? MacApp)?.lastFocusedNativeWindowOpaqueId = window?.windowId }
+    /// The data should flow (from nativeFocused to focused).
+    func reported(_ window: Window?, read: Int) async {
+        if let last = requests.leaves(report(window), read: read, now: now), await hasEnded(last) {
+            _ = requests.ended(last, now: now)
+        }
+        // The user was in this window when the key was pressed, and the answer came too late for the command
+        if let window, let workspace = window.nodeWorkspace, workspace != currentFocus.live.workspace, requests.isFromBefore(target(window), read: read) {
+            window.markAsMostRecentChild()
+        }
+        trace?("report \(report(window)) \(read)") // TRACE
+        perform(requests.reported(report(window), read: read, now: now))
+    }
+
+    private func report(_ window: Window?) -> FocusRequests.Report {
+        guard let window else { return .nothing }
+        if window.parent is MacosPopupWindowsContainer { return .popup(pid: window.app.pid) }
+        // A minimized window or one of a hidden app has no workspace to go to
+        guard let workspace = window.toLiveFocusOrNil()?.workspace else { return .nothing }
+        return .window(target(window), isElsewhere: workspace != currentFocus.live.workspace)
+    }
+
+    private func hasEnded(_ id: OpaqueWindowId) async -> Bool {
+        guard let window = Window.get(byId: id) else { return true }
+        let answered = Signal()
+        var hasEnded = false
+        let question = Task.startUnstructured { @MainActor in
+            hasEnded = await window.hasEnded()
+            answered.fire()
+        }
+        await answered.wait(until: now + Self.endLimit)
+        question.cancel()
+        return hasEnded
     }
 
     func cameToFront(pid: Int32) { perform(requests.cameToFront(pid: pid, now: now)) }
 
-    func clicked(_ window: Window?) { perform(requests.clicked(window.map(target), now: now)) }
+    /// The window is no longer in the tree, and the focus is where it belongs without it.
+    func closed(_ window: Window, on workspace: Workspace) {
+        let hadKeyboard = requests.isInFront(window.windowId)
+        let focus = currentFocus.live
+        guard requests.ended(window.windowId, now: now), workspace == focus.workspace else { return }
+        // Guard against "Apple Reminders popup" bug: https://github.com/nikitabobko/AeroSpace/issues/201
+        if hadKeyboard, focus.windowOrNil?.app.pid == window.app.pid {
+            requests.leaveToMacOS()
+        } else {
+            // Force focus to fix macOS annoyance with focused apps without windows.
+            //   https://github.com/nikitabobko/AeroSpace/issues/65
+            ask(focus.windowOrNil)
+        }
+    }
 
-    /// A window closed, and macOS picks the next one of its app by itself.
-    func leaveToMacOS() { requests.leaveToMacOS() }
+    // MARK: The user
+
+    /// Nil is anything that isn't a window of ours, such as the Dock.
+    func clicked(_ window: Window?) {
+        if let window, window.nodeWorkspace?.isVisible != true, requests.isMisplaced(target(window), now: now) { return }
+        perform(requests.clicked(window.map(target), now: now))
+    }
+
+    func pressed(isCommand: Bool) { requests.pressed(isCommand: isCommand) }
+
+    func usedShortcut() { requests.usedShortcut() }
 
     // MARK: Doing
 
     private var now: ContinuousClock.Instant { EngineTime.current.now() }
     private func target(_ window: Window) -> FocusRequests.Target { .init(window: window.windowId, pid: window.app.pid) }
 
-    private func perform(_ actions: [FocusRequests.Action]) {
+    var trace: ((String) -> Void)? // TRACE
+    private func perform(_ actions: [FocusRequests.Action], line: Int = #line) { // TRACE
+        trace?("L\(line) \(actions) newest \(requests.newest.map { "\($0.target?.window.rawId ?? 0) \($0.state)" } ?? "-")") // TRACE
         for action in actions {
             switch action {
                 case .withdraw: withdraw()
-                case .send(let id, let raise):
-                    guard let window = Window.get(byId: id) else { continue }
-                    if raise, let window = window as? MacWindow {
-                        window.macApp.nativeFocus(id, forceRaise: true)
-                    } else {
-                        window.nativeFocus()
-                    }
+                case .send(let id, let raise): Window.get(byId: id)?.nativeFocus(raise: raise)
                 case .check(let number, let time):
                     Task.startUnstructured { @MainActor in
                         await EngineTime.current.sleep(time)
-                        if self.requests.due(number) { self.refresh() }
+                        if let actions = self.requests.due(number, now: self.now) { self.perform(actions) } else { self.refresh() }
                     }
-                case .follow(let id):
-                    // A minimized window or one of a hidden app has no workspace to go to
-                    if id.flatMap({ Window.get(byId: $0) })?.focusWindow() != true { requests.leaveToMacOS() }
+                case .follow(let id): _ = Window.get(byId: id)?.focusWindow()
             }
         }
     }
 
-    fileprivate func decided(by turn: FocusTurn) { requests.decided(by: turn.number) }
+    fileprivate func decided(by turn: FocusTurn) { trace?("decided \(turn.number) \(turn.focus)"); requests.decided(by: turn.number) }
 }
 
 /// WorkspaceMenu: one command or other session that may change the focus, from when it started. Bodies start in the order of
@@ -121,27 +174,49 @@ final class FocusTurn {
     @TaskLocal static var current: FocusTurn?
     /// Asking what is in front, for the bench.
     @TaskLocal static var isReading = false
+    /// The number of the session or refresh that this runs in. What follows from a command isn't newer than the command.
+    @TaskLocal static var cause: Int?
 
     let number: Int
-    private let deadline: ContinuousClock.Instant
+    private let read: Int
+    private let deadline: ContinuousClock.Instant?
     private var previous: FocusTurn?
     private let begun = Signal()
     private(set) var isInBody = false
     /// It goes to a workspace, whatever is in front.
     private let picksWorkspace: Bool
-    private let isMouse: Bool
+    /// It says where the focus goes, also if the model has it there already.
+    private let picksFocus: Bool
     private var before: Window?
     fileprivate(set) var focus: FrozenFocus
 
-    init(picksWorkspace: Bool, isMouse: Bool) {
+    init(picksWorkspace: Bool, picksFocus: Bool) {
         let owner = FocusOwner.shared
         self.picksWorkspace = picksWorkspace
-        self.isMouse = isMouse
-        number = owner.nextRead()
-        deadline = EngineTime.current.now() + FocusOwner.frontLimit
+        self.picksFocus = picksFocus
+        read = owner.nextRead()
+        number = Self.cause ?? read
+        deadline = picksWorkspace ? EngineTime.current.now() + FocusOwner.frontLimit : nil
         previous = owner.lastTurn
         focus = currentFocus
         owner.lastTurn = self
+    }
+
+    private init(following cause: Int) {
+        picksWorkspace = false
+        picksFocus = false
+        read = cause
+        number = cause
+        deadline = nil
+        focus = currentFocus
+        isInBody = true
+    }
+
+    /// Callbacks and rules that run in a session or refresh, outside the command itself.
+    static func followUp<T>(_ body: @MainActor () async -> T) async -> T {
+        if current?.isInBody == true { return await body() }
+        let turn = FocusTurn(following: cause ?? FocusOwner.shared.nextRead())
+        return await $current.withValue(turn) { await body() }
     }
 
     var isOverruled: Bool { FocusOwner.shared.requests.isOverruled(number) }
@@ -167,12 +242,12 @@ final class FocusTurn {
             let answered = Signal()
             Task.startUnstructured { @MainActor in
                 defer { answered.fire() }
-                do { self.heard(try await self.focusedWindow()) } catch {} // The next refresh asks again
+                do { await self.heard(try await self.focusedWindow()) } catch {} // The next refresh asks again
             }
             await answered.wait(until: deadline)
             try checkCancellation(.cancellable)
         } else {
-            heard(try await focusedWindow())
+            await heard(try await focusedWindow())
         }
         await previous?.begun.wait(until: deadline)
         previous = nil
@@ -187,13 +262,13 @@ final class FocusTurn {
         }
     }
 
-    private func heard(_ window: Window?) {
+    private func heard(_ window: Window?) async {
         let owner = FocusOwner.shared
         // Overruled while it asked: the user pressed the key with this window in front
         if let focus = window?.toLiveFocusOrNil(), let window, isOverruled, !isInBody, owner.requests.isNews(.init(window: window.windowId, pid: window.app.pid)) {
             self.focus = focus.frozen
         }
-        owner.reported(window, read: number)
+        await owner.reported(window, read: read)
     }
 
     /// Runs the command. One that picks a workspace also decides when it finds that workspace already in front.
@@ -204,6 +279,7 @@ final class FocusTurn {
         defer {
             if picksWorkspace { FocusOwner.shared.decided(by: self) }
             isInBody = false
+            settleFocus()
         }
         return try await Self.$current.withValue(self) { try await body() }
     }
@@ -214,14 +290,14 @@ final class FocusTurn {
         let focus = globalFocus.windowOrNil
         if isOverruled {
             // It can still have moved the focused window away. A click is newer than that
-            if before != focus, owner.requests.newest?.isClick != true { owner.ask(focus) }
+            if !owner.requests.isAskedFor(currentFocus.live.windowOrNil?.windowId) { owner.ask(currentFocus.live.windowOrNil) }
             return
         }
         let leavesNativeSpace = intent.desktop != nil && before?.inNativeSpace == true
         let entersNativeSpace = intent.fullscreen != nil && intent.fullscreen == focus?.windowId
         // Also without a change in the model, macOS can be elsewhere
-        let isElsewhere = (picksWorkspace || isMouse) && !owner.requests.isInFront(focus?.windowId)
-        guard before != focus || entersNativeSpace || isElsewhere || owner.requests.isUnasked else { return }
+        let isElsewhere = (picksWorkspace || picksFocus) && !owner.requests.isInFront(focus?.windowId)
+        guard before != focus || entersNativeSpace || isElsewhere || !owner.requests.isAskedFor(focus?.windowId) else { return }
         // From a native fullscreen Space macOS switches the Space first. Nothing slides in sight there.
         owner.ask(focus, raises: focus != nil && (leavesNativeSpace || entersNativeSpace), waitsForFrame: before?.inNativeSpace != true)
     }
@@ -244,15 +320,17 @@ final class Signal {
         for waiter in woken { waiter.resume() }
     }
 
-    func wait(until deadline: ContinuousClock.Instant) async {
+    func wait(until deadline: ContinuousClock.Instant?) async {
         if isFired { return }
         lastId += 1
         let id = lastId
-        let timer = Task.startUnstructured { @MainActor in
-            await EngineTime.current.sleep(deadline)
-            self.waiters.removeValue(forKey: id)?.resume()
+        let timer = deadline.map { deadline in
+            Task.startUnstructured { @MainActor in
+                await EngineTime.current.sleep(deadline)
+                self.waiters.removeValue(forKey: id)?.resume()
+            }
         }
         await withCheckedContinuation { waiters[id] = $0 }
-        timer.cancel()
+        timer?.cancel()
     }
 }

@@ -154,13 +154,16 @@ struct FocusBenchTest {
         try await bench.finish()
     }
 
-    @Test func anAppThatNeverComesLeavesTheFocusWhereItIs() async throws {
+    /// What the user sees is what the user asked for. Going back would be one more change that nobody wants.
+    @Test func anAppThatNeverComesDoesNotChangeTheWorkspaceAgain() async throws {
         let bench = try await bench(["2", "1"])
         bench.app("w2").ignoresFocus = 10
         bench.command("workspace 2")
         try await bench.settle()
-        #expect(bench.log.count(.askFocus("w2")) == 2)
-        expectEnd("1", bench, "macOS doesn't let w2 come")
+        #expect(bench.log.count(.askFocus("w2")) == 2 && globalFocus.workspace.name == "2")
+        bench.chooseApp(of: bench.windows[0]) // The user helps it
+        try await bench.settle()
+        expectEnd("2", bench, "w2 came after all")
         try await bench.finish()
     }
 
@@ -178,7 +181,7 @@ struct FocusBenchTest {
         try await bench.until("the next window has it") { bench.mac.front === next }
         target.benchApp.answers = .after(0)
         try await bench.settle()
-        #expect(globalFocus.windowOrNil === next && !bench.log.has(.askFocus("w2")))
+        #expect(globalFocus.windowOrNil === next && bench.mac.front === next, "\(bench.log.text)")
         try await bench.finish()
     }
 

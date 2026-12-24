@@ -290,7 +290,7 @@ final class SwitchWithoutDesktopTest {
 
     private var isFocusWaiting: Bool { FocusOwner.shared.requests.newest?.state == .waiting }
     /// macOS says that this window has the focus.
-    private func report(_ window: Window) { FocusOwner.shared.reported(window, read: FocusOwner.shared.nextRead()) }
+    private func report(_ window: Window) async { await FocusOwner.shared.reported(window, read: FocusOwner.shared.nextRead()) }
 
     @Test func focusGoesOutBehindTheNewFramesAndBeforeAnythingIsHidden() async throws {
         defer { finish() }
@@ -403,7 +403,7 @@ final class SwitchWithoutDesktopTest {
         defer { finish() }
         let one = window("one", on: "1"), two = window("two", on: "2"), three = window("three", on: "3")
         try await show("3"); try await show("2"); try await show("1")
-        report(one)
+        await report(one)
         #expect(two.focusWindow())
         FocusOwner.shared.ask(two)
         FocusOwner.shared.sendNow()
@@ -411,14 +411,14 @@ final class SwitchWithoutDesktopTest {
         #expect(Workspace.get(byName: "3").focusWorkspace())
         let pass = Task { @MainActor in FocusOwner.shared.ask(three); try await layoutWorkspaces() }
         try await until("the pass waits") { CornerArrivals.shared.waiterCount == 1 }
-        report(two)
+        await report(two)
         #expect(globalFocus.workspace.name == "3")
         three.gated.isAnswering = true
         try await pass.value
-        report(three)
+        await report(three)
         #expect(globalFocus.workspace.name == "3")
-        FocusOwner.shared.clicked(two)
-        report(two) // The user goes back
+        FocusOwner.shared.pressed(isCommand: true)
+        await report(two) // The user goes back
         #expect(globalFocus.workspace.name == "2")
     }
 

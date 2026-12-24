@@ -39,19 +39,24 @@ func runHeavyCompleteRefreshSession(
             let read = FocusOwner.shared.nextRead()
             let nativeFocused = try await getNativeFocusedWindow(.cancellable)
             if let nativeFocused { try await debugWindowsIfRecording(nativeFocused, .cancellable) }
-            FocusOwner.shared.reported(nativeFocused, read: read)
+            await FocusOwner.shared.reported(nativeFocused, read: read)
+            try checkCancellation(.cancellable)
 
-            if shouldLayoutWorkspaces && optimisticallyPreLayoutWorkspaces { try await layoutWorkspaces() }
+            try await FocusTurn.$cause.withValue(read) {
+                if shouldLayoutWorkspaces && optimisticallyPreLayoutWorkspaces { try await layoutWorkspaces() }
 
-            await refreshModel_nonCancellable()
-            try await refresh()
-            gcMonitors()
+                await refreshModel_nonCancellable()
+                try await refresh()
+                gcMonitors()
 
-            updateTrayText()
-            SecureInputPanel.shared.refresh()
-            try await normalizeLayoutReason()
-            publishNativeSpaceChanges()
-            if shouldLayoutWorkspaces { try await layoutWorkspaces() }
+                updateTrayText()
+                SecureInputPanel.shared.refresh()
+                try await normalizeLayoutReason()
+                publishNativeSpaceChanges()
+                try checkCancellation(.cancellable)
+                FocusOwner.shared.askIfUnasked()
+                if shouldLayoutWorkspaces { try await layoutWorkspaces() }
+            }
         }
     }
     switch res {
@@ -66,43 +71,47 @@ func runLightSession<T>(
     _ event: RefreshSessionEvent,
     _: RunSessionGuard,
     picksWorkspace: Bool = false, // WorkspaceMenu: see FocusTurn
+    picksFocus: Bool = false,
     body: @MainActor () async throws -> T,
 ) async throws -> T {
     let state = signposter.beginInterval(#function, "event: \(event) axTaskLocalAppThreadToken: \(axTaskLocalAppThreadToken?.idForDebug)")
     defer { signposter.endInterval(#function, state) }
     activeRefreshTask?.cancel() // Give priority to runSession
+    if !event.isFocusFollowsMouse { cancelFocusFollowsMouse() } // WorkspaceMenu: it is older
     return try await $refreshSessionEvent.withValue(event) {
-        let turn = FocusTurn(picksWorkspace: picksWorkspace, isMouse: event.isFocusFollowsMouse)
+        let turn = FocusTurn(picksWorkspace: picksWorkspace, picksFocus: picksFocus || event.isFocusFollowsMouse)
         defer { turn.end() }
-        try await turn.readFront()
-        await refreshModel_nonCancellable()
-        let intent = SwitchIntent()
-        let result: T
-        do {
-            result = try await turn.run {
-                try await SwitchIntent.$current.withValue(intent) { try await body() }
-            }
+        let result = try await FocusTurn.$cause.withValue(turn.number) {
+            try await turn.readFront()
             await refreshModel_nonCancellable()
-            // WorkspaceMenu: the focus goes out in the layout pass below: behind the frames of the windows to show and
-            // before the old ones are hidden, which can wait for a slow app. Keys typed right after a switch must not go
-            // to the old window.
-            turn.ask(intent)
+            let intent = SwitchIntent()
+            do {
+                let result = try await turn.run {
+                    try await SwitchIntent.$current.withValue(intent) { try await body() }
+                }
+                await refreshModel_nonCancellable()
+                // WorkspaceMenu: the focus goes out in the layout pass below: behind the frames of the windows to show and
+                // before the old ones are hidden, which can wait for a slow app. Keys typed right after a switch must not go
+                // to the old window.
+                turn.ask(intent)
 
-            updateTrayText()
-            SecureInputPanel.shared.refresh()
-            if event.isFocusFollowsMouse {
+                updateTrayText()
+                SecureInputPanel.shared.refresh()
+                if event.isFocusFollowsMouse {
+                    FocusOwner.shared.sendNow()
+                } else {
+                    try await layoutWorkspaces(beforeFocus: {
+                        guard intent.desktop != nil || intent.fullscreen != nil else { return }
+                        let empty = intent.desktop == globalFocus.workspace.name && globalFocus.windowOrNil == nil
+                        workspaceMenuSwitchRequested?(empty ? globalFocus.workspace.workspaceMonitorInfo.monitorAppKitNsScreenScreensId : nil)
+                    })
+                }
+                return result
+            } catch {
+                turn.ask(intent)
                 FocusOwner.shared.sendNow()
-            } else {
-                try await layoutWorkspaces(beforeFocus: {
-                    guard intent.desktop != nil || intent.fullscreen != nil else { return }
-                    let empty = intent.desktop == globalFocus.workspace.name && globalFocus.windowOrNil == nil
-                    workspaceMenuSwitchRequested?(empty ? globalFocus.workspace.workspaceMonitorInfo.monitorAppKitNsScreenScreensId : nil)
-                })
+                throw error
             }
-        } catch {
-            turn.ask(intent)
-            FocusOwner.shared.sendNow()
-            throw error
         }
         if !event.isFocusFollowsMouse { scheduleCancellableCompleteRefreshSession(event) }
         return result
@@ -193,6 +202,8 @@ func layoutWorkspaces(beforeFocus: @MainActor () -> Void = {}) async throws {
     conformWorkspaceLayouts() // WorkspaceMenu: keep shaped workspaces in their layout's shape
     // to reduce flicker, first unhide visible workspaces, then hide invisible ones
     for monitor in globalUnsortedMonitorInfos {
+        // WorkspaceMenu: a display can go while the windows of the one before it are read
+        guard globalUnsortedMonitorInfos.contains(where: { $0.rect.topLeftCorner == monitor.rect.topLeftCorner }) else { continue }
         let workspace = monitor.visibleWorkspace
         for window in workspace.allLeafWindowsRecursive where !window.inNativeSpace { window.unhideFromCorner() }
         try await workspace.layoutWorkspace()

@@ -23,6 +23,7 @@ import Common
         let location = event.locationInWindow.asMyPoint.withYAxisFlipped
         focusFollowsTask?.cancel()
         guard let token: RunSessionGuard = .isServerEnabled else { return }
+        let number = FocusOwner.shared.nextRead() // WorkspaceMenu: a key pressed while this looks for the window is newer
         focusFollowsTask = Task.startUnstructured { @MainActor in
             try checkCancellation(.cancellable)
             // Ignores macOS menubar dropdown, but, unfortunately, it doesn't ignore non-native menu-like fake windows.
@@ -44,13 +45,18 @@ import Common
                 window = location.findWindowRecursively(in: workspace.rootTilingContainer, virtual: false, fullscreenCoversAll: true)
             }
             if let window {
-                try await runLightSession(.focusFollowsMouse, token) {
-                    _ = window.focusWindow()
+                try await FocusTurn.$cause.withValue(number) {
+                    try await runLightSession(.focusFollowsMouse, token) {
+                        try checkCancellation(.cancellable)
+                        if window.nodeWorkspace?.isVisible == true { _ = window.focusWindow() }
+                    }
                 }
             }
         }
     }
 }
+
+@MainActor func cancelFocusFollowsMouse() { focusFollowsTask?.cancel() } // WorkspaceMenu
 
 @concurrent
 private nonisolated func isAxWindowUnderMouse(_ location: Point) async -> Bool? {

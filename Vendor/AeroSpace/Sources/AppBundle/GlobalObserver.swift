@@ -74,16 +74,27 @@ enum GlobalObserver {
         nc.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main, using: onNotif)
         DisplayChanges.shared.observe() // WorkspaceMenu
 
-        // WorkspaceMenu: a click wins over an app that comes to the front late
-        NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { _ in
+        // WorkspaceMenu: a click wins over an app that comes to the front late, and so does Cmd-Tab
+        NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { event in
             MainActor.assumeIsolated {
+                let number = NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0)
+                if event.type == .leftMouseDown { pressedDesktop = isDesktop(number) }
                 if !TrayMenuModel.shared.isEnabled { return }
-                FocusOwner.shared.clicked(windowUnderPointer())
+                FocusOwner.shared.clicked(MacWindow.allWindows.first { $0.macApp.nativeWindowId(of: $0.windowId).map(Int.init) == number })
+            }
+        }
+        NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { event in
+            MainActor.assumeIsolated {
+                let pressed = event.modifierFlags.subtracting(modifiers).intersection([.command, .control, .option])
+                modifiers = event.modifierFlags
+                if pressed.isEmpty || !TrayMenuModel.shared.isEnabled { return }
+                FocusOwner.shared.pressed(isCommand: pressed.contains(.command))
             }
         }
 
         NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { _ in
             guard let token: RunSessionGuard = .isServerEnabled else { return }
+            let startedOnDesktop = pressedDesktop
             // todo reduce number of refreshSession in the callback
             //  resetManipulatedWithMouseIfPossible might call its own refreshSession
             //  The end of the callback calls refreshSession
@@ -96,6 +107,7 @@ enum GlobalObserver {
                     // WorkspaceMenu: a click in that monitor's menu bar (a status item, a menu) is not a desktop click
                     case isDesktopClick(mouseLocation, monitor: clickedMonitor.rect, visible: clickedMonitor.visibleRect,
                                         menuBarHeight: currentMenuBarHeight()) &&
+                        startedOnDesktop && // Not the end of a drag that began elsewhere, nor a click in a popover
                         clickedMonitor.visibleWorkspace != globalFocus.workspace:
                         _ = try await runLightSession(.globalObserverLeftMouseUp, token) {
                             clickedMonitor.visibleWorkspace.focusWorkspace()
@@ -110,9 +122,15 @@ enum GlobalObserver {
     }
 }
 
-@MainActor private func windowUnderPointer() -> Window? {
-    let number = NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0)
-    return MacWindow.allWindows.first { $0.macApp.nativeWindowId(of: $0.windowId).map(Int.init) == number }
+/// Where the left button went down last.
+@MainActor private var pressedDesktop = false
+@MainActor private var modifiers: NSEvent.ModifierFlags = []
+
+/// No window at all, or one behind all normal windows: the wallpaper and the icons on it.
+private func isDesktop(_ windowNumber: Int) -> Bool {
+    guard windowNumber > 0 else { return true }
+    let windows = CGWindowListCopyWindowInfo(.optionIncludingWindow, CGWindowID(windowNumber)) as? [[String: Any]]
+    return windows?.first?[kCGWindowLayer as String].flatMap { $0 as? Int }.map { $0 < 0 } ?? true
 }
 
 // WorkspaceMenu: NSScreen.visibleFrame doesn't always leave out the menu bar (on some secondary displays it equals

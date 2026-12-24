@@ -176,7 +176,7 @@ struct RandomSequence {
             case .comesLate(let app, let time): bench.app("app\(app)").comesToFrontAfter = time
             case .click(let number): window(number).map(bench.click)
             case .open(let app): bench.open("n\(bench.windows.count)", app: "app\(app)")
-            case .close(let number): if live.count > 3 { window(number).map(bench.close) }
+            case .close(let number): if live.count > 3 { window(number).map { bench.close($0, quits: $0.windowId.rawId % 2 == 0) } }
             case .tab(let number): if let old = window(number), old.isBound { bench.selectTab("t\(bench.windows.count)", insteadOf: old) }
             case .movesItself(let number): if let window = window(number), !window.isInCorner { window.movesItself(to: Point(x: window.frame.minX + 40, y: window.frame.minY + 20)) }
             case .pause: if TrayMenuModel.shared.isEnabled { _ = bench.pause() }
@@ -241,7 +241,9 @@ struct RandomSequence {
         }
         if !isPaused, let wish = bench.wish {
             // A window that has moved on since counts by the workspace it was on
-            let window = wish.window.flatMap { $0.nodeWorkspace?.name == wish.workspace ? $0 : nil }
+            // and another tab may show in its place
+            let shown = wish.window.flatMap { old in bench.windows.first { $0.place === old.place && !$0.isBackgroundTab } }
+            let window = shown.flatMap { $0.nodeWorkspace?.name == wish.workspace ? $0 : nil }
             if globalFocus.workspace.name != wish.workspace || window != nil && globalFocus.windowOrNil !== window {
                 let last = bench.log.events.last { $0.mark.what == "focused" }?.mark.who
                 let asked = bench.log.events.last { ["ask focus", "clicked"].contains($0.mark.what) }?.mark.who
