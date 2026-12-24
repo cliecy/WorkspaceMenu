@@ -10,8 +10,7 @@ import Strip
 // window lists and moves to other workspaces work through the tree as in every other workspace.
 //
 // Each layout pass tells the strip which windows are tiled now and which one has focus (`sync`), and rebuilds the tree
-// if it differs. A command that changes the tree of such a workspace is undone by the next pass, so commands have to
-// act on the strip.
+// if it differs. Commands that would change the tree act on the strip instead (StripCommands.swift).
 //
 // Not here yet: frames still come from the tree, which squeezes all columns into the display. No setting and no
 // command chooses this layout yet.
@@ -21,6 +20,8 @@ struct KeptStrip {
     /// Whether the workspace still is this strip, or was when its windows began to float. Otherwise another layout has
     /// tiled them since, and only the widths and stacks count, not the order.
     var isCurrent = true
+    /// Its windows float because of the workspace's mode, or did until the next layout pass.
+    var isWaiting = false
 }
 
 /// The strip of each workspace that scrolls or did. It outlives a change of layout, so that coming back gives back the
@@ -54,6 +55,12 @@ extension Workspace {
                         resuming: kept?.strip)
         }
         strip.sync(windows: ids, away: away, focused: focused, portrait: isPortrait)
+        for window in live where window.isFullscreen { // Maximized under another layout, or brought along from there
+            window.isFullscreen = false
+            if !strip.isFullWidth(window.windowId.rawId) {
+                strip.act(on: window.windowId.rawId) { $0.toggleFullWidth(portrait: isPortrait) }
+            }
+        }
         strips[name] = KeptStrip(strip: strip)
 
         guard let shape = strip.shape else { return }

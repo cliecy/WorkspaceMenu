@@ -24,6 +24,8 @@ private final class SnapFakeEngine: WindowEngine {
     func install(default mode: WindowMode, workspaces: [String: WindowMode], tiling: [String: String]) {}
     func installKeptLayouts(default layout: KeptLayout, workspaces: [String: KeptLayout]) {}
     func promoteFocusedWindow() -> Bool { false }
+    func scrolls(_ workspace: String) -> Bool { false }
+    func runStripAction(_ action: StripAction, workspace: String) -> Bool { false }
     func focusedWorkspace() -> String { "2" }
     func workspace(_ name: String) async -> EngineWorkspace? {
         let list = windows.map { w in LayoutWindow(id: w.id, frame: frames[w.id] ?? w.frame, focused: w.focused) }

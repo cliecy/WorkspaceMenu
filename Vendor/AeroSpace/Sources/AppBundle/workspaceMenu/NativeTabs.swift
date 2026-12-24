@@ -116,6 +116,9 @@ final class NativeTabs {
     /// Takes no space in the layout for now.
     func isLeftOut(_ id: OpaqueWindowId) -> Bool { background[id] != nil || held[id] != nil }
 
+    /// A window that opened since the last layout pass. The pass finds out whether it is a tab.
+    func isUnseen(_ id: OpaqueWindowId) -> Bool { observing && !known.contains(id) }
+
     func isBackgroundTab(_ id: OpaqueWindowId) -> Bool { background[id] != nil || fullscreenBackground.contains(id) }
 
     /// The tab to act on for a window id recorded earlier: the one showing now, when the recorded one is in the
@@ -139,9 +142,10 @@ final class NativeTabs {
 
     /// Start of every model refresh, before commands run: `refresh()` made every window alive again. No query.
     func beforeModelChanges() {
-        guard observing else { return }
+        guard observing else { bringStripsInLine(); return }
         applyStatuses()
         noteClosedWindows()
+        bringStripsInLine() // Closed windows are noted with the strip they were in
         snapshots = [:]
         for workspace in Workspace.all { snapshots[workspace.name] = TreeSnapshot(workspace) }
     }

@@ -266,6 +266,21 @@ extension WindowModeController {
         changed()
     }
 
+    /// Why an engine command (`join-with up`, `resize`, …) did nothing in a scrolling workspace. The reasons are the
+    /// raw values of the engine's `WorkspaceMenuStripRefusal`.
+    static func stripRefusal(_ reason: String) -> Outcome {
+        let message = switch reason {
+        case "joins-sideways": tr("Windows join to the left or right here", "这里只能向左或向右叠放窗口")
+        case "too-tall": tr("These windows don't fit on top of each other", "这些窗口叠在一起放不下")
+        case "no-direction": tr("Scrolling always runs side by side", "滚动排列总是左右排")
+        case "only-stacks-have-heights": tr("Only stacked windows can change height", "只有上下叠放的窗口能改高度")
+        case "smallest": tr("The window doesn't get smaller", "窗口不能再小了")
+        case "largest": tr("The window doesn't get larger", "窗口不能再大了")
+        default: tr("Not available", "不可用")
+        }
+        return Outcome(ok: false, message: message, symbol: "rectangle.split.3x1")
+    }
+
     /// Mode and layout actions with the unified mode on. Nil when the action works as before (arranging once in
     /// a workspace that doesn't keep its layout, floating, slots, undo).
     func performUnified(_ action: ModeAction, workspace: String) async -> Outcome? {
@@ -274,7 +289,18 @@ extension WindowModeController {
         case .keepLayout(let on): return setKeepLayout(on, for: workspace)
         case .setMode(let target): return setKeepLayout(target == .automatic, for: workspace)
         case .cycleMode, .toggleAutomaticOnDemand: return setKeepLayout(nil, for: workspace)
+        case .strip(let action):
+            guard engine?.scrolls(workspace) == true else {
+                return Outcome(ok: false, message: tr("Only in a scrolling workspace", "只能在滚动排列的工作区里用"), symbol: action.symbol)
+            }
+            // What it did shows in the workspace itself.
+            return engine?.runStripAction(action, workspace: workspace) == true
+                ? Outcome(ok: true, message: "", symbol: action.symbol)
+                : Outcome(ok: false, message: tr("No windows here", "这里没有窗口"), symbol: action.symbol)
         case .promote:
+            if engine?.scrolls(workspace) == true {
+                return Outcome(ok: false, message: tr("A scrolling workspace has no main window", "滚动排列没有主窗口"), symbol: "arrow.up.left")
+            }
             guard keep else { return Outcome(ok: false, message: tr("Turn on Keep layout first", "请先打开保持布局"), symbol: "lock") }
             return engine?.promoteFocusedWindow() == true
                 ? Outcome(ok: true, message: tr("Main window", "主窗口"), symbol: "arrow.up.left")
@@ -298,6 +324,7 @@ extension WindowModeController {
             guard let id else { return Outcome(ok: true, message: keptLayoutTitle(settings.unifiedLayout(for: workspace)), symbol: "lock") }
             return setKeptLayout(id, for: workspace)
         case .flipOrientation:
+            if engine?.scrolls(workspace) == true { return Self.stripRefusal("no-direction") }
             if keep, keptLayout(for: workspace) == .free {
                 return Outcome(ok: false, message: tr("Free tiling has no direction", "自由平铺没有方向"), symbol: "arrow.left.arrow.right")
             }

@@ -339,7 +339,8 @@ struct LayoutSpec: Codable, Equatable, Sendable {
     static let reserved: Set<String> = Set(
         builtIn.map(\.id) + tiling + ["next", "prev", "previous", "undo", "apply",
                                       "move-left", "move-right", "move-up", "move-down", followScreen, "flip",
-                                      "promote", WindowModeSettings.freeLayout, LayoutFamily.evenSplit])
+                                      "promote", WindowModeSettings.freeLayout, LayoutFamily.evenSplit]
+            + StripAction.allCases.map(\.rawValue))
 
     /// Root container layouts that automatic tiling cycles through.
     static let tiling = ["h_tiles", "v_tiles", "h_accordion", "v_accordion"]
@@ -647,6 +648,32 @@ enum LayoutMath {
 
 // MARK: - Actions
 
+/// `arrange <word>` in a scrolling workspace. The raw values are the words.
+enum StripAction: String, CaseIterable, Sendable {
+    case nextWidth = "width-next"
+    case centerColumn = "center-column"
+    case firstColumn = "first-column"
+    case lastColumn = "last-column"
+
+    var title: String {
+        switch self {
+        case .nextWidth: return tr("Next column width", "下一种列宽")
+        case .centerColumn: return tr("Center the column", "让这一列居中")
+        case .firstColumn: return tr("Go to the first column", "到第一列")
+        case .lastColumn: return tr("Go to the last column", "到最后一列")
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .nextWidth: return "arrow.left.and.right"
+        case .centerColumn: return "arrow.right.and.line.vertical.and.arrow.left"
+        case .firstColumn: return "arrow.left.to.line"
+        case .lastColumn: return "arrow.right.to.line"
+        }
+    }
+}
+
 enum ModeAction: Equatable, Sendable {
     case toggleAutomaticOnDemand, cycleMode, setMode(WindowMode)
     case nextLayout, previousLayout, toggleFloating, undoLayout
@@ -656,6 +683,8 @@ enum ModeAction: Equatable, Sendable {
     case keepLayout(Bool?)
     /// Unified window mode: the focused window takes the main slot of a kept layout.
     case promote
+    /// Scrolling workspaces: the focused column's width, the view, or the first and last column.
+    case strip(StripAction)
     /// Unified window mode: Keep layout on or off in every workspace; nil turns it off everywhere when any workspace
     /// keeps its layout, and on everywhere otherwise.
     case allKeepLayout(Bool?)
@@ -690,6 +719,7 @@ enum ModeAction: Equatable, Sendable {
         case .flipOrientation: return "flip"
         case .keepLayout(let on): return on.map { $0 ? "keep-layout-on" : "keep-layout-off" } ?? "keep-layout"
         case .promote: return "promote"
+        case .strip(let action): return action.rawValue
         // "all.cycle" is also what an unreleased build stored for ⌃⌥⇧M, so that shortcut keeps working.
         case .allKeepLayout(let on): return on.map { $0 ? "all.keep-layout-on" : "all.keep-layout-off" } ?? "all.cycle"
         case .allLayout(let id, let stacked): return "all.layout.\(id)" + (stacked.map { $0 ? ".stacked" : ".side" } ?? "")
@@ -741,6 +771,7 @@ enum ModeAction: Equatable, Sendable {
         case .keepLayout(false): return tr("Stop keeping the layout", "不再保持布局")
         case .keepLayout(nil): return tr("Keep layout on or off", "开关保持布局")
         case .promote: return tr("Make the focused window main", "把当前窗口设为主窗口")
+        case .strip(let action): return action.title
         // The panel's names after "All workspaces:", so one action has one name everywhere.
         case .allKeepLayout(true): return tr("All workspaces: Keep layout in all", "所有工作区：都保持布局")
         case .allKeepLayout(false): return tr("All workspaces: Keep none", "所有工作区：都不保持")
@@ -768,6 +799,7 @@ enum ModeAction: Equatable, Sendable {
         case .flipOrientation: return "arrow.left.arrow.right"
         case .keepLayout: return "lock"
         case .promote: return "arrow.up.left"
+        case .strip(let action): return action.symbol
         case .allKeepLayout(let on): return on == false ? "lock.open" : "lock"
         case .allLayout: return "rectangle.3.group"
         case .restorePrevious: return "arrow.uturn.backward"
@@ -799,6 +831,7 @@ enum ModeAction: Equatable, Sendable {
         case ("arrange", "move-up"): return .moveSlot(.up)
         case ("arrange", "move-down"): return .moveSlot(.down)
         case ("arrange", "flip"): return .flipOrientation
+        case ("arrange", let word) where StripAction(rawValue: word) != nil: return StripAction(rawValue: word).map(ModeAction.strip)
         case ("arrange", let id) where !id.isEmpty && !id.hasPrefix("-"): return .applyLayout(id)
         default: return nil
         }
@@ -887,6 +920,10 @@ protocol WindowEngine: AnyObject {
     func installKeptLayouts(default layout: KeptLayout, workspaces: [String: KeptLayout])
     /// Unified window mode: the focused window takes the main slot. False when it can't.
     func promoteFocusedWindow() -> Bool
+    /// Whether the workspace keeps its windows in columns on a strip.
+    func scrolls(_ workspace: String) -> Bool
+    /// Runs one on the focused column of a scrolling workspace. False when it has no windows.
+    func runStripAction(_ action: StripAction, workspace: String) -> Bool
     /// Floating windows a person floated in workspaces that keep their layout (not rules, dialogs or modes).
     func handFloatedWindows() -> Set<UInt64>
     /// The maximized window that covers other tiled windows, by workspace name.
@@ -1453,7 +1490,7 @@ final class WindowModeController {
         // Unified window mode: a workspace that doesn't keep its layout is arranged once, like Arrange by layout.
         let mode = effectiveMode(for: workspace)
         switch action {
-        case .keepLayout, .promote, .allKeepLayout, .allLayout, .restorePrevious:
+        case .keepLayout, .promote, .strip, .allKeepLayout, .allLayout, .restorePrevious:
             // Only with the unified window mode, which handled them above.
             return Outcome(ok: false, message: tr("Not available", "不可用"), symbol: "lock")
         case .setMode(let target):

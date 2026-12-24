@@ -36,6 +36,12 @@ final class EmbeddedWindowEngine: WindowEngine {
 
     func promoteFocusedWindow() -> Bool { workspaceMenuPromoteFocusedWindow() }
 
+    func scrolls(_ workspace: String) -> Bool { workspaceMenuScrolls(workspace) }
+
+    func runStripAction(_ action: StripAction, workspace: String) -> Bool {
+        WorkspaceMenuStripAction(rawValue: action.rawValue).map { workspaceMenuRunStripAction($0, workspace: workspace) } ?? false
+    }
+
     func focusedWorkspace() -> String { workspaceMenuFocusedWorkspace() }
 
     func workspace(_ name: String) async -> EngineWorkspace? {

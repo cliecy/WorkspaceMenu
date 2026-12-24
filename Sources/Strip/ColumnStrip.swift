@@ -119,6 +119,9 @@ public struct ColumnStrip: Equatable, Sendable {
     /// column has room to its left.
     public var offset: Double { workspace.scrollOffset }
 
+    /// Whether the window's column shows as wide as the screen, for whatever reason.
+    public func isFullWidth(_ window: UInt64) -> Bool { location(of: window).map { shownWidth($0.column) >= 1 - 1e-9 } ?? false }
+
     public func contains(_ window: UInt64) -> Bool { location(of: window) != nil }
 
     /// `order` with the windows that are away at their places.

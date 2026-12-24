@@ -128,7 +128,11 @@ private struct ConformedRecipe: Equatable {
 
 extension Workspace {
     @MainActor func conformToLayout() {
-        if floatsByMode { forgetConformState(name); return }
+        if floatsByMode {
+            forgetConformState(name)
+            strips[name]?.isWaiting = true
+            return
+        }
         switch tilingLayout(of: name) {
             case .free:
                 forgetConformState(name)
