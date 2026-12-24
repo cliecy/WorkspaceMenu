@@ -17,6 +17,7 @@ func testHoldShortcuts() {
     testHoldHint()
     testHoldSettings()
     testHoldController()
+    testDroppedKeys()
     testHeldBindings()
     testCollapsing()
     testSheetFit()
@@ -205,7 +206,7 @@ private func testHoldController() {
     var lastPress: TimeInterval = 0
     var buttonDown = true
     let system = HoldShortcutsController.System(
-        flags: { flags }, buttonsDown: { false }, buttonDown: { _ in buttonDown }, lastPress: { _ in lastPress },
+        flags: { flags }, hardwareFlags: { flags }, keyDown: { false }, tap: { _ in nil }, buttonsDown: { false }, buttonDown: { _ in buttonDown }, lastPress: { _ in lastPress },
         monitor: { _, _ in running += 1; return [running] }, remove: { _ in running -= 1 })
     let hold = HoldShortcutsController(model: model, system: system, panel: panel)
     checkHold(running == 0, "Nothing runs before the window manager does")
@@ -271,6 +272,225 @@ private func testHoldController() {
     hold.stop()
     hold.mouse(.middle)
     checkHold(!panel.visible, "Paused: the button does nothing")
+}
+
+/// A keyboard whose events other apps may drop: each source is told on its own what it gets to know.
+@MainActor
+private final class MockKeyboard: HoldKeyTapping {
+    let panel = MockSheet()
+    var clock: TimeInterval = 100
+    var session: NSEvent.ModifierFlags = []
+    var hardware: NSEvent.ModifierFlags = []
+    var keyDown = false
+    var lastPress: TimeInterval = 0
+    var allowsTap = true
+    var isListening = true
+    private(set) var tapped: ((HoldKeyTap.Event) -> Void)?
+    private(set) var hold: HoldShortcutsController!
+    private let model: AppModel
+
+    init(_ defaults: UserDefaults) {
+        model = holdModel(defaults)
+        model.hotkeys.set("panel", Shortcut(aerospace: "alt-p"))
+        hold = HoldShortcutsController(model: model, system: .init(
+            flags: { [unowned self] in session }, hardwareFlags: { [unowned self] in hardware },
+            keyDown: { [unowned self] in keyDown }, now: { [unowned self] in clock },
+            tap: { [unowned self] handler in
+                guard allowsTap else { return nil }
+                tapped = handler
+                isListening = true
+                return self
+            },
+            buttonsDown: { false }, buttonDown: { _ in true }, lastPress: { [unowned self] _ in lastPress },
+            monitor: { _, _ in [] }, remove: { _ in }), panel: panel)
+        hold.sync(canRun: true)
+    }
+
+    func stop() { tapped = nil }
+
+    /// ⌥ goes down and everyone sees it.
+    func optionDown(late: TimeInterval = 0) {
+        clock += 1
+        session = .option
+        hardware = .option
+        hold.flagsChanged(.option, at: clock - late)
+    }
+
+    /// ⌥ goes up and everyone sees it.
+    func optionUp() {
+        clock += 1
+        session = []
+        hardware = []
+        tapped?(.modifiers([], at: clock))
+        hold.flagsChanged([], at: clock)
+    }
+
+    func show() {
+        optionDown()
+        hold.delayPassed()
+        checkHold(panel.visible, "A plain hold shows it")
+    }
+}
+
+/// Another app's shortcut with ⌥: it drops the events, so no monitor hears of them and the system's state may be stale.
+@MainActor
+private func testDroppedKeys() {
+    let (defaults, suite) = testDefaults()
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let keys = MockKeyboard(defaults)
+    let hold = keys.hold!, panel = keys.panel
+    func idle(_ message: String, line: UInt = #line) {
+        checkHold(!panel.visible && hold.hint.phase == .idle && keys.tapped == nil, message, line: line)
+    }
+    func blocked(_ message: String, line: UInt = #line) {
+        checkHold(!panel.visible && hold.hint.phase == .blocked && keys.tapped != nil, message, line: line)
+        keys.optionUp()
+        idle(message + ", until ⌥ is up", line: line)
+    }
+
+    // A plain hold, and the next one.
+    checkHold(keys.tapped == nil, "Nothing listens while no modifier is down")
+    for _ in 0..<2 {
+        keys.show()
+        hold.check()
+        checkHold(panel.visible && keys.tapped != nil, "It stays while ⌥ is held")
+        keys.optionUp()
+        idle("Letting go hides it")
+    }
+
+    // Both keys down and up before the delay. Only the tap hears of it; the system still says ⌥ is down.
+    keys.optionDown()
+    keys.tapped?(.key(down: true, flags: .option, at: keys.clock))
+    keys.tapped?(.key(down: false, flags: .option, at: keys.clock))
+    keys.tapped?(.modifiers([], at: keys.clock))
+    hold.delayPassed()
+    idle("⌥V pressed once and released")
+    keys.show()
+    keys.optionUp()
+
+    // The same, and not even the tap heard anything: whichever state noticed the release counts.
+    typealias State = ReferenceWritableKeyPath<MockKeyboard, NSEvent.ModifierFlags>
+    let states: [(stale: State, right: State)] = [(\.session, \.hardware), (\.hardware, \.session)]
+    for (stale, right) in states {
+        keys.optionDown()
+        keys.session = []
+        keys.hardware = []
+        keys[keyPath: stale] = .option
+        hold.delayPassed()
+        idle("Released before the delay, one state is stale")
+
+        keys.show()
+        keys[keyPath: right] = []
+        hold.check()
+        idle("Released while it shows, one state is stale")
+    }
+
+    // The release while it shows reaches only the tap.
+    keys.show()
+    keys.tapped?(.modifiers([], at: keys.clock))
+    idle("A dropped release hides it")
+    hold.check()
+    idle("And a stale state doesn't bring it back")
+
+    // A dropped key while ⌥ stays down: heard by the tap, or seen down by the state only.
+    keys.optionDown()
+    keys.tapped?(.key(down: true, flags: .option, at: keys.clock))
+    hold.delayPassed()
+    blocked("A dropped key before the delay")
+    keys.show()
+    keys.tapped?(.key(down: true, flags: .option, at: keys.clock))
+    blocked("A dropped key while it shows")
+    keys.optionDown()
+    keys.tapped?(.key(down: false, flags: .option, at: keys.clock))
+    blocked("Only the key's release was heard")
+    keys.optionDown()
+    keys.keyDown = true
+    hold.delayPassed()
+    keys.keyDown = false
+    blocked("A key is down at the delay")
+    keys.show()
+    keys.keyDown = true
+    hold.check()
+    keys.keyDown = false
+    blocked("A key goes down while it shows")
+
+    // A key from before ⌥, still down or stuck in the system's state: letting it go is not a press.
+    keys.keyDown = true
+    keys.show()
+    keys.tapped?(.key(down: false, flags: .option, at: keys.clock))
+    hold.check()
+    checkHold(panel.visible, "The last letter typed doesn't count")
+    keys.tapped?(.key(down: true, flags: .option, at: keys.clock))
+    keys.keyDown = false
+    blocked("Its repeats do")
+
+    // A release nobody heard, after a key: the next key without ⌥ tells.
+    keys.optionDown()
+    keys.tapped?(.key(down: true, flags: .option, at: keys.clock))
+    keys.tapped?(.key(down: true, flags: nil, at: keys.clock))
+    checkHold(hold.hint.phase == .blocked, "A posted key says nothing about ⌥")
+    keys.tapped?(.key(down: true, flags: [], at: keys.clock))
+    idle("Typing on without ⌥")
+    keys.show()
+
+    // ⇧ is heard before the system's state knows; an older report from a monitor changes nothing.
+    let before = keys.clock
+    keys.clock += 1
+    keys.tapped?(.modifiers([.option, .shift], at: keys.clock))
+    hold.check()
+    checkHold(panel.shown.last?.held == "⌥⇧", "It follows ⇧")
+    keys.tapped?(.modifiers([], at: keys.clock))
+    hold.flagsChanged(.option, at: before)
+    idle("A late report doesn't start a new hold")
+
+    // The tap missed something, or came too late to know.
+    keys.show()
+    keys.tapped?(.lost)
+    blocked("macOS turned the tap off")
+    keys.show()
+    keys.isListening = false
+    hold.check()
+    blocked("The tap is off")
+    keys.optionDown(late: 0.5)
+    hold.delayPassed()
+    blocked("Heard of ⌥ too late to know what followed")
+
+    // ⌥ held by software, as in remote control: the hardware never reports it.
+    keys.optionDown()
+    keys.hardware = []
+    keys.optionUp()
+    keys.clock += 1
+    keys.session = .option
+    hold.flagsChanged(.option, at: keys.clock)
+    hold.delayPassed()
+    hold.check()
+    checkHold(panel.visible, "A software modifier shows it")
+    keys.optionUp()
+    idle("Until it goes up")
+
+    // Without a tap it works as before.
+    keys.allowsTap = false
+    keys.show()
+    keys.session = []
+    hold.check()
+    idle("No tap: the state still hides it")
+    keys.allowsTap = true
+
+    // The mouse button's panel: a dropped key hides it, modifiers don't matter.
+    hold.mouse(.middle)
+    keys.tapped?(.modifiers(.shift, at: keys.clock))
+    hold.check()
+    checkHold(panel.visible, "The mouse button shows it")
+    keys.tapped?(.key(down: true, flags: [], at: keys.clock))
+    idle("A dropped key hides the mouse button's panel")
+    hold.mouse(nil)
+    hold.mouse(.middle)
+    hold.mouse(nil)
+    idle("The button goes up")
+
+    keys.show()
+    hold.stop()
+    idle("Paused")
 }
 
 // MARK: What it lists

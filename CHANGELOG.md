@@ -7,6 +7,7 @@
 ### Unreleased
 
 - **Clicking the menu bar opens the panel on the workspace you are using.** A click anywhere on the strip now selects the workspace shown on the display whose menu bar you clicked, instead of the one under the pointer. Other workspaces are one click away in the panel. To go back, choose **The workspace you click** under **Settings → Menu bar → Clicking the menu bar selects**. A click still never switches workspaces.
+- **The shortcuts panel stays out of the way of other apps' shortcuts.** If another app uses a shortcut with `⌥`, such as `⌥V` for dictation, the panel you see while holding `⌥` no longer appears because of it or stays on the screen after you let go. Holding `⌥` alone works as before. WorkspaceMenu only notices that a key was pressed, never which one, and needs no new permission.
 
 ### v2.0.3
 
@@ -151,6 +152,7 @@ Coming from 1.3.8? 2.0 changes how windows are kept in order: read [what's new i
 ### 未发布
 
 - **点菜单栏，面板直接打开你正在用的工作区。** 现在点菜单栏条的任何位置，面板都会选中那块屏上正在显示的工作区，而不是指针下的那个。其他工作区在面板里再点一下就到。想改回来，在**设置 → 菜单栏 → 点菜单栏时选中**里选**点到的工作区**。点击仍然不会切换工作区。
+- **快捷键面板不再受其他应用快捷键的影响。** 其他应用使用带 `⌥` 的快捷键时（例如用 `⌥V` 听写），按住 `⌥` 显示的面板不会再因此弹出，松手后也不会停在屏幕上。单独按住 `⌥` 和以前一样。WorkspaceMenu 只知道有键按下，不看是哪个键，也不需要新的权限。
 
 ### v2.0.3
 
