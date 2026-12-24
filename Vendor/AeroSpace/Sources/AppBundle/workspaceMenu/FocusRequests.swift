@@ -270,8 +270,10 @@ struct FocusRequests {
             decidedAt = nextNumber() // What is left on the workspace has to be asked for
             return []
         }
-        let isDebt = hasCome(window) && isRecent(time)
+        let isDebt = onTheWay.contains(window) && isRecent(time)
+        // What was sent for it can still come later
         if newest?.app == window.pid || isChosen(window, isDebt: isDebt) { return follow(window, read) }
+        hasCome(window)
         if isDebt { return echo(now, isDebt: true) }
         if isUnasked { return echo(now) }
         guard let newest else { return follow(window, read) }
@@ -281,11 +283,8 @@ struct FocusRequests {
     }
 
     /// One that was sent for twice can also come twice.
-    @discardableResult
-    private mutating func hasCome(_ window: Target) -> Bool {
-        guard let index = onTheWay.firstIndex(of: window) else { return false }
-        onTheWay.remove(at: index)
-        return true
+    private mutating func hasCome(_ window: Target) {
+        if let index = onTheWay.firstIndex(of: window) { onTheWay.remove(at: index) }
     }
 
     private func isChosen(_ window: Target, isDebt: Bool) -> Bool {
