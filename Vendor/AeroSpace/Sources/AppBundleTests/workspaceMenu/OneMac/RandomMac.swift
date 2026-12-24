@@ -1,0 +1,123 @@
+import AppKit
+import Common
+@testable import AppBundle
+
+// A Mac and what happens on it, from one number.
+
+extension MacSequence {
+    init(seed: UInt64, length: Int = 24) {
+        var random = BenchRandom(seed: seed)
+        world = MacWorld.random(&random, seed: seed)
+        steps = []
+        while steps.count < length {
+            // Someone looking for a workspace: several keys, 40 ms apart
+            if random.number(0 ... 19) == 0 {
+                for _ in 0 ..< random.number(3 ... 5) { steps += [.key("workspace \(random.number(1 ... 4))"), .wait(40)] }
+            } else {
+                steps.append(.random(&random))
+            }
+        }
+        // Then a look at every workspace, a pause, or the end. Some faults only show there
+        switch random.number(0 ... 9) {
+            case ..<3: steps += [.wait(1500)] + (1 ... 4).flatMap { [.key("workspace \($0)"), .wait(1500)] }
+            case ..<4: steps += [.pause, .wait(1500)]
+            case ..<6: steps.append(.quit)
+            default: break
+        }
+    }
+}
+
+extension MacStep {
+    static func random(_ random: inout BenchRandom) -> MacStep {
+        let number = random.number(1 ... 4), app = random.number(0 ... 4), window = random.number(0 ... 11)
+        switch random.number(0 ... 199) {
+            // Our shortcuts
+            case ..<46: return .key("workspace \(number)")
+            case ..<52: return .key("workspace-back-and-forth")
+            case ..<60: return .key("move-node-to-workspace \(number)")
+            case ..<64: return .key("move-node-to-workspace --focus-follows-window \(number)")
+            case ..<70: return .key("focus --boundaries-action wrap-around-the-workspace \(random.pick(["left", "right", "up", "down"]))")
+            case ..<73: return .key("focus-monitor --wrap-around next")
+            case ..<76: return .key("move \(random.pick(["left", "right", "up", "down"]))")
+            case ..<81: return .key(random.pick(["fullscreen", "layout floating tiling", "resize smart +80", "list-workspaces --focused"]))
+            case ..<83: return .key("close")
+            // Time
+            case ..<121: return .wait(random.pick([5, 20, 40, 60, 120, 250, 600, 600, 1500, 1500]))
+            // The person's hands
+            case ..<128: return .click(window)
+            case ..<131: return .clickLate(window)
+            case ..<136: return .pick(app: app, isDock: random.number(0 ... 1) == 1)
+            case ..<139: return .drag(window, x: random.pick([-300, 60, 400]), y: random.pick([-60, 0, 120]))
+            case ..<142: return .open(app: app)
+            case ..<145: return .close(window)
+            case ..<147: return .minimise(window)
+            case ..<149: return .restore(window)
+            case ..<151: return .fullscreen
+            case ..<153: return .leaveFullscreen
+            case ..<155: return .hide(app: app)
+            case ..<158: return .unhide(app: app)
+            case ..<160: return .tab(window)
+            case ..<163: return .missionControl(random.pick([200, 600, 1500]))
+            case ..<165: return .lock(random.pick([50, 1000, 4000]))
+            // Apps
+            case ..<168: return .movesItself(window)
+            case ..<171: return .comes(app: app)
+            case ..<177: return .hangs(app: app, random.pick([150, 400, 900, 2500]))
+            case ..<180: return .fails(app: app, random.number(1 ... 3))
+            case ..<183: return .ignores(app: app)
+            case ..<187: return .flag(app: app)
+            case ..<188: return .quits(app: app)
+            // The Mac
+            case ..<190: return .unplug
+            case ..<193: return .plug
+            case ..<194: return .resolution
+            case ..<195: return .noDisplay(random.pick([50, 500]))
+            case ..<197: return .unreadable(random.pick([50, 800]))
+            case ..<198: return .pause
+            default: return .resume
+        }
+    }
+}
+
+extension MacWorld {
+    static func random(_ random: inout BenchRandom, seed: UInt64) -> MacWorld {
+        let docks: [BenchDisplay.Dock] = [.bottom, .bottom, .left, .right, .none]
+        var displays = [FakeMac.Display(1, CGRect(x: 0, y: 0, width: 1920, height: 1080), dock: random.pick(docks))]
+        if random.number(0 ... 1) == 1 { displays.append(.right) }
+        var habits = FakeMac.Habits()
+        habits.tellsDisplaysAfter = 0 ... 40.ms
+        habits.pullsAfterWaking = random.pick([0, 0, 50, 100])
+        habits.readsList = random.pick([500 ... 1.ms, 1.ms ... 3.ms, 4.ms ... 9.ms])
+        habits.thinks = 300 ... 2.ms
+        // Some apps do as they are told, some don't
+        let apps = (0 ..< 5).map { _ in App(traits: .random(&random), flag: random.number(0 ... 1) == 1) }
+        let layouts: [LayoutRecipe?] = (1 ... 4).map { _ in random.pick([nil, .followScreen, .evenSplit, .grid(stacked: nil), .centered(stacked: nil)]) }
+        // Two windows on each workspace. Apps 0 to 2 have windows on several
+        var windows = (0 ..< 8).map { Window(app: $0 % 5, workspace: $0 % 4 + 1) }
+        for _ in 0 ..< random.number(0 ... 3) { windows[random.number(0 ... 7)].isFree = true }
+        return MacWorld(seed: seed, displays: displays, habits: habits, apps: apps, windows: windows,
+                        layouts: Dictionary(uniqueKeysWithValues: layouts.enumerated().compactMap { index, recipe in recipe.map { (index + 1, $0) } }))
+    }
+}
+
+extension FakeApp.Traits {
+    static func random(_ random: inout BenchRandom) -> FakeApp.Traits {
+        var traits = FakeApp.Traits()
+        traits.cost = random.pick([.steady(100), .steady(300), .steady(300), .steady(1.ms), .steady(1.ms), .steady(4.ms), .steady(15.ms), .steady(40.ms), .steady(70.ms), .steady(100.ms), .spiky(300, 100.ms, oneIn: 20)])
+        traits.showsAfter = random.pick([0 ... 0, 0 ... 8.ms, 0 ... 8.ms, 5.ms ... 30.ms, 20.ms ... 80.ms, 100.ms ... 260.ms])
+        traits.resizesAfter = random.pick([0 ... 0, 0 ... 0, 0 ... 10.ms, 10.ms ... 65.ms])
+        traits.draws = random.pick([0, 0, 10.ms, 45.ms])
+        traits.comesAfter = random.pick([1.ms ... 5.ms, 5.ms ... 20.ms, 5.ms ... 20.ms, 30.ms ... 80.ms, 100.ms ... 250.ms])
+        traits.tellsAfter = random.pick([0 ... 3.ms, 0 ... 3.ms, 5.ms ... 40.ms, 100.ms ... 400.ms])
+        traits.lift = random.pick([0, 0, 0, 28, 51])
+        if random.number(0 ... 9) == 0 { traits.sliver = CGSize(width: 18, height: 76) }
+        if random.number(0 ... 5) == 0 { traits.smallest = random.pick([CGSize(width: 500, height: 400), CGSize(width: 820, height: 300)]) }
+        if random.number(0 ... 5) == 0 { traits.cell = CGSize(width: 8, height: 17) }
+        if random.number(0 ... 19) == 0 { traits.refusesSizes = true }
+        if random.number(0 ... 9) == 0 { traits.shift = random.pick([CGPoint(x: 0, y: 6), CGPoint(x: 0, y: 30)]) }
+        traits.flagInFront = random.pick([nil, nil, 5.ms ... 80.ms])
+        traits.flagAgainAfter = random.pick([nil, nil, nil, nil, 30.ms])
+        traits.errsOnFlag = random.number(0 ... 4) == 0
+        return traits
+    }
+}
