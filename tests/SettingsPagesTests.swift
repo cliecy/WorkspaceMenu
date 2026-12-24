@@ -98,7 +98,7 @@ private func testBindingText(english: Bool) {
     checkPages(BindingText.describe(["layout accordion horizontal vertical"]) == "Focus layout",
                "The accordion layout is called Focus")
     checkPages(BindingText.describe(["mode main"]) == "Back to normal keys", "Leaving a key mode")
-    checkPages(BindingText.describe(["workspace next"]) == "Next workspace", "Next workspace")
+    checkPages(BindingText.describe(["workspace next"]) == "Next workspace (by number)", "Next workspace")
 }
 
 @MainActor

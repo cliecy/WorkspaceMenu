@@ -257,6 +257,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
     private let commands = DispatchQueue(label: "WorkspaceMenu.commands", qos: .userInitiated)
     private var ready = false
     private var spaces: [Workspace] = []
+    private var history = WorkspaceHistory()
     private let engine = EngineSession()
     private let nativeSpaces = NativeSpaces()
     private var collectionTask: Task<Void, Never>?
@@ -374,6 +375,12 @@ final class MenuController: NSObject, NSApplicationDelegate {
                                           spaces: self.spaces, now: ProcessInfo.processInfo.systemUptime)
         }
         mouseButtons.onSelect = { [weak self] target in self?.go(target) }
+        mouseButtons.canGoBack = { [weak self] in
+            guard let self, self.ready, self.model.connection == .online else { return false }
+            // A separate AeroSpace may have run before us, so only it knows; it says so when there is none.
+            return !self.model.integrated || self.history.canGoBack
+        }
+        mouseButtons.onGoBack = { [weak self] in self?.goBack() }
         mouseButtons.onShortcut = { [weak self] key in self?.hotkey(key) }
         mouseButtons.onHold = { [weak self] button in self?.holdShortcuts.mouse(button) }
         mouseButtons.onStateChange = { [weak self] in
@@ -794,6 +801,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
     private func loaded(_ result: [Workspace], native: [FullscreenSpace]) {
         let keyMode = stream.mode ?? "main"
         let first = !ready
+        history.note(result)
         // Online first: the Stage Manager update below skips a paused engine.
         set(.online, problem: .none)
         if spaces != result || model.fullscreenSpaces != native || first || model.keyMode != keyMode {
@@ -1120,6 +1128,21 @@ final class MenuController: NSObject, NSApplicationDelegate {
                 }
                 self.refresh()
             }
+        }
+    }
+
+    /// The mouse button for the last used workspace: the engine's own command, like ⌥Tab in the starter config.
+    private func goBack() {
+        nativeSpaces.cancel()
+        changes += 1
+        command(["workspace-back-and-forth"]) { [weak self] result in
+            guard let self else { return }
+            // Next and Previous start from the workspace this lands on, not from one they asked for before.
+            self.cycle = WorkspaceCycle()
+            if result == nil {
+                self.feedback.post(tr("No workspace to go back to", "没有可以回去的工作区"), kind: .warning)
+            }
+            self.refresh()
         }
     }
 

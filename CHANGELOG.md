@@ -10,6 +10,7 @@
 
 Coming from 1.3.8? 2.0 changes how windows are kept in order: read [what's new in 2.0.0 and what upgrading changes](https://github.com/cliecy/WorkspaceMenu/releases/tag/v2.0.0). All of it applies to 2.1.0.
 
+- **A mouse button can go back to the workspace you were just on.** Choose **Last used workspace** for the Back, Forward or Middle button under **Settings → Shortcuts → Mouse buttons**. From workspace 2 to 5, the button returns to 2, and the next click to 5. It works across displays, like `⌥Tab` in the starter shortcuts. Your buttons stay as they are until you choose it. The other two choices are now called **Previous workspace (by number)** and **Next workspace (by number)**, and `workspace-back-and-forth` has the new name in the shortcut lists too.
 - **Clicking the menu bar opens the panel on the workspace you are using.** A click anywhere on the strip now selects the workspace shown on the display whose menu bar you clicked, instead of the one under the pointer. Other workspaces are one click away in the panel. To go back, choose **The workspace you click** under **Settings → Menu bar → Clicking the menu bar selects**. A click still never switches workspaces.
 
 ### v2.0.4
@@ -164,6 +165,7 @@ Coming from 1.3.8? 2.0 changes how windows are kept in order: read [what's new i
 
 从 1.3.8 升级？2.0 改变了窗口的排法，请先看 [2.0.0 的更新内容和升级会改变什么](https://github.com/cliecy/WorkspaceMenu/releases/tag/v2.0.0)，这些同样适用于 2.1.0。
 
+- **鼠标按键可以回到刚才的工作区。** 在**设置 → 快捷键 → 鼠标按键**里，给侧后键、侧前键或中键选**回到刚才的工作区**。从工作区 2 切到 5 后，按一下回到 2，再按一下又到 5。它不限屏幕，和初始快捷键 `⌥Tab` 一样。你不选它，按键就保持原样。另外两个选项改叫**上一个工作区（按编号）**和**下一个工作区（按编号）**，快捷键列表里的 `workspace-back-and-forth` 也用这个新名字。
 - **点菜单栏，面板直接打开你正在用的工作区。** 现在点菜单栏条的任何位置，面板都会选中那块屏上正在显示的工作区，而不是指针下的那个。其他工作区在面板里再点一下就到。想改回来，在**设置 → 菜单栏 → 点菜单栏时选中**里选**点到的工作区**。点击仍然不会切换工作区。
 
 ### v2.0.4
