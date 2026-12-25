@@ -368,7 +368,11 @@ extension MacSequence {
                 case ..<74: steps += [.key("move --boundaries all-monitors-outer-frame \(side())"), pause()]
                 case ..<77: steps += [.key("move-node-to-workspace \(random.pick(["", "--focus-follows-window "]))\(workspace())"), pause()]
                 case ..<79: steps += [.key(random.pick(["resize width +150", "resize width -150", "balance-sizes", "fullscreen", "layout floating tiling", "swap \(side())"])), pause()]
-                case ..<82: steps += [.open(app: random.number(0 ... 4)), pause()]
+                case ..<80: steps += [.open(app: random.number(0 ... 4)), pause()]
+                case ..<82:
+                    // From the Dock or by its name. Some wait for it, others go on
+                    let busy = random.pick([150, 300, 600, 1200])
+                    steps += [.launch(app: random.number(0 ... 4), ms: busy, shows: max(20, busy + random.pick([-100, -20, 30, 300, 900]))), pause()]
                 case ..<86: steps += [random.pick([.key("close"), .key("close"), .close(front)]), pause()]
                 // One goes, and with a launcher they open another one
                 case 86: steps += [random.pick([.key("close"), .close(front)]), .wait(random.pick([400, 700])), .open(app: random.number(0 ... 4)), pause()]

@@ -154,7 +154,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
 
     /// `initAppBundle` once more: nobody has told it of any window, and it has only what was saved.
     func startsAgain(from saved: SavedArrangement?) {
-        for app in mac.apps where !app.isKnownToHaveEnded { takes(app) }
+        for app in mac.apps where !app.isKnownToHaveEnded && !app.isStarting { takes(app) }
         workspaceMenuRestore(sabotage.restores(saved), sameSession: true)
         SavedPlaces.shared.displayUUIDs = displayUUIDs
         SavedPlaces.shared.isRunning = { [mac] pid in mac.apps.contains { $0.pid == pid && !$0.isKnownToHaveEnded } }
@@ -267,11 +267,49 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         return app
     }
 
+    /// `MacApp.windows(of:)`
+    private func windows(of pid: Int32) async throws -> AppWindows {
+        if let app = apps[pid] { return try await app.windows() }
+        guard let fake = mac.app(pid) else { return .has([:]) } // The Finder, and our own
+        if fake.isKnownToHaveEnded { return .quit }
+        return try await meets(pid)?.windows() ?? .silent
+    }
+
+    /// `MacApp.getOrRegister`. An app that has just been started is asked what it is, and to tell us what happens in it. Nil: it says nothing yet. Whoever
+    /// asks meanwhile waits for the same answer.
+    fileprivate func meets(_ pid: Int32) async throws -> EngineApp? {
+        if let app = apps[pid] { return app }
+        guard let fake = mac.app(pid), !fake.isKnownToHaveEnded else { return nil }
+        try checkCancellation(.cancellable)
+        if meeting[pid] != nil {
+            await withCheckedContinuation { meeting[pid]!.append($0) }
+            return apps[pid]
+        }
+        meeting[pid] = []
+        let early = Early()
+        let answers = try? await fake.thread.ask(.nonCancellable) { _ in
+            for _ in 0 ..< 4 { guard case .answer = fake.readRole(limit: EngineApp.limit) else { return false } }
+            fake.listener = { early.notices.append(($0, $1)) }
+            return true
+        }
+        if answers == true, !isOver {
+            let app = takes(fake)
+            for (notice, window) in early.notices { app.heard(notice, about: window) }
+        }
+        for goOn in meeting.removeValue(forKey: pid) ?? [] { goOn.resume() }
+        return apps[pid]
+    }
+
+    private var meeting: [Int32: [CheckedContinuation<Void, Never>]] = [:]
+
+    /// What an app says between its answer and the moment when the main thread has heard of that.
+    private final class Early: @unchecked Sendable { var notices: [(String, UInt32)] = [] }
+
     /// `RefreshSource.live`
     private var source: RefreshSource {
         RefreshSource(
-            apps: { [unowned self] in Set(apps.values.filter { !$0.fake.isKnownToHaveEnded }.map(\.pid)).union(Window.all.map(\.app.pid)) },
-            ask: { [unowned self] in try await apps[$0]?.windows() ?? .has([:]) }, // The Finder, and our own
+            apps: { [mac] in Set(mac.apps.filter { !$0.isKnownToHaveEnded }.map(\.pid)).union(Window.all.map(\.app.pid)) },
+            ask: { [unowned self] in try await windows(of: $0) },
             register: { [unowned self] id, pid in try await apps[pid]?.register(UInt32(id.rawId)) },
             isAway: { [mac] in mac.isLocked },
         )
@@ -325,8 +363,6 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
     /// The writer's number of the raise that an activation waits for, as in `MacApp`.
     private var raising: (app: EngineApp, number: Int)?
     private var heldDisplay: UInt32 = 1
-    /// The app that `NSWorkspace` has in front.
-    fileprivate var frontApp: EngineApp? { apps[mac.toldFront] }
 
     /// `MacApp.nativeFocus`
     fileprivate func focus(_ window: EngineWindow, raise: Bool) {
@@ -572,7 +608,7 @@ private final class FrontOnMac: AbstractApp, @unchecked Sendable {
     private unowned let engine: EngineOnMac
 
     init(_ engine: EngineOnMac) { self.engine = engine }
-    @MainActor func getFocusedWindow(_ cm: CancellationMode) async throws -> Window? { try await engine.frontApp?.getFocusedWindow(cm) }
+    @MainActor func getFocusedWindow(_ cm: CancellationMode) async throws -> Window? { try await engine.meets(engine.mac.toldFront)?.getFocusedWindow(cm) }
 }
 
 private final class RunningOnMac: NSRunningApplication, @unchecked Sendable {
@@ -638,7 +674,7 @@ final class EngineApp: AbstractApp, @unchecked Sendable {
     // MARK: Questions
 
     /// What `AXUIElementSetMessagingTimeout` is set to.
-    private static let limit = Duration.seconds(1)
+    fileprivate static let limit = Duration.seconds(1)
 
     /// Something about one window, in this many calls.
     private func ask(_ id: UInt32, calls: Int = 1) -> AxResult<(place: FakeWindow.Place, frame: CGRect)> {
@@ -798,7 +834,7 @@ final class EngineApp: AbstractApp, @unchecked Sendable {
 
     /// `refreshObs`, `movedObs` and `resizedObs`. Accessibility calls them on the app's thread. Some notices are the app's, for the others
     /// the engine listens to the window.
-    private func heard(_ notice: String, about id: UInt32) {
+    fileprivate func heard(_ notice: String, about id: UInt32) {
         fake.thread.hears { [self, pid] in
             let isAboutApp = [kAXWindowCreatedNotification, kAXFocusedWindowChangedNotification, kAXMainWindowChangedNotification].contains(notice)
             if isAboutApp, !MacApp.notices.contains(notice) { return }

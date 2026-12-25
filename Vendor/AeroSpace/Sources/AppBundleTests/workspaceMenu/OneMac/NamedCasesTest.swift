@@ -2653,6 +2653,75 @@ import Testing
         }
     }
 
+    // MARK: An app that is started
+
+    /// How long it is busy with itself, and when its first window shows: a little before it answers, a little after, long after, and long before.
+    private static let starts: [(busy: Int, shows: Int)] = [(300, 250), (300, 330), (600, 1500), (1500, 900)]
+
+    /// Somebody starts an app and waits. Its window gets a place of its own and the keys soon after it shows and the app answers.
+    @Test(arguments: 0 ..< 4, [1, 40]) func v1AnAppIsStarted(_ start: Int, _ cost: Int) {
+        let (busy, shows) = Self.starts[start]
+        for isScrolling in [false, true] {
+            var world = world([takes(cost.ms), usual, usual], [w(1, 1), w(2, 1), w(1, 2)])
+            if isScrolling { world.layouts = [1: .scrolling] }
+            on(world) { run in
+                run.does("click -1; wait 1500; launch 0 \(busy) \(shows); wait \(250 + max(busy, shows) + 400 + 12 * cost)")
+                run.expect(1, 4)
+                #expect(run.window(4).shown.height > 1000)
+                run.does("wait 2000")
+            }
+        }
+    }
+
+    /// They go to another workspace when the app has come, and before its window shows. They stay there, and so do the keys.
+    @Test(arguments: 0 ..< 4, [1, 40]) func v2TheyGoOnBeforeItsWindowShows(_ start: Int, _ cost: Int) {
+        let (busy, shows) = Self.starts[start]
+        on(world([takes(cost.ms), usual, usual], [w(1, 1), w(2, 1), w(1, 2)])) { run in
+            run.does("click -1; wait 1500; launch 0 \(busy) \(shows); wait 255; workspace 2; wait \(max(busy, shows) + 2500)")
+            run.expect(2, 3)
+        }
+    }
+
+    /// They go on before it has come to the front. It may have the keys then or not, but they stay where they went.
+    @Test(arguments: 0 ..< 4, [1, 40]) func v3TheyGoOnBeforeItComes(_ start: Int, _ cost: Int) {
+        let (busy, shows) = Self.starts[start]
+        for pause in [0, 30, 120, 200] {
+            on(world([takes(cost.ms), usual, usual], [w(1, 1), w(2, 1), w(1, 2)])) { run in
+                run.does("click -1; wait 1500; launch 0 \(busy) \(shows); wait \(pause); workspace 2; wait \(max(busy, shows) + 2500)")
+                run.expect(2, nil, isAnyWindow: true)
+            }
+        }
+    }
+
+    /// The last window closes, and then they start something else. Or they do that on an empty workspace.
+    @Test(arguments: 0 ..< 4, ["shut front; wait 50", "close; wait 300", "workspace 3; wait 40", "workspace 3; wait 1500"]) func v4AStartOnAnEmptyWorkspace(_ start: Int, _ before: String) {
+        let (busy, shows) = Self.starts[start]
+        on(world([usual, usual, usual, usual], [w(1, 1), w(2, 2), w(0, 2), w(3, 2)])) { run in
+            run.does("click -1; wait 1500; \(before); launch 0 \(busy) \(shows); wait \(max(busy, shows) + 2500)")
+            run.expect(before.hasPrefix("workspace") ? 3 : 1, 5)
+        }
+    }
+
+    /// On the other display, while the app opens its windows on the first one. The window comes to where they are.
+    @Test(arguments: 0 ..< 4) func v5AStartOnTheOtherDisplay(_ start: Int) {
+        let (busy, shows) = Self.starts[start]
+        on(world([usual, usual, usual], [w(0, 1), w(1, 1), w(2, 2), w(0, 3)], displays: [.wide, .right])) { run in
+            run.does("focus-monitor right; wait 1500")
+            let there = run.focused
+            run.does("launch 0 \(busy) \(shows); wait \(max(busy, shows) + 2500)")
+            run.expect(Int(there)!, 5)
+            #expect(run.window(5).shown.minX >= 1920)
+        }
+    }
+
+    /// It ends before it has shown anything. The window that they were in has the keys again.
+    @Test(arguments: [600, 1500]) func v6ItEndsBeforeItShowsAnything(_ busy: Int) {
+        on(world([usual, usual, usual, usual], [w(0, 1), w(1, 1), w(2, 2), w(3, 2)])) { run in
+            run.does("click -1; wait 1500; launch 0 \(busy) 5000; wait 700; quits front; wait 3000")
+            run.expect(1, nil, isAnyWindow: true)
+        }
+    }
+
     /// The border between two tiles in somebody's hand. Both follow it, and it stays where they let it go.
     @Test(arguments: [1, 15, 40, 70, 120], [250, -300, 40]) func e1TheBorderBetweenTwoTiles(_ cost: Int, _ way: Int) {
         for isLeftSlow in [true, false] {
