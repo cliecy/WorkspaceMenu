@@ -36,6 +36,7 @@ final class FocusOwner {
     /// macOS refuses `activate()` if the user has done nothing in the app that asks: after a command from the command line, a rule
     /// or a callback, for example. It doesn't refuse this. Our own app comes with `comeForward`.
     static let realInsist: @MainActor (Int32) -> Void = { pid in
+        if isUnitTest { return }
         DispatchQueue.global(qos: .userInteractive).async {
             AXUIElementSetAttributeValue(AXUIElementCreateApplication(pid), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
         }
