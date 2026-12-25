@@ -1111,6 +1111,25 @@ import Testing
         }
     }
 
+    /// It has just come and hasn't said yet which window it has when the person hides or quits it. So nobody knows what the keyboard has
+    /// left, and the app that macOS goes on with is taken for a choice. Seeds 10602, 10421, 10023, 10072, 10148, 10578 and 10443 at 400 ms.
+    @Test(arguments: [40, 100, 200], ["hide 0", "quits 0"]) func d16AnAppGoesBeforeItHasSaidWhichWindowItHas(_ cost: Int, _ step: String) {
+        for (seed, pause) in [0, 20, 60, 120, 200].enumerated() {
+            for (seen, told, held) in [(0, 40, 60), (15, 100, 100), (30, 200, 60), (15, 100, nil)] as [(Int, Int, Int?)] {
+                var world = world([takes(cost.ms), usual, usual, usual], [w(0, 1), w(1, 2), w(2, 1), w(3, 3)])
+                world.seed = UInt64(seed + 1)
+                (world.habits.hidesWindowsAfter, world.habits.tellsHiddenAfter, world.habits.holdsCommandFor) = (seen.ms, told.ms, held?.ms)
+                on(world, known: "42: nobody knows what was hidden, and the display goes to the workspace of the next app") { run in
+                    run.does("workspace 2; wait 1500; workspace 1")
+                    for _ in 0 ..< 300 where run.mac.front !== run.mac.apps[0] { run.does("wait 5") }
+                    run.does("wait \(pause); \(step); wait 3000")
+                    #expect(run.mac.apps[0].isHidden || run.mac.apps[0].hasEnded)
+                    run.expect(1, 3)
+                }
+            }
+        }
+    }
+
     /// The other side of d13. Command is held and a key has gone down with it, but that was our shortcut, and it hides nothing. The app
     /// from before comes late, and the keys go back at once.
     @Test(arguments: [100, 200, 300]) func d14ALateAppMeetsAShortcutWithCommand(_ later: Int) {
