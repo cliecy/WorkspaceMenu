@@ -92,6 +92,7 @@ func setUpWorkspacesForTests() {
     resetWorkspaceMonitorShapesForTests()
     resetTilingLayoutsForTests()
     smallestSizes = [:]
+    displaysClipWindows = { true }
     resetWorkspaceWindowSetsForTests()
     resetFloatingOriginsForTests()
     RefusedApps.shared.reset()

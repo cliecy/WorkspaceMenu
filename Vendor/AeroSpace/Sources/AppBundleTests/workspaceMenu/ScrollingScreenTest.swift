@@ -175,14 +175,14 @@ struct ScrollingScreenTest {
         try await bench.finish()
     }
 
-    private func sliding(_ displays: [BenchDisplay] = .one, _ windows: [String] = ["a", "b", "c"]) async throws -> (PassBench, FakeHost) {
+    private func sliding(_ displays: [BenchDisplay] = .one, _ windows: [String] = ["a", "b", "c"], widthOfB: CGFloat = 0) async throws -> (PassBench, FakeHost) {
         let host = FakeHost(Dictionary(uniqueKeysWithValues: displays.map { (CGDirectDisplayID($0.monitorAppKitNsScreenScreensId), $0.visibleRect.cgRect) }))
         SwitchMotion.style = .slide
         let bench = try await PassBench(displays, motion: { $0.makeMotion(host: host, blur: FakeBlur()) })
         host.liftsAtOnce = true
         bench.refreshesFollow = true
         scroll(["1"])
-        for label in windows { bench.window(label, on: "1") }
+        for label in windows { bench.window(label, on: "1").smallest = CGSize(width: label == "b" ? widthOfB : 0, height: 0) }
         try await bench.onePass()
         await bench.pass(3000) // Not right after the displays have changed
         bench.log.clear()
@@ -356,9 +356,14 @@ struct ScrollingScreenTest {
         try await bench.finish()
     }
 
-    /// With a neighbour display, a column goes to the corner instead of onto it.
+    /// Where windows show on both displays, a column goes to the corner instead of onto the neighbour.
     @Test func nothingStandsOnTheNeighbourDisplay() async throws {
-        let bench = try await bench(.sideBySide)
+        let bench = try await PassBench(.sideBySide)
+        displaysClipWindows = { false }
+        bench.refreshesFollow = true
+        scroll(["1"])
+        for label in ["a", "b", "c", "d"] { bench.window(label, on: "1").smallest = CGSize(width: label == "b" ? 1100 : 0, height: 0) }
+        try await bench.onePass()
         for command in ["focus left", "focus left", "focus left", "focus right", "focus right", "focus right"] {
             bench.command(command)
             try await bench.settle()
@@ -367,6 +372,134 @@ struct ScrollingScreenTest {
             }
             #expect(faults(bench) == [])
         }
+        try await bench.finish()
+    }
+
+    // MARK: Columns that macOS cuts off at the edge to another display
+
+    /// The owner's row: `b` gets no narrower than 1100 of 1920 points. With `a` in focus it hangs over to the right.
+    private func cut(_ displays: [BenchDisplay] = .sideBySide) async throws -> (PassBench, FakeHost) {
+        let (bench, host) = try await sliding(displays, widthOfB: 1100)
+        for command in ["focus left", "focus left"] {
+            bench.command(command)
+            try await bench.settle()
+        }
+        #expect(faults(bench) == [])
+        return (bench, host)
+    }
+
+    @Test(arguments: [false, true]) func theNextColumnShowsWhatFitsOfItBesideTheNeighbour(_ isTall: Bool) async throws {
+        let (bench, host) = try await cut(isTall ? .wideAndTall : .sideBySide)
+        let own = bench.displays[0].rect.cgRect
+        for (command, wanted) in [("", ["a", "b"]), ("focus right", ["a", "b"]), ("focus right", ["b", "c"]), ("focus left", ["b", "c"]), ("focus left", ["a", "b"])] {
+            let start = host.begun.count
+            if !command.isEmpty { bench.command(command) }
+            try await bench.settle()
+            #expect(faults(bench) == [] && inSight(bench) == wanted, "\(command): \(inSight(bench))")
+            let focused = try #require(globalFocus.windowOrNil as? BenchWindow)
+            #expect(own.contains(focused.frame.cgRect))
+            // Together they fill the screen, and each belongs to it
+            let parts = bench.windows.filter { !$0.isInCorner }.map { $0.frame.cgRect.intersection(own).width / $0.frame.width }
+            #expect(parts.allSatisfy { $0 >= 0.55 } && parts.contains { $0 < 0.99 }, "\(parts)")
+            #expect(bench.windows.allSatisfy { $0.nodeWorkspace?.name == "1" })
+            let aside = workspaceMenuWindowsAside()["1"]
+            #expect((aside?.left ?? 0) + (aside?.right ?? 0) == 1)
+            // The pictures end where the windows stand
+            if host.begun.count > start {
+                for (id, way) in host.ways(1) {
+                    guard let window = bench.windows.first(where: { $0.number == id }), !window.isInCorner else { continue }
+                    #expect(abs(way.to.minX - window.frame.minX) <= 1 && abs(way.to.width - window.frame.width) <= 1, "\(window): \(way)")
+                }
+            }
+        }
+        #expect(host.begun.flatMap { $0 }.allSatisfy { $0.display == 1 })
+        try await bench.finish()
+    }
+
+    /// `a` gets wider until less than 55 % of `b` would be here. Then `b` waits in the corner, and only at the end `a` goes to the middle.
+    @Test func nothingJumpsWhileAnEdgeIsDragged() async throws {
+        let (bench, _) = try await sliding(.sideBySide, widthOfB: 1700)
+        for command in ["focus left", "focus left", "resize width -150"] { bench.command(command); try await bench.settle() }
+        let window = bench["a"], ws = Workspace.get(byName: "1")
+        #expect(inSight(bench) == ["a", "b"])
+        var frame = window.frame.cgRect
+        for _ in 0 ..< 12 {
+            frame.size.width += 25
+            let now = frame
+            window.resizesItself(to: now.size)
+            bench.session("drag") {
+                currentlyManipulatedWithMouseWindowId = window.windowId
+                dragEdge(of: window, to: now, in: ws)
+            }
+            try await bench.settle()
+            let slot = try #require(places(bench)[window.windowId.rawId]).stripFrame
+            #expect(abs(slot.minX - now.minX) <= 1 && abs(slot.width - now.width) <= 1, "\(slot), not \(now)")
+        }
+        #expect(inSight(bench) == ["a"])
+        currentlyManipulatedWithMouseWindowId = nil
+        releaseEdge()
+        bench.session("let go") {}
+        try await bench.settle()
+        #expect(faults(bench) == [] && abs(window.frame.cgRect.midX - bench.displays[0].rect.cgRect.midX) <= 1, "\(window.frame)")
+        try await bench.finish()
+    }
+
+    @Test func aClickOnThePartInViewScrollsTheRestIn() async throws {
+        let (bench, _) = try await cut()
+        #expect(bench["b"].frame.maxX > 1921 && globalFocus.windowOrNil == bench["a"])
+        bench.click(bench["b"])
+        try await bench.settle()
+        #expect(globalFocus.windowOrNil == bench["b"] && bench["b"].frame.maxX <= 1921 && faults(bench) == [])
+        #expect(inSight(bench) == ["a", "b"])
+        try await bench.finish()
+    }
+
+    @Test func thePointerGoesToThePartOnThisDisplay() async throws {
+        let (bench, _) = try await cut()
+        let target = try #require(await mouseTargetRect(bench["b"])).cgRect
+        #expect(bench.displays[0].rect.cgRect.contains(CGPoint(x: target.midX, y: target.midY)), "\(target)")
+        try await bench.finish()
+    }
+
+    @Test(arguments: [false, true]) func pauseAndQuitBringACutColumnBackWhole(_ quits: Bool) async throws {
+        let (bench, _) = try await cut()
+        if quits { bench.quit() } else { bench.pause(); try await bench.settle() }
+        for window in bench.windows { #expect(bench.displays[0].rect.cgRect.contains(window.frame.cgRect), "\(window) \(window.frame)") }
+        if !quits {
+            bench.resume()
+            try await bench.settle()
+            #expect(faults(bench) == [] && inSight(bench) == ["a", "b"])
+        }
+        try await bench.finish()
+    }
+
+    /// To the display it hangs over to, to another workspace, and back.
+    @Test(arguments: ["move-node-to-monitor --focus-follows-window next", "move-node-to-workspace 3"]) func aCutColumnMoves(_ command: String) async throws {
+        let (bench, _) = try await cut()
+        let b = bench["b"], b_ = b.windowId
+        bench.command("\(command) --window-id \(b.windowId.rawId)")
+        try await bench.settle()
+        let name = try #require(b.nodeWorkspace?.name)
+        #expect(name != "1" && faults(bench) == [] && inSight(bench).contains("a") && inSight(bench).contains("c"), "\(name) \(b_)")
+        if command.contains("monitor") { #expect(bench.displays[1].rect.cgRect.insetBy(dx: -2, dy: -2).contains(b.frame.cgRect), "\(b.frame)") }
+        bench.command("move-node-to-workspace --window-id \(b.windowId.rawId) 1")
+        try await bench.settle()
+        #expect(b.nodeWorkspace?.name == "1" && faults(bench) == [])
+        try await bench.finish()
+    }
+
+    /// Its smallest width is only known once it was asked for less. The one with the focus doesn't move for that.
+    @Test func aWidthLearntLateMovesOnlyTheOthers() async throws {
+        let (bench, _) = try await sliding(.sideBySide)
+        for command in ["focus left", "focus left"] {
+            bench.command(command)
+            try await bench.settle()
+        }
+        let place = bench["a"].frame.cgRect
+        bench["b"].smallest = CGSize(width: 1100, height: 0)
+        bench.command("resize --window-id \(bench["b"].windowId.rawId) width -50")
+        try await bench.settle()
+        #expect(bench["a"].frame.cgRect == place && bench["b"].frame.width == 1100 && faults(bench) == [])
         try await bench.finish()
     }
 

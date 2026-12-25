@@ -363,6 +363,53 @@ struct StripModel {
     /// Where the view starts after a command that by itself would leave it at `offset`, given how many columns showed
     /// before. Afterwards `view` says why it is there. `mayHold` false: the view was not held any more on the way there.
     mutating func settleView(from offset: Double, columnsBefore: Int, mayHold: Bool = true) -> Double {
+        let plain = plainView(from: offset, columnsBefore: columnsBefore, mayHold: mayHold)
+        if case .centered = view { return plain }
+        guard let better = fuller(than: plain) else { return plain }
+        view = .free
+        fuller += 1
+        return better
+    }
+
+    /// How often the view did not stay where the least movement puts it.
+    var fuller = 0
+
+    /// Beside another display that cuts windows off, a column with too little on this one is parked. Another place for
+    /// the view, if more than a third of the screen would stay empty because of that.
+    private func fuller(than offset: Double) -> Double? {
+        let widths = widths
+        guard screen.clipsWindows, screen.sharesLeftEdge || screen.sharesRightEdge, widths.count > 1, widths.reduce(0, +) > 1 + 1e-9 else { return nil }
+        let unit = screen.area.width + screen.columnGap
+        /// The points of each column that are to be seen, half a gap at each side included.
+        func seen(_ offset: Double) -> [Double] {
+            var x = -offset * unit
+            return widths.map { width in
+                defer { x += width * unit }
+                let window = CGRect(x: screen.area.minX + x, y: screen.area.minY, width: width * unit - screen.columnGap, height: 10)
+                let part = window.intersection(screen.visible)
+                let isCut = screen.sharesLeftEdge && window.minX < screen.visible.minX - 0.01 || screen.sharesRightEdge && window.maxX > screen.visible.maxX + 0.01
+                if part.isNull || part.width < 40 || isCut && window.intersection(screen.frame).width < 0.55 * window.width { return 0 }
+                return max(0, min(x + width * unit, unit) - max(x, 0))
+            }
+        }
+        func isFull(_ offset: Double) -> Bool { seen(offset).reduce(0, +) >= unit * 2 / 3 - 0.01 }
+        if isFull(offset) { return nil }
+        let (left, right, end) = edges
+        let ends = widths.indices.map { widths[...$0].reduce(0, +) }
+        let ways = ([0, end - 1, left, right - 1] + ends + ends.map { $0 - 1 }).filter {
+            // Those that show the whole focused column and nothing beyond the ends
+            $0 >= max(0, right - 1) - 1e-9 && $0 <= min(left, end - 1) + 1e-9 && isFull($0)
+        }
+        if let most = ways.map({ seen($0).reduce(0, +) }).max() {
+            return ways.filter { seen($0).reduce(0, +) > most - 0.01 }.min {
+                abs(abs($0 - offset) - abs($1 - offset)) < 1e-7 ? $0 < $1 : abs($0 - offset) < abs($1 - offset)
+            }
+        }
+        let middle = (left + right - 1) / 2
+        return zip(seen(offset), seen(middle)).contains { $0 > $1 + 0.01 } ? nil : middle
+    }
+
+    private mutating func plainView(from offset: Double, columnsBefore: Int, mayHold: Bool) -> Double {
         let shown = shown
         if shown.isEmpty { view = .free; return 0 }
         let (left, right, _) = edges

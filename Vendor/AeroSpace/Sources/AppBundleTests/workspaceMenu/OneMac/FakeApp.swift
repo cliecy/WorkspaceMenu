@@ -628,10 +628,16 @@ extension FakeMac {
     func open(_ app: FakeApp, _ frame: CGRect) -> FakeWindow {
         let window = makeWindow(app, frame), delay = app.pick(app.traits.opensAfter)
         window.isOpening = true
+        // It has the keyboard once it shows, also if it is the only one, and only then its app says so
+        if app.mainWindow === window { app.mainWindow = nil }
         app.says(kAXWindowCreatedNotification, about: window)
         func show() {
             window.isOpening = false
             if window.place != .desktop || app.hasEnded { return }
+            if habits.listsNewAfter > 0 {
+                window.stillSeen = false
+                later(habits.listsNewAfter) { window.stillSeen = nil }
+            }
             watcher?.screenChanged()
             comesToFront(app, window)
         }
@@ -750,6 +756,20 @@ extension FakeMac {
             shows(app)
             watcher?.screenChanged()
         }
+    }
+
+    /// After waking up, the window list has none of the windows for this long, and then has them one after the other. Nobody has measured
+    /// that. `NativeTabsTest` says so.
+    func listsNone(for time: Micro, apart: Micro = 0) {
+        let windows = windows.values.filter { $0.place == .desktop }.sorted { $0.id < $1.id }
+        for (number, window) in windows.enumerated() {
+            window.stillSeen = false
+            later(time + number * apart) { [self] in
+                window.stillSeen = nil
+                watcher?.screenChanged()
+            }
+        }
+        watcher?.screenChanged()
     }
 
     private func shows(_ app: FakeApp) {

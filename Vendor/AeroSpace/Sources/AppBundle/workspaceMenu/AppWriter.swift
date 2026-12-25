@@ -88,13 +88,14 @@ protocol WriterThread: Sendable {
 ///
 /// **The flag.** While `AXEnhancedUserInterface` is on, AppKit answers a change of position with a slide of a quarter of
 /// a second, and nothing ends that slide: a position sent meanwhile is overridden by it. Assistive programs switch the flag
-/// on whenever they like, mostly 5 to 80 ms after an app came to the front, and that is when we move its windows.
+/// on whenever they like, mostly after an app came to the front, and some also in the app that leaves it. That is when we
+/// move their windows.
 /// An app handles requests in the order they came. So what counts is what can get in between our "off" and our position,
 /// and that is everything sent while we wait for an answer. An app that comes to the front can take 100 ms for one.
-/// Therefore an app that had its flag on isn't waited for: "off" goes out, and `quickAnswer` later at most the position
+/// Therefore an app that had its flag on isn't waited for: "off" goes out, and `offAnswer` later at most the position
 /// is in the queue behind it. Only an app whose flag was off, or not heard of, has to answer first: it is only ever switched
 /// off after the app has said that it was on. That debt is noted first and always given back. What is left is another
-/// program whose "on" is sent in those few milliseconds, or right behind the first question to an app that never had it.
+/// program whose "on" is sent in that one millisecond, or right behind the first question to an app that never had it.
 final class AppWriter: Sendable {
     /// How long after the last write the flag is given back.
     static let holdsFlag: Duration = .milliseconds(250)
@@ -103,9 +104,12 @@ final class AppWriter: Sendable {
     /// asked again. The last answer alone doesn't tell: an app that comes to the front is slow several times in a row.
     static let slowAnswer: Duration = .milliseconds(2)
     static let lastAnswers = 3
-    /// "Off" waits for its answer only this long, and so does the question before it if the app had its flag on. An
-    /// unanswered request stays in the app's queue. The shorter, the less can get in between "off" and the position.
+    /// The question before "off" waits only this long if the app had its flag on. An unanswered request stays in the queue.
     static let quickAnswer: Duration = .milliseconds(5)
+    /// "Off" waits even less, because an "on" that comes meanwhile is carried out before the position. With 5 ms three windows
+    /// of apps that left the front slid in the lab recordings x17 to x21. The answer is of no use, and Accessibility counts in whole
+    /// milliseconds.
+    static let offAnswer: Duration = .milliseconds(1)
     static let extraChecks = 4
     static let patience: Duration = .milliseconds(100)
     /// For this long after the app has said that its flag is on, it isn't asked again before it is switched off.
@@ -666,7 +670,7 @@ final class AppWriter: Sendable {
             state.owesFlag = true
             state.giveBackAt = now + Self.holdsFlag
         }
-        _ = request(within: Self.quickAnswer) { app.setFlag(false, limit: $0) }
+        _ = request(within: Self.offAnswer) { app.setFlag(false, limit: $0) }
     }
 
     private func noteWrite() {

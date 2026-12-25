@@ -61,9 +61,16 @@ struct WindowKey: Hashable {
     }
 }
 
-final class DesktopWindow: NSWindow {
+class DesktopWindow: NSWindow {
     var gotKeyboard: () -> Void = {}
     override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { true }
+    /// When our app comes to the front, AppKit brings its main window along. That would be the settings if they were used before, and they
+    /// would come out from behind another app. So this one is the main window by then.
+    func takeKeys() {
+        makeMain()
+        makeKey()
+    }
     override func becomeKey() {
         super.becomeKey()
         gotKeyboard()
@@ -148,7 +155,7 @@ final class DesktopWindow: NSWindow {
         }
         windows[id] = held
         others[id] = all.filter { $0 !== held }
-        held.makeKey()
+        held.takeKeys()
         return true
     }
 

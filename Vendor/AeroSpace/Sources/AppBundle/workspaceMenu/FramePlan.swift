@@ -508,8 +508,10 @@ struct FramePlan {
                 }
                 if window.isFullscreen { endFullscreen.append(window) }
                 if window.windowId == context.held { leftAlone.append(LeftAlone(window: window, reason: .heldByMouse)); continue }
-                // A parked one: where it would be once it is scrolled in, and where it goes when the engine lets go
-                let frame = place.isParked ? place.scrolledIn(context.area.cgRect) : place.stripFrame
+                // A parked one: where it would be once it is scrolled in, and where it goes when the engine lets go. One that is cut
+                // off by another display goes there then, too: nobody could scroll to the rest of it
+                let isCut = context.isPaused && context.screen.others.contains { $0.intersects(place.stripFrame) }
+                let frame = place.isParked || isCut ? place.scrolledIn(context.area.cgRect) : place.stripFrame
                 slots.append(Slot(window: window, frame: Rect(frame), isFullscreen: false, isInView: !place.isParked || context.isPaused))
             }
             for stack in stacks { note(stack.container, Rect(stack.frame), Rect(stack.frame)) } // Only its column: the mouse looks for windows by it

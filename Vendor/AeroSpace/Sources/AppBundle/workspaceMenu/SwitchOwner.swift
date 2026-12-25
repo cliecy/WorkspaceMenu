@@ -123,6 +123,8 @@ enum SwitchOwner {
         var focus: Focus?
         /// Pictures may cover a display that changes its workspace or scrolls.
         var slides = false
+        /// The row on this display follows the fingers on the trackpad: no pictures there, and nothing waits for anything else.
+        var panned: DisplayId?
         /// The user did it, and it isn't only that something was heard.
         var isCommand = false
     }
@@ -323,6 +325,8 @@ enum SwitchOwner {
         var since: Time
         /// There was a look since then.
         var isFresh = false
+        /// `Wish.panned`
+        var isPanned = false
         var cover: Cover?
         /// One that lands may be gone before the next window has moved, so it hides nothing any more.
         var phase: Cover.Phase? { cover?.phase == .landing ? nil : cover?.phase }
@@ -510,6 +514,13 @@ private struct Step {
         for index in state.stages.indices {
             var stage = state.stages[index]
             guard let scene = wish.scenes[stage.display.id] else { continue }
+            stage.isPanned = wish.panned == stage.display.id
+            state.stages[index].isPanned = stage.isPanned
+            if stage.isPanned, stage.cover != nil {
+                stage.cover = nil
+                state.stages[index].cover = nil
+                actions.append(.cancelCover(stage.display.id))
+            }
             for shown in scene.windows {
                 state.windows[shown.window, default: Owner.Window(app: shown.app, display: stage.display.id)].wanted = .shown(shown.place)
                 state.windows[shown.window]!.display = stage.display.id
@@ -548,7 +559,7 @@ private struct Step {
                 actions.append(.cancelCover(stage.display.id))
             }
             switch stage.phase {
-                case nil, .landing: if isSwitch || isScroll, wish.slides, !scene.isOutOfSight, !state.isLocked, now >= state.noCoverUntil {
+                case nil, .landing: if isSwitch || isScroll, wish.slides, !stage.isPanned, !scene.isOutOfSight, !state.isLocked, now >= state.noCoverUntil {
                     askCover(&stage, .asked, isScroll: isScroll)
                 }
                 case .up: askCover(&stage, .changing, isScroll: stage.cover!.isScroll)
@@ -995,6 +1006,7 @@ private struct Step {
         if stage.phase == .asked { return false }
         if window.goal != .hidden { return true }
         if isOpening(window) { return false }
+        if stage.isPanned { return true } // The others move on, and it would lie over them
         // Asked for, but not in view yet: away before anyone sees it
         if let ask = window.ask, !ask.hasMoved, window.seen.map(isHidden) ?? !state.isBlind { return true }
         if now >= stage.since + Limit.hide { return true }

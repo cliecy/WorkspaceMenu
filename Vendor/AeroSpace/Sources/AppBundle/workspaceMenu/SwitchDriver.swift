@@ -298,6 +298,7 @@ final class SwitchDriver {
         return SwitchOwner.Wish(
             number: state.wish + 1, scenes: scenes, hidden: Dictionary(plan.hidden.map { ($0.window.number, $0.window.app.pid) }) { $1 },
             focus: hasFocus ? currentFocus.live.windowOrNil.map { .window($0.number) } ?? .desktop : nil, slides: motion?.slides ?? false,
+            panned: pannedDisplay(),
             isCommand: isCommand,
         )
     }
@@ -309,6 +310,23 @@ final class SwitchDriver {
     func makeMotion(host: any MotionHosting = MotionHost.shared, blur: any SoftBlurring = SoftBlur.shared) -> SwitchMotion {
         SwitchMotion(host: host, blur: blur, world: { [weak self] in self?.world() ?? .init() }, isDragging: { [weak self] in self?.isDragging ?? false },
                      tell: { [weak self] in self?.tell($0) })
+    }
+
+    /// Pictures would slide if a row scrolled now.
+    var slidesPictures: Bool { motion?.slides ?? false }
+
+    /// Nothing else is going on there that a row in the hand would disturb.
+    func mayPan(_ display: UInt32) -> Bool {
+        guard !state.isPaused, !state.isLocked, !state.hasQuit, plan != nil, let stage = state.stages.first(where: { $0.display.id == display }) else { return false }
+        return !stage.isOutOfSight && stage.cover?.isScroll ?? true
+    }
+
+    /// An app has not taken the last place of its window yet.
+    func isPlacing(on display: UInt32) -> Bool {
+        state.windows.values.contains { window in
+            guard window.display == display, let ask = window.ask, case .at = ask.goal else { return false }
+            return !ask.hasMoved
+        }
     }
 
     private var hasDragged = false
@@ -337,6 +355,7 @@ final class SwitchDriver {
     private func world() -> SwitchCover.World {
         var world = SwitchCover.World()
         world.workspaces = Workspace.all.map(\.name)
+        world.clipsWindows = displaysClipWindows()
         for (id, window) in windows where !window.inNativeSpace && !(window.parent is MacosPopupWindowsContainer) {
             let isClosed = window.parent is MacosMinimizedWindowsContainer || window.parent is MacosHiddenAppsWindowsContainer
             world.windows[id] = .init(pid: window.app.pid, bundleId: window.app.rawAppBundleId ?? "", isFree: window.isFloating, isClosed: isClosed, parking: corners[id]?.asCGPoint)

@@ -12,15 +12,19 @@ public struct StripScreen: Equatable, Sendable {
     public var area: CGRect
     /// The whole frames of all other displays.
     public var others: [CGRect]
+    /// Whether macOS cuts a window off at the edge between two displays: it shows only on the one that has more than half
+    /// of its width. So with "Displays have separate Spaces", measured on macOS 27.2.1. Otherwise it shows on both.
+    public var clipsWindows: Bool
     /// The inner gaps: between columns, and between the windows of a stack.
     public var columnGap: Double
     public var stackGap: Double
 
-    public init(frame: CGRect, visible: CGRect, area: CGRect, others: [CGRect], columnGap: Double, stackGap: Double) {
+    public init(frame: CGRect, visible: CGRect, area: CGRect, others: [CGRect], clipsWindows: Bool = false, columnGap: Double, stackGap: Double) {
         self.frame = frame
         self.visible = visible
         self.area = area
         self.others = others
+        self.clipsWindows = clipsWindows
         self.columnGap = columnGap
         self.stackGap = stackGap
     }
@@ -52,11 +56,20 @@ struct StripLimits: Equatable, Sendable {
     private var area: CGSize
     private var columnGap: Double
     private var stackGap: Double
+    /// The display and its visible part, and the edges beyond which another one lies, seen from the left end of `area`.
+    private var display: ClosedRange<Double>
+    private var visible: ClosedRange<Double>
+    private var sharesLeft: Bool
+    private var sharesRight: Bool
+    private var clips: Bool
 
     init(_ screen: StripScreen, minimumSizes: [UInt64: CGSize], windows: [UInt64]) {
         area = screen.area.size
         columnGap = screen.columnGap
         stackGap = screen.stackGap
+        func range(_ rect: CGRect) -> ClosedRange<Double> { rect.minX - screen.area.minX ... rect.maxX - screen.area.minX }
+        (display, visible) = (range(screen.frame), range(screen.visible))
+        (sharesLeft, sharesRight, clips) = (screen.sharesLeftEdge, screen.sharesRightEdge, screen.clipsWindows)
         self.minimumSizes = [:]
         for window in windows {
             guard let size = minimumSizes[window] else { continue }
@@ -70,6 +83,24 @@ struct StripLimits: Equatable, Sendable {
         var limits = self
         limits.minimumSizes = minimumSizes.filter { windows.contains($0.key) }
         return limits
+    }
+
+    /// Whether there is an edge that columns hang over only while enough of them is here.
+    var cutsColumns: Bool { clips && (sharesLeft || sharesRight) }
+
+    /// Whether a column that stands from here to there, seen from the left end of `area`, is parked. See `placements(on:)`.
+    func isParked(minX: Double, maxX: Double) -> Bool {
+        let tolerance = 0.01
+        if min(maxX, visible.upperBound) - max(minX, visible.lowerBound) < ColumnStrip.leastShown { return true }
+        guard sharesLeft && minX < visible.lowerBound - tolerance || sharesRight && maxX > visible.upperBound + tolerance else { return false }
+        let isHere = min(maxX, display.upperBound) - max(minX, display.lowerBound)
+        return !clips || isHere < (maxX - minX) * ColumnStrip.leastShareHere
+    }
+
+    /// The same in shares of the screen from the start of the view, gaps included.
+    func isParked(from left: Double, to right: Double) -> Bool {
+        let unit = area.width + columnGap
+        return isParked(minX: left * unit, maxX: right * unit - columnGap)
     }
 
     /// The narrowest column this window fits in, gaps included.
@@ -112,31 +143,30 @@ public struct StripPlacement: Equatable, Sendable {
 extension ColumnStrip {
     /// macOS moves a window back that shows less than this beyond a side edge. Measured on macOS 27.2.
     static let leastShown: CGFloat = 40
+    /// A window with less than half of its width on its display belongs to the next one and shows only there. This much
+    /// has to be here before it hangs over to another display, so that a few points more or less don't make it jump.
+    static let leastShareHere = 0.55
 
     /// Where every window goes, in the order of `order`. The same strip and screen always give the same frames.
     ///
-    /// A column is parked when hardly anything of it shows, and when it would hang over an edge shared with another
-    /// display. Over a free edge it may hang. The focused column is always completely visible.
+    /// The focused column is always completely visible, and the others show what fits of them. A column is parked when
+    /// hardly anything of it shows. Over an edge shared with another display it hangs only if macOS cuts it off there
+    /// (`StripScreen.clipsWindows`) and enough of it is on this display (`leastShareHere`), else it is parked too.
     ///
     /// Smallest sizes the strip was told with `fit` count here too, also on another screen.
     public func placements(on screen: StripScreen) -> [StripPlacement] {
         var strip = self
         strip.fit(on: screen, minimumSizes: Dictionary(
-            uniqueKeysWithValues: (limits?.minimumSizes ?? [:]).map { ($0.key.rawValue, $0.value) }))
+            uniqueKeysWithValues: (limits?.minimumSizes ?? [:]).map { ($0.key.rawValue, $0.value) }), holdsView: holdsView)
         let settings = Self.settings(columnGap: screen.columnGap, stackGap: screen.stackGap)
-        let windows = strip.limits.map { Array($0.windows.values) } ?? []
+        let windows = Array(strip.limits!.windows.values) // `fit` has set them
         let others = screen.others.map(Rect.init)
         let visible = screen.visible
-        let tolerance = 0.01
-        let sharesLeft = screen.sharesLeftEdge, sharesRight = screen.sharesRightEdge
 
         let assignments = computeLayout(workspace: strip.shownWorkspace, viewport: Rect(screen.area), windows: windows, settings: settings)
         return assignments.map { assignment in
             let frame = CGRect(assignment.frame)
-            let shows = min(frame.maxX, visible.maxX) - max(frame.minX, visible.minX)
-            let isParked = shows < Self.leastShown
-                || sharesLeft && frame.minX < visible.minX - tolerance
-                || sharesRight && frame.maxX > visible.maxX + tolerance
+            let isParked = strip.limits!.isParked(minX: frame.minX - screen.area.minX, maxX: frame.maxX - screen.area.minX)
             return StripPlacement(
                 window: assignment.windowID.rawValue,
                 frame: isParked

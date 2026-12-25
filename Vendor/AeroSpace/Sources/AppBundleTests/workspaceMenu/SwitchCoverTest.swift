@@ -1066,6 +1066,28 @@ struct SwitchCoverTest {
         #expect(!mac.host.isCovered(1) && mac.frames[1] == place)
     }
 
+    /// With separate Spaces macOS cuts it off at the edge. A picture of it would show what is not there.
+    @Test func aWindowThatMacOSCutsOffIsNotDrawnOnTheOtherDisplay() async throws {
+        let mac = await reaching()
+        mac.world.clipsWindows = true
+        // More than half of it is on its own display
+        mac.widths[1] = 850
+        mac.layout["1"]![1] = CGRect(x: 900, y: 40, width: 850, height: 960)
+        mac.wish()
+        await mac.pass(1500)
+        #expect(mac.frames[1] == CGRect(x: 900, y: 40, width: 850, height: 960))
+        for workspace in ["8", "6"] {
+            mac.show(workspace, on: 2)
+            await mac.pass(30)
+            #expect(mac.host.ways(2)[1] == nil && mac.role(1) == nil && mac.role(7) == .leaves)
+        }
+        await mac.pass(1500)
+        // On its own display it goes like any other
+        mac.show("2", on: 1)
+        await mac.pass(30)
+        #expect(mac.role(1) == .leaves && mac.host.ways(1)[1] != nil)
+    }
+
     /// The page that comes and the one that goes are the same without it.
     @Test func whatReachesInChangesNothingForTheOthers() async throws {
         let with = await reaching(), without = await pair()

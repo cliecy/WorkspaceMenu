@@ -256,7 +256,11 @@ final class RefreshOwner {
                     case .out where keepsPlace(window, answer), .gone where keepsPlace(window, answer): unsettled.inDoubt.insert(pid)
                     case .out:
                         leave(window)
-                        if !answer.has(window.windowId), !SwitchDriver.shared.isOnScreen(window.number) { closings[window.windowId]?.isOver(now) }
+                        if answer.has(window.windowId) {
+                            FocusOwner.shared.isStillThere(window)
+                        } else if !SwitchDriver.shared.isOnScreen(window.number) {
+                            closings[window.windowId]?.isOver(now)
+                        }
                     // For a moment after the screen was unlocked, an app can name no window at all. The window server has them
                     case .gone where answer.windows.namesNone && SavedPlaces.shared.shownWindows?.contains(window.windowId.rawId) == true:
                         unsettled.unread.insert(pid)
@@ -286,7 +290,6 @@ final class RefreshOwner {
             }
         }
         for window in newWindows where isReady(window) { unsettled.unread.insert(window.app.pid) } // Its app didn't say what it is
-        watchNewWindows()
         unanswered = unanswered.subtracting(work.answers.keys).union(unsettled.unread)
         return unsettled
     }
@@ -298,6 +301,7 @@ final class RefreshOwner {
         for (id, closing) in closings where id == window.windowId || closing.heir == window.windowId {
             if pressed < closing.since + Self.closingLimit, closing.overAt.map({ pressed < $0 }) ?? true { return false }
         }
+        if FocusTurn.current?.wasThere(window) == false { return false }
         return window.app.isHidden || window.parent is MacosMinimizedWindowsContainer || NativeTabs.shared.isShown(window.windowId)
     }
 
@@ -343,7 +347,8 @@ final class RefreshOwner {
     private func isThere(_ window: Window, _ answer: RefreshRequests.Answer) {
         guard case .has(let has, _, _) = answer.windows, let status = has[window.windowId] else { return }
         let wasOut = window.lifeStatus == .dead
-        window.lifeStatus = status
+        // Its app doesn't say that it is the tab behind another one
+        window.lifeStatus = NativeTabs.shared.isLeftOut(window.windowId) ? .invisible : status
         guard wasOut, let workspace = window.nodeWorkspace else { return }
         if before[workspace.name]?.restore() == true { before[workspace.name] = nil } else { giveSpaceBack(to: window) }
         workspace.normalizeContainers()
@@ -383,6 +388,7 @@ final class RefreshOwner {
     /// The tree didn't know the window. Like every window, it is among the popups until it is clear that it is more than that.
     func appeared(_ window: Window, at rect: Rect?) async throws {
         window.isNewSince = now
+        window.knownSince = now
         SwitchDriver.shared.appears(window.number, at: rect)
         try await settle(window)
     }
@@ -404,7 +410,8 @@ final class RefreshOwner {
     }
 
     /// What its app calls it counts now. While a window opens or closes that can be anything, so it has to be on screen. A new
-    /// one that doesn't show up for a while counts all the same: it is minimized or on another Space, for example.
+    /// one that doesn't show up for a while counts all the same: it is minimized or on another Space, for example. Until then, whoever finds
+    /// that it doesn't show yet has it looked at again.
     private func isReady(_ window: Window) -> Bool {
         let glance = SwitchDriver.shared.glance(at: window)
         if glance?.isAboveAll == true {
@@ -412,19 +419,20 @@ final class RefreshOwner {
             return false
         }
         if glance?.isOnScreen == true { return true }
-        return window.isNewSince.map { isStartup || window.app.isHidden || now >= $0 + Self.showTime } ?? false
+        guard let since = window.isNewSince else { return false }
+        if isStartup || window.app.isHidden || now >= since + Self.showTime { return true }
+        watchNewWindows()
+        return false
     }
 
-    /// Nobody says when a window shows up. So those that don't show yet are looked for until they do.
+    /// Nobody says when a window shows up. So as long as one doesn't, all new ones are looked at every now and then.
     private func watchNewWindows() {
-        let missing = newWindows.filter { !isReady($0) }
-        if missing.isEmpty || watch != nil || source == nil { return }
+        if watch != nil || source == nil { return }
         watch = Self.start { [self] in
             await EngineTime.current.sleep(now + WindowSight.shortestPause)
             if Task.isCancelled { return }
             watch = nil
-            for window in missing where window.isNewSince != nil && isReady(window) { request(.app(window.app.pid), .globalObserver("newWindow")) }
-            watchNewWindows()
+            for window in newWindows where isReady(window) { request(.app(window.app.pid), .globalObserver("newWindow")) }
         }
     }
 }

@@ -1501,6 +1501,31 @@ import Testing
         }
     }
 
+    /// The owner's row: the one in the middle takes more than half of the display. Of the next one shows what fits, and it
+    /// stays a window of this display, also when somebody clicks what shows of it.
+    @Test(arguments: [1500, 40]) func s8AWideColumnBesideAnotherDisplay(_ pause: Int) {
+        var wide = usual
+        wide.smallest = CGSize(width: 1100, height: 300)
+        var world = world([usual, wide, usual], [w(0, 1), w(1, 1), w(2, 1), w(0, 2)])
+        world.layouts = [1: .scrolling]
+        world.displays = two
+        on(world) { run in
+            @MainActor func inView() -> Set<UInt32> { Set(run.frames.filter { $0.key <= 3 && !run.mac.isOutOfSight($0.value) }.keys) }
+            for step in ["focus right", "focus right", "focus left", "focus left"] { run.does("\(step); wait \(pause)") }
+            run.does("wait 1500")
+            run.expect(1, 1)
+            #expect(inView() == [1, 2] && run.window(2).shown.maxX > run.mac.displays[0].frame.maxX + 50)
+            run.does("click -2; wait 1500")
+            run.expect(1, 2)
+            #expect(inView() == [1, 2] && run.window(1).shown.minX < run.mac.displays[0].frame.minX - 50)
+            run.does("focus right; wait 1500; click -2; wait 1500")
+            run.expect(1, 2)
+            #expect(inView() == [2, 3])
+            run.does("workspace 2; wait \(pause); workspace 1; wait 1500")
+            #expect(inView() == [2, 3])
+        }
+    }
+
     /// The same columns are in view at the same places, and the same one has the keys.
     @Test(arguments: ["workspace 2; wait 1500; workspace 1", "workspace 2; wait 40; workspace 3; wait 40; workspace 1", "lock 4000", "resolution; wait 1500; resolution"]) func s7ComesBackAsItWas(_ steps: String) {
         on(row) { run in
@@ -1682,6 +1707,72 @@ import Testing
             _ = run.end()
             if let folder = ProcessInfo.processInfo.environment["WM_CASE_LOGS"] {
                 try? run.mac.trace.text.write(toFile: "\(folder)/after-\(pause)-\(isNew ? "new" : "known")-\(what).txt", atomically: true, encoding: .utf8)
+            }
+        }
+    }
+
+    /// 47, seeds 10657, 10937 and 10680. The front tab is in the Dock or in native fullscreen, and the tab behind it is no window
+    /// to go to. When nothing else is left on the workspace, the empty desktop keeps the keys. Else a hidden window gets them.
+    @Test(arguments: ["minimise front", "native; wait 1500; workspace 1"], ["shut front", "hide front", "quits front"]) func j47TheTabBehindIsNoWindow(_ away: String, _ step: String) {
+        for cost in [1, 40] {
+            // App 0 has another window on workspace 2
+            on(world([takes(cost.ms), usual, usual, usual], [w(0, 1), w(1, 1), w(0, 2), w(2, 3), w(3, 4)]), known: "47: a tab whose front tab is away counts as a window") { run in
+                run.does("click -1; wait 1500; changeTab front; wait \(1500 + cost * 25); \(away); wait 1500; click -2; wait 500; \(step); wait 3000")
+                #expect(run.mac.isProgramInFront && run.focused == "1")
+                run.does("workspace 2; wait 1500; workspace 1; wait 1500")
+                #expect(run.mac.isProgramInFront && run.focused == "1")
+            }
+        }
+    }
+
+    /// 47, seed 10195. Its app was hidden and is back. The tab behind takes no space.
+    @Test(arguments: [1, 40], [true, false]) func j47TabsComeBackFromHiding(_ cost: Int, _ isAlone: Bool) {
+        on(world([takes(cost.ms), usual, usual], [w(0, 1), w(isAlone ? 1 : 0, isAlone ? 2 : 1), w(2, 3)]), known: "47: a tab whose front tab is away counts as a window") { run in
+            run.does("click -1; wait 1500; changeTab front; wait \(1500 + cost * 25); hide front; wait 1500; unhide 0; wait 3000")
+            #expect(run.window(4).shown.width > (isAlone ? 1900 : 900))
+        }
+    }
+
+    /// 49, seed 10195. An app with tabs is hidden, some time after its tab has changed, and comes back. The tab behind is still behind, and takes
+    /// no space. The engine can look at the windows at any moment: after macOS has said that the app is hidden and before they are put away, and
+    /// before the engine has them back. A slow app may not have said by then that it has another tab.
+    @Test(arguments: [1, 40], [100, 500]) func j49ATabStaysBehindWhileItsAppIsHidden(_ cost: Int, _ pause: Int) {
+        for told in [0, 4, 20, 100] {
+            var world = world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 1), w(2, 3)])
+            (world.habits.tellsHiddenAfter, world.habits.hidesWindowsAfter) = (told.ms, 15.ms)
+            (world.habits.readsList, world.habits.thinks) = (1.ms ... 3.ms, 300 ... 2.ms)
+            on(world) { run in
+                run.does("click -1; wait 1500; changeTab front; wait \(pause); hide front; wait 1500; unhide 0; wait 3000")
+                #expect(run.window(4).shown.width > 900, "\(cost) ms per call, told after \(told) ms")
+            }
+        }
+    }
+
+    /// 50, seed 20839. A slow app asks "Save?" before it closes its window. It keeps the keys, because the person has to answer.
+    /// `count`: its windows. The more there are, the longer it takes to say that this one is still there.
+    @Test(arguments: [1, 40, 70, 100], [1, 2, 3]) func j50ASlowAppAsksBeforeItCloses(_ cost: Int, _ count: Int) {
+        var app = takes(cost.ms)
+        app.asksBeforeClosing = true
+        let world = world([app, usual, usual], [w(0, 1), w(1, 1), w(2, 2)] + (1 ..< count).map { _ in w(0, 3) })
+        on(world, known: cost < 100 ? nil : "50: the window beside it has the keys after a second") { run in
+            run.does("click -1; wait \(1500 + cost * 25); close; wait 4000")
+            run.expect(1, 1)
+        }
+    }
+
+    /// 48, seed 20573. The last window of an app closes, the app stays in front, and it opens another one, as with a welcome window. The app
+    /// says that it has the keyboard, and the window list has it a little later: between two looks, for example. It gets its place all the same.
+    @Test(arguments: [1, 40]) func j48AWindowIsListedBetweenTwoLooks(_ cost: Int) {
+        for late in stride(from: 250, to: 30.ms, by: 250) {
+            var app = takes(cost.ms)
+            (app.opensAfter, app.leavesWithLastWindow) = (20.ms ... 20.ms, false)
+            var world = world([app, usual], [w(0, 1), w(1, 2)])
+            (world.habits.readsList, world.habits.listsNewAfter) = (1.ms ... 1.ms, late)
+            on(world) { run in
+                run.does("click -1; wait 1500; close; wait 700; open 0; wait \(300 + cost * 25)")
+                #expect(run.home(of: 3) == "1", "In the list after \(late) µs")
+                run.does("wait 3000")
+                #expect(run.home(of: 3) == "1", "In the list after \(late) µs")
             }
         }
     }
