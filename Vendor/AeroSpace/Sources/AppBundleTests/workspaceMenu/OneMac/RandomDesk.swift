@@ -202,10 +202,68 @@ extension MacSequence {
         return MacSequence(world: world, steps: steps)
     }
 
+    /// The seeds above this have them too, and people who scroll: nearly every workspace has a row, with columns as wide as they want them, from a
+    /// few hundred points to more than the display.
+    static let rowDesks: UInt64 = 70_000
+
+    private static func rowDesk(_ number: UInt64) -> MacSequence {
+        var world = MacWorld.desk(rowDesks + number), random = BenchRandom(seed: ~(number &* 32_452_843)), steps: [MacStep] = []
+        world.habits.glides = world.habits.covers == .none && number % 10 != 3
+        world.habits.reducesMotion = number % 10 == 7
+        for workspace in 1 ... world.workspaces where random.number(0 ... 5) > 0 { world.layouts[workspace] = .scrolling }
+        // Every other of these people takes their time. What is wrong then stays to be seen
+        let isCalm = random.number(0 ... 1) == 0
+        func pause() -> MacStep { .wait(random.pick(isCalm ? [700, 1500, 2500] : [5, 40, 120, 300, 600, 1500])) }
+        func workspace() -> MacStep { .key("workspace \(random.number(1 ... world.workspaces))") }
+        func side() -> String { random.pick(["left", "right"]) }
+        func widens() -> [MacStep] { [.key("resize width \(random.pick(["+", "+", "-"]))\(random.pick([100, 250, 400, 600, 900]))"), pause()] }
+        for number in 1 ... world.displays.count {
+            steps += [.key("workspace \(number)"), .wait(600)]
+            for _ in 0 ..< 4 { steps += widens() + [.key("focus right"), .wait(300)] }
+        }
+        while steps.count < 110 {
+            switch random.number(0 ... 23) {
+                case ..<6:
+                    let way = side()
+                    for _ in 0 ..< random.number(1 ... 4) { steps += [.key("focus \(way)"), pause()] }
+                case 6, 7: steps += widens()
+                case ..<11: steps += fingers(world, &random)
+                case 11, 12: steps += [workspace(), pause()]
+                case 13: steps += [.open(app: random.number(0 ... 4)), pause()]
+                case 14: steps += [random.pick([.key("close"), .close(MacStep.front), .minimise(MacStep.front), .hide(app: random.number(0 ... 4))]), pause()]
+                case 15: steps += [random.pick([.restore(random.number(0 ... 11)), .unhide(app: random.number(0 ... 4))]), pause()]
+                case 16: steps += [random.pick([.tab(MacStep.front), .tab(MacStep.next), .changesTab(random.number(0 ... 11))]), pause()]
+                case 17: if world.displays.count > 1 { steps += [displays(&random), .wait(random.pick([600, 1500]))] }
+                case 18: if random.number(0 ... 1) == 0 { steps += [.restart(isCrash: random.number(0 ... 2) == 0, after: random.pick([300, 1500, 6000])), pause()] }
+                case 19: steps += [.key("move \(side())"), pause()]
+                case 20: steps += [.click(random.number(0 ... 11)), pause()]
+                case 21: steps += [.key(random.pick(["join-with \(side())", "move-node-to-workspace \(random.number(1 ... world.workspaces))", "fullscreen", "balance-sizes", "layout floating tiling"])), pause()]
+                case 22: steps += directions(world, &random) + [pause()]
+                default: steps += [usual(world, &random), pause()]
+            }
+        }
+        return MacSequence(world: world, steps: steps + [.wait(1500)] + (1 ... world.workspaces).flatMap { [.key("workspace \($0)"), .wait(1500)] })
+    }
+
+    /// The seeds above this have the desks and the people of the last two kinds, and their focus follows the pointer.
+    static let pointerDesks: UInt64 = 80_000
+
+    private static func pointerDesk(_ number: UInt64) -> MacSequence {
+        var sequence = number % 2 == 0 ? fullDesk(5000 + number) : rowDesk(5000 + number), random = BenchRandom(seed: ~(number &* 15_485_863))
+        sequence.world.habits.focusFollowsPointer = true
+        sequence.steps = sequence.steps.flatMap { step -> [MacStep] in
+            guard case .wait = step, random.number(0 ... 4) == 0 else { return [step] }
+            return [step, random.number(0 ... 9) < 6 ? .hover(random.number(0 ... 11)) : .nudge, .wait(random.pick([5, 40, 300, 1500]))]
+        }
+        return sequence
+    }
+
     /// `swap` goes to the next display only if the key says so, as `move` and `focus` do.
     private static let swapsOverDisplays = parseCommand("swap --boundaries all-monitors-outer-frame left").cmdOrNil != nil
 
     static func desk(_ seed: UInt64) -> MacSequence {
+        if seed > pointerDesks { return pointerDesk(seed - pointerDesks) }
+        if seed > rowDesks { return rowDesk(seed - rowDesks) }
         if seed > fullDesks { return fullDesk(seed - fullDesks) }
         if seed > arrangedDesks { return arrangedDesk(seed - arrangedDesks) }
         if seed > quietDesks { return quietDesk(seed - quietDesks) }

@@ -19,9 +19,12 @@ import Common
 
     private var spaces: [String: Space] = [:]
     private let focus: (workspace: String, window: UInt32?)
+    /// The keys were with it. If they were still elsewhere, a program that starts begins where they are, and that is right.
+    private let isSettled: Bool
 
     init(_ mac: FakeMac) {
         focus = (globalFocus.workspace.name, globalFocus.windowOrNil?.number)
+        isSettled = mac.keyWindow?.id == focus.window
         for workspace in Workspace.all {
             var shares: [CGFloat] = [], tiled: Set<UInt32> = []
             func shape(_ node: TreeNode) -> String {
@@ -72,6 +75,7 @@ import Common
             let new = spaces.first { $0.value.isShown && $0.value.display == old.display }?.key
             if new != name { result.append("display \(old.display) showed workspace \(name) and shows \(new ?? "none")") }
         }
+        if !before.isSettled { return result }
         if focus.workspace != before.focus.workspace { result.append("the focus was on workspace \(before.focus.workspace) and is on \(focus.workspace)") } else
         if focus.window != before.focus.window, before.focus.window.map(windows.contains) ?? true { result.append("the focus was in window \(before.focus.window.map { "\($0)" } ?? "none") and is in \(focus.window.map { "\($0)" } ?? "none")") }
         return result

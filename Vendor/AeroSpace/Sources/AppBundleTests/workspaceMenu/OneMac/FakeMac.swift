@@ -143,6 +143,8 @@ final class FakeMac: @unchecked Sendable {
         var reducesMotion = false
         /// The configuration lets the pointer follow the focus: to the middle of another display, or of another window.
         var pointerFollows = PointerFollows.nothing
+        /// `focus-follows-mouse.enabled`: the window that the pointer comes into gets the keys.
+        var focusFollowsPointer = false
         var coversAfter = 8.ms ... 16.ms
     }
 

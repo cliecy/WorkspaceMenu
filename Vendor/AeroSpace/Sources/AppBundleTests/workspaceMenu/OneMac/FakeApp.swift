@@ -168,8 +168,8 @@ final class FakeApp: @unchecked Sendable {
     }
 
     /// The program has gone, and nobody asks or listens any more. What it was asked before it still carries out.
+    /// A program that crashes can't give the flag back. The next one has to.
     func isLeft() {
-        flagOfOthers = flag // A program that crashes can't give it back, and the next one knows nothing of it
         thread.finish()
         thread = FakeAppThread(mac.clock, mac.main)
         listener = nil
@@ -366,6 +366,8 @@ final class FakeApp: @unchecked Sendable {
         return true
     }
 
+    /// macOS asks the app whose window is there.
+    func readAtPointer(limit: Duration) -> AppReply<Bool> { ask(limit, "what is at the pointer?") { [self] in fails() ? .refused : .answer(true) } }
     func readMainWindow(limit: Duration) -> AppReply<UInt32?> { ask(limit, "main window?") { [self] in fails() ? .refused : .answer(mainWindow?.id) } }
 
     /// Also those in the Dock. Tabs that don't show are missing, and so is everything on a Space that doesn't show.

@@ -814,6 +814,74 @@ import Testing
         }
     }
 
+    // MARK: Focus that follows the pointer
+
+    private func following(_ apps: [FakeApp.Traits], _ windows: [MacWorld.Window], displays: [FakeMac.Display] = [.wide]) -> MacWorld {
+        var world = world(apps, windows, displays: displays)
+        world.habits.focusFollowsPointer = true
+        return world
+    }
+
+    /// The window that the pointer comes into gets the keys, also on the other display and from an empty workspace.
+    @Test(arguments: [1, 40, 100]) func p4TheFocusFollowsThePointer(_ cost: Int) {
+        on(following([usual, takes(cost.ms), usual], [w(0, 1), w(1, 1), w(2, 3)], displays: two)) { run in
+            run.does("wait 1500")
+            for (window, workspace) in [(1, 1), (2, 1), (3, 3), (1, 1), (2, 1)] as [(UInt32, Int)] {
+                run.does("hover -\(window)")
+                run.expect(workspace, window)
+                run.does("nudge; wait 600")
+                run.expect(workspace, window)
+            }
+            run.does("workspace 5; wait 1500")
+            run.expect(5, nil)
+            run.does("hover -3; wait 600")
+            run.expect(3, 3)
+        }
+    }
+
+    /// The person hasn't chosen what a key puts below the pointer, and the next small movement of a hand doesn't choose it either.
+    @Test(arguments: ["workspace 2", "swap right", "move right", "focus right", "fullscreen", "pan -900 400 0"]) func p5WhatIsPutBelowThePointerGetsNoKeys(_ what: String) {
+        let isRow = what.hasPrefix("pan"), there = isRow ? 1 : 2
+        var world = following([usual, usual, usual, usual], [w(0, 1), w(1, 1), w(2, there), w(3, there)])
+        if isRow { world.layouts = [1: .scrolling] }
+        on(world) { run in
+            run.does("workspace 2; wait 900; focus right; wait 900; workspace 1; wait 900; hover -2; hover -1; \(what); wait 2500")
+            let window = run.mac.keyWindow?.id
+            for _ in 0 ..< 3 { run.does("nudge; wait 400") }
+            #expect(run.mac.keyWindow?.id == window && window != nil)
+        }
+    }
+
+    /// Both options at once: the pointer goes where the focus goes. What lies in the middle of the display is not what the key has chosen.
+    @Test(arguments: [FakeMac.PointerFollows.display, .window]) func p6AKeyThatTakesThePointerAlong(_ what: FakeMac.PointerFollows) {
+        var world = following([usual, usual, usual, usual], [w(0, 1), w(1, 1), w(2, 3), w(3, 3)], displays: two)
+        world.habits.pointerFollows = what
+        on(world) { run in
+            for (from, to) in [(4, 3), (3, 4)] as [(UInt32, UInt32)] {
+                run.does("click -\(from); wait 900; click -\(to); wait 900; click -1; wait 900; focus-monitor right; wait 2000")
+                run.expect(3, to)
+                run.does("nudge; wait 900")
+                run.expect(3, to)
+            }
+            run.does("focus left; wait 1500; focus left; wait 1500")
+            let window = run.mac.keyWindow?.id
+            run.does("nudge; wait 900")
+            #expect(run.mac.keyWindow?.id == window)
+        }
+    }
+
+    /// The pointer moves over a window in native fullscreen. The tiles behind it don't get the focus, that would end the full screen.
+    @Test(arguments: [1, 40]) func p7ThePointerInNativeFullscreen(_ cost: Int) {
+        on(following([takes(cost.ms), usual, usual], [w(0, 1), w(1, 1), w(2, 3)], displays: two)) { run in
+            run.does("hover -1; wait 900; native; wait 2500; point 0; wait 1500")
+            #expect(!run.mac.spaces.isEmpty && run.mac.keyWindow?.id == 1)
+            run.does("nudge; wait 1500")
+            #expect(!run.mac.spaces.isEmpty && run.mac.keyWindow?.id == 1)
+            run.does("hover -3; wait 900; point 0; wait 1500")
+            #expect(!run.mac.spaces.isEmpty && run.mac.keyWindow?.id == 1)
+        }
+    }
+
     /// Its window says at every step that it has moved. That was one question more for each: 36, and 47 with the mouse.
     @Test(arguments: [false, true]) func aSlidingWindowAsksASlowAppLittle(_ isInHand: Bool) {
         on(world([takes(70.ms), usual, usual], [w(0, 1, free), w(1, 2), w(2, 3)])) { run in

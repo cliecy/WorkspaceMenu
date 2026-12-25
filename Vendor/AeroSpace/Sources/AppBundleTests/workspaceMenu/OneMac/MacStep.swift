@@ -14,8 +14,8 @@ enum MacStep: Equatable, CustomStringConvertible {
     case key(String)
     /// A mouse button that stands for the shortcut: held, or moved in some direction. The app in front hears nothing of it.
     case mouse(String)
-    /// The pointer goes to this display.
-    case point(Int)
+    /// The pointer goes to this display, into this window, or a little further in the same one. It stays there until the focus could follow.
+    case point(Int), hover(Int), nudge
     /// Three fingers go so many points to the right on the trackpad, or to the left, in so many milliseconds. They rest for a while before
     /// they are lifted, or stay down.
     case pan(Int, ms: Int, rest: Int), panAndHold(Int, ms: Int), lift
@@ -115,6 +115,8 @@ enum MacStep: Equatable, CustomStringConvertible {
             case "quits": .quits(app: number(0))
             case "mouse": .mouse(words.dropFirst().joined(separator: " "))
             case "point": .point(number(0))
+            case "hover": .hover(number(0))
+            case "nudge": .nudge
             case "pan": .pan(number(0), ms: number(1), rest: number(2))
             case "panHold": .panAndHold(number(0), ms: number(1))
             case "lift": .lift
@@ -144,6 +146,8 @@ enum MacStep: Equatable, CustomStringConvertible {
             case .key(let raw): raw
             case .mouse(let raw): "mouse \(raw)"
             case .point(let display): "the pointer goes to display \(display)"
+            case .hover(let window): "the pointer goes to window \(window)"
+            case .nudge: "the pointer moves a little"
             case .pan(let x, let time, let rest): "fingers go \(x) points in \(time) ms, rest \(rest) ms and are lifted"
             case .panAndHold(let x, let time): "fingers go \(x) points in \(time) ms and stay down"
             case .lift: "the fingers are lifted"
@@ -384,6 +388,18 @@ final class MacRun {
     private func isInView(_ window: FakeWindow) -> Bool { mac.openPoint(of: window) != nil }
     private func isShown(_ window: FakeWindow) -> Bool { engine.window(window.id)?.nodeWorkspace?.isVisible ?? false }
 
+    /// While windows move, nobody can say which one the program finds below the pointer.
+    private func rests() {
+        if !mac.habits.focusFollowsPointer { return }
+        for _ in 0 ..< 60 where !isStill { mac.pass(100.ms); judge.looksAround() }
+    }
+
+    private func movesPointer(to point: CGPoint) {
+        let time = judge.pointerMoves(to: point)
+        mac.moveHand(to: point, isDown: false)
+        for _ in 0 ..< (time + 99.ms) / 100.ms { mac.pass(100.ms); judge.looksAround() }
+    }
+
     /// The left button goes down on this window, and its app comes to the front with it.
     private func press(on window: FakeWindow, at point: CGPoint? = nil) {
         mac.moveHand(to: point ?? mac.openPoint(of: window), isDown: true)
@@ -422,6 +438,7 @@ final class MacRun {
     }
 
     private func letGo() {
+        judge.putsBelowPointer()
         mac.moveHand(isDown: false)
         mac.tell("button") { $0.buttonUp() }
     }
@@ -525,8 +542,17 @@ final class MacRun {
                 mac.main.post("key") { [engine] in engine.pressed(raw) }
             case .point(let number):
                 if mac.displays.isEmpty { break }
+                rests()
                 let area = mac.displays[number % mac.displays.count].area
-                mac.moveHand(to: CGPoint(x: area.midX, y: area.midY), isDown: false)
+                movesPointer(to: CGPoint(x: area.midX, y: area.midY))
+            case .hover(let number):
+                rests()
+                guard let window = window(number, living.filter { isInView($0) && isShown($0) }) else { break }
+                movesPointer(to: mac.openPoint(of: window)!)
+            case .nudge:
+                rests()
+                let hand = mac.hand.at, below = mac.window(at: hand)
+                if let point = [3, -3].map({ CGPoint(x: hand.x + $0, y: hand.y) }).first(where: { mac.window(at: $0) === below }) { movesPointer(to: point) }
             case .pan(let x, let time, let rest):
                 pans(by: x, in: time)
                 mac.pass(rest.ms)

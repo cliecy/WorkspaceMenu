@@ -7,7 +7,7 @@ import Testing
 ///
 ///     SWIFT_DETERMINISTIC_HASHING=1 WM_HUNT_COUNT=2000 WM_HUNT_OUT=/tmp/hunt.tsv swift test --scratch-path build/swiftpm-test --filter SwitchHuntTest
 ///
-/// WM_HUNT_FIRST is the first seed, and WM_HUNT_OUT a file for one line per finding. While it runs, the file next to it that ends
+/// WM_HUNT_FIRST is the first seed, or WM_HUNT_SEEDS="30,43" are all of them, and WM_HUNT_OUT a file for one line per finding. While it runs, the file next to it that ends
 /// in `.seed` has the seed that is on and its steps, in case one ends the program or never ends.
 ///
 ///     SWIFT_DETERMINISTIC_HASHING=1 WM_HUNT_LOOK="shown:2,26;corner:80;17" WM_HUNT_DIR=/tmp/looks swift test …
@@ -52,12 +52,13 @@ struct SwitchHuntTest {
             return
         }
         if let play = Self.setting("WM_HUNT_PLAY") { return try self.play(play) }
-        guard let count = Self.setting("WM_HUNT_COUNT").flatMap({ Int($0) }) else { return Self.judgeSome() }
-        let first = Self.setting("WM_HUNT_FIRST").flatMap { UInt64($0) } ?? 1
+        let some = Self.setting("WM_HUNT_SEEDS")?.split(separator: ",").compactMap { UInt64($0) }
+        guard let count = some?.count ?? Self.setting("WM_HUNT_COUNT").flatMap({ Int($0) }) else { return Self.judgeSome() }
+        let first = some?.first ?? Self.setting("WM_HUNT_FIRST").flatMap { UInt64($0) } ?? 1
         let out = Self.setting("WM_HUNT_OUT")
         var lines: [String] = [], times = SwitchTimes(), runs: [Question: (red: Int, excused: Int, seeds: [UInt64])] = [:]
         let began = ContinuousClock.now
-        for seed in first ..< first + UInt64(count) {
+        for seed in some ?? Array(first ..< first + UInt64(count)) {
             let sequence = Self.sequence(seed)
             if let out { try "\(seed) \(sequence.steps)\n".write(toFile: out + ".seed", atomically: false, encoding: .utf8) }
             let outcome = sequence.run()
