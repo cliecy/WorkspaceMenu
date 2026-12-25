@@ -76,6 +76,9 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         mac.moveHand(isDown: false)
         appForTests = FrontOnMac(self)
         nativeTabsServerForTests = tabs
+        WindowPermission.shared.ask = { [mac] in mac.isPermitted }
+        WindowPermission.shared.askApps = { [mac] in mac.isPermitted }
+        WindowPermission.shared.registered = { [unowned self] in Set(apps.keys) }
         workspaceMenuHoldDesktop = { [unowned self] in heldDisplay = UInt32($0); return true }
         workspaceMenuDesktopHasKeyboard = { [mac] in mac.toldFront == myPid }
         FocusOwner.shared.activate = { [unowned self] in activate(pid: $0) }
@@ -116,6 +119,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         TrayMenuModel.shared.isEnabled = true
         appForTests = nil
         nativeTabsServerForTests = nil
+        WindowPermission.shared = WindowPermission(refused: .shared)
         workspaceMenuHoldDesktop = nil
         workspaceMenuDesktopHasKeyboard = nil
         currentlyManipulatedWithMouseWindowId = nil

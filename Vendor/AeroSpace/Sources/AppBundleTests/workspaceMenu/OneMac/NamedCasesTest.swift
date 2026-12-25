@@ -568,6 +568,7 @@ import Testing
             run.mac.isPermitted = false
             run.does("wait 5000; workspace 2; wait 5000")
             run.mac.isPermitted = true
+            run.mac.main.post("the host looks") { _ = WindowPermission.shared.mayRunForHost() }
             run.does("wait 3000; workspace 1; wait 1500")
             #expect((1 ... 4).map { run.home(of: UInt32($0)) } == ["1", "2", "3", "4"])
             #expect(run.window(1).shown == free)
@@ -747,6 +748,42 @@ import Testing
             run.does("\(steps); wait 2500")
             #expect(columns() == before)
             run.expect(1, 2)
+        }
+    }
+
+    // MARK: Found by the random runs, with their number in the judge's lists
+
+    /// 14, seed 480. Its app takes so long to say where the window is that another workspace is in view meanwhile.
+    @Test func j14ADraggedWindowStaysOnItsWorkspace() {
+        on(world([takes(70.ms), usual], [w(0, 1, free), w(1, 2)]), known: "14: the window goes to the workspace that is in view when its app has answered") { run in
+            run.does("drag -1 200 100; wait 30; tab 1; wait 3000")
+            #expect(run.home(of: 1) == "1")
+            run.expect(2, 2)
+        }
+    }
+
+    /// 15, seed 344.
+    @Test func j15ATileDraggedToTheOtherDisplayKeepsTheKeys() {
+        on(world([usual, usual, usual], [w(0, 1), w(1, 1), w(2, 3)], displays: two), known: "15: the focus stays with the old workspace") { run in
+            run.does("drag -1 1500 0; wait 3000")
+            #expect(run.home(of: 1) == "3")
+            run.expect(3, 1)
+        }
+    }
+
+    /// 18, seeds 472 and 86. A window goes off the screen while everything is still small. At the end the judge asks whether the
+    /// engine still works although nothing happens.
+    @Test(arguments: ["minimise -2", "changeTab -2"]) func j18QuietAfterMissionControl(_ step: String) {
+        on(world([usual, usual, usual], [w(0, 1), w(1, 1), w(2, 2)]), known: "18: the window that is gone is looked at for ever") { run in run.does("mission 600; \(step); wait 3000") }
+    }
+
+    /// 21, seed 35.
+    @Test(arguments: [1, 40, 100]) func j21ANewTabStaysWhereItsWindowIs(_ cost: Int) {
+        on(world([takes(cost.ms), usual], [w(0, 1), w(1, 2)])) { run in
+            run.does("changeTab -1; wait 40; workspace 2; wait 3000")
+            run.expect(2, 2)
+            #expect(Workspace.get(byName: "2").allLeafWindowsRecursive.count == 1)
+            run.does("workspace 1; wait 3000")
         }
     }
 
