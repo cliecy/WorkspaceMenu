@@ -28,10 +28,13 @@ Notes for 3.0 collect here while it is built on the `next` branch, so that 2.x r
 - **Apps that macOS keeps from WorkspaceMenu keep their place in the layout.** Settings → Health names them.
 - Hiding an app with ⌘H no longer shows another workspace on any display.
 - After you close, minimize or quit the last window of a workspace, no hidden window gets what you type any more.
+- `close` on a window with tabs closes one tab and stays with the next one. A second press no longer closes the window beside it.
+- If you go to another app right after ⌘Q, you stay there.
 - A window that a slow app opens right after a switch keeps the keyboard.
 - Windows no longer slide in from the corner when an assistive program switches AXEnhancedUserInterface on while their app comes to the front.
 - After a window comes out of the Dock, shortcuts act on it.
 - A tile you drag right before Mission Control opens goes back to its place afterwards.
+- A window that you let go of while WorkspaceMenu is paused no longer stays in view on every workspace.
 - Switching tabs while a window is still moving no longer leaves an empty place in the layout, and a shortcut right after it acts on the window.
 - A window in full screen or in the Dock no longer jumps into the layout when its app is slow to answer or the screen is locked.
 - Long messages at the bottom of the screen are no longer cut off, and they stay for six seconds.
@@ -63,10 +66,13 @@ Notes for 3.0 collect here while it is built on the `next` branch, so that 2.x r
 - **macOS 不让控制的应用会保留在布局里的位置。** “设置 → 状态检查”会列出它们。
 - 用 ⌘H 隐藏应用后，任何显示器都不会再切到别的工作区。
 - 关闭、最小化或退出工作区里的最后一个窗口后，输入的内容不会再进入看不见的窗口。
+- 对有标签页的窗口使用 `close` 时，只关闭一个标签页，焦点留在下一个标签页上；再按一次不会再关掉旁边的窗口。
+- 按下 ⌘Q 后立刻切到别的应用，焦点会留在那里。
 - 切换后，反应较慢的应用新开的窗口不会再丢掉键盘焦点。
 - 应用切到前台时，即使辅助类程序打开了 AXEnhancedUserInterface，窗口也不会再从屏幕角落滑进来。
 - 窗口从程序坞回来后，快捷键会作用在它上面。
 - 在打开调度中心前刚拖动过的平铺窗口，之后会回到自己的位置。
+- 暂停期间松开正在拖动的窗口后，它不会再出现在每个工作区里。
 - 窗口还在移动时切换标签页，布局里不会再留下空位；切换后马上按快捷键，也会作用在这个窗口上。
 - 应用响应慢或屏幕锁定时，全屏的窗口或收进程序坞的窗口不会再被排进布局。
 - 屏幕底部较长的提示不再被截断，并会停留六秒。
