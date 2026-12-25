@@ -15,7 +15,7 @@ REPORTS = home / "Library/Logs/DiagnosticReports"
 # What somebody who has used 2.1.3 for a while has: chosen, not the defaults
 OLD_SETTINGS = {
     "workspaceMenu.strip.icons": 3, "workspaceMenu.strip.showEmpty": True, "workspaceMenu.strip.selects": "clicked", "workspaceMenu.hud": False, "workspaceMenu.autoCheckUpdates": False,
-    "workspaceMenu.holdShortcuts.delay": 0.8, "workspaceMenu.mouseSideButtons": "custom",
+    "workspaceMenu.holdShortcuts.delay": 0.8, "switchLog": True, "workspaceMenu.mouseSideButtons": "custom",
     "workspaceMenu.mouseButtons": json.dumps({"back": "last-workspace", "forward": "next", "middle": "pass"}).encode(),
 }
 LAYOUTS = {"1": ["arrange", "main-left"], "2": ["window-mode", "keep-layout-off"], "3": ["arrange", "grid"], "4": ["arrange", "free"]}
@@ -119,6 +119,18 @@ class Starts(Lab):
         out = run("osascript", "-l", "JavaScript", "-e", 'ObjC.import("AppKit"); const f = $.NSScreen.screens.js[0].frame; f.size.width + " " + f.size.height')
         self.size = [float(x) for x in out.split()]
 
+    def keep(self, name, what, files=False):
+        """Writes down when it was, the windows as the window manager and the apps see them, and with files what it has saved so far."""
+        folder = self.out / "saved" / name
+        folder.mkdir(parents=True, exist_ok=True)
+        with (folder / "steps.jsonl").open("a") as f:
+            f.write(json.dumps({"at": self.clock(), "what": what, "workspace": self.m.current(), "workspaces": self.workspaces(), "frames": self.frames(),
+                                "ids": {app.name: app.ids[1] for app in self.apps}, "wm": self.m.describe().splitlines()}) + "\n")
+        if files:
+            if SUPPORT.exists():
+                shutil.copytree(SUPPORT, folder / "support", dirs_exist_ok=True)
+            (folder / "preferences.plist").write_bytes(subprocess.run(["defaults", "export", self.m.id, "-"], capture_output=True).stdout)
+
     # ---- the first start
 
     def first(self):
@@ -215,6 +227,8 @@ class Starts(Lab):
                     return out
                 before = round_trip()
                 time.sleep(4)
+                case = f"update-{how}-{len(rows['every window in its place']) + 1}"
+                self.keep(case, "the old version runs, workspace 3 in front")
                 old_places, old, config = self.workspaces(), self.settings(), CONFIG.read_bytes()
                 faults = []
                 if how == "quit":
@@ -226,8 +240,10 @@ class Starts(Lab):
                     self.m.stop()
                 self.bundle(self.new)
                 self.allow()
+                self.keep(case, "right before the first start of 3.0", files=True)
                 run("open", self.m.app, check=True)
                 took = self.until(lambda: self.m.current(), 40)
+                self.keep(case, "3.0 answers for the first time")
                 if took is None:
                     rows["it starts and says no crash"].append(("it did not answer within 40 s", None))
                     self.fresh_crash()
@@ -235,6 +251,7 @@ class Starts(Lab):
                     continue
                 time.sleep(4)
                 rows["it starts and says no crash"].append(("; ".join(faults + self.fresh_crash()) or None, took * 1000))
+                self.keep(case, "4 s later")
                 shown = self.m.current()
                 rows["the same workspace in front"].append((None if shown == "3" else f"workspace {shown}, not 3", None))
                 places = self.workspaces()
@@ -262,6 +279,7 @@ class Starts(Lab):
         self.wipe()
         self.m.install(self.new)
         CONFIG.write_text((here / "hosted.toml").read_text() + features.MORE)
+        run("defaults", "write", self.m.id, "switchLog", "-bool", "YES", check=True)
         for delay in (0, 100):
             back, after = [], []
             for _ in range(self.tries):
@@ -271,6 +289,8 @@ class Starts(Lab):
                 self.cli("workspace", "1")
                 time.sleep(5)
                 shown = self.frames()
+                case = f"crash-{delay}ms-{len(back) + 1}"
+                self.keep(case, "it runs, right before it is killed", files=True)
                 self.m.stop()  # Killed
                 time.sleep(1)
                 hidden = [n for n, f in self.frames().items() if self.seen(f) < 0.1]
@@ -293,10 +313,18 @@ class Starts(Lab):
                     faults.append("it said " + " ".join(l.strip() for l in words.splitlines() if "Message:" in l or "Coordinate:" in l or "Fatal" in l)[:300])
                 faults += [f"window {n} moved although it was in sight" for n in ("a", "b") if max(abs(p - q) for p, q in zip(shown[n], now[n])) > 2]
                 back.append(("; ".join(faults + self.fresh_crash()) or None, there and there * 1000))
+                self.keep(case, "--bring-windows-back has ended, right before the next start", files=True)
                 self.m._launch()
-                time.sleep(4)
-                places, at = self.workspaces(), self.m.current()
-                after.append((None if places == HOMES and at == "1" else f"workspace {at} in front, windows on {places}", None))
+                self.keep(case, "it answers again, and 1 s")
+                faults, last = [], 0
+                for seconds in (4, 10, 20):
+                    time.sleep(seconds - last)
+                    last = seconds
+                    places, at = self.workspaces(), self.m.current()
+                    self.keep(case, f"{seconds} s later")
+                    if places != HOMES or at != "1":
+                        faults.append(f"after {seconds} s workspace {at} in front, windows on {places}")
+                after.append(("; ".join(faults) or None, None))
                 self.m.stop()
                 self.clear()
             slow = f", apps that need {delay} ms per answer" if delay else ""
@@ -472,7 +500,7 @@ def main():
             traceback.print_exc()
             lab.row(part, [(f"the part itself failed: {e}", None)])
         lab.clear()
-    logs = home / "Library/Logs/WorkspaceMenu"
+    logs = home / "Library/Logs/WorkspaceMenu"  # All parts one after the other, by the times in saved/*/steps.jsonl
     if logs.exists():
         shutil.copytree(logs, out / "log-starts", dirs_exist_ok=True)
     features.write(out, "starts", f"Start, update from {old_label} and crash: {label}", lab.rows)

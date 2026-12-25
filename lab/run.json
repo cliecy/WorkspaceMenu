@@ -1,1 +1,1 @@
-{"builds": "258c8175", "arrivals": 20, "candidate": "258c8175", "reference": "", "bad": "", "gate": true, "gate_args": "--parts switch burst keys move daily life kill tab --tries 20", "measure": false, "features": false, "features_args": "", "starts": ""}
+{"builds": "258c8175", "arrivals": 20, "candidate": "258c8175", "reference": "", "bad": "", "gate": false, "measure": false, "features": false, "features_runners": ["macos-15", "macos-26"], "starts": "2.1.3", "starts_args": "--parts crash update --tries 3"}

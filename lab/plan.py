@@ -35,6 +35,7 @@ if starts and not re.fullmatch(r"[0-9.]+", starts):
     sys.exit(f"Not a version: {starts}")
 print(f"starts={starts}")
 print("starts_candidate=" + (settings.get("starts_candidate") or settings.get("candidate", "")).replace("/", "-"))
+print("starts_args=" + settings.get("starts_args", ""))  # For starts.py, for example "--parts crash update"
 print("starts_before=" + settings.get("starts_before", "").replace("/", "-"))  # The build that starts.py replaces with it
 print(f"features={json.dumps(settings.get('features', False))}")
 for part in ("measure", "gate"):  # Either can be left out with false in run.json
