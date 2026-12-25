@@ -1716,7 +1716,7 @@ import Testing
             (app.opensAfter, app.leavesWithLastWindow) = (20.ms ... 20.ms, false)
             var world = world([app, usual], [w(0, 1), w(1, 2)])
             (world.habits.readsList, world.habits.listsNewAfter) = (1.ms ... 1.ms, late)
-            on(world, known: "48: nobody looks any more for a new window that shows between two looks") { run in
+            on(world) { run in
                 run.does("click -1; wait 1500; close; wait 700; open 0; wait \(300 + cost * 25)")
                 #expect(run.home(of: 3) == "1", "In the list after \(late) µs")
                 run.does("wait 3000")
