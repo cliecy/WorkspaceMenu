@@ -79,9 +79,12 @@ final class Solid: NSView {
         w.makeKeyAndOrderFront(nil)
         w.makeFirstResponder(view)
     }
+    /// From the top of the main display down, as the window manager counts
+    func place(_ w: NSWindow) -> [Double] { [w.frame.minX, (NSScreen.screens.first?.frame.maxY ?? 0) - w.frame.maxY, w.frame.width, w.frame.height].map { Double($0) } }
     func list(_ event: String) {
         say(event, ["pid": Int(getpid()), "windows": Dictionary(uniqueKeysWithValues: windows.map { ("\($0.key)", $0.value.windowNumber) }),
-                    "front": number(windows.values.first { $0.tabGroup != nil }?.tabGroup?.selectedWindow), "key": number(NSApp.keyWindow), "active": NSApp.isActive])
+                    "front": number(windows.values.first { $0.tabGroup != nil }?.tabGroup?.selectedWindow), "key": number(NSApp.keyWindow), "active": NSApp.isActive,
+                    "frames": Dictionary(uniqueKeysWithValues: windows.map { ("\($0.key)", place($0.value)) })])
     }
     func told(_ p: [String]) {
         switch p.first {

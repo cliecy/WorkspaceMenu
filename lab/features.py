@@ -462,6 +462,15 @@ def prepare(m, build, style):
     m._launch()
 
 
+def write(out, name, title, rows):
+    macos, ms = run("sw_vers", "-productVersion"), lambda v: "" if v is None else f"{v:.0f} ms"
+    (out / f"{name}.json").write_text(json.dumps({"title": title, "macOS": macos, "rows": rows}))
+    (out / f"{name}.md").write_text("\n".join([
+        f"# {title} on macOS {macos}", "", "| Case | Wrong | Median | Longest |", "| --- | --- | --- | --- |",
+        *(f"| {r['row']} | {len(r['wrong'])} of {r['tries']} | {ms(r['median'])} | {ms(r['longest'])} |" for r in rows), "",
+        *(f"- {r['row']}: {w}" for r in rows for w in r["wrong"][:5]), ""]))
+
+
 def main():
     a = argparse.ArgumentParser()
     a.add_argument("--candidate", required=True)
@@ -491,15 +500,11 @@ def main():
         rows = lab.rows if lab else []
         if lab:
             lab.away()
-            (out / "features.json").write_text(json.dumps({"build": label, "macOS": run("sw_vers", "-productVersion"), "rows": rows, "hands": lab.hands.events}))
+            (out / "hands.json").write_text(json.dumps(lab.hands.events))
         logs = home / "Library/Logs/WorkspaceMenu"
         if logs.exists():
             shutil.copytree(logs, out / "log", dirs_exist_ok=True)
-        ms = lambda v: "" if v is None else f"{v:.0f} ms"
-        (out / "features.md").write_text("\n".join([
-            f"# Mouse, directions, close and shared edges: {label} on macOS {run('sw_vers', '-productVersion')}", "", "| Case | Wrong | Median | Longest |", "| --- | --- | --- | --- |",
-            *(f"| {r['row']} | {len(r['wrong'])} of {r['tries']} | {ms(r['median'])} | {ms(r['longest'])} |" for r in rows), "",
-            *(f"- {r['row']}: {w}" for r in rows for w in r["wrong"][:5]), ""]))
+        write(out, "features", f"Mouse, directions, close and shared edges: {label}", rows)
         m.stop()
     sys.exit(any(r["wrong"] for r in rows))
 

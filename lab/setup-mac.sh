@@ -3,6 +3,7 @@
 # Accessibility and Screen Recording by writing the privacy databases. Refuses to run anywhere else.
 #   setup-mac.sh report
 #   setup-mac.sh allow <app bundle path>...
+#   setup-mac.sh forget <bundle id>
 #   setup-mac.sh settings
 set -euo pipefail
 if [[ ${GITHUB_ACTIONS:-} != true || ${RUNNER_ENVIRONMENT:-} != github-hosted ]]; then
@@ -47,6 +48,10 @@ case ${1:?} in
             done
             echo "Allowed $id"
         done
+        sudo killall tccd 2>/dev/null || true
+        ;;
+    forget)
+        for db in "$system_db" "$(user_db)"; do sudo sqlite3 "$db" "delete from access where client = '${2:?}';"; done
         sudo killall tccd 2>/dev/null || true
         ;;
     settings)

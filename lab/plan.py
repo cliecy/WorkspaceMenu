@@ -28,6 +28,10 @@ print("candidate=" + (os.environ.get("CANDIDATE") or settings.get("candidate", "
 print("reference=" + (os.environ.get("REFERENCE") or settings.get("reference", "")).replace("/", "-"))
 print("gate_args=" + settings.get("gate_args", ""))  # For hosted.py, for example "--compare --parts switch keys"
 print("features_args=" + settings.get("features_args", ""))  # For features.py, for example "--parts mouse --tries 20"
+starts = settings.get("starts", "")  # The released version to update from, for starts.py
+if starts and not re.fullmatch(r"[0-9.]+", starts):
+    sys.exit(f"Not a version: {starts}")
+print(f"starts={starts}")
 print(f"features={json.dumps(settings.get('features', False))}")
 for part in ("measure", "gate"):  # Either can be left out with false in run.json
     print(f"{part}={json.dumps(settings.get(part, True))}")

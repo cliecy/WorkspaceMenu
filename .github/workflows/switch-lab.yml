@@ -52,6 +52,7 @@ jobs:
       gate_args: ${{ steps.plan.outputs.gate_args }}
       features: ${{ steps.plan.outputs.features }}
       features_args: ${{ steps.plan.outputs.features_args }}
+      starts: ${{ steps.plan.outputs.starts }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -166,14 +167,14 @@ jobs:
   # Mouse buttons, direction keys over several displays, closing after a change of tab, a row beside another display
   features:
     needs: [plan, build, gate]
-    if: ${{ !cancelled() && needs.build.result == 'success' && needs.plan.outputs.features == 'true' && needs.plan.outputs.candidate != '' }}
+    if: ${{ !cancelled() && needs.build.result == 'success' && (needs.plan.outputs.features == 'true' || needs.plan.outputs.starts != '') && needs.plan.outputs.candidate != '' }}
     strategy:
       fail-fast: false
       max-parallel: 2
       matrix:
         runner: [macos-15, macos-26, xcode-27]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -190,15 +191,28 @@ jobs:
               ditto -x -k "$zip" "/tmp/lab/builds/$(basename "$zip" .app.zip)"
           done
       - name: Features
+        if: needs.plan.outputs.features == 'true'
         env:
           CANDIDATE: ${{ needs.plan.outputs.candidate }}
           ARGS: ${{ needs.plan.outputs.features_args }}
         run: |
           read -ra some <<<"$ARGS"
           python3 -B lab/features.py --candidate "$CANDIDATE=/tmp/lab/builds/$CANDIDATE/WorkspaceMenu.app" ${some[@]+"${some[@]}"} --out out
+      # First start, the update from a released version (the ZIP people have) and a crash
+      - name: Starts
+        if: ${{ !cancelled() && needs.plan.outputs.starts != '' }}
+        env:
+          CANDIDATE: ${{ needs.plan.outputs.candidate }}
+          OLD: ${{ needs.plan.outputs.starts }}
+        run: |
+          zip="WorkspaceMenu-$OLD-macOS-universal.zip"
+          mkdir -p /tmp/lab/old
+          for file in "$zip" "$zip.sha256"; do curl -fsSL --retry 3 -o "/tmp/lab/old/$file" "https://github.com/cliecy/WorkspaceMenu/releases/download/v$OLD/$file"; done
+          (cd /tmp/lab/old && shasum -a 256 -c "$zip.sha256" && ditto -x -k "$zip" .)
+          python3 -B lab/starts.py --candidate "$CANDIDATE=/tmp/lab/builds/$CANDIDATE/WorkspaceMenu.app" --old "$OLD=/tmp/lab/old/WorkspaceMenu.app" --out out
       - if: always()
         run: |
-          if [[ -f out/features.md ]]; then cat out/features.md >> "$GITHUB_STEP_SUMMARY"; fi
+          for file in features starts; do if [[ -f out/$file.md ]]; then cat "out/$file.md" >> "$GITHUB_STEP_SUMMARY"; fi; done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
