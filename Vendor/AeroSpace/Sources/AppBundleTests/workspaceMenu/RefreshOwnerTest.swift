@@ -49,43 +49,81 @@ struct RefreshOwnerTest {
         try await bench.finish()
     }
 
-    /// Cmd-Tab, while the engine waits for an app that hangs.
-    @Test func anAppThatComesToTheFrontShowsAtOnce() async throws {
-        let bench = try await makeBench([("a", "1"), ("b", "2"), ("c", "3")])
-        bench.app("c").answers = .held
-        bench.refresh()
-        await bench.pass(10)
+    enum Wait: CaseIterable { case forItsWindows, forTheFocus, forANewWindow, toHideItsWindow }
+
+    /// Cmd-Tab, while the engine waits for an app that hangs. Its answer comes later and changes nothing.
+    @Test(arguments: Wait.allCases) func anAppThatComesToTheFrontShowsAtOnce(whileWaiting wait: Wait) async throws {
+        let bench = try await makeBench([("a", "1"), ("b", "2"), ("c", "3"), ("d", "1")])
+        let a = bench.app("a")
+        bench.click(bench.windows[wait == .forTheFocus ? 0 : 3])
+        try await bench.settle()
+        bench.log.clear()
+        switch wait {
+            case .forItsWindows:
+                a.answers = .held
+                bench.refresh()
+                await bench.pass(10)
+            case .forTheFocus: // It is in front
+                a.answers = .held
+                bench.refresh()
+                await bench.pass(150)
+                #expect(bench.log.has(.readFocus("a")))
+            case .forANewWindow:
+                a.answers = .after(10)
+                bench.open("new", app: "a", inFront: false)
+                await bench.pass(25)
+                a.answers = .held
+            case .toHideItsWindow: // The command itself does
+                a.answers = .held
+                bench.command("workspace 3")
+                await bench.pass(200)
+                #expect(globalFocus.workspace.name == "3" && !bench.windows[0].isInCorner)
+        }
+        #expect(!RefreshOwner.shared.isAtRest)
         bench.chooseApp(of: bench.windows[1])
         await bench.pass(0)
-        #expect(!bench.windows[1].isInCorner && globalFocus.workspace.name == "2")
+        for _ in 0 ..< 60 {
+            #expect(!bench.windows[1].isInCorner && globalFocus.workspace.name == "2")
+            await bench.pass(10)
+            if bench.clock.now % 300 < 10 { a.answers = .after(0) }
+        }
+        try await bench.settle()
+        #expect(!bench.windows[1].isInCorner && globalFocus.workspace.name == "2" && bench.windows[0].isInCorner)
         try await bench.finish()
     }
 
+    /// Windows that move, open and close, and clicks from app to app, without a pause. All apps are asked again and again,
+    /// except for one that hangs, and the tree follows all the time.
     @Test func aScanEndsWhileEventsKeepComing() async throws {
         let bench = try await fifteenApps()
         for (index, app) in bench.apps.enumerated() { app.answers = .after(index % 4 * 10) }
-        bench.app("w9").answers = .held
-        var scans = 0, since = 0, end = bench.clock.now + 10_000
+        bench.window("hangs", on: "1").benchApp.answers = .held
+        let end = bench.clock.now + 10_000
+        var scans = 0, step = 0, longest = 0, changed: [(window: BenchWindow, at: Int)] = []
+        bench.log.clear()
         bench.refresh()
-        for step in 0... {
-            if bench.clock.now >= end { break }
+        while bench.clock.now < end {
+            step += 1
             let shown = bench.windows[step % 3]
-            switch step % 4 {
-                case 0: shown.movesItself(to: Point(x: 200, y: 200))
-                case 1: bench.click(shown)
-                case 2: bench.open("new\(step)", app: "b")
-                default: bench.close(bench.windows.last!)
+            switch step % 16 {
+                case 5: changed.append((bench.open("new\(step)", app: "b"), bench.clock.now))
+                case 13: bench.close(bench.windows.last!); changed.append((bench.windows.last!, bench.clock.now))
+                case let other where other % 4 == 1: bench.click(shown)
+                case let other where other % 4 == 3: bench.changeTitle(of: shown)
+                default: shown.movesItself(to: Point(x: 200, y: 200))
             }
-            await bench.pass(5)
-            // Every app that answers has been asked since the last scan began
-            guard Set(bench.log.all("read windows").filter { $0.at >= since }.map(\.mark.who)).count == 15 else { continue }
+            for _ in 0 ..< 10 {
+                await bench.pass(1)
+                for (_, at) in changed { longest = max(longest, bench.clock.now - at) }
+                changed.removeAll { window, _ in window.isClosed == (!window.isBound || window.lifeStatus == .dead) }
+            }
+            guard Set(reads(bench)).subtracting(["hangs"]).count == 15 else { continue }
             scans += 1
-            since = bench.clock.now
+            bench.log.clear()
             bench.refresh()
         }
-        end = bench.clock.now
-        #expect(scans >= 20, "\(scans) scans in 10 seconds")
-        #expect(bench.windows.allSatisfy { $0.isClosed || $0.isBound })
+        // At worst a window has to wait for the pass that runs, and that one still reads where every hidden window is
+        #expect(scans >= 30 && longest < 150, "\(scans) scans in 10 seconds, a window took up to \(longest) ms")
         try await bench.finish()
     }
 
@@ -285,9 +323,10 @@ struct RefreshOwnerTest {
     @Test(arguments: [nil, LayoutRecipe.grid(stacked: nil)]) func aTabThatClosesGivesItsPlaceToTheNext(layout: LayoutRecipe?) async throws {
         let bench = try await makeBench([("a", "1"), ("tab 1", "1"), ("c", "1")])
         if let layout { workspaceMenuSetTilingLayouts(default: .free, workspaces: ["1": .shaped(layout)]) }
-        let tab = bench.windows[1], place = tab.frame
+        let tab = bench.windows[1]
         bench.click(tab)
         try await bench.settle()
+        let place = tab.frame
         let next = bench.selectTab("tab 2", insteadOf: tab)
         bench.close(tab)
         let views = await views(bench)

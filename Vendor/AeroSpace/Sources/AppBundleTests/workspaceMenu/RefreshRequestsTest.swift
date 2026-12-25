@@ -22,7 +22,7 @@ struct RefreshRequestsTest {
         for _ in 0 ..< 20 { world.request(.app(1)) } // While the first question is open
         world.settle()
         #expect(world.asks.map(\.pid) == [1, 1])
-        #expect(world.passes.count == 2)
+        #expect(world.passes.count == 1)
     }
 
     /// The second one gets everything that came while the first one ran.
@@ -57,6 +57,22 @@ struct RefreshRequestsTest {
         #expect(world.passes.count == 2)
     }
 
+    /// A click on a close button. All apps are asked when the button is released, and the window closes a moment later. Its
+    /// app had already answered by then, and another one is slow.
+    @Test func aChangeWaitsForNobody() {
+        var world = PretendMac(apps: 3)
+        world.apps[2]?.delay = 80
+        world.request(.everything)
+        world.wait(10)
+        #expect(world.passes.isEmpty)
+        world.apps[1]?.windows.remove(OpaqueWindowId(10))
+        world.request(.app(1))
+        world.wait(world.apps[1]!.delay)
+        #expect(world.passes.map { $0.work.answers.keys.sorted() } == [[1, 3]] && world.out == [OpaqueWindowId(10)])
+        world.settle()
+        #expect(world.isTreeRight)
+    }
+
     @Test func aLateAnswerGetsItsOwnPass() {
         var world = PretendMac(apps: 3)
         world.apps[2]?.delay = 400
@@ -65,23 +81,32 @@ struct RefreshRequestsTest {
         #expect(world.passes.map { $0.work.answers.keys.sorted() } == [[1, 3], [2]])
     }
 
-    /// Cmd-Tab: the window in front counts, not the lists.
-    @Test func whatTheUserLooksAtWaitsForNoApp() {
+    /// Cmd-Tab, while a pass waits for an app, and while a command does.
+    @Test func whatTheUserLooksAtWaitsForNothing() {
         var world = PretendMac(apps: 3)
-        for pid in world.apps.keys { world.apps[pid]?.delay = 60 }
-        world.request(.everything)
+        world.passTime = 1000
+        world.request(.app(1))
         world.wait(10)
-        world.request(.app(2), .atOnce)
-        #expect(world.passes.map(\.work) == [.init()])
+        #expect(world.pass != nil)
+        world.request(.look)
+        world.command(700)
+        world.wait(10)
+        world.request(.look)
+        #expect(world.looks == [10, 20])
         world.settle()
-        #expect(world.passes.count == 2 + 1) // The scan, and the app once more, because it was asked before it came to the front
+        #expect(world.looks.count == 2)
     }
 
     @Test func theFocusIsAskedBeforeTheList() {
         var requests = RefreshRequests()
         let now = ContinuousClock.now
-        requests.request(.app(1), .atOnce, now: now)
-        #expect(requests.next(now: now, allApps: { [1] }) == [.pass(.init()), .ask(1)])
+        requests.request(.app(1), now: now)
+        requests.request(.look, now: now)
+        #expect(requests.next(now: now, allApps: { [1] }) == [.look, .ask(1)])
+        requests.request(.app(1), now: now)
+        requests.answered(1, .quit, changesTree: true, now: now)
+        let actions = requests.next(now: now, allApps: { [1] })
+        #expect(actions.count == 2 && actions.last == .ask(1), "\(actions)") // The pass, then the question
     }
 
     // MARK: Later
@@ -96,9 +121,9 @@ struct RefreshRequestsTest {
         world.wait(99)
         #expect(world.asks.isEmpty)
         world.wait(1)
-        #expect(world.passes.count == 1) // The windows go to the new displays without waiting for any app
+        #expect(world.looks == [world.now]) // The windows go to the new displays without waiting for any app
         world.settle()
-        #expect(world.asks.count == 5 && world.passes.count == 2)
+        #expect(world.asks.count == 5 && world.passes.count == 1)
     }
 
     @Test func movesAreCollectedFromTheFirstOn() {
@@ -148,7 +173,7 @@ struct RefreshRequestsTest {
     @Test func nothingStartsDuringACommandUnlessItHangs() {
         var world = PretendMac(apps: 2)
         world.command(5000)
-        world.request(.app(1), .atOnce)
+        world.request(.app(1))
         world.wait(999)
         #expect(world.passes.isEmpty && world.asks.isEmpty)
         world.wait(1)
@@ -310,7 +335,7 @@ struct RefreshRequestsTest {
         while world.now < 10_000 {
             let pid = pid_t(random.number(1 ... 15))
             switch random.number(0 ... 9) {
-                case 0: world.request(.app(pid), .atOnce)
+                case 0: world.request(.look); world.request(.app(pid))
                 case 1 ... 4: world.request(.app(pid))
                 case 5: world.request(.displays, .afterQuiet(.milliseconds(300)))
                 default: world.request(.window(OpaqueWindowId(UInt64(pid)), of: pid))
@@ -363,7 +388,7 @@ struct RefreshRequestsTest {
                 case 0, 1, 2: world.open(in: pid)
                 case 3, 4, 5: world.close(in: pid, &random)
                 case 6, 7: if let id = world.apps[pid]?.windows.sorted().first { world.request(.window(id, of: pid)) }
-                case 8: world.request(.app(pid), .atOnce)
+                case 8: world.request(.look)
                 case 9: world.request(.layout, random.pick([.now, .after(.milliseconds(280))]))
                 case 10: world.request(.everything)
                 case 11: world.request(.displays, .afterQuiet(.milliseconds(300)))
@@ -422,6 +447,7 @@ private struct PretendMac {
     private(set) var pass: Pass?
     private(set) var asks: [Ask] = []
     private(set) var passes: [Pass] = []
+    private(set) var looks: [Int] = []
     private(set) var log: [String] = []
     var problems: [String] = []
 
@@ -454,7 +480,9 @@ private struct PretendMac {
 
     // MARK: What happens
 
+    /// As in `RefreshOwner`: while paused it goes nowhere.
     mutating func request(_ subject: RefreshRequests.Subject, _ when: RefreshRequests.Time = .now) {
+        if isPaused { return }
         note("request \(subject) \(when)")
         let from = if case .afterQuiet(let time) = when { now + Int(time / .milliseconds(1)) } else { now }
         made.append(Made(subject: subject, at: now, from: from))
@@ -563,7 +591,12 @@ private struct PretendMac {
                 let question = questions.remove(at: index)
                 note("\(question.pid) says \(question.windows)")
                 if question.windows == .silent { asks[question.index].isSilent = true }
-                requests.answered(question.pid, question.windows, now: instant)
+                let changesTree = switch question.windows {
+                    case .has(let has, let missing, _): !missing.isEmpty || has.keys.contains { tree[$0] == nil }
+                    case .silent: false
+                    case .quit: true
+                }
+                requests.answered(question.pid, question.windows, changesTree: changesTree, now: instant)
             } else if let pass, pass.ends <= now {
                 self.end(pass)
             }
@@ -577,6 +610,11 @@ private struct PretendMac {
         let apps = apps, tree = tree
         let actions = requests.next(now: instant) { Set(apps.filter { !$0.value.hasQuit }.keys).union(tree.values) }
         for action in actions {
+            if action == .look {
+                note("look")
+                looks.append(now)
+                continue
+            }
             if isStrict, let lastCommand {
                 let isHeld = commands.isEmpty ? now < lastCommand.ended + 100 : now < lastCommand.began + 1000
                 if isHeld { problems.append("\(now): \(action) during a command") }
@@ -588,6 +626,7 @@ private struct PretendMac {
                     if pass != nil { problems.append("\(now): two passes at a time") }
                     pass = Pass(work: work, at: now, ends: now + passTime)
                     passes.append(pass!)
+                case .look: break
             }
         }
         if let due = requests.due, due <= instant { problems.append("\(now): due at once, again and again") }
@@ -676,8 +715,10 @@ private struct PretendMac {
                 case .window(let id, of: let pid):
                     done.contains { $0.at >= one.from && $0.work.windows[id] != nil } || isAsked(pid, since: one.from)
                 case .layout: done.contains { $0.at >= one.from }
+                case .look: looks.contains(one.at)
                 case .displays, .everything:
                     done.contains { $0.at >= one.from } && apps.allSatisfy { $1.hasQuit || isAsked($0, since: one.from) }
+                        && (one.subject == .everything || looks.contains { $0 >= one.from })
             }
             if !isServed { problems.append("nobody saw to \(one.subject) of \(one.at)") }
         }

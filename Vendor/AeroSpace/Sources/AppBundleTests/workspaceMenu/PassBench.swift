@@ -652,7 +652,10 @@ final class BenchMac {
                 isDesktop = true
                 bench.log.add(.focused("desktop"))
                 if isNew, TrayMenuModel.shared.isEnabled { FocusOwner.shared.cameToFront(pid: myPid) }
-                if isNew { RefreshOwner.shared.request(.app(myPid), .globalObserver("didActivateApplication"), .atOnce) }
+                if isNew {
+                    RefreshOwner.shared.request(.look, .globalObserver("didActivateApplication"))
+                    RefreshOwner.shared.request(.again(myPid), .globalObserver("didActivateApplication"))
+                }
             }
             return
         }
@@ -688,7 +691,8 @@ final class BenchMac {
         if isNewApp, TrayMenuModel.shared.isEnabled { FocusOwner.shared.cameToFront(pid: window.app.pid) }
         // macOS tells the engine about every app that comes to the front, also about one it asked for itself
         if isNewApp {
-            RefreshOwner.shared.request(.app(window.app.pid), .globalObserver("didActivateApplication"), .atOnce)
+            RefreshOwner.shared.request(.look, .globalObserver("didActivateApplication"))
+            RefreshOwner.shared.request(.again(window.app.pid), .globalObserver("didActivateApplication"))
         } else if isNew {
             bench.report(window.benchApp, kAXFocusedWindowChangedNotification)
         }
