@@ -1167,7 +1167,10 @@ import Testing
                     seen.append(places)
                 }
             }
-            let other = seen[0].filter { name, place in seen[1][name].map { max(abs($0.minX - place.minX), abs($0.minY - place.minY), abs($0.maxX - place.maxX), abs($0.maxY - place.maxY)) > 2 } ?? true }
+            let other = seen[0].filter { name, place in
+                guard let now = seen[1][name] else { return true }
+                return !place.insetBy(dx: -2, dy: -2).contains(now) || !now.insetBy(dx: -2, dy: -2).contains(place)
+            }
             #expect(other.isEmpty, "\(quick) ms between two numbers: \(other), and after the changes \(seen[1])")
         }
     }
