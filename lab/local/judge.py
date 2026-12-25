@@ -361,7 +361,16 @@ def bare_by_colour(shown, surely, maybe, points, rest, wall, frame, own, cover, 
             possible = True
     if own and shown:
         lit = [i for i in range(len(points)) if own(shown[0][2][i]) and own(shown[-1][2][i])]
-        sure += [(x, y) for x, y, _, bare in shown if bare & set(lit)]
+        rows = [{points[i][1] for i in bare} for *_, bare in shown]
+
+        def gap_of_pages(n):
+            """The strip of desktop between two pages of a slide: one whole row of points, in one picture only."""
+            x, y, _, bare = shown[n]
+            one = rows[n]
+            return (len(one) == 1 and {i for i in rest if points[i][1] in one} <= bare and y - x <= 2.5 * frame and any(a <= x <= b for a, b, _ in cover)
+                    and 0 < n < len(shown) - 1 and not one & (rows[n - 1] | rows[n + 1]))
+
+        sure += [(x, y) for n, (x, y, _, bare) in enumerate(shown) if bare & set(lit) and not gap_of_pages(n)]
     for a, b, _ in cover:  # Only where neither page has a hole
         sure += cover_holes(shown, (a, b), points, wall, frame, moved, there, gap)
     return length(sure), possible

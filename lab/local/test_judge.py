@@ -1072,6 +1072,23 @@ class Flow(unittest.TestCase):
         self.assertEqual(len(holes((60, page), (200, with_hole(new, left)), *[(t, with_hole(c, left)) for t, c in fade])), 1)  # A hole before the fade
         self.assertEqual(len(holes((60, page), (200, new), (320, wall))), 1)  # That is no fade
 
+    def test_the_gap_between_two_pages_is_no_bare_desktop(self):
+        points, wall = gate.analyse.grid([0, 0, 800, 600]), [[245, 245, 245]] * 12
+        old, new = [[200, 0, 0]] * 4, [[0, 0, 200]] * 4
+        own = lambda c: c in (old[0], new[0])
+
+        def bare(*pictures, cover=(0.05, 0.12)):
+            """Pictures as rows of the old page, the new one or the wallpaper, one every 17 ms from 50 ms on."""
+            shown = [(0, 0.05, old * 3)] + [(0.05 + 0.017 * n, 0.05 + 0.017 * (n + 1), [c for r in rows for c in {"o": old, "n": new, "-": wall[:4], "h": new[:2] + wall[:2]}[r]])
+                                            for n, rows in enumerate(pictures)] + [(0.05 + 0.017 * len(pictures), 0.6, new * 3)]
+            return judge.bare_by_colour(shown, [], [], points, set(range(12)), wall, 1 / 60, own, [(*cover, "a slide")] if cover else [], 0, 0.6)[0]
+
+        self.assertEqual(bare("oo-", "oon", "o-n", "onn", "-nn"), 0)
+        self.assertGreater(bare("oo-", "oo-", "onn"), 0)  # It stays
+        self.assertGreater(bare("o--", "onn"), 0)  # More than a gap
+        self.assertGreater(bare("ooh", "onn"), 0)  # A hole in the new page
+        self.assertGreater(bare("oo-", "onn", cover=None), 0)  # Without a slide no page moves
+
     def test_how_long_the_gap_between_pages_lasts(self):
         area = [0, 0, 800, 600]
         crack = lambda old, new: judge.crack(old, new, area, gate.analyse.grid(area), 0.3)

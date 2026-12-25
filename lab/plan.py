@@ -32,6 +32,7 @@ starts = settings.get("starts", "")  # The released version to update from, for 
 if starts and not re.fullmatch(r"[0-9.]+", starts):
     sys.exit(f"Not a version: {starts}")
 print(f"starts={starts}")
+print("starts_candidate=" + (settings.get("starts_candidate") or settings.get("candidate", "")).replace("/", "-"))
 print(f"features={json.dumps(settings.get('features', False))}")
 for part in ("measure", "gate"):  # Either can be left out with false in run.json
     print(f"{part}={json.dumps(settings.get(part, True))}")

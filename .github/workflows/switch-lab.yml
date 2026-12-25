@@ -53,6 +53,7 @@ jobs:
       features: ${{ steps.plan.outputs.features }}
       features_args: ${{ steps.plan.outputs.features_args }}
       starts: ${{ steps.plan.outputs.starts }}
+      starts_candidate: ${{ steps.plan.outputs.starts_candidate }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -207,7 +208,7 @@ jobs:
       - name: Starts
         if: ${{ !cancelled() && needs.plan.outputs.starts != '' }}
         env:
-          CANDIDATE: ${{ needs.plan.outputs.candidate }}
+          CANDIDATE: ${{ needs.plan.outputs.starts_candidate }}
           OLD: ${{ needs.plan.outputs.starts }}
         run: |
           zip="WorkspaceMenu-$OLD-macOS-universal.zip"
