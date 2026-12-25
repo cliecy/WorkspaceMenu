@@ -88,6 +88,8 @@ func setUpWorkspacesForTests() {
     SwitchDriver.shared = SwitchDriver(.none)
     nativeTabsServerForTests = nil
     NativeTabs.shared.reset()
+    SavedPlaces.resetForTests()
+    workspaceMenuArrangementNoted = nil
 }
 
 extension ParsedCmd {

@@ -108,17 +108,8 @@ extension Workspace {
 /// nearest to where it floats. Positions are fractions of the workspace, top-left origin.
 @MainActor func seedSlotOrderFromFloating(_ workspace: Workspace, _ positions: [(id: OpaqueWindowId, x: CGFloat, y: CGFloat)]) {
     guard let recipe = workspace.keptRecipe, slotOrders[workspace.name] == nil, positions.count > 1,
-          let slots = recipe.shape(positions.count, portrait: workspace.isPortrait)?.unitRects
-    else { return }
-    let cost = positions.map { p in
-        slots.map { slot in
-            let dx = Double(p.x - slot.minX), dy = Double(p.y - slot.minY)
-            return dx * dx + dy * dy
-        }
-    }
-    var bySlot = [OpaqueWindowId?](repeating: nil, count: positions.count)
-    for (row, slot) in LayoutShapes.assignment(cost).enumerated() { bySlot[slot] = positions[row].id }
-    slotOrders[workspace.name] = bySlot.compactMap { $0 }
+          let order = recipe.order(of: positions, portrait: workspace.isPortrait) else { return }
+    slotOrders[workspace.name] = order
 }
 
 /// Reports workspaces whose windows changed since the last layout pass: windows opened, closed, moved in or out,

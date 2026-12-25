@@ -32,14 +32,9 @@ public func workspaceMenuWillQuit() {
 private struct AppServerTerminationHandler: TerminationHandler {
     @MainActor
     func beforeTermination() {
-        // Every window to the middle of its display. WorkspaceMenu: a visible window that floats because of its workspace's
-        // window mode already has the geometry the user chose, and stays where it is.
-        var frames: [UInt64: CGRect] = [:]
-        for window in Window.all where !window.inNativeSpace && !(!window.isHiddenInCorner && keepsGeometryOnQuit(window.windowId)) {
-            let area = (window.nodeMonitorInfo ?? mainMonitorInfo).visibleRect.cgRect
-            let size = window.lastFloatingSize ?? area.size
-            frames[window.windowId.rawId] = CGRect(x: area.midX - size.width / 2, y: area.midY - size.height / 2, width: size.width, height: size.height)
-        }
+        // WorkspaceMenu: as when the app quits by itself
+        let main = ScreenArea(frame: mainMonitorInfo.rect.cgRect, visible: mainMonitorInfo.visibleRect.cgRect)
+        let frames = WindowPlaces.quitFrames(workspaceMenuWindowPlacements(), fallback: main)
         workspaceMenuRestoreFramesForQuit(frames, timeout: 1)
     }
 }
