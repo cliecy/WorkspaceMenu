@@ -119,6 +119,13 @@ let asks: [(name: String, does: (Anchor) -> Void)] = [
     ("server", { $0.makeKey(); axError = windowServerFront(UInt32($0.windowNumber)) }),
     ("by user", { $0.makeKey(); axError = causedByUser(2) }),
     ("by user, front only", { $0.makeKey(); axError = causedByUser(3) }), // What the app does
+    ("ordered front, by user, front only", { $0.makeKeyAndOrderFront(nil); axError = causedByUser(3) }),
+    ("ordered regardless, by user, front only", { $0.orderFrontRegardless(); $0.makeKey(); axError = causedByUser(3) }),
+    ("ordered front, then back", { window in
+        window.makeKeyAndOrderFront(nil)
+        onActive = { DispatchQueue.main.async { window.orderBack(nil) } }
+        axError = causedByUser(3)
+    }),
 ]
 
 struct Trial { let window: String, ask: Int, isByHotkey: Bool, isParked: Bool }
@@ -232,15 +239,14 @@ var hotkeyAt: Double?, onHotkey: (() -> Void)?
         return write("# no target", to: "result.tsv")
     }
     var trials: [Trial] = []
-    for ask in asks.indices {
+    for ask in 4 ..< asks.count {
         trials.append(Trial(window: "tiny", ask: ask, isByHotkey: false, isParked: true))
         trials.append(Trial(window: "tiny", ask: ask, isByHotkey: false, isParked: false))
     }
-    trials.append(Trial(window: "tiny", ask: 0, isByHotkey: true, isParked: true))
-    trials.append(Trial(window: "tiny", ask: 4, isByHotkey: true, isParked: true))
+    trials.append(Trial(window: "tiny", ask: 0, isByHotkey: true, isParked: false))
     let anchors = Dictionary(uniqueKeysWithValues: kinds.map { ($0, makeAnchor($0)) })
     write("window\task\ttrigger\ttarget\tfront ms\tactive ms\tkey ms\tkey at 150\tkey at 900\twindow is\tin the list\terror", to: "result.tsv")
-    for _ in 0 ..< 4 {
+    for _ in 0 ..< 8 {
         for trial in trials.shuffled() {
             let result = play(trial, anchors[trial.window]!, target)
             write("\(trial.window)\t\(asks[trial.ask].name)\t\(trial.isByHotkey ? "hotkey" : "none")\t\(trial.isParked ? "parked" : "in view, settings open")\t\(result)", to: "result.tsv")
