@@ -3,7 +3,7 @@ import Common
 @testable import AppBundle
 
 /// One thing that the person, an app or macOS does. Windows and apps are numbers that count round, so a sequence still makes
-/// sense when steps are taken out of it.
+/// sense when steps are taken out of it. A window's number below zero is its own: -3 is window 3, if it can be meant.
 enum MacStep: Equatable, CustomStringConvertible {
     /// A shortcut of ours.
     case key(String)
@@ -223,7 +223,10 @@ final class MacRun {
 
     private var living: [FakeWindow] { mac.windows.values.filter { $0.place == .desktop && !$0.app.isHidden }.sorted { $0.id < $1.id } }
 
-    private func window(_ number: Int, _ windows: [FakeWindow]) -> FakeWindow? { windows.isEmpty ? nil : windows[number % windows.count] }
+    private func window(_ number: Int, _ windows: [FakeWindow]) -> FakeWindow? {
+        if number < 0 { return windows.first { $0.id == UInt32(-number) } }
+        return windows.isEmpty ? nil : windows[number % windows.count]
+    }
     private func app(_ number: Int) -> FakeApp? {
         let apps = mac.apps.filter { !$0.hasEnded }
         return apps.isEmpty ? nil : apps[number % apps.count]
@@ -248,7 +251,11 @@ final class MacRun {
     private var lastAct: Micro = .min / 2
     private let breath: Micro
 
+    /// Steps in words, as `MacStep.init` reads them.
+    func does(_ steps: String) { for step in steps.split(separator: ";") { play(MacStep(step.trimmingCharacters(in: .whitespaces))) } }
+
     func play(_ step: MacStep) {
+        mac.trace.add("-- \(step)")
         if hasQuit { return }
         if step.isOfPerson {
             mac.pass(max(0, lastAct + breath - mac.clock.now))
@@ -447,10 +454,7 @@ struct MacSequence {
     /// In one go: nothing here waits for anything real.
     @MainActor func run(_ sabotage: Sabotage = Sabotage(), isTraced: Bool = false) -> MacRun.Outcome {
         let run = MacRun(world, sabotage, isTraced: isTraced)
-        for step in steps {
-            run.mac.trace.add("-- \(step)")
-            run.play(step)
-        }
+        for step in steps { run.play(step) }
         return run.end()
     }
 

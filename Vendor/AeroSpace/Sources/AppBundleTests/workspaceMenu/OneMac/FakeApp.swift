@@ -82,6 +82,8 @@ final class FakeApp: @unchecked Sendable {
         var errsOnFlag = false
         /// It hands the front to the next app once its last window has closed.
         var leavesWithLastWindow = true
+        /// "Do you want to save?": its windows stay when somebody presses their close button.
+        var asksBeforeClosing = false
     }
 
     let pid: Int32
@@ -336,7 +338,7 @@ final class FakeApp: @unchecked Sendable {
         ask(limit, "close \(id)") { [self] in
             guard let window = window(id) else { return .gone }
             if fails() { return .refused }
-            mac.close(window)
+            if !traits.asksBeforeClosing { mac.close(window) }
             return .answer(())
         }
     }
@@ -663,9 +665,9 @@ extension FakeMac {
 
     /// Another tab of the group shows in the same place. It has a number of its own.
     func changeTab(_ old: FakeWindow) -> FakeWindow {
-        let new = makeWindow(old.app, old.own)
-        new.shown = old.shown
-        new.settles = old.settles
+        let new = makeWindow(old.app, old.shown)
+        // What is on its way for the window arrives for the tab that shows
+        if old.own != old.shown { move(new, to: old.own, after: max(0, old.settles - clock.now), slides: false) }
         order.removeAll { $0 === new }
         order[order.firstIndex { $0 === old }!] = new
         old.place = .behindTab
