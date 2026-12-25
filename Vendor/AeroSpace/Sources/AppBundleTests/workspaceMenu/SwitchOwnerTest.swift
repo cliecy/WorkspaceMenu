@@ -768,6 +768,16 @@ struct SwitchOwnerTest {
         #expect(world.time(.parked(old))! < start + 100, "\(world.text)")
     }
 
+    /// Only asked for a place, it doesn't name another. Where it comes to rest is enough for the old windows (seed 388).
+    @Test func theOldWindowsDoNotWaitForTheSecondAsk() {
+        let (world, old, new) = two()
+        world.app(of: new).shift = 30
+        world.switchTo("2")
+        let start = world.now
+        world.settle()
+        #expect(world.count(.asked(new)) == 2 && world.time(.parked(old))! < start + 400, "\(world.text)")
+    }
+
     /// Point 8, seeds 170 and 342: "shown" wrote over what was learned for "hidden".
     @Test func whatStaysInViewOfAHiddenWindowIsLearnedOnce() {
         let (world, old, _) = two()
