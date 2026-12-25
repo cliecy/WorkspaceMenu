@@ -336,7 +336,7 @@ struct FramePlan {
         area.height += 1 // A layout takes it off, see `Layout`
         let context = Context(
             workspace: workspace, display: 0, area: area, gaps: ResolvedGaps(gaps: config.gaps, monitor: info), held: currentlyManipulatedWithMouseWindowId,
-            isPaused: false, mostRecentTiled: root.mostRecentWindowRecursive, strip: nil, screen: StripScreen(info, all: []),
+            isPaused: false, mostRecentTiled: root.mostRecentWindowRecursive, strip: nil, lag: StripLag(), screen: StripScreen(info, all: []),
         )
         return Layout(root, context) { _, context in context.area }.rects.reduce(into: [:]) { result, it in
             if let window = it.node as? Window { result[window.windowId] = it.virtual }
