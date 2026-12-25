@@ -69,6 +69,7 @@ final class FocusOwner {
         overlays = nil
         activation += 1
         toClose = nil
+        docked = nil
         FocusTurn.bodies = []
         refresh = Self.realRefresh
         withdraw = Self.realWithdraw
@@ -209,8 +210,12 @@ final class FocusOwner {
     /// Its app can be slow to say that a window is in the Dock. Then the window is on no Space, unlike one on another desktop.
     private func isInDock(_ window: Window) -> Bool {
         if window.app.isHidden || !SwitchDriver.shared.isOffScreen(window.number) || NativeTabs.shared.isBackgroundTab(window.windowId) { return false }
-        return SavedPlaces.shared.shownWindows.map { !$0.contains(UInt64(window.number)) } ?? false
+        if SavedPlaces.shared.shownWindows.map({ $0.contains(UInt64(window.number)) }) ?? true { return false }
+        docked = window.windowId
+        return true
     }
+    /// The last one of which `isInDock` was true.
+    private var docked: OpaqueWindowId?
 
     private func hasQuit(_ pid: Int32) -> Bool { app(pid)?.hasQuit ?? true }
 
@@ -238,7 +243,8 @@ final class FocusOwner {
         let isLeftHidden = requests.appInFront.map { $0 != pid && app($0)?.isHidden == true } ?? false
         let left = requests.windowInFront.flatMap { $0.pid == pid || $0 == .desktop ? nil : Window.get(byId: $0.window) }
         let isLeftOffScreen = left.map { !$0.inNativeSpace && SwitchDriver.shared.isOffScreen($0.number) } ?? false
-        perform(requests.cameToFront(pid: pid, isLeftHidden: isLeftHidden, isLeftOffScreen: isLeftOffScreen, isLeftGone: isKeyboardGone, isByShortcut: isShortcutHeld, now: now))
+        let isLeftGone = requests.isChoiceOpen && isKeyboardGone // Otherwise nobody would take it for a choice of the user
+        perform(requests.cameToFront(pid: pid, isLeftHidden: isLeftHidden, isLeftOffScreen: isLeftOffScreen, isLeftGone: isLeftGone, isByShortcut: isShortcutHeld, now: now))
         if pid == FocusRequests.Target.desktop.pid { watchPointerOnDesktop() }
         overlays = pid == FocusRequests.Target.desktop.pid ? nil : (pid, SwitchDriver.shared.overlays(of: pid))
         Task.startUnstructured { @MainActor in // It can show a moment after its app has come
@@ -432,7 +438,7 @@ final class FocusOwner {
                 case .send(FocusRequests.Target.desktop.window, _): holdDesktop()
                 case .send(let id, let raise):
                     // Raising it could bring it back from the Dock. Its app says soon that it is there, and then the next one is asked for
-                    guard let window = Window.get(byId: id), !isInDock(window) else { continue }
+                    guard let window = Window.get(byId: id), docked != id || !isInDock(window) else { continue }
                     window.nativeFocus(raise: raise)
                 case .check(let number, let time):
                     Task.startUnstructured { @MainActor in
