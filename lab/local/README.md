@@ -12,7 +12,7 @@ It uses the WorkspaceMenu that is running; it never installs or starts one. **It
 | Part | What | Time (estimate) |
 |---|---|---|
 | start | opens 6 test apps on up to 4 empty workspaces, two per display if there are, then looks at every workspace once | 20 s |
-| `switch` | 64 switches to the test apps with the real shortcuts, 42 to the owner's workspaces by command; with two displays 12 more from one to the other between workspaces that are visible already | 90 s |
+| `switch` | 64 switches to the test apps with the real shortcuts, 42 to the owner's workspaces by command; with two displays 12 more from one to the other between workspaces that are visible already. Every picture on the way has to be explained by the old and the new windows, moved by one distance. Then, per display, a free test window completely behind a tile (it must never be seen) and in front of it (the pictures must have it), 5 times each, arriving and leaving; the window order is read before every try. Needs `gate.sh build` | 90 s and 30 s per display |
 | `burst` | 50 quick bursts with the real shortcuts, Option let go between the keys, and 30 with Option held down, in rows of their own; each judged 2.5 s after its last key. Then Option twice, 1 s, Option twice again, 3 times: an assistant's window that this opens and closes may change nothing | 250 s |
 | `keys` | F20, which types nothing, every 15 ms during 20 switches: which test window gets it; 5 times on an empty workspace | 30 s |
 | `move` | test windows moved with and without following, a free one, one closed, one that opens while a program asks `list-windows` every 70 ms; the chat app coming forward 0.3 s after a key and later; a click | 90 s |

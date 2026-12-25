@@ -21,7 +21,7 @@ APPS = {
     "web": ({"assist": True, "delay": 1, "size_delay": 8, "min_width": 500}, (230, 210, 40)),
     "narrow": ({"min_width": 900}, (200, 60, 210)),
     "slider": ({"assist": True}, (60, 210, 220)),
-    "extra": ({}, (240, 130, 60)),  # Only opened by `move`, `strip` and `daily`, to be closed again
+    "extra": ({}, (240, 130, 60)),  # Only opened by `switch`, `move`, `strip` and `daily`, to be closed again
 }
 SETS = [["plain"], ["chat", "mate"], ["web", "narrow"], ["slider"]]
 clock = lambda: time.clock_gettime(time.CLOCK_UPTIME_RAW)
@@ -251,8 +251,8 @@ class Gate:
     def begin(self):
         if not TOOL.exists() or not all((BUILD / f"Lab-{n}.app").exists() for n in APPS):
             raise Stop("run 'gate.sh build' first")
-        if any(p.startswith(("daily", "strip")) for p in self.parts) and any(source.stat().st_mtime > (BUILD / name).stat().st_mtime for name, source in SOURCES.items()):
-            raise Stop("the parts 'daily' and 'strip' need the newer test apps: run 'gate.sh build' first")
+        if any(p.startswith(("daily", "strip", "switch")) for p in self.parts) and any(source.stat().st_mtime > (BUILD / name).stat().st_mtime for name, source in SOURCES.items()):
+            raise Stop("the parts 'switch', 'daily' and 'strip' need the newer test apps: run 'gate.sh build' first")
         info = json.loads(subprocess.run([str(TOOL), "idle"], capture_output=True, text=True, timeout=20).stdout)
         posted = RESULTS / "last-input"  # Our own keys count as a touch for macOS
         last = float(posted.read_text()) if posted.exists() else 0
@@ -635,6 +635,102 @@ class Gate:
                     self.visit(ws)
                     self.visit(self.shown[(d + 1) % len(self.displays)])
                 self.go([ws], "key" if ws in ours else "cli", part, "own" if ws in ours else "owner")
+
+        if part == "switch":
+            for d in range(len(self.displays)):
+                self.behind(d)
+
+    def stack(self):
+        """The test windows on screen, front to back, as the window server has them now."""
+        tag = self.tool.tag()
+        self.tool.tell(f"stack {tag}")
+        return self.tool.when("stack", tag)["w"]
+
+    def behind(self, d, tries=5):
+        """A free test window that lies completely behind a tile must not be seen in any picture of a switch, and one in
+        front of it has to be in the pictures too, not only afterwards. Only the colours can say that."""
+        t, w = self.tool, self.windows
+        where = f", display {d + 1}" if len(self.displays) > 1 else ""
+        names = [f"15 A free window behind a tile is never seen, arriving{where}", f"15 Behind, leaving{where}",
+                 f"15 A free window in front of a tile is in the pictures, too, arriving{where}", f"15 In front, leaving{where}"]
+        ours = [ws for ws in self.own_ws if ws in self.places and self.display_of[ws] == d]
+        why = "no pictures" if not self.blank else "fewer than 2 test workspaces there" if len(ours) < 2 else None
+        if why:
+            self.notes.append(f"15 A free window behind or in front of a tile{where}: not tried, {why}.")
+            for name in names:
+                self.rows.append([name, "–", "0 wrong", "not measured"])
+            return
+        host = min(ours, key=lambda ws: len(self.where[ws]))  # Best with a single tile
+        partner = next(ws for ws in ours if ws != host)
+        tile = self.where[host][0]
+        self.start_app("extra", host)
+        t.tell("own " + " ".join(map(str, self.pids.values())))
+        t.track(self.known | {w["extra"]})
+        self.cli("layout", "--window-id", w["extra"], "floating")
+        self.settle()
+        x, y, width, height = self.places[host]["windows"][w[tile]]["rect"]
+        dx, dy = max(30, width * 0.08), max(30, height * 0.08)
+        t.tell(f"say extra place:{x + dx:.0f},{y + dy:.0f},{width - 2 * dx:.0f},{height - 2 * dy:.0f}")
+        t.sleep(0.5)
+        self.wait_pictured("extra")
+        colours = {n: APPS[n][1] for n in w}
+        points = analyse.grid(self.displays[d]["area"])
+        put = lambda ws: [(n, self.places[ws]["windows"][w[n]]["rect"]) for n in self.where[ws]]
+        beside = [some for ws in self.own_ws if ws in self.places and self.display_of[ws] != d for some in put(ws)]
+        skipped = []
+
+        def ready(front):
+            """The rectangle of the free window if everything is as wanted, else None."""
+            r, order = t.rects.get(w["extra"]), self.stack()
+            tx, ty, tw, th = t.rects.get(w[tile], (0, 0, 0, 0))
+            inside = bool(r) and r[0] > tx and r[1] > ty and r[0] + r[2] < tx + tw and r[1] + r[3] < ty + th
+            both = w["extra"] in order and w[tile] in order
+            bad = ("no picture has it" if self.pids["extra"] not in self.pictured(d) else "it is not inside the tile" if not inside else "it is not on the screen" if not both
+                   else "the order is another one" if (order.index(w["extra"]) < order.index(w[tile])) != front else None)
+            if bad:
+                skipped.append(bad)
+            return None if bad else list(r)
+
+        def wrong(made, r, front, arriving):
+            """What the pictures of this switch show that they should not."""
+            if not judge.watching(t.events, d, made["start"], made["end"]):
+                skipped.append("the pictures broke off")
+                return None
+            free, tiles = ("extra", r), put(host)
+            hosts = tuple([free, *tiles] if front else [*tiles, free])
+            pictures = [(e["t"], e["c"]) for e in list(t.events) if e["e"] == "seen" and e["d"] == d and made["go"] < e["t"] <= made["end"]]
+            if not pictures:
+                skipped.append("no picture came")
+                return None
+            old, new = (put(partner), hosts) if arriving else (hosts, put(partner))
+            odd = judge.odd_pictures(pictures, points, colours, old, new, beside, self.displays[d]["area"][3])
+            return list(dict.fromkeys(f"{(at - made['go']) * 1000:.0f} ms after the key: {what}" for at, what in odd))[:3]
+
+        for front, title, other in ((False, *names[:2]), (True, *names[2:])):
+            arriving, leaving = Tries(), Tries()
+            for _ in range(tries):
+                self.visit(host)
+                self.cli("focus", "--window-id", w["extra" if front else tile])
+                self.settle()
+                r = ready(front)
+                out = self.go([partner], "key", "", "way")
+                leaving.append(wrong(out, r, front, False) if r else None)
+                back = self.go([host], "key", "", "way")
+                after = ready(front)  # Hidden windows have no order to look at, so it counts if it is right before and after
+                arriving.append(wrong(back, after, front, True) if r and after and analyse.near(r, after) else None)
+            self.tally(title, arriving, tries)
+            self.tally(other, leaving, tries)
+        for text in dict.fromkeys(skipped):
+            self.notes.append(f"15 A free window behind or in front of a tile{where}: {skipped.count(text)} times not judged, {text}.")
+        t.tell(f"end {self.pids['extra']}")
+        self.settle(0.8)
+        w.pop("extra")
+        if not self.is_ours(self.pids["extra"], "extra"):
+            self.pids.pop("extra")
+        t.track(self.known)
+        self.visit(host)
+        self.cli("focus", "--window-id", self.places[host]["focus"])
+        self.settle()
 
     def part_burst(self, count=50, held=30):
         ours = sorted((ws for ws in self.own_ws if ws in self.places), key=lambda ws: ws in self.keyless)

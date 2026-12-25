@@ -456,6 +456,8 @@ func record(hands: Bool) {
                 command(p[1].split(separator: ",").map { CGKeyCode(UInt16($0)!) })
             case "say":
                 DistributedNotificationCenter.default().postNotificationName(.init("lab.gate.\(p[1])"), object: p[2], userInfo: nil, deliverImmediately: true)
+            case "stack":  // The tracked windows on screen, front to back
+                emit(["t": now(), "e": "stack", "tag": p[1], "w": list(.optionOnScreenOnly).filter { shared.tracked.contains($0.id) && $0.alpha > 0 }.map(\.id)])
             case "hold":
                 guard p[1] == "off" || (shared.wm != 0 && kill(shared.wm, 0) == 0) else { refuse("hold", "the window manager is not running"); break }
                 hold(p[1] == "on")

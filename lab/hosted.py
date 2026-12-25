@@ -62,6 +62,8 @@ def moments(name, judged, faulty):
         return [tell(w, f"{least(w[timed[title]]):g} ms") for w in some[:3]]
     if title == "1 Bare desktop":
         return [tell(w, f"bare for {w['bare_sure']:g} ms") for w in single if w["bare_sure"]]
+    if title == "2 Pictures on the way that show a wrong window":
+        return [tell(w, w["odd"][0][1]) for w in single if w["odd"]]
     if title == "2 Slides":
         return [tell(w, ", ".join(f"{r} {x['steps']} steps in {x['slide_ms']} ms" for r, x in w["windows"].items() if x["steps"] > 1)) for w in single if any(x["steps"] > 1 for x in w["windows"].values())]
     if title == "12 Cover missing or late":

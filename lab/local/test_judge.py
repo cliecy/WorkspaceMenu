@@ -319,8 +319,8 @@ class FakeTool(gate.Tool):
             if m.shown[m.display(ws)] != ws and not m.paused and not m.left:
                 r = [x + 1 - width if m.display(ws) == 0 else x + width - 1, y + height - 1, width, height]
             else:
-                n = sum(o[0] == ws for o in m.windows.values())
-                i = beside[ws] = beside.get(ws, -1) + 1
+                n = max(1, sum(o[0] == ws and other not in m.free for other, o in m.windows.items()))  # A free one takes no room
+                i = beside[ws] = beside.get(ws, -1) + (w not in m.free)
                 r = [x + i * width // n, y, width // n, height]
             if w in m.free:
                 r = m.free[w] if r[1] == y else r
@@ -342,6 +342,9 @@ class FakeTool(gate.Tool):
             for d in [d for d in range(len(m.shown)) if self.seen[d] != m.shown[d]]:
                 self.blur(d)
         self.seen = list(m.shown)
+        m.order = [w for w in m.order if w in m.windows] + [w for w in m.windows if w not in m.order]
+        if top:
+            m.order.sort(key=lambda w: w != top)
         if top and top != self.top:
             m.last = self.top if self.top in m.windows else m.last  # What Command and Tab choose
             self.take({"t": now, "e": "front", "pid": m.windows[top][1]})
@@ -369,6 +372,15 @@ class FakeTool(gate.Tool):
         tag = {"key": p[-1], "run": p[1] if len(p) > 1 else "", "probe": p[1] if len(p) > 1 else "", "click": p[-1], "tap": p[-1], "chord": p[3] if p[0] == "chord" else ""}.get(p[0])
         if tag:
             self.events.append({"t": self.t(), "e": "go", "tag": tag})
+        if m.paint and p[0] in ("eyes", "own"):
+            for d in range(len(m.displays)):
+                if p[0] == "eyes":
+                    self.events.append({"t": self.t(), "e": "eyes", "d": d, "ok": True, "wallpaper": True})
+                self.events.append({"t": self.t(), "e": "filter", "d": d, "ok": True, "own": [v[1] for v in m.windows.values()]})
+        if p[0] == "stack":
+            self.events.append({"t": self.t(), "e": "stack", "tag": p[1], "w": [w for w in m.order if w in m.windows]})
+        if p[0] == "say" and p[2].startswith("place:"):
+            m.free[next(w for w, v in m.windows.items() if v[2] == p[1])] = [int(x) for x in p[2][6:].split(",")]
         if p[0] == "chord":
             m.scroll_key(int(p[1]), p[2])
         if p[0] == "hold":
@@ -442,8 +454,43 @@ class FakeTool(gate.Tool):
             m.asked = p[0]
             if m.touched_at == m.switched:
                 self.stopped = "somebody touched the Mac"
+            old = list(m.shown)
             m.go(ws)
+            self.show()
+            return [self.slide(d, old[d], m.shown[d]) for d in range(len(old)) if m.paint and old[d] != m.shown[d]]
         self.show()
+        if m.paint and p[0] not in ("probe", "stack", "say"):
+            for d in range(len(m.displays)):
+                self.picture(d, m.shown[d], None, 0, self.t())
+
+    def slide(self, d, old, new):
+        """Five pictures of a slide, the last one held, and then the real windows."""
+        height = self.mac.displays[d]["area"][3]
+        for i, left in enumerate((0.8, 0.5, 0.2, 0.05, 0)):
+            self.picture(d, new, old, int(height * left), self.t(), True)
+        self.picture(d, new, None, 0, self.t())
+
+    def picture(self, d, new, old, offset, t, drawn=False):
+        m, colours = self.mac, {n: list(c) for n, (_, c) in gate.APPS.items()}
+        height, out = m.displays[d]["area"][3], []
+        for i, (x, y) in enumerate(gate.analyse.grid(m.displays[d]["area"])):
+            there = []
+            for ws, by in ((new, offset), (old, offset - height)):
+                some = [w for w in m.order if w in m.windows and m.windows[w][0] == ws and analyse_covers(self.home(w), (x, y - by))]
+                if drawn and m.paint == "floats on top":
+                    some.sort(key=lambda w: w not in m.free)
+                if drawn and m.paint == "floats missing":
+                    some = [w for w in some if w not in m.free]
+                there += some
+            out.append(colours.get(m.windows[there[0]][2]) if there and m.windows[there[0]][2] in colours else [20 + i, 90, 140])
+        self.events.append({"t": t, "e": "seen", "d": d, "c": out})
+
+    def home(self, w):
+        """Where it stands while its workspace is shown."""
+        m = self.mac
+        ws, here = m.windows[w][0], [o for o, v in m.windows.items() if v[0] == m.windows[w][0] and o not in m.free]
+        x, y, width, height = m.displays[m.display(ws)]["screen"]
+        return m.free[w] if w in m.free else [x + here.index(w) * width // len(here), y, width // len(here), height]
 
 
 analyse_covers = judge.analyse.covers
@@ -499,7 +546,7 @@ class Mac:
     """`stubborn`: an app that comes forward right after a key does not change the workspace, as it should be."""
 
     def __init__(self, displays=ONE, touched_at=0, stubborn=True, deaf=False, overlay="good", style="slide"):
-        self.unhides = False
+        self.unhides, self.paint, self.order = False, None, []  # `paint`: pictures come, "right", "floats on top" or "floats missing"
         self.style, self.crosses, self.placed = style, False, {}
         self.asleep, self.sheets, self.stretch, self.last, self.full, self.follows = set(), {}, 0, None, False, False
         self.displays, self.log, self.said, self.switched, self.touched_at, self.stubborn, self.deaf = displays, [], [], 0, touched_at, stubborn, deaf
@@ -592,7 +639,7 @@ class FakeGate(gate.Gate):
 
     def begin(self):
         self.displays = self.mac.displays
-        self.info = {"displays": self.displays, "pictures": False, "macOS": "simulated"}
+        self.info = {"displays": self.displays, "pictures": bool(self.mac.paint), "macOS": "simulated"}
         ended = gate.subprocess.Popen(["/usr/bin/true"])
         ended.wait()
         self.wm = ended.pid
@@ -804,6 +851,60 @@ class Flow(unittest.TestCase):
         self.assertIsNone(stopped)
         self.assertEqual([c.args for c in kill.call_args_list].count((g.wm, gate.signal.SIGKILL)), 4)
         self.assertIn("8 Killed and started again: every window in its place 0 of 4", said)
+
+    def behind(self, displays, paint):
+        mac = Mac(displays)
+        mac.paint = paint
+        g, stopped = FakeGate(mac, []), None
+        old = [(s, gate.signal.getsignal(s)) for s in (gate.signal.SIGINT, gate.signal.SIGTERM, gate.signal.SIGHUP)]
+        with contextlib.redirect_stdout(io.StringIO()):
+            try:
+                g.begin()
+                for d in range(len(displays)):
+                    g.behind(d)
+            finally:
+                g.end()
+                for s, handler in old:
+                    gate.signal.signal(s, handler)
+        self.assertNotIn("extra", g.windows)
+        return {r[0]: r[1:4:2] for r in g.rows}, g
+
+    def test_a_free_window_behind_a_tile(self):
+        rows, g = self.behind(PAIR, "right")
+        self.assertEqual(len(rows), 8)
+        self.assertEqual({tuple(r) for r in rows.values()}, {("0 of 5", "pass")}, g.notes)
+
+    def test_a_free_window_drawn_over_the_tile(self):
+        """What x14 does: the pictures have every free window on top, whatever the real order is."""
+        rows, g = self.behind(ONE, "floats on top")
+        self.assertEqual({n: tuple(r) for n, r in rows.items()}, {
+            "15 A free window behind a tile is never seen, arriving": ("5 of 5", "FAIL"), "15 Behind, leaving": ("5 of 5", "FAIL"),
+            "15 A free window in front of a tile is in the pictures, too, arriving": ("0 of 5", "pass"), "15 In front, leaving": ("0 of 5", "pass")}, g.notes)
+        self.assertIn("extra seen where", g.faulty[0][2])
+
+    def test_a_free_window_missing_from_the_pictures(self):
+        rows, g = self.behind(ONE, "floats missing")
+        self.assertEqual([tuple(r) for r in rows.values()], [("0 of 5", "pass")] * 2 + [("5 of 5", "FAIL")] * 2, g.notes)
+
+    def test_without_the_right_order_nothing_is_judged(self):
+        with unittest.mock.patch.object(FakeGate, "stack", lambda self: []):
+            rows, g = self.behind(ONE, "floats on top")
+        self.assertEqual({tuple(r) for r in rows.values()}, {("–", "not measured")})
+        self.assertIn("it is not on the screen", " ".join(g.notes))
+
+    def test_every_picture_of_a_slide_is_explained(self):
+        area, tall = [0, 0, 800, 600], [0, 0, 800, 600]
+        colours, points = {"a": [200, 0, 0], "b": [0, 200, 0], "f": [240, 130, 60]}, gate.analyse.grid(area)
+        free = [60, 48, 680, 504]
+        line = lambda *rows: [colours[r] if r else [255, 255, 255] for r in rows for _ in range(4)]
+        odd = lambda pictures, new: judge.odd_pictures([(i, p) for i, p in enumerate(pictures)], points, colours, [("a", tall)], new, [], 600)
+        plain, behind, front = [("b", tall)], (("b", tall), ("f", free)), (("f", free), ("b", tall))
+        self.assertEqual(odd([line("a", "a", "a"), line("a", "a", "b"), line("a", None, "b"), line("b", "b", "b")], plain), [])
+        self.assertEqual(odd([line("b", "a", "a"), line("b", "b", "b")], plain), [])  # Down
+        self.assertEqual(odd([line("a", "a", "f"), line("a", "f", "f"), line("f", "f", "f"), line("b", "b", "b")], behind),
+                         [(0, "f seen where a or b is"), (1, "f seen where a or b is"), (2, "f seen where a or b is")])
+        self.assertEqual(odd([line("a", "a", "f"), line("f", "f", "f")], front), [])
+        self.assertEqual(odd([line("b", "b", "b"), line("f", "f", "f")], front), [(0, "b seen where a or f is")])  # The held picture lacks it
 
     def test_no_colour_speaks_for_an_app_that_is_in_no_picture(self):
         g = gate.Gate("x", [])

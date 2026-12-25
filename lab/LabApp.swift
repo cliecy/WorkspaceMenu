@@ -143,6 +143,13 @@ final class SolidView: NSView {
     }
     @objc func told(_ n: Notification) {
         guard let window = windows.first else { return }
+        // "place:x,y,width,height" from the top left corner of the main display
+        if let word = n.object as? String, word.hasPrefix("place:") {
+            let r = word.dropFirst(6).split(separator: ",").compactMap { Double($0) }
+            guard r.count == 4, let main = NSScreen.screens.first else { return }
+            window.setFrame(NSRect(x: r[0], y: main.frame.height - r[1] - r[3], width: r[2], height: r[3]), display: true)
+            return Log.write("placed", window: window.windowNumber)
+        }
         switch n.object as? String {
         case "quit": exit(0)  // By itself, without asking anybody
         case "open":

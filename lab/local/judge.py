@@ -47,6 +47,35 @@ def drawn_covers(shown, steps, scene, blank, frame):
     return [(a, b, "seen by its colours") for a, b in out if b - a >= SHORTEST_COVER]
 
 
+def odd_pictures(shown, points, colours, old, new, beside, height):
+    """[(time, what)] of the pictures that no moment of a switch explains. In a slide the old windows leave as far as the new
+    ones have come, up or down, so one offset has to explain all points at once; without a slide every point shows the
+    old or the new window. What a hidden window does in the last picture before the cover goes shows here as well: that
+    picture is offset 0. `old`, `new`: [(role, rect)] front to back; `beside`: windows of other displays that may reach in."""
+    named = lambda c: next((role for role, k in colours.items() if c and max(abs(a - b) for a, b in zip(c, k)) <= 12), None)
+
+    def seen(windows, x, y):
+        """The one on top there. Two beside each other in a list without an order may overlap, so then both are right."""
+        there = [role for role, rect in windows if analyse.covers(rect, (x, y))]
+        return set(there[:1] if windows and isinstance(windows, tuple) else there)
+
+    reach = [seen(beside, *p) for p in points]
+    still = [seen(old, *p) | seen(new, *p) | r for p, r in zip(points, reach)]
+    moves = [[seen(new, x, y - way * o) | seen(old, x, y - way * (o - height)) | r for (x, y), r in zip(points, reach)]
+             for way in (1, -1) for o in range(-24, int(height) + 48, 6)]
+    fits = lambda picture, right: all(role is None or role in r for role, r in zip(picture, right))
+    out, last = [], None
+    for t, c in shown:
+        picture = [named(x) for x in c]
+        if picture == last or fits(picture, still) or any(fits(picture, m) for m in moves):
+            last = picture
+            continue
+        last = picture
+        wrong = [(role, r) for role, r in zip(picture, still) if role and role not in r]
+        out.append((t, ", ".join(dict.fromkeys(f"{role} seen where {' or '.join(sorted(r)) or 'no test window'} is" for role, r in wrong))))
+    return out
+
+
 def standing(cover):
     """Whether this is no cover of a switch but a window that was left there."""
     return (cover[1] - cover[0]) * 1000 > MOST_COVER
@@ -333,6 +362,13 @@ def switch(events, app_events, scene, w):
             if r["bare_sure"] is None and spans and w.get("group") == "owner" and not solid:
                 # The owner's windows are not in the pictures anyway. Without a slide the list alone decides
                 r["bare_sure"] = length([x for x in spans[0] if x[1] - x[0] > frame])
+    r["odd"] = None
+    if shown_colours and w.get("group") == "own":
+        role = lambda i: scene["windows"][i]["role"]
+        here = lambda ws: [(role(i), rect) for i, rect in scene["workspaces"].get(ws, {"windows": {}})["windows"].items() if scene["windows"][i].get("color")]
+        colours = {x["role"]: x["color"] for x in scene["windows"].values() if x.get("color")}
+        r["odd"] = odd_pictures([(a, c) for a, _, c in shown_colours if a > w["go"]], scene["points"], colours, here(w["before"].get(str(d))), here(w["to"]),
+                                [(role(i), rect) for i, rect in scene["beside"].items() if scene["windows"][i].get("color")], display["area"][3])
     r["slide_unsure"] = [role for role, x in r["windows"].items() if x["shown"] is not None and x["steps"] < 2 and x["shown"] - span(x["shown"])[0] > HIDES_A_SLIDE]
     # In front means this window, not just its app
     focus = scene["workspaces"][w["to"]]["focus"]
@@ -473,6 +509,8 @@ def switch_rows(found, title, need, hz=60):
     rows = [
         count(f"1 Bare desktop, {title}", "0", sum(b > 0 for b in bare), len(bare), need, f", longest {max(bare):g} ms" if any(bare) else "", **a),
         count(f"2 Slides, {title}", "0", sum(k for k, _ in kinds.values()), sum(k for _, k in kinds.values()), need, f" ({slid})" if slid else "", sum(len(w["slide_unsure"]) for w in seen), **a),
+        *([count(f"2 Pictures on the way that show a wrong window, {title}", "0", sum(bool(w["odd"]) for w in seen if w["odd"] is not None), sum(w["odd"] is not None for w in seen), need, **a)]
+          if any(w.get("group", "own") == "own" for w in found) else []),
         times(f"3 First new window, {title}", late("first"), 65, 100, need, **a),
         times(f"4 New ones together, {title}", late("together"), 60, 60, need // 3, "95 % 60 ms", **a),
         times(f"4 Old ones gone after, {title}", late("old_after"), 100, 100, need, "95 % 100 ms", **a),
