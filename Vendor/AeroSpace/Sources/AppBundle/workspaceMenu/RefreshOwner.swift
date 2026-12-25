@@ -298,6 +298,7 @@ final class RefreshOwner {
         for (id, closing) in closings where id == window.windowId || closing.heir == window.windowId {
             if pressed < closing.since + Self.closingLimit, closing.overAt.map({ pressed < $0 }) ?? true { return false }
         }
+        if FocusTurn.current?.wasThere(window) == false { return false }
         return window.app.isHidden || window.parent is MacosMinimizedWindowsContainer || NativeTabs.shared.isShown(window.windowId)
     }
 
@@ -383,6 +384,7 @@ final class RefreshOwner {
     /// The tree didn't know the window. Like every window, it is among the popups until it is clear that it is more than that.
     func appeared(_ window: Window, at rect: Rect?) async throws {
         window.isNewSince = now
+        window.knownSince = now
         SwitchDriver.shared.appears(window.number, at: rect)
         try await settle(window)
     }
