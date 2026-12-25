@@ -628,10 +628,16 @@ extension FakeMac {
     func open(_ app: FakeApp, _ frame: CGRect) -> FakeWindow {
         let window = makeWindow(app, frame), delay = app.pick(app.traits.opensAfter)
         window.isOpening = true
+        // It has the keyboard once it shows, also if it is the only one, and only then its app says so
+        if app.mainWindow === window { app.mainWindow = nil }
         app.says(kAXWindowCreatedNotification, about: window)
         func show() {
             window.isOpening = false
             if window.place != .desktop || app.hasEnded { return }
+            if habits.listsNewAfter > 0 {
+                window.stillSeen = false
+                later(habits.listsNewAfter) { window.stillSeen = nil }
+            }
             watcher?.screenChanged()
             comesToFront(app, window)
         }
