@@ -838,9 +838,10 @@ extension ColumnStrip {
         if workspace.columns.isEmpty { workspace.scrollOffset = 0 }
         carryPlacesOver()
         if workspace.columns.isEmpty { pan = nil }
-        if let pan {
-            workspace.scrollOffset = pan.offset
-            workspace.targetScrollOffset = pan.offset
+        if pan != nil {
+            // An edit left of the focused column has moved the view along with it
+            pan!.move(by: workspace.scrollOffset - pan!.offset)
+            workspace.targetScrollOffset = workspace.scrollOffset
             return
         }
         var shown = shownWorkspace
