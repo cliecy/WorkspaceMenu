@@ -38,6 +38,8 @@ public enum StripPanAnswer: Sendable {
     /// Had it when this one began. The end of the pan before may still be about to move the focus.
     var former: UInt64?
     var target: UInt64?
+    /// The window with the focus closed meanwhile, or left the row, and when. Whichever has it right after that got it from macOS.
+    var lost: (window: UInt64, at: ContinuousClock.Instant)?
     /// The pictures of the scroll before still slide there. The row goes on from where they are seen, and they stay until its
     /// windows are there too.
     var pictures = Pictures.none
@@ -62,6 +64,8 @@ private enum PanLimit {
     /// Its windows get this long to be below the pictures.
     static let cover: Duration = .milliseconds(250)
     static let glide: Duration = .milliseconds(220)
+    /// After a window with the focus is gone, macOS says this long which one has it now.
+    static let heir: Duration = .milliseconds(300)
     /// The end of a gesture can get lost.
     static let silence: Duration = .seconds(10)
     /// Points per second from which on it is a swipe.
@@ -84,9 +88,18 @@ private enum PanLimit {
 }
 
 /// Whether the view of this strip still belongs to the fingers. Not once somebody has changed the focus or the workspace.
-@MainActor func keepsPan(_ strip: ColumnStrip, _ workspace: Workspace) -> Bool {
-    guard let pan, pan.workspace == workspace.name else { return false }
-    if workspace.workspaceMonitorInfo.displayID != pan.display { drop(); return false }
+@MainActor func keepsPan(_ strip: inout ColumnStrip, _ workspace: Workspace) -> Bool {
+    guard let now = pan, now.workspace == workspace.name else { return false }
+    if workspace.workspaceMonitorInfo.displayID != now.display { drop(); return false }
+    if let window = strip.focusedWindow, ![now.focused, now.former, now.target].contains(window) {
+        let time = EngineTime.current.now()
+        if now.lost == nil, !strip.contains(now.focused) { pan!.lost = (now.focused, time) }
+        if let lost = pan!.lost, time < lost.at + PanLimit.heir {
+            pan!.focused = window
+            strip.rehomePan()
+        }
+    }
+    let pan = pan!
     let isOurs = strip.focusedWindow.map { $0 == pan.focused || $0 == pan.former || $0 == pan.target } ?? false
         && workspace.isVisible && currentlyManipulatedWithMouseWindowId == nil && TrayMenuModel.shared.isEnabled
     if !isOurs { drop() }
@@ -100,6 +113,7 @@ private enum PanLimit {
     if pan?.focused == old { pan!.focused = new }
     if pan?.former == old { pan!.former = new }
     if pan?.target == old { pan!.target = new }
+    if pan?.lost?.window == old { (pan!.focused, pan!.lost) = (new, nil) }
 }
 
 /// A pause, the lock screen or the end of the app: the row is where it was before, or where it was going, without another step.

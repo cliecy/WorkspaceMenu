@@ -5,21 +5,24 @@ import DefiModel
 /// view, and none of the usual rules moves it. Offsets are shares of the screen, as `ColumnStrip.offset`.
 ///
 /// When columns come, go or change their width meanwhile, everything here keeps its distance to the window it belongs to: the home
-/// to the one that has the focus there, and the view to that one too or, once let go, to the one it is going to.
+/// to the one that has the focus there, and the view to that one too. If it is out of view, it is the one in the middle, and once
+/// let go the one that the view is going to.
 struct StripPan: Equatable, Sendable {
     /// Where the fingers took hold of it, as if the row had no end.
     var from: Double
     /// Where the view goes back to if nothing comes of it, and the window that has the focus there.
     var home: Double
     var homeWindow: UInt64?
+    /// Was that before it left.
+    var lostHome: UInt64?
     /// Where the fingers have the view, and where it is shown: the same unless that would leave the screen empty (`filledOffset`).
     var held: Double
     var offset: Double
     /// Between which views it doesn't give way, when that was last looked at.
     var range: ClosedRange<Double>?
     var goal: Goal?
-    /// Where the columns of the two windows began.
-    var homeEdge, edge: Double?
+    /// Where the column of each window began.
+    var ends: [UInt64: Double]
 
     /// Let go: where the view is going.
     struct Goal: Equatable, Sendable {
@@ -27,13 +30,23 @@ struct StripPan: Equatable, Sendable {
         var offset: Double
     }
 
-    mutating func follow(home newHome: Double?, _ new: Double?) {
-        let shift = new.flatMap { new in edge.map { new - $0 } } ?? 0
-        home += newHome.flatMap { new in homeEdge.map { new - $0 } } ?? shift
-        from += shift
-        held += shift
-        goal?.offset += shift
-        (homeEdge, edge) = (newHome, new)
+    mutating func follow(_ new: [UInt64: Double]) {
+        func shift(_ window: UInt64?) -> Double? {
+            guard let window, let old = ends[window], let new = new[window] else { return nil }
+            return new - old
+        }
+        // Held, it is the window with the focus as long as that is in view, else what the middle of the screen shows
+        let seen = ends.keys.filter { new[$0] != nil }.min { a, b in
+            func way(_ window: UInt64) -> Double { abs(ends[window]! - held - 0.25) }
+            return (way(a), a) < (way(b), b)
+        }
+        let isHomeSeen = homeWindow.flatMap { ends[$0] }.map { -0.45 ... 0.95 ~= $0 - held } ?? false
+        let way = shift(goal?.window) ?? (isHomeSeen ? shift(homeWindow) : nil) ?? shift(seen) ?? 0
+        home += shift(homeWindow) ?? way
+        from += way
+        held += way
+        goal?.offset += way
+        ends = new
     }
 }
 
@@ -52,7 +65,7 @@ extension ColumnStrip {
         if isEmpty { return pan = nil }
         let offset = seen.flatMap { $0.isFinite ? $0 : nil } ?? offset
         let home = pan?.goal?.offset ?? pan?.home ?? offset, window = pan == nil ? focusedWindow : panWindow
-        pan = StripPan(from: offset, home: home, homeWindow: window, held: offset, offset: offset)
+        pan = StripPan(from: offset, home: home, homeWindow: window, held: offset, offset: offset, ends: leftEnds)
         pan!.from = pulled(offset, panRange)
         workspace.scrollOffset = offset
         settle()
@@ -108,11 +121,20 @@ extension ColumnStrip {
 
     private mutating func aim(at window: UInt64, _ offset: Double) {
         pan!.goal = .init(window: window, offset: offset)
-        pan!.edge = leftEdge(of: window)
+    }
+
+    /// The window that had the focus is gone, and the one that has it now takes its part. What is seen stays.
+    public mutating func rehomePan() {
+        guard pan != nil, let window = focusedWindow else { return }
+        if pan!.lostHome == nil { pan!.lostHome = pan!.homeWindow }
+        pan!.homeWindow = window
+        settle()
     }
 
     mutating func renamePan(_ ids: [UInt64: UInt64]) {
+        for (old, new) in ids { if let end = pan?.ends.removeValue(forKey: old) { pan!.ends[new] = end } }
         if let window = pan?.homeWindow, let new = ids[window] { pan!.homeWindow = new }
+        if let window = pan?.lostHome, let new = ids[window] { (pan!.homeWindow, pan!.lostHome) = (new, nil) } // It was only another tab
         if let window = pan?.goal?.window, let new = ids[window] { pan!.goal!.window = new }
     }
 
@@ -120,16 +142,11 @@ extension ColumnStrip {
     mutating func followPan() {
         guard var pan else { return }
         let share = pan.range.map { pulled(pan.held, $0) - pan.from }
-        pan.follow(home: pan.homeWindow.flatMap(leftEdge), (pan.goal?.window ?? pan.homeWindow).flatMap(leftEdge))
+        pan.follow(leftEnds)
         self.pan = pan // For the range
         if let old = pan.range, old != panRange, let share { pan.from = pulled(pan.held, panRange) - share } // Its ends are elsewhere, but what is seen stays
         (pan.range, pan.offset) = (panRange, filledOffset(pan.held, home: pan.home))
         (self.pan, workspace.scrollOffset, workspace.targetScrollOffset) = (pan, pan.offset, pan.offset)
-    }
-
-    private func leftEdge(of window: UInt64) -> Double? {
-        let index = shownWorkspace.columns.firstIndex { $0.windows.contains(WindowID(rawValue: window)) }, edges = panEdges
-        return index.flatMap { edges.indices.contains($0) ? edges[$0].left : nil }
     }
 
     /// The usual rules count again. The view goes to its goal, or if somebody else has the focus now, to where the keys would show
