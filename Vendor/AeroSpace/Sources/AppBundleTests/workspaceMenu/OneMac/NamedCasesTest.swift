@@ -1874,6 +1874,75 @@ import Testing
         }
     }
 
+    /// The times of the lab's record of x34, ten times wrong out of ten, and right in x29: 50 ms after Command W goes down, 150 ms after that Tab,
+    /// and 100 ms later Command goes up. The chosen app is in front 15 ms after that, and the closed window still fades. It leaves the screen
+    /// a moment later. `closes`: its app says that long after W that it has closed.
+    @Test(arguments: [false, true], [60, 80, 100, 120, 140, 180]) func d35AsInTheLab(_ isTwo: Bool, _ closes: Int) {
+        for (seed, leaves) in [265, 275, 285, 295, 305, 340].enumerated() {
+            for others in [1, 2] {
+                var first = takes(1.ms)
+                first.leavesWithLastWindow = false
+                var world = world([first, usual, usual], [w(0, 1), w(1, 2)] + (others == 2 ? [w(2, 2)] : []), displays: isTwo ? [.wide, .right] : [.wide])
+                world.seed = UInt64(seed)
+                (world.habits.holdsCommandFor, world.habits.keepsCommand, world.habits.fadesFor) = (2000.ms, true, (leaves - closes).ms)
+                on(world, isRead: true) { run in
+                    run.does("workspace 2; wait 2000; workspace 1; wait 2000")
+                    let mac = run.mac, window = run.window(1)
+                    mac.pressCommand(holdingFor: 2000.ms)
+                    mac.later(closes.ms) { mac.close(window) }
+                    mac.pass(110.ms)
+                    run.chooses(mac.apps[1], held: 100, comes: 15)
+                    run.does("wait 3000")
+                    #expect(run.focused == "2" && mac.keyWindow?.id == 2, "closed \(closes) ms after W, off the screen after \(leaves)")
+                    if run.focused != "2", let folder = ProcessInfo.processInfo.environment["WM_CASE_LOGS"] {
+                        try? run.mac.trace.text.write(toFile: "\(folder)/d35-\(isTwo ? 2 : 1)-\(closes)-\(leaves)-\(others).txt", atomically: true, encoding: .utf8)
+                    }
+                }
+            }
+        }
+    }
+
+    /// The same on a Mac that is busy: the chosen app comes only so long after Command has gone up.
+    @Test(arguments: [60, 90, 120, 200, 300], [80, 120, 180]) func d36TheChosenAppIsLateInTheLab(_ comes: Int, _ closes: Int) {
+        for (seed, leaves) in [265, 285, 305].enumerated() {
+            var first = takes(1.ms)
+            first.leavesWithLastWindow = false
+            var world = world([first, usual, usual], [w(0, 1), w(1, 2)])
+            world.seed = UInt64(seed)
+            (world.habits.holdsCommandFor, world.habits.keepsCommand, world.habits.fadesFor) = (2000.ms, true, (leaves - closes).ms)
+            on(world, allows: [.keysLate]) { run in
+                run.does("workspace 2; wait 2000; workspace 1; wait 2000")
+                let mac = run.mac, window = run.window(1)
+                mac.pressCommand(holdingFor: 2000.ms)
+                mac.later(closes.ms) { mac.close(window) }
+                mac.pass(110.ms)
+                run.chooses(mac.apps[1], held: 100, comes: comes)
+                run.does("wait 3000")
+                #expect(run.focused == "2" && mac.keyWindow?.id == 2, "off the screen after \(leaves)")
+            }
+        }
+    }
+
+    /// The other side of these: only Cmd-W, and nothing else. The app stays and hands over to the next one, and that can come right as Command goes
+    /// up. Nobody has chosen it, and they stay where they are. `closes`: the window has closed that long after W.
+    @Test(arguments: [nil, 175, 230], [60, 100, 140, 200]) func d37OnlyCmdWOnTheLastWindow(_ fades: Int?, _ closes: Int) {
+        for (seed, held) in stride(from: 30, through: 420, by: 10).enumerated() {
+            for cost in [1, 15] {
+                var world = world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 2), w(2, 3)])
+                world.seed = UInt64(seed)
+                (world.habits.holdsCommandFor, world.habits.fadesFor) = (2000.ms, fades?.ms)
+                on(world) { run in
+                    run.does("workspace 2; wait 2000; workspace 1; wait 2000")
+                    let mac = run.mac, window = run.window(1)
+                    mac.pressCommand(holdingFor: held.ms)
+                    mac.later(closes.ms) { mac.close(window) }
+                    run.does("wait 4000")
+                    #expect(run.focused == "1", "\(cost) ms, Command goes up \(held) ms after W")
+                }
+            }
+        }
+    }
+
     /// The other side of d28: with Command kept down, W closes both windows here, one after the other. The second W also goes down after a window
     /// has ended, and it is no Tab. What macOS brings after that is no choice of the person, and they stay on the empty workspace.
     /// `held`: Command goes up that long after the last W. Not with a slow app whose window still fades: until it has answered, nothing tells
