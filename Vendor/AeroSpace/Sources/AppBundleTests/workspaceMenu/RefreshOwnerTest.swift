@@ -400,6 +400,33 @@ struct RefreshOwnerTest {
         try await bench.finish()
     }
 
+    /// On a locked screen no app says that a window is minimized or in native fullscreen. Only the displays wake up, so all
+    /// apps are asked, and again and again. The tiles make no room for such a window.
+    @Test func minimizedAndFullscreenWindowsStayAwayWhileNobodyIsThere() async throws {
+        let bench = try await makeBench([("a", "1"), ("b", "1"), ("fullscreen", "1"), ("minimized", "1")])
+        bench.windows[2].nativeState = .nativeFullscreen
+        bench.changeTitle(of: bench.windows[2])
+        bench.minimize(bench.windows[3])
+        try await bench.settle()
+        func areAway() -> Bool { bench.windows[2].inNativeSpace && bench.windows[2].nodeWorkspace?.name == "1" && bench.windows[3].parent is MacosMinimizedWindowsContainer }
+        let before = view(bench)
+        #expect(areAway() && bench.windows[0].frame.width == 960)
+
+        bench.isAway = true
+        for window in bench.windows { window.isLeftOut = .max }
+        bench.log.clear()
+        bench.wake()
+        var stay = true
+        await bench.pass(30_000) { stay = stay && areAway() }
+        #expect(stay && reads(bench).count > 8)
+        bench.isAway = false
+        for window in bench.windows { window.isLeftOut = 0 }
+        bench.wake()
+        let views = await views(bench)
+        #expect(views == [before] && areAway())
+        try await bench.finish()
+    }
+
     /// The engine keeps them today, and they still answer when their app is asked.
     @Test func minimizedWindowsAndHiddenAppsStayInTheTree() async throws {
         let bench = try await makeBench([("a", "1"), ("b", "1"), ("c", "1")])

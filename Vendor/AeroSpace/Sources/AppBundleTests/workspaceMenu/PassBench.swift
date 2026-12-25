@@ -613,7 +613,10 @@ final class BenchWindow: Window, CustomStringConvertible, @unchecked Sendable {
 
     @MainActor override func getAxSize(_ cm: CancellationMode) async throws -> CGSize? { try await getAxRect(cm)?.size }
     override func getTitle(_ cm: CancellationMode) async throws -> String { await title }
-    @MainActor override func getMacosWindowNativeState(_ cm: CancellationMode) async throws -> MacosWindowNativeState { nativeState }
+    /// As `MacApp.getMacosWindowNativeState`: an app that doesn't name the window doesn't say this either.
+    @MainActor override func getMacosWindowNativeState(_ cm: CancellationMode) async throws -> MacosWindowNativeState? {
+        isClosed || isLocked || isLeftOut > 0 ? nil : nativeState
+    }
 
     /// As `MacApp.getAxUiElementWindowType`.
     @MainActor override func getWindowType(_ cm: CancellationMode) async throws -> ResOrTimeout<AxUiElementWindowType>? {
