@@ -10,7 +10,7 @@ struct HealthPage: View, SettingsPageInfo {
     static var title: String { Page.health.title }
     static var symbol: String { Page.health.symbol }
     static var searchKeywords: [String] {
-        ["diagnostics", "problem", "accessibility", "permission", "mouse", "side buttons", "config",
+        ["diagnostics", "problem", "accessibility", "permission", "mouse", "side buttons", "trackpad", "gestures", "触控板", "手势", "config",
          "arrangement", "status", "诊断", "问题", "辅助功能", "权限", "鼠标", "侧键", "配置", "排列", "状态"]
     }
 

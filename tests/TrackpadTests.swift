@@ -55,7 +55,7 @@ private func events(_ tracks: [Track], tremble: CGFloat = 0.001, rate: Double = 
     var swipe = TrackpadSwipe()
     let result = frames(tracks, tremble: tremble, rate: rate).flatMap { swipe.update($0.fingers, at: 1000 + $0.time) }
     check(swipe.isEmpty && !swipe.isSwiping, "Nothing is kept after the lift")
-    return result
+    return result.filter { $0 != .gathered }
 }
 
 /// What it was, in short: "3left", "4tap".
@@ -85,6 +85,7 @@ private extension CGVector {
 }
 
 func testTrackpadSwipes() {
+    testReviewedSwipes()
     for fingers in 3...4 {
         for (direction, way) in ways {
             let name = "\(fingers)\(direction.rawValue)"
@@ -129,7 +130,7 @@ func testTrackpadSwipes() {
     check(what(tracks).isEmpty && !isBegun(tracks), "One leaves before there was a direction")
     tracks = hand(4, by: CGVector(dx: -0.3, dy: 0), time: 0.3)
     tracks[3].to = 0.05
-    check(what(tracks).isEmpty, "Neither with four nor with the three that are left")
+    check(what(tracks) == ["3left"], "With the three that are left")
 
     // Thumbs and palms that rest
     let thumb = Track(at: CGPoint(x: 0.4, y: 0.05), from: 0, to: 3, id: 9)
@@ -213,7 +214,7 @@ func testTrackpadSwipes() {
     let far = events(hand(3, by: CGVector(dx: -0.5, dy: 0), time: 0.5), tremble: 0)
     guard case .began(3, .left)? = far.first, case .moved(let first, _)? = far.dropFirst().first, case .ended(let whole, let speed)? = far.last
     else { return check(false, "\(far)") }
-    check(first == 0 && abs(whole + 0.44) < 0.04 && abs(speed + 1) < 0.15, "\(first) \(whole) \(speed)")
+    check(first <= 0 && first > -0.06 && abs(whole + 0.48) < 0.01 && abs(speed + 1) < 0.15, "\(first) \(whole) \(speed)")
     var stopped = hand(3, by: CGVector(dx: -0.5, dy: 0), time: 0.3)
     for index in stopped.indices { stopped[index].to = 0.8 }
     guard case .ended(_, let still)? = events(stopped, tremble: 0).last else { return check(false, "No end") }
@@ -234,6 +235,128 @@ func testTrackpadSwipes() {
     }
 }
 
+/// What the review of 26 December found. Each did the wrong thing before.
+private func testReviewedSwipes() {
+    let left = CGVector(dx: -0.3, dy: 0)
+    // 1: the pointer finger is down already, has moved or lain there, and two more come beside it
+    for way in [CGVector.zero, CGVector(dx: 0.2, dy: 0), CGVector(dx: 0, dy: 0.35), CGVector(dx: -0.5, dy: 0), CGVector(dx: 0.05, dy: 0.05)] {
+        for wait in [0.05, 0.2, 0.7] {
+            let begins = 0.45 + wait
+            let index = path([(0, 0.6, 0.4), (0.05, 0.6, 0.4), (0.4, 0.6 + way.dx, 0.4 + way.dy), (begins + 0.05, 0.6 + way.dx, 0.4 + way.dy),
+                                     (begins + 0.35, 0.3 + way.dx, 0.4 + way.dy)], with: hand(2, by: left, time: 0.3, from: begins, rest: 0.05), upTo: begins + 0.36)
+            check(index.compactMap(short) == ["3left"], "The index finger went \(way), then lay \(wait) s: \(index.compactMap(short))")
+        }
+    }
+    // 2: a third finger brushes the trackpad during a scroll, however short that is
+    for (_, way) in ways {
+        for speed in [0.4, 0.8, 1.5] {
+            for (went, touch) in [(0.08, 0.07), (0.1, 0.08), (0.12, 0.1), (0.15, 0.09), (0.3, 0.15)] {
+                let at = went / speed
+                guard at > 0.11 else { continue }
+                var scroll = hand(2, by: way * CGFloat(speed), time: 1, stagger: 0, rest: 0)
+                scroll.append(Track(at: CGPoint(x: 0.7, y: 0.4), by: way * CGFloat(speed * touch), from: at, start: at, end: at + touch, to: at + touch, id: 3))
+                check(events(scroll).isEmpty, "Brushed after \(went) at \(speed) for \(touch) s")
+            }
+        }
+    }
+    // But not for ever: the scroll is over when fewer than two fingers are down
+    let scrolled = [Track(at: CGPoint(x: 0.5, y: 0.4), by: CGVector(dx: 0, dy: 0.2), start: 0, end: 0.4, to: 2, id: 1),
+                    Track(at: CGPoint(x: 0.6, y: 0.4), by: CGVector(dx: 0, dy: 0.2), start: 0, end: 0.4, to: 0.5, id: 2),
+                    Track(at: CGPoint(x: 0.7, y: 0.4), from: 0.3, to: 0.4, id: 3)]
+    check(what(scrolled + hand(3, by: left, time: 0.3, from: 1.1).map { var track = $0; track.id += 10; return track }).last?.hasSuffix("left") == true, "After the scroll")
+
+    // 4: one finger stays down and the others come and go
+    let stays = Track(at: CGPoint(x: 0.5, y: 0.4), by: left, from: 0, start: 1.05, end: 1.35, to: 1.36, id: 1)
+    let twice = [0.2, 0.5].map { Track(at: CGPoint(x: 0.6, y: 0.4), from: $0, to: $0 + 0.1, id: Int($0 * 10)) }
+    check(what([stays] + twice + hand(2, by: left, time: 0.3, from: 1, rest: 0.05).map { var track = $0; track.id += 10; return track }) == ["3left"], "The others came twice before")
+    var first = hand(3, by: left, time: 0.3)
+    first[0].to = 0.7
+    let next = hand(2, by: left, time: 0.3, from: 0.7).map { track -> Track in var track = track; track.id += 10; return track }
+    let ongoing = path([(0, 0.8, 0.4), (0.03, 0.8, 0.4), (0.33, 0.5, 0.4), (0.73, 0.5, 0.4), (1.03, 0.2, 0.4)],
+                         with: Array(first.dropFirst()) + next, upTo: 1.04).compactMap(short)
+    check(ongoing == ["3left", "3left"], "One stays down between two swipes: \(ongoing)")
+    let row = (0..<3).map { Track(at: CGPoint(x: 0.3 + 0.1 * CGFloat($0), y: 0.4), from: 0.06 * Double($0), to: 0.06 * Double($0) + 0.09, id: $0) }
+    check(what(row).isEmpty, "Three touches in a row, never three at once, are no tap")
+
+    // 6: one of three loses contact, or leaves early
+    for lost in [0.016, 0.05, 0.08] {
+        for at in [0.08, 0.15, 0.3] {
+            var long = hand(3, by: CGVector(dx: -0.4, dy: 0), time: 0.6)
+            var again = long[2]
+            long[2].to = at
+            (again.from, again.id) = (at + lost, 9)
+            let found = events(long + [again], rate: 125)
+            check(found.compactMap(short) == ["3left"], "Away for \(lost) s at \(at): \(found.compactMap(short))")
+            guard case .ended(let whole, _)? = found.last else { return check(false, "No end") }
+            check(whole < (at < 0.1 ? -0.25 : -0.34), "The row goes on: \(whole)")
+        }
+    }
+    var early = hand(3, by: left, time: 0.3)
+    early[2].to = 0.1
+    check(what(early) == ["3left"], "One left early, and the others went on")
+    var two = hand(3, by: CGVector(dx: -0.5, dy: 0), time: 1)
+    two[2].to = 0.4
+    guard case .ended(let end, let speed)? = events(two).last else { return check(false, "No end") }
+    check(abs(end + 0.22) < 0.05 && abs(speed + 0.5) < 0.1, "Two that go on alone for longer have let go of the row: \(end) \(speed)")
+
+    // 8: a flick
+    for (together, speed) in [(0.045, 1.5), (0.06, 1.5), (0.06, 1.1), (0.08, 2), (0.09, 1.5)] {
+        for stagger in [0.0, 0.01, 0.02] {
+            let up = 2 * stagger + together
+            let flick = (0..<3).map { Track(at: CGPoint(x: 0.4 + 0.1 * CGFloat($0), y: 0.4), by: CGVector(dx: -speed * (up + 2 * stagger), dy: 0), from: stagger * Double($0),
+                                            start: 0, end: up + 2 * stagger, to: up + stagger * Double($0), id: $0) }
+            let found = events(flick, rate: 125)
+            check(found.compactMap(short) == ["3left"], "A flick of \(together) s at \(speed), \(stagger): \(found)")
+            guard case .ended(let way, let end)? = found.last else { return check(false, "No end") }
+            check(way < -0.01 && end < -speed * 0.6, "It throws the row: \(way) \(end)")
+        }
+    }
+
+    // 9: fingers count when they move
+    var late = hand(4, by: left, time: 0.3, rest: 0.4)
+    for wait in [0.03, 0.07, 0.2, 0.3] {
+        late[3].from = 0.024 + wait
+        check(what(late) == ["4left"], "The fourth \(wait) s later, before they move")
+    }
+    late[3].to = 0.2
+    late[3].from = 0.03
+    check(what(late) == ["3left"], "Four, one lifted, and three swipe")
+
+    // The rule for steps, for a swipe and for a stroke of the mouse
+    var steps = StrokeSteps(distance: 10)
+    steps.begin(10, at: 0)
+    check(!steps.next(300, at: 0.24) && !steps.next(300, at: 0.26) && !steps.next(302, at: 5), "A flick is one step, however far, also if the hand rests after it")
+    check(steps.next(305, at: 5.1) && !steps.next(400, at: 5.2) && steps.next(405, at: 5.26), "Going on, then one each 150 ms at most")
+    check(!steps.next(414, at: 6) && !steps.next(200, at: 7) && steps.next(415, at: 8), "And only for the same way again")
+    func repeats(_ tracks: [Track]) -> Int { events(tracks).filter { if case .again = $0 { return true } else { return false } }.count }
+    check(repeats(hand(3, by: CGVector(dx: -0.7, dy: 0), time: 0.2)) == 0, "Far and fast is one step")
+    check((3...7).contains(repeats(hand(3, by: CGVector(dx: -0.7, dy: 0), time: 1.4))), "Going on: \(repeats(hand(3, by: CGVector(dx: -0.7, dy: 0), time: 1.4)))")
+}
+
+private func short(_ event: TrackpadSwipe.Event) -> String? {
+    switch event {
+    case .counted(let fingers, let direction): return "\(fingers)\(direction.rawValue)"
+    case .tap(let fingers): return "\(fingers)tap"
+    default: return nil
+    }
+}
+
+/// One finger along corners, with others beside it.
+private func path(_ corners: [(time: Double, x: CGFloat, y: CGFloat)], with others: [Track], upTo last: Double) -> [TrackpadSwipe.Event] {
+    var swipe = TrackpadSwipe(), found: [TrackpadSwipe.Event] = [], before: Set<Int> = []
+    for time in stride(from: 0.0, through: max(last, others.map(\.to).max()!) + 0.02, by: 0.01) {
+        var fingers = others.filter { $0.isDown(time) }.map { TrackpadSwipe.Finger(id: $0.id, x: $0.place(time).x, y: $0.place(time).y, isNew: !before.contains($0.id)) }
+        if time < last {
+            let next = corners.firstIndex { $0.time > time } ?? corners.count, a = corners[next - 1], b = corners[min(next, corners.count - 1)]
+            let part = b.time > a.time ? CGFloat((time - a.time) / (b.time - a.time)) : 0
+            fingers.append(.init(id: -1, x: a.x + (b.x - a.x) * part, y: a.y + (b.y - a.y) * part, isNew: !before.contains(-1)))
+        }
+        before = Set(fingers.map { $0.id as! Int })
+        found += swipe.update(fingers, at: 50 + time)
+    }
+    return found
+}
+
 // MARK: What they do
 
 @MainActor
@@ -249,7 +372,10 @@ private final class Pad {
     var taps: [Tap] = []
     var flags: CGEventFlags = []
     var time: TimeInterval = 5000
-    var hasRow = false, rowIsTaken = false, isBlocked = false, isShowing = false
+    var hasRow = false, rowIsTaken = false, isBusy = false, isBlocked = false, isShowing = false, isDragging = false, isAllowed = true
+    /// How often the shortcuts were told to stay away.
+    var gathered = 0
+    var velocities: [CGFloat] = []
     var done: [String] = [], row: [String] = [], recorded: [String] = []
     var translations: [CGFloat] = []
     var bindings = TrackpadBindings.workspaces
@@ -257,6 +383,7 @@ private final class Pad {
     init() {
         controller.displays = displays
         controller.makeTap = { [unowned self] heard, lost in
+            guard isAllowed else { return nil }
             let tap = Tap(heard, lost)
             taps.append(tap)
             return tap
@@ -266,10 +393,15 @@ private final class Pad {
         controller.displayWidth = { _ in 1000 }
         controller.now = { [unowned self] in time }
         controller.run = { [unowned self] action, _ in done.append(action.rawValue) }
-        controller.pan = { [unowned self] phase, translation, _, _ in
+        controller.repeats = { ShortcutCatalogue(bindings: ["alt-h": ["focus left"], "alt-f": ["fullscreen"]], unified: true).repeats($0) }
+        controller.onFingers = { [unowned self] in gathered += 1 }
+        controller.isDragging = { [unowned self] in isDragging }
+        controller.pan = { [unowned self] phase, translation, velocity, _ in
+            velocities.append(velocity)
             row.append("\(phase)")
             translations.append(translation)
-            return hasRow && !(rowIsTaken && phase == .changed)
+            if isBusy { return .busy }
+            return hasRow ? rowIsTaken && phase == .changed ? .busy : .taken : .noRow
         }
         controller.isBlocked = { [unowned self] in isBlocked }
         controller.isShowingShortcuts = { [unowned self] in isShowing }
@@ -296,7 +428,7 @@ private final class Pad {
     }
 
     func result() -> [String] {
-        defer { (done, row, translations) = ([], [], []) }
+        defer { (done, row, translations, velocities) = ([], [], [], []) }
         // Many steps are one
         let steps = row.reduce(into: [String]()) { if $0.last != $1 { $0.append($1) } }
         return done + steps
@@ -436,7 +568,7 @@ func testTrackpadGestures() async {
                 for frame in all where frame.time >= cut { pad.taps.last!.heard(frame.fingers, 1, pad.time + frame.time) }
                 pad.time += 1
                 let result = pad.result()
-                let isFine = early || !hasRow ? result.allSatisfy { $0 == "began" } : result == ["began", "changed", "cancelled"]
+                let isFine = early || !hasRow ? result.allSatisfy { $0 == "began" } : result == ["began", "changed", name == "the tap was switched off" ? "ended" : "cancelled"]
                 check(isFine, "\(name), row \(hasRow), early \(early): \(result)")
                 pad.play(left)
                 expect(hasRow ? ["began", "changed", "ended"] : ["next", "began"], "The next one after \(name)")
@@ -452,7 +584,126 @@ func testTrackpadGestures() async {
     check(pad.row.last == "changed", "Fingers may rest")
     pad.time += 6
     pad.controller.check()
-    expect(["began", "changed", "cancelled"], "Given up")
+    check(pad.velocities.last == 0 && abs(pad.translations.last! - pad.translations.dropLast().last!) < 1, "It stays where the fingers had it")
+    expect(["began", "changed", "ended"], "Given up")
+    pad.time += 1
+
+    // macOS switched the tap off with the row in the hand: it ends where it was, and fingers that are still down do nothing more
+    let long = frames(hand(3, by: CGVector(dx: -0.6, dy: 0), time: 0.6))
+    for frame in long where frame.time < 0.3 { pad.taps.last!.heard(frame.fingers, 1, pad.time + frame.time) }
+    let reached = pad.translations.last!
+    pad.taps.last!.lost()
+    check(reached < -200 && pad.translations.last == reached && pad.velocities.last == 0, "Not back to where it began: \(pad.translations.last!)")
+    for frame in long where frame.time > 0.35 { pad.taps.last!.heard(frame.fingers, 1, pad.time + frame.time) }
+    expect(["began", "changed", "ended"], "And no second swipe out of the rest")
+    pad.time += 2
+
+    // One finger is lifted, the others lie still and say nothing more: time ends it
+    for frame in long where frame.time < 0.3 { pad.taps.last!.heard(frame.fingers, 1, pad.time + frame.time) }
+    let two2 = Array(long.last { $0.time < 0.3 }!.fingers.dropLast())
+    pad.taps.last!.heard(two2, 1, pad.time + 0.3)
+    pad.controller.check()
+    check(pad.row.last == "changed", "It may come back at once")
+    pad.time += 0.2
+    pad.controller.check()
+    check(pad.velocities.last! < -500, "It goes on as fast as the fingers were: \(pad.velocities.last!)")
+    expect(["began", "changed", "ended"], "Two that lie still hold no row")
+    pad.taps.last!.heard([], 1, pad.time + 0.4)
+    pad.time += 1
+
+    // The row is there but busy, after a switch for example. It comes to the fingers as soon as it can, and no workspace changes.
+    pad.isBusy = true
+    pad.play(hand(3, by: CGVector(dx: -0.6, dy: 0), time: 0.6)) { pad.isBusy = false }
+    check(pad.translations.first { $0 != 0 }! > -60 && pad.translations.last! < -300 && pad.translations.last! > -700, "From where it was taken: \(pad.translations.last!)")
+    expect(["began", "changed", "ended"], "A row that was busy")
+    pad.isBusy = true
+    pad.play(left)
+    expect(["began"], "Busy all the time")
+    pad.play(left) { (pad.isBusy, pad.hasRow) = (false, false) }
+    expect(["began"], "And then gone")
+    pad.hasRow = true
+
+    // With the left button down something is in the hand, perhaps with these fingers (three finger drag)
+    for (name, bindings) in [("row", TrackpadBindings.workspaces), ("workspaces", { var all = TrackpadBindings.workspaces; all[.left] = .nextWorkspace; return all }())] {
+        pad.bindings = bindings
+        pad.sync()
+        pad.isDragging = true
+        pad.play(left)
+        pad.play(tap)
+        expect([], "Dragging, \(name)")
+        pad.isDragging = false
+        pad.play(left, at: 0.12) { pad.isDragging = true }
+        check(pad.result().allSatisfy { $0 != "next" && $0 != "ended" }, "The button goes down a moment later, \(name)")
+        pad.play(left, at: 0.5) { pad.isDragging = false }
+        expect([], "What began as a drag stays one, \(name)")
+    }
+    pad.isDragging = false
+
+    // Going on does it again, but only what makes sense several times
+    let far = hand(3, by: CGVector(dx: -0.7, dy: 0), time: 1.4)
+    for (action, isAgain) in [(MouseButtonAction.nextWorkspace, true), (.config(ConfigChord(mode: "main", keys: "alt-h")), true), (.command("narrower"), true),
+                              (.config(ConfigChord(mode: "main", keys: "alt-f")), false), (.press(Shortcut(aerospace: "cmd-w")!), false), (.shortcut("panel"), false), (.lastWorkspace, false)] {
+        pad.bindings[.left] = action
+        pad.sync()
+        pad.play(far)
+        let steps = pad.result()
+        check(Set(steps) == [action.rawValue] && (isAgain ? (3...8).contains(steps.count) : steps.count == 1), "\(action.rawValue): \(steps.count)")
+        pad.play(hand(3, by: CGVector(dx: -0.7, dy: 0), time: 0.2))
+        expect([action.rawValue], "A flick is one step")
+    }
+    pad.bindings = .workspaces
+    pad.sync()
+    pad.hasRow = false
+    pad.play(far)
+    check((3...8).contains(pad.done.count) && Set(pad.done) == ["next"], "Without a row through the workspaces")
+    pad.play(far) { pad.isBlocked = true }
+    check(pad.done.count < 14, "Not over the panel")
+    pad.isBlocked = false
+    _ = pad.result()
+    pad.hasRow = true
+
+    // The shortcuts stay away as soon as the fingers of a gesture with that modifier are down, not only when it is clear
+    pad.gathered = 0
+    pad.play(left)
+    check(pad.gathered == 0, "Nothing held, no need to")
+    pad.flags = .maskAlternate
+    for frame in frames(left) where frame.time < 0.04 { pad.taps.last!.heard(frame.fingers, 1, pad.time + frame.time) }
+    check(pad.gathered == 1 && pad.row.last == "ended", "Before it moves")
+    pad.taps.last!.heard([], 1, pad.time + 0.05)
+    pad.time += 1
+    pad.play(tap)
+    check(pad.gathered == 2, "A tap too")
+    pad.play(hand(2, by: CGVector(dx: 0, dy: 0.3), time: 0.3))
+    check(pad.gathered == 2, "Not for scrolling")
+    pad.isShowing = true
+    pad.play(left)
+    check(pad.gathered == 2, "Once they show, a gesture without that modifier leaves them")
+    pad.isShowing = false
+    pad.sync(isRecording: true)
+    pad.play(left)
+    check(pad.gathered == 2 && pad.recorded.last == "alt-3.left", "Settings waits")
+    pad.recorded = []
+    (pad.flags, pad.isBlocked) = ([.maskAlternate, .maskCommand], false)
+    pad.sync()
+    pad.play(left)
+    check(pad.gathered == 2, "⌘ is for macOS")
+    pad.flags = []
+    _ = pad.result()
+
+    // macOS doesn't let us listen, and later does
+    var states = 0
+    pad.controller.onStateChange = { states += 1 }
+    pad.sync(trusted: false)
+    pad.isAllowed = false
+    pad.sync()
+    check(!pad.controller.isRunning && pad.controller.isRefused && states == 2, "Refused: \(states)")
+    pad.sync()
+    check(states == 2, "Told once")
+    pad.sync(trusted: false)
+    check(!pad.controller.isRefused, "Without the first permission that one is told")
+    pad.isAllowed = true
+    pad.sync()
+    check(pad.controller.isRunning && !pad.controller.isRefused, "Allowed")
 
     // Two trackpads: one has the row, the other does nothing meanwhile, and each works by itself.
     let first = frames(hand(3, by: CGVector(dx: -0.3, dy: 0), time: 0.6)), second = frames(right)
@@ -569,5 +820,37 @@ func testTrackpadSettings() {
         defaults.set("sideways", forKey: AppModel.trackpadModeKey)
         check(model().trackpadMode == .off, "Broken values are off")
     }
+    // What macOS does with the same fingers
+    func used(_ gestures: [String], _ on: [String: Bool]) -> [String: TrackpadSettings.Use] {
+        let result = TrackpadSettings.used(gestures.map { TrackpadGesture(rawValue: $0)! }) { on[$0] ?? $1 }
+        return Dictionary(uniqueKeysWithValues: result.map { ($0.key.rawValue, $0.value) })
+    }
+    check(used(["3.left", "4.up", "3.tap", "4.tap"], [:]) == ["3.left": .shared, "4.up": .shared], "As a Mac comes")
+    check(used(["3.left", "3.up", "4.left", "3.tap"], ["TrackpadThreeFingerDrag": true, "TrackpadThreeFingerTapGesture": true])
+          == ["3.left": .drag, "3.up": .drag, "4.left": .shared, "3.tap": .shared], "Three finger drag")
+    check(used(["3.left", "alt-3.right", "4.down"], ["TrackpadThreeFingerHorizSwipeGesture": false, "TrackpadFourFingerVertSwipeGesture": false]).isEmpty, "Switched off")
+
+    // Health and the guide tell of it (wishes-10)
+    AppLanguage.current = .english // A model reads the setting
+    var context = HealthContext(integrated: true, accessibility: true, engine: .running, config: .missing, configChangedOutside: false)
+    check(HealthModel.trackpadCheck(context).status == .idle, "Off is fine")
+    context.trackpad = "3.left=next"
+    check(HealthModel.trackpadCheck(context).status == .idle, "No gesture does anything")
+    context.trackpadSummary = "Three fingers ←: Next workspace"
+    check(HealthModel.trackpadCheck(context).status == .info, "Starting")
+    context.trackpadActive = true
+    check(HealthModel.trackpadCheck(context).status == .ok && HealthModel.trackpadCheck(context).detail == context.trackpadSummary, "On")
+    (context.trackpadActive, context.trackpadRefused) = (false, true)
+    let refused = HealthModel.trackpadCheck(context)
+    check(refused.status == .warn && refused.fix == .openInputMonitoring && refused.detail.contains("Input Monitoring"), "Refused")
+    context.accessibility = false
+    check(HealthModel.trackpadCheck(context).fix == .openAccessibility, "The first permission first")
+    (context.accessibility, context.trackpadRefused, context.engine) = (true, false, .paused)
+    check(HealthModel.trackpadCheck(context).status == .idle, "Paused")
+    func cheatsheet(_ bindings: TrackpadBindings) -> [String]? {
+        GuidePage.cheatsheetSections(appShortcuts: [:], configBindings: [:], trackpad: bindings, unified: true).flatMap(\.items).first { $0.id == "ws-trackpad" }?.keys
+    }
+    check(cheatsheet(.off) == nil && cheatsheet(.workspaces)?.count == 2, "The cheatsheet: \(cheatsheet(.workspaces) ?? [])")
+
     print("PASS: trackpad gestures (swipes, taps, thumbs, scrolling, pinches, two trackpads, interruptions, settings)")
 }

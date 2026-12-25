@@ -752,9 +752,10 @@ func testHealthChecks() {
                                 configChangedOutside: false, stageManagerWorkspace: nil,
                                 mouseSideButtons: .workspaces, mouseButtonsActive: true)
     var rows = health.checks(context)
-    check(rows.map(\.id) == ["accessibility", "engine", "config", "arrangement", "stageManager", "mouse"],
+    check(rows.map(\.id) == ["accessibility", "engine", "config", "arrangement", "stageManager", "mouse", "trackpad"],
           "Rows in order: \(rows.map(\.id))")
-    check(rows.allSatisfy { $0.status == .ok } && rows.allSatisfy { $0.fix == nil || $0.fixTitle != nil },
+    // Trackpad gestures are off until someone chooses them
+    check(rows.allSatisfy { $0.status == ($0.id == "trackpad" ? .idle : .ok) } && rows.allSatisfy { $0.fix == nil || $0.fixTitle != nil },
           "A healthy setup is all ok, and every fix has a title")
     check(health.issueCount(context) == 0, "Healthy setup has zero issues")
 

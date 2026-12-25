@@ -6,13 +6,25 @@ import AppKit
 /// Where the fingers are in a row that scrolls.
 enum RowPan { case began, changed, ended, cancelled }
 
+enum RowPanAnswer {
+    /// The row is with the fingers.
+    case taken
+    /// There is a row, but not now, or not any more.
+    case busy
+    case noRow
+}
+
 @MainActor
 final class TrackpadGesturesController {
     /// Runs an action for the pointer at this place, in the coordinates of CGEvent.
     var run: @MainActor (MouseButtonAction, CGPoint) -> Void = { _, _ in }
+    /// Whether an action is done again while the swipe goes on.
+    var repeats: @MainActor (MouseButtonAction) -> Bool = { _ in false }
     /// Moves the scrolling row under the pointer: points since it began, to the right positive, and points per second.
-    /// False for `began` if there is none.
-    var pan: @MainActor (RowPan, CGFloat, CGFloat, CGPoint) -> Bool = { _, _, _, _ in false }
+    var pan: @MainActor (RowPan, CGFloat, CGFloat, CGPoint) -> RowPanAnswer = { _, _, _, _ in .noRow }
+    /// Three fingers are down that may do something with the modifiers held, so this is no waiting for the shortcuts.
+    var onFingers: @MainActor () -> Void = {}
+    var onStateChange: @MainActor () -> Void = {}
     /// The panel is open, or the screen is locked.
     var isBlocked: @MainActor () -> Bool = { false }
     /// The shortcuts are shown. A gesture with a modifier still counts, because the modifier shows them.
@@ -22,6 +34,8 @@ final class TrackpadGesturesController {
     var makeTap: @MainActor (_ heard: @escaping GestureHandler, _ lost: @escaping @MainActor () -> Void) -> (any GestureListening)? = {
         GestureTap($0, lost: $1)
     }
+    /// The left button is down: a window or a selection is in the hand, perhaps with these very fingers.
+    var isDragging: @MainActor () -> Bool = { CGEventSource.buttonState(.combinedSessionState, button: .left) }
     var flags: @MainActor () -> CGEventFlags = { CGEventSource.flagsState(.combinedSessionState) }
     var pointer: @MainActor () -> CGPoint = { CGEvent(source: nil)?.location ?? .zero }
     var displayWidth: @MainActor (CGPoint) -> CGFloat = { TrackpadGesturesController.width(of: $0) }
@@ -41,24 +55,39 @@ final class TrackpadGesturesController {
     private var swipes: [AnyHashable: TrackpadSwipe] = [:]
     /// The trackpad whose swipe is under way. Meanwhile another one does nothing.
     private var owner: AnyHashable?
-    /// The row that follows the fingers.
-    private var row: (width: CGFloat, pointer: CGPoint)?
-    /// Something else took the row, such as a shortcut. The rest of the gesture does nothing.
-    private var isRowLost = false
-    private var lastEvent: TimeInterval = 0
+    /// The row that a swipe moves.
+    private enum Row {
+        case none
+        /// It is there, but still busy, after a switch for example. It is asked again as the fingers move on.
+        case awaited(pointer: CGPoint)
+        /// `start`: the fingers' way when it was taken.
+        case held(width: CGFloat, pointer: CGPoint, start: CGFloat)
+        /// Something else has it, such as a shortcut or a window in the hand. The rest of the swipe does nothing.
+        case lost
+    }
+    private var row = Row.none
+    /// The fingers' way when they were heard last.
+    private var way: CGFloat = 0
+    /// What the swipe has done, to do it again.
+    private var repeated: MouseButtonAction?
+    private var lastEvent: (heard: TimeInterval, time: TimeInterval) = (0, 0)
     private var watch: Timer?
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
 
     private(set) var isRunning = false
+    /// macOS doesn't let WorkspaceMenu listen.
+    private(set) var isRefused = false
 
     func sync(bindings: TrackpadBindings, canRun: Bool, axTrusted: Bool, isRecording: Bool) {
         if self.bindings != bindings || self.canRun != canRun || self.isRecording != isRecording { interrupt() }
         self.bindings = bindings
         self.canRun = canRun
         self.isRecording = isRecording
-        let isOn = axTrusted && (isRecording || canRun && bindings.hasActions)
+        let isOn = axTrusted && (isRecording || canRun && bindings.hasActions), before = (isRunning, isRefused)
         if isOn, tap == nil { start() }
         if !isOn, tap != nil { stop() }
+        isRefused = isOn && !isRunning
+        if before != (isRunning, isRefused) { onStateChange() }
     }
 
     func stop() {
@@ -72,7 +101,7 @@ final class TrackpadGesturesController {
     }
 
     private func start() {
-        tap = makeTap({ [weak self] in self?.touched($0, on: $1, at: $2) }, { [weak self] in self?.interrupt() })
+        tap = makeTap({ [weak self] in self?.touched($0, on: $1, at: $2) }, { [weak self] in self?.lost() })
         isRunning = tap != nil
         guard tap != nil else { return }
         let workspace = NSWorkspace.shared.notificationCenter
@@ -89,73 +118,117 @@ final class TrackpadGesturesController {
         }
     }
 
-    /// Ends what the fingers are doing: sleep, a lock, a pause, another setting, or macOS switched the tap off. They may still be
-    /// down; what is left of the gesture does nothing.
-    func interrupt() {
+    /// Ends what the fingers are doing: sleep, a lock, a pause or another setting. They may still be down; what is left of the
+    /// gesture does nothing.
+    func interrupt() { giveUp(.cancelled) }
+
+    /// Nobody knows what the fingers do now, because macOS switched the tap off or a lift got lost. The row stays where they had it.
+    private func lost() { giveUp(.ended) }
+
+    private func giveUp(_ end: RowPan) {
         for key in swipes.keys { swipes[key]?.giveUp() }
+        letGo(end)
+        finish()
+    }
+
+    /// Lets go of the row, at the place where the fingers had it.
+    private func letGo(_ end: RowPan, velocity: CGFloat = 0) {
+        if case .held(let width, let pointer, let start) = row { _ = pan(end, end == .cancelled ? 0 : (way - start) * width, velocity * width, pointer) }
+        row = .lost
+    }
+
+    /// No swipe is under way.
+    private func finish() {
         owner = nil
-        dropRow()
-    }
-
-    private func dropRow() {
-        guard let row else { return }
-        letGo()
-        isRowLost = true
-        _ = pan(.cancelled, 0, 0, row.pointer)
-    }
-
-    private func letGo() {
-        row = nil
+        repeated = nil
         watch?.invalidate()
         watch = nil
     }
 
     private func touched(_ fingers: [TrackpadSwipe.Finger], on trackpad: AnyHashable, at time: TimeInterval) {
-        lastEvent = now()
+        lastEvent = (now(), time)
         var swipe = swipes[trackpad] ?? TrackpadSwipe()
-        let events = swipe.update(fingers, at: time)
+        take(swipe.update(fingers, at: time), of: &swipe, on: trackpad)
+    }
+
+    private func take(_ events: [TrackpadSwipe.Event], of swipe: inout TrackpadSwipe, on trackpad: AnyHashable) {
         if swipe.isSwiping, let owner, owner != trackpad { swipe.giveUp() }
         swipes[trackpad] = swipe.isEmpty ? nil : swipe
         guard owner == nil || owner == trackpad else { return }
-        owner = swipe.isSwiping ? trackpad : nil
+        if swipe.isSwiping, owner == nil {
+            owner = trackpad
+            let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.check() } }
+            RunLoop.main.add(timer, forMode: .common)
+            watch = timer
+        }
         for event in events { handle(event) }
+        if swipes[trackpad]?.isSwiping != true, owner == trackpad { finish() }
     }
 
-    /// Looks whether the row still has fingers. A lift can get lost, and then it must not hang between two places.
+    /// Fingers that lie still say nothing. So time tells when a swipe has lost too many of them, or all: a lift can get lost, and then
+    /// the row must not hang between two places. Before the engine gives up by itself (`PanLimit.silence`).
     func check() {
-        if row != nil, now() - lastEvent > 10 { interrupt() }
+        guard let owner, var swipe = swipes[owner] else { return }
+        let silence = now() - lastEvent.heard
+        if silence > 8 { return lost() }
+        take(swipe.tick(at: lastEvent.time + silence), of: &swipe, on: owner)
     }
 
     private func handle(_ event: TrackpadSwipe.Event) {
         switch event {
+        case .gathered:
+            if !isRecording, mayAct() { onFingers() }
         case .began(let fingers, let direction):
-            dropRow()
-            isRowLost = false
-            guard !isRecording, let (gesture, action) = found(fingers, direction), gesture.isHorizontal,
-                  action == .followRow || action == .scrollRow else { return }
-            let pointer = pointer()
-            guard pan(.began, 0, 0, pointer) else { return }
-            row = (displayWidth(pointer) * 1.5, pointer)
-            let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.check() } }
-            RunLoop.main.add(timer, forMode: .common)
-            watch = timer
+            letGo(.cancelled)
+            (row, way, repeated) = (.none, 0, nil)
+            guard !isRecording else { return }
+            if isDragging() { return row = .lost }
+            guard let (gesture, action) = found(fingers, direction), gesture.isHorizontal, action == .followRow || action == .scrollRow else { return }
+            ask(at: pointer())
         case .moved(let distance, let velocity):
-            guard let row else { return }
-            if !pan(.changed, distance * row.width, velocity * row.width, row.pointer) {
-                letGo()
-                isRowLost = true
+            way = distance
+            // macOS drags with three fingers too, if the user has switched that on. The button goes down a moment after they set off.
+            if isDragging() { return letGo(.cancelled) }
+            switch row {
+            case .none, .lost: break
+            case .awaited(let pointer): ask(at: pointer)
+            case .held(let width, let pointer, let start):
+                if pan(.changed, (distance - start) * width, velocity * width, pointer) != .taken { row = .lost }
             }
         case .counted(let fingers, let direction):
-            guard row == nil, !isRowLost else { return }
+            guard case .none = row else { return }
             done(fingers, direction)
+        case .again:
+            guard case .none = row, let repeated, repeats(repeated), !isBlocked() else { return }
+            run(repeated, pointer())
         case .ended(let distance, let velocity):
-            guard let row else { return }
-            letGo()
-            _ = pan(.ended, distance * row.width, velocity * row.width, row.pointer)
+            way = distance
+            letGo(.ended, velocity: velocity)
         case .cancelled:
-            dropRow()
+            letGo(.cancelled)
         case .tap(let fingers):
-            done(fingers, nil)
+            if !isDragging() { done(fingers, nil) }
+        }
+    }
+
+    /// Takes the row under the pointer, if there is one.
+    private func ask(at pointer: CGPoint) {
+        switch pan(.began, 0, 0, pointer) {
+        case .taken: row = .held(width: displayWidth(pointer) * 1.5, pointer: pointer, start: way)
+        case .busy: row = .awaited(pointer: pointer)
+        // Where there was one a moment ago, the swipe was meant for it
+        case .noRow: if case .awaited = row { row = .lost }
+        }
+    }
+
+    /// Whether fingers that have just come down may do something with the modifiers held now.
+    private func mayAct() -> Bool {
+        let flags = flags(), modifiers = MouseModifiers(flags)
+        guard canRun, !flags.contains(.maskCommand), !modifiers.isEmpty, !isBlocked() else { return false }
+        let isShowing = isShowingShortcuts()
+        return bindings.gestures.contains { gesture in
+            let held = TrackpadGesture(fingers: gesture.fingers, direction: gesture.direction, modifiers: modifiers)
+            return bindings.action(held) != .passThrough && (bindings.has(held) || !isShowing)
         }
     }
 
@@ -178,14 +251,15 @@ final class TrackpadGesturesController {
             }
             return
         }
-        guard let (gesture, action) = found(fingers, direction) else { return }
-        switch action {
-        case .followRow:
+        guard let (gesture, chosen) = found(fingers, direction), chosen != .scrollRow else { return }
+        var action = chosen
+        if action == .followRow {
+            guard gesture.isHorizontal else { return }
             // No row to scroll, so to the workspace beside
-            if gesture.isHorizontal { run(gesture.direction == .left ? .nextWorkspace : .previousWorkspace, pointer()) }
-        case .scrollRow: break
-        default: run(action, pointer())
+            action = gesture.direction == .left ? .nextWorkspace : .previousWorkspace
         }
+        if direction != nil { repeated = action }
+        run(action, pointer())
     }
 
     private static func width(of point: CGPoint) -> CGFloat {
@@ -214,6 +288,8 @@ final class GestureTap: GestureListening {
     init?(_ handler: @escaping GestureHandler, lost: @escaping @MainActor () -> Void) {
         self.handler = handler
         self.lost = lost
+        // Without this, making the tap would bring up the system's question
+        guard CGPreflightListenEventAccess() else { return nil }
         let callback: CGEventTapCallBack = { _, type, event, info in
             if let info {
                 let tap = Unmanaged<GestureTap>.fromOpaque(info).takeUnretainedValue()
