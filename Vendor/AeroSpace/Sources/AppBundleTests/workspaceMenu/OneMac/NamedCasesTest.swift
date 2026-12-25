@@ -145,6 +145,14 @@ import Testing
         }
     }
 
+    /// Seeds 174 and 189: the window before it belongs to another app, and macOS shows the other window of the same app first.
+    @Test(arguments: [15, 100, 200]) func f4AfterCloseTheWindowBeforeItKeepsTheKeys(_ later: Int) {
+        on(world([usual, comes(later.ms)], [w(0, 1), w(1, 1), w(0, 1)]), known: later < 200 ? nil : "22: the next window of the closed one's app is taken for the person's choice") { run in
+            run.does("click -2; wait 1500; click -3; wait 1500; close; wait 3000")
+            run.expect(1, 2)
+        }
+    }
+
     /// The person types in something that isn't ours, such as a password dialog.
     @Test func f4AWindowThatDidntHaveTheKeysCloses() {
         on(world([usual, usual], [w(0, 1), w(1, 1), w(1, 2)])) { run in
@@ -160,6 +168,21 @@ import Testing
             run.does("\(step); wait 2000")
             run.expect(step == "workspace 2" ? 2 : 1, nil)
             #expect(run.mac.isProgramInFront)
+        }
+    }
+
+    /// Seen on a real Mac in one of five switches: macOS loses the request, and the app that was left keeps the keys.
+    @Test(arguments: [1, 2]) func f5TheEmptyDesktopIsAskedForAgain(_ lost: Int) {
+        var asked = 0
+        let sabotage = Sabotage(activate: { engine, app, goOn in
+            guard engine.isJudged, app == nil else { return goOn() }
+            asked += 1
+            if asked > lost { goOn() }
+        })
+        on(world([usual, usual, usual, usual], [w(0, 1), w(1, 3), w(2, 3), w(3, 4)]), sabotage, allows: [.keysLate, .keysHidden]) { run in
+            run.does("workspace 2; wait 600")
+            run.expect(2, nil)
+            #expect(run.mac.isProgramInFront && asked > lost)
         }
     }
 
@@ -560,6 +583,7 @@ import Testing
             run.mac.isPermitted = false
             run.does("wait 5000; workspace 2; wait 5000")
             run.mac.isPermitted = true
+            run.mac.main.post("the host looks") { _ = WindowPermission.shared.mayRunForHost() }
             run.does("wait 3000; workspace 1; wait 1500")
             #expect((1 ... 4).map { run.home(of: UInt32($0)) } == ["1", "2", "3", "4"])
             #expect(run.window(1).shown == free)
@@ -591,7 +615,7 @@ import Testing
     @Test(arguments: ["wait 2000", "wait 30; workspace 3; wait 2000"]) func r6AnAppThatDoesntCloseItsWindow(_ steps: String) {
         var careful = usual
         careful.asksBeforeClosing = true
-        on(world([careful, usual, usual], [w(0, 1), w(1, 1), w(2, 3)]), allows: [.slides, .sizes], known: "17: the window comes back without its size or the keys") { run in
+        on(world([careful, usual, usual], [w(0, 1), w(1, 1), w(2, 3)]), allows: [.slides, .sizes], known: "17: the window comes back without its size") { run in
             let before = run.frames
             run.does("close; \(steps)")
             #expect(run.home(of: 1) == "1")
@@ -742,6 +766,50 @@ import Testing
         }
     }
 
+    // MARK: Found by the random runs, with their number in the judge's lists
+
+    /// 14, seed 480. Its app takes so long to say where the window is that another workspace is in view meanwhile.
+    @Test func j14ADraggedWindowStaysOnItsWorkspace() {
+        on(world([takes(70.ms), usual], [w(0, 1, free), w(1, 2)]), known: "14: the window goes to the workspace that is in view when its app has answered") { run in
+            run.does("drag -1 200 100; wait 30; tab 1; wait 3000")
+            #expect(run.home(of: 1) == "1")
+            run.expect(2, 2)
+        }
+    }
+
+    /// 15, seed 344.
+    @Test func j15ATileDraggedToTheOtherDisplayKeepsTheKeys() {
+        on(world([usual, usual, usual], [w(0, 1), w(1, 1), w(2, 3)], displays: two), known: "15: the focus stays with the old workspace") { run in
+            run.does("drag -1 1500 0; wait 3000")
+            #expect(run.home(of: 1) == "3")
+            run.expect(3, 1)
+        }
+    }
+
+    /// 18, seeds 472 and 86. A window goes off the screen while everything is still small. At the end the judge asks whether the
+    /// engine still works although nothing happens.
+    @Test(arguments: ["minimise -2", "changeTab -2"]) func j18QuietAfterMissionControl(_ step: String) {
+        on(world([usual, usual, usual], [w(0, 1), w(1, 1), w(2, 2)]), known: "18: the window that is gone is looked at for ever") { run in run.does("mission 600; \(step); wait 3000") }
+    }
+
+    /// 21, seed 35.
+    @Test(arguments: [1, 40, 100]) func j21ANewTabStaysWhereItsWindowIs(_ cost: Int) {
+        on(world([takes(cost.ms), usual], [w(0, 1), w(1, 2)])) { run in
+            run.does("changeTab -1; wait 40; workspace 2; wait 3000")
+            run.expect(2, 2)
+            #expect(Workspace.get(byName: "2").allLeafWindowsRecursive.count == 1)
+            run.does("workspace 1; wait 3000")
+        }
+    }
+
+    /// 24, seeds 69 and 187. The tab that goes has the new size by now, and the one that comes still has the old one.
+    @Test(arguments: [1, 40, 100]) func j24ATabChangesWhileItsWindowGetsAnotherSize(_ cost: Int) {
+        on(world([usual, takes(cost.ms), usual], [w(0, 1), w(1, 1), w(2, 2)]), known: "24: the new tab is taken for a new window") { run in
+            run.does("focus left; wait 1000; move-node-to-workspace 3; wait 5; changeTab -2; wait 1500; workspace 2; wait 3000")
+            #expect(run.home(of: 4) == "1")
+        }
+    }
+
     // MARK: Worlds
 
     /// Quick to answer, and like most apps not at once on the screen or in front.
@@ -772,7 +840,9 @@ import Testing
             let outcome = run.end(), findings = outcome.faults.filter { !allows.contains($0.question) }
             #expect(findings.isEmpty, "\(findings)", sourceLocation: place)
             if let folder = ProcessInfo.processInfo.environment["WM_CASE_LOGS"] {
-                try? "\(findings.map(\.description).joined(separator: "\n"))\n\(outcome.log)".write(toFile: "\(folder)/\(test.prefix { $0 != "(" }).txt", atomically: true, encoding: .utf8)
+                let name = "\(folder)/\(test.prefix { $0 != "(" })"
+                let number = (1...).first { !FileManager.default.fileExists(atPath: "\(name)-\($0).txt") }!
+                try? "\(findings.map(\.description).joined(separator: "\n"))\n\(outcome.log)".write(toFile: "\(name)-\(number).txt", atomically: true, encoding: .utf8)
             }
         } when: { known != nil }
     }

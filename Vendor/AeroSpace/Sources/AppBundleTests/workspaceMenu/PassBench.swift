@@ -804,6 +804,8 @@ final class BenchMac {
     private(set) var isDesktop = false
     /// How long our own app takes to come to the front.
     var desktopComesAfter = 0
+    /// macOS loses this many requests for our own app.
+    var ignoresDesktop = 0
     /// macOS lets no app bring itself or another to the front, because the user has done nothing in it: after a command from the
     /// command line, for example.
     var refusesActivation = false
@@ -822,9 +824,13 @@ final class BenchMac {
         bench.log.add(.askFocus(window.label))
         let app = window.benchApp
         if app.ignoresFocus > 0 { app.ignoresFocus -= 1; return }
-        if refusesActivation { app.focusedWindow = window; return } // Raised, but behind the app in front
+        if refusesActivation { // Raised, but behind the app in front
+            app.focusedWindow = window
+            return FocusOwner.shared.activated(app.pid)
+        }
         let windows = bench.windows.count { $0.benchApp === app && $0.isBound }
         func activate(_ window: BenchWindow?) {
+            FocusOwner.shared.activated(app.pid)
             bench.clock.after(app.comesToFrontAfter) { [self] in
                 if let window = window ?? app.focusedWindow ?? order.first(where: { $0.benchApp === app }) { bringToFront(window) }
             }
@@ -851,14 +857,20 @@ final class BenchMac {
     fileprivate func insist(pid: Int32) {
         guard refusesActivation else { return } // It has come already
         refusesActivation = false
+        defer { refusesActivation = true }
+        if pid != myPid, let app = bench.apps.first(where: { $0.pid == pid }), let window = app.focusedWindow {
+            bench.log.add(.askFocus(window.label), "insists")
+            return bench.clock.after(app.comesToFrontAfter) { [self] in bringToFront(window) }
+        }
         activate(pid: pid)
-        refusesActivation = true
     }
 
     fileprivate func activate(pid: Int32) {
+        FocusOwner.shared.activated(pid)
         if refusesActivation { return }
         if pid == myPid {
             bench.log.add(.askFocus("desktop"))
+            if ignoresDesktop > 0 { ignoresDesktop -= 1; return }
             bench.clock.after(desktopComesAfter) { [self] in
                 let isNew = !isDesktop
                 front = nil

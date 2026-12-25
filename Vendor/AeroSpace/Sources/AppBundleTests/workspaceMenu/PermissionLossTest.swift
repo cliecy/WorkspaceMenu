@@ -505,6 +505,20 @@ struct PermissionLossTest {
         try await bench.finish()
     }
 
+    /// The user has pressed keys since. macOS is asked first, also if the pass that the app's answer led to is already over.
+    @Test func macOSIsAskedBeforeTheApp() async throws {
+        let bench = try await makeBench([("a", "1"), ("b", "2")])
+        bench["b"].benchApp.ignoresFocus = 2
+        bench.command("workspace 2")
+        await bench.pass(5000)
+        #expect(FocusOwner.shared.requests.newest?.state == .missed)
+        FocusOwner.shared.pressed(isCommand: true)
+        FocusOwner.shared.tryAgain([bench["b"].app.pid])
+        try await bench.settle()
+        #expect(bench.mac.front === bench["b"])
+        try await bench.finish()
+    }
+
     /// It is asked for once more, unless the user has gone elsewhere since. Nobody hears of a click in our own panel, which opens
     /// System Settings.
     @Test(arguments: [true, false]) func theKeyboardStaysWhereTheUserWent(isHeard: Bool) async throws {
@@ -521,6 +535,22 @@ struct PermissionLossTest {
         await hostAsks(bench)
         try await bench.settle()
         #expect(bench.mac.front === bench["settings"] && globalFocus.windowOrNil === bench["settings"] && globalFocus.workspace.name == "1", "\(bench.log.text)")
+        try await bench.finish()
+    }
+
+    /// They chose an app with Cmd-Tab, but nobody could ask it for its window any more. Then they went on to another one (seed
+    /// 24304).
+    @Test func anOldChoiceIsOver() async throws {
+        let bench = try await makeBench([("a", "1"), ("b", "2"), ("c", "3")])
+        takeAway(bench)
+        bench.chooseApp(of: bench["b"])
+        await hostAsks(bench, for: 10)
+        bench.chooseApp(of: bench["c"], isHeard: false)
+        await hostAsks(bench, for: 60)
+        giveBack(bench)
+        await hostAsks(bench)
+        try await bench.settle()
+        #expect(bench.mac.front === bench["c"] && globalFocus.windowOrNil === bench["c"] && globalFocus.workspace.name == "3", "\(bench.log.text)")
         try await bench.finish()
     }
 
@@ -837,7 +867,10 @@ struct PermissionLossTest {
             for app in bench.apps { app.answers = .after(0) }
             await hostAsks(bench)
             bench.refresh()
-            try await bench.settle()
+            do { try await bench.settle() } catch {
+                Issue.record("Seed \(seed): \(steps.joined(separator: "; "))")
+                throw error
+            }
             let findings = RandomSequence.check(bench)
             #expect(findings.isEmpty, "Seed \(seed): \(findings)\n\(steps.joined(separator: "; "))\n\(bench.log.text)")
             for number in 1 ... 4 {
