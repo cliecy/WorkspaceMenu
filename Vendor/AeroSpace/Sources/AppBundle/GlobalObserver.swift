@@ -2,33 +2,40 @@ import AppKit
 import Common
 
 enum GlobalObserver {
-    @MainActor private static var settled: Task<Void, Never>?
+    /// WorkspaceMenu: an app started, ended, came to the front, or shows its windows again. Only that app is asked.
     private static func onNotif(_ notification: Notification) {
+        let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
         // Third line of defence against lock screen window. See: closedWindowsCache
         // Second and third lines of defence are technically needed only to avoid potential flickering
-        if (notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier == lockScreenAppBundleId {
-            return
+        if app?.bundleIdentifier == lockScreenAppBundleId { return }
+        let pid = app?.processIdentifier, event = RefreshSessionEvent.globalObserver(notification.name.rawValue)
+        let isInFront = notification.name == NSWorkspace.didActivateApplicationNotification
+        MainActor.assumeIsolated {
+            if isInFront {
+                if let pid, TrayMenuModel.shared.isEnabled { FocusOwner.shared.cameToFront(pid: pid) }
+                RefreshOwner.shared.request(.look, event)
+            }
+            RefreshOwner.shared.request(pid.map { isInFront ? .again($0) : .app($0) } ?? .everything, event)
         }
-        let notifName = notification.name.rawValue
-        let activatedPid = notification.name == NSWorkspace.didActivateApplicationNotification
-            ? (notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.processIdentifier
-            : nil
-        Task.startUnstructured { @MainActor in
-            if !TrayMenuModel.shared.isEnabled { return }
-            if let activatedPid { FocusOwner.shared.cameToFront(pid: activatedPid) }
-            if notifName == NSWorkspace.activeSpaceDidChangeNotification.rawValue {
-                settled?.cancel()
-                settled = Task { @MainActor in
-                    do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
-                    guard TrayMenuModel.shared.isEnabled else { return }
-                    scheduleCancellableCompleteRefreshSession(.globalObserver(notifName))
-                }
-            }
-            if notifName == NSWorkspace.didActivateApplicationNotification.rawValue {
-                scheduleCancellableCompleteRefreshSession(.globalObserver(notifName), optimisticallyPreLayoutWorkspaces: true)
-            } else {
-                scheduleCancellableCompleteRefreshSession(.globalObserver(notifName))
-            }
+    }
+
+    /// WorkspaceMenu: at once, and once more when the Space has settled.
+    private static func onSpaceChange(_ notification: Notification) {
+        let event = RefreshSessionEvent.globalObserver(notification.name.rawValue)
+        MainActor.assumeIsolated {
+            RefreshOwner.shared.request(.everything, event)
+            RefreshOwner.shared.request(.everything, event, .afterQuiet(.milliseconds(400)))
+        }
+    }
+
+    /// WorkspaceMenu: macOS reports one change of the displays in several steps, and waking up in several more. The refresh
+    /// comes after the last of them, and before the menu bar reads its lists again (0.45 s, `MenuController.spaceChanged`).
+    fileprivate static func onDisplayChange(_ notification: Notification) {
+        let event = RefreshSessionEvent.globalObserver(notification.name.rawValue)
+        let hasWoken = notification.name != NSApplication.didChangeScreenParametersNotification
+        MainActor.assumeIsolated {
+            if hasWoken { SwitchDriver.shared.woke() } else { SwitchDriver.shared.takeDisplays() }
+            RefreshOwner.shared.request(.displays, event, .afterQuiet(.milliseconds(300)))
         }
     }
 
@@ -64,15 +71,33 @@ enum GlobalObserver {
     }
 
     @MainActor
-    static func initObserver() {
-        let nc = NSWorkspace.shared.notificationCenter
+    static func observe(
+        app: NotificationCenter = .default,
+        workspace nc: NotificationCenter = NSWorkspace.shared.notificationCenter,
+    ) {
         nc.addObserver(forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main, using: onNotif)
         nc.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main, using: onNotif)
         nc.addObserver(forName: NSWorkspace.didHideApplicationNotification, object: nil, queue: .main, using: onHideApp)
         nc.addObserver(forName: NSWorkspace.didUnhideApplicationNotification, object: nil, queue: .main, using: onNotif)
-        nc.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main, using: onNotif)
         nc.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main, using: onNotif)
-        DisplayChanges.shared.observe() // WorkspaceMenu
+        nc.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main, using: onSpaceChange)
+        // WorkspaceMenu
+        app.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main, using: onDisplayChange)
+        for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification, NSWorkspace.sessionDidBecomeActiveNotification] {
+            nc.addObserver(forName: name, object: nil, queue: .main, using: onDisplayChange)
+        }
+    }
+
+    @MainActor
+    static func initObserver() {
+        observe()
+        // WorkspaceMenu: this one comes from another process, and would wait until this app is in front
+        unsafe CFNotificationCenterAddObserver(CFNotificationCenterGetDistributedCenter(), nil, { _, _, name, _, _ in
+            GlobalObserver.onDisplayChange(Notification(name: .init(name.map { $0.rawValue as String } ?? "")))
+        }, "com.apple.screenIsUnlocked" as CFString, nil, .deliverImmediately)
+        unsafe CFNotificationCenterAddObserver(CFNotificationCenterGetDistributedCenter(), nil, { _, _, _, _, _ in
+            MainActor.assumeIsolated { SwitchDriver.shared.locked() }
+        }, "com.apple.screenIsLocked" as CFString, nil, .deliverImmediately)
 
         // WorkspaceMenu: a click wins over an app that comes to the front late, and so does Cmd-Tab
         NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { event in
@@ -115,7 +140,7 @@ enum GlobalObserver {
                     // Detect close button clicks for unfocused windows. Yes, kAXUIElementDestroyedNotification is that unreliable
                     //  And trigger new window detection that could be delayed due to mouseDown event
                     default:
-                        scheduleCancellableCompleteRefreshSession(.globalObserverLeftMouseUp)
+                        RefreshOwner.shared.request(.everything, .globalObserverLeftMouseUp)
                 }
             }
         }

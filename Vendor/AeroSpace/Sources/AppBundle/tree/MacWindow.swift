@@ -40,6 +40,7 @@ final class MacWindow: Window {
         let window = MacWindow(windowId, macApp, lastFloatingSize: rect?.size, parent: data.parent, adaptiveWeight: data.adaptiveWeight, index: data.index)
         allWindowsMap[windowId] = window
         recordNewWindowOrigin(windowId, data.origin)
+        SwitchDriver.shared.appears(window.number, at: rect) // WorkspaceMenu
 
         try await debugWindowsIfRecording(window, .cancellable)
         if try await !restoreClosedWindowsCacheIfNeeded(newlyDetectedWindow: window) {
@@ -80,31 +81,11 @@ final class MacWindow: Window {
         macApp.setNativeMinimized(windowId, value)
     }
 
-    // skipClosedWindowsCache is an optimization when it's definitely not necessary to cache closed window.
-    //                        If you are unsure, it's better to pass `false`
-    @MainActor
-    func garbageCollect(skipClosedWindowsCache: Bool) {
+    @MainActor override func garbageCollect() {
         if MacWindow.allWindowsMap.removeValue(forKey: windowId) == nil {
             return
         }
-        if !skipClosedWindowsCache { cacheClosedWindowIfNeeded() }
-        let parent = unbindFromParent().parent
-        let deadWindowWorkspace = parent.nodeWorkspace
-        if let deadWindowWorkspace {
-            switch parent.cases {
-                case .tilingContainer, .floatingWindowsContainer, .macosHiddenAppsWindowsContainer, .macosFullscreenWindowsContainer:
-                    // WorkspaceMenu: a focused window that is still there keeps the focus, also if a newer one has come beside it
-                    if deadWindowWorkspace == globalFocus.workspace { _ = setFocus(to: globalFocus) }
-                    // WorkspaceMenu: who gets the keyboard now, and that the focus stays on this workspace
-                    FocusOwner.shared.closed(self, on: deadWindowWorkspace)
-                case .macosPopupWindowsContainer, // Don't switch back on popup destruction
-                     .workspace, // Workspace is invalid parent for windows
-                     .monitor, // Monitor is invalid parent for windows
-                     .workspacesContainer, // WorkspacesContainer is invalid parent for windows
-                     .macosMinimizedWindowsContainer: // Don't switch back on minimized windows destruction
-                    break
-            }
-        }
+        unbindFromParent()
     }
 
     override func getTitle(_ cm: CancellationMode) async throws -> String { try await macApp.getAxTitle(windowId, cm) ?? "" }
@@ -126,29 +107,18 @@ final class MacWindow: Window {
     }
 
     override func closeAxWindow() {
-        garbageCollect(skipClosedWindowsCache: true)
+        RefreshOwner.shared.closing(self) // WorkspaceMenu: it keeps its place, because its app can refuse
         macApp.closeAndUnregisterAxWindow(windowId)
     }
 
-    override func getAxSize(_ cm: CancellationMode) async throws -> CGSize? {
-        try await macApp.getAxSize(windowId, cm)
+    /// WorkspaceMenu: where it is as far as commands are concerned, hidden or on its way as it may be (`SwitchDriver`). While the
+    /// mouse moves it, only the app knows.
+    @MainActor override func getAxRect(_ cm: CancellationMode) async throws -> Rect? {
+        if !isLeftMouseButtonDown, let frame = SwitchDriver.shared.frame(of: self) { return frame }
+        return try await macApp.getAxRect(windowId, cm)
     }
 
-    @MainActor override func setAxFrame(_ topLeft: Point?, _ size: CGSize?) {
-        guard !inNativeSpace else { return }
-        let request = size.map { size in
-            let display = nodeMonitorInfo?.rect
-            let tiling = parent as? TilingContainer
-            return SizeRequest(window: windowId, topLeft: topLeft, size: size,
-                               display: display.map { CGRect(x: $0.minX, y: $0.minY, width: $0.width, height: $0.height) },
-                               layout: tiling.map { "\($0.layout) \($0.orientation) \($0.children.count)" })
-        }
-        macApp.setAxFrame(windowId, topLeft, size, request: request, moved: topLeft == nil ? nil : CornerArrivals.shared.willMove(self))
-    }
-
-    override func getAxRect(_ cm: CancellationMode) async throws -> Rect? {
-        try await macApp.getAxRect(windowId, cm)
-    }
+    @MainActor override func getAxSize(_ cm: CancellationMode) async throws -> CGSize? { try await getAxRect(cm)?.size }
 }
 
 extension Window {
@@ -174,7 +144,9 @@ extension Window {
 private func unbindAndGetBindingDataForNewWindow(_ windowId: OpaqueWindowId, _ macApp: MacApp, _ workspace: Workspace, window: Window?, _ cm: CancellationMode) async throws -> ResOrTimeout<BindingData> {
     let windowLevel = try await macApp.getWindowLevel(windowId, cm)
     return try await macApp.getAxUiElementWindowType(windowId, windowLevel, cm).map { windowType in
-        switch windowType {
+        // WorkspaceMenu: an empty workspace that the user left while the app took its time doesn't exist any more
+        let workspace = Workspace.get(byName: workspace.name)
+        return switch windowType {
             case .popup: BindingData(parent: macosPopupWindowsContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
             case .dialog: BindingData(parent: workspace.floatingWindowsContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST, origin: .dialog)
             // WorkspaceMenu: a window placed in an on-demand or native workspace floats from the start.

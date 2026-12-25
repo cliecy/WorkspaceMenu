@@ -177,9 +177,9 @@ struct FocusBenchTest {
         bench.command("workspace 2")
         await bench.pass(30)
         #expect(!bench.log.has(.askFocus("w2")))
+        target.benchApp.answers = .after(0) // As long as it hangs, it closes nothing
         bench.close(target)
         try await bench.until("the next window has it") { bench.mac.front === next }
-        target.benchApp.answers = .after(0)
         try await bench.settle()
         #expect(globalFocus.windowOrNil === next && bench.mac.front === next, "\(bench.log.text)")
         try await bench.finish()
@@ -371,7 +371,7 @@ struct FocusBenchTest {
         await bench.pass(30)
         #expect(!bench.log.has(.askFocus("w2")))
         session.cancel()
-        await bench.pass(30)
+        await bench.pass(70)
         #expect(bench.log.count(.askFocus("w2")) == 1)
         bench.app("w2").answers = .after(0)
         try await bench.settle()
@@ -410,6 +410,28 @@ struct FocusBenchTest {
                 try await bench.finish()
             }
         }
+    }
+
+    /// From the command line, a rule or a script: the user has done nothing in our app, and macOS refuses to activate it.
+    @Test(arguments: ["workspace 8", "closes", "move-node-to-workspace 2", "workspace --fail-if-noop 8"])
+    func theEmptyDesktopHasTheKeyboardAlsoIfMacOSRefuses(_ how: String) async throws {
+        let bench = try await bench(["2", "1"])
+        bench.mac.refusesActivation = true
+        if how == "closes" { bench.close(bench.windows[1]) } else { bench.command(how) }
+        try await bench.settle()
+        #expect(globalFocus.windowOrNil == nil && bench.mac.isDesktop, "\(bench.log.text)")
+        try await bench.finish()
+    }
+
+    @Test func anAppThatMacOSRefusesToActivateComesWithTheSecondTry() async throws {
+        let bench = try await bench(["2", "1"])
+        bench.mac.refusesActivation = true
+        bench.command("workspace 2")
+        await bench.pass(400)
+        #expect(bench.mac.front?.label == "w1")
+        try await bench.settle()
+        expectEnd("2", bench, "refused at first")
+        try await bench.finish()
     }
 
     @Test(arguments: ["closes", "quits", "moves away"])

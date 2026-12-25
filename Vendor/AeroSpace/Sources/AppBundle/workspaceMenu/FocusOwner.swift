@@ -12,19 +12,27 @@ final class FocusOwner {
     /// How long a command waits for the body of the one before it, which can wait for an app itself.
     static let bodyLimit: Duration = .milliseconds(500)
     /// How long an app has to say whether its window is still there. One that hangs keeps its windows.
-    private static let endLimit: Duration = .milliseconds(100)
+    static let endLimit: Duration = .milliseconds(100)
 
     private(set) var requests = FocusRequests()
     fileprivate var lastTurn: FocusTurn?
 
     // For tests
-    static let realRefresh: @MainActor () -> Void = { scheduleCancellableCompleteRefreshSession(.globalObserver("focus")) }
+    static let realRefresh: @MainActor () -> Void = { RefreshOwner.shared.request(.layout, .globalObserver("focus")) }
     static let realWithdraw: @MainActor () -> Void = { MacApp.withdrawFocus() }
     /// Asks macOS again where the focus is.
     var refresh = realRefresh
     var withdraw = realWithdraw
     static let realActivate: @MainActor (Int32) -> Void = { NSRunningApplication(processIdentifier: $0)?.comeToFront() }
     var activate = realActivate
+    /// macOS refuses `activate()` if the user has done nothing in the app that asks: after a command from the command line, a rule
+    /// or a callback, for example. It doesn't refuse this. Off the main thread, because our own app answers there.
+    static let realInsist: @MainActor (Int32) -> Void = { pid in
+        DispatchQueue.global(qos: .userInteractive).async {
+            AXUIElementSetAttributeValue(AXUIElementCreateApplication(pid), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+        }
+    }
+    var insist = realInsist
 
     func reset() {
         requests = FocusRequests()
@@ -33,6 +41,7 @@ final class FocusOwner {
         refresh = Self.realRefresh
         withdraw = Self.realWithdraw
         activate = Self.realActivate
+        insist = Self.realInsist
     }
 
     // MARK: Asking
@@ -48,17 +57,7 @@ final class FocusOwner {
         if let newest = requests.newest { perform(requests.send(newest.number, now: now)) }
     }
 
-    /// Runs in the middle of a layout pass: the windows to show have their frames, and nothing is hidden yet.
-    func sendInPass(_ before: @MainActor () -> Void) async {
-        guard let request = requests.newest, request.state == .waiting else { return before() }
-        if request.waitsForFrame, let window = request.target.flatMap({ Window.get(byId: $0.window) }) {
-            await CornerArrivals.shared.waitToFocus(window)
-        }
-        before()
-        send(request.number)
-    }
-
-    /// The pass was cut short. Its focus still goes out.
+    /// The newest request goes out, if it hasn't yet.
     func sendNow() {
         if let request = requests.newest, request.state == .waiting { send(request.number) }
     }
@@ -165,6 +164,7 @@ final class FocusOwner {
     private func holdDesktop() {
         guard !serverArgs.isReadOnly, workspaceMenuHoldDesktop?(globalFocus.workspace.workspaceMonitorInfo.monitorAppKitNsScreenScreensId) == true else { return }
         activate(FocusRequests.Target.desktop.pid)
+        insist(FocusRequests.Target.desktop.pid) // There is no second try
     }
 
     private func perform(_ actions: [FocusRequests.Action]) {
@@ -173,7 +173,10 @@ final class FocusOwner {
                 case .withdraw: withdraw()
                 case .activate(let pid): activate(pid)
                 case .send(FocusRequests.Target.desktop.window, _): holdDesktop()
-                case .send(let id, let raise): Window.get(byId: id)?.nativeFocus(raise: raise)
+                case .send(let id, let raise):
+                    guard let window = Window.get(byId: id) else { continue }
+                    window.nativeFocus(raise: raise)
+                    if requests.newest?.isRepeated == true, !serverArgs.isReadOnly { insist(window.app.pid) } // Perhaps macOS has refused the first
                 case .check(let number, let time):
                     Task.startUnstructured { @MainActor in
                         await EngineTime.current.sleep(time)

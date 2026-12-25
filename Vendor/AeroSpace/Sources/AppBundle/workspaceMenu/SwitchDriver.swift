@@ -1,0 +1,607 @@
+import AppKit
+import Common
+import DefiMacOS
+
+/// WorkspaceMenu: the wire between the parts of a switch. It decides nothing.
+///
+/// `FramePlan` says from the live tree what belongs where, `SwitchOwner` says what to do for that and when, and this carries
+/// it out: `AppWriter` asks the apps, `WindowSight` looks at the screen, `FocusOwner` sends the focus. What they answer goes
+/// back to the owner. All of it runs on the main thread and nothing here waits.
+///
+/// Who gets the keys is `FocusOwner`'s decision, and only the moment is the switch owner's. So the owner is never told what is
+/// in front, and its order to focus means "now", whatever is wanted by then.
+@MainActor
+final class SwitchDriver {
+    static var shared = SwitchDriver()
+
+    /// What is outside the engine. Tests bring their own.
+    struct Outside {
+        var list: WindowListSource
+        var writer: @MainActor (Window) -> AppWriter?
+        /// All of them, also those of apps without a frame to write.
+        var writers: @MainActor () -> [AppWriter]
+        /// Asks an app for the size of a window, off the main thread, and passes it on.
+        var askSize: @MainActor (Window, @escaping @MainActor (CGSize?) -> Void) -> Void
+        /// Hears of every frame that is asked for.
+        var note: @MainActor (Window, WantedFrame) -> Void = { _, _ in }
+        /// What is to be seen between two workspaces. Nil: nothing.
+        var motion: (@MainActor (SwitchDriver) -> SwitchMotion)?
+
+        static let live = Outside(
+            list: .live,
+            writer: { ($0.app as? MacApp)?.writer },
+            writers: { MacApp.allAppsMap.values.map(\.writer) },
+            askSize: { window, answer in
+                Task.startUnstructured { @MainActor in answer(try? await (window.app as? MacApp)?.getAxSize(window.windowId, .nonCancellable)) }
+            },
+            motion: { $0.makeMotion() },
+        )
+    }
+
+    private let outside: Outside
+    private let sight: WindowSight
+    private let start = EngineTime.current.now()
+    private(set) var state = SwitchOwner.State(displays: [], now: 0)
+    private(set) var plan: FramePlan?
+
+    init(_ outside: Outside = .live) {
+        self.outside = outside
+        sight = WindowSight(from: outside.list)
+    }
+
+    // MARK: - The owner
+
+    private var now: ContinuousClock.Instant { EngineTime.current.now() }
+    /// Rounded up, so that a timer never comes before its time.
+    private var time: Int { Int(((now - start) / .milliseconds(1)).rounded(.up)) }
+    private var untold: [SwitchOwner.Event] = []
+    private var isTelling = false
+    private var timer: Task<Void, Never>?
+
+    private func tell(_ event: SwitchOwner.Event) {
+        untold.append(event)
+        if isTelling { return }
+        isTelling = true
+        defer { isTelling = false }
+        while !untold.isEmpty {
+            let event = untold.removeFirst(), time = time
+            let (before, (state, actions)) = (self.state, SwitchOwner.step(state, event, now: time))
+            self.state = state
+            SwitchLog.shared?.note(event, actions, state, time) { [self] in windows[$0]?.app.name }
+            motion?.carryOut(actions, from: before, to: state)
+            for action in actions { carryOut(action) }
+        }
+        if !owesFocus { endFocusWaits() }
+        if !isMoving { endRestWaits() }
+    }
+
+    private func carryOut(_ action: SwitchOwner.Action) {
+        switch action {
+            case .ask(let id, let frame, let sizing, let number):
+                write(id, WantedFrame(topLeft: Point(x: frame.minX, y: frame.minY), size: sizing ? frame.size : nil), number, isParking: false)
+            case .park(let id, _, let number):
+                guard let corner = corners[id] else { return later { $0.tell(.answered(number, .failed)) } }
+                sentAway.insert(id)
+                // A tile takes the size of its slot where nobody sees it, and comes back in one step
+                let seen = state.windows[id]?.seen?.size
+                let size = slots[id].flatMap { slot in seen.map { abs($0.width - slot.width) > 1 || abs($0.height - slot.height) > 1 } ?? true ? slot : nil }
+                write(id, WantedFrame(topLeft: corner, size: size), number, isParking: true)
+            case .focus: sendFocus()
+            case .dropFocus: break // `FocusOwner` has taken it back when it was asked for something else
+            case .look: lookSoon()
+            case .refresh: if !isWishing { RefreshOwner.shared.request(.layout, .globalObserver("switch")) }
+            case .wake(let time):
+                timer?.cancel()
+                timer = time.map { time in
+                    let due = start + .milliseconds(time)
+                    return Task.startUnstructured { @MainActor in
+                        await EngineTime.current.sleep(due)
+                        if !Task.isCancelled { self.tell(.timer) }
+                    }
+                }
+            case .cover, .land, .cancelCover where motion != nil: break
+            case .cover(let display, let number): later { $0.tell(.cover(display, number: number, isUp: false)) }
+            case .land(let display), .cancelCover(let display): later { $0.tell(.lifted(display)) }
+        }
+    }
+
+    /// In the order asked for, after what runs now.
+    private func later(_ body: @escaping @MainActor (SwitchDriver) -> Void) {
+        DispatchQueue.main.async { MainActor.assumeIsolated { body(self) } }
+    }
+
+    // MARK: - Wishes
+
+    /// The windows of the tree, by the window server's number.
+    private var windows: [UInt32: Window] = [:]
+    /// Where the plan hides each window. The owner only says that it has to go.
+    private var corners: [UInt32: Point] = [:]
+    /// The size of its slot, if it is a tile.
+    private var slots: [UInt32: CGSize] = [:]
+    /// What commands want of windows, until they are seen there.
+    private var asks: [UInt32: FramePlan.Ask] = [:]
+    /// Where the app or the window list had a window that the owner doesn't know yet.
+    private var told: [UInt32: Rect] = [:]
+    /// Minimized, in native fullscreen, or hidden with their app. The owner has heard of it.
+    private var away: Set<UInt32> = []
+    /// Asked away, and not seen at rest in sight since.
+    private var sentAway: Set<UInt32> = []
+    private var beforeFocus: (@MainActor () -> Void)?
+    /// A wish follows at once, so nobody has to ask for one.
+    private var isWishing = false
+    private var isWishDue = false
+    /// The next wish says them.
+    private var hasNewAsks = false
+
+    /// The end of every command and of every refresh: what the tree says now is what is wanted. The window modes have been
+    /// applied. `beforeFocus` runs right before the focus goes out.
+    func wish(isCommand: Bool, beforeFocus: (@MainActor () -> Void)? = nil) {
+        if let beforeFocus { self.beforeFocus = beforeFocus }
+        (isWishDue, hasNewAsks) = (false, false)
+        if isCommand { endFocusWaits() }
+        guard TrayMenuModel.shared.isEnabled else {
+            if !state.isPaused { pause() }
+            return sendFocus()
+        }
+        if state.hasQuit { return }
+        if globalUnsortedMonitorInfos.isEmpty { return sendFocus() } // For a moment, while displays change
+        isWishing = true
+        defer { isWishing = false }
+        motion = motion ?? outside.motion?(self)
+        FramePlan.prepareDisplays()
+        keepFocusedWorkspaceVisible()
+        takeDisplays()
+        if state.isPaused {
+            tell(.resume)
+            look() // The user may have moved anything
+        }
+        if isCommand, state.isLocked { tell(.wake) } // Somebody pressed a key
+        conformWorkspaceLayouts()
+        takeTree()
+
+        let known = knowledge(), plan = FramePlan.make(known, held: currentlyManipulatedWithMouseWindowId, paused: false)
+        plan.store()
+        self.plan = plan
+        for display in plan.displays {
+            for shown in display.windows {
+                let id = shown.window.number
+                away.remove(id)
+                switch shown.source {
+                    // A free window is made fullscreen only once
+                    case .fullscreen where shown.window.isFloating: asks[id] = FramePlan.Ask(topLeft: shown.topLeft, size: shown.size, display: display.rect)
+                    case .fullscreen, .slot: asks[id] = nil
+                    default: break
+                }
+            }
+        }
+        for window in plan.displays.flatMap(\.stays) { away.remove(window.window.number) }
+        for hidden in plan.hidden {
+            away.remove(hidden.window.number)
+            corners[hidden.window.number] = hidden.topLeft
+            slots[hidden.window.number] = hidden.size
+            if hidden.window.isFloating, let it = known[hidden.window.windowId], it.sight == .stays, let seen = it.seen { hidden.window.lastFloatingSize = seen.size }
+        }
+        for window in plan.leftAlone {
+            switch window.reason {
+                case .nativeFullscreen, .minimized, .hiddenApp, .takesNoSpace, .popup:
+                    let id = window.window.number
+                    if away.insert(id).inserted, state.windows[id] != nil { tell(.away(id)) }
+                case .heldByMouse: asks[window.window.number] = nil
+                case .workspaceFloats, .displayShowsNothing, .displayGone: break
+            }
+        }
+
+        let request = FocusOwner.shared.requests.newest.flatMap { $0.state == .waiting ? $0 : nil }
+        tell(.wish(translated(plan, known, hasFocus: isCommand || request != nil)))
+        if let request, !request.waitsForFrame { sendFocus() }
+    }
+
+    /// Every window comes out to where its workspace would show it, and then the engine lets go.
+    private func pause() {
+        if !globalUnsortedMonitorInfos.isEmpty, !state.isLocked {
+            FramePlan.prepareDisplays()
+            takeDisplays()
+            takeTree()
+            let known = knowledge(), plan = FramePlan.make(known, held: currentlyManipulatedWithMouseWindowId, paused: true)
+            plan.store()
+            tell(.wish(translated(plan, known, hasFocus: false)))
+        }
+        tell(.pause)
+    }
+
+    /// Where a command or the host wants a window. The wish that carries it out comes at the end of the command, or at once.
+    func wants(_ window: Window, _ topLeft: Point?, _ size: CGSize?) {
+        let id = window.number
+        var ask = asks[id] ?? FramePlan.Ask()
+        if let topLeft {
+            ask.topLeft = topLeft
+            ask.display = window.nodeMonitorInfo?.rect
+        }
+        ask.size = size ?? ask.size
+        asks[id] = ask
+        hasNewAsks = true
+        if FocusTurn.isAnyInBody || isWishDue { return }
+        isWishDue = true
+        later { if $0.isWishDue { $0.wish(isCommand: false) } }
+    }
+
+    private func translated(_ plan: FramePlan, _ known: FramePlan.Knowledge, hasFocus: Bool) -> SwitchOwner.Wish {
+        let covered = displaysBehindFullscreen()
+        var scenes: [UInt32: SwitchOwner.Scene] = [:]
+        let main = plan.displays.first?.id
+        for display in plan.displays {
+            guard let workspace = display.workspace else { continue }
+            let placed = display.windows.map { shown in
+                let it = known[shown.window.windowId]
+                let size = shown.size ?? it?.seen?.size ?? it?.home?.size ?? shown.window.lastFloatingSize
+                let place = size.map { SwitchOwner.Place.frame(CGRect(origin: shown.topLeft.asCGPoint, size: $0)) }
+                return SwitchOwner.Shown(window: shown.window.number, app: shown.window.app.pid, place: place ?? .ownPlace)
+            }
+            let staying = display.stays.map { SwitchOwner.Shown(window: $0.window.number, app: $0.window.app.pid, place: .ownPlace) }
+            let out: [SwitchOwner.Shown] = display.id != main ? [] : plan.broughtOut.map { out in
+                let size = out.size ?? known[out.window.windowId]?.seen?.size ?? out.window.lastFloatingSize
+                let place = size.map { SwitchOwner.Place.frame(CGRect(origin: out.topLeft.asCGPoint, size: $0)) }
+                return SwitchOwner.Shown(window: out.window.number, app: out.window.app.pid, place: place ?? .ownPlace)
+            }
+            scenes[display.id] = SwitchOwner.Scene(workspace: workspace.name, windows: placed + staying + out, isOutOfSight: covered.contains(display.id))
+        }
+        return SwitchOwner.Wish(
+            number: state.wish + 1, scenes: scenes, hidden: Dictionary(plan.hidden.map { ($0.window.number, $0.window.app.pid) }) { $1 },
+            focus: hasFocus ? currentFocus.live.windowOrNil.map { .window($0.number) } ?? .desktop : nil, slides: motion?.slides ?? false,
+        )
+    }
+
+    // MARK: Pictures
+
+    /// Made with the first wish, so not before the engine runs.
+    private var motion: SwitchMotion?
+    func makeMotion(host: any MotionHosting = MotionHost.shared, blur: any SoftBlurring = SoftBlur.shared) -> SwitchMotion {
+        SwitchMotion(host: host, blur: blur, world: { [weak self] in self?.world() ?? .init() }, isDragging: { [weak self] in self?.isDragging ?? false },
+                     tell: { [weak self] in self?.tell($0) })
+    }
+
+    private var hasDragged = false
+    private var isDragging: Bool { hasDragged && isLeftMouseButtonDown }
+
+    /// The mouse has taken a window, and moves it.
+    func drags() {
+        if isDragging { return }
+        hasDragged = true
+        motion?.dragBegan()
+    }
+
+    private func world() -> SwitchCover.World {
+        var world = SwitchCover.World()
+        world.workspaces = Workspace.all.map(\.name)
+        for (id, window) in windows where !window.inNativeSpace && !(window.parent is MacosPopupWindowsContainer) {
+            let isClosed = window.parent is MacosMinimizedWindowsContainer || window.parent is MacosHiddenAppsWindowsContainer
+            world.windows[id] = .init(pid: window.app.pid, bundleId: window.app.rawAppBundleId ?? "", isFree: window.isFloating, isClosed: isClosed, parking: corners[id]?.asCGPoint)
+        }
+        let ours = motion?.overlayWindows ?? []
+        world.onScreen = sight.onScreen().filter { !ours.contains($0.id) }.map { .init(id: $0.id, pid: $0.pid, layer: $0.layer, frame: $0.frame) }
+        world.focused = currentFocus.live.windowOrNil?.number
+        return world
+    }
+
+    /// What opened and closed since the last wish.
+    private func takeTree() {
+        windows = Dictionary(Window.all.map { ($0.number, $0) }) { $1 }
+        for id in state.windows.keys.sorted() where windows[id] == nil { tell(.closed(id)) }
+        for id in Set(asks.keys).union(told.keys).union(corners.keys).union(away).union(sentAway) where windows[id] == nil {
+            (asks[id], told[id], corners[id], slots[id], answeredAt[id]) = (nil, nil, nil, nil, nil)
+            away.remove(id)
+            sentAway.remove(id)
+        }
+        let unseen = windows.filter { id, window in state.windows[id]?.seen == nil && window.nodeWorkspace != nil && !window.inNativeSpace }
+        if !state.hasLooked || !unseen.isEmpty { look(also: Set(unseen.keys)) }
+    }
+
+    private func knowledge() -> FramePlan.Knowledge {
+        for shown in plan?.displays.flatMap(\.windows) ?? [] where shown.source == .ask {
+            guard let window = state.windows[shown.window.number] else { continue }
+            // There, or the user has taken it elsewhere
+            if window.ask == nil && window.reachedAt != nil || window.isAdrift { asks[shown.window.number] = nil }
+        }
+        var knowledge: FramePlan.Knowledge = [:]
+        for (id, window) in windows {
+            var known = FramePlan.Known()
+            if let it = state.windows[id] {
+                known.sight = sentAway.contains(id) || it.goal == .hidden ? .returns : it.isFromHome || away.contains(id) ? .appears : .stays
+                known.seen = it.seen.map { Rect($0) }
+                if it.ask != nil, case .at(let frame) = it.goal { known.seen = Rect(frame) } // Else a slide would send it to a new place
+                known.home = home(of: it)
+            }
+            known.seen = known.seen ?? told[id]
+            known.ask = asks[id]
+            knowledge[window.windowId] = known
+        }
+        return knowledge
+    }
+
+    // MARK: Focus
+
+    private func sendFocus() {
+        let before = beforeFocus
+        beforeFocus = nil
+        before?()
+        FocusOwner.shared.sendNow()
+    }
+
+    private var owesFocus: Bool { state.focus.map { !$0.isSent } ?? false && !state.isLocked && !state.isPaused && !state.hasQuit }
+    private var focusWaits: [CheckedContinuation<Void, Never>] = []
+
+    private func endFocusWaits() {
+        for wait in focusWaits { wait.resume() }
+        focusWaits = []
+    }
+
+    /// Returns when the focus of the last command has been sent, or a newer command has replaced it. At once if none is owed.
+    func focusSent() async {
+        guard owesFocus else { return }
+        await withCheckedContinuation { focusWaits.append($0) }
+    }
+
+    // MARK: At rest
+
+    /// A window is on its way, or a wish is due that may send one.
+    var isMoving: Bool { !state.hasQuit && !state.isPaused && (hasNewAsks || state.awaitsWish || state.windows.values.contains { $0.ask != nil }) }
+    private var restWaits: [CheckedContinuation<Void, Never>] = []
+
+    private func endRestWaits() {
+        for wait in restWaits { wait.resume() }
+        restWaits = []
+    }
+
+    /// Returns when every window is where it was asked to be, or has been given up.
+    func atRest() async {
+        if isMoving { await withCheckedContinuation { restWaits.append($0) } }
+    }
+
+    // MARK: - Frames
+
+    private struct Request {
+        let window: UInt32
+        /// The owner's.
+        let number: Int
+        var isPlaced = false
+    }
+
+    /// By app and by the writer's number.
+    private var requests: [pid_t: [Int: Request]] = [:]
+    private var answeredAt: [UInt32: ContinuousClock.Instant] = [:]
+    /// macOS tells of a move up to this long after the app has answered.
+    private static let echo: Duration = .milliseconds(300)
+
+    private func write(_ id: UInt32, _ wanted: WantedFrame, _ number: Int, isParking: Bool) {
+        guard let window = windows[id], !window.inNativeSpace, let writer = outside.writer(window) else {
+            return later { $0.tell(.answered(number, .failed)) }
+        }
+        outside.note(window, wanted)
+        // The home of a tile is its place in the layout
+        let key = writer.ask(id, wanted, isFocused: currentFocus.live.windowOrNil === window, wantsFrameBefore: isParking && window.isFloating)
+        let pid = window.app.pid, same = requests[pid]?[key]
+        requests[pid, default: [:]][key] = Request(window: id, number: number, isPlaced: same?.isPlaced ?? false)
+        // It joined the one that is open, which may be half done
+        if same?.isPlaced == true { later { $0.tell(.answered(number, .moved)) } }
+    }
+
+    /// From any thread, in the order things happened.
+    nonisolated static func hear(_ news: WriteNews, from pid: pid_t) {
+        DispatchQueue.main.async { MainActor.assumeIsolated { shared.heard(news, pid) } }
+    }
+
+    private func heard(_ news: WriteNews, _ pid: pid_t) {
+        guard let request = requests[pid]?[news.number] else {
+            if case .ended = news.what { MacApp.raised(news.number, by: pid) }
+            return
+        }
+        answeredAt[request.window] = now
+        switch news.what {
+            case .placed:
+                requests[pid]?[news.number]?.isPlaced = true
+                tell(.answered(request.number, .moved))
+            case .ended(let end, let before):
+                requests[pid]?[news.number] = nil
+                switch end {
+                    case .taken: tell(.answered(request.number, state.windows[request.window]?.ask?.goal == .hidden ? .parked(from: before) : .done))
+                    case .failed, .withdrawn: tell(.answered(request.number, .failed))
+                    case .gone: tell(.answered(request.number, .gone))
+                    case .replaced: break // The newer one has an end of its own
+                }
+        }
+    }
+
+    /// The app has ended, or isn't managed any more.
+    func forget(app pid: pid_t) { requests[pid] = nil }
+
+    /// A window that has just moved did so because we asked.
+    func isOurs(_ window: Window) -> Bool {
+        let id = window.number
+        if state.windows[id]?.ask != nil { return true }
+        guard let until = answeredAt[id].map({ $0 + Self.echo }), now < until else { return false }
+        // Most likely. If somebody else moved it right after us, one more look says so
+        if echoLook == nil {
+            echoLook = Task.startUnstructured { @MainActor in
+                await EngineTime.current.sleep(until)
+                self.echoLook = nil
+                self.lookSoon()
+            }
+        }
+        return true
+    }
+
+    // MARK: Looking
+
+    private var nextLook: Task<Void, Never>?
+    private var echoLook: Task<Void, Never>?
+
+    private func lookSoon() {
+        if nextLook != nil { return }
+        let due = sight.nextLook
+        if due <= now { return later { if $0.nextLook == nil { $0.look() } } }
+        nextLook = Task.startUnstructured { @MainActor in
+            await EngineTime.current.sleep(due)
+            self.look()
+        }
+    }
+
+    private func look(also others: Set<UInt32> = []) {
+        nextLook?.cancel()
+        nextLook = nil
+        let ids = others.union(state.windows.keys).sorted()
+        if ids.isEmpty { return tell(.looked([:])) }
+        // Asked for a size and maybe not there yet
+        let resizing = Set(requests.values.flatMap(\.values).map(\.window)).union(answeredAt.filter { now - $0.value < Self.echo }.keys)
+        let parked = state.windows.filter { $0.value.goal == .hidden && $0.value.ask == nil && $0.value.seen != nil }.keys.sorted()
+        var reading = sight.look(at: ids, witnesses: parked, resizing: resizing)
+        // It may be Mission Control, whose frames must not become a window's own place. The whole list tells
+        if reading.seenOrNil?.isProven == false { reading = sight.lookAtAll(and: ids, resizing: resizing) }
+        for id in sight.sizesToAsk {
+            guard let window = windows[id] else { continue }
+            outside.askSize(window) { [self] in sight.appSays(id, $0) }
+        }
+        guard let seen = reading.seenOrNil else { return tell(.looked(nil)) }
+        var frames: [UInt32: CGRect?] = [:]
+        for id in ids {
+            switch seen[id] {
+                case .here(let window):
+                    frames[id] = .some(window.frame)
+                    told[id] = state.windows[id] == nil ? Rect(window.frame) : nil
+                case .offScreen, .gone: frames[id] = .some(nil)
+                case .notAsked, .unclear: break
+            }
+        }
+        tell(.looked(frames))
+        let usable = displays.map { Rect($0.area) }
+        for id in sentAway {
+            guard let window = state.windows[id], window.ask == nil, window.goal != .hidden, let seen = window.seen else { continue }
+            if !FramePlan.isHidden(Rect(seen), on: usable) { sentAway.remove(id) }
+        }
+    }
+
+    /// A native fullscreen window that is on screen has a Space of its own in front of the workspace.
+    private func displaysBehindFullscreen() -> Set<UInt32> {
+        let ids = windows.filter(\.value.inNativeSpace).keys.sorted()
+        if ids.isEmpty { return [] }
+        guard let seen = sight.look(at: ids).seenOrNil else { return [] }
+        return Set(displays.filter { display in
+            seen.windows.contains { ids.contains($0.id) && abs($0.frame.midX - display.frame.midX) <= 2 && $0.frame.width >= display.frame.width - 2 }
+        }.map(\.id))
+    }
+
+    // MARK: Displays, sleep and quit
+
+    private struct Display: Equatable {
+        let id: UInt32
+        /// The owner's homes only know the usable part.
+        let frame: CGRect
+        let area: CGRect
+        var known: SwitchOwner.Display { SwitchOwner.Display(id: id, area: area) }
+    }
+
+    private var displays: [Display] = []
+    private var formerDisplays: [Display] = []
+
+    /// They changed, or may have.
+    func takeDisplays() {
+        let new = globalUnsortedMonitorInfos.map { Display(id: $0.displayID, frame: $0.rect.cgRect, area: $0.visibleRect.cgRect) }
+        if new.isEmpty || new == displays { return }
+        formerDisplays.removeAll { old in new.contains { $0.known == old.known } }
+        formerDisplays = Array((formerDisplays + displays.filter { old in !new.contains { $0.known == old.known } }).suffix(20))
+        displays = new
+        tell(.displays(new.map(\.known)))
+    }
+
+    func locked() { tell(.lock) }
+    func woke() { tell(.wake) }
+
+    /// `frames` go before what the owner wants. Needs no answer on the main thread, and never takes longer than `timeout`.
+    func quit(_ frames: [UInt32: CGRect], timeout: Duration) {
+        askForQuit(frames)
+        _ = AppWriter.finish(outside.writers(), within: timeout)
+    }
+
+    func askForQuit(_ frames: [UInt32: CGRect]) {
+        takeDisplays() // One may have gone a moment ago
+        tell(.quit)
+        nextLook?.cancel()
+        for (id, frame) in frames.sorted(by: { $0.key < $1.key }) {
+            guard let window = windows[id] ?? Window.all.first(where: { $0.number == id }), !window.inNativeSpace else { continue }
+            // Made for a display that is gone by now. The owner knows better
+            guard displays.contains(where: { $0.frame.contains(CGPoint(x: frame.midX, y: frame.midY)) }) else { continue }
+            let wanted = WantedFrame(topLeft: Point(x: frame.minX, y: frame.minY), size: frame.size)
+            outside.note(window, wanted)
+            outside.writer(window)?.ask(id, wanted)
+        }
+    }
+
+    // MARK: - What others ask
+
+    /// A new window, before anybody has seen it on screen.
+    func appears(_ id: UInt32, at rect: Rect?) { if state.windows[id] == nil { told[id] = rect ?? told[id] } }
+
+    /// A native tab took the place of another one.
+    func tabChanged(from old: UInt32, to new: UInt32) {
+        (asks[new], told[new], corners[new], slots[new]) = (asks[old], told[old], corners[old], slots[old])
+        (asks[old], told[old], corners[old], slots[old]) = (nil, nil, nil, nil)
+        away.remove(new)
+        if sentAway.remove(old) != nil { sentAway.insert(new) } else { sentAway.remove(new) }
+        if state.windows[old] != nil { tell(.tab(from: old, to: new)) }
+    }
+
+    /// Where it is, as far as a command is concerned: home if it is hidden, where it was sent if it is on its way, else where
+    /// it was seen last. Nil if nobody knows.
+    func frame(of window: Window) -> Rect? {
+        let id = window.number
+        guard var frame = state.windows[id].flatMap(frame) ?? told[id] else { return nil }
+        if let ask = asks[id] {
+            frame = Rect(CGRect(origin: ask.topLeft?.asCGPoint ?? frame.topLeftCorner.asCGPoint, size: ask.size ?? frame.size))
+        }
+        return frame
+    }
+
+    private func frame(of it: SwitchOwner.Window) -> Rect? {
+        if it.goal == .hidden || it.isFromHome, let home = it.home { return Rect(home.frame) }
+        if it.ask != nil, case .at(let frame) = it.goal { return Rect(frame) }
+        return it.seen.map { Rect($0) }
+    }
+
+    /// Its app has made it too small to work in, and nobody has asked for that.
+    func hasShrunk(_ window: Window) -> Bool {
+        guard let it = state.windows[window.number], it.ask == nil, asks[window.number] == nil, it.seen?.size.isTooSmallToUse == true else { return false }
+        if case .at(let frame) = it.goal { return !frame.size.isTooSmallToUse }
+        return slots[window.number]?.isTooSmallToUse != true
+    }
+
+    /// It was asked away.
+    func isHidden(_ window: Window) -> Bool { state.windows[window.number]?.goal == .hidden }
+
+    /// It may still be in its corner, also if it was asked back.
+    func mayBeParked(_ window: Window) -> Bool { state.windows[window.number].map { $0.goal == .hidden || $0.isFromHome } ?? false }
+
+    func home(of window: Window) -> FramePlan.Home? { state.windows[window.number].flatMap(home) }
+
+    private func home(of it: SwitchOwner.Window) -> FramePlan.Home? {
+        it.home.flatMap { home in (displays + formerDisplays.reversed()).first { $0.known == home.display }.map { FramePlan.Home(Rect(home.frame), on: Rect($0.frame)) } }
+    }
+
+    // periphery:ignore - for tests
+    var waiting: String {
+        "timer \(state.timer.map { $0 - time }.map(String.init) ?? "none"), look \(nextLook != nil), echo \(echoLook != nil), wish \(isWishDue), asks \(state.windows.filter { $0.value.ask != nil }.map { "\($0.key): \($0.value)" })"
+    }
+
+    // periphery:ignore - for tests
+    /// Nothing is on its way, and nothing will happen by itself. Paused, nobody waits.
+    var isAtRest: Bool {
+        state.hasQuit || state.timer == nil && nextLook == nil && echoLook == nil && !isWishDue && state.windows.values.allSatisfy { $0.ask == nil }
+    }
+}
+
+extension Window {
+    /// The window server's number.
+    @MainActor var number: UInt32 { (app as? MacApp)?.nativeWindowId(of: windowId) ?? UInt32(truncatingIfNeeded: windowId.rawId) }
+}
+
+extension Rect {
+    init(_ rect: CGRect) { self.init(topLeftX: rect.minX, topLeftY: rect.minY, width: rect.width, height: rect.height) }
+}

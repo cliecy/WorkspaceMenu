@@ -67,25 +67,9 @@ private func windowSubjectRectOrReportError(_ target: LiveFocus, _ io: CmdIo) as
     return rect
 }
 
-/// Both window centering commands can run from focus callbacks before layoutWorkspaces.
-/// Never use a parked AX origin, even when an AX read suspends across a workspace switch.
+/// Never a parked place: `getAxRect` knows where the window will be.
 @MainActor
 func mouseTargetRect(_ window: Window) async -> Rect? {
     if !window.isFloating, let tile = window.lastAppliedLayoutPhysicalRect { return tile }
-    if window.isHiddenInCorner {
-        guard window.isFloating else { return nil }
-        if window.lastFloatingSize == nil {
-            let size = try? await window.getAxSize(.nonCancellable)
-            if window.isHiddenInCorner, window.isFloating, window.lastFloatingSize == nil {
-                window.lastFloatingSize = size
-            }
-        }
-        if window.isHiddenInCorner {
-            guard window.isFloating, let position = window.hiddenProportionalPosition,
-                  let size = window.lastFloatingSize, let workspace = window.nodeWorkspace else { return nil }
-            return workspace.workspaceMonitorInfo.rect.restoredFrame(position: position, size: size)
-        }
-    }
-    guard let live = try? await window.getAxRect(.nonCancellable), !window.isHiddenInCorner else { return nil }
-    return window.cornerSafeRect(live)
+    return try? await window.getAxRect(.nonCancellable)
 }

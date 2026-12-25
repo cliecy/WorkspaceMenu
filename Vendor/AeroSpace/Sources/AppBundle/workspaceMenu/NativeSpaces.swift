@@ -125,7 +125,7 @@ public struct NativeSpaceWindow: Sendable {
         guard valid, let window = resolve(item), window.inNativeSpace else { return }
         // A write may time out even when macOS accepts it. Only a later AX read counts.
         _ = try? await window.macApp.setNativeFullscreen(window.windowId, false)
-        scheduleCancellableCompleteRefreshSession(.menuBarButton)
+        RefreshOwner.shared.request(.app(item.pid), .menuBarButton)
     }
 
     public func move(_ item: NativeSpaceWindow) -> Bool {

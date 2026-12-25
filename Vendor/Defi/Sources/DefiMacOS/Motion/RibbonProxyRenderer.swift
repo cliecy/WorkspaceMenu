@@ -2189,12 +2189,16 @@ let ribbonProxyClearEventShape: (@Sendable (Int) -> Void)? = {
   }
 }()
 
+/// WorkspaceMenu: some apps keep their main window on layer -1. Below 0 alone, it would be part of the wallpaper.
+/// The wallpaper, the icons and the widgets are within a few layers of each other, more than two billion below that.
+func ribbonProxyIsDesktop(layer: Int) -> Bool { layer < Int(CGWindowLevelForKey(.desktopIconWindow)) + 1000 }
+
 /// The wallpaper and desktop icons of a display (`area` in global top-left points),
 /// one capture of its desktop-level windows.
 func ribbonProxyDesktopImage(_ area: CGRect,
   _ capture: @Sendable ([CGWindowID]) -> [CGImage]?) -> CGImage? {
   let ids = (cgWindowInfoList(options: .optionOnScreenOnly) ?? []).compactMap { info -> CGWindowID? in
-    guard let id = info.cgWindowID, let layer = info.cgWindowLayer, layer < 0,
+    guard let id = info.cgWindowID, let layer = info.cgWindowLayer, ribbonProxyIsDesktop(layer: layer),
       let rect = info.cgWindowBounds, area.contains(rect)
     else { return nil }
     return id

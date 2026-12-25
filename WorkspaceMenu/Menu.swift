@@ -264,6 +264,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
     private var history = WorkspaceHistory()
     private let engine = EngineSession()
     private let nativeSpaces = NativeSpaces()
+    private var stageManagerTask: Task<Void, Never>?
     private var collectionTask: Task<Void, Never>?
     private var settled: DispatchWorkItem?
     private var screenReturn: DispatchWorkItem?
@@ -338,6 +339,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
             self?.model.windowMaximizedChanged(id, app: app, maximized: maximized, focused: focused)
             self?.refresh()
         }
+        engine.windowsChanged = { [weak self] in self?.refresh() }
         stripHost.handle = { [weak self] click in self?.handle(click) }
         stripHost.debugExtra = { [weak self] in
             guard let self else { return "" }
@@ -450,6 +452,8 @@ final class MenuController: NSObject, NSApplicationDelegate {
         model.config.running = { [weak self] in self?.spaces.map(\.name) ?? [] }
         model.config.reloaded = { [weak self] in self?.refresh() }
         #if INTEGRATED
+        model.switchStyleChanged = EmbeddedWindowEngine.setSwitchStyle
+        EmbeddedWindowEngine.setSwitchStyle(model.switchStyle)
         EngineMessages.report = { [weak self] in
             self?.model.config.load()
             self?.feedback.post(L.configReloadFailed, kind: .error, details: .showWindow(.health, select: "config"))
@@ -881,9 +885,20 @@ final class MenuController: NSObject, NSApplicationDelegate {
     }
 
     /// Stage Manager is one switch for all displays, so any visible tiling workspace needs it off.
-    /// Runs synchronously, so an edit can compare `overriding` before and after (§6).
+    /// Runs synchronously while no window moves, so an edit can compare `overriding` before and after (§6).
     private func updateStageManager() {
         guard engine.mode == .integrated, ready || !spaces.isEmpty, model.connection != .paused else { return }
+        // It moves windows itself, so it waits for a switch to end
+        guard modes.engine?.isMovingWindows != true else {
+            if stageManagerTask == nil {
+                stageManagerTask = Task { [weak self] in
+                    await self?.modes.engine?.atRest()
+                    self?.stageManagerTask = nil
+                    self?.updateStageManager()
+                }
+            }
+            return
+        }
         stageManager.update(tiling: spaces.contains { $0.visible && modes.turnsStageManagerOff($0.name) })
     }
 
@@ -1359,6 +1374,12 @@ final class MenuController: NSObject, NSApplicationDelegate {
             model.pictures.allow {
                 openURL(GuidedPermission.screenRecording.pane)
                 PermissionGuide.shared.show(.screenRecording, wanted: { [weak self] in self?.model.pictures.enabled ?? false },
+                                            restart: { [weak self] in self?.model.perform(.relaunch) })
+            }
+        case .allowSliding:
+            model.pictures.askAccess {
+                openURL(GuidedPermission.screenRecording.pane)
+                PermissionGuide.shared.show(.screenRecording, wanted: { [weak self] in self?.model.switchStyle == .slide },
                                             restart: { [weak self] in self?.model.perform(.relaunch) })
             }
         case .openDisplaysSettings:

@@ -4,7 +4,7 @@ import Common
 import Testing
 
 // The test bench for the layout pass: made-up apps, windows, displays and a made-up window server around the engine's
-// own `runLightSession`. Nothing here talks to a real app, a real window or the pointer.
+// own `runLightSession` and `runRefreshPass`. Nothing here talks to a real app, a real window or the pointer.
 //
 //     let bench = try await PassBench()
 //     let old = bench.window("old", on: "1"), new = bench.window("new", on: "2")
@@ -19,8 +19,7 @@ import Testing
 //
 // Time is the bench's own (`BenchClock`, in milliseconds). It only moves when every task waits, so an app that takes
 // 200 ms takes no time in the test, and the log is the same on every machine. The engine's own limits run on the same
-// clock (`EngineTime`). It still reads the real one in one place, `cornerSafeRect` (half a second after a window leaves its
-// corner).
+// clock (`EngineTime`).
 
 // MARK: - Log
 
@@ -48,6 +47,8 @@ final class BenchLog {
         static func askFocus(_ window: String) -> Mark { .init(what: "ask focus", who: window) }
         /// Asks the app in front which of its windows has the focus.
         static func readFocus(_ app: String) -> Mark { .init(what: "read focus", who: app) }
+        /// Asks an app which windows it has.
+        static func readWindows(_ app: String) -> Mark { .init(what: "read windows", who: app) }
         // The app gets to it
         /// It took the position. A slide that this starts ends with `landed`.
         static func moved(_ window: String) -> Mark { .init(what: "moved", who: window) }
@@ -70,6 +71,8 @@ final class BenchLog {
         static func chosen(_ window: String) -> Mark { .init(what: "chosen", who: window) }
         static func opened(_ window: String) -> Mark { .init(what: "opened", who: window) }
         static func closed(_ window: String) -> Mark { .init(what: "closed", who: window) }
+        /// A refresh takes a new window into the tree. Its rules run then.
+        static func joined(_ window: String) -> Mark { .init(what: "joined", who: window) }
         /// `AXEnhancedUserInterface`, switched by another program.
         static func animates(_ app: String) -> Mark { .init(what: "animates", who: app) }
         static let displays = Mark(what: "displays", who: "")
@@ -178,6 +181,7 @@ final class BenchClock {
         @MainActor func wake() { continuation?.resume(); continuation = nil }
     }
     fileprivate func forgetAll() { timers = [] }
+
 }
 
 // MARK: - Displays
@@ -225,7 +229,7 @@ extension [BenchDisplay] {
 // MARK: - Apps
 
 /// An app that handles one request at a time, in order, like an app's Accessibility thread.
-final class BenchApp: AbstractApp {
+final class BenchApp: AbstractApp, @unchecked Sendable {
     enum Answers: Equatable {
         /// Each request takes this many milliseconds.
         case after(Int)
@@ -246,7 +250,6 @@ final class BenchApp: AbstractApp {
     /// How long each single call of a frame write takes: reading, the size, the position. The window list shows what is
     /// in between, for example a window at its new place with its old size.
     @MainActor var callTakes = 0
-    /// As `MacApp.frameWriter`.
     /// `AXEnhancedUserInterface`. While it is on, a window that is asked to move 5 points or more slides there.
     @MainActor var animates = false
     /// Another program, such as a screen reader, switches `animates` on when the app comes to the front.
@@ -261,9 +264,28 @@ final class BenchApp: AbstractApp {
     /// happens in the middle of a write: a cancellation, or `animates` coming back on.
     @MainActor var beforeCall: (@MainActor (_ call: String, _ index: Int) -> Void)?
 
+    /// With Cmd-H.
+    @MainActor fileprivate(set) var isHidden = false
+    @MainActor fileprivate(set) var hasQuit = false
+
     /// The window with the keyboard while this app is in front.
     @MainActor fileprivate(set) var focusedWindow: BenchWindow?
-    @MainActor fileprivate let frameWriter = FrameWriter()
+    @MainActor private(set) lazy var writer = AppWriter(app: BenchAx(app: self), thread: BenchThread(app: self), isAssisted: { false }) { [pid, bench] news in
+        MainActor.assumeIsolated {
+            let hasQuit = bench.hasQuit
+            if hasQuit { return }
+            if self.isBusyFor == 0 { SwitchDriver.hear(news, from: pid) } else { bench.clock.after(self.isBusyFor) { SwitchDriver.hear(news, from: pid) } }
+        }
+    }
+    /// The calls of one job happen at one moment of the bench's clock. With `callTakes`, what they do shows up later.
+    @MainActor private var busyUntil = 0
+    @MainActor fileprivate var isBusyFor: Int { max(0, busyUntil - bench.clock.now) }
+    @MainActor fileprivate var calls = 0
+    @MainActor fileprivate func handle(_ call: String) {
+        beforeCall?(call, calls)
+        calls += 1
+        busyUntil = max(busyUntil, bench.clock.now) + callTakes
+    }
 
     fileprivate struct Request { let job: RunLoopJob; let body: @MainActor (RunLoopJob) -> Void; let forgotten: (@MainActor () -> Void)? }
     @MainActor private var requests: [Request] = []
@@ -339,6 +361,50 @@ final class BenchApp: AbstractApp {
 
     /// The app in front is asked through `BenchFront`.
     @MainActor func getFocusedWindow(_ cm: CancellationMode) async throws -> Window? { focusedWindow }
+
+    /// As `MacApp.windows`. An app that says nothing for a second is silent.
+    @MainActor fileprivate func readWindows() async throws -> AppWindows {
+        if hasQuit { return .quit }
+        bench.log.add(.readWindows(name ?? ""))
+        let known = Set(bench.windows.filter { $0.benchApp === self && $0.isBound }.map(\.windowId))
+        return try await askForASecond(orElse: .silent) { [self] in
+            if takesFailure() { return .silent }
+            let windows = windowsNow
+            guard case .has(let has, let missing, let unread) = windows else { return windows }
+            for window in bench.windows where missing.contains(window.windowId) && window.isLeftOut > 0 { window.isLeftOut -= 1 }
+            return .has(has, missing: missing.intersection(known), unread: unread)
+        }
+    }
+
+    /// What it would say at once. A background tab that the engine knows still answers, although the app doesn't list it.
+    @MainActor fileprivate var windowsNow: AppWindows {
+        if hasQuit { return .quit }
+        let mine = bench.windows.filter { $0.benchApp === self }
+        let listed = mine.filter { !$0.isClosed && $0.isLeftOut == 0 && ($0.isBound || !$0.isBackgroundTab) }
+        return .has(Dictionary(uniqueKeysWithValues: listed.filter { !$0.isUnread }.map { ($0.windowId, .alive) }),
+                    missing: Set(mine.filter(\.isBound).map(\.windowId)).subtracting(listed.map(\.windowId)),
+                    unread: Set(listed.filter(\.isUnread).map(\.windowId)))
+    }
+
+    /// The engine waits a second for an answer (`AXUIElementSetMessagingTimeout`).
+    @MainActor fileprivate func askForASecond<T: Sendable>(orElse silence: T, _ answer: @escaping @MainActor () -> T) async throws -> T {
+        try checkCancellation(.cancellable)
+        let job = RunLoopJob(.cancellable)
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                var isOver = false
+                func end(_ result: Result<T, any Error>) {
+                    if isOver { return }
+                    isOver = true
+                    continuation.resume(with: result)
+                }
+                send(job, forgotten: { end(.failure(CancellationError())) }) { job in end(job.isCancelled ? .failure(CancellationError()) : .success(answer())) }
+                if !isOver { bench.clock.after(1000, isLimit: true) { if !job.isCancelled { job.cancel(); end(.success(silence)) } } }
+            }
+        } onCancel: {
+            job.cancel()
+        }
+    }
 }
 
 // MARK: - Windows
@@ -386,13 +452,18 @@ final class BenchWindow: Window, CustomStringConvertible, @unchecked Sendable {
     /// It says yes and stays where it is.
     @MainActor var refusesPositions = false
     @MainActor fileprivate(set) var isClosed = false
-    @MainActor fileprivate(set) var isMinimized = false
     /// Its app took the frame that quitting sent.
-    @MainActor private(set) var isRestored = false
+    @MainActor fileprivate(set) var isRestored = false
     /// Another tab of its group shows.
     @MainActor fileprivate(set) var isBackgroundTab = false
     @MainActor fileprivate var isDialog = false
-    @MainActor private var frameJob: (job: RunLoopJob, topLeft: Point?, size: CGSize?, isDone: Bool)?
+    /// Its app leaves it out of this many answers although it is there.
+    @MainActor var isLeftOut = 0
+    /// Its app lists it but says nothing about it, or the mouse button is down.
+    @MainActor var isUnread = false
+    /// It stays although its close button is pressed.
+    @MainActor var refusesToClose = false
+    @MainActor var nativeState = MacosWindowNativeState.normal
     /// The last position and size the engine asked for, since `PassBench.forgetAsked()`.
     @MainActor fileprivate(set) var asked: (topLeft: Point?, size: CGSize?) = (nil, nil)
 
@@ -415,54 +486,19 @@ final class BenchWindow: Window, CustomStringConvertible, @unchecked Sendable {
     @MainActor func movesItself(to topLeft: Point) {
         bench.log.add(.movedItself(label), benchText(topLeft))
         _ = place.move(to: Rect(topLeftX: topLeft.x, topLeftY: topLeft.y, width: place.end.width, height: place.end.height), at: bench.clock.now, slide: 0)
-        bench.noteMove(self)
+        bench.reportMove(self)
     }
 
-    override func setAxFrame(_ topLeft: Point?, _ size: CGSize?) { MainActor.assumeIsolated { send(topLeft, size) } }
-
-    @MainActor private func send(_ topLeft: Point?, _ size: CGSize?) {
-        guard !inNativeSpace, !bench.hasQuit else { return }
-        asked = (topLeft ?? asked.topLeft, size ?? asked.size)
-        let moved = topLeft == nil ? nil : bench.engine.willMove(self)
-        let request = size.map { size in // As `MacWindow.setAxFrame`
-            let tiling = parent as? TilingContainer
-            return SizeRequest(window: windowId, topLeft: topLeft, size: size, display: nodeMonitorInfo?.rect.cgRect,
-                               layout: tiling.map { "\($0.layout) \($0.orientation) \($0.children.count)" })
-        }
-        if bench.engine.joinsSameFrame, let frameJob, !frameJob.isDone, !frameJob.job.isCancelled, frameJob.topLeft == topLeft, frameJob.size == size { return }
-        frameJob?.job.cancel()
-        let frame = Rect(topLeftX: topLeft?.x ?? place.end.minX, topLeftY: topLeft?.y ?? place.end.minY,
-                         width: size?.width ?? place.end.width, height: size?.height ?? place.end.height)
-        bench.log.add(topLeft != nil && bench.isOutOfSight(frame) ? .hide(label) : .ask(label), benchText(topLeft, size))
-        let job = RunLoopJob(.cancellable)
-        frameJob = (job, topLeft, size, false)
-        benchApp.send(job) { [self] job in
-            if self.frameJob?.job === job { self.frameJob?.isDone = true }
-            if isClosed { moved?(); return }
-            if job.isCancelled { bench.log.add(.dropped(label)); return }
-            if benchApp.takesFailure() {
-                bench.log.add(.failed(label))
-                moved?() // `MacWindow` says so too when the app doesn't answer
-                return
-            }
-            let ax = BenchAx(window: self)
-            try? bench.engine.write(ax, topLeft, size, job, request) { ax.whenDone { moved?() } }
-        }
-    }
-
-    /// The write that quitting sends. Nothing cancels it, and what was asked before it no longer matters.
-    @MainActor fileprivate func restoreForQuit(_ frame: CGRect) {
-        frameJob?.job.cancel()
-        let topLeft = Point(x: frame.minX, y: frame.minY)
-        bench.log.add(.ask(label), benchText(topLeft, frame.size))
-        benchApp.send(RunLoopJob(.nonCancellable)) { [self] job in
-            if benchApp.takesFailure() { bench.log.add(.failed(label)); return }
-            isRestored = true
-            try? bench.engine.write(BenchAx(window: self), topLeft, frame.size, job, nil) {}
-        }
+    /// Its app makes it this big and keeps it so.
+    @MainActor func resizesItself(to size: CGSize) {
+        bench.log.add(.movedItself(label), benchText(nil, size))
+        _ = place.move(to: Rect(topLeftX: place.end.minX, topLeftY: place.end.minY, width: size.width, height: size.height), at: bench.clock.now, slide: 0)
+        refusesSizes = true
+        bench.reportMove(self)
     }
 
     @MainActor override func getAxRect(_ cm: CancellationMode) async throws -> Rect? {
+        if let frame = SwitchDriver.shared.frame(of: self) { return frame } // As `MacWindow`
         bench.log.add(.read(label))
         return try await benchApp.ask(cm) { [self] in
             if benchApp.takesFailure() { bench.log.add(.failed(label)); return nil }
@@ -473,91 +509,102 @@ final class BenchWindow: Window, CustomStringConvertible, @unchecked Sendable {
 
     @MainActor override func getAxSize(_ cm: CancellationMode) async throws -> CGSize? { try await getAxRect(cm)?.size }
     override func getTitle(_ cm: CancellationMode) async throws -> String { label }
-    override func closeAxWindow() { MainActor.assumeIsolated { bench.close(self) } }
+    @MainActor override func getMacosWindowNativeState(_ cm: CancellationMode) async throws -> MacosWindowNativeState { nativeState }
+
+    /// As `MacWindow.closeAxWindow`.
+    override func closeAxWindow() {
+        MainActor.assumeIsolated {
+            RefreshOwner.shared.closing(self)
+            benchApp.send(RunLoopJob(.cancellable)) { [self] _ in if !refusesToClose { bench.close(self) } }
+        }
+    }
 
     @MainActor override func nativeFocus(raise: Bool) { bench.mac.askFocus(self, raise: raise) }
-    @MainActor override func hasEnded() async -> Bool { (try? await benchApp.ask(.cancellable) { self.isClosed || self.isMinimized }) ?? false }
+    @MainActor override func hasEnded() async -> Bool { (try? await benchApp.ask(.cancellable) { self.isClosed || self.nativeState == .nativeMinimized }) ?? false }
 }
 
-/// The single Accessibility calls of one frame write, as the engine's `FrameWriter` makes them. The size and the
-/// position are two steps, as in every real app. The writer itself runs at one moment of the bench's clock, so with
-/// `callTakes` a newer request can't stop it in the middle; `beforeCall` can.
-@MainActor
-final class BenchAx: @MainActor FrameTarget {
+/// The single Accessibility calls, as `AppWriter` makes them.
+struct BenchAx: WriterApp {
     /// How long AppKit slides a window.
     static let slide = 230
-    /// The engine's weights drift in their last decimals with every layout. macOS puts windows on whole points and says
-    /// nothing about that; without this each layout would report a move, and each report ask for a layout.
+    /// macOS puts windows on whole points and says nothing about less.
     private static let noChange: CGFloat = 0.01
 
-    let window: BenchWindow
-    private var calls = 0
-    private var takes = 0
-    private var bench: PassBench { window.bench }
+    let app: BenchApp
 
-    fileprivate init(window: BenchWindow) { self.window = window }
+    @MainActor private var bench: PassBench { app.bench }
 
-    private func handle(_ call: String) {
-        window.benchApp.beforeCall?(call, calls)
-        calls += 1
-        takes += window.benchApp.callTakes
+    @MainActor private func whenDone(_ action: @escaping @MainActor () -> Void) {
+        let delay = app.isBusyFor
+        if delay == 0 { action() } else { bench.clock.after(delay, action) }
     }
 
-    /// Now, or once the calls so far have taken their time.
-    fileprivate func whenDone(_ action: @escaping @MainActor () -> Void) {
-        if takes == 0 { action() } else { bench.clock.after(takes, action) }
-    }
+    @MainActor private func log(_ mark: BenchLog.Mark, _ detail: String = "") { whenDone { [bench] in bench.log.add(mark, detail) } }
 
-    private func log(_ mark: BenchLog.Mark, _ detail: String = "") { whenDone { [bench] in bench.log.add(mark, detail) } }
-
-    func readAnimates() -> Bool? { handle("animates?"); return window.benchApp.animates }
-    func setAnimates(_ value: Bool) -> Bool { handle(value ? "on" : "off"); window.benchApp.animates = value; return true }
-    func readFrame() -> Rect? { handle("frame?"); return window.place.end }
-
-    func setSize(_ size: CGSize) -> Bool {
-        handle("size")
-        let old = window.place.end
-        let took = window.refusesSizes ? old.size : CGSize(width: max(size.width, window.smallest.width), height: max(size.height, window.smallest.height))
-        if abs(took.width - size.width) > 0.5 || abs(took.height - size.height) > 0.5 { log(.refused(window.label), "took \(benchText(nil, took))") }
-        guard abs(took.width - old.width) > Self.noChange || abs(took.height - old.height) > Self.noChange else { return true }
-        _ = window.place.move(to: Rect(topLeftX: old.minX, topLeftY: old.minY, width: took.width, height: took.height), at: bench.clock.now + takes, slide: 0)
-        log(.sized(window.label), benchText(nil, took))
-        whenDone { [bench, window] in bench.noteMove(window) }
-        return true
-    }
-
-    func setTopLeft(_ topLeft: Point) {
-        handle("position")
-        if window.refusesPositions { log(.moved(window.label), "not really"); return }
-        let old = window.place.end
-        let distance = max(abs(old.minX - topLeft.x), abs(old.minY - topLeft.y))
-        let isSlide = window.benchApp.animates && distance >= 5
-        if distance > Self.noChange {
-            let end = window.place.move(to: Rect(topLeftX: topLeft.x, topLeftY: topLeft.y, width: old.width, height: old.height),
-                                        at: bench.clock.now + takes, slide: isSlide ? Self.slide : 0)
-            if isSlide {
-                log(.slides(window.label))
-                bench.clock.after(end - bench.clock.now) { [bench, window] in bench.log.add(.landed(window.label)); bench.noteMove(window) }
-            } else {
-                whenDone { [bench, window] in bench.noteMove(window) }
-            }
+    private func ask<T: Sendable>(_ call: String, _ id: UInt32? = nil, _ body: @MainActor (BenchWindow?) -> AppReply<T>) -> AppReply<T> {
+        MainActor.assumeIsolated {
+            let window = id.flatMap { id in bench.windows.first { $0.number == id } }
+            if id != nil, window?.isClosed != false { return .gone }
+            app.handle(call)
+            return body(window)
         }
-        log(.moved(window.label))
+    }
+
+    func readFlag(limit: Duration) -> AppReply<Bool> { ask("animates?") { _ in .answer(app.animates) } }
+    func setFlag(_ value: Bool, limit: Duration) -> AppReply<Void> { ask(value ? "on" : "off") { _ in app.animates = value; return .answer(()) } }
+    func readFrame(_ id: UInt32, limit: Duration) -> AppReply<CGRect> { ask("frame?", id) { .answer($0!.place.end.cgRect) } }
+    func raise(_ id: UInt32, limit: Duration) -> AppReply<Void> { .answer(()) } // `BenchMac.askFocus` plays that
+
+    func setSize(_ id: UInt32, _ size: CGSize, limit: Duration) -> AppReply<Void> {
+        ask("size", id) { window in
+            let window = window!
+            if app.takesFailure() { log(.failed(window.label)); return .refused }
+            let old = window.place.end
+            let took = window.refusesSizes ? old.size : CGSize(width: max(size.width, window.smallest.width), height: max(size.height, window.smallest.height))
+            if abs(took.width - size.width) > 0.5 || abs(took.height - size.height) > 0.5 { log(.refused(window.label), "took \(benchText(nil, took))") }
+            guard abs(took.width - old.width) > Self.noChange || abs(took.height - old.height) > Self.noChange else { return .answer(()) }
+            _ = window.place.move(to: Rect(topLeftX: old.minX, topLeftY: old.minY, width: took.width, height: took.height), at: bench.clock.now + app.isBusyFor, slide: 0)
+            log(.sized(window.label), benchText(nil, took))
+            whenDone { [bench] in bench.reportMove(window) }
+            return .answer(())
+        }
+    }
+
+    func setTopLeft(_ id: UInt32, _ topLeft: Point, limit: Duration) -> AppReply<Void> {
+        ask("position", id) { window in
+            let window = window!
+            if app.takesFailure() { log(.failed(window.label)); return .refused }
+            if bench.hasQuit { window.isRestored = true }
+            if window.refusesPositions { log(.moved(window.label), "not really"); return .answer(()) }
+            let old = window.place.end
+            let distance = max(abs(old.minX - topLeft.x), abs(old.minY - topLeft.y))
+            let isSlide = app.animates && distance >= 5
+            if distance > Self.noChange {
+                let end = window.place.move(to: Rect(topLeftX: topLeft.x, topLeftY: topLeft.y, width: old.width, height: old.height),
+                                            at: bench.clock.now + app.isBusyFor, slide: isSlide ? Self.slide : 0)
+                if isSlide {
+                    log(.slides(window.label))
+                    bench.clock.after(end - bench.clock.now) { [bench] in bench.log.add(.landed(window.label)); bench.reportMove(window) }
+                } else {
+                    whenDone { [bench] in bench.reportMove(window) }
+                }
+            }
+            log(.moved(window.label))
+            return .answer(())
+        }
     }
 }
 
-/// The parts of `MacApp` and `MacWindow` the bench has to play itself, because they need a real app. They follow
-/// today's code. A package that changes one of them on its branch changes it here, or sets it in its test.
-@MainActor
-struct BenchEngine {
-    /// `MacApp.setAxFrame`, on the app's thread. The last argument is called once the position is taken.
-    var write: @MainActor (BenchAx, Point?, CGSize?, RunLoopJob, SizeRequest?, @escaping () -> Void) throws -> Void = { ax, topLeft, size, job, request, moved in
-        try ax.window.benchApp.frameWriter.write(to: ax, topLeft, size, job, request: request, moved: moved)
+/// An app's thread is its queue of requests. Everything on the bench runs on the main thread.
+struct BenchThread: WriterThread {
+    let app: BenchApp
+    func run(_ body: @escaping @Sendable () -> Void) {
+        MainActor.assumeIsolated { app.send(RunLoopJob(.nonCancellable)) { _ in app.calls = 0; body() } }
     }
-    /// Told before a frame with a position is sent. What it returns is called once the app has taken it.
-    var willMove: (@MainActor (BenchWindow) -> (@Sendable () -> Void)?) = { CornerArrivals.shared.willMove($0) }
-    /// Asking again for a frame that is still on its way sends nothing (`FrameJob`).
-    var joinsSameFrame = true
+    func run(after delay: Duration, _ body: @escaping @Sendable () -> Void) {
+        MainActor.assumeIsolated { app.bench.clock.after(Int(delay / .milliseconds(1)), isLimit: true) { run(body) } }
+    }
+    var now: ContinuousClock.Instant { MainActor.assumeIsolated { EngineTime.current.now() } }
 }
 
 // MARK: - The Mac
@@ -574,6 +621,9 @@ final class BenchMac {
     private(set) var isDesktop = false
     /// How long our own app takes to come to the front.
     var desktopComesAfter = 0
+    /// macOS lets no app bring itself or another to the front, because the user has done nothing in it: after a command from the
+    /// command line, for example.
+    var refusesActivation = false
     private var focusJob: RunLoopJob?
 
     fileprivate init(_ bench: PassBench) { self.bench = bench }
@@ -586,6 +636,7 @@ final class BenchMac {
         bench.log.add(.askFocus(window.label))
         let app = window.benchApp
         if app.ignoresFocus > 0 { app.ignoresFocus -= 1; return }
+        if refusesActivation { app.focusedWindow = window; return } // Raised, but behind the app in front
         let windows = bench.windows.count { $0.benchApp === app && $0.isBound }
         func activate(_ window: BenchWindow?) {
             bench.clock.after(app.comesToFrontAfter) { [self] in
@@ -604,7 +655,16 @@ final class BenchMac {
         if !isRaised { bench.clock.after(100) { if !isRaised, !job.isCancelled { activate(nil) } } }
     }
 
+    /// As `FocusOwner.realInsist`: macOS doesn't refuse this.
+    fileprivate func insist(pid: Int32) {
+        guard refusesActivation else { return } // It has come already
+        refusesActivation = false
+        activate(pid: pid)
+        refusesActivation = true
+    }
+
     fileprivate func activate(pid: Int32) {
+        if refusesActivation { return }
         if pid == myPid {
             bench.log.add(.askFocus("desktop"))
             bench.clock.after(desktopComesAfter) { [self] in
@@ -613,7 +673,10 @@ final class BenchMac {
                 isDesktop = true
                 bench.log.add(.focused("desktop"))
                 if isNew, TrayMenuModel.shared.isEnabled { FocusOwner.shared.cameToFront(pid: myPid) }
-                if isNew, bench.refreshesFollow { bench.refresh("after the desktop got the focus") }
+                if isNew {
+                    RefreshOwner.shared.request(.look, .globalObserver("didActivateApplication"))
+                    RefreshOwner.shared.request(.again(myPid), .globalObserver("didActivateApplication"))
+                }
             }
             return
         }
@@ -648,7 +711,12 @@ final class BenchMac {
         }
         if isNewApp, TrayMenuModel.shared.isEnabled { FocusOwner.shared.cameToFront(pid: window.app.pid) }
         // macOS tells the engine about every app that comes to the front, also about one it asked for itself
-        if isNew, bench.refreshesFollow { bench.refresh("after \(window.label) got the focus") }
+        if isNewApp {
+            RefreshOwner.shared.request(.look, .globalObserver("didActivateApplication"))
+            RefreshOwner.shared.request(.again(window.app.pid), .globalObserver("didActivateApplication"))
+        } else if isNew {
+            bench.report(window.benchApp, kAXFocusedWindowChangedNotification)
+        }
     }
 
     fileprivate func add(_ window: BenchWindow) { order.append(window) }
@@ -663,8 +731,7 @@ final class BenchMac {
     }
 }
 
-/// `appForTests`: answers for the app in front. Only the bench's own sessions may ask. The engine's full refresh is
-/// refused here, because its next step looks at the real apps of this Mac (`PassBench.parkRealRefreshes`).
+/// `appForTests`: answers for the app in front.
 private final class BenchFront: AbstractApp {
     let pid: Int32 = -1
     let name: String? = nil, rawAppBundleId: String? = nil, execPath: String? = nil, bundlePath: String? = nil
@@ -673,10 +740,6 @@ private final class BenchFront: AbstractApp {
     init(_ bench: PassBench) { self.bench = bench }
 
     @MainActor func getFocusedWindow(_ cm: CancellationMode) async throws -> Window? {
-        guard FocusTurn.isReading else {
-            Issue.record("A real refresh got through. The bench must never let it reach the apps of this Mac.")
-            throw CancellationError()
-        }
         guard let app = bench.mac.front?.benchApp else { return report(nil) }
         bench.log.add(.readFocus(app.name ?? ""))
         let window = try await app.ask(cm) { app.takesFailure() ? nil : app.focusedWindow }
@@ -719,6 +782,27 @@ final class BenchWindowServer {
     /// Without a line in the log, for checks in tests.
     func row(_ window: BenchWindow) -> Row {
         Row(id: window.windowId.rawId, pid: window.app.pid, layer: 0, frame: window.place.frame(at: bench.clock.now - lag).cgRect)
+    }
+
+    /// What `WindowSight` asks.
+    fileprivate var source: WindowListSource {
+        func rows(_ windows: [BenchWindow]) -> [[String: Any]]? {
+            if fails { return nil }
+            return windows.map { window in
+                let row = row(window)
+                return [
+                    kCGWindowNumber as String: row.id, kCGWindowOwnerPID as String: row.pid, kCGWindowLayer as String: row.layer,
+                    kCGWindowBounds as String: row.frame.dictionaryRepresentation, kCGWindowIsOnscreen as String: isOnScreen(window),
+                ]
+            }
+        }
+        func isOnScreen(_ window: BenchWindow) -> Bool { !window.isBackgroundTab && !window.benchApp.isHidden && window.nativeState != .nativeMinimized }
+        return WindowListSource(
+            onScreen: { [bench] in rows(bench.mac.order.filter(isOnScreen)) },
+            only: { [bench] ids in rows(bench.windows.filter { ids.contains($0.number) && !$0.isClosed }) },
+            displays: { [bench] in bench.displays.map(\.rect.cgRect) },
+            now: { EngineTime.current.now() },
+        )
     }
 
     /// What the engine asks today, for native tabs.
@@ -769,7 +853,7 @@ final class BenchPictures {
 
 // MARK: - The bench
 
-/// One run of `runLightSession`.
+/// One run of `runLightSession`, or a pass that `PassBench.onePass` started.
 @MainActor
 final class BenchSession {
     /// The session that the running code belongs to, for `BenchLog.isLive`.
@@ -794,29 +878,56 @@ final class PassBench {
     private(set) lazy var server = BenchWindowServer(self)
     private(set) lazy var pictures = BenchPictures(self)
     private lazy var frontApp = BenchFront(self)
-    var engine = BenchEngine()
+    /// What the switch asks of the Mac.
+    private var outside: SwitchDriver.Outside {
+        SwitchDriver.Outside(
+            list: server.source,
+            writer: { ($0 as? BenchWindow)?.benchApp.writer },
+            writers: { [unowned self] in apps.map(\.writer) },
+            askSize: { window, answer in
+                guard let window = window as? BenchWindow else { return answer(nil) }
+                window.benchApp.send(RunLoopJob(.nonCancellable)) { _ in answer(window.isClosed ? nil : window.place.end.size) }
+            },
+            note: { [unowned self] window, wanted in
+                guard let window = window as? BenchWindow else { return }
+                window.asked = (wanted.topLeft ?? window.asked.topLeft, wanted.size ?? window.asked.size)
+                let place = wanted.topLeft ?? window.place.end.topLeftCorner, size = wanted.size ?? window.place.end.size
+                let frame = Rect(topLeftX: place.x, topLeftY: place.y, width: size.width, height: size.height)
+                log.add(wanted.topLeft != nil && isOutOfSight(frame) ? .hide(window.label) : .ask(window.label), benchText(wanted.topLeft, wanted.size))
+            },
+            motion: motion,
+        )
+    }
 
     private(set) var displays: [BenchDisplay]
+    private let motion: (@MainActor (SwitchDriver) -> SwitchMotion)?
     private(set) var apps: [BenchApp] = []
     private(set) var windows: [BenchWindow] = []
     private(set) var sessions: [BenchSession] = []
     private(set) var hasQuit = false
 
-    /// Schedules the refresh that follows every session and every move an app reports, as the engine does. It is a
-    /// session with nothing to do. Off, a test sees one pass at a time.
-    var refreshesFollow = false
-    private var activeRefresh: BenchSession?
+    /// `RefreshOwner` refreshes after every session and for everything that apps and macOS report, as in the app. Off, a
+    /// test sees one pass at a time.
+    var refreshesFollow = false {
+        didSet {
+            if refreshesFollow == oldValue { return }
+            if refreshesFollow { RefreshOwner.shared.reset() } // What happened before doesn't count
+            RefreshOwner.shared.source = refreshesFollow ? source : nil
+        }
+    }
+    /// The screen is locked, for example.
+    var isAway = false
+    private let appCenter = NotificationCenter(), workspaceCenter = NotificationCenter()
     /// Where the focus belongs after the user's last command or click: a workspace and, if it is known, a window. Nil
     /// after something else that may move the focus, such as a window that opens or closes.
     /// Where the user wants to be. Without a workspace it is the window, wherever a command that was under way has put it.
     private(set) var wish: (workspace: String?, window: BenchWindow?)? { didSet { wishes += 1 } }
     private var wishes = 0
-    private var toRegister: [BenchWindow] = []
-    private var toForget: [BenchWindow] = []
 
     /// Use it in a suite with `.serializedGlobally`, and call `finish()` at the end.
-    init(_ displays: [BenchDisplay] = .one, gaps: Gaps = .zero) async throws {
+    init(_ displays: [BenchDisplay] = .one, gaps: Gaps = .zero, motion: (@MainActor (SwitchDriver) -> SwitchMotion)? = nil) async throws {
         self.displays = displays
+        self.motion = motion
         log = BenchLog(clock)
         setUpWorkspacesForTests()
         TrayMenuModel.shared.isEnabled = true
@@ -839,46 +950,35 @@ final class PassBench {
         rearrangeMonitorsForTests()
         check(Workspace.get(byName: "1").focusWorkspace())
         Workspace.garbageCollectUnusedWorkspaces()
-        try await Self.parkRealRefreshes()
         appForTests = frontApp
         nativeTabsServerForTests = server.forNativeTabs
         EngineTime.current = clock.engineTime
-        FocusOwner.shared.refresh = { [weak self] in if self?.refreshesFollow == true { self?.refresh("to check the focus") } }
         FocusOwner.shared.activate = { [weak self] pid in self?.mac.activate(pid: pid) }
+        FocusOwner.shared.insist = { [weak self] pid in self?.mac.insist(pid: pid) }
         FocusOwner.shared.withdraw = { [weak self] in self?.mac.withdrawFocus() }
+        SwitchDriver.shared = SwitchDriver(outside)
+        GlobalObserver.observe(app: appCenter, workspace: workspaceCenter)
     }
 
-    // MARK: Keeping away from the real Mac
+    /// The bench's apps, as `RefreshSource.live` has those of the Mac.
+    private(set) lazy var source = RefreshSource(
+        apps: { [unowned self] in Set(apps.filter { !$0.hasQuit }.map(\.pid)) },
+        ask: { [unowned self] pid in try await apps.first { $0.pid == pid }?.readWindows() ?? .quit },
+        register: { [unowned self] id, _ in
+            guard let window = windows.first(where: { $0.windowId == id }) else { return nil }
+            // As `MacWindow.getOrRegister`: its frame, the workspace, and what kind of window it is
+            _ = try await window.benchApp.askForASecond(orElse: false) { true }
+            let workspace = globalFocus.workspace.name
+            guard try await window.benchApp.askForASecond(orElse: false, { !window.isClosed }) else { return nil }
+            register(window, on: Workspace.get(byName: workspace))
+            log.add(.joined(window.label))
+            return window
+        },
+        isAway: { [unowned self] in isAway },
+    )
 
-    private static var parked: CheckedContinuation<Void, Never>?
-
-    private final class NeverAnswers: AbstractApp {
-        let pid: Int32 = -2
-        let name: String? = nil, rawAppBundleId: String? = nil, execPath: String? = nil, bundlePath: String? = nil
-        @MainActor func getFocusedWindow(_ cm: CancellationMode) async throws -> Window? {
-            await withCheckedContinuation { PassBench.parked = $0 }
-            throw CancellationError()
-        }
-    }
-
-    /// Every session of the engine schedules a full refresh after it, which looks at the running apps of this Mac and
-    /// would lay out their windows. Each refresh first waits for the one before. So the first one stops for good at its
-    /// first question, before it reaches any app, and all later ones wait behind it. If one ever gets past it,
-    /// `BenchFront` refuses it at the same place and the test fails.
-    private static func parkRealRefreshes() async throws {
-        if parked != nil { return }
-        let before = appForTests
-        appForTests = NeverAnswers()
-        scheduleCancellableCompleteRefreshSession(.globalObserver("bench"))
-        for _ in 0 ..< 100_000 where parked == nil { await Task.yield() }
-        // Cancels the first one too: should it ever wake up, it ends at its next step
-        scheduleCancellableCompleteRefreshSession(.globalObserver("bench"))
-        appForTests = before
-        guard parked != nil else {
-            TrayMenuModel.shared.isEnabled = false // A paused engine doesn't refresh
-            throw BenchStuck(description: "The engine's refresh did not stop where the bench holds it")
-        }
-    }
+    /// An app tells the engine something, as `refreshObs` hears it.
+    fileprivate func report(_ app: BenchApp, _ notification: String) { RefreshOwner.shared.request(.app(app.pid), .ax(notification)) }
 
     // MARK: Setting up
 
@@ -910,7 +1010,6 @@ final class PassBench {
     /// As `MacWindow.getOrRegister`: a dialog and a window on a workspace that keeps no layout float, others are tiled
     /// behind the most recent window.
     fileprivate func register(_ window: BenchWindow, on workspace: Workspace = globalFocus.workspace, floating: Bool = false) {
-        toRegister.removeAll { $0 === window }
         guard !window.isBound, !window.isClosed else { return }
         if floating || window.isDialog || workspace.floatsByMode {
             window.bindAsFloatingWindow(to: workspace)
@@ -927,58 +1026,26 @@ final class PassBench {
     @discardableResult
     func session(_ what: String, _ event: RefreshSessionEvent = .hotkeyBinding, picksWorkspace: Bool = false, picksFocus: Bool = false,
                  _ body: @escaping @MainActor () async throws -> Void) -> BenchSession {
-        activeRefresh?.cancel()
-        activeRefresh = nil
-        return start(what, event, picksWorkspace: picksWorkspace, picksFocus: picksFocus, after: nil) { [self] in
-            try await body()
-            return refreshesFollow
-        }
+        start(what) { try await runLightSession(event, .forceRun, picksWorkspace: picksWorkspace, picksFocus: picksFocus, body: body) }
     }
 
-    /// `body` returns whether a refresh follows.
-    private func start(_ what: String, _ event: RefreshSessionEvent, picksWorkspace: Bool = false, picksFocus: Bool = false, after previous: BenchSession?,
-                       _ body: @escaping @MainActor () async throws -> Bool) -> BenchSession {
+    private func start(_ what: String, _ body: @escaping @MainActor () async throws -> Void) -> BenchSession {
         let session = BenchSession(what)
         sessions.removeAll(where: \.isDone)
         sessions.append(session)
         session.task = Task { @MainActor [self] in
             defer { session.isDone = true; clock.activity += 1 }
-            await previous?.task?.value
-            if Task.isCancelled || hasQuit || (previous != nil || event.isRefresh) && !TrayMenuModel.shared.isEnabled { return }
+            if Task.isCancelled || hasQuit { return }
             log.add(.session(what))
             do {
-                let isFollowed = try await BenchSession.$current.withValue(session.name) {
-                    if event.isRefresh {
-                        try await FocusTurn.$current.withValue(nil) { try await runRefresh(event, body) } // As in `scheduleCancellableCompleteRefreshSession`
-                        return false
-                    }
-                    return try await runLightSession(event, .forceRun, picksWorkspace: picksWorkspace, picksFocus: picksFocus, body: body)
-                }
+                try await BenchSession.$current.withValue(session.name) { try await body() }
                 if !hasQuit { log.add(.ended(what)) } // After quitting they end in any order
-                if isFollowed { refresh("after \(what)") }
             } catch {
                 session.error = error
                 if !hasQuit { log.add(.ended(what), "\(error)") }
             }
         }
         return session
-    }
-
-    /// The steps of `runHeavyCompleteRefreshSession`, which itself would look at the real apps of the Mac.
-    private func runRefresh(_ event: RefreshSessionEvent, _ body: @escaping @MainActor () async throws -> Bool) async throws {
-        try await $refreshSessionEvent.withValue(event) {
-            let read = FocusOwner.shared.nextRead()
-            let front = try await FocusTurn.$isReading.withValue(true) { try await getNativeFocusedWindow(.cancellable) }
-            await FocusOwner.shared.reported(front, read: read)
-            try checkCancellation(.cancellable)
-            try await FocusTurn.$cause.withValue(read) {
-                await refreshModel_nonCancellable()
-                _ = try await body()
-                try checkCancellation(.cancellable)
-                FocusOwner.shared.askIfUnasked()
-                try await layoutWorkspaces()
-            }
-        }
     }
 
     /// A command as its shortcut runs it. Nothing happens while paused.
@@ -1008,37 +1075,8 @@ final class PassBench {
         }
     }
 
-    /// The engine's full refresh, without the question to macOS which apps run: windows that opened and closed, displays
-    /// and one layout pass. A newer refresh or session cancels it.
-    @discardableResult
-    func refresh(_ why: String = "refresh") -> BenchSession {
-        activeRefresh?.cancel()
-        let previous = activeRefresh
-        let session = start(why.hasPrefix("refresh") ? why : "refresh \(why)", .globalObserver("bench"), after: previous) { [self] in
-            for window in toForget { forget(window) }
-            for window in toRegister { register(window) }
-            for window in windows where window.isMinimized && window.isBound && window.parent !== macosMinimizedWindowsContainer { // As `normalizeLayoutReason`
-                window.layoutReason = .macos(prevParentKind: .tilingContainer)
-                window.bind(to: macosMinimizedWindowsContainer, adaptiveWeight: 1, index: INDEX_BIND_LAST)
-            }
-            for window in Workspace.all.flatMap(\.allLeafWindowsRecursive) { window.lifeStatus = .alive }
-            gcMonitors()
-            return false
-        }
-        activeRefresh = session
-        return session
-    }
-
-    /// As `MacWindow.garbageCollect`.
-    private func forget(_ window: BenchWindow) {
-        toForget.removeAll { $0 === window }
-        guard window.isBound else { return }
-        let workspace = window.nodeWorkspace
-        window.unbindFromParent()
-        guard let workspace else { return }
-        if workspace == globalFocus.workspace { _ = setFocus(to: globalFocus) }
-        FocusOwner.shared.closed(window, on: workspace)
-    }
+    /// The user clicks somewhere: every app is asked.
+    func refresh() { RefreshOwner.shared.request(.everything, .globalObserverLeftMouseUp) }
 
     func pause() -> BenchSession { wish = nil; return session("pause") { TrayMenuModel.shared.isEnabled = false } }
 
@@ -1049,9 +1087,6 @@ final class PassBench {
             TrayMenuModel.shared.isEnabled = true
             FocusOwner.shared.resumed()
             self.wish = nil // Also what the user has chosen since the key
-            for window in Workspace.all.flatMap(\.allLeafWindowsRecursive) where window.isFloating {
-                window.lastFloatingSize = (try? await window.getAxSize(.nonCancellable)) ?? window.lastFloatingSize
-            }
         }
     }
 
@@ -1059,7 +1094,9 @@ final class PassBench {
     /// gone. As `WindowPlaces.quitFrames` in the app and `workspaceMenuRestoreFramesForQuit`.
     func quit(limit: Int = 1000) {
         hasQuit = true
+        RefreshOwner.shared.stop()
         for session in sessions { session.cancel() }
+        var frames: [UInt32: CGRect] = [:]
         for placement in workspaceMenuWindowPlacements() {
             guard let window = windows.first(where: { $0.windowId.rawId == placement.id }), let area = placement.monitorVisibleFrame,
                   let monitor = placement.monitorFrame, placement.hiddenInCorner || !placement.keepsGeometry else { continue }
@@ -1070,8 +1107,10 @@ final class PassBench {
                 frame.origin = CGPoint(x: min(max(monitor.minX + monitor.width * position.x, area.minX), max(area.minX, area.maxX - size.width)),
                                        y: min(max(monitor.minY + monitor.height * position.y, area.minY), max(area.minY, area.maxY - size.height)))
             }
-            window.restoreForQuit(frame)
+            frames[window.number] = frame
         }
+        SwitchDriver.shared.askForQuit(frames)
+        for app in apps { app.writer.finish(within: .milliseconds(limit)) }
         let end = clock.now + limit
         while clock.fireNext(until: end) {}
         clock.skip(to: end)
@@ -1102,7 +1141,7 @@ final class PassBench {
         let requests = FocusOwner.shared.requests
         if let newest = requests.newest, newest.state == .sent, newest.target?.pid == window.app.pid { wish = nil }
         if requests.onTheWay.contains(where: { $0.pid == window.app.pid }) { wish = nil }
-        if !toForget.isEmpty { wish = nil } // The engine hears of the closed window only later: as after Cmd-W, see `close`
+        if windows.contains(where: { $0.isClosed && $0.isBound }) { wish = nil } // The engine hears of the closed window only later: as after Cmd-W, see `close`
         FocusOwner.shared.pressed(isCommand: true)
         mac.bringToFront(window)
     }
@@ -1118,17 +1157,20 @@ final class PassBench {
         mac.bringToFront(window)
     }
 
-    /// A window opens in front. The engine hears of it with the next refresh.
+    /// A window opens, usually in front. The engine hears of it with the next refresh.
     @discardableResult
-    func open(_ label: String, app name: String? = nil, dialog: Bool = false) -> BenchWindow {
+    func open(_ label: String, app name: String? = nil, dialog: Bool = false, inFront: Bool = true) -> BenchWindow {
         let window = make(label, app(name ?? label), nil)
         window.isDialog = dialog
         log.add(.opened(label))
-        toRegister.append(window)
         wish = nil
-        mac.bringToFront(window)
+        report(window.benchApp, kAXWindowCreatedNotification)
+        if inFront { mac.bringToFront(window) }
         return window
     }
+
+    /// Its app says that something changed, without a window that opens or closes.
+    func changeTitle(of window: BenchWindow) { report(window.benchApp, kAXFocusedWindowChangedNotification) }
 
     /// `quits`: with its last window the app goes too, and macOS brings the next one to the front.
     func close(_ window: BenchWindow, quits: Bool = false) {
@@ -1140,17 +1182,33 @@ final class PassBench {
         // Cmd-Tab a moment ago looks the same to the engine as Cmd-W, after which macOS picked that app
         if FocusOwner.shared.requests.newest?.app != nil { wish = nil }
         mac.remove(window, quits: quits)
-        toRegister.removeAll { $0 === window }
-        toForget.append(window)
-        if refreshesFollow { refresh("after closing") }
+        report(window.benchApp, kAXUIElementDestroyedNotification)
+    }
+
+    /// The app ends, and all its windows with it.
+    func quit(_ app: BenchApp) {
+        for window in windows where window.benchApp === app && !window.isClosed {
+            log.add(.closed(window.label))
+            window.isClosed = true
+            mac.remove(window, quits: false)
+        }
+        wish = nil
+        app.hasQuit = true
+        RefreshOwner.shared.request(.app(app.pid), .globalObserver("didTerminateApplication"))
+    }
+
+    /// Cmd-H, or the app comes back.
+    func hide(_ app: BenchApp, _ isHidden: Bool = true) {
+        app.isHidden = isHidden
+        RefreshOwner.shared.request(.app(app.pid), .globalObserver("didUnhideApplication"))
     }
 
     /// Cmd-M. macOS brings the next window to the front, whatever workspace it is on.
     func minimize(_ window: BenchWindow) {
         log.add(.closed(window.label), "minimized")
-        window.isMinimized = true
+        window.nativeState = .nativeMinimized
         mac.remove(window, quits: true)
-        if refreshesFollow { refresh("after minimizing") }
+        report(window.benchApp, kAXWindowMiniaturizedNotification)
     }
 
     /// Another tab of the window's tab group shows in its place: a new one, or one that was there before.
@@ -1163,9 +1221,8 @@ final class PassBench {
         new.isBackgroundTab = false
         old.isBackgroundTab = true
         log.add(.opened(label), "in place of \(old.label)")
-        if known == nil { toRegister.append(new) }
+        report(new.benchApp, kAXWindowCreatedNotification)
         if mac.front === old { mac.bringToFront(new) }
-        if refreshesFollow { refresh("after a tab change") }
         return new
     }
 
@@ -1178,16 +1235,19 @@ final class PassBench {
         log.add(.displays, new.map(\.name).joined(separator: ", "))
         for window in mac.order {
             let frame = window.place.end
-            guard let old = removed.first(where: { $0.rect.cgRect.contains(CGPoint(x: frame.minX, y: frame.minY)) }) else { continue }
-            let area = new[0].visibleRect
+            guard let area = new.first?.visibleRect,
+                  let old = removed.first(where: { $0.rect.cgRect.contains(CGPoint(x: frame.minX, y: frame.minY)) }) else { continue }
             window.movesItself(to: Point(x: min(area.minX + frame.minX - old.rect.minX, area.maxX - 1), y: min(max(area.minY, area.minY + frame.minY - old.rect.minY), area.maxY - 1)))
         }
-        if refreshesFollow { refresh("after a display change") }
+        appCenter.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
     }
 
-    /// An app reports that its window moved. Every report starts a refresh today.
-    fileprivate func noteMove(_ window: BenchWindow) {
-        if refreshesFollow, !hasQuit { refresh("after \(window.label) moved") }
+    func wake() { workspaceCenter.post(name: NSWorkspace.didWakeNotification, object: nil) }
+    func changeSpace() { workspaceCenter.post(name: NSWorkspace.activeSpaceDidChangeNotification, object: nil) }
+
+    /// As `movedObs` and `resizedObs` hear it.
+    fileprivate func reportMove(_ window: BenchWindow) {
+        RefreshOwner.shared.moved(window.isBound ? window : nil, of: window.app.pid, .ax(kAXMovedNotification))
     }
 
     // MARK: Looking
@@ -1243,6 +1303,8 @@ final class PassBench {
     /// What still waits, for `settle` and for the checks after a random sequence.
     var waiting: [String] {
         sessions.filter { !$0.isDone }.map { "session \($0.what)" }
+            + (RefreshOwner.shared.isAtRest ? [] : ["a refresh"])
+            + (SwitchDriver.shared.isAtRest ? [] : ["the switch (\(SwitchDriver.shared.waiting))"])
             + apps.filter { $0.openRequests > 0 }.map { "\($0.openRequests) requests to \($0.name ?? "")" }
             + (FocusOwner.shared.requests.newest.map { [.waiting, .sent].contains($0.state) && TrayMenuModel.shared.isEnabled } == true && refreshesFollow ? ["focus request"] : [])
             + (pictures.openCalls > 0 ? ["\(pictures.openCalls) picture calls"] : [])
@@ -1273,20 +1335,29 @@ final class PassBench {
         log.clear()
     }
 
-    /// One layout pass with nothing else to do. Also while paused, as when pausing.
+    /// One pass with nothing else to do. Also while paused, as when pausing. The apps aren't asked for their windows first,
+    /// unless `refreshesFollow`.
     func onePass() async throws {
-        if TrayMenuModel.shared.isEnabled { refresh() } else { session("pass while paused", .menuBarButton) {} }
+        if !TrayMenuModel.shared.isEnabled {
+            session("pass while paused", .menuBarButton) {}
+        } else if refreshesFollow {
+            refresh()
+        } else {
+            var work = RefreshRequests.Work()
+            for app in apps { work.answers[app.pid] = .init(asked: EngineTime.current.now(), hasNews: true, windows: app.windowsNow) }
+            _ = start("pass") { [self] in _ = await runRefreshPass(work, from: source, .globalObserver("bench")) }
+        }
         try await settle()
     }
 
     /// Releases everything, so that nothing of this test runs into the next one.
     func finish() async throws {
         refreshesFollow = false
-        engine = BenchEngine()
         for session in sessions { session.cancel() }
         for app in apps { app.beforeCall = nil; if hasQuit { app.forgetRequests() } else { app.answers = .after(0) } }
         pictures.answers = .after(0)
         if hasQuit { await quiet() } else { try await settle() }
+        RefreshOwner.shared.reset()
         clock.forgetAll()
         TrayMenuModel.shared.isEnabled = true
         appForTests = nil
@@ -1295,16 +1366,12 @@ final class PassBench {
         workspaceMenuDesktopHasKeyboard = nil
         EngineTime.current = .real
         FocusOwner.shared.reset()
-        CornerArrivals.shared.forgetAll()
+        SwitchDriver.shared = SwitchDriver(.none)
         NativeTabs.shared.reset()
         // Whole trees: unbinding a window looks up the names in its call stack, which takes milliseconds
         for node in Workspace.all.flatMap(\.children) { node.unbindFromParent() }
         #expect(MacApp.allAppsMap.isEmpty && MacWindow.allWindowsMap.isEmpty, "The bench reached the real Mac")
     }
-}
-
-extension RefreshSessionEvent {
-    fileprivate var isRefresh: Bool { if case .globalObserver = self { true } else { false } }
 }
 
 func benchText(_ topLeft: Point?, _ size: CGSize? = nil) -> String {
@@ -1313,4 +1380,12 @@ func benchText(_ topLeft: Point?, _ size: CGSize? = nil) -> String {
         return tenths == tenths.rounded() ? String(Int(tenths)) : String(Double(tenths))
     }
     return [topLeft.map { "\(text($0.x)),\(text($0.y))" }, size.map { "\(text($0.width))x\(text($0.height))" }].compactMap(\.self).joined(separator: " ")
+}
+
+extension SwitchDriver.Outside {
+    /// No apps and no screen.
+    @MainActor static let none = SwitchDriver.Outside(
+        list: WindowListSource(onScreen: { nil }, only: { _ in nil }, displays: { [] }, now: { EngineTime.current.now() }),
+        writer: { _ in nil }, writers: { [] }, askSize: { _, answer in answer(nil) },
+    )
 }

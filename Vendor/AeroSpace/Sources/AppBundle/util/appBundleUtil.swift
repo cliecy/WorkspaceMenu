@@ -32,23 +32,15 @@ public func workspaceMenuWillQuit() {
 private struct AppServerTerminationHandler: TerminationHandler {
     @MainActor
     func beforeTermination() {
-        // Make all windows fullscreen before Quit
-        for window in MacWindow.allWindowsMap.values where !window.inNativeSpace {
-            // WorkspaceMenu: a visible window that floats because of its workspace's window mode already has
-            // the geometry the user chose. Leave it where it is.
-            if !window.isHiddenInCorner && keepsGeometryOnQuit(window.windowId) { continue }
-            // makeAllWindowsVisibleAndRestoreSize may be invoked when something went wrong (e.g. some windows are unbound)
-            // that's why it's not allowed to use `.parent` call in here
-            let monitor = window.macApp.getAxRectForTermination(window.windowId)?.center.monitorApproximation ?? mainMonitorInfo
-            let monitorVisibleRect = monitor.visibleRect
-            let windowSize = window.lastFloatingSize ?? CGSize(width: monitorVisibleRect.width, height: monitorVisibleRect.height)
-            // WorkspaceMenu: include the monitor origin so windows stay on their own display.
-            let point = Point(
-                x: monitorVisibleRect.topLeftX + (monitorVisibleRect.width - windowSize.width) / 2,
-                y: monitorVisibleRect.topLeftY + (monitorVisibleRect.height - windowSize.height) / 2,
-            )
-            window.macApp.setAxFrameForTermination(window.windowId, point, windowSize)
+        // Every window to the middle of its display. WorkspaceMenu: a visible window that floats because of its workspace's
+        // window mode already has the geometry the user chose, and stays where it is.
+        var frames: [UInt64: CGRect] = [:]
+        for window in Window.all where !window.inNativeSpace && !(!window.isHiddenInCorner && keepsGeometryOnQuit(window.windowId)) {
+            let area = (window.nodeMonitorInfo ?? mainMonitorInfo).visibleRect.cgRect
+            let size = window.lastFloatingSize ?? area.size
+            frames[window.windowId.rawId] = CGRect(x: area.midX - size.width / 2, y: area.midY - size.height / 2, width: size.width, height: size.height)
         }
+        workspaceMenuRestoreFramesForQuit(frames, timeout: 1)
     }
 }
 

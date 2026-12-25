@@ -71,8 +71,8 @@ public struct WorkspaceMenuWindowPlacement: Sendable, Equatable {
             state: state,
             floating: window.isFloating,
             keepsGeometry: keepsGeometryOnQuit(window.windowId),
-            hiddenInCorner: window.isHiddenInCorner,
-            hiddenPosition: window.hiddenProportionalPosition.map { CGPoint(x: $0.x, y: $0.y) },
+            hiddenInCorner: SwitchDriver.shared.mayBeParked(window),
+            hiddenPosition: (SwitchDriver.shared.home(of: window)?.position).map { CGPoint(x: $0.x, y: $0.y) },
             floatingSize: window.lastFloatingSize,
             tileFrame: window.lastAppliedLayoutPhysicalRect.map(\.cgRect),
             monitorFrame: monitor.map(\.rect.cgRect),
@@ -81,39 +81,15 @@ public struct WorkspaceMenuWindowPlacement: Sendable, Equatable {
     }
 }
 
-/// Moves windows to the given frames on quit. Every app gets its request at once on its own Accessibility
-/// thread, so one app that does not respond delays nobody else. Returns after all writes finished or after
-/// `timeout` seconds, whichever comes first, so quitting never hangs. Returns how many writes finished.
+/// Moves windows to the given frames on quit, all apps at once, so one app that does not respond delays nobody else. Returns
+/// after all of them are done or after `timeout` seconds, whichever comes first, so quitting never hangs. Returns how many
+/// windows were asked.
 @MainActor @discardableResult
 public func workspaceMenuRestoreFramesForQuit(_ frames: [UInt64: CGRect], timeout: TimeInterval) -> Int {
-    let writes: [QuitWrite] = MacWindow.allWindowsMap.values.compactMap { window in
-        guard !window.inNativeSpace, let frame = frames[window.windowId.rawId] else { return nil }
-        return { done in
-            window.macApp.setAxFrameForQuit(
-                window.windowId, Point(x: frame.minX, y: frame.minY), CGSize(width: frame.width, height: frame.height),
-                done: done,
-            )
-        }
-    }
-    return runQuitWrites(writes, timeout: timeout)
-}
-
-/// Starts one frame write; it calls `done` when finished, possibly more than once or never.
-typealias QuitWrite = @MainActor (_ done: @escaping @Sendable () -> Void) -> Void
-
-/// Starts every write, then waits until all of them called `done` or `timeout` passed. A write that calls `done`
-/// twice counts once and cannot unbalance the wait. Returns how many finished in time.
-@MainActor
-func runQuitWrites(_ writes: [QuitWrite], timeout: TimeInterval) -> Int {
-    let group = DispatchGroup()
-    let finished = QuitWriteCounter()
-    for write in writes {
-        group.enter()
-        let once = QuitWriteOnce { finished.add(); group.leave() }
-        write { once.run() }
-    }
-    _ = group.wait(timeout: .now() + timeout)
-    return finished.value
+    RefreshOwner.shared.stop()
+    let windows = Window.all.compactMap { window in frames[window.windowId.rawId].map { (window.number, $0) } }
+    SwitchDriver.shared.quit(Dictionary(windows) { $1 }, timeout: .seconds(timeout))
+    return windows.count
 }
 
 /// Every floating window of a visible workspace that is not parked or in native fullscreen, with its live frame:
@@ -138,24 +114,4 @@ func runQuitWrites(_ writes: [QuitWrite], timeout: TimeInterval) -> Int {
 
 extension Rect {
     var cgRect: CGRect { CGRect(x: topLeftX, y: topLeftY, width: width, height: height) }
-}
-
-private final class QuitWriteOnce: @unchecked Sendable {
-    private let lock = NSLock()
-    private var body: (@Sendable () -> Void)?
-    init(_ body: @escaping @Sendable () -> Void) { self.body = body }
-    func run() {
-        lock.lock()
-        let body = self.body
-        self.body = nil
-        lock.unlock()
-        body?()
-    }
-}
-
-private final class QuitWriteCounter: @unchecked Sendable {
-    private let lock = NSLock()
-    private var count = 0
-    func add() { lock.withLock { count += 1 } }
-    var value: Int { lock.withLock { count } }
 }

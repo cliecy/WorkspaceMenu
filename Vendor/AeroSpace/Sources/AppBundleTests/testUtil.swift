@@ -62,7 +62,10 @@ func setUpWorkspacesForTests() {
             child.unbindFromParent()
         }
     }
+    // Windows that an earlier test left there have the same numbers as those of this one
+    for child in macosMinimizedWindowsContainer.children + macosPopupWindowsContainer.children { child.unbindFromParent() }
     FocusOwner.shared.reset()
+    FocusOwner.shared.insist = { _ in } // Tests bring nothing to the front
     check(Workspace.get(byName: "setUpWorkspacesForTests").focusWorkspace())
     Workspace.garbageCollectUnusedWorkspaces()
     check(globalFocus.workspace.isEffectivelyEmpty)
@@ -82,9 +85,8 @@ func setUpWorkspacesForTests() {
     resetTilingLayoutsForTests()
     resetWorkspaceWindowSetsForTests()
     resetFloatingOriginsForTests()
-    CornerArrivals.shared.forgetAll()
-    CornerArrivals.shared.limit = CornerArrivals.defaultLimit
-    CornerArrivals.shared.focusLimit = CornerArrivals.defaultFocusLimit
+    RefreshOwner.shared.reset()
+    SwitchDriver.shared = SwitchDriver(.none)
     nativeTabsServerForTests = nil
     NativeTabs.shared.reset()
 }
@@ -148,3 +150,15 @@ extension FocusCommand {
 }
 
 func parseCommand(_ raw: String) -> ParsedCmd<Shell<any Command>> { parseCommand(raw, allowExecAndForget: true, allowEval: true) }
+
+/// Plans the visible workspaces and gives the windows of this one their frames. The apps do as they are told.
+@MainActor
+func layOut(_ workspace: Workspace) async throws {
+    var known: FramePlan.Knowledge = [:]
+    for window in Workspace.all.flatMap(\.allLeafWindowsRecursive) {
+        known[window.windowId] = FramePlan.Known(seen: try await window.getAxRect(.nonCancellable))
+    }
+    let plan = FramePlan.make(known, held: nil, paused: false)
+    check(plan.store())
+    for shown in plan.displays.flatMap(\.windows) where shown.workspace === workspace { shown.window.setAxFrame(shown.topLeft, shown.size) }
+}

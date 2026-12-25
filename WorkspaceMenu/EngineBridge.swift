@@ -32,6 +32,10 @@ final class EmbeddedWindowEngine: WindowEngine {
         }
     }
 
+    static func setSwitchStyle(_ style: SwitchStyle?) {
+        workspaceMenuSetSwitchStyle(style.flatMap { WorkspaceMenuSwitchStyle(rawValue: $0.rawValue) })
+    }
+
     func promoteFocusedWindow() -> Bool { workspaceMenuPromoteFocusedWindow() }
 
     func focusedWorkspace() -> String { workspaceMenuFocusedWorkspace() }
@@ -55,6 +59,10 @@ final class EmbeddedWindowEngine: WindowEngine {
     func setTiling(_ layout: String, workspace: String) -> Bool {
         workspaceMenuSetRootLayout(layout, workspace: workspace)
     }
+
+    func atRest() async { await workspaceMenuWindowsAtRest() }
+
+    var isMovingWindows: Bool { workspaceMenuIsMovingWindows }
 
     func handFloatedWindows() -> Set<UInt64> { workspaceMenuHandFloatedWindows() }
 
