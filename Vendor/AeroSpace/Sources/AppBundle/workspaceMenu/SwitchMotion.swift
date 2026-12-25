@@ -120,7 +120,7 @@ final class SwitchBlur {
 
     /// Without an ask it is there, or the owner has given up on it.
     private func isShown(_ window: SwitchOwner.Window) -> Bool {
-        guard case .at = window.goal, let ask = window.ask else { return true }
+        guard case .at = window.goal, !window.isOffScreen, let ask = window.ask else { return true }
         return ask.goal == window.goal && ask.isSeen
     }
 

@@ -50,9 +50,11 @@ private func resizeWithMouse(_ window: Window) async throws { // todo cover with
     resetClosedWindowsCache()
     switch window.windowParentCases {
         case nil: return
-        case .floatingWindowsContainer, .macosMinimizedWindowsContainer, .macosFullscreenWindowsContainer,
+        case .floatingWindowsContainer:
+            if isLeftMouseButtonDown { currentlyManipulatedWithMouseWindowId = window.windowId } // WorkspaceMenu: nobody else resizes it now
+        case .macosMinimizedWindowsContainer, .macosFullscreenWindowsContainer,
              .macosPopupWindowsContainer, .macosHiddenAppsWindowsContainer:
-            return // Nothing to do for floating, or unconventional windows
+            return // Nothing to do for unconventional windows
         case .tilingContainer:
             guard let rect = try await window.getAxRect(.cancellable) else { return }
             noAwait {

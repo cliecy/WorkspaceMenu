@@ -8,6 +8,17 @@ struct SeenWindow: Equatable, Sendable {
     let frame: CGRect
 }
 
+/// WorkspaceMenu: a window that may not be in the tree yet.
+struct WindowGlance: Equatable, Sendable {
+    let layer: Int
+    let isOnScreen: Bool
+
+    /// Above everything, on every workspace: overlays, menus of the status bar, screen savers. What its app calls it doesn't
+    /// matter. Above the windows that stay on top (3) there are also dialogs that go with their workspace: file pickers and
+    /// alerts (8), image viewers (101).
+    var isAboveAll: Bool { layer > 3 && layer != 8 && layer != 101 }
+}
+
 /// WorkspaceMenu: what one look says about one window.
 enum Sighting: Equatable, Sendable {
     case here(SeenWindow)
@@ -168,6 +179,16 @@ final class WindowSight {
         let rows = source.onScreen() ?? [], windows = rows.compactMap(SeenWindow.init(row:))
         return windows.count == rows.count ? windows : []
     }
+
+    /// Any window. It says nothing about places, so this also works in Mission Control. Nil if the window server doesn't know it.
+    func glance(at id: UInt32) -> WindowGlance? {
+        guard let row = source.only([id])?.first, let window = SeenWindow(row: row) else { return nil }
+        return WindowGlance(layer: window.layer, isOnScreen: row[kCGWindowIsOnscreen as String] as? Bool == true)
+    }
+
+    var hasSuspects: Bool { !suspects.isEmpty }
+    /// It looks smaller, and nobody knows yet whether it is.
+    func isSuspect(_ id: UInt32) -> Bool { suspects[id] != nil }
 
     /// The app's own word on a window from `sizesToAsk`. Nil if it doesn't answer: then the size that is seen counts.
     func appSays(_ id: UInt32, _ size: CGSize?) {

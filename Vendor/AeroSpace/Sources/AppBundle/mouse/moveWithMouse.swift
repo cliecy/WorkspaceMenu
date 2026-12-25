@@ -48,6 +48,7 @@ private func moveWithMouse(_ window: Window) async throws { // todo cover with t
 private func moveFloatingWindow(_ window: Window) async throws {
     guard let targetWorkspace = try await window.getCenter(.cancellable)?.monitorApproximation.visibleWorkspace else { return }
     guard let parent = window.parent else { return }
+    if isLeftMouseButtonDown { currentlyManipulatedWithMouseWindowId = window.windowId } // WorkspaceMenu: nobody else moves it now
     if targetWorkspace != parent {
         window.bindAsFloatingWindow(to: targetWorkspace)
     }

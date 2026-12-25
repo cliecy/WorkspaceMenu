@@ -208,10 +208,11 @@ final class MacApp: AbstractApp {
         } ?? .succ(false)
     }
 
-    func getAxUiElementWindowType(_ windowId: OpaqueWindowId, _ windowLevel: MacOsWindowLevel?, _ cm: CancellationMode) async throws -> ResOrTimeout<AxUiElementWindowType> {
+    /// WorkspaceMenu: nil if the app doesn't have it any more.
+    func getAxUiElementWindowType(_ windowId: OpaqueWindowId, _ windowLevel: MacOsWindowLevel?, _ cm: CancellationMode) async throws -> ResOrTimeout<AxUiElementWindowType>? {
         return try await withWindow(windowId, cm) { [nsApp, axApp, appId] window, job in
             isTooSmall(window) ? .succ(.popup) : window.getWindowType(axApp: axApp.threadGuarded, appId, nsApp.activationPolicy, windowLevel)
-        } ?? .succ(.window)
+        }
     }
 
     func isDialogHeuristic(_ windowId: OpaqueWindowId, _ windowLevel: MacOsWindowLevel?, _ cm: CancellationMode) async throws -> ResOrTimeout<Bool> {
@@ -270,11 +271,6 @@ final class MacApp: AbstractApp {
             if isMinimized.valueOrNil == true { return .nativeMinimized }
             return .normal
         }
-    }
-
-    @MainActor func getWindowLevel(_ windowId: OpaqueWindowId, _ cm: CancellationMode) async throws -> MacOsWindowLevel? {
-        guard let nativeWindowId = nativeWindowId(of: windowId) else { return nil }
-        return try await AppBundle::getWindowLevel(forNativeId: nativeWindowId, cm)
     }
 
     /// WorkspaceMenu: asks one app for its windows (`RefreshOwner`).
