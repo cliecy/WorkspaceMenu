@@ -1853,7 +1853,11 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
 
     /// So many jobs ran on the main thread in ten seconds, long after everything had come to rest.
     /// Each pan looks once more after ten seconds whether its end got lost.
-    func wasQuiet(_ jobs: Int) { if jobs > 2 + pans.filter({ mac.clock.now - $0 < 25_000.ms }).count { find(.busy, "\(jobs) jobs in ten seconds") } }
+    func wasQuiet(_ jobs: Int) {
+        // On an empty workspace nothing else tells it where the pointer goes, so it reads that twenty times a second
+        let looks = mac.habits.focusFollowsPointer && mac.isProgramInFront ? 200 : 0
+        if jobs > 2 + looks + pans.filter({ mac.clock.now - $0 < 25_000.ms }).count { find(.busy, "\(jobs) jobs in ten seconds") }
+    }
 
     /// At the end of a run, long after the last step.
     @MainActor func ends() {
