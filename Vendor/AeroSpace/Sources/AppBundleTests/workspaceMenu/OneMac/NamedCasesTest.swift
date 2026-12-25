@@ -1353,7 +1353,7 @@ import Testing
     /// it. So this case doesn't ask how the window moves.
     @Test(arguments: [1, 40], [0, 5, 60]) func d27AWindowMissingInTheListKeepsItsWorkspace(_ cost: Int, _ apart: Int) {
         for (none, pause) in [(30, 1000), (300, 1000), (330, 1000), (2000, 500)] {
-            on(world([takes(cost.ms), usual, takes(cost.ms)], [w(0, 1), w(1, 1), w(2, 3)]), allows: [.inView, .slides, .sizes], known: "51: it is taken for one out of the Dock") { run in
+            on(world([takes(cost.ms), usual, takes(cost.ms)], [w(0, 1), w(1, 1), w(2, 3)]), allows: [.inView, .slides, .sizes]) { run in
                 run.does("workspace 1; wait 1500")
                 run.mac.listsNone(for: none.ms, apart: apart.ms)
                 run.does("resolution; wait \(pause); tab 2; wait 3000")

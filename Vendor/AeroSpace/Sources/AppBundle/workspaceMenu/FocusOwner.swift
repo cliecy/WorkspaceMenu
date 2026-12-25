@@ -317,6 +317,9 @@ final class FocusOwner {
     private var onScreen: Set<OpaqueWindowId> = []
     private var lookedIntoDockAt: ContinuousClock.Instant?
 
+    /// Also after waking up. The window list can be without any of our windows for a while, and has them back one by one.
+    func displaysChanged() { (untoldInDock, onScreen) = ([:], []) }
+
     /// At each command and each pass, so before the user is on another workspace. One that was never on screen is only slow to show.
     fileprivate func looksIntoDock() {
         if let last = lookedIntoDockAt, now < last + .milliseconds(5) { return } // Several commands and their answers can come at once
@@ -324,11 +327,14 @@ final class FocusOwner {
         let tabs = NativeTabs.shared
         let windows = Window.all.filter { $0.layoutReason == .standard && !$0.inNativeSpace && $0.lifeStatus != .dead && !tabs.isBackgroundTab($0.windowId) }
         guard !windows.isEmpty, let shown = SwitchDriver.shared.onScreen(of: windows.map(\.number)) else { return }
+        let gone = windows.filter { !shown.contains($0.number) && onScreen.contains($0.windowId) && isOffScreenInDock($0) && !tabs.nextTabShows(after: $0) }
+        // Only the windows of one app go there at a time. If those of several are gone, the list is without them for a moment
+        let toDock = Set(gone.map(\.app.pid)).count == 1 ? Set(gone.map(\.windowId)) : []
         var untold: [OpaqueWindowId: ContinuousClock.Instant?] = [:]
         for window in windows {
             let id = window.windowId
             if !shown.contains(window.number) {
-                if untoldInDock[id] != nil || onScreen.contains(id) && isOffScreenInDock(window) && !tabs.nextTabShows(after: window) { untold[id] = .some(nil) }
+                if untoldInDock[id] != nil || toDock.contains(id) { untold[id] = .some(nil) }
             } else if let since = untoldInDock[id] { // The keyboard goes there with it. If it didn't, nobody has fetched it
                 if isFetched(since) { untold[id] = .some(since ?? now) }
             }

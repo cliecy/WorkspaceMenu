@@ -34,6 +34,7 @@ enum GlobalObserver {
         let event = RefreshSessionEvent.globalObserver(notification.name.rawValue)
         let hasWoken = notification.name != NSApplication.didChangeScreenParametersNotification
         MainActor.assumeIsolated {
+            FocusOwner.shared.displaysChanged()
             RefreshOwner.shared.request(.displays, event, .afterQuiet(.milliseconds(300))) // First, or the switch gets its refresh at once
             if hasWoken { SwitchDriver.shared.woke() } else { SwitchDriver.shared.takeDisplays() }
         }
