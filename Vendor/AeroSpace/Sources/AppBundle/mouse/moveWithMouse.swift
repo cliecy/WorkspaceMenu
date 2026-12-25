@@ -129,18 +129,20 @@ extension Point {
     @MainActor
     private func _findWindowRecursively(in tree: TilingContainer, virtual: Bool) -> Window? {
         let point = self
-        let target: TreeNode? = switch tree.layout {
+        let targets: [TreeNode] = switch tree.layout {
             case .tiles:
-                tree.inhabitedChildren.first(where: {
+                tree.inhabitedChildren.filter {
                     (virtual ? $0.lastAppliedLayoutVirtualRect : $0.lastAppliedLayoutPhysicalRect)?.contains(point) == true
-                })
+                }
             case .accordion:
-                tree.mostRecentInhabitedChild
+                [tree.mostRecentInhabitedChild].compactMap(\.self)
         }
-        guard let target else { return nil }
-        return switch target.tilingTreeNodeCasesOrDie() {
-            case .window(let window): window
-            case .tilingContainer(let container): _findWindowRecursively(in: container, virtual: virtual)
-        }
+        // WorkspaceMenu: the next one, if a container has no window there. Upstream looks only into the first
+        return targets.lazy.compactMap { target in
+            switch target.tilingTreeNodeCasesOrDie() {
+                case .window(let window): window
+                case .tilingContainer(let container): self._findWindowRecursively(in: container, virtual: virtual)
+            }
+        }.first
     }
 }

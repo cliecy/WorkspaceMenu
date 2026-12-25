@@ -361,13 +361,14 @@ func randomCommandSequencesKeepEveryRule(batch: Int) throws {
                         let neighbour = direction == .up ? row - 1 : row + 1
                         var expected = slots(column.windows, before, on: old.screen)
                         if column.windows.indices.contains(neighbour) {
-                            let least = old.lowest(column.windows).map { max($0, 0.05 * screen.area.height) }, both = expected[row] + expected[neighbour]
+                            let both = expected[row] + expected[neighbour]
+                            // One that is lower than 5 % already has nothing to give, but it doesn't grow by itself either
+                            let least = zip(old.lowest(column.windows), expected).map { min(max($0, 0.05 * screen.area.height), $1) }
                             expected[row] = min(max(expected[row] + share * screen.area.height, least[row]), both - least[neighbour])
                             expected[neighbour] = both - expected[row]
                         }
                         let now = slots(column.windows, strip, on: old.screen)
-                        // The shares of a stack are evened out to at least 5 % each, which moves the others by less than a point
-                        if now.count != expected.count || zip(now, expected).contains(where: { abs($0 - $1) > 1 }) { fail("the slots are \(now), not \(expected)"); return }
+                        if now.count != expected.count || zip(now, expected).contains(where: { abs($0 - $1) > 0.01 }) { fail("the slots are \(now), not \(expected)"); return }
                         if strip != before { edit(of: any) { _ in } }
                     }
                 case 30:

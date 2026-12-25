@@ -339,7 +339,7 @@ final class MacRun {
                 if let window = window(number, living.filter { isInView($0) && isShown($0) }) { grabs(window, x, y) }
             case .letGo: releases()
             case .open(let number):
-                guard let app = app(number), !app.isHidden, mac.windows.values.count(where: { $0.place != .closed }) < 14 else { break }
+                guard let app = app(number), !app.isHidden, !app.isHung, mac.windows.values.count(where: { $0.place != .closed }) < 14 else { break }
                 let area = mac.displays.first?.area ?? .zero
                 judge.opens(mac.open(app, CGRect(x: area.minX + 100, y: area.minY + 80, width: 700, height: 500)).id)
             case .close(let number):
@@ -379,7 +379,7 @@ final class MacRun {
                 mac.pass(mac.pick(5.ms ... 30.ms))
                 mac.unhide(app)
             case .tab(let number):
-                guard let window = window(number, living.filter { isInView($0) && isShown($0) }) else { break }
+                guard let window = window(number, living.filter { isInView($0) && isShown($0) && !$0.app.isHung }) else { break }
                 if window !== mac.keyWindow {
                     // A click on the tab
                     judge.picks(window.id)
@@ -400,6 +400,7 @@ final class MacRun {
                 mac.lock()
                 mac.pass(time.ms)
                 mac.wake()
+                judge.unlocks()
             case .pause:
                 if !TrayMenuModel.shared.isEnabled { break }
                 judge.pauses()

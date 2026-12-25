@@ -67,9 +67,10 @@ private func windowSubjectRectOrReportError(_ target: LiveFocus, _ io: CmdIo) as
     return rect
 }
 
-/// Never a parked place: `getAxRect` knows where the window will be.
+/// Never a parked place: `getAxRect` knows where the window will be, and so does the strip of a scrolling workspace.
 @MainActor
 func mouseTargetRect(_ window: Window) async -> Rect? {
+    if let place = placeInStrip(window) { return place }
     if !window.isFloating, let tile = window.lastAppliedLayoutPhysicalRect { return tile }
     return try? await window.getAxRect(.nonCancellable)
 }

@@ -660,6 +660,18 @@ struct FocusRequestsTest {
         #expect(sends(go(left, 60_100)) == [1])
     }
 
+    /// The user chose an app or clicked another window of the one in front, and nobody could read which window has the keyboard.
+    /// Either they are still there, or they have gone on, and then that is over too (seed 24304).
+    @Test(arguments: [true, false], [true, false]) func anOldChoiceIsNotUnderWayForEver(isClick: Bool, goesOn: Bool) {
+        let left = Self.target(1, pid: 7), right = Self.target(2, pid: 7)
+        arrive(left, 0)
+        if isClick { _ = requests.clicked(right, now: at(2000)) } else { requests.pressed(isCommand: true); _ = comes(9, 2000) }
+        if goesOn { #expect(comes(5, 9000) == []) }
+        #expect(requests.tryAgain(nil, now: at(60_000)) == [])
+        let last = goesOn ? Self.target(5) : isClick ? right : nine
+        #expect(follows(report(last, 60_001)) == last.window)
+    }
+
     /// The user has clicked or typed something since, in the app that is still in front. It can be a new window that nobody
     /// knows yet (seed 2047). Or it was the menu bar, or Cmd-C, and nothing has changed. So macOS is asked first.
     @Test(arguments: [true, false], [true, false]) func theUserMayBeInANewWindowByThen(isNew: Bool, isClick: Bool) {
@@ -679,7 +691,7 @@ struct FocusRequestsTest {
         giveUp(nine, 2000)
         #expect(reportNothing(4000) == [])
         requests.pressed(isCommand: true)
-        if hasRefused { #expect(requests.tryAgain([1], now: at(5000)) == []) }
+        #expect(requests.tryAgain(hasRefused ? [1] : [9], now: at(5000)) == (hasRefused ? [] : nil))
         #expect(follows(report(one, 5001)) == (hasRefused ? nil : 1))
         if hasRefused { #expect(requests.tryAgain([9], now: at(6000)) == nil && sends(report(one, 6001)) == [9]) }
     }
@@ -692,6 +704,15 @@ struct FocusRequestsTest {
         _ = requests.clicked(nil, now: at(5000))
         #expect(requests.tryAgain(nil, now: at(60_000)) == nil)
         #expect(follows(report(Self.target(5), 60_001, here: true)) == 5)
+    }
+
+    /// Also if our request has only just been sent: its time isn't up, but it may have been refused.
+    @Test func thatIsSettledWithTheNextAnswer() {
+        arrive(one, 0)
+        let first = check(go(nine, 2000))!
+        requests.pressed(isCommand: true)
+        #expect(requests.tryAgain(nil, now: at(2100)) == nil && sends(report(one, 2101)) == [9])
+        #expect(requests.due(first.number, now: first.at) == [])
     }
 
     /// The app in front hangs, or has no window of ours.
