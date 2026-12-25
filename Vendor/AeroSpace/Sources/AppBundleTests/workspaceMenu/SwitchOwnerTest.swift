@@ -979,7 +979,7 @@ struct SwitchOwnerTest {
     }
 
     /// Behind a native fullscreen Space nobody sees the order, and the list has none of the windows.
-    @Test func outOfSightEverythingGoesOutAtOnce() {
+    @Test(arguments: [false, true]) func outOfSightEverythingGoesOutAtOnce(isAtRest: Bool) {
         typealias Owner = SwitchOwner
         var state = Owner.State(displays: [SwitchWorld.main], now: 0), actions: [Owner.Action] = []
         func step(_ event: Owner.Event, _ now: Int) { (state, actions) = Owner.step(state, event, now: now) }
@@ -988,8 +988,18 @@ struct SwitchOwnerTest {
         }
         step(wish(1, 1, 2, isOutOfSight: false), 0)
         step(.looked([1: SwitchWorld.main.area, 2: SwitchWorld.main.area.offsetBy(dx: 1599, dy: 969)]), 0)
+        if isAtRest { // The old one took its place long ago, so nothing is on its way to it any more
+            if let ask = state.windows[1]?.ask { step(.answered(ask.number, .done), 50) }
+            for time in [400, 800, 1200] { step(.looked([1: SwitchWorld.main.area, 2: SwitchWorld.main.area.offsetBy(dx: 1599, dy: 969)]), time) }
+            #expect(state.windows[1]?.ask == nil)
+        }
         step(.looked([1: nil, 2: nil]), 3000)
-        step(wish(2, 2, 1, isOutOfSight: true), 3100)
+        if isAtRest {
+            if let ask = state.windows[1]?.ask { step(.answered(ask.number, .done), 3010) }
+            for time in [3400, 3800, 4200] { step(.looked([1: nil, 2: nil]), time) }
+            #expect(state.windows[1]?.ask == nil)
+        }
+        step(wish(2, 2, 1, isOutOfSight: true), 5000)
         let kinds = actions.compactMap { action -> String? in
             switch action { case .ask: "ask"; case .focus: "focus"; case .park: "park"; case .cover: "cover"; default: nil }
         }
