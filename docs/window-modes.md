@@ -137,7 +137,7 @@ The usual shortcuts and commands work on the row:
 
 The keys go on to another display with `--boundaries all-monitors-outer-frame`; the manual says [which one](manual.md#direction-keys-and-several-displays).
 
-At the edge of the screen a column that doesn't fit completely shows the part that does. Beside another display it does so only if more than half of it is on this one, and only with **Displays have separate Spaces** on in System Settings → Desktop & Dock, the macOS default. Otherwise it stays out of view until you go there, so that it never shows on the other display.
+At the edge of the screen a column that doesn't fit completely shows the part that does. Beside another display it does so only if more than half of it is on this one, and only with **Displays have separate Spaces** on in System Settings → Desktop & Dock, the macOS default. Otherwise it stays out of view until you go there, so that it never shows on the other display. The row then stops where its columns fill the display best, with all of the focused one in view. Only if no other column can be seen beside it does the focused one stand in the middle.
 
 `split`, directions such as `layout vertical`, and `join-with up` / `down` have no meaning there. They change nothing and say why. With the mouse, dragging the edge of a window changes its column only, and a window dropped on another one takes its place. Widths, stacks and the position of the row are kept through a restart. After the Mac itself restarts, windows come back one by one, so the row may stand at another position, with the focused window in view.
 
@@ -319,7 +319,7 @@ These come from how AeroSpace works and cannot be bypassed reliably:
 
 加上 `--boundaries all-monitors-outer-frame`，这些键还会去另一块显示器，去哪一块见[用户手册](manual.zh-CN.md#方向键与多块显示器)。
 
-屏幕边缘放不下的列会露出放得下的那部分。如果旁边是另一块显示器，只有超过一半在这块屏幕上时才会露出，而且要打开系统设置 → 桌面与程序坞里的**显示器具有单独的空间**（macOS 默认打开）。否则这一列先藏起来，等你过去再显示，不会出现在另一块显示器上。
+屏幕边缘放不下的列会露出放得下的那部分。如果旁边是另一块显示器，只有超过一半在这块屏幕上时才会露出，而且要打开系统设置 → 桌面与程序坞里的**显示器具有单独的空间**（macOS 默认打开）。否则这一列先藏起来，等你过去再显示，不会出现在另一块显示器上。整排窗口会停在各列把屏幕填得最满的位置，当前窗口始终完整露出。旁边再没有别的列能露出来时，当前窗口才居中。
 
 `split`、`layout vertical` 这类指定方向的命令和 `join-with up` / `down` 在这里没有意义，不会改变任何东西，并会说明原因。用鼠标拖动窗口边缘只改变那一列；把窗口放到另一个窗口上，两者交换位置。重启应用后，列宽、叠放和滚动位置都会保留。电脑本身重启后，窗口是一个个回来的，滚动位置可能不同，但当前窗口一定露在屏幕上。
 
