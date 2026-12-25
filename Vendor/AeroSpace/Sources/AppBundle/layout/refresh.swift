@@ -55,6 +55,7 @@ func runLightSession<T>(
     _: RunSessionGuard,
     picksWorkspace: WorkspacePick? = nil, // WorkspaceMenu: see FocusTurn
     picksFocus: Bool = false,
+    closes: Bool = false,
     body: @MainActor () async throws -> T,
 ) async throws -> T {
     let state = signposter.beginInterval(#function, "event: \(event) axTaskLocalAppThreadToken: \(axTaskLocalAppThreadToken?.idForDebug)")
@@ -64,7 +65,7 @@ func runLightSession<T>(
     defer { if !event.isFocusFollowsMouse { RefreshOwner.shared.commandEnded(event) } }
     cancelFocusFollowsMouse(event) // WorkspaceMenu: it is older
     return try await $refreshSessionEvent.withValue(event) {
-        let turn = FocusTurn(picksWorkspace: picksWorkspace, picksFocus: picksFocus || event.isFocusFollowsMouse)
+        let turn = FocusTurn(picksWorkspace: picksWorkspace, picksFocus: picksFocus || event.isFocusFollowsMouse, closes: closes)
         defer { turn.end() }
         let result = try await FocusTurn.$cause.withValue(turn.number) {
             try await turn.readFront()
