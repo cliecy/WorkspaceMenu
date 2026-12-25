@@ -18,6 +18,19 @@ protocol MotionStage: AnyObject, Sendable {
     /// Nil when the cover is up, otherwise why not.
     @NavigationActor func begin(_ slide: MotionPlanner.Slide, rows: [MotionScene.Row], floating: Set<CGWindowID>,
         closed: Set<CGWindowID>, on display: CGDirectDisplayID) -> String?
+    /// Puts the row into the hand. How far right of its places it is drawn, or why not.
+    @NavigationActor func hold(_ slide: MotionPlanner.Slide, row: Set<CGWindowID>, rows: [MotionScene.Row], floating: Set<CGWindowID>,
+        number: UInt64, on display: CGDirectDisplayID) -> Result<CGFloat, MotionPlain>
+    /// The next `begin` takes the row from the hand, at this speed.
+    @NavigationActor func letGo(_ display: CGDirectDisplayID, velocity: CGFloat)
+    /// Where the fingers are, for the hold with this number.
+    func travel(_ points: CGFloat, number: UInt64, at time: TimeInterval)
+    /// Takes these pictures now, even while something moves.
+    @MainActor func capture(_ windows: [MotionWindow])
+    /// When the picture of this window was taken, on the clock of `CACurrentMediaTime`.
+    func pictureTakenAt(_ id: CGWindowID) -> TimeInterval?
+    /// How long ago somebody pressed a key or a button, or scrolled.
+    var secondsSinceInput: TimeInterval { get }
     /// Puts the pictures that are up on every display in this order, front to back.
     @NavigationActor func restack(_ order: [CGWindowID])
     @NavigationActor func cancel(_ reason: String, on display: CGDirectDisplayID, fading: Bool)
@@ -45,6 +58,10 @@ protocol MotionStage: AnyObject, Sendable {
     @MainActor var overlayWindows: Set<CGWindowID> { get }
     @MainActor var pictureBytes: Int { get }
     var missingCalls: [String] { get }
+}
+
+struct MotionPlain: Error, Equatable {
+    var reason: String
 }
 
 /// What of a display matters to a motion. An HDR display's headroom does not.
@@ -145,6 +162,45 @@ final class DefiStage: MotionStage {
             covered pictures=\(ages.count) missing=\(ages.missing) expired=\(ages.expired) oldest=\(ages.oldest)s
             """)
         return nil
+    }
+
+    @NavigationActor func hold(_ slide: MotionPlanner.Slide, row: Set<CGWindowID>, rows: [MotionScene.Row], floating: Set<CGWindowID>,
+        number: UInt64, on display: CGDirectDisplayID) -> Result<CGFloat, MotionPlain> {
+        guard let area = RibbonProxyStore.shared.allScreens.first(where: { $0.displayID == display })?.overlayArea
+        else { return .failure(MotionPlain(reason: MotionReason.display)) }
+        RibbonProxyStore.shared.onScreen = rows.map { ($0.id.motion, $0.pid, $0.layer, $0.frame.motion) }
+        RibbonProxyPresenter.floatingWindowIDs = Set(floating.map(\.motion))
+        RibbonProxyPresenter.stacking = slide.order.map(\.motion)
+        submissions += 1
+        let presenter = RibbonProxyPresenter.on(display)
+        // The engine has its own rubber band at the ends of the row, so there is none here.
+        let shift = presenter.pan(number, windows: slide.windows, ribbon: Set(row.map(\.motion)), vertical: false, viewport: area,
+            generation: submissions, selectedWindowID: slide.focused, managedWindowIDs: slide.managed,
+            scale: 1, bounds: -1e7...1e7, dimension: 1000, stiffness: 1)
+        return shift.map { .success($0) } ?? .failure(MotionPlain(reason: presenter.lastFallback))
+    }
+
+    @NavigationActor func letGo(_ display: CGDirectDisplayID, velocity: CGFloat) {
+        RibbonProxyPresenter.on(display).endPan(velocity: velocity, vertical: false)
+    }
+
+    func travel(_ points: CGFloat, number: UInt64, at time: TimeInterval) {
+        RibbonProxyPointerTrack.shared.setPanTravel((number, points), at: time)
+    }
+
+    @MainActor func capture(_ windows: [MotionWindow]) {
+        for window in windows {
+            ribbonProxyCaptureNow(RibbonProxyWindow(id: window.id.motion, appID: window.bundleId.isEmpty ? "?" : window.bundleId,
+                processID: window.pid, from: window.now.motion, to: window.now.motion))
+        }
+    }
+
+    func pictureTakenAt(_ id: CGWindowID) -> TimeInterval? { WindowCaptureStore.shared.picture(id.motion)?.capturedAt }
+
+    /// Only how long ago, never what. The fingers on the trackpad are no input here.
+    var secondsSinceInput: TimeInterval {
+        ([.keyDown, .leftMouseDown, .rightMouseDown, .scrollWheel] as [CGEventType])
+            .map { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) }.min() ?? 0
     }
 
     @NavigationActor func restack(_ order: [CGWindowID]) {

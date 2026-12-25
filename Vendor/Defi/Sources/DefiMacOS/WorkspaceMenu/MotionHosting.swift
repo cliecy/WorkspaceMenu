@@ -11,6 +11,23 @@ import CoreGraphics
     func begin(_ plans: [MotionPlan], in scene: MotionScene, deadline: ContinuousClock.Instant) async
         -> [CGDirectDisplayID: MotionAnswer]
 
+    /// Pictures of what the display shows, for the fingers to move. `plan.windows` are those of the row at their places in it
+    /// (`now` and `asked` are the same), also the ones out of view, and with the role `still` those that stay where they are.
+    /// Answers how far right of these places the row is drawn at first: a motion that still runs goes on from where it is. Nil: no
+    /// pictures. Until the next `begin` or `cancel` on this display only `travel` moves them.
+    func hold(_ plan: MotionPlan, in scene: MotionScene, deadline: ContinuousClock.Instant) async -> CGFloat?
+
+    /// The fingers have the row this far right of where it was drawn when `hold` answered. `time` is when they were there, in
+    /// seconds since the start of the Mac.
+    func travel(_ points: CGFloat, on display: CGDirectDisplayID, at time: TimeInterval)
+
+    /// The fingers have let go, with this speed in points per second, positive to the right. The next `begin` goes on from there.
+    /// It is never refused for being late: without the pictures the row would jump.
+    func letGo(_ display: CGDirectDisplayID, velocity: CGFloat)
+
+    /// Three fingers have come down: pictures of these windows that are older than the last input are taken again, at most three.
+    func freshen(_ windows: [MotionWindow])
+
     /// Ends the motion on one display, or on all of them (nil). `fading` takes 60 ms instead of one frame.
     /// For what only the engine knows: a pause, the start of a drag. The host itself watches displays, lock, sleep and quit.
     func cancel(_ reason: String, on display: CGDirectDisplayID?, fading: Bool)
@@ -190,6 +207,7 @@ public enum MotionReason {
     public static let late = "late"
     public static let landed = "landed without a window"
     public static let watchdog = "watchdog"
+    public static let held = "the fingers have it already"
 }
 
 public struct MotionHealth: Equatable, Sendable {

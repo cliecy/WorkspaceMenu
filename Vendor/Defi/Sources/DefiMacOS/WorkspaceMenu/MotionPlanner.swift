@@ -13,6 +13,8 @@ struct MotionPlanner {
         var gone: Set<CGWindowID> = []
         var focused: CGWindowID?
         var isLayout = false
+        /// The fingers have it, so it is anywhere, and any plan is a new one.
+        var isHeld = false
     }
 
     struct Slide {
@@ -95,7 +97,7 @@ struct MotionPlanner {
             if windows.isEmpty, run.places.isEmpty, !running.ends.isEmpty, running.ends.values.allSatisfy({ !shows($0) }) {
                 return .running
             }
-            if goesTo(run, already: running) { return .running }
+            if !running.isHeld, goesTo(run, already: running) { return .running }
         }
         // A workspace of which nothing can be shown would slide in as grey cards. What the running motion already
         // draws counts as shown, so that turning back in a burst does not cut it.
@@ -114,21 +116,50 @@ struct MotionPlanner {
         // Bending back to where the real windows still are moves pictures, though no window.
         guard !windows.isEmpty, moves || running != nil else { return .plain(MotionReason.nothingMoves) }
 
-        // Defi leaves out the windows of its own process, and they would vanish under the cover.
         let planned = Set(plan.windows.map(\.id))
-        for row in scene.onScreen
-        where row.pid == ownPid && row.layer == 0 && !planned.contains(row.id)
-            && !scene.hideAtOnce.contains(row.id) && !scene.managed.contains(row.id) && shows(row.frame) {
-            windows.append(RibbonProxyWindow(
-                id: row.id.motion, appID: ownBundleId, processID: ownPid, from: row.frame.motion, to: row.frame.motion, floats: true
-            ))
-        }
-
+        windows += ownWindows(scene, besides: planned)
         let managed = scene.managed.union(scene.hideAtOnce).union(planned)
         return .slide(Slide(
             windows: windows, nativeTargets: nativeTargets, requested: requested,
             managed: Set(managed.map(\.motion)), focused: plan.focused?.motion, isLayout: run.isLayout, run: run, order: scene.order
         ))
+    }
+
+    /// What the display shows, for the fingers: every picture at its place, and which of them are the row. Nil: a window in view has
+    /// no picture, and would be a grey card for as long as the fingers are there.
+    func hold(_ plan: MotionPlan, in scene: MotionScene, running: Run?) -> (slide: Slide, row: Set<CGWindowID>)? {
+        let layers = Dictionary(scene.onScreen.map { ($0.id, $0.layer) }, uniquingKeysWith: { first, _ in first })
+        var run = Run(focused: plan.focused, isHeld: true), row: Set<CGWindowID> = [], windows: [RibbonProxyWindow] = []
+        for window in plan.windows where !scene.hideAtOnce.contains(window.id) && layers[window.id, default: 0] < Self.overlayLevel {
+            // Under a cover the real windows are anywhere between two places. Where the pictures go counts.
+            let end = window.role == .still ? nil : running?.ends[window.id]
+            let place = end.flatMap { shows($0) || !shows(window.asked) ? $0 : nil } ?? window.now
+            if !hasPicture(window.id), shows(place) {
+                if window.role == .still { continue }
+                return nil
+            }
+            run.ends[window.id] = place
+            run.places[window.id] = window.asked
+            if window.role != .still { row.insert(window.id) }
+            windows.append(RibbonProxyWindow(id: window.id.motion, appID: window.bundleId.isEmpty ? "?" : window.bundleId, processID: window.pid,
+                from: place.motion, to: place.motion, floats: window.role == .still))
+        }
+        guard !row.isEmpty else { return nil }
+        let planned = Set(plan.windows.map(\.id))
+        windows += ownWindows(scene, besides: planned)
+        let managed = scene.managed.union(scene.hideAtOnce).union(planned)
+        return (Slide(windows: windows, nativeTargets: [:], requested: [:], managed: Set(managed.map(\.motion)), focused: plan.focused?.motion,
+            isLayout: false, run: run, order: scene.order), row)
+    }
+
+    /// Defi leaves out the windows of its own process, and they would vanish under the cover.
+    private func ownWindows(_ scene: MotionScene, besides planned: Set<CGWindowID>) -> [RibbonProxyWindow] {
+        scene.onScreen.filter {
+            $0.pid == ownPid && $0.layer == 0 && !planned.contains($0.id)
+                && !scene.hideAtOnce.contains($0.id) && !scene.managed.contains($0.id) && shows($0.frame)
+        }.map {
+            RibbonProxyWindow(id: $0.id.motion, appID: ownBundleId, processID: ownPid, from: $0.frame.motion, to: $0.frame.motion, floats: true)
+        }
     }
 
     /// The window list for Defi. It draws a closing window only while the list still has it, so a managed

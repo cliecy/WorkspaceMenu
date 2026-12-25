@@ -24,6 +24,14 @@ final class FakeStage: MotionStage {
         var cancelled: [String] = []
         var order: [CGWindowID] = []
         var shift: CGFloat? = 0
+        /// Displays whose row is in the hand, and what was asked of it.
+        var held: [CGDirectDisplayID: UInt64] = [:]
+        var rows: [Set<CGWindowID>] = []
+        var travels: [CGFloat] = []
+        var throwing: [CGFloat] = []
+        var captured: [CGWindowID] = []
+        var takenAt: [CGWindowID: TimeInterval] = [:]
+        var sinceInput: TimeInterval = 100
         var obstacle: String?
         var obstacleReads = 0
         var running: [Bool] = []
@@ -50,6 +58,7 @@ final class FakeStage: MotionStage {
     @NavigationActor func begin(_ slide: MotionPlanner.Slide, rows: [MotionScene.Row], floating: Set<CGWindowID>,
         closed: Set<CGWindowID>, on display: CGDirectDisplayID) -> String? {
         let run = slide.run
+        #expect(state.value.held[display] == nil, "The fingers still have it: nothing would ever land")
         state.change {
             $0.begun.append((display, run))
             $0.listed[display] = rows.map(\.id)
@@ -61,8 +70,35 @@ final class FakeStage: MotionStage {
         }
         return state.value.refuses[display]
     }
+    @NavigationActor func hold(_ slide: MotionPlanner.Slide, row: Set<CGWindowID>, rows: [MotionScene.Row], floating: Set<CGWindowID>,
+        number: UInt64, on display: CGDirectDisplayID) -> Result<CGFloat, MotionPlain> {
+        #expect(state.value.held[display] == nil)
+        if let reason = state.value.refuses[display] {
+            state.change { _ = $0.covering.remove(display) }
+            return .failure(MotionPlain(reason: reason))
+        }
+        let run = slide.run
+        state.change {
+            $0.begun.append((display, run))
+            $0.rows.append(row)
+            $0.held[display] = number
+            $0.covering.insert(display)
+            $0.moving = true
+        }
+        return .success(state.value.shift ?? 0)
+    }
+    @NavigationActor func letGo(_ display: CGDirectDisplayID, velocity: CGFloat) {
+        state.change { $0.held[display] = nil; $0.throwing.append(velocity) }
+    }
+    func travel(_ points: CGFloat, number: UInt64, at time: TimeInterval) {
+        state.change { if $0.held.values.contains(number) { $0.travels.append(points) } }
+    }
+    @MainActor func capture(_ windows: [MotionWindow]) { let ids = windows.map(\.id); state.change { $0.captured += ids } }
+    func pictureTakenAt(_ id: CGWindowID) -> TimeInterval? { state.value.takenAt[id] }
+    var secondsSinceInput: TimeInterval { state.value.sinceInput }
     @NavigationActor func restack(_ order: [CGWindowID]) { state.change { $0.order = order } }
     @NavigationActor func cancel(_ reason: String, on display: CGDirectDisplayID, fading: Bool) {
+        #expect(state.value.held[display] == nil, "The fingers still have it")
         state.change {
             $0.covering.remove(display)
             $0.moving = false
@@ -171,6 +207,160 @@ private func fakePlanner(_ area: CGRect) -> MotionPlanner { planner(area) }
         stage.state.change { $0.refuses[1] = "background" }
         #expect(await begin(switching([leaving(1)])) == [1: .plain("background")])
         #expect(host.health().plain == ["background": 1])
+    }
+
+    // MARK: In the hand
+
+    /// Two columns in view and one out of it.
+    private let row = MotionPlan(display: 1, kind: .strip(travel: .zero), windows: [
+        moving(1, leftHalf, leftHalf), moving(2, rightHalf, rightHalf), moving(3, rightHalf.offsetBy(dx: 800, dy: 0), rightHalf.offsetBy(dx: 800, dy: 0)),
+        moving(4, CGRect(x: 200, y: 200, width: 300, height: 300), CGRect(x: 200, y: 200, width: 300, height: 300), role: .still),
+    ], focused: 1)
+    private func hold(_ plan: MotionPlan? = nil) async -> CGFloat? {
+        await host.hold(plan ?? row, in: scene(), deadline: clock.now + .milliseconds(50))
+    }
+    /// One column further.
+    private var next: MotionPlan {
+        MotionPlan(display: 1, kind: .strip(travel: CGVector(dx: -800, dy: 0)), windows: [
+            moving(1, leftHalf, leftHalf.offsetBy(dx: -800, dy: 0), role: .leaves), moving(2, rightHalf, leftHalf),
+            moving(3, CGRect(origin: parked, size: rightHalf.size), rightHalf, role: .arrives),
+        ], focused: 2)
+    }
+
+    @Test func theRowFollowsAndGoesOnFromTheHand() async {
+        stage.state.change { $0.shift = 40 }
+        #expect(await hold() == 40)
+        #expect(stage.state.value.rows == [[1, 2, 3]])
+        host.travel(-120, on: 1, at: 5)
+        host.travel(-130, on: 2, at: 5)
+        #expect(stage.state.value.travels == [-120])
+        host.letGo(1, velocity: -900)
+        #expect(await begin(next) == [1: .covered])
+        #expect(stage.state.value.throwing == [-900])
+        host.travel(-140, on: 1, at: 6) // Too late
+        #expect(stage.state.value.travels == [-120])
+        #expect(stage.state.value.begun.last?.1.ends[3] == rightHalf)
+    }
+
+    /// Nothing changes, and yet it has to get back.
+    @Test func goingHomeIsAMotion() async {
+        _ = await hold()
+        let home = MotionPlan(display: 1, kind: .strip(travel: .zero), windows: Array(row.windows.prefix(2)), focused: 1)
+        #expect(await begin(home) == [1: .covered])
+        #expect(stage.state.value.begun.count == 2)
+        // The same once more is on its way already
+        #expect(await begin(home) == [1: .covered])
+        #expect(stage.state.value.begun.count == 2)
+    }
+
+    /// Without the pictures it would jump from the hand to where the windows still are.
+    @Test func whatIsUpIsNotRefusedWhenItIsLetGo() async {
+        _ = await hold()
+        host.system(.space)
+        #expect(await begin(next, within: .zero) == [1: .covered])
+        // From then on it is a motion like any other
+        #expect(await begin(next) == [1: .plain(MotionReason.wallpaper)])
+    }
+
+    @Test func aHoldIsRefusedLikeAMotion() async {
+        host.system(.space)
+        #expect(await hold() == nil)
+        #expect(stage.state.value.begun.isEmpty)
+        clock.advance(.seconds(1))
+        await settle()
+        stage.state.change { $0.refuses = [1: "background"] }
+        #expect(await hold() == nil)
+        stage.state.change { $0.refuses = [:] }
+        #expect(await host.hold(row, in: scene(), deadline: clock.now) == nil) // Too late
+        #expect(await hold() != nil)
+        #expect(await hold() == nil) // There is only one hand
+        host.setFullscreenDisplays([1])
+        await settle()
+        #expect(cancelled.last == "1 \(MotionReason.fullscreen)")
+        #expect(await hold() == nil)
+    }
+
+    @Test(arguments: [MotionHost.SystemEvent.lock, .sleep, .displays, .sessionLeft])
+    func anEndTakesItOutOfTheHand(_ event: MotionHost.SystemEvent) async {
+        _ = await hold()
+        stage.state.change { $0.displays.removeLast() }
+        host.system(event)
+        await settle()
+        #expect(!host.isCovered(1) && stage.state.value.held.isEmpty)
+        host.travel(5, on: 1, at: 1)
+        #expect(stage.state.value.travels.isEmpty)
+    }
+
+    @Test func aHangingMainThreadHidesNothing() async {
+        _ = await hold()
+        for _ in 1...20 {
+            clock.advance(.milliseconds(400))
+            host.beat()
+            host.lookAtOverlays()
+        }
+        #expect(host.isCovered(1)) // For as long as somebody holds it
+        clock.advance(.milliseconds(500))
+        host.lookAtOverlays()
+        #expect(!host.isCovered(1))
+        await settle()
+        #expect(stage.state.value.held.isEmpty)
+        #expect(host.health().watchdog == 1)
+        #expect(await hold() != nil)
+        // Let go it has the usual time
+        #expect(await begin(next) == [1: .covered])
+        clock.advance(.seconds(4))
+        host.lookAtOverlays()
+        #expect(host.isCovered(1))
+    }
+
+    @Test func aWindowInViewWithoutAPicture() {
+        #expect(planner(pictures: [2, 3, 4]).hold(row, in: scene(), running: nil) == nil)
+        #expect(planner(pictures: [1, 2]).hold(row, in: scene(), running: nil)?.row == [1, 2, 3]) // Out of view, with the icon of its app
+    }
+
+    /// After a swipe the real windows are still on their way, some here and some there.
+    @Test func theNextSwipeStartsFromWhereThePicturesGo() async throws {
+        _ = await hold()
+        _ = await begin(next)
+        var again = row
+        again.windows = [moving(1, leftHalf, leftHalf.offsetBy(dx: -800, dy: 0)), moving(2, rightHalf, leftHalf), moving(3, rightHalf, rightHalf)]
+        #expect(await hold(again) != nil)
+        let run = try #require(stage.state.value.begun.last?.1)
+        #expect(run.ends[1] == leftHalf.offsetBy(dx: -800, dy: 0) && run.ends[2] == leftHalf && run.ends[3] == rightHalf)
+    }
+
+    /// Any order of everything that can happen to a row in the hand. The stage complains when the fingers are not asked first.
+    @Test(arguments: 1...20 as ClosedRange<UInt64>) func nothingStaysInTheHand(_ seed: UInt64) async {
+        var state = seed &* 0x9E37_79B9_7F4A_7C15
+        func roll(_ sides: UInt64) -> UInt64 {
+            state ^= state << 13; state ^= state >> 7; state ^= state << 17
+            return state % sides
+        }
+        for _ in 1...40 {
+            switch roll(9) {
+            case 0, 1: _ = await hold()
+            case 2: host.travel(CGFloat(roll(400)), on: 1, at: 1)
+            case 3: host.letGo(1, velocity: CGFloat(roll(1000)))
+            case 4: _ = await begin(next)
+            case 5: _ = await begin(switching([leaving(1), arriving(5)]))
+            case 6: host.cancel("test", on: roll(2) == 0 ? nil : 1, fading: roll(2) == 0)
+            case 7: host.land(1)
+            default: clock.advance(.milliseconds(Int(roll(700)))); host.lookAtOverlays()
+            }
+        }
+        host.cancel("end", on: nil, fading: false)
+        await settle()
+        #expect(stage.state.value.held.isEmpty && !host.isCovered(1))
+    }
+
+    @Test func onlyOldPicturesAreTakenAgain() {
+        let now = CACurrentMediaTime()
+        stage.state.change { $0.sinceInput = 2; $0.takenAt = [1: now - 1, 2: now - 3, 3: now - 9, 4: now - 9, 5: now - 9] }
+        host.freshen([1, 2, 3, 4, 5].map { moving($0, leftHalf, leftHalf) })
+        #expect(stage.state.value.captured == [2, 3, 4])
+        stage.state.change { $0.moving = true; $0.captured = [] }
+        host.freshen([moving(2, leftHalf, leftHalf)])
+        #expect(stage.state.value.captured.isEmpty)
     }
 
     // MARK: Reasons for plain

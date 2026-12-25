@@ -7,6 +7,8 @@ import Synchronization
 final class MotionWatchdog: Sendable {
     /// Defi's own waits add up to about 4 s after the pictures stop.
     static let limit: Duration = .milliseconds(4500)
+    /// The main thread moves what the fingers hold. When it hangs for so long, the pictures stand still and hide everything.
+    static let hold: Duration = .milliseconds(500)
 
     enum Event: Equatable, Sendable {
         case lifted(CGDirectDisplayID)
@@ -18,6 +20,7 @@ final class MotionWatchdog: Sendable {
 
     private struct Watch {
         var since: ContinuousClock.Instant
+        var limit = MotionWatchdog.limit
         /// Defi is still putting the cover up, so a missing cover means nothing yet.
         var starting = true
         /// This display was covered, now or by the motion before.
@@ -84,6 +87,21 @@ final class MotionWatchdog: Sendable {
         }
     }
 
+    /// The fingers have what is up now. From here on somebody has to call `beat` all the time, until the next `starting`.
+    func holds(_ display: CGDirectDisplayID) {
+        state.withLock { state in
+            state.watches[display]?.since = now()
+            state.watches[display]?.limit = Self.hold
+        }
+    }
+
+    /// The main thread is alive.
+    func beat(_ display: CGDirectDisplayID) {
+        state.withLock { state in
+            if state.watches[display]?.limit == Self.hold { state.watches[display]!.since = now() }
+        }
+    }
+
     /// Defi refused. A cover of the motion before is being taken away and still gets its event.
     func refused(_ display: CGDirectDisplayID) {
         state.withLock { state in
@@ -101,7 +119,7 @@ final class MotionWatchdog: Sendable {
         let more = state.withLock { state in
             let now = now()
             for (display, watch) in state.watches {
-                if now >= watch.since + Self.limit {
+                if now >= watch.since + watch.limit {
                     // Under the lock, so that it cannot hide a cover whose start comes right after.
                     if isCovering(display) || watch.covered {
                         hide(display)
