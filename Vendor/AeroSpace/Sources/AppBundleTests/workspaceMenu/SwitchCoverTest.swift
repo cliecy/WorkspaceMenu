@@ -620,6 +620,7 @@ struct SwitchCoverTest {
         await mac.turns()
         #expect(mac.host.noted.isEmpty)
         unsafe mac.host.moves = false
+        for _ in 0 ..< 1000 where mac.host.noted.isEmpty { await mac.turns() } // Its turn comes when Swift likes
         await mac.turns()
         #expect(mac.host.noted.count == 1)
         #expect(mac.host.noted.first?.map(\.id) == [10, 20, 30, 40, 50, 60, 70, 80])

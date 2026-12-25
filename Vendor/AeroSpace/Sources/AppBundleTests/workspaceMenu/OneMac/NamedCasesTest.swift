@@ -776,7 +776,7 @@ import Testing
     @Test(arguments: [0, 40, 100, 200], [600, 3000]) func d1AHiddenAppStaysHidden(_ told: Int, _ pause: Int) {
         var world = world([usual, usual, usual], [w(0, 1), w(1, 1), w(2, 2)])
         world.habits.tellsHiddenAfter = told.ms
-        on(world, known: "26: the two tiles have changed places") { run in
+        on(world) { run in
             let slots = run.frames
             run.does("workspace 2; wait 600; workspace 1; wait \(pause); hide 0; wait 3000")
             #expect(run.mac.apps[0].isHidden)
@@ -899,7 +899,7 @@ import Testing
 
     /// 14, seed 480. Its app takes so long to say where the window is that another workspace is in view meanwhile.
     @Test func j14ADraggedWindowStaysOnItsWorkspace() {
-        on(world([takes(70.ms), usual], [w(0, 1, free), w(1, 2)]), known: "14: the window goes to the workspace that is in view when its app has answered") { run in
+        on(world([takes(70.ms), usual], [w(0, 1, free), w(1, 2)])) { run in
             run.does("drag -1 200 100; wait 30; tab 1; wait 3000")
             #expect(run.home(of: 1) == "1")
             run.expect(2, 2)
@@ -918,7 +918,7 @@ import Testing
     /// 18, seeds 472 and 86. A window goes off the screen while everything is still small. At the end the judge asks whether the
     /// engine still works although nothing happens.
     @Test(arguments: ["minimise -2", "changeTab -2"]) func j18QuietAfterMissionControl(_ step: String) {
-        on(world([usual, usual, usual], [w(0, 1), w(1, 1), w(2, 2)]), known: "18: the window that is gone is looked at for ever") { run in run.does("mission 600; \(step); wait 3000") }
+        on(world([usual, usual, usual], [w(0, 1), w(1, 1), w(2, 2)])) { run in run.does("mission 600; \(step); wait 3000") }
     }
 
     /// 21, seed 35.
@@ -962,8 +962,7 @@ import Testing
     @Test(arguments: [
         Found(382, "move-node-to-workspace 1; move-node-to-workspace 2; workspace 4; workspace 2; tab 3; hide 1; wait 1500; workspace 3; wait 40; workspace 2; wait 40; workspace 2; wait 40; workspace 4; drag 7 60 0; wait 60; dock 2"),
         Found(219, "move-node-to-workspace 1; wait 250; workspace 4; workspace 1; wait 600; focus right; focus right; focus left; wait 120; wait 40; mission 200; move-node-to-workspace --focus-follows-window 2"),
-        Found(361, "changeTab 9; changeTab 0; move-node-to-workspace 4; workspace 2; workspace 4; minimise 8; workspace 3; workspace 4; restore 4; wait 1500; workspace 1; wait 60; workspace 4; changeTab 11",
-              known: "31: a tab that was sent into the corner in the background and is picked again counts as another window, and the one before it keeps its tile"),
+        Found(361, "changeTab 9; changeTab 0; move-node-to-workspace 4; workspace 2; workspace 4; minimise 8; workspace 3; workspace 4; restore 4; wait 1500; workspace 1; wait 60; workspace 4; changeTab 11"),
     ]) func foundByChance(_ found: Found) {
         var sequence = MacSequence(seed: found.seed)
         sequence.steps = found.steps.split(separator: ";").map { MacStep($0.trimmingCharacters(in: .whitespaces)) }
