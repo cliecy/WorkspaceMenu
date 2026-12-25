@@ -2388,6 +2388,69 @@ import Testing
         }
     }
 
+    /// What is in front has opened just now, or stays on top of the others, so only its app can say whether it has the keys. The app is slow, and before
+    /// it answers they are in another of its windows. What it names then is not what they pressed for. Seeds 20193, 120077, 120195, 120245 and 120267.
+    @Test(arguments: [1, 15, 40, 70, 120], ["click -2", "cycle"]) func e64TheAnswerComesTooLate(_ cost: Int, _ goes: String) {
+        for before in ["top", "changeTab front", "dialog", "open 0"] {
+            for pause in [30, 100, 200, 400, 800] {
+                on(world([takes(cost.ms), usual], [w(0, 1), w(0, 1), w(1, 1), w(1, 2)])) { run in
+                    run.does("click -1; wait \(1500 + cost * 25)")
+                    if before == "top" { run.window(1).level = 3 } else { run.does("\(before); wait 300") }
+                    let front = run.mac.keyWindow?.id
+                    run.does("close; wait \(pause); \(goes); wait \(3000 + cost * 20)")
+                    #expect(run.gone.allSatisfy { $0 == front }, "\(before), \(pause) ms: window \(front ?? 0) had the keys, and closed: \(run.gone)")
+                }
+            }
+        }
+    }
+
+    /// Cmd-Tab away from a window that stays on top of the others, and `close`. macOS says a little later which app is in front, but the window of that one
+    /// is there. Seed 120044.
+    @Test(arguments: [1, 15, 40], [3, 8]) func e65AwayFromAWindowOnTop(_ cost: Int, _ level: Int) {
+        for later in [0, 20, 40] {
+            for pause in [1, 10, 20, 30, 45, 80, 150, 300] {
+                var other = usual
+                other.tellsAfter = later.ms ... later.ms
+                on(world([takes(cost.ms), other], [w(0, 1), w(1, 1), w(1, 2)])) { run in
+                    run.window(1).level = level
+                    run.does("click -1; wait \(1500 + cost * 25); tab 1")
+                    for _ in 0 ..< 200 where run.mac.keyWindow?.id != 2 { run.does("wait 1") }
+                    run.does("wait \(pause); close; wait \(3000 + cost * 20)")
+                    #expect(run.gone.allSatisfy { $0 == 2 }, "\(pause) ms after window 2 has come, and closed: \(run.gone)")
+                }
+            }
+        }
+    }
+
+    /// `workspace 2`, and the app there is slow to come. Meanwhile something else has come to the front, a new window or the next one of the app before.
+    /// `close` is for what they see. Seeds 20254 and 120014.
+    @Test(arguments: [1, 15, 40, 70, 120], ["cycle", "open 1"]) func e66SomethingElseHasComeFirst(_ cost: Int, _ comes: String) {
+        for before in [5, 60] {
+            for pause in [30, 60, 100, 200, 400] {
+                on(world([takes(cost.ms), usual], [w(1, 1), w(1, 1), w(0, 2)])) { run in
+                    run.does("click -1; wait 1500; workspace 2; wait \(before); \(comes); wait \(pause)")
+                    let front = run.mac.keyWindow?.id
+                    run.does("close; wait \(3000 + cost * 20)")
+                    #expect(run.gone.allSatisfy { $0 == front }, "\(before) and \(pause) ms: window \(front ?? 0) had the keys, and closed: \(run.gone)")
+                }
+            }
+        }
+    }
+
+    /// The app in front has another window, on a workspace that isn't in view, and that one stays on top of the others: a note, a player. In the list of
+    /// the windows it comes first, in its corner. `close` works as ever, for the window in front. Seeds 120002, 120071, 120075 and 120113.
+    @Test(arguments: [1, 15, 40, 120], [3, 8]) func e67AWindowOnTopThatIsHidden(_ cost: Int, _ level: Int) {
+        for beside in [0, 1] {
+            on(world([takes(cost.ms), usual], [w(0, 1), w(beside, 1), w(0, 2), w(1, 2)])) { run in
+                run.window(3).level = level
+                run.does("click -1; wait \(1500 + cost * 25); close; wait \(3000 + cost * 20)")
+                #expect(run.gone == [1], "closed: \(run.gone)")
+                run.does("workspace 2; wait 1500; click -3; wait \(1500 + cost * 25); close; wait \(3000 + cost * 20)")
+                #expect(run.gone == [1, 3], "the one on top, once it is in view: \(run.gone)")
+            }
+        }
+    }
+
     /// Cmd-Tab to an app that runs and has no window: the Finder often, or one whose last window has closed. Nothing moves and nobody has the keys. The
     /// next key works, `close` closes nothing that they aren't in, and a window that this app opens then comes here.
     @Test(arguments: [1, 40, 120]) func d33AnAppWithoutAWindow(_ cost: Int) {

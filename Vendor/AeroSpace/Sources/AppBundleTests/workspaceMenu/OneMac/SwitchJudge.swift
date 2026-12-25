@@ -507,6 +507,9 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         }
     }
 
+    /// The window that their last key for one has picked, and when they pressed it.
+    private var led: (window: UInt32, at: Micro)?
+
     /// The one that has the keys on the screen when they press, or the one that their keys before that lead to. It may well close none.
     private func judgeClosing(_ act: Act, _ raw: String) {
         if raw.contains("--quit-if-last-window") {
@@ -520,6 +523,8 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         if act.closed.isEmpty, act.isCalm, let seen = act.seen, mac.windows[seen]?.place != .closed { find(.closesNone, at: act.at, "window \(seen) stays") }
         var meant = Set([act.seen, act.chosen].compactMap { $0 }.flatMap { [$0, tab(of: $0)] })
         if case .window(let window) = keys { meant.insert(window) }
+        // Right after a key that picks a window they mean that one, unless another one has opened since
+        if let led, act.at - led.at < 1000.ms, !openedAt.values.contains(where: { $0 > led.at && $0 <= act.at }) { meant.formUnion([led.window, tab(of: led.window)]) }
         // This one has opened by itself a moment ago. Nobody reacts that fast, so they pressed for the one before it
         if let seen = act.seen, let opened = openedAt[seen], act.at - opened < 150.ms, let before = fronts.last(where: { $0.since < opened && $0.window != seen })?.window { meant.insert(before) }
         // Several presses, one after the other: for the next tab, if there is one. Else the program says which window is next
@@ -534,7 +539,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
 
     @MainActor private func ran(_ raw: String, _ act: Act) {
         guard let result = act.result else { return }
-        if Self.isClose(raw) { judgeClosing(act, raw) }
+        if Self.isClose(raw) { judgeClosing(act, raw) } else if raw.hasPrefix("focus") || raw.hasPrefix("workspace") { led = result.window.map { ($0, act.at) } }
         touchesShapes(raw, act)
         if let look = act.look, let arrived = act.arrived {
             times.counts[.directions, default: 0] += 1
