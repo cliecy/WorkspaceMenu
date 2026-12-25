@@ -609,7 +609,9 @@ final class MacRun {
                 mac.take(window, to: .dock)
             case .restore(let number):
                 guard let window = window(number, mac.windows.values.filter { $0.place == .dock && !$0.app.isHidden }.sorted { $0.id < $1.id }) else { break }
-                judge.opens(window.id, isRace: judge.isBringing)
+                // It was there for a moment only. If the program hasn't heard of it, the window has never left its workspace
+                let isHeard = Window.get(byId: OpaqueWindowId(UInt64(window.id)))?.parent is MacosMinimizedWindowsContainer
+                judge.opens(window.id, isRace: judge.isBringing || !isHeard)
                 // With a click in the Dock
                 mac.moveHand(isDown: true)
                 mac.tell("person") { $0.buttonDown(on: nil, isMenu: false) }
