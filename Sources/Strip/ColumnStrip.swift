@@ -46,8 +46,6 @@ public struct ColumnStrip: Equatable, Sendable {
     var ownWidthAlone = false
     /// Whether the display is higher than wide, which decides the width of columns that have none of their own.
     var portrait = false
-    /// Windows that have been matched with an awaited one but were in no pass yet, with the id they are awaited under.
-    var arrivals: [UInt64: UInt64] = [:]
 
     static let emptyWorkspace = Workspace(id: WorkspaceID(rawValue: ""))
     /// No column size depends on a gap here: gaps only matter for frames.
@@ -69,7 +67,7 @@ public struct ColumnStrip: Equatable, Sendable {
         let oldColumns = old?.arrangement ?? []
         var oldIndex: [UInt64: Int] = [:]
         for (index, column) in oldColumns.enumerated() {
-            for case .window(let window) in column.slots.map(\.key) { oldIndex[window] = index }
+            for window in column.slots.map(\.key) { oldIndex[window] = index }
         }
 
         var seen: Set<UInt64> = []
@@ -95,7 +93,6 @@ public struct ColumnStrip: Equatable, Sendable {
         workspace.scrollFocus = old?.workspace.scrollFocus
         limits = old?.limits
         places = oldColumns
-        arrivals = old?.arrivals ?? [:]
         ownWidthAlone = stacks.count == 1 && stacks[0].old.map { oldColumns[$0].ownWidthAlone } == true
         if !select(focused) { select(old?.focusedWindow) }
         if let old, separated.columns.count < old.separated.columns.count { releaseView() }
@@ -137,13 +134,10 @@ public struct ColumnStrip: Equatable, Sendable {
     public func contains(_ window: UInt64) -> Bool { location(of: window) != nil }
 
     /// `order` with the windows that are away at their places.
-    public var orderWithAway: [UInt64] { arrangement.keys.compactMap { if case .window(let id) = $0 { id } else { nil } } }
+    public var orderWithAway: [UInt64] { arrangement.keys }
 
     /// The windows that are away and have a place to come back to, from left to right.
-    public var away: [UInt64] { (places ?? []).keys.compactMap { if case .window(let id) = $0, !contains(id) { id } else { nil } } }
-
-    /// The windows of a saved strip that have not come back yet, by the ids they were saved under.
-    public var awaited: [UInt64] { (places ?? []).keys.compactMap { if case .awaited(let id) = $0 { id } else { nil } } }
+    public var away: [UInt64] { (places ?? []).keys.filter { !contains($0) } }
 
     // MARK: Windows coming and going
 
@@ -153,31 +147,25 @@ public struct ColumnStrip: Equatable, Sendable {
     /// that was if it left, in the given order. The view moves once, after all of it.
     ///
     /// `away` are windows that belong to the workspace but take no room in the strip now: floating, in native
-    /// fullscreen, a tab in the background. Their places are kept, and they get them back when they are in
+    /// fullscreen, a tab in the background, not back yet after a restart. Their places are kept, and they get them back when they are in
     /// `windows` again. It may name windows that never had a place.
     @discardableResult
     public mutating func sync(windows: [UInt64], away: Set<UInt64> = [], focused: UInt64?, portrait: Bool) -> Bool {
         change { strip in
             strip.turn(portrait)
             let live = Set(windows)
-            for (window, saved) in strip.arrivals.sorted(by: { $0.key < $1.key }) where live.contains(window) || away.contains(window) {
-                strip.takePlace(of: saved, by: window)
-            }
             // The focus may have moved since the last pass, before a new window opened. A focus that is only there
             // because the focused window closed does not count: the new one probably replaces that.
             if let old = strip.focusedWindow, live.contains(old), let focused, live.contains(focused) { strip.select(focused) }
             let before = strip.arrangement, lastFocus = strip.focusedWindow
 
-            let places = before.filter {
-                switch $0 {
-                    case .window(let window): live.contains(window) || away.contains(window)
-                    case .awaited: true
-                }
-            }
+            let places = before.filter { live.contains($0) || away.contains($0) }
+            let count = strip.separated.columns.count
             for window in strip.order where !live.contains(window) { strip.drop(window) }
+            let hasLost = strip.separated.columns.count < count // Also if as many new ones come
             strip.places = places
             var known = Set(strip.order)
-            for case .window(let window) in places.keys where live.contains(window) && known.insert(window).inserted {
+            for window in places.keys where live.contains(window) && known.insert(window).inserted {
                 strip.putBack(window)
             }
             var index = strip.indexForNew(after: lastFocus, in: before)
@@ -187,6 +175,7 @@ public struct ColumnStrip: Equatable, Sendable {
                 index += 1
             }
             strip.select(focused)
+            if hasLost { strip.releaseView() }
         }
     }
 
@@ -197,7 +186,7 @@ public struct ColumnStrip: Equatable, Sendable {
         guard !contains(window) else { return false }
         return change { strip in
             strip.turn(portrait)
-            strip.places = strip.places?.filter { $0 != .window(window) }
+            strip.places = strip.places?.filter { $0 != window }
             let width = Self.validWidth(width).map { ColumnWidth.fraction($0) }
             insertNewWindow(WindowID(rawValue: window), width: width ?? .ofNewColumn, into: &strip.workspace,
                             settings: Self.rules, focusInsertedWindow: focus)
@@ -210,24 +199,18 @@ public struct ColumnStrip: Equatable, Sendable {
     public mutating func remove(_ window: UInt64, focusing next: UInt64? = nil) -> Bool {
         change { strip in
             strip.drop(window)
-            strip.places = strip.places?.filter { $0 != .window(window) }
+            strip.places = strip.places?.filter { $0 != window }
             strip.select(next)
         }
     }
 
     /// Gives windows other ids, as when a strip is saved or read in a later run.
     /// Windows without a new id leave, and so does the second of two that would get the same.
-    ///
-    /// With `awaitingOthers`, for a strip just read, the places of windows without a new id are kept until
-    /// `arrived` names their window, the user edits the strip, or `stopAwaiting`. Awaited windows keep their ids.
-    public mutating func renumber(awaitingOthers: Bool = false, _ newId: (UInt64) -> UInt64?) {
+    public mutating func renumber(_ newId: (UInt64) -> UInt64?) {
         var ids: [UInt64: UInt64] = [:]
         var taken: Set<UInt64> = []
         for window in order + away { if let id = newId(window), taken.insert(id).inserted { ids[window] = id } }
-        let places = arrangement.mapKeys { key in
-            guard case .window(let window) = key else { return key }
-            return ids[window].map { .window($0) } ?? (awaitingOthers ? .awaited(window) : nil)
-        }
+        let places = arrangement.mapKeys { ids[$0] }
         let count = separated.columns.count
         for window in order where ids[window] == nil { drop(window) }
         if separated.columns.count < count { releaseView() }
@@ -244,44 +227,23 @@ public struct ColumnStrip: Equatable, Sendable {
             limits = known
         }
         self.places = places
-        arrivals = Dictionary(arrivals.compactMap { window, saved in newId(window).map { ($0, saved) } }, uniquingKeysWith: { first, _ in first })
         settle()
     }
 
-    /// An awaited window is back, as this one. It takes its place at once if a pass already made it a column, and
-    /// otherwise with the first `sync` that has it, however many come before. False if nothing is awaited under that id.
-    @discardableResult
-    public mutating func arrived(_ saved: UInt64, as window: UInt64) -> Bool {
-        change { strip in
-            guard strip.places?.position(of: .awaited(saved)) != nil else { return }
-            if strip.contains(window) || strip.away.contains(window) {
-                strip.takePlace(of: saved, by: window)
-            } else {
-                strip.arrivals = strip.arrivals.filter { $0.value != saved }
-                strip.arrivals[window] = saved
-            }
-        }
-    }
-
-    /// Gives up the places of windows that did not come back, as when the time for it is over.
-    @discardableResult
-    public mutating func stopAwaiting() -> Bool {
-        change { $0.places = $0.places?.filter { !$0.isAwaited } }
-    }
-
-    /// A native tab takes over the place of another one of its window, also if that is away. If the old tab closed
+    /// A native tab takes over the place of another one of its window, also if that is away. After a restart a window that
+    /// is back takes the one it was saved in. If the old tab closed
     /// and the strip has already let it go, `before` is the strip from before that.
     @discardableResult
     public mutating func replace(_ old: UInt64, by new: UInt64, before: ColumnStrip? = nil) -> Bool {
         guard old != new else { return false }
         return change { strip in
-            if strip.arrangement.position(of: .window(old)) == nil {
-                guard let before = before?.arrangement, before.position(of: .window(old)) != nil else { return }
-                strip.places = strip.arrangement.adding([.window(old)], from: before)
+            if strip.arrangement.position(of: old) == nil {
+                guard let before = before?.arrangement, before.position(of: old) != nil else { return }
+                strip.places = strip.arrangement.adding([old], from: before)
             }
             let focused = strip.focusedWindow
             let oldIsHere = strip.contains(old), newIsHere = strip.contains(new)
-            strip.places = strip.arrangement.filter { $0 != .window(new) }.mapKeys { $0 == .window(old) ? .window(new) : $0 }
+            strip.places = strip.arrangement.filter { $0 != new }.mapKeys { $0 == old ? new : $0 }
             strip.drop(new)
             if oldIsHere {
                 strip.rename([old: new])
@@ -358,14 +320,14 @@ public struct ColumnStrip: Equatable, Sendable {
     @discardableResult
     public mutating func moveColumn(_ direction: StripDirection) -> Bool {
         guard direction.isHorizontal else { return false }
-        return changeShown(byUser: true) { try moveFocusedWindow(direction.defi, in: &$0.workspace, settings: Self.rules) }
+        return changeShown { try moveFocusedWindow(direction.defi, in: &$0.workspace, settings: Self.rules) }
     }
 
     /// Moves the focused window up or down in its stack.
     @discardableResult
     public mutating func moveInStack(_ direction: StripDirection) -> Bool {
         guard !direction.isHorizontal else { return false }
-        return changeShown(byUser: true) { try moveFocusedWindow(direction.defi, in: &$0.workspace, settings: Self.rules) }
+        return changeShown { try moveFocusedWindow(direction.defi, in: &$0.workspace, settings: Self.rules) }
     }
 
     /// Puts the focused window at the bottom of the neighbouring column, which keeps its width.
@@ -374,7 +336,7 @@ public struct ColumnStrip: Equatable, Sendable {
     public mutating func join(_ direction: StripDirection) -> Bool {
         guard direction.isHorizontal else { return false }
         let limits = limits
-        return changeShown(byUser: true) {
+        return changeShown {
             try joinFocusedWindow(direction.defi, in: &$0.workspace, settings: Self.rules) { windows in
                 guard let limits else { return .fits }
                 return stackFit(windows, windowsByID: limits.windows, viewport: limits.viewport, settings: limits.settings)
@@ -386,13 +348,13 @@ public struct ColumnStrip: Equatable, Sendable {
     @discardableResult
     public mutating func takeOut(_ direction: StripDirection) -> Bool {
         guard direction.isHorizontal, isStacked else { return false }
-        return changeShown(byUser: true) { try unjoinFocusedWindow(toward: direction.defi, in: &$0.workspace, settings: Self.rules) }
+        return changeShown { try unjoinFocusedWindow(toward: direction.defi, in: &$0.workspace, settings: Self.rules) }
     }
 
     /// Gives every window its own column, as wide as the stack it was in. The focused window stays where it is.
     @discardableResult
     public mutating func flatten() -> Bool {
-        change(byUser: true) { strip in
+        change { strip in
             strip.places = strip.places?.flatMap { column in
                 column.slots.map { slot in
                     PlaceColumn(slots: [.init(key: slot.key)], width: column.width, widthBefore: column.widthBefore, focused: slot.key,
@@ -413,13 +375,10 @@ public struct ColumnStrip: Equatable, Sendable {
     @discardableResult
     public mutating func swap(_ first: UInt64, _ second: UInt64) -> Bool {
         guard first != second, contains(first), contains(second) else { return false }
-        return change(byUser: true) { strip in
+        return change { strip in
             let focused = strip.focusedWindow
             let ids = [first: second, second: first]
-            strip.places = strip.places?.mapKeys { key in
-                guard case .window(let window) = key, let other = ids[window] else { return key }
-                return .window(other)
-            }
+            strip.places = strip.places?.mapKeys { ids[$0] ?? $0 }
             strip.rename(ids)
             strip.select(focused)
         }
@@ -435,7 +394,6 @@ public struct ColumnStrip: Equatable, Sendable {
         if window == focused { return command(&self) }
         var next = self
         next.select(window)
-        next.settle() // Or bringing its column into view alone would count as a change
         guard command(&next) else { return false }
         for column in workspace.columns where column.windows[column.focusedWindow].rawValue != window {
             next.select(column.windows[column.focusedWindow].rawValue)
@@ -491,7 +449,7 @@ public struct ColumnStrip: Equatable, Sendable {
     /// Every column as wide as a new one, and the windows of every stack equally high. Stacks stay together.
     @discardableResult
     public mutating func balance(portrait: Bool) -> Bool {
-        change(byUser: true) { strip in
+        change { strip in
             strip.turn(portrait)
             strip.places = strip.places?.map { column in
                 PlaceColumn(slots: column.slots.map { .init(key: $0.key) }, width: .ofNewColumn, focused: column.focused)
@@ -513,7 +471,7 @@ public struct ColumnStrip: Equatable, Sendable {
     public mutating func toggleFullWidth(portrait: Bool) -> Bool {
         turn(portrait)
         if separated.columns.count == 1 {
-            return change(byUser: true) { strip in
+            return change { strip in
                 if !strip.isFull(0) { strip.ownWidthAlone = false; return }
                 let before = strip, column = strip.workspace.columns[0]
                 strip.ownWidthAlone = true
@@ -550,14 +508,12 @@ extension ColumnStrip {
     }
 
     /// Runs one edit and shows the focused column. An edit Defi refuses, as at the end of the strip, changes nothing.
-    /// Once the user has edited the strip, no more windows of a saved one are expected in it.
-    private mutating func change(byUser: Bool = false, _ edit: (inout ColumnStrip) throws -> Void) -> Bool {
+    private mutating func change(_ edit: (inout ColumnStrip) throws -> Void) -> Bool {
         var next = self
         do { try edit(&next) } catch { return false }
         if next.separated.columns.count < separated.columns.count { next.releaseView() }
         next.settle()
         guard next != self else { return false }
-        if byUser { next.stopAwaiting() }
         self = next
         return true
     }
@@ -565,8 +521,8 @@ extension ColumnStrip {
     /// The same for an edit of the columns as they show. Stacks that only stand side by side because the screen is too
     /// low become stacks again, except for the windows whose column was edited or which are no longer neighbours. So
     /// nothing else changes its place on the screen.
-    private mutating func changeShown(byUser: Bool = false, _ edit: (inout ColumnStrip) throws -> Void) -> Bool {
-        change(byUser: byUser) { strip in
+    private mutating func changeShown(_ edit: (inout ColumnStrip) throws -> Void) -> Bool {
+        change { strip in
             let stacks = strip.workspace.columns
             strip.workspace = strip.separated
             let pieces = strip.workspace.columns
@@ -619,7 +575,7 @@ extension ColumnStrip {
     private mutating func changeWidth(of window: UInt64? = nil, from edge: StripDirection = .right,
                                       _ edit: (inout Column, _ minimum: Double) -> Void) -> Bool {
         let old = self
-        return changeShown(byUser: true) { strip in
+        return changeShown { strip in
             guard let index = window.map({ strip.location(of: $0)?.column }) ?? strip.focusedColumn else { return }
             let shown = strip.shownWidth(index)
             var column = strip.workspace.columns[index]
@@ -638,7 +594,7 @@ extension ColumnStrip {
 
     /// With an edge, only the neighbour there gives or takes the height, as far as both have it to give.
     private mutating func changeHeight(of window: UInt64, by share: Double, from edge: StripDirection? = nil) -> Bool {
-        changeShown(byUser: true) { strip in
+        changeShown { strip in
             guard let (index, row) = strip.location(of: window) else { return }
             var column = strip.workspace.columns[index]
             let neighbour = edge.map { $0 == .up ? row - 1 : row + 1 }
@@ -674,14 +630,14 @@ extension ColumnStrip {
 
     /// Puts a window that is not in the strip where `places` has it. The focused column stays where it shows.
     private mutating func putBack(_ window: UInt64) {
-        guard let places, let (index, row) = places.position(of: .window(window)) else { return }
-        func isHere(_ slot: PlaceColumn.Slot) -> Bool { if case .window(let id) = slot.key { contains(id) } else { false } }
+        guard let places, let (index, row) = places.position(of: window) else { return }
+        func isHere(_ slot: PlaceColumn.Slot) -> Bool { contains(slot.key) }
         let old = self, before = leftEdgeOfFocus, id = WindowID(rawValue: window)
         let column = places[index], focused = focusedWindow
-        if case .window(let mate)? = column.slots.first(where: isHere)?.key, let target = location(of: mate)?.column {
+        if let mate = column.slots.first(where: isHere)?.key, let target = location(of: mate)?.column {
             let row = column.slots[..<row].count(where: isHere)
             workspace.columns[target].windows.insert(id, at: row)
-            if column.focused == .window(window) {
+            if column.focused == window {
                 workspace.columns[target].focusedWindow = row
             } else if row <= workspace.columns[target].focusedWindow {
                 workspace.columns[target].focusedWindow += 1
@@ -730,23 +686,14 @@ extension ColumnStrip {
         if isEmpty { ownWidthAlone = false } // Its place remembers it
     }
 
-    /// Gives a window the place an awaited one had.
-    private mutating func takePlace(of saved: UInt64, by window: UInt64) {
-        let isHere = contains(window), focused = focusedWindow
-        drop(window)
-        places = places?.filter { $0 != .window(window) }.mapKeys { $0 == .awaited(saved) ? .window(window) : $0 }
-        if isHere { putBack(window) }
-        select(focused)
-    }
-
     /// Where a new column goes: right of the nearest one of which something is still here, seen from the place this
     /// window had in `old`.
     private func indexForNew(after window: UInt64?, in old: [PlaceColumn]) -> Int {
         func index(_ column: PlaceColumn) -> Int? {
-            for case .window(let window) in column.slots.map(\.key) { if let here = location(of: window) { return here.column } }
+            for window in column.slots.map(\.key) { if let here = location(of: window) { return here.column } }
             return nil
         }
-        guard let window, let place = old.position(of: .window(window))?.column else { return workspace.columns.count }
+        guard let window, let place = old.position(of: window)?.column else { return workspace.columns.count }
         for column in old[...place].reversed() { if let index = index(column) { return index + 1 } }
         for column in old[(place + 1)...] { if let index = index(column) { return index } }
         return workspace.columns.count
@@ -851,10 +798,6 @@ extension ColumnStrip {
         if workspace.columns.count != 1 { ownWidthAlone = false }
         if workspace.columns.isEmpty { workspace.scrollOffset = 0 }
         carryPlacesOver()
-        if !arrivals.isEmpty {
-            let awaited = Set(awaited)
-            arrivals = arrivals.filter { awaited.contains($0.value) }
-        }
         var shown = shownWorkspace
         // A single column is always in the middle, wherever the view was held before.
         if shown.columns.count < 2 { shown.scrollFocus = nil }
@@ -875,7 +818,7 @@ extension ColumnStrip {
     /// Brings `places` in line with the strip after a change.
     private mutating func carryPlacesOver() {
         guard let old = places else { return }
-        let here = Set(order.map(StripKey.window))
+        let here = Set(order)
         let others = Set(old.keys).subtracting(here)
         guard !others.isEmpty else { places = nil; return }
         places = workspace.columns.map { PlaceColumn($0, ownWidthAlone: ownWidthAlone) }.adding(others, from: old)
