@@ -22,6 +22,7 @@ enum Question: String, CaseIterable, Comparable {
     case unhidden = "an app that the person has hidden shows again by itself"
     case homes = "a window is on another workspace than the person put it"
     case closes = "another window is told to close than the one that the person had in front"
+    case closesNone = "`close` closes nothing, and nothing had changed for a while"
     case lost = "a window is on no workspace"
     case corner = "a window of a visible workspace is out of sight"
     case inView = "a window of a hidden workspace is in view"
@@ -149,8 +150,14 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         var result: (workspace: String, window: UInt32?, at: Micro)?
         /// The windows that it has sent to another workspace, as the tree says.
         var sent: [UInt32] = []
-        /// The window that had the keys on the screen when the key was pressed, and those that this command has told to close.
+        /// The window that had the keys on the screen when the key was pressed, and the one that their hands went to last.
         var seen: UInt32?
+        var chosen: UInt32?
+        /// Presses of `close` with nothing else in between have the same number.
+        var row = 0
+        /// Nothing had happened for so long that the program must know what is in front.
+        var isCalm = false
+        /// This command has told these to close.
         var closed: [UInt32] = []
         var isOver: Bool { if case .command = what { result != nil } else { true } }
     }
@@ -229,7 +236,8 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         overtakesPick()
         let need = raw.hasPrefix("workspace") ? 0 : (acts.last { !$0.isOver }?.need ?? 0) + (mac.front.map(need) ?? 0)
         let isBlind = mac.frontToTell != mac.toldFront || mac.clock.now - lastSurprise < 300.ms || lastPick > lastCommand && (isRight == false || !isPickInView)
-        acts.append(Act(what: .command(raw), at: mac.clock.now, isBlind: isBlind, need: need, seen: mac.keyWindow?.id))
+        if raw != "close" { chosen = nil }
+        acts.append(Act(what: .command(raw), at: mac.clock.now, isBlind: isBlind, need: need, seen: mac.keyWindow?.id, chosen: chosen, row: row, isCalm: !isBlind && mac.clock.now - lastStep > 1500.ms + 10 * need))
         if raw.hasPrefix("list-") { return }
         // Until macOS says that an app is hidden, the program takes its windows for there, and may ask for one
         for app in mac.apps where app.isHidden && !app.isKnownToBeHidden { hidden[app.pid] = nil }
@@ -252,8 +260,18 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     private var ranAt: Micro?
     /// Told to close by the command that runs.
     private var closing: [UInt32] = []
-    /// The tabs that show once those have gone.
-    private var nextTabs: (tabs: Set<UInt32>, since: Micro) = ([], .min / 2)
+    /// The window that they have clicked, opened or changed the tab of, until their next command.
+    private var chosen: UInt32?
+    private var row = 0
+    /// When something last happened on this Mac, apart from waiting.
+    var lastStep: Micro = 0
+    /// What has closed in each row.
+    private var closedInRow: [Int: [UInt32]] = [:]
+
+    /// The person does something. `closes`: with ⌘W, for example.
+    func acts(closes window: UInt32? = nil, isClose: Bool = false) {
+        if let window { closedInRow[row, default: []].append(window) } else if !isClose { row += 1 }
+    }
 
     /// The body of a command has run.
     @MainActor private func hasRun(_ raw: String) {
@@ -327,12 +345,16 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
 
     /// The one that has the keys on the screen when they press, or the one that their keys before that lead to. It may well close none.
     private func judgeClosing(_ act: Act) {
-        var meant = Set([act.seen, act.seen.map(tab)].compactMap { $0 })
+        // It may well do nothing, but not always
+        if act.closed.isEmpty, act.isCalm, let seen = act.seen, mac.windows[seen]?.place != .closed { find(.closesNone, at: act.at, "window \(seen) stays") }
+        var meant = Set([act.seen, act.chosen].compactMap { $0 }.flatMap { [$0, tab(of: $0)] })
         if case .window(let window) = keys { meant.insert(window) }
-        // Two presses for two tabs
-        if act.at < nextTabs.since + 1000.ms { meant.formUnion(nextTabs.tabs) }
-        nextTabs = (Set(act.closed.compactMap { mac.windows[$0].flatMap(mac.tabAfter)?.id }), act.at)
-        for window in act.closed where !meant.contains(window) {
+        // Several presses, one after the other: for the next tab, if there is one. Else the program says which window is next
+        let before = closedInRow[act.row, default: []].compactMap { mac.windows[$0] }, tabs = before.filter { $0.place == .closed }.compactMap { mac.tabAfter($0)?.id }
+        meant.formUnion(tabs)
+        closedInRow[act.row, default: []] += act.closed
+        let isNext = !before.isEmpty && tabs.isEmpty && before.allSatisfy { $0.place == .closed }
+        for window in act.closed where !meant.contains(window) && !(isNext && homes[window] == current && openedAt[window, default: 0] < act.at) {
             find(.closes, at: act.at, "window \(window), which \(whenInFront(window, act.at)), is told to close, and the person had \(act.seen.map { "window \($0)" } ?? "none") in front (keys: \(keys))")
         }
     }
@@ -347,6 +369,9 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
             (isRearranged, isAnyonesGuess, isOrderOpen) = (true, true, true)
             places = [:]
             forgetsHomes(of: act.sent)
+            for window in act.closed.compactMap({ mac.windows[$0] }) where !window.app.traits.asksBeforeClosing {
+                if let next = mac.tabAfter(window) { changesTab(window.id, next.id) }
+            }
             piece?.isPlain = false
             goes(to: result.workspace)
             previous = nil
@@ -404,7 +429,8 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
                 keys = .some
             case "focus": if keys != .desktop { keys = .some }
             case "close":
-                guard let window, let fake = mac.windows[window] else { break }
+                // If it closes nothing, the person sees that
+                guard let window = act.closed.last, let fake = mac.windows[window] else { break }
                 // It has a question first, and the person has to answer that. A key right after it was meant for the next window
                 if fake.app.traits.asksBeforeClosing {
                     lastSurprise = max(lastSurprise, act.at)
@@ -447,6 +473,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         if Workspace.all.contains(where: { $0.isVisible && $0.scrolls }) { piece?.arranges += 1 }
         if case .goes(let window?, _) = what, let app = mac.windows[window]?.app { piece!.heardAfter = max(piece!.heardAfter, app.traits.comesAfter.upperBound + app.traits.tellsAfter.upperBound) }
         lastPick = mac.clock.now
+        chosen = if case .goes(let window, _) = what { window } else { nil }
         picked = if case .goes(let window, _) = what { window } else { nil }
         acts.append(Act(what: what, at: mac.clock.now))
         goOn()
@@ -489,6 +516,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     /// A window opens, or comes back from the Dock. `isRace`: `isBringing` before that, because some are in front at once.
     @MainActor func opens(_ window: UInt32, isRace: Bool) {
         openedAt[window] = mac.clock.now
+        chosen = window
         wants(mac.windows[window]?.app)
         begins(isPlain: false)
         overtakesPick()
@@ -563,6 +591,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         begins(isPlain: false)
         (lastSurprise, lastUpheaval) = (mac.clock.now, mac.clock.now)
         (tabs[new], tabs[old]) = (nil, new)
+        chosen = new
         homes[new] = homes.removeValue(forKey: old)
         places[new] = places.removeValue(forKey: old)
         for name in order.keys where order[name]!.contains(old) { order[name] = order[name]!.filter { $0 != new }.map { $0 == old ? new : $0 } }

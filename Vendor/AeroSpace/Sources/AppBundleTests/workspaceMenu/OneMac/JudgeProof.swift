@@ -106,6 +106,7 @@ private struct Fault {
             } }
             // Window 6 has the keys, and `close` goes to the one beside it
             case .closes: Fault(steps: [.key("workspace 2"), .wait(1500), .key("close"), .wait(3000)]) { Sabotage(closes: { _, _ in 2 }) }
+            case .closesNone: Fault(steps: [.key("workspace 2"), .wait(3000), .key("close"), .wait(3000)]) { Sabotage(closes: { _, _ in 0 }) }
             case .lost: Fault {
                 var sabotage = ran { engine, _ in engine.window(3)?.bind(to: macosPopupWindowsContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST) }
                 sabotage.kind = { $0 == 3 ? .popup : .window }
