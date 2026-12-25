@@ -323,6 +323,15 @@ struct FocusRequestsTest {
         #expect(follows(report(Self.target(3, pid: 5), 3110)) == 3)
     }
 
+    @Test func aLateAppIsStillLateWithAnotherTab() {
+        let old = Self.target(2, pid: 5), new = Self.target(3, pid: 5)
+        arrive(one, 0)
+        _ = go(old, 100)
+        _ = go(one, 110)
+        requests.replaced(2, by: new)
+        #expect(sends(report(new, 200, here: true)) == [1])
+    }
+
     @Test func aLateAppIsStillLateAfterAPause() {
         arrive(one, 0)
         _ = go(two, 100)
@@ -564,4 +573,5 @@ private final class Rules {
     func pressed(isCommand: Bool) { rules.pressed(isCommand: isCommand) }
     func usedShortcut() { rules.usedShortcut() }
     func resumed() { rules.resumed() }
+    func replaced(_ old: OpaqueWindowId, by new: FocusRequests.Target) { rules.replaced(old, by: new) }
 }

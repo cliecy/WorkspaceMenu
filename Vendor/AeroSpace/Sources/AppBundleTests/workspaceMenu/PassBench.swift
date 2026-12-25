@@ -386,6 +386,7 @@ final class BenchWindow: Window, CustomStringConvertible, @unchecked Sendable {
     /// It says yes and stays where it is.
     @MainActor var refusesPositions = false
     @MainActor fileprivate(set) var isClosed = false
+    @MainActor fileprivate(set) var isMinimized = false
     /// Its app took the frame that quitting sent.
     @MainActor private(set) var isRestored = false
     /// Another tab of its group shows.
@@ -475,7 +476,7 @@ final class BenchWindow: Window, CustomStringConvertible, @unchecked Sendable {
     override func closeAxWindow() { MainActor.assumeIsolated { bench.close(self) } }
 
     @MainActor override func nativeFocus(raise: Bool) { bench.mac.askFocus(self, raise: raise) }
-    @MainActor override func hasEnded() async -> Bool { (try? await benchApp.ask(.cancellable) { self.isClosed }) ?? false }
+    @MainActor override func hasEnded() async -> Bool { (try? await benchApp.ask(.cancellable) { self.isClosed || self.isMinimized }) ?? false }
 }
 
 /// The single Accessibility calls of one frame write, as the engine's `FrameWriter` makes them. The size and the
@@ -1016,6 +1017,10 @@ final class PassBench {
         let session = start(why.hasPrefix("refresh") ? why : "refresh \(why)", .globalObserver("bench"), after: previous) { [self] in
             for window in toForget { forget(window) }
             for window in toRegister { register(window) }
+            for window in windows where window.isMinimized && window.isBound && window.parent !== macosMinimizedWindowsContainer { // As `normalizeLayoutReason`
+                window.layoutReason = .macos(prevParentKind: .tilingContainer)
+                window.bind(to: macosMinimizedWindowsContainer, adaptiveWeight: 1, index: INDEX_BIND_LAST)
+            }
             for window in Workspace.all.flatMap(\.allLeafWindowsRecursive) { window.lifeStatus = .alive }
             gcMonitors()
             return false
@@ -1138,6 +1143,14 @@ final class PassBench {
         toRegister.removeAll { $0 === window }
         toForget.append(window)
         if refreshesFollow { refresh("after closing") }
+    }
+
+    /// Cmd-M. macOS brings the next window to the front, whatever workspace it is on.
+    func minimize(_ window: BenchWindow) {
+        log.add(.closed(window.label), "minimized")
+        window.isMinimized = true
+        mac.remove(window, quits: true)
+        if refreshesFollow { refresh("after minimizing") }
     }
 
     /// Another tab of the window's tab group shows in its place: a new one, or one that was there before.

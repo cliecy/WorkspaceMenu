@@ -246,6 +246,20 @@ struct FocusBenchTest {
         try await bench.finish()
     }
 
+    /// Cmd-M: macOS goes to an app on another workspace. The next window here gets the keyboard, or the empty desktop does.
+    @Test func theNextWindowHasTheKeyboardAfterOneIsMinimized() async throws {
+        for isAlone in [true, false] {
+            let bench = try await bench(["7", "3"])
+            if !isAlone { bench.window("beside", on: "3") }
+            bench.minimize(bench.windows[1])
+            try await bench.settle()
+            #expect(globalFocus.workspace.name == "3" && bench.mac.front?.label == (isAlone ? nil : "beside") && bench.mac.isDesktop == isAlone, "\(bench.log.text)")
+            bench.close(bench.windows[1])
+            try await bench.settle()
+            try await bench.finish()
+        }
+    }
+
     /// Cmd-W, and the key for another workspace while the window is still closing.
     @Test func aWindowThatClosesAfterASwitchDoesNotPullBack() async throws {
         for delay in [0, 100, 600, 1200] {

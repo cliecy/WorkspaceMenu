@@ -430,6 +430,11 @@ struct FocusRequests {
         return true
     }
 
+    /// Another tab shows in the place of this one. An app that was asked for the old one comes with the new one.
+    mutating func replaced(_ old: OpaqueWindowId, by new: Target) {
+        onTheWay = onTheWay.map { $0.window == old ? new : $0 }
+    }
+
     /// The window with the keyboard closed, and its app picks the next one by itself.
     mutating func leaveToMacOS() {
         askedAt = nil

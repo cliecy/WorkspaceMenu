@@ -136,6 +136,9 @@ final class FocusOwner {
         }
     }
 
+    /// Another tab shows in its place.
+    func replaced(_ old: OpaqueWindowId, by new: Window) { requests.replaced(old, by: target(new)) }
+
     // MARK: The user
 
     /// Nil is anything that isn't a window of ours, such as the Dock.
