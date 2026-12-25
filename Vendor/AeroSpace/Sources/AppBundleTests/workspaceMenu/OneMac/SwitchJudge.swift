@@ -115,7 +115,12 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     private var homes: [UInt32: String] = [:]
     private var shown: [UInt32: String] = [:]
     private var display: [String: UInt32] = [:]
-    private var current = "" { didSet { if current != oldValue { tellWish() } } }
+    private var current = "" {
+        didSet {
+            if current != oldValue { tellWish() }
+            if isRearranged { hadFocus.insert(current) }
+        }
+    }
     /// Nil: nobody can say.
     private var previous: String?
     private var keys = Keys.open { didSet { if keys != oldValue { tellWish() } } }
@@ -760,8 +765,11 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     func displaysChange() {
         disturbs()
         lastUpheaval = mac.clock.now
-        if !isRearranged { steady = Set(mac.displays.map(\.id)) }
+        if !isRearranged { (steady, hadFocus) = (Set(mac.displays.map(\.id)), []) }
         isRearranged = true
+        // Also those that they are just going to
+        hadFocus.insert(current)
+        for act in acts { if case .command(let raw) = act.what, raw.hasPrefix("workspace "), let name = raw.split(separator: " ").last { hadFocus.insert(String(name)) } }
         places = [:]
     }
 
@@ -770,6 +778,8 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
 
     /// The displays that were there all the time while others came or went, or changed their places.
     private var steady: Set<UInt32> = []
+    /// The workspaces that the person has been on since then. One of them may have come to a display that is left, because its own went.
+    private var hadFocus: Set<String> = []
 
     /// Anything else that windows may answer to. What the program knew of them may not be true any more.
     func disturbs() {
@@ -1444,6 +1454,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     /// workspace, and nothing happens on another display that nobody has touched.
     @MainActor private func adopt() {
         let before = current, homes = homes, shown = shown, isOtherDisplayOpen = isOtherDisplayOpen, steady = isRearranged && !isJustResumed && !isAnyonesGuess && !isOtherDisplayOpen ? steady : []
+        let hadFocus = hadFocus
         let mayBeAnywhere = isJustResumed || isAnyonesGuess, why = isRearranged ? ", after the displays changed" : "", areDisplaysOpen = isRearranged || mayBeAnywhere
         let isResumed = isJustResumed
         learn()
@@ -1452,7 +1463,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         if current != before, !mayBeAnywhere { find(.shown, "workspace \(current) has the focus instead of \(before)\(why)") }
         // A display keeps its workspace, unless it has to take in the one with the focus, or its own has gone back to where it came from
         for display in steady.sorted() {
-            guard let was = shown[display], let now = self.shown[display], was != now, now != current, !self.shown.contains(where: { $0.value == was && !steady.contains($0.key) }) else { continue }
+            guard let was = shown[display], let now = self.shown[display], was != now, now != current, !hadFocus.contains(now), !self.shown.contains(where: { $0.value == was && !steady.contains($0.key) }) else { continue }
             find(.shown, "display \(display) shows \(now) instead of \(was)\(why)")
         }
     }
