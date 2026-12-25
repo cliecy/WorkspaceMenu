@@ -29,6 +29,8 @@ final class TrackpadGesturesController {
     private var swipe = TrackpadSwipe()
     /// The row that follows the fingers.
     private var row: (width: CGFloat, pointer: CGPoint)?
+    /// Something else took the row, such as a shortcut. The rest of the gesture does nothing.
+    private var isRowLost = false
     private var lastEvent: TimeInterval = 0
     private var watch: Timer?
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
@@ -76,6 +78,7 @@ final class TrackpadGesturesController {
     private func cancel() {
         guard let row else { return }
         letGo()
+        isRowLost = true
         _ = pan(.cancelled, 0, 0, row.pointer)
     }
 
@@ -94,6 +97,7 @@ final class TrackpadGesturesController {
         switch event {
         case .began(let fingers, let direction):
             cancel()
+            isRowLost = false
             guard !isRecording, let (gesture, action) = now(fingers, direction), gesture.isHorizontal,
                   action == .followRow || action == .scrollRow else { return }
             let pointer = Self.pointer
@@ -111,9 +115,12 @@ final class TrackpadGesturesController {
             watch = timer
         case .moved(let distance, let velocity):
             guard let row else { return }
-            _ = pan(.changed, distance * row.width, velocity * row.width, row.pointer)
+            if !pan(.changed, distance * row.width, velocity * row.width, row.pointer) {
+                letGo()
+                isRowLost = true
+            }
         case .counted(let fingers, let direction):
-            guard row == nil else { return }
+            guard row == nil, !isRowLost else { return }
             done(fingers, direction)
         case .ended(let distance, let velocity):
             guard let row else { return }
