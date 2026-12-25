@@ -46,6 +46,27 @@ import Testing
         #expect(bad.findings.contains { $0.question == .keysWrong }, "\(bad.findings)\n\(bad.log)")
     }
 
+    /// A window as wide as its display, and another display beside it. As soon as the fingers have the row it goes to its corner.
+    @Test func findsARowThatLeavesItsDisplayEmpty() {
+        var world = MacWorld.perfect(displays: [.wide, .right], windows: [.init(app: 0, workspace: 1), .init(app: 1, workspace: 3)])
+        world.layouts = [1: .scrolling]
+        world.habits.hasSeparateSpaces = true
+        for isBroken in [false, true] {
+            var isGone = false
+            let run = MacRun(world, Fault.app { $0.moves = { _, id, point, go in id == 1 && isGone ? .answer(()) : go(point) } }, isTraced: true)
+            run.does("resize width +2000; wait 1500; point 0; panHold -300 400")
+            if isBroken, let window = run.mac.windows[1] {
+                run.mac.put(window, at: CGRect(origin: CGPoint(x: 1919, y: 1079), size: window.own.size))
+                isGone = true
+            }
+            run.does("wait 900")
+            isGone = false
+            run.does("lift; wait 3000")
+            let outcome = run.end()
+            #expect(outcome.findings.contains { $0.question == .fingers } == isBroken && (isBroken || outcome.findings.isEmpty), "\(outcome.findings)\n\(outcome.log)")
+        }
+    }
+
     /// Some apps always put a window a bit lower than they were asked to. That can't be helped, but it must not add up.
     @Test(arguments: [false, true]) func findsAWindowThatCreeps(_ addsUp: Bool) {
         var world = MacWorld.perfect(displays: [.wide], windows: [.init(app: 0, workspace: 1, isFree: true, frame: CGRect(x: 400, y: 300, width: 640, height: 480)), .init(app: 1, workspace: 2)])

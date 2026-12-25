@@ -1138,6 +1138,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     /// The row gets the focus, also on another display, unless hardly anything has happened.
     @MainActor func lifts(x: CGFloat, speed: CGFloat) {
         guard let row = fingers.row, !row.isLost else { return }
+        if let empty = row.empty, !row.isMixed { find(.fingers, at: empty.at, "display \(row.display) is all but empty for \(empty.time / 1000) ms while they have its row", isExcused: piece?.isHard ?? false) }
         judgeFollowing(row)
         fingers.ends(x: x, speed: speed)
         if abs(x - row.start) < 3, abs(speed) < 250 { return }

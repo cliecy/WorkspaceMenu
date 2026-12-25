@@ -698,9 +698,11 @@ final class EngineApp: AbstractApp, @unchecked Sendable {
         try await fake.thread.ask(cm) { [self] _ in ask(id).valueOrNil.map { Rect($0.frame) } }
     }
 
-    @MainActor fileprivate func state(of id: UInt32, _ cm: CancellationMode) async throws -> MacosWindowNativeState {
+    /// `MacApp.getMacosWindowNativeState`. Nil: it hasn't said enough.
+    @MainActor fileprivate func state(of id: UInt32, _ cm: CancellationMode) async throws -> MacosWindowNativeState? {
         try await fake.thread.ask(cm) { [self] _ in
             switch ask(id).valueOrNil?.place {
+                case nil: nil
                 case .fullscreen: .nativeFullscreen
                 case .dock: .nativeMinimized
                 default: .normal
@@ -772,7 +774,7 @@ final class EngineWindow: Window, @unchecked Sendable {
 
     @MainActor override func getAxSize(_ cm: CancellationMode) async throws -> CGSize? { try await getAxRect(cm)?.size }
     override func getTitle(_ cm: CancellationMode) async throws -> String { "" }
-    @MainActor override func getMacosWindowNativeState(_ cm: CancellationMode) async throws -> MacosWindowNativeState { try await engineApp.state(of: number, cm) }
+    @MainActor override func getMacosWindowNativeState(_ cm: CancellationMode) async throws -> MacosWindowNativeState? { try await engineApp.state(of: number, cm) }
     @MainActor override func getWindowType(_ cm: CancellationMode) async throws -> ResOrTimeout<AxUiElementWindowType>? { try await engineApp.kind(of: number, cm) }
 
     @MainActor override func hasEnded() async -> Bool {

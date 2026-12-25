@@ -278,7 +278,7 @@ final class NativeTabs {
         }
 
         let areas = Set(globalUnsortedMonitorInfos.map(\.rect.cgRect))
-        if areas != displays.areas { displays = (areas, now) }
+        if areas != displays.areas { displays = (areas, displays.areas.isEmpty && displays.since == 0 ? -.infinity : now) }
         let back = shown.intersection(left.keys) // They were away themselves, so they took nobody's place
         for id in back { left[id] = nil }
         if observing {

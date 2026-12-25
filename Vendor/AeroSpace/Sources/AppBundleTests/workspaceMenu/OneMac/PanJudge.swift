@@ -52,6 +52,9 @@ final class PanJudge: @unchecked Sendable {
         var isMixed = false
         /// The farthest that a window was from where the fingers had it.
         var worst: (by: CGFloat, window: UInt32, at: Micro)?
+        /// Since when the display is all but empty, and for how long that was at most.
+        var emptySince: Micro?
+        var empty: (time: Micro, at: Micro)?
 
         /// How far it can go to the left (below zero) and to the right until its last or first column is in line with the side of the display.
         /// Turned round if all of it is in view. Without zero in it, the fingers have caught the row on its way back from beyond its end.
@@ -112,6 +115,7 @@ final class PanJudge: @unchecked Sendable {
     func looks(_ need: (UInt32) -> Micro, isAway: (CGRect, UInt32) -> Bool) {
         guard let row, row.end == nil, !row.isLost, !row.isMixed else { return }
         let now = mac.clock.now
+        looksForEmptiness(row, need, isAway)
         for window in mac.order where window.isOnScreen && window.place == .desktop {
             guard let start = row.frames[window.id] else { continue }
             // An assistive program that switches its flag on again and again makes it slide for a quarter of a second
@@ -125,6 +129,7 @@ final class PanJudge: @unchecked Sendable {
             if isOut, isEarly, let first = row.seen[window.id], isAway(first, window.id) { continue }
             // Where the fingers were in that time, and just before it
             let before = row.way.last { $0.at <= from }?.x ?? 0, places = ([before] + row.way.filter { $0.at > from }.map(\.x)).map(row.shift)
+            if places.contains(where: { isOpen(row, at: $0) }) { continue }
             if isOut, !places.allSatisfy({ mustShow(start.offsetBy(dx: $0.lowerBound, dy: 0), row) && mustShow(start.offsetBy(dx: $0.upperBound, dy: 0), row) }) { continue }
             let lag = isEarly ? row.late[window.id].map { [$0.lowerBound - start.minX, $0.upperBound - start.minX] } ?? [] : [], least = (places.map(\.lowerBound) + lag).min()!, most = (places.map(\.upperBound) + lag).max()!
             let shift = window.shown.minX - start.minX
@@ -133,6 +138,43 @@ final class PanJudge: @unchecked Sendable {
             let by = max(min(least, ends.min()!) - shift, shift - max(most, ends.max()!), 0)
             if by > self.row!.worst?.by ?? 3 { self.row!.worst = (by, window.id, now) }
         }
+    }
+
+    /// So much of the display the columns cover when the row has gone that far. Beside another display macOS would show a column there as well,
+    /// so it counts only while most of it is here, and without separate Spaces not at all.
+    private func filled(_ row: Row, by shift: CGFloat) -> CGFloat {
+        var columns: [CGFloat: CGFloat] = [:]
+        for frame in row.frames.values {
+            let place = frame.offsetBy(dx: shift, dy: 0), part = row.area.intersection(place)
+            if part.isNull { continue }
+            let isOver = mac.displays.contains { $0.id != row.display && $0.frame.insetBy(dx: 1, dy: 1).intersects(place) }
+            if isOver, mac.habits.hasSeparateSpaces == false || part.width < place.width * 0.55 { continue }
+            columns[frame.minX] = max(columns[frame.minX] ?? 0, part.width)
+        }
+        return columns.values.reduce(0, +)
+    }
+
+    /// Half of the display, or what the row had covered before it was taken.
+    private func least(_ row: Row) -> CGFloat { min(filled(row, by: 0), row.area.width / 2) }
+
+    /// The row doesn't follow the fingers where that would leave the display with less.
+    private func isOpen(_ row: Row, at shift: ClosedRange<CGFloat>) -> Bool {
+        let least = least(row) - 4
+        return [shift.lowerBound - 10, shift.lowerBound, shift.upperBound, shift.upperBound + 10].contains { filled(row, by: $0) < least }
+    }
+
+    private func looksForEmptiness(_ row: Row, _ need: (UInt32) -> Micro, _ isAway: (CGRect, UInt32) -> Bool) {
+        let now = mac.clock.now, windows = row.frames.keys.compactMap { mac.windows[$0] }.filter { $0.isOnScreen && $0.place == .desktop }
+        var end = row.area.minX, seen: CGFloat = 0
+        for frame in windows.filter({ !isAway($0.shown, $0.id) }).map(\.shown).sorted(by: { $0.minX < $1.minX }) {
+            seen += max(0, min(frame.maxX, row.area.maxX) - max(frame.minX, end))
+            end = max(end, min(frame.maxX, row.area.maxX))
+        }
+        if seen < least(row) * 0.85 - 10 { return self.row!.emptySince = row.emptySince ?? now }
+        guard let since = row.emptySince else { return }
+        self.row!.emptySince = nil
+        let limit = Self.lag + 100.ms + 2 * (windows.map { need($0.id) + $0.app.need(3) }.max() ?? 0)
+        if now - since > max(limit, row.empty?.time ?? 0) { self.row!.empty = (now - since, since) }
     }
 
     /// A column that reaches onto another display may be left out, because macOS would show a part of it there.
