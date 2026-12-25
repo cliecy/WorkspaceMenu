@@ -60,6 +60,8 @@ extension Command {
     }
     /// WorkspaceMenu: it says where the focus goes.
     var picksFocus: Bool { self is FocusCommand || self is FocusMonitorCommand || self is FocusBackAndForthCommand }
+    /// WorkspaceMenu: a wrong guess about the window in front would cost the user a window.
+    var closes: Bool { self is CloseCommand }
 }
 
 extension Command {
@@ -74,6 +76,7 @@ extension Shell where T == any Command {
     /// WorkspaceMenu: what follows the first command works with the workspace that one picked.
     var picksWorkspace: WorkspacePick? { flatten().first?.picksWorkspace }
     var picksFocus: Bool { flatten().contains { $0.picksFocus } }
+    var closes: Bool { flatten().contains { $0.closes } }
     /// WorkspaceMenu: a shortcut that starts something else. What comes to the front next can be that.
     var startsOthers: Bool { flatten().contains { $0 is ExecAndForgetCommand } }
 }

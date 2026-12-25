@@ -4,8 +4,15 @@ import Foundation
     precondition(AppVersion("1.0.0")! < AppVersion("1.1.0")!)
     precondition(AppVersion("1.2.0")! < AppVersion("1.10.0")!)
     precondition(AppVersion("v1.1.0") == AppVersion("1.1"))
-    for tag in ["", "1", "1..0", "1.-1", "1.0.0-beta", "v1.0.0.1", "v1.01", "1.0 ", "vv1.0"] {
+    for tag in ["", "1", "1..0", "1.-1", "1.0.0-beta", "1.0.0-beta.", "1.0.0-beta.0", "1.0.0-beta.01",
+                "1.0.0-beta.1.2", "1.0.0-beta.1-beta.2", "1.0-beta.1", "-beta.1", "1.0.0-rc.1", "1.0.0beta.1", "v1.0.0.1", "v1.01", "1.0 ", "vv1.0"] {
         precondition(AppVersion(tag) == nil)
+    }
+    let order = ["2.1.1", "2.10.0", "3.0.0-beta.1", "3.0.0-beta.2", "3.0.0-beta.10", "3.0.0", "3.0.1-beta.1", "3.0.1", "3.1.0"]
+    for (i, a) in order.enumerated() {
+        for (j, b) in order.enumerated() {
+            precondition((AppVersion(a)! < AppVersion("v" + b)!) == (i < j) && (AppVersion(a) == AppVersion(b)) == (i == j), "\(a) \(b)")
+        }
     }
     // What a release needs comes from its ZIP's name.
     func need(_ file: String, _ version: String) -> String? {
@@ -14,6 +21,7 @@ import Foundation
     precondition(need("WorkspaceMenu-2.1.0-macOS-universal.zip", "2.1.0") == "14 any")
     precondition(need("WorkspaceMenu-3.0.0-macOS15.4-arm64.zip", "3.0.0") == "15.4 arm")
     precondition(need("WorkspaceMenu-4.0.0-macOS27-universal.zip", "4.0.0") == "27 any")
+    precondition(need("WorkspaceMenu-3.0.0-beta.1-macOS15.4-arm64.zip", "3.0.0-beta.1") == "15.4 arm")
     for (file, version) in [
         ("WorkspaceMenu-3.0.0-macOS-universal.zip", "3.0.0"), // the old name on a 3.x release
         ("WorkspaceMenu-2.2.0-macOS-arm64.zip", "2.2.0"),
@@ -23,6 +31,9 @@ import Foundation
         ("WorkspaceMenu-3.0.0-macOS15.4-arm64-debug.zip", "3.0.0"),
         ("WorkspaceMenu-3.0.0-macOS15.4-arm64.zip.sha256", "3.0.0"),
         ("WorkspaceMenu-3.0.0-macOS15.4-arm64.zip", "3.0.1"),
+        ("WorkspaceMenu-3.0.0-beta.1-macOS15.4-arm64.zip", "3.0.0"), // a test version in the final release
+        ("WorkspaceMenu-3.0.0-macOS15.4-arm64.zip", "3.0.0-beta.1"),
+        ("WorkspaceMenu-3.0.0-beta.1-macOS-universal.zip", "3.0.0-beta.1"),
         ("Source.zip", "3.0.0"), ("", "3.0.0")
     ] {
         precondition(need(file, version) == nil, file)
@@ -76,6 +87,60 @@ import Foundation
         let current = AppVersion(test.current)!
         precondition(list.newest(after: current, for: test.mac)?.version == test.offer, test.name)
         precondition(list.unsupported(after: current, for: test.mac)?.major == test.line, test.name)
+    }
+
+    // Every running version (rows) with every single release (columns), published the way releases are: test versions
+    // as pre-releases, the rest normally. "x" means it is offered. Then the same with every release a pre-release.
+    let versions = ["2.1.1", "2.2.0", "3.0.0-beta.1", "3.0.0-beta.2", "3.0.0", "3.0.1", "3.1.0-beta.1", "3.1.0", "4.0.0"]
+    let pairs: [(current: String, normal: String, preview: String)] = [
+        ("2.1.1",        ".x..xx.xx", "........."),
+        ("2.2.0",        "....xx.xx", "........."),
+        ("3.0.0-beta.1", "...xxx.xx", "...xxx.x."),
+        ("3.0.0-beta.2", "....xx.xx", "....xx.x."),
+        ("3.0.0",        ".....x.xx", ".....x.x."),
+        ("3.0.1",        ".......xx", ".......x."),
+        ("3.1.0-beta.1", ".......xx", ".......x."),
+        ("3.1.0",        "........x", "........."),
+        ("4.0.0",        ".........", ".........")
+    ]
+    precondition(pairs.map(\.current) == versions)
+    for pair in pairs {
+        for (marks, preview) in [(pair.normal, false), (pair.preview, true)] {
+            for (version, mark) in zip(versions, marks) {
+                let beta = version.contains("beta")
+                var list = ReleaseList()
+                try list.add(json([version.hasPrefix("2") ? entry(version, ["WorkspaceMenu-\(version)-macOS-universal.zip"], preview: preview)
+                    : new(version, preview: preview || beta)]))
+                let current = AppVersion(pair.current)!
+                precondition((list.newest(after: current, for: mac(true, "15.4")) != nil) == (mark == "x"), "\(pair.current) \(version) \(preview)")
+                // A Mac that cannot run it hears about a new major version only when it would have been offered.
+                let line = mark == "x" && version.first != pair.current.first
+                precondition((list.unsupported(after: current, for: mac(false, "15.4")) != nil) == line, "\(pair.current) \(version) \(preview)")
+            }
+        }
+    }
+    // The stages of 3.0 as one list each: what a 2.x copy, a first and a second test version and 3.0.0 are told.
+    let beta1 = new("3.0.0-beta.1", preview: true), beta2 = new("3.0.0-beta.2", preview: true)
+    let stages: [(name: String, list: [[String: Any]], offers: [String?])] = [
+        ("first test version", [beta1, old("2.1.1")], [nil, nil, nil, nil]),
+        ("second test version", [old("2.2.0"), beta2, beta1, old("2.1.1")], ["2.2.0", "3.0.0-beta.2", nil, nil]),
+        ("3.0.0 waits to be promoted", [new("3.0.0", preview: true), beta2, old("2.2.0"), beta1], ["2.2.0", "3.0.0", "3.0.0", nil]),
+        ("3.0.0 promoted", [new("3.0.0"), beta2, old("2.2.0"), beta1], ["3.0.0", "3.0.0", "3.0.0", nil]),
+        ("3.0.0 and its fix both wait", [new("3.0.1", preview: true), new("3.0.0", preview: true), beta2, old("2.2.0")],
+         ["2.2.0", "3.0.1", "3.0.1", "3.0.1"]),
+        ("3.0.0 taken back, its fix waits", [old("2.2.0"), new("3.0.1", preview: true), new("3.0.0", preview: true)],
+         ["2.2.0", "3.0.1", "3.0.1", "3.0.1"]),
+        ("4.0.0 waits", [new("4.0.0", preview: true), new("3.0.0"), old("2.2.0")], ["3.0.0", "3.0.0", "3.0.0", nil]),
+        ("a test version of 3.1", [new("3.1.0-beta.1", preview: true), new("3.0.0"), beta2, beta1], ["3.0.0", "3.0.0", "3.0.0", nil]),
+        ("a test version not marked as one", [new("3.0.0-beta.2"), old("2.2.0")], ["2.2.0", "3.0.0-beta.2", nil, nil]),
+        ("a draft", [new("3.0.0", draft: true), new("3.0.0-beta.2", draft: true)], [nil, nil, nil, nil])
+    ]
+    for stage in stages {
+        var list = ReleaseList()
+        try list.add(json(stage.list))
+        for (current, offer) in zip(["2.1.1", "3.0.0-beta.1", "3.0.0-beta.2", "3.0.0"], stage.offers) {
+            precondition(list.newest(after: AppVersion(current)!, for: mac(true, "27.0"))?.version == offer, "\(stage.name): \(current)")
+        }
     }
 
     let language = AppLanguage.current
@@ -163,6 +228,18 @@ import Foundation
         guard case .failed(let message) = checker.state, !message.isEmpty else { preconditionFailure() }
     }
     checker.cancel()
+
+    // A copy that is a test version, from its own version number to the file it is given.
+    var testCopy = "3.0.0-beta.1"
+    let tester = UpdateChecker(defaults: defaults, currentVersion: { testCopy }, mac: mac(true, "15.4"), now: { now }) { request in
+        (try json([old("2.2.0"), beta2, beta1]), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+    }
+    await tester.checkNow().value
+    precondition(tester.availableRelease?.downloadURL.absoluteString ==
+        base + "download/v3.0.0-beta.2/WorkspaceMenu-3.0.0-beta.2-macOS15.4-arm64.zip")
+    testCopy = "3.0.0-beta.2"
+    await tester.checkNow().value
+    precondition(tester.state == .upToDate(current: testCopy, checkedAt: now) && tester.unsupportedLine == nil)
 
     // Paging: on only while GitHub has more and the running version has not been listed yet, up to five pages.
     var pages: [Int: (status: Int, data: Data, more: Bool)] = [:]

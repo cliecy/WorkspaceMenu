@@ -69,7 +69,7 @@ extension HotKey {
     // One that starts a program is what the user has done for it to come, also if Option was down before
     if commands?.startsOthers == true { FocusOwner.shared.pressed(isCommand: false) } else { FocusOwner.shared.usedShortcut() }
     try await runCommandSession(.hotkeyBinding, token(), picksWorkspace: commands?.picksWorkspace,
-                                picksFocus: commands?.picksFocus == true) { () throws in
+                                picksFocus: commands?.picksFocus == true, closes: commands?.closes == true) { () throws in
         _ = await config.modes[mode]?.bindings[key]?.commands
             .run(.defaultEnv, .emptyStdin)
     }

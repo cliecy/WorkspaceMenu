@@ -172,11 +172,19 @@ class GateForNext(unittest.TestCase):
         self.assertIn("hourly maintainer leaves it alone", text)
         self.assertIn("The owner accepted", text)
 
-    def test_main_keeps_its_list_of_protected_files(self):
+    def test_release_files_of_3_0_are_protected_on_every_branch(self):
+        """`next` brings them to main; from then on they decide what gets signed there."""
+        for name in ("scripts/release_plan.py", "scripts/cask.py", "scripts/tap.sh", "Vendor/Defi/LICENSE"):
+            for base in ("main", "release/2.x", "next"):
+                got = self.check([f(name)], base=base, head="", external=True)
+                self.assertEqual(got["verdict"], "blocked", (name, base))
+
+    def test_the_list_of_protected_files(self):
         self.assertEqual(pr_gate.PROTECTED, [
             "LICENSE", "Vendor/AeroSpace/LICENSE.txt", "Vendor/AeroSpace/legal/*", ".github/workflows/*",
             "scripts/package.sh", "scripts/sign-package.sh", "scripts/local-signing.sh", "scripts/release.sh",
-            ".github/*", "scripts/pr_gate.py", "scripts/pr_report.py", "scripts/prepare_release.py"])
+            ".github/*", "scripts/pr_gate.py", "scripts/pr_report.py", "scripts/prepare_release.py",
+            "Vendor/Defi/LICENSE", "scripts/release_plan.py", "scripts/cask.py", "scripts/tap.sh"])
 
 
 @unittest.skipUnless(workflow.modern_bash(), "the runner's shell is bash 4 or later")
@@ -274,6 +282,12 @@ class Release(unittest.TestCase):
             a, b = prepare_release.section(text, head)
             text = text[:a] + "\n" + text[b:]
         path.write_text(text, encoding="utf-8")
+        # Until 3.0.0 is out, `next` has a 2.x version with the minimum of 3.0. That state cannot be released
+        # (tests/test_release_lines.py); these tests are about a line that can.
+        plist = self.root / prepare_release.PLIST
+        text = plist.read_text(encoding="utf-8")
+        if prepare_release.plist_value(text, "CFBundleShortVersionString").startswith("2."):
+            plist.write_text(prepare_release.set_plist_value(text, "LSMinimumSystemVersion", "14.0"), encoding="utf-8")
         self.version = prepare_release.plist_value(
             (project / prepare_release.PLIST).read_text(encoding="utf-8"), "CFBundleShortVersionString")
 
@@ -307,7 +321,8 @@ class Release(unittest.TestCase):
             (self.assertNotIn if rel.startswith("README") else self.assertIn)(new, text, rel)
             self.assertNotIn(self.version, text, rel)
         notes = prepare_release.notes(self.root, new)
-        self.assertIn(f"WorkspaceMenu-{new}-macOS-universal.zip.sha256", notes)
+        self.assertIn(f"{prepare_release.package(new, prepare_release.plist_value(plist, 'LSMinimumSystemVersion'))[1]}.sha256",
+                      notes)
         self.assertIn("not notarized", notes)
         self.assertIn("未经 Apple 公证", notes)
 

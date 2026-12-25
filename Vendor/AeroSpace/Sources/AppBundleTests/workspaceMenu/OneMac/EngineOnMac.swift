@@ -366,7 +366,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         begins(raw) { [self] in
             guard TrayMenuModel.shared.isEnabled else { hasIgnored?(raw); return } // Paused meanwhile: then there is no `activeMode`
             FocusOwner.shared.usedShortcut()
-            try await runCommandSession(.hotkeyBinding, .forceRun, picksWorkspace: command.picksWorkspace, picksFocus: command.picksFocus) { await run(command, raw) }
+            try await runCommandSession(.hotkeyBinding, .forceRun, picksWorkspace: command.picksWorkspace, picksFocus: command.picksFocus, closes: command.closes) { await run(command, raw) }
         }
     }
 
@@ -374,7 +374,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
     func hearsFromCommandLine(_ raw: String) {
         let command = parseCommand(raw).cmdOrDie
         begins(raw) { [self] in
-            try await runCommandSession(.socketServer(command.flatten()[0].args), .forceRun, picksWorkspace: command.picksWorkspace, picksFocus: command.picksFocus) { await run(command, raw) }
+            try await runCommandSession(.socketServer(command.flatten()[0].args), .forceRun, picksWorkspace: command.picksWorkspace, picksFocus: command.picksFocus, closes: command.closes) { await run(command, raw) }
         }
     }
 
