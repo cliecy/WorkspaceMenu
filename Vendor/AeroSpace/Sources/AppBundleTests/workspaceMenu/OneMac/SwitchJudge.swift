@@ -133,16 +133,18 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     private var display: [String: UInt32] = [:]
     private var current = "" {
         didSet {
-            if current != oldValue { tellWish(); isPutThere = true }
+            if current != oldValue { tellWish(isOtherWorkspace: true); isPutThere = true }
             if isRearranged { hadFocus.insert(current) }
         }
     }
     /// Nil: nobody can say.
     private var previous: String?
     private var keys = Keys.open { didSet { if keys != oldValue { tellWish() } } }
-    private func tellWish() {
+    private func tellWish(isOtherWorkspace: Bool = false) {
         mac.trace.add("  the person wants workspace \(current), was on \(previous ?? "any") before, keys: \(keys)")
-        let window: UInt32? = if case .window(let id) = keys { id } else { nil }
+        var window: UInt32? = if case .window(let id) = keys { id } else { nil }
+        // Which one gets the keys there comes right behind. The one from before is not used once more
+        if isOtherWorkspace, let id = window, homes[id] != current { window = nil }
         directions.uses(window, on: display[window.flatMap { homes[$0] } ?? current])
     }
     /// Displays have changed, so the program may have moved whole workspaces.
