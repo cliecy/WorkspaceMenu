@@ -363,7 +363,7 @@ extension MacSequence {
         let rows = world.layouts.filter { $0.value == .scrolling }.keys.sorted(), front = MacStep.front
         while steps.count < 140 {
             switch random.number(0 ... 99) {
-                case ..<26: steps += [.key("workspace \(workspace())"), pause()]
+                case ..<26: steps += [.key(random.number(0 ... 7) == 0 ? "workspace-back-and-forth" : "workspace \(workspace())"), pause()]
                 // Looking for something: one after the other
                 case ..<30: for _ in 0 ..< random.number(2 ... 4) { steps += [.key("workspace \(workspace())"), .wait(random.pick([150, 250]))] }; steps.append(pause())
                 case ..<44:
@@ -382,8 +382,13 @@ extension MacSequence {
                 case ..<64: steps += [.cycle, pause()]
                 case ..<70: if !rows.isEmpty { steps += fingers(world, &random) + [pause()] }
                 case ..<74: steps += [.key("move --boundaries all-monitors-outer-frame \(side())"), pause()]
-                case ..<77: steps += [.key("move-node-to-workspace \(random.pick(["", "--focus-follows-window "]))\(workspace())"), pause()]
-                case ..<79: steps += [.key(random.pick(["resize width +150", "resize width -150", "balance-sizes", "fullscreen", "layout floating tiling", "swap \(side())"])), pause()]
+                case ..<77:
+                    let isNext = world.displays.count > 1 && random.number(0 ... 3) == 0
+                    steps += [.key(isNext ? random.pick(["move-node-to-monitor --focus-follows-window --wrap-around next", "focus-monitor --wrap-around next"])
+                            : "move-node-to-workspace \(random.pick(["", "--focus-follows-window "]))\(workspace())"), pause()]
+                case ..<79:
+                    steps += [.key(random.pick(["resize width +150", "resize width -150", "balance-sizes", "fullscreen", "fullscreen", "layout floating tiling", "layout horizontal vertical",
+                                                "join-with \(side())", "swap \(side())"])), pause()]
                 case ..<80: steps += [.open(app: random.number(0 ... 4)), pause()]
                 case ..<82:
                     // From the Dock or by its name. Some wait for it, others go on
