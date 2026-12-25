@@ -1795,6 +1795,28 @@ import Testing
         }
     }
 
+    /// 56, seed 22. A key right after a tab change, and the app needs long to say which tab it has now. What the person means is the window,
+    /// whichever of its tabs the engine knows by then.
+    @Test(arguments: [1, 40, 70, 100], [true, false]) func e56AKeyAfterATabChangeWorksOnTheWindow(_ cost: Int, _ isNew: Bool) {
+        for pause in [0, 50, 150, 300, 600, 1000] {
+            for step in ["move-node-to-workspace 2", "layout floating", "close"] {
+                var window = w(0, 1)
+                if !isNew { window.tabs = 2 }
+                on(world([takes(cost.ms), usual, usual], [window, w(1, 1), w(2, 2)])) { run in
+                    run.does("click -\(isNew ? 1 : 2); wait \(1500 + cost * 25)")
+                    run.changesTab(isNew: isNew)
+                    let front = run.mac.keyWindow!.id, what: Comment = "\(step), cost \(cost), pause \(pause)"
+                    run.does("wait \(pause); \(step); wait \(4000 + cost * 40)")
+                    switch step {
+                        case "close": #expect(run.gone.isEmpty && pause < 100 || run.gone == [front], what)
+                        case "layout floating": #expect(run.engine.window(front)?.isFloating == true, what)
+                        default: #expect(run.home(of: front) == "2", what)
+                    }
+                }
+            }
+        }
+    }
+
     /// 56. The engine hears at once that another tab has come to the front, also of one that it has never seen.
     @Test(arguments: [1, 40]) func e56AnUnknownTabHasTheFocusAtOnce(_ cost: Int) {
         var window = w(0, 1)
@@ -1900,7 +1922,7 @@ import Testing
     @Test(arguments: [(1, 1, 300, 20 ... 60), (15, 1, 100, 220 ... 270), (15, 100, 300, 260 ... 330), (40, 1, 300, 710 ... 760), (40, 100, 300, 940 ... 1000)])
     func j53TwoNewTabsAreOneWindow(_ cost: Int, _ beside: Int, _ before: Int, _ justKnown: ClosedRange<Int>) {
         for pause in [0, 60, 120, 180] + stride(from: justKnown.lowerBound, through: justKnown.upperBound, by: 10) {
-            on(world([takes(cost.ms), takes(beside.ms), usual], [w(0, 1), w(1, 1), w(2, 2)]), known: "53: a new tab that is covered at once") { run in
+            on(world([takes(cost.ms), takes(beside.ms), usual], [w(0, 1), w(1, 1), w(2, 2)])) { run in
                 run.does("click -1; wait 1500; focus right; wait 500; focus left; wait \(before)")
                 run.changesTab(isNew: true)
                 run.does("wait \(pause)")
@@ -1915,7 +1937,7 @@ import Testing
     @Test(arguments: [1, 15, 40, 100]) func j53ANewTabThatIsLeftAtOnceIsNoWindow(_ cost: Int) {
         for pause in [0, 20, 40, 60, 100, 150, 200, 250, 300, 400, 600, 800, 1000] {
             // The tab behind goes into its corner before the window in front does, and with 100 ms per call that shows
-            on(world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 1), w(2, 2)]), allows: cost == 100 ? [.oldStays] : [], known: "53: a new tab that is covered at once") { run in
+            on(world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 1), w(2, 2)]), allows: cost == 100 ? [.oldStays] : []) { run in
                 run.does("click -1; wait 1500")
                 run.changesTab(isNew: true)
                 run.does("wait \(pause)")
@@ -1932,7 +1954,7 @@ import Testing
         for pause in stride(from: 100, through: 1000, by: 100) {
             var world = world([takes(cost.ms), usual], hasTwo ? [w(0, 1), w(0, 1), w(1, 2)] : [w(0, 1), w(1, 2)])
             if hasTwo { world.layouts = [1: .shaped(.maximize)] }
-            on(world, known: "53: a new tab that is covered at once") { run in
+            on(world) { run in
                 run.does("click -1; wait 1500; shut front; wait 50\(hasTwo ? "" : "; open 0"); wait \(pause)")
                 run.changesTab(isNew: true)
                 run.does("wait 3000")
