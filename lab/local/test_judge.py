@@ -573,6 +573,9 @@ class Mac:
 
     def go(self, ws):
         self.at = self.shown[self.display(ws)] = ws
+        self.sweep()
+
+    def sweep(self):
         used = {v[0] for v in self.windows.values()} | set(self.shown)
         self.placed = {w: d for w, d in self.placed.items() if w in used}  # Empty and hidden: gone
 
@@ -646,6 +649,8 @@ class FakeGate(gate.Gate):
         elif args[0] == "move-node-to-workspace":
             _, pid, app = m.windows.pop(window)
             m.windows[window] = (args[-1], pid, app)  # Last there
+            m.sweep()
+            m.display(args[-1])  # Made anew if it was gone
             if "--focus-follows-window" in args:
                 m.go(args[-1])
                 m.focus[args[-1]] = window
@@ -737,6 +742,21 @@ class Flow(unittest.TestCase):
     def test_a_display_without_a_free_key_daily(self):
         g, text = self.keyless(["daily"], empty=True)
         self.assertEqual({d: sum(r[0].endswith(f"display {d}") for r in g.rows) for d in (1, 2)}, {1: 14, 2: 14})
+        self.assertNotIn("put in order again", "".join(g.notes))
+
+    def test_a_day_on_one_display_with_a_fault(self):
+        """The two test windows are put in order again, and workspace 12 stays on its display meanwhile."""
+        mac = Mac(PAIR)
+        mac.windows.update({107: ("8", 907, "App7"), 108: ("10", 908, "App8"), 109: ("7", 909, "App9"), 110: ("11", 910, "App10")})
+        mac.placed, mac.shown, mac.at, mac.unhides = {"11": 1}, ["1", "11"], "1", "swapped"
+        g, stopped, said = self.run_gate(mac, ["daily2"])
+        self.assertIsNone(stopped)
+        self.assertEqual({r[0]: r[1] for r in g.rows if r[3] == "FAIL"}, {"14 Cmd-H of one of two (unhide is on): back at once in its own place, with the keys, display 2": "5 of 5"}, said)
+        self.assertTrue(all(r[0].endswith("display 2") for r in g.rows))
+        told = [n for n in g.notes if "put in order again" in n]
+        self.assertEqual(len(told), 2, told)  # Once in its own row, once before the next
+        self.assertIn("because of: chat at", told[0])
+        self.assertEqual({g.lab_ws(n): mac.placed.get(g.lab_ws(n)) for n in ("chat", "slider")}, {"12": 1, "13": 1})
 
     def test_a_day(self):
         for displays in (ONE, PAIR):

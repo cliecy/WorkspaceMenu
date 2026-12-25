@@ -11,6 +11,7 @@ TOOL = BUILD / "GateTool"
 IDLE = float(os.environ.get("GATE_IDLE", 30))  # Seconds without a key, click or scroll before it starts
 CODES = {"1": 18, "2": 19, "3": 20, "4": 21, "5": 23, "6": 22, "7": 26, "8": 28, "9": 25, "10": 29, "S": 1}
 PARTS = ["switch", "burst", "keys", "move", "load", "energy", "life", "strip", "daily"]
+ONE_DISPLAY = ["daily1", "daily2"]  # `daily` on that display only
 KEYS = {**{k.lower(): v for k, v in CODES.items()}, "0": 29, "h": 4, "j": 38, "k": 40, "l": 37, "minus": 27, "equal": 24, "left": 123, "right": 124, "down": 125, "up": 126}
 # Colours are far apart and none is dark: black is where none of these apps is.
 APPS = {
@@ -250,7 +251,7 @@ class Gate:
     def begin(self):
         if not TOOL.exists() or not all((BUILD / f"Lab-{n}.app").exists() for n in APPS):
             raise Stop("run 'gate.sh build' first")
-        if "daily" in self.parts and any(source.stat().st_mtime > (BUILD / name).stat().st_mtime for name, source in SOURCES.items()):
+        if any(p.startswith("daily") for p in self.parts) and any(source.stat().st_mtime > (BUILD / name).stat().st_mtime for name, source in SOURCES.items()):
             raise Stop("the part 'daily' needs the newer test apps: run 'gate.sh build' first")
         info = json.loads(subprocess.run([str(TOOL), "idle"], capture_output=True, text=True, timeout=20).stdout)
         posted = RESULTS / "last-input"  # Our own keys count as a touch for macOS
@@ -993,11 +994,22 @@ class Gate:
                 return
         raise Stop("WorkspaceMenu did not answer 40 s after its start")
 
-    def part_daily(self):
-        self.a_day("chat", "mate", "slider", f", display {self.display_of[self.lab_ws('chat')] + 1}" if len(self.displays) > 1 else "")
-        c, a = self.lab_ws("web"), self.lab_ws("plain")
-        if len(self.own_ws) == 4 and self.display_of[c] == self.display_of[a] != self.display_of[self.lab_ws("chat")]:
-            self.a_day("web", "narrow", "plain", f", display {self.display_of[c] + 1}")
+    def part_daily(self, only=None):
+        sets, several = [("chat", "mate", "slider")], len(self.displays) > 1
+        place = lambda n: self.display_of[self.lab_ws(n)]
+        if len(self.own_ws) == 4 and place("web") == place("plain") != place("chat"):
+            sets.append(("web", "narrow", "plain"))
+        sets = [some for some in sets if only in (None, place(some[0]))]
+        if not sets:
+            raise Stop(f"display {only + 1} has no two workspaces with test apps, so daily{only + 1} cannot run")
+        for some in sets:
+            self.a_day(*some, f", display {place(some[0]) + 1}" if several else "")
+
+    def part_daily1(self):
+        self.part_daily(0)
+
+    def part_daily2(self):
+        self.part_daily(1)
 
     def a_day(self, one, two, single, where, tries=5):
         """What a day brings besides switching, all with the test apps. Letters are real keys with Command, so they only
@@ -1078,23 +1090,34 @@ class Gate:
                 self.pids.pop("extra")
             t.track(self.known)
 
-        def mend():
-            """The two in their order again after a fault, so that the next try and the next row only show their own."""
-            if not self.faults(c):
+        mended = set()
+
+        def mend(row):
+            """The two in their order again after a fault, so that the next try and the next row only show their own. The
+            fault is told first, once per row. One of them always stays, or a workspace without a rule would end."""
+            self.visit(c)
+            self.cli("focus", "--window-id", w[one])
+            self.settle()
+            bad = self.faults(c)
+            if not bad:
                 return
-            for n in (one, two):
-                self.cli("move-node-to-workspace", "--window-id", w[n], b)
-            for n in (one, two):
-                self.cli("move-node-to-workspace", "--window-id", w[n], c)
-                self.settle()
-            focus(c, one)
-            if self.faults(c):
-                self.notes.append(f"daily: workspace {c} could not be put in order again, so later rows may show an earlier fault.")
+            if row not in mended:
+                mended.add(row)
+                self.notes.append(f"daily{where}: put in order again before a try of '{row}', because of: {'; '.join(bad)}.")
+            self.cli("move-node-to-workspace", "--window-id", w[two], b)
+            self.settle()
+            self.cli("move-node-to-workspace", "--window-id", w[two], c)
+            self.stand(c)  # Also asks whether it still is on its display
+            self.cli("focus", "--window-id", w[one])
+            self.settle()
+            bad = self.faults(c)
+            if bad:
+                self.notes.append(f"daily{where}: workspace {c} could not be put in order again, so later rows may show an earlier fault: {'; '.join(bad)}.")
 
         # 1 One of two is hidden, and comes back with Command and Tab, or at once if the owner has set that
         hidden, back = Tries(), Tries()
         for _ in range(tries):
-            mend()
+            mend("Cmd-H of one of two")
             focus(c, one)
             if not press(H):
                 hidden.append(None)
@@ -1123,7 +1146,7 @@ class Gate:
         # 7 Minimised with the key, back as from the Dock
         mini = Tries()
         for _ in range(tries):
-            mend()
+            mend("Minimised with Cmd-M")
             focus(c, one)
             since = clock()
             if not press(M) or not heard(one, "mini", since, "on"):
@@ -1141,7 +1164,7 @@ class Gate:
         # 6 Native fullscreen
         full = Tries()
         for _ in range(tries):
-            mend()
+            mend("Native fullscreen")
             focus(c, one)
             since = say(one, "fullscreen")
             if not heard(one, "full", since, "on"):
@@ -1158,7 +1181,7 @@ class Gate:
         for word, title in (("sheet", "A sheet"), ("picker", "A file picker")):
             stays = Tries()
             for _ in range(tries):
-                mend()
+                mend(title)
                 focus(c, two)
                 since = say(two, word)
                 sheet = heard(two, "sheet", since)
@@ -1188,7 +1211,7 @@ class Gate:
                 t.track(self.known)
             self.tally(f"14 {title} over a window stays with it over a switch away and back, no size changes{where}", stays, tries)
 
-        mend()
+        mend("The app in front quits")
         # 4 An app ends by itself while it is in front
         ended = Tries()
         for _ in range(tries):
@@ -1771,14 +1794,14 @@ def report(folder):
 
 def main():
     if len(sys.argv) < 2 or sys.argv[1].startswith("-"):
-        sys.exit("gate.sh <label> [" + " ".join(PARTS) + "]  |  gate.sh build  |  gate.sh table <label>")
+        sys.exit("gate.sh <label> [" + " ".join(PARTS + ONE_DISPLAY) + "]  |  gate.sh build  |  gate.sh table <label>")
     if sys.argv[1] == "build":
         return build()
     if sys.argv[1] == "table":
         return report(max((p.parent for p in RESULTS.glob(f"{sys.argv[2]}/*/raw.json")), key=lambda p: p.name))
     label, parts = sys.argv[1], sys.argv[2:] or PARTS
-    if "/" in label or label.startswith(".") or set(parts) - set(PARTS):
-        sys.exit("A label without slashes, and parts out of: " + " ".join(PARTS))
+    if "/" in label or label.startswith(".") or set(parts) - set(PARTS + ONE_DISPLAY):
+        sys.exit("A label without slashes, and parts out of: " + " ".join(PARTS + ONE_DISPLAY))
     sys.exit(2 if go(label, parts)[1] else 0)
 
 
