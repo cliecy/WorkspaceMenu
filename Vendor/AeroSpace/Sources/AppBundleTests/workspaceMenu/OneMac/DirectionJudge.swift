@@ -14,7 +14,7 @@ final class DirectionJudge: @unchecked Sendable {
         let options: Set<String>
         let isAboutDisplays: Bool
         /// It may end on another display.
-        var mayCross: Bool { isAboutDisplays || options.contains("all-monitors-outer-frame") || name == "swap" }
+        var mayCross: Bool { isAboutDisplays || options.contains("all-monitors-outer-frame") }
 
         init?(_ raw: String) {
             let words = raw.split(separator: " ").map(String.init)
@@ -136,7 +136,22 @@ final class DirectionJudge: @unchecked Sendable {
             return [crossing(command, window, to: row[next].id, landing: lastUsed(on: row[next].id), here)]
         }
         guard let key = command.key else { return nil }
-        if !command.isAboutDisplays, let window {
+        let isInFullscreen = window != nil && mac.spaces[here]?.id == window
+        if isInFullscreen {
+            // It has a Space of its own, and nothing is beside it. What else than looking around makes sense there, nobody has said
+            if !command.name.hasPrefix("focus") { return nil }
+        } else if !command.isAboutDisplays, let window, workspace.floatsByMode {
+            if command.name != "focus" { return nil }
+            // They lie where they like. Which one of those on that side it is, the rule doesn't say
+            let others = loose(in: workspace).filter { $0.id != window }
+            guard let own = mac.windows[window]?.own else { return nil }
+            func ahead(_ frame: CGRect) -> CGFloat { (key.orientation == .h ? frame.midX - own.midX : frame.midY - own.midY) * (key.isPositive ? 1 : -1) }
+            var beside = Set(others.filter { ahead($0.frame) > 1 }.map(\.id))
+            if beside.isEmpty { beside = Set(others.filter { hypot($0.frame.midX - own.midX, $0.frame.midY - own.midY) <= 8 }.map(\.id)) }
+            if !beside.isEmpty { return [Answer(display: here, windows: beside, home: here)] }
+        } else if !command.isAboutDisplays, let window, command.name == "focus", command.mayCross, back != nil, front(of: workspace) == window {
+            // It covers all the others here, so the way back leads out of it
+        } else if !command.isAboutDisplays, let window {
             guard let tile = tile(window, in: workspace) else { return nil } // A free one: the engine puts it between the tiles first
             if workspace.floatingWindows.contains(where: { isThere($0.number) }) { return nil }
             if command.name == "move" {
@@ -145,12 +160,14 @@ final class DirectionJudge: @unchecked Sendable {
                 return [Answer(display: here, windows: command.name == "focus" || command.options.contains("--swap-focus") ? [next] : [window], home: here)]
             }
         }
-        if !command.isAboutDisplays, command.name != "swap", !command.options.contains("all-monitors-outer-frame") {
+        if !command.mayCross {
             // At the edge it stays, or begins again at the other side of this workspace
-            return command.options.contains("wrap-around-the-workspace") ? [Answer(display: here, windows: nil, home: here)] : [stays]
+            return command.options.contains("wrap-around-the-workspace") || command.options.contains("--wrap-around") ? [Answer(display: here, windows: nil, home: here)] : [stays]
         }
+        // Only tiles can change places, and not one that covers the others
+        if command.name == "swap", let window, front(of: workspace) == window { return [stays] }
         if let back {
-            var landing = lands(on: back.from, from: start(command, window, here, key, slack: 0), key, whole: command.isAboutDisplays)
+            var landing = lands(on: back.from, from: start(command, window, here, key, slack: 0), key, command)
             if let left = back.window, isShown(left, on: back.from) { landing = [left] }
             return [crossing(command, window, to: back.from, landing: landing, here)]
         }
@@ -159,10 +176,22 @@ final class DirectionJudge: @unchecked Sendable {
             let start = start(command, window, here, key, slack: slack)
             guard let index = mac.displays.firstIndex(where: { $0.id == here }) else { return nil }
             let targets = DirectionRule.displays(mac.displays.map(\.frame), from: index, start, key).map { mac.displays[$0] }
-            guard let target = last(targets) else { return command.options.contains("--wrap-around") ? nil : stays }
-            return crossing(command, window, to: target.id, landing: lands(on: target.id, from: start, key, whole: command.isAboutDisplays), here)
+            guard let target = last(targets) ?? (command.options.contains("--wrap-around") ? farthest(key.opposite, from: index) : nil), target.id != here else { return stays }
+            return crossing(command, window, to: target.id, landing: lands(on: target.id, from: start, key, command), here)
         }
         return answers.isEmpty ? nil : answers
+    }
+
+    /// Where one gets with the same key again and again.
+    @MainActor private func farthest(_ key: CardinalDirection, from here: Int) -> FakeMac.Display? {
+        let frames = mac.displays.map(\.frame)
+        var at = here, seen: Set = [here]
+        while let next = last(DirectionRule.displays(frames, from: at, DirectionRule.start(nil, on: frames[at], key), key).filter { !seen.contains($0) }.map { mac.displays[$0] }),
+              let index = mac.displays.firstIndex(where: { $0.id == next.id }) {
+            at = index
+            seen.insert(index)
+        }
+        return mac.displays[at]
     }
 
     private func crossing(_ command: Command, _ window: UInt32?, to display: UInt32, landing: Set<UInt32>, _ here: UInt32) -> Answer {
@@ -254,7 +283,13 @@ final class DirectionJudge: @unchecked Sendable {
 
     @MainActor private func workspace(on display: UInt32) -> Workspace? { plan().first { $0.id == display }?.workspace }
 
+    /// The windows of a workspace without a layout, the one used last first.
+    @MainActor private func loose(in workspace: Workspace) -> [(id: UInt32, frame: CGRect)] {
+        workspace.allLeafWindowsRecursive.map(\.number).filter(isThere).sorted { (windows[$0] ?? 0, $1) > (windows[$1] ?? 0, $0) }.map { (id: $0, frame: mac.windows[$0]!.own) }
+    }
+
     @MainActor private func isShown(_ window: UInt32, on display: UInt32) -> Bool {
+        if let space = mac.spaces[display] { return space.id == window }
         guard isThere(window), let workspace = workspace(on: display), let node = workspace.allLeafWindowsRecursive.first(where: { $0.number == window }) else { return false }
         if node.isFloating { return true }
         let front = front(of: workspace)
@@ -272,12 +307,16 @@ final class DirectionJudge: @unchecked Sendable {
         return last(Set(workspace.allLeafWindowsRecursive.map(\.number).filter(isThere)))
     }
 
-    /// Where it lands on a display. `whole`: the command is about displays.
-    @MainActor private func lands(on display: UInt32, from start: DirectionRule.Box, _ key: CardinalDirection, whole: Bool) -> Set<UInt32> {
-        let newest = lastUsed(on: display)
-        guard !whole, !newest.isEmpty, let shown = plan().first(where: { $0.id == display }), let workspace = shown.workspace else { return newest }
+    /// Where it lands on a display.
+    @MainActor private func lands(on display: UInt32, from start: DirectionRule.Box, _ key: CardinalDirection, _ command: Command) -> Set<UInt32> {
+        let newest = lastUsed(on: display), isSwap = command.name == "swap"
+        // One in full screen is all that can be seen there
+        if !isSwap, let space = mac.spaces[display] { return [space.id] }
+        guard !command.isAboutDisplays, !newest.isEmpty, let shown = plan().first(where: { $0.id == display }), let workspace = shown.workspace else { return newest }
+        if workspace.floatsByMode, !isSwap { return last(DirectionRule.landing(loose: loose(in: workspace), from: start, key)) }
         let isOnTop = newest.count == 1 && workspace.allLeafWindowsRecursive.contains { newest.contains($0.number) && ($0.isFloating || $0.isFullscreen) }
-        if isOnTop { return newest }
+        // It changes places with a tile, whatever lies on top of that
+        if isOnTop, !isSwap { return newest }
         var tiles = places(shown).filter { isThere($0.window.number) && isInFront($0.window) }.map { (id: $0.window.number, frame: $0.frame) }
         if shown.strip != nil, let area = mac.displays.first(where: { $0.id == display })?.area {
             let whole = tiles.filter { $0.frame.minX >= area.minX - 1.5 && $0.frame.maxX <= area.maxX + 1.5 }
@@ -285,7 +324,7 @@ final class DirectionJudge: @unchecked Sendable {
             let widest = tiles.map { part($0.frame) }.max() ?? 0
             tiles = whole.isEmpty ? tiles.filter { part($0.frame) >= widest - 1.5 } : whole
         }
-        return tiles.isEmpty ? newest : last(DirectionRule.landing(tiles, from: start, key))
+        return tiles.isEmpty ? isSwap ? [] : newest : last(DirectionRule.landing(tiles, from: start, key))
     }
 
     /// Of windows on top of each other only the front one.

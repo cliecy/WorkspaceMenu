@@ -164,4 +164,16 @@ import Common
         let nearest = first.map { aside($0.box) }.min()!
         return Set(first.filter { aside($0.box) < nearest + near }.map(\.id))
     }
+
+    /// The same where windows lie as they like, one over another. `windows`: the one used last comes first. Of those that can be seen, first
+    /// the ones that face the start, or else the nearest in height, and of these the ones at the side where one comes in.
+    static func landing(loose windows: [(id: UInt32, frame: CGRect)], from start: Box, _ key: CardinalDirection) -> Set<UInt32> {
+        let seen = windows.indices.filter { index in !windows[..<index].contains { $0.frame.insetBy(dx: -2, dy: -2).contains(windows[index].frame) } }
+        let boxes = seen.map { (id: windows[$0].id, box: Box(windows[$0].frame, key)) }
+        func aside(_ box: Box) -> CGFloat { max(0, -start.shares(box)) }
+        var left = boxes.filter { start.shares($0.box) > 0 && start.shares($0.box) >= quarter * min(start.side, $0.box.side) }
+        if left.isEmpty, let nearest = boxes.map({ aside($0.box) }).min() { left = boxes.filter { aside($0.box) < nearest + near } }
+        guard let edge = left.map(\.box.right).max() else { return [] }
+        return Set(left.filter { $0.box.right > edge - near }.map(\.id))
+    }
 }

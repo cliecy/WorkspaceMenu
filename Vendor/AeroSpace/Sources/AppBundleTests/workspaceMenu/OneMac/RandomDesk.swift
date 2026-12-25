@@ -127,7 +127,7 @@ extension MacSequence {
                 case ..<18: .key(random.pick(["resize width +150", "resize width -150", "resize height +100", "resize height -100", "resize smart +80"]))
                 case 18: .key("\(random.pick(["move", "join-with"])) \(direction())")
                 case 19: .key("move --boundaries all-monitors-outer-frame \(direction())")
-                case 20, 21: .key("\(random.pick(["swap", "swap --swap-focus"])) \(direction())")
+                case 20, 21: .key("\(random.pick(["swap", "swap --swap-focus"])) --boundaries all-monitors-outer-frame \(direction())")
                 case 22, 23: .panel(random.pick(["loose", "keep", "keep", "free", "main", "even", "grid", "centered", "maximize", "scrolling"]))
                 case 24: random.pick([.minimise(MacStep.front), .minimise(random.number(0 ... 11)), .hide(app: random.number(0 ... 4)), .fullscreen])
                 case 25: random.pick([.restore(random.number(0 ... 11)), .unhide(app: random.number(0 ... 4)), .leaveFullscreen])
@@ -237,7 +237,7 @@ extension MacSequence {
         let there: [String] = switch random.number(0 ... 19) {
             case ..<11: Array(repeating: "focus --boundaries all-monitors-outer-frame", count: random.number(1 ... 4))
             case ..<14: Array(repeating: "move --boundaries all-monitors-outer-frame", count: random.number(1 ... 2))
-            case 14: [random.pick(["swap", "swap --swap-focus"])]
+            case 14: [random.pick(["swap --boundaries all-monitors-outer-frame", "swap --swap-focus --boundaries all-monitors-outer-frame"])]
             case 15: [random.pick(["focus-monitor", "focus-monitor --wrap-around"])]
             case 16: [random.pick(["move-node-to-monitor --focus-follows-window", "move-node-to-monitor"])]
             case 17: ["move-workspace-to-monitor"]

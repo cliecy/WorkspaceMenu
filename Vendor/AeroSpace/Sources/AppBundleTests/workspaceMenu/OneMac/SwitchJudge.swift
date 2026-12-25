@@ -300,7 +300,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         let window: UInt32? = if case .window(let id) = keys { id } else { nil }
         let isKnown = index == 0 && !acts[0].isBlind && (window != nil || keys == .desktop) && !isRearranged && !isJustResumed && !isAnyonesGuess
             && !mac.apps.contains { $0.isHidden && !$0.isKnownToBeHidden } && mac.clock.now - lastLoss > 1000.ms
-            && window.map { mac.windows[$0].map { $0.isOnScreen && $0.place == .desktop } ?? false } ?? true
+            && window.map { mac.windows[$0].map { $0.isOnScreen && ($0.place == .desktop || mac.spaces[display] === $0) } ?? false } ?? true
         acts[index].look = directions.looks(raw, window, on: workspace, display, isKnown: isKnown)
     }
 
