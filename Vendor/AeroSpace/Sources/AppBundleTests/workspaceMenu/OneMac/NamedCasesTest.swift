@@ -1001,6 +1001,24 @@ import Testing
         }
     }
 
+    /// The same with Command kept down in between: Cmd-W, and then only Tab. Nobody hears of a new Command then.
+    @Test(arguments: ["shut -1", "minimise -1", "hide 0", "quits 0"], [false, true]) func d6AnotherAppWithCommandStillDown(_ step: String, _ stays: Bool) {
+        let third = step == "quits 0" ? 1 : 2
+        for (seed, cost) in [1, 10, 40, 100].enumerated() {
+            for pause in [100, 200, 400, 800] {
+                var first = takes(cost.ms)
+                first.leavesWithLastWindow = !stays
+                var world = world([first, usual, usual, usual], [w(0, 1), w(1, 2), w(2, 3), w(3, 4)])
+                world.seed = UInt64(seed)
+                (world.habits.holdsCommandFor, world.habits.keepsCommand, world.habits.tellsMinimisedAfter) = (2000.ms, true, 330.ms)
+                on(world) { run in
+                    run.does("workspace 2; wait 1000; workspace 1; wait 2000; \(step); wait \(pause); tab \(third); wait 3000")
+                    #expect(run.focused == "3" && run.mac.keyWindow?.id == 3, "\(cost) ms, stays: \(stays), \(pause) ms later")
+                }
+            }
+        }
+    }
+
     /// The app says only after 330 ms that its window is in the Dock, and until then nobody knows why the next one shows. What the
     /// person does meanwhile doesn't wait for that.
     @Test(arguments: ["workspace 1", "tab 2"], [30, 120, 250, 400]) func d5SomethingElseWhileAWindowGoesToTheDock(_ step: String, _ pause: Int) {
