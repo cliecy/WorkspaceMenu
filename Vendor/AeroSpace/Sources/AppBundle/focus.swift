@@ -78,7 +78,7 @@ struct FrozenFocus: AeroAny, Equatable, Sendable {
     if FocusCallback.isRunning { toldFocus = _focus } // WorkspaceMenu
     let status = newFocus.workspace.workspaceMonitorInfo.setVisibleWorkspace(newFocus.workspace)
 
-    if let display = newFocus.workspace.nodeMonitorInfo { DisplayPath.shared.use(display) } // WorkspaceMenu
+    DisplayPath.shared.use(newFocus) // WorkspaceMenu
     newFocus.windowOrNil?.markAsMostRecentChild()
     return status
 }

@@ -13,8 +13,7 @@ struct FocusMonitorCommand: Command {
                 guard let direction = args.target.val.directionOrNil else {
                     return .from(bool: targetMonitor.visibleWorkspace.focusWorkspace())
                 }
-                let landing = surroundings.landing(on: targetMonitor, direction, wholeDisplay: true)
-                let isFocused = landing?.focusWindow() ?? targetMonitor.visibleWorkspace.focusWorkspace()
+                let isFocused = focusLanding(surroundings.landing(on: targetMonitor, direction, wholeDisplay: true), on: targetMonitor)
                 DisplayPath.shared.crossed(direction, surroundings, to: targetMonitor, leaving: surroundings.window)
                 return .from(bool: isFocused)
             case .failure(let msg): return .fail(io.err(msg))
@@ -53,13 +52,5 @@ extension MonitorTarget {
                 }
                 return .success(targetMonitor)
         }
-    }
-}
-
-extension MonitorInfo {
-    func relation(to monitor: MonitorInfo) -> Orientation {
-        guard let otherYRange = monitor.rect.minY.until(excl: monitor.rect.maxY) else { return .h }
-        guard let myYRange = rect.minY.until(excl: rect.maxY) else { return .h }
-        return myYRange.overlaps(otherYRange) ? .h : .v
     }
 }

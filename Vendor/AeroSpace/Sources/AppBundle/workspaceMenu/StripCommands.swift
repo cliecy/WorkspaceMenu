@@ -151,7 +151,6 @@ extension StripPlacement {
 
 /// `move`. Nil at the end of the strip, false if the window has no column now.
 @MainActor func moveInStrip(_ window: Window, _ direction: CardinalDirection, _ workspace: Workspace) -> Bool? {
-    DisplayPath.shared.keyPressed()
     var isHere = false
     let moved = workspace.editStrip { strip in
         isHere = strip.contains(window.windowId.rawId)

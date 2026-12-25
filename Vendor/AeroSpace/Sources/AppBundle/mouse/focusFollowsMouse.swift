@@ -54,7 +54,7 @@ import Common
 
 @MainActor private func windowUnderMouse(_ location: Point) async throws -> Window? {
     let workspace = location.monitorApproximation.visibleWorkspace
-    for child in workspace.floatingWindowsContainer._mruChildren {
+    for child in workspace.floatingWindowsContainer.childrenByUse {
         try checkCancellation(.cancellable)
         guard let child = child as? Window else { continue }
         guard let rect = try await child.getAxRect(.cancellable) else { continue }

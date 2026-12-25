@@ -27,42 +27,44 @@ struct InDirectionTest {
 
     // MARK: What there is to choose from
 
-    @Test func framesAreThoseShown() {
+    @Test func framesAreThoseOfTheTreeThisMoment() {
         threeInARow()
         let left = shown(on: 1), right = shown(on: 2)
-        let tile = TestWindow.new(id: 1, parent: left.rootTilingContainer)
-        let tileRect = Rect(topLeftX: 0, topLeftY: 0, width: 960, height: 1080)
-        tile.lastAppliedLayoutPhysicalRect = tileRect
-        let floating = TestWindow.new(id: 2, parent: right.floatingWindowsContainer)
+        config.gaps = Gaps(inner: .zero, outer: .init(left: 30, bottom: 30, top: 30, right: 30))
+        let tile = TestWindow.new(id: 1, parent: left.rootTilingContainer, adaptiveWeight: 960)
+        TestWindow.new(id: 2, parent: left.rootTilingContainer, adaptiveWeight: 960)
+        tile.lastAppliedLayoutPhysicalRect = Rect(topLeftX: 4000, topLeftY: 0, width: 100, height: 100) // From before
+        let floating = TestWindow.new(id: 3, parent: right.floatingWindowsContainer)
         let floatingRect = Rect(topLeftX: 2000, topLeftY: 700, width: 300, height: 200)
         SwitchDriver.shared.appears(floating.number, at: floatingRect)
-        TestWindow.new(id: 3, parent: right.rootTilingContainer) // Not placed yet
-        let hidden = TestWindow.new(id: 4, parent: Workspace.get(byName: "hidden").rootTilingContainer)
-        hidden.lastAppliedLayoutPhysicalRect = tileRect
+        TestWindow.new(id: 4, parent: right.floatingWindowsContainer) // Nobody has seen it yet
+        TestWindow.new(id: 5, parent: Workspace.get(byName: "hidden").rootTilingContainer)
 
         let fromTile = Surroundings(tile, in: left)
         let windows = fromTile.windows.sorted { $0.window.number < $1.window.number }
-        assertEquals(windows.map(\.window.windowId), [1, 2])
-        assertEquals(windows.map(\.frame.cgRect), [tileRect.cgRect, floatingRect.cgRect])
-        assertEquals(fromTile.from.cgRect, tileRect.cgRect)
+        assertEquals(windows.map(\.window.windowId), [1, 2, 3])
+        assertEquals(windows.map(\.frame.cgRect), [CGRect(x: 0, y: 0, width: 960, height: 1080), CGRect(x: 960, y: 0, width: 960, height: 1080), floatingRect.cgRect])
+        assertEquals(fromTile.from.cgRect, CGRect(x: 0, y: 0, width: 960, height: 1080))
         assertEquals(fromTile.displays.map(\.name), ["1", "2", "3"])
         assertEquals(Surroundings(floating, in: right).from.cgRect, floatingRect.cgRect)
         assertEquals(Surroundings(floating, in: right).display.name, "2")
 
-        assertEquals(Surroundings(Window.get(byId: 3), in: right).from.cgRect, right.workspaceMonitorInfo.rect.cgRect)
+        assertEquals(Surroundings(Window.get(byId: 4), in: right).from.cgRect, right.workspaceMonitorInfo.rect.cgRect)
         assertEquals(Surroundings(nil, in: right).from.cgRect, right.workspaceMonitorInfo.rect.cgRect)
 
         tile.isFullscreen = true
-        assertEquals(Surroundings(tile, in: left).from.cgRect, left.workspaceMonitorInfo.visibleRect.cgRect)
+        assertEquals(Surroundings(tile, in: left).from.width, 960) // Another one is in front, so the next pass ends it
+        tile.markAsMostRecentChild()
+        assertEquals(Surroundings(tile, in: left).from.cgRect, left.workspaceMonitorInfo.rect.cgRect)
     }
 
     /// A command that names a window can start from a workspace nobody sees.
     @Test func theWorkspaceOfTheCommandCountsAlsoWhenHidden() {
         let hidden = Workspace.get(byName: "hidden")
-        let window = TestWindow.new(id: 1, parent: hidden.rootTilingContainer)
-        let rect = Rect(topLeftX: 0, topLeftY: 0, width: 500, height: 500)
-        window.lastAppliedLayoutPhysicalRect = rect
-        assertEquals(Surroundings(window, in: hidden).from.cgRect, rect.cgRect)
+        for id in 1 ... 2 { TestWindow.new(id: OpaqueWindowId(UInt64(id)), parent: hidden.rootTilingContainer, adaptiveWeight: 960) }
+        let seen = Surroundings(Window.get(byId: 2), in: hidden)
+        assertEquals(seen.from.minX, 960)
+        #expect(!seen.hasFocus)
     }
 
     @Test func aScrollingRowCountsAsFarAsItIsInView() {
@@ -115,10 +117,15 @@ struct InDirectionTest {
         assertEquals(look(from: 2, .up), [nil, "2"])
     }
 
+    /// The tree still has a display that macOS no longer lists. The one with its number stands in for it, or the main one.
     @Test func aDisplayThatIsGone() {
-        let gone = makeTestMonitorInfo(id: 9, name: "9", rect: Rect(topLeftX: 9000, topLeftY: 0, width: 100, height: 100))
-        let seen = Surroundings(nil, in: globalFocus.workspace, on: gone).look(.left)
-        #expect(seen.display == nil && seen.wrappedDisplay == nil)
+        threeInARow()
+        func look(id: Int) -> String? {
+            let gone = makeTestMonitorInfo(id: id, name: "gone", rect: Rect(topLeftX: 9000, topLeftY: 0, width: 100, height: 100))
+            return Surroundings(nil, in: globalFocus.workspace, on: gone).look(.right).display?.name
+        }
+        assertEquals(look(id: 9), "2")
+        assertEquals(look(id: 2), "3")
     }
 
     /// The four that go to a display agree, also at the end of a workspace's tree.

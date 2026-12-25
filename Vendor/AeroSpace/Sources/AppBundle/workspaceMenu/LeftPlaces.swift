@@ -141,10 +141,8 @@ enum LeftPlaces {
     private static func remember(_ whole: SavedWorkspace, _ workspace: Workspace) {
         places[workspace.name] = nil
         if away(whole, workspace).isEmpty { return }
-        let recent = workspace.windowsByRecency // Moving them into other containers changes which one was used last
         workspace.normalizeContainers()
         workspace.conformToLayout()
-        for window in recent.reversed() { window.markAsMostRecentChild() }
         places[workspace.name] = Place(whole: whole, rest: SavedWorkspace(workspace).tree, isPortrait: workspace.isPortrait)
     }
 

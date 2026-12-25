@@ -326,6 +326,21 @@ struct FramePlan {
         hide(others.filter { $0.windowId != held }, layout, on: index)
     }
 
+    /// The tiles of a workspace as the tree has them this moment, stretched over the whole display: without gaps, menu bar and
+    /// Dock. A window in an accordion has all of it. Not for a scrolling workspace, and without a window in the hand.
+    static func tiles(of workspace: Workspace) -> [OpaqueWindowId: Rect] {
+        guard let info = workspace.nodeMonitorInfo, let root = workspace.children.filterIsInstance(of: TilingContainer.self).first else { return [:] }
+        var area = info.rect
+        area.height += 1 // A layout takes it off, see `Layout`
+        let context = Context(
+            workspace: workspace, display: 0, area: area, gaps: ResolvedGaps(gaps: config.gaps, monitor: info), held: currentlyManipulatedWithMouseWindowId,
+            isPaused: false, mostRecentTiled: root.mostRecentWindowRecursive, strip: nil, screen: StripScreen(info, all: []),
+        )
+        return Layout(root, context) { _, context in context.area }.rects.reduce(into: [:]) { result, it in
+            if let window = it.node as? Window { result[window.windowId] = it.virtual }
+        }
+    }
+
     private struct Context {
         let workspace: Workspace
         let display: Int

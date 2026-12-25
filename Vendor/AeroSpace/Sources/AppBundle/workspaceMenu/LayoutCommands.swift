@@ -57,6 +57,7 @@ extension Workspace {
     else { return false }
     for (workspace, old, new) in [(one, first, second), (other, second, first)] {
         slotOrders[workspace.name] = slotOrders[workspace.name]?.map { $0 == old.windowId ? new.windowId : $0 }
+        noteReplaced(old.windowId, by: new.windowId, workspace.name)
         strips[workspace.name]?.strip.renumber { $0 == old.windowId.rawId ? new.windowId.rawId : $0 }
     }
     swapWindows(mruDominant: first, second)
