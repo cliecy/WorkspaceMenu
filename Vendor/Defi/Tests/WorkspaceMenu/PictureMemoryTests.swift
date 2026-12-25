@@ -62,16 +62,20 @@ private func refresh(_ id: UInt64) -> RibbonProxyRefresh {
 
 @Suite(.serialized) struct PictureMemoryTests {
     /// Every size was a surface of its own that stayed: 342 of them and 4.6 GB after ten minutes of switching.
+    /// What macOS keeps for itself differs: 5 surfaces on macOS 27, and 69 to 107 after 500 pictures on GitHub's Macs with
+    /// macOS 26. So this counts how many more there are after another 1000 pictures, each of a size of its own.
     @Test func picturesLeaveNoSurfacesBehind() throws {
-        let space = CGColorSpace(name: CGColorSpace.displayP3)!
-        let before = surfaceRegions()
-        for step in 0..<500 {
+        let space = CGColorSpace(name: CGColorSpace.displayP3)!, before = surfaceRegions()
+        var left: [Int] = []
+        for step in 0..<1_500 {
             try autoreleasepool {
                 let reduced = try #require(picture(image(1_100 + step, 40 + step % 90, space)).reduced())
                 _ = try #require(reduced.restored())
             }
+            if step % 500 == 499 { left.append(surfaceRegions() - before) }
         }
-        #expect(surfaceRegions() - before < 50)
+        print("PictureMemoryTests: surfaces after 500, 1000 and 1500 pictures: \(left)")
+        #expect(left[2] - left[0] < 50 && left[2] < 250, "after 500, 1000 and 1500 pictures: \(left)")
     }
 
     @Test(arguments: [CGColorSpace.sRGB as String, CGColorSpace.displayP3 as String, CGColorSpace.itur_2020 as String])
