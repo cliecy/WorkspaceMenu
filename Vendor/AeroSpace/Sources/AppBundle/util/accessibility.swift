@@ -17,7 +17,7 @@ func waitForAccessibilityPermission_nonCancellable() async {
     }
 }
 
-private func axTrustedCheckOptions(prompt: Bool) -> CFDictionary {
+func axTrustedCheckOptions(prompt: Bool) -> CFDictionary {
     var options: [String: Any] = [axTrustedCheckOptionPrompt: prompt]
     if #available(macOS 27.3, *) {
         // #macos27 Resolve the 27.3 constants at runtime for builds made with older SDKs
@@ -423,7 +423,14 @@ enum AxResult<T> {
     case fail
     case timeout
 
-    fileprivate init(_ error: AXError) { self = error.isNoAnswer ? .timeout : .fail }
+    init(_ error: AXError) {
+        switch error { // WorkspaceMenu
+            case .apiDisabled: RefusedApps.shared.refused()
+            case .cannotComplete: RefusedApps.shared.silent()
+            default: break
+        }
+        self = error.isNoAnswer ? .timeout : .fail
+    }
 
     var valueOrNil: T? {
         switch self {

@@ -400,6 +400,33 @@ struct RefreshOwnerTest {
         try await bench.finish()
     }
 
+    /// On a locked screen no app says that a window is minimized or in native fullscreen. Only the displays wake up, so all
+    /// apps are asked, and again and again. The tiles make no room for such a window.
+    @Test func minimizedAndFullscreenWindowsStayAwayWhileNobodyIsThere() async throws {
+        let bench = try await makeBench([("a", "1"), ("b", "1"), ("fullscreen", "1"), ("minimized", "1")])
+        bench.windows[2].nativeState = .nativeFullscreen
+        bench.changeTitle(of: bench.windows[2])
+        bench.minimize(bench.windows[3])
+        try await bench.settle()
+        func areAway() -> Bool { bench.windows[2].inNativeSpace && bench.windows[2].nodeWorkspace?.name == "1" && bench.windows[3].parent is MacosMinimizedWindowsContainer }
+        let before = view(bench)
+        #expect(areAway() && bench.windows[0].frame.width == 960)
+
+        bench.isAway = true
+        for window in bench.windows { window.isLeftOut = .max }
+        bench.log.clear()
+        bench.wake()
+        var stay = true
+        await bench.pass(30_000) { stay = stay && areAway() }
+        #expect(stay && reads(bench).count > 8)
+        bench.isAway = false
+        for window in bench.windows { window.isLeftOut = 0 }
+        bench.wake()
+        let views = await views(bench)
+        #expect(views == [before] && areAway())
+        try await bench.finish()
+    }
+
     /// The engine keeps them today, and they still answer when their app is asked.
     @Test func minimizedWindowsAndHiddenAppsStayInTheTree() async throws {
         let bench = try await makeBench([("a", "1"), ("b", "1"), ("c", "1")])
@@ -479,11 +506,15 @@ struct RefreshOwnerTest {
 
     /// The quick entry of Claude opens for a moment while the user goes from 1 to 2 to 3, because Option went down twice. It lies
     /// above everything, covers the display, takes the keyboard, and its app calls it an ordinary window. `openedBefore`: it has
-    /// the same number each time. WM_BENCH_STEP=1 tries every millisecond.
-    @Test(arguments: [0, 15], [false, true])
-    func anOverlayInTheMiddleOfABurstLeavesNothingBehind(answersAfter: Int, openedBefore: Bool) async throws {
+    /// the same number each time. `hasMain`: on another workspace its app has a window that gets the keyboard when it closes.
+    /// `pressesLater`: Option goes down after the last key too. WM_BENCH_STEP=1 tries every millisecond.
+    @Test(arguments: [
+        (0, false, false, false), (15, true, false, false), (130, true, false, true),
+        (0, false, true, false), (0, true, true, true), (15, false, true, true), (15, true, true, false),
+        (60, false, true, false), (130, false, true, true), (130, true, true, true), // It answers when the overlay has closed
+    ]) func anOverlayInTheMiddleOfABurstLeavesNothingBehind(answersAfter: Int, openedBefore: Bool, hasMain: Bool, pressesLater: Bool) async throws {
         func burst(overlayAt moment: Int?) async throws -> [String] {
-            let bench = try await makeBench([("a", "1"), ("b", "2"), ("c", "2"), ("d", "3")])
+            let bench = try await makeBench([("a", "1"), ("b", "2"), ("c", "2"), ("d", "3")] + (hasMain ? [("claude", "5")] : []))
             try await bench.show("4")
             bench.app("claude").answers = .after(answersAfter)
             var overlay: BenchWindow?
@@ -500,7 +531,10 @@ struct RefreshOwnerTest {
                 bench.clock.after(index * 60) { FocusOwner.shared.pressed(isCommand: false) }
                 bench.clock.after(index * 60 + 20) { bench.command("workspace \(workspace)") }
             }
-            if let moment { bench.clock.after(moment, open) }
+            if let moment {
+                bench.clock.after(moment, open)
+                if pressesLater, moment > 180 { bench.clock.after(moment - 30) { FocusOwner.shared.pressed(isCommand: false) } }
+            }
             var shown: [String] = []
             await bench.pass(1000) {
                 let workspace = mainMonitorInfo.visibleWorkspace.name
@@ -517,7 +551,7 @@ struct RefreshOwnerTest {
         }
         let alone = try await burst(overlayAt: nil)
         #expect(alone.starts(with: ["4", "1", "2", "3"]))
-        for moment in stride(from: 0, through: 220, by: RandomSequencesTest.setting("WM_BENCH_STEP") ?? 7) {
+        for moment in stride(from: 0, through: 260, by: RandomSequencesTest.setting("WM_BENCH_STEP") ?? 7) {
             let with = try await burst(overlayAt: moment)
             #expect(with == alone, "It opened after \(moment) ms")
         }

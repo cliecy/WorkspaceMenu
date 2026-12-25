@@ -80,12 +80,15 @@ final class MacWindow: Window {
         unbindFromParent()
     }
 
-    override func getTitle(_ cm: CancellationMode) async throws -> String { try await macApp.getAxTitle(windowId, cm) ?? "" }
+    override func getTitle(_ cm: CancellationMode) async throws -> String {
+        if await !WindowPermission.shared.mayAsk { return "" } // WorkspaceMenu: `list-windows` also asks outside a session
+        return try await macApp.getAxTitle(windowId, cm) ?? ""
+    }
 
     override func isMacosFullscreen(_ cm: CancellationMode) async throws -> Bool { try await macApp.isMacosNativeFullscreen(windowId, cm) == true }
     override func isMacosMinimized(_ cm: CancellationMode) async throws -> Bool { try await macApp.isMacosNativeMinimized(windowId, cm) == true }
-    override func getMacosWindowNativeState(_ cm: CancellationMode) async throws -> MacosWindowNativeState {
-        try await macApp.getMacosWindowNativeState(windowId, cm) ?? .normal
+    override func getMacosWindowNativeState(_ cm: CancellationMode) async throws -> MacosWindowNativeState? {
+        try await macApp.getMacosWindowNativeState(windowId, cm)
     }
 
     /// WorkspaceMenu: the app no longer has it, or the user put it away.

@@ -196,7 +196,7 @@ struct RandomSequence {
             case .animates(let app): bench.app("app\(app)").getsAnimatesInFront = true
             case .comesLate(let app, let time): bench.app("app\(app)").comesToFrontAfter = time
             case .click(let number): window(number).map(bench.click)
-            case .chooses(let number): window(number).map(bench.chooseApp)
+            case .chooses(let number): window(number).map { bench.chooseApp(of: $0) }
             case .comesByItself(let number): window(number).map(bench.comesByItself)
             case .ignoresFocus(let app): bench.app("app\(app)").ignoresFocus = 1
             case .open(let app): bench.open("n\(bench.windows.count)", app: "app\(app)")
@@ -215,6 +215,8 @@ struct RandomSequence {
     struct Outcome { var findings: [BenchFinding]; var log: String }
 
     func run() async throws -> Outcome {
+        BenchClock.running.name = "WM_BENCH_SEED=\(seed)"
+        defer { BenchClock.running.name = "" }
         let bench = try await makeBench()
         for step in steps {
             if BenchLog.isLive { FileHandle.standardError.write(Data("-- \(step)\n".utf8)) }
@@ -365,7 +367,9 @@ struct RandomSequencesTest {
     @Test(arguments: [
         134, 209, 626, 753, 1066, 1377, // A workspace was dropped while a pass waited
         163, 241, 438, 688, 735, 843, 890, 1398, 1432, // A display went while a pass waited
-        174,
+        174, 1106,
+        302, 482, 1010, 1535, // Hidden tiles that took smaller slots were taken for Mission Control
+        3148, // The ask of a tab was replaced by one of the tab before it
     ] as [UInt64])
     func theEngineOutlivesWhatEndedItOnce(seed: UInt64) async throws {
         let findings = try await RandomSequence(seed: seed).run().findings
@@ -379,6 +383,12 @@ struct RandomSequencesTest {
         56, 577, 600, 1294, 1370, 1773, 2019, 2182, 2420, 6356, 8808, // A late app was followed, or the newest request was forgotten
         3742, 4392, 8221, // An app that the user had chosen was given up when a late one came on top, or a late one was forgotten during a pause
         1279, 1316, // A workspace was dropped while a command waited, which ended the engine
+        1072, 2197, 6810, 8265, // A new tab was followed before it was known whose tab it is
+        1510, 2172, 7033, 7146, // A window that its app was slow to report passed for one that had opened after the request
+        4749, // The engine asked for a window that had become a background tab
+        3264, // An app that came by itself passed for the one chosen with Cmd-Tab, although a shortcut had followed
+        6926, // A click passed for the late answer to an earlier request
+        237, // A wait in a canceled refresh went round in circles
     ] as [UInt64])
     func theLastRequestWins(seed: UInt64) async throws {
         let findings = try await RandomSequence(seed: seed).run().findings

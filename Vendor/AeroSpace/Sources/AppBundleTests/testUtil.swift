@@ -54,6 +54,10 @@ func setUpWorkspacesForTests() {
     config.defaultRootContainerOrientation = .horizontal // Make default layout predictable
 
     // Don't create any bindings and workspaces for tests
+    resetHotKeys()
+    TestKey.all = [:]
+    makeBindingKey = { TestKey($0, $1) }
+    activeMode = mainModeId
     config.modes = [mainModeId: Mode(bindings: [:])]
     config.persistentWorkspaces = []
 
@@ -66,6 +70,10 @@ func setUpWorkspacesForTests() {
     for child in macosMinimizedWindowsContainer.children + macosPopupWindowsContainer.children { child.unbindFromParent() }
     FocusOwner.shared.reset()
     FocusOwner.shared.insist = { _ in } // Tests bring nothing to the front
+    FocusOwner.shared.appInFront = { nil }
+    FocusOwner.shared.windows = { $0(nil) }
+    FocusOwner.shared.app = { _ in TestApp.shared }
+    resetHoverForTests()
     check(Workspace.get(byName: "setUpWorkspacesForTests").focusWorkspace())
     Workspace.garbageCollectUnusedWorkspaces()
     check(globalFocus.workspace.isEffectivelyEmpty)
@@ -85,6 +93,9 @@ func setUpWorkspacesForTests() {
     resetTilingLayoutsForTests()
     resetWorkspaceWindowSetsForTests()
     resetFloatingOriginsForTests()
+    RefusedApps.shared.reset()
+    WindowPermission.shared = WindowPermission(refused: .shared)
+    workspaceMenuShortcutRefused = nil
     RefreshOwner.shared.reset()
     SwitchDriver.shared = SwitchDriver(.none)
     nativeTabsServerForTests = nil
@@ -92,6 +103,28 @@ func setUpWorkspacesForTests() {
     SavedPlaces.resetForTests()
     LeftPlaces.resetForTests()
     workspaceMenuArrangementNoted = nil
+}
+
+/// A key that the engine has taken from all apps. It doesn't reach the Mac that runs the tests.
+@MainActor
+final class TestKey: BindingKey {
+    static var all: [String: TestKey] = [:]
+    static var taken: Set<String> { Set(all.values.filter(\.isEnabled).map(\.name)) }
+
+    let name: String
+    var isEnabled = true
+    private let pressed: () -> Void
+
+    init(_ binding: HotkeyBinding, _ pressed: @escaping () -> Void) {
+        name = binding.descriptionWithKeyNotation
+        self.pressed = pressed
+        Self.all[name] = self
+    }
+
+    /// The app in front gets it if the engine hasn't taken it.
+    static func press(_ name: String) {
+        if let key = all[name], key.isEnabled { key.pressed() }
+    }
 }
 
 extension ParsedCmd {

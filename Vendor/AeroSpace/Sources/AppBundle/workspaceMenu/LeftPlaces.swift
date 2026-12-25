@@ -79,7 +79,7 @@ enum LeftPlaces {
         if away.isEmpty || place(workspace) != nil && away.isDisjoint(with: arriving) { return }
         places[workspace.name] = Place(whole: whole, isPortrait: portrait ?? workspace.isPortrait)
         let rest = SavedWorkspace(workspace).tree
-        if Set(rest?.slots ?? []).union(away.map(Int.init)) == Set(whole.tree?.slots ?? []) { places[workspace.name]?.rest = rest }
+        if Set(rest?.slots ?? []) == Set(whole.tree?.slots ?? []).subtracting(away.map(Int.init)) { places[workspace.name]?.rest = rest }
     }
 
     static func renumber(_ numbers: [UInt64: UInt64]) {
