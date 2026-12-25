@@ -21,8 +21,8 @@ MORE = "\n".join(
     + [f"alt-ctrl-{k} = 'exec-and-forget echo {way} >> {ACTS}'" for k, way in WAY.items()]
     + [f"alt-ctrl-u = 'exec-and-forget echo click >> {ACTS}'", "",
        "[workspace-to-monitor-force-assignment]", *(f"{ws} = '{d}'" for ws, d in ((1, "main"), (2, "main"), (5, "Lab 2"), (6, "Lab 2"), (7, "Lab 3"), (8, "Lab 3"))), ""])
-FOUR = lambda button: {f"{button}.{way}": f"config:alt-ctrl-{k}" for k, way in WAY.items()}
-BUTTONS = {"back": "config:alt-ctrl-u", "middle": "pass", **FOUR("middle"), "forward": "config:alt-ctrl-u", **FOUR("forward"),
+FOUR = lambda button: {f"{button}.{way}": f"config:main:alt-ctrl-{k}" for k, way in WAY.items()}
+BUTTONS = {"back": "config:main:alt-ctrl-u", "middle": "pass", **FOUR("middle"), "forward": "config:main:alt-ctrl-u", **FOUR("forward"),
            "button5": "press:#79", "alt-back": "previous", "alt-forward": "next"}
 BACK, FORWARD, MIDDLE, FIFTH = 3, 4, 2, 5
 
@@ -255,6 +255,13 @@ class Lab:
                 for i in range(self.tries):
                     app = self.app("a", 1, tabs=3, delay=delay)
                     self.cli("workspace", "1")
+                    ids = list(app.ids.values())
+                    self.cli("focus", "--window-id", ids[-1])
+                    if self.until(lambda: self.focused() in ids and app.look()["active"], 5) is None:
+                        first.append((f"not begun: window {self.focused()} has the focus, not one of the tabs {ids}", None))
+                        self.apps.remove(app)
+                        app.stop()
+                        continue
                     time.sleep(1.2)
                     which = i % 3 + 1  # The one in front already, too
                     app.tell(f"select {which}")
@@ -269,6 +276,11 @@ class Lab:
                     fault = None if closed() == [which] else f"tab {which} was in front, closed {closed() or 'none'}"
                     if not fault and not (now["active"] and now["key"] and now["key"] == now["front"]):
                         fault = f"after tab {which} the keyboard is at {now['key'] or 'no tab'}, in front {now['front']}, active {now['active']}"
+                    if not closed():  # Does the key do it later?
+                        focused = self.focused()
+                        self.key(KEY["w"], "alt")
+                        late = self.until(lambda: closed(), 3)
+                        fault += f" within 3.3 s; the focus was at {'that tab' if focused == app.ids[which] else 'another tab' if focused in ids else 'another window'}; pressed again: {'closed ' + str(closed()) if late is not None else 'none'}"
                     first.append((fault, took and took * 1000))
                     if not fault:
                         self.key(KEY["w"], "alt")
@@ -377,10 +389,10 @@ class Lab:
         apps = {app.name: app for app in self.apps}
         for key, name in zip(keys, wanted):
             self.key(KEY[key], "alt")
-            took = self.until(lambda: self.focused() == self.by[name])
-            typing = took is not None and self.until(lambda: apps[name].look()["active"])
+            took = self.until(lambda: self.where.get(self.focused()) in tuple(name))  # Two letters: the window used last wins
+            typing = took is not None and self.until(lambda: apps[self.where[self.focused()]].look()["active"])
             if took is None or typing is None:
-                out.append(f"from {start} {' '.join(WAY[k] for k in keys[:len(out) + 1])}: at {self.where.get(self.focused())}, not {name}" + ("" if took is None else ", without the keyboard"))
+                out.append(f"from {start} {' '.join(WAY[k] for k in keys[:len(out) + 1])}: at {self.where.get(self.focused())}, not {' or '.join(name)}" + ("" if took is None else ", without the keyboard"))
                 return "; ".join(out[-1:]), None
             out.append("")
             slowest = max(slowest, took * 1000)
@@ -392,7 +404,7 @@ class Lab:
             ("two side by side", ["1280x800@right"], ["1", "5"], [("a", "lllhhh", "bcdcba"), ("a", "llllh", "bcddc"), ("d", "hhhhl", "cbaab")]),
             ("three in a row", ["1280x800@right", "1024x768@left"], ["1", "5", "7"], [("e", "lllllhhhhh", "fabcddcbaf"[:5] + "cbafe"), ("a", "hhhl", "feef"), ("b", "lhlh", "cbcb")]),
             ("one above", ["1280x800@above"], ["1", "5"], [("b", "kj", "db"), ("c", "jk", "ac"), ("a", "l", "b"), ("c", "lh", "dc")]),
-            ("two above a wide one", ["1280x800@right", "2560x1080@below"], ["1", "5", "7"], [("d", "jk", "fd"), ("a", "lll", "bcd"), ("e", "kj", "ae"), ("e", "l", "f")]),
+            ("two above a wide one", ["1280x800@right", "2560x1080@below"], ["1", "5", "7"], [("d", "jk", "fd"), ("a", "lll", "bcd"), ("e", "kj", ("ab", "e")), ("e", "l", "f")]),
         ]
         for name, screens, workspaces, walks in some:
             try:
@@ -450,6 +462,7 @@ class Lab:
                 for what, keys, modifiers in (("focus along the row", "hhhhllll", "alt"), ("a window moved along the row", "hhll", "alt+shift")):
                     tries = []
                     self.cli("focus", "--window-id", row.ids[5])
+                    self.cli("arrange", "--workspace", "1", "last-column")  # Five columns, so no step leaves the row
                     time.sleep(1)
                     for _ in range(self.tries):
                         since = len(eyes.events)
@@ -460,9 +473,15 @@ class Lab:
                         own = [e for e in eyes.of("seen", since) if e["d"] == 0]
                         strange = [(e["t"], [at[i] for i, c in enumerate(e["c"]) if near(c, "a")]) for e in seen]
                         strange = [(t, some) for t, some in strange if some]
-                        fault = f"the row was seen on the other display {len(strange)} times, first at {strange[0][1][:4]}" if strange else None
+                        fault = None
+                        if strange:
+                            ends = [next((e["t"] for e in seen if e["t"] > t), None) for t, _ in strange]
+                            long = [round((end - t) * 1000) for (t, _), end in zip(strange, ends) if end]
+                            fault = f"the row was seen on the other display {len(strange)} times, for {long} ms, first at {strange[0][1][:4]}"
                         if not fault and not own:
                             fault = "no picture of the row changed, so nothing was measured"
+                        if self.cli("list-windows", "--workspace", "5", "--format", "%{window-id}").split() != [str(quiet.ids[1])]:
+                            fault = "a window of the row went to the other display"
                         tries.append((fault, None))
                     self.row(f"edge, other display on the {side}: {what}", tries)
                 first = [e["c"] for e in eyes.of("seen") if e["d"] == 1][:1]
@@ -471,6 +490,7 @@ class Lab:
                 traceback.print_exc()
                 self.row(f"edge, other display on the {side}", [(f"the part itself failed: {e}", None)])
             if eyes:
+                (self.out / f"edge-{side}.json").write_text(json.dumps(eyes.events))
                 eyes.tell("quit")
                 eyes.stop()
             self.cli("arrange", "--workspace", "1", "free")
