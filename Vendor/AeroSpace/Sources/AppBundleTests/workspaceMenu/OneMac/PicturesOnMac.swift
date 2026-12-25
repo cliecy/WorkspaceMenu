@@ -50,9 +50,9 @@ final class PicturesOnMac: RowPicturing {
     }
 
     func show(_ pictures: [RowPicture], keeping: Set<CGWindowID>) {
-        wanted = keeping.union(pictures.map(\.window))
-        images = images.filter { wanted.contains($0.key) }
         up = sabotage.pictures(pictures, up)
+        wanted = keeping.union(up.map(\.window))
+        images = images.filter { wanted.contains($0.key) }
         tell()
     }
 

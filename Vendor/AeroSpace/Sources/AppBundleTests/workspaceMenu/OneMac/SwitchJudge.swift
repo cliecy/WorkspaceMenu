@@ -350,6 +350,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     /// If the judge can't say which window has the focus, it is the one that the engine takes it to be.
     @MainActor private func adoptsFocus(for raw: String) {
         guard keys == .open || keys == .other, !raw.hasPrefix("list-"), case .command(raw)? = acts.first?.what else { return }
+        if Self.isClose(raw), acts[0].seen == nil { return } // The app in front has no window. Then it closes nothing, and changes nothing
         if isRearranged || isJustResumed { adoptWorkspace() }
         if globalFocus.workspace.name == current { (keys, wantedSince, hadKeys, takenAt) = (keys(of: globalFocus.windowOrNil?.number), mac.clock.now, false, nil) }
     }
