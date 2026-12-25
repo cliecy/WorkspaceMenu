@@ -479,6 +479,20 @@ final class NativeTabsTest {
         assertPlaces(ws, [1, 2, 3])
     }
 
+    /// As with "Maximize all". The first one that is back must not count as a tab that took the place of the other one.
+    @Test(arguments: [false, true]) func windowsInTheSamePlaceComeBackOneByOne(kept: Bool) async throws {
+        let ws = try await start(kept: kept)
+        frames[3] = frames[1]
+        try await go([1, 2, 3], focus: 1)
+        for _ in 0 ..< 2 { try await go([99], focus: 1, after: 0.4) }
+        try await go([99, 3], focus: 1)
+        assertPlaces(ws, [1, 2, 3])
+        assertEquals(globalFocus.windowOrNil?.windowId, 1)
+        try await go([99, 1, 2, 3], focus: 1)
+        assertPlaces(ws, [1, 2, 3])
+        assertEquals(globalFocus.windowOrNil?.windowId, 1)
+    }
+
     @Test func aStartingAppsWindowNotYetOnASpaceKeepsItsPlace() async throws {
         let ws = try await start(kept: true)
         TabTestWindow.new(id: 4, parent: ws.rootTilingContainer, adaptiveWeight: WEIGHT_AUTO)
