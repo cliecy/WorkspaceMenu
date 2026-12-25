@@ -46,7 +46,7 @@ final class NativeTabsTest {
     private func layout() async throws {
         try await enforceWorkspaceWindowModes()
         conformWorkspaceLayouts()
-        for workspace in Workspace.all { try await workspace.layoutWorkspace() }
+        for workspace in Workspace.all { try await layOut(workspace) }
     }
 
     private func register(_ id: OpaqueWindowId) {

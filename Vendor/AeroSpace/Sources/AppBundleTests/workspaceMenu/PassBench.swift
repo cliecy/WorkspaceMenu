@@ -1101,7 +1101,7 @@ final class PassBench {
         wish = (window.nodeWorkspace?.name, window)
         // The same app was asked for a moment ago, and macOS says nothing that tells the two apart
         if let newest = FocusOwner.shared.requests.newest, newest.state == .sent, newest.target?.pid == window.app.pid { wish = nil }
-        if !toForget.isEmpty { wish = nil } // The engine hears of the closed window only later: as after Cmd-W, see `close`
+        if windows.contains(where: { $0.isClosed && $0.isBound }) { wish = nil } // The engine hears of the closed window only later: as after Cmd-W, see `close`
         FocusOwner.shared.pressed(isCommand: true)
         mac.bringToFront(window)
     }

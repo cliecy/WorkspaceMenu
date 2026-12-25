@@ -296,7 +296,8 @@ final class SwitchDriver {
                 requests[pid]?[news.number] = nil
                 switch end {
                     case .taken: tell(.answered(request.number, state.windows[request.window]?.ask?.goal == .hidden ? .parked(from: before) : .done))
-                    case .failed, .gone, .withdrawn: tell(.answered(request.number, .failed))
+                    case .failed, .withdrawn: tell(.answered(request.number, .failed))
+                    case .gone: tell(.answered(request.number, .gone))
                     case .replaced: break // The newer one has an end of its own
                 }
         }
@@ -395,10 +396,13 @@ final class SwitchDriver {
     }
 
     func askForQuit(_ frames: [UInt32: CGRect]) {
+        takeDisplays() // One may have gone a moment ago
         tell(.quit)
         nextLook?.cancel()
         for (id, frame) in frames.sorted(by: { $0.key < $1.key }) {
             guard let window = windows[id] ?? Window.all.first(where: { $0.number == id }), !window.inNativeSpace else { continue }
+            // Made for a display that is gone by now. The owner knows better
+            guard displays.contains(where: { $0.frame.contains(CGPoint(x: frame.midX, y: frame.midY)) }) else { continue }
             let wanted = WantedFrame(topLeft: Point(x: frame.minX, y: frame.minY), size: frame.size)
             outside.note(window, wanted)
             outside.writer(window)?.ask(id, wanted)

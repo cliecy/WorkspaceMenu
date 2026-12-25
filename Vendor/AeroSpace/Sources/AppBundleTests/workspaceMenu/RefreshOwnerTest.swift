@@ -15,7 +15,7 @@ struct RefreshOwnerTest {
         let b = bench.windows[1], place = b.frame.topLeftCorner
         b.movesItself(to: Point(x: 300, y: 300)) // Another program moves a tile. No list of windows is needed for that
         try await bench.settle()
-        #expect(b.frame.topLeftCorner == place && reads(bench).isEmpty)
+        #expect(b.frame.topLeftCorner == place && reads(bench).isEmpty, "\(bench.log.text)")
 
         let new = bench.open("new", app: "b")
         try await bench.settle()
@@ -292,7 +292,7 @@ struct RefreshOwnerTest {
         bench.close(tab)
         let views = await views(bench)
         #expect(views.count == 1, "\(views)")
-        #expect(next.frame.topLeftCorner == place.topLeftCorner && next.frame.size == place.size && next.isBound && !tab.isBound)
+        #expect(next.frame.topLeftCorner == place.topLeftCorner && next.frame.size == place.size && next.isBound && !tab.isBound, "\(bench.log.text)")
         try await bench.finish()
     }
 

@@ -6,9 +6,9 @@ import Testing
 @MainActor
 @Suite(.serializedGlobally)
 struct FramePlanTest {
-    // MARK: Against today's pass
+    // MARK: The recorded frames
 
-    @Test func thePlanHasTheRecordedFramesAndStoresWhatThePassStores() async throws {
+    @Test func thePlanHasTheRecordedFrames() async throws {
         var differences: [String] = []
         for golden in GoldenCase.all {
             // The plan
@@ -24,21 +24,9 @@ struct FramePlanTest {
             differences += GoldenFrames.differences(golden.name, Self.asked(plan, bench))
             differences += faults(plan, known, bench).map { "\(golden.name): \($0)" }
             if !plan.store() { differences.append("\(golden.name): not stored") }
-            let stored = layoutState()
             // Stored, the plan is still the same, apart from windows that were fullscreen until now
             if plan.endFullscreen.isEmpty { differences += frameDifferences(FramePlan.make(known), plan).map { "\(golden.name): \($0)" } }
             try await bench.finish()
-
-            // Today's pass, from the same start
-            let other = try await golden.makeBench()
-            try await golden.prepare(other)
-            try await other.onePass()
-            let passed = layoutState()
-            if stored != passed {
-                differences += zip(stored, passed).filter { $0 != $1 }.map { "\(golden.name): stored \($0), the pass \($1)" }
-                if stored.count != passed.count { differences.append("\(golden.name): other nodes") }
-            }
-            try await other.finish()
         }
         #expect(differences.isEmpty, "\(differences.prefix(40).joined(separator: "\n"))")
     }
@@ -618,8 +606,6 @@ struct FramePlanTest {
 
     // MARK: Random trees
 
-    /// Each tree is planned as it is, then the window modes are applied and the plan is compared with today's pass.
-    ///
     /// Before changing FramePlan.swift for good, run ten thousand: WM_PLAN_TREES sets the number of trees, WM_PLAN_SEED
     /// the first seed, so several runs can share them.
     @Test func everyWindowOfARandomTreeHasOnePlace() async throws {
@@ -640,7 +626,6 @@ struct FramePlanTest {
             if text(FramePlan.make(known, paused: paused)) != text(plan) { wrong.append("the second plan is another one") }
             if paused, !plan.hidden.isEmpty { wrong.append("hides while paused") }
             wrong += lostOnTheWay(after: plan, known, bench, paused: paused)
-            wrong += try await trees.differencesFromTodaysPass(paused: paused)
             for shown in plan.displays.flatMap(\.windows) { trees.seen["from \(shown.source)", default: 0] += 1 }
             for staying in plan.displays.flatMap(\.stays) { trees.seen["stays, \(staying.sight)", default: 0] += 1 }
             trees.seen["hidden", default: 0] += plan.hidden.count
@@ -651,7 +636,7 @@ struct FramePlanTest {
         #expect(found.isEmpty, "\(found.joined(separator: "\n"))")
         // The trees reach every outcome
         let outcomes = FramePlan.Reason.allCases.map(\.rawValue) + FramePlan.Shown.Source.allCases.map { "from \($0)" }
-            + FramePlan.Staying.Sight.allCases.map { "stays, \($0)" } + RandomTrees.Difference.allCases.map(\.rawValue) + ["hidden"]
+            + FramePlan.Staying.Sight.allCases.map { "stays, \($0)" } + ["hidden"]
         let missing = Set(outcomes).subtracting(trees.seen.keys)
         #expect(count < 1000 || missing.isEmpty, "Never happened: \(missing.sorted())")
         print("\(count) trees: " + trees.seen.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", "))
@@ -702,12 +687,12 @@ extension FramePlanTest {
         conformWorkspaceLayouts()
     }
 
-    /// What the caller knows about the windows of the bench, with today's homes.
+    /// What the caller knows about the windows of the bench, with the homes the switch owner has.
     private static func known(_ bench: PassBench) -> FramePlan.Knowledge {
         var known: FramePlan.Knowledge = [:]
         for window in bench.windows where !window.isClosed {
             let seen = window.place.end
-            let home = window.hiddenProportionalPosition.map { FramePlan.Home(position: $0, size: window.lastFloatingSize ?? seen.size) }
+            let home = SwitchDriver.shared.isHidden(window) ? SwitchDriver.shared.home(of: window) : nil
             known[window.windowId] = .init(sight: home == nil ? .stays : .returns, seen: seen, home: home)
         }
         return known
@@ -1029,18 +1014,6 @@ private final class RandomTrees {
         [BenchDisplay(1, "Low", 3840, 1440), BenchDisplay(2, "Narrow", x: 220, y: -1000, 1700, 1000), BenchDisplay(3, "Narrow too", x: 1920, y: -1000, 1700, 1000)],
         [BenchDisplay(7, "Main", 1920, 1080), BenchDisplay(3, "Above", x: 100, y: -900, 1600, 900)], // Their numbers are not their places in the list
     ]
-    /// What the plan does otherwise than today's pass, on purpose.
-    enum Difference: String, CaseIterable {
-        case backgroundTab = "today places a background tab"
-        case titleBar = "today leaves a title bar under the menu bar"
-        case tooLarge = "today a window stays larger than its display"
-        case widerInTheCorner = "today a hidden tile waits by its old width"
-        case alreadyThere = "today says nothing about a window that is in its corner"
-        case tooSmall = "today a tile gets less than 100 points or less than nothing"
-        case freeCorner = "today a hidden window is in sight on another display"
-        case onNoDisplay = "today a shown window stays on no display"
-        case pausedInPlace = "today pausing pushes a free window out from under the Dock and the menu bar"
-    }
     var seen: [String: Int] = [:]
     /// Others on the second of two displays.
     private static let ownGaps = Gaps(
@@ -1124,109 +1097,6 @@ private final class RandomTrees {
         }
         if bench.displays.count > 1, chance(5) { bench.setDisplays(.one) } // Gone, and the tree has not heard of it
         return known
-    }
-
-    /// Today's whole pass and the plan, on the same tree with the same windows. The windows stay hidden from one tree
-    /// to the next, so many come back or wait in a corner that is no longer the right one.
-    func differencesFromTodaysPass(paused: Bool) async throws -> [String] {
-        TrayMenuModel.shared.isEnabled = !paused
-        defer { TrayMenuModel.shared.isEnabled = true }
-        FramePlan.prepareDisplays()
-        if !paused {
-            try await enforceWorkspaceWindowModes()
-            conformWorkspaceLayouts()
-        }
-        // Today a free window under the mouse is still placed. The plan leaves it alone on purpose
-        if used.contains(where: { $0.windowId == currentlyManipulatedWithMouseWindowId && $0.isFloating }) { currentlyManipulatedWithMouseWindowId = nil }
-        var known: FramePlan.Knowledge = [:]
-        for window in used {
-            window.asked = GoldenFrame()
-            // For half a second today's code doubts a frame in the corner a window has just left. Here frames are taken at once
-            window.clearCornerRestore()
-            // Today it is noted when the window is hidden, and the trees write any number there afterwards
-            if window.isHiddenInCorner { window.lastFloatingSize = window.frame.size }
-            let home = window.hiddenProportionalPosition.map { FramePlan.Home(position: $0, size: window.lastFloatingSize ?? window.frame.size) }
-            known[window.windowId] = .init(sight: home == nil ? .stays : .returns, seen: window.frame, home: home)
-        }
-        let frames = Dictionary(uniqueKeysWithValues: used.map { (ObjectIdentifier($0), $0.frame) })
-        let plan = FramePlan.make(known)
-        var wanted: [ObjectIdentifier: GoldenFrame] = [:]
-        for shown in plan.displays.flatMap(\.windows) { wanted[ObjectIdentifier(shown.window)] = GoldenFrame(topLeft: shown.topLeft, size: shown.size) }
-        for hidden in plan.hidden { wanted[ObjectIdentifier(hidden.window)] = GoldenFrame(topLeft: hidden.topLeft) }
-        let slots = Dictionary(uniqueKeysWithValues: plan.hidden.map { (ObjectIdentifier($0.window), $0.slot) })
-        // Rows where spreading the difference evenly leaves a window too little. What is inside gets other rooms than today
-        var other: Set<ObjectIdentifier> = [], found: [String] = []
-        for row in plan.rows {
-            let stored = row.children.map { $0.getWeight(row.orientation) }, length = row.weights.reduce(0, +)
-            let even = stored.map { $0 + (length - stored.reduce(0, +)) / CGFloat(stored.count) }
-            if zip(row.weights, even).allSatisfy({ abs($0 - $1) < 0.01 }) { continue }
-            if even.min()! >= 160 { found.append("a row with room for all is shared otherwise: \(even), planned \(row.weights)") } // 100 and the largest gap
-            seen[Difference.tooSmall.rawValue, default: 0] += 1
-            func add(_ node: TreeNode) { other.insert(ObjectIdentifier(node)); node.children.forEach(add) }
-            row.children.forEach(add)
-        }
-        let state = layoutState(storing: plan, without: other)
-
-        try await layoutWorkspaces()
-
-        func far(_ a: CGFloat?, _ b: CGFloat?) -> Bool { if let a, let b { abs(a - b) > 0.01 } else { (a == nil) != (b == nil) } }
-        /// The frame today's pass would ask for with the difference taken out, and the name of the difference.
-        func onPurpose(_ window: PlanWindow, _ old: GoldenFrame, _ new: GoldenFrame) -> (GoldenFrame, Difference)? {
-            let id = ObjectIdentifier(window)
-            guard let frame = frames[id], let display = window.nodeMonitorInfo else { return nil }
-            if slots.keys.contains(id), let now = new.topLeft {
-                func isSeen(_ topLeft: Point) -> Bool {
-                    let size = CGSize(width: max(frame.width, (slots[id] ?? nil)?.width ?? 0), height: max(frame.height, (slots[id] ?? nil)?.height ?? 0))
-                    return globalUnsortedMonitorInfos.contains { min(topLeft.x + size.width, $0.rect.maxX) - max(topLeft.x, $0.rect.minX) > 1.01 && min(topLeft.y + size.height, $0.rect.maxY) - max(topLeft.y, $0.rect.minY) > 1.01 }
-                }
-                if isSeen(old.topLeft ?? frame.topLeftCorner), !isSeen(now) { return (new, .freeCorner) }
-            }
-            if slots.keys.contains(id), old == GoldenFrame(), let there = new.topLeft, known[window.windowId]?.sight == .returns {
-                let wider = there.x < display.rect.minX ? max(0, ((slots[id] ?? nil)?.width ?? 0) - frame.width) : 0
-                return max(abs(there.x + wider - frame.minX), abs(there.y - frame.minY)) <= 100 ? (new, .alreadyThere) : nil
-            }
-            if let slot = slots[id] ?? nil, let x = old.topLeft?.x, x <= display.visibleRect.minX, slot.width > frame.width {
-                return (GoldenFrame(topLeft: old.topLeft.map { Point(x: $0.x - (slot.width - frame.width), y: $0.y) }), .widerInTheCorner)
-            }
-            guard window.isFloating else { return nil }
-            if window.lifeStatus != .alive { return (GoldenFrame(), .backgroundTab) }
-            let shown = plan.displays.flatMap(\.windows).first { $0.window === window }
-            if paused, let topLeft = old.topLeft { // Showing a workspace doesn't, so the plan has no other rule for pausing
-                let from = shown?.topLeft ?? frame.topLeftCorner, area = display.visibleRect
-                func push(_ value: CGFloat, _ low: CGFloat, _ high: CGFloat) -> CGFloat { max(low, min(value, high)) }
-                let pushed = Point(x: push(from.x, area.minX, area.maxX - frame.width), y: push(from.y, area.minY, area.maxY - frame.height))
-                if !far(topLeft.x, pushed.x), !far(topLeft.y, pushed.y), shown?.size == nil { return (new, .pausedInPlace) }
-            }
-            if known[window.windowId]?.sight == .stays {
-                let touches = globalUnsortedMonitorInfos.contains { $0.rect.minX + 1 <= frame.maxX && $0.rect.maxX >= frame.minX + 1 && $0.rect.minY + 1 <= frame.maxY && $0.rect.maxY >= frame.minY + 1 }
-                if !touches { return (new, .onNoDisplay) } // `faults` checks where it goes
-            }
-            guard let topLeft = old.topLeft, shown?.source != .fullscreen else { return nil }
-            let rect = display.rect, area = display.visibleRect
-            if frame.width > rect.width || frame.height > rect.height {
-                if shown?.source == .home { return (new, .tooLarge) } // `faults` checks the place
-                // The other axis is as today
-                let size = CGSize(width: frame.width > rect.width ? area.width : frame.width, height: frame.height > rect.height ? area.height : frame.height)
-                return (GoldenFrame(topLeft: Point(x: frame.width > rect.width ? new.topLeft?.x ?? .nan : topLeft.x,
-                                                   y: frame.height > rect.height ? area.minY : max(topLeft.y, area.minY)), size: size), .tooLarge)
-            }
-            return topLeft.y < area.minY ? (GoldenFrame(topLeft: Point(x: topLeft.x, y: area.minY)), .titleBar) : nil
-        }
-        func isSame(_ old: GoldenFrame, _ new: GoldenFrame) -> Bool {
-            // A size below zero is asked for as it is today, and as zero by the plan
-            !far(old.topLeft?.x, new.topLeft?.x) && !far(old.topLeft?.y, new.topLeft?.y)
-                && !far(old.size.map { max($0.width, 0) }, new.size?.width) && !far(old.size.map { max($0.height, 0) }, new.size?.height)
-        }
-        found += used.compactMap { window -> String? in
-            if other.contains(ObjectIdentifier(window)) { return nil }
-            seen["compared with today", default: 0] += 1
-            let old = window.asked, new = wanted[ObjectIdentifier(window)] ?? GoldenFrame()
-            if isSame(old, new) { return nil }
-            if let (expected, difference) = onPurpose(window, old, new), isSame(expected, new) { seen[difference.rawValue, default: 0] += 1; return nil }
-            return "\(window): today \(GoldenFrames.text(old)), planned \(GoldenFrames.text(new)), known \(known[window.windowId] as Any), size \(frames[ObjectIdentifier(window)]?.size as Any), \(plan.displays.flatMap(\.windows).first { $0.window === window }.map { "\($0.source)" } ?? "-")"
-        }
-        found += zip(state, layoutState(without: other)).filter { $0 != $1 }.map { "planned \($0), today \($1)" }
-        return found
     }
 
     /// Whole trees go at once: unbinding a window looks up the names in its call stack.

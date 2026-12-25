@@ -341,6 +341,7 @@ final class NativeTabs {
         let previous = new.nodeWorkspace
         let weight = (parent as? TilingContainer).map { old.getWeight($0.orientation) } ?? WEIGHT_AUTO
         new.unbindFromParent()
+        bringToLife(parent)
         new.bind(to: parent, adaptiveWeight: weight, index: old.ownIndex(in: .all) ?? INDEX_BIND_LAST)
         new.lastFloatingSize = old.lastFloatingSize
         new.isFullscreen = old.isFullscreen
@@ -378,12 +379,18 @@ final class NativeTabs {
             {
                 // Other windows changed too. Go behind the window that was in front of the closed tab.
                 new.unbindFromParent()
+                bringToLife(parent)
                 new.bind(to: parent, adaptiveWeight: WEIGHT_AUTO, index: (before.ownIndex(in: .all) ?? 0) + 1)
             }
         }
         previous?.normalizeContainers()
         refocus(focused, old, new)
         resetClosedWindowsCache()
+    }
+
+    /// The tab that goes may have been the last one in there that wasn't closed yet.
+    private func bringToLife(_ node: TreeNode) {
+        for case let container as TilingContainer in node.parentsWithSelf { container.lifeStatus = .alive }
     }
 
     private func refocus(_ focused: Window?, _ old: OpaqueWindowId, _ new: Window) {

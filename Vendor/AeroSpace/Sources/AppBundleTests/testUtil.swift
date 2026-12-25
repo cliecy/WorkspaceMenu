@@ -147,3 +147,15 @@ extension FocusCommand {
 }
 
 func parseCommand(_ raw: String) -> ParsedCmd<Shell<any Command>> { parseCommand(raw, allowExecAndForget: true, allowEval: true) }
+
+/// Plans the visible workspaces and gives the windows of this one their frames. The apps do as they are told.
+@MainActor
+func layOut(_ workspace: Workspace) async throws {
+    var known: FramePlan.Knowledge = [:]
+    for window in Workspace.all.flatMap(\.allLeafWindowsRecursive) {
+        known[window.windowId] = FramePlan.Known(seen: try await window.getAxRect(.nonCancellable))
+    }
+    let plan = FramePlan.make(known, paused: false)
+    check(plan.store())
+    for shown in plan.displays.flatMap(\.windows) where shown.workspace === workspace { shown.window.setAxFrame(shown.topLeft, shown.size) }
+}
