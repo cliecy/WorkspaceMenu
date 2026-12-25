@@ -42,6 +42,7 @@ final class FocusOwner {
     func reset() {
         requests = FocusRequests()
         lastTurn = nil
+        followedFrom = nil
         sent = nil
         FocusTurn.bodies = []
         refresh = Self.realRefresh
@@ -186,8 +187,15 @@ final class FocusOwner {
         }
     }
 
-    /// Another tab shows in its place.
-    func replaced(_ old: OpaqueWindowId, by new: Window) { requests.replaced(old, by: target(new)) }
+    /// Where the focus was before a window was followed.
+    private var followedFrom: FrozenFocus?
+
+    /// Another tab shows in its place. True if the focus has gone back from it.
+    func replaced(_ old: OpaqueWindowId, by new: Window) -> Bool {
+        let isElsewhere = followedFrom.map { $0.workspaceName != new.nodeWorkspace?.name } ?? false
+        guard requests.replaced(old, by: target(new), isElsewhere: isElsewhere), let followedFrom else { return false }
+        return setFocus(to: followedFrom.live)
+    }
 
     // MARK: The user
 
@@ -252,7 +260,9 @@ final class FocusOwner {
                         await EngineTime.current.sleep(time)
                         if let actions = self.requests.due(number, now: self.now) { self.perform(actions) } else { self.refresh() }
                     }
-                case .follow(let id): _ = Window.get(byId: id)?.focusWindow()
+                case .follow(let id):
+                    followedFrom = currentFocus
+                    _ = Window.get(byId: id)?.focusWindow()
             }
         }
     }

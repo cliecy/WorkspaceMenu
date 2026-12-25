@@ -381,6 +381,7 @@ struct RandomSequencesTest {
         56, 577, 600, 1294, 1370, 1773, 2019, 2182, 2420, 6356, 8808, // A late app was followed, or the newest request was forgotten
         3742, 4392, 8221, // An app that the user had chosen was given up when a late one came on top, or a late one was forgotten during a pause
         1279, 1316, // A workspace was dropped while a command waited, which ended the engine
+        1072, 2197, 6810, 8265, // A new tab was followed before it was known whose tab it is
         237, // A wait in a canceled refresh went round in circles
     ] as [UInt64])
     func theLastRequestWins(seed: UInt64) async throws {

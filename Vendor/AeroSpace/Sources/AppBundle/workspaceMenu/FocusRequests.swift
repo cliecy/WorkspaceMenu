@@ -139,6 +139,9 @@ struct FocusRequests {
     private var decidedAt = 0
     private var lastRead = 0
     private var lastCheck = 0
+    /// A window that was followed although nobody has chosen it, and what was asked for until then. It may turn out to be
+    /// another tab of a window that would not have been followed. See `replaced`.
+    private var unexplained: (window: OpaqueWindowId, instead: Request)?
     /// Sent, and the app hasn't come to the front since, as far as anybody can tell. Oldest first.
     private(set) var onTheWay: [Target] = []
 
@@ -168,6 +171,7 @@ struct FocusRequests {
     /// The model has its focus here now. Replaces the request before it.
     mutating func asked(_ target: Target, raises: Bool = false, waitsForFrame: Bool = false, now: ContinuousClock.Instant) -> [Action] {
         let number = nextNumber()
+        if unexplained?.window != target.window { unexplained = nil } // Otherwise a command has found it here and has left it there
         if !isRecent(now) { onTheWay = [] } // They don't come any more
         if let newest, newest.target == target, !raises, newest.state == .waiting || newest.state == .sent && !newest.isClick {
             self.newest?.number = number
@@ -322,7 +326,9 @@ struct FocusRequests {
         guard let newest else { return follow(window, read) }
         if newest.state != .confirmed, newest.target?.pid == window.pid { return missed(now) } // The app is there, its window isn't yet
         if isElsewhere, newest.state == .waiting || newest.state == .sent { return echo(now) }
-        return follow(window, read)
+        let actions = follow(window, read)
+        unexplained = (window.window, newest)
+        return actions
     }
 
     private func isPickedByMacOS(_ window: Target, _ now: ContinuousClock.Instant) -> Bool {
@@ -369,6 +375,7 @@ struct FocusRequests {
         decidedAt = nextNumber()
         choice = nil
         end = nil
+        unexplained = nil
         if onTheWay.isEmpty { askedAt = nil }
         newest = Request(target: window, number: nextNumber(), state: .confirmed)
         return [.withdraw, .follow(window.window)]
@@ -514,8 +521,18 @@ struct FocusRequests {
     }
 
     /// Another tab shows in the place of this one. An app that was asked for the old one comes with the new one.
-    mutating func replaced(_ old: OpaqueWindowId, by new: Target) {
+    ///
+    /// True if the new one was followed and would not have been, had it been known as this one: it is late, or on another
+    /// workspace (`isElsewhere`) while the newest request was still on its way. The focus goes back then.
+    mutating func replaced(_ old: OpaqueWindowId, by new: Target, isElsewhere: Bool) -> Bool {
+        let isLate = onTheWay.contains { $0.window == old }
         onTheWay = onTheWay.map { $0.window == old ? new : $0 }
+        guard let unexplained, unexplained.window == new.window, unexplained.instead.target?.window != old, newest?.target == new,
+              isLate || isElsewhere && unexplained.instead.state != .confirmed && unexplained.instead.state != .missed else { return false }
+        if isLate { hasCome(new) }
+        self.unexplained = nil
+        decidedAt = nextNumber()
+        return true
     }
 
     /// The window with the keyboard closed, and its app picks the next one by itself.
@@ -552,6 +569,7 @@ struct FocusRequests {
     /// The mouse went down on this window. Nil is anything that isn't a window of ours, such as the Dock.
     mutating func clicked(_ window: Target?, now: ContinuousClock.Instant) -> [Action] {
         end = nil
+        unexplained = nil
         guard let window else { choice = .any; return [] }
         choice = .app(window.pid)
         decidedBy = nextNumber() // Also over a command that still waits, if the window has the focus already

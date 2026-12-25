@@ -348,8 +348,33 @@ struct FocusRequestsTest {
         arrive(one, 0)
         _ = go(old, 100)
         _ = go(one, 110)
-        requests.replaced(2, by: new)
+        #expect(!requests.replaced(2, by: new))
         #expect(sends(report(new, 200, here: true)) == [1])
+    }
+
+    /// The new tab is heard of first, and for the engine it is a new window here. Only then it turns out whose tab it is.
+    @Test func aLateAppIsStillLateIfItsTabIsHeardOfFirst() {
+        let old = Self.target(2, pid: 5), new = Self.target(3, pid: 5)
+        arrive(one, 0)
+        _ = go(old, 100)
+        _ = go(one, 110)
+        #expect(follows(report(new, 200, here: true)) == 3)
+        #expect(requests.replaced(2, by: new) && requests.isUnasked)
+        _ = go(one, 210); _ = comes(1, 211); _ = report(one, 212)
+        // It is the user who opens a tab in the window in front
+        let tab = Self.target(4, pid: 1)
+        #expect(follows(report(tab, 3000, here: true)) == 4)
+        #expect(!requests.replaced(1, by: tab))
+    }
+
+    /// Workspace 1 is on its way out, and its window gets another tab.
+    @Test(arguments: [false, true]) func aNewTabOfTheWindowThatWasLeft(isThere: Bool) {
+        let tab = Self.target(3, pid: 1)
+        arrive(one, 0)
+        _ = go(nine, 3000)
+        if isThere { _ = comes(9, 3001); _ = report(nine, 3002) }
+        #expect(follows(report(tab, 3010, here: true)) == 3)
+        #expect(requests.replaced(1, by: tab, isElsewhere: true) == !isThere)
     }
 
     @Test func aLateAppIsStillLateAfterAPause() {
@@ -723,5 +748,5 @@ private final class Rules {
     func pressed(isCommand: Bool) { rules.pressed(isCommand: isCommand) }
     func usedShortcut() { rules.usedShortcut() }
     func resumed() { rules.resumed() }
-    func replaced(_ old: OpaqueWindowId, by new: FocusRequests.Target) { rules.replaced(old, by: new) }
+    func replaced(_ old: OpaqueWindowId, by new: FocusRequests.Target, isElsewhere: Bool = false) -> Bool { rules.replaced(old, by: new, isElsewhere: isElsewhere) }
 }

@@ -1206,12 +1206,19 @@ final class PassBench {
         FocusOwner.shared.usedShortcut()
         return session(raw, picksWorkspace: command.picksWorkspace, picksFocus: command.picksFocus) { [self] in
             log.add(.runs(raw))
+            let clicked = wish?.window, place = clicked?.nodeWorkspace
             _ = await command.run(.defaultEnv, .emptyStdin)
+            // It waited, and has moved the window that the user has clicked since. To go after it or to stay is both right
+            if number != wishes, let clicked, clicked === wish?.window, clicked.nodeWorkspace !== place { wish = nil }
             // The others depend on where the focus was. Their result counts unless the user has asked for more since.
             if number == wishes, wish == nil {
                 // One that left the focus alone while the app chosen before it hasn't said which window it has
                 let requests = FocusOwner.shared.requests
-                wish = requests.newest?.app != nil && !requests.isUnasked ? before : (globalFocus.workspace.name, globalFocus.windowOrNil as? BenchWindow)
+let focused = globalFocus.windowOrNil as? BenchWindow
+                // The user had clicked a tab that the engine takes for a new window here until it knows its group
+                let isTabFromElsewhere = focused.map { tab in windows.contains { $0 !== tab && $0.place === tab.place && $0.isBound && $0.nodeWorkspace !== tab.nodeWorkspace } } ?? false
+                let isBefore = requests.newest?.app != nil && !requests.isUnasked || isTabFromElsewhere && before?.window === focused
+                wish = isBefore ? before : (globalFocus.workspace.name, focused)
                 wishes = number
             }
         }
