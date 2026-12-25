@@ -685,6 +685,46 @@ struct FocusBenchTest {
 
     // MARK: - Slow and doubtful apps
 
+    /// "Do you want to save?" The person has to answer that. One that closes, or an app that hangs, keeps no keys.
+    @Test(arguments: ["asks", "closes", "closes slowly", "hangs"]) func aWindowKeepsTheKeysUntilItIsClosed(_ how: String) async throws {
+        let bench = try await bench(["1"])
+        let closing = bench.window("closing", on: "1")
+        bench.click(closing)
+        bench.refresh()
+        try await bench.settle()
+        await bench.pass(1500)
+        closing.refusesToClose = how == "asks"
+        if how == "closes slowly" { closing.benchApp.answers = .after(200) }
+        if how == "hangs" { closing.benchApp.answers = .held }
+        bench.log.clear()
+        bench.command("close")
+        await bench.pass(150)
+        #expect((bench.mac.front === closing) == (how != "closes"), "\(bench.log.text)")
+        await bench.pass(1200)
+        #expect((bench.mac.front === closing) == (how == "asks"), "\(bench.log.text)")
+        if how == "asks" {
+            #expect(!bench.log.has(.askFocus("w1")) && globalFocus.windowOrNil === closing, "\(bench.log.text)")
+        } else {
+            #expect(bench.mac.front?.label == "w1" && globalFocus.windowOrNil === bench.windows[0], "\(bench.log.text)")
+        }
+        closing.benchApp.answers = .after(1)
+        try await bench.settle()
+        try await bench.finish()
+    }
+
+    /// The question stays open, and the user goes on without an answer.
+    @Test func aCommandAfterCloseDoesNotWait() async throws {
+        let bench = try await bench(["2", "1"])
+        bench.windows[1].refusesToClose = true
+        bench.command("close")
+        await bench.pass(30)
+        bench.command("workspace 2")
+        try await bench.settle()
+        expectEnd("2", bench, "close, then 2")
+        #expect(!bench.log.has(.focused("desktop")), "\(bench.log.text)")
+        try await bench.finish()
+    }
+
     /// The app in front hangs, and the user wants to get away from it (threads-2).
     @Test(arguments: ["focus left", "move-node-to-workspace 5"]) func anAppThatHangsKeepsNoCommandWaiting(_ command: String) async throws {
         let bench = try await bench(["1"])

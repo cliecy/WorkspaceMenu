@@ -61,6 +61,7 @@ final class FocusOwner {
         known = nil
         overlays = nil
         activation += 1
+        toClose = nil
         FocusTurn.bodies = []
         refresh = Self.realRefresh
         withdraw = Self.realWithdraw
@@ -238,8 +239,41 @@ final class FocusOwner {
         return true
     }
 
+    /// A command closes it. Its app can ask whether to save first, and that question needs the keys.
+    func closing(_ window: Window) { toClose = window.windowId }
+    private var toClose: OpaqueWindowId?
+    /// An app that hangs doesn't keep them.
+    private static let closeLimit: Duration = .milliseconds(1000)
+
+    /// The request that stands for this wait.
+    private var waiting: Int?
+    fileprivate var waitsForClose: Bool { waiting != nil && waiting == requests.newest?.number }
+
+    /// The window counts as closed already, but its app is still at it. The model has gone on. macOS is asked only when the
+    /// window has left the screen, unless something else decides before that.
+    private func waitsForClose(_ window: Window, on workspace: Workspace) {
+        requests.leaveToMacOS()
+        waiting = requests.newest?.number
+        let number = waiting, end = now + Self.closeLimit
+        Task.startUnstructured { @MainActor in
+            while self.now < end, window.lifeStatus == .dead, SwitchDriver.shared.isOnScreen(window.number) {
+                await EngineTime.current.sleep(self.now + .milliseconds(10))
+                if self.requests.newest?.number != number || self.requests.isUnasked { return }
+            }
+            self.waiting = nil
+            if window.lifeStatus == .dead { return self.closed(window, on: workspace) }
+            // It asks, and is back in its place
+            if currentFocus.live.workspace == window.nodeWorkspace, window.focusWindow() { self.ask(window) }
+        }
+    }
+
     /// The window is no longer in the tree, and the focus is where it belongs without it.
     func closed(_ window: Window, on workspace: Workspace) {
+        let isAsked = toClose == window.windowId
+        toClose = nil
+        if isAsked, requests.isInFront(window.windowId), workspace == currentFocus.live.workspace, SwitchDriver.shared.isOnScreen(window.number) {
+            return waitsForClose(window, on: workspace)
+        }
         let hadKeyboard = requests.isInFront(window.windowId)
         // Its app can have said already that it has no window now
         let isAppInFront = appInFront() == window.app.pid && requests.windowInFront == target(window)
@@ -528,6 +562,7 @@ final class FocusTurn {
     /// The body is done. The model has its focus, and macOS gets to know.
     func ask(_ intent: SwitchIntent) {
         let owner = FocusOwner.shared
+        if !picksFocus, picksWorkspace == nil, owner.waitsForClose { return }
         if !picksFocus, before == globalFocus.windowOrNil, owner.leaveHiddenApp() { return }
         let focus = globalFocus.windowOrNil
         if isOverruled {
