@@ -877,6 +877,24 @@ struct FocusRequestsTest {
         #expect(follows(report(two, 5010, here: true)) == 2)
     }
 
+    /// Another app has been asked for since, and the app of the closed window shows its next one first (judge 22).
+    @Test(arguments: [true, false]) func whatMacOSShowsOnTheWayToTheNextWindowIsNoNews(hasCome: Bool) {
+        let closed = Self.target(5, pid: 7), other = Self.target(6, pid: 7)
+        arrive(closed, 0)
+        #expect(ends(closed, 5000))
+        _ = requests.asked(two, now: at(5001))
+        _ = requests.send(requests.newest!.number, now: at(5001))
+        if hasCome { _ = comes(2, 5002); _ = report(two, 5003, here: true); _ = comes(7, 5004) }
+        let actions = report(other, 5010, here: true)
+        #expect(follows(actions) == nil && requests.newest?.target == two && sends(actions) == (hasCome ? [2] : []))
+        _ = comes(2, 5200)
+        #expect(report(two, 5201, here: true) == [] && requests.newest?.state == .confirmed)
+        // A click there counts
+        _ = requests.clicked(other, now: at(5300))
+        _ = comes(7, 5310)
+        #expect(requests.newest?.target == other)
+    }
+
     @Test func aClosedWindowThatDidNotHaveTheKeyboardOwesNothing() {
         arrive(nine, 0)
         #expect(!ends(two, 5000))
