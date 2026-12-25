@@ -101,6 +101,11 @@ private struct ConformedRecipe: Equatable {
         }
         slotOrders[name] = order
     }
+    noteReplaced(old, by: new, name)
+}
+
+/// The new window has the place of the old one and its size, so it isn't new to the tree.
+@MainActor func noteReplaced(_ old: OpaqueWindowId, by new: OpaqueWindowId, _ name: String) {
     if conformedWindows[name]?.remove(old) != nil { conformedWindows[name]?.insert(new) }
 }
 
@@ -136,18 +141,15 @@ extension Workspace {
             strips[name]?.isWaiting = true
             return
         }
-        // Only the user decides which workspace of a display was used last
-        keepingRecency {
-            switch tilingLayout(of: name) {
-                case .free:
-                    forgetConformState(name)
-                    strips[name]?.isCurrent = false
-                case .shaped(let recipe): conform(to: recipe)
-                case .scrolling:
-                    let order = slotOrders[name]
-                    forgetConformState(name)
-                    conformToStrip(order: order)
-            }
+        switch tilingLayout(of: name) {
+            case .free:
+                forgetConformState(name)
+                strips[name]?.isCurrent = false
+            case .shaped(let recipe): conform(to: recipe)
+            case .scrolling:
+                let order = slotOrders[name]
+                forgetConformState(name)
+                conformToStrip(order: order)
         }
     }
 
@@ -239,8 +241,6 @@ extension Workspace {
     /// stay in the root so they can come back; they take no space. Focus history is kept.
     @MainActor func rebuild(_ root: TilingContainer, _ shape: LayoutShape, _ windows: [Window],
                             keepingProportions: Bool = false, settled settledIds: Set<OpaqueWindowId> = []) {
-        let recency = root.windowsByRecency
-        let mostRecent = mostRecentWindowRecursive
         // Keep the user's proportions at the top level when it keeps its direction and number of parts, so a
         // widened main window stays wide as windows come and go. Only children whose settled windows all belong to
         // the part they map to count: a window that arrived this pass (new, moved in, tiled again after
@@ -286,10 +286,6 @@ extension Workspace {
                 for child in children { child.bind(into: root, weight: vertical ? size.height : size.width, size: size, windows) }
         }
         for window in resting { window.bind(to: root, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST) }
-
-        // Binding marks each window most recent. Replay the old order, least recent first.
-        for window in recency.reversed() where window.parent != nil { window.markAsMostRecentChild() }
-        mostRecent?.markAsMostRecentChild()
     }
 }
 
@@ -344,11 +340,6 @@ extension TreeNode {
         }
     }
 
-    /// Every window below this node, most recently used first, following each container's MRU order.
-    @MainActor var windowsByRecency: [Window] {
-        if let window = self as? Window { return [window] }
-        let recent = Array(_mruChildren)
-        let ordered = recent + children.filter { child in !recent.contains { $0 === child } }
-        return ordered.flatMap(\.windowsByRecency)
-    }
+    /// Every window below this node, the one used last first.
+    @MainActor var windowsByRecency: [Window] { allLeafWindowsRecursive.sorted { $0.usedAt > $1.usedAt } }
 }

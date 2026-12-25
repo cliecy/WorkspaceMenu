@@ -57,6 +57,7 @@ extension Workspace {
     else { return false }
     for (workspace, old, new) in [(one, first, second), (other, second, first)] {
         slotOrders[workspace.name] = slotOrders[workspace.name]?.map { $0 == old.windowId ? new.windowId : $0 }
+        noteReplaced(old.windowId, by: new.windowId, workspace.name)
         strips[workspace.name]?.strip.renumber { $0 == old.windowId.rawId ? new.windowId.rawId : $0 }
     }
     swapWindows(mruDominant: first, second)
@@ -68,7 +69,10 @@ extension Workspace {
 /// In a scrolling workspace the strip knows what moving means.
 @MainActor func moveBySwappingSlots(_ window: Window, _ direction: CardinalDirection) -> Bool? {
     if let workspace = window.scrollingWorkspace { return moveInStrip(window, direction, workspace) }
-    guard let workspace = window.nodeWorkspace, let target = Surroundings(window, in: workspace).look(direction).window else { return nil }
+    guard let workspace = window.nodeWorkspace, case let seen = Surroundings(window, in: workspace).look(direction), var target = seen.window else { return nil }
+    if let back = DisplayPath.shared.swappedWith(window, direction), let (parent, index) = seen.neighbour,
+       let other = parent.children[index].allLeafWindowsRecursive.first(where: { $0.windowId == back && $0.lifeStatus.isInhabited }) { target = other }
+    DisplayPath.shared.swapped(window, target, direction)
     swapWindows(mruDominant: window, target)
     return true
 }

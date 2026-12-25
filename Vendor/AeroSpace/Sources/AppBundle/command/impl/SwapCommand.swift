@@ -25,15 +25,8 @@ struct SwapCommand: Command {
                 }
                 let surroundings = Surroundings(currentWindow, in: target.workspace)
                 let seen = surroundings.look(direction)
-                // WorkspaceMenu: at the edge of the workspace, with the window on the next display
-                if seen.window == nil, !args.wrapAround, let display = seen.display {
-                    let landing = surroundings.landing(on: display, direction) ?? display.visibleWorkspace.desktopMRU
-                    guard let landing, swapAcrossWorkspaces(currentWindow, landing) else { return .fail }
-                    if args.swapFocus { return .from(bool: landing.focusWindow()) }
-                    guard surroundings.hasFocus else { return .succ }
-                    let isFocused = currentWindow.focusWindow()
-                    DisplayPath.shared.crossed(direction, surroundings, to: display, leaving: nil)
-                    return .from(bool: isFocused)
+                if seen.window == nil, args.boundaries == .allMonitorsOuterFrame, let display = seen.display { // WorkspaceMenu
+                    return swapOverDisplays(currentWindow, display, direction, surroundings, io, swapFocus: args.swapFocus)
                 }
                 targetWindow = seen.window ?? (args.wrapAround ? seen.wrappedWindow : nil)
             case .dfsNextPrev(let nextPrev):
@@ -65,4 +58,28 @@ struct SwapCommand: Command {
         }
         return .succ
     }
+}
+
+/// WorkspaceMenu: at the edge of the workspace, with a tile on the next display. Each takes the place and the size of the other.
+@MainActor private func swapOverDisplays(
+    _ window: Window,
+    _ display: MonitorInfo,
+    _ direction: CardinalDirection,
+    _ surroundings: Surroundings,
+    _ io: CmdIo,
+    swapFocus: Bool,
+) -> BinaryExitCode {
+    guard window.parent is TilingContainer, !window.isFullscreen else {
+        return .fail(io.err("Only a tiled window can change places with one on another display"))
+    }
+    guard let other = surroundings.tileToSwap(on: display, direction) else {
+        return .fail(io.err("There is no tiled window on '\(display.name)' to change places with"))
+    }
+    let otherHadFocus = globalFocus.windowOrNil == other
+    guard swapAcrossWorkspaces(window, other) else { return .fail(io.err(bugPrompt())) }
+    if swapFocus || otherHadFocus { return .from(bool: other.focusWindow()) }
+    guard surroundings.hasFocus else { return .succ }
+    let isFocused = window.focusWindow()
+    DisplayPath.shared.crossed(direction, surroundings, to: display, leaving: nil)
+    return .from(bool: isFocused)
 }

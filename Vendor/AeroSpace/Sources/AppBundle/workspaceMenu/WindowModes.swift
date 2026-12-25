@@ -273,7 +273,6 @@ enum NewWindowOrigin {
     for workspace in Workspace.all {
         if workspace.floatsByMode {
             let tiled = workspace.rootTilingContainer.allLeafWindowsRecursive
-            let mru = workspace.mostRecentWindowRecursive
             for window in tiled {
                 floatKeepingGeometry(window, in: workspace, byMode: true)
             }
@@ -282,8 +281,6 @@ enum NewWindowOrigin {
             {
                 modeFloatedWindows.insert(window.windowId)
             }
-            // Rebinding marks each window most recent. Keep the user's focus memory.
-            if !tiled.isEmpty { mru?.markAsMostRecentChild() }
             if workspace.windowMode == .onDemand {
                 // Keep tracking windows that temporarily leave the visible floating set (hidden in corner on
                 // workspace switch, macOS native fullscreen, or minimized) so returning to the workspace or
@@ -321,7 +318,6 @@ enum NewWindowOrigin {
             modeFloatedWindows.contains($0.windowId) && !pinnedWindows.contains($0.windowId) && $0.lifeStatus.isInhabited
         }
         if candidates.isEmpty { continue }
-        let mru = workspace.mostRecentWindowRecursive
         // Tile in reading order so the new tree resembles the floating arrangement.
         var ordered: [(window: Window, x: CGFloat, y: CGFloat, index: Int)] = []
         for (index, window) in candidates.enumerated() {
@@ -336,7 +332,6 @@ enum NewWindowOrigin {
         if workspace.rootTilingContainer.allLeafWindowsRecursive.isEmpty {
             seedSlotOrderFromFloating(workspace, ordered.map { ($0.window.windowId, $0.x, $0.y) })
         }
-        var changed = false
         for (window, _, _, _) in ordered {
             // A suspension point above may have moved the window. Recheck before changing the tree.
             // A skipped window keeps its flag, so the next pass handles it wherever it now lives.
@@ -345,9 +340,7 @@ enum NewWindowOrigin {
             else { continue }
             modeFloatedWindows.remove(window.windowId)
             _ = try await window.relayoutWindow(on: workspace, .cancellable, forceTile: true)
-            changed = true
         }
-        if changed, let mru, mru.nodeWorkspace == workspace { mru.markAsMostRecentChild() }
     }
 }
 

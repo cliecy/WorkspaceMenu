@@ -104,6 +104,7 @@ struct MoveCommand: Command {
         case .stop: return .succ
         case .fail: return .fail
         case .createImplicitContainer:
+            if workspace.keepsLayout { return .succ } // WorkspaceMenu: like `stop`
             createImplicitContainerAndMoveWindow(window, workspace, direction)
             return .succ
     }

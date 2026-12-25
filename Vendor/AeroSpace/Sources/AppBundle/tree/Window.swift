@@ -5,6 +5,8 @@ open class Window: TreeNode, Hashable {
     let windowId: OpaqueWindowId
     let app: any AbstractApp
     var lastFloatingSize: CGSize?
+    /// WorkspaceMenu: higher the later it had the focus or was opened.
+    var usedAt = 0
     var isFullscreen: Bool = false
     var noOuterGapsInFullscreen: Bool = false
     var layoutReason: LayoutReason = .standard
@@ -20,6 +22,13 @@ open class Window: TreeNode, Hashable {
         self.app = app
         self.lastFloatingSize = lastFloatingSize
         super.init(parent: parent, adaptiveWeight: adaptiveWeight, index: index)
+        usedAt = Self.nextUse()
+    }
+
+    @MainActor private(set) static var uses = 0
+    @MainActor static func nextUse() -> Int {
+        uses += 1
+        return uses
     }
 
     @MainActor static func get(byId windowId: OpaqueWindowId) -> Window? { // todo make non optional

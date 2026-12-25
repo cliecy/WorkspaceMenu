@@ -479,22 +479,19 @@ final class NativeTabs {
     private func takePlace(of old: Window, by new: Window) {
         guard let parent = old.parent, let workspace = old.nodeWorkspace else { return }
         let focused = globalFocus.windowOrNil
-        // The new tab is as recent as the more recent of the two.
-        var recency = workspace.windowsByRecency.filter { $0 != old && $0 != new }
-        recency.insert(new, at: workspace.windowsByRecency.firstIndex { $0 == old || $0 == new } ?? 0)
         let previous = new.nodeWorkspace
         let weight = (parent as? TilingContainer).map { old.getWeight($0.orientation) } ?? WEIGHT_AUTO
         new.unbindFromParent()
         bringToLife(parent)
         new.bind(to: parent, adaptiveWeight: weight, index: old.ownIndex(in: .all) ?? INDEX_BIND_LAST)
         new.lastFloatingSize = old.lastFloatingSize
+        (old.usedAt, new.usedAt) = (min(old.usedAt, new.usedAt), max(old.usedAt, new.usedAt)) // As recent as the more recent of the two
         new.isFullscreen = old.isFullscreen
         new.noOuterGapsInFullscreen = old.noOuterGapsInFullscreen
         new.layoutReason = old.layoutReason
         old.isFullscreen = false
         replaceInState(old.windowId, by: new.windowId, workspace.name)
         SwitchDriver.shared.tabChanged(from: old.number, to: new.number)
-        for window in recency.reversed() where window.nodeWorkspace === workspace { window.markAsMostRecentChild() }
         previous?.normalizeContainers() // The container the new tab left may be empty
         refocus(focused, old.windowId, new)
         resetClosedWindowsCache() // A frozen world would bring the old tab back into the layout
@@ -547,6 +544,7 @@ final class NativeTabs {
         replaceWindowFlags(old, by: new, workspace)
         replaceInWindowSet(old, by: new, workspace)
         LeftPlaces.replace(old, by: new)
+        DisplayPath.shared.replace(old, by: new)
     }
 
     /// A background tab stays with its group, so it never keeps an empty workspace alive.
@@ -554,10 +552,8 @@ final class NativeTabs {
         guard let member = shownMember(of: window.windowId).flatMap({ windows[$0] }), !member.inNativeSpace,
               let workspace = member.nodeWorkspace,
               workspace !== window.nodeWorkspace || member.isFloating != window.isFloating else { return }
-        let recency = workspace.windowsByRecency
         let parent: NonLeafTreeNodeObject = member.isFloating ? workspace.floatingWindowsContainer : workspace.rootTilingContainer
         window.bind(to: parent, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
-        for other in recency.reversed() where other != window { other.markAsMostRecentChild() }
     }
 }
 
@@ -646,7 +642,6 @@ struct TreeSnapshot {
         }
         let container = workspace.rootTilingContainer
         guard Self.liveTiled(workspace) == expected, case .container(let layout, let orientation, _, let children) = target else { return false }
-        let recency = workspace.windowsByRecency
         let windows = Dictionary(container.allLeafWindowsRecursive.map { ($0.windowId, $0) }, uniquingKeysWith: { first, _ in first })
         for window in windows.values { window.unbindFromParent() }
         for child in container.children { child.unbindFromParent() }
@@ -658,7 +653,6 @@ struct TreeSnapshot {
         for window in windows.values where window.parent == nil {
             window.bind(to: container, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
         }
-        for window in recency.reversed() { window.markAsMostRecentChild() }
         noteConformed(self.workspace, expected)
         return true
     }
