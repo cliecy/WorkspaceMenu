@@ -67,6 +67,29 @@ import Testing
         #expect(fault == .none || outcome.findings.contains { $0.question == (fault == .isMissing ? .empty : .picture) }, "\(outcome.findings)\n\(outcome.log)")
     }
 
+    enum BrokenRule: CaseIterable { case none, isNotBound, isNotSent, takesAlong }
+
+    /// What the configuration says, and the panel: a workspace that is bound to a display, an app that always opens on one workspace, and a card that
+    /// goes to a workspace without the person.
+    @Test(arguments: BrokenRule.allCases) func findsABrokenRule(_ fault: BrokenRule) {
+        var world = MacWorld.perfect(displays: [.wide, .right])
+        (world.habits.binds, world.habits.sends) = (["1": 1, "2": 1, "3": 2], ["app1": "2"])
+        let sabotage: Sabotage = switch fault {
+            case .none: Sabotage()
+            case .isNotBound: Sabotage(hasRun: { _, raw in
+                guard raw == "workspace 2" else { return }
+                config.workspaceToMonitorForceAssignment = [:]
+                _ = unsafe testMonitorInfos[1].bindWorkspace(Workspace.get(byName: "1"))
+            })
+            case .isNotSent: Sabotage(hasRun: { _, _ in config.onWindowDetected = [] })
+            case .takesAlong: Sabotage(hasRun: { _, raw in if raw.contains("--window-id") { _ = Workspace.get(byName: "2").focusWorkspace() } })
+        }
+        let first: [MacStep] = [.key("workspace 1"), .wait(1500), .key("workspace 2"), .wait(1500), .key("workspace 1"), .wait(1500)]
+        let outcome = MacSequence(world: world, steps: first + [.card(0, to: 2), .wait(2500), .open(app: 1), .wait(2500)]).run(sabotage, isTraced: true)
+        #expect(outcome.findings.isEmpty == (fault == .none), "\(outcome.findings)\n\(outcome.log)")
+        #expect(fault == .none || outcome.findings.contains { [.homes, .shown].contains($0.question) }, "\(outcome.findings)\n\(outcome.log)")
+    }
+
     /// A window as wide as its display, and another display beside it. As soon as the fingers have the row it goes to its corner.
     @Test func findsARowThatLeavesItsDisplayEmpty() {
         var world = MacWorld.perfect(displays: [.wide, .right], windows: [.init(app: 0, workspace: 1), .init(app: 1, workspace: 3)])
