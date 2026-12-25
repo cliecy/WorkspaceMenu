@@ -9,9 +9,14 @@ import Common
 //   - Each layout pass first takes the windows the engine has found since the last one and puts back those it
 //     recognises: workspace, order, splits, sizes, floating and maximized state. At startup that is all of them at
 //     once, before the first frame is sent, so nothing is laid out where the windows happened to be found.
-//   - Windows that are still missing keep their places. What is saved meanwhile has them too. One that vanishes before
-//     this is over (the screen was locked, or it was only a splash window) waits again, with the place it had last.
-//   - The host ends this after some time.
+//   - After that, a window that opens is new and stays where the user is. Only these places are kept, and what is saved
+//     meanwhile has them too:
+//       - The window still exists, but it can't be read: its app hangs, it is on another Space, or the screen was locked.
+//       - The Mac was started again, and the apps still have to bring their windows. That ends after some time (the host
+//         says when), and once the user has gone to another workspace: what opens then may be theirs. Only an app that was
+//         already starting isn't.
+//       - Such an app has closed a window again right away. It was a splash window, and the real one gets its place.
+//   - What has closed is gone, also if its app keeps the window and shows it again.
 // How a window is recognised: Common/workspaceMenu/WindowRecognition.swift. How a tree that has changed since takes a
 // window back: Common/workspaceMenu/SavedShape.swift.
 
@@ -28,7 +33,7 @@ final class SavedPlaces {
     private let isSameSession: Bool
     /// Versions before 3.0 saved only in which workspace and where a window was.
     private let isOld: Bool
-    /// Saved windows that are not back, by their number in `saved`.
+    /// Saved windows that are not back and still can come, by their number in `saved`.
     private var waiting: [UInt64: SavedWindow]
     /// No window has been found yet.
     private var isFirstLook: Bool
@@ -36,14 +41,17 @@ final class SavedPlaces {
     private var looked: Set<OpaqueWindowId> = []
     /// Where a window was before the first command that could have moved it. Anywhere else is where the user put it.
     private var firstSeen: [OpaqueWindowId: String] = [:]
-    /// When an app that was started again brought its first window. Its windows are recognised by hints only, and when
-    /// one closes, it was a splash window: another one may have its place.
-    private var appSince: [Int32: TimeInterval] = [:]
+    /// After another start of the Mac: since when an app is bringing its windows, by its bundle identifier.
+    private var appSince: [String: TimeInterval] = [:]
+    /// The user has gone to another workspace since then.
+    private var isUserElsewhere = false
 
     /// Where floating windows belong, until `SwitchDriver` is told: they are not back yet, or can't come out now.
     private var homes: [OpaqueWindowId: Home] = [:]
 
     private init(_ saved: SavedArrangement?, sameSession: Bool, isFirstLook: Bool) {
+        var saved = saved
+        if sameSession { saved?.windows.removeAll { $0.pid == 0 } } // Nobody can say any more which window that was
         self.saved = saved
         isSameSession = sameSession
         self.isFirstLook = isFirstLook
@@ -63,7 +71,14 @@ final class SavedPlaces {
 
     private var server: NativeTabsServer? { nativeTabsServerForTests ?? (isUnitTest ? nil : .live) }
     private var screens: [CGRect] { globalUnsortedMonitorInfos.map(\.rect.cgRect) }
+    /// The numbers of all windows on any Space. One that has closed is on none, also if its app keeps it. Nil if nobody
+    /// knows, or if the engine has its own numbers.
+    var shownWindows: Set<UInt64>? { experimentalNativeTabs ? nil : server?.shown().flatMap { $0.isEmpty ? nil : $0 } }
     var isRunning: (Int32) -> Bool = { kill($0, 0) == 0 || errno == EPERM }
+    /// The apps that were launched a short while ago, whether or not they have a window yet.
+    var startingApps: () -> Set<String> = {
+        Set(NSWorkspace.shared.runningApplications.filter { $0.launchDate.map { -$0.timeIntervalSinceNow <= SavedPlaces.appTime } ?? false }.compactMap(\.bundleIdentifier))
+    }
     /// By where each display is.
     var displayUUIDs: () -> [(origin: CGPoint, uuid: String)] = { isUnitTest ? [] : connectedDisplayUUIDs() }
 
@@ -75,6 +90,9 @@ final class SavedPlaces {
         if !isSameSession || experimentalNativeTabs, let another = saved?.fromAnotherSession {
             saved = another
             waiting = Dictionary(uniqueKeysWithValues: another.windows.map { ($0.id, $0) })
+        }
+        for workspace in saved?.workspaces ?? [] {
+            if let strip = workspace.scroll.flatMap(KeptStrip.init) { strips[workspace.name] = strip }
         }
         displays = (saved?.displays ?? []).map { Display(saved: $0) }
         connectDisplays()
@@ -95,10 +113,13 @@ final class SavedPlaces {
         // A window the user can see and has in front keeps the focus: what was saved before a crash may be older. One in
         // native fullscreen always does, or macOS would leave its Space.
         if front?.inNativeSpace != true {
+            let workspace = saved.focus.flatMap { focus in Workspace.existing(focus.workspace) }
             let last = saved.focus?.window.flatMap { Window.get(byId: OpaqueWindowId($0)) }
-            if let window = [front, last].lazy.compactMap(\.self).first(where: { $0.desktopMRU != nil && $0.nodeWorkspace?.isVisible == true }) {
+            // On an empty workspace no window had it, and macOS has put the next app in front since
+            let hadNone = isSameSession && saved.focus?.window == nil && workspace?.isVisible == true && workspace?.mostRecentWindowRecursive == nil
+            if !hadNone, let window = [front, last].lazy.compactMap(\.self).first(where: { $0.desktopMRU != nil && $0.nodeWorkspace?.isVisible == true }) {
                 _ = window.focusWindow()
-            } else if let workspace = saved.focus.flatMap({ focus in Workspace.all.first { $0.name == focus.workspace } }), workspace.isVisible {
+            } else if let workspace, workspace.isVisible {
                 _ = workspace.focusWorkspace()
             }
         }
@@ -117,14 +138,16 @@ final class SavedPlaces {
     /// Start of every layout pass, before any frame.
     func beforeLayout() async throws {
         followDisplays()
+        forgetClosedWindows()
         try await bringBack()
         handOverHomes()
-        if saved != nil, waiting.isEmpty, appSince.isEmpty { stop() }
+        if saved != nil, waiting.isEmpty, !appSince.keys.contains(where: isBringingWindows) { stop() }
     }
 
     // MARK: Waiting
 
     var isWaiting: Bool { saved != nil }
+    /// Windows that are not back and still can come. A strip keeps their columns.
     var missing: [SavedWindow] { Array(waiting.values) }
 
     /// From now on every window that opens is a new one.
@@ -132,6 +155,50 @@ final class SavedPlaces {
         saved = nil
         waiting = [:]
         (looked, firstSeen, appSince) = ([], [:], [:])
+    }
+
+    /// The user has changed the workspace in front, and what opens from now on may be theirs. Only an app that was already
+    /// starting, and has no window yet, wasn't opened there.
+    func userWentElsewhere() {
+        guard saved != nil, !isUserElsewhere, let server else { return }
+        isUserElsewhere = true
+        let now = server.now(), withWindow = Set(windowsInTree.compactMap(\.app.rawAppBundleId))
+        for app in startingApps() where appSince[app] == nil { appSince[app] = now }
+        giveUp { $0.pid == 0 && $0.bundleId.map(withWindow.contains) != false }
+    }
+
+    private func isBringingWindows(_ app: String) -> Bool {
+        guard let since = appSince[app], let server else { return false }
+        return server.now() - since <= Self.appTime
+    }
+
+    private func giveUpWhatIsGone() {
+        if waiting.isEmpty || isFirstLook && isSameSession { return } // An app may have been started again meanwhile
+        guard let shown = experimentalNativeTabs ? [] : shownWindows else { return }
+        let unanswered = RefreshOwner.shared.unanswered
+        giveUp { place in
+            if shown.contains(place.id) { return false }
+            if place.pid != 0 { return !unanswered.contains(place.pid) }
+            guard !isSameSession, let app = place.bundleId else { return true }
+            return !(appSince[app] == nil ? !isUserElsewhere : isBringingWindows(app))
+        }
+    }
+
+    private func giveUp(_ isGone: (SavedWindow) -> Bool) {
+        let gone = Set(waiting.values.filter(isGone).map(\.id))
+        if gone.isEmpty { return }
+        waiting = waiting.filter { !gone.contains($0.key) }
+        saved?.windows.removeAll { gone.contains($0.id) }
+    }
+
+    private func forgetClosedWindows() {
+        let missing = windowsThatMayComeBack.union(homes.keys).filter { window($0) == nil }
+        if missing.isEmpty { return }
+        guard let shown = shownWindows else { return }
+        for id in missing where !shown.contains(id.rawId) {
+            windowsThatMayComeBack.remove(id)
+            homes[id] = nil
+        }
     }
 
     // MARK: Displays
@@ -252,9 +319,11 @@ final class SavedPlaces {
 
     /// These belong to no workspace: they come back on the one in front.
     private var minimized: [Window] { macosMinimizedWindowsContainer.children.filterIsInstance(of: Window.self) }
+    private var windowsInTree: [Window] { Workspace.all.flatMap(\.allLeafWindowsRecursive) + minimized }
+    private func window(_ id: OpaqueWindowId) -> Window? { Window.get(byId: id) ?? minimized.first { $0.windowId == id } }
 
     private func newWindows() -> [Window] {
-        (Workspace.all.flatMap(\.allLeafWindowsRecursive) + minimized).filter {
+        windowsInTree.filter {
             $0.lifeStatus != .dead && !looked.contains($0.windowId) && !NativeTabs.shared.isLeftOut($0.windowId) && !NativeTabs.shared.isBackgroundTab($0.windowId)
         }
     }
@@ -262,6 +331,7 @@ final class SavedPlaces {
     private func bringBack() async throws {
         guard saved != nil || isFirstLook else { return }
         missVanished()
+        giveUpWhatIsGone()
         var windows = newWindows()
         guard !windows.isEmpty, let server else { return }
         let now = server.now()
@@ -278,7 +348,6 @@ final class SavedPlaces {
 
         let byId = Dictionary(uniqueKeysWithValues: windows.map { ($0.windowId.rawId, $0) })
         found = found.filter { byId[$0.id] != nil }
-        for index in found.indices where now - (appSince[found[index].pid] ?? now) > Self.appTime { found[index].bundleId = nil }
         let recognised = SavedArrangement.recognise(found, among: Array(waiting.values), shown: waiting.isEmpty ? nil : server.shown(),
                                                     screens: screens, isRunning: { [isRunning] in $0.pid != 0 && isRunning($0.pid) })
         saved = saved?.renumbered(Dictionary(recognised.map { ($0.value.id, $0.key) }, uniquingKeysWith: { first, _ in first }))
@@ -286,7 +355,8 @@ final class SavedPlaces {
         for (id, place) in recognised.sorted(by: { $0.key < $1.key }) {
             let window = byId[id]!, isSame = place.pid == window.app.pid || place.id == id
             waiting[place.id] = nil
-            if place.pid != window.app.pid { appSince[window.app.pid] = appSince[window.app.pid] ?? now }
+            for name in strips.keys { strips[name]?.strip.replace(place.id, by: id) }
+            if !isSame, !isSameSession, let app = window.app.rawAppBundleId, appSince[app] == nil { appSince[app] = now }
             if let first = firstSeen[window.windowId], first != window.nodeWorkspace?.name { continue } // The user moved it
             back.append(Back(window: window, saved: place, frame: frames[window.windowId], isSame: isSame))
         }
@@ -301,7 +371,7 @@ final class SavedPlaces {
         guard let saved else { return }
         let titles = Dictionary(saved.windows.map { ($0.id, $0.title) }, uniquingKeysWith: { first, _ in first })
         // One that hasn't been compared yet may take a place that waits
-        let unknown = (Workspace.all.flatMap(\.allLeafWindowsRecursive) + minimized).map(\.windowId).filter { !looked.contains($0) }
+        let unknown = windowsInTree.map(\.windowId).filter { !looked.contains($0) }
         var now = arrangement(without: Set(unknown.map(\.rawId)))
         now.salt = saved.salt
         for index in now.windows.indices { now.windows[index].title = titles[now.windows[index].id] ?? nil }
@@ -312,11 +382,10 @@ final class SavedPlaces {
         for var place in saved?.windows ?? [] where waiting[place.id] == nil {
             let id = OpaqueWindowId(place.id)
             // One that counts as closed is still in the tree for a moment, and another window may already want its place
-            let window = Window.get(byId: id) ?? minimized.first { $0.windowId == id }
-            guard window == nil || window?.lifeStatus == .dead else { continue }
+            guard window(id)?.lifeStatus ?? .dead == .dead else { continue }
             looked.remove(id)
             firstSeen[id] = nil
-            if appSince[place.pid] != nil { place.pid = 0 }
+            if let app = place.bundleId, isBringingWindows(app), isRunning(place.pid) { place.pid = 0 }
             waiting[id.rawId] = place
         }
     }
@@ -488,8 +557,13 @@ final class SavedPlaces {
         }
         result.workspaces = workspaces.filter { !$0.isEffectivelyEmpty }.map { SavedWorkspace($0, without: unplaced) }
         result.displays = displays.map(\.saved)
-        guard let saved else { return result }
-        return result.keeping(Array(waiting.values), from: saved)
+        if let saved { result = result.keeping(Array(waiting.values), from: saved) }
+        let known = Set(result.windows.map(\.id))
+        for index in result.workspaces.indices {
+            let name = result.workspaces[index].name
+            if tilingLayout(of: name) == .scrolling, let kept = strips[name], kept.isCurrent { result.workspaces[index].scroll = kept.saved(known) }
+        }
+        return result
     }
 }
 
@@ -608,10 +682,10 @@ extension TilingContainer {
 /// Everything a restart needs, as it is now. The host adds the titles.
 @MainActor public func workspaceMenuArrangement() -> SavedArrangement { SavedPlaces.shared.arrangement() }
 
-/// The saved windows that have not come back, or nil once the engine no longer waits for any.
-@MainActor public func workspaceMenuMissingWindows() -> [SavedWindow]? { SavedPlaces.shared.isWaiting ? SavedPlaces.shared.missing : nil }
+/// Whether saved windows can still come back.
+@MainActor public func workspaceMenuIsWaiting() -> Bool { SavedPlaces.shared.isWaiting }
 
-/// The time for windows to come back is over.
+/// The time for apps to bring their windows after another start of the Mac is over.
 @MainActor public func workspaceMenuStopWaiting() { SavedPlaces.shared.stop() }
 
 /// Called in every layout pass once workspaces and trees are what they will be. Installed by the host, which saves them.

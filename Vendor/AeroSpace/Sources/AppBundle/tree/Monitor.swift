@@ -125,6 +125,9 @@ extension MonitorInfo {
     rearrangeMonitors()
 }
 
+/// WorkspaceMenu: displays have come, gone or moved, and the tree doesn't know it yet.
+@MainActor var haveMonitorsMoved: Bool { Set(pointToMonitor.keys) != Set(globalUnsortedMonitorInfos.map(\.rect.topLeftCorner)) }
+
 @MainActor func gcMonitors() {
     let infos = globalUnsortedMonitorInfos
     // WorkspaceMenu: also when a display changes size or place while the number stays the same, such as the

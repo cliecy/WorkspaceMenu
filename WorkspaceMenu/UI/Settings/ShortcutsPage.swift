@@ -220,10 +220,8 @@ struct ShortcutsPage: View, SettingsPageInfo {
                             .frame(width: 240)
                     }
                     if !model.axTrusted {
-                        DSBanner(status: .warn,
-                                 title: tr("Allow \(L.permission) so WorkspaceMenu can notice the held key.",
-                                           "请先授予\(L.permission)权限，WorkspaceMenu 才能知道你按住了按键。"),
-                                 primary: (L.openAccessibilitySettings, { model.perform(.openAccessibilitySettings) }))
+                        accessBanner(tr("Allow \(L.permission) so WorkspaceMenu can notice the held key.",
+                                        "请先授予\(L.permission)权限，WorkspaceMenu 才能知道你按住了按键。"))
                     }
                 }
             }
@@ -253,15 +251,17 @@ struct ShortcutsPage: View, SettingsPageInfo {
                         "内置支持 — 任意带侧键鼠标即插即用，无需安装第三方软件或外部脚本。"))
                     .dsCaption().fixedSize(horizontal: false, vertical: true)
                 if model.mouseSideButtons != .off && !model.axTrusted {
-                    DSBanner(
-                        status: .warn,
-                        title: tr("Allow \(L.permission) so WorkspaceMenu can listen for mouse buttons.",
-                                  "请先授予\(L.permission)权限，WorkspaceMenu 才能监听鼠标按键。"),
-                        primary: (L.openAccessibilitySettings, { model.perform(.openAccessibilitySettings) })
-                    )
+                    accessBanner(tr("Allow \(L.permission) so WorkspaceMenu can listen for mouse buttons.",
+                                    "请先授予\(L.permission)权限，WorkspaceMenu 才能监听鼠标按键。"))
                 }
             }
         }
+    }
+
+    /// `text` says what the permission is for. Where it isn't simply missing, the reason says more.
+    private func accessBanner(_ text: String) -> some View {
+        DSBanner(status: .warn, title: model.accessProblem == .notAllowed ? text : L.accessSentence(model.accessProblem),
+                 primary: (model.accessFix.title, { model.perform(model.accessFix.action) }))
     }
 
     /// One button and a menu of what it does. Picking anything here switches to Custom unless it equals a preset.
@@ -688,7 +688,9 @@ enum BindingText {
     /// The commands WorkspaceMenu adds to the command-line tool, with what they do.
     static func terminalCommands(unified: Bool) -> [(command: String, title: String)] {
         guard unified else { return terminalCommands }
-        return [("window-mode keep-layout", ModeAction.keepLayout(nil).title),
+        let scrolling = LayoutFamily.scrolling.title
+        let commands: [(command: String, title: String)] = [
+                ("window-mode keep-layout", ModeAction.keepLayout(nil).title),
                 ("window-mode keep-layout-on", ModeAction.keepLayout(true).title),
                 ("window-mode keep-layout-off", ModeAction.keepLayout(false).title),
                 ("window-mode keep-layout-all-toggle", ModeAction.allKeepLayout(nil).title),
@@ -702,9 +704,11 @@ enum BindingText {
                 ("arrange flip", ModeAction.flipOrientation.title),
                 ("arrange promote", ModeAction.promote.title),
                 ("arrange free", L.freeTiling),
+                ("arrange scrolling", LayoutFamily.scrolling.title),
                 ("arrange all:<layout-id>", ModeAction.allLayout("").title),
                 ("arrange <layout-id>", tr("Use that layout: kept with Keep layout on, arranged once with it off",
                                            "使用该布局：保持布局开时一直保持，关时排一次"))]
+        return commands + StripAction.allCases.map { (command: "arrange \($0.rawValue)", title: "\(scrolling): \($0.title)") }
     }
 
     static var terminalCommands: [(command: String, title: String)] {

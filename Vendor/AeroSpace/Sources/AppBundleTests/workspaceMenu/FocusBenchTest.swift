@@ -91,6 +91,85 @@ struct FocusBenchTest {
         try await bench.finish()
     }
 
+    /// The switch to 2 is done in the model, but its app hasn't come yet. The old one is still in front and answers slowly, and
+    /// by then the user has done the next thing. The command is meant for the window of 2 (judge 1, seeds 238 and 290).
+    @Test(arguments: ["a click", "Cmd-Tab", "another key"]) func anOvertakenCommandDoesNotTakeTheWindowThatIsStillInFront(_ next: String) async throws {
+        let bench = try await bench(["4", "2", "1"])
+        bench.window("beside", on: "2")
+        for name in ["2", "1"] { try await bench.show(name) }
+        let one = bench.mac.front!, two = Workspace.get(byName: "2").mostRecentWindowRecursive as! BenchWindow
+        let beside = bench.windows.first { $0 !== two && $0.nodeWorkspace?.name == "2" }!
+        #expect(one.label == "w1")
+        two.benchApp.comesToFrontAfter = 400
+        bench.command("workspace 2")
+        await bench.pass(100)
+        one.benchApp.answers = .held
+        bench.command("move-node-to-workspace 3")
+        await bench.pass(50)
+        switch next {
+            case "a click": bench.click(beside)
+            case "Cmd-Tab": bench.chooseApp(of: bench.windows[0])
+            default: bench.command("workspace 4")
+        }
+        await bench.pass(50)
+        one.benchApp.answers = .after(0)
+        try await bench.settle()
+        #expect(two.nodeWorkspace?.name == "3" && one.nodeWorkspace?.name == "1" && beside.nodeWorkspace?.name == "2", "\(bench.log.text)")
+        let end = next == "a click" ? beside : bench.windows[0]
+        #expect(globalFocus.windowOrNil === end && bench.mac.front === end)
+        try await bench.finish()
+    }
+
+    /// It goes back from where the command before it goes, so it has to wait for that one (judge 9, seed 332).
+    @Test(arguments: ["workspace-back-and-forth", "workspace prev", "workspace --auto-back-and-forth 3"])
+    func aCommandThatNeedsTheOneBeforeItDoesNotOvertake(_ back: String) async throws {
+        let bench = try await bench(["4", "3", "2"])
+        bench.window("beside", on: "2") // Otherwise 2 is gone once its window has left
+        try await bench.show("2")
+        let front = bench.mac.front!
+        front.benchApp.answers = .after(60)
+        bench.command("move-node-to-workspace --focus-follows-window 3")
+        await bench.pass(5)
+        bench.command(back)
+        try await bench.settle()
+        #expect(bench.log.inOrder(.ended("move-node-to-workspace --focus-follows-window 3"), .runs(back)), "\(bench.log.text)")
+        #expect(front.nodeWorkspace?.name == "3" && globalFocus.workspace.name == "2")
+        try await bench.finish()
+    }
+
+    /// An app that says nothing doesn't hold them up for longer than before.
+    @Test func goingBackDoesNotWaitForASilentApp() async throws {
+        let bench = try await bench(["2", "1"])
+        bench.app("w1").answers = .held
+        let time = bench.clock.now
+        bench.command("workspace-back-and-forth")
+        try await bench.until("it has switched") { globalFocus.workspace.name == "2" }
+        #expect(bench.clock.now - time <= 20)
+        bench.app("w1").answers = .after(0)
+        try await bench.settle()
+        expectEnd("2", bench, "back")
+        try await bench.finish()
+    }
+
+    /// Both are overtaken. The second one still goes on from where the first one has gone (judge 10, seed 61).
+    @Test func theSecondOfTwoOvertakenCommandsGoesOnFromTheFirst() async throws {
+        let bench = try await bench(["2", "4", "1"], .sideBySide)
+        #expect(bench.displays[1].setVisibleWorkspace(Workspace.get(byName: "2")))
+        try await bench.show("1")
+        let one = bench.mac.front!, two = bench.windows[0]
+        one.benchApp.answers = .held
+        for command in ["focus-monitor --wrap-around next", "move-node-to-workspace --focus-follows-window 3", "workspace 4"] {
+            bench.command(command)
+            await bench.pass(5)
+        }
+        await bench.pass(50)
+        one.benchApp.answers = .after(0)
+        try await bench.settle()
+        #expect(two.nodeWorkspace?.name == "3" && one.nodeWorkspace?.name == "1", "\(bench.log.text)")
+        #expect(globalFocus.workspace.name == "4")
+        try await bench.finish()
+    }
+
     @Test func aCommandForTheWorkspaceInFrontAlsoDecides() async throws {
         let bench = try await bench(["2", "1"], .sideBySide)
         #expect(bench.displays[1].setVisibleWorkspace(Workspace.get(byName: "2")))
@@ -246,7 +325,54 @@ struct FocusBenchTest {
         try await bench.finish()
     }
 
-    /// Cmd-M: macOS goes to an app on another workspace. The next window here gets the keyboard, or the empty desktop does.
+    /// Its window closes first, and macOS goes to the other app only when it has quit.
+    @Test(arguments: [1, 30, 90]) func macOSDoesNotPickTheWorkspaceIfTheAppQuitsLater(_ later: Int) async throws {
+        for isAlone in [true, false] {
+            let bench = try await bench(["7", "3"])
+            if !isAlone { bench.window("beside", on: "3") }
+            FocusOwner.shared.pressed(isCommand: true) // Cmd-Q
+            bench.close(bench.windows[1], quits: true, later: later)
+            try await bench.settle()
+            #expect(globalFocus.workspace.name == "3" && bench.mac.front?.label == (isAlone ? nil : "beside") && bench.mac.isDesktop == isAlone, "\(bench.log.text)")
+            try await bench.finish()
+        }
+    }
+
+    /// The look that waits whether the app quits is cut short by a command (seed 237). It once went round in circles there
+    /// without any time passing.
+    @Test func aCommandWhileTheEngineWaitsWhetherTheAppQuits() async throws {
+        for (gap, later) in [(0, 0), (1, 0), (5, 0), (1, 30), (5, 90)] {
+            let bench = try await bench(["7", "1", "3"])
+            bench.refresh()
+            try await bench.settle()
+            FocusOwner.shared.pressed(isCommand: true) // Held from Cmd-W on
+            bench.close(bench.windows[2], quits: later > 0, later: later)
+            await bench.pass(1)
+            bench.chooseApp(of: bench.windows[0], isHeard: false)
+            await bench.pass(gap)
+            bench.command("workspace 1")
+            try await bench.settle()
+            expectEnd("1", bench, "\(gap) ms after Cmd-Tab, it quits after \(later) ms")
+            try await bench.finish()
+        }
+    }
+
+    @Test func aChainOfRequestsEnds() async throws {
+        let bench = try await bench(["2", "1"])
+        for _ in 0 ..< 300 {
+            for window in bench.windows { FocusOwner.shared.askAtOnce(window, raises: true) }
+        }
+        let count = bench.log.events.count { $0.mark.what == "ask focus" }
+        #expect(count > 100 && count <= FocusOwner.mostInASecond)
+        try await bench.settle()
+        await bench.pass(1000)
+        try await bench.show("2") // A second later it goes on
+        try await bench.show("1")
+        #expect(globalFocus.workspace.name == "1" && bench.mac.front?.label == "w1")
+        try await bench.finish()
+    }
+
+    /// Cmd-M: the next window here gets the keyboard, or the empty desktop does.
     @Test func theNextWindowHasTheKeyboardAfterOneIsMinimized() async throws {
         for isAlone in [true, false] {
             let bench = try await bench(["7", "3"])
@@ -258,6 +384,107 @@ struct FocusBenchTest {
             try await bench.settle()
             try await bench.finish()
         }
+    }
+
+    /// keys-3: macOS goes on with an app of another workspace. The hidden one must stay hidden.
+    @Test func cmdHHidesTheApp() async throws {
+        for isAlone in [true, false] {
+            let bench = try await bench(["7", "3"])
+            config.automaticallyUnhideMacosHiddenApps = false
+            if !isAlone { bench.window("beside", on: "3") }
+            let app = bench.app("w3")
+            bench.pressCmdH()
+            try await bench.settle()
+            #expect(app.isHidden && !bench.log.has(.askFocus("w3")), "\(bench.log.text)")
+            #expect(globalFocus.workspace.name == "3" && bench.mac.front?.label == (isAlone ? nil : "beside") && bench.mac.isDesktop == isAlone, "\(bench.log.text)")
+            bench.refresh()
+            try await bench.settle()
+            #expect(app.isHidden)
+            bench.chooseApp(of: bench.windows[1]) // It comes back when the user wants it
+            try await bench.settle()
+            #expect(!app.isHidden)
+            expectEnd("3", bench, "shown again")
+            try await bench.finish()
+        }
+    }
+
+    /// Hidden from outside while the user is elsewhere: nobody loses the keyboard.
+    @Test func anAppThatHidesBehindAPanelTakesNoKeys() async throws {
+        let bench = try await bench(["7", "3"])
+        config.automaticallyUnhideMacosHiddenApps = false
+        bench.window("beside", on: "3")
+        bench.refresh()
+        try await bench.settle()
+        bench.mac.openPanel()
+        bench.refresh()
+        try await bench.settle()
+        await bench.pass(3000)
+        bench.log.clear()
+        bench.hide(bench.app("w3"))
+        try await bench.settle()
+        #expect(bench.log.count(.askFocus("beside")) == 0 && bench.app("w3").isHidden && globalFocus.windowOrNil !== bench.windows[1], "\(bench.log.text)")
+        try await bench.finish()
+    }
+
+    /// keys-4
+    @Test func cmdWThenTabIsFollowed() async throws {
+        for (gap, isAlone) in [(10, true), (200, true), (10, false), (200, false), (700, false)] {
+            let bench = try await bench(["7", "1"])
+            if !isAlone { bench.window("beside", on: "1") }
+            FocusOwner.shared.pressed(isCommand: true)
+            bench.close(bench.windows[1])
+            await bench.pass(gap)
+            bench.mac.bringToFrontForTests(bench.windows[0]) // Command was never let go, so nobody hears of it
+            try await bench.settle()
+            expectEnd("7", bench, "Tab after \(gap) ms")
+            try await bench.finish()
+        }
+    }
+
+    /// keys-6: the window goes when its app is no longer in front.
+    @Test(arguments: ["closes", "hides"]) func leavingAWindowThatEndsByItselfIsFollowed(_ how: String) async throws {
+        let bench = try await bench(["7", "1"])
+        config.automaticallyUnhideMacosHiddenApps = false
+        bench.window("beside", on: "1")
+        bench.app("w7").answers = .after(20)
+        bench.chooseApp(of: bench.windows[0])
+        if how == "closes" { bench.close(bench.windows[1]) } else { bench.hide(bench.app("w1")) }
+        try await bench.settle()
+        expectEnd("7", bench, how)
+        try await bench.finish()
+    }
+
+    /// keys-8: a password dialog or our settings have the keyboard.
+    @Test func aWindowThatClosesBehindAPanelTakesNoKeys() async throws {
+        let bench = try await bench(["2", "1"])
+        bench.window("beside", on: "1")
+        bench.refresh()
+        try await bench.settle()
+        bench.mac.openPanel()
+        bench.refresh()
+        try await bench.settle()
+        await bench.pass(3000)
+        bench.log.clear()
+        bench.close(bench.windows[1])
+        try await bench.settle()
+        #expect(bench.mac.front == nil && !bench.mac.isDesktop && !bench.log.has(.askFocus("beside")), "\(bench.log.text)")
+        #expect(globalFocus.windowOrNil?.app.name == "beside")
+        try await bench.finish()
+    }
+
+    /// keys-7
+    @Test func theKeyboardComesBackWhenOurSettingsClose() async throws {
+        let bench = try await bench(["2", "1"])
+        bench.refresh()
+        try await bench.settle()
+        bench.mac.openPanel()
+        bench.refresh()
+        try await bench.settle()
+        bench.mac.closeSettings()
+        workspaceMenuDesktopGotKeyboard()
+        try await bench.settle()
+        expectEnd("1", bench, "our settings closed")
+        try await bench.finish()
     }
 
     /// Cmd-W, and the key for another workspace while the window is still closing.
@@ -453,7 +680,7 @@ struct FocusBenchTest {
             bench.command("workspace 8")
             await bench.pass(pause)
             #expect(bench.mac.isDesktop)
-            bench.chooseApp(of: bench.windows[1])
+            bench.chooseApp(of: bench.windows[1]) // keys-5: our own app has the keyboard, and hears the key itself
             try await bench.settle()
             expectEnd("1", bench, "\(pause) ms on the empty workspace")
             try await bench.finish()
@@ -496,6 +723,104 @@ struct FocusBenchTest {
         try await bench.finish()
     }
 
+    // MARK: - Popups and fullscreen
+
+    /// keys-2: a video in a window of its own, a remote desktop, a reminder. The engine puts them on no workspace.
+    @Test(arguments: [100, 3000]) func aClickInAPopupIsLeftAlone(_ pause: Int) async throws {
+        let bench = try await bench(["2", "1"])
+        let popup = bench.open("popup", popup: true, inFront: false)
+        try await bench.settle()
+        #expect(popup.parent is MacosPopupWindowsContainer)
+        bench.command("workspace 2")
+        await bench.pass(pause)
+        bench.log.clear()
+        bench.click(popup)
+        try await bench.settle()
+        bench.refresh()
+        try await bench.settle()
+        #expect(bench.mac.front === popup && !bench.log.has(.askFocus("w2")) && globalFocus.workspace.name == "2", "\(bench.log.text)")
+        bench.click(bench.windows[0])
+        try await bench.settle()
+        expectEnd("2", bench, "back from the popup")
+        try await bench.finish()
+    }
+
+    /// Claude's quick entry: Option twice, and a popup takes the keys for a moment. The app has a window on another workspace.
+    @Test(arguments: [100, 1500]) func aPopupThatClosesDoesNotMoveAnyDisplay(_ time: Int) async throws {
+        let bench = try await bench(["7", "1"])
+        for _ in 0 ..< 2 { FocusOwner.shared.pressed(isCommand: false) }
+        let popup = bench.open("entry", app: "w7", popup: true)
+        await bench.pass(time)
+        #expect(globalFocus.workspace.name == "1", "\(bench.log.text)")
+        bench.close(popup)
+        #expect(bench.mac.front?.label == "w7")
+        try await bench.settle()
+        expectEnd("1", bench, "after \(time) ms")
+        #expect(!bench.log.has(.runs("w7")))
+        try await bench.finish()
+    }
+
+    /// Until it shows it is among the popups, but nobody knows yet what it is. A rule then sends it to another workspace.
+    @Test(arguments: [0, 25, 100, 5000]) func aNewWindowIsNoPopupThatCloses(showsAfter time: Int) async throws {
+        let bench = try await bench(["7", "1"])
+        config.onWindowDetected = [WindowDetectedCallback(rawRun: parseCommand("move-node-to-workspace 5").cmdOrDie)]
+        await bench.pass(1500)
+        let new = bench.open("new", app: "w7", showsAfter: time)
+        try await bench.settle()
+        #expect(new.nodeWorkspace?.name == "5" && globalFocus.windowOrNil === new && bench.mac.front === new, "\(bench.log.text)")
+        try await bench.finish()
+    }
+
+    /// The rule asks for the title and waits. Until it has run, the window is only passing through the workspace in front, and
+    /// somebody else who asks what is in front must not take it for its place.
+    @Test(arguments: [0, 10, 40]) func aWindowIsNotFollowedToWhereItsRuleTakesItFrom(_ pause: Int) async throws {
+        let bench = try await bench(["7", "1"])
+        var matcher = LegacyWindowDetectedCallbackMatcher()
+        matcher.windowTitleRegexSubstring = try CaseInsensitiveRegex.new("new").get()
+        config.onWindowDetected = [WindowDetectedCallback(matcher: .legacy(matcher), rawRun: parseCommand("move-node-to-workspace 5").cmdOrDie)]
+        await bench.pass(1500)
+        let new = bench.open("new", app: "w7")
+        new.titleTakes = 50
+        await bench.pass(pause)
+        bench.command("balance-sizes")
+        try await bench.settle()
+        #expect(new.nodeWorkspace?.name == "5" && globalFocus.windowOrNil === new && bench.mac.front === new, "\(bench.log.text)")
+        try await bench.finish()
+    }
+
+    /// The app answers late, and the user has opened a window in it by then. Until then nobody knows that the first one came.
+    @Test(arguments: [0, 100, 400, 700]) func aWindowOpenedRightAfterAKeyKeepsTheKeys(_ pause: Int) async throws {
+        let bench = try await bench(["2", "1"])
+        let app = bench.app("w2")
+        app.answers = .held
+        bench.command("workspace 2")
+        await bench.pass(pause + 5)
+        let new = bench.open("new", app: "w2")
+        await bench.pass(50)
+        app.answers = .after(0)
+        try await bench.settle()
+        await bench.pass(1500)
+        #expect(globalFocus.windowOrNil === new && bench.mac.front === new && new.nodeWorkspace?.name == "2", "\(bench.log.text)")
+        try await bench.finish()
+    }
+
+    /// keys-1: chosen in our panel, outside of any command.
+    @Test func aWindowChosenInOurPanelKeepsTheKeys() async throws {
+        for delay in [0, 100, 400] {
+            let bench = try await bench(["2", "1"])
+            let window = bench.windows[0]
+            bench.app("w2").comesToFrontAfter = delay
+            FocusOwner.shared.choose(window)
+            RefreshOwner.shared.request(.layout, .menuBarButton)
+            await bench.pass(50)
+            bench.refresh()
+            try await bench.settle()
+            expectEnd("2", bench, "chosen, it comes \(delay) ms late")
+            #expect(!bench.log.has(.askFocus("w1")), "\(bench.log.text)")
+            try await bench.finish()
+        }
+    }
+
     // MARK: - The user
 
     @Test func aClickAfterARequestWins() async throws {
@@ -535,6 +860,31 @@ struct FocusBenchTest {
         }
     }
 
+    /// Both workspaces are visible, and the app on the other display comes right after a key.
+    /// By itself it changes nothing for a second. What the user does there counts at once.
+    @Test(arguments: ["by itself", "a click", "Cmd-Tab"], [100, 300, 900, 1200]) func anAppOnTheOtherDisplayRightAfterAKey(_ how: String, _ pause: Int) async throws {
+        for isVisible in how == "a click" ? [true] : [true, false] {
+            let bench = try await bench(["8", "5"], .sideBySide)
+            if isVisible { #expect(bench.displays[1].setVisibleWorkspace(Workspace.get(byName: "8"))) }
+            let chat = bench.windows[0]
+            bench.command("workspace 8")
+            try await bench.settle()
+            await bench.pass(1500)
+            bench.command("workspace 5")
+            await bench.pass(pause)
+            #expect(bench.mac.front?.label == "w5")
+            switch how {
+                case "a click": bench.click(chat)
+                case "Cmd-Tab": bench.chooseApp(of: chat)
+                default: bench.comesByItself(chat)
+            }
+            await bench.pass(400)
+            try await bench.settle()
+            expectEnd(how == "by itself" && pause < 1000 ? "5" : "8", bench, "\(how), \(pause) ms after the key, visible: \(isVisible)")
+            try await bench.finish()
+        }
+    }
+
     @Test func theFocusFollowsTheMouse() async throws {
         let bench = try await bench(["2", "1"], .sideBySide)
         let one = bench.windows[1], two = bench.windows[0]
@@ -548,5 +898,60 @@ struct FocusBenchTest {
         try await bench.settle()
         expectEnd("2", bench, "the mouse went back")
         try await bench.finish()
+    }
+
+    /// Where the window is on the screen, as the pointer sees it.
+    private func middle(_ window: BenchWindow) -> Point { window.frame.center }
+
+    /// gone-1: the pointer moves on before the app in front has answered, and rests in the window in the end.
+    @Test func aWindowThatThePointerCrossesIntoGetsTheFocus() async throws {
+        let bench = try await bench(["1"])
+        let one = bench.windows[0], beside = bench.window("beside", on: "1")
+        #expect(one.focusWindow())
+        try await bench.show("1")
+        mouseMoved(to: middle(one)) { _ in true }
+        try await bench.settle()
+        one.benchApp.answers = .after(50)
+        for step in 0 ..< 5 {
+            mouseMoved(to: Point(x: middle(beside).x + CGFloat(step), y: middle(beside).y)) { _ in true }
+            await bench.pass(10)
+        }
+        try await bench.settle()
+        #expect(globalFocus.windowOrNil === beside && bench.mac.front === beside, "\(bench.log.text)")
+        try await bench.finish()
+    }
+
+    /// keys-9: only the window that the command has put under the pointer is held back.
+    @Test(arguments: [true, false]) func theFirstWindowAfterACommandGetsTheFocus(isOverGap: Bool) async throws {
+        let bench = try await bench(["2", "1"])
+        let two = bench.windows[0], beside = bench.window("beside", on: "2")
+        #expect(two.focusWindow())
+        try await bench.show("2")
+        let start = isOverGap ? Point(x: -50, y: -50) : middle(beside)
+        cancelFocusFollowsMouse(.hotkeyBinding, pointer: start)
+        mouseMoved(to: Point(x: middle(beside).x + 1, y: middle(beside).y)) { _ in true }
+        try await bench.settle()
+        #expect(globalFocus.windowOrNil === (isOverGap ? beside : two), "\(bench.log.text)")
+        mouseMoved(to: middle(two)) { _ in true }
+        try await bench.settle()
+        mouseMoved(to: middle(beside)) { _ in true }
+        try await bench.settle()
+        #expect(globalFocus.windowOrNil === beside && bench.mac.front === beside, "\(bench.log.text)")
+        try await bench.finish()
+    }
+
+    /// gone-4: a shortcut that starts a program, with Option still held from the switch.
+    @Test func aProgramThatAShortcutStartsIsFollowed() async throws {
+        for pause in [0, 30, 300] {
+            let bench = try await bench(["5", "3", "1"])
+            bench.app("w3").comesToFrontAfter = 60
+            bench.command("workspace 3")
+            await bench.pass(pause)
+            FocusOwner.shared.pressed(isCommand: false) // As `HotkeyBinding` does for exec-and-forget
+            bench.mac.bringToFrontForTests(bench.windows[0])
+            try await bench.settle()
+            expectEnd("5", bench, "started \(pause) ms after the switch")
+            try await bench.finish()
+        }
     }
 }

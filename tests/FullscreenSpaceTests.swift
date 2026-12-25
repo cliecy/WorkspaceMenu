@@ -182,5 +182,9 @@ import AppKit
         precondition(desktop.performKeyEquivalent(with: event))
     }
     precondition(desktop.canBecomeKey && !desktop.canBecomeMain && !desktop.isVisible)
+    var count = 0
+    desktop.gotKeyboard = { count += 1 } // Also when AppKit picks it, because our settings have closed
+    desktop.becomeKey()
+    precondition(count == 1)
     precondition(!DesktopSpaceAnchor().hold(screen: 1) && !DesktopSpaceAnchor().hasKeyboard) // Nothing prepared yet
 }

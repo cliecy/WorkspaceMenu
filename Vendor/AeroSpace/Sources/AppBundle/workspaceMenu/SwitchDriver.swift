@@ -56,6 +56,8 @@ final class SwitchDriver {
     private var time: Int { Int(((now - start) / .milliseconds(1)).rounded(.up)) }
     private var untold: [SwitchOwner.Event] = []
     private var isTelling = false
+    /// For tests: hears of every step.
+    static var trace: ((SwitchOwner.Event, [SwitchOwner.Action]) -> Void)?
     private var timer: Task<Void, Never>?
 
     private func tell(_ event: SwitchOwner.Event) {
@@ -68,6 +70,7 @@ final class SwitchDriver {
             let (before, (state, actions)) = (self.state, SwitchOwner.step(state, event, now: time))
             self.state = state
             SwitchLog.shared?.note(event, actions, state, time) { [self] in windows[$0]?.app.name }
+            Self.trace?(event, actions)
             motion?.carryOut(actions, from: before, to: state)
             for action in actions { carryOut(action) }
         }
@@ -102,15 +105,15 @@ final class SwitchDriver {
                         if !Task.isCancelled { self.tell(.timer) }
                     }
                 }
-            case .cover, .land, .cancelCover where motion != nil: break
-            case .cover(let display, let number): later { $0.tell(.cover(display, number: number, isUp: false)) }
-            case .land(let display), .cancelCover(let display): later { $0.tell(.lifted(display)) }
+            // `motion` answers these three, if there is one
+            case .cover(let display, let number): if motion == nil { later { $0.tell(.cover(display, number: number, isUp: false)) } }
+            case .land(let display), .cancelCover(let display): if motion == nil { later { $0.tell(.lifted(display)) } }
         }
     }
 
     /// In the order asked for, after what runs now.
     private func later(_ body: @escaping @MainActor (SwitchDriver) -> Void) {
-        DispatchQueue.main.async { MainActor.assumeIsolated { body(self) } }
+        unsafe EngineTime.soon { body(self) }
     }
 
     /// The size that a hidden tile was last asked for.
@@ -281,7 +284,8 @@ final class SwitchDriver {
                 let place = size.map { SwitchOwner.Place.frame(CGRect(origin: out.topLeft.asCGPoint, size: $0)) }
                 return SwitchOwner.Shown(window: out.window.number, app: out.window.app.pid, place: place ?? .ownPlace)
             }
-            scenes[display.id] = SwitchOwner.Scene(workspace: workspace.name, windows: placed + staying + out, isOutOfSight: covered.contains(display.id))
+            scenes[display.id] = SwitchOwner.Scene(workspace: workspace.name, windows: placed + staying + out, isOutOfSight: covered.contains(display.id),
+                                                         strip: display.strip)
         }
         return SwitchOwner.Wish(
             number: state.wish + 1, scenes: scenes, hidden: Dictionary(plan.hidden.map { ($0.window.number, $0.window.app.pid) }) { $1 },
@@ -330,6 +334,8 @@ final class SwitchDriver {
             away.remove(id)
             sentAway.remove(id)
         }
+        let known = Set(windows.values.map(\.windowId.rawId))
+        smallestSizes = smallestSizes.filter { known.contains($0.key) }
         answeredAt = answeredAt.filter { windows[$0.key] != nil }
         let unseen = windows.filter { id, window in state.windows[id]?.seen == nil && window.nodeWorkspace != nil && !window.inNativeSpace }
         if !state.hasLooked || !unseen.isEmpty { look(also: Set(unseen.keys)) }
@@ -419,7 +425,8 @@ final class SwitchDriver {
     private static let echo: Duration = .milliseconds(300)
 
     private func write(_ id: UInt32, _ wanted: WantedFrame, _ number: Int, isParking: Bool) {
-        guard let window = windows[id], !window.inNativeSpace, let writer = outside.writer(window) else {
+        // When quitting it is tried all the same: a window in its corner has no other chance
+        guard WindowPermission.shared.mayAsk || state.hasQuit, let window = windows[id], !window.inNativeSpace, let writer = outside.writer(window) else {
             return later { $0.tell(.answered(number, .failed)) }
         }
         outside.note(window, wanted)
@@ -433,7 +440,7 @@ final class SwitchDriver {
 
     /// From any thread, in the order things happened.
     nonisolated static func hear(_ news: WriteNews, from pid: pid_t) {
-        DispatchQueue.main.async { MainActor.assumeIsolated { shared.heard(news, pid) } }
+        unsafe EngineTime.soon { shared.heard(news, pid) }
     }
 
     private func heard(_ news: WriteNews, _ pid: pid_t) {
@@ -449,13 +456,57 @@ final class SwitchDriver {
             case .ended(let end, let before):
                 requests[pid]?[news.number] = nil
                 switch end {
-                    case .taken where state.windows[request.window]?.ask?.goal == .hidden: tell(.answered(request.number, .parked(from: before)))
-                    case .taken(let frame): tell(.answered(request.number, frame.map { .took($0) } ?? .done))
-                    case .failed, .withdrawn: tell(.answered(request.number, .failed))
-                    case .gone: tell(.answered(request.number, .gone))
-                    case .replaced: break // The newer one has an end of its own
+                    case .taken(let frame):
+                        noteSize(request.window, frame?.size)
+                        let isHidden = state.windows[request.window]?.ask?.goal == .hidden
+                        tell(.answered(request.number, isHidden ? .parked(from: before) : frame.map { .took($0) } ?? .done))
+                    case .failed, .withdrawn, .gone: tell(.answered(request.number, .failed))
+                    // The newer one has an end of its own. But if this was the old tab, the ask belongs to the new one now
+                    case .replaced: if state.windows.values.contains(where: { $0.ask?.number == request.number }) { tell(.answered(request.number, .failed)) }
                 }
         }
+    }
+
+    /// What an app made of the size its window was asked for, if it is a larger one. The writer has asked twice.
+    private var refusals: [UInt32: CGSize] = [:]
+
+    private func noteSize(_ id: UInt32, _ answer: CGSize?) {
+        guard let answer, let slot = slotSize(id) else { return }
+        let isWider = answer.width > slot.width + Self.width, isHigher = answer.height > slot.height + Self.height
+        refusals[id] = isWider || isHigher ? CGSize(width: isWider ? answer.width : 0, height: isHigher ? answer.height : 0) : nil
+        if refusals[id] != nil { lookAfterEcho() }
+    }
+
+    /// The size a tile was asked for. Some apps snap to whole lines, so a small difference says nothing.
+    private static let width: CGFloat = 3, height: CGFloat = 12
+    private func slotSize(_ id: UInt32) -> CGSize? {
+        guard windows[id]?.parent is TilingContainer else { return nil }
+        if case .at(let frame) = state.windows[id]?.goal { return frame.size }
+        return slots[id]
+    }
+
+    /// The app may only have been late. If its window still has that size when everything has calmed down, it is the smallest
+    /// it takes, and a scrolling workspace makes room for it.
+    private func learnSmallestSizes() {
+        var hasLearned = false
+        for (id, refused) in refusals {
+            guard let window = windows[id] else { refusals[id] = nil; continue }
+            guard state.windows[id]?.ask == nil, answeredAt[id].map({ now - $0 >= Self.echo }) ?? true, let seen = state.windows[id]?.seen?.size else { continue }
+            refusals[id] = nil
+            var smallest = smallestSizes[window.windowId.rawId] ?? .zero
+            if refused.width > 0, abs(seen.width - refused.width) <= 1 { smallest.width = refused.width }
+            if refused.height > 0, abs(seen.height - refused.height) <= 1 { smallest.height = refused.height }
+            if smallest == .zero || smallest == smallestSizes[window.windowId.rawId] { continue }
+            smallestSizes[window.windowId.rawId] = smallest
+            hasLearned = hasLearned || window.scrollingWorkspace != nil
+        }
+        // It takes a smaller one after all
+        for (id, window) in windows {
+            guard let smallest = smallestSizes[window.windowId.rawId], let seen = state.windows[id]?.seen?.size else { continue }
+            let new = CGSize(width: seen.width < smallest.width - 1 ? 0 : smallest.width, height: seen.height < smallest.height - 1 ? 0 : smallest.height)
+            if new != smallest { smallestSizes[window.windowId.rawId] = new == .zero ? nil : new }
+        }
+        if hasLearned { RefreshOwner.shared.request(.layout, .globalObserver("smallest size")) }
     }
 
     /// The app has ended, or isn't managed any more.
@@ -466,15 +517,18 @@ final class SwitchDriver {
         let id = window.number
         if state.windows[id]?.ask != nil { return true }
         guard let until = answeredAt[id].map({ $0 + Self.echo }), now < until else { return false }
-        // Most likely. If somebody else moved it right after us, one more look says so
-        if echoLook == nil {
-            echoLook = Task.startUnstructured { @MainActor in
-                await EngineTime.current.sleep(until)
-                self.echoLook = nil
-                self.lookSoon()
-            }
-        }
+        lookAfterEcho() // Most likely. If somebody else moved it right after us, one more look says so
         return true
+    }
+
+    private func lookAfterEcho() {
+        guard echoLook == nil else { return }
+        let until = now + Self.echo
+        echoLook = Task.startUnstructured { @MainActor in
+            await EngineTime.current.sleep(until)
+            self.echoLook = nil
+            self.lookSoon()
+        }
     }
 
     // MARK: Looking
@@ -533,14 +587,17 @@ final class SwitchDriver {
         var reading = sight.look(at: ids, witnesses: parked, resizing: resizing)
         // It may be Mission Control, whose frames must not become a window's own place. The whole list tells
         if reading.seenOrNil?.isProven == false { reading = sight.lookAtAll(and: ids, resizing: resizing) }
-        for id in sight.sizesToAsk {
-            guard let window = windows[id] else { continue }
-            outside.askSize(window) { [self] in
-                sight.appSays(id, $0)
-                lookSoon()
+        // Without the permission no app can say it. The look that follows its return asks them
+        if WindowPermission.shared.mayAsk {
+            for id in sight.sizesToAsk {
+                guard let window = windows[id] else { continue }
+                outside.askSize(window) { [self] in
+                    sight.appSays(id, $0)
+                    lookSoon()
+                }
             }
+            if sight.hasSuspects { lookAtRest() }
         }
-        if sight.hasSuspects { lookAtRest() }
         guard let seen = reading.seenOrNil else { return tell(.looked(nil)) }
         if !isForTheseDisplays(seen) {
             takeDisplays()
@@ -559,6 +616,7 @@ final class SwitchDriver {
             }
         }
         tell(.looked(frames))
+        learnSmallestSizes()
         endAsks()
         let usable = displays.map { Rect($0.area) }
         for id in sentAway {
@@ -603,6 +661,12 @@ final class SwitchDriver {
 
     func locked() { tell(.lock) }
     func woke() { tell(.wake) }
+    /// Apps that refused us may answer again.
+    func tryAgain() {
+        if plan == nil { return } // Nothing has been asked for yet
+        sizedFor = [:]
+        tell(.tryAgain)
+    }
 
     /// `frames` go before what the owner wants. Needs no answer on the main thread, and never takes longer than `timeout`.
     func quit(_ frames: [UInt32: CGRect], timeout: Duration) {
@@ -629,6 +693,10 @@ final class SwitchDriver {
     /// Any window, also one that has no place yet.
     func glance(at window: Window) -> WindowGlance? { sight.glance(at: window.number) }
 
+    /// See `FocusOwner.cameToFront`.
+    func overlays(of pid: Int32) -> Set<UInt32> { sight.overlays(of: pid) }
+    func isOnScreen(_ id: UInt32) -> Bool { sight.glance(at: id)?.isOnScreen == true }
+
     /// A new window, before anybody has seen it on screen.
     func appears(_ id: UInt32, at rect: Rect?) { if state.windows[id] == nil { told[id] = rect ?? told[id] } }
 
@@ -637,6 +705,7 @@ final class SwitchDriver {
         (asks[new], told[new], corners[new], slots[new]) = (asks[old], told[old], corners[old], slots[old])
         (asks[old], told[old], corners[old], slots[old]) = (nil, nil, nil, nil)
         (sizedFor[old], sizedFor[new]) = (nil, nil)
+        refusals[old] = nil
         (askNumbers[new], carriedOut[new]) = (askNumbers[old], carriedOut[old])
         (askNumbers[old], carriedOut[old]) = (nil, nil)
         away.remove(new)
@@ -660,6 +729,18 @@ final class SwitchDriver {
         if it.goal == .hidden || it.isFromHome, let home = it.home { return Rect(home.frame) }
         if it.ask != nil, case .at(let frame) = it.goal { return Rect(frame) }
         return it.seen.map { Rect($0) }
+    }
+
+    /// Where it was seen last, and where it was asked to go. If it leaves the screen on its way, it can be at either.
+    func places(of id: UInt32) -> [CGRect] {
+        guard let it = state.windows[id] else { return [] }
+        let from = it.seen ?? it.ask?.from
+        let goal: CGRect? = switch it.goal {
+            case .at(let frame): frame
+            case .hidden: corners[id].map { CGRect(origin: $0.asCGPoint, size: slots[id] ?? from?.size ?? .zero) }
+            case nil: nil
+        }
+        return [from, goal].compactMap { $0 }
     }
 
     /// Its app has made it too small to work in, and nobody has asked for that.

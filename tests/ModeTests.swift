@@ -19,10 +19,19 @@ final class FakeEngine: WindowEngine {
         promotions += 1
         return true
     }
+    var scrolling: Set<String> = []
+    var stripActions: [StripAction] = []
+    func scrolls(_ workspace: String) -> Bool { scrolling.contains(workspace) }
+    func runStripAction(_ action: StripAction, workspace: String) -> Bool {
+        stripActions.append(action)
+        return true
+    }
     var focused = "1"
     var spaces: [String: EngineWorkspace] = [:]
     var applied: [[UInt64: CGRect]] = []
     var paused = false
+    var allowed = true
+    func canMoveWindows() -> Bool { allowed }
     var sessions = 0
     var toggle: FloatingToggle = .floated
     /// Like an app with a minimum width: wider than requested, and pushed back inside x 0...1200.
@@ -287,6 +296,11 @@ private func testController() async {
     engine.paused = true
     outcome = await modes.trigger(.cycleMode)
     checkModes(!outcome.ok && modes.settings.mode(for: "1") == .automatic, "Do nothing while paused")
+    engine.allowed = false
+    let refused = await modes.trigger(.cycleMode)
+    checkModes(!refused.ok && refused.message == L.accessSentence(.current) && refused.message != outcome.message,
+               "Without the permission it says that instead")
+    engine.allowed = true
     engine.paused = false
 
     // Persistence survives a restart; defaults and per-workspace overrides are separate.

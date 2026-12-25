@@ -162,9 +162,9 @@ private func testHoldSettings() {
     model.hotkeys.set("panel", Shortcut(aerospace: "alt-p"))
     for integrated in [true, false] {
         model.engine = integrated ? .integrated : .companion
-        model.axTrusted = false
+        model.noteAccess(.none)
         checkHold(!model.holdShortcutsWorks, "Not taught without Accessibility, integrated: \(integrated)")
-        model.axTrusted = true
+        model.noteAccess(.all)
         checkHold(model.holdShortcutsWorks, "Taught with it, integrated: \(integrated)")
     }
     model.setHoldShortcuts(false)

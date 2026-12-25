@@ -1,6 +1,7 @@
 @testable import AppBundle
 import AppKit
 import Common
+import Strip
 import Testing
 
 // WorkspaceMenu: a native macOS tab group counts as one window (workspaceMenu/NativeTabs.swift).
@@ -164,6 +165,70 @@ final class NativeTabsTest {
         assertPlaces(ws, [1, 4, 3])
     }
 
+    // MARK: In a scrolling workspace
+
+    /// [1] [2 3], with sizes of their own.
+    private func startScrolling() async throws -> Workspace {
+        config.enableNormalizationFlattenContainers = true
+        let ws = try await start(kept: false)
+        workspaceMenuSetTilingLayouts(default: .free, workspaces: [ws.name: .scrolling])
+        try await go([1, 2, 3], focus: 2)
+        strips[ws.name]!.strip.focus(3)
+        strips[ws.name]!.strip.join(.left)
+        strips[ws.name]!.strip.resizeHeight(by: 0.1)
+        strips[ws.name]!.strip.resize(by: 0.2)
+        try await go([1, 2, 3], focus: 2)
+        return ws
+    }
+
+    private func assertStrip(_ ws: Workspace, _ expected: ColumnStrip, tab: OpaqueWindowId, sourceLocation: SourceLocation = #_sourceLocation) {
+        var strip = strips[ws.name]!.strip
+        #expect(strip.away.isEmpty, sourceLocation: sourceLocation)
+        strip.renumber { $0 == tab.rawId ? 2 : $0 }
+        assertEquals(strip.columns, expected.columns, sourceLocation: sourceLocation)
+        assertEquals(tiled(ws), [1, tab, 3], sourceLocation: sourceLocation)
+    }
+
+    @Test func tabsKeepTheirPlaceInAStrip() async throws {
+        let ws = try await startScrolling()
+        let before = strips[ws.name]!.strip
+        frames[4] = frames[2]
+        for _ in 0 ..< 2 {
+            try await go([1, 4, 3], focus: 4)
+            assertStrip(ws, before, tab: 4)
+            try await go([1, 2, 3], focus: 2)
+            assertStrip(ws, before, tab: 2)
+        }
+        frames[2] = nil
+        frames[4] = window(2)!.lastAppliedLayoutPhysicalRect!.cgRect
+        try await go([1, 4, 3], closed: [2], focus: 4)
+        assertStrip(ws, before, tab: 4)
+    }
+
+    @Test func theNextTabComesBackToThePlaceInAStripAfterCloseCommand() async throws {
+        let ws = try await startScrolling()
+        let before = strips[ws.name]!.strip
+        await refreshModel_nonCancellable()
+        window(2)!.unbindFromParent()
+        await refreshModel_nonCancellable()
+        shown = [1, 3]
+        try await layout()
+        assertEquals(strips[ws.name]!.strip.order, [1, 3])
+        frames[4] = frames[2]
+        try await go([1, 4, 3], focus: 4, after: 0.2)
+        assertStrip(ws, before, tab: 4)
+    }
+
+    @Test func theNewTabSeenBeforeTheOldOneLeavesDrawsNoColumnInAStrip() async throws {
+        let ws = try await startScrolling()
+        let before = strips[ws.name]!.strip
+        frames[4] = frames[2]
+        try await go([1, 2, 4, 3], focus: 4)
+        assertEquals(strips[ws.name]!.strip.order, [1, 2, 3])
+        try await go([1, 4, 3], focus: 4)
+        assertStrip(ws, before, tab: 4)
+    }
+
     // MARK: Tabs that arrive slightly apart
 
     @Test(arguments: [false, true]) func theNewTabSeenBeforeTheOldOneLeavesDrawsNoColumn(kept: Bool) async throws {
@@ -223,6 +288,26 @@ final class NativeTabsTest {
         // Selecting the merged tab
         try await go([1, 3], focus: 3)
         assertEquals(tiled(ws), [1, 3])
+    }
+
+    /// Its app is slow or refuses us. It is most likely a tab all the same, and an empty column would stay until it answers.
+    @Test(arguments: [false, true]) func aTabWhoseAppSaysNothingLeavesNoEmptyColumn(kept: Bool) async throws {
+        let ws = try await start(kept: kept)
+        (window(3) as! TabTestWindow).saysNothing = true
+        frames[3] = frames[2]
+        try await go([1, 2], focus: 2)
+        try await go([1, 2], focus: 2, after: 0.3)
+        assertEquals(tiled(ws), [1, 2])
+    }
+
+    /// The window went behind another tab before a pass had seen it, or was merged into another one. It can't have the keyboard.
+    @Test(arguments: [false, true]) func theFocusLeavesAWindowThatBecameABackgroundTab(kept: Bool) async throws {
+        _ = try await start(kept: kept)
+        #expect(globalFocus.windowOrNil === window(2))
+        frames[3] = frames[2]
+        pendingFocus = 0 // macOS has said nothing yet
+        for _ in 0 ..< 3 { try await refresh(shown: [1, 3], focus: 0, after: 0.2) }
+        #expect(NativeTabs.shared.isBackgroundTab(2) && globalFocus.windowOrNil === window(3))
     }
 
     @Test(arguments: [false, true]) func draggingATabOutAddsOneWindow(kept: Bool) async throws {
@@ -415,6 +500,8 @@ final class NativeTabsTest {
 
 private final class TabTestWindow: Window {
     var isMacosFullscreenForTest = false
+    /// About whether it is in full screen or in the Dock.
+    var saysNothing = false
     private(set) var lastFrame: CGRect?
 
     @discardableResult
@@ -429,6 +516,9 @@ private final class TabTestWindow: Window {
     override func getAxRect(_ cm: CancellationMode) async throws -> Rect? { Rect(topLeftX: 0, topLeftY: 0, width: 100, height: 100) }
     override func getAxSize(_ cm: CancellationMode) async throws -> CGSize? { CGSize(width: 100, height: 100) }
     override func isMacosFullscreen(_ cm: CancellationMode) async throws -> Bool { isMacosFullscreenForTest }
+    override func getMacosWindowNativeState(_ cm: CancellationMode) async throws -> MacosWindowNativeState? {
+        saysNothing ? nil : try await super.getMacosWindowNativeState(cm)
+    }
     override func setAxFrame(_ topLeft: Point?, _ size: CGSize?) {
         guard let topLeft, let size else { return }
         lastFrame = CGRect(x: topLeft.x, y: topLeft.y, width: size.width, height: size.height)

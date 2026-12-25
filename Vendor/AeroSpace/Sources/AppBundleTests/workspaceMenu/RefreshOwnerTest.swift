@@ -315,6 +315,8 @@ struct RefreshOwnerTest {
 
     @Test func aWindowMissingTwiceGoes() async throws {
         let bench = try await makeBench([("a", "1"), ("b", "1"), ("c", "1")])
+        bench.window("other", on: "2", app: "b")
+        try await bench.show("1")
         let b = bench.windows[1]
         b.isLeftOut = 2
         bench.refresh()
@@ -366,6 +368,63 @@ struct RefreshOwnerTest {
         try await bench.finish()
     }
 
+    /// A shortcut moves a window, and its tab changes at any moment after that. The next shortcut can come before the app has
+    /// said that there is a new one.
+    @Test(arguments: BenchTabs.allCases, [["layout tiling"], ["layout tiling", "workspace 2"], ["workspace 2"], ["workspace 2", "workspace 1"]])
+    func aTabThatChangesWhileItsWindowMovesTakesItsPlace(tabs: BenchTabs, commands: [String]) async throws {
+        /// How it ends, on workspace 1 and with the name of the first tab.
+        func play(changeAfter delay: Int?) async throws -> [String: String] {
+            let bench = try await makeBench([("a", "1"), ("tab", "1"), ("b", "2")])
+            bench.tabs = tabs
+            let tab = bench.windows[1]
+            bench.click(tab)
+            bench.command("layout floating")
+            try await bench.settle()
+            tab.movesItself(to: Point(x: 300, y: 200))
+            await bench.pass(500)
+            tab.benchApp.answers = .after(15)
+            bench.command(commands[0])
+            if let delay {
+                await bench.pass(delay)
+                bench.selectTab("new", insteadOf: tab)
+            }
+            for command in commands.dropFirst() {
+                await bench.pass(5)
+                bench.command(command)
+            }
+            await bench.pass(1500)
+            bench.command("workspace 1")
+            await bench.pass(1500)
+            var view = view(bench)
+            #expect(view["new"] != nil || delay == nil, "\(delay ?? 0) ms: \(view)")
+            view["tab"] = view["tab"] ?? view.removeValue(forKey: "new")
+            try await bench.finish()
+            return view
+        }
+        let end = try await play(changeAfter: nil)
+        #expect(end.keys.sorted() == ["a", "tab"])
+        for delay in stride(from: 0, through: 60, by: 4) {
+            let view = try await play(changeAfter: delay)
+            #expect(view == end, "\(delay) ms")
+        }
+    }
+
+    /// What ran in the tab has ended while its workspace was away. The next tab of the window stays on it.
+    @Test(arguments: BenchTabs.allCases) func aTabThatClosesOutOfSightStaysOnItsWorkspace(tabs: BenchTabs) async throws {
+        let bench = try await makeBench([("a", "1"), ("tab", "2"), ("b", "2")])
+        bench.tabs = tabs
+        try await bench.show("2")
+        let place = view(bench)["tab"]
+        try await bench.show("1")
+        let next = bench.selectTab("next", insteadOf: bench.windows[1])
+        bench.close(bench.windows[1])
+        let views = await views(bench)
+        #expect(views.map { $0.keys.sorted() } == [["a"]] && next.nodeWorkspace?.name == "2")
+        try await bench.show("2")
+        #expect(view(bench)["next"] == place)
+        try await bench.finish()
+    }
+
     /// It hangs, and can be read again after ten seconds. Or every call fails at once, as without the permission.
     @Test(arguments: [false, true]) func anAppThatSaysNothingKeepsItsWindows(fails: Bool) async throws {
         let bench = try await fifteenApps()
@@ -397,6 +456,60 @@ struct RefreshOwnerTest {
         bench.wake()
         try await bench.settle()
         #expect(bench.windows.map { $0.nodeWorkspace?.name } == tree && self.view(bench) == view)
+        try await bench.finish()
+    }
+
+    /// For a moment after the screen was unlocked, an app can name no window at all, and more often than a closed one needs to be
+    /// gone. The window server has them all the time.
+    @Test func anAppThatNamesNoWindowAfterUnlockingKeepsThem() async throws {
+        let bench = try await makeBench([("a", "1"), ("b", "1"), ("c", "1"), ("d", "2")])
+        let b = bench.windows[1], before = view(bench)
+        bench.isAway = true
+        for window in bench.windows { window.isLeftOut = .max }
+        bench.wake()
+        await bench.pass(5000)
+        bench.isAway = false
+        for window in bench.windows { window.isLeftOut = window === b ? 6 : 0 }
+        bench.wake()
+        let views = await views(bench, 5000)
+        #expect(views == [before] && b.isLeftOut == 0 && b.isBound)
+
+        // It never answers better. Nobody asks for ever, and once the window has closed it goes
+        b.isLeftOut = .max
+        bench.log.clear()
+        bench.refresh()
+        try await bench.settle()
+        #expect(b.isBound && view(bench) == before && (5 ... 10).contains(reads(bench).count { $0 == "b" }), "\(reads(bench))")
+        bench.close(b)
+        try await bench.settle()
+        #expect(!b.isBound && bench.windows[0].frame.width == 960)
+        try await bench.finish()
+    }
+
+    /// On a locked screen no app says that a window is minimized or in native fullscreen. Only the displays wake up, so all
+    /// apps are asked, and again and again. The tiles make no room for such a window.
+    @Test func minimizedAndFullscreenWindowsStayAwayWhileNobodyIsThere() async throws {
+        let bench = try await makeBench([("a", "1"), ("b", "1"), ("fullscreen", "1"), ("minimized", "1")])
+        bench.windows[2].nativeState = .nativeFullscreen
+        bench.changeTitle(of: bench.windows[2])
+        bench.minimize(bench.windows[3])
+        try await bench.settle()
+        func areAway() -> Bool { bench.windows[2].inNativeSpace && bench.windows[2].nodeWorkspace?.name == "1" && bench.windows[3].parent is MacosMinimizedWindowsContainer }
+        let before = view(bench)
+        #expect(areAway() && bench.windows[0].frame.width == 960)
+
+        bench.isAway = true
+        for window in bench.windows { window.isLeftOut = .max }
+        bench.log.clear()
+        bench.wake()
+        var stay = true
+        await bench.pass(30_000) { stay = stay && areAway() }
+        #expect(stay && reads(bench).count > 8)
+        bench.isAway = false
+        for window in bench.windows { window.isLeftOut = 0 }
+        bench.wake()
+        let views = await views(bench)
+        #expect(views == [before] && areAway())
         try await bench.finish()
     }
 
@@ -459,6 +572,25 @@ struct RefreshOwnerTest {
         try await bench.finish()
     }
 
+    /// One shortcut for `close` and another workspace. The app asks whether to save, so the window has to go out of sight with
+    /// the others, although nobody could ask it at first.
+    @Test func aWindowThatDoesNotCloseHidesWithItsWorkspace() async throws {
+        let bench = try await makeBench([("a", "1"), ("b", "1"), ("c", "2")])
+        let b = bench.windows[1]
+        bench.click(b)
+        try await bench.settle()
+        let tiles = view(bench)
+        b.refusesToClose = true
+        bench.command("close")
+        bench.command("workspace 2")
+        await bench.pass(1000)
+        #expect(b.isInCorner && b.nodeWorkspace?.name == "1" && b.lifeStatus == .alive && view(bench).keys.sorted() == ["c"])
+        bench.command("workspace 1")
+        try await bench.settle()
+        #expect(view(bench) == tiles)
+        try await bench.finish()
+    }
+
     /// The same, but the user waits for it.
     @Test func aWindowThatDoesNotCloseGetsItsSpaceBack() async throws {
         let bench = try await makeBench([("a", "1"), ("b", "1"), ("c", "1")])
@@ -479,11 +611,15 @@ struct RefreshOwnerTest {
 
     /// The quick entry of Claude opens for a moment while the user goes from 1 to 2 to 3, because Option went down twice. It lies
     /// above everything, covers the display, takes the keyboard, and its app calls it an ordinary window. `openedBefore`: it has
-    /// the same number each time. WM_BENCH_STEP=1 tries every millisecond.
-    @Test(arguments: [0, 15], [false, true])
-    func anOverlayInTheMiddleOfABurstLeavesNothingBehind(answersAfter: Int, openedBefore: Bool) async throws {
+    /// the same number each time. `hasMain`: on another workspace its app has a window that gets the keyboard when it closes.
+    /// `pressesLater`: Option goes down after the last key too. WM_BENCH_STEP=1 tries every millisecond.
+    @Test(arguments: [
+        (0, false, false, false), (15, true, false, false), (130, true, false, true),
+        (0, false, true, false), (0, true, true, true), (15, false, true, true), (15, true, true, false),
+        (60, false, true, false), (130, false, true, true), (130, true, true, true), // It answers when the overlay has closed
+    ]) func anOverlayInTheMiddleOfABurstLeavesNothingBehind(answersAfter: Int, openedBefore: Bool, hasMain: Bool, pressesLater: Bool) async throws {
         func burst(overlayAt moment: Int?) async throws -> [String] {
-            let bench = try await makeBench([("a", "1"), ("b", "2"), ("c", "2"), ("d", "3")])
+            let bench = try await makeBench([("a", "1"), ("b", "2"), ("c", "2"), ("d", "3")] + (hasMain ? [("claude", "5")] : []))
             try await bench.show("4")
             bench.app("claude").answers = .after(answersAfter)
             var overlay: BenchWindow?
@@ -500,7 +636,10 @@ struct RefreshOwnerTest {
                 bench.clock.after(index * 60) { FocusOwner.shared.pressed(isCommand: false) }
                 bench.clock.after(index * 60 + 20) { bench.command("workspace \(workspace)") }
             }
-            if let moment { bench.clock.after(moment, open) }
+            if let moment {
+                bench.clock.after(moment, open)
+                if pressesLater, moment > 180 { bench.clock.after(moment - 30) { FocusOwner.shared.pressed(isCommand: false) } }
+            }
             var shown: [String] = []
             await bench.pass(1000) {
                 let workspace = mainMonitorInfo.visibleWorkspace.name
@@ -517,7 +656,7 @@ struct RefreshOwnerTest {
         }
         let alone = try await burst(overlayAt: nil)
         #expect(alone.starts(with: ["4", "1", "2", "3"]))
-        for moment in stride(from: 0, through: 220, by: RandomSequencesTest.setting("WM_BENCH_STEP") ?? 7) {
+        for moment in stride(from: 0, through: 260, by: RandomSequencesTest.setting("WM_BENCH_STEP") ?? 7) {
             let with = try await burst(overlayAt: moment)
             #expect(with == alone, "It opened after \(moment) ms")
         }
@@ -643,6 +782,32 @@ struct RefreshOwnerTest {
         try await bench.lock()
         try await bench.unlock(["a", "b", "c"])
         #expect(Workspace.get(byName: "1").mostRecentWindowRecursive === bench["b"])
+        try await bench.finish()
+    }
+
+    /// Many apps only hide the window that `close` closes, and show the same one again. It opens where the user is then, its
+    /// rules run, and no display goes back to what it showed.
+    @Test func aWindowClosedByCommandIsNewWhenItOpensAgain() async throws {
+        let bench = try await PassBench(.sideBySide)
+        for (label, name) in [("a", "1"), ("chat", "1"), ("b", "2"), ("c", "3"), ("d", "5")] { bench.window(label, on: name) }
+        #expect(bench.displays[1].setVisibleWorkspace(Workspace.get(byName: "5")) && bench.displays[1].setVisibleWorkspace(Workspace.get(byName: "2")))
+        bench.refreshesFollow = true
+        try await bench.show("1")
+        func shown() -> [String] { globalSortedMonitorInfos.map(\.visibleWorkspace.name) }
+        #expect(shown() == ["1", "2"])
+        let chat = bench["chat"]
+        chat.isKept = true
+        bench.click(chat)
+        try await bench.settle()
+        bench.command("close")
+        try await bench.settle()
+        #expect(chat.isClosed && !chat.isBound)
+        try await bench.show("5"); try await bench.show("3")
+        #expect(shown() == ["3", "5"])
+        config.onWindowDetected = [WindowDetectedCallback(rawRun: parseCommand("layout floating").cmdOrDie)]
+        _ = bench.reopen(chat)
+        try await bench.settle()
+        #expect(shown() == ["3", "5"] && bench["chat"].nodeWorkspace?.name == "3" && bench["chat"].isFloating, "\(bench.log.text)")
         try await bench.finish()
     }
 

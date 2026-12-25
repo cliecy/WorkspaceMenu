@@ -15,10 +15,13 @@ struct FrozenWorkspace: Sendable {
     let floatingWindows: [FrozenWindow]
     let macosUnconventionalWindows: [FrozenWindow]
     let mostRecentWindowId: OpaqueWindowId?
+    /// WorkspaceMenu: the columns of a workspace that scrolls.
+    let strip: KeptStrip?
 
     @MainActor init(_ workspace: Workspace) {
         name = workspace.name
         mostRecentWindowId = workspace.mostRecentWindowRecursive?.windowId
+        strip = strips[workspace.name]
         rootTilingNode = FrozenContainer(workspace.rootTilingContainer)
         floatingWindows = workspace.floatingWindows.map(FrozenWindow.init)
         macosUnconventionalWindows =
@@ -38,6 +41,12 @@ struct FrozenWorkspace: Sendable {
     closedWindowsCache = FrozenWorld(workspaces: allWs.map(FrozenWorkspace.init), windowIds: allWindowIds)
 }
 
+/// WorkspaceMenu: `SavedPlaces` takes those out that have closed. If one of them opens again, it is new.
+@MainActor var windowsThatMayComeBack: Set<OpaqueWindowId> {
+    get { closedWindowsCache.windowIds }
+    set { closedWindowsCache.windowIds = newValue }
+}
+
 @MainActor func isInClosedWindowsCache(_ windowId: OpaqueWindowId) -> Bool {
     closedWindowsCache.windowIds.contains(windowId)
 }
@@ -53,6 +62,7 @@ struct FrozenWorkspace: Sendable {
         for frozenWindow in frozenWorkspace.floatingWindows + frozenWorkspace.macosUnconventionalWindows { // The latter will get fixed by normalizations
             getWindow(frozenWindow.id)?.bindAsFloatingWindow(to: workspace)
         }
+        if let strip = frozenWorkspace.strip { strips[frozenWorkspace.name] = strip }
         let prevRoot = workspace.rootTilingContainer // Save prevRoot into a variable to avoid it being garbage collected earlier than needed
         let potentialOrphans = prevRoot.allLeafWindowsRecursive
         prevRoot.unbindFromParent()
@@ -72,6 +82,7 @@ struct FrozenWorkspace: Sendable {
 
 /// Whatever a popup was when the others closed, now it has no place in a workspace.
 @MainActor private func getWindow(_ id: OpaqueWindowId) -> Window? {
+    if !isInClosedWindowsCache(id) { return nil }
     let window = isUnitTest ? windowsForTests[id] : MacWindow.get(byId: id)
     return window?.parent is MacosPopupWindowsContainer ? nil : window
 }

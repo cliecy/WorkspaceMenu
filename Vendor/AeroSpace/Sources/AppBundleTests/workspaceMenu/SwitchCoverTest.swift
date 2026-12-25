@@ -103,6 +103,8 @@ private final class SlidingMac {
     var world = SwitchCover.World()
     var layout: [String: [SwitchOwner.WindowId: CGRect]] = [:]
     var visible: [SwitchOwner.DisplayId: String] = [:]
+    /// The strips of scrolling workspaces. `scroll` keeps `layout` in step.
+    var strips: [String: [SwitchOwner.WindowId: CGRect]] = [:]
     var free: Set<SwitchOwner.WindowId> = []
     var pinned: Set<SwitchOwner.WindowId> = []
     var frames: [SwitchOwner.WindowId: CGRect] = [:]
@@ -175,15 +177,28 @@ private final class SlidingMac {
     func wish(_ target: SwitchOwner.Focus? = nil) {
         number += 1
         var scenes: [SwitchOwner.DisplayId: SwitchOwner.Scene] = [:], hidden: [SwitchOwner.WindowId: SwitchOwner.AppId] = [:]
-        for windows in layout.values { for id in windows.keys { hidden[id] = 1 } }
+        for windows in Array(layout.values) + Array(strips.values) { for id in windows.keys { hidden[id] = 1 } }
         for (display, workspace) in visible {
             let windows = (layout[workspace] ?? [:]).sorted { $0.key < $1.key }
             scenes[display] = .init(workspace: workspace, windows: windows.map { .init(window: $0.key, app: 1, place: free.contains($0.key) ? .ownPlace : .frame($0.value)) },
                                     isOutOfSight: outOfSight.contains(display))
+            scenes[display]!.strip = strips[workspace]
             for id in windows.map(\.key) { hidden[id] = nil }
         }
         world.focused = if case .window(let id) = target { id } else { nil }
         feed(.wish(.init(number: number, scenes: scenes, hidden: hidden, focus: target ?? .desktop, slides: motion.slides)))
+    }
+
+    /// Columns as wide as this, beside each other, from the first one that is in view. Display 1 is 1600 wide.
+    func scroll(_ workspace: String, _ columns: [SwitchOwner.WindowId], width: CGFloat = 800, to first: Int) {
+        let area = Self.one.area
+        var strip: [SwitchOwner.WindowId: CGRect] = [:]
+        for (index, id) in columns.enumerated() {
+            strip[id] = CGRect(x: area.minX + CGFloat(index - first) * width, y: area.minY, width: width, height: area.height)
+            if world.windows[id] == nil { add(id, workspace, strip[id]!) }
+        }
+        strips[workspace] = strip
+        layout[workspace] = strip.filter { $0.value.intersection(area).width > 40 }
     }
 
     func show(_ workspace: String, on display: SwitchOwner.DisplayId = 1) {
@@ -241,8 +256,8 @@ final class FakeBlur: SoftBlurring {
     var overlayWindows: Set<CGWindowID> { [] }
 }
 
-/// One after the other: the style is the app's.
-@MainActor @Suite(.serialized)
+/// One after the other, also with other suites: the style is the app's.
+@MainActor @Suite(.serializedGlobally)
 struct SwitchCoverTest {
     init() { SwitchMotion.style = nil }
 
@@ -610,6 +625,93 @@ struct SwitchCoverTest {
         #expect(mac.host.noted.first?.map(\.id) == [10, 20, 30, 40, 50, 60, 70, 80])
     }
 
+    // MARK: - A strip that scrolls
+
+    private func strip(_ columns: [UInt32] = [1, 2, 3, 4, 5]) async -> SlidingMac {
+        let mac = await nine("2")
+        mac.scroll("1", columns, to: 0)
+        await mac.start([1: "1"])
+        return mac
+    }
+
+    @Test func aStripSlidesByWhatItScrolls() async throws {
+        let mac = await strip()
+        mac.scroll("1", [1, 2, 3, 4, 5], to: 1)
+        mac.wish(.window(3))
+        await mac.pass(30)
+        #expect(mac.log.prefix(2) == ["1 cover?", "1 up"] && mac.index("1 up") < mac.index("show 3"))
+        let ways = mac.host.ways(1)
+        #expect(Set(ways.keys) == [1, 2, 3])
+        #expect(ways[1]?.from == left && ways[1]?.to == left.offsetBy(dx: -800, dy: 0))
+        #expect(ways[2]?.from == right && ways[2]?.to == left)
+        #expect(ways[3]?.from == right.offsetBy(dx: 800, dy: 0) && ways[3]?.to == right)
+        await mac.pass(200)
+        #expect(mac.host.landed == [1] && mac.frames[1]?.origin == SlidingMac.corner && mac.frames[3] == right)
+        #expect(mac.blur.log.isEmpty)
+    }
+
+    /// Each key bends the slide that runs. What was on its way in goes on from there, and out again if need be.
+    @Test func severalKeysScrollInOneMotion() async throws {
+        let mac = await strip()
+        for first in [1, 2, 3, 2] {
+            mac.scroll("1", [1, 2, 3, 4, 5], to: first)
+            mac.wish(.window(UInt32(first + 1)))
+            await mac.pass(20)
+        }
+        let ways = mac.host.ways(1)
+        #expect(mac.log.count { $0 == "1 cover?" } == 4 && mac.host.cancelled.isEmpty)
+        #expect(ways[3]?.to == left && ways[4]?.to == right)
+        #expect(try #require(ways[5]).to.minX >= 1600)
+        #expect(ways[1].map { $0.to.maxX <= 0 } ?? true)
+    }
+
+    @Test func aStripThatStandsStillHasNoCover() async {
+        let mac = await strip()
+        // A column gets wider, and two trade places
+        mac.strips["1"]![2]!.size.width = 760
+        mac.layout["1"]![2]!.size.width = 760
+        mac.wish(.window(2))
+        await mac.pass(200)
+        mac.scroll("1", [2, 1, 3, 4, 5], to: 0)
+        mac.wish(.window(2))
+        await mac.pass(200)
+        #expect(!mac.log.contains("1 cover?") && mac.frames[2] == left)
+    }
+
+    /// Without pictures the columns just stand at their place.
+    @Test(arguments: ["refuses", "no pictures", "off"]) func withoutPicturesAStripJumpsWithoutABlur(_ why: String) async {
+        if why == "off" { SwitchMotion.style = .soft }
+        let mac = await strip()
+        switch why {
+            case "refuses": mac.host.mood = .refuses
+            case "no pictures": mac.host.standstill = MotionReason.permission
+            default: mac.host.enabled = false
+        }
+        mac.scroll("1", [1, 2, 3, 4, 5], to: 2)
+        mac.wish(.window(4))
+        await mac.pass(200)
+        #expect(mac.blur.log.isEmpty && mac.frames[3] == left && mac.frames[1]?.origin == SlidingMac.corner)
+    }
+
+    @Test func aSwitchWhileItScrollsIsASwitch() async throws {
+        let mac = await strip()
+        mac.scroll("1", [1, 2, 3, 4, 5], to: 1)
+        mac.wish(.window(3))
+        await mac.pass(20)
+        mac.show("2")
+        await mac.pass(20)
+        var ways = mac.host.ways(1)
+        #expect(try #require(ways[20]).from.minY > 40 && #require(ways[3]).to.maxY <= 40)
+        // And back, further along the strip
+        mac.scroll("1", [1, 2, 3, 4, 5], to: 3)
+        mac.show("1")
+        await mac.pass(20)
+        ways = mac.host.ways(1)
+        #expect(ways[4]?.to == left && ways[5]?.to == right)
+        await mac.pass(300)
+        #expect(mac.host.landed.last == 1 && mac.frames[4] == left)
+    }
+
     // MARK: - Any order
 
     /// Keys on two displays, slow and refusing hosts, covers that end at any moment, pauses, locks and drags.
@@ -625,10 +727,13 @@ struct SwitchCoverTest {
         var random = BenchRandom(seed: seed)
         var steps: [String] = []
         for _ in 0 ..< 25 {
-            let step = random.pick(["show", "show", "show", "show 2", "show 2", "wait", "go", "refuse", "lift", "pause", "lock", "drag", "standstill"])
+            let step = random.pick(["show", "show", "show", "scroll", "scroll", "scroll", "show 2", "show 2", "wait", "go", "refuse", "lift", "pause", "lock", "drag", "standstill"])
             steps.append(step)
             switch step {
                 case "show": mac.show("\(random.number(1 ... 5))")
+                case "scroll":
+                    mac.scroll("1", [10, 11, 12, 13, 14], to: random.number(0 ... 3))
+                    mac.show(random.number(0 ... 3) == 0 ? mac.visible[1]! : "1")
                 case "show 2": mac.show("\(random.number(6 ... 9))", on: 2)
                 case "wait": mac.host.mood = .waits
                 case "go": mac.host.mood = .agrees; mac.host.goOn()

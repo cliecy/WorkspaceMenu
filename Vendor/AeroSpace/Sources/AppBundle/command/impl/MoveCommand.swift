@@ -24,8 +24,8 @@ struct MoveCommand: Command {
                 // WorkspaceMenu: in a workspace that keeps a layout, moving swaps slots so the layout's shape stays.
                 // With no window that way, the window is at the workspace's edge: go straight to the boundary
                 // handling, since moving out of a nested container would only be undone by the layout.
-                if let workspace = currentWindow.nodeWorkspace, workspace.keptRecipe != nil {
-                    if moveBySwappingSlots(currentWindow, direction) == true { return .succ }
+                if let workspace = currentWindow.nodeWorkspace, workspace.keepsLayout {
+                    if let moved = moveBySwappingSlots(currentWindow, direction) { return .from(bool: moved) }
                     if args.boundaries == .workspace, args.boundariesAction == .createImplicitContainer {
                         return .succ // The layout owns the tree: no implicit container. Like `stop`.
                     }

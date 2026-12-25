@@ -256,8 +256,7 @@ enum NewWindowOrigin {
 @MainActor func enforceWorkspaceWindowModes() async throws {
     try await NativeTabs.shared.beforeLayout()
     try await SavedPlaces.shared.beforeLayout()
-    let alive = Set(isUnitTest ? (Workspace.all.flatMap(\.allLeafWindowsRecursive) + macosMinimizedWindowsContainer.allLeafWindowsRecursive).map(\.windowId)
-        : Array(MacWindow.allWindowsMap.keys))
+    let alive = Set(Window.all.map(\.windowId))
     // Keep flags of windows that may come back from the closed-windows cache (lock screen, display sleep).
     let keep = { (id: OpaqueWindowId) in alive.contains(id) || isInClosedWindowsCache(id) }
     modeFloatedWindows = modeFloatedWindows.filter(keep)
@@ -618,7 +617,9 @@ public enum WorkspaceMenuFocusedWindowState: Sendable {
     }
     let app = window.app.name
     let bundleId = window.app.rawAppBundleId
-    let title = try? await window.getTitle(.cancellable)
+    // The panel wants to know this each time it opens, also when it opens to say that the permission is missing
+    var title: String?
+    if WindowPermission.shared.mayRefresh() { title = try? await window.getTitle(.cancellable) }
     return (state, app, bundleId, title)
 }
 

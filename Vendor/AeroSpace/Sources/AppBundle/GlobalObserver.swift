@@ -34,8 +34,8 @@ enum GlobalObserver {
         let event = RefreshSessionEvent.globalObserver(notification.name.rawValue)
         let hasWoken = notification.name != NSApplication.didChangeScreenParametersNotification
         MainActor.assumeIsolated {
+            RefreshOwner.shared.request(.displays, event, .afterQuiet(.milliseconds(300))) // First, or the switch gets its refresh at once
             if hasWoken { SwitchDriver.shared.woke() } else { SwitchDriver.shared.takeDisplays() }
-            RefreshOwner.shared.request(.displays, event, .afterQuiet(.milliseconds(300)))
         }
     }
 
@@ -109,12 +109,12 @@ enum GlobalObserver {
             }
         }
         NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { event in
-            MainActor.assumeIsolated {
-                let pressed = event.modifierFlags.subtracting(modifiers).intersection([.command, .control, .option])
-                modifiers = event.modifierFlags
-                if pressed.isEmpty || !TrayMenuModel.shared.isEnabled { return }
-                FocusOwner.shared.pressed(isCommand: pressed.contains(.command))
-            }
+            MainActor.assumeIsolated { modifiersChanged(to: event.modifierFlags) }
+        }
+        // On an empty workspace our own app has the keyboard, and the monitor above hears nothing
+        NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { event in
+            MainActor.assumeIsolated { modifiersChanged(to: event.modifierFlags) }
+            return event
         }
 
         NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { _ in
@@ -150,6 +150,12 @@ enum GlobalObserver {
 /// Where the left button went down last.
 @MainActor private var pressedDesktop = false
 @MainActor private var modifiers: NSEvent.ModifierFlags = []
+@MainActor private func modifiersChanged(to flags: NSEvent.ModifierFlags) {
+    let pressed = flags.subtracting(modifiers).intersection([.command, .control, .option])
+    modifiers = flags
+    if pressed.isEmpty || !TrayMenuModel.shared.isEnabled { return }
+    FocusOwner.shared.pressed(isCommand: pressed.contains(.command))
+}
 
 /// No window at all, or one behind all normal windows: the wallpaper and the icons on it.
 private func isDesktop(_ windowNumber: Int) -> Bool {

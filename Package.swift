@@ -39,7 +39,7 @@ let package = Package(
                 .product(name: "HotKey", package: "HotKey"),
                 .product(name: "ISSoundAdditions", package: "ISSoundAdditions"),
                 .product(name: "TOMLDecoder", package: "TOMLDecoder"),
-                "Common", "DefiMacOS", "Macros", "PrivateApi",
+                "Common", "DefiMacOS", "Macros", "PrivateApi", "Strip",
             ],
             path: engine + "AppBundle", swiftSettings: options
         ),
@@ -73,7 +73,7 @@ let package = Package(
             name: "MotionHostTests", dependencies: ["DefiMacOS", "DefiModel"], path: defi + "Tests/WorkspaceMenu"
         ),
 
-        // Our strip logic on top of Defi's column maths (3.1). Not part of the app yet.
+        // Our strip logic on top of Defi's column maths (3.0), for scrolling workspaces.
         .target(name: "Strip", dependencies: ["DefiCore", "DefiModel"], path: "Sources/Strip", swiftSettings: options),
         .testTarget(name: "StripTests", dependencies: ["Strip"], path: "tests/StripTests", swiftSettings: options),
     ]

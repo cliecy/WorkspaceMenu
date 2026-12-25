@@ -186,6 +186,12 @@ final class WindowSight {
         return WindowGlance(layer: window.layer, isOnScreen: row[kCGWindowIsOnscreen as String] as? Bool == true)
     }
 
+    /// The windows of this app that are above everything now. Empty if the list can't be read.
+    func overlays(of pid: Int32) -> Set<UInt32> {
+        let windows = (source.onScreen() ?? []).compactMap(SeenWindow.init(row:))
+        return Set(windows.filter { $0.pid == pid && WindowGlance(layer: $0.layer, isOnScreen: true).isAboveAll }.map(\.id))
+    }
+
     var hasSuspects: Bool { !suspects.isEmpty }
     /// It looks smaller, and nobody knows yet whether it is.
     func isSuspect(_ id: UInt32) -> Bool { suspects[id] != nil }

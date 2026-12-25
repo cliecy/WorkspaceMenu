@@ -14,6 +14,8 @@ import Foundation
 public struct SavedArrangement: Equatable, Sendable {
     /// When the Mac started (seconds since 1970). Window numbers start over after that. Nil when that part is broken.
     public var boot: TimeInterval?
+    /// Which login it was. Window numbers and processes in here mean the same as long as it lasts. Nil in files of earlier versions.
+    public var session: String?
     public var saved: Date
     /// Mixed into the titles' hashes. Each file has its own.
     public var salt: UInt64
@@ -22,9 +24,10 @@ public struct SavedArrangement: Equatable, Sendable {
     public var workspaces: [SavedWorkspace]
     public var windows: [SavedWindow]
 
-    public init(boot: TimeInterval? = nil, saved: Date = Date(), salt: UInt64 = .random(in: 1 ... .max), focus: SavedFocus? = nil,
+    public init(boot: TimeInterval? = nil, session: String? = nil, saved: Date = Date(), salt: UInt64 = .random(in: 1 ... .max), focus: SavedFocus? = nil,
                 displays: [SavedDisplay] = [], workspaces: [SavedWorkspace] = [], windows: [SavedWindow] = []) {
         self.boot = boot
+        self.session = session
         self.saved = saved
         self.salt = salt
         self.focus = focus
@@ -33,15 +36,18 @@ public struct SavedArrangement: Equatable, Sendable {
         self.windows = windows
     }
 
-    /// What has to be saved soon when it changes. Titles, the order windows and workspaces were used in and where
-    /// floating windows are go along with the next change: they change all the time, and are only hints after an app was started anew.
+    /// What has to be saved soon when it changes. Titles, the order windows and workspaces were used in, how far a
+    /// workspace is scrolled and where floating windows are go along with the next change: they change all the time, and are only hints after an app was started anew.
     public var lasting: SavedArrangement {
         var result = self
         result.saved = Date(timeIntervalSince1970: 0)
         result.salt = 0
         result.focus?.window = nil
         for index in result.displays.indices { result.displays[index].workspaces.sort() }
-        for index in result.workspaces.indices { result.workspaces[index].recent = [] }
+        for index in result.workspaces.indices {
+            result.workspaces[index].recent = []
+            result.workspaces[index].scroll = result.workspaces[index].scroll?.lasting
+        }
         for index in result.windows.indices {
             result.windows[index].title = nil
             result.windows[index].frame = nil
@@ -155,7 +161,7 @@ public struct SavedWorkspace: Equatable, Sendable {
     public var order: [UInt64]
     /// Its windows, the one used last first.
     public var recent: [UInt64]
-    /// The columns of a workspace that scrolls. Nothing uses it yet.
+    /// The columns of a workspace that scrolls, with those of its windows that are away.
     public var scroll: SavedScroll?
 
     public init(name: String, keeps: Bool = true, layout: LayoutRecipe? = nil, root: LayoutRoot = LayoutRoot(), followsDisplay: Bool = false,
@@ -172,22 +178,39 @@ public struct SavedWorkspace: Equatable, Sendable {
     }
 }
 
-/// The columns of a scrolling workspace, in the fields `ColumnStrip` (Sources/Strip) reads and writes.
+/// The columns of a scrolling workspace: the file format of `ColumnStrip` (Sources/Strip/StripCoding.swift), field by field.
 public struct SavedScroll: Codable, Equatable, Sendable {
     public struct Column: Codable, Equatable, Sendable {
         public var windows: [UInt64]
         public var focused: Int?
-        /// A share of the display's width.
-        public var width: Double
+        /// The one that has the focus of the column while `focused` is away.
+        public var focusedHere: Int?
+        /// A share of the display's width. Nil when nobody has chosen one.
+        public var width: Double?
         public var widthBefore: Double?
+        public var ownWidthAlone: Bool?
         public var heights: [Double]?
 
-        public init(windows: [UInt64], focused: Int? = nil, width: Double, widthBefore: Double? = nil, heights: [Double]? = nil) {
+        public init(windows: [UInt64], focused: Int? = nil, focusedHere: Int? = nil, width: Double? = nil, widthBefore: Double? = nil,
+                    ownWidthAlone: Bool? = nil, heights: [Double]? = nil) {
             self.windows = windows
             self.focused = focused
+            self.focusedHere = focusedHere
             self.width = width
             self.widthBefore = widthBefore
+            self.ownWidthAlone = ownWidthAlone
             self.heights = heights
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            windows = values.numbers(.windows)
+            focused = values.lenient(.focused)
+            focusedHere = values.lenient(.focusedHere)
+            width = values.lenient(.width)
+            widthBefore = values.lenient(.widthBefore)
+            ownWidthAlone = values.lenient(.ownWidthAlone)
+            heights = values.lenient(.heights)
         }
     }
 
@@ -196,12 +219,42 @@ public struct SavedScroll: Codable, Equatable, Sendable {
     /// How far it is scrolled, in display widths.
     public var offset: Double?
     public var view: String?
+    public var portrait: Bool?
+    /// Those of the windows in `columns` that take no room for now: floating, in the Dock, or not back yet.
+    public var away: [UInt64]?
 
-    public init(columns: [Column], focusedColumn: Int? = nil, offset: Double? = nil, view: String? = nil) {
+    public init(columns: [Column], focusedColumn: Int? = nil, offset: Double? = nil, view: String? = nil, portrait: Bool? = nil, away: [UInt64]? = nil) {
         self.columns = columns
         self.focusedColumn = focusedColumn
         self.offset = offset
         self.view = view
+        self.portrait = portrait
+        self.away = away
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        // A broken one stays as an empty column, or `focusedColumn` would mean another
+        columns = ((values.lenient(.columns) as [Lenient<Column>]?) ?? []).map { $0.value ?? Column(windows: []) }
+        focusedColumn = values.lenient(.focusedColumn)
+        offset = values.lenient(.offset)
+        view = values.lenient(.view)
+        portrait = values.lenient(.portrait)
+        away = values.contains(.away) ? values.numbers(.away) : nil
+    }
+
+    /// Without what changes with every step of the focus: where it is scrolled, and the focus itself.
+    var lasting: SavedScroll {
+        SavedScroll(columns: columns.map {
+            Column(windows: $0.windows, width: $0.width, widthBefore: $0.widthBefore, ownWidthAlone: $0.ownWidthAlone, heights: $0.heights)
+        }, portrait: portrait, away: away)
+    }
+
+    func renumbered(_ number: (UInt64) -> UInt64) -> SavedScroll {
+        var result = self
+        for index in columns.indices { result.columns[index].windows = columns[index].windows.map(number) }
+        result.away = away.map { $0.map(number) }
+        return result
     }
 }
 
@@ -213,18 +266,21 @@ extension SavedArrangement {
     private struct Head: Codable {
         var version: Int
         var boot: TimeInterval?
+        var session: String?
         var saved: Date?
         var salt: UInt64?
         var focus: SavedFocus?
 
         init(_ arrangement: SavedArrangement) {
-            (version, boot, saved, salt, focus) = (SavedArrangement.version, arrangement.boot, arrangement.saved, arrangement.salt, arrangement.focus)
+            (version, boot, session) = (SavedArrangement.version, arrangement.boot, arrangement.session)
+            (saved, salt, focus) = (arrangement.saved, arrangement.salt, arrangement.focus)
         }
 
         init(from decoder: any Decoder) throws {
             let values = try decoder.container(keyedBy: CodingKeys.self)
             version = try values.decode(Int.self, forKey: .version)
             boot = values.lenient(.boot)
+            session = values.lenient(.session)
             saved = values.lenient(.saved)
             salt = values.lenient(.salt)
             focus = values.lenient(.focus)
@@ -281,7 +337,8 @@ extension SavedArrangement {
         }
         if let head {
             guard head.version == version else { return nil }
-            (result.boot, result.saved, result.salt, result.focus) = (head.boot, head.saved ?? result.saved, head.salt ?? 0, head.focus)
+            (result.boot, result.session, result.focus) = (head.boot, head.session, head.focus)
+            (result.saved, result.salt) = (head.saved ?? result.saved, head.salt ?? 0)
         }
         return result.withoutRepeats
     }

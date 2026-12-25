@@ -22,7 +22,7 @@ open class Window: TreeNode, Hashable {
 
     @MainActor static func get(byId windowId: OpaqueWindowId) -> Window? { // todo make non optional
         isUnitTest
-            ? Workspace.all.flatMap { $0.allLeafWindowsRecursive }.first(where: { $0.windowId == windowId })
+            ? Window.all.first(where: { $0.windowId == windowId }) // WorkspaceMenu: also minimized ones, as in the app
             : MacWindow.allWindowsMap[windowId]
     }
 
@@ -45,7 +45,8 @@ open class Window: TreeNode, Hashable {
 
     func isMacosFullscreen(_ cm: CancellationMode) async throws -> Bool { false }
     func isMacosMinimized(_ cm: CancellationMode) async throws -> Bool { false }
-    func getMacosWindowNativeState(_ cm: CancellationMode) async throws -> MacosWindowNativeState {
+    /// WorkspaceMenu: nil if nobody says.
+    func getMacosWindowNativeState(_ cm: CancellationMode) async throws -> MacosWindowNativeState? {
         if try await isMacosFullscreen(cm) { return .nativeFullscreen }
         if try await isMacosMinimized(cm) { return .nativeMinimized }
         return .normal

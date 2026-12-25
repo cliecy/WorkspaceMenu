@@ -782,6 +782,21 @@ func testHealthChecks() {
     check(HealthModel.mouseCheck(customAllPass).status == .idle,
           "Custom with every button on its normal click is idle, not a listener stuck starting")
 
+    // Apps that refuse: information by itself, and a restart once WorkspaceMenu's files were replaced.
+    var refusing = context
+    refusing.refusedApps = ["Notes", "Slack"]
+    rows = health.checks(refusing)
+    check(rows[1].id == "refused" && rows[1].status == .info && rows[1].fix == nil, "Nothing to do about an app that refuses")
+    check(rows[1].detail.contains("Notes") && rows[1].detail.contains("Slack") && health.issueCount(refusing) == 0, "It is named")
+    refusing.accessProblem = .replaced
+    rows = health.checks(refusing)
+    check(rows[1].status == .warn && rows[1].fix == .restart && rows[1].fixTitle != nil && health.issueCount(refusing) == 1, "Restart")
+    refusing.accessibility = false
+    check(!health.checks(refusing).contains { $0.id == "refused" }, "Without the permission every app refuses, and one row says so")
+    refusing.accessibility = true
+    refusing.integrated = false
+    check(!health.checks(refusing).contains { $0.id == "refused" }, "Not our engine")
+
     context.accessibility = false
     context.engine = .problem("AeroSpace isn't running.")
     context.config = .broken(file, "Line 12: Invalid value")
@@ -790,7 +805,13 @@ func testHealthChecks() {
     check(rows[0].status == .error && rows[0].fix == .openAccessibility, "Missing permission is an error with a fix")
     check(rows[1].status == .error && rows[1].detail == "AeroSpace isn't running." && rows[1].fix == .reconnect,
           "Engine problems show the sentence")
-    check(rows[1].link == (context.integrated ? .bringWindowsBack : nil), "Only our own engine leaves windows that need bringing back")
+    check(rows[1].link == nil, "Without the permission no window can be brought back")
+    for integrated in [true, false] {
+        var other = context
+        (other.accessibility, other.integrated) = (true, integrated)
+        check(health.checks(other).first { $0.id == "engine" }?.link == (integrated ? .bringWindowsBack : nil),
+              "Only our own engine leaves windows that need bringing back")
+    }
     check(rows[2].status == .error && rows[2].detail == "Line 12: Invalid value" && rows[2].fix == .openConfig,
           "A broken config opens in the editor")
     check(rows[4].status == .info && rows[4].detail.contains("6"), "Stage Manager names the tiling workspace")

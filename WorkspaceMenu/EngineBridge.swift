@@ -22,6 +22,7 @@ final class EmbeddedWindowEngine: WindowEngine {
         switch layout {
         case .free: return .free
         case .shaped(let recipe): return .shaped(recipe)
+        case .scrolling: return .scrolling
         }
     }
 
@@ -29,6 +30,7 @@ final class EmbeddedWindowEngine: WindowEngine {
         switch layout {
         case .free: return .free
         case .shaped(let recipe): return .shaped(recipe)
+        case .scrolling: return .scrolling
         }
     }
 
@@ -37,6 +39,12 @@ final class EmbeddedWindowEngine: WindowEngine {
     }
 
     func promoteFocusedWindow() -> Bool { workspaceMenuPromoteFocusedWindow() }
+
+    func scrolls(_ workspace: String) -> Bool { workspaceMenuScrolls(workspace) }
+
+    func runStripAction(_ action: StripAction, workspace: String) -> Bool {
+        WorkspaceMenuStripAction(rawValue: action.rawValue).map { workspaceMenuRunStripAction($0, workspace: workspace) } ?? false
+    }
 
     func focusedWorkspace() -> String { workspaceMenuFocusedWorkspace() }
 
@@ -64,6 +72,8 @@ final class EmbeddedWindowEngine: WindowEngine {
 
     var isMovingWindows: Bool { workspaceMenuIsMovingWindows }
 
+    func windowsAside() -> [String: WindowsAside] { workspaceMenuWindowsAside().mapValues { WindowsAside(left: $0.left, right: $0.right) } }
+
     func handFloatedWindows() -> Set<UInt64> { workspaceMenuHandFloatedWindows() }
 
     func maximizedWindows() async -> [String: MaximizedWindow] {
@@ -76,6 +86,12 @@ final class EmbeddedWindowEngine: WindowEngine {
     func list(_ arguments: [String]) async -> Data? { await workspaceMenuList(arguments) }
 
     func noteRuleFloated(_ id: UInt64) { workspaceMenuNoteRuleFloated(id) }
+
+    func canMoveWindows() -> Bool { workspaceMenuCanMoveWindows() }
+
+    func confirmAccess() async -> Bool { await workspaceMenuConfirmAccess() }
+
+    func refusedApps() -> [String] { workspaceMenuRefusedApps() }
 
     func toggleFloating() async -> FloatingToggle {
         switch await workspaceMenuToggleFocusedFloating() {
@@ -112,7 +128,7 @@ extension EmbeddedWindowEngine: WindowPlacesEngine {
     func placements() -> [WindowPlacement] { workspaceMenuWindowPlacements() }
     func arrangement() -> SavedArrangement { workspaceMenuArrangement() }
     func restore(_ saved: SavedArrangement?, sameSession: Bool) { workspaceMenuRestore(saved, sameSession: sameSession) }
-    func missingWindows() -> [SavedWindow]? { workspaceMenuMissingWindows() }
+    var isWaiting: Bool { workspaceMenuIsWaiting() }
     func stopWaiting() { workspaceMenuStopWaiting() }
 
     func restoreForQuit(_ frames: [UInt64: CGRect], timeout: TimeInterval) -> Int {

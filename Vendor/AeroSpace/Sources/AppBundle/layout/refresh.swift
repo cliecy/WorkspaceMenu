@@ -23,14 +23,14 @@ func runRefreshPass(
 
             return try await FocusTurn.$cause.withValue(read) {
                 await refreshModel_nonCancellable()
-                let unsettled = try await RefreshOwner.shared.take(work, from: source)
+                var unsettled = try await RefreshOwner.shared.take(work, from: source)
                 // Garbage collect workspaces after apps, because workspaces contain apps.
                 Workspace.garbageCollectUnusedWorkspaces()
                 normalizeContainers()
 
                 updateTrayText()
                 SecureInputPanel.shared.refresh()
-                try await normalizeLayoutReason(of: Window.all.filter { work.answers[$0.app.pid] != nil || work.windows[$0.windowId] != nil })
+                unsettled.unread.formUnion(try await normalizeLayoutReason(of: Window.all.filter { work.answers[$0.app.pid] != nil || work.windows[$0.windowId] != nil }))
                 publishNativeSpaceChanges()
                 try checkCancellation(.cancellable)
                 FocusOwner.shared.askIfUnasked()
@@ -50,26 +50,28 @@ func runRefreshPass(
 func runLightSession<T>(
     _ event: RefreshSessionEvent,
     _: RunSessionGuard,
-    picksWorkspace: Bool = false, // WorkspaceMenu: see FocusTurn
+    picksWorkspace: WorkspacePick? = nil, // WorkspaceMenu: see FocusTurn
     picksFocus: Bool = false,
     body: @MainActor () async throws -> T,
 ) async throws -> T {
     let state = signposter.beginInterval(#function, "event: \(event) axTaskLocalAppThreadToken: \(axTaskLocalAppThreadToken?.idForDebug)")
     defer { signposter.endInterval(#function, state) }
+    if !WindowPermission.shared.mayRun(event) { throw WindowPermissionMissing() } // WorkspaceMenu
     if !event.isFocusFollowsMouse { RefreshOwner.shared.commandBegan() } // Give priority to runSession
     defer { if !event.isFocusFollowsMouse { RefreshOwner.shared.commandEnded(event) } }
-    if !event.isFocusFollowsMouse { cancelFocusFollowsMouse() } // WorkspaceMenu: it is older
+    cancelFocusFollowsMouse(event) // WorkspaceMenu: it is older
     return try await $refreshSessionEvent.withValue(event) {
         let turn = FocusTurn(picksWorkspace: picksWorkspace, picksFocus: picksFocus || event.isFocusFollowsMouse)
         defer { turn.end() }
         let result = try await FocusTurn.$cause.withValue(turn.number) {
             try await turn.readFront()
             await refreshModel_nonCancellable()
-            let intent = SwitchIntent()
+            let intent = SwitchIntent(), workspace = globalFocus.workspace.name
             do {
                 let result = try await turn.run {
                     try await SwitchIntent.$current.withValue(intent) { try await body() }
                 }
+                if !event.isStartup, globalFocus.workspace.name != workspace { SavedPlaces.shared.userWentElsewhere() } // WorkspaceMenu
                 await refreshModel_nonCancellable()
                 // WorkspaceMenu: `SwitchOwner` says when it goes out
                 turn.ask(intent)

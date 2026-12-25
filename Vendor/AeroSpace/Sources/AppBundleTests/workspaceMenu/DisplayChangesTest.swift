@@ -77,6 +77,43 @@ struct DisplayChangesTest {
         try await bench.finish()
     }
 
+    /// On waking, or when a cable is plugged in, macOS can leave out one of two displays for a moment. Whatever else happens
+    /// meanwhile, each display goes on showing what it showed, and no window is sent away. `isSlow`: a refresh is under way.
+    @Test(arguments: [0, 1], [false, true]) func aDisplayThatIsMissingForAMomentChangesNothing(stays: Int, isSlow: Bool) async throws {
+        let bench = try await makeBench(.sideBySide, on: ["1", "2", "3"])
+        let both = bench.displays, before = arrangement(bench)
+        if isSlow {
+            bench.windows[0].benchApp.answers = .after(40)
+            bench.changeTitle(of: bench.windows[2])
+            await bench.pass(10)
+            #expect(bench.log.has(.readFocus("a")))
+        }
+        bench.setDisplays(stays == 0 ? [both[0]] : [BenchDisplay(2, "Right", 1600, 900)])
+        for step in 0 ..< 15 {
+            if step == 5 { bench.comesByItself(bench.windows[1]) } else { bench.changeTitle(of: bench.windows[step % 3]) }
+            await bench.pass(10)
+        }
+        #expect(bench.log.all("ask").isEmpty && bench.log.all("hide").isEmpty, "Nothing moves before it is back: \(bench.log.text)")
+        bench.setDisplays(both)
+        try await bench.settle()
+        #expect(arrangement(bench) == before, "\(bench.log.text)")
+        #expect(bench.log.all("hide").allSatisfy { $0.mark.who == "c" }, "Only what was out of sight before: \(bench.log.text)")
+        try await bench.finish()
+    }
+
+    /// The user doesn't wait for the last step. A shortcut works with the displays that are there.
+    @Test func aShortcutWhileDisplaysChangeWorksAtOnce() async throws {
+        let bench = try await makeBench(.sideBySide, on: ["1", "2", "3"])
+        bench.setDisplays([.wide])
+        await bench.pass(50)
+        bench.command("workspace 3")
+        await bench.pass(50)
+        #expect(globalFocus.workspace.name == "3" && bench.windows[2].frame.minX == 0 && bench.windows[0].isInCorner)
+        try await bench.settle()
+        #expect(globalFocus.workspace.name == "3" && bench.windows[1].isInCorner)
+        try await bench.finish()
+    }
+
     @Test func twoDisplaysInOnePlaceCountAsOne() async throws {
         let bench = try await makeBench(.sideBySide)
         bench.setDisplays([.wide, BenchDisplay(2, "Right", 1600, 900)]) // The second one isn't arranged yet

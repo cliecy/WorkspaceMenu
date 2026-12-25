@@ -62,7 +62,12 @@ struct WindowKey: Hashable {
 }
 
 final class DesktopWindow: NSWindow {
+    var gotKeyboard: () -> Void = {}
     override var canBecomeKey: Bool { true }
+    override func becomeKey() {
+        super.becomeKey()
+        gotKeyboard()
+    }
     /// On an empty workspace the keyboard belongs to no window. ⌘Q, ⌘W and ⌘H would otherwise reach our own menu.
     override func performKeyEquivalent(with event: NSEvent) -> Bool { true }
     override func keyDown(with event: NSEvent) {} // No beep
@@ -75,6 +80,7 @@ final class DesktopWindow: NSWindow {
     private var pending: Task<Void, Never>?
     private var active: DesktopWindow?
     var failed: () -> Void = {}
+    var gotKeyboard: () -> Void = {}
 
     private func display(_ screen: NSScreen) -> CGDirectDisplayID? {
         screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
@@ -109,6 +115,7 @@ final class DesktopWindow: NSWindow {
             window.collectionBehavior = []
             window.isExcludedFromWindowsMenu = true
             window.isReleasedWhenClosed = false
+            window.gotKeyboard = { [weak self] in self?.gotKeyboard() }
             window.orderBack(nil)
             windows[id] = window
         }
@@ -181,6 +188,7 @@ final class DesktopWindow: NSWindow {
         }
         workspaceMenuHoldDesktop = { [weak self] in self?.anchor.hold(screen: $0) ?? false }
         workspaceMenuDesktopHasKeyboard = { [weak self] in self?.anchor.hasKeyboard ?? false }
+        anchor.gotKeyboard = { workspaceMenuDesktopGotKeyboard() }
         #endif
     }
 
