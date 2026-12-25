@@ -621,6 +621,8 @@ final class FocusTurn {
     /// It says where the focus goes, also if the model has it there already.
     private let picksFocus: Bool
     private var before: Window?
+    /// What the app in front has said for this command.
+    private var front: Window?
     /// Where the focus is for this command. Until its body runs, where it was when the key was pressed.
     fileprivate(set) var focus: FrozenFocus
     /// The rules when the key was pressed.
@@ -666,6 +668,13 @@ final class FocusTurn {
     }
 
     var isOverruled: Bool { FocusOwner.shared.requests.isOverruled(number) }
+
+    /// The user can have meant this window with their key: it was there before that, and the app in front has named no other one that waits
+    /// for its place in the tree.
+    func wasThere(_ window: Window) -> Bool {
+        if let front, front != window, front.isNewSince != nil { return false }
+        return window.knownSince.map { $0 <= time } ?? true
+    }
 
     /// The command in whose body this runs, if it no longer decides.
     static var overruled: FocusTurn? {
@@ -717,6 +726,7 @@ final class FocusTurn {
 
     private func heard(_ window: Window?) async throws {
         let owner = FocusOwner.shared
+        if let window { front = window }
         if let window { try await NativeTabs.shared.beforeCommand(in: window) }
         // Overruled while it asked, and the user pressed the key with this window in front
         if let live = window?.toLiveFocusOrNil(), let window, isOverruled, !isInBody,

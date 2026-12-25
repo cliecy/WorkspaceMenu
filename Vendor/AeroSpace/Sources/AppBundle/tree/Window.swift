@@ -11,6 +11,8 @@ open class Window: TreeNode, Hashable {
     var lifeStatus: WindowLifeStatus = .alive
     /// WorkspaceMenu: since when it waits among the popups for somebody to see what it is. Nil once that is known (`RefreshOwner.settle`).
     var isNewSince: ContinuousClock.Instant?
+    /// When the tree came to know it. Nil: it was there at the start.
+    var knownSince: ContinuousClock.Instant?
 
     @MainActor
     init(id: OpaqueWindowId, _ app: any AbstractApp, lastFloatingSize: CGSize?, parent: NonLeafTreeNodeObject, adaptiveWeight: CGFloat, index: Int) {

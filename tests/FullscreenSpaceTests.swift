@@ -181,11 +181,20 @@ import AppKit
                                      characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: code)!
         precondition(desktop.performKeyEquivalent(with: event))
     }
-    precondition(desktop.canBecomeKey && !desktop.canBecomeMain && !desktop.isVisible)
+    precondition(desktop.canBecomeKey && desktop.canBecomeMain && !desktop.isVisible)
     var count = 0
     desktop.gotKeyboard = { count += 1 } // Also when AppKit picks it, because our settings have closed
     desktop.becomeKey()
     precondition(count == 1)
+    // The settings stay behind another app only if the invisible window is the main one before our app comes to the front
+    final class Noted: DesktopWindow {
+        var calls: [String] = []
+        override func makeMain() { calls.append("main") }
+        override func makeKey() { calls.append("key") }
+    }
+    let noted = Noted(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: true)
+    noted.takeKeys()
+    precondition(noted.calls == ["main", "key"])
     // On a second desktop of Mission Control the window of the first one is no use (focus-8)
     typealias Anchor = DesktopSpaceAnchor
     precondition(Anchor.choose(isOnActiveSpace: [false], isReturning: false, isCovered: false) == .make)
