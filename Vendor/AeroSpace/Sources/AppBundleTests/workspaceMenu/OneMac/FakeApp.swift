@@ -30,6 +30,8 @@ final class FakeWindow: @unchecked Sendable {
     fileprivate var isOpening = false
     /// "Open…", or the settings of an app: Accessibility calls it a dialog.
     fileprivate(set) var isDialog = false
+    /// Above the windows of lower levels, whichever was used last: 3 is one that somebody keeps on top, 8 a file dialog or an alert.
+    var level = 0 { didSet { row = nil } }
     /// The display that it left a moment ago, as far as macOS cuts its sizes there.
     fileprivate var left: (display: CGRect, until: Micro)?
     /// The size that its app believes it has, if that isn't true.

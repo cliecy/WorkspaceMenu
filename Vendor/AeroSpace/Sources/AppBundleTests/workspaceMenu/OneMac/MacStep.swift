@@ -727,7 +727,9 @@ final class MacRun {
                 // Some way below its title bar, and never over the edge
                 let x = min(max(below.shown.midX - size.width / 2, area.minX), area.maxX - size.width), y = min(max(below.shown.minY + 60, area.minY), area.maxY - size.height)
                 let frame = CGRect(x: x.rounded(), y: y.rounded(), width: size.width, height: size.height)
-                judge.opensDialog(mac.open(app, frame, isDialog: true).id, at: frame, isRace: isRace)
+                let dialog = mac.open(app, frame, isDialog: true)
+                if dialog.id % 2 == 0 { dialog.level = 8 } // "Open…" is above the other windows, a window with settings isn't
+                judge.opensDialog(dialog.id, at: frame, isRace: isRace)
             case .bubble(let ms): if let window = mac.keyWindow, isInView(window), isShown(window) { mac.showsBubble(over: window, for: ms.ms) }
             case .launch(let number, let ms, let shows):
                 guard let like = app(number), mac.apps.count(where: { !$0.hasEnded }) < 9, mac.windows.values.count(where: { $0.place != .closed }) < 14 else { break }

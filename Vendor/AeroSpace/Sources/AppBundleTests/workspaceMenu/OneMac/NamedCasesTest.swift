@@ -2237,6 +2237,19 @@ import Testing
         }
     }
 
+    /// A note that somebody keeps on top, or a player, is on a level of its own, and so is a file dialog. `close` closes that window if it has the
+    /// keys, and otherwise the one that has them.
+    @Test(arguments: [1, 15, 40, 150], [3, 8]) func e62AWindowOnAnotherLevel(_ cost: Int, _ level: Int) {
+        for (front, beside) in [(1, 0), (1, 1), (2, 1)] {
+            on(world([takes(cost.ms), usual], [w(0, 1), w(beside, 1), w(1, 2)])) { run in
+                run.window(1).level = level
+                run.does("click -\(front); wait \(1500 + cost * 25); close; wait \(3000 + cost * 10)")
+                #expect(run.gone.allSatisfy { $0 == front }, "window \(front) had the keys, and \(beside == 0 ? "the same app" : "another one") is beside: \(run.gone)")
+                #expect(cost > 40 || run.gone == [UInt32(front)], "window \(front) had the keys, and \(beside == 0 ? "the same app" : "another one") is beside: \(run.gone)")
+            }
+        }
+    }
+
     /// tabs-3. The app is slow and asks "Save?", and the person presses the key again while its window is still in front. Nothing else closes.
     @Test(arguments: [1, 15, 40, 60, 100], [true, false]) func e56ASecondCloseWhileTheAppAsks(_ cost: Int, _ isSameApp: Bool) {
         for pause in stride(from: 100, through: 2500, by: 150) {

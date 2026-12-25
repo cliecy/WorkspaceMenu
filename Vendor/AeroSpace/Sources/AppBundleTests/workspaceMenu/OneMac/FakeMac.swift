@@ -169,6 +169,11 @@ final class FakeMac: @unchecked Sendable {
     var windows: [UInt32: FakeWindow] = [:]
     /// Front to back, also those that wait in a corner.
     var order: [FakeWindow] = []
+    /// The same as macOS draws them: first by their levels.
+    var stacked: [FakeWindow] {
+        if order.allSatisfy({ $0.level == 0 }) { return order }
+        return Set(order.map(\.level)).sorted(by: >).flatMap { level in order.filter { $0.level == level } }
+    }
     var front: FakeApp?
     /// The program's own invisible window has the keyboard. Otherwise, with no app in front, it is the Finder.
     var isProgramInFront = false
@@ -354,7 +359,7 @@ final class FakeMac: @unchecked Sendable {
 
     /// The window on top at this point, as a click finds it.
     func window(at point: CGPoint) -> FakeWindow? {
-        order.first { window in window.isOnScreen && window.shown.contains(point) && displays(showing: window.shown).contains { $0.frame.contains(point) } }
+        stacked.first { window in window.isOnScreen && window.shown.contains(point) && displays(showing: window.shown).contains { $0.frame.contains(point) } }
     }
 
     /// A point where this window can be clicked: one that no other window covers.
@@ -566,7 +571,7 @@ final class FakeMac: @unchecked Sendable {
             return rows
         }
         return WindowListSource(
-            onScreen: { [self] in read { [self] in barRows + order.filter(isListed).flatMap { above($0) + [row($0)] } + viewRows } },
+            onScreen: { [self] in read { [self] in barRows + stacked.filter(isListed).flatMap { above($0) + [row($0)] } + viewRows } },
             only: { [self] ids in read(share: 3) { [self] in ids.compactMap { id -> [String: Any]? in
                 if id >= Self.frames { return order.filter(isListed).lazy.flatMap(above).first { $0[kCGWindowNumber as String] as? Int == Int(id) } }
                 return windows[id].flatMap { $0.place != .closed || $0.stillSeen != nil ? row($0) : nil }
@@ -609,7 +614,7 @@ final class FakeMac: @unchecked Sendable {
     private func row(_ window: FakeWindow) -> [String: Any] {
         let frame = drawn(window), isOnScreen = isListed(window)
         if let known = window.row, known.frame == frame, known.isOnScreen == isOnScreen { return known.row }
-        var row = Self.row(window.id, window.app.pid, layer: 0, frame, window.app.name)
+        var row = Self.row(window.id, window.app.pid, layer: window.level, frame, window.app.name)
         if !isOnScreen { row[kCGWindowIsOnscreen as String] = nil }
         window.row = (frame, isOnScreen, row)
         return row

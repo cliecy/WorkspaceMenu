@@ -1230,7 +1230,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
 
     private static func look(at mac: FakeMac) -> Screen {
         var screen = Screen()
-        screen.rows = mac.order.filter(\.isOnScreen).map { Screen.Row(window: $0.id, frame: $0.shown, isCut: $0.claims != nil) }
+        screen.rows = mac.stacked.filter(\.isOnScreen).map { Screen.Row(window: $0.id, frame: $0.shown, isCut: $0.claims != nil) }
         for display in mac.displays {
             var grid = Grid()
             let isCovered = mac.covers[display.id] != nil || mac.spaces[display.id] != nil || mac.isLocked || mac.isInMissionControl
