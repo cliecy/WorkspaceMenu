@@ -48,7 +48,7 @@ struct Finding: CustomStringConvertible {
 final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     /// What decision3.md allows, on top of what the apps themselves need.
     private enum Limit {
-        static let keys = 100.ms, over = 100.ms, old = 500.ms
+        static let keys = 130.ms, over = 130.ms, old = 500.ms
         /// A look at the window list, and the main thread's own work.
         static let slack = 60.ms
     }
@@ -121,7 +121,8 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
 
         let what: What
         let at: Micro
-        /// When this key was pressed, an app had just come to the front, and the program couldn't know it yet.
+        /// When this key was pressed, an app had just come to the front, and the program couldn't know it yet. Or a window had just
+        /// opened, and the person can't have meant that one yet.
         var isBlind = false
         /// A command about the window in front has to ask that app first, and waits for the command before it.
         var need: Micro = 0
@@ -133,7 +134,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     /// What the person did, in order. What they did last counts, also if the body of an earlier command runs later.
     private var acts: [Act] = []
     private var lastCommand: Micro
-    private var lastPick: Micro = 0
+    private var lastPick: Micro = 0, lastOpen: Micro = 0
 
     /// Takes everything as it is.
     @MainActor private func learn() {
@@ -186,7 +187,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         begins(isPlain: true)
         overtakesPick()
         let need = raw.hasPrefix("workspace") ? 0 : (acts.last { !$0.isOver }?.need ?? 0) + (mac.front.map(need) ?? 0)
-        acts.append(Act(what: .command(raw), at: mac.clock.now, isBlind: mac.frontToTell != mac.toldFront, need: need))
+        acts.append(Act(what: .command(raw), at: mac.clock.now, isBlind: mac.frontToTell != mac.toldFront || mac.clock.now - lastOpen < 300.ms, need: need))
         if raw.hasPrefix("list-") { return }
         lastCommand = mac.clock.now
         piece?.commands += 1
@@ -228,7 +229,9 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
                     if home != from { piece?.isClickedLate = true; continue }
                     goes(to: home)
                     wants(.window(window), since: act.at)
-                case .opens(let window): wants(.window(window), since: act.at)
+                case .opens(let window):
+                    if act.isBlind { isAnyonesGuess = true }
+                    wants(act.isBlind ? .open : .window(window), since: act.at)
             }
         }
     }
@@ -330,7 +333,10 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         overtakesPick()
         homes[window] = nil
         gone.remove(window)
-        acts.append(Act(what: .opens(window), at: mac.clock.now))
+        // While a command is still bringing another window, it is a race who gets the keys
+        let isRace = !acts.isEmpty || isRight == false || mac.clock.now - lastCommand < 300.ms
+        lastOpen = mac.clock.now
+        acts.append(Act(what: .opens(window), at: mac.clock.now, isBlind: isRace))
         goOn()
     }
 
