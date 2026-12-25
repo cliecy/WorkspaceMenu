@@ -3130,6 +3130,21 @@ import Testing
         }
     }
 
+    /// The first window of a slow app comes up on an empty workspace, and they go on before the app has said what it is. Nothing else is on that
+    /// workspace, so the engine has forgotten it by then. The window belongs there all the same, on the same display.
+    @Test(arguments: [1, 40, 120], [1, 2]) func v10TheFirstWindowOfAWorkspace(_ cost: Int, _ display: Int) {
+        for pause in [700, 1500] {
+            on(world([takes(cost.ms), usual, usual], [w(1, 1), w(2, 2)], displays: two)) { run in
+                run.does("click -\(display); wait 1500; workspace 5; wait 1500; launch 0 300 250; wait \(pause); workspace \(display); wait \(3000 + 40 * cost)")
+                run.expect(display, nil, isAnyWindow: true)
+                #expect(run.home(of: 3) == "5", "\(pause) ms: \(run.home(of: 3) ?? "")")
+                run.does("workspace 5; wait \(2000 + 20 * cost)")
+                run.expect(5, 3)
+                #expect((run.window(3).shown.midX > 1920) == (display == 2), "\(pause) ms: \(run.window(3).shown)")
+            }
+        }
+    }
+
     /// The border between two tiles in somebody's hand. Both follow it, and it stays where they let it go.
     @Test(arguments: [1, 15, 40, 70, 120], [250, -300, 40]) func e1TheBorderBetweenTwoTiles(_ cost: Int, _ way: Int) {
         for isLeftSlow in [true, false] {
@@ -3281,7 +3296,6 @@ import Testing
     private let one = (0 ..< 4).map { MacWorld.Window(app: $0, workspace: $0 + 1) }
     private var usualWorld: MacWorld { world([usual, usual, usual, usual], one) }
 
-    /// A window of this app on this workspace: a tile, or free with this frame.
     /// Only a measure: how much of a processor a key costs with this many windows, the pretend Mac and the judge included. WM_MANY=1
     @Test(.enabled(if: ProcessInfo.processInfo.environment["WM_MANY"] != nil)) func manyWindowsCostLittle() {
         for isScrolling in [false, true] {
@@ -3291,7 +3305,7 @@ import Testing
                 if isScrolling { world.layouts = [1: .scrolling, 2: .scrolling, 3: .scrolling] }
                 on(world, allows: Set(Question.allCases)) { run in
                     run.does("click -1; wait 3000")
-                    func cost(_ steps: [String]) -> Double {
+                    @MainActor func cost(_ steps: [String]) -> Double {
                         let began = clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)
                         for step in steps { run.does(step + "; wait 400") }
                         return Double(clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID) - began) / 1e6 / Double(steps.count)
@@ -3299,12 +3313,14 @@ import Testing
                     _ = cost((1 ... 10).map { "workspace \($0)" })
                     let switches = cost((0 ..< 40).map { "workspace \(1 + $0 * 3 % 10)" }), keys = cost((0 ..< 40).map { "focus \($0 % 8 < 4 ? "right" : "left")" })
                     let sends = cost((0 ..< 20).map { "move-node-to-workspace --focus-follows-window \(1 + $0 * 3 % 10)" }), rest = cost(["wait 4000"]) / 4.4
-                    print("MANY \(count) windows\(isScrolling ? ", three rows" : ""): a switch \(Int(switches * 10) / 10) ms, a focus key \(Int(keys * 10) / 10) ms, a move \(Int(sends * 10) / 10) ms, a second at rest \(Int(rest * 10) / 10) ms")
+                    let text = [("a switch", switches), ("a focus key", keys), ("a move", sends), ("a second of rest", rest)].map { "\($0.0) \(String(format: "%.1f", $0.1)) ms" }.joined(separator: ", ")
+                    print("MANY \(count) windows\(isScrolling ? ", three rows" : ""): \(text)")
                 }
             }
         }
     }
 
+    /// A window of this app on this workspace: a tile, or free with this frame.
     private func w(_ app: Int, _ workspace: Int, _ frame: CGRect? = nil) -> MacWorld.Window { MacWorld.Window(app: app, workspace: workspace, isFree: frame != nil, frame: frame) }
     private func world(_ apps: [FakeApp.Traits], _ windows: [MacWorld.Window], displays: [FakeMac.Display] = [.wide]) -> MacWorld {
         MacWorld(displays: displays, apps: apps.map { MacWorld.App(traits: $0) }, windows: windows)
