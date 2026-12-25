@@ -10,7 +10,7 @@ import DefiModel
 /// The columns hold the windows that are away too, and `away` lists those. The file does not say why they are away:
 /// the next run finds out which windows exist.
 extension ColumnStrip: Codable {
-    private enum Key: String, CodingKey { case columns, focusedColumn, offset, view, ownWidthAlone, away }
+    private enum Key: String, CodingKey { case columns, focusedColumn, offset, view, portrait, away }
     /// Why the view is where it is, when not just as far as it had to move.
     private enum View: String, Codable { case centered, held }
 
@@ -30,8 +30,11 @@ extension ColumnStrip: Codable {
             let rows = column.windows.indices.filter { seen.insert(column.windows[$0]).inserted }
             guard !rows.isEmpty else { continue }
             var place = PlaceColumn(slots: rows.map { .init(key: .window(column.windows[$0])) },
-                                    width: Self.validWidth(column.width) ?? Self.newColumnWidth(portrait: false))
-            if place.width == 1 { place.widthBefore = Self.validWidth(column.widthBefore) }
+                                    width: Self.validWidth(column.width).map { .fraction($0) } ?? .ofNewColumn)
+            if place.width == .fraction(1) {
+                place.widthBefore = column.widthBefore == 0 ? .ofNewColumn : Self.validWidth(column.widthBefore).map { .fraction($0) }
+            }
+            place.ownWidthAlone = column.ownWidthAlone ?? false
             place.focused = column.focused.flatMap { rows.contains($0) ? .window(column.windows[$0]) : nil }
             if let heights = column.heights, heights.count == column.windows.count {
                 for (slot, row) in rows.enumerated() where heights[row] > 0 && heights[row].isFinite { place.slots[slot].height = heights[row] }
@@ -45,11 +48,12 @@ extension ColumnStrip: Codable {
             }
             restored.focusedWindow = rowsHere.first ?? 0
             workspace.columns.append(restored)
+            ownWidthAlone = place.ownWidthAlone // Counts only if it stays the only one
             if index == focusedColumn { focused = here[restored.focusedWindow] }
         }
         self.places = places
         select(focused)
-        ownWidthAlone = (try? values.decode(Bool.self, forKey: .ownWidthAlone)) ?? false
+        portrait = (try? values.decode(Bool.self, forKey: .portrait)) ?? false
 
         let offset = (try? values.decode(Double.self, forKey: .offset)) ?? 0
         // Far outside is as broken as not a number: the view would lose all precision.
@@ -76,19 +80,21 @@ extension ColumnStrip: Codable {
         try values.encode(workspace.scrollOffset, forKey: .offset)
         let view: View? = workspace.scrollFocus.map { $0.pinned == true ? .centered : .held }
         try values.encodeIfPresent(view, forKey: .view)
-        if ownWidthAlone { try values.encode(true, forKey: .ownWidthAlone) }
+        if portrait { try values.encode(true, forKey: .portrait) }
     }
 }
 
 private struct SavedColumn: Codable {
-    private enum Key: String, CodingKey { case windows, focused, focusedHere, width, widthBefore, heights }
+    private enum Key: String, CodingKey { case windows, focused, focusedHere, width, widthBefore, ownWidthAlone, heights }
 
     let windows: [UInt64]
     let focused: Int?
     /// The one that would get it now, if that window is away.
     let focusedHere: Int?
+    /// Nil for a column nobody has chosen a width for, and `widthBefore` is 0 for that.
     let width: Double?
     let widthBefore: Double?
+    let ownWidthAlone: Bool?
     /// One share per window; 0 for a window that never got one.
     let heights: [Double]?
 
@@ -99,8 +105,10 @@ private struct SavedColumn: Codable {
         focused = column.slots.firstIndex { $0.key == column.focused }
         let here = column.slots.firstIndex { focusedHere.contains($0.key) }
         self.focusedHere = here == focused ? nil : here
-        width = column.width
-        widthBefore = column.widthBefore
+        func share(_ width: ColumnWidth) -> Double? { if case .fraction(let share) = width { share } else { nil } }
+        width = share(column.width)
+        widthBefore = column.widthBefore.map { share($0) ?? 0 }
+        ownWidthAlone = column.ownWidthAlone ? true : nil
         heights = column.slots.contains { $0.height != nil } ? column.slots.map { $0.height ?? 0 } : nil
     }
 
@@ -111,6 +119,7 @@ private struct SavedColumn: Codable {
         focusedHere = try? values.decode(Int.self, forKey: .focusedHere)
         width = try? values.decode(Double.self, forKey: .width)
         widthBefore = try? values.decode(Double.self, forKey: .widthBefore)
+        ownWidthAlone = try? values.decode(Bool.self, forKey: .ownWidthAlone)
         heights = try? values.decode([Double].self, forKey: .heights)
     }
 
@@ -121,6 +130,7 @@ private struct SavedColumn: Codable {
         try values.encodeIfPresent(focusedHere, forKey: .focusedHere)
         try values.encodeIfPresent(width, forKey: .width)
         try values.encodeIfPresent(widthBefore, forKey: .widthBefore)
+        try values.encodeIfPresent(ownWidthAlone, forKey: .ownWidthAlone)
         try values.encodeIfPresent(heights, forKey: .heights)
     }
 }

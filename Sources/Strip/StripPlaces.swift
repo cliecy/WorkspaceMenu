@@ -23,27 +23,30 @@ struct PlaceColumn: Equatable, Sendable {
     }
 
     var slots: [Slot]
-    var width: Double
-    var widthBefore: Double?
+    var width: ColumnWidth
+    var widthBefore: ColumnWidth?
     /// The window that gets focus when the column does, also if it is away.
     var focused: StripKey?
+    /// `ColumnStrip.ownWidthAlone`, for when this column is alone again after it was away.
+    var ownWidthAlone: Bool
 
-    init(slots: [Slot], width: Double, widthBefore: Double? = nil, focused: StripKey? = nil) {
+    init(slots: [Slot], width: ColumnWidth, widthBefore: ColumnWidth? = nil, focused: StripKey? = nil, ownWidthAlone: Bool = false) {
         self.slots = slots
         self.width = width
         self.widthBefore = widthBefore
         self.focused = focused
+        self.ownWidthAlone = ownWidthAlone
     }
 
-    init(_ column: Column) {
+    init(_ column: Column, ownWidthAlone: Bool) {
         self.init(slots: column.windows.map { Slot(key: .window($0.rawValue), height: column.windowHeights?[$0]) },
-                  width: column.share, widthBefore: column.preMaximizedWidth?.share,
-                  focused: .window(column.windows[column.focusedWindow].rawValue))
+                  width: column.width, widthBefore: column.preMaximizedWidth,
+                  focused: .window(column.windows[column.focusedWindow].rawValue), ownWidthAlone: ownWidthAlone)
     }
 
     /// The column with only these windows of it.
     func column(_ windows: [WindowID]) -> Column {
-        var column = Column(windows: windows, focusedWindow: 0, width: .fraction(width), preMaximizedWidth: widthBefore.map { .fraction($0) })
+        var column = Column(windows: windows, focusedWindow: 0, width: width, preMaximizedWidth: widthBefore)
         column.windowHeights = heights(windows)
         return column
     }
@@ -96,7 +99,8 @@ extension [PlaceColumn] {
                 } else {
                     let left = old[..<index].reversed().firstNonNil { $0.slots.reversed().firstNonNil { result.position(of: $0.key) } }
                     let right = left == nil ? old[(index + 1)...].firstNonNil { $0.slots.firstNonNil { result.position(of: $0.key) } } : nil
-                    let new = PlaceColumn(slots: [slot], width: column.width, widthBefore: column.widthBefore, focused: slot.key)
+                    let new = PlaceColumn(slots: [slot], width: column.width, widthBefore: column.widthBefore, focused: slot.key,
+                                          ownWidthAlone: column.ownWidthAlone)
                     result.insert(new, at: left.map { $0.column + 1 } ?? right?.column ?? result.count)
                 }
             }
@@ -113,11 +117,14 @@ extension Sequence {
 }
 
 extension ColumnWidth {
-    /// Our strips only hold shares; Defi also knows widths in points.
-    var share: Double {
+    /// The width of a column nobody has chosen one for. Our strips hold shares of the screen, so Defi's widths in
+    /// points are free for this mark. It moves with the column through all of Defi's edits.
+    static let ofNewColumn = ColumnWidth.pixels(0)
+
+    func share(portrait: Bool) -> Double {
         switch self {
             case .fraction(let share): share
-            case .pixels: 1
+            case .pixels: ColumnStrip.newColumnWidth(portrait: portrait)
         }
     }
 }

@@ -25,6 +25,9 @@ public struct StripScreen: Equatable, Sendable {
         self.stackGap = stackGap
     }
 
+    /// Whether the display is higher than wide, as the engine decides it.
+    public var isPortrait: Bool { frame.width < frame.height }
+
     /// Whether another display lies beyond the left edge in any of this display's rows. One display that covers
     /// only part of the edge is enough, and it need not touch: a column reaches up to a screen width past the edge.
     /// Displays above, below or touching at a corner share no rows.
@@ -50,8 +53,7 @@ struct StripLimits: Equatable, Sendable {
     private var columnGap: Double
     private var stackGap: Double
 
-    /// Nil when none of the windows has a limit.
-    init?(_ screen: StripScreen, minimumSizes: [UInt64: CGSize], windows: [UInt64]) {
+    init(_ screen: StripScreen, minimumSizes: [UInt64: CGSize], windows: [UInt64]) {
         area = screen.area.size
         columnGap = screen.columnGap
         stackGap = screen.stackGap
@@ -61,20 +63,28 @@ struct StripLimits: Equatable, Sendable {
             let known = CGSize(width: size.width > 0 ? size.width : 0, height: size.height > 0 ? size.height : 0)
             if known != .zero { self.minimumSizes[WindowID(rawValue: window)] = known }
         }
-        if self.minimumSizes.isEmpty { return nil }
     }
 
-    func only(_ windows: [WindowID]) -> StripLimits? {
+    func only(_ windows: [WindowID]) -> StripLimits {
         let windows = Set(windows)
         var limits = self
         limits.minimumSizes = minimumSizes.filter { windows.contains($0.key) }
-        return limits.minimumSizes.isEmpty ? nil : limits
+        return limits
     }
 
     /// The narrowest column this window fits in, gaps included.
     func minimumShare(_ window: WindowID) -> Double {
         guard let width = minimumSizes[window]?.width, width > 0 else { return 0 }
         return min((width + columnGap) / max(area.width + columnGap, 1), 1)
+    }
+
+    /// The lowest slots these windows fit in as a stack, gaps included, as shares of the screen's height.
+    func leastHeights(_ windows: [WindowID]) -> [Double] {
+        windows.enumerated().map { row, window in
+            let gaps = (row == 0 ? 0 : stackGap / 2) + (row == windows.count - 1 ? 0 : stackGap / 2)
+            let least = max(min(minimumSizes[window]?.height ?? 0, area.height), minimumManagedWindowHeight)
+            return (least + gaps) / max(area.height, 1)
+        }
     }
 
     var viewport: Rect { Rect(x: 0, y: 0, width: area.width, height: area.height) }
@@ -100,18 +110,19 @@ public struct StripPlacement: Equatable, Sendable {
 }
 
 extension ColumnStrip {
+    /// macOS moves a window back that shows less than this beyond a side edge. Measured on macOS 27.2.
+    static let leastShown: CGFloat = 40
+
     /// Where every window goes, in the order of `order`. The same strip and screen always give the same frames.
     ///
-    /// A column is parked when nothing of it shows, and when it would hang over an edge shared with another
+    /// A column is parked when hardly anything of it shows, and when it would hang over an edge shared with another
     /// display. Over a free edge it may hang. The focused column is always completely visible.
     ///
     /// Smallest sizes the strip was told with `fit` count here too, also on another screen.
     public func placements(on screen: StripScreen) -> [StripPlacement] {
         var strip = self
-        if let limits {
-            strip.fit(on: screen, minimumSizes: Dictionary(
-                uniqueKeysWithValues: limits.minimumSizes.map { ($0.key.rawValue, $0.value) }))
-        }
+        strip.fit(on: screen, minimumSizes: Dictionary(
+            uniqueKeysWithValues: (limits?.minimumSizes ?? [:]).map { ($0.key.rawValue, $0.value) }))
         let settings = Self.settings(columnGap: screen.columnGap, stackGap: screen.stackGap)
         let windows = strip.limits.map { Array($0.windows.values) } ?? []
         let others = screen.others.map(Rect.init)
@@ -123,7 +134,7 @@ extension ColumnStrip {
         return assignments.map { assignment in
             let frame = CGRect(assignment.frame)
             let shows = min(frame.maxX, visible.maxX) - max(frame.minX, visible.minX)
-            let isParked = shows <= parkedSliverWidth
+            let isParked = shows < Self.leastShown
                 || sharesLeft && frame.minX < visible.minX - tolerance
                 || sharesRight && frame.maxX > visible.maxX + tolerance
             return StripPlacement(
