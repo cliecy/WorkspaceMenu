@@ -255,6 +255,14 @@ struct ScrollingScreenTest {
         try await bench.finish()
     }
 
+    /// Every bench counts its windows from 1. What a window of the test before took is not known of these.
+    @Test func eachTestStartsWithoutSmallestSizes() async throws {
+        smallestSizes = [2: CGSize(width: 1100, height: 0)]
+        let bench = try await bench()
+        #expect(smallestSizes.isEmpty && places(bench).values.allSatisfy { $0.stripFrame.width == 960 }, "\(smallestSizes) \(places(bench).values.map(\.stripFrame))")
+        try await bench.finish()
+    }
+
     /// How small a window gets can depend on what it shows. Whoever asks for less is not refused because of what it took once.
     @Test func aSmallestSizeIsTriedAgainWhenTheUserAsksForLess() async throws {
         var refused: [WorkspaceMenuStripRefusal] = []
