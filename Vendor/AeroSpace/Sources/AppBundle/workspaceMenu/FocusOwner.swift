@@ -55,6 +55,7 @@ final class FocusOwner {
         followedFrom = nil
         sent = nil
         known = nil
+        overlays = nil
         FocusTurn.bodies = []
         refresh = Self.realRefresh
         withdraw = Self.realWithdraw
@@ -121,6 +122,10 @@ final class FocusOwner {
 
     /// The data should flow (from nativeFocused to focused).
     func reported(_ window: Window?, read: Int) async {
+        if let window, let overlays, overlays.pid == window.app.pid, overlays.ids.contains(where: { !SwitchDriver.shared.isOnScreen($0) }) {
+            self.overlays = nil
+            requests.overlayClosed(pid: window.app.pid)
+        }
         if window?.isNewSince != nil { return } // Nobody knows yet whether it is a popup. The answer comes with its place
         if let last = requests.leaves(report(window), read: read, now: now), await hasEnded(last.window) {
             // One that hides as soon as another one is chosen has not made macOS choose that one
@@ -177,7 +182,17 @@ final class FocusOwner {
     func cameToFront(pid: Int32) {
         let isLeftHidden = requests.appInFront.map { $0 != pid && app($0)?.isHidden == true } ?? false
         perform(requests.cameToFront(pid: pid, isLeftHidden: isLeftHidden, now: now))
+        overlays = pid == FocusRequests.Target.desktop.pid ? nil : (pid, SwitchDriver.shared.overlays(of: pid))
+        Task.startUnstructured { @MainActor in // It can show a moment after its app has come
+            await EngineTime.current.sleep(self.now + Self.overlayLimit)
+            if self.overlays?.pid == pid { self.overlays?.ids.formUnion(SwitchDriver.shared.overlays(of: pid)) }
+        }
     }
+
+    /// The app that came to the front last, with its windows above everything. When one of them is gone by the time the app says
+    /// which window it has, macOS has picked that one: a launcher that closed before its slow app answered.
+    private var overlays: (pid: Int32, ids: Set<UInt32>)?
+    private static let overlayLimit: Duration = .milliseconds(50)
 
     /// The user has hidden the app of the focused window. Asking for it would show it again. The next window here has the
     /// focus now. A command that names a hidden window still gets it: that request is on its way.
