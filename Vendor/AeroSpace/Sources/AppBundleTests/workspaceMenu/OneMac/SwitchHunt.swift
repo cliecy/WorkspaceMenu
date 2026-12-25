@@ -65,7 +65,6 @@ struct SwitchHuntTest {
 
     /// Faults that are known and not fixed yet, by seed.
     private static let known: [UInt64: Comment] = [
-        40: "25: a window that Cmd-H has hidden is asked for again",
         43: "A command 30 ms after Cmd-Tab, and overtaken 30 ms later, works on the window from before",
     ]
 

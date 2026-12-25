@@ -69,7 +69,7 @@ import Testing
     /// The answer about the first click comes after the second one, and nobody has read yet that the app from the Dock was in front
     /// during the keys before. Seed 382.
     @Test(arguments: [10, 60, 150]) func f2AClickInTheDockRightAfterAnotherClick(_ pause: Int) {
-        on(world([usual, usual, takes(38.ms), takes(15.ms)], one), known: "28: the late answer about the first click takes the second one with it") { run in
+        on(world([usual, usual, takes(38.ms), takes(15.ms)], one)) { run in
             run.does("workspace 4; wait 40; workspace 1; wait 40; workspace 3; wait 40; click -3; wait \(pause); dock 3; wait 2000")
             run.expect(4, 4)
         }
@@ -146,7 +146,7 @@ import Testing
 
     /// Seed 136: the app is slow to say that its window is gone.
     @Test(arguments: [1, 40, 70, 100]) func f4TheOtherWindowOfTheAppIsOnAnotherWorkspace(_ cost: Int) {
-        on(world([usual, takes(cost.ms)], [w(0, 1), w(1, 2), w(1, 4)]), known: cost < 40 ? nil : "16: the app is asked whether its window has ended") { run in
+        on(world([usual, takes(cost.ms)], [w(0, 1), w(1, 2), w(1, 4)])) { run in
             run.does("workspace 4; wait 1500; close; wait 5000")
             run.expect(4, nil)
             run.does("workspace 2; wait 2500; shut -2; wait 5000")
@@ -156,7 +156,7 @@ import Testing
 
     /// Seeds 174 and 189: the window before it belongs to another app, and macOS shows the other window of the same app first.
     @Test(arguments: [15, 100, 200]) func f4AfterCloseTheWindowBeforeItKeepsTheKeys(_ later: Int) {
-        on(world([usual, comes(later.ms)], [w(0, 1), w(1, 1), w(0, 1)]), known: later < 200 ? nil : "22: the next window of the closed one's app is taken for the person's choice") { run in
+        on(world([usual, comes(later.ms)], [w(0, 1), w(1, 1), w(0, 1)])) { run in
             run.does("click -2; wait 1500; click -3; wait 1500; close; wait 3000")
             run.expect(1, 2)
         }
@@ -164,7 +164,7 @@ import Testing
 
     /// "Do you want to save?" The person has to answer that.
     @Test func f4AWindowThatAsksBeforeItClosesKeepsTheKeys() {
-        on(world([asks, usual, usual], [w(0, 1), w(1, 1), w(2, 3)]), allows: [.slides, .sizes], known: "27: the keys go to the next window") { run in
+        on(world([asks, usual, usual], [w(0, 1), w(1, 1), w(2, 3)]), allows: [.slides, .sizes]) { run in
             run.does("close; wait 2000")
             run.expect(1, 1)
         }
@@ -699,7 +699,7 @@ import Testing
     @Test(arguments: [0, 40, 100, 200], [600, 3000]) func d1AHiddenAppStaysHidden(_ told: Int, _ pause: Int) {
         var world = world([usual, usual, usual], [w(0, 1), w(1, 1), w(2, 2)])
         world.habits.tellsHiddenAfter = told.ms
-        on(world, known: told > 0 ? "25: the engine asks for the hidden window again, or follows the next app" : "26: the two tiles have changed places") { run in
+        on(world, known: "26: the two tiles have changed places") { run in
             let slots = run.frames
             run.does("workspace 2; wait 600; workspace 1; wait \(pause); hide 0; wait 3000")
             #expect(run.mac.apps[0].isHidden)
@@ -714,7 +714,7 @@ import Testing
     @Test(arguments: [0, 40, 100, 200], [600, 3000]) func d2TheOnlyAppOfAWorkspaceStaysHidden(_ told: Int, _ pause: Int) {
         var world = world([usual, usual, usual], [w(0, 1), w(1, 2), w(2, 3)])
         world.habits.tellsHiddenAfter = told.ms
-        on(world, known: told > 0 ? "25: the engine asks for the hidden window again, or follows the next app" : nil) { run in
+        on(world) { run in
             run.does("workspace 2; wait 600; workspace 1; wait \(pause); hide 0; wait 3000")
             #expect(run.mac.apps[0].isHidden)
             run.expect(1, nil)
@@ -831,7 +831,7 @@ import Testing
 
     /// 15, seed 344.
     @Test func j15ATileDraggedToTheOtherDisplayKeepsTheKeys() {
-        on(world([usual, usual, usual], [w(0, 1), w(1, 1), w(2, 3)], displays: two), known: "15: the focus stays with the old workspace") { run in
+        on(world([usual, usual, usual], [w(0, 1), w(1, 1), w(2, 3)], displays: two)) { run in
             run.does("drag -1 1500 0; wait 3000")
             #expect(run.home(of: 1) == "3")
             run.expect(3, 1)
