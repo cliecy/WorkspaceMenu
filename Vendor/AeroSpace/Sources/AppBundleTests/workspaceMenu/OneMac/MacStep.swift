@@ -464,18 +464,20 @@ final class MacRun {
         var log: String
     }
 
-    /// Every app answers again, and nothing else happens.
-    func end() -> Outcome {
-        releases()
-        for app in mac.apps {
-            app.failures = 0
-            app.ignoredActivations = 0
-            app.wakesUp()
+    /// Every app answers again, and nothing else happens. Or it is judged now, at rest or not.
+    func end(now: Bool = false) -> Outcome {
+        if !now {
+            releases()
+            for app in mac.apps {
+                app.failures = 0
+                app.ignoredActivations = 0
+                app.wakesUp()
+            }
+            mac.isListReadable = true
+            for _ in 0 ..< 50 { mac.pass(100.ms); judge.looksAround() }
+            // An app that takes long for everything is still at it, and one that refuses is asked again for up to 51 s
+            for _ in 0 ..< 700 where !judge.isAtRest { mac.pass(100.ms) }
         }
-        mac.isListReadable = true
-        for _ in 0 ..< 50 { mac.pass(100.ms); judge.looksAround() }
-        // An app that takes long for everything is still at it, and one that refuses is asked again for up to 51 s
-        for _ in 0 ..< 700 where !judge.isAtRest { mac.pass(100.ms) }
         judge.ends()
         engine.finish()
         return Outcome(findings: judge.findings, times: judge.times, log: mac.trace.text)
