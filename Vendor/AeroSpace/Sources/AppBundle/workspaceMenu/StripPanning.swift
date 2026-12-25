@@ -227,7 +227,7 @@ public func workspaceMenuStripPan(
         while let it = pan, it.number == number, case .held = it.stage {
             let limit = it.pictures.isForHand ? PanLimit.quiet : PanLimit.silence
             if EngineTime.current.now() >= it.heardAt + limit { return end(at: it.share, towards: 0) }
-            await EngineTime.current.sleep(it.heardAt + min(limit, PanLimit.quiet))
+            await EngineTime.current.sleep(it.heardAt + limit)
             if Task.isCancelled { return }
         }
     }

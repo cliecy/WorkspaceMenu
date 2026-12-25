@@ -13,7 +13,7 @@ protocol RowDisplayLink: AnyObject {
 }
 
 /// `told` gets the time of the refresh, which can be a little ago if the main thread was busy. Tests bring their own.
-@MainActor var makeRowDisplayLink: (_ display: CGDirectDisplayID, _ told: @escaping @MainActor (ContinuousClock.Instant) -> Void) -> (any RowDisplayLink)? = ScreenLink.init
+@MainActor var makeRowDisplayLink: @MainActor (_ display: CGDirectDisplayID, _ told: @escaping @MainActor (ContinuousClock.Instant) -> Void) -> (any RowDisplayLink)? = { ScreenLink($0, $1) }
 
 @MainActor
 final class RowTicks {

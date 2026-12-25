@@ -342,6 +342,160 @@ struct StripPanTest {
         try await bench.finish()
     }
 
+    // MARK: On pictures
+
+    private func onPictures(_ screens: Screens = .one) async throws -> (PassBench, FakeHost) {
+        let (bench, host) = try await bench(screens, slides: true)
+        host.liftsAtOnce = false
+        swipesPictures = true
+        return (bench, host)
+    }
+
+    /// While the fingers are there no app is asked for anything. After that each goes to its last place, once.
+    @Test(arguments: [0, 20, 100]) func noWindowMovesInTheHand(_ answer: Int) async throws {
+        let (bench, host) = try await onPictures(), before = strip, frames = bench.windows.map(\.frame.cgRect)
+        for app in bench.apps { app.answers = .after(answer) }
+        #expect(pan(.began))
+        await bench.pass(40)
+        bench.log.clear()
+        await drag(bench, to: -500)
+        #expect(bench.windows.map(\.frame.cgRect) == frames && bench.log.text == "", "\(bench.log.text)")
+        #expect(host.travels.last.map { abs($0 + 500) <= 1 } == true, "\(host.travels)")
+        #expect(host.held[1]?.count == 5) // Also the columns out of view, which come in under the fingers
+        #expect(faults(bench) == [], "The strip has not moved for anybody else")
+        #expect(pan(.ended, -500, -900))
+        #expect(host.throwing.last.map { abs($0 + 900) <= 2 } == true, "\(host.throwing)")
+        await bench.pass(5)
+        #expect(host.isCovered(1) && host.held.isEmpty)
+        host.liftsAtOnce = true
+        try await expectRest(bench, from: before)
+        #expect(focused == "b" || focused == "c")
+        try await bench.finish()
+    }
+
+    /// Too small a way: the pictures go back, and no window has moved.
+    @Test func thePicturesGoHome() async throws {
+        let (bench, host) = try await onPictures(), before = strip, count = host.begun.count
+        #expect(pan(.began))
+        await drag(bench, to: -60)
+        host.liftsAtOnce = true // No window has to move, so they are asked to go at once
+        #expect(pan(.cancelled))
+        await bench.pass(5)
+        #expect(host.begun.count == count + 1 && host.held.isEmpty)
+        try await expectRest(bench, from: before)
+        #expect(!host.isCovered(1) && focused == "a" && strip.offset == before.offset)
+        try await bench.finish()
+    }
+
+    /// It is over before the first picture is up. The row goes there all the same.
+    @Test(arguments: [true, false]) func aFlickBeforeThePictures(_ agrees: Bool) async throws {
+        let (bench, host) = try await onPictures(), before = strip
+        host.mood = .waits
+        #expect(pan(.began))
+        await bench.pass(10)
+        #expect(pan(.changed, -80) && pan(.ended, -120, -1500))
+        host.mood = agrees ? .agrees : .refuses
+        host.goOn()
+        host.liftsAtOnce = true
+        try await expectRest(bench, from: before)
+        #expect(focused == "b" && !host.isCovered(1))
+        try await bench.finish()
+    }
+
+    /// No picture of a window, or macOS doesn't allow any: the windows move, and what the fingers did by then counts.
+    @Test func withoutPicturesTheWindowsMove() async throws {
+        let (bench, host) = try await onPictures(), before = strip
+        host.mood = .refuses
+        #expect(pan(.began))
+        await drag(bench, to: -300)
+        #expect(!host.isCovered(1) && abs(strip.offset * unit - 300) <= 1 && faults(bench) == [])
+        host.mood = .agrees
+        host.liftsAtOnce = true
+        #expect(pan(.ended, -300, -900))
+        try await expectRest(bench, from: before)
+        #expect(focused == "b")
+        try await bench.finish()
+    }
+
+    /// The pictures of the last swipe are still on their way. They are taken where they are seen, and the windows below stay.
+    @Test(arguments: [50, 150, 250]) func theNextSwipeOnPictures(_ pause: Int) async throws {
+        let (bench, host) = try await onPictures(), before = strip
+        for (index, app) in bench.apps.enumerated() { app.answers = .after(index == 1 ? 100 : 1) }
+        #expect(pan(.began))
+        await drag(bench, to: -400)
+        #expect(pan(.ended, -400, -900))
+        await bench.pass(pause)
+        #expect(host.isCovered(1))
+        host.shift = 200
+        #expect(pan(.began))
+        await bench.pass(30)
+        #expect(host.held[1] != nil)
+        #expect(pan(.changed, 0))
+        #expect(host.travels.last.map { abs($0) <= 1 } == true, "It starts where it is seen: \(host.travels)")
+        await drag(bench, to: -100)
+        #expect(host.travels.last.map { abs($0 + 100) <= 1 } == true, "\(host.travels)")
+        #expect(pan(.ended, -300, -900))
+        host.liftsAtOnce = true
+        try await expectRest(bench, from: before)
+        #expect(focused == "c")
+        try await bench.finish()
+    }
+
+    enum Interruption: CaseIterable { case key, click, silence, command, opens, lock, pictures }
+    /// Whatever ends it, no picture stays, and the row stands where the arrow keys can leave it.
+    @Test(arguments: Interruption.allCases) func nothingHidesTheWindowsForLong(_ what: Interruption) async throws {
+        let (bench, host) = try await onPictures()
+        #expect(pan(.began))
+        await drag(bench, to: -300)
+        #expect(host.held[1] != nil)
+        host.liftsAtOnce = true
+        switch what {
+            case .key: secondsSinceKey = { 0 }
+            case .click: SwitchDriver.shared.pressed(); bench.click(bench["a"])
+            case .silence: await bench.pass(1400); #expect(host.held[1] != nil)
+            case .command: bench.command("focus right")
+            case .opens: bench.open("n", inFront: true)
+            case .lock: SwitchDriver.shared.locked()
+            case .pictures: host.lift(1)
+        }
+        await bench.pass(200)
+        #expect(host.held.isEmpty)
+        await bench.pass(1000)
+        #expect(!host.isCovered(1) && !SwitchDriver.shared.isHeld(1))
+        if what == .lock { SwitchDriver.shared.woke() }
+        #expect(ask(.changed, -400) == .busy) // The rest of the gesture counts for nothing
+        secondsSinceKey = { 1_000_000 }
+        try await expectRest(bench)
+        try await bench.finish()
+    }
+
+    /// At the end of the row it gives way less and less, in pictures as with windows, and is thrown more slowly.
+    @Test func theEndOfTheRowInPictures() async throws {
+        let (bench, host) = try await onPictures(), before = strip
+        #expect(pan(.began))
+        await bench.pass(40)
+        await drag(bench, to: 300)
+        #expect(host.travels.last.map { abs($0 - 100) <= 2 } == true, "\(host.travels)")
+        #expect(pan(.ended, 300, 900))
+        #expect(host.throwing.last.map { abs($0 - 300) <= 5 } == true, "\(host.throwing)")
+        host.liftsAtOnce = true
+        try await expectRest(bench, from: before)
+        #expect(focused == "a")
+        try await bench.finish()
+    }
+
+    /// Only the windows in view, and only where a row scrolls.
+    @Test func threeFingersComeDown() async throws {
+        let (bench, host) = try await onPictures(.right)
+        workspaceMenuFingersDown(at: middle)
+        #expect(host.freshened.map(\.count) == [2])
+        workspaceMenuFingersDown(at: CGPoint(x: 2500, y: 500))
+        swipesPictures = false
+        workspaceMenuFingersDown(at: middle)
+        #expect(host.freshened.count == 1)
+        try await bench.finish()
+    }
+
     // MARK: Apps
 
     /// The steps don't wait in a line for it, and nobody else waits for it.
@@ -846,10 +1000,11 @@ struct StripPanTest {
     /// Even numbers leave the widths alone: after a change of those also the keys leave a row between two columns.
     /// Whatever comes in between, the row ends at a place of the keys, every window where the strip has it, and nothing was ever on
     /// the other display.
-    @Test(arguments: 0 ..< 24) func anyOrder(_ seed: Int) async throws {
+    @Test(arguments: 0 ..< (ProcessInfo.processInfo.environment["WM_PAN_SEEDS"].flatMap { Int($0) } ?? 24), [false, true]) func anyOrder(_ seed: Int, _ onPictures: Bool) async throws {
         var random = BenchRandom(seed: UInt64(4000 + seed))
         let screens = Screens.allCases[seed % 4]
-        let (bench, _) = try await bench(screens, slides: seed % 5 == 0, clips: seed % 3 != 0)
+        let (bench, host) = try await bench(screens, slides: onPictures || seed % 5 == 0, clips: seed % 3 != 0)
+        swipesPictures = onPictures
         BenchClock.running.name = "StripPanTest \(seed)"
         var log: [String] = [], at: CGFloat = 0, opened = 0
         for app in bench.apps { app.answers = .after([0, 0, 10, 40, 150].randomElement(using: &random)!) }
@@ -875,6 +1030,9 @@ struct StripPanTest {
                     let window = left.randomElement(using: &random)
                     log.append("click \(window?.label ?? "")")
                     if let window { bench.click(window) }
+                case 19 where onPictures:
+                    host.mood = Bool.random(using: &random) ? .agrees : .refuses
+                    log.append("pictures: \(host.mood)")
                 default: break
             }
             let time = [0, 5, 16, 16, 40, 120, 400].randomElement(using: &random)!
@@ -886,6 +1044,7 @@ struct StripPanTest {
         }
         pan(.cancelled)
         await bench.pass(1500)
+        #expect(!host.isCovered(1) && host.held.isEmpty && !SwitchDriver.shared.isHeld(1), "\(seed): \(log)")
         try await expectRest(bench, isFlush: seed % 2 == 0, "\(seed): \(log)")
         try await bench.finish()
     }

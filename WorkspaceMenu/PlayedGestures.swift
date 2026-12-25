@@ -54,7 +54,8 @@ final class PlayedGestures: GestureListening {
         (try? FileManager.default.attributesOfItem(atPath: file.path))?[.modificationDate] as? Date
     }
 
-    private func look() {
+    /// Plays the file if it was written since the last look.
+    func look() {
         let now = Self.written(file)
         if now == written { return }
         written = now

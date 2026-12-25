@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 
 /// The only door to Defi's motion code. All frames are global with the origin at the top left, as in the engine.
 @MainActor public protocol MotionHosting: AnyObject {

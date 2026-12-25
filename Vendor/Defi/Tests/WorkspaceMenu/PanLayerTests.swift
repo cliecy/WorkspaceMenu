@@ -1,5 +1,6 @@
 import AppKit
 import DefiModel
+import Metal
 import QuartzCore
 import Testing
 
@@ -27,6 +28,7 @@ import Testing
 
     @NavigationActor private func withRow(_ display: CGDirectDisplayID, _ body: (Held) throws -> Void) throws {
         let store = RibbonProxyStore.shared, wasOn = RibbonProxyPresenter.enabled
+        RibbonProxyPresenter.isAlone = true
         let frame = Rect(x: Self.origin, y: 0, width: 1000, height: 800)
         store.update(screens: [RibbonProxyScreen(displayID: display, frame: frame, visibleFrame: frame, scale: 1)], authorized: true)
         store.onScreen = [RibbonProxyOnScreenWindow(id: WindowID(rawValue: 1), processID: 1, layer: 25, frame: frame)]
@@ -39,12 +41,21 @@ import Testing
         root.isHidden = true
         backdrop.zPosition = -1_000
         root.addSublayer(backdrop)
+        // Core Animation drops the animations of layers that nothing draws
+        let device = try #require(MTLCreateSystemDefaultDevice())
+        let picture = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 8, height: 8, mipmapped: false)
+        picture.usage = .renderTarget
+        let renderer = CARenderer(mtlTexture: try #require(device.makeTexture(descriptor: picture)), options: nil)
+        renderer.layer = root
+        renderer.bounds = root.bounds
+        defer { renderer.layer = nil }
         let presenter = RibbonProxyPresenter(display: display)
         presenter.adopt(RibbonProxyLayers(root: root, backdrop: backdrop, area: frame))
         defer {
             presenter.cancel("test")
             WindowCaptureStore.shared.retainBackgrounds([])
             RibbonProxyPresenter.enabled = wasOn
+            RibbonProxyPresenter.isAlone = false
             store.onScreen = []
             store.update(screens: [], authorized: false)
         }
@@ -129,7 +140,7 @@ import Testing
                 ticks.start()
                 Thread.sleep(forTimeInterval: 0.004)
                 row.presenter.endPan(velocity: 0, vertical: false)
-                #expect(begin(row, 1000 + round, row.windows))
+                #expect(begin(row, 1000 + round, row.windows), "\(row.presenter.lastFallback)")
                 Thread.sleep(forTimeInterval: 0.002)
                 lock.withLock { goesOn = false }
                 over.wait()

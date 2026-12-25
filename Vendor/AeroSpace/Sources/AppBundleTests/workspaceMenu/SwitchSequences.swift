@@ -13,7 +13,7 @@ struct SwitchSequence {
         case drags(Int, Int), pulled(Int), movesItself(Int), missionControl, blind
         case arranges(Int, Int), activatesItself(Int)
         case pause, resume, lock, wake, unplug, plug, losesCover, quit
-        case holds(Int), letsGo(String?, Int), isLost, space
+        case holds(UInt32), letsGo(String?, UInt32), isLost, space
     }
 
     let seed: UInt64
@@ -25,7 +25,7 @@ struct SwitchSequence {
         var random = BenchRandom(seed: seed)
         while steps.count < length {
             if swipes, random.number(0 ... 2) == 0 {
-                let display = random.number(1 ... 2)
+                let display = UInt32(random.number(1 ... 2))
                 steps.append(random.pick([.holds(display), .holds(display), .letsGo(nil, display), .letsGo("\(random.number(1 ... 4))", display), .isLost, .space]))
             }
             steps.append(Self.step(&random))

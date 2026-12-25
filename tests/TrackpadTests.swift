@@ -580,12 +580,15 @@ private func testPlayedGestures(_ pad: Pad) async {
     try? "0 0\n10 -0.3\n".write(to: file, atomically: true, encoding: .utf8)
     let played = PlayedGestures(file) { pad.taps.last!.heard($0, $1, $2) }
     defer { played.stop() }
-    try? await Task.sleep(for: .milliseconds(400))
+    played.look()
+    try? await Task.sleep(for: .milliseconds(150))
     check(pad.result().isEmpty, "What was there before is not played")
     pad.hasRow = true
     let track = (0 ... 20).map { "\($0 * 10) \(-0.015 * Double($0))" }.joined(separator: "\n")
     try? track.write(to: file, atomically: true, encoding: .utf8)
-    try? await Task.sleep(for: .milliseconds(900))
+    try? FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: 5)], ofItemAtPath: file.path)
+    played.look()
+    try? await Task.sleep(for: .milliseconds(600))
     check(pad.translations.contains { $0 < -300 }, "It has gone all the way: \(pad.translations)")
     let result = pad.result()
     check(result == ["began", "changed", "ended"], "Played: \(result)")

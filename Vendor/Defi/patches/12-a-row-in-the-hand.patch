@@ -1,0 +1,280 @@
+A row in the hand. Defi's pan moved one display's layers with the last word of the gesture; here the place of the fingers at the
+moment of the refresh is worked out from their last words, a frame that comes late can't move what has been let go, the wallpaper
+stays when the hand lets go, any window of the row says where it is drawn, and only the row gets the speed of the hand.
+
+diff --git a/Sources/DefiMacOS/Motion/RibbonProxyPointer.swift b/Sources/DefiMacOS/Motion/RibbonProxyPointer.swift
+index 12696bc..1a223e3 100644
+--- a/Sources/DefiMacOS/Motion/RibbonProxyPointer.swift
++++ b/Sources/DefiMacOS/Motion/RibbonProxyPointer.swift
+@@ -229,7 +229,7 @@ final class RibbonProxyPointerTrack: @unchecked Sendable {
+   /// Copies of the carried window on the other displays previewing its drop.
+   private var guests: [(layer: CALayer, area: Rect)] = []
+   /// The running scroll gesture's travel, written from the input thread.
+-  private var panTravel: (id: UInt64, travel: Double)?
++  private var panTravel: (id: UInt64, samples: PanResampler)?
+   /// What the layers show: the pointer, or a pan's travel as x. The same input again
+   /// changes nothing on screen, so its frame commits nothing.
+   private var drawnInput: CGPoint?
+@@ -238,7 +238,15 @@ final class RibbonProxyPointerTrack: @unchecked Sendable {
+   /// Counts modes, so a frame drawn for one never writes back into the next.
+   private var modeGeneration: UInt64 = 0
+ 
+-  func setPanTravel(_ travel: (id: UInt64, travel: Double)?) { lock.withLock { panTravel = travel } }
++  /// `time` is when the fingers were there, on the display link's clock.
++  func setPanTravel(_ pan: (id: UInt64, travel: Double), at time: TimeInterval) {
++    let now = CACurrentMediaTime()
++    lock.withLock {
++      var samples = panTravel.flatMap { $0.id == pan.id ? $0.samples : nil } ?? PanResampler()
++      samples.add(pan.travel, time: time, now: now)
++      panTravel = (pan.id, samples)
++    }
++  }
+ 
+   func set(_ mode: Mode?, display: CGDirectDisplayID? = nil) {
+     lock.withLock {
+@@ -269,18 +277,35 @@ final class RibbonProxyPointerTrack: @unchecked Sendable {
+   func addGuest(_ layer: CALayer, area: Rect) { lock.withLock { guests.append((layer, area)); drawnInput = nil } }
+   func removeGuest(_ layer: CALayer?) { lock.withLock { guests.removeAll { $0.layer === layer } } }
+ 
++  /// WorkspaceMenu: a pan's layers move with the lock held. `endPan` runs on another thread, and a frame that had begun
++  /// before it would take the springs of the release away and put the ribbon back under the fingers.
++  private func movesPan(at time: CFTimeInterval) -> Bool {
++    let (isPan, hasMoved) = lock.withLock { () -> (Bool, Bool) in
++      guard case .pan(let pan) = mode else { return (false, false) }
++      let input = CGPoint(x: panTravel.flatMap { $0.id == pan.id ? $0.samples.travel(at: time) : nil } ?? 0, y: 0)
++      guard input != drawnInput else { return (true, false) }
++      let shift = pan.shift(travel: Double(input.x))
++      CATransaction.begin(); CATransaction.setDisableActions(true)
++      for (layer, rest) in pan.ribbon {
++        layer.removePositionAnimations()
++        layer.position = pan.vertical ? CGPoint(x: rest.x, y: rest.y - shift) : CGPoint(x: rest.x + shift, y: rest.y)
++      }
++      drawnInput = input
++      return (true, true)
++    }
++    if hasMoved { ribbonProxyCommit(#line) }
++    return isPan
++  }
++
+   /// `point` is in global top-left coordinates, shown at the refresh at `time`; a pan ignores it.
+   func move(to point: CGPoint, at time: CFTimeInterval? = nil) {
++    if movesPan(at: time ?? CACurrentMediaTime()) { return }
+     guard let (current, guests, input, generation) = lock.withLock({
+       () -> (Mode, [(layer: CALayer, area: Rect)], CGPoint, UInt64)? in
+       guard let activeMode = self.mode else { return nil }
+-      var input = point
+-      if case .pan(let pan) = activeMode {
+-        input = CGPoint(x: self.panTravel.flatMap { $0.id == pan.id ? $0.travel : nil } ?? 0, y: 0)
+-      } else if let time {
+-        self.pointerFrame = (point, time)
+-      }
+-      return input == self.drawnInput ? nil : (activeMode, self.guests, input, self.modeGeneration)
++      if case .pan = activeMode { return nil }
++      if let time { self.pointerFrame = (point, time) }
++      return point == self.drawnInput ? nil : (activeMode, self.guests, point, self.modeGeneration)
+     })
+     else { return }
+     var mode = current
+@@ -356,12 +381,7 @@ final class RibbonProxyPointerTrack: @unchecked Sendable {
+         drawn = nil
+       }
+       mode = .stretch(stretch)
+-    case .pan(let pan):
+-      let shift = pan.shift(travel: Double(input.x))
+-      for (layer, rest) in pan.ribbon {
+-        layer.removePositionAnimations()
+-        layer.position = pan.vertical ? CGPoint(x: rest.x, y: rest.y - shift) : CGPoint(x: rest.x + shift, y: rest.y)
+-      }
++    case .pan: break // Another mode by now
+     }
+     ribbonProxyCommit(#line)
+     let updated = mode
+@@ -397,7 +417,8 @@ final class RibbonProxyPointerTicker: NSObject {
+     guard displayID != self.displayID else { return }
+     self.displayID = displayID
+     guard let displayID, let screen = NSScreen.screens.first(where: { $0.displayID == displayID })
+-      ?? NSScreen.screens.first
++      // WorkspaceMenu: a ribbon in the hand belongs to its display and to no other one.
++      ?? (RibbonProxyPointerTrack.shared.followsPointer ? NSScreen.screens.first : nil)
+     else {
+       link?.invalidate(); link = nil
+       return
+@@ -419,7 +440,7 @@ final class RibbonProxyPointerTicker: NSObject {
+ 
+   @objc private func tick(_ link: CADisplayLink) {
+     let track = RibbonProxyPointerTrack.shared
+-    guard track.followsPointer else { return track.move(to: .zero) }
++    guard track.followsPointer else { return track.move(to: .zero, at: link.timestamp) }
+     let location = NSEvent.mouseLocation
+     track.move(to: CGPoint(x: location.x, y: primaryHeight - location.y), at: link.targetTimestamp)
+     // A window carried onto another display follows the pointer at that display's refresh.
+diff --git a/Sources/DefiMacOS/Motion/RibbonProxyRenderer.swift b/Sources/DefiMacOS/Motion/RibbonProxyRenderer.swift
+index 3ff6c3c..119edc8 100644
+--- a/Sources/DefiMacOS/Motion/RibbonProxyRenderer.swift
++++ b/Sources/DefiMacOS/Motion/RibbonProxyRenderer.swift
+@@ -176,6 +176,8 @@ final class RibbonProxyPresenter {
+     }
+   }
+ 
++  /// WorkspaceMenu: a test has layers of its own and nothing on a screen.
++  static var isAlone = false
+   static var enabled = false {
+     didSet {
+       guard oldValue != enabled else { return }
+@@ -185,7 +187,7 @@ final class RibbonProxyPresenter {
+         }
+       }
+       let enabled = enabled
+-      DispatchQueue.main.async { RibbonProxyRenderer.shared.enabled = enabled }
++      if !isAlone { DispatchQueue.main.async { RibbonProxyRenderer.shared.enabled = enabled } }
+     }
+   }
+   static var borderStyle: WindowBorderStyle?
+@@ -250,6 +252,8 @@ final class RibbonProxyPresenter {
+   private var panAnchor: (layer: CALayer, rest: CGPoint)?
+   /// What brings the released stack back to rest, when nothing shown moves it (an empty workspace).
+   private var panReturn = CGPoint.zero
++  /// WorkspaceMenu: the windows that a gesture moves, or moved last.
++  private var panRibbon: Set<WindowID> = []
+   /// Resized windows whose live native redraw we cross-dissolve into during and at landing.
+   private var hasResizedVisible = false
+   /// Resized windows awaiting a mid-motion capture to cross-dissolve over the old content.
+@@ -372,9 +376,11 @@ final class RibbonProxyPresenter {
+       prepareSurface(area)
+       return fallback("surface")
+     }
+-    guard let background = pictures.background(screen.displayID),
+-      background.width == Int(screen.frame.width * screen.scale)
+-    else {
++    let background = pictures.background(screen.displayID).flatMap {
++      $0.width == Int(screen.frame.width * screen.scale) ? $0 : nil
++    }
++    // WorkspaceMenu: a ribbon that is let go keeps the wallpaper it has. Without the overlay it would jump.
++    guard background != nil || panRelease != nil && presenting else {
+       DispatchQueue.main.async { WindowCaptureCache.shared.requestBackground(screen) }
+       return fallback("background")
+     }
+@@ -455,7 +461,10 @@ final class RibbonProxyPresenter {
+       return still
+     }
+ 
+-    let previous = presenting ? windowLayers.mapValues { ($0.presentation() ?? $0).frame } : [:]
++    // WorkspaceMenu: the fingers' last step may not be on screen yet, but the pictures go on from there.
++    let previous = presenting ? windowLayers.mapValues { layer in
++      (panRelease != nil && !layer.hasPositionAnimations ? layer : layer.presentation() ?? layer).frame
++    } : [:]
+     let droppingID: WindowID? = if case .dropping(let id) = drag { id } else { nil }
+     let droppingShadowOpacity: Float? = droppingID.flatMap { id in
+       windowLayers[id]?.sublayers?.first { $0.name == "shadow" }.map { ($0.presentation() ?? $0).opacity }
+@@ -475,7 +484,7 @@ final class RibbonProxyPresenter {
+     layers.backdrop.frame = layers.root.bounds
+     // Same surface every time: reassigning or cropping would re-upload a 5K
+     // texture to the compositor right when the motion starts.
+-    setContents(layers.backdrop, background)
++    if let background { setContents(layers.backdrop, background) }
+     // Unit content space starts at the bottom, like the layer tree.
+     layers.backdrop.contentsRect = CGRect(x: (area.x - screen.frame.x) / screen.frame.width,
+       y: (screen.frame.y + screen.frame.height - area.y - area.height) / screen.frame.height,
+@@ -521,7 +530,8 @@ final class RibbonProxyPresenter {
+         releasedPan != nil || ribbonProxyShows($0, in: layers.root.bounds) ? $0 : nil
+       }) else { return nil }
+       let slide = slides[window.id]
+-      let velocity = releasedPan ?? slide.map {
++      // WorkspaceMenu: only what the fingers held has their speed. Floating windows and stills would tremble.
++      let velocity = (panRibbon.contains(window.id) ? releasedPan : nil) ?? slide.map {
+         ribbonProxySpringVelocity(
+           from: CGPoint(x: $0.from.midX, y: $0.from.midY),
+           to: CGPoint(x: $0.to.midX, y: $0.to.midY),
+@@ -728,8 +738,8 @@ final class RibbonProxyPresenter {
+     if let releasedPan {
+       // Nothing shown moves (an empty workspace, or only stills): the stack returns by itself.
+       if hypot(rigid.x, rigid.y) < 1 { rigid = panReturn }
+-      for (id, layer) in windowLayers where !shownIDs.contains(id) {
+-        let from = (layer.presentation() ?? layer).frame
++      for (id, layer) in windowLayers where !shownIDs.contains(id) && panRibbon.contains(id) {
++        let from = previous[id] ?? layer.frame
+         let launched = ribbonProxyMove(layer, from: from, to: from.offsetBy(dx: rigid.x, dy: rigid.y), velocity: releasedPan)
+         stop = max(stop, ribbonProxyVisualStop(travel: hypot(rigid.x, rigid.y), velocity: launched.position))
+       }
+@@ -1559,51 +1569,58 @@ final class RibbonProxyPresenter {
+   /// windows on the strip; the others stay still. Returns how far right of its resting
+   /// place the ribbon is drawn (a motion still running), nil when the overlay cannot draw.
+   func pan(_ id: UInt64, windows: [RibbonProxyWindow], ribbon: Set<WindowID>, vertical: Bool,
+-    viewport: Rect, generation submission: UInt64, selectedWindowID: WindowID?, scale: Double,
+-    bounds: ClosedRange<Double>, dimension: Double, stiffness: Double) -> Double? {
++    viewport: Rect, generation submission: UInt64, selectedWindowID: WindowID?, managedWindowIDs: Set<WindowID> = [],
++    scale: Double, bounds: ClosedRange<Double>, dimension: Double, stiffness: Double) -> Double? {
+     guard case .idle = drag else { return nil }
++    panRibbon = ribbon
+     let drawn = presenting ? windowLayers.mapValues { ($0.presentation() ?? $0).frame } : [:]
+     guard begin(windows: windows, viewport: viewport, generation: submission, nativeTargets: [:],
+-      duration: ribbonProxySpringDuration, selectedWindowID: selectedWindowID, keepsOffscreen: true, held: true)
++      duration: ribbonProxySpringDuration, selectedWindowID: selectedWindowID, keepsOffscreen: true,
++      managedWindowIDs: managedWindowIDs, held: true)
+     else { return nil }
+     guard let layers else { ribbonProxyCommit(#line); return nil }
+     drag = .panning
++    // WorkspaceMenu: a gesture lasts, so any picture that arrives meanwhile is worth showing, however young the one before.
++    refreshing.formUnion(windows.filter { !veiled.contains($0.id) }.map(\.id))
+     // A gesture lasts: opaque at once, or the compositor redraws every window below the
+     // overlay at each frame of it (measured: about one hitch in three frames until then).
+     letWindowsDraw(false)
+     var rests: [(CALayer, CGPoint)] = []
+-    var shift = 0.0
++    var shift: Double?
+     for window in windows where ribbon.contains(window.id) {
+       guard let layer = windowLayers[window.id] else { continue }
+       let rest: CGRect = local(window.to, layers.area)
+       rests.append((layer, CGPoint(x: rest.midX, y: rest.midY)))
+       // A motion still running continues from where it is drawn, if it only runs along this axis.
+-      if window.id == selectedWindowID, let frame = drawn[window.id] {
++      // WorkspaceMenu: any window says how far, as long as it keeps its size. The selected one may be on another display.
++      if shift == nil || window.id == selectedWindowID, let frame = drawn[window.id],
++        abs(frame.width - rest.width) < 1, abs(frame.height - rest.height) < 1 {
+         if vertical, abs(frame.minX - rest.minX) < 1 { shift = Double(rest.minY - frame.minY) }
+         if !vertical, abs(frame.minY - rest.minY) < 1 { shift = Double(frame.minX - rest.minX) }
+       }
+     }
++    let start = shift ?? 0
+     panAnchor = rests.first.map { (layer: $0.0, rest: $0.1) }
+     RibbonProxyPointerTrack.shared.set(.pan(RibbonProxyPan(id: id, area: layers.area, ribbon: rests,
+-      vertical: vertical, start: shift, scale: scale, bounds: ribbonPanBounds(bounds, start: shift),
++      vertical: vertical, start: start, scale: scale, bounds: ribbonPanBounds(bounds, start: start),
+       dimension: dimension, stiffness: stiffness)), display: display)
+     // Placed now, in the motion's own commit: the first display refresh may come after the
+     // spring begin() started.
+     RibbonProxyPointerTrack.shared.move(to: .zero)
+     ribbonProxyCommit(#line)
+-    ribbonProxyLogger.notice("pan id=\(id) shift=\(Int(shift))")
+-    return shift
++    ribbonProxyLogger.notice("pan id=\(id) shift=\(Int(start))")
++    return start
+   }
+ 
+   /// The fingers lifted: the next layout settles the ribbon from where it is drawn, at
+   /// `velocity` points per second (global coordinates). Without one soon, the overlay lifts.
+   func endPan(velocity: Double, vertical: Bool) {
+     guard drag == .panning else { return }
++    // WorkspaceMenu: first of all, so that no frame moves the ribbon any more. What it was given last is where it is.
++    releasePointerTrack()
+     panReturn = panAnchor.map { anchor in
+-      let drawn = (anchor.layer.presentation() ?? anchor.layer).position
+-      return CGPoint(x: anchor.rest.x - drawn.x, y: anchor.rest.y - drawn.y)
++      CGPoint(x: anchor.rest.x - anchor.layer.position.x, y: anchor.rest.y - anchor.layer.position.y)
+     } ?? .zero
+-    releasePointerTrack()
+     drag = .idle
+     panRelease = vertical ? CGPoint(x: 0, y: -velocity) : CGPoint(x: velocity, y: 0)
+     let token = generation
+@@ -2555,6 +2572,11 @@ extension CALayer {
+       removeAnimation(forKey: key)
+     }
+   }
++
++  /// WorkspaceMenu: without one it is drawn where it was put.
++  var hasPositionAnimations: Bool {
++    animationKeys()?.contains { $0 == "position" || $0.hasPrefix(ribbonProxyRetargetKey) } ?? false
++  }
+ }
+ 
+ /// The pointer's carried window: lifted while carried, then released into its slot.

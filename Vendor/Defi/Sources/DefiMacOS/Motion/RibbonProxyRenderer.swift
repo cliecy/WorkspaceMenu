@@ -176,6 +176,8 @@ final class RibbonProxyPresenter {
     }
   }
 
+  /// WorkspaceMenu: a test has layers of its own and nothing on a screen.
+  static var isAlone = false
   static var enabled = false {
     didSet {
       guard oldValue != enabled else { return }
@@ -185,7 +187,7 @@ final class RibbonProxyPresenter {
         }
       }
       let enabled = enabled
-      DispatchQueue.main.async { RibbonProxyRenderer.shared.enabled = enabled }
+      if !isAlone { DispatchQueue.main.async { RibbonProxyRenderer.shared.enabled = enabled } }
     }
   }
   static var borderStyle: WindowBorderStyle?
