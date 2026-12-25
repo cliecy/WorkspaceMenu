@@ -27,8 +27,9 @@ print(f"blocks={blocks}")
 print("candidate=" + (os.environ.get("CANDIDATE") or settings.get("candidate", "")).replace("/", "-"))
 print("reference=" + (os.environ.get("REFERENCE") or settings.get("reference", "")).replace("/", "-"))
 print("gate_args=" + settings.get("gate_args", ""))  # For hosted.py, for example "--compare --parts switch keys"
+RUNNERS = ["macos-15", "macos-26", "xcode-27"]
 for part in ("gate", "features"):
-    print(f"{part}_runners=" + json.dumps([r for r in ("macos-15", "macos-26", "xcode-27") if r in settings.get(f"{part}_runners", r)]))
+    print(f"{part}_runners=" + json.dumps([r for r in settings.get(f"{part}_runners", RUNNERS) if r in RUNNERS]))  # In this order, two at a time
 print("features_args=" + settings.get("features_args", ""))  # For features.py, for example "--parts mouse --tries 20"
 starts = settings.get("starts", "")  # The released version to update from, for starts.py
 if starts and not re.fullmatch(r"[0-9.]+", starts):
