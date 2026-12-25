@@ -794,7 +794,16 @@ extension FakeMac {
         later(pick(2.ms ... 50.ms)) { [self] in
             if app.mainWindow == nil { app.becomes(app.windows.first(where: \.isOnScreen)) }
             guard hadKeys, front === app else { return }
-            if app.mainWindow != nil { return comesToFront(app) }
+            if app.mainWindow != nil {
+                if let again = habits.takesKeysAgainAfter {
+                    later(again) { [self] in
+                        if front != nil { return }
+                        if habits.takesKeysUnheard { (frontToTell, toldFront) = (app.pid, app.pid) }
+                        comesToFront(app)
+                    }
+                }
+                return comesToFront(app)
+            }
             // With its last window in the Dock it stays in front
             if app.hasEnded || window.place == .closed && app.traits.leavesWithLastWindow { picksNext(after: app) }
         }

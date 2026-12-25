@@ -752,6 +752,8 @@ final class SwitchDriver {
     /// The window server has it, but shows it nowhere: hidden, minimized or on another desktop.
     func isOffScreen(_ id: UInt32) -> Bool { sight.glance(at: id)?.isOnScreen == false }
     func isOnScreen(_ id: UInt32) -> Bool { sight.glance(at: id)?.isOnScreen == true }
+    /// The menu bar, or a menu of any app, also of the Dock.
+    func isMenu(_ id: UInt32) -> Bool { sight.glance(at: id).map { $0.layer == CGWindowLevelForKey(.mainMenuWindow) || $0.layer == CGWindowLevelForKey(.popUpMenuWindow) } ?? false }
 
     /// A new window, before anybody has seen it on screen.
     func appears(_ id: UInt32, at rect: Rect?) { if state.windows[id] == nil { told[id] = rect ?? told[id] } }

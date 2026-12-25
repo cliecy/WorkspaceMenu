@@ -110,7 +110,8 @@ enum GlobalObserver {
                 let number = NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0)
                 if event.type == .leftMouseDown { pressedDesktop = isDesktop(number) }
                 if !TrayMenuModel.shared.isEnabled { return }
-                FocusOwner.shared.clicked(MacWindow.allWindows.first { $0.macApp.nativeWindowId(of: $0.windowId).map(Int.init) == number })
+                let window = MacWindow.allWindows.first { $0.macApp.nativeWindowId(of: $0.windowId).map(Int.init) == number }
+                FocusOwner.shared.clicked(window, isMenu: window == nil && UInt32(exactly: number).map(SwitchDriver.shared.isMenu) == true)
             }
         }
         NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { event in

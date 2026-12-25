@@ -364,14 +364,14 @@ struct FocusRequestsTest {
     @Test func theEmptyDesktopIsAskedForAgain() throws {
         arrive(one, 0)
         var sent = try #require(check(go(.desktop, 2000)))
-        for time in [2100, 2250] {
+        for time in [2100, 2250, 2500] {
             #expect(sent.at == at(time))
             let actions = requests.due(sent.number, now: sent.at) ?? []
             #expect(sends(actions) == [desktop.window])
             sent = try #require(check(actions))
         }
-        #expect(sent.at == at(2500) && requests.due(sent.number, now: sent.at) == [] && requests.newest?.state == .missed)
-        #expect(report(one, 2600) == [] && requests.newest?.target == .desktop)
+        #expect(sent.at == at(2750) && requests.due(sent.number, now: sent.at) == [] && requests.newest?.state == .missed)
+        #expect(report(one, 2800) == [] && requests.newest?.target == .desktop)
     }
 
     @Test func theEmptyDesktopIsNotAskedForAgainOnceItIsThereOrTheUserHasGoneOn() {
@@ -1101,6 +1101,31 @@ struct FocusRequestsTest {
         #expect(follows(report(two, 5002)) == 2)
     }
 
+    /// Judge 39: "Hide" in a menu is a click, too, but it chooses nothing.
+    @Test func whatMacOSPicksAfterHideInAMenuIsNotFollowed() {
+        arrive(nine, 0)
+        _ = requests.clicked(nil, isMenu: true, now: at(5000))
+        #expect(requests.cameToFront(pid: 2, isLeftHidden: true, now: at(5001)) == [])
+        #expect(report(two, 5002) == [] && requests.isUnasked)
+    }
+
+    /// Judge 41: an app from before comes while Command is held. Either it is just late, or it was ⌘H: then the window with the
+    /// keyboard is about to go, and asking for it would show its app again.
+    @Test(arguments: [true, false]) func aLateAppLooksLikeTheOneAfterCmdH(isHidden: Bool) {
+        arrive(one, 0)
+        _ = go(two, 2000)
+        arrive(nine, 2100)
+        requests.pressed(isCommand: true)
+        #expect(comes(2, 2500, isByShortcut: true) == [] && requests.undecided == nine)
+        if isHidden {
+            requests.leftHasGone(9)
+            requests.leftIsHidden(9, now: at(2540))
+            #expect(report(two, 2541) == [] && requests.isUnasked)
+        } else {
+            #expect(sends(requests.leftStays(nine, now: at(2550))) == [9] && requests.undecided == nil)
+        }
+    }
+
     /// keys-8: a password dialog has the keyboard, and the window behind it closes.
     @Test func aWindowThatClosesBehindAnotherAppOwesNothing() {
         arrive(nine, 0)
@@ -1195,7 +1220,11 @@ private final class Rules {
     }
     func actsAfterEnd() { rules.actsAfterEnd() }
     func isMisplaced(_ window: FocusRequests.Target, now: ContinuousClock.Instant) -> Bool { rules.isMisplaced(window, now: now) }
-    func clicked(_ window: FocusRequests.Target?, now: ContinuousClock.Instant) -> [FocusRequests.Action] { rules.clicked(window, now: now) }
+    func clicked(_ window: FocusRequests.Target?, isMenu: Bool = false, now: ContinuousClock.Instant) -> [FocusRequests.Action] { rules.clicked(window, isMenu: isMenu, now: now) }
+    var undecided: FocusRequests.Target? { rules.undecided }
+    func leftStays(_ window: FocusRequests.Target, now: ContinuousClock.Instant) -> [FocusRequests.Action] { rules.leftStays(window, now: now) }
+    func leftHasGone(_ pid: Int32) { rules.leftHasGone(pid) }
+    func leftIsHidden(_ pid: Int32, now: ContinuousClock.Instant) { rules.leftIsHidden(pid, now: now) }
     func pressed(isCommand: Bool) { rules.pressed(isCommand: isCommand) }
     func usedShortcut() { rules.usedShortcut() }
     func overlayClosed(pid: Int32) { rules.overlayClosed(pid: pid) }
