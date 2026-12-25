@@ -746,6 +746,31 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         goOn()
     }
 
+    /// An app that they have started at that moment is in front now, and has no window yet. If they have gone on since, nobody can say who is to have the
+    /// keys: it may be that app, or the window that they have gone to.
+    @MainActor func hasStarted(since: Micro) {
+        if lastCommand < since, lastPick < since, acts.isEmpty { return picks(nil) }
+        begins(isPlain: true)
+        lastSurprise = mac.clock.now
+        isAnyonesGuess = true
+        wants(.open, since: mac.clock.now)
+    }
+
+    /// The app in front ends, and it had no window. macOS has the next one in front, and only the program can say which window the person gets here.
+    @MainActor func losesFront() {
+        begins(isPlain: false)
+        lastSurprise = mac.clock.now
+        wants(.open, since: mac.clock.now)
+    }
+
+    /// Its first window shows, and somebody else is in front by then. The keys stay where they are, and so does the workspace.
+    @MainActor func opensBehind(_ window: UInt32) {
+        openedAt[window] = mac.clock.now
+        begins(isPlain: false)
+        homes[window] = nil
+        lastSurprise = mac.clock.now
+    }
+
     /// In our panel they have chosen another layout for this workspace, or that it keeps none. The keys stay where they are.
     func arranges(_ workspace: String) {
         begins(isPlain: false)
@@ -1023,7 +1048,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     }
 
     /// Nobody can wait for it.
-    private func isHard(_ app: FakeApp) -> Bool { !mac.isPermitted || app.isHung || app.failures > 0 || app.ignoredActivations > 0 || app.need(1) > 140.ms }
+    private func isHard(_ app: FakeApp) -> Bool { !mac.isPermitted || app.isHung && !app.isStarting || app.failures > 0 || app.ignoredActivations > 0 || app.need(1) > 140.ms }
 
     /// What the app itself may take until its windows are where they were sent: is the flag on, off with it, is it off, for each
     /// window a place and a size, and one request that was still on its way.

@@ -38,6 +38,8 @@ enum MacStep: Equatable, CustomStringConvertible {
     /// The same, but they keep it in their hand and go on with shortcuts. Anything else lets it go first.
     case grab(Int, x: Int, y: Int), letGo
     case open(app: Int), close(Int), minimise(Int), restore(Int)
+    /// An app that didn't run is started, one like this one. It is busy with itself for so many milliseconds, and its first window shows so long after it came.
+    case launch(app: Int, ms: Int, shows: Int)
     /// Native fullscreen, of the window with the keys.
     case fullscreen, leaveFullscreen
     case hide(app: Int), unhide(app: Int)
@@ -107,6 +109,7 @@ enum MacStep: Equatable, CustomStringConvertible {
             case "grab": .grab(number(0), x: number(1), y: number(2))
             case "letGo": .letGo
             case "open": .open(app: number(0))
+            case "launch": .launch(app: number(0), ms: number(1), shows: number(2))
             case "shut": .close(number(0))
             case "minimise": .minimise(number(0))
             case "restore": .restore(number(0))
@@ -191,6 +194,7 @@ enum MacStep: Equatable, CustomStringConvertible {
             case .grab(let window, let x, let y): "drag window \(window) by \(x),\(y) and hold it"
             case .letGo: "let go"
             case .open(let app): "app \(app) opens a window"
+            case .launch(let app, let ms, let shows): "an app like app \(app) is started, is busy for \(ms) ms and shows its window after \(shows) ms"
             case .close(let window): "window \(window) closes"
             case .minimise(let window): "window \(window) goes to the Dock"
             case .restore(let window): "window \(window) comes from the Dock"
@@ -707,6 +711,23 @@ final class MacRun {
                 let isRace = judge.isBringing
                 if app === mac.front { asks(app) } else { calls() }
                 judge.opens(mac.open(app, CGRect(x: area.minX + 100, y: area.minY + 80, width: 700, height: 500)).id, isRace: isRace)
+            case .launch(let number, let ms, let shows):
+                guard let like = app(number), mac.apps.count(where: { !$0.hasEnded }) < 9, mac.windows.values.count(where: { $0.place != .closed }) < 14 else { break }
+                calls()
+                let since = mac.clock.now, area = mac.displays.first?.area ?? .zero
+                mac.later(mac.pick(30.ms ... 250.ms)) { [self] in
+                    MainActor.assumeIsolated {
+                        judge.hasStarted(since: since)
+                        let app = mac.launch(like.traits, flag: like.flagOfOthers, isBusyFor: ms.ms)
+                        mac.later(shows.ms) { [self] in
+                            MainActor.assumeIsolated {
+                                if app.hasEnded || hasQuit { return }
+                                let isRace = judge.isBringing, frame = CGRect(x: area.minX + 100, y: area.minY + 80, width: 700, height: 500)
+                                if mac.front === app { judge.opens(mac.open(app, frame).id, isRace: isRace) } else { judge.opensBehind(mac.openBehind(app, frame).id) }
+                            }
+                        }
+                    }
+                }
             case .close(let number):
                 guard let window = window(number, living), living.count > 3 || number < 0 else { break }
                 let next = mac.tabAfter(window)
@@ -819,6 +840,7 @@ final class MacRun {
                 // Otherwise it ends by itself
                 if number == MacStep.front || mac.clock.now >= lastAct + breath { asks(app) }
                 judge.loses(app.windows.map(\.id))
+                if app === mac.front, app.windows.isEmpty { judge.losesFront() }
                 mac.quits(app)
             case .changesTab(let number):
                 guard let window = window(number, living.filter { !$0.app.isHung }) else { break }
