@@ -882,10 +882,12 @@ final class PassBench {
                 let frame = Rect(topLeftX: place.x, topLeftY: place.y, width: size.width, height: size.height)
                 log.add(wanted.topLeft != nil && isOutOfSight(frame) ? .hide(window.label) : .ask(window.label), benchText(wanted.topLeft, wanted.size))
             },
+            motion: motion,
         )
     }
 
     private(set) var displays: [BenchDisplay]
+    private let motion: (@MainActor (SwitchDriver) -> SwitchMotion)?
     private(set) var apps: [BenchApp] = []
     private(set) var windows: [BenchWindow] = []
     private(set) var sessions: [BenchSession] = []
@@ -909,8 +911,9 @@ final class PassBench {
     private var wishes = 0
 
     /// Use it in a suite with `.serializedGlobally`, and call `finish()` at the end.
-    init(_ displays: [BenchDisplay] = .one, gaps: Gaps = .zero) async throws {
+    init(_ displays: [BenchDisplay] = .one, gaps: Gaps = .zero, motion: (@MainActor (SwitchDriver) -> SwitchMotion)? = nil) async throws {
         self.displays = displays
+        self.motion = motion
         log = BenchLog(clock)
         setUpWorkspacesForTests()
         TrayMenuModel.shared.isEnabled = true
@@ -936,7 +939,6 @@ final class PassBench {
         appForTests = frontApp
         nativeTabsServerForTests = server.forNativeTabs
         EngineTime.current = clock.engineTime
-        FocusOwner.shared.trace = { [weak self] in self?.log.add(.init(what: "TRACE", who: $0)) } // TRACE
         FocusOwner.shared.activate = { [weak self] pid in self?.mac.activate(pid: pid) }
         FocusOwner.shared.withdraw = { [weak self] in self?.mac.withdrawFocus() }
         SwitchDriver.shared = SwitchDriver(outside)

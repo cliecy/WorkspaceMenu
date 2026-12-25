@@ -163,6 +163,12 @@ final class WindowSight {
         }
     }
 
+    /// Every window on screen, front to back, as it is drawn. Empty if there is no list, or a broken one.
+    func onScreen() -> [SeenWindow] {
+        let rows = source.onScreen() ?? [], windows = rows.compactMap(SeenWindow.init(row:))
+        return windows.count == rows.count ? windows : []
+    }
+
     /// The app's own word on a window from `sizesToAsk`. Nil if it doesn't answer: then the size that is seen counts.
     func appSays(_ id: UInt32, _ size: CGSize?) {
         guard let suspect = suspects[id] else { return }

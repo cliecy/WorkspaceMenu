@@ -1,5 +1,6 @@
 import AppKit
 import Common
+import DefiMacOS
 
 /// WorkspaceMenu: the wire between the parts of a switch. It decides nothing.
 ///
@@ -23,6 +24,8 @@ final class SwitchDriver {
         var askSize: @MainActor (Window, @escaping @MainActor (CGSize?) -> Void) -> Void
         /// Hears of every frame that is asked for.
         var note: @MainActor (Window, WantedFrame) -> Void = { _, _ in }
+        /// What is to be seen between two workspaces. Nil: nothing.
+        var motion: (@MainActor (SwitchDriver) -> SwitchMotion)?
 
         static let live = Outside(
             list: .live,
@@ -31,6 +34,7 @@ final class SwitchDriver {
             askSize: { window, answer in
                 Task.startUnstructured { @MainActor in answer(try? await (window.app as? MacApp)?.getAxSize(window.windowId, .nonCancellable)) }
             },
+            motion: { $0.makeMotion() },
         )
     }
 
@@ -63,14 +67,18 @@ final class SwitchDriver {
         defer { isTelling = false }
         while !untold.isEmpty {
             let event = untold.removeFirst(), time = time
-            let (state, actions) = SwitchOwner.step(state, event, now: time)
+            let (before, (state, actions)) = (self.state, SwitchOwner.step(state, event, now: time))
             self.state = state
             SwitchLog.shared?.note(event, actions, state, time) { [self] in windows[$0]?.app.name }
             Self.trace?(event, actions)
+            motion?.carryOut(actions, from: before, to: state)
             for action in actions { carryOut(action) }
         }
         if !owesFocus { endFocusWaits() }
-        if !isMoving { endRestWaits() }
+        if !isMoving {
+            sizeHiddenTiles()
+            endRestWaits()
+        }
     }
 
     private func carryOut(_ action: SwitchOwner.Action) {
@@ -81,8 +89,8 @@ final class SwitchDriver {
                 guard let corner = corners[id] else { return later { $0.tell(.answered(number, .failed)) } }
                 sentAway.insert(id)
                 // A tile takes the size of its slot where nobody sees it, and comes back in one step
-                let seen = state.windows[id]?.seen?.size
-                let size = slots[id].flatMap { slot in seen.map { abs($0.width - slot.width) > 1 || abs($0.height - slot.height) > 1 } ?? true ? slot : nil }
+                let size = missingSize(id)
+                if let size { sizedFor[id] = size }
                 write(id, WantedFrame(topLeft: corner, size: size), number, isParking: true)
             case .focus: sendFocus()
             case .dropFocus: break // `FocusOwner` has taken it back when it was asked for something else
@@ -97,7 +105,7 @@ final class SwitchDriver {
                         if !Task.isCancelled { self.tell(.timer) }
                     }
                 }
-            // No pictures yet: no wish asks for any
+            case .cover, .land, .cancelCover where motion != nil: break
             case .cover(let display, let number): later { $0.tell(.cover(display, number: number, isUp: false)) }
             case .land(let display), .cancelCover(let display): later { $0.tell(.lifted(display)) }
         }
@@ -106,6 +114,26 @@ final class SwitchDriver {
     /// In the order asked for, after what runs now.
     private func later(_ body: @escaping @MainActor (SwitchDriver) -> Void) {
         unsafe EngineTime.soon { body(self) }
+    }
+
+    /// The size that a hidden tile was last asked for.
+    private var sizedFor: [UInt32: CGSize] = [:]
+
+    private func missingSize(_ id: UInt32) -> CGSize? {
+        guard let slot = slots[id] else { return nil }
+        if let seen = state.windows[id]?.seen?.size, abs(seen.width - slot.width) <= 1, abs(seen.height - slot.height) <= 1 { return nil }
+        return slot
+    }
+
+    /// The slot of a window that already waits in its corner has changed, or it has waited there since before the engine
+    /// started. Nobody waits for that, so it comes after everything else, and only once for each size: the app may refuse.
+    private func sizeHiddenTiles() {
+        if state.isPaused || state.isLocked || state.hasQuit { return }
+        for (id, window) in state.windows.sorted(by: { $0.key < $1.key }) where window.goal == .hidden && window.ask == nil && window.seen != nil {
+            guard let corner = corners[id], let size = missingSize(id), sizedFor[id] != size else { continue }
+            sizedFor[id] = size
+            write(id, WantedFrame(topLeft: corner, size: size), 0, isParking: false)
+        }
     }
 
     // MARK: - Wishes
@@ -145,6 +173,7 @@ final class SwitchDriver {
         if globalUnsortedMonitorInfos.isEmpty { return sendFocus() } // For a moment, while displays change
         isWishing = true
         defer { isWishing = false }
+        motion = motion ?? outside.motion?(self)
         FramePlan.prepareDisplays()
         keepFocusedWorkspaceVisible()
         takeDisplays()
@@ -244,8 +273,40 @@ final class SwitchDriver {
         }
         return SwitchOwner.Wish(
             number: state.wish + 1, scenes: scenes, hidden: Dictionary(plan.hidden.map { ($0.window.number, $0.window.app.pid) }) { $1 },
-            focus: hasFocus ? currentFocus.live.windowOrNil.map { .window($0.number) } ?? .desktop : nil,
+            focus: hasFocus ? currentFocus.live.windowOrNil.map { .window($0.number) } ?? .desktop : nil, slides: motion?.slides ?? false,
         )
+    }
+
+    // MARK: Pictures
+
+    /// Made with the first wish, so not before the engine runs.
+    private var motion: SwitchMotion?
+    func makeMotion(host: any MotionHosting = MotionHost.shared, blur: any SoftBlurring = SoftBlur.shared) -> SwitchMotion {
+        SwitchMotion(host: host, blur: blur, world: { [weak self] in self?.world() ?? .init() }, isDragging: { [weak self] in self?.isDragging ?? false },
+                     tell: { [weak self] in self?.tell($0) })
+    }
+
+    private var hasDragged = false
+    private var isDragging: Bool { hasDragged && isLeftMouseButtonDown }
+
+    /// The mouse has taken a window, and moves it.
+    func drags() {
+        if isDragging { return }
+        hasDragged = true
+        motion?.dragBegan()
+    }
+
+    private func world() -> SwitchCover.World {
+        var world = SwitchCover.World()
+        world.workspaces = Workspace.all.map(\.name)
+        for (id, window) in windows where !window.inNativeSpace && !(window.parent is MacosPopupWindowsContainer) {
+            let isClosed = window.parent is MacosMinimizedWindowsContainer || window.parent is MacosHiddenAppsWindowsContainer
+            world.windows[id] = .init(pid: window.app.pid, bundleId: window.app.rawAppBundleId ?? "", isFree: window.isFloating, isClosed: isClosed, parking: corners[id]?.asCGPoint)
+        }
+        let ours = motion?.overlayWindows ?? []
+        world.onScreen = sight.onScreen().filter { !ours.contains($0.id) }.map { .init(id: $0.id, pid: $0.pid, layer: $0.layer, frame: $0.frame) }
+        world.focused = currentFocus.live.windowOrNil?.number
+        return world
     }
 
     /// What opened and closed since the last wish.
@@ -253,7 +314,7 @@ final class SwitchDriver {
         windows = Dictionary(Window.all.map { ($0.number, $0) }) { $1 }
         for id in state.windows.keys.sorted() where windows[id] == nil { tell(.closed(id)) }
         for id in Set(asks.keys).union(told.keys).union(corners.keys).union(away).union(sentAway) where windows[id] == nil {
-            (asks[id], told[id], corners[id], slots[id], answeredAt[id]) = (nil, nil, nil, nil, nil)
+            (asks[id], told[id], corners[id], slots[id], answeredAt[id], sizedFor[id]) = (nil, nil, nil, nil, nil, nil)
             away.remove(id)
             sentAway.remove(id)
         }
@@ -509,6 +570,7 @@ final class SwitchDriver {
     func tabChanged(from old: UInt32, to new: UInt32) {
         (asks[new], told[new], corners[new], slots[new]) = (asks[old], told[old], corners[old], slots[old])
         (asks[old], told[old], corners[old], slots[old]) = (nil, nil, nil, nil)
+        (sizedFor[old], sizedFor[new]) = (nil, nil)
         away.remove(new)
         if sentAway.remove(old) != nil { sentAway.insert(new) } else { sentAway.remove(new) }
         if state.windows[old] != nil { tell(.tab(from: old, to: new)) }

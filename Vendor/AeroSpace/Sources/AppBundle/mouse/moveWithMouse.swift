@@ -20,6 +20,7 @@ func windowMoved(_ window: Window?, of pid: pid_t, _ notif: String) async throws
         RefreshOwner.shared.moved(window, of: pid, .ax(notif))
         return
     }
+    SwitchDriver.shared.drags()
     moveWithMouseTask?.cancel()
     moveWithMouseTask = Task.startUnstructured {
         try checkCancellation(.cancellable)

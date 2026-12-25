@@ -111,9 +111,12 @@ struct GoldenFramesTest {
                 frames[window.label] = GoldenFrame(topLeft: golden.topLeft.map { _ in window.frame.topLeftCorner }, size: golden.size.map { _ in window.frame.size })
             }
             for window in bench.windows where !isRecording {
-                let old = GoldenFrames.recorded[golden.name]?[window.label]
-                if old?.size != nil, frames[window.label]?.size == nil { frames[window.label]?.size = window.frame.size } // It had it
-                if old?.size == nil, window.isInCorner { frames[window.label]?.size = nil } // It takes the size of its slot there
+                guard let old = GoldenFrames.recorded[golden.name]?[window.label] else { continue }
+                if old.size != nil, frames[window.label]?.size == nil { frames[window.label]?.size = window.frame.size } // It had it
+                // It keeps its size, or takes that of its slot where nobody sees it
+                if old.size == nil, window.isInCorner || frames[window.label]?.size == window.frame.size { frames[window.label]?.size = nil }
+                // macOS has put it out of sight, and any such place will do
+                if window.isInCorner, window.asked.topLeft == nil { frames[window.label]?.topLeft = old.topLeft }
             }
             lines.append(GoldenFrames.line(golden.name, frames))
             if !isRecording { differences += GoldenFrames.differences(golden.name, frames) }

@@ -131,6 +131,74 @@ struct PassBenchTest {
         try await bench.finish()
     }
 
+    // MARK: Hidden tiles
+
+    /// They come back in one step, however long ago their slots changed.
+    @Test func hiddenTilesTakeTheSizeOfTheirSlotInTheirCorner() async throws {
+        let bench = try await PassBench()
+        for (name, workspace) in [("here", "1"), ("a", "2"), ("b", "2"), ("stubborn", "3"), ("c", "3")] { bench.window(name, on: workspace) }
+        let (a, b, stubborn) = (bench.windows[1], bench.windows[2], bench.windows[3])
+        stubborn.refusesSizes = true
+        for window in [a, b, stubborn] { window.movesItself(to: Point(x: 1919, y: 1079)) } // As after a start
+        bench.refreshesFollow = true
+        try await bench.show("1")
+        #expect([a, b].allSatisfy { $0.isInCorner && $0.frame.width == 960 && $0.frame.height == 1054 })
+        bench.command("move-node-to-workspace 2")
+        try await bench.settle()
+        #expect([a, b].allSatisfy { $0.isInCorner && $0.frame.width == 640 })
+        bench.log.clear()
+        bench.refresh()
+        try await bench.settle()
+        #expect(!bench.log.has(.hide("stubborn")) && !bench.log.has(.hide("a"))) // Once for each size
+        bench.command("workspace 2")
+        try await bench.settle()
+        #expect(!bench.log.has(.sized("a")) && a.frame.width == 640 && !a.isInCorner)
+        try await bench.finish()
+    }
+
+    // MARK: Pictures
+
+    /// The pictures are up before any window moves, both ways are known, and they go only when the new windows are there.
+    @Test func aSwitchSlidesAndThePicturesGoWhenTheWindowsAreThere() async throws {
+        let host = FakeHost([1: CGRect(x: 0, y: 25, width: 1920, height: 1055)]), blur = FakeBlur()
+        SwitchMotion.style = nil
+        let bench = try await PassBench(motion: { $0.makeMotion(host: host, blur: blur) })
+        host.liftsAtOnce = true
+        let old = bench.window("old", on: "1"), new = bench.window("new", on: "2")
+        try await bench.show("1")
+        await bench.pass(3000) // Not right after the displays have changed
+        bench.command("workspace 2")
+        try await bench.until("the pictures are up") { host.isCovered(1) }
+        let shown = try #require(host.scenes.last).onScreen // As the pictures were taken
+        #expect(shown.first { $0.id == old.number }?.frame.minX == 0 && shown.first { $0.id == new.number }?.frame.minX == 1919)
+        let plan = try #require(host.begun.last?.first)
+        #expect(plan.windows.first { $0.id == new.number }?.role == .arrives && plan.windows.first { $0.id == old.number }?.role == .leaves)
+        #expect(plan.focused == new.number)
+        try await bench.settle()
+        #expect(host.landed == [1] && !host.isCovered(1) && old.isInCorner && !new.isInCorner)
+        #expect(!blur.log.contains("press 1"))
+
+        host.mood = .refuses // The blur lies over the plain order
+        bench.command("workspace 1")
+        try await bench.settle()
+        #expect(blur.log.contains("press 1") && blur.log.last == "lift 1" && !old.isInCorner && new.isInCorner)
+        try await bench.finish()
+    }
+
+    @Test func quittingTakesThePicturesAwayFirst() async throws {
+        let host = FakeHost([1: CGRect(x: 0, y: 25, width: 1920, height: 1055)])
+        SwitchMotion.style = nil
+        let bench = try await PassBench(motion: { $0.makeMotion(host: host, blur: FakeBlur()) })
+        let old = bench.window("old", on: "1"), new = bench.window("new", on: "2")
+        try await bench.show("1")
+        await bench.pass(3000) // Not right after the displays have changed
+        bench.command("workspace 2")
+        try await bench.until("the pictures are up") { host.isCovered(1) }
+        bench.quit()
+        #expect(!host.isCovered(1) && !old.isInCorner && !new.isInCorner)
+        try await bench.finish()
+    }
+
     /// One of the five may differ: in about 1 of 1,000 plays, two sessions of the same millisecond change places (see
     /// `RandomSequencesTest`).
     @Test func theLogIsTheSameEveryTime() async throws {

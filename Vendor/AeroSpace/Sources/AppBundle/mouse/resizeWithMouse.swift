@@ -20,6 +20,7 @@ func windowResized(_ window: Window?, of pid: pid_t, _ notif: String) async thro
         RefreshOwner.shared.moved(window, of: pid, .ax(notif))
         return
     }
+    SwitchDriver.shared.drags()
     resizeWithMouseTask?.cancel()
     resizeWithMouseTask = Task.startUnstructured {
         try checkCancellation(.cancellable)
