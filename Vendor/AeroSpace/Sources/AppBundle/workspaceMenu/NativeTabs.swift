@@ -76,6 +76,8 @@ final class NativeTabs {
     /// How long the place of a closed tab waits for the next one. A tab that still exists waits as long as it takes:
     /// the engine registers no new window while the mouse button is down, as when clicking a tab slowly.
     static let closedWait: TimeInterval = 1
+    /// A tab that changed this long before or after the displays did can have been moved by that.
+    static let movedWait: TimeInterval = 5
     /// A window marked by mistake gets the exact sizes around it back when it returns within this time.
     static let restoreWindow: TimeInterval = 10
 
@@ -96,6 +98,8 @@ final class NativeTabs {
     /// Windows that were shown and no longer are, since when, and where they were or were going.
     private var left: [OpaqueWindowId: Left] = [:]
     private var known: Set<OpaqueWindowId> = []
+    /// The displays as a pass saw them last, and when it saw that they had changed. macOS moves the windows then.
+    private var displays: (areas: Set<CGRect>, changedAt: TimeInterval)?
     /// Where a window was when a pass first saw it. One that its app opened as a tab came in the place of the tab before it.
     private var firstFrames: [OpaqueWindowId: CGRect] = [:]
     private var shownBefore: Set<OpaqueWindowId> = []
@@ -127,6 +131,7 @@ final class NativeTabs {
         shownBefore = []
         snapshots = [:]
         closed = [:]
+        displays = nil
         observing = false
     }
 
@@ -273,6 +278,8 @@ final class NativeTabs {
             workspace.normalizeContainers()
         }
 
+        let areas = Set(globalUnsortedMonitorInfos.map(\.rect.cgRect))
+        if areas != displays?.areas { displays = (areas, displays == nil ? -.infinity : now) }
         let back = shown.intersection(left.keys) // They were away themselves, so they took nobody's place
         for id in back { left[id] = nil }
         if observing {
@@ -432,6 +439,10 @@ final class NativeTabs {
             return isAt(frame, left[id]!.places + places(of: id, frames))
         }
         if let only = matches.singleOrNil() { return only }
+        // macOS has moved the windows since, and nobody saw the old tab where the new one is. If only one can have left for it, it was that one
+        if matches.isEmpty, isUnseen(window.windowId) || held[window.windowId] != nil,
+           let now = server?.now(), let changedAt = displays?.changedAt, now - changedAt <= Self.restoreWindow,
+           let only = candidates.filter({ windows[$0] != nil && abs(left[$0]!.since - changedAt) <= Self.movedWait }).singleOrNil() { return only }
         guard let group = groups[window.windowId] else {
             // A new tab. If one that has closed had a next one, that has shown by now. So it is the one that has left the screen and is still there
             return matches.filter { windows[$0] != nil }.singleOrNil()
@@ -446,7 +457,11 @@ final class NativeTabs {
         let others = shownBefore.sorted { $0.rawId < $1.rawId }.filter { id in
             windows[id].map { $0.app.pid == window.app.pid && $0.inNativeSpace == window.inNativeSpace } == true
         }
-        if let same = others.first(where: { sameFrame(frames[$0], frames[window.windowId]) }) { return same }
+        // In the corner all windows of an app can stand alike. One that was on the screen itself has no owner there
+        let isOwnWindow = !isUnseen(window.windowId)
+        if let same = others.first(where: { id in
+            sameFrame(frames[id], frames[window.windowId]) && !(isOwnWindow && windows[id].map(SwitchDriver.shared.mayBeParked) == true)
+        }) { return same }
         // Its app was so slow to name it that the next tab has gone to its tile already. That one came where this one still is
         return isUnseen(window.windowId) ? others.first { sameFrame(firstFrames[$0], frames[window.windowId]) } : nil
     }

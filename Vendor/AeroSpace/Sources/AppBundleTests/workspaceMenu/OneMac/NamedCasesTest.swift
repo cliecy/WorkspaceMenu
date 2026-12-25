@@ -1401,7 +1401,7 @@ import Testing
                 var world = world([usual, takes(cost.ms), usual, usual, usual], [w(0, 1), w(1, 3), w(2, 2), w(3, 1), w(4, 4), w(1, 3)])
                 (world.seed, world.habits.tellsHiddenAfter, world.habits.hidesWindowsAfter) = (UInt64(seed + 1), told.ms, [0, 15.ms, 30.ms][seed % 3])
                 world.habits.holdsCommandFor = seed % 4 == 3 ? nil : 100.ms
-                on(world, known: second == "hide front" ? "42: an app that macOS has brought is hidden before it has said which window it has" : nil) { run in
+                on(world) { run in
                     run.does("click -1; wait 600; workspace 2; wait 1000; workspace 3; wait 1500; workspace 1; wait \(settled); \(first); wait \(pause); \(second); wait 3000")
                     let gone = run.mac.apps.map { $0.isHidden || $0.hasEnded }
                     #expect(gone.count { $0 } == 2)
@@ -1434,7 +1434,7 @@ import Testing
             late.tellsAfter = heard.ms ... heard.ms
             var world = world([late, usual, takes(cost.ms)], [w(0, 1), w(1, 3), w(2, 3)], displays: two)
             (world.seed, world.habits.holdsCommandFor) = (seed, held?.ms)
-            on(world, known: heard >= 80 && held != nil ? "40: the next app is heard more than 100 ms after the window has gone" : nil) { run in
+            on(world) { run in
                 run.does("workspace 3; wait 600; click -1; wait 600; click -2; wait 2000; shut front; wait 3000")
                 #expect(run.shown == ["1", "3"])
                 run.expect(3, 3)
@@ -1955,6 +1955,60 @@ import Testing
         _ = run.end()
         if let folder = ProcessInfo.processInfo.environment["WM_CASE_LOGS"] {
             try? run.mac.trace.text.write(toFile: "\(folder)/key-\(cost)-\(pause).txt", atomically: true, encoding: .utf8)
+        }
+    }
+
+    /// J's seeds 30093 and 30140. A shell ends or a page opens a tab by itself, while its window goes to its corner or comes back from there.
+    /// The new tab belongs to the tile of the old one. The app puts its windows elsewhere than asked, and in its own size.
+    @Test(arguments: [true, false], [1, 40, 100]) func e57TheTabChangesWhileItsWindowGoes(_ isLeaving: Bool, _ cost: Int) {
+        for pause in [0, 1, 5, 20, 60, 120, 300, 700] {
+            for isShifted in [false, true] {
+                var app = takes(cost.ms)
+                if isShifted { (app.shift, app.refusesSizes) = (CGPoint(x: 0, y: 6), true) }
+                // The third one waits in the corner, where all windows of an app that refuses sizes look the same
+                let run = MacRun(world([app, usual], [w(0, 1), w(1, 4), w(0, 3)]), isTraced: true)
+                run.does("wait \(1500 + cost * 40)")
+                if !isLeaving { run.does("workspace 4; wait \(1500 + cost * 40)") }
+                run.does(isLeaving ? "workspace 4; wait \(pause)" : "wait 1")
+                if !isLeaving { run.mac.main.post("key") { run.engine.pressed("workspace 1") }; run.does("wait \(pause)") }
+                let new = run.mac.changeTab(run.window(1), isNew: true).id
+                run.does("wait \(3000 + cost * 60)")
+                let end = isLeaving ? "4" : "1"
+                #expect(run.home(of: new) == "1" && run.focused == end && run.shown == [end] && run.mac.keyWindow?.id == (isLeaving ? 2 : new),
+                        "pause \(pause), shifted \(isShifted): on \(run.home(of: new) ?? "none"), shown \(run.shown), keys \(run.mac.keyWindow?.id ?? 0)")
+                _ = run.end()
+                if let folder = ProcessInfo.processInfo.environment["WM_CASE_LOGS"] {
+                    try? run.mac.trace.text.write(toFile: "\(folder)/goes-\(isLeaving)-\(cost)-\(pause)-\(isShifted).txt", atomically: true, encoding: .utf8)
+                }
+            }
+        }
+    }
+
+    /// J's seeds 30165, 30186 and 30276. The same while the displays are arranged anew or change their size: macOS moves the windows, and the
+    /// new tab never stood where anybody saw the old one.
+    @Test(arguments: ["moves", "shrinks", "goes"], [1, 40, 100]) func e57TheTabChangesWhileTheDisplaysChange(_ how: String, _ cost: Int) {
+        for pause in [-300, -40, -1, 0, 1, 40, 300] {
+            for isBeside in [false, true] {
+                let run = MacRun(world([takes(cost.ms), usual], [w(0, 3), w(1, 3), w(1, 1)] + (isBeside ? [w(0, 3), w(0, 4)] : []), displays: two), isTraced: true)
+                run.does("wait \(1500 + cost * 40)")
+                func change() {
+                    run.judge.displaysChange()
+                    let first = FakeMac.Display.wide, second = FakeMac.Display.right
+                    run.mac.setDisplays(how == "goes" ? [first] : [first, how == "moves" ? second.moved(by: -first.frame.width - second.frame.width)
+                            : .init(2, CGRect(x: second.frame.minX, y: second.frame.minY, width: 1280, height: 800))])
+                }
+                var new: UInt32 = 0
+                func tab() { new = run.mac.changeTab(run.window(1), isNew: true).id }
+                if pause < 0 { change() } else { tab() }
+                if pause != 0 { run.does("wait \(abs(pause))") }
+                if pause < 0 { tab() } else { change() }
+                run.does("wait \(4000 + cost * 80)")
+                #expect(run.home(of: new) == "3" && run.engine.window(1)?.lifeStatus == .invisible, "pause \(pause), beside \(isBeside): on \(run.home(of: new) ?? "none")")
+                _ = run.end()
+                if let folder = ProcessInfo.processInfo.environment["WM_CASE_LOGS"] {
+                    try? run.mac.trace.text.write(toFile: "\(folder)/displays-\(how)-\(cost)-\(pause)-\(isBeside).txt", atomically: true, encoding: .utf8)
+                }
+            }
         }
     }
 

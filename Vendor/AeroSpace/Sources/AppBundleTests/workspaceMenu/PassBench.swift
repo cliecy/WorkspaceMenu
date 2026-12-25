@@ -1565,7 +1565,7 @@ final class PassBench {
         if let newest = requests.newest, newest.state == .sent, newest.target?.pid == window.app.pid { wish = nil }
         if requests.onTheWay.contains(where: { $0.pid == window.app.pid }) { wish = nil }
         if windows.contains(where: { $0.isClosed && $0.isBound }) { wish = nil } // The engine hears of the closed window only later: as after Cmd-W, see `close`
-        if isHeard { FocusOwner.shared.pressed(isCommand: true) }
+        if isHeard { (typedAt, _) = (clock.now, FocusOwner.shared.pressed(isCommand: true)) }
         mac.bringToFront(window)
     }
 
@@ -1715,6 +1715,9 @@ final class PassBench {
             FocusOwner.shared.commandChanged(isDown: false)
         }
     }
+
+    /// Tab with Command kept down. Nobody hears of it.
+    func pressTab() { typedAt = clock.now }
 
     /// Cmd-H as the keys: Command goes down first, and is what the engine hears of it.
     func pressCmdH(saysSoAfter delay: Int = 0) {
