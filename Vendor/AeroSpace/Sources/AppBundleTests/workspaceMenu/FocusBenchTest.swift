@@ -742,6 +742,36 @@ struct FocusBenchTest {
         try await bench.finish()
     }
 
+    /// Nothing is left there, and macOS goes on with an app of another workspace.
+    @Test(arguments: [300, 5000]) func quittingAnAppWithoutAWindowChangesNoWorkspace(_ pause: Int) async throws {
+        let bench = try await bench(["2", "1"])
+        let app = bench.app("w1")
+        bench.close(bench.windows[1])
+        await bench.pass(pause)
+        FocusOwner.shared.pressed(isCommand: true)
+        bench.end(app)
+        try await bench.settle()
+        #expect(globalFocus.workspace.name == "1" && bench.mac.isDesktop, "\(bench.log.text)")
+        try await bench.finish()
+    }
+
+    /// ⌘W on the last window, then ⌘N or ⌘⇧T: the app has to hear it (focus-2). Not if it has a window that is out of sight.
+    @Test(arguments: [nil, "3", "minimized"]) func anAppWithoutAWindowKeepsTheKeys(_ other: String?) async throws {
+        let bench = try await bench(["2", "1"])
+        let another = other.map { _ in bench.window("another", on: "3", app: "w1") }
+        if other == "minimized", let another { try await bench.away(another, .minimized) }
+        bench.refresh()
+        try await bench.settle()
+        bench.log.clear()
+        bench.close(bench.windows[1])
+        try await bench.settle()
+        #expect(globalFocus.workspace.name == "1" && globalFocus.windowOrNil == nil && bench.mac.isDesktop == (other == "3"), "\(bench.log.text)")
+        bench.command("workspace 1") // The empty workspace is still one that can be asked for
+        try await bench.settle()
+        #expect(bench.mac.isDesktop, "\(bench.log.text)")
+        try await bench.finish()
+    }
+
     @Test func theAppThatWasJustLeftIsFollowedBack() async throws {
         for pause in [50, 300, 2000] {
             let bench = try await bench(["2", "1"])

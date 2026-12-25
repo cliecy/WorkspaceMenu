@@ -226,17 +226,26 @@ final class FocusOwner {
     /// The window is no longer in the tree, and the focus is where it belongs without it.
     func closed(_ window: Window, on workspace: Workspace) {
         let hadKeyboard = requests.isInFront(window.windowId)
+        // Its app can have said already that it has no window now
+        let isAppInFront = appInFront() == window.app.pid && requests.windowInFront == target(window)
         let focus = currentFocus.live
         let isAppGone = hasQuit(window.app.pid) || window.app.isHidden
         guard requests.ended(target(window), isAppGone: isAppGone, inFront: appInFront(), now: now), workspace == focus.workspace else { return }
         // Guard against "Apple Reminders popup" bug: https://github.com/nikitabobko/AeroSpace/issues/201
-        if hadKeyboard, focus.windowOrNil?.app.pid == window.app.pid {
+        let keepsKeys = focus.windowOrNil == nil && isAppInFront && !isAppGone && !hasWindow(window.app.pid, besides: window)
+        if keepsKeys || hadKeyboard && focus.windowOrNil?.app.pid == window.app.pid {
+            // Without a window of its own to type into, the app keeps the keys. ⌘N and ⌘T open the next one
             requests.leaveToMacOS()
         } else {
             // Force focus to fix macOS annoyance with focused apps without windows.
             //   https://github.com/nikitabobko/AeroSpace/issues/65
             ask(focus.windowOrNil)
         }
+    }
+
+    /// One that could get the keys, also out of sight on another workspace.
+    private func hasWindow(_ pid: Int32, besides window: Window) -> Bool {
+        Window.all.contains { $0 !== window && $0.app.pid == pid && $0.lifeStatus != .dead && !($0.parent is MacosMinimizedWindowsContainer) }
     }
 
     /// Where the focus was before a window was followed.

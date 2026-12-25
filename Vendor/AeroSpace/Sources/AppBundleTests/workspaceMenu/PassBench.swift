@@ -1638,6 +1638,7 @@ final class PassBench {
         }
         wish = nil
         app.hasQuit = true
+        if mac.front == nil, mac.frontPid == app.pid { mac.goOn() } // It had no window left
         RefreshOwner.shared.request(.app(app.pid), .globalObserver("didTerminateApplication"))
     }
 
