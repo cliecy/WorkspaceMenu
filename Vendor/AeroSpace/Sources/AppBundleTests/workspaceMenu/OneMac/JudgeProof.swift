@@ -84,6 +84,8 @@ private struct Fault {
             case .inView: Fault(also: [.oldOverNew, .oldStays]) { app { $0.moves = { app, id, point, go in id == 5 && !app.isInView(point) ? .answer(()) : go(point) } } }
             // Window 6 comes to a place beside its own, whatever it is asked for
             case .place: Fault(also: [.bare, .writes, .oldOverNew]) { app { $0.moves = { app, id, point, go in go(id == 6 && app.isInView(point) ? Point(x: point.x + 40, y: point.y) : point) } } }
+            // Its two tiles have changed places
+            case .order: Fault { ran { engine, _ in if let a = engine.window(2), let b = engine.window(6) { swapWindows(mruDominant: a, b) } } }
             // "Yes, it is on again"
             case .flag: Fault(world: .perfect(flag: true)) { app {
                 $0.flag = { app, value, go in value ? .answer(()) : go() }

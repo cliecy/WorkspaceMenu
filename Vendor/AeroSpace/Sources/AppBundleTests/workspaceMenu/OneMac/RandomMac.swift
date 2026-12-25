@@ -17,6 +17,12 @@ extension MacSequence {
                 steps.append(.random(&random))
             }
         }
+        // Sometimes a shortcut while a window is in the hand. With dice of its own, like all that came later
+        var more = BenchRandom(seed: ~(seed &* 104_729))
+        if more.number(0 ... 7) == 0 {
+            let grab = MacStep.grab(more.number(0 ... 11), x: more.pick([-300, 60, 400]), y: more.pick([-60, 0, 120]))
+            steps.insert(contentsOf: [grab, .key("workspace \(more.number(1 ... 4))"), .wait(more.pick([5, 60, 250, 1500])), .letGo, .wait(600)], at: more.number(0 ... steps.count))
+        }
         // Then a look at every workspace, a pause, or the end. Some faults only show there
         switch random.number(0 ... 9) {
             case ..<3: steps += [.wait(1500)] + (1 ... 4).flatMap { [.key("workspace \($0)"), .wait(1500)] }
@@ -136,10 +142,6 @@ extension FakeApp.Traits {
         leavesWithLastWindow = random.number(0 ... 2) == 0
         asksBeforeClosing = random.number(0 ... 9) == 0
         opensAfter = random.pick([0 ... 0, 0 ... 0, 0 ... 20.ms, 10.ms ... 60.ms])
-        let cuts = random.pick([0, 0, 30.ms, 80.ms])
-        if Self.cutsSizes { cutsSizesFor = cuts }
+        cutsSizesFor = random.pick([0, 0, 30.ms, 80.ms])
     }
-
-    /// The owner that asks once more for a size that was cut is still on its way (claude/3.0-cut-size).
-    private static let cutsSizes = false
 }

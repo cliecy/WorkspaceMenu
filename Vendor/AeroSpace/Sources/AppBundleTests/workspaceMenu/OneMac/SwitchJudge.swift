@@ -24,6 +24,7 @@ enum Question: String, CaseIterable, Comparable {
     case corner = "a window of a visible workspace is out of sight"
     case inView = "a window of a hidden workspace is in view"
     case place = "a window is not at its place"
+    case order = "a tile has another place among the others than before"
     case flag = "an app has not got its flag back"
     case waiting = "something still waits"
     case model = "the engine's focus is not the window with the keys"
@@ -246,7 +247,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         guard let result = act.result else { return }
         if act.isBlind, !raw.hasPrefix("workspace ") {
             // It is about the window in front, and nobody can say which one the program took for that. The person sees what it did
-            (isRearranged, isAnyonesGuess) = (true, true)
+            (isRearranged, isAnyonesGuess, isOrderOpen) = (true, true, true)
             piece?.isPlain = false
             goes(to: result.workspace)
             previous = nil
@@ -274,7 +275,8 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
                 goes(to: previous ?? result.workspace)
                 keys = .some
             case "move-node-to-workspace":
-                guard let window, let target = words.last else { break }
+                guard let window, let target = words.last else { isOrderOpen = true; break }
+                forgetsOrder(of: window)
                 if homes[window].flatMap({ display[$0] }) != Workspace.all.first(where: { $0.name == target }).map(Self.display) { places[window] = nil }
                 homes[window] = target
                 piece?.moved.insert(window)
@@ -291,7 +293,11 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
                 if let next = mac.tabAfter(fake) { return changesTab(window, next.id) }
                 homes[window] = nil
                 keys = .some
-            case "resize", "fullscreen", "layout", "move": if let window { places[window] = nil }
+            case "layout", "move", "join-with":
+                guard let window else { isOrderOpen = true; break }
+                places[window] = nil
+                forgetsOrder(of: window)
+            case "resize", "fullscreen": if let window { places[window] = nil }
             default: break
         }
         // An earlier command may have sent it away since then
@@ -376,6 +382,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         (tabs[new], tabs[old]) = (nil, new)
         homes[new] = homes.removeValue(forKey: old)
         places[new] = places.removeValue(forKey: old)
+        for name in order.keys { order[name] = order[name]!.map { $0 == old ? new : $0 } }
         if keys == .window(old) { wants(.window(new), since: mac.clock.now) }
     }
 
@@ -386,8 +393,30 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         piece?.moved.insert(window)
     }
 
-    /// They let it go on this display. It belongs to the workspace there.
-    @MainActor func drops(_ window: UInt32, on display: UInt32) {
+    /// The window in their hand. Until they let it go, nothing is at rest.
+    private var held: (window: UInt32, since: Micro)?
+
+    func grabs(_ window: UInt32) {
+        moves(window)
+        held = (window, mac.clock.now)
+    }
+
+    /// They let it go on this display. It belongs to the workspace there, and there it may change places with another one.
+    @MainActor func letsGo(of window: UInt32, on display: UInt32?) {
+        let since = held?.since ?? 0
+        held = nil
+        moves(window)
+        isOrderOpen = true
+        if lastCommand > since {
+            // The hand has not moved since they pressed the key, so the window may have stayed where it was, or not
+            homes[window] = nil
+            if keys == .window(window) { wants(.open, since: mac.clock.now) }
+        } else if let display {
+            drops(window, on: display)
+        }
+    }
+
+    @MainActor private func drops(_ window: UInt32, on display: UInt32) {
         // While a command is still busy, only the program can say what the display shows
         let now = acts.isEmpty ? shown[display] : globalUnsortedMonitorInfos.first { UInt32($0.monitorAppKitNsScreenScreensId) == display }?.visibleWorkspace.name
         if let now { acts.append(Act(what: .drops(window, on: now), at: mac.clock.now)) }
@@ -489,7 +518,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
 
     /// Nothing moves, nothing waits.
     @MainActor var isAtRest: Bool {
-        mac.underWay == 0 && mac.main.openJobs.isEmpty && program.waiting.isEmpty && acts.isEmpty && !mac.isLocked && !mac.isInMissionControl
+        mac.underWay == 0 && mac.main.openJobs.isEmpty && program.waiting.isEmpty && acts.isEmpty && held == nil && !mac.isLocked && !mac.isInMissionControl
             && mac.windows.values.allSatisfy { $0.settles < mac.clock.now }
             && mac.apps.allSatisfy { !$0.isHung && $0.openRequests == 0 && $0.thread.openJobs == 0 }
     }
@@ -801,6 +830,37 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     /// Where a free window was when everything was at rest and it was in view.
     private var places: [UInt32: CGRect] = [:]
 
+    /// The tiles of each workspace in their order, also those that are away for a while.
+    private var order: [String: [UInt32]] = [:]
+    /// Nobody can say which window the person has moved among the others.
+    private var isOrderOpen = true
+
+    private func forgetsOrder(of window: UInt32) { for name in order.keys { order[name]!.removeAll { $0 == window } } }
+
+    /// In the Dock, in native fullscreen, or its app is hidden. When it comes back, it has the place that it had.
+    private func isAwayForAWhile(_ window: UInt32) -> Bool {
+        guard let window = mac.windows[window] else { return false }
+        return window.place == .dock || window.place == .fullscreen || window.place != .closed && window.app.isHidden
+    }
+
+    @MainActor private func judgeOrder() {
+        for workspace in Workspace.all {
+            let tree = workspace.rootTilingContainer.allLeafWindowsRecursive.map(\.number)
+            // In a kept layout with three windows the first one can be in the middle
+            let tiles = workspace.keptRecipe == nil ? tree : workspaceMenuSlotOrder(workspace.name).map { UInt32($0) }.filter(tree.contains)
+            let known = isOrderOpen ? [] : order[workspace.name] ?? []
+            let before = known.filter(tiles.contains), now = tiles.filter(known.contains)
+            if before != now { find(.order, "workspace \(workspace.name) has windows \(now), and had \(before)") }
+            var all = tiles
+            for (index, window) in known.enumerated() where !tiles.contains(window) && isAwayForAWhile(window) {
+                let neighbour = known[..<index].last { all.contains($0) }
+                all.insert(window, at: neighbour.flatMap { all.firstIndex(of: $0) }.map { $0 + 1 } ?? 0)
+            }
+            order[workspace.name] = all
+        }
+        isOrderOpen = false
+    }
+
     /// What was found at the last rest. As long as it stays like that, it is one fault.
     private var known: Set<String> = []
 
@@ -823,6 +883,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         }
         if isRearranged || keys == .open { adopt() }
         judgeWindows()
+        judgeOrder()
         judgeFocus()
     }
 

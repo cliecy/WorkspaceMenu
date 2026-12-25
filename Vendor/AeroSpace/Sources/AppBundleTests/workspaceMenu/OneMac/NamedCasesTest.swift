@@ -291,6 +291,21 @@ import Testing
         }
     }
 
+    /// The hand holds it still after the key, so it still belongs to 1.
+    @Test func o5TheHeldWindowIsAskedForNothing() {
+        on(world([usual, usual, usual], [w(0, 1, free), w(1, 1), w(2, 2)])) { run in
+            run.does("grab -1 200 100; wait 300")
+            let written = run.window(1).positions
+            run.does("workspace 2; wait 1000")
+            #expect(run.window(1).positions == written)
+            #expect(run.window(1).shown == free.offsetBy(dx: 200, dy: 100))
+            run.expect(2, 3)
+            run.does("letGo; wait 1500; workspace 1; wait 1500")
+            #expect(run.home(of: 1) == "1")
+            #expect([free, free.offsetBy(dx: 200, dy: 100)].contains(run.window(1).shown))
+        }
+    }
+
     /// It moves itself away after every request.
     @Test func o6AWindowThatDoesntWantToStay() {
         on(world([usual, usual], [w(0, 1), w(1, 2)])) { run in
@@ -613,6 +628,15 @@ import Testing
         }
     }
 
+    /// Decided by the owner: a window that was away for a while comes back to its place.
+    @Test(arguments: ["native; wait 1500; leave", "minimise -2; wait 1000; restore 0", "hide 1; wait 1000; unhide 0"]) func tAWindowComesBackToItsPlace(_ steps: String) {
+        on(world([usual, usual, usual], [w(0, 1), w(1, 1), w(2, 1)])) { run in
+            let slots = run.frames
+            run.does("click -2; wait 500; \(steps); wait 2000")
+            #expect(run.frames == slots)
+        }
+    }
+
     // MARK: Takeover
 
     @Test func x6TwoResizesAddUp() {
@@ -670,7 +694,7 @@ extension MacRun {
     fileprivate func home(of window: UInt32) -> String? { engine.window(window)?.nodeWorkspace?.name }
     fileprivate var focused: String { globalFocus.workspace.name }
     /// The workspaces in view, by display.
-    fileprivate var shown: [String] { globalUnsortedMonitorInfos.sorted { $0.monitorAppKitNsScreenScreensId < $1.monitorAppKitNsScreenScreensId }.map(\.visibleWorkspace.name) }
+    fileprivate var shown: [String] { globalUnsortedMonitorInfos.sorted { $0.monitorAppKitNsScreenScreensId < $1.monitorAppKitNsScreenScreensId }.map { $0.visibleWorkspace.name } }
     fileprivate var frames: [UInt32: CGRect] { mac.windows.mapValues(\.shown) }
     fileprivate var positions: [UInt32: Int] { mac.windows.mapValues(\.positions) }
 

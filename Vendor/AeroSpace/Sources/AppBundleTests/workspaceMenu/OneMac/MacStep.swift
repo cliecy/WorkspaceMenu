@@ -13,6 +13,8 @@ enum MacStep: Equatable, CustomStringConvertible {
     /// Cmd-Tab, or a click in the Dock.
     case pick(app: Int, isDock: Bool)
     case drag(Int, x: Int, y: Int)
+    /// The same, but they keep it in their hand and go on with shortcuts. Anything else lets it go first.
+    case grab(Int, x: Int, y: Int), letGo
     case open(app: Int), close(Int), minimise(Int), restore(Int)
     /// Native fullscreen, of the window with the keys.
     case fullscreen, leaveFullscreen
@@ -52,6 +54,8 @@ enum MacStep: Equatable, CustomStringConvertible {
             case "tab": .pick(app: number(0), isDock: false)
             case "dock": .pick(app: number(0), isDock: true)
             case "drag": .drag(number(0), x: number(1), y: number(2))
+            case "grab": .grab(number(0), x: number(1), y: number(2))
+            case "letGo": .letGo
             case "open": .open(app: number(0))
             case "shut": .close(number(0))
             case "minimise": .minimise(number(0))
@@ -90,6 +94,8 @@ enum MacStep: Equatable, CustomStringConvertible {
             case .clickLate(let window): "click window \(window) that is on its way out"
             case .pick(let app, let isDock): "\(isDock ? "Dock" : "Cmd-Tab") to app \(app)"
             case .drag(let window, let x, let y): "drag window \(window) by \(x),\(y)"
+            case .grab(let window, let x, let y): "drag window \(window) by \(x),\(y) and hold it"
+            case .letGo: "let go"
             case .open(let app): "app \(app) opens a window"
             case .close(let window): "window \(window) closes"
             case .minimise(let window): "window \(window) goes to the Dock"
@@ -245,6 +251,32 @@ final class MacRun {
         mac.comesToFront(window.app, window)
     }
 
+    /// The window in the hand.
+    private var held: FakeWindow?
+
+    private func grabs(_ window: FakeWindow, _ x: Int, _ y: Int) {
+        held = window
+        judge.picks(window.id)
+        judge.grabs(window.id)
+        press(on: window)
+        let start = window.shown, hand = mac.hand.at
+        for step in 1 ... 5 {
+            mac.pass(10.ms)
+            if window.place != .desktop { break }
+            mac.moveHand(to: CGPoint(x: hand.x + CGFloat(x * step / 5), y: hand.y + CGFloat(y * step / 5)), isDown: true)
+            mac.put(window, at: start.offsetBy(dx: CGFloat(x * step / 5), dy: CGFloat(y * step / 5)))
+        }
+    }
+
+    private func releases() {
+        guard let window = held else { return }
+        held = nil
+        // A free window goes where most of it is, a tile where the pointer is
+        let display = engine.window(window.id)?.isFloating == true ? mac.display(of: window) : mac.displays.first { $0.frame.contains(mac.hand.at) }?.id
+        judge.letsGo(of: window.id, on: display)
+        letGo()
+    }
+
     private func letGo() {
         mac.moveHand(isDown: false)
         mac.tell("button") { $0.buttonUp() }
@@ -258,6 +290,7 @@ final class MacRun {
     func does(_ steps: String) { for step in steps.split(separator: ";") { play(MacStep(step.trimmingCharacters(in: .whitespaces))) } }
 
     func play(_ step: MacStep) {
+        if held != nil, step.isOfPerson, step != .letGo { if case .key = step {} else { play(.letGo) } }
         mac.trace.add("-- \(step)")
         if hasQuit { return }
         if step.isOfPerson {
@@ -295,22 +328,12 @@ final class MacRun {
                 mac.comesToFront(app)
             case .drag(let number, let x, let y):
                 guard let window = window(number, living.filter { isInView($0) && isShown($0) }) else { break }
-                judge.picks(window.id)
-                judge.moves(window.id)
-                press(on: window)
-                let start = window.shown, hand = mac.hand.at
-                for step in 1 ... 5 {
-                    mac.pass(10.ms)
-                    if window.place != .desktop { break }
-                    mac.moveHand(to: CGPoint(x: hand.x + CGFloat(x * step / 5), y: hand.y + CGFloat(y * step / 5)), isDown: true)
-                    mac.put(window, at: start.offsetBy(dx: CGFloat(x * step / 5), dy: CGFloat(y * step / 5)))
-                }
+                grabs(window, x, y)
                 mac.pass(30.ms)
-                judge.moves(window.id)
-                // A free window goes where most of it is, a tile where the pointer is
-                let display = engine.window(window.id)?.isFloating == true ? mac.display(of: window) : mac.displays.first { $0.frame.contains(mac.hand.at) }?.id
-                if let display { judge.drops(window.id, on: display) }
-                letGo()
+                releases()
+            case .grab(let number, let x, let y):
+                if let window = window(number, living.filter { isInView($0) && isShown($0) }) { grabs(window, x, y) }
+            case .letGo: releases()
             case .open(let number):
                 guard let app = app(number), !app.isHidden, mac.windows.values.count(where: { $0.place != .closed }) < 14 else { break }
                 let area = mac.displays.first?.area ?? .zero
@@ -443,6 +466,7 @@ final class MacRun {
 
     /// Every app answers again, and nothing else happens.
     func end() -> Outcome {
+        releases()
         for app in mac.apps {
             app.failures = 0
             app.ignoredActivations = 0
