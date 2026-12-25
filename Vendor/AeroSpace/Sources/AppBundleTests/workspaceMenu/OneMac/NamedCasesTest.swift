@@ -1809,7 +1809,7 @@ import Testing
             var world = world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 1), w(2, 3)])
             (world.habits.tellsHiddenAfter, world.habits.hidesWindowsAfter) = (told.ms, 15.ms)
             (world.habits.readsList, world.habits.thinks) = (1.ms ... 3.ms, 300 ... 2.ms)
-            on(world, known: "49: a tab behind another one has a tile of its own when its app is back") { run in
+            on(world) { run in
                 run.does("click -1; wait 1500; changeTab front; wait \(pause); hide front; wait 1500; unhide 0; wait 3000")
                 #expect(run.window(4).shown.width > 900, "\(cost) ms per call, told after \(told) ms")
             }

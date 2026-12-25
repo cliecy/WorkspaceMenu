@@ -234,6 +234,9 @@ final class NativeTabs {
         let now = server.now()
         let windows = Dictionary(managedWindows().map { ($0.windowId, $0) }, uniquingKeysWith: { first, _ in first })
         let shown = Set(windows.keys.filter { shownNow.contains($0.rawId) })
+        // What we know about these stays until they are back in the tree, which can be a moment after their app is back. Another tab can be in
+        // front then
+        let hidden = Set(Window.all.filter { $0.app.isHidden || $0.parent is MacosHiddenAppsWindowsContainer }.map(\.windowId))
         noteClosedWindows()
         fullscreenBackground = fullscreenBackground.filter { windows[$0]?.inNativeSpace == true }
 
@@ -243,16 +246,17 @@ final class NativeTabs {
             workspace.normalizeContainers()
         }
 
-        for id in shown { left[id] = nil }
+        let back = shown.intersection(left.keys) // They were away themselves, so they took nobody's place
+        for id in back { left[id] = nil }
         if observing {
             let gone = shownBefore.subtracting(shown).filter { windows[$0] != nil || closed[$0] != nil }
             let frames = gone.isEmpty ? [:] : server.frames(gone)
             for id in gone { left[id] = Left(since: now, places: places(of: id, frames)) }
         }
-        left = left.filter { windows[$0.key] != nil || closed[$0.key] != nil && now - $0.value.since <= Self.closedWait }
+        left = left.filter { windows[$0.key] != nil || hidden.contains($0.key) || closed[$0.key] != nil && now - $0.value.since <= Self.closedWait }
         closed = closed.filter { left[$0.key] != nil }
 
-        let appeared = observing ? shown.subtracting(shownBefore) : []
+        let appeared = observing ? shown.subtracting(shownBefore).subtracting(back) : []
         let unshown = Set(windows.keys).subtracting(shown)
         let unsettled = unshown.filter { background[$0] == nil && !fullscreenBackground.contains($0) }
         let arriving = appeared.union(held.keys).intersection(shown)
@@ -262,7 +266,7 @@ final class NativeTabs {
             frames = server.frames(Set(windows.values.filter { pids.contains($0.app.pid) }.map(\.windowId)).union(left.keys))
         }
 
-        shownBefore = shown // `shownMember` answers for this pass from here on
+        shownBefore = shown.union(shownBefore.intersection(hidden)) // `shownMember` answers for this pass from here on
 
         // 1. A tab took another one's place.
         var paired: Set<OpaqueWindowId> = []
@@ -323,7 +327,7 @@ final class NativeTabs {
         }
 
         // Forget what no longer applies.
-        let away = Set(Window.all.filter { $0.layoutReason != .standard }.map(\.windowId)) // They come back as what they were
+        let away = hidden.union(Window.all.filter { $0.layoutReason != .standard }.map(\.windowId)) // They come back as what they were
         background = background.filter { id, _ in windows[id].map { unshown.contains(id) && !$0.inNativeSpace } ?? away.contains(id) }
         fullscreenBackground = fullscreenBackground.filter { unshown.contains($0) && windows[$0]?.inNativeSpace == true }
         held = held.filter { shown.contains($0.key) }
