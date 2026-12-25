@@ -175,6 +175,135 @@ struct ScrollingScreenTest {
         try await bench.finish()
     }
 
+    private func sliding(_ displays: [BenchDisplay] = .one, _ windows: [String] = ["a", "b", "c"]) async throws -> (PassBench, FakeHost) {
+        let host = FakeHost(Dictionary(uniqueKeysWithValues: displays.map { (CGDirectDisplayID($0.monitorAppKitNsScreenScreensId), $0.visibleRect.cgRect) }))
+        SwitchMotion.style = .slide
+        let bench = try await PassBench(displays, motion: { $0.makeMotion(host: host, blur: FakeBlur()) })
+        host.liftsAtOnce = true
+        bench.refreshesFollow = true
+        scroll(["1"])
+        for label in windows { bench.window(label, on: "1") }
+        try await bench.onePass()
+        await bench.pass(3000) // Not right after the displays have changed
+        bench.log.clear()
+        return (bench, host)
+    }
+
+    /// macOS says that a window has the focus only after the engine has it in the row, or before. It is never asked to the corner,
+    /// nothing waits for pictures, and the row makes room for it at once.
+    @Test(arguments: ["first", "soon", "late", "never"], [false, true])
+    func aWindowThatOpensGoesStraightToItsPlace(_ focus: String, _ isFull: Bool) async throws {
+        let (bench, host) = try await sliding()
+        if isFull { // Then nothing fits beside the focused column
+            bench.command("fullscreen")
+            try await bench.settle()
+        }
+        await bench.pass(1000)
+        bench.log.clear()
+        let start = host.begun.count
+        let new = bench.open("new", inFront: focus == "first")
+        switch focus {
+            case "soon": await bench.pass(5)
+            case "late": await bench.pass(150)
+            default: break
+        }
+        if focus == "soon" || focus == "late" { bench.mac.bringToFrontForTests(new) }
+        await bench.pass(200)
+        if focus != "never" || !isFull {
+            #expect(new.frame.cgRect == places(bench)[new.windowId.rawId]?.stripFrame && !new.isInCorner)
+            #expect(!bench.log.has(.hide("new")), "\(bench.log.text)")
+        } else {
+            #expect(!new.isInCorner)
+        }
+        #expect(host.begun.count == start)
+        await bench.pass(1000)
+        try await bench.settle()
+        // One that opens in the background with no room beside the focus waits out of view in the end
+        #expect(new.isInCorner == (focus == "never" && isFull) && faults(bench) == [], "\(bench.log.text)")
+        try await bench.finish()
+    }
+
+    /// The second one comes between the focus and the first, which then has no room in view. The one that gets the focus has
+    /// never been away.
+    @Test func twoThatOpenAtOnceEndWithTheFocusedOneInPlace() async throws {
+        for isFull in [false, true] {
+            let (bench, host) = try await sliding()
+            if isFull { bench.command("fullscreen"); try await bench.settle(); await bench.pass(1000) }
+            bench.log.clear()
+            let start = host.begun.count
+            bench.open("one", inFront: false)
+            let two = bench.open("two", inFront: false)
+            await bench.pass(50)
+            #expect(!two.isInCorner)
+            bench.mac.bringToFrontForTests(two)
+            await bench.pass(200)
+            #expect(two.frame.cgRect == places(bench)[two.windowId.rawId]?.stripFrame && !bench.log.has(.hide("two")) && host.begun.count == start, "\(bench.log.text)")
+            await bench.pass(1000)
+            try await bench.settle()
+            #expect(faults(bench) == [])
+            try await bench.finish()
+        }
+    }
+
+    /// It has its old place in the row, out of view, and gets the focus only after that.
+    @Test func aWindowThatComesBackFromTheDockGoesStraightToItsPlace() async throws {
+        let (bench, host) = try await sliding(.one, ["a", "b", "c", "d"])
+        for _ in 0 ..< 3 { bench.command("focus left"); try await bench.settle() }
+        try await bench.away(bench["a"], .minimized)
+        try await bench.settle()
+        for _ in 0 ..< 2 { bench.command("focus right"); try await bench.settle() }
+        await bench.pass(1000)
+        bench.log.clear()
+        let start = host.begun.count
+        let window = bench["a"]
+        window.nativeState = .normal
+        window.movesItself(to: Point(x: 160, y: 390))
+        bench.refresh()
+        await bench.pass(50)
+        #expect(!bench.log.has(.hide("a")), "\(bench.log.text)")
+        bench.mac.bringToFrontForTests(window)
+        await bench.pass(200)
+        #expect(!window.isInCorner && !bench.log.has(.hide("a")) && host.begun.count == start, "\(bench.log.text)")
+        try await bench.settle()
+        #expect(faults(bench) == [])
+        try await bench.finish()
+    }
+
+    /// The user goes on before the new window has the focus: it doesn't stay on top of what they went to.
+    @Test func aNewWindowOutOfViewDoesNotStayInTheWay() async throws {
+        let (bench, _) = try await sliding()
+        bench.command("fullscreen")
+        try await bench.settle()
+        await bench.pass(1000)
+        let new = bench.open("new", inFront: false)
+        await bench.pass(50)
+        #expect(!new.isInCorner && !bench.log.has(.hide("new")))
+        bench.command("focus left")
+        await bench.pass(100)
+        #expect(new.isInCorner, "\(bench.log.text)")
+        try await bench.settle()
+        #expect(faults(bench) == [])
+        try await bench.finish()
+    }
+
+    @Test(arguments: ["2", "11"], [true, false]) func aWindowFromElsewhereGoesStraightToItsPlace(_ from: String, _ follows: Bool) async throws {
+        let (bench, host) = try await sliding(.sideBySide)
+        let other = bench.window("other", on: from)
+        if from == "11" { bench.command("focus-monitor right"); try await bench.settle(); bench.command("workspace 11"); try await bench.settle(); bench.command("workspace 1") }
+        try await bench.onePass()
+        try await bench.settle()
+        await bench.pass(1000)
+        bench.log.clear()
+        let start = host.begun.count
+        bench.command("move-node-to-workspace \(follows ? "--focus-follows-window " : "")--window-id \(other.windowId.rawId) 1")
+        await bench.pass(200)
+        #expect(other.frame.cgRect == places(bench)[other.windowId.rawId]?.stripFrame && !other.isInCorner, "\(bench.log.text)")
+        #expect(!bench.log.has(.hide("other")) && host.begun.count == start, "\(bench.log.text)")
+        try await bench.settle()
+        #expect(faults(bench) == [])
+        try await bench.finish()
+    }
+
     @Test func aSwitchHidesAllAndBringsTheSameBack() async throws {
         let bench = try await bench()
         bench.command("focus left")

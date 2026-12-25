@@ -12,6 +12,8 @@ import Foundation
 protocol SwitchUnderTest: AnyObject {
     /// Called right before and after the body of a command. Afterwards the tree says what the user wants.
     var willRun: ((String) -> Void)? { get set }
+    /// It was paused, or hadn't resumed yet. The key went to the app in front.
+    var hasIgnored: ((String) -> Void)? { get set }
     var hasRun: ((String) -> Void)? { get set }
     var hasQuit: Bool { get }
     /// What is not finished. Nothing, once everything has come to rest.
@@ -41,7 +43,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
     let mac: FakeMac
     let sabotage: Sabotage
     private(set) var apps: [Int32: EngineApp] = [:]
-    var willRun: ((String) -> Void)?, hasRun: ((String) -> Void)?
+    var willRun: ((String) -> Void)?, hasRun: ((String) -> Void)?, hasIgnored: ((String) -> Void)?
     private(set) var hasQuit = false
     private let appCenter = NotificationCenter(), workspaceCenter = NotificationCenter()
 
@@ -88,6 +90,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         FocusOwner.shared.withdraw = { [unowned self] in raising = nil }
         FocusOwner.shared.appInFront = { [mac] in mac.toldFront }
         FocusOwner.shared.app = { [unowned self] in apps[$0] }
+        FocusOwner.shared.keys = { (false, .seconds(3600)) } // Not the keyboard of the Mac that runs this
         FocusOwner.shared.windows = { [mac] tell in
             let numbers = mac.isListReadable ? Set(mac.windows.values.filter { $0.place != .closed }.map(\.id)) : nil
             mac.clock.after(mac.main.least == 0 ? 0 : mac.pick(1.ms ... 5.ms)) { mac.main.post("all windows") { tell(numbers) } }
@@ -329,12 +332,12 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
     /// `HotKey`: the keys go down, first Option and then the shortcut. While paused nobody listens to it. Commands that only read
     /// come from scripts and over the socket (`runSocketCommand`).
     func pressed(_ raw: String) {
-        guard TrayMenuModel.shared.isEnabled else { return }
+        guard TrayMenuModel.shared.isEnabled else { hasIgnored?(raw); return }
         let command = parseCommand(raw).cmdOrDie
         if command.flatten().allSatisfy(\.onlyReads) { return begins(raw) { [self] in await run(command, raw) } }
         FocusOwner.shared.pressed(isCommand: false)
         begins(raw) { [self] in
-            guard TrayMenuModel.shared.isEnabled else { return } // Paused meanwhile: then there is no `activeMode`
+            guard TrayMenuModel.shared.isEnabled else { hasIgnored?(raw); return } // Paused meanwhile: then there is no `activeMode`
             FocusOwner.shared.usedShortcut()
             try await runCommandSession(.hotkeyBinding, .forceRun, picksWorkspace: command.picksWorkspace, picksFocus: command.picksFocus) { await run(command, raw) }
         }
@@ -641,7 +644,7 @@ final class EngineApp: AbstractApp, @unchecked Sendable {
     /// `refreshObs`, `movedObs` and `resizedObs`. Accessibility calls them on the app's thread. Only the first two notices are the
     /// app's, for the others the engine listens to the window.
     private func heard(_ notice: String, about id: UInt32) {
-        fake.thread.run { [self, pid] in
+        fake.thread.hears { [self, pid] in
             let isAboutApp = notice == kAXWindowCreatedNotification || notice == kAXFocusedWindowChangedNotification
             if !isAboutApp, !known.contains(id) { return }
             guard notice == kAXMovedNotification || notice == kAXResizedNotification else {

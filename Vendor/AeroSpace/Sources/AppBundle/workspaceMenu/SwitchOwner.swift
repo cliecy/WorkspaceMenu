@@ -54,6 +54,9 @@ enum SwitchOwner {
         static let echo = 1000
         /// If another window is still in front this long after our request, it is made once more.
         static let focusAgain = 500
+        /// A window that opens, or comes back, is in the row before anyone hears that it has the focus. If its column is out
+        /// of view, it waits this long where it is.
+        static let opens = 300
         /// The cover gets 12 ms, and 100 more in case it hangs.
         static let coverAnswer = 112
         static let pauseAfterHungCover = 30000
@@ -120,6 +123,8 @@ enum SwitchOwner {
         var focus: Focus?
         /// Pictures may cover a display that changes its workspace or scrolls.
         var slides = false
+        /// The user did it, and it isn't only that something was heard.
+        var isCommand = false
     }
 
     // MARK: - Events and actions
@@ -271,6 +276,8 @@ enum SwitchOwner {
         /// The list had it nowhere on screen while nothing was on its way: it is on another Space, or its app has taken it
         /// off the screen. It gets its place, but nobody waits to see it there.
         var isOffScreen = false
+        /// It has just come into the row of a scrolling workspace, out of view. Until then it is not asked away.
+        var opensUntil: Time?
 
         var isWanted: Bool { if case .shown = wanted { true } else { false } }
 
@@ -488,6 +495,16 @@ private struct Step {
         for (id, app) in wish.hidden {
             state.windows[id, default: Owner.Window(app: app, display: state.stages.first?.display.id ?? 0)].wanted = .hidden
         }
+        // It has waited long enough, came into view, or the user went on
+        let isAnotherFocus = wish.isCommand && wish.focus != state.focus?.target
+        let opening = Set(state.windows.filter { $0.value.opensUntil.map { now < $0 } ?? false }.keys)
+        for (id, window) in state.windows where window.opensUntil != nil {
+            let isInRow = state.stages.contains { stage in
+                guard let scene = wish.scenes[stage.display.id], scene.workspace == stage.scene?.workspace else { return false }
+                return scene.strip?[id] != nil
+            }
+            if !opening.contains(id) || isAnotherFocus || wish.hidden[id] == nil || !isInRow { state.windows[id]!.opensUntil = nil }
+        }
         for index in state.stages.indices {
             var stage = state.stages[index]
             guard let scene = wish.scenes[stage.display.id] else { continue }
@@ -503,15 +520,30 @@ private struct Step {
                     if state.windows[shown.window]!.seen == nil { state.windows[shown.window]!.seen = frame }
                 }
             }
-            guard scene.isOther(than: stage.scene) else { continue }
-            let isSwitch = stage.scene.map { $0.workspace != scene.workspace } ?? false
-            let isScroll = !isSwitch && scene.scroll(since: stage.scene?.strip) != nil
+            let isSwitch = stage.scene.map { $0.workspace != scene.workspace } ?? false, oldStrip = isSwitch ? nil : stage.scene?.strip
+            // The windows of the row that were not in it before
+            let new = Set((oldStrip == nil ? nil : scene.strip)?.keys.filter { oldStrip![$0] == nil } ?? [])
+            for id in new where wish.hidden[id] != nil && (!known.contains(id) || !wish.isCommand) && !(state.windows[id]!.seen.map(isHidden) ?? false) {
+                state.windows[id]!.opensUntil = now + Limit.opens
+            }
+            guard scene.isOther(than: stage.scene) else {
+                state.stages[index].scene?.strip = scene.strip
+                continue
+            }
+            // There is no picture of a window that was just born, and one that comes from elsewhere has no way on this strip.
+            // So everything stands at its new place at once
+            let hasNew = oldStrip != nil && scene.windows.contains { scene.strip?[$0.window] != nil && (new.contains($0.window) || opening.contains($0.window)) }
+            let isScroll = !isSwitch && !hasNew && scene.scroll(since: oldStrip) != nil
             if isSwitch { stage.cover?.isScroll = false }
             stage.scene = scene
             stage.version += 1
             if isCommand || isSwitch || isScroll {
                 stage.since = now
                 stage.isFresh = false
+            }
+            if hasNew, let cover = stage.cover, cover.isScroll {
+                stage.cover = nil
+                actions.append(.cancelCover(stage.display.id))
             }
             switch stage.phase {
                 case nil, .landing: if isSwitch || isScroll, wish.slides, !scene.isOutOfSight, !state.isLocked, now >= state.noCoverUntil {
@@ -957,11 +989,14 @@ private struct Step {
         if stage.isOutOfSight { return true }
         if stage.phase == .asked { return false }
         if window.goal != .hidden { return true }
+        if isOpening(window) { return false }
         // Asked for, but not in view yet: away before anyone sees it
         if let ask = window.ask, !ask.hasMoved, window.seen.map(isHidden) ?? !state.isBlind { return true }
         if now >= stage.since + Limit.hide { return true }
         return stage.isFresh && (stage.phase != nil || state.windows.values.allSatisfy { $0.display != window.display || hasArrived($0) })
     }
+
+    private func isOpening(_ window: Owner.Window) -> Bool { window.wanted == .hidden && window.opensUntil.map { now < $0 } ?? false }
 
     private mutating func ask(_ id: Owner.WindowId) {
         var window = state.windows[id]!
@@ -1027,21 +1062,21 @@ private struct Step {
     private func isAwaited(_ window: Owner.Window) -> Bool {
         guard let index = stage(window.display), !state.stages[index].isOutOfSight else { return false }
         switch state.stages[index].phase {
-            case .up, .changing: return !(window.goal == .hidden ? isReached(window) : hasArrived(window)) // As `land`
+            case .up, .changing: return !(window.goal == .hidden ? isReached(window) || isOpening(window) : hasArrived(window)) // As `land`
             case .asked: return false
             case nil, .landing: return !hasArrived(window) && hasOldWindows(window.display) && now < state.stages[index].since + Limit.hide
         }
     }
 
     private func hasOldWindows(_ display: Owner.DisplayId) -> Bool {
-        state.windows.values.contains { $0.display == display && $0.goal == .hidden && needsAsk($0) }
+        state.windows.values.contains { $0.display == display && $0.goal == .hidden && needsAsk($0) && !isOpening($0) }
     }
 
     private mutating func land() {
         for index in state.stages.indices {
             let stage = state.stages[index]
             guard stage.cover?.phase == .up else { continue }
-            let isDone = stage.isFresh && state.windows.values.allSatisfy { $0.display != stage.display.id || ($0.goal == .hidden ? isReached($0) : hasArrived($0)) }
+            let isDone = stage.isFresh && state.windows.values.allSatisfy { $0.display != stage.display.id || ($0.goal == .hidden ? isReached($0) || isOpening($0) : hasArrived($0)) }
             // Still pictures while the user types are worse than an old window
             guard isDone || now >= stage.since + Limit.hide else { continue }
             state.stages[index].cover!.phase = .landing
@@ -1079,6 +1114,7 @@ private struct Step {
 
     private var nextTime: Owner.Time? {
         var times = [nextLook].compactMap { $0 }
+        times += state.windows.values.compactMap { $0.wanted == .hidden ? $0.opensUntil : nil }
         times += state.windows.values.compactMap { mayAskAgain($0) ? $0.retryAt : nil }
         if let focus = state.focus, let at = dueTime(focus) { times.append(at) }
         for stage in state.stages {
