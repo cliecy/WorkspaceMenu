@@ -936,7 +936,6 @@ final class PassBench {
         appForTests = frontApp
         nativeTabsServerForTests = server.forNativeTabs
         EngineTime.current = clock.engineTime
-        FocusOwner.shared.trace = { [weak self] in self?.log.add(.init(what: "TRACE", who: $0)) } // TRACE
         FocusOwner.shared.activate = { [weak self] pid in self?.mac.activate(pid: pid) }
         FocusOwner.shared.withdraw = { [weak self] in self?.mac.withdrawFocus() }
         SwitchDriver.shared = SwitchDriver(outside)

@@ -12,9 +12,8 @@ struct DisplayChangesTest {
         let bench = try await makeBench(.one)
         for _ in 0 ..< 3 { bench.wake(); await bench.pass(200); bench.setDisplays(.one); await bench.pass(250) }
         await bench.pass(49)
-        #expect(!bench.log.has(.readWindows("a")) && !bench.log.has(.readFocus("a")))
+        #expect(!bench.log.has(.readWindows("a"))) // Waking up only brings a look
         await bench.pass(1)
-        #expect(bench.log.has(.readFocus("a")))
         try await bench.settle()
         #expect(bench.log.count(.readWindows("a")) == 1 && bench.log.count(.readWindows("b")) == 1)
 

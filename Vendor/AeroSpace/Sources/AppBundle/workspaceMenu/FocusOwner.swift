@@ -12,7 +12,7 @@ final class FocusOwner {
     /// How long a command waits for the body of the one before it, which can wait for an app itself.
     static let bodyLimit: Duration = .milliseconds(500)
     /// How long an app has to say whether its window is still there. One that hangs keeps its windows.
-    private static let endLimit: Duration = .milliseconds(100)
+    static let endLimit: Duration = .milliseconds(100)
 
     private(set) var requests = FocusRequests()
     fileprivate var lastTurn: FocusTurn?
@@ -82,7 +82,6 @@ final class FocusOwner {
         if let window, let workspace = window.nodeWorkspace, workspace != currentFocus.live.workspace, requests.isFromBefore(target(window), read: read) {
             window.markAsMostRecentChild()
         }
-        trace?("report \(report(window)) \(read)") // TRACE
         perform(requests.reported(report(window), read: read, now: now))
     }
 
@@ -155,9 +154,7 @@ final class FocusOwner {
         activate(FocusRequests.Target.desktop.pid)
     }
 
-    var trace: ((String) -> Void)? // TRACE
-    private func perform(_ actions: [FocusRequests.Action], line: Int = #line) { // TRACE
-        trace?("L\(line) \(actions) newest \(requests.newest.map { "\($0.target?.window.rawId ?? 0) \($0.state)" } ?? "-")") // TRACE
+    private func perform(_ actions: [FocusRequests.Action]) {
         for action in actions {
             switch action {
                 case .withdraw: withdraw()
@@ -174,7 +171,7 @@ final class FocusOwner {
         }
     }
 
-    fileprivate func decided(by turn: FocusTurn) { trace?("decided \(turn.number) \(turn.focus)"); requests.decided(by: turn.number) }
+    fileprivate func decided(by turn: FocusTurn) { requests.decided(by: turn.number) }
 }
 
 /// WorkspaceMenu: one command or other session that may change the focus, from when it started. Bodies start in the order of

@@ -81,9 +81,10 @@ struct RefreshOwnerTest {
         }
         #expect(!RefreshOwner.shared.isAtRest)
         bench.chooseApp(of: bench.windows[1])
-        await bench.pass(0)
+        // The window that had the keyboard may have closed. Then macOS has chosen the next one, and only its app knows
+        await bench.pass(wait == .forTheFocus ? Int(FocusOwner.endLimit / .milliseconds(1)) : 0)
         for _ in 0 ..< 60 {
-            #expect(!bench.windows[1].isInCorner && globalFocus.workspace.name == "2")
+            #expect(!bench.windows[1].isInCorner && globalFocus.workspace.name == "2", "\(bench.log.text)")
             await bench.pass(10)
             if bench.clock.now % 300 < 10 { a.answers = .after(0) }
         }
