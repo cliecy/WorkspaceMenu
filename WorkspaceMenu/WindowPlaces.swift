@@ -117,6 +117,13 @@ final class WindowRecorder {
     /// Waits for what is being written.
     func finish() { queue.sync {} }
 
+    /// The windows in it that are there now. None after another start of the Mac or another login: numbers of windows
+    /// start over then.
+    func known(in saved: SavedArrangement, _ owners: [UInt64: Int32]) -> [SavedWindow] {
+        guard let boot = saved.boot, abs(boot - self.boot) < 2 else { return [] }
+        return saved.windows.filter { owners[$0.id] == $0.pid }
+    }
+
     /// When this Mac started, from `kern.boottime`.
     nonisolated static var bootTime: TimeInterval {
         var time = timeval()
@@ -194,11 +201,7 @@ final class WindowPlacesController {
     /// Hands the engine what the last run left. Call once at launch, before the engine starts.
     func begin() {
         let saved = recorder.file.read()
-        // Numbers of windows start over with the Mac, and also when the user logs out and in
-        let owners = windowOwners()
-        let sameSession = saved.map { saved in
-            saved.boot.map { abs($0 - recorder.boot) < 2 } == true && saved.windows.contains { owners[$0.id] == $0.pid }
-        } ?? true
+        let sameSession = saved.map { !recorder.known(in: $0, windowOwners()).isEmpty } ?? true
         if let saved, saved.salt != 0 { salt = saved.salt }
         waitingTime = sameSession ? 60 : 180
         engine?.restore(saved, sameSession: sameSession)
@@ -378,4 +381,12 @@ final class WindowPlacesController {
         let frames = WindowPlaces.quitFrames(engine.placements(), fallback: screens().first ?? ScreenGeometry.primary)
         if !frames.isEmpty { engine.restoreForQuit(frames, timeout: Self.quitTimeout) }
     }
+}
+
+// MARK: - Without the engine
+
+/// `WorkspaceMenu --bring-windows-back`: for after a crash, when windows sit in a corner and the app doesn't start any
+/// more. Starts no engine and shows nothing (EngineBridge.swift).
+enum StuckWindows {
+    static let argument = "--bring-windows-back"
 }

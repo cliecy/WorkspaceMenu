@@ -115,23 +115,24 @@ extension SavedArrangement {
 
     // MARK: Displays
 
-    /// Which display is which saved one, by their indices: the same name in the same place, or the only one of its name.
-    /// Another display takes the part of one that was there last: the one in the same place, or the next in order, the
-    /// main display first. It never takes the part of one that had been away: a projector must not show what was on the
-    /// display at home.
-    public static func recognise(_ now: [(name: String, frame: CGRect)], among saved: [SavedDisplay]) -> [Int: Int] {
+    /// Which display is which saved one, by their indices: the same UUID. Without one, or behind another port, the same
+    /// name in the same place, or the only one of its name. Another display takes the part of one that was there last:
+    /// the one in the same place, or the next in order, the main display first. It never takes the part of one that had
+    /// been away: a projector must not show what was on the display at home.
+    public static func recognise(_ now: [(uuid: String?, name: String, frame: CGRect)], among saved: [SavedDisplay]) -> [Int: Int] {
         var result: [Int: Int] = [:]
         func isFirst(_ a: Int, _ b: Int) -> Bool {
             let (a, b) = (saved[a].frame, saved[b].frame)
             return (a.origin == .zero ? 0 : 1, a.minX, a.minY) < (b.origin == .zero ? 0 : 1, b.minX, b.minY)
         }
         var left = saved.indices.sorted(by: isFirst)
-        func pair(_ isSame: (_ now: (name: String, frame: CGRect), _ saved: SavedDisplay) -> Bool) {
+        func pair(_ isSame: (_ now: (uuid: String?, name: String, frame: CGRect), _ saved: SavedDisplay) -> Bool) {
             for index in now.indices where result[index] == nil {
                 guard let match = left.firstIndex(where: { isSame(now[index], saved[$0]) }) else { continue }
                 result[index] = left.remove(at: match)
             }
         }
+        pair { $0.uuid != nil && $0.uuid == $1.uuid }
         pair { $0.name == $1.name && $0.frame == $1.frame }
         pair { now, display in now.name == display.name && saved.count { $0.name == now.name } == 1 }
         pair { $0.frame == $1.frame && !$1.isAway }

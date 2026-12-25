@@ -74,6 +74,18 @@ private func testStuckWindows() {
                 "Only its title bar edge shows below the display")
     checkPlaces(!WindowPlaces.isStuck(CGRect(x: 0, y: 0, width: 0, height: 0), screens: bothScreens), "No frame")
     checkPlaces(!WindowPlaces.isStuck(CGRect(x: 5000, y: 0, width: 800, height: 600), screens: []), "No displays known")
+
+    // Without the engine
+    let areas = [landscape, portrait]
+    checkPlaces(WindowPlaces.home(ofStuck: CGRect(x: 100, y: 100, width: 800, height: 600), recorded: nil, on: areas) == nil, "One in view stays")
+    for (area, frame) in [(landscape, parkedBottomLeft(size, on: landscape)), (portrait, parkedBottomRight(size, on: portrait))] {
+        checkPlaces(WindowPlaces.home(ofStuck: frame, recorded: nil, on: areas) == WindowPlaces.home(size, recorded: nil, on: area), "Its corner says which display")
+    }
+    let recorded = CGRect(x: 60, y: 80, width: 700, height: 500)
+    checkPlaces(WindowPlaces.home(ofStuck: parkedBottomRight(size, on: portrait), recorded: recorded, on: areas).map { landscape.visible.contains($0) && $0.origin == recorded.origin } == true,
+                "Where it was recorded, also on another display")
+    let gone = CGRect(x: 9000, y: 200, width: 800, height: 600)
+    checkPlaces(WindowPlaces.home(ofStuck: gone, recorded: gone, on: [landscape]) == WindowPlaces.home(gone.size, recorded: nil, on: landscape), "Its display is gone")
 }
 
 private func testUnparkedFrames() {

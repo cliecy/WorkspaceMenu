@@ -394,6 +394,30 @@ struct RestartTest {
         }
     }
 
+    /// Two of one model. The main one goes: the other one gets its place and nearly its name, and still shows what it showed.
+    @Test(arguments: [true, false]) func oneOfTwoEqualDisplaysGoes(restarts: Bool) async throws {
+        func display(_ uuid: String, _ name: String, x: CGFloat = 0) -> BenchDisplay {
+            var display = BenchDisplay(1, name, x: x, 1920, 1080)
+            display.uuid = uuid
+            return display
+        }
+        let both = [display("A", "Twin (1)"), display("B", "Twin (2)", x: 1920)], bench = try await PassBench(both)
+        for (label, name) in [("a", "1"), ("b", "2"), ("c", "7")] { bench.window(label, on: name) }
+        try await bench.show("7")
+        bench.command("move-workspace-to-monitor --workspace 7 next"); try await bench.settle()
+        try await bench.show("1"); try await bench.show("7")
+        #expect(shown == ["1", "7"])
+        if restarts {
+            try await bench.restart(meanwhile: { $0.setDisplays([display("B", "Twin")]) })
+        } else {
+            bench.setDisplays([display("B", "Twin")]); try await bench.onePass()
+        }
+        #expect(shown == ["7"])
+        bench.setDisplays(both); try await bench.onePass()
+        #expect(shown == ["1", "7"] && self.display(of: "2") == "Twin (1)" && globalFocus.workspace.name == "7")
+        try await bench.finish()
+    }
+
     @Test(arguments: [true, false]) func aWorkspaceInUseIsNotTakenAwayByADisplay(restarts: Bool) async throws {
         let bench = try await onTwoDisplays()
         if restarts { try await bench.restart(meanwhile: { $0.setDisplays(.one) }) } else { bench.setDisplays(.one); try await bench.onePass() }
@@ -781,6 +805,38 @@ struct RestartTest {
 
     // MARK: Many
 
+    /// After a crash the app no longer starts. Its mode without the engine finds windows in corners and brings them back.
+    @Test func withoutTheEngine() async throws {
+        let bench = try await onTwoDisplays()
+        bench.command("layout floating --window-id \(bench["a"].windowId.rawId)"); try await bench.settle()
+        let frames = try await visit(bench)
+        try await bench.show("2")
+        bench.window("dialog", on: "8", floating: true)
+        try await bench.show("7"); try await bench.show("2")
+        let saved = bench.save(), windows = bench.windows.map { (id: $0.windowId.rawId, window: LeftWindow($0.frame)) }
+        let stuck = Set(bench.windows.filter(\.isInCorner).map(\.label))
+        #expect(stuck == ["a", "e", "dialog"])
+
+        // What it knows is from before the dialog opened. One app doesn't answer
+        let recorded = Dictionary(uniqueKeysWithValues: saved.windows.compactMap { window in
+            window.id == bench["dialog"].windowId.rawId ? nil : window.frame.map { (window.id, $0) }
+        })
+        let screens = bench.displays.map { ScreenArea(frame: $0.rect.cgRect, visible: $0.visibleRect.cgRect) }
+        var apps: [@Sendable () -> [(id: UInt64, window: LeftWindow)]] = [{ [] }, { [(id: UInt64(99), window: LeftWindow(nil))] }]
+        for window in windows { apps.append { [window] } }
+        let count = bringStuckWindowsBack(recorded: recorded, screens: screens, apps: apps)
+        #expect(count == 3)
+        for (window, now) in zip(bench.windows, windows.map(\.window)) {
+            switch window.label {
+                case "dialog":
+                    #expect(now.frame?.cgRect == WindowPlaces.centered(window.frame.size, in: screens[1].visible), "In the middle of its display")
+                case _ where stuck.contains(window.label): #expect(now.frame?.cgRect == frames[window.label])
+                default: #expect(now.writes == 0 && now.frame?.cgRect == window.frame.cgRect, "\(window.label) was in view")
+            }
+        }
+        try await bench.finish()
+    }
+
     @Test func sixtyWindows() async throws {
         let bench = try await PassBench(.sideBySide)
         let settings: @MainActor () -> Void = {
@@ -895,6 +951,29 @@ struct RestartTest {
             _ = try await visit(bench)
         }
         try await bench.finish()
+    }
+}
+
+/// A window as a crash left it.
+private final class LeftWindow: FrameTarget, @unchecked Sendable { // One thread at a time: the one of its app
+    /// Nil when its app doesn't answer.
+    var frame: Rect?
+    var writes = 0
+    init(_ frame: Rect?) { self.frame = frame }
+
+    func readAnimates() -> Bool? { false }
+    func setAnimates(_ value: Bool) -> Bool { true }
+    func readFrame() -> Rect? { frame }
+    func setSize(_ size: CGSize) -> Bool {
+        writes += 1
+        frame?.width = size.width
+        frame?.height = size.height
+        return true
+    }
+    func setTopLeft(_ topLeft: Point) {
+        writes += 1
+        frame?.topLeftX = topLeft.x
+        frame?.topLeftY = topLeft.y
     }
 }
 

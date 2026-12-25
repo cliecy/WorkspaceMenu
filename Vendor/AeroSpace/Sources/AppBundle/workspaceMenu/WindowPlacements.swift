@@ -77,7 +77,7 @@ typealias QuitWrite = @MainActor (_ done: @escaping @Sendable () -> Void) -> Voi
 @MainActor
 func runQuitWrites(_ writes: [QuitWrite], timeout: TimeInterval) -> Int {
     let group = DispatchGroup()
-    let finished = QuitWriteCounter()
+    let finished = Counter()
     for write in writes {
         group.enter()
         let once = QuitWriteOnce { finished.add(); group.leave() }
@@ -109,7 +109,7 @@ private final class QuitWriteOnce: @unchecked Sendable {
     }
 }
 
-private final class QuitWriteCounter: @unchecked Sendable {
+final class Counter: @unchecked Sendable {
     private let lock = NSLock()
     private var count = 0
     func add() { lock.withLock { count += 1 } }

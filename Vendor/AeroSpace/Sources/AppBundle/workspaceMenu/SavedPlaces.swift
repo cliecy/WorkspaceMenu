@@ -66,6 +66,8 @@ final class SavedPlaces {
     private var server: NativeTabsServer? { nativeTabsServerForTests ?? (isUnitTest ? nil : .live) }
     private var screens: [CGRect] { globalUnsortedMonitorInfos.map(\.rect.cgRect) }
     var isRunning: (Int32) -> Bool = { kill($0, 0) == 0 || errno == EPERM }
+    /// By where each display is.
+    var displayUUIDs: () -> [(origin: CGPoint, uuid: String)] = { isUnitTest ? [] : connectedDisplayUUIDs() }
 
     // MARK: Startup
 
@@ -219,12 +221,14 @@ final class SavedPlaces {
     }
 
     private func connectDisplays() {
-        let infos = globalSortedMonitorInfos
-        let known = SavedArrangement.recognise(infos.map { ($0.name, $0.rect.cgRect) }, among: displays.map(\.saved))
+        let infos = globalSortedMonitorInfos, uuids = displayUUIDs()
+        func uuid(_ info: MonitorInfo) -> String? { uuids.first { $0.origin == info.rect.cgRect.origin }?.uuid }
+        let known = SavedArrangement.recognise(infos.map { (uuid($0), $0.name, $0.rect.cgRect) }, among: displays.map(\.saved))
         let wasAway = displays.map(\.saved.isAway)
         for index in displays.indices { displays[index].saved.isAway = true }
         for (now, index) in known {
-            (displays[index].saved.name, displays[index].saved.frame, displays[index].saved.isAway) = (infos[now].name, infos[now].rect.cgRect, false)
+            let info = infos[now], old = displays[index].saved
+            displays[index].saved = SavedDisplay(uuid: uuid(info), name: info.name, frame: info.rect.cgRect, shows: old.shows, workspaces: old.workspaces)
         }
         // Those that stayed come first: what the user sees on them stays. In their lists are also the workspaces of those
         // that are back
@@ -244,7 +248,7 @@ final class SavedPlaces {
             shown.insert(info.visibleWorkspace.name)
         }
         for info in infos where index(of: info) == nil {
-            displays.append(Display(saved: SavedDisplay(name: info.name, frame: info.rect.cgRect, shows: info.visibleWorkspace.name)))
+            displays.append(Display(saved: SavedDisplay(uuid: uuid(info), name: info.name, frame: info.rect.cgRect, shows: info.visibleWorkspace.name)))
         }
     }
 
@@ -509,6 +513,15 @@ final class SavedPlaces {
         result.displays = displays.map(\.saved)
         guard let saved else { return result }
         return result.keeping(Array(waiting.values), from: saved)
+    }
+}
+
+private func connectedDisplayUUIDs() -> [(origin: CGPoint, uuid: String)] {
+    var ids = [CGDirectDisplayID](repeating: 0, count: 32), count: UInt32 = 0
+    guard unsafe CGGetActiveDisplayList(32, &ids, &count) == .success else { return [] }
+    return ids.prefix(Int(count)).compactMap { id in
+        guard let uuid = CGDisplayCreateUUIDFromDisplayID(id)?.takeRetainedValue() else { return nil }
+        return (CGDisplayBounds(id).origin, CFUUIDCreateString(nil, uuid) as String)
     }
 }
 

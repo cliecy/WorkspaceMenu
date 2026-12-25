@@ -114,6 +114,20 @@ public enum WindowPlaces {
         return centered(reasonableSize(size, in: area.visible), in: area.visible)
     }
 
+    /// The home of a window that is stuck, when no engine can say which display it belongs to: the one it was recorded on,
+    /// or the one it is nearest to. Nil for a window that is not stuck.
+    public static func home(ofStuck frame: CGRect, recorded: CGRect?, on screens: [ScreenArea]) -> CGRect? {
+        guard isStuck(frame, screens: screens.map(\.frame)) else { return nil }
+        let place = recorded ?? frame
+        func distance(_ screen: ScreenArea) -> (CGFloat, CGFloat) {
+            let part = place.intersection(screen.frame), covered = part.isNull ? 0 : part.width * part.height
+            let dx = max(screen.frame.minX - place.maxX, place.minX - screen.frame.maxX, 0)
+            let dy = max(screen.frame.minY - place.maxY, place.minY - screen.frame.maxY, 0)
+            return (-covered, dx + dy)
+        }
+        return screens.min { distance($0) < distance($1) }.map { home(frame.size, recorded: recorded, on: $0) }
+    }
+
     /// Where a parked window belongs, on its workspace's display and inside the part of it windows may use: in its
     /// tile, or where a floating window was before the engine parked it. Without a saved position it is centred.
     public static func unparkedFrame(_ window: WindowPlacement, fallback: ScreenArea) -> CGRect {

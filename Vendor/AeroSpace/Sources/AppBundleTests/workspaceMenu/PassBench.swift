@@ -157,6 +157,8 @@ struct BenchDisplay: MonitorInfo {
 
     let monitorAppKitNsScreenScreensId: Int
     let name: String
+    /// What macOS tells it apart by. Without one the engine goes by the name.
+    var uuid: String?
     let rect: Rect
     let visibleRect: Rect
     var width: CGFloat { rect.width }
@@ -861,6 +863,11 @@ final class PassBench {
         Workspace.garbageCollectUnusedWorkspaces()
         clock.forgetLimits()
         arrivals = BenchArrivals(self)
+        nameDisplays()
+    }
+
+    private func nameDisplays() {
+        SavedPlaces.shared.displayUUIDs = { [unowned self] in displays.compactMap { display in display.uuid.map { (display.rect.cgRect.origin, $0) } } }
     }
 
     // MARK: Keeping away from the real Mac
@@ -1109,6 +1116,7 @@ final class PassBench {
         settings()
         workspaceMenuRestore(saved, sameSession: sameSession)
         SavedPlaces.shared.isRunning = { [unowned self] pid in apps.contains { $0.pid == pid && !$0.hasEnded } }
+        nameDisplays()
 
         // As `initAppBundle` in the app
         let session = BenchSession("start")

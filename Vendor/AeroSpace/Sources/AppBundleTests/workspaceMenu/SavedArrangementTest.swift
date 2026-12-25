@@ -37,7 +37,7 @@ struct SavedArrangementTest {
             scroll: SavedScroll(columns: [.init(windows: [11, 15], focused: 1, width: 0.5, widthBefore: 0.6, heights: [0.3, 0.7])], focusedColumn: 0, offset: 0.25, view: "centered")))
         workspaces.append(SavedWorkspace(name: "窗口 | \"2\"", keeps: false))
         return SavedArrangement(boot: 1_790_000_000.25, saved: Date(timeIntervalSince1970: 1_800_000_000), salt: .max, focus: SavedFocus(workspace: "1", window: 11),
-                                displays: [SavedDisplay(name: "Wide", frame: CGRect(x: 0, y: 0, width: 1920, height: 1080), shows: "1", workspaces: ["1", "r0"]),
+                                displays: [SavedDisplay(uuid: "37D8832A-2D66-02CA-B9F7-8F30A301B230", name: "Wide", frame: CGRect(x: 0, y: 0, width: 1920, height: 1080), shows: "1", workspaces: ["1", "r0"]),
                                            SavedDisplay(name: "", frame: CGRect(x: 1920, y: -367, width: 1080, height: 1920), shows: "2")],
                                 workspaces: workspaces, windows: windows)
     }()
@@ -119,7 +119,7 @@ struct SavedArrangementTest {
     @Test func halfAFileAndNoise() {
         let data = Self.rich.encoded()
         var windows = 0
-        for length in stride(from: 0, through: data.count, by: 7) {
+        for length in Array(stride(from: 0, to: data.count, by: 7)) + [data.count] {
             guard let read = SavedArrangement.decode(data.prefix(length)) else { continue }
             #expect(read.windows.count >= windows && read.windows.allSatisfy(Self.rich.windows.contains), "The first \(length) bytes")
             windows = read.windows.count
@@ -217,7 +217,7 @@ struct SavedArrangementTest {
         let left = SavedDisplay(name: "Same", frame: CGRect(x: -1000, y: 0, width: 1000, height: 1000), shows: "2")
         let right = SavedDisplay(name: "Same", frame: CGRect(x: 1920, y: 0, width: 1000, height: 1000), shows: "3")
         func shows(_ now: [SavedDisplay], _ saved: [SavedDisplay]) -> [String?] {
-            let found = SavedArrangement.recognise(now.map { ($0.name, $0.frame) }, among: saved)
+            let found = SavedArrangement.recognise(now.map { ($0.uuid, $0.name, $0.frame) }, among: saved)
             return now.indices.map { found[$0].map { saved[$0].shows } }
         }
         #expect(shows([right, wide, left], [wide, left, right]) == ["3", "1", "2"])
@@ -232,6 +232,14 @@ struct SavedArrangementTest {
         (home.name, home.isAway) = ("Home", true)
         #expect(shows([wide, SavedDisplay(name: "Projector", frame: home.frame, shows: "")], [wide, home]) == ["1", nil])
         #expect(shows([wide, SavedDisplay(name: "Home", frame: left.frame, shows: "")], [wide, home]) == ["1", "3"])
+        // Two of a model: macOS renames the one that stays, and moves it to where the main one was
+        func twin(_ uuid: String, _ name: String, x: CGFloat, shows: String = "") -> SavedDisplay {
+            SavedDisplay(uuid: uuid, name: name, frame: CGRect(x: x, y: 0, width: 1920, height: 1080), shows: shows)
+        }
+        let twins = [twin("A", "Twin (1)", x: 0, shows: "1"), twin("B", "Twin (2)", x: 1920, shows: "2")]
+        #expect(shows([twin("B", "Twin", x: 0)], twins) == ["2"])
+        #expect(shows([twin("B", "Twin (1)", x: 0), twin("A", "Twin (2)", x: 1920)], twins) == ["2", "1"])
+        #expect(shows([twin("C", "Twin (1)", x: 0)], twins) == ["1"], "Behind another port it may have another number")
     }
 
     // MARK: Two trees

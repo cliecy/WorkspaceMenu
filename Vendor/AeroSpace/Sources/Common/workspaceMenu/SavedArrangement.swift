@@ -68,6 +68,8 @@ public struct SavedFocus: Codable, Equatable, Sendable {
 }
 
 public struct SavedDisplay: Equatable, Sendable {
+    /// What macOS tells displays apart by, also two of the same model. Nil when it isn't known.
+    public var uuid: String?
     public var name: String
     public var frame: CGRect
     /// The workspace it shows.
@@ -77,7 +79,8 @@ public struct SavedDisplay: Equatable, Sendable {
     /// It is not connected. The rest is what it gets back when it is.
     public var isAway: Bool
 
-    public init(name: String, frame: CGRect, shows: String, workspaces: [String] = [], isAway: Bool = false) {
+    public init(uuid: String? = nil, name: String, frame: CGRect, shows: String, workspaces: [String] = [], isAway: Bool = false) {
+        self.uuid = uuid
         self.name = name
         self.frame = frame
         self.shows = shows
@@ -331,11 +334,12 @@ extension KeyedDecodingContainer {
 }
 
 extension SavedDisplay: Codable {
-    private enum CodingKeys: CodingKey { case name, frame, shows, workspaces, away }
+    private enum CodingKeys: CodingKey { case uuid, name, frame, shows, workspaces, away }
 
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         shows = try values.name(.shows)
+        uuid = values.lenient(.uuid)
         name = values.lenient(.name) ?? ""
         frame = values.frame(.frame) ?? .zero
         workspaces = (values.lenient(.workspaces) ?? []).filter { !$0.isEmpty }
@@ -344,6 +348,7 @@ extension SavedDisplay: Codable {
 
     public func encode(to encoder: any Encoder) throws {
         var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encodeIfPresent(uuid, forKey: .uuid)
         try values.encode(name, forKey: .name)
         try values.encode(frame, forKey: .frame)
         try values.encode(shows, forKey: .shows)

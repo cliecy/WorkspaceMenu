@@ -111,4 +111,18 @@ extension EmbeddedWindowEngine: WindowPlacesEngine {
         workspaceMenuRestoreFramesForQuit(frames, timeout: timeout)
     }
 }
+
+extension StuckWindows {
+    /// What to say, and the exit code.
+    @MainActor static func bringBack() -> (message: String, code: Int32) {
+        // Whoever is running parks windows in corners on purpose, and quitting it brings them back
+        guard !EngineSession.externalRunning else { return ("AeroSpace is running. Quit it first.", 1) }
+        guard EngineSession.takeLock() >= 0 else { return ("WorkspaceMenu is running. Quit it first: that brings the windows back too.", 1) }
+        guard Permission.trusted else { return ("WorkspaceMenu may not move windows. Allow it in System Settings > Privacy & Security.", 1) }
+        let recorder = WindowRecorder()
+        let known = recorder.file.read().map { recorder.known(in: $0, ScreenLock.windowOwners()) } ?? []
+        let recorded = Dictionary(known.compactMap { window in window.frame.map { (window.id, $0) } }, uniquingKeysWith: { first, _ in first })
+        return ("Windows brought back: \(workspaceMenuBringWindowsBack(recorded: recorded, screens: ScreenGeometry.areas()))", 0)
+    }
+}
 #endif
