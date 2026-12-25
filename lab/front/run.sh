@@ -21,11 +21,11 @@ swiftc -swift-version 5 -suppress-warnings -O Probe.swift -o "$out/probe"
 make_app Target com.workspacemenu.lab.front.target "<key>ProbeTarget</key><true/>"
 make_app Probe com.workspacemenu.lab.front.probe "<key>LSUIElement</key><true/>"
 [[ ${1:-} == build ]] && exit 0
-bash ../setup-mac.sh allow "$out/Probe.app"
+bash ../setup-mac.sh allow "$out/Probe.app" "$out/Target.app"
 mkdir -p /tmp/front
 open "$out/Target.app"; sleep 3
 open "$out/Probe.app"
-for _ in $(seq 1 1200); do
+for _ in $(seq 1 400); do
     grep -q "^# done\|^# no target" /tmp/front/result.tsv 2>/dev/null && break
     pgrep -x Probe >/dev/null || { sleep 2; pgrep -x Probe >/dev/null || break; }
     sleep 1

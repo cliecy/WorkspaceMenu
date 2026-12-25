@@ -23,6 +23,14 @@ final class TypedWindow: NSWindow {
     override func keyDown(with event: NSEvent) { write("\(event.keyCode)", to: "target.txt") }
 }
 
+func post(_ key: CGKeyCode, _ flags: CGEventFlags = [], downs: [Bool] = [true, false]) {
+    for isDown in downs {
+        let event = CGEvent(keyboardEventSource: CGEventSource(stateID: .hidSystemState), virtualKey: key, keyDown: isDown)
+        event?.flags = flags
+        event?.post(tap: .cghidEventTap)
+    }
+}
+
 func runTarget() {
     let app = NSApplication.shared
     app.setActivationPolicy(.regular)
@@ -31,6 +39,10 @@ func runTarget() {
     window.backgroundColor = .systemTeal
     window.makeKeyAndOrderFront(nil)
     app.activate(ignoringOtherApps: true)
+    DistributedNotificationCenter.default().addObserver(forName: Notification.Name("front.key"), object: nil, queue: .main, using: { note in
+        let words = (note.object as? String ?? "").split(separator: " ").compactMap { UInt64($0) }
+        if words.count == 3 { post(CGKeyCode(words[0]), CGEventFlags(rawValue: words[1]), downs: words[2] == 2 ? [true, false] : [words[2] == 1]) }
+    })
     app.run()
 }
 
@@ -92,42 +104,28 @@ func axFront(async isAsync: Bool = true) {
 var axError = "-"
 var onActive: (() -> Void)?
 
+typealias SetFrontOptions = @convention(c) (UnsafePointer<ProcessSerialNumber>, UInt32) -> OSStatus
+let setFrontOptions = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "SetFrontProcessWithOptions").map { unsafeBitCast($0, to: SetFrontOptions.self) }
+/// 1 is "front window only", 2 is "caused by user".
+func causedByUser(_ options: UInt32) -> String {
+    guard let setFrontOptions, let processForPid else { return "no such call" }
+    var process = ProcessSerialNumber()
+    return "\(processForPid(getpid(), &process)) \(setFrontOptions(&process, options))"
+}
+
 let asks: [(name: String, does: (Anchor) -> Void)] = [
-    ("now", { $0.makeKey(); me.activate(); axFront() }), // What the app does
-    ("activate", { $0.makeKey(); me.activate() }),
-    ("ax", { $0.makeKey(); axFront() }),
-    ("nsapp", { $0.makeKey(); NSApp.activate() }),
+    ("now", { $0.makeKey(); me.activate(); axFront() }), // What the app did
     ("ignoring", { $0.makeKey(); NSApp.activate(ignoringOtherApps: true) }),
-    ("key-order", { $0.makeKeyAndOrderFront(nil); me.activate(); axFront() }),
-    ("regardless", { $0.orderFrontRegardless(); $0.makeKey(); me.activate(); axFront() }),
-    ("ax-main", { window in
-        // On the main thread: macOS carries out a request to our own app on the thread that asks
-        window.makeKey()
-        window.makeMain()
-        me.activate()
-        axFront(async: false)
-    }),
     ("server", { $0.makeKey(); axError = windowServerFront(UInt32($0.windowNumber)) }),
-    ("server-active", { window in
-        window.makeKey()
-        onActive = { window.makeKey() }
-        axError = windowServerFront(UInt32(window.windowNumber))
-    }),
-    ("server-order", { $0.makeKeyAndOrderFront(nil); axError = windowServerFront(UInt32($0.windowNumber)) }),
-    ("server-first", { axError = windowServerFront(UInt32($0.windowNumber)); $0.makeKey() }),
-    ("server-0", { $0.makeKey(); axError = windowServerFront(0) }),
-    ("server-none", { $0.makeKey(); axError = windowServerFront(0, 0x600) }),
-    ("server-now", { $0.makeKey(); axError = windowServerFront(UInt32($0.windowNumber)); me.activate(); axFront() }),
+    ("by user", { $0.makeKey(); axError = causedByUser(2) }),
+    ("by user, front only", { $0.makeKey(); axError = causedByUser(3) }), // What the app does
 ]
 
 struct Trial { let window: String, ask: Int, isByHotkey: Bool, isParked: Bool }
 
-func post(_ key: CGKeyCode, _ flags: CGEventFlags = [], downs: [Bool] = [true, false]) {
-    for isDown in downs {
-        let event = CGEvent(keyboardEventSource: CGEventSource(stateID: .hidSystemState), virtualKey: key, keyDown: isDown)
-        event?.flags = flags
-        event?.post(tap: .cghidEventTap)
-    }
+func ask(_ key: CGKeyCode, _ flags: CGEventFlags = [], downs: [Bool] = [true, false]) {
+    let text = "\(key) \(flags.rawValue) \(downs.count == 2 ? 2 : downs[0] ? 1 : 0)"
+    DistributedNotificationCenter.default().postNotificationName(Notification.Name("front.key"), object: text, deliverImmediately: true)
 }
 @MainActor func pass(_ ms: Double, until isTrue: () -> Bool = { false }) {
     let end = nowMs() + ms
@@ -137,6 +135,20 @@ func post(_ key: CGKeyCode, _ flags: CGEventFlags = [], downs: [Bool] = [true, f
     }
 }
 func targetTyped() -> [Substring] { (try? String(contentsOfFile: "\(folder)/target.txt", encoding: .utf8))?.split(separator: "\n") ?? [] }
+
+/// Our own ordinary window. It must stay behind the window of the other app, and not get the keys.
+let settings: Anchor = {
+    let window = Anchor(contentRect: NSRect(x: 300, y: 250, width: 500, height: 350), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.backgroundColor = .systemRed
+    return window
+}()
+/// Whether it lies over the window of the other app.
+func settingsAreOnTop(_ target: pid_t) -> Bool {
+    let rows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] ?? []
+    let first = rows.first { ($0[kCGWindowLayer as String] as? Int) == 0 && ($0[kCGWindowOwnerPID as String] as? pid_t == target || $0[kCGWindowNumber as String] as? Int == settings.windowNumber) }
+    return first?[kCGWindowNumber as String] as? Int == settings.windowNumber
+}
 
 var hotkeyAt: Double?, onHotkey: (() -> Void)?
 
@@ -158,18 +170,24 @@ var hotkeyAt: Double?, onHotkey: (() -> Void)?
         var place = trial.isParked ? CGPoint(x: screen.width - 1, y: screen.height - 1) : CGPoint(x: 200, y: 200)
         AXUIElementSetAttributeValue(first, kAXPositionAttribute as CFString, AXValueCreate(.cgPoint, &place)!)
     }
+    if trial.isParked { settings.orderOut(nil) } else { settings.orderBack(nil) }
     window.orderBack(nil) // As in the app, long before the request
     pass(200)
-    post(CGKeyCode(kVK_ANSI_L)) // The user types in the other app. macOS then takes every request of ours for an old one
+    // Our own app gets a shortcut, and only then
+    ask(CGKeyCode(kVK_Option), .maskAlternate, downs: [true])
+    ask(CGKeyCode(kVK_ANSI_9), .maskAlternate)
+    ask(CGKeyCode(kVK_Option), downs: [false])
+    pass(200)
+    ask(CGKeyCode(kVK_ANSI_L)) // The user types in the other app. macOS then takes every request of ours for an old one
     pass(150)
     (Anchor.typed, axError, hotkeyAt) = ([], "-", nil)
     let before = targetTyped().count
     var asked = nowMs()
     if trial.isByHotkey {
         onHotkey = { asked = nowMs(); asks[trial.ask].does(window) }
-        post(CGKeyCode(kVK_Option), .maskAlternate, downs: [true])
-        post(CGKeyCode(kVK_ANSI_9), .maskAlternate)
-        post(CGKeyCode(kVK_Option), downs: [false])
+        ask(CGKeyCode(kVK_Option), .maskAlternate, downs: [true])
+        ask(CGKeyCode(kVK_ANSI_9), .maskAlternate)
+        ask(CGKeyCode(kVK_Option), downs: [false])
         pass(500) { hotkeyAt != nil }
         onHotkey = nil
         if hotkeyAt == nil { return "the hotkey was not heard" }
@@ -183,9 +201,9 @@ var hotkeyAt: Double?, onHotkey: (() -> Void)?
         if NSWorkspace.shared.frontmostApplication == me { isFront = isFront ?? now } else if isFront != nil { lost += 1 }
         if NSApp.isActive { isActive = isActive ?? now }
         if NSApp.isActive, window.isKeyWindow { isKey = isKey ?? now }
-        if now > 150, !isFirstTyped { isFirstTyped = true; post(CGKeyCode(kVK_ANSI_J)) }
+        if now > 150, !isFirstTyped { isFirstTyped = true; ask(CGKeyCode(kVK_ANSI_J)) }
     }
-    post(CGKeyCode(kVK_ANSI_K))
+    ask(CGKeyCode(kVK_ANSI_K))
     pass(200)
     let theirs = targetTyped().dropFirst(before)
     func who(_ key: Int) -> String { Anchor.typed.contains(UInt16(key)) ? "us" : theirs.contains("\(key)") ? "target" : "nobody" }
@@ -193,7 +211,7 @@ var hotkeyAt: Double?, onHotkey: (() -> Void)?
     let isVisible = window.occlusionState.contains(.visible)
     let onScreen = (CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]])?.contains { $0[kCGWindowNumber as String] as? Int == window.windowNumber } == true
     let start = started == target ? "" : " STARTED WITH \(started?.localizedName ?? "nobody")"
-    return "\(ms(isFront))\t\(ms(isActive))\t\(ms(isKey))\t\(who(kVK_ANSI_J))\t\(who(kVK_ANSI_K))\t\(isVisible ? "visible" : "occluded")\t\(onScreen ? "listed" : "unlisted")\t\(axError)\tlost \(lost)\(start)"
+    return "\(ms(isFront))\t\(ms(isActive))\t\(ms(isKey))\t\(who(kVK_ANSI_J))\t\(who(kVK_ANSI_K))\t\(isVisible ? "visible" : "occluded")\t\(onScreen ? "listed" : "unlisted")\t\(axError)\tlost \(lost)\(start)\(settings.isVisible ? ", settings \(settingsAreOnTop(target.processIdentifier) ? "ON TOP" : "behind")\(settings.isKeyWindow ? " WITH THE KEYS" : "")" : "")"
 }
 
 @MainActor func runProbe() {
@@ -214,19 +232,18 @@ var hotkeyAt: Double?, onHotkey: (() -> Void)?
         return write("# no target", to: "result.tsv")
     }
     var trials: [Trial] = []
-    for isByHotkey in [false, true] {
-        for kind in kinds { trials.append(Trial(window: kind, ask: 0, isByHotkey: isByHotkey, isParked: true)) }
-        for kind in ["tiny", "full-clear"] {
-            for ask in asks.indices.dropFirst() { trials.append(Trial(window: kind, ask: ask, isByHotkey: isByHotkey, isParked: true)) }
-        }
-        trials.append(Trial(window: "tiny", ask: 0, isByHotkey: isByHotkey, isParked: false))
+    for ask in asks.indices {
+        trials.append(Trial(window: "tiny", ask: ask, isByHotkey: false, isParked: true))
+        trials.append(Trial(window: "tiny", ask: ask, isByHotkey: false, isParked: false))
     }
+    trials.append(Trial(window: "tiny", ask: 0, isByHotkey: true, isParked: true))
+    trials.append(Trial(window: "tiny", ask: 4, isByHotkey: true, isParked: true))
     let anchors = Dictionary(uniqueKeysWithValues: kinds.map { ($0, makeAnchor($0)) })
     write("window\task\ttrigger\ttarget\tfront ms\tactive ms\tkey ms\tkey at 150\tkey at 900\twindow is\tin the list\terror", to: "result.tsv")
-    for _ in 0 ..< 3 {
+    for _ in 0 ..< 4 {
         for trial in trials.shuffled() {
             let result = play(trial, anchors[trial.window]!, target)
-            write("\(trial.window)\t\(asks[trial.ask].name)\t\(trial.isByHotkey ? "hotkey" : "none")\t\(trial.isParked ? "parked" : "in view")\t\(result)", to: "result.tsv")
+            write("\(trial.window)\t\(asks[trial.ask].name)\t\(trial.isByHotkey ? "hotkey" : "none")\t\(trial.isParked ? "parked" : "in view, settings open")\t\(result)", to: "result.tsv")
         }
     }
     write("# done", to: "result.tsv")
