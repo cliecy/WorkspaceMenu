@@ -63,11 +63,18 @@ extension Workspace {
 
     /// The display as the strip sees it.
     @MainActor var stripScreen: StripScreen {
-        let monitor = workspaceMonitorInfo
+        StripScreen(workspaceMonitorInfo, all: globalUnsortedMonitorInfos.map(\.rect))
+    }
+}
+
+extension StripScreen {
+    @MainActor init(_ monitor: any MonitorInfo, all displays: [Rect]) {
         let gaps = ResolvedGaps(gaps: config.gaps, monitor: monitor)
-        return StripScreen(
-            frame: monitor.rect.cgRect, visible: monitor.visibleRect.cgRect, area: monitor.visibleRectPaddedByOuterGaps.cgRect,
-            others: globalUnsortedMonitorInfos.filter { $0.rect.topLeftCorner != monitor.rect.topLeftCorner }.map(\.rect.cgRect),
+        var area = monitor.visibleRectPaddedByOuterGaps.cgRect
+        area.size.height -= 1 // As in every layout, see `FramePlan.Layout`
+        self.init(
+            frame: monitor.rect.cgRect, visible: monitor.visibleRect.cgRect, area: area,
+            others: displays.filter { $0.topLeftCorner != monitor.rect.topLeftCorner }.map(\.cgRect),
             columnGap: Double(gaps.inner.horizontal), stackGap: Double(gaps.inner.vertical),
         )
     }

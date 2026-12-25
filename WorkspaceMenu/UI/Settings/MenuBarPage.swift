@@ -100,7 +100,7 @@ private struct WindowPicturesCard: View {
                                 if on { model.perform(.allowWindowPictures) } else { pictures.setEnabled(false) }
                             }))
                 if pictures.status == .needsPermission {
-                    TextLink(tr("Open Screen Recording settings", "打开「录屏」设置")) { model.perform(.allowWindowPictures) }
+                    TextLink(L.openScreenRecording) { model.perform(.allowWindowPictures) }
                 }
             }
         }

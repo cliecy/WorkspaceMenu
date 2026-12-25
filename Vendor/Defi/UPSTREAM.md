@@ -21,7 +21,7 @@ Two files are ours and hold only pieces copied from Defi, each marked with the f
 - `Sources/DefiConfig/AnimationConfig.swift`: the spring's settings, the one thing Motion reads from Defi's configuration.
 - `Sources/DefiMacOS/WorkspaceMenu/Shim.swift`: the helpers that Motion and Capture call elsewhere in Defi (SkyLight loader, window list, overlay panel, ring style), and `windowProxyMotion`, which plans where each picture starts and ends.
 
-`Sources/DefiMacOS/WorkspaceMenu/Motion*.swift` and `Tests/WorkspaceMenu` are written by us. `MotionHost` is the only door to this code: the engine sees nothing else of Defi.
+`Sources/DefiMacOS/WorkspaceMenu/Motion*.swift`, `SoftBlur.swift` beside them and `Tests/WorkspaceMenu` are written by us. `MotionHost` is the only door to the slides and `SoftBlur` to the blur: the engine sees nothing else of Defi.
 
 The Defi targets are built with Defi's own settings (Swift 6 mode, macOS 15.4), without the strict memory safety and isolation flags of the engine.
 
@@ -30,8 +30,12 @@ The Defi targets are built with Defi's own settings (Swift 6 mode, macOS 15.4), 
 Every change to a listed file is in [patches](patches), applied in order.
 
 1. `01-no-screencapturekit.patch`: `slowCaptures` never takes a picture through ScreenCaptureKit, which lights the recording indicator and can ask for permission. The windows it is asked for count as failed, so a backlog ends as before.
-2. `02-names.patch`: the overlay window's title and the log subsystem, notification and capture queue names are ours. `DefiModel` stays unmodified, so its queue is still called `com.qeude.defi.navigation`; that name shows only in crash reports.
+2. `02-names.patch`: the overlay window's title and the log subsystem, notification and capture queue names are ours. The queue of `DefiModel` keeps its name `com.qeude.defi.navigation`; that name shows only in crash reports.
 3. `03-tests-without-the-rest.patch`: removes the tests below, and builds the border style in two tests directly because Defi's border settings stayed behind.
+4. `04-protected-windows.patch`: a window that its app protects from capture counts as failed, instead of showing what lies behind it.
+5. `05-check-the-queue-on-macos-15.patch`: `NavigationActor` checks its queue with Dispatch, because macOS 15 can end SwiftPM's test runner in `preconditionIsolated`.
+6. `06-moving-on-one-display.patch`: says whether pictures travel on one display, so that two displays end their motions independently.
+7. `07-only-the-desktop-is-wallpaper.patch`: the wallpaper picture holds the desktop only, and not every window below layer 0. The main window of some apps is on layer -1.
 
 ## Tests left out
 

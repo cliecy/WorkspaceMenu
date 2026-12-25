@@ -2,6 +2,8 @@ import AppKit
 import Common
 
 @MainActor private var pointToMonitor: [Point: Monitor] = [:]
+/// WorkspaceMenu: how often displays came, went or moved. Each time workspaces may have changed their display.
+@MainActor private(set) var monitorRearrangements = 0
 
 final class Monitor: TreeNode, NonLeafTreeNodeObject {
     fileprivate var _info: MonitorInfo
@@ -24,6 +26,7 @@ final class Monitor: TreeNode, NonLeafTreeNodeObject {
 }
 
 @MainActor private func rearrangeMonitors() {
+    monitorRearrangements += 1
     var newMonitorPoints = globalUnsortedMonitorInfos.grouped(by: { $0.rect.topLeftCorner }).mapValues { $0.singleOrNil().orDie() }
 
     var oldPointToMonitor = pointToMonitor
@@ -97,9 +100,12 @@ extension MonitorInfo {
             return existing
         }
         rearrangeMonitors() // If monitor configuration changed
-        // Normally, recursion should happen only once more because we must take the value from the cache
-        // (Unless, monitor configuration data race happens)
-        return self.toMonitorOrRearrangeMonitors()
+        if let existing = pointToMonitor[rect.topLeftCorner] {
+            return existing
+        }
+        // WorkspaceMenu: this display is gone, but the caller read it before it waited for something. Upstream tries
+        // again forever. The nearest display stands in for it
+        return pointToMonitor.minBy { ($0.key - rect.topLeftCorner).vectorLength }.orDie("No displays").value
     }
 
     @MainActor func setVisibleWorkspace(_ workspace: Workspace) -> Bool { // todo revisit this API (new name: setVisibleWorkspace)

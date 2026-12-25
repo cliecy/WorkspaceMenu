@@ -6,6 +6,8 @@
 
 ### Unreleased
 
+- **Two rare crashes are fixed.** WorkspaceMenu could quit by itself when you moved on to another workspace while a slow app had not yet said where its floating window was, or when you disconnected a display at that moment. Windows of hidden workspaces then stayed in the corner of the screen until you opened WorkspaceMenu again.
+
 ### v2.1.1
 
 Coming from 1.3.8? 2.0 changes how windows are kept in order: read [what's new in 2.0.0 and what upgrading changes](https://github.com/cliecy/WorkspaceMenu/releases/tag/v2.0.0). All of it applies to 2.1.1.
@@ -170,6 +172,8 @@ Coming from 1.3.8? 2.0 changes how windows are kept in order: read [what's new i
 ## 简体中文
 
 ### 未发布
+
+- **修复了两种少见的崩溃。** 某个反应慢的 App 还没报告浮动窗口的位置时，如果你切到了别的工作区，或者刚好断开了一块屏幕，WorkspaceMenu 可能会自己退出。这时隐藏工作区的窗口会一直留在屏幕角落，直到你重新打开 WorkspaceMenu。
 
 ### v2.1.1
 

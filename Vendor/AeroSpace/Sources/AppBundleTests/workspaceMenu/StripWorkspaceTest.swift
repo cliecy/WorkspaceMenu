@@ -279,7 +279,8 @@ struct StripWorkspaceTest {
                 let ws = Workspace.get(byName: random.pick(names)), other = Workspace.get(byName: random.pick(names))
                 let windows = Workspace.all.flatMap(\.allLeafWindowsRecursive).sorted { $0.windowId.rawId < $1.windowId.rawId }
                 let any = windows.isEmpty ? nil : random.pick(windows)
-                switch random.number(0 ... 22) {
+                switch random.number(0 ... 23) {
+                    case 23: log.append("minimize \(any as Any)"); any?.bind(to: macosMinimizedWindowsContainer, adaptiveWeight: 1, index: INDEX_BIND_LAST)
                     case 0 ... 3: log.append("open \(next) on \(ws.name)"); open(next, ws); next += 1
                     case 4: log.append("close \(any as Any)"); any?.unbindFromParent()
                     case 5: log.append("float \(any as Any)"); if let any, let ws = any.nodeWorkspace { any.bindAsFloatingWindow(to: ws) }
@@ -320,7 +321,11 @@ struct StripWorkspaceTest {
                         if let any, let second = other.rootTilingContainer.allLeafWindowsRecursive.first, any.parent is TilingContainer, any.lifeStatus.isInhabited, second.lifeStatus.isInhabited { swapWindows(mruDominant: any, second) }
                 }
                 if isLive { print("\(sequence): \(log.last ?? "") | \(names.map { Workspace.get(byName: $0).rootTilingContainer.layoutDescription })") }
-                let recent = names.map { Workspace.get(byName: $0).mostRecentWindowRecursive }
+                let focused = currentFocus.live // What has the focus is not always the most recent window of the tree
+                let recent = names.map { name in
+                    let ws = Workspace.get(byName: name)
+                    return focused.workspace === ws && focused.windowOrNil?.nodeWorkspace === ws ? focused.windowOrNil : ws.mostRecentWindowRecursive
+                }
                 conformWorkspaceLayouts()
                 for (index, name) in names.enumerated() where layouts[name] == .scrolling {
                     let ws = Workspace.get(byName: name), kept = strip(ws)
@@ -329,7 +334,7 @@ struct StripWorkspaceTest {
                     if let shape = kept.shape, !ws.rootTilingContainer.matches(shape, tiled) { fail("the tree is \(ws.rootTilingContainer.layoutDescription), the strip \(stacks(ws))"); return }
                     if ws.mostRecentWindowRecursive !== recent[index] { fail("the focus moved from \(recent[index] as Any) to \(ws.mostRecentWindowRecursive as Any)"); return }
                     if let recent = recent[index], kept.contains(recent.windowId.rawId), kept.focusedWindow != recent.windowId.rawId { fail("the strip has focus on \(kept.focusedWindow as Any), not \(recent)"); return }
-                    if !Set(kept.away).isSubset(of: Set(ws.allLeafWindowsRecursive.map(\.windowId.rawId)).subtracting(kept.order)) { fail("a place for \(kept.away)"); return }
+                    if !Set(kept.away).isSubset(of: Set((ws.allLeafWindowsRecursive + macosMinimizedWindowsContainer.allLeafWindowsRecursive).map(\.windowId.rawId)).subtracting(kept.order)) { fail("a place for \(kept.away)"); return }
                     let nodes = ws.rootTilingContainer.nodesInOrder
                     conformWorkspaceLayouts()
                     if strip(ws) != kept { fail("a second pass changed the strip"); return }

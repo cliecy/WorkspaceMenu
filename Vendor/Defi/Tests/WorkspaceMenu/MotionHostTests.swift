@@ -11,8 +11,14 @@ final class FakeStage: MotionStage {
     struct State: Sendable {
         var covering: Set<CGDirectDisplayID> = []
         var moving = false
+        /// Displays whose pictures stand still while others move.
+        var still: Set<CGDirectDisplayID> = []
         var refuses: [CGDirectDisplayID: String] = [:]
         var begun: [(CGDirectDisplayID, MotionPlanner.Run)] = []
+        /// What Defi was told about windows that are gone, with each start.
+        var listed: [CGDirectDisplayID: [CGWindowID]] = [:]
+        var closed: [CGDirectDisplayID: Set<CGWindowID>] = [:]
+        var lastRows: [MotionScene.Row] = []
         var cancelled: [String] = []
         var obstacle: String?
         var obstacleReads = 0
@@ -20,10 +26,18 @@ final class FakeStage: MotionStage {
         var pictures = 0
         var overlays: Set<CGDirectDisplayID> = [1, 2]
         var refreshes = 0
+        var displays = [display(1, landscape), display(2, portrait)]
+        var renewals = 0
+        var granted = true
+        var questions = 0
+        /// Keeps the questions about the permission unanswered.
+        var slow = false
     }
+    @MainActor private var unanswered: [@MainActor @Sendable (Bool) -> Void] = []
     let state = Box(State())
 
     var isMoving: Bool { state.value.moving }
+    func isMoving(_ display: CGDirectDisplayID) -> Bool { let now = state.value; return now.moving && !now.still.contains(display) }
     func isCovering(_ display: CGDirectDisplayID) -> Bool { state.value.covering.contains(display) }
     func hide(_ display: CGDirectDisplayID) { state.change { $0.covering.remove(display) } }
     func planner(for display: CGDirectDisplayID) -> MotionPlanner? {
@@ -34,6 +48,9 @@ final class FakeStage: MotionStage {
         let run = slide.run
         state.change {
             $0.begun.append((display, run))
+            $0.listed[display] = rows.map(\.id)
+            $0.closed[display] = closed
+            $0.lastRows = rows
             // Like Defi, a refusal takes the running motion away.
             if $0.refuses[display] == nil { $0.covering.insert(display); $0.moving = true } else { $0.covering.remove(display) }
         }
@@ -46,8 +63,18 @@ final class FakeStage: MotionStage {
             $0.cancelled.append("\(display) \(reason)\(fading ? " fading" : "")")
         }
     }
-    @NavigationActor var lastRows: [MotionScene.Row] { [] }
+    @NavigationActor var lastRows: [MotionScene.Row] { state.value.lastRows }
     @MainActor func obstacle() -> String? { state.change { $0.obstacleReads += 1 }; return state.value.obstacle }
+    @MainActor func askPermission(_ answer: @escaping @MainActor @Sendable (Bool) -> Void) {
+        state.change { $0.questions += 1 }
+        if state.value.slow { unanswered.append(answer) } else { answer(state.value.granted) }
+    }
+    /// The answer to the oldest open question.
+    @MainActor func answer(_ granted: Bool) { unanswered.removeFirst()(granted) }
+    @MainActor var displays: [MotionDisplay] { state.value.displays }
+    @MainActor func renewWallpapers() {
+        state.change { $0.renewals += 1; $0.refuses = [1: "background", 2: "background"] }
+    }
     @MainActor func setRunning(_ running: Bool) { state.change { $0.running.append(running); if !running { $0.pictures = 0 } } }
     @MainActor func refreshDisplays() { state.change { $0.refreshes += 1 } }
     @MainActor func findOverlay(_ display: CGDirectDisplayID) -> Bool { state.value.overlays.contains(display) }
@@ -60,6 +87,10 @@ final class FakeStage: MotionStage {
     var missingCalls: [String] { [] }
 }
 
+/// Like the owner's desk: a plain screen at 60 Hz next to a built-in one with twice the pixels at 120 Hz.
+private func display(_ id: CGDirectDisplayID, _ frame: CGRect) -> MotionDisplay {
+    MotionDisplay(id: id, frame: frame, visibleFrame: frame, scale: id == 1 ? 1 : 2, refreshRate: id == 1 ? 60 : 120)
+}
 private func fakePlanner(_ area: CGRect) -> MotionPlanner { planner(area) }
 
 /// One after the other: some of them hold up Defi's queue, which all share.
@@ -109,7 +140,7 @@ private func fakePlanner(_ area: CGRect) -> MotionPlanner { planner(area) }
 
     // MARK: Reasons for plain
 
-    @Test(arguments: [MotionReason.reduceMotion, MotionReason.lowPower, MotionReason.permission, MotionReason.captureCall])
+    @Test(arguments: [MotionReason.reduceMotion, MotionReason.lowPower, MotionReason.captureCall])
     func anObstacleIsPlainAndDropsThePictures(_ reason: String) async {
         host.noteWindows([leaving(1)])
         #expect(stage.state.value.pictures == 1)
@@ -119,13 +150,186 @@ private func fakePlanner(_ area: CGRect) -> MotionPlanner { planner(area) }
         #expect(await begin(switching([leaving(1)])) == [1: .plain(reason)])
         #expect(host.health().state == reason)
         #expect(stage.state.value.begun.isEmpty)
-        // Gone again: read after 5 s at the latest, but not at each call, which is slow without the permission.
         stage.state.change { $0.obstacle = nil }
-        let reads = stage.state.value.obstacleReads
-        #expect(await begin(switching([leaving(1)])) == [1: .plain(reason)])
-        #expect(stage.state.value.obstacleReads == reads)
+        #expect(await begin(switching([leaving(1)])) == [1: .covered])
+    }
+
+    // MARK: The permission
+
+    @Test func withoutThePermissionItIsPlainAndDropsThePictures() async {
+        host.noteWindows([leaving(1)])
+        stage.state.change { $0.granted = false }
+        host.system(.settings)
+        #expect(stage.state.value.pictures == 0)
+        #expect(await begin(switching([leaving(1)])) == [1: .plain(MotionReason.permission)])
+        #expect(host.health().state == MotionReason.permission)
+        // Granted: noticed after 5 s at the latest, but the system is not asked at each call.
+        stage.state.change { $0.granted = true }
+        let questions = stage.state.value.questions
+        #expect(await begin(switching([leaving(1)])) == [1: .plain(MotionReason.permission)])
+        #expect(stage.state.value.questions == questions)
         clock.advance(.seconds(5))
         #expect(await begin(switching([leaving(1)])) == [1: .covered])
+    }
+
+    @Test func nobodyWaitsForASlowQuestion() async {
+        // Last known: granted. The next question hangs, and motions go on.
+        clock.advance(.seconds(1))
+        stage.state.change { $0.slow = true }
+        #expect(await begin(switching([leaving(1), arriving(2)])) == [1: .covered])
+        host.noteWindows([leaving(1)])
+        #expect(stage.state.value.questions == 2)
+        #expect(stage.state.value.pictures == 1)
+        // Taken away meanwhile: counts once the answer is there, and ends the running motion.
+        stage.answer(false)
+        await settle()
+        #expect(cancelled == ["1 \(MotionReason.permission)"])
+        #expect(stage.state.value.pictures == 0)
+    }
+
+    @Test func anAnswerOlderThanAWakeDoesNotCount() async {
+        stage.state.change { $0.slow = true }
+        clock.advance(.seconds(1))
+        host.noteWindows([])
+        // Asked before the wake: only the question after it may turn motion off.
+        host.system(.wake)
+        host.system(.settings)
+        stage.answer(false)
+        #expect(await begin(switching([leaving(1)])) == [1: .covered])
+        #expect(stage.state.value.questions == 3)
+        stage.answer(true)
+        #expect(host.health().state == "ready")
+    }
+
+    @Test func windowsToldBeforeTheAnswerGetTheirPictures() async {
+        host.enabled = false
+        stage.state.change { $0.granted = false }
+        host.enabled = true
+        host.noteWindows([leaving(1), arriving(2)])
+        await settle()
+        #expect(stage.state.value.pictures == 0)
+        stage.state.change { $0.granted = true }
+        host.system(.settings)
+        await settle()
+        #expect(stage.state.value.pictures == 2)
+    }
+
+    @Test func anUnlockBringsThePicturesBack() async {
+        host.noteWindows([leaving(1)])
+        host.system(.lock)
+        #expect(stage.state.value.pictures == 0)
+        host.system(.unlock)
+        // Locked again before Defi was ready: no picture of a locked screen.
+        host.system(.lock)
+        await settle()
+        #expect(stage.state.value.pictures == 0)
+        host.system(.unlock)
+        await settle()
+        #expect(stage.state.value.pictures == 1)
+        // Switched off, nothing is remembered.
+        host.enabled = false
+        host.enabled = true
+        await settle()
+        #expect(stage.state.value.pictures == 0)
+    }
+
+    @Test func turnedOffWhileAskingStaysOff() async {
+        host.enabled = false
+        stage.state.change { $0.slow = true }
+        host.enabled = true
+        host.enabled = false
+        let running = stage.state.value.running
+        stage.answer(true)
+        #expect(running.last == false)
+        #expect(stage.state.value.running == running)
+        #expect(host.health().state == MotionReason.off)
+    }
+
+    // MARK: The wallpaper
+
+    @Test func afterASpaceChangeItIsPlainUntilTheNewWallpaperIsThere() async {
+        host.system(.space)
+        #expect(await begin(switching([leaving(1)])) == [1: .plain(MotionReason.wallpaper)])
+        #expect(stage.state.value.renewals == 0)
+        clock.advance(.seconds(1))
+        await settle()
+        #expect(stage.state.value.renewals == 1)
+        #expect(await begin(switching([leaving(1)])) == [1: .plain("background")])
+        stage.state.change { $0.refuses = [:] }
+        #expect(await begin(switching([leaving(1)])) == [1: .covered])
+    }
+
+    @Test func aSecondSpaceChangeStartsTheWaitAgain() async {
+        host.system(.space)
+        clock.advance(.milliseconds(600))
+        host.system(.space)
+        clock.advance(.milliseconds(600))
+        await settle()
+        #expect(stage.state.value.renewals == 0)
+        #expect(await begin(switching([leaving(1)])) == [1: .plain(MotionReason.wallpaper)])
+        clock.advance(.milliseconds(400))
+        await settle()
+        #expect(stage.state.value.renewals == 1)
+        // And one that comes after the new pictures were asked for: they no longer count, even if they arrive.
+        stage.state.change { $0.refuses = [:] }
+        host.system(.space)
+        #expect(await begin(switching([leaving(1)])) == [1: .plain(MotionReason.wallpaper)])
+    }
+
+    @Test func aSleepingDisplayIsNotPictured() async {
+        host.system(.space)
+        host.system(.sleep)
+        clock.advance(.seconds(1))
+        await settle()
+        #expect(stage.state.value.renewals == 0)
+        host.system(.wake)
+        #expect(await begin(switching([leaving(1)])) == [1: .plain(MotionReason.wallpaper)])
+        clock.advance(.seconds(1))
+        await settle()
+        #expect(stage.state.value.renewals == 1)
+    }
+
+    @Test func aSpaceChangeWhileOffTakesNoPictures() async {
+        host.system(.space)
+        host.enabled = false
+        clock.advance(.seconds(1))
+        await settle()
+        #expect(stage.state.value.renewals == 0)
+        host.enabled = true
+        #expect(await begin(switching([leaving(1)])) == [1: .covered])
+    }
+
+    // MARK: A closed window
+
+    private func row(_ id: CGWindowID, _ frame: CGRect = leftHalf) -> MotionScene.Row {
+        .init(id: id, pid: 1, layer: 0, frame: frame)
+    }
+    private func start(_ plans: MotionPlan..., rows: [MotionScene.Row], managed: Set<CGWindowID>) async {
+        let scene = MotionScene(onScreen: rows, managed: managed)
+        let answers = await host.begin(plans, in: scene, deadline: clock.now + .milliseconds(12))
+        #expect(answers.values.allSatisfy { $0 == .covered })
+    }
+
+    @Test(arguments: [false, true])
+    func aClosedWindowDoesNotFlashUpInASwitch(_ stillListed: Bool) async {
+        await start(switching([leaving(1), arriving(2)]), rows: [row(1), row(5)], managed: [1, 2, 5])
+        // 5 is closed. macOS lists it a little longer, or not.
+        await start(switching([leaving(2), arriving(3)]), rows: [row(2)] + (stillListed ? [row(5)] : []), managed: [1, 2, 3])
+        #expect(stage.state.value.listed[1] == (stillListed ? [2, 5] : [2]))
+        #expect(stage.state.value.closed[1] == (stillListed ? [5] : []))
+        // Still listed at the switch after that: as before.
+        await start(switching([leaving(3), arriving(1)]), rows: [row(3)] + (stillListed ? [row(5)] : []), managed: [1, 2, 3])
+        #expect(stage.state.value.closed[1] == (stillListed ? [5] : []))
+    }
+
+    @Test func aLayoutBesideASwitchKeepsItsClosingPicture() async {
+        let old = portrait.divided(atDistance: 800, from: .minYEdge)
+        await start(switching([leaving(1), arriving(2)]), rows: [row(1), row(5, old.slice), row(6, old.remainder)],
+            managed: [1, 2, 5, 6])
+        let layout = MotionPlan(display: 2, kind: .layout, windows: [moving(6, old.remainder, portrait)], focused: nil)
+        await start(switching([leaving(2), arriving(1)]), layout, rows: [row(2), row(6, old.remainder)], managed: [1, 2, 6])
+        #expect(stage.state.value.listed == [1: [2, 6], 2: [2, 6, 5]])
+        #expect(stage.state.value.closed == [1: [], 2: []])
     }
 
     @Test func offIsPlainAndDropsThePictures() async {
@@ -249,6 +453,60 @@ private func fakePlanner(_ area: CGRect) -> MotionPlanner { planner(area) }
         #expect(told.value == ["still", "lifted 1"])
     }
 
+    /// In steps of the clock, each with whatever it sets off.
+    private func pass(_ milliseconds: Int) async {
+        for _ in 0..<(milliseconds / 15) { clock.advance(.milliseconds(15)); await settle() }
+    }
+
+    @Test func aLandingWaitsForItsOwnPicturesOnly() async {
+        _ = await begin(switching([leaving(1)]), switching([leaving(3, portrait)], on: 2))
+        host.land(1)
+        host.land(2)
+        await settle()
+        await pass(300)
+        // Pictures that travel are never cut.
+        #expect(cancelled.isEmpty)
+        stage.state.change { $0.still = [1] }
+        await pass(45)
+        // Defi has its chance to end it as it always does.
+        #expect(cancelled.isEmpty)
+        await pass(60)
+        #expect(cancelled == ["1 \(MotionReason.landed) fading"])
+        #expect(host.isCovered(2))
+    }
+
+    @Test func aMotionThatDefiEndedIsNotEndedAgain() async {
+        _ = await begin(switching([leaving(1)]))
+        host.land(1)
+        stage.state.change { $0.moving = false }
+        stage.hide(1)
+        await pass(150)
+        #expect(cancelled.isEmpty)
+    }
+
+    @Test func aNewStartTakesTheLandingBack() async {
+        _ = await begin(switching([leaving(1), arriving(2)]))
+        host.land(1)
+        await pass(30)
+        _ = await begin(switching([leaving(2), arriving(3)]))
+        // Also with the pictures already still: the engine is not done under the new one.
+        stage.state.change { $0.still = [1] }
+        await pass(150)
+        #expect(cancelled.isEmpty)
+        host.land(1)
+        await pass(90)
+        #expect(cancelled == ["1 \(MotionReason.landed) fading"])
+    }
+
+    @Test func itSaysWhetherMotionCanRun() async {
+        #expect(host.standstill == nil)
+        stage.state.change { $0.granted = false }
+        host.system(.settings)
+        #expect(host.standstill == MotionReason.permission)
+        host.enabled = false
+        #expect(host.standstill == MotionReason.off)
+    }
+
     @Test func theWatchdogEndsAForgottenCover() async {
         let lifted = Box(0)
         host.onLifted = { _ in lifted.change { $0 += 1 } }
@@ -262,14 +520,12 @@ private func fakePlanner(_ area: CGRect) -> MotionPlanner { planner(area) }
         #expect(cancelled == ["1 watchdog"])
     }
 
-    @Test func aClickFades() async {
-        _ = await begin(switching([leaving(1)]))
-        host.noteInput(click: false)
-        await settle()
-        #expect(host.isCovered(1))
+    @Test func aClickLeavesTheCoverUp() async {
+        _ = await begin(switching([leaving(1)]), switching([leaving(3, portrait)], on: 2))
         host.noteInput(click: true)
         await settle()
-        #expect(cancelled == ["1 click fading"])
+        #expect(host.isCovered(1) && host.isCovered(2))
+        #expect(cancelled.isEmpty)
     }
 
     @Test func cancelsOneDisplayOrAll() async {
@@ -302,10 +558,46 @@ private func fakePlanner(_ area: CGRect) -> MotionPlanner { planner(area) }
 
     @Test func displayChangesEndTheMotion() async {
         _ = await begin(switching([leaving(1)]))
+        stage.state.change { $0.displays.removeLast() }
         host.system(.displays)
         await settle()
         #expect(cancelled == ["1 displays changed"])
         #expect(stage.state.value.refreshes == 1)
+        // Back again: compared with the last change, not with the start.
+        _ = await begin(switching([leaving(1)]))
+        stage.state.change { $0.displays.append(display(2, portrait)) }
+        host.displaysChanged()
+        await settle()
+        #expect(cancelled == ["1 displays changed", "1 displays changed"])
+    }
+
+    @Test func aNoticeWithoutAChangeLeavesTheCoverUp() async {
+        _ = await begin(switching([leaving(1)]))
+        for _ in 0..<5 { host.system(.displays) }
+        host.displaysChanged()
+        await settle()
+        #expect(host.isCovered(1))
+        #expect(cancelled.isEmpty)
+        #expect(stage.state.value.refreshes == 0)
+        // What the notice may also mean is still looked at.
+        stage.state.change { $0.obstacle = MotionReason.lowPower }
+        host.system(.displays)
+        await settle()
+        #expect(!host.isCovered(1))
+    }
+
+    @Test(arguments: [
+        display(2, portrait.offsetBy(dx: 0, dy: 10)), MotionDisplay(id: 3, frame: portrait, visibleFrame: portrait, scale: 2, refreshRate: 120),
+        MotionDisplay(id: 2, frame: portrait, visibleFrame: portrait.insetBy(dx: 0, dy: 20), scale: 2, refreshRate: 120),
+        MotionDisplay(id: 2, frame: portrait, visibleFrame: portrait, scale: 1, refreshRate: 120),
+        MotionDisplay(id: 2, frame: portrait, visibleFrame: portrait, scale: 2, refreshRate: 60),
+    ])
+    func everyRealChangeOfADisplayCounts(_ changed: MotionDisplay) async {
+        _ = await begin(switching([leaving(1)]))
+        stage.state.change { $0.displays[1] = changed }
+        host.system(.displays)
+        await settle()
+        #expect(!host.isCovered(1))
     }
 
     @Test func quittingHidesTheCoverAtOnce() async {

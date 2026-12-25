@@ -111,11 +111,14 @@ struct GeneralPage: View, SettingsPageInfo {
     @State private var loginNeedsApproval = SMAppService.mainApp.status == .requiresApproval
     @State private var externalRunning = EngineSession.externalRunning
     @State private var hoveredEngine: EngineMode?
+    @State private var screenRecording = GuidedPermission.screenRecording.allowed
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     static var title: String { Page.general.title }
     static var symbol: String { Page.general.symbol }
     static var searchKeywords: [String] {
         ["engine", "aerospace", "login", "startup", "stage manager", "heads-up", "hud", "about",
+         "switching", "slide", "soft", "blur", "animation", "screen recording", "切换", "滑动", "柔和", "动画", "录屏",
          "version", "update", "更新", "引擎", "登录", "台前调度", "提示", "关于",
          "版本", "language", "english", "chinese", "语言", "中文", "英文", "简体中文"]
     }
@@ -130,6 +133,7 @@ struct GeneralPage: View, SettingsPageInfo {
                         DSSegmented(selection: Binding(get: { model.language }, set: model.setLanguage),
                                     options: AppLanguage.allCases.map { ($0, $0.title, "") })
                     }
+                    switchStyleRows
                     DSToggleRow(title: tr("Open WorkspaceMenu when you log in", "登录时打开 WorkspaceMenu"),
                                 caption: loginNeedsApproval
                                     ? tr("Allow WorkspaceMenu in System Settings › General › Login Items.",
@@ -163,6 +167,22 @@ struct GeneralPage: View, SettingsPageInfo {
         loginEnabled = status == .enabled
         loginNeedsApproval = status == .requiresApproval
         externalRunning = EngineSession.externalRunning
+        screenRecording = GuidedPermission.screenRecording.allowed
+    }
+
+    // MARK: Switching workspaces
+
+    @ViewBuilder private var switchStyleRows: some View {
+        let shown = SwitchStyle.shown(model.switchStyle, allowed: screenRecording)
+        DSPickerRow(title: SwitchStyle.settingTitle,
+                    caption: SwitchStyle.caption(shown, allowed: screenRecording, reduceMotion: reduceMotion)) {
+            DSSegmented(selection: Binding(get: { shown }, set: model.setSwitchStyle),
+                        options: SwitchStyle.allCases.map { ($0, $0.title, "") })
+        }
+        .settingsDisabled(model.integrated ? nil : tr("Only with built-in tiling", "仅适用于内置平铺"))
+        if model.integrated, shown == .slide, !screenRecording {
+            TextLink(L.openScreenRecording) { model.perform(.allowSliding) }
+        }
     }
 
     // MARK: Tiling engine

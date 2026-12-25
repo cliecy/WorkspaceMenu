@@ -158,8 +158,8 @@ final class StripCommandsTest {
 
     @Test func joinSaysWhenTheWindowsAreTooTall() async {
         let ws = workspace([[1], [2]], focused: 2)
-        let screen = ws.stripScreen
-        ws.editStrip { $0.fit(on: screen, minimumSizes: [1: CGSize(width: 100, height: 700), 2: CGSize(width: 100, height: 700)]) }
+        smallestSizes = [1: CGSize(width: 100, height: 700), 2: CGSize(width: 100, height: 700)]
+        defer { smallestSizes = [:] }
         #expect(await run("join-with left") == false)
         assertEquals(refused, [.tooTall])
         assertEquals(stacks(ws), [[1], [2]])

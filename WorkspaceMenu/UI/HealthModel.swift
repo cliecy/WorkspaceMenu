@@ -13,6 +13,8 @@ enum HealthStatus: Equatable {
 enum HealthFix: Equatable {
     case openAccessibility, reconnect, resume, createConfig, revealConfigs([URL]), openConfig, loadConfigChanges
     case openDisplays, openGuide, openGeneral, openShortcuts
+    /// Quits, and starts the app once more only to bring windows back (StuckWindows).
+    case bringWindowsBack
 }
 
 struct HealthCheck: Identifiable, Equatable {
@@ -137,7 +139,8 @@ final class HealthModel: ObservableObject {
             rows.append(HealthCheck(id: "engine", status: .idle, title: engine, detail: tr("Connecting…", "正在连接…")))
         case .problem(let sentence):
             rows.append(HealthCheck(id: "engine", status: .error, title: engine, detail: sentence, fix: .reconnect,
-                                    fixTitle: tr("Reconnect", "重新连接")))
+                                    fixTitle: tr("Reconnect", "重新连接"), link: context.integrated ? .bringWindowsBack : nil,
+                                    linkTitle: tr("Quit and bring back lost windows", "退出并找回看不见的窗口")))
         }
 
         rows.append(configCheck(context))

@@ -121,13 +121,14 @@ struct LayoutCommand: Command {
                 switch node {
                     case .tilingContainer:
                         return .succ // Nothing to do
-                    case .floatingWindowsContainer(let container):
-                        if let workspace = container.nodeWorkspace, workspace.floatsByMode {
+                    case .floatingWindowsContainer:
+                        window.lastFloatingSize = (try? await window.getAxSize(.nonCancellable)) ?? window.lastFloatingSize
+                        // WorkspaceMenu: a newer command may have moved it meanwhile
+                        guard window.isFloating, let workspace = window.nodeWorkspace else { return .succ }
+                        if workspace.floatsByMode {
                             return .fail(io.err("Workspace '\(workspace.name)' uses \(workspace.windowMode.rawValue) window management. " +
                                 "Switch it to automatic tiling to tile windows"))
                         }
-                        window.lastFloatingSize = (try? await window.getAxSize(.nonCancellable)) ?? window.lastFloatingSize
-                        guard let workspace = container.nodeWorkspace else { return .fail(io.err(bugPrompt())) }
                         recordExplicitTiling(window.windowId) // WorkspaceMenu
                         do {
                             _ = try await window.relayoutWindow(on: workspace, .nonCancellable, forceTile: true)

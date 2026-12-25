@@ -11,9 +11,8 @@ import Strip
 //
 // Each layout pass tells the strip which windows are tiled now and which one has focus (`sync`), and rebuilds the tree
 // if it differs. Commands that would change the tree act on the strip instead (StripCommands.swift).
-//
-// Not here yet: frames still come from the tree, which squeezes all columns into the display. No setting and no
-// command chooses this layout yet.
+// The frames come from the strip too (FramePlan.swift). Columns out of view wait in the corner like the windows of a
+// hidden workspace.
 
 struct KeptStrip {
     var strip: ColumnStrip
@@ -28,6 +27,9 @@ struct KeptStrip {
 /// same columns.
 @MainActor var strips: [String: KeptStrip] = [:]
 
+/// The smallest sizes windows are known to have (`WindowPlacements`). A stack never asks for less.
+@MainActor var smallestSizes: [UInt64: CGSize] = [:]
+
 /// The strip of a workspace that scrolls now.
 @MainActor func scrollingStrip(of name: String) -> ColumnStrip? {
     tilingLayout(of: name) == .scrolling ? strips[name]?.strip : nil
@@ -37,21 +39,24 @@ extension Workspace {
     /// Brings the strip in line with the windows, and the tree in line with the strip. `order` is the window order of
     /// the layout the workspace had until now, if it kept one.
     @MainActor func conformToStrip(order: [OpaqueWindowId]?) {
-        let recent = mostRecentWindowRecursive
+        // A window that is tiled again, or that opened in the background, is the most recent one of the tree without
+        // having the focus.
+        let focus = currentFocus.live
+        let recent = focus.workspace === self && focus.windowOrNil?.nodeWorkspace === self ? focus.windowOrNil : mostRecentWindowRecursive
         normalizeContainers() // As for the other kept layouts: compare the tree in its normal form
-        recent?.markAsMostRecentChild() // Flattening a container makes its window the most recent, also if a floating one was
+        if mostRecentWindowRecursive !== recent { recent?.markAsMostRecentChild() } // Flattening binds windows anew
         let root = rootTilingContainer
         let live = root.allLeafWindowsRecursive.filter { $0.lifeStatus.isInhabited }
         let ids = live.map(\.windowId.rawId), here = Set(ids)
-        // Floating, in native fullscreen, of a hidden app, or a tab in the background: they keep their places
-        let away = Set(allLeafWindowsRecursive.map(\.windowId.rawId)).subtracting(here)
+        // Floating, in native fullscreen, minimized, of a hidden app, or a tab in the background: they keep their places
+        let away = Set((allLeafWindowsRecursive + macosMinimizedWindowsContainer.allLeafWindowsRecursive).map(\.windowId.rawId)).subtracting(here)
         let focused = (recent?.windowId.rawId).flatMap { here.contains($0) ? $0 : nil }
 
         let kept = strips[name]
         var strip = if let kept, kept.isCurrent {
             kept.strip
         } else {
-            ColumnStrip(order: (order?.map(\.rawId) ?? []).filter(here.contains) + ids, focused: focused, portrait: isPortrait,
+            ColumnStrip(order: (order?.map(\.rawId) ?? []).filter { here.contains($0) || away.contains($0) } + ids, focused: focused, portrait: isPortrait,
                         resuming: kept?.strip)
         }
         strip.sync(windows: ids, away: away, focused: focused, portrait: isPortrait)
@@ -61,6 +66,7 @@ extension Workspace {
                 strip.act(on: window.windowId.rawId) { $0.toggleFullWidth(portrait: isPortrait) }
             }
         }
+        strip.fit(on: stripScreen, minimumSizes: smallestSizes)
         strips[name] = KeptStrip(strip: strip)
 
         guard let shape = strip.shape else { return }

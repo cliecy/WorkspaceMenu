@@ -76,6 +76,11 @@ final class WindowPictures: ObservableObject {
     /// in the list; every time it opens the privacy pane with the guide, as for Accessibility.
     func allow(openSettings: () -> Void) {
         setEnabled(true)
+        askAccess(openSettings: openSettings)
+    }
+
+    /// The same for something else that needs pictures of windows, without turning them on in the Panel.
+    func askAccess(openSettings: () -> Void) {
         guard !access() else { return }
         if !defaults.bool(forKey: Self.askedKey) {
             defaults.set(true, forKey: Self.askedKey)
@@ -288,5 +293,6 @@ extension L {
            "允许后，macOS 可能要求重新打开 WorkspaceMenu。拍完画面后，时钟旁的小圆点会停留十秒左右。")
     }
     static var allowWindowPictures: String { tr("Show pictures and ask macOS", "显示画面并请求权限") }
+    static var openScreenRecording: String { tr("Open Screen Recording settings", "打开「录屏」设置") }
     static var notNow: String { tr("No thanks", "不用了") }
 }

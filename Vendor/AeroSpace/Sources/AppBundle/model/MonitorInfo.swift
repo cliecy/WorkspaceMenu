@@ -112,11 +112,19 @@ var mainMonitorInfo: MonitorInfo {
     return LazyMonitorInfo(monitorAppKitNsScreenScreensId: screen.index + 1, isMain: true, screen.value)
 }
 
+/// WorkspaceMenu: never empty, and one display for each place. While displays change, macOS lists none for a moment, or two
+/// at the same place. The engine can work with neither, so an empty list doesn't count.
 var globalUnsortedMonitorInfos: [MonitorInfo] {
-    isUnitTest
+    let all = isUnitTest
         ? unsafe testMonitorInfos
         : NSScreen.screens.enumerated().map { $0.element.toMonitorInfo(monitorAppKitNsScreenScreensId: $0.offset + 1) }
+    var places: Set<Point> = []
+    let displays = all.filter { places.insert($0.rect.topLeftCorner).inserted }
+    if displays.isEmpty { return unsafe lastMonitorInfos }
+    unsafe lastMonitorInfos = displays
+    return displays
 }
+nonisolated(unsafe) private var lastMonitorInfos: [MonitorInfo] = [testMonitorInfo] // Only read on the main thread, as `NSScreen`
 
 var globalSortedMonitorInfos: [MonitorInfo] {
     globalUnsortedMonitorInfos.sortedBy([\.rect.minX, \.rect.minY])

@@ -102,6 +102,8 @@ enum AppAction {
     case openConfigFile, revealConfigFile, createConfigFile, openAccessibilitySettings, openDisplaysSettings, launchAeroSpace
     /// Turns window pictures on and brings up the Screen Recording prompt or its privacy pane.
     case allowWindowPictures
+    /// Brings up the same for windows that slide between workspaces.
+    case allowSliding
     case setEngine(EngineMode)
     case windowMode(ModeAction, workspace: String?), setDefaultMode(WindowMode)
     case openURL(URL)
@@ -272,6 +274,8 @@ final class AppModel: ObservableObject {
     var perform: (AppAction) -> Void = { _ in }
     /// Runs an AeroSpace command and calls back on the main thread with its output, or nil when it failed.
     var runCommand: ([String], @escaping (Data?) -> Void) -> Void = { _, done in done(nil) }
+    /// Tells the engine.
+    var switchStyleChanged: (SwitchStyle?) -> Void = { _ in }
     /// The connected screens. Replaced in tests.
     var screens: () -> [ScreenSnapshot] = AppModel.systemScreens
 
@@ -1410,6 +1414,23 @@ final class AppModel: ObservableObject {
                       undo: { [weak self] in self?.applyLanguage(previous) })
     }
 
+    /// Nil until the user chooses.
+    var switchStyle: SwitchStyle? { SwitchStyle.load(defaults) }
+
+    func setSwitchStyle(_ style: SwitchStyle) {
+        let previous = switchStyle
+        guard previous != style else { return }
+        applySwitchStyle(style)
+        feedback.post(L.settingNow(SwitchStyle.settingTitle, style.title), symbol: "rectangle.on.rectangle", kind: .success,
+                      undo: { [weak self] in self?.applySwitchStyle(previous) })
+    }
+
+    private func applySwitchStyle(_ style: SwitchStyle?) {
+        objectWillChange.send()
+        SwitchStyle.save(style, defaults)
+        switchStyleChanged(style)
+    }
+
     private func applyLanguage(_ value: AppLanguage) {
         value.save(defaults)
         AppLanguage.current = value
@@ -1448,6 +1469,7 @@ final class AppModel: ObservableObject {
         case .openGuide: return .openURL(ArrangementWarning.guide)
         case .openGeneral: return .showWindow(.general)
         case .openShortcuts: return .showWindow(.shortcuts)
+        case .bringWindowsBack: return nil // The page does it: it ends the app
         }
     }
 }

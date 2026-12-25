@@ -177,10 +177,10 @@ struct LayoutConformTest {
         assertTrue(first.focusWindow())
         _ = FrameWindow(id: 2, parent: ws.rootTilingContainer)
         ws.conformToLayout()
-        try await ws.layoutWorkspace()
+        try await layOut(ws)
         let third = FrameWindow(id: 3, parent: ws.rootTilingContainer)
         ws.conformToLayout()
-        try await ws.layoutWorkspace()
+        try await layOut(ws)
         // The first frame the new window gets is its slot: the bottom half of the stack on the right 40 %.
         let frame = third.frames.first!
         let monitor = ws.workspaceMonitorInfo.visibleRectPaddedByOuterGaps

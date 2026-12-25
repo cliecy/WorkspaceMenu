@@ -23,6 +23,7 @@ import Common
         let location = event.locationInWindow.asMyPoint.withYAxisFlipped
         focusFollowsTask?.cancel()
         guard let token: RunSessionGuard = .isServerEnabled else { return }
+        let number = FocusOwner.shared.nextRead() // WorkspaceMenu: a key pressed while this looks for the window is newer
         focusFollowsTask = Task.startUnstructured { @MainActor in
             try checkCancellation(.cancellable)
             // Ignores macOS menubar dropdown, but, unfortunately, it doesn't ignore non-native menu-like fake windows.
@@ -43,14 +44,36 @@ import Common
             if window == nil {
                 window = location.findWindowRecursively(in: workspace.rootTilingContainer, virtual: false, fullscreenCoversAll: true)
             }
-            if let window {
-                try await runLightSession(.focusFollowsMouse, token) {
-                    _ = window.focusWindow()
-                    window.nativeFocus()
+            if let window, hover.isNew(window.windowId) { // WorkspaceMenu
+                try await FocusTurn.$cause.withValue(number) {
+                    try await runLightSession(.focusFollowsMouse, token) {
+                        try checkCancellation(.cancellable)
+                        if window.nodeWorkspace?.isVisible == true { _ = window.focusWindow() }
+                    }
                 }
             }
         }
     }
+}
+
+/// WorkspaceMenu: a window gets the focus when the pointer comes to it. What a command has put under the pointer doesn't
+/// get it by the next small movement.
+struct Hover {
+    private var last: OpaqueWindowId?
+    private var isAfterCommand = false
+
+    mutating func isNew(_ window: OpaqueWindowId) -> Bool {
+        defer { last = window; isAfterCommand = false }
+        return !isAfterCommand && window != last
+    }
+    mutating func commandRan() { isAfterCommand = true }
+}
+@MainActor private var hover = Hover()
+
+/// WorkspaceMenu: a command or a click is newer.
+@MainActor func cancelFocusFollowsMouse() {
+    focusFollowsTask?.cancel()
+    hover.commandRan()
 }
 
 @concurrent

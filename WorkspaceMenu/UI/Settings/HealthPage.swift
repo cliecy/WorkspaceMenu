@@ -139,6 +139,8 @@ private struct HealthRow: View {
         case .loadConfigChanges:
             model.config.load()
             model.perform(.reload)
+        case .bringWindowsBack:
+            EngineSession.relaunch(StuckWindows.argument)
         default:
             if let action = model.action(for: fix) { model.perform(action) }
         }
