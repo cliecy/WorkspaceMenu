@@ -56,6 +56,7 @@ func setUpWorkspacesForTests() {
     // Don't create any bindings and workspaces for tests
     resetHotKeys()
     TestKey.all = [:]
+    TestKey.elsewhere = []
     makeBindingKey = { TestKey($0, $1) }
     activeMode = mainModeId
     config.modes = [mainModeId: Mode(bindings: [:])]
@@ -114,21 +115,25 @@ func setUpWorkspacesForTests() {
 @MainActor
 final class TestKey: BindingKey {
     static var all: [String: TestKey] = [:]
-    static var taken: Set<String> { Set(all.values.filter(\.isEnabled).map(\.name)) }
+    static var taken: Set<String> { Set(all.values.filter(\.isRegistered).map(\.name)) }
+    /// Keys that another shortcut has. macOS gives each of them only once, and tells nobody when it is free again.
+    static var elsewhere: Set<String> = []
 
     let name: String
-    var isEnabled = true
+    var isEnabled = true { didSet { isRegistered = isEnabled && !Self.elsewhere.contains(name) } }
+    private var isRegistered = true
     private let pressed: () -> Void
 
     init(_ binding: HotkeyBinding, _ pressed: @escaping () -> Void) {
         name = binding.descriptionWithKeyNotation
         self.pressed = pressed
+        isRegistered = !Self.elsewhere.contains(name)
         Self.all[name] = self
     }
 
     /// The app in front gets it if the engine hasn't taken it.
     static func press(_ name: String) {
-        if let key = all[name], key.isEnabled { key.pressed() }
+        if let key = all[name], key.isRegistered { key.pressed() }
     }
 }
 

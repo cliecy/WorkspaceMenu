@@ -46,6 +46,7 @@ struct MouseButtonsCard: View {
             }
         }
         .onDisappear(perform: endCapture)
+        .onOtherRecorder(Self.recorder, endCapture)
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in endCapture() }
     }
 
@@ -139,15 +140,19 @@ struct MouseButtonsCard: View {
 
     static func label(_ action: MouseButtonAction, _ place: ActionPlace, _ catalogue: ShortcutCatalogue, isLoading: Bool)
         -> (title: String, keys: String?, isGone: Bool) {
-        guard case .config(let chord) = action, catalogue.entry(action) == nil else {
+        guard let gone = catalogue.gone(action) else {
             return (action == .passThrough ? place.title(action) : catalogue.title(action) ?? "", catalogue.keys(action), false)
         }
-        return isLoading ? (chord.display, nil, false) : (ShortcutCatalogue.gone(chord), nil, true)
+        if isLoading, case .config(let chord) = action { return (chord.display, nil, false) }
+        return (gone, nil, true)
     }
 
     // MARK: Another button
 
+    private static let recorder = "mouse button"
+
     private func startCapture() {
+        Recorders.began(Self.recorder)
         open = nil
         model.recordingMouse = true
         capture.start { trigger in
@@ -250,6 +255,8 @@ struct MouseActionList: View {
     /// The row the arrow keys have reached. Return takes it.
     @State private var marked: MouseButtonAction?
     @StateObject private var keys = KeyCapture()
+    /// The last keys were refused.
+    @State private var wasGlobe = false
     @FocusState private var searching: Bool
 
     private static let rowHeight: CGFloat = 26
@@ -270,6 +277,9 @@ struct MouseActionList: View {
                     .onChange(of: search) { marked = nil }
                 DSButton(keys.isOn ? tr("Press the keys now…", "请按键…") : tr("Record keys…", "录制按键…")) { keys.isOn ? stopRecording() : record() }
                     .help(tr("Any keys, such as ⌘C, for the app in front.", "任意按键，例如 ⌘C，发给最前面的应用。"))
+            }
+            if keys.isOn, wasGlobe {
+                ActionNote(text: tr("Shortcuts with the 🌐 key can't be passed on. Press others, or Esc.", "带 🌐 键的快捷键无法代按。请按其他按键，或按 Esc 取消。"))
             }
             if groups.isEmpty {
                 Text(tr("Nothing found", "没有找到")).dsCaption().padding(.horizontal, DS.Space.m)
@@ -295,6 +305,7 @@ struct MouseActionList: View {
         .dsHairline(radius: DS.Radius.control, color: DS.divider)
         .onAppear { searching = true }
         .onDisappear { stopRecording() }
+        .onOtherRecorder(recorder) { stopRecording() }
         .onExitCommand { done(nil) }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in stopRecording() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in stopRecording() }
@@ -336,11 +347,16 @@ struct MouseActionList: View {
         .accessibilityAddTraits(choice.id == current ? .isSelected : [])
     }
 
+    private var recorder: String { "keys for \(place)" }
+
     private func record() {
+        Recorders.began(recorder)
+        wasGlobe = false
         model.hotkeys.suspend(true)
-        keys.start { shortcut in
+        keys.start { answer in
+            if answer == .globe { return wasGlobe = true }
             stopRecording()
-            if let shortcut { done(catalogue.action(for: shortcut)) }
+            if case .keys(let shortcut) = answer { done(catalogue.action(for: shortcut)) }
         }
     }
 
@@ -359,20 +375,33 @@ final class KeyCapture: ObservableObject {
     private var monitor: Any?
     private var mode: UnsafeMutableRawPointer?
 
-    /// Calls back with the keys, or nil for Escape alone.
-    func start(_ done: @escaping @MainActor (Shortcut?) -> Void) {
+    enum Answer: Equatable {
+        case keys(Shortcut)
+        /// With 🌐, which a posted key press can't have. It would press the key alone.
+        case globe
+        /// Escape alone.
+        case cancelled
+    }
+
+    func start(_ done: @escaping @MainActor (Answer) -> Void) {
         stop()
         isOn = true
         mode = PushSymbolicHotKeyMode(OptionBits(kHIHotKeyModeAllDisabled))
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            MainActor.assumeIsolated { done(Self.shortcut(event.keyCode, event.modifierFlags)) }
+            MainActor.assumeIsolated { done(Self.answer(event.keyCode, event.modifierFlags)) }
             return nil
         }
     }
 
-    static func shortcut(_ code: UInt16, _ flags: NSEvent.ModifierFlags) -> Shortcut? {
+    static func answer(_ code: UInt16, _ flags: NSEvent.ModifierFlags) -> Answer {
+        if isGlobe(code, flags) { return .globe }
         let shortcut = Shortcut(keyCode: UInt32(code), modifiers: flags)
-        return code == UInt16(kVK_Escape) && shortcut.flags.isEmpty ? nil : shortcut
+        return code == UInt16(kVK_Escape) && shortcut.flags.isEmpty ? .cancelled : .keys(shortcut)
+    }
+
+    /// Whether 🌐 is held. Arrows, F-keys and their neighbours always say so.
+    static func isGlobe(_ code: UInt16, _ flags: NSEvent.ModifierFlags) -> Bool {
+        flags.contains(.function) && !KeySender.flags(Shortcut(keyCode: UInt32(code), modifiers: [])).contains(.maskSecondaryFn)
     }
 
     func stop() {

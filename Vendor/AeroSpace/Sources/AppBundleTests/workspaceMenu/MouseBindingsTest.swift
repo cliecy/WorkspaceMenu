@@ -73,6 +73,49 @@ struct MouseBindingsTest {
         try await bench.finish()
     }
 
+    /// mouse-1: a held button has Escape while the mode begins whose way out it is.
+    @Test(arguments: [false, true]) func escapeLeavesAModeThatBeganDuringAHold(isRenewed: Bool) async throws {
+        let bench = try await makeBench()
+        await load(Self.keys)
+        TestKey.elsewhere = ["esc"]
+        #expect(workspaceMenuRunBinding("alt-shift-semicolon", mode: "main"))
+        try await bench.settle()
+        #expect(activeMode == "service" && TestKey.taken == ["2"])
+        TestKey.elsewhere = []
+        if isRenewed { workspaceMenuRenewEscape() }
+        #expect(TestKey.taken == (isRenewed ? ["esc", "2"] : ["2"]))
+        TestKey.press("esc")
+        try await bench.settle()
+        #expect(activeMode == (isRenewed ? mainModeId : "service"))
+        workspaceMenuRenewEscape() // Nothing to renew: main has no Escape, and must not get one
+        #expect(!TestKey.taken.contains("esc") || !isRenewed)
+        await activateMode_nonCancellable(mainModeId)
+        try await bench.finish()
+    }
+
+    /// A button or a gesture with a command that no key of the config has.
+    @Test func aCommandWithoutAKey() async throws {
+        let bench = try await makeBench()
+        await load("mode.main.binding.alt-9 = 'workspace 9'")
+        #expect(bench["b"].focusWindow())
+        #expect(workspaceMenuRunCommand("focus left"))
+        try await bench.settle()
+        #expect(globalFocus.windowOrNil === bench["a"])
+        #expect(workspaceMenuRunCommand("move-node-to-workspace --focus-follows-window 2"))
+        try await bench.settle()
+        #expect(globalFocus.workspace.name == "2" && globalFocus.windowOrNil === bench["a"])
+        for wrong in ["focus nowhere", "exec-and-forget open -a Notes", "eval 'focus left'", "--help"] { #expect(!workspaceMenuRunCommand(wrong), "\(wrong)") }
+        // Pressed, and paused before it ran
+        #expect(workspaceMenuRunCommand("workspace 1"))
+        TrayMenuModel.shared.isEnabled = false
+        #expect(!workspaceMenuRunCommand("workspace 1"))
+        await bench.pass(100)
+        TrayMenuModel.shared.isEnabled = true
+        try await bench.settle()
+        #expect(globalFocus.workspace.name == "2")
+        try await bench.finish()
+    }
+
     @Test func aChangedOrRemovedKey() async throws {
         let bench = try await makeBench()
         await load(Self.keys)

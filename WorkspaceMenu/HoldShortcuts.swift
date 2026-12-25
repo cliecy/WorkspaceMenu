@@ -390,7 +390,8 @@ final class HoldShortcutsController {
     func delayPassed() {
         let flags = flags
         // Recording a shortcut needs the modifiers for itself.
-        let available = !model.hotkeys.isSuspended && model.shortcutSheet(held: flags).hasShortcuts
+        // Not over Settings while it waits for a gesture or a button with this modifier
+        let available = !model.hotkeys.isSuspended && !model.recordingGesture && !model.recordingMouse && model.shortcutSheet(held: flags).hasShortcuts
         perform(hint.delayPassed(flags: flags, interrupted: interrupted, available: available))
     }
 

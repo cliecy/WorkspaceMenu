@@ -124,6 +124,14 @@ struct GuidePage: View, SettingsPageInfo {
                         : (Page.shortcuts.title, { model.perform(.showWindow(.shortcuts)) })
                 )
                 DSDivider()
+                let trackpad = HealthModel.trackpadCheck(model.healthContext())
+                checklistRow(
+                    status: trackpad.status, title: trackpad.title, detail: trackpad.detail,
+                    button: trackpad.fix.flatMap(model.action).map { action in
+                        (trackpad.fix == .openShortcuts ? Page.shortcuts.title : trackpad.fixTitle ?? "", { model.perform(action) })
+                    }
+                )
+                DSDivider()
                 checklistRow(
                     status: hasConflicts ? .warn : .ok,
                     title: tr("Shortcuts", "快捷键"),
@@ -498,6 +506,7 @@ struct GuidePage: View, SettingsPageInfo {
             configBindings: model.config.config.bindings,
             mouseSideButtons: model.mouseSideButtons,
             mouseBindings: model.activeMouseBindings,
+            trackpad: model.activeTrackpad,
             unified: model.unified,
             notes: model.config.config.notes["main"] ?? [:],
             catalogue: model.catalogue
@@ -552,6 +561,7 @@ struct GuidePage: View, SettingsPageInfo {
         configBindings: [String: [String]],
         mouseSideButtons: MouseSideButtonsMode = .workspaces,
         mouseBindings: MouseButtonBindings = .workspaces,
+        trackpad: TrackpadBindings = .off,
         unified: Bool = false,
         notes: [String: String] = [:],
         catalogue: ShortcutCatalogue? = nil
@@ -597,10 +607,12 @@ struct GuidePage: View, SettingsPageInfo {
             items: adapted.map { CheatsheetItem(id: $0.id, label: $0.action, keys: $0.keys) }
         )
 
+        let catalogue = catalogue ?? ShortcutCatalogue(bindings: configBindings, unified: unified)
+        let gestures = trackpad.rows(catalogue).map { tr("\($0.keys): \($0.title)", "\($0.keys)：\($0.title)") }
         let mouseLabel: [String] = switch mouseSideButtons {
         case .workspaces: [tr("Back / Forward (hold ⌘ to pass through)", "后退 / 前进（按住 ⌘ 透传）")]
         case .forwardOnly: [tr("Forward button (hold ⌘ to pass through)", "前进键（按住 ⌘ 透传）")]
-        case .custom: mouseBindings.rows(catalogue ?? ShortcutCatalogue(bindings: configBindings, unified: unified))
+        case .custom: mouseBindings.rows(catalogue)
             .map { tr("\($0.keys): \($0.title)", "\($0.keys)：\($0.title)") }
         case .off: [tr("Off", "已关闭")]
         }
@@ -622,7 +634,7 @@ struct GuidePage: View, SettingsPageInfo {
                         : tr("Mouse side buttons (pointer's display)", "鼠标侧键（切换指针所在屏幕工作区）"),
                     keys: mouseLabel
                 ),
-            ]
+            ] + (gestures.isEmpty ? [] : [CheatsheetItem(id: "ws-trackpad", label: ShortcutSheet.Kind.trackpad.title, keys: gestures)])
         )
 
         let appSection = CheatsheetSection(

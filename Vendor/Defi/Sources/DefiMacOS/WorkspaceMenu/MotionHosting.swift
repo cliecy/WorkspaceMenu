@@ -32,6 +32,9 @@ import CoreGraphics
     /// Displays that show a fullscreen Space: they answer plain.
     func setFullscreenDisplays(_ displays: Set<CGDirectDisplayID>)
 
+    /// How far right of their places the pictures of a strip that scrolls are drawn right now. Nil without a cover.
+    func shift(on display: CGDirectDisplayID) async -> CGFloat?
+
     /// Why every display answers plain at the moment, one of `MotionReason`. Nil: motion can run.
     /// It is what the host last heard, so it is quick, and it never asks for a permission.
     var standstill: String? { get }

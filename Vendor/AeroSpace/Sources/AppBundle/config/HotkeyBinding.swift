@@ -24,6 +24,15 @@ extension HotKey: BindingKey {}
     hotkeys = [:]
 }
 
+/// WorkspaceMenu: see `workspaceMenuRenewEscape`.
+@MainActor func renewEscape() {
+    let escape = Key.escape.toString()
+    for (binding, key) in hotkeys where key.isEnabled && (binding == escape || binding.hasSuffix("-" + escape)) {
+        key.isEnabled = false
+        key.isEnabled = true
+    }
+}
+
 extension HotKey {
     var isEnabled: Bool {
         get { !isPaused }
@@ -65,13 +74,17 @@ extension HotKey {
 /// WorkspaceMenu: what a key does. A mouse button that stands for the key does the same (`workspaceMenuRunBinding`).
 @MainActor func runBinding(_ key: String, notation: String, mode: String, _ token: @autoclosure () -> RunSessionGuard) async throws {
     broadcastEvent(.bindingTriggered(mode: mode, binding: notation))
-    let commands = config.modes[mode]?.bindings[key]?.commands
+    guard let commands = config.modes[mode]?.bindings[key]?.commands else { return }
+    try await runShortcut(commands, token())
+}
+
+/// WorkspaceMenu: also for a button or a gesture that has a command and no key (`workspaceMenuRunCommand`).
+@MainActor func runShortcut(_ commands: Shell<any Command>, _ token: @autoclosure () -> RunSessionGuard) async throws {
     // One that starts a program is what the user has done for it to come, also if Option was down before
-    if commands?.startsOthers == true { FocusOwner.shared.pressed(isCommand: false) } else { FocusOwner.shared.usedShortcut() }
-    try await runCommandSession(.hotkeyBinding, token(), picksWorkspace: commands?.picksWorkspace,
-                                picksFocus: commands?.picksFocus == true, closes: commands?.closes == true) { () throws in
-        _ = await config.modes[mode]?.bindings[key]?.commands
-            .run(.defaultEnv, .emptyStdin)
+    if commands.startsOthers { FocusOwner.shared.pressed(isCommand: false) } else { FocusOwner.shared.usedShortcut() }
+    try await runCommandSession(.hotkeyBinding, token(), picksWorkspace: commands.picksWorkspace,
+                                picksFocus: commands.picksFocus, closes: commands.closes) { () throws in
+        _ = await commands.run(.defaultEnv, .emptyStdin)
     }
 }
 

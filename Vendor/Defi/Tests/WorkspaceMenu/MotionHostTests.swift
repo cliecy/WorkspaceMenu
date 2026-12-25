@@ -1,6 +1,7 @@
 import CoreGraphics
 import DefiModel
 import Dispatch
+import QuartzCore
 import Foundation
 import Synchronization
 import Testing
@@ -22,6 +23,7 @@ final class FakeStage: MotionStage {
         var lastRows: [MotionScene.Row] = []
         var cancelled: [String] = []
         var order: [CGWindowID] = []
+        var shift: CGFloat? = 0
         var obstacle: String?
         var obstacleReads = 0
         var running: [Bool] = []
@@ -67,6 +69,7 @@ final class FakeStage: MotionStage {
             $0.cancelled.append("\(display) \(reason)\(fading ? " fading" : "")")
         }
     }
+    @NavigationActor func shift(on display: CGDirectDisplayID) -> CGFloat? { state.value.shift }
     @NavigationActor var lastRows: [MotionScene.Row] { state.value.lastRows }
     @MainActor func obstacle() -> String? { state.change { $0.obstacleReads += 1 }; return state.value.obstacle }
     @MainActor func askPermission(_ answer: @escaping @MainActor @Sendable (Bool) -> Void) {
@@ -139,6 +142,21 @@ private func fakePlanner(_ area: CGRect) -> MotionPlanner { planner(area) }
         host.restack(scene(2, 3, 1))
         await settle()
         #expect(stage.state.value.begun.count == 1 && stage.state.value.order == [2, 3, 1])
+    }
+
+    @Test func howFarThePicturesAreFromTheirPlaces() async {
+        #expect(await host.shift(on: 1) == nil) // Without a cover
+        #expect(await begin(switching([leaving(1), arriving(2)])) == [1: .covered])
+        stage.state.change { $0.shift = -320 }
+        #expect(await host.shift(on: 1) == -320)
+        #expect(await host.shift(on: 2) == nil)
+        // Read from the layers: a picture has its last place at once, and an animation takes it there
+        let root = CALayer()
+        root.sublayers = [CALayer(), CALayer()]
+        root.sublayers![1].position.x = 500
+        #expect(DefiStage.shift(under: root) == 0)
+        root.isHidden = true
+        #expect(DefiStage.shift(under: root) == nil)
     }
 
     @Test func eachDisplayGetsItsOwnAnswer() async {

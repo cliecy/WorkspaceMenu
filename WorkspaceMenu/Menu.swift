@@ -405,7 +405,13 @@ final class MenuController: NSObject, NSApplicationDelegate {
             return self.model.catalogue.entry(.config(chord)) != nil
         }
         mouseButtons.onConfig = { [weak self] chord in self?.run(chord) }
-        mouseButtons.onPress = { KeySender.post($0) }
+        mouseButtons.onCommand = { [weak self] in self?.run($0) }
+        mouseButtons.onPress = { [weak self] shortcut in
+            self?.modes.engine?.pressesKeys(isCommand: shortcut.flags.contains(.command))
+            KeySender.post(shortcut)
+        }
+        mouseButtons.repeats = { [weak self] action in self?.model.catalogue.repeats(action) == true }
+        mouseButtons.onEscapeFree = { [weak self] in self?.modes.engine?.renewEscape() }
         mouseButtons.onHold = { [weak self] button in self?.holdShortcuts.mouse(button) }
         mouseButtons.confirmAccess = { [weak self] in await self?.confirmAccess() ?? false }
         mouseButtons.onAccessLost = { [weak self] in self?.accessChanged() }
@@ -416,8 +422,15 @@ final class MenuController: NSObject, NSApplicationDelegate {
             }
         }
         trackpad.run = { [weak self] action, point in self?.mouseButtons.run(action, at: point) }
+        trackpad.repeats = { [weak self] action in self?.model.catalogue.repeats(action) == true }
+        trackpad.onFingers = { [weak self] in self?.holdShortcuts.input() }
+        trackpad.onStateChange = { [weak self] in
+            guard let self else { return }
+            if model.trackpadActive != trackpad.isRunning { model.trackpadActive = trackpad.isRunning }
+            if model.trackpadRefused != trackpad.isRefused { model.trackpadRefused = trackpad.isRefused }
+        }
         trackpad.pan = { [weak self] phase, translation, velocity, point in
-            guard let self, self.model.integrated, let engine = self.modes.engine else { return false }
+            guard let self, self.model.integrated, let engine = self.modes.engine else { return .noRow }
             return engine.panRow(phase, translation: translation, velocity: velocity, at: point)
         }
         trackpad.onRecord = { [weak self] gesture in self?.model.gestureMade(gesture) }
@@ -519,6 +532,10 @@ final class MenuController: NSObject, NSApplicationDelegate {
             .sink { [weak self] in DispatchQueue.main.async { self?.syncMouseButtons() } }.store(in: &observers)
         model.$recordingMouse.removeDuplicates().dropFirst().sink { [weak self] _ in
             DispatchQueue.main.async { self?.syncMouseButtons() }
+        }.store(in: &observers)
+        // Escape can be the key that leaves a key mode. Then the engine has it, and it stops a held button all the same.
+        model.$keyMode.removeDuplicates().dropFirst().filter { $0 == "main" }.sink { [weak self] _ in
+            MainActor.assumeIsolated { self?.mouseButtons.interrupt() }
         }.store(in: &observers)
         model.$connection.dropFirst().sink { [weak self] _ in
             DispatchQueue.main.async { self?.syncMouseButtons() }
@@ -1200,6 +1217,8 @@ final class MenuController: NSObject, NSApplicationDelegate {
             go(String(key.dropFirst("workspace.go.".count)))
         } else if key.hasPrefix("workspace.move.") {
             moveWindow(to: String(key.dropFirst("workspace.move.".count)))
+        } else if let id = ModeAction.layout(key) {
+            runModeAction(.applyLayout(id), workspace: nil, hotkey: true)
         } else if let action = ModeAction.bindable.first(where: { $0.key == key }) {
             runModeAction(action, workspace: nil, hotkey: true)
         }
@@ -1251,6 +1270,15 @@ final class MenuController: NSObject, NSApplicationDelegate {
             modes.engine?.runBinding(chord)
         } else if let notation = model.catalogue.entry(.config(chord))?.notation {
             command(["trigger-binding", "--mode", chord.mode, "--", notation]) { [weak self] _ in self?.refresh() }
+        }
+    }
+
+    /// The same for a command without a key.
+    private func run(_ command: DirectCommand) {
+        if let engine = modes.engine {
+            engine.runCommand(command.command)
+        } else {
+            self.command(ConfigActionMap.tokens(command.command)) { [weak self] _ in self?.refresh() }
         }
     }
 

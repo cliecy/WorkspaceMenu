@@ -207,13 +207,15 @@ final class EscapeKey {
     fileprivate nonisolated static let signature: OSType = "WMms".utf16.reduce(0) { ($0 << 8) + OSType($1) }
     fileprivate static weak var current: EscapeKey?
 
-    /// `modifiers`: those held, with and without which it counts.
-    init(_ modifiers: MouseModifiers, _ pressed: @escaping @MainActor () -> Void) {
+    /// They may be held from the start or later. With ⌘ it is somebody else's.
+    static let modifiers = (0..<8).map(MouseModifiers.init(rawValue:))
+
+    init(_ pressed: @escaping @MainActor () -> Void) {
         self.pressed = pressed
         Self.current = self
         var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
         InstallEventHandler(GetEventDispatcherTarget(), escapePressed, 1, &spec, nil, &handler)
-        for (id, flags) in Set([MouseModifiers(), modifiers]).enumerated() {
+        for (id, flags) in Self.modifiers.enumerated() {
             var ref: EventHotKeyRef?
             let carbon = Shortcut(keyCode: UInt32(kVK_Escape), modifiers: flags.flags).carbonModifiers
             RegisterEventHotKey(UInt32(kVK_Escape), carbon, EventHotKeyID(signature: Self.signature, id: UInt32(id + 1)),
@@ -240,20 +242,38 @@ private func escapePressed(_: EventHandlerCallRef?, event: EventRef?, _: UnsafeM
     return noErr
 }
 
-/// A real key press for the app in front, or for macOS. Down and up go out together, so nothing can stay down.
+/// A real key press for the app in front, or for macOS, with its modifiers going down before and up after it: the app switcher waits
+/// for ⌘ to be let go, and remote desktops look only at the keys. All go out together, so nothing can stay down.
 enum KeySender {
-    static func events(_ shortcut: Shortcut) -> [CGEvent] {
+    /// Key code, flag, and the flag that says it is the left one.
+    private static let modifiers: [(key: Int, flag: CGEventFlags, left: UInt64)] = [
+        (kVK_Control, .maskControl, 0x1), (kVK_Option, .maskAlternate, 0x20), (kVK_Shift, .maskShift, 0x2), (kVK_Command, .maskCommand, 0x8),
+    ]
+
+    /// `held`: the modifiers that are really down. They stay down, so they are neither pressed nor let go.
+    static func events(_ shortcut: Shortcut, held: CGEventFlags) -> [CGEvent] {
         // Its own source: modifiers held on the mouse's side don't mix in.
         let source = CGEventSource(stateID: .privateState)
         source?.localEventsSuppressionInterval = 0
-        return [true, false].compactMap { down in
-            let event = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(shortcut.keyCode), keyDown: down)
-            event?.flags = flags(shortcut)
+        func event(_ key: Int, _ down: Bool, _ flags: CGEventFlags) -> CGEvent? {
+            let event = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(key), keyDown: down)
+            event?.flags = flags
             return event
         }
+        let needed = modifiers.filter { flags(shortcut).contains($0.flag) && !held.contains($0.flag) }
+        // Those held besides, as the modifier events of a keyboard would tell them
+        let others = held.intersection([.maskControl, .maskAlternate, .maskShift, .maskCommand])
+        func down(_ count: Int) -> CGEventFlags {
+            needed.prefix(count).reduce(others) { $0.union($1.flag).union(CGEventFlags(rawValue: $1.left)) }
+        }
+        return (needed.indices.map { event(needed[$0].key, true, down($0 + 1)) }
+            + [true, false].map { event(Int(shortcut.keyCode), $0, flags(shortcut)) }
+            + needed.indices.reversed().map { event(needed[$0].key, false, down($0)) }).compactMap { $0 }
     }
 
-    static func post(_ shortcut: Shortcut) { events(shortcut).forEach { $0.post(tap: .cghidEventTap) } }
+    static func post(_ shortcut: Shortcut) {
+        events(shortcut, held: CGEventSource.flagsState(.hidSystemState)).forEach { $0.post(tap: .cghidEventTap) }
+    }
 
     /// On a real keyboard arrows, F-keys and their neighbours come with fn, and macOS looks for it in its own shortcuts, ⌃↑ for one.
     static func flags(_ shortcut: Shortcut) -> CGEventFlags {
@@ -284,6 +304,7 @@ final class MouseButtonsController {
     /// Whether the config in use has these keys, and doing what they do.
     var canRun: @MainActor (ConfigChord) -> Bool = { _ in false }
     var onConfig: @MainActor (ConfigChord) -> Void = { _ in }
+    var onCommand: @MainActor (DirectCommand) -> Void = { _ in }
     /// Presses keys for the app in front.
     var onPress: @MainActor (Shortcut) -> Void = { _ in }
     /// A button set to show the shortcuts went down, or up (nil).
@@ -299,10 +320,14 @@ final class MouseButtonsController {
     var makeTap: @MainActor (MouseTapEvents, @escaping MouseTapHandler) -> (any MouseTap)? = { SessionMouseTap($0, $1) }
     var makePointer: @MainActor () -> any PointerHolding = { PointerHolder() }
     /// Calls back on Escape until what it returns is called.
-    var watchEscape: @MainActor (MouseModifiers, @escaping @MainActor () -> Void) -> @MainActor () -> Void = { modifiers, pressed in
-        let key = EscapeKey(modifiers, pressed)
+    var watchEscape: @MainActor (@escaping @MainActor () -> Void) -> @MainActor () -> Void = { pressed in
+        let key = EscapeKey(pressed)
         return { key.stop() }
     }
+    /// Escape is free again. A key mode that began meanwhile couldn't take it.
+    var onEscapeFree: @MainActor () -> Void = {}
+    /// Whether an action is done again while the hand goes on.
+    var repeats: @MainActor (MouseButtonAction) -> Bool = { _ in false }
     /// Whether the hardware says that this button is down. Software buttons may never be.
     var isDown: @MainActor (Int64) -> Bool = { number in
         CGMouseButton(rawValue: UInt32(number)).map { CGEventSource.buttonState(.hidSystemState, button: $0) } ?? false
@@ -331,6 +356,8 @@ final class MouseButtonsController {
         var missed = 0
     }
     private var held: [Int64: Held] = [:]
+    /// Buttons nobody waits for any more. Should a release come after all, it is held back too, because no app has seen the press.
+    private var released: Set<Int64> = []
     /// The button that shows the shortcuts.
     private var showing: MouseButton?
 
@@ -340,7 +367,7 @@ final class MouseButtonsController {
         let trigger: MouseTrigger
         /// The press, for the app if it was only a normal click.
         let press: CGEvent
-        var stroke = MouseStroke()
+        var stroke: MouseStroke
         var movement: PointerMovement
         let pointer: any PointerHolding
         let stopEscape: @MainActor () -> Void
@@ -428,12 +455,16 @@ final class MouseButtonsController {
     /// Ends what a held button is doing, without doing anything: a lock, sleep, a pause, Escape, another button. The release is
     /// still held back, because no app has seen the press.
     func interrupt() {
-        if let gesture {
-            self.gesture = nil
-            gesture.stopEscape()
-            gesture.pointer.release()
-        }
+        endGesture()
         hideShortcuts()
+    }
+
+    private func endGesture() {
+        guard let gesture else { return }
+        self.gesture = nil
+        gesture.stopEscape()
+        gesture.pointer.release()
+        later { $0.onEscapeFree() }
     }
 
     private func hideShortcuts() {
@@ -491,10 +522,18 @@ final class MouseButtonsController {
                 item.missed += 1
             }
             held[number] = item
-            // Twice, because the release may be on its way to the tap
-            guard item.wasSeenDown ? item.missed > 1 : now() - item.since > 10 else { continue }
+            if item.wasSeenDown {
+                // Twice, because the release may be on its way to the tap
+                guard item.missed > 1 else { continue }
+                if gesture?.button.number == number || showing?.number == number { interrupt() }
+            } else {
+                // Another program holds it, which nobody can check. Only the pointer mustn't be kept for ever.
+                guard now() - item.since > 10 else { continue }
+                if gesture?.button.number == number { endGesture() }
+                if showing?.number == number { continue }
+            }
             held[number] = nil
-            if gesture?.button.number == number || showing?.number == number { interrupt() }
+            released.insert(number)
         }
         listen()
     }
@@ -534,6 +573,9 @@ final class MouseButtonsController {
         case .config(let chord):
             guard canRun(chord) else { return nil }
             return { $0.onConfig(chord) }
+        case .command(let id):
+            guard let command = DirectCommand[id] else { return nil }
+            return { $0.onCommand(command) }
         case .press(let shortcut):
             return { $0.onPress(shortcut) }
         case .passThrough, .holdShortcuts, .followRow, .scrollRow:
@@ -558,6 +600,7 @@ final class MouseButtonsController {
         switch type {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
             interrupt()
+            released.formUnion(held.keys)
             held.removeAll()
             listen()
             isInDoubt = true
@@ -581,6 +624,7 @@ final class MouseButtonsController {
         let number = event.getIntegerValueField(.mouseEventButtonNumber)
         // An earlier release got lost. If this press goes to the app, its release must too.
         held[number] = nil
+        released.remove(number)
         if let current = gesture {
             let isSecond = current.button.number != number && isGestureAlive
             interrupt()
@@ -597,8 +641,8 @@ final class MouseButtonsController {
         if hasDirections(trigger), let press = event.copy() {
             let pointer = makePointer()
             pointer.hold(at: event.location)
-            gesture = Gesture(button: button, trigger: trigger, press: press, movement: PointerMovement(rest: event.location), pointer: pointer,
-                              stopEscape: watchEscape(trigger.modifiers) { [weak self] in self?.interrupt() })
+            gesture = Gesture(button: button, trigger: trigger, press: press, stroke: MouseStroke(at: now()), movement: PointerMovement(rest: event.location), pointer: pointer,
+                              stopEscape: watchEscape { [weak self] in self?.interrupt() })
             if click == .holdShortcuts { show(button) }
         } else if click == .holdShortcuts {
             show(button)
@@ -625,24 +669,26 @@ final class MouseButtonsController {
         guard var current = gesture else { return }
         let delta = CGVector(dx: Double(event.getIntegerValueField(.mouseEventDeltaX)), dy: Double(event.getIntegerValueField(.mouseEventDeltaY)))
         let move = current.movement.move(delta, at: event.location)
-        let direction = current.stroke.move(move.dx, move.dy)
+        let isFirst = current.stroke.direction == nil, direction = current.stroke.move(move.dx, move.dy, at: now())
         gesture = current
         current.pointer.putBack()
         guard let direction else { return }
         hideShortcuts()
-        if let run = resolve(bindings[MouseSlot(current.trigger, direction)], at: current.movement.rest) { later(run) }
+        let action = bindings[MouseSlot(current.trigger, direction)]
+        guard isFirst || repeats(action) else { return }
+        if let run = resolve(action, at: current.movement.rest) { later(run) }
     }
 
     /// Whether the release is held back.
     private func released(_ event: CGEvent) -> Bool {
         let number = event.getIntegerValueField(.mouseEventButtonNumber)
         defer { listen() }
-        let wasHeld = held.removeValue(forKey: number) != nil
+        let isLate = released.remove(number) != nil, wasHeld = held.removeValue(forKey: number) != nil || isLate
         if showing?.number == number, gesture == nil { hideShortcuts() }
         guard let current = gesture, current.button.number == number else { return wasHeld }
         interrupt()
         let click = bindings[MouseSlot(current.trigger)]
-        guard current.stroke.isClick, click != .holdShortcuts else { return true }
+        guard current.stroke.isClick(at: now()), click != .holdShortcuts else { return true }
         if let run = resolve(click, at: current.press.location) {
             later(run)
             return true

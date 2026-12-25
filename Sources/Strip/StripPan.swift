@@ -43,11 +43,14 @@ extension ColumnStrip {
     public var panWindow: UInt64? { pan.flatMap { $0.goal?.window ?? $0.homeWindow } }
 
     /// Takes the view into the hand, also while it is still on its way from the last time.
-    public mutating func beginPan() {
+    /// `at`: where the view is seen, if that isn't its offset.
+    public mutating func beginPan(at seen: Double? = nil) {
         if isEmpty { return pan = nil }
+        let offset = seen.flatMap { $0.isFinite ? $0 : nil } ?? offset
         let home = pan?.goal?.offset ?? pan?.home ?? offset, window = pan == nil ? focusedWindow : panWindow
         pan = StripPan(from: offset, home: home, homeWindow: window, offset: offset)
         pan!.from = pulled(offset)
+        workspace.scrollOffset = offset
         settle()
     }
 
