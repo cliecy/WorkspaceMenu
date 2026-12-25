@@ -119,6 +119,8 @@ struct FocusRequests {
         var isByLauncherKey = false
         /// Command was held, and a key had gone down with it: ⌘W, for example, and no ⌘Tab.
         var isByShortcut = false
+        /// Nothing says that the user has chosen it. Then ⌘H can have brought it: see `leftOnScreen`.
+        var isByItself = false
         /// The app that was in front, if its window had left the screen already when this one came. See `leftIsHidden`.
         var left: Int32?
 
@@ -589,9 +591,16 @@ struct FocusRequests {
             if newest?.target?.pid == left { newest?.state = .confirmed } // It was there, and nobody waits for it any more
         }
         let left = isLeftOffScreen && !isLeftHidden && !isClickOpen ? front?.pid : nil
+        let isByItself = switch choice {
+            case nil: true
+            case .app(let chosen): chosen != pid
+            case .key: isByShortcut
+            case .any: false
+        }
         front = Front(pid: pid, before: lastFront, number: nextNumber(), time: now)
         front?.left = left
         front?.isByShortcut = isByShortcut
+        front?.isByItself = isByItself
         blankSince = nil
         if let newest, newest.app == pid, !isChoiceOpen { return [] }
         if let newest, let target = newest.target, target.pid == pid, newest.state == .sent || newest.state == .missed {
@@ -615,6 +624,19 @@ struct FocusRequests {
         return echo(now, isDebt: true)
     }
 
+    /// The window that had the keyboard before the app of this report came by itself, if the report would take the focus from it to
+    /// another workspace. With ⌘H macOS can bring the next app a few milliseconds before the windows of the hidden one go.
+    func leftOnScreen(_ report: Report, read: Int, now: ContinuousClock.Instant) -> Target? {
+        guard case .window(let window, _, _, _) = report, let front, front.pid == window.pid, front.isByItself, front.left == nil, recentEnd(now) == nil,
+              let before = front.before, before.pid != window.pid, before != .desktop, isFollowed(report, read, now) else { return nil }
+        return before
+    }
+
+    var isByShortcut: Bool { front?.isByShortcut == true }
+
+    /// By now it has gone.
+    mutating func leftHasGone(_ pid: Int32) { if front?.before?.pid == pid { front?.left = pid } }
+
     /// The app whose window had left the screen before the one of this report came, as long as nobody knows why.
     func leftOffScreen(_ report: Report) -> Int32? {
         guard case .window(let window, _, _, _) = report, let front, front.pid == window.pid else { return nil }
@@ -629,6 +651,14 @@ struct FocusRequests {
         end = End(pid: pid, time: now, isAppGone: true)
         choice = nil
         if newest?.target?.pid == pid || newest?.app == front?.pid { newest?.state = .confirmed }
+    }
+
+    /// The same, when another window has been followed already. The focus has gone back from it.
+    mutating func leftWasHidden(_ pid: Int32, now: ContinuousClock.Instant) {
+        end = End(pid: pid, time: now, isAppGone: true)
+        choice = nil
+        unexplained = nil
+        decidedAt = nextNumber()
     }
 
     /// Its window went for another reason: another desktop of Mission Control, for example.

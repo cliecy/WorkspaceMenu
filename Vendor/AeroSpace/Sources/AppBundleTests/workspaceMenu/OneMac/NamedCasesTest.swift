@@ -986,6 +986,34 @@ import Testing
         }
     }
 
+    /// Seen on a real Mac: the other display showed the workspace of the app that macOS had brought instead of the hidden one, and
+    /// kept it when the hidden one was back. Whatever ends or hides the window with the keys, both displays keep their workspaces.
+    @Test(arguments: ["hide 0", "minimise -1", "shut -1", "quits 0"], [false, true]) func d7NoDisplayShowsTheWorkspaceOfTheNextApp(_ step: String, unhides: Bool) {
+        for (seed, told) in [0, 40, 100, 200, 250].enumerated() {
+            if told > 0, step != "hide 0" { break } // Only about apps that hide
+            for (seen, held) in [(0, nil), (0, 100), (15, nil), (15, 100), (30, nil), (30, 100), (60, nil), (60, 100)] as [(Int, Int?)] {
+                for hasNeighbour in [true, false] {
+                    // Workspace 1 is empty in the end, on the display of the notebook, and 2 was used last there
+                    var world = world([usual, usual, usual], [w(0, 3), w(hasNeighbour ? 1 : 0, hasNeighbour ? 3 : 4), w(2, 2)], displays: FakeMac.Display.desk)
+                    world.seed = UInt64(seed + 1)
+                    (world.habits.tellsHiddenAfter, world.habits.hidesWindowsAfter, world.habits.unhidesApps) = (told.ms, seen.ms, unhides)
+                    world.habits.holdsCommandFor = held?.ms
+                    on(world) { run in
+                        run.does("workspace 3; wait 600; workspace 2; wait 1500; workspace 1; wait 600; workspace 3; wait 600; click -1; wait 2000")
+                        #expect(run.shown == ["1", "3"])
+                        let before = run.positions[3]
+                        run.does("\(step); wait 3000")
+                        // Its workspace isn't shown for a moment either
+                        if held != nil, seen < 50 { #expect(run.positions[3] == before) }
+                        #expect(run.shown == ["1", "3"], "\(told) \(seen) \(String(describing: held)) \(hasNeighbour)")
+                        #expect(run.focused == "3")
+                        if unhides, step == "hide 0" { run.expect(3, 1) }
+                    }
+                }
+            }
+        }
+    }
+
     /// A click into its window, and Cmd-H soon after that. Seed 184, there with another tab in between.
     @Test(arguments: [100, 200, 500], [false, true]) func d3AnAppIsHiddenRightAfterAClick(_ pause: Int, isTabbed: Bool) {
         for (seed, cost) in [1, 40].enumerated() {

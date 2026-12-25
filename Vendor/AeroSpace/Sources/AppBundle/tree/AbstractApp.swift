@@ -11,11 +11,13 @@ protocol AbstractApp: AnyObject, Hashable, AeroAny {
     /// WorkspaceMenu: with Cmd-H, for example
     @MainActor var isHidden: Bool { get }
     @MainActor var hasQuit: Bool { get }
+    @MainActor func unhide()
 }
 
 extension AbstractApp {
     @MainActor var isHidden: Bool { false }
     @MainActor var hasQuit: Bool { false }
+    @MainActor func unhide() {}
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         if lhs.pid == rhs.pid {
