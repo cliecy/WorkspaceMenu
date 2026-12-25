@@ -735,6 +735,19 @@ import Testing
         }
     }
 
+    /// The same right after a switch, while the engine still asks for the places. Seed 60128.
+    @Test(arguments: [5, 45, 100, 200, 400], [1, 15, 70]) func aTileMovedALittleRightAfterASwitchGoesBack(_ pause: Int, _ cost: Int) {
+        on(world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 1), w(2, 2)])) { run in
+            run.does("wait 1500")
+            let places = run.frames
+            run.does("workspace 2; wait 1500; workspace 1; wait \(pause); drag -1 8 -3; wait 3000")
+            for (window, place) in places where window != 3 {
+                let frame = run.window(window).shown
+                #expect(frame.size == place.size && abs(frame.minX - place.minX) <= 1 && abs(frame.minY - place.minY) <= 1, "window \(window) at \(frame), not \(place)")
+            }
+        }
+    }
+
     /// `on-focus-changed = ['move-mouse window-lazy-center']`: the pointer goes to where the window will be. It is told before the windows get
     /// their places. Seeds 60021, 60051, 60052, 60134, 60136, 60194, 60249 and 60279.
     @Test(arguments: [
