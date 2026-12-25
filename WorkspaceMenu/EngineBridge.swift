@@ -56,6 +56,10 @@ final class EmbeddedWindowEngine: WindowEngine {
         workspaceMenuSetRootLayout(layout, workspace: workspace)
     }
 
+    func atRest() async { await workspaceMenuWindowsAtRest() }
+
+    var isMovingWindows: Bool { workspaceMenuIsMovingWindows }
+
     func handFloatedWindows() -> Set<UInt64> { workspaceMenuHandFloatedWindows() }
 
     func maximizedWindows() async -> [String: MaximizedWindow] {

@@ -44,6 +44,9 @@ import Common
                     case isMacosWindowOfHiddenApp:
                         window.layoutReason = .macos(prevParentKind: parent.kind)
                         window.bind(to: workspace.macOsNativeHiddenAppsWindowsContainer, adaptiveWeight: WEIGHT_DOESNT_MATTER, index: INDEX_BIND_LAST)
+                    // The app has made it so small. One in a stack of others can get that small from us, but then we asked for it
+                    case SwitchDriver.shared.hasShrunk(window):
+                        window.bind(to: macosPopupWindowsContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
                     default: break
                 }
             case .macos(let prevParentKind):

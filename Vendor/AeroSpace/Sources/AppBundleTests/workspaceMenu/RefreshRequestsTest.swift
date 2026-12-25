@@ -165,25 +165,49 @@ struct RefreshRequestsTest {
             world.command(10)
             world.wait(30)
         }
-        #expect(world.asks.isEmpty)
+        #expect(world.asks.count == 15 && world.passes.count == 1) // After two seconds
         world.settle()
-        #expect(world.asks.count == 15 && world.passes.count == 1)
+        #expect(world.asks.count == 30 && world.passes.count == 2)
+    }
+
+    /// A key held down, or a script that asks something every 70 ms. A new window doesn't wait until that ends.
+    @Test(arguments: [0, 120, 400]) func whatHasNewsHasALatestMomentHoweverManyCommandsCome(delay: Int) {
+        var world = PretendMac(apps: 15)
+        world.apps[3]?.delay = delay
+        world.passTime = 20
+        world.command(10)
+        world.wait(60)
+        world.open(in: 3)
+        let opened = world.now
+        for _ in 0 ..< 20 {
+            world.command(10)
+            world.wait(60)
+        }
+        let taken = world.passes.first { $0.isDone && $0.work.answers[3] != nil }
+        #expect(taken.map { $0.at - opened <= 150 + delay + 20 } == true, "\(world.log)")
+        #expect(world.asks.allSatisfy { $0.pid == 3 }) // Nobody else has news
+        world.settle()
+        #expect(world.isTreeRight && world.problems.isEmpty, "\(world.problems)")
     }
 
     @Test func nothingStartsDuringACommandUnlessItHangs() {
         var world = PretendMac(apps: 2)
         world.command(5000)
         world.request(.app(1))
-        world.wait(999)
+        world.wait(149)
         #expect(world.passes.isEmpty && world.asks.isEmpty)
         world.wait(1)
-        #expect(world.asks.map(\.pid) == [1, 2])
+        #expect(world.asks.map(\.pid) == [1])
+        world.wait(849)
+        #expect(world.asks.count == 1)
+        world.wait(1)
+        #expect(world.asks.map(\.pid) == [1, 1, 2])
         world.wait(1000)
         world.request(.app(1))
         world.wait(100)
-        #expect(world.asks.count == 3 && world.passes.count == 2)
+        #expect(world.asks.count == 4 && world.passes.count == 3)
         world.settle()
-        #expect(world.asks.count == 5) // It can have changed things until its end
+        #expect(world.asks.count == 6) // It can have changed things until its end
     }
 
     // MARK: Apps that can't be read
@@ -536,8 +560,7 @@ private struct PretendMac {
 
     mutating func command(_ time: Int, closing pid: pid_t? = nil, closesAfter: Int? = 0) {
         note("command")
-        cut()
-        requests.commandBegan(now: instant)
+        if requests.commandBegan(now: instant) { cut() }
         commands.append(now + time)
         lastCommand = (now, lastCommand?.ended ?? 0)
         if let pid, isAwake(pid), let id = apps[pid]?.windows.sorted().first(where: { tree[$0] == pid && !out.contains($0) }) {
@@ -584,8 +607,7 @@ private struct PretendMac {
             } else if let index = commands.firstIndex(where: { $0 <= now }) {
                 commands.remove(at: index)
                 note("command ends")
-                cut()
-                requests.commandEnded(now: instant)
+                if requests.commandEnded(now: instant) { cut() }
                 lastCommand = (lastCommand?.began ?? now, now)
             } else if let index = questions.firstIndex(where: { $0.ends <= now }) {
                 let question = questions.remove(at: index)
@@ -615,7 +637,7 @@ private struct PretendMac {
                 looks.append(now)
                 continue
             }
-            if isStrict, let lastCommand {
+            if isStrict, !requests.isOverdue, let lastCommand {
                 let isHeld = commands.isEmpty ? now < lastCommand.ended + 100 : now < lastCommand.began + 1000
                 if isHeld { problems.append("\(now): \(action) during a command") }
             }

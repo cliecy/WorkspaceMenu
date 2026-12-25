@@ -3,7 +3,7 @@ import AppKit
 import Common
 import Testing
 
-/// The bench itself, on today's layout pass. The orders here are today's, not what they should be.
+/// The bench itself, and the order of a switch on it.
 @MainActor
 @Suite(.serializedGlobally)
 struct PassBenchTest {
@@ -20,13 +20,34 @@ struct PassBenchTest {
         // Neither the focus nor the old window moves before the new one is out
         #expect(!old.isInCorner && !bench.log.has(.askFocus("new")) && bench.mac.front === old)
         try await bench.settle()
-        #expect(bench.log.inOrder(.ask("new"), .moved("new"), .askFocus("new"), .read("old"), .hide("old"), .ended("workspace 2")))
+        #expect(bench.log.inOrder(.ask("new"), .moved("new"), .askFocus("new"), .hide("old")))
+        #expect(!bench.log.has(.read("old")), "Nobody is asked where it is")
         #expect(!new.isInCorner && old.isInCorner && bench.mac.front === new)
         try await bench.finish()
     }
 
-    /// The engine's limits (`CornerArrivals`) run on the bench's clock.
-    @Test func aStuckAppHoldsTheFocusFor100MillisecondsAndTheOldWindowFor300() async throws {
+    /// `aerospace workspace 2 && <type>`: the answer comes when the keys go to the new window.
+    @Test(arguments: [60, 1000]) func theSocketAnswersWhenTheFocusIsSent(answersAfter: Int) async throws {
+        let bench = try await PassBench()
+        bench.window("old", on: "1")
+        let new = bench.window("new", on: "2")
+        try await bench.show("2"); try await bench.show("1")
+        new.benchApp.answers = .after(answersAfter)
+        let start = bench.clock.now
+        bench.command("workspace 2")
+        await bench.pass(1)
+        var answeredAt: Int?
+        let answer = Task { @MainActor in await SwitchDriver.shared.focusSent(); answeredAt = bench.clock.now }
+        await bench.pass(200)
+        await answer.value
+        #expect(answeredAt.map { $0 - start } == min(answersAfter, 100))
+        await SwitchDriver.shared.focusSent() // Nothing is owed: at once
+        try await bench.settle()
+        try await bench.finish()
+    }
+
+    /// The limits of `SwitchOwner` run on the bench's clock.
+    @Test func aStuckAppHoldsTheFocusFor100MillisecondsAndTheOldWindowFor500() async throws {
         let bench = try await PassBench()
         let old = bench.window("old", on: "1")
         let new = bench.window("new", on: "2")
@@ -35,13 +56,13 @@ struct PassBenchTest {
         new.benchApp.answers = .held
         let session = bench.command("workspace 2")
         await bench.pass(99)
-        #expect(!bench.log.has(.askFocus("new")))
+        #expect(session.isDone && !bench.log.has(.askFocus("new")), "The command waits for nobody")
         await bench.pass(1)
         #expect(bench.log.has(.askFocus("new")) && !old.isInCorner)
-        await bench.pass(199)
-        #expect(!old.isInCorner && !session.isDone)
+        await bench.pass(399)
+        #expect(!old.isInCorner)
         await bench.pass(2)
-        #expect(old.isInCorner && session.isDone)
+        #expect(old.isInCorner)
 
         // It answers in the end, and then its window comes out
         new.benchApp.answers = .after(0)
@@ -61,11 +82,10 @@ struct PassBenchTest {
 
         new.benchApp.answers = .held
         bench.command("workspace 2")
-        await bench.pass(200)
+        await bench.pass(300)
         #expect(!old.isInCorner)
-        bench.click(new)
-        bench.session("another pass") {}
-        await bench.pass(101)
+        bench.refresh()
+        await bench.pass(201)
         #expect(old.isInCorner)
         new.benchApp.answers = .after(0)
         try await bench.settle()
@@ -78,17 +98,12 @@ struct PassBenchTest {
         let a = bench.window("a", on: "1", at: Rect(topLeftX: 100, topLeftY: 100, width: 640, height: 480))
         a.benchApp.callTakes = 10
         bench.command("workspace 1")
-        try await bench.until("the size is taken") { bench.log.has(.sized("a")) }
-        #expect(bench.server.row(a).frame == CGRect(x: 100, y: 100, width: 1920, height: 1054))
+        // The position comes first: a window that comes back is in sight at once
+        try await bench.until("the position is taken") { bench.log.has(.moved("a")) }
+        #expect(bench.server.row(a).frame == CGRect(x: 0, y: 25, width: 640, height: 480))
         try await bench.settle()
-        #expect(bench.log.inOrder(.sized("a"), .moved("a")))
+        #expect(bench.log.inOrder(.moved("a"), .sized("a")))
         #expect(bench.server.row(a).frame == CGRect(x: 0, y: 25, width: 1920, height: 1054))
-        // An app with the flag on gets the position first
-        a.movesItself(to: Point(x: 300, y: 300)); a.smallest = CGSize(width: 2000, height: 100)
-        a.benchApp.animates = true
-        bench.log.clear()
-        try await bench.onePass()
-        #expect(bench.log.inOrder(.moved("a"), .sized("a")) && a.benchApp.animates)
         try await bench.finish()
     }
 
@@ -140,14 +155,15 @@ struct PassBenchTest {
         a.benchApp.answers = .after(70)
         b.benchApp.failures = 1
         c.smallest = CGSize(width: 900, height: 200)
-        let before = b.frame
+        let start = bench.clock.now
         try await bench.onePass()
-        #expect(bench.log.events.first { $0.mark == .moved("a") }?.at == 70)
-        #expect(bench.log.has(.failed("b")) && b.frame.topLeftCorner == before.topLeftCorner)
+        try await bench.settle()
+        #expect(bench.log.events.first { $0.mark == .moved("a") }.map { $0.at - start >= 70 } == true)
+        #expect(bench.log.inOrder(.failed("b"), .moved("b")), "It is asked again")
         #expect(bench.log.has(.refused("c")) && c.frame.width == 900)
         c.refusesPositions = true
         let place = c.frame
-        c.setAxFrame(Point(x: 5, y: 5), nil)
+        c.benchApp.writer.ask(c.number, WantedFrame(topLeft: Point(x: 5, y: 5)))
         try await bench.settle()
         #expect(c.frame.topLeftCorner == place.topLeftCorner)
         try await bench.finish()
@@ -157,13 +173,13 @@ struct PassBenchTest {
         let bench = try await PassBench()
         let a = bench.window("a", on: "1")
         a.benchApp.answers = .held
-        a.setAxFrame(Point(x: 10, y: 40), nil)
-        a.setAxFrame(Point(x: 20, y: 40), nil)
-        #expect(a.benchApp.openRequests == 2)
-        a.benchApp.answerOne()
-        #expect(bench.log.has(.dropped("a")) && !bench.log.has(.moved("a")))
-        a.benchApp.answerOne()
-        #expect(a.frame.minX == 20 && bench.waiting.isEmpty)
+        a.benchApp.writer.ask(a.number, WantedFrame(topLeft: Point(x: 10, y: 40)))
+        a.benchApp.writer.ask(a.number, WantedFrame(topLeft: Point(x: 20, y: 40)))
+        #expect(a.benchApp.openRequests > 0 && !bench.log.has(.moved("a")))
+        while a.benchApp.openRequests > 0 { a.benchApp.answerOne() }
+        #expect(a.frame.minX == 20 && bench.log.count(.moved("a")) == 1)
+        a.benchApp.answers = .after(0)
+        try await bench.settle()
         try await bench.finish()
     }
 
@@ -171,10 +187,10 @@ struct PassBenchTest {
         let bench = try await PassBench()
         let a = bench.window("a", on: "1", at: Rect(topLeftX: 0, topLeftY: 100, width: 400, height: 300))
         bench.server.lag = 30
-        // Today's writer switches the flag off. Another program switches it on again right before the position.
+        // The writer switches the flag off. Another program switches it on again right before the position.
         a.benchApp.animates = true
         a.benchApp.beforeCall = { [app = a.benchApp] call, _ in if call == "position" { app.animates = true } }
-        a.setAxFrame(Point(x: 230, y: 100), nil)
+        a.benchApp.writer.ask(a.number, WantedFrame(topLeft: Point(x: 230, y: 100)))
         await bench.pass(115)
         #expect(a.frame.minX == 115 && bench.server.row(a).frame.minX == 85)
         let answer = try await a.getAxRect(.nonCancellableOnBench(bench))

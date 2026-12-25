@@ -16,6 +16,9 @@ import Foundation
 /// Events never cut anything, so however many come, a full scan ends. Nothing is dropped when something is cut: what was
 /// asked and what a pass had taken go back to what is still to do.
 ///
+/// Commands can also come one after another for ever: a key held down, or a script. So what they put off has a latest
+/// moment. From then on no command holds it up or cuts it until a pass has ended.
+///
 /// This only decides. What has to be done comes back as actions, which `RefreshOwner` carries out, and the time comes in. It
 /// knows nothing about the tree.
 struct RefreshRequests {
@@ -88,10 +91,16 @@ struct RefreshRequests {
     static let afterCommand: Duration = .milliseconds(100)
     /// A command that takes longer than this no longer holds anything up.
     static let longestCommand: Duration = .seconds(1)
+    /// The latest moment for an app with news, however many commands come.
+    static let latestNews: Duration = .milliseconds(150)
+    /// And for the scan that every command asks for.
+    static let latestScan: Duration = .seconds(2)
     /// An app that can't be read is asked again after 100 ms, then after twice as long each time: for about half a minute.
     static let tries = 8
 
     private var everything = false
+    /// Not only because of a command.
+    private var hasNewsFromAll = false
     /// To ask, and whether the app has news.
     private var apps: [pid_t: Bool] = [:]
     private var windows: [OpaqueWindowId: pid_t] = [:]
@@ -108,8 +117,11 @@ struct RefreshRequests {
     /// How often an app could not be read in a row.
     private var failures: [pid_t: Int] = [:]
     private var commands = 0
-    /// Nothing but a look starts before.
+    /// Nothing but a look starts before, unless it is overdue.
     private var heldUntil: Instant?
+    private var newsBy: Instant?
+    private var scanBy: Instant?
+    private(set) var isOverdue = false
 
     // MARK: Requests
 
@@ -122,6 +134,7 @@ struct RefreshRequests {
     }
 
     private mutating func add(_ subject: Subject, _ now: Instant) {
+        if hasNews(subject) { newsBy = newsBy ?? now + Self.latestNews }
         switch subject {
             case .app(let pid): add(pid, hasNews: true) // Its answer wants the pass
             case .again(let pid): add(pid, hasNews: false)
@@ -130,7 +143,7 @@ struct RefreshRequests {
                 failures = [:] // For a moment after unlocking, no app can be read
                 add(.everything, now)
                 wantsLook = true // The windows can go to the displays without what the apps say
-            case .everything: everything = true; wantPass(now)
+            case .everything: (everything, hasNewsFromAll) = (true, true); wantPass(now)
             case .layout: wantPass(now)
             case .look: wantsLook = true
         }
@@ -138,30 +151,43 @@ struct RefreshRequests {
 
     private mutating func add(_ pid: pid_t, hasNews: Bool) { apps[pid] = apps[pid] == true || hasNews }
 
+    private func hasNews(_ subject: Subject) -> Bool {
+        switch subject {
+            case .app, .window, .displays, .everything: true
+            case .again, .layout, .look: false
+        }
+    }
+
     private mutating func wantPass(_ now: Instant) { passBy = min(passBy ?? now + Self.patience, now + Self.patience) }
 
     // MARK: Commands
 
-    // Whoever carries out the actions stops the pass and all questions both times, and a look when a command begins.
+    // Whoever carries out the actions stops the pass and all questions both times if this says so, and a look when a command
+    // begins.
 
-    mutating func commandBegan(now: Instant) {
+    mutating func commandBegan(now: Instant) -> Bool {
         commands += 1
         heldUntil = now + Self.longestCommand
-        askAllAgain(now)
+        return askAllAgain(now)
     }
 
-    mutating func commandEnded(now: Instant) {
+    mutating func commandEnded(now: Instant) -> Bool {
         commands -= 1
         if commands == 0 { heldUntil = now + Self.afterCommand }
-        askAllAgain(now)
+        return askAllAgain(now)
     }
 
-    private mutating func askAllAgain(_ now: Instant) {
+    private mutating func askAllAgain(_ now: Instant) -> Bool {
+        scanBy = scanBy ?? now + Self.latestScan
+        everything = true
+        wantPass(now)
+        if isOverdue { return false }
         for (pid, question) in questions { add(pid, hasNews: question.hasNews) }
         for (pid, answer) in answers { add(pid, hasNews: answer.hasNews) }
         questions = [:]
         answers = [:]
-        add(.everything, now)
+        if apps.values.contains(true) { newsBy = newsBy ?? now + Self.latestNews }
+        return true
     }
 
     // MARK: What starts now
@@ -175,14 +201,22 @@ struct RefreshRequests {
         // First, so that it asks an app for the focus before that app reads its windows. The same goes for the pass below
         let looks = wantsLook ? [Action.look] : []
         wantsLook = false
-        if let heldUntil {
-            if now < heldUntil { return looks }
-            self.heldUntil = nil
-            if passBy != nil { passBy = now + Self.patience }
+        let isHeld = heldUntil.map { now < $0 } ?? false
+        let isScanDue = scanBy.map { $0 <= now } ?? false
+        if isHeld, !isOverdue {
+            guard isScanDue || newsBy.map({ $0 <= now }) ?? false else { return looks }
+            isOverdue = true
+            passBy = now + Self.patience
+        }
+        if heldUntil != nil, !isHeld {
+            heldUntil = nil
+            if passBy != nil, !isOverdue { passBy = now + Self.patience }
         }
         if let movesBy, movesBy <= now { self.movesBy = nil; wantPass(now) }
-        if everything {
+        if everything, !isHeld || isScanDue || hasNewsFromAll {
             everything = false
+            hasNewsFromAll = false
+            scanBy = nil
             for pid in allApps() { add(pid, hasNews: false) }
         }
         let asks = ask(now)
@@ -208,7 +242,9 @@ struct RefreshRequests {
     /// When `next` has something to do again, if nothing happens before.
     var due: Instant? {
         var times = Array(later.values)
-        if let heldUntil { return (times + [heldUntil]).min() }
+        if let heldUntil, !isOverdue { return (times + [heldUntil, newsBy, scanBy].compactMap { $0 }).min() }
+        if let heldUntil { times.append(heldUntil) }
+        if isOverdue, let scanBy { times.append(scanBy) }
         if let movesBy { times.append(movesBy) }
         if let passBy, !isPassRunning { times.append(min(passBy, (questions.values.map(\.asked).max() ?? passBy) + Self.patience)) }
         return times.min()
@@ -228,6 +264,11 @@ struct RefreshRequests {
     /// Nil if a command cut it short.
     mutating func passEnded(_ work: Work, _ unsettled: Unsettled?, now: Instant) {
         isPassRunning = false
+        if unsettled != nil, isOverdue || heldUntil == nil {
+            isOverdue = isOverdue && questions.values.contains(where: \.hasNews) // It is slow. A command must not cut it now
+            let isMore = apps.values.contains(true) || answers.values.contains(where: \.hasNews) || hasNewsFromAll || !windows.isEmpty
+            newsBy = isMore ? now + Self.latestNews : nil
+        }
         guard let unsettled else {
             for (pid, answer) in work.answers { add(pid, hasNews: answer.hasNews) }
             windows.merge(work.windows) { new, _ in new }

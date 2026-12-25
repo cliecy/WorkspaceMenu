@@ -366,18 +366,19 @@ struct FramePlanTest {
         bench.window("tiled", on: "1")
         bench.window("away", on: "3")
         FramePlan.prepareDisplays()
-        let known = Self.known(bench), before = TreePicture()
+        let known = Self.known(bench), plan = FramePlan.make(known, held: nil)
+        #expect(plan.store())
+        let before = TreePicture()
         unsafe testMonitorInfos = []
         FramePlan.prepareDisplays()
-        for paused in [false, true] {
-            let plan = FramePlan.make(known, paused: paused)
-            #expect(plan.displays.isEmpty && plan.hidden.isEmpty && Set(reasons(plan).values) == [.displayGone])
-            #expect(plan.store())
-        }
+        // `globalUnsortedMonitorInfos` keeps the last ones
+        let without = FramePlan.make(known, held: nil)
+        #expect(text(without) == text(plan) && without.store())
+        #expect(TreePicture().differences(from: before) == [])
         unsafe testMonitorInfos = bench.displays
         FramePlan.prepareDisplays()
         #expect(TreePicture().differences(from: before) == [])
-        #expect(FramePlan.make(known).displays[0].stays.map(\.window) == [free])
+        #expect(FramePlan.make(known, held: nil).displays[0].stays.map(\.window) == [free])
         try await bench.finish()
     }
 

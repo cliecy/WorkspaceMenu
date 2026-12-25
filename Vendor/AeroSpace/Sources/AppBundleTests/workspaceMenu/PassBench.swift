@@ -270,7 +270,7 @@ final class BenchApp: AbstractApp, @unchecked Sendable {
 
     /// The window with the keyboard while this app is in front.
     @MainActor fileprivate(set) var focusedWindow: BenchWindow?
-    @MainActor fileprivate private(set) lazy var writer = AppWriter(app: BenchAx(app: self), thread: BenchThread(app: self), isAssisted: { false }) { [pid, bench] news in
+    @MainActor private(set) lazy var writer = AppWriter(app: BenchAx(app: self), thread: BenchThread(app: self), isAssisted: { false }) { [pid, bench] news in
         MainActor.assumeIsolated {
             let hasQuit = bench.hasQuit
             if hasQuit { return }
@@ -486,6 +486,14 @@ final class BenchWindow: Window, CustomStringConvertible, @unchecked Sendable {
     @MainActor func movesItself(to topLeft: Point) {
         bench.log.add(.movedItself(label), benchText(topLeft))
         _ = place.move(to: Rect(topLeftX: topLeft.x, topLeftY: topLeft.y, width: place.end.width, height: place.end.height), at: bench.clock.now, slide: 0)
+        bench.reportMove(self)
+    }
+
+    /// Its app makes it this big and keeps it so.
+    @MainActor func resizesItself(to size: CGSize) {
+        bench.log.add(.movedItself(label), benchText(nil, size))
+        _ = place.move(to: Rect(topLeftX: place.end.minX, topLeftY: place.end.minY, width: size.width, height: size.height), at: bench.clock.now, slide: 0)
+        refusesSizes = true
         bench.reportMove(self)
     }
 

@@ -166,6 +166,21 @@ struct RefreshOwnerTest {
         }
     }
 
+    /// A script that sends a command every 70 ms, for ever. The new window is there all the same.
+    @Test func aStreamOfCommandsDoesNotKeepNewWindowsOut() async throws {
+        let bench = try await makeBench([("a", "1"), ("b", "1")])
+        bench.session("a command") {}
+        await bench.pass(70)
+        let new = bench.open("new", app: "b"), opened = bench.clock.now
+        while !new.isBound, bench.clock.now < opened + 2000 {
+            bench.session("a command") {}
+            await bench.pass(70)
+        }
+        #expect(new.isBound && bench.clock.now - opened <= 350, "\(bench.log.text)")
+        try await bench.settle()
+        try await bench.finish()
+    }
+
     @Test func aCommandThatFailsLosesNothing() async throws {
         let bench = try await makeBench([("a", "1")])
         let new = bench.open("new", inFront: false)
@@ -182,10 +197,9 @@ struct RefreshOwnerTest {
         bench.windows[0].movesItself(to: Point(x: 300, y: 300))
         bench.windows[0].refusesPositions = false
         bench.session("nothing") {}
-        await bench.pass(0)
-        #expect(bench.windows[0].frame.minX == 0)
         bench.log.clear()
         try await bench.settle()
+        #expect(bench.windows[0].frame.minX == 0)
         #expect(reads(bench).sorted() == ["a", "b"])
         try await bench.finish()
     }
@@ -199,6 +213,21 @@ struct RefreshOwnerTest {
         try await bench.settle()
         #expect(reads(bench).sorted() == ["a", "b"])
         try await bench.finish()
+    }
+
+    /// Typeless keeps such a window. It gets neither a tile nor the keyboard.
+    @Test func aWindowThatItsAppMakesTinyIsNoWindowToWorkWith() async throws {
+        let bench = try await makeBench([("a", "1"), ("tiny", "1"), ("elsewhere", "2")])
+        bench.windows[1].resizesItself(to: CGSize(width: 1, height: 1))
+        try await bench.settle()
+        bench.refresh()
+        try await bench.settle()
+        #expect(bench.windows[1].parent is MacosPopupWindowsContainer)
+        #expect(bench.windows[0].frame.width == bench.windows[0].nodeMonitorInfo?.visibleRect.width)
+        #expect(Workspace.get(byName: "1").allLeafWindowsRecursive.map(\.windowId) == [bench.windows[0].windowId])
+        try await bench.show("2")
+        try await bench.show("1")
+        #expect(focus.windowOrNil == bench.windows[0])
     }
 
     // MARK: Pausing, starting and quitting
