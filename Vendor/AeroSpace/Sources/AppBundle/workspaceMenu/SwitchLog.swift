@@ -1,4 +1,5 @@
 import AppKit
+import Carbon
 
 /// WorkspaceMenu: what happened in the last switches, for test builds. Off unless
 /// `defaults write local.cliecy.WorkspaceMenu switchLog -bool YES` was set when the app started. App names, times and frames.
@@ -24,6 +25,22 @@ final class SwitchLog {
     private var asked: [Int: (window: UInt32, at: Int)] = [:]
     private var commandAt = 0
 
+    /// What came before a wish: how much of the time until then belongs to macOS, the command and the app in front. Seconds since the Mac started.
+    enum Step: String, CaseIterable { case key, heard, command, front }
+    private var steps: [Step: Double] = [:]
+
+    func reached(_ step: Step) {
+        let now = ProcessInfo.processInfo.systemUptime
+        if step == .heard { steps = [.key: GetCurrentEvent().map(GetEventTime) ?? now] }
+        steps[step] = now
+    }
+
+    private func takeSteps() -> String {
+        defer { steps = [:] }
+        let now = ProcessInfo.processInfo.systemUptime
+        return Step.allCases.compactMap { step in steps[step].map { "\(step) \(Int((now - $0) * 1000))" } }.joined(separator: ", ")
+    }
+
     func note(_ event: SwitchOwner.Event, _ actions: [SwitchOwner.Action], _ state: SwitchOwner.State, _ time: Int, _ name: (UInt32) -> String?) {
         func called(_ id: UInt32) -> String { "\(name(id) ?? "?")#\(id)" }
         if case .wish(let wish) = event, wish.focus != nil {
@@ -37,7 +54,7 @@ final class SwitchLog {
         switch event {
             case .wish(let wish):
                 let scenes = wish.scenes.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value.workspace)[\($0.value.windows.map { called($0.window) }.joined(separator: " "))]" }
-                text = "wish \(wish.number) \(scenes.joined(separator: " ")) focus \(wish.focus.map { "\($0)" } ?? "-")"
+                text = "wish \(wish.number) \(scenes.joined(separator: " ")) focus \(wish.focus.map { "\($0) (ms before: \(takeSteps()))" } ?? "-")"
             case .looked(let frames):
                 text = "looked " + (frames.map { frames in
                     frames.sorted { $0.key < $1.key }.map { "\(called($0.key)) \($0.value.map(Self.text) ?? "-")" }.joined(separator: ", ")

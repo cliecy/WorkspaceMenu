@@ -622,6 +622,7 @@ final class FocusOwner {
     /// `NSRunningApplication.comeToFront` has asked for it, after the raise if there is one. Until the app is there, the keys go to
     /// a window that can be hidden, so nobody waits for the second try of the request.
     func activated(_ pid: Int32) {
+        SwitchMotion.focusWent()
         if pid == FocusRequests.Target.desktop.pid { return } // See `OwnFront`
         activation += 1
         let number = activation
@@ -740,6 +741,7 @@ final class FocusTurn {
         number = Self.cause ?? read
         let time = EngineTime.current.now()
         self.time = time
+        SwitchLog.shared?.reached(.command)
         focus = currentFocus
         let seen = picksWorkspace == nil ? NativeTabs.shared.shownNow : nil
         self.seen = seen
@@ -842,6 +844,7 @@ final class FocusTurn {
         } else {
             try await heard(try await focusedWindow())
         }
+        SwitchLog.shared?.reached(.front)
         while let last = previous {
             await last.begun.wait(until: picksWorkspace == .named ? deadline : picksWorkspace == .fromHere ? time + FocusOwner.bodyLimit : nil)
             // The others go on from where the one before has left the focus and the windows
