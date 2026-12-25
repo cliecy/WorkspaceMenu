@@ -246,6 +246,8 @@ private func testLossMessage() {
             }
         }
         checkGuide(L.permissionLost(.notAllowed).contains(tr("before you quit", "再退出")), "What quitting would do")
+        checkGuide(L.permissionLost(.replaced).contains(tr("Restart it", "重新启动")), "What helps after an update")
+        checkGuide(L.accessMessage(.chosenApps, offersRestart: false).contains(tr("all of them", "所有 App")), "Chosen apps are not enough")
         checkGuide(Hud.wrapped(L.permissionGranted) == nil && Hud.duration(L.permissionGranted) == Hud.visible, "Other messages stay as they were")
     }
 }

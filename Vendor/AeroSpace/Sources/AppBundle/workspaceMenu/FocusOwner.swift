@@ -107,7 +107,9 @@ final class FocusOwner {
     }
 
     /// These apps refused us and answer again, or nil if it may be any.
-    func tryAgain(_ apps: Set<Int32>?) { perform(requests.tryAgain(apps, now: now)) }
+    func tryAgain(_ apps: Set<Int32>?) {
+        if let actions = requests.tryAgain(apps, now: now) { perform(actions) } else { refresh() }
+    }
 
     /// At the end of a refresh, which may have changed the tree: a window closed or opened, or a click didn't take. The
     /// newest request is always for the window that the model has.

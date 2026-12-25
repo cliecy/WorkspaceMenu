@@ -444,11 +444,27 @@ struct FocusRequests {
     }
 
     /// These apps refused us and answer again, or nil if it may be any. Nobody else would ask for a window that hasn't come, and
-    /// another one of its app may have the keyboard meanwhile, out of sight.
-    mutating func tryAgain(_ apps: Set<Int32>?, now: ContinuousClock.Instant) -> [Action] {
-        guard let newest, newest.state == .missed, !isUnasked, let target = newest.target, apps?.contains(target.pid) != false else { return [] }
+    /// another one may have the keyboard meanwhile, out of sight. What was sent lately may have been refused as well.
+    ///
+    /// Nil if macOS has to be asked first where the focus is, as with `due`.
+    mutating func tryAgain(_ apps: Set<Int32>?, now: ContinuousClock.Instant) -> [Action]? {
+        guard let newest, newest.state == .missed || newest.state == .sent, !newest.isClick, !isUnasked,
+              let target = newest.target, apps?.contains(target.pid) != false else { return [] }
+        // Another app has come since, such as System Settings from our panel, where nobody hears the click. The next read follows it
+        if let front, front.pid != target.pid, front.number > newest.number, !front.isEcho {
+            self.newest?.state = .missed // It is no longer under way, and a command has to ask anew
+            return []
+        }
+        if !isRecent(now) { onTheWay = [] } // As `asked`
         self.newest?.isRepeated = false
         askedAt = now
+        if isChoiceOpen { // Perhaps in a window that nobody knows yet. If the keyboard is where it was, the read asks for ours
+            blankSince = nil // The app in front may only have refused to say what it has
+            if front?.window == nil { front?.isEcho = false }
+            self.newest?.state = .sent
+            self.newest?.isDue = true
+            return nil
+        }
         return sendNewest(now)
     }
 

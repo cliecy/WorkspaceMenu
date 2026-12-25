@@ -277,6 +277,10 @@ private func testStoppedMouseTap(_ middle: CGEvent) async {
         precondition(!taps[0].isEnabled && taps.count == 1 && questions.count == 1)
         await answer(true)
         precondition(taps[0].isEnabled && taps.count == 1 && mouse.isRunning && lost == 0 && questions.isEmpty)
+        // With that the matter is closed. This runs with every change of the engine.
+        sync()
+        await settle()
+        precondition(taps[0].isEnabled && questions.isEmpty, "Asked although an app has answered")
     }
     // The message about it can come after something else has changed.
     taps[0].isEnabled = false

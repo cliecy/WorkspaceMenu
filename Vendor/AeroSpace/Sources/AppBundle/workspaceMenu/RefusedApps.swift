@@ -9,8 +9,8 @@ import Synchronization
 /// chosen apps leaves out. `AXIsProcessTrusted()` can say yes all the while.
 ///
 /// A refusal says nothing about the app's windows. `AxResult` counts it as no answer, so they stay where they are in the
-/// tree, and here it is noted which app it was. Only what an app is asked for counts, not what we register for: an app that
-/// answered the one and refused the other would come and go for ever.
+/// tree, and here it is noted which app it was. Only what an app is asked to tell us counts, not what we register for, nor a
+/// window it is asked to move: an app that answered the one and refused the other would come and go for ever.
 final class RefusedApps: Sendable {
     static let shared: RefusedApps = .init()
 

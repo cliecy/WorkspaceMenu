@@ -225,6 +225,16 @@ final class NativeTabsTest {
         assertEquals(tiled(ws), [1, 3])
     }
 
+    /// Its app is slow or refuses us. It is most likely a tab all the same, and an empty column would stay until it answers.
+    @Test(arguments: [false, true]) func aTabWhoseAppSaysNothingLeavesNoEmptyColumn(kept: Bool) async throws {
+        let ws = try await start(kept: kept)
+        (window(3) as! TabTestWindow).saysNothing = true
+        frames[3] = frames[2]
+        try await go([1, 2], focus: 2)
+        try await go([1, 2], focus: 2, after: 0.3)
+        assertEquals(tiled(ws), [1, 2])
+    }
+
     @Test(arguments: [false, true]) func draggingATabOutAddsOneWindow(kept: Bool) async throws {
         let ws = try await start(kept: kept)
         frames[4] = frames[2]
@@ -415,6 +425,8 @@ final class NativeTabsTest {
 
 private final class TabTestWindow: Window {
     var isMacosFullscreenForTest = false
+    /// About whether it is in full screen or in the Dock.
+    var saysNothing = false
     private(set) var lastFrame: CGRect?
 
     @discardableResult
@@ -429,6 +441,9 @@ private final class TabTestWindow: Window {
     override func getAxRect(_ cm: CancellationMode) async throws -> Rect? { Rect(topLeftX: 0, topLeftY: 0, width: 100, height: 100) }
     override func getAxSize(_ cm: CancellationMode) async throws -> CGSize? { CGSize(width: 100, height: 100) }
     override func isMacosFullscreen(_ cm: CancellationMode) async throws -> Bool { isMacosFullscreenForTest }
+    override func getMacosWindowNativeState(_ cm: CancellationMode) async throws -> MacosWindowNativeState? {
+        saysNothing ? nil : try await super.getMacosWindowNativeState(cm)
+    }
     override func setAxFrame(_ topLeft: Point?, _ size: CGSize?) {
         guard let topLeft, let size else { return }
         lastFrame = CGRect(x: topLeft.x, y: topLeft.y, width: size.width, height: size.height)

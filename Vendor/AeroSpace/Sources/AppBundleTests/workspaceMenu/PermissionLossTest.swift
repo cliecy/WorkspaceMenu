@@ -284,6 +284,7 @@ struct PermissionLossTest {
         await bench.pass(2000)
         bench.setDisplays(.one)
         bench.wake()
+        mouseMoved(to: bench["c"].frame.center) { _ in Issue.record("Asked which window the pointer is over"); return true }
         _ = await workspaceMenuFocusedWindowState()
         _ = await WindowPermission.shared.isConfirmed()
         _ = try await send("enable off", bench)
@@ -303,6 +304,25 @@ struct PermissionLossTest {
         try await bench.finish()
     }
 
+    /// A window has become smaller in proportion, as all do in Mission Control. A moment later its app would be asked whether it
+    /// really is, and the permission goes in between.
+    @Test func noAppIsAskedForASizeEither() async throws {
+        let bench = try await makeBench([("a", "1"), ("b", "1")])
+        let window = bench["a"], slot = window.frame.cgRect
+        window.resizesItself(to: CGSize(width: slot.width * 0.75, height: slot.height * 0.75))
+        window.refusesSizes = false
+        try await bench.until("the engine has seen it") { SwitchDriver.shared.frame(of: window) == nil }
+        bench.isAllowed = false
+        let asked = window.benchApp.timesAsked
+        await bench.pass(5000)
+        #expect(window.benchApp.timesAsked == asked)
+        bench.isAllowed = true
+        await hostAsks(bench)
+        try await bench.settle()
+        #expect(window.frame.cgRect == slot)
+        try await bench.finish()
+    }
+
     /// `list-windows` and the panel read the tree at any time.
     @Test func readingTheTreeWorksMeanwhile() async throws {
         let bench = try await makeBench([("a", "1"), ("b", "2")])
@@ -317,12 +337,12 @@ struct PermissionLossTest {
 
     /// An app that lets us move its windows gets them back when the engine quits. The others keep them where they are, and
     /// nobody waits for that.
-    @Test func quittingBringsBackWhatItCan() async throws {
+    @Test(arguments: [true, false]) func quittingBringsBackWhatItCan(hostNamesPlaces: Bool) async throws {
         let bench = try await makeBench([("a", "1"), ("b", "2"), ("c", "3")])
         bench.isAllowed = false
         bench["c"].benchApp.isRefused = true
         _ = WindowPermission.shared.mayRunForHost()
-        bench.quit()
+        bench.quit(namesPlaces: hostNamesPlaces)
         #expect(!bench["b"].isInCorner && bench["c"].isInCorner)
         try await bench.finish()
     }
@@ -376,6 +396,38 @@ struct PermissionLossTest {
         try await bench.finish()
     }
 
+    /// It takes its new size in the corner, where nobody sees it, and comes back in one step. At first its app refused.
+    @Test func aHiddenTileTakesItsSizeOnceItsAppAnswers() async throws {
+        let bench = try await makeBench([("a", "1"), ("b", "2"), ("c", "2")])
+        bench["b"].benchApp.isRefused = true
+        bench.command("move-node-to-workspace --window-id \(bench["c"].windowId.rawId) 3")
+        await bench.pass(5000)
+        #expect(bench["b"].isInCorner && bench["b"].frame.width == 960)
+        bench["b"].benchApp.isRefused = false
+        try await bench.settle()
+        #expect(bench["b"].isInCorner && bench["b"].frame.width == 1920)
+        try await bench.finish()
+    }
+
+    /// What was there stays until the new windows are in view, however long the permission was away in between.
+    @Test(arguments: Loss.allCases) func theOldWindowsStayUntilTheNewOnesAreThere(loss: Loss) async throws {
+        let bench = try await makeBench([("a", "1"), ("b", "2")])
+        takeAway(bench, .everyAppRefuses)
+        bench.command("workspace 2")
+        await bench.pass(1)
+        if loss == .macOSSaysNo { bench.isAllowed = false }
+        await hostAsks(bench, for: 60)
+        #expect(globalFocus.workspace.name == "2" && !bench["a"].isInCorner && bench["b"].isInCorner)
+        bench["b"].benchApp.answers = .after(200)
+        bench.log.clear()
+        giveBack(bench)
+        await hostAsks(bench)
+        try await bench.settle()
+        #expect(bench.log.inOrder(.moved("b"), .hide("a")), "\(bench.log.text)")
+        #expect(bench["a"].isInCorner && !bench["b"].isInCorner)
+        try await bench.finish()
+    }
+
     /// The user takes WorkspaceMenu from the list and presses the key for 2 before anybody notices. The tree shows 2, and all
     /// its windows are still in the corner. With the permission back, the first answer is that System Settings has the focus,
     /// which is on 1. So 2 is hidden before its windows have come out, and the corner must not become their place.
@@ -409,8 +461,9 @@ struct PermissionLossTest {
     }
 
     /// The app doesn't bring the window to the front that it was asked for, and comes with the one it had. That one is on a hidden
-    /// workspace, and the user would go on typing into it.
-    @Test(arguments: Loss.allCases) func theKeyboardGoesWhereItBelongsToo(loss: Loss) async throws {
+    /// workspace, and the user would go on typing into it. The app is asked after 100 ms and after 600, and then no more. The
+    /// permission can be back at any time.
+    @Test(arguments: Loss.allCases, [50, 300, 800, 60_000]) func theKeyboardGoesWhereItBelongsToo(loss: Loss, later: Int) async throws {
         let bench = try await PassBench()
         bench.window("a", on: "1"); bench.window("hidden", on: "2", app: "app"); bench.window("b", on: "3", app: "app")
         bench.refreshesFollow = true
@@ -419,7 +472,7 @@ struct PermissionLossTest {
         bench.command("workspace 3")
         await bench.pass(1)
         if loss == .macOSSaysNo { bench.isAllowed = false }
-        await hostAsks(bench, for: 60)
+        if later < 2000 { await bench.pass(later) } else { await hostAsks(bench, for: later / 1000) }
         #expect(globalFocus.windowOrNil === bench["b"] && bench.mac.front !== bench["b"])
         giveBack(bench)
         await hostAsks(bench)
@@ -428,8 +481,9 @@ struct PermissionLossTest {
         try await bench.finish()
     }
 
-    /// Only for its own app. Another one that answers again has nothing to do with it.
-    @Test func theKeyboardIsAskedForByItsOwnApp() async throws {
+    /// Only for its own app. Another one that answers again has nothing to do with it. `isBusy`: the user has pressed keys since, so
+    /// macOS is asked first.
+    @Test(arguments: [false, true]) func theKeyboardIsAskedForByItsOwnApp(isBusy: Bool) async throws {
         let bench = try await makeBench([("a", "1"), ("b", "2"), ("c", "1")])
         bench["b"].benchApp.isRefused = true
         bench["c"].benchApp.isRefused = true
@@ -437,6 +491,7 @@ struct PermissionLossTest {
         bench.command("workspace 2")
         await bench.pass(5000)
         #expect(bench.mac.front !== bench["b"] && FocusOwner.shared.requests.newest?.state == .missed)
+        if isBusy { FocusOwner.shared.pressed(isCommand: true) }
         for (label, comes) in [("c", false), ("b", true)] {
             bench[label].benchApp.isRefused = false
             bench.changeTitle(of: bench[label])
@@ -446,8 +501,9 @@ struct PermissionLossTest {
         try await bench.finish()
     }
 
-    /// It is asked for once more, unless the user has gone elsewhere since.
-    @Test func theKeyboardStaysWhereTheUserWent() async throws {
+    /// It is asked for once more, unless the user has gone elsewhere since. Nobody hears of a click in our own panel, which opens
+    /// System Settings.
+    @Test(arguments: [true, false]) func theKeyboardStaysWhereTheUserWent(isHeard: Bool) async throws {
         let bench = try await makeBench([("a", "1"), ("b", "2"), ("settings", "1")], floating: ["settings"])
         bench.click(bench["a"])
         try await bench.settle()
@@ -455,7 +511,7 @@ struct PermissionLossTest {
         bench.command("workspace 2")
         await bench.pass(5000)
         #expect(globalFocus.workspace.name == "2" && WindowPermission.shared.isAway)
-        bench.chooseApp(of: bench["settings"])
+        bench.chooseApp(of: bench["settings"], isHeard: isHeard)
         await hostAsks(bench, for: 60)
         giveBack(bench)
         await hostAsks(bench)
@@ -464,9 +520,100 @@ struct PermissionLossTest {
         try await bench.finish()
     }
 
-    /// It takes a long time, and the user goes on working: with the windows of the workspace that was visible.
-    @Test(arguments: Loss.allCases) func windowsThatTheUserMovedMeanwhileStayThere(loss: Loss) async throws {
+    enum NewWindow: CaseIterable { case byAKey, clicked, openedBeforeAndClicked }
+
+    /// The key for 2 did nothing, and the user goes on in a window that the engine doesn't know: a new one of the app that is
+    /// still in front, or one that they had opened right before the key. The engine hears only that they clicked or pressed
+    /// something. That window has the keyboard, and it joins them on 2.
+    @Test(arguments: NewWindow.allCases) func theKeyboardStaysInANewWindowToo(_ kind: NewWindow) async throws {
+        let bench = try await makeBench([("a", "1"), ("b", "2")])
+        for app in bench.apps { app.answers = .after(40) }
+        bench.app("other").answers = .after(40)
+        if kind == .openedBeforeAndClicked { bench.open("new", app: "other") }
+        bench.command("workspace 2")
+        try await bench.until("the workspace changes") { globalFocus.workspace.name == "2" }
+        takeAway(bench)
+        await hostAsks(bench, for: 10)
+        if kind == .byAKey { FocusOwner.shared.pressed(isCommand: true) } // Cmd-N
+        if kind != .openedBeforeAndClicked { bench.open("new", app: "a") }
+        let new = bench["new"]
+        #expect(!new.isBound)
+        await hostAsks(bench, for: 10)
+        if kind != .byAKey { bench.click(new) }
+        giveBack(bench)
+        await hostAsks(bench)
+        try await bench.settle()
+        #expect(bench.mac.front === new && globalFocus.windowOrNil === new && globalFocus.workspace.name == "2", "\(bench.log.text)")
+        #expect(bench["a"].isInCorner && !bench["b"].isInCorner)
+        try await bench.finish()
+    }
+
+    /// They only click our panel or copy something, and the keyboard is still where it was. Then it has to go to 2 like the rest.
+    @Test(arguments: Loss.allCases, [true, false]) func theKeyboardComesAlongIfTheUserDidNothing(loss: Loss, isClicked: Bool) async throws {
+        let bench = try await makeBench([("a", "1"), ("b", "2")])
+        takeAway(bench, .everyAppRefuses)
+        bench.command("workspace 2")
+        await bench.pass(1)
+        if loss == .macOSSaysNo { bench.isAllowed = false }
+        bench["b"].benchApp.ignoresFocus = 2
+        await hostAsks(bench, for: 10)
+        if isClicked { FocusOwner.shared.clicked(nil) } else { FocusOwner.shared.pressed(isCommand: true) }
+        await hostAsks(bench, for: 10)
+        #expect(bench.mac.front === bench["a"])
+        bench["b"].benchApp.ignoresFocus = 0
+        giveBack(bench)
+        await hostAsks(bench)
+        try await bench.settle()
+        #expect(bench.mac.front === bench["b"] && globalFocus.windowOrNil === bench["b"] && bench["a"].isInCorner, "\(bench.log.text)")
+        try await bench.finish()
+    }
+
+    /// The windows of 1 are still there right after the key for 2, and the user clicks one of them. For a second that counts as
+    /// meant for 2, as always. So the keyboard has to get there too, and not stay in a window that goes (seeds 6084 and 8080).
+    @Test(arguments: [200, 60_000]) func aClickThatDoesNotCountTakesNoKeyboardAlong(later: Int) async throws {
+        let bench = try await makeBench([("a", "1"), ("b", "2"), ("c", "1")])
+        bench.command("workspace 2")
+        try await bench.until("b has the keyboard") { bench.mac.front === bench["b"] }
+        takeAway(bench)
+        bench.click(bench["c"])
+        #expect(bench.mac.front === bench["c"])
+        if later < 2000 { await bench.pass(later) } else { await hostAsks(bench, for: later / 1000) }
+        giveBack(bench)
+        await hostAsks(bench)
+        try await bench.settle()
+        #expect(bench.mac.front === bench["b"] && globalFocus.windowOrNil === bench["b"], "\(bench.log.text)")
+        try await bench.finish()
+    }
+
+    /// The app came with its other window. Then the user opened one of another app, which has the keyboard now, and presses the
+    /// key for 3 once more before the engine knows that one. The focus is there already, but the keyboard isn't (seed 3081).
+    @Test func theSameKeyOnceMoreGetsTheKeyboard() async throws {
+        let bench = try await PassBench()
+        bench.window("a", on: "1"); bench.window("hidden", on: "2", app: "app"); bench.window("b", on: "3", app: "app")
+        bench.refreshesFollow = true
+        for name in ["3", "2", "1"] { try await bench.show(name) }
+        takeAway(bench, .everyAppRefuses)
+        bench.command("workspace 3")
+        try await bench.until("the app is in front") { bench.mac.front === bench["hidden"] }
+        bench.isAllowed = false
+        await hostAsks(bench, for: 10)
+        let new = bench.open("new")
+        await hostAsks(bench, for: 10)
+        for app in bench.apps { app.answers = .after(40) }
+        giveBack(bench)
+        await hostAsks(bench)
+        #expect(!new.isBound && bench.mac.front === new)
+        bench.command("workspace 3")
+        try await bench.settle()
+        #expect(globalFocus.windowOrNil === bench["b"] && bench.mac.front === bench["b"], "\(bench.log.text)")
+        try await bench.finish()
+    }
+
+    /// It takes a long time, and the user goes on working: with the windows of the workspace that was visible. Perhaps their apps
+    /// say nothing about that, not even afterwards.
+    @Test(arguments: Loss.allCases, [false, true]) func windowsThatTheUserMovedMeanwhileStayThere(loss: Loss, areMute: Bool) async throws {
         let bench = try await makeBench([("a", "1"), ("b", "1"), ("c", "2")], floating: ["b", "c"])
+        bench.refusingAppsAreMute = areMute
         let slot = bench["a"].frame.cgRect
         try await bench.show("2")
         let hidden = bench["c"].frame.cgRect
@@ -545,8 +692,9 @@ struct PermissionLossTest {
     // MARK: - Apps and windows that come meanwhile
 
     /// System Settings, for example, which the guide opens. It refused every request so far, for two minutes.
-    @Test(arguments: Loss.allCases) func anAppOpenedMeanwhileGetsItsPlaceRightAfterwards(loss: Loss) async throws {
+    @Test(arguments: Loss.allCases, [false, true]) func anAppOpenedMeanwhileGetsItsPlaceRightAfterwards(loss: Loss, areMute: Bool) async throws {
         let bench = try await makeBench([("a", "1"), ("b", "2")])
+        bench.refusingAppsAreMute = areMute
         takeAway(bench, loss)
         bench.refresh()
         await bench.pass(1000)
@@ -622,14 +770,15 @@ struct PermissionLossTest {
 
     // MARK: - Any order
 
-    /// It goes and returns at any moment, in both ways, for all apps or for one, while the user and the apps go on. A moment after
-    /// the last return everything is where it belongs, as if it had never been away. WM_LOSS_SEQUENCES sets how many run, and
-    /// WM_LOSS_FIRST the first.
+    /// It goes and returns at any moment, in both ways, for all apps or for one, while the user and the apps go on. In every second
+    /// sequence, apps that refuse us tell nothing either. A moment after the last return everything is where it belongs, as if it
+    /// had never been away. WM_LOSS_SEQUENCES sets how many run, and WM_LOSS_FIRST the first.
     @Test func theEngineCatchesUpWhateverHappensMeanwhile() async throws {
         let first = RandomSequencesTest.setting("WM_LOSS_FIRST") ?? 1
         for seed in first ..< first + (RandomSequencesTest.setting("WM_LOSS_SEQUENCES") ?? 40) {
             var random = BenchRandom(seed: UInt64(seed)), steps: [String] = []
             let bench = try await PassBench()
+            bench.refusingAppsAreMute = seed % 2 == 0
             for index in 0 ..< 8 { bench.window("w\(index)", on: "\(index % 4 + 1)", app: "app\(index % 5)", floating: index % 4 == 1) }
             let places = bench.windows.filter(\.isFloating).map { ($0, $0.frame.cgRect) }
             bench.refreshesFollow = true

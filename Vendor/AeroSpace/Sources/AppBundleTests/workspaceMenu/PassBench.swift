@@ -1111,6 +1111,8 @@ final class PassBench {
     var isAway = false
     /// What macOS says about the permission. The apps are told on their own (`BenchApp.isRefused`).
     var isAllowed = true
+    /// An app that refuses us also tells nothing by itself. Nobody has reported yet which of the two macOS does.
+    var refusingAppsAreMute = false
     private let appCenter = NotificationCenter(), workspaceCenter = NotificationCenter()
     /// Where the focus belongs after the user's last command or click: a workspace and, if it is known, a window. Nil
     /// after something else that may move the focus, such as a window that opens or closes.
@@ -1192,7 +1194,10 @@ final class PassBench {
     )
 
     /// An app tells the engine something, as `refreshObs` hears it.
-    fileprivate func report(_ app: BenchApp, _ notification: String) { RefreshOwner.shared.request(.app(app.pid), .ax(notification)) }
+    fileprivate func report(_ app: BenchApp, _ notification: String) {
+        if app.isRefused, refusingAppsAreMute { return }
+        RefreshOwner.shared.request(.app(app.pid), .ax(notification))
+    }
 
     // MARK: Setting up
 
@@ -1323,14 +1328,16 @@ final class PassBench {
     }
 
     /// Quits: windows in a corner go back to where they were, each app has `limit` milliseconds, and then the engine is
-    /// gone. As the app does it, with the bench's own `workspaceMenuRestoreFramesForQuit`.
-    func quit(limit: Int = 1000) {
+    /// gone. As the app does it, with the bench's own `workspaceMenuRestoreFramesForQuit`. Without `namesPlaces` the engine has to
+    /// know them by itself, as for windows on a display that has just gone.
+    func quit(limit: Int = 1000, namesPlaces: Bool = true) {
         hasQuit = true
         RefreshOwner.shared.stop()
         for session in sessions { session.cancel() }
         let main = displays[0]
         let frames = WindowPlaces.quitFrames(workspaceMenuWindowPlacements(), fallback: ScreenArea(frame: main.rect.cgRect, visible: main.visibleRect.cgRect))
-        SwitchDriver.shared.askForQuit(Dictionary(uniqueKeysWithValues: windows.compactMap { window in frames[window.windowId.rawId].map { (window.number, $0) } }))
+        let places = Dictionary(uniqueKeysWithValues: windows.compactMap { window in frames[window.windowId.rawId].map { (window.number, $0) } })
+        SwitchDriver.shared.askForQuit(namesPlaces ? places : [:])
         for app in apps { app.writer.finish(within: .milliseconds(limit)) }
         let end = clock.now + limit
         while clock.fireNext(until: end) {}
@@ -1630,6 +1637,7 @@ final class PassBench {
 
     /// As `movedObs` and `resizedObs` hear it.
     fileprivate func reportMove(_ window: BenchWindow) {
+        if window.benchApp.isRefused, refusingAppsAreMute { return }
         RefreshOwner.shared.moved(window.isBound ? window : nil, of: window.app.pid, .ax(kAXMovedNotification))
     }
 

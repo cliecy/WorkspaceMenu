@@ -385,7 +385,6 @@ private struct Step {
             case .tryAgain:
                 for id in state.windows.keys { state.windows[id]!.forgetTries() }
                 restartLimits()
-                (needsRefresh, needsLook) = (true, true)
             case .opened: (needsRefresh, needsLook) = (true, true)
             case .closed(let window):
                 state.windows[window] = nil
