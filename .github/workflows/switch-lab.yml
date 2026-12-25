@@ -6,7 +6,7 @@ name: Switch lab
 on:
   push:
     branches: ['claude/switch-lab*']
-    paths-ignore: ['lab/local/**', 'lab/README.md']  # The gate for a Mac in use; hosted.py takes it along with the next run
+    paths-ignore: ['lab/local/**', 'lab/probe/**', 'lab/README.md', '.github/workflows/switch-lab*.yml']  # The gate for a Mac in use; hosted.py takes it along with the next run
   workflow_dispatch:
     inputs:
       builds:
