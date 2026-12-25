@@ -83,6 +83,8 @@ final class EngineSession {
     var maximizedChanged: @MainActor (_ id: UInt64, _ app: String, _ maximized: Bool, _ focused: Bool) -> Void = { _, _, _, _ in }
     /// macOS started or stopped letting the engine move windows, those of one app or all.
     var accessChanged: @MainActor () -> Void = {}
+    /// A shortcut from the config did nothing, because macOS doesn't let the engine move windows.
+    var shortcutRefused: @MainActor () -> Void = {}
     /// A window came to a workspace or left it. Engine events don't say so for a window that closes in the background.
     var windowsChanged: @MainActor () -> Void = {}
     private var started = false
@@ -196,6 +198,7 @@ final class EngineSession {
                 self?.maximizedChanged(id, app, maximized, focused)
             }
             workspaceMenuAccessChanged = { [weak self] in self?.accessChanged() }
+            workspaceMenuShortcutRefused = { [weak self] in self?.shortcutRefused() }
             workspaceMenuWorkspaceWindowsChanged = { [weak self] _ in self?.windowsChanged() }
             // Host shortcuts start after the engine registered its own bindings, and yield to them.
             HotkeyCenter.shared.reserved = {
@@ -246,6 +249,7 @@ final class EngineSession {
             workspaceMenuWindowFloatingChanged = nil
             workspaceMenuWindowMaximizedChanged = nil
             workspaceMenuAccessChanged = nil
+            workspaceMenuShortcutRefused = nil
             workspaceMenuWorkspaceWindowsChanged = nil
             workspaceMenuOnReady = nil
             workspaceMenuBindingsWillChange = nil

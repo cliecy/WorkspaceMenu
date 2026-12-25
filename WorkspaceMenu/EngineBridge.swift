@@ -79,6 +79,8 @@ final class EmbeddedWindowEngine: WindowEngine {
 
     func canMoveWindows() -> Bool { workspaceMenuCanMoveWindows() }
 
+    func confirmAccess() async -> Bool { await workspaceMenuConfirmAccess() }
+
     func refusedApps() -> [String] { workspaceMenuRefusedApps() }
 
     func toggleFloating() async -> FloatingToggle {

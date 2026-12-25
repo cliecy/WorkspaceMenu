@@ -44,12 +44,12 @@ struct HealthContext {
 
     var integrated: Bool
     var accessibility: Bool
-    /// From macOS 27.3: the user allowed only some apps, so `accessibility` is false.
-    var chosenAppsOnly = false
+    /// Why not, while `accessibility` is false. `.replaced` counts either way: apps can refuse WorkspaceMenu then.
+    var accessProblem = AccessProblem.notAllowed
+    /// macOS has said no for a while, which can be an old answer.
+    var offersRestart = false
     /// Apps that macOS keeps from WorkspaceMenu although it has the permission.
     var refusedApps: [String] = []
-    /// Another version took this one's place while it was running.
-    var replacedOnDisk = false
     var engine: Engine
     var config: ConfigService.State
     var configChangedOutside: Bool
@@ -127,11 +127,15 @@ final class HealthModel: ObservableObject {
         } else if context.accessibility {
             rows.append(HealthCheck(id: "accessibility", status: .ok, title: accessibility, detail: tr("Allowed", "已允许")))
         } else {
-            rows.append(HealthCheck(id: "accessibility", status: .error, title: accessibility,
-                                    detail: context.chosenAppsOnly ? L.chosenAppsOnly
-                                        : tr("Not allowed. WorkspaceMenu can't move windows.", "未允许，WorkspaceMenu 无法移动窗口。"),
-                                    fix: .openAccessibility,
-                                    fixTitle: L.openAccessibilitySettings))
+            let isStuck = context.offersRestart && context.accessProblem != .replaced
+            var detail = context.accessProblem == .notAllowed
+                ? tr("Not allowed. WorkspaceMenu can't move windows.", "未允许，WorkspaceMenu 无法移动窗口。") : L.accessSentence(context.accessProblem)
+            if isStuck {
+                detail += tr(" If System Settings shows that it is allowed, restart WorkspaceMenu.", "如果系统设置里显示已经允许，请重新启动 WorkspaceMenu。")
+            }
+            let fix = Self.accessFix(context)
+            rows.append(HealthCheck(id: "accessibility", status: .error, title: accessibility, detail: detail, fix: fix.fix, fixTitle: fix.title,
+                                    link: isStuck ? .restart : nil, linkTitle: GuidedPermission.restartButton))
         }
         if let refused = Self.refusedCheck(context) { rows.append(refused) }
 
@@ -183,13 +187,17 @@ final class HealthModel: ObservableObject {
         return rows
     }
 
+    nonisolated private static func accessFix(_ context: HealthContext) -> (fix: HealthFix, title: String) {
+        context.accessProblem == .replaced ? (.restart, GuidedPermission.restartButton) : (.openAccessibility, L.openAccessibilitySettings)
+    }
+
     /// Only while an app refuses. macOS keeps newly opened apps from a WorkspaceMenu whose files were replaced, for
     /// example by an update, until it restarts. Otherwise there is nothing the user has to do.
     nonisolated static func refusedCheck(_ context: HealthContext) -> HealthCheck? {
         guard context.integrated, context.accessibility, !context.refusedApps.isEmpty else { return nil }
         let title = tr("Apps that can't be moved", "无法移动的 App")
         let apps = L.names(context.refusedApps)
-        guard context.replacedOnDisk else {
+        guard context.accessProblem == .replaced else {
             return HealthCheck(id: "refused", status: .info, title: title,
                                detail: tr("macOS keeps the windows of \(apps) from WorkspaceMenu.", "macOS 不让 WorkspaceMenu 控制 \(apps) 的窗口。"))
         }
@@ -229,10 +237,11 @@ final class HealthModel: ObservableObject {
                     id: "mouse",
                     status: context.integrated ? .idle : .warn,
                     title: title,
-                    detail: tr("Needs \(L.permission) permission to listen for mouse side buttons.",
-                               "需要\(L.permission)权限才能监听鼠标侧键。"),
-                    fix: .openAccessibility,
-                    fixTitle: L.openAccessibilitySettings
+                    detail: context.accessProblem == .notAllowed
+                        ? tr("Needs \(L.permission) permission to listen for mouse side buttons.", "需要\(L.permission)权限才能监听鼠标侧键。")
+                        : L.accessSentence(context.accessProblem),
+                    fix: accessFix(context).fix,
+                    fixTitle: accessFix(context).title
                 )
             }
             if context.engine != .running {
@@ -325,11 +334,11 @@ final class HealthModel: ObservableObject {
         let mouse = context.mouseSideButtons == .custom
             ? MouseButton.allCases.map { "\($0.rawValue)=\(context.mouseBindings[$0].rawValue)" }.joined(separator: " ")
             : context.mouseSideButtons.rawValue
-        let chosen = context.chosenAppsOnly ? " (chosen apps only)" : ""
+        let reason = context.accessProblem == .chosenApps ? " (chosen apps only)" : context.accessProblem == .replaced ? " (app replaced on disk)" : ""
         var lines = [
             "WorkspaceMenu \(version) (build \(build))",
             "macOS \(macOS) | \(architecture)",
-            "Engine: \(engine) | connection: \(connection) | accessibility: \(context.accessibility)\(chosen)",
+            "Engine: \(engine) | connection: \(connection) | accessibility: \(context.accessibility)\(reason)",
             "Mouse: \(mouse) | tap active: \(context.mouseButtonsActive)",
             "Fullscreen windows: \(context.fullscreenCount)",
             "Auto-check updates: \(context.autoUpdates)",
@@ -355,9 +364,9 @@ final class HealthModel: ObservableObject {
             let id = check.id.hasPrefix("arrangement.") ? "arrangement" : check.id
             let summary: String
             switch id {
-            case "accessibility": summary = "Accessibility permission: " + (context.accessibility ? "granted" : "not granted") + chosen
+            case "accessibility": summary = "Accessibility permission: " + (context.accessibility ? "granted" : "not granted") + reason
             // How many, not which: the names of someone's apps can be personal.
-            case "refused": summary = "Apps that refuse: \(context.refusedApps.count), app replaced on disk: \(context.replacedOnDisk)"
+            case "refused": summary = "Apps that refuse: \(context.refusedApps.count)"
             case "engine": summary = "Tiling engine: \(engine), \(connection)"
             case "mouse": summary = "Mouse side buttons: \(mouse), tap active: \(context.mouseButtonsActive)"
             case "config": summary = "Config file: \(config)" + (context.configChangedOutside ? " (external changes)" : "")

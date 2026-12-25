@@ -291,7 +291,7 @@ private func testController() async {
     checkModes(!outcome.ok && modes.settings.mode(for: "1") == .automatic, "Do nothing while paused")
     engine.allowed = false
     let refused = await modes.trigger(.cycleMode)
-    checkModes(!refused.ok && refused.message == L.problemSentence(.accessibility) && refused.message != outcome.message,
+    checkModes(!refused.ok && refused.message == L.accessSentence(.current) && refused.message != outcome.message,
                "Without the permission it says that instead")
     engine.allowed = true
     engine.paused = false

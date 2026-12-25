@@ -55,7 +55,7 @@ final class FeedbackCenter: ObservableObject {
     }
     /// A heads-up with the app's icon or a key cap. Injectable for tests.
     var hudWithKey: (_ text: String, _ symbol: String, _ icon: NSImage?, _ key: KeyAction?, _ duration: TimeInterval?) -> Void = {
-        Hud.shared.show($0, symbol: $1, icon: $2, key: $3, duration: $4 ?? Hud.visible)
+        Hud.shared.show($0, symbol: $1, icon: $2, key: $3, duration: $4)
     }
 
     private var timer: DispatchWorkItem?

@@ -788,7 +788,7 @@ func testHealthChecks() {
     rows = health.checks(refusing)
     check(rows[1].id == "refused" && rows[1].status == .info && rows[1].fix == nil, "Nothing to do about an app that refuses")
     check(rows[1].detail.contains("Notes") && rows[1].detail.contains("Slack") && health.issueCount(refusing) == 0, "It is named")
-    refusing.replacedOnDisk = true
+    refusing.accessProblem = .replaced
     rows = health.checks(refusing)
     check(rows[1].status == .warn && rows[1].fix == .restart && rows[1].fixTitle != nil && health.issueCount(refusing) == 1, "Restart")
     refusing.accessibility = false

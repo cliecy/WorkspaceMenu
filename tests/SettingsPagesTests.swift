@@ -53,10 +53,10 @@ private func testDiagnosticReport() {
     }
     checkPages(text == report(), "Deterministic report")
     context.refusedApps = [secret, secret]
-    context.replacedOnDisk = true
-    checkPages(report().contains("refused [warn] Apps that refuse: 2, app replaced on disk: true"), "How many apps refuse")
-    context.replacedOnDisk = false
-    context.chosenAppsOnly = true
+    context.accessProblem = .replaced
+    checkPages(report().contains("accessibility: true (app replaced on disk)") && report().contains("refused [warn] Apps that refuse: 2"),
+               "How many apps refuse")
+    context.accessProblem = .chosenApps
     checkPages(report().contains("accessibility: true (chosen apps only)"), "Chosen apps")
     for state in [ConfigService.State.ready(url), .broken(url, secret), .duplicate([url]), .missing] {
         context.config = state

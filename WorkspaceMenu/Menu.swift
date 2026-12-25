@@ -335,6 +335,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
             }
         }
         engine.accessChanged = { [weak self] in self?.accessChanged() }
+        engine.shortcutRefused = { [weak self] in self?.shortcutRefused() }
         // `fullscreen` sends no engine event either, so look again for the panel's line.
         engine.maximizedChanged = { [weak self] id, app, maximized, focused in
             self?.model.windowMaximizedChanged(id, app: app, maximized: maximized, focused: focused)
@@ -390,7 +391,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
         mouseButtons.onGoBack = { [weak self] in self?.goBack() }
         mouseButtons.onShortcut = { [weak self] key in self?.hotkey(key) }
         mouseButtons.onHold = { [weak self] button in self?.holdShortcuts.mouse(button) }
-        mouseButtons.isAllowed = { [weak self] in self?.canMoveWindows ?? false }
+        mouseButtons.confirmAccess = { [weak self] in await self?.confirmAccess() ?? false }
         mouseButtons.onAccessLost = { [weak self] in self?.accessChanged() }
         mouseButtons.onStateChange = { [weak self] in
             guard let self else { return }
@@ -593,21 +594,48 @@ final class MenuController: NSObject, NSApplicationDelegate {
     /// Asks the engine each time, which notices this way that the permission went or came back.
     private var canMoveWindows: Bool { modes.engine?.canMoveWindows() ?? Permission.trusted }
 
+    /// The same, but an app has to say so.
+    private func confirmAccess() async -> Bool {
+        if let engine = modes.engine { return await engine.confirmAccess() }
+        return await Permission.isConfirmed()
+    }
+
     /// macOS may have taken or given the permission, or an app may refuse the engine or let it in again.
     @objc private func accessChanged() {
         let refused = modes.engine?.refusedApps() ?? []
         if model.refusedApps != refused { model.refusedApps = refused }
         guard model.integrated, canMoveWindows == (model.problem == .accessibility) else {
+            // It was only gone for a moment
+            if model.problem != .accessibility { permissionWait = PermissionWait() }
             model.noteAccess()
             return syncMouseButtons()
         }
         reconnect()
     }
 
-    /// The notification can come a moment before the answer changes.
+    /// The notification can come a moment before the answer changes. For longer than that, macOS may still say yes to an app
+    /// that has lost the permission, so an app is asked as well.
     @objc private func permissionsChanged() {
         accessChanged()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.accessChanged() }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            _ = await self?.confirmAccess()
+            self?.accessChanged()
+        }
+    }
+
+    /// A shortcut did nothing because macOS doesn't let WorkspaceMenu move windows.
+    private func shortcutRefused() {
+        model.noteAccess()
+        report(permissionWait.shortcutRefused())
+    }
+
+    private func report(_ message: PermissionWait.Message?) {
+        switch message {
+        case .lost: feedback.post(L.permissionLost(model.accessProblem), kind: .error)
+        case .reason: feedback.post(L.accessSentence(model.accessProblem), kind: .warning)
+        case nil: break
+        }
     }
 
     @objc private func appChanged(_ notification: Notification) {
@@ -691,6 +719,8 @@ final class MenuController: NSObject, NSApplicationDelegate {
         if !model.spaces.isEmpty { model.spaces = [] }
         model.icons = [:]
         cycle = WorkspaceCycle()
+        // Without the permission the engine leaves every binding mode
+        if model.keyMode != "main" { model.keyMode = "main" }
         reportAvailability()
     }
 
@@ -714,11 +744,14 @@ final class MenuController: NSObject, NSApplicationDelegate {
         if engine.mode == .integrated && !canMoveWindows {
             // Poll the permission every 2 s, so granting it starts tiling without a relaunch.
             let wasManaging = model.connection == .online || model.connection == .paused
-            if permissionWait.missing(wasManaging: wasManaging) { feedback.post(L.permissionLost, kind: .error) }
+            let message = permissionWait.missing(wasManaging: wasManaging, now: Date())
             announceConnection = true
             disconnect()
             // The reason first: with it the mouse tap ends too, even while macOS itself still says yes.
             set(.offline, problem: .accessibility)
+            report(message)
+            let offersRestart = permissionWait.offersRestart(now: Date())
+            if model.accessOffersRestart != offersRestart { model.accessOffersRestart = offersRestart }
             clearWorkspaces()
             let check = DispatchWorkItem { [weak self] in self?.connect() }
             retry = check
@@ -879,16 +912,15 @@ final class MenuController: NSObject, NSApplicationDelegate {
             self.resuming = nil
             feedback.post(L.tilingResumed + L.stageManagerSuffix(before: resuming.stageManager, after: stageManager.overriding),
                           symbol: "play.circle", kind: .success)
-        } else if announceConnection, permissionWait != .unconfirmed {
-            feedback.post(permissionWait == .known ? L.permissionGranted : L.connected, symbol: "checkmark.circle",
-                          kind: .success)
+        } else if announceConnection, permissionWait.isKnown || permissionWait.since == nil {
+            feedback.post(permissionWait.isKnown ? L.permissionGranted : L.connected, symbol: "checkmark.circle", kind: .success)
         }
         announceConnection = false
-        permissionWait = .none
+        permissionWait = PermissionWait()
+        if model.accessOffersRestart { model.accessOffersRestart = false }
     }
 
-    /// Whether the app waited for the permission before this connection, so it can say that it was granted.
-    private var permissionWait = PermissionWait.none
+    private var permissionWait = PermissionWait()
 
     // MARK: - Rendering
 
@@ -939,7 +971,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
         places.titles = { [weak self] in
             Dictionary((self?.spaces ?? []).flatMap(\.windows).map { ($0.id, $0.title) }, uniquingKeysWith: { first, _ in first })
         }
-        places.paused = { [weak self] in self?.model.connection == .paused }
+        places.paused = { [weak self] in self.map { $0.model.connection == .paused || $0.model.problem == .accessibility } ?? false }
         modes.changed = { [weak self] in self?.modesChanged() }
         modes.workspaceNames = { [weak self] in self?.model.spaces.map(\.name) ?? [] }
         // Results of CLI bindings and other actions WorkspaceMenu did not start itself.
@@ -1123,6 +1155,8 @@ final class MenuController: NSObject, NSApplicationDelegate {
         if key == "panel" {
             // The panel shortcut and a mouse button set to open the panel: on the display under the pointer.
             panel.toggle(relativeTo: item.button, pointer: NSEvent.mouseLocation)
+        } else if model.integrated, !canMoveWindows {
+            shortcutRefused() // Every other one needs a window
         } else if key.hasPrefix("workspace.go.") {
             go(String(key.dropFirst("workspace.go.".count)))
         } else if key.hasPrefix("workspace.move.") {
@@ -1154,7 +1188,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
     private func go(_ name: String) {
         nativeSpaces.cancel()
         guard ready, let process = subscription, let cli = process.executableURL else {
-            feedback.post(model.problem == .accessibility ? L.problemSentence(.accessibility) : L.switchFailed(name), kind: .warning)
+            feedback.post(model.problem == .accessibility ? L.accessSentence(model.accessProblem) : L.switchFailed(name), kind: .warning)
             return
         }
         changes += 1
@@ -1239,7 +1273,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
         command(["move-node-to-workspace", "--", name]) { [weak self] result in
             guard let self else { return }
             if result == nil {
-                self.feedback.post(self.model.problem == .accessibility ? L.problemSentence(.accessibility)
+                self.feedback.post(self.model.problem == .accessibility ? L.accessSentence(self.model.accessProblem)
                                        : tr("Couldn't move the window to workspace \(name)", "无法把窗口移到工作区 \(name)"),
                                    kind: .error)
             } else {
@@ -1376,7 +1410,11 @@ final class MenuController: NSObject, NSApplicationDelegate {
             if model.integrated && !allowed { Permission.request() }
             // From macOS 27.3 this opens System & App Protection Override.
             openURL(GuidedPermission.accessibility.pane)
-            if !allowed { PermissionGuide.shared.show(.accessibility, allowed: { [weak self] in self?.canMoveWindows ?? true }) }
+            if !allowed {
+                PermissionGuide.shared.show(.accessibility, allowed: { [weak self] in self?.canMoveWindows ?? true },
+                                            offersRestart: { [weak self] in self?.model.accessOffersRestart ?? false },
+                                            restart: { [weak self] in self?.model.perform(.relaunch) })
+            }
         case .allowWindowPictures:
             // The same guide as for Accessibility. It closes when pictures are allowed or turned off again, and
             // offers a restart through the normal quit, so windows go back to their workspaces.

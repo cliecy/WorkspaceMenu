@@ -902,6 +902,8 @@ protocol WindowEngine: AnyObject {
     /// Whether macOS lets the engine move windows now. No session runs while it doesn't. Asking then also makes the
     /// engine look again.
     func canMoveWindows() -> Bool
+    /// The same, but it takes an app's word for it instead of macOS's.
+    func confirmAccess() async -> Bool
     /// The apps whose windows macOS keeps from the engine, by name.
     func refusedApps() -> [String]
 }
@@ -914,11 +916,12 @@ extension WindowEngine {
     func maximizedWindows() async -> [String: MaximizedWindow] { [:] }
     func list(_ arguments: [String]) async -> Data? { nil }
     func canMoveWindows() -> Bool { true }
+    func confirmAccess() async -> Bool { canMoveWindows() }
     func refusedApps() -> [String] { [] }
 
     /// Why a session didn't run.
     var notRunning: String {
-        canMoveWindows() ? tr("Tiling is paused or still starting.", "平铺已暂停或仍在启动。") : L.problemSentence(.accessibility)
+        canMoveWindows() ? tr("Tiling is paused or still starting.", "平铺已暂停或仍在启动。") : L.accessSentence(.current)
     }
 }
 

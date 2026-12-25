@@ -103,11 +103,12 @@ struct SetupCard: View {
                 step(.accessibility, done: progress.accessibility, title: tr("Allow \(L.permission)", "允许\(L.permission)"),
                      caption: model.integrated ? nil : tr("Not needed with the separate AeroSpace app", "使用独立 AeroSpace 应用时不需要")) {
                     if model.integrated && !model.axTrusted {
-                        Text(model.axChosenAppsOnly ? L.chosenAppsOnly
-                             : tr("Add WorkspaceMenu in System Settings to switch workspaces.",
-                                  "在系统设置里添加 WorkspaceMenu，就能切换工作区。"))
+                        Text(model.accessProblem == .notAllowed
+                             ? tr("Add WorkspaceMenu in System Settings to switch workspaces.",
+                                  "在系统设置里添加 WorkspaceMenu，就能切换工作区。")
+                             : L.accessSentence(model.accessProblem))
                             .dsCaption().fixedSize(horizontal: false, vertical: true)
-                        DSButton(L.openAccessibilitySettings, kind: .primary) { model.perform(.openAccessibilitySettings) }
+                        DSButton(model.accessFix.title, kind: .primary) { model.perform(model.accessFix.action) }
                     }
                 }
                 step(.switching, done: progress.triedSwitching,

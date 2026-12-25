@@ -287,6 +287,48 @@ struct WorkspaceHistory {
     }
 }
 
+/// Gets the clicks of all apps before they do, and can hold them back.
+@MainActor
+protocol MouseTap: AnyObject {
+    var isEnabled: Bool { get }
+    func enable()
+    func stop()
+}
+
+private final class SessionMouseTap: MouseTap {
+    private let handler: @MainActor (CGEventType, CGEvent) -> Unmanaged<CGEvent>?
+    private var port: CFMachPort?
+
+    /// Nil if macOS doesn't allow it.
+    init?(_ handler: @escaping @MainActor (CGEventType, CGEvent) -> Unmanaged<CGEvent>?) {
+        self.handler = handler
+        let mask: CGEventMask = [CGEventType.otherMouseDown, .otherMouseUp, .otherMouseDragged].reduce(0) { $0 | 1 << $1.rawValue }
+        let callback: CGEventTapCallBack = { _, type, event, info in
+            guard let info else { return Unmanaged.passUnretained(event) }
+            let tap = Unmanaged<SessionMouseTap>.fromOpaque(info).takeUnretainedValue()
+            return MainActor.assumeIsolated { tap.handler(type, event) }
+        }
+        port = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap, eventsOfInterest: mask,
+                                 callback: callback, userInfo: Unmanaged.passUnretained(self).toOpaque())
+        guard let port, let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, port, 0) else {
+            stop()
+            return nil
+        }
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        enable()
+    }
+
+    var isEnabled: Bool { port.map { CGEvent.tapIsEnabled(tap: $0) } ?? false }
+    func enable() { if let port { CGEvent.tapEnable(tap: port, enable: true) } }
+
+    func stop() {
+        guard let port else { return }
+        self.port = nil
+        // Also ends its run loop source.
+        CFMachPortInvalidate(port)
+    }
+}
+
 /// Listens globally for mouse side buttons via a lightweight main-runloop CGEventTap.
 /// Stops completely (zero overhead, zero hook) when `mode == .off` or Accessibility is missing.
 @MainActor
@@ -301,17 +343,24 @@ final class MouseButtonsController {
     /// A button set to show the shortcuts went down, or up (nil).
     var onHold: @MainActor (MouseButton?) -> Void = { _ in }
     var onStateChange: @MainActor () -> Void = {}
-    /// Whether macOS still lets WorkspaceMenu hold back a click.
-    var isAllowed: @MainActor () -> Bool = { Permission.trusted }
-    /// macOS stopped the tap, and it isn't allowed any more.
+    /// Whether an app has just let WorkspaceMenu in.
+    var confirmAccess: @MainActor () async -> Bool = { await Permission.isConfirmed() }
+    /// macOS stopped the tap, and no app lets WorkspaceMenu in.
     var onAccessLost: @MainActor () -> Void = {}
+    /// The time until the apps are asked again.
+    var pause: @MainActor () async -> Void = { try? await Task.sleep(for: .seconds(2)) }
+    /// Replaced in tests, which must not listen to the Mac's mouse.
+    var makeTap: @MainActor (@escaping @MainActor (CGEventType, CGEvent) -> Unmanaged<CGEvent>?) -> (any MouseTap)? = { SessionMouseTap($0) }
 
     private(set) var bindings: MouseButtonBindings = .workspaces
     private(set) var canIntercept = false
     private(set) var isRunning = false
 
-    private var tap: CFMachPort?
-    private var source: CFRunLoopSource?
+    private var tap: (any MouseTap)?
+    /// macOS stopped the tap. Without the permission, a click that comes to it holds up all input until macOS does that, and
+    /// macOS can go on saying that all is well. So no tap runs before an app has answered.
+    private var isInDoubt = false
+    private var question: Task<Void, Never>?
     private var suppressedButtons: Set<Int64> = []
     private var holding: MouseButton?
 
@@ -323,65 +372,63 @@ final class MouseButtonsController {
             stop()
             return
         }
-        if tap == nil {
-            start()
-        } else if let tap, !CGEvent.tapIsEnabled(tap: tap) {
-            CGEvent.tapEnable(tap: tap, enable: true)
-        }
+        turnOn()
     }
 
     func stop() {
-        let wasRunning = isRunning
-        if let source {
-            CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
-            self.source = nil
-        }
-        if let tap {
-            CGEvent.tapEnable(tap: tap, enable: false)
-            CFMachPortInvalidate(tap)
-            self.tap = nil
-        }
-        suppressedButtons.removeAll()
-        endHold()
-        isRunning = false
-        if wasRunning { onStateChange() }
+        question?.cancel()
+        question = nil
+        turnOff()
     }
 
-    private func start() {
-        let mask: CGEventMask =
-            (1 << CGEventType.otherMouseDown.rawValue) |
-            (1 << CGEventType.otherMouseUp.rawValue) |
-            (1 << CGEventType.otherMouseDragged.rawValue)
+    private func turnOff() {
+        tap?.stop()
+        tap = nil
+        suppressedButtons.removeAll()
+        endHold()
+        setRunning(false)
+    }
 
-        let userInfo = Unmanaged.passUnretained(self).toOpaque()
-        let callback: CGEventTapCallBack = { _, type, event, userInfo in
-            guard let userInfo else { return Unmanaged.passUnretained(event) }
-            let controller = Unmanaged<MouseButtonsController>.fromOpaque(userInfo).takeUnretainedValue()
-            return MainActor.assumeIsolated {
-                controller.handle(type: type, event: event)
+    private func turnOn() {
+        // macOS has stopped it, and the message about that is still on its way
+        if tap?.isEnabled == false { isInDoubt = true }
+        isInDoubt ? askApps() : run()
+    }
+
+    private func run() {
+        if let tap {
+            tap.enable()
+        } else {
+            tap = makeTap { [weak self] type, event in
+                guard let self else { return Unmanaged.passUnretained(event) }
+                return handle(type: type, event: event)
             }
         }
+        setRunning(tap != nil)
+    }
 
-        guard let created = CGEvent.tapCreate(
-            tap: .cgSessionEventTap,
-            place: .headInsertEventTap,
-            options: .defaultTap,
-            eventsOfInterest: mask,
-            callback: callback,
-            userInfo: userInfo
-        ) else {
-            let wasRunning = isRunning
-            isRunning = false
-            if wasRunning { onStateChange() }
-            return
+    /// Until one answers, or until `stop`, which follows if the permission is gone.
+    private func askApps() {
+        guard question == nil else { return }
+        question = Task { @MainActor [weak self, confirmAccess, pause] in
+            while !Task.isCancelled {
+                let isAllowed = await confirmAccess()
+                guard let self, !Task.isCancelled else { return }
+                if isAllowed {
+                    question = nil
+                    isInDoubt = false
+                    return run()
+                }
+                turnOff()
+                onAccessLost()
+                await pause()
+            }
         }
+    }
 
-        let runLoopSource = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, created, 0)
-        tap = created
-        source = runLoopSource
-        CFRunLoopAddSource(CFRunLoopGetMain(), runLoopSource, .commonModes)
-        CGEvent.tapEnable(tap: created, enable: true)
-        isRunning = true
+    private func setRunning(_ value: Bool) {
+        if isRunning == value { return }
+        isRunning = value
         onStateChange()
     }
 
@@ -393,16 +440,10 @@ final class MouseButtonsController {
 
     func handle(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            // Without the permission, a click that comes to this tap holds up all input until macOS stops the tap.
-            // Turned on again, the tap would do that with every click.
-            guard isAllowed() else {
-                stop()
-                onAccessLost()
-                return Unmanaged.passUnretained(event)
-            }
-            if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
             suppressedButtons.removeAll()
             endHold()
+            isInDoubt = true
+            askApps()
             return Unmanaged.passUnretained(event)
         }
 

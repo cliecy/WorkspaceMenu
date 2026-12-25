@@ -220,10 +220,8 @@ struct ShortcutsPage: View, SettingsPageInfo {
                             .frame(width: 240)
                     }
                     if !model.axTrusted {
-                        DSBanner(status: .warn,
-                                 title: tr("Allow \(L.permission) so WorkspaceMenu can notice the held key.",
-                                           "请先授予\(L.permission)权限，WorkspaceMenu 才能知道你按住了按键。"),
-                                 primary: (L.openAccessibilitySettings, { model.perform(.openAccessibilitySettings) }))
+                        accessBanner(tr("Allow \(L.permission) so WorkspaceMenu can notice the held key.",
+                                        "请先授予\(L.permission)权限，WorkspaceMenu 才能知道你按住了按键。"))
                     }
                 }
             }
@@ -253,15 +251,17 @@ struct ShortcutsPage: View, SettingsPageInfo {
                         "内置支持 — 任意带侧键鼠标即插即用，无需安装第三方软件或外部脚本。"))
                     .dsCaption().fixedSize(horizontal: false, vertical: true)
                 if model.mouseSideButtons != .off && !model.axTrusted {
-                    DSBanner(
-                        status: .warn,
-                        title: tr("Allow \(L.permission) so WorkspaceMenu can listen for mouse buttons.",
-                                  "请先授予\(L.permission)权限，WorkspaceMenu 才能监听鼠标按键。"),
-                        primary: (L.openAccessibilitySettings, { model.perform(.openAccessibilitySettings) })
-                    )
+                    accessBanner(tr("Allow \(L.permission) so WorkspaceMenu can listen for mouse buttons.",
+                                    "请先授予\(L.permission)权限，WorkspaceMenu 才能监听鼠标按键。"))
                 }
             }
         }
+    }
+
+    /// `text` says what the permission is for. Where it isn't simply missing, the reason says more.
+    private func accessBanner(_ text: String) -> some View {
+        DSBanner(status: .warn, title: model.accessProblem == .notAllowed ? text : L.accessSentence(model.accessProblem),
+                 primary: (model.accessFix.title, { model.perform(model.accessFix.action) }))
     }
 
     /// One button and a menu of what it does. Picking anything here switches to Custom unless it equals a preset.
