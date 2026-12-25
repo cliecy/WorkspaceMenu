@@ -116,6 +116,28 @@ func screen(_ frame: CGRect = laptop, others: [CGRect] = [], dock: CGFloat = 0) 
         check(s.isEmpty)
     }
 
+    /// The focus is mostly still on its way to a window that opens.
+    @Test func syncShowsANewWindowBesideTheFocusedOneIfItFits() {
+        var strip = ColumnStrip(order: [1, 2, 3], focused: 3, portrait: false)
+        #expect(strip.offset == 0.5)
+        strip.sync(windows: [1, 2, 3, 4, 5], focused: 3, portrait: false)
+        #expect(strip.offset == 1 && strip.focusedWindow == 3)
+        let shown = strip
+        strip.sync(windows: [1, 2, 3, 4, 5], focused: 3, portrait: false)
+        #expect(strip == shown)
+        strip.sync(windows: [1, 2, 3, 4, 5], focused: 4, portrait: false)
+        #expect(strip.offset == 1)
+        // No room beside it, or in the middle because the user wants it there
+        for prepare in [{ $0.toggleFullWidth(portrait: false) }, { $0.center() }] as [(inout ColumnStrip) -> Bool] {
+            _ = prepare(&strip)
+            let offset = strip.offset
+            strip.sync(windows: [1, 2, 3, 4, 5, 6], focused: 4, portrait: false)
+            #expect(strip.offset == offset)
+            strip.sync(windows: [1, 2, 3, 4, 5], focused: 4, portrait: false)
+            if strip.isFullWidth(4) { strip.toggleFullWidth(portrait: false) }
+        }
+    }
+
     @Test func syncWithAWindowThatIsNotInTheStripKeepsTheFocus() {
         var s = strip(1, 2, focused: 2)
         check(!s.sync(windows: [1, 2], focused: 99, portrait: false)) // A floating window has focus

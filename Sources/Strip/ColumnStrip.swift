@@ -144,7 +144,8 @@ public struct ColumnStrip: Equatable, Sendable {
     /// Brings the strip in line with the windows the workspace has now, and with the window that has focus.
     ///
     /// Windows that are gone leave. New ones become columns to the right of the column that was focused, or where
-    /// that was if it left, in the given order. The view moves once, after all of it.
+    /// that was if it left, in the given order. The view moves once, after all of it. It also shows new windows without
+    /// the focus, as many as fit beside the focused column: mostly the focus is still on its way to them.
     ///
     /// `away` are windows that belong to the workspace but take no room in the strip now: floating, in native
     /// fullscreen, a tab in the background, not back yet after a restart. Their places are kept, and they get them back when they are in
@@ -169,6 +170,7 @@ public struct ColumnStrip: Equatable, Sendable {
                 strip.putBack(window)
             }
             var index = strip.indexForNew(after: lastFocus, in: before)
+            let new = windows.filter { !known.contains($0) }
             for window in windows where known.insert(window).inserted {
                 strip.workspace.columns.insert(Column(window: WindowID(rawValue: window), width: .ofNewColumn), at: index)
                 if index <= strip.workspace.focusedColumn, strip.workspace.columns.count > 1 { strip.workspace.focusedColumn += 1 }
@@ -176,6 +178,7 @@ public struct ColumnStrip: Equatable, Sendable {
             }
             strip.select(focused)
             if hasLost { strip.releaseView() }
+            if !before.isEmpty { strip.reveal(new) }
         }
     }
 
@@ -706,6 +709,30 @@ extension ColumnStrip {
     /// Notes the shape of the display.
     private mutating func turn(_ portrait: Bool) {
         if portrait != self.portrait { keepingFocusInPlace { $0.portrait = portrait } }
+    }
+
+    /// Moves the view as little as needed to show these beside the focused column, from the first on, as long as they fit.
+    /// Not if one of them has the focus, or if the focused column was centred.
+    private mutating func reveal(_ windows: [UInt64]) {
+        guard let focused = focusedWindow, !windows.isEmpty, !windows.contains(focused) else { return }
+        if let focus = workspace.scrollFocus, focus.pinned == true, workspace.columns[workspace.focusedColumn].windows.contains(focus.windowID) { return }
+        let shown = shownWorkspace
+        var right = 0.0
+        let edges = shown.columns.map { column in
+            defer { right += column.width.share(portrait: portrait) }
+            return (left: right, right: right + column.width.share(portrait: portrait))
+        }
+        var span = edges[shown.focusedColumn]
+        for window in windows {
+            guard let index = shown.columns.firstIndex(where: { $0.windows.contains(WindowID(rawValue: window)) }) else { continue }
+            let wider = (left: min(span.left, edges[index].left), right: max(span.right, edges[index].right))
+            if wider.right - wider.left > 1 + 1e-9 { break }
+            span = wider
+        }
+        let offset = min(max(workspace.scrollOffset, span.right - 1), span.left)
+        if abs(offset - workspace.scrollOffset) <= 1e-9 { return }
+        workspace.scrollOffset = offset
+        workspace.scrollFocus = nil // It would hold the view where it was
     }
 
     /// Runs an edit that changes widths. The focused column stays where it shows.

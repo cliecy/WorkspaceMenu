@@ -98,6 +98,12 @@ struct MotionPlanner {
                 return .plain(MotionReason.noPictures)
             }
         }
+        // A window that was just born would be missing from a strip that slides.
+        if case .strip = plan.kind, plan.windows.contains(where: {
+            $0.role == .opens && run.ends[$0.id] != nil && running?.ends[$0.id] == nil && !hasPicture($0.id)
+        }) {
+            return .plain(MotionReason.noPictures)
+        }
         // Bending back to where the real windows still are moves pictures, though no window.
         guard !windows.isEmpty, moves || running != nil else { return .plain(MotionReason.nothingMoves) }
 
