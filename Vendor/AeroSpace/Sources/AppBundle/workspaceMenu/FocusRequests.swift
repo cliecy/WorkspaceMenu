@@ -394,7 +394,7 @@ struct FocusRequests {
     private mutating func follow(_ window: Target, _ read: Int, isChosen: Bool = true) -> [Action] {
         // The user chose the app earlier than it said which window it has
         if isChosen, newest?.app != window.pid { decidedBy = max(decidedBy, read) }
-        isUsersChoice = newest?.isClick == true || newest?.app == window.pid || self.isChosen(window, isDebt: false)
+        isUsersChoice = isChosen
         decidedAt = nextNumber()
         choice = nil
         end = nil

@@ -88,9 +88,15 @@ final class FocusOwner {
 
     /// The user picked it in our panel, outside of any command.
     func choose(_ window: Window) {
+        let before = currentFocus
         requests.decided(by: requests.nextNumber())
         _ = window.focusWindow()
+        userLeft(before)
         askAtOnce(window, raises: true)
+    }
+
+    private func userLeft(_ before: FrozenFocus) {
+        if currentFocus.workspaceName != before.workspaceName { SavedPlaces.shared.userWentElsewhere() }
     }
 
     /// The newest request goes out, if it hasn't yet.
@@ -282,10 +288,10 @@ final class FocusOwner {
                         if let actions = self.requests.due(number, now: self.now) { self.perform(actions) } else { self.refresh() }
                     }
                 case .follow(let id):
-                    let workspace = globalFocus.workspace
-                    followedFrom = currentFocus
+                    let before = currentFocus
+                    followedFrom = before
                     _ = Window.get(byId: id)?.focusWindow()
-                    if requests.isUsersChoice, globalFocus.workspace != workspace { SavedPlaces.shared.userWentElsewhere() }
+                    if requests.isUsersChoice { userLeft(before) }
             }
         }
     }
