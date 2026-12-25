@@ -1590,12 +1590,65 @@ import Testing
         }
     }
 
-    /// Twice for two tabs. The window beside them stays.
-    @Test(arguments: [1, 40, 100], [150, 400, 1000]) func j46TwoTabsClose(_ cost: Int, _ pause: Int) {
-        on(world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 1), w(2, 2)]), known: "46: `close` on a window with tabs") { run in
-            run.does("click -1; wait 1500; changeTab -1; wait 1500; changeTab -4; wait 1500; close; wait \(pause); close; wait 2000")
-            #expect(run.window(2).place == .desktop, "the window beside them has closed")
-            run.expect(1, 1)
+    /// Twice for two tabs, 0 to 400 ms apart. Nothing else may close, whatever the engine knows by then. If the second press does
+    /// nothing, that is all right. `areOld`: they were open before the engine started. `beside`: the app of the window next to them.
+    @Test(arguments: [2, 3], [0, 50, 150, 400]) func j46TwoTabsClose(_ tabs: Int, _ pause: Int) {
+        for areOld in [false, true] {
+            for beside in [0, 1] {
+                for cost in [1, 40, 100] {
+                    for asks in [false, true] {
+                        var app = takes(cost.ms), window = w(0, 1)
+                        app.asksBeforeClosing = asks
+                        if areOld { window.tabs = tabs }
+                        var world = world([app, usual, usual], [window, w(beside, 1), w(2, 2)])
+                        world.breath = 0
+                        let run = MacRun(world, isTraced: true)
+                        var ours = areOld ? (1 ... UInt32(tabs)).map { $0 } : [1]
+                        let others = run.mac.windows.keys.filter { !ours.contains($0) }.sorted()
+                        for _ in ours.count ..< tabs {
+                            run.does("click -\(ours.last!); wait \(1500 + cost * 25); changeTab \(MacStep.front); wait \(1500 + cost * 25)")
+                            ours = run.mac.windows.keys.filter { !others.contains($0) }.sorted()
+                        }
+                        run.does("click -\(ours.last!); wait \(1500 + cost * 25); close; wait \(pause); close; wait 4000")
+                        let left = ours.filter { run.window($0).place != .closed }, gone = others.filter { run.window($0).place == .closed }
+                        let what = "\(areOld ? "old" : "known") tabs, \(cost) ms, beside app \(beside), asks: \(asks). Left \(left), keys \(run.mac.keyWindow?.id ?? 0)"
+                        withKnownIssue("46: `close` on a window with tabs", isIntermittent: true) {
+                            #expect(gone.isEmpty, "\(what)")
+                            #expect(left.isEmpty || left.contains(run.mac.keyWindow?.id ?? 0), "\(what)")
+                        }
+                        _ = run.end()
+                        if let folder = ProcessInfo.processInfo.environment["WM_CASE_LOGS"] {
+                            try? run.mac.trace.text.write(toFile: "\(folder)/two-\(tabs)-\(pause)-\(what).txt", atomically: true, encoding: .utf8)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Right after another tab has come to the front. The one that closes is the one in front, or none.
+    @Test(arguments: [0, 50, 150, 400, 1500], [true, false]) func j46ATabClosesRightAfterTheChange(_ pause: Int, _ isNew: Bool) {
+        for cost in [1, 40, 100] {
+            var world = world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 1), w(2, 2)])
+            world.breath = 0
+            let run = MacRun(world, isTraced: true)
+            run.does("click -1; wait \(1500 + cost * 25); changeTab \(MacStep.front)")
+            if !isNew {
+                run.does("wait \(1500 + cost * 25)")
+                _ = run.mac.changeTab(run.mac.keyWindow!, isNew: false)
+            }
+            let front = run.mac.keyWindow!.id
+            run.does("wait \(pause); close; wait 4000")
+            let gone = run.mac.windows.values.filter { $0.place == .closed }.map(\.id).sorted()
+            let what = "\(cost) ms, \(front) was in front. Gone \(gone), keys \(run.mac.keyWindow?.id ?? 0)"
+            withKnownIssue("46: `close` on a window with tabs", isIntermittent: true) {
+                #expect(gone.isEmpty || gone == [front], "\(what)")
+                #expect(run.mac.keyWindow?.app === run.mac.apps[0], "\(what)")
+            }
+            _ = run.end()
+            if let folder = ProcessInfo.processInfo.environment["WM_CASE_LOGS"] {
+                try? run.mac.trace.text.write(toFile: "\(folder)/after-\(pause)-\(isNew ? "new" : "known")-\(what).txt", atomically: true, encoding: .utf8)
+            }
         }
     }
 

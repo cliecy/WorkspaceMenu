@@ -148,6 +148,8 @@ struct MacWorld {
         var workspace: Int
         var isFree = false
         var frame: CGRect?
+        /// They were all open before the engine started, and it only ever saw the one in front.
+        var tabs = 1
     }
 
     var seed: UInt64 = 1
@@ -203,10 +205,12 @@ final class MacRun {
         for (index, window) in world.windows.enumerated() {
             let area = world.displays[world.displays.count > 1 && window.workspace > 2 ? 1 : 0].area
             let frame = window.frame ?? CGRect(x: area.minX + 40 * CGFloat(index + 1), y: area.minY + 30 * CGFloat(index + 1), width: 640, height: 480)
-            engine.takes(mac.makeWindow(mac.apps[window.app], frame), on: "\(window.workspace)", isFree: window.isFree)
+            var tab = mac.makeWindow(mac.apps[window.app], frame)
+            for _ in 1 ..< window.tabs { tab = mac.changeTab(tab, isNew: true) }
+            engine.takes(tab, on: "\(window.workspace)", isFree: window.isFree)
         }
         // The first window has the keys
-        if let first = mac.windows.values.min(by: { $0.id < $1.id }) {
+        if let first = mac.windows.values.filter({ $0.place == .desktop }).min(by: { $0.id < $1.id }) {
             _ = engine.window(first.id)?.focusWindow()
             mac.comesToFront(first.app, first)
         }
