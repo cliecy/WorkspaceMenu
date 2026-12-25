@@ -1117,9 +1117,10 @@ class Gate:
         name = lambda pid: next((n for n, p in self.pids.items() if p == pid), "another app")
         shown = lambda ws: [] if self.current() == ws else [f"workspace {self.current()} shown, not {ws}"]
 
-        def press(*codes):
+        def press(*codes, held=100):
+            """`held`: how long Command stays down after the last key, in ms."""
             tag = t.tag()
-            t.tell(f"command {','.join(map(str, codes))} {tag}")
+            t.tell(f"command {','.join(map(str, codes))} {tag} {held}")
             end = clock() + 3
             while clock() < end:
                 for e in reversed(t.events[-200:]):
@@ -1163,12 +1164,31 @@ class Gate:
             if not cleared:
                 return self.visit(ws)
             self.stand(ws)  # Its windows are elsewhere, so nothing there can be waited for
-            self.settle()
+            still()
+
+        def still():
+            """After what is not judged itself: until nothing has moved for 0.3 s."""
+            self.settle(0.3)
+
+        beside, doing = {d: ws for d, ws in self.shown.items() if d != self.display_of[c]}, [""]
+
+        def strangers():
+            """{display: workspace} where another display does not show what it did before this part."""
+            rows = [r.split("|") for r in self.cli("list-workspaces", "--all", "--format", "%{workspace}|%{monitor-id}|%{workspace-is-visible}").splitlines()]
+            now = {self.number[monitor]: ws for ws, monitor, visible in rows if visible == "true"}
+            return {d: now.get(d) for d, ws in beside.items() if now.get(d) != ws}
 
         def focus(ws, app):
-            visit(ws)
+            for d, other in strangers().items() if beside else ():
+                self.notes.append(f"daily{where}: display {d + 1} showed workspace {other}, not {beside[d]}, since '{doing[0]}'. Workspace {beside[d]} was shown there again by command.")
+                self.stand(beside[d])
+                self.shows(beside[d])
+                still()
+            if self.current() != ws:
+                visit(ws)
+            self.shows(ws)
             self.cli("focus", "--window-id", w[app])
-            self.settle()
+            still()
 
         def extra(ws):
             self.start_app("extra", ws)
@@ -1180,7 +1200,7 @@ class Gate:
             """The extra app ends, if it is still there."""
             pid = self.pids["extra"]
             t.tell(f"end {pid}")
-            self.settle(0.8)
+            self.settle(0.5)
             w.pop("extra")
             if not self.is_ours(pid, "extra"):
                 self.pids.pop("extra")
@@ -1191,9 +1211,9 @@ class Gate:
         def mend(row):
             """The two in their order again after a fault, so that the next try and the next row only show their own. The
             fault is told first, once per row. One of them always stays, or a workspace without a rule would end."""
-            self.visit(c)
-            self.cli("focus", "--window-id", w[one])
-            self.settle()
+            doing[0] = doing[0] or row  # `focus` tells first what the row before left on another display
+            focus(c, one)
+            doing[0] = row
             bad = self.faults(c)
             if not bad:
                 return
@@ -1214,7 +1234,6 @@ class Gate:
         hidden, back = Tries(), Tries()
         for _ in range(tries):
             mend("Cmd-H of one of two")
-            focus(c, one)
             if not press(H):
                 hidden.append(None)
                 continue
@@ -1243,7 +1262,6 @@ class Gate:
         mini = Tries()
         for _ in range(tries):
             mend("Minimised with Cmd-M")
-            focus(c, one)
             since = clock()
             if not press(M) or not heard(one, "mini", since, "on"):
                 mini.append(None)
@@ -1261,12 +1279,11 @@ class Gate:
         full = Tries()
         for _ in range(tries):
             mend("Native fullscreen")
-            focus(c, one)
             since = say(one, "fullscreen")
             if not heard(one, "full", since, "on"):
                 full.append(None)
                 continue
-            t.sleep(1.5)
+            still()
             since = say(one, "fullscreen")
             left = heard(one, "full", since, "off")
             t.sleep(2)
@@ -1289,11 +1306,11 @@ class Gate:
                 before, parent = t.rects.get(sheet), t.rects[w[two]]
                 out = [] if before else [f"{title.lower()} is not on the screen"]
                 self.go([a], "key", "", "way")
-                t.sleep(0.8)
+                t.sleep(0.4)
                 if before and sheet in t.rects and t.on.get(sheet, 1) and not self.hidden(t.rects[sheet]):
                     out.append("it stays in sight without its window")
                 self.go([c], "key", "", "way")
-                t.sleep(0.8)
+                t.sleep(0.4)
                 now = t.rects.get(sheet)
                 if before and not now:
                     out.append("it is gone")
@@ -1303,13 +1320,14 @@ class Gate:
                         out.append(f"at {list(now)}, before {list(before)}")
                 stays.append(out + shown(c) + self.faults(c))
                 say(two, "unsheet")
-                t.sleep(0.6)
+                still()
                 t.track(self.known)
             self.tally(f"14 {title} over a window stays with it over a switch away and back, no size changes{where}", stays, tries)
 
         mend("The app in front quits")
         # 4 An app ends by itself while it is in front
         ended = Tries()
+        doing[0] = "The app in front quits"
         for _ in range(tries):
             extra(a)
             say("extra", "quit")
@@ -1322,8 +1340,9 @@ class Gate:
         flash = Tries()
         for _ in range(tries):
             focus(a, single)
+            doing[0] = "A window opens and closes three times in a second"
             say(single, "flash")
-            t.sleep(3)
+            t.sleep(2.2)  # 1.4 s after the last one
             flash.append(shown(a) + self.faults(a))
         self.tally(f"14 A window opens and closes three times in a second: the others at their places{where}", flash, tries)
 
@@ -1332,6 +1351,7 @@ class Gate:
         extra(a)
         for _ in range(tries):
             focus(a, "extra")
+            doing[0] = "A window opens on a hidden workspace"
             since, tag = clock(), t.tag()
             self.send(c, tag)
             self.shows(c)
@@ -1342,11 +1362,12 @@ class Gate:
             t.sleep(1.5)
             late.append(shown(c) if opened else None)
             say("extra", "close")
-            t.sleep(0.6)
+            still()
         self.tally(f"14 A window opens on a hidden workspace 0.1 s after a key: the workspace of the key stays{where}", late, tries)
 
         # 9 One app, two windows, two workspaces
         focus(a, "extra")
+        doing[0] = "One app with a window on each of two workspaces"
         since = say("extra", "open")
         second = heard("extra", "opened", since)
         right = Tries()
@@ -1362,24 +1383,78 @@ class Gate:
             for i in range(tries * 2):
                 ws, window = ((a, w["extra"]), (c, second))[i % 2]
                 self.go([ws], "key", "", "way")
-                t.sleep(0.6)
+                t.sleep(0.3)
                 got = keys()
                 right.append(shown(ws) + ([] if t.top == window else ["another window is on top"])
                              + ([] if got and got[0][1] == window else [f"{got[0][0] if got else 'nobody'}{' on the other workspace' if got and got[0][0] == 'extra' else ''} got the key"]))
         self.tally(f"14 One app with a window on each of two workspaces: the right one in front, with the keys{where}", right, tries * 2)
-        say("extra", "close")
-        t.sleep(0.6)
-        away()
 
-        # 2 and 3 The only app of a workspace. Its own test apps go to another one meanwhile
+        # 11 and 12 The front window goes with Command, M or W, while its app has another one on a hidden workspace
+        elsewhere = {**{w[n]: n for n in self.where[c]}, second: "extra"}
+        gone = {M: Tries(), W: Tries()}
+
+        def goes(code, held, *left):
+            """`left`: the test apps that stay on the workspace."""
+            self.cli("move-node-to-workspace", "--window-id", w["extra"], a, fail=False)
+            focus(a, "extra")
+            doing[0] = f"Cmd-{'M' if code == M else 'W'} while the app has a window elsewhere"
+            if t.top != w["extra"] or t.front != self.pids["extra"] or second not in t.rects or not self.hidden(t.rects[second]):
+                self.notes.append("daily: Cmd-M or Cmd-W with another window elsewhere: one try left out, the two windows were not where they should be.")
+                return gone[code].append(None)
+            since = clock()
+            if not press(code, held=held) or code == M and not heard("extra", "mini", since, "on"):
+                return gone[code].append(None)
+            t.sleep(max(0, since + 1.5 - clock()))
+            seen = {elsewhere[int(i)]: e["t"] for e in reversed(t.events) if e["e"] == "win" and e["t"] >= since
+                    for i, v in e["w"].items() if int(i) in elsewhere and v[5] and not self.hidden(v[1:5])}
+            out = shown(a) + [f"display {d + 1} shows workspace {ws}, not {beside[d]}" for d, ws in (strangers().items() if beside else ())] + [f"{n} of workspace {c} seen {(at - since) * 1000:.0f} ms after the key" for n, at in seen.items()]
+            if code == W and w["extra"] in t.rects:
+                out.append("the window did not close")
+            out += to(*left)
+            gone[code].append([f"Command let go after {held} ms, {'others left there' if left else 'the workspace empty'}: {'; '.join(out)}"] if out else [])
+
+        def again():
+            """The minimised window comes back."""
+            since = say("extra", "restore")
+            heard("extra", "mini", since, "off")
+            still()
+
+        if second:
+            for held in (30, 200, 30):
+                goes(M, held, *self.where[a])
+                again()
+
+        # The only app of a workspace. Its own test apps go to another one meanwhile
         for n in self.where[a]:
             self.cli("move-node-to-workspace", "--window-id", w[n], b)
         cleared.append(a)
-        self.settle()
+        still()
+        if second:
+            for held in (200, 30, 200):
+                goes(M, held)
+                again()
+            for i in range(6):
+                goes(W, (30, 200)[i % 2])
+                if i == 5:
+                    break
+                visit(a)
+                new = heard("extra", "opened", say("extra", "open"))
+                if not new:
+                    break
+                w["extra"] = new
+                t.track(self.known | {new, second})
+                still()
+        self.tally(f"14 Cmd-M while the app has a window elsewhere: the workspace stays, nothing else is seen, the keys stay there{where}", gone[M], 6)
+        self.tally(f"14 Cmd-W of the last window while the app has one elsewhere: the same, nobody gets the key{where}", gone[W], 6)
+        visit(a)
+        away()
+
+        # 2 and 3
         alone, closed, chosen = Tries(), Tries(), Tries()
         extra(a)
         for _ in range(tries):
             focus(a, "extra")
+            doing[0] = "Cmd-H of the only app"
             place = t.rects.get(w["extra"])
             if not press(H):
                 alone.append(None)
@@ -1399,6 +1474,7 @@ class Gate:
                 extra(a)
                 focus(c, one)  # The app before this one, so Command and Tab choose it
                 focus(a, "extra")
+                doing[0] = f"Cmd-W{' and Tab' if tab else ' of the last window'}"
                 pressed = press(*([W, TAB] if tab else [W]))
                 t.sleep(1.5)
                 if not pressed:
@@ -1412,6 +1488,8 @@ class Gate:
                     app = name(t.front)
                     at = b if app in self.where[a] else self.lab_ws(app)
                     self.shows(at)
+                    if self.display_of[at] in beside:
+                        beside[self.display_of[at]] = at
                     found.append(shown(at) + to(app))
                 visit(a)
                 away()

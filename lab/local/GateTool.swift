@@ -8,7 +8,7 @@
 // "chord <code> <alt+shift+ctrl> <tag>" the same with other modifiers, only while an own app is in front, or with "empty" after the tag for the window manager's own keys on an empty workspace,
 // "display x y w h" one line per display, "key <code> <tag>" Option and that key, "probe <tag>" the test key F20 while an own
 // app is in front, "probe <tag> empty" while no window should have the keys, "click <x> <y> <tag>" on an own window,
-// "command <code>,<code> ... <tag>" those keys with Command held down, only while an own app is in front, "say <app> <word>" tells a test
+// "command <code>,<code> ... <tag> <ms>" those keys with Command held down until so long after the last one (100), only while an own app is in front, "say <app> <word>" tells a test
 // app to do something with its windows (LabApp.swift),
 // "rest on|off" looks only 4 times a second, "run <tag> <program> <arguments>", "end <pid>" asks an own app to quit, "leave" asks the window manager to quit,
 // "assist <pid>" plays the second program that switches AXEnhancedUserInterface on after every activation,
@@ -377,14 +377,14 @@ func chord(_ code: CGKeyCode, _ names: [String]) {
         for m in used.reversed() { flags.remove(m.flag); key(m.code, false, flags) }
     }
 }
-func command(_ codes: [CGKeyCode]) {
+func command(_ codes: [CGKeyCode], held: Int) {
     handLock.withLock {
         key(55, true, .maskCommand)
-        for code in codes {
+        for (i, code) in codes.enumerated() {
             usleep(50_000)
             key(code, true, .maskCommand)
             key(code, false, .maskCommand)
-            usleep(100_000)
+            usleep(i == codes.count - 1 ? UInt32(held) * 1000 : 100_000)
         }
         key(55, false, [])
     }
@@ -453,7 +453,7 @@ func record(hands: Bool) {
             case "command":  // Command stays down over all of them, so Tab after W is one gesture
                 guard frontPid().map({ shared.own.contains($0) }) == true else { skip(p[2], "another program is in front"); break }
                 emit(["t": now(), "e": "go", "tag": p[2]])
-                command(p[1].split(separator: ",").map { CGKeyCode(UInt16($0)!) })
+                command(p[1].split(separator: ",").map { CGKeyCode(UInt16($0)!) }, held: p.count > 3 ? min(1000, Int(p[3])!) : 100)
             case "say":
                 DistributedNotificationCenter.default().postNotificationName(.init("lab.gate.\(p[1])"), object: p[2], userInfo: nil, deliverImmediately: true)
             case "stack":  // The tracked windows on screen, front to back

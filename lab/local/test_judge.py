@@ -398,8 +398,11 @@ class FakeTool(gate.Tool):
             m.focus[m.at] = next(w for w, r in self.rects.items() if m.windows[w][0] == m.at and analyse_covers(r, (float(p[1]), float(p[2]))))
         if p[0] == "command":
             self.events.append({"t": self.t(), "e": "go", "tag": p[2]})
+            m.helds.append(int(p[3]))
             for code in p[1].split(","):
                 w, app = self.top, m.windows[self.top][2] if self.top in m.windows else ""
+                if code == "4" and m.strays:
+                    m.shown[0], m.strays = m.strays, None
                 if code == "4" and m.unhides:
                     if m.unhides == "swapped":  # Back, but behind the other window
                         m.windows[w] = m.windows.pop(w)
@@ -409,7 +412,12 @@ class FakeTool(gate.Tool):
                         m.said.append({"t": self.t(), "e": "mini", "w": w, "v": "on", "app": app})
                 elif code == "13":
                     del m.windows[w]
-                elif code == "48":
+                if code in ("13", "46") and m.throws:
+                    other = next((o for o, v in m.windows.items() if v[2] == app and v[0] != m.at), None)
+                    if other:
+                        m.go(m.windows[other][0])
+                        m.focus[m.at] = other
+                if code == "48":
                     m.asleep.discard(m.last)
                     m.go(m.windows[m.last][0])
                     m.focus[m.at] = m.last
@@ -431,8 +439,9 @@ class FakeTool(gate.Tool):
                 m.full = not m.full
                 tell("full", mine[0], "on" if m.full else "off")
             elif p[2] == "restore":
-                m.asleep.discard(mine[0])
-                tell("mini", mine[0], "off")
+                w = next((w for w in mine if w in m.asleep), mine[0])
+                m.asleep.discard(w)
+                tell("mini", w, "off")
             elif p[2] in ("sheet", "picker"):
                 m.sheets[990] = mine[0]
                 tell("sheet", 990)
@@ -546,6 +555,7 @@ class Mac:
     """`stubborn`: an app that comes forward right after a key does not change the workspace, as it should be."""
 
     def __init__(self, displays=ONE, touched_at=0, stubborn=True, deaf=False, overlay="good", style="slide"):
+        self.throws, self.strays, self.helds = False, None, []  # `throws`: a window that goes takes the person to the app's other one; `strays`: what the first Cmd-H shows on display 1
         self.unhides, self.paint, self.order = False, None, []  # `paint`: pictures come, "right", "floats on top" or "floats missing"
         self.style, self.crosses, self.placed = style, False, {}
         self.asleep, self.sheets, self.stretch, self.last, self.full, self.follows = set(), {}, 0, None, False, False
@@ -788,7 +798,7 @@ class Flow(unittest.TestCase):
 
     def test_a_display_without_a_free_key_daily(self):
         g, text = self.keyless(["daily"], empty=True)
-        self.assertEqual({d: sum(r[0].endswith(f"display {d}") for r in g.rows) for d in (1, 2)}, {1: 14, 2: 14})
+        self.assertEqual({d: sum(r[0].endswith(f"display {d}") for r in g.rows) for d in (1, 2)}, {1: 16, 2: 16})
         self.assertNotIn("put in order again", "".join(g.notes))
 
     def test_a_day_on_one_display_with_a_fault(self):
@@ -810,7 +820,7 @@ class Flow(unittest.TestCase):
             g, stopped, said = self.run_gate(Mac(displays), ["daily"])
             self.assertIsNone(stopped)
             rows = {r[0]: r for r in g.rows}
-            self.assertEqual(len(rows), 14 * len(displays))
+            self.assertEqual(len(rows), 16 * len(displays))
             self.assertEqual({n: r[1] for n, r in rows.items() if r[3] not in ("pass", "too few")}, {}, said)
 
     def test_a_day_where_hidden_apps_come_back(self):
@@ -829,6 +839,34 @@ class Flow(unittest.TestCase):
         g, stopped, said = self.run_gate(mac, ["daily"])
         self.assertIsNone(stopped)
         self.assertEqual({r[0]: r[1] for r in g.rows if r[3] == "FAIL"}, {"14 Cmd-H of one of two (unhide is on): back at once in its own place, with the keys": "5 of 5"}, said)
+
+    def test_a_window_that_goes_takes_nobody_along(self):
+        m, w = (f"14 Cmd-{k} while the app has a window elsewhere: the workspace stays, nothing else is seen, the keys stay there" if k == "M" else
+                "14 Cmd-W of the last window while the app has one elsewhere: the same, nobody gets the key" for k in "MW")
+        for throws, found in ((False, "0 of 6"), (True, "6 of 6")):
+            mac = Mac()
+            mac.throws = throws
+            g, stopped, said = self.run_gate(mac, ["daily"])
+            self.assertIsNone(stopped)
+            self.assertEqual({r[0]: r[1] for r in g.rows if r[0] in (m, w)}, {m: found, w: found}, said)
+            self.assertEqual((mac.helds.count(30), mac.helds.count(200)), (6, 6))
+            self.assertEqual({r[0] for r in g.rows if r[3] == "FAIL"}, {m, w} if throws else set(), said)
+        told = [f for name, _, f in g.faulty if name == m]
+        self.assertIn("Command let go after 30 ms, others left there: workspace ", told[0])
+        self.assertIn("extra of workspace ", told[0])
+        self.assertIn("extra got the key", told[0])
+        self.assertIn("the workspace empty", told[-1])
+
+    def test_what_a_fault_leaves_on_the_other_display(self):
+        """It stands in its own row and note, and the rows after it start with the workspace that was there."""
+        mac = Mac(PAIR)
+        mac.unhides, mac.strays = True, "3"
+        g, stopped, said = self.run_gate(mac, ["daily2"])
+        self.assertIsNone(stopped)
+        self.assertEqual({r[0]: r[1] for r in g.rows if r[3] == "FAIL"}, {"14 Cmd-H of one of two (unhide is on): back at once in its own place, with the keys, display 2": "1 of 5"}, said)
+        told = [n for n in g.notes if "showed workspace 3" in n]
+        self.assertEqual(len(told), 1, g.notes)
+        self.assertIn("since 'Cmd-H of one of two'", told[0])
 
     def test_a_day_with_faults(self):
         mac = Mac()
