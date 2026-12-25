@@ -170,6 +170,8 @@ final class FakeMac: @unchecked Sendable {
     var frontToTell = FakeMac.finder
     var frontToldAt: Micro = 0
     static let finder: Int32 = 500
+    /// The file of the program that outlives a crash of it.
+    let owedFlags = OwedFlags(file: nil)
     /// Windows in native fullscreen whose Space is in front of the desktop, by display.
     var spaces: [UInt32: FakeWindow] = [:] {
         didSet {

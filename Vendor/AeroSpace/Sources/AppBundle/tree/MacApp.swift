@@ -58,6 +58,7 @@ final class MacApp: AbstractApp {
                 return axApp.threadGuarded.getIndividual(Ax.windowsAttr).valueOrNil?.first { $0.windowId == id }?.ax
             }),
             thread: RunLoopWriterThread(thread: thread),
+            debt: OwedFlags.shared.debt(of: nsApp.processIdentifier),
             news: { [pid = nsApp.processIdentifier] in SwitchDriver.hear($0, from: pid) },
         )
     }

@@ -129,7 +129,7 @@ struct FocusCommand: Command {
             return wrapAroundTheWorkspace(seen, io)
         case .wrapAroundAllMonitors:
             wrappedMonitor.visibleWorkspace.findInhabitedLeafWindowRecursive(snappedTo: direction.opposite)?.markAsMostRecentChild()
-            let isFocused = wrappedMonitor.visibleWorkspace.focusWorkspace()
+            let isFocused = focusDisplay(wrappedMonitor)
             DisplayPath.shared.crossed(direction, surroundings, to: wrappedMonitor, leaving: surroundings.window)
             return .from(bool: isFocused)
     }

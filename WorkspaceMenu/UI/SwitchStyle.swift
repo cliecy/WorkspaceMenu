@@ -22,15 +22,16 @@ enum SwitchStyle: String, CaseIterable {
         switch self {
         case .slide: return tr("Slide", "滑动")
         case .soft: return tr("Soft", "柔和")
-        case .off: return tr("Off", "关闭")
+        case .off: return tr("Instant", "无动画")
         }
     }
 
-    /// What sliding takes, and where the choice doesn't do what it says.
+    /// What sliding takes, what changing at once is like, and where the choice doesn't do what it says.
     static func caption(_ shown: SwitchStyle, allowed: Bool, reduceMotion: Bool = false, lowPower: Bool = false,
                         reduceTransparency: Bool = false) -> String? {
         let noBlur = tr("Reduce Transparency is on in System Settings, so windows change at once.",
                         "系统设置里打开了「降低透明度」，所以窗口直接更换。")
+        if shown == .off { return tr("Windows change at once, as before 3.0.", "窗口直接更换，和 3.0 以前一样。") }
         guard shown == .slide else { return shown == .soft && reduceTransparency ? noBlur : nil }
         let pictures = tr("Slide takes pictures of your windows, only in memory, and macOS shows its dot by the clock.",
                           "滑动会给你的窗口拍画面，只留在内存里，macOS 会在时钟旁显示小圆点。")

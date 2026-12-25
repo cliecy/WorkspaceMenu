@@ -207,6 +207,26 @@ struct PassBenchTest {
         try await bench.finish()
     }
 
+    /// The app in front answers slowly, as many do. The command names its workspace, so it goes there without that.
+    @Test(arguments: [15, 60, 400]) func aSlowAppInFrontHoldsNoKeyUp(cost: Int) async throws {
+        let bench = try await PassBench()
+        bench.window("slow", on: "1"); bench.window("new", on: "2")
+        try await bench.show("1")
+        await bench.pass(3000)
+        bench.app("slow").answers = .after(cost)
+        let start = bench.clock.now
+        bench.command("workspace 2")
+        try await bench.until("the new window is there") { !bench["new"].isInCorner }
+        #expect(bench.clock.now - start <= 10, "\(bench.clock.now - start) ms")
+        try await bench.settle()
+        #expect(globalFocus.windowOrNil == bench["new"])
+        // Its answer counts all the same: that window was the last one there
+        bench.command("workspace 1")
+        try await bench.settle()
+        #expect(globalFocus.windowOrNil == bench["slow"])
+        try await bench.finish()
+    }
+
     @Test func quittingTakesThePicturesAwayFirst() async throws {
         let host = FakeHost([1: CGRect(x: 0, y: 25, width: 1920, height: 1055)])
         SwitchMotion.style = .slide

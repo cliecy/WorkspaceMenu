@@ -118,7 +118,7 @@ extension Surroundings {
 
     /// The window that gets the focus on the display the key goes to. Nil: whichever its workspace says, the one used last.
     @MainActor func landing(on display: MonitorInfo, _ direction: CardinalDirection, wholeDisplay: Bool = false) -> Window? {
-        if let window = SwitchDriver.shared.windowInFullscreenSpace(on: display), window.nodeMonitorInfo?.corner == display.corner { return window }
+        if let window = windowInFront(of: display) { return window }
         let workspace = display.visibleWorkspace
         let onTop = workspace.rootTilingContainer.mostRecentWindowRecursive.flatMap { $0.isFullscreen ? $0 : nil }
         if let window = windowLeft(on: display, direction), window.isFloating || window.parent is TilingContainer && (onTop == nil || onTop == window) { return window }
@@ -247,4 +247,12 @@ extension Window {
     guard let window else { return display.visibleWorkspace.focusWorkspace() }
     if window.inNativeSpace { SwitchIntent.current?.fullscreen = window.windowId }
     return window.focusWindow()
+}
+
+/// For a key that names a display and has no direction, or wraps around: what the person sees there gets the focus.
+@MainActor func focusDisplay(_ display: MonitorInfo) -> Bool { focusLanding(windowInFront(of: display), on: display) }
+
+/// The window in macOS full screen that covers the workspace of the display.
+@MainActor private func windowInFront(of display: MonitorInfo) -> Window? {
+    SwitchDriver.shared.windowInFullscreenSpace(on: display).flatMap { $0.nodeMonitorInfo?.corner == display.corner ? $0 : nil }
 }
