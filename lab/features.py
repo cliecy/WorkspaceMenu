@@ -150,6 +150,7 @@ class Lab:
         app = self.app("a", 1)
         self.app("b", 2)
         self.cli("workspace", "1")
+        self.cli("focus", "--window-id", app.ids[1])
         time.sleep(1)
         hands, home_at = self.hands, (500, 400)
 
@@ -158,7 +159,7 @@ class Lab:
             ACTS.unlink(missing_ok=True)
             hands.do(f"go {home_at[0]} {home_at[1]}")
             time.sleep(0.12)  # macOS ignores the mouse for a moment after that
-            start, most, faults = len(hands.events), 0, []
+            start, mark, most, faults = len(hands.events), len(app.events), 0, []
             began = hands.do("state")["at"]
             for step in steps:
                 if isinstance(step, (int, float)):
@@ -177,7 +178,8 @@ class Lab:
                 faults.append(f"ran {self.acts() or 'nothing'}, not {list(wanted) or 'nothing'}")
             if heard != list(to_app):
                 faults.append(f"apps heard {heard or 'nothing'}, not {list(to_app) or 'nothing'}")
-            if (keys := [e["code"] for e in hands.of("typed", start)]) != list(typed):
+            # What the app itself got: a tap still hears keys that macOS then gives to a shortcut
+            if (keys := [e["code"] for e in app.events[mark:] if e["e"] == "key"]) != list(typed):
                 faults.append(f"apps got the keys {keys}, not {list(typed)}")
             off = max(abs(a - b) for a, b in zip(began, end["at"]))
             if stays and off > 2:

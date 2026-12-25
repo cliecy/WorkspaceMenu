@@ -1,1 +1,1 @@
-{"builds": "816900d 4e17402", "arrivals": 20, "candidate": "4e17402", "reference": "816900d", "bad": "", "gate": true, "gate_args": "--compare --parts tab --styles slide off --tries 30", "measure": false}
+{"builds": "c3e444d", "arrivals": 20, "candidate": "c3e444d", "reference": "", "bad": "", "gate": true, "gate_args": "--parts switch burst keys move daily life kill tab --tries 20", "measure": false, "features": true, "features_args": "--tries 10", "starts": "2.1.3"}

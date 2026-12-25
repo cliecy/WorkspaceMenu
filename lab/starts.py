@@ -74,6 +74,19 @@ class Starts(Lab):
             self.apps.append(App(name, features.COLORS[name], **options))
             time.sleep(0.3)
 
+    def settle(self):
+        """Every app on its workspace, also when it takes its time."""
+        for app in self.apps:
+            self.until(lambda: self.m.knows(app.ids[1]), 15)
+        for _ in range(4):
+            if (now := self.workspaces()) == HOMES:
+                return
+            for app in self.apps:
+                if now.get(app.name) != HOMES[app.name]:
+                    self.m.place(app.ids[1], HOMES[app.name])
+            time.sleep(2)
+        raise RuntimeError(f"the windows did not go to their workspaces: {self.workspaces()}")
+
     def main_size(self):
         out = run("osascript", "-l", "JavaScript", "-e", 'ObjC.import("AppKit"); const f = $.NSScreen.screens.js[0].frame; f.size.width + " " + f.size.height')
         self.size = [float(x) for x in out.split()]
@@ -100,8 +113,14 @@ class Starts(Lab):
                     if (now := self.frames()) != before:
                         faults.append(f"windows moved without the permission: {now}")
                     self.allow()
+                    # What System Settings says to everybody when a switch there changes
+                    run("osascript", "-l", "JavaScript", "-e", 'ObjC.import("Foundation"); $.NSDistributedNotificationCenter.defaultCenter.postNotificationNameObjectUserInfoDeliverImmediately("com.apple.accessibility.api", $(), $(), true)')
                     start = time.monotonic()
                 took = self.until(answers, 40)
+                if took is None and not allowed:
+                    self.m.stop()
+                    run("open", self.m.app, check=True)
+                    faults.append(f"after a restart it {'answers' if self.until(answers, 40) is not None else 'does not answer either'}")
                 if took is None:
                     faults.append("it did not answer within 40 s" + ("" if allowed else " after it was allowed"))
                 else:
@@ -150,9 +169,7 @@ class Starts(Lab):
                     run("defaults", "write", self.m.id, key, kind, value.hex() if isinstance(value, bytes) else str(value).lower() if isinstance(value, bool) else value, check=True)
                 self.m._launch()
                 self.open_all(HOMES)
-                time.sleep(1)
-                for app in self.apps:
-                    self.m.place(app.ids[1], HOMES[app.name])
+                self.settle()
                 for ws, words in LAYOUTS.items():
                     self.cli("workspace", ws)
                     self.cli(*words)
@@ -222,9 +239,7 @@ class Starts(Lab):
             for _ in range(self.tries):
                 self.m._launch()
                 self.open_all(HOMES, delay=delay)
-                time.sleep(1)
-                for app in self.apps:
-                    self.m.place(app.ids[1], HOMES[app.name])
+                self.settle()
                 self.cli("workspace", "1")
                 time.sleep(5)
                 shown = self.frames()
@@ -232,7 +247,9 @@ class Starts(Lab):
                 time.sleep(1)
                 hidden = [n for n, f in self.frames().items() if self.seen(f) < 0.1]
                 start = time.monotonic()
-                run("open", "-n", "-a", self.m.app, "--args", "--bring-windows-back", check=True)
+                said = WORK / "brought-back.txt"
+                said.unlink(missing_ok=True)
+                run("open", "-n", "--stderr", said, "-a", self.m.app, "--args", "--bring-windows-back", check=True)
                 there = self.until(lambda: all(self.seen(f) > 0.6 for f in self.frames().values()), 12)
                 ended = self.until(lambda: not self.pid(), 12)
                 now, faults = self.frames(), []
@@ -243,6 +260,9 @@ class Starts(Lab):
                 if ended is None:
                     faults.append("it did not end by itself")
                     self.m.stop()
+                words = said.read_text(errors="replace") if said.exists() else ""
+                if "Windows brought back" not in words:
+                    faults.append("it said " + " ".join(l.strip() for l in words.splitlines() if "Message:" in l or "Coordinate:" in l or "Fatal" in l)[:300])
                 faults += [f"window {n} moved although it was in sight" for n in ("a", "b") if max(abs(p - q) for p, q in zip(shown[n], now[n])) > 2]
                 back.append(("; ".join(faults + self.fresh_crash()) or None, there and there * 1000))
                 self.m._launch()
