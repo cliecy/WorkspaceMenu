@@ -39,6 +39,7 @@ Notes for 3.0 collect here while it is built on the `next` branch, so that 2.x r
 - A window in full screen or in the Dock no longer jumps into the layout when its app is slow to answer or the screen is locked.
 - Long messages at the bottom of the screen are no longer cut off, and they stay for six seconds.
 - Settings and messages name the permission as your macOS does: Accessibility, Device Control and Data Access (27.0 to 27.2) or System & App Protection Override (from 27.3).
+- **Direction keys go to the display you expect.** With several displays, the key goes to the nearest display the window faces, and the opposite key right after goes back.
 
 ## 简体中文
 
@@ -77,3 +78,4 @@ Notes for 3.0 collect here while it is built on the `next` branch, so that 2.x r
 - 应用响应慢或屏幕锁定时，全屏的窗口或收进程序坞的窗口不会再被排进布局。
 - 屏幕底部较长的提示不再被截断，并会停留六秒。
 - 设置和提示按你的 macOS 版本称呼这项权限：辅助功能、设备控制和数据访问（27.0 到 27.2）或系统与App保护覆盖（27.3 起）。
+- **方向键会去你预想的那块显示器。** 有多块显示器时，方向键去窗口正对着的最近一块，紧接着按反方向的键就会回去。

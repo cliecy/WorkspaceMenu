@@ -50,6 +50,19 @@ extension Workspace {
     slotOrders[workspace.name] = order
 }
 
+/// Two tiled windows of different workspaces take each other's places. False if one of them has no tile of its own now.
+@MainActor func swapAcrossWorkspaces(_ first: Window, _ second: Window) -> Bool {
+    guard let one = first.nodeWorkspace, let other = second.nodeWorkspace, one !== other,
+          first.parent is TilingContainer, second.parent is TilingContainer, !first.isFullscreen, !second.isFullscreen
+    else { return false }
+    for (workspace, old, new) in [(one, first, second), (other, second, first)] {
+        slotOrders[workspace.name] = slotOrders[workspace.name]?.map { $0 == old.windowId ? new.windowId : $0 }
+        strips[workspace.name]?.strip.renumber { $0 == old.windowId.rawId ? new.windowId.rawId : $0 }
+    }
+    swapWindows(mruDominant: first, second)
+    return true
+}
+
 /// `move <direction>` in a workspace that keeps a layout: swap with the nearest window in that direction.
 /// Returns nil when there is none, so the command can fall back to its usual boundary handling.
 /// In a scrolling workspace the strip knows what moving means.

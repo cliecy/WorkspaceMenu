@@ -7,9 +7,17 @@ struct FocusMonitorCommand: Command {
 
     func run(_ env: CmdEnv, _ io: CmdIo) -> BinaryExitCode {
         guard let target = args.resolveTargetOrReportError(env, io) else { return .fail }
-        return switch args.target.val.resolve(Surroundings(target.windowOrNil, in: target.workspace), wrapAround: args.wrapAround) {
-            case .success(let targetMonitor): .from(bool: targetMonitor.visibleWorkspace.focusWorkspace())
-            case .failure(let msg): .fail(io.err(msg))
+        let surroundings = Surroundings(target.windowOrNil, in: target.workspace)
+        switch args.target.val.resolve(surroundings, wrapAround: args.wrapAround) {
+            case .success(let targetMonitor):
+                guard let direction = args.target.val.directionOrNil else {
+                    return .from(bool: targetMonitor.visibleWorkspace.focusWorkspace())
+                }
+                let landing = surroundings.landing(on: targetMonitor, direction, wholeDisplay: true)
+                let isFocused = landing?.focusWindow() ?? targetMonitor.visibleWorkspace.focusWorkspace()
+                DisplayPath.shared.crossed(direction, surroundings, to: targetMonitor, leaving: surroundings.window)
+                return .from(bool: isFocused)
+            case .failure(let msg): return .fail(io.err(msg))
         }
     }
 }
@@ -19,7 +27,7 @@ extension MonitorTarget {
         let currentMonitor = surroundings.display
         switch self {
             case .direction(let direction):
-                let seen = surroundings.look(direction)
+                let seen = surroundings.look(direction, wholeDisplay: true)
                 guard let wrapped = seen.wrappedDisplay else {
                     return .failure("Should never happen. Can't find the current monitor")
                 }

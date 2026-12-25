@@ -26,7 +26,7 @@ struct FocusCommand: Command {
             surroundings.goByFrames(await framesOfFloatingWindows(target.workspace))
             let seen = surroundings.look(direction)
             if let next = seen.window { return .from(bool: next.focusWindow()) }
-            return hitWorkspaceBoundaries(seen, io, args, direction)
+            return hitWorkspaceBoundaries(seen, surroundings, io, args, direction)
         }
         // WorkspaceMenu: before floating windows are put into the tree
         let surroundings: Surroundings? = if case .direction = args.target { Surroundings(target.windowOrNil, in: target.workspace) } else { nil }
@@ -43,9 +43,10 @@ struct FocusCommand: Command {
     @MainActor private func _run(_ target: LiveFocus, _ surroundings: Surroundings?, _ io: CmdIo) -> BinaryExitCode {
         switch args.target {
             case .direction(let direction):
-                guard let seen = surroundings?.look(direction) else { return .fail(io.err(bugPrompt())) }
+                guard let surroundings else { return .fail(io.err(bugPrompt())) }
+                let seen = surroundings.look(direction)
                 if let next = seen.window { return .from(bool: next.focusWindow()) }
-                return hitWorkspaceBoundaries(seen, io, args, direction)
+                return hitWorkspaceBoundaries(seen, surroundings, io, args, direction)
             case .windowId(let windowId):
                 if let windowToFocus = Window.get(byId: windowId) {
                     if windowToFocus.inNativeSpace { SwitchIntent.current?.fullscreen = windowId }
@@ -83,6 +84,7 @@ struct FocusCommand: Command {
 
 @MainActor private func hitWorkspaceBoundaries(
     _ seen: InDirection,
+    _ surroundings: Surroundings,
     _ io: CmdIo,
     _ args: FocusCmdArgs,
     _ direction: CardinalDirection,
@@ -100,15 +102,19 @@ struct FocusCommand: Command {
                 return .fail(io.err(bugPrompt("Should never happen. Can't find the current monitor")))
             }
             if let targetMonitor = seen.display {
-                return .from(bool: targetMonitor.visibleWorkspace.focusWorkspace())
+                let landing = surroundings.landing(on: targetMonitor, direction)
+                let isFocused = landing?.focusWindow() ?? targetMonitor.visibleWorkspace.focusWorkspace()
+                DisplayPath.shared.crossed(direction, surroundings, to: targetMonitor, leaving: surroundings.window)
+                return .from(bool: isFocused)
             } else {
-                return hitAllMonitorsOuterFrameBoundaries(seen, io, args, direction, wrapped)
+                return hitAllMonitorsOuterFrameBoundaries(seen, surroundings, io, args, direction, wrapped)
             }
     }
 }
 
 @MainActor private func hitAllMonitorsOuterFrameBoundaries(
     _ seen: InDirection,
+    _ surroundings: Surroundings,
     _ io: CmdIo,
     _ args: FocusCmdArgs,
     _ direction: CardinalDirection,
@@ -123,7 +129,9 @@ struct FocusCommand: Command {
             return wrapAroundTheWorkspace(seen, io)
         case .wrapAroundAllMonitors:
             wrappedMonitor.visibleWorkspace.findInhabitedLeafWindowRecursive(snappedTo: direction.opposite)?.markAsMostRecentChild()
-            return .from(bool: wrappedMonitor.visibleWorkspace.focusWorkspace())
+            let isFocused = wrappedMonitor.visibleWorkspace.focusWorkspace()
+            DisplayPath.shared.crossed(direction, surroundings, to: wrappedMonitor, leaving: surroundings.window)
+            return .from(bool: isFocused)
     }
 }
 

@@ -79,17 +79,15 @@ struct MoveCommand: Command {
                     return .succ
             }
         case .allMonitorsOuterFrame:
-            let seen = Surroundings(window, in: workspace).look(direction)
+            let surroundings = Surroundings(window, in: workspace)
+            let seen = surroundings.look(direction)
             guard seen.wrappedDisplay != nil else {
                 return .fail(io.err("Should never happen. Can't find the current monitor"))
             }
 
-            if seen.display != nil {
-                let moveNodeToMonitorArgs = MoveNodeToMonitorCmdArgs(target: .direction(direction))
-                    .with(\.windowId, window.windowId)
-                    .with(\.focusFollowsWindow, globalFocus.windowOrNil == window)
-
-                return MoveNodeToMonitorCommand(args: moveNodeToMonitorArgs).run(env, io)
+            if let targetMonitor = seen.display {
+                return moveNode(window, to: targetMonitor, direction, surroundings, io,
+                                focusFollowsWindow: globalFocus.windowOrNil == window, failIfNoop: false)
             } else {
                 return hitAllMonitorsOuterFrameBoundaries(window, workspace, args, direction)
             }

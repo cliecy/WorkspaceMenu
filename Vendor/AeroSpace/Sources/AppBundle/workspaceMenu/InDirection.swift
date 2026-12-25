@@ -24,15 +24,19 @@ struct Surroundings {
     /// The windows of all workspaces in view and their frames as they are shown, also those that others cover. Without
     /// columns that are scrolled out of view.
     var windows: [(window: Window, frame: Rect)]
+    /// The command starts where the focus is, not in a window or workspace it names.
+    let hasFocus: Bool
     /// The windows of the workspace float where they like, so the tree doesn't know which one lies where.
     var goesByFrames = false
 
-    /// Asks no app and changes nothing: a command can look around in the middle of its work.
+    /// Asks no app and changes no window: a command can look around in the middle of its work.
     @MainActor init(_ window: Window?, in workspace: Workspace, on display: MonitorInfo? = nil) {
         self.workspace = workspace
         self.window = window
         self.display = display ?? workspace.nodeMonitorInfo ?? mainMonitorInfo
         displays = globalSortedMonitorInfos
+        let focus = globalFocus
+        hasFocus = focus.workspace === workspace && focus.windowOrNil == window
         windows = Workspace.all.filter { $0.isVisible || $0 === workspace }.flatMap(shownFrames)
         from = self.display.rect
         if let window { from = windows.first { $0.window == window }?.frame ?? from }
@@ -61,7 +65,9 @@ struct InDirection {
 }
 
 extension Surroundings {
-    @MainActor func look(_ direction: CardinalDirection) -> InDirection {
+    /// `wholeDisplay`: the command is about displays, so the frame of the window doesn't matter.
+    @MainActor func look(_ direction: CardinalDirection, wholeDisplay: Bool = false) -> InDirection {
+        DisplayPath.shared.keyPressed()
         var result = InDirection()
         if goesByFrames {
             (result.window, result.wrappedWindow) = floatingWindow(direction)
@@ -72,16 +78,49 @@ extension Surroundings {
             }
             result.wrappedWindow = workspace.findInhabitedLeafWindowRecursive(snappedTo: direction.opposite)
         }
-        (result.display, result.wrappedDisplay) = display(direction)
+        (result.display, result.wrappedDisplay) = display(direction, wholeDisplay)
         return result
     }
 
-    /// Upstream's: the displays that share a row with this one (left and right) or don't (up and down), in their order.
-    private func display(_ direction: CardinalDirection) -> (MonitorInfo?, wrapped: MonitorInfo?) {
+    /// The way back, or else by `DisplayRule`. Wrapping around goes by upstream's list: the displays that share a row with this
+    /// one (left and right) or don't (up and down), in their order.
+    @MainActor private func display(_ direction: CardinalDirection, _ wholeDisplay: Bool) -> (MonitorInfo?, wrapped: MonitorInfo?) {
         let monitors = displays.filter { isHere($0) || $0.relation(to: display) == direction.orientation }
         guard let index = monitors.firstIndex(where: isHere) else { return (nil, nil) }
         let next = index + direction.focusOffset
-        return (monitors.getOrNil(atIndex: next), monitors.get(wrappingIndex: next))
+        let wrapped = monitors.get(wrappingIndex: next)
+        guard displays.count > 1, let here = displays.firstIndex(where: isHere) else { return (monitors.getOrNil(atIndex: next), wrapped) }
+        if let back = DisplayPath.shared.wayBack(direction, self), let display = displays.first(where: { $0.corner == back.left }) {
+            return (display, wrapped)
+        }
+        let targets = DisplayRule.targets(displays.map(\.rect), from: here, start(direction, wholeDisplay), direction)
+        return (DisplayPath.shared.usedLast(targets.map { displays[$0] }), wrapped)
+    }
+
+    private func start(_ direction: CardinalDirection, _ wholeDisplay: Bool) -> DisplayRule.Turned {
+        DisplayRule.start(wholeDisplay || window?.isFullscreen == true ? display.rect : from, on: display.rect, direction)
+    }
+
+    /// The window that gets the focus on the display the key goes to. Nil: whichever its workspace says, the one used last.
+    @MainActor func landing(on display: MonitorInfo, _ direction: CardinalDirection, wholeDisplay: Bool = false) -> Window? {
+        let workspace = display.visibleWorkspace
+        let onTop = workspace.rootTilingContainer.mostRecentWindowRecursive.flatMap { $0.isFullscreen ? $0 : nil }
+        if let back = DisplayPath.shared.wayBack(direction, self), back.left == display.corner,
+           let window = back.leftWindow.flatMap(Window.get(byId:)), window.nodeWorkspace === workspace, window.lifeStatus.isInhabited,
+           window.isFloating || window.parent is TilingContainer && (onTop == nil || onTop == window)
+        {
+            return window
+        }
+        // One in full screen, or a floating one used last, lies on top
+        guard !wholeDisplay, onTop == nil, workspace.desktopMRU?.parent is TilingContainer else { return nil }
+        let inView = workspace.scrolls ? wholeInStrip(workspace) : nil
+        var windows = shownFrames(workspace).filter { $0.window.isInFront }
+        if let inView {
+            let whole = windows.filter { inView.contains($0.window.windowId.rawId) }
+            windows = whole.isEmpty ? windows.max { $0.frame.width < $1.frame.width }.map { [$0] } ?? [] : whole
+        }
+        let facing = DisplayRule.landing(windows.map(\.frame), start(direction, wholeDisplay), direction).map { windows[$0].window }
+        return workspace.windowsByRecency.first { facing.contains($0) }
     }
 
     private func isHere(_ monitor: MonitorInfo) -> Bool { monitor.rect.topLeftCorner == display.rect.topLeftCorner }
@@ -132,6 +171,17 @@ extension Surroundings {
             case .down: others.min { $0.frame.center.y < $1.frame.center.y }
         }
         return (nil, wrapped?.window)
+    }
+}
+
+extension Window {
+    /// Tiled, and no other window of an accordion lies on top of it.
+    @MainActor fileprivate var isInFront: Bool {
+        guard parent is TilingContainer else { return false }
+        return parentsWithSelf.allSatisfy { node in
+            guard let parent = node.parent as? TilingContainer, parent.layout == .accordion else { return true }
+            return parent.mostRecentInhabitedChild === node
+        }
     }
 }
 
