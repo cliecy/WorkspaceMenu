@@ -1,261 +1,36 @@
 import AppKit
 import ApplicationServices
+import Carbon.HIToolbox
 
-// Built-in mouse buttons using a native macOS CGEventTap.
-// Works with any 5-button mouse out of the box — no Karabiner-Elements, VID/PID rules, or helper scripts.
+// Built-in mouse buttons using a native macOS CGEventTap. Works with any mouse out of the box — no Karabiner-Elements,
+// VID/PID rules, or helper scripts. What the buttons do is in MouseBindings.swift.
 //
-// Back (button 3), Forward (button 4) and Middle (button 2) each run one action: keep the normal click,
-// the previous/next workspace on the display under the pointer, the last used workspace on any display, or any
-// WorkspaceMenu shortcut action.
-// The presets set all three at once; Custom keeps the user's own choice.
 // - Hold ⌘ while clicking -> Passes straight through to apps
 // - While tiling is paused or offline -> Passes straight through untouched
+//
+// A press is either held back whole, with its movement and its release, or not at all, so no app ever sees half a click.
+// One tap hears buttons go down and up while any has an action. A second one hears movement, and only while a button is held.
 
-enum MouseSideButtonsMode: String, CaseIterable, Codable, Sendable {
-    case workspaces
-    case forwardOnly
-    case custom
-    case off
-
-    var title: String {
-        switch self {
-        case .workspaces: return tr("Switch workspaces", "切换工作区")
-        case .forwardOnly: return tr("Forward only", "仅前进键")
-        case .custom: return tr("Custom", "自定义")
-        case .off: return tr("Off", "关闭")
-        }
-    }
-
-    var summary: String {
-        switch self {
-        case .workspaces:
-            return tr("Back and Forward cycle on the display under the pointer. Hold ⌘ to pass clicks through. Pausing tiling also restores normal clicks.",
-                      "后退和前进侧键在指针所在屏幕上循环切换。按住 ⌘ 或暂停平铺时，侧键交给应用。")
-        case .forwardOnly:
-            return tr("Forward cycles on the display under the pointer. Back keeps its normal action. Hold ⌘ or pause tiling to pass Forward through.",
-                      "前进侧键在指针所在屏幕上循环切换，后退键保留原功能。按住 ⌘ 或暂停平铺时，前进键交给应用。")
-        case .custom:
-            return tr("Each button does what you pick below. Hold ⌘ or pause tiling to pass clicks through.",
-                      "每个按键执行下方选择的操作。按住 ⌘ 或暂停平铺时，按键交给应用。")
-        case .off:
-            return tr("Side buttons stay normal Back and Forward in every app.",
-                      "鼠标侧键保持所有应用的默认前进/后退行为。")
-        }
-    }
-
-    var symbol: String {
-        switch self {
-        case .workspaces: return "computermouse.fill"
-        case .forwardOnly: return "computermouse"
-        case .custom: return "slider.horizontal.3"
-        case .off: return "nosign"
-        }
-    }
-}
-
-enum MouseSideButtonAction: Equatable, Sendable {
-    case previous
-    case next
-}
-
-/// The mouse buttons WorkspaceMenu can take over.
-enum MouseButton: String, CaseIterable, Codable, Sendable {
-    case back, forward, middle
-
-    /// CoreGraphics button number (`CGEventField.mouseEventButtonNumber`).
-    var number: Int64 {
-        switch self {
-        case .back: return MouseSideButtons.backButton
-        case .forward: return MouseSideButtons.forwardButton
-        case .middle: return MouseSideButtons.middleButton
-        }
-    }
-
-    init?(number: Int64) {
-        guard let button = Self.allCases.first(where: { $0.number == number }) else { return nil }
-        self = button
-    }
-
-    var title: String {
-        switch self {
-        case .back: return tr("Back button", "侧后键")
-        case .forward: return tr("Forward button", "侧前键")
-        case .middle: return tr("Middle button", "中键")
-        }
-    }
-}
-
-/// What one mouse button does. Stored as a string: `pass`, `previous`, `next`, `hold-shortcuts` (versions before 2.0
-/// don't know it and keep the normal click), `last-workspace` (the same for versions up to 2.0.3), or
-/// `key:<shortcut action>`
-/// where the action is any key the keyboard shortcuts use (`panel`, a window behaviour or layout action).
-enum MouseButtonAction: Hashable, Sendable {
-    case passThrough
-    case previousWorkspace
-    case nextWorkspace
-    /// The workspace you were just on, on any display: `workspace-back-and-forth`.
-    case lastWorkspace
-    /// Shows the shortcuts while the button is down.
-    case holdShortcuts
-    case shortcut(String)
-
-    init?(rawValue: String) {
-        switch rawValue {
-        case "pass": self = .passThrough
-        case "previous": self = .previousWorkspace
-        case "next": self = .nextWorkspace
-        case "last-workspace": self = .lastWorkspace
-        case "hold-shortcuts": self = .holdShortcuts
-        default:
-            guard rawValue.hasPrefix("key:"), rawValue.count > 4 else { return nil }
-            self = .shortcut(String(rawValue.dropFirst(4)))
-        }
-    }
-
-    var rawValue: String {
-        switch self {
-        case .passThrough: return "pass"
-        case .previousWorkspace: return "previous"
-        case .nextWorkspace: return "next"
-        case .lastWorkspace: return "last-workspace"
-        case .holdShortcuts: return "hold-shortcuts"
-        case .shortcut(let key): return "key:\(key)"
-        }
-    }
-
-    var title: String { title(unified: false) }
-
-    func title(unified: Bool) -> String {
-        switch self {
-        case .passThrough: return tr("Normal click", "保持原功能")
-        case .previousWorkspace: return L.previousWorkspace
-        case .nextWorkspace: return L.nextWorkspace
-        case .lastWorkspace: return L.lastWorkspace
-        case .holdShortcuts: return tr("Show shortcuts while held", "按住显示快捷键")
-        case .shortcut(let key): return ShortcutTitles.title(for: key, unified: unified)
-        }
-    }
-
-    /// The actions offered for a button, in menu order. Window behaviour and layout actions need built-in tiling.
-    static func choices(integrated: Bool) -> [MouseButtonAction] {
-        let base: [MouseButtonAction] = [.passThrough, .previousWorkspace, .nextWorkspace, .lastWorkspace, .shortcut("panel"), .holdShortcuts]
-        guard integrated else { return base }
-        return base + ModeAction.bindable.map { .shortcut($0.key) }
-    }
-
-    /// The choices a button's menu lists. With Keep layout, former behaviour actions do the same as another choice
-    /// under the same name, so one is listed only while the button still has it.
-    static func menu(integrated: Bool, unified: Bool, current: MouseButtonAction) -> [MouseButtonAction] {
-        let former = unified ? ShortcutsPage.formerModeActions.map { MouseButtonAction.shortcut($0.key) } : []
-        return choices(integrated: integrated).filter { $0 == current || !former.contains($0) }
-    }
-
-    /// Whether this action can run now. A window behaviour or layout action kept from built-in tiling does
-    /// nothing with a separate AeroSpace, so its click goes to the app instead of being swallowed.
-    func isAvailable(integrated: Bool) -> Bool {
-        Self.choices(integrated: integrated).contains(self)
-    }
-}
-
-/// What the Back, Forward and Middle buttons do.
-struct MouseButtonBindings: Equatable, Codable, Sendable {
-    var back: MouseButtonAction = .passThrough
-    var forward: MouseButtonAction = .passThrough
-    var middle: MouseButtonAction = .passThrough
-
-    static let workspaces = MouseButtonBindings(back: .previousWorkspace, forward: .nextWorkspace)
-    static let forwardOnly = MouseButtonBindings(forward: .nextWorkspace)
-    static let off = MouseButtonBindings()
-
-    subscript(button: MouseButton) -> MouseButtonAction {
-        get {
-            switch button {
-            case .back: return back
-            case .forward: return forward
-            case .middle: return middle
-            }
-        }
-        set {
-            switch button {
-            case .back: back = newValue
-            case .forward: forward = newValue
-            case .middle: middle = newValue
-            }
-        }
-    }
-
-    var allPassThrough: Bool { MouseButton.allCases.allSatisfy { self[$0] == .passThrough } }
-
-    /// What the buttons do with this engine: actions it can't run keep their normal click.
-    func usable(integrated: Bool) -> MouseButtonBindings {
-        var result = self
-        for button in MouseButton.allCases where !self[button].isAvailable(integrated: integrated) {
-            result[button] = .passThrough
-        }
-        return result
-    }
-
-    /// The bindings a preset stands for, or nil for Custom.
-    static func preset(_ mode: MouseSideButtonsMode) -> MouseButtonBindings? {
-        switch mode {
-        case .workspaces: return .workspaces
-        case .forwardOnly: return .forwardOnly
-        case .off: return .off
-        case .custom: return nil
-        }
-    }
-
-    /// The preset these bindings equal, or `.custom`.
-    var mode: MouseSideButtonsMode {
-        [.workspaces, .forwardOnly, .off].first { Self.preset($0) == self } ?? .custom
-    }
-
-    init(back: MouseButtonAction = .passThrough, forward: MouseButtonAction = .passThrough,
-         middle: MouseButtonAction = .passThrough) {
-        self.back = back
-        self.forward = forward
-        self.middle = middle
-    }
-
-    init(from decoder: Decoder) throws {
-        let values = try decoder.singleValueContainer().decode([String: String].self)
-        for button in MouseButton.allCases {
-            // Unknown values (a removed action, a typo, a newer version) keep the normal click.
-            let action = values[button.rawValue].flatMap(MouseButtonAction.init(rawValue:))
-            self[button] = action.flatMap { $0.isAvailable(integrated: true) ? $0 : nil } ?? .passThrough
-        }
-    }
-
-    func encode(to encoder: Encoder) throws {
-        var container = encoder.singleValueContainer()
-        try container.encode(Dictionary(uniqueKeysWithValues: MouseButton.allCases.map { ($0.rawValue, self[$0].rawValue) }))
-    }
-
-    /// "Back: Previous workspace · Forward: Next workspace", leaving out buttons that keep their normal click.
-    func summary(unified: Bool) -> String {
-        let parts = MouseButton.allCases.filter { self[$0] != .passThrough }.map { tr("\($0.title): \(self[$0].title(unified: unified))", "\($0.title)：\(self[$0].title(unified: unified))") }
-        return parts.isEmpty ? tr("All buttons keep their normal click", "所有按键保持原功能")
-                             : parts.joined(separator: " · ")
-    }
-}
-
-/// Pure decision logic for mouse side-button interception, testable without hardware events.
+/// Pure decision logic for mouse button interception, testable without hardware events.
 enum MouseSideButtons {
-    /// CoreGraphics button numbers on macOS (`CGEventField.mouseEventButtonNumber`):
-    /// 0 = left, 1 = right, 2 = middle, 3 = Back side button, 4 = Forward side button.
-    static let middleButton: Int64 = 2
-    static let backButton: Int64 = 3
-    static let forwardButton: Int64 = 4
+    static let middleButton = MouseButton.middle.number
+    static let backButton = MouseButton.back.number
+    static let forwardButton = MouseButton.forward.number
 
-    /// The action a button press runs, or nil to pass the click through.
+    /// Which of the user's rows answers a press, or nil to pass the click through.
+    static func trigger(buttonNumber: Int64, bindings: MouseButtonBindings, modifiers: CGEventFlags, enabled: Bool) -> MouseTrigger? {
+        guard enabled, !modifiers.contains(.maskCommand), let button = MouseButton(number: buttonNumber) else { return nil }
+        return bindings.trigger(button, MouseModifiers(modifiers))
+    }
+
+    /// The action of a click, or nil to pass it through.
     static func action(
         buttonNumber: Int64,
         bindings: MouseButtonBindings,
         modifiers: CGEventFlags,
         enabled: Bool
     ) -> MouseButtonAction? {
-        guard enabled, !modifiers.contains(.maskCommand), let button = MouseButton(number: buttonNumber) else { return nil }
-        let action = bindings[button]
+        let action = trigger(buttonNumber: buttonNumber, bindings: bindings, modifiers: modifiers, enabled: enabled).map { bindings[MouseSlot($0)] }
         return action == .passThrough ? nil : action
     }
 
@@ -287,26 +62,59 @@ struct WorkspaceHistory {
     }
 }
 
+// MARK: - The system
+
+/// What a tap hears.
+enum MouseTapEvents {
+    /// Buttons going down and up, except left and right.
+    case buttons
+    /// Movement with one of them held.
+    case drags
+    /// The same, and left and right, which end a direction.
+    case gesture
+
+    var types: [CGEventType] {
+        switch self {
+        case .buttons: return [.otherMouseDown, .otherMouseUp]
+        case .drags: return [.otherMouseDragged]
+        case .gesture: return [.otherMouseDragged, .leftMouseDown, .leftMouseUp, .leftMouseDragged, .rightMouseDown, .rightMouseUp, .rightMouseDragged]
+        }
+    }
+}
+
 /// Gets the clicks of all apps before they do, and can hold them back.
 @MainActor
 protocol MouseTap: AnyObject {
     var isEnabled: Bool { get }
     func enable()
     func stop()
+    /// Lets an event that was held back go on, ahead of the one being handled. This tap doesn't hear it again.
+    func post(_ event: CGEvent)
 }
 
+typealias MouseTapHandler = @MainActor (CGEventType, CGEvent) -> Unmanaged<CGEvent>?
+
 private final class SessionMouseTap: MouseTap {
-    private let handler: @MainActor (CGEventType, CGEvent) -> Unmanaged<CGEvent>?
+    private let handler: MouseTapHandler
     private var port: CFMachPort?
+    /// Of the event being handled.
+    private var proxy: CGEventTapProxy?
 
     /// Nil if macOS doesn't allow it.
-    init?(_ handler: @escaping @MainActor (CGEventType, CGEvent) -> Unmanaged<CGEvent>?) {
+    init?(_ events: MouseTapEvents, _ handler: @escaping MouseTapHandler) {
         self.handler = handler
-        let mask: CGEventMask = [CGEventType.otherMouseDown, .otherMouseUp, .otherMouseDragged].reduce(0) { $0 | 1 << $1.rawValue }
-        let callback: CGEventTapCallBack = { _, type, event, info in
+        let mask: CGEventMask = events.types.reduce(0) { $0 | 1 << $1.rawValue }
+        let callback: CGEventTapCallBack = { proxy, type, event, info in
             guard let info else { return Unmanaged.passUnretained(event) }
             let tap = Unmanaged<SessionMouseTap>.fromOpaque(info).takeUnretainedValue()
-            return MainActor.assumeIsolated { tap.handler(type, event) }
+            return MainActor.assumeIsolated {
+                // The handler can stop this tap, and nobody else keeps it.
+                withExtendedLifetime(tap) {
+                    tap.proxy = proxy
+                    defer { tap.proxy = nil }
+                    return tap.handler(type, event)
+                }
+            }
         }
         port = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap, eventsOfInterest: mask,
                                  callback: callback, userInfo: Unmanaged.passUnretained(self).toOpaque())
@@ -320,6 +128,7 @@ private final class SessionMouseTap: MouseTap {
 
     var isEnabled: Bool { port.map { CGEvent.tapIsEnabled(tap: $0) } ?? false }
     func enable() { if let port { CGEvent.tapEnable(tap: port, enable: true) } }
+    func post(_ event: CGEvent) { if let proxy { event.tapPostEvent(proxy) } }
 
     func stop() {
         guard let port else { return }
@@ -329,8 +138,132 @@ private final class SessionMouseTap: MouseTap {
     }
 }
 
-/// Listens globally for mouse side buttons via a lightweight main-runloop CGEventTap.
-/// Stops completely (zero overhead, zero hook) when `mode == .off` or Accessibility is missing.
+/// Keeps the pointer where it is while the mouse moves.
+@MainActor
+protocol PointerHolding: AnyObject {
+    func hold(at point: CGPoint)
+    /// After each movement.
+    func putBack()
+    func release()
+}
+
+/// Holding back movement doesn't stop the pointer, so it is put back after every event. Nothing has to be undone for that:
+/// if WorkspaceMenu ends in the middle, the pointer simply moves again.
+@MainActor
+final class PointerHolder: PointerHolding {
+    private var point: CGPoint?
+    private var isWaiting = false
+    private let source = CGEventSource(stateID: .combinedSessionState)
+    private var usual: CFTimeInterval?
+
+    /// macOS ignores the mouse for this long after the pointer was put somewhere. With 0 it would run off between two events,
+    /// and with the usual quarter of a second it would stick after the release.
+    private static let pause: CFTimeInterval = 0.07
+
+    func hold(at point: CGPoint) {
+        if usual == nil { usual = source?.localEventsSuppressionInterval }
+        source?.localEventsSuppressionInterval = Self.pause
+        self.point = point
+    }
+
+    func putBack() {
+        // It can take a moment, and the tap must not wait for it
+        guard !isWaiting else { return }
+        isWaiting = true
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.isWaiting = false
+                if let point = self.point { CGWarpMouseCursorPosition(point) }
+            }
+        }
+    }
+
+    func release() {
+        guard let point else { return }
+        self.point = nil
+        source?.localEventsSuppressionInterval = 0
+        CGWarpMouseCursorPosition(point)
+        if let usual { source?.localEventsSuppressionInterval = usual }
+        usual = nil
+    }
+}
+
+/// Escape, and no other key, for as long as this exists. A global shortcut like those of the config: nobody listens to the
+/// keyboard, and the app in front doesn't get this Escape.
+@MainActor
+final class EscapeKey {
+    private var refs: [EventHotKeyRef] = []
+    private var handler: EventHandlerRef?
+    fileprivate let pressed: @MainActor () -> Void
+    fileprivate nonisolated static let signature: OSType = "WMms".utf16.reduce(0) { ($0 << 8) + OSType($1) }
+    fileprivate static weak var current: EscapeKey?
+
+    /// `modifiers`: those held, with and without which it counts.
+    init(_ modifiers: MouseModifiers, _ pressed: @escaping @MainActor () -> Void) {
+        self.pressed = pressed
+        Self.current = self
+        var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        InstallEventHandler(GetEventDispatcherTarget(), escapePressed, 1, &spec, nil, &handler)
+        for (id, flags) in Set([MouseModifiers(), modifiers]).enumerated() {
+            var ref: EventHotKeyRef?
+            let carbon = Shortcut(keyCode: UInt32(kVK_Escape), modifiers: flags.flags).carbonModifiers
+            RegisterEventHotKey(UInt32(kVK_Escape), carbon, EventHotKeyID(signature: Self.signature, id: UInt32(id + 1)),
+                                GetEventDispatcherTarget(), 0, &ref)
+            if let ref { refs.append(ref) }
+        }
+    }
+
+    func stop() {
+        refs.forEach { UnregisterEventHotKey($0) }
+        refs = []
+        // Not from inside the handler
+        if let handler { DispatchQueue.main.async { RemoveEventHandler(handler) } }
+        handler = nil
+    }
+}
+
+private func escapePressed(_: EventHandlerCallRef?, event: EventRef?, _: UnsafeMutableRawPointer?) -> OSStatus {
+    var key = EventHotKeyID()
+    guard let event, GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil,
+                                       MemoryLayout<EventHotKeyID>.size, nil, &key) == noErr, key.signature == EscapeKey.signature
+    else { return OSStatus(eventNotHandledErr) }
+    MainActor.assumeIsolated { EscapeKey.current?.pressed() }
+    return noErr
+}
+
+/// A real key press for the app in front, or for macOS. Down and up go out together, so nothing can stay down.
+enum KeySender {
+    static func events(_ shortcut: Shortcut) -> [CGEvent] {
+        // Its own source: modifiers held on the mouse's side don't mix in.
+        let source = CGEventSource(stateID: .privateState)
+        source?.localEventsSuppressionInterval = 0
+        return [true, false].compactMap { down in
+            let event = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(shortcut.keyCode), keyDown: down)
+            event?.flags = flags(shortcut)
+            return event
+        }
+    }
+
+    static func post(_ shortcut: Shortcut) { events(shortcut).forEach { $0.post(tap: .cghidEventTap) } }
+
+    /// On a real keyboard arrows, F-keys and their neighbours come with fn, and macOS looks for it in its own shortcuts, ⌃↑ for one.
+    static func flags(_ shortcut: Shortcut) -> CGEventFlags {
+        var flags = CGEventFlags(rawValue: UInt64(shortcut.flags.rawValue))
+        let arrows = [kVK_LeftArrow, kVK_RightArrow, kVK_UpArrow, kVK_DownArrow]
+        let code = Int(shortcut.keyCode)
+        if arrows.contains(code) { flags.formUnion([.maskSecondaryFn, .maskNumericPad]) }
+        if Shortcut.functionKeys.contains(code) || [kVK_Home, kVK_End, kVK_PageUp, kVK_PageDown, kVK_ForwardDelete, kVK_Help].contains(code) {
+            flags.insert(.maskSecondaryFn)
+        }
+        return flags
+    }
+}
+
+// MARK: - The controller
+
+/// Listens globally for mouse buttons via a lightweight main-runloop CGEventTap.
+/// Stops completely (zero overhead, zero hook) when no button has an action or Accessibility is missing.
 @MainActor
 final class MouseButtonsController {
     var resolveTarget: @MainActor (MouseSideButtonAction, CGPoint) -> SwitchTarget? = { _, _ in nil }
@@ -340,6 +273,11 @@ final class MouseButtonsController {
     var onGoBack: @MainActor () -> Void = {}
     /// Runs a shortcut action key, the same keys the keyboard shortcuts use.
     var onShortcut: @MainActor (String) -> Void = { _ in }
+    /// Whether the config in use has these keys, and doing what they do.
+    var canRun: @MainActor (ConfigChord) -> Bool = { _ in false }
+    var onConfig: @MainActor (ConfigChord) -> Void = { _ in }
+    /// Presses keys for the app in front.
+    var onPress: @MainActor (Shortcut) -> Void = { _ in }
     /// A button set to show the shortcuts went down, or up (nil).
     var onHold: @MainActor (MouseButton?) -> Void = { _ in }
     var onStateChange: @MainActor () -> Void = {}
@@ -349,23 +287,60 @@ final class MouseButtonsController {
     var onAccessLost: @MainActor () -> Void = {}
     /// The time until the apps are asked again.
     var pause: @MainActor () async -> Void = { try? await Task.sleep(for: .seconds(2)) }
-    /// Replaced in tests, which must not listen to the Mac's mouse.
-    var makeTap: @MainActor (@escaping @MainActor (CGEventType, CGEvent) -> Unmanaged<CGEvent>?) -> (any MouseTap)? = { SessionMouseTap($0) }
+    /// Replaced in tests, which must not listen to the Mac's mouse, move its pointer or take its keys.
+    var makeTap: @MainActor (MouseTapEvents, @escaping MouseTapHandler) -> (any MouseTap)? = { SessionMouseTap($0, $1) }
+    var makePointer: @MainActor () -> any PointerHolding = { PointerHolder() }
+    /// Calls back on Escape until what it returns is called.
+    var watchEscape: @MainActor (MouseModifiers, @escaping @MainActor () -> Void) -> @MainActor () -> Void = { modifiers, pressed in
+        let key = EscapeKey(modifiers, pressed)
+        return { key.stop() }
+    }
+    /// Whether the hardware says that this button is down. Software buttons may never be.
+    var isDown: @MainActor (Int64) -> Bool = { number in
+        CGMouseButton(rawValue: UInt32(number)).map { CGEventSource.buttonState(.hidSystemState, button: $0) } ?? false
+    }
+    var now: @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
 
     private(set) var bindings: MouseButtonBindings = .workspaces
     private(set) var canIntercept = false
     private(set) var isRunning = false
 
     private var tap: (any MouseTap)?
+    /// Hears movement while a button is held.
+    private var holdTap: (tap: any MouseTap, events: MouseTapEvents)?
     /// macOS stopped the tap. Without the permission, a click that comes to it holds up all input until macOS does that, and
     /// macOS can go on saying that all is well. So no tap runs before an app has answered.
     private var isInDoubt = false
     private var question: Task<Void, Never>?
-    private var suppressedButtons: Set<Int64> = []
-    private var holding: MouseButton?
+
+    /// A button whose press was held back. Its release is too.
+    private struct Held {
+        var since: TimeInterval
+        var wasSeenDown = false
+        var missed = 0
+    }
+    private var held: [Int64: Held] = [:]
+    /// The button that shows the shortcuts.
+    private var showing: MouseButton?
+
+    /// A button with directions is down, and nothing has ended it.
+    private struct Gesture {
+        let button: MouseButton
+        let trigger: MouseTrigger
+        /// The press, for the app if it was only a normal click.
+        let press: CGEvent
+        var stroke = MouseStroke()
+        var movement: PointerMovement
+        let pointer: any PointerHolding
+        let stopEscape: @MainActor () -> Void
+    }
+    private var gesture: Gesture?
+    private var checks: Timer?
+    private var observers: [(NotificationCenter, NSObjectProtocol)] = []
 
     /// Keeps the tap aligned with the user's buttons, Accessibility permission, and live engine state.
     func sync(bindings: MouseButtonBindings, canIntercept: Bool, axTrusted: Bool = Permission.trusted) {
+        if self.bindings != bindings || !canIntercept { interrupt() }
         self.bindings = bindings
         self.canIntercept = canIntercept
         if bindings.allPassThrough || !axTrusted {
@@ -384,8 +359,9 @@ final class MouseButtonsController {
     private func turnOff() {
         tap?.stop()
         tap = nil
-        suppressedButtons.removeAll()
-        endHold()
+        interrupt()
+        held.removeAll()
+        listen()
         setRunning(false)
     }
 
@@ -399,12 +375,16 @@ final class MouseButtonsController {
         if let tap {
             tap.enable()
         } else {
-            tap = makeTap { [weak self] type, event in
-                guard let self else { return Unmanaged.passUnretained(event) }
-                return handle(type: type, event: event)
-            }
+            tap = makeTap(.buttons, handler)
         }
         setRunning(tap != nil)
+    }
+
+    private var handler: MouseTapHandler {
+        { [weak self] type, event in
+            guard let self else { return Unmanaged.passUnretained(event) }
+            return handle(type: type, event: event)
+        }
     }
 
     /// Until one answers, or until `stop`, which follows if the permission is gone.
@@ -432,57 +412,227 @@ final class MouseButtonsController {
         onStateChange()
     }
 
-    private func endHold() {
-        guard holding != nil else { return }
-        holding = nil
-        DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.onHold(nil) } }
+    // MARK: While a button is held
+
+    /// Ends what a held button is doing, without doing anything: a lock, sleep, a pause, Escape, another button. The release is
+    /// still held back, because no app has seen the press.
+    func interrupt() {
+        if let gesture {
+            self.gesture = nil
+            gesture.stopEscape()
+            gesture.pointer.release()
+        }
+        hideShortcuts()
     }
 
+    private func hideShortcuts() {
+        guard showing != nil else { return }
+        showing = nil
+        later { $0.onHold(nil) }
+    }
+
+    /// The tap must return at once and never stall input.
+    private func later(_ body: @escaping @MainActor (MouseButtonsController) -> Void) {
+        DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { if let self { body(self) } } }
+    }
+
+    /// Starts and stops what runs only while a button is held.
+    private func listen() {
+        // Left and right that ended a direction are held back until they are up
+        let events: MouseTapEvents? = tap == nil || held.isEmpty ? nil
+            : gesture != nil || held.keys.contains { $0 < 2 } ? .gesture : .drags
+        guard holdTap?.events != events else { return }
+        holdTap?.tap.stop()
+        holdTap = events.flatMap { events in makeTap(events, handler).map { ($0, events) } }
+        if events == nil {
+            checks?.invalidate()
+            checks = nil
+            for (center, observer) in observers { center.removeObserver(observer) }
+            observers = []
+        } else if checks == nil {
+            let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.check() } }
+            RunLoop.main.add(timer, forMode: .common)
+            checks = timer
+            let workspace = NSWorkspace.shared.notificationCenter
+            let ends: [(NotificationCenter, Notification.Name)] = [
+                (workspace, NSWorkspace.willSleepNotification), (workspace, NSWorkspace.screensDidSleepNotification),
+                (workspace, NSWorkspace.sessionDidResignActiveNotification),
+                (DistributedNotificationCenter.default(), .init("com.apple.screenIsLocked")),
+            ]
+            observers = ends.map { center, name in
+                (center, center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.interrupt() }
+                })
+            }
+        }
+    }
+
+    /// A release can get lost: behind the lock screen, or in another app's tap. Then nothing stays held here either.
+    func check() {
+        for number in held.keys {
+            guard var item = held[number] else { continue }
+            if isDown(number) {
+                item.wasSeenDown = true
+                item.missed = 0
+            } else {
+                item.missed += 1
+            }
+            held[number] = item
+            // Twice, because the release may be on its way to the tap
+            guard item.wasSeenDown ? item.missed > 1 : now() - item.since > 10 else { continue }
+            held[number] = nil
+            if gesture?.button.number == number || showing?.number == number { interrupt() }
+        }
+        listen()
+    }
+
+    private func hold(_ number: Int64) {
+        held[number] = Held(since: now(), wasSeenDown: isDown(number))
+        listen()
+    }
+
+    /// Whether the button of the gesture is really still down, as far as anybody can tell.
+    private var isGestureAlive: Bool {
+        guard let gesture, let item = held[gesture.button.number] else { return false }
+        return !item.wasSeenDown || isDown(gesture.button.number)
+    }
+
+    /// `move-mouse` in the config moved the pointer. It stays there.
+    func pointerMoved(to point: CGPoint) {
+        gesture?.movement.rest = point
+        gesture?.pointer.hold(at: point)
+    }
+
+    // MARK: Actions
+
+    /// What to run, or nil if the action can do nothing now.
+    private func resolve(_ action: MouseButtonAction, at location: CGPoint) -> (@MainActor (MouseButtonsController) -> Void)? {
+        switch action {
+        case .previousWorkspace, .nextWorkspace:
+            // With fewer than two occupied workspaces on this display, the click goes to the app.
+            guard let target = resolveTarget(action == .previousWorkspace ? .previous : .next, location) else { return nil }
+            return { $0.onSelect(target) }
+        case .lastWorkspace:
+            // With no workspace to go back to, the click goes to the app.
+            guard canGoBack() else { return nil }
+            return { $0.onGoBack() }
+        case .shortcut(let key):
+            return { $0.onShortcut(key) }
+        case .config(let chord):
+            guard canRun(chord) else { return nil }
+            return { $0.onConfig(chord) }
+        case .press(let shortcut):
+            return { $0.onPress(shortcut) }
+        case .passThrough, .holdShortcuts:
+            return nil
+        }
+    }
+
+    private func show(_ button: MouseButton) {
+        showing = button
+        later { $0.onHold(button) }
+    }
+
+    // MARK: Events
+
     func handle(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
-        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            suppressedButtons.removeAll()
-            endHold()
+        let pass = Unmanaged.passUnretained(event)
+        switch type {
+        case .tapDisabledByTimeout, .tapDisabledByUserInput:
+            interrupt()
+            held.removeAll()
+            listen()
             isInDoubt = true
             askApps()
-            return Unmanaged.passUnretained(event)
-        }
-
-        let button = event.getIntegerValueField(.mouseEventButtonNumber)
-        switch type {
-        case .otherMouseDown:
-            let run: (@MainActor () -> Void)?
-            switch MouseSideButtons.action(buttonNumber: button, bindings: bindings, modifiers: event.flags,
-                                           enabled: canIntercept) {
-            case .previousWorkspace?, .nextWorkspace?:
-                let direction: MouseSideButtonAction = bindings[MouseButton(number: button)!] == .previousWorkspace
-                    ? .previous : .next
-                // With fewer than two occupied workspaces on this display, the click goes to the app.
-                run = resolveTarget(direction, event.location).map { target in { [weak self] in self?.onSelect(target) } }
-            case .lastWorkspace?:
-                // With no workspace to go back to, the click goes to the app.
-                run = canGoBack() ? onGoBack : nil
-            case .shortcut(let key)?:
-                run = { [weak self] in self?.onShortcut(key) }
-            case .holdShortcuts?:
-                let pressed = MouseButton(number: button)
-                holding = pressed
-                run = { [weak self] in self?.onHold(pressed) }
-            case .passThrough?, nil:
-                run = nil
-            }
-            guard let run else { return Unmanaged.passUnretained(event) }
-            suppressedButtons.insert(button)
-            // Dispatch asynchronously so the event tap returns immediately and never stalls input.
-            DispatchQueue.main.async { MainActor.assumeIsolated { run() } }
-            return nil
-        case .otherMouseDragged:
-            return suppressedButtons.contains(button) ? nil : Unmanaged.passUnretained(event)
-        case .otherMouseUp:
-            if holding?.number == button { endHold() }
-            if suppressedButtons.remove(button) != nil { return nil }
-            return Unmanaged.passUnretained(event)
+            return pass
+        case .otherMouseDown, .leftMouseDown, .rightMouseDown:
+            return pressed(event) ? nil : pass
+        case .otherMouseUp, .leftMouseUp, .rightMouseUp:
+            return released(event) ? nil : pass
+        case .otherMouseDragged, .leftMouseDragged, .rightMouseDragged:
+            let number = event.getIntegerValueField(.mouseEventButtonNumber)
+            if gesture?.button.number == number { moved(event) }
+            return held[number] == nil ? pass : nil
         default:
-            return Unmanaged.passUnretained(event)
+            return pass
         }
+    }
+
+    /// Whether the press is held back.
+    private func pressed(_ event: CGEvent) -> Bool {
+        let number = event.getIntegerValueField(.mouseEventButtonNumber)
+        // An earlier release got lost. If this press goes to the app, its release must too.
+        held[number] = nil
+        if let current = gesture {
+            let isSecond = current.button.number != number && isGestureAlive
+            interrupt()
+            if isSecond {
+                hold(number)
+                return true
+            }
+        }
+        defer { listen() }
+        guard let button = MouseButton(number: number),
+              let trigger = MouseSideButtons.trigger(buttonNumber: number, bindings: bindings, modifiers: event.flags, enabled: canIntercept)
+        else { return false }
+        let click = bindings[MouseSlot(trigger)]
+        if hasDirections(trigger), let press = event.copy() {
+            let pointer = makePointer()
+            pointer.hold(at: event.location)
+            gesture = Gesture(button: button, trigger: trigger, press: press, movement: PointerMovement(rest: event.location), pointer: pointer,
+                              stopEscape: watchEscape(trigger.modifiers) { [weak self] in self?.interrupt() })
+            if click == .holdShortcuts { show(button) }
+        } else if click == .holdShortcuts {
+            show(button)
+        } else {
+            guard let run = resolve(click, at: event.location) else { return false }
+            later(run)
+        }
+        hold(number)
+        return true
+    }
+
+    /// Whether any direction does something now. If none does, the button is as if it had no directions.
+    private func hasDirections(_ trigger: MouseTrigger) -> Bool {
+        MouseDirection.allCases.contains { direction in
+            switch bindings[MouseSlot(trigger, direction)] {
+            case .passThrough, .holdShortcuts: return false
+            case .config(let chord): return canRun(chord)
+            default: return true
+            }
+        }
+    }
+
+    private func moved(_ event: CGEvent) {
+        guard var current = gesture else { return }
+        let delta = CGVector(dx: Double(event.getIntegerValueField(.mouseEventDeltaX)), dy: Double(event.getIntegerValueField(.mouseEventDeltaY)))
+        let move = current.movement.move(delta, at: event.location)
+        let direction = current.stroke.move(move.dx, move.dy)
+        gesture = current
+        current.pointer.putBack()
+        guard let direction else { return }
+        hideShortcuts()
+        if let run = resolve(bindings[MouseSlot(current.trigger, direction)], at: current.movement.rest) { later(run) }
+    }
+
+    /// Whether the release is held back.
+    private func released(_ event: CGEvent) -> Bool {
+        let number = event.getIntegerValueField(.mouseEventButtonNumber)
+        defer { listen() }
+        let wasHeld = held.removeValue(forKey: number) != nil
+        if showing?.number == number, gesture == nil { hideShortcuts() }
+        guard let current = gesture, current.button.number == number else { return wasHeld }
+        interrupt()
+        let click = bindings[MouseSlot(current.trigger)]
+        guard current.stroke.isClick, click != .holdShortcuts else { return true }
+        if let run = resolve(click, at: current.press.location) {
+            later(run)
+            return true
+        }
+        // A normal click after all: the app gets the press now, and the release right after it.
+        guard let tap else { return true }
+        event.location = current.press.location
+        tap.post(current.press)
+        return false
     }
 }

@@ -225,7 +225,9 @@ final class AppModel: ObservableObject {
     @Published var customMouseButtons: MouseButtonBindings {
         didSet { defaults.set(try? JSONEncoder().encode(customMouseButtons), forKey: Self.mouseButtonsKey) }
     }
-    /// What the Back, Forward and Middle buttons do now: the preset's buttons, or the Custom ones.
+    /// Settings waits for the mouse button to use, so every click goes through to its window.
+    @Published var recordingMouse = false
+    /// What the mouse buttons do now: the preset's buttons, or the Custom ones.
     var mouseBindings: MouseButtonBindings { MouseButtonBindings.preset(mouseSideButtons) ?? customMouseButtons }
     /// What the buttons actually do with the current engine. Layout actions need built-in tiling.
     var activeMouseBindings: MouseButtonBindings { mouseBindings.usable(integrated: integrated) }
@@ -1219,10 +1221,14 @@ final class AppModel: ObservableObject {
 
     /// What the shortcuts with these modifiers do, or every shortcut with nil.
     func shortcutSheet(held: NSEvent.ModifierFlags?) -> ShortcutSheet {
-        ShortcutSheet(bindings: (keyMode == "main" ? nil : config.config.otherModes[keyMode]) ?? config.config.bindings,
-                      app: availableShortcuts, mouse: activeMouseBindings,
-                      mode: config.config.otherModes[keyMode] == nil ? "main" : keyMode, held: held, unified: unified,
-                      notes: config.config.notes[config.config.otherModes[keyMode] == nil ? "main" : keyMode] ?? [:])
+        ShortcutSheet(catalogue, mouse: activeMouseBindings, mode: config.config.otherModes[keyMode] == nil ? "main" : keyMode, held: held)
+    }
+
+    /// Everything a shortcut can do now, by the names it has everywhere.
+    var catalogue: ShortcutCatalogue {
+        ShortcutCatalogue(bindings: config.config.bindings, otherModes: config.config.otherModes, notes: config.config.notes,
+                          app: availableShortcuts, actions: ShortcutCatalogue.actions(integrated: integrated, workspaces: config.workspaces),
+                          unified: unified)
     }
 
     /// Whether holding the chosen modifier would show anything, for lines that teach it. Watching the modifiers needs
@@ -1368,16 +1374,38 @@ final class AppModel: ObservableObject {
         setPreference(\.mouseSideButtons, value, L.settingNow(tr("Mouse buttons", "鼠标按键"), value.title))
     }
 
-    /// Changes what one mouse button does, starting from what the buttons do now. Choices that equal a
-    /// preset select that preset; anything else is Custom. One Undo restores both.
-    func setMouseButton(_ button: MouseButton, _ action: MouseButtonAction) {
+    /// Changes what a click or a direction does.
+    func setMouse(_ slot: MouseSlot, _ action: MouseButtonAction) {
+        let title = catalogue.title(action).map { action == .passThrough ? action.title(for: slot) : $0 } ?? ""
+        changeMouse(L.settingNow(slot.title, title)) { $0[slot] = action }
+    }
+
+    func setMouseButton(_ button: MouseButton, _ action: MouseButtonAction) { setMouse(MouseSlot(MouseTrigger(button: button)), action) }
+
+    /// Switches the four directions of a button on, with the config's keys for the next window in each, or off.
+    func setMouseDirections(_ trigger: MouseTrigger, _ on: Bool) {
+        let directions = on ? catalogue.focusDirections : nil
+        changeMouse(L.settingNow("\(trigger.title) · \(L.mouseDirections)", L.onOff(on))) { $0.setDirections(trigger, directions) }
+    }
+
+    func addMouse(_ trigger: MouseTrigger) {
+        changeMouse(tr("Added: \(trigger.title)", "已添加：\(trigger.title)")) { $0.add(trigger) }
+    }
+
+    func removeMouse(_ trigger: MouseTrigger) {
+        changeMouse(tr("Removed: \(trigger.title)", "已移除：\(trigger.title)")) { $0.remove(trigger) }
+    }
+
+    /// Starts from what the buttons do now. Choices that equal a preset select that preset; anything else is Custom.
+    /// One Undo restores both.
+    private func changeMouse(_ summary: String, _ change: (inout MouseButtonBindings) -> Void) {
         var bindings = mouseBindings
-        guard bindings[button] != action else { return }
-        bindings[button] = action
+        change(&bindings)
+        guard bindings != mouseBindings else { return }
         let previous = (mouseSideButtons, customMouseButtons)
         if bindings.mode == .custom { customMouseButtons = bindings }
         mouseSideButtons = bindings.mode
-        feedback.post(L.settingNow(button.title, action.title(unified: unified)), symbol: "computermouse", kind: .success,
+        feedback.post(summary, symbol: "computermouse", kind: .success,
                       undo: { [weak self] in
                           self?.customMouseButtons = previous.1
                           self?.mouseSideButtons = previous.0
@@ -1474,7 +1502,7 @@ final class AppModel: ObservableObject {
                              configChangedOutside: config.changedOutside, stageManagerWorkspace: stageManagerReason,
                              mouseSideButtons: mouseSideButtons, mouseButtonsActive: mouseButtonsActive,
                              fullscreenCount: presentedFullscreen.count, autoUpdates: updates.autoCheckUpdates,
-                             mouseBindings: activeMouseBindings, unified: unified)
+                             mouseBindings: activeMouseBindings, mouseSummary: activeMouseBindings.summary(catalogue), unified: unified)
     }
 
     /// The action behind a health row's fix. "Load changes" reloads the config, which also rereads the file.

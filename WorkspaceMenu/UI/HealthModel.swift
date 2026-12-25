@@ -60,6 +60,8 @@ struct HealthContext {
     var fullscreenCount = 0
     var autoUpdates = true
     var mouseBindings: MouseButtonBindings = .workspaces
+    /// The same in words.
+    var mouseSummary = ""
     var unified = false
 }
 
@@ -273,8 +275,7 @@ final class HealthModel: ObservableObject {
                 tr("Forward cycles \(targets). Back stays normal. Hold ⌘ to pass through.",
                    "前进键循环切换\(targets)，后退键保持默认。按住 ⌘ 透传。")
             default:
-                tr("\(context.mouseBindings.summary(unified: context.unified)). Hold ⌘ to pass through.",
-                   "\(context.mouseBindings.summary(unified: context.unified))。按住 ⌘ 透传。")
+                tr("\(context.mouseSummary). Hold ⌘ to pass through.", "\(context.mouseSummary)。按住 ⌘ 透传。")
             }
             return HealthCheck(
                 id: "mouse",
@@ -333,7 +334,7 @@ final class HealthModel: ObservableObject {
         }
         let engine = context.integrated ? "integrated" : "companion"
         let mouse = context.mouseSideButtons == .custom
-            ? MouseButton.allCases.map { "\($0.rawValue)=\(context.mouseBindings[$0].rawValue)" }.joined(separator: " ")
+            ? context.mouseBindings.report
             : context.mouseSideButtons.rawValue
         let reason = context.accessProblem == .chosenApps ? " (chosen apps only)" : context.accessProblem == .replaced ? " (app replaced on disk)" : ""
         var lines = [

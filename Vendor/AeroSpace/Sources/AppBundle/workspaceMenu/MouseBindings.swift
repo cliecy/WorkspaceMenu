@@ -1,0 +1,29 @@
+import AppKit
+import Common
+
+// WorkspaceMenu: a mouse button can stand for a key of the configuration. The host listens to the mouse; what the key does
+// is known here.
+
+/// `move-mouse` puts the pointer somewhere else, in the coordinates of CGEvent.
+@MainActor public var workspaceMenuPointerMoved: (@MainActor (CGPoint) -> Void)? = nil
+
+/// Whether the loaded configuration binds these keys, such as "alt-h", in this binding mode, whichever way round the
+/// modifiers are written.
+@MainActor public func workspaceMenuHasBinding(_ keys: String, mode: String) -> Bool { loadedBinding(keys, mode: mode) != nil }
+
+/// Does what the key does, also while another binding mode is on. False if the key is gone or the window manager is paused.
+@MainActor @discardableResult public func workspaceMenuRunBinding(_ keys: String, mode: String) -> Bool {
+    guard workspaceMenuEngineReady || isUnitTest, let binding = loadedBinding(keys, mode: mode), RunSessionGuard.isServerEnabled != nil
+    else { return false }
+    Task.startUnstructured { @MainActor in
+        guard let token: RunSessionGuard = .isServerEnabled else { return } // Paused since
+        try await runBinding(binding.descriptionWithKeyCode, notation: binding.descriptionWithKeyNotation, mode: mode, token)
+    }
+    return true
+}
+
+@MainActor private func loadedBinding(_ keys: String, mode: String) -> HotkeyBinding? {
+    guard let bindings = config.modes[mode]?.bindings,
+          case .success((let modifiers, let key)) = parseBinding(keys, .emptyRoot, config.keyMapping.resolve()) else { return nil }
+    return bindings.values.first { $0.modifiers == modifiers && $0.keyCode == key }
+}

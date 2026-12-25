@@ -671,6 +671,7 @@ enum L {
     // "Previous" and "last" are easily confused, so the names say how each finds its workspace.
     static var previousWorkspace: String { tr("Previous workspace (by number)", "上一个工作区（按编号）") }
     static var nextWorkspace: String { tr("Next workspace (by number)", "下一个工作区（按编号）") }
+    static var mouseDirections: String { tr("Hold and move", "按住并移动") }
     static var lastWorkspace: String { tr("Last used workspace", "回到刚才的工作区") }
     static var stripSelectsTitle: String { tr("Clicking the menu bar selects", "点菜单栏时选中") }
     static var stripIconsTitle: String { tr("Menu bar app icons", "菜单栏应用图标") }

@@ -468,8 +468,8 @@ private func testMoveSlotAndControllerUndo() async {
     model.setMouseButton(.middle, .passThrough)
     checkSnap(model.mouseSideButtons == .workspaces, "Choices equal to a preset select it")
     checkSnap(model.feedback.performUndo() && model.mouseSideButtons == .custom
-              && model.mouseBindings.middle == .shortcut("panel"), "Undo restores the previous buttons")
+              && model.mouseBindings[.middle] == .shortcut("panel"), "Undo restores the previous buttons")
     model.setMouseSideButtons(.forwardOnly)
-    checkSnap(model.mouseBindings == .forwardOnly && model.customMouseButtons.middle == .shortcut("panel"),
+    checkSnap(model.mouseBindings == .forwardOnly && model.customMouseButtons[.middle] == .shortcut("panel"),
               "Presets keep the Custom choice for later")
 }

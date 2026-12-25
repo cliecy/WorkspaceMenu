@@ -186,6 +186,11 @@ struct KeyRecorder: View {
 
 /// The names of the actions shortcuts can run, as the Shortcuts page and its questions show them.
 enum ShortcutTitles {
+    /// The workspace of an action such as "workspace.go.3".
+    static func workspace(_ key: String, _ prefix: String) -> String? {
+        key.hasPrefix(prefix) && key.count > prefix.count ? String(key.dropFirst(prefix.count)) : nil
+    }
+
     static func title(for key: String, unified: Bool = false) -> String {
         if key == "panel" { return tr("Open the panel", "打开面板") }
         if key.hasPrefix("workspace.go.") { return L.goToWorkspace(String(key.dropFirst("workspace.go.".count))) }

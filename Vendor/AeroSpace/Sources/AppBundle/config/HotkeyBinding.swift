@@ -45,18 +45,8 @@ extension HotKey {
         hotkeys[binding.descriptionWithKeyCode] = makeBindingKey(binding, {
             Task.startUnstructured {
                 if let activeMode {
-                    broadcastEvent(.bindingTriggered(
-                        mode: activeMode,
-                        binding: binding.descriptionWithKeyNotation,
-                    ))
-                    let commands = config.modes[activeMode]?.bindings[binding.descriptionWithKeyCode]?.commands
-                    // One that starts a program is what the user has done for it to come, also if Option was down before
-                    if commands?.startsOthers == true { FocusOwner.shared.pressed(isCommand: false) } else { FocusOwner.shared.usedShortcut() }
-                    try await runCommandSession(.hotkeyBinding, .checkServerIsEnabledOrDie(), picksWorkspace: commands?.picksWorkspace,
-                                                picksFocus: commands?.picksFocus == true) { () throws in
-                        _ = await config.modes[activeMode]?.bindings[binding.descriptionWithKeyCode]?.commands
-                            .run(.defaultEnv, .emptyStdin)
-                    }
+                    try await runBinding(binding.descriptionWithKeyCode, notation: binding.descriptionWithKeyNotation, mode: activeMode,
+                                         .checkServerIsEnabledOrDie())
                 }
             }
         })
@@ -69,6 +59,19 @@ extension HotKey {
     if oldMode != targetMode {
         broadcastEvent(.modeChanged(mode: targetMode))
         _ = await config.onModeChanged.run(.defaultEnv, .emptyStdin)
+    }
+}
+
+/// WorkspaceMenu: what a key does. A mouse button that stands for the key does the same (`workspaceMenuRunBinding`).
+@MainActor func runBinding(_ key: String, notation: String, mode: String, _ token: @autoclosure () -> RunSessionGuard) async throws {
+    broadcastEvent(.bindingTriggered(mode: mode, binding: notation))
+    let commands = config.modes[mode]?.bindings[key]?.commands
+    // One that starts a program is what the user has done for it to come, also if Option was down before
+    if commands?.startsOthers == true { FocusOwner.shared.pressed(isCommand: false) } else { FocusOwner.shared.usedShortcut() }
+    try await runCommandSession(.hotkeyBinding, token(), picksWorkspace: commands?.picksWorkspace,
+                                picksFocus: commands?.picksFocus == true) { () throws in
+        _ = await config.modes[mode]?.bindings[key]?.commands
+            .run(.defaultEnv, .emptyStdin)
     }
 }
 

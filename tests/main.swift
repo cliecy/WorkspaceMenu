@@ -459,7 +459,7 @@ private func testMouseSideButtons() {
           "Custom bindings keep the ⌘ and paused pass-through")
     // A button left on Normal click inside Custom, and the middle button in every preset, keep their click.
     let sideOnly = MouseButtonBindings(back: .shortcut("panel"), forward: .nextWorkspace)
-    check(sideOnly.mode == .custom && sideOnly.middle == .passThrough
+    check(sideOnly.mode == .custom && sideOnly[.middle] == .passThrough
           && MouseSideButtons.action(buttonNumber: 2, bindings: sideOnly, modifiers: [], enabled: true) == nil
           && MouseSideButtons.action(buttonNumber: 3, bindings: sideOnly, modifiers: [], enabled: true) == .shortcut("panel"),
           "A button on Normal click passes through while the others act")
@@ -478,8 +478,8 @@ private func testMouseSideButtons() {
           "Unknown or missing buttons keep their normal click")
     check(MouseButtonAction(rawValue: "key:next") == .shortcut("next") && MouseButtonAction(rawValue: "next") == .nextWorkspace
           && MouseButtonAction(rawValue: "key:") == nil, "Workspace steps and shortcut keys stay distinct")
-    check(MouseButtonAction.choices(integrated: false).count == 6
-          && MouseButtonAction.choices(integrated: true).contains(.shortcut(ModeAction.undoLayout.key)),
+    check(!MouseButtonAction.shortcut(ModeAction.undoLayout.key).isAvailable(integrated: false)
+          && MouseButtonAction.shortcut(ModeAction.undoLayout.key).isAvailable(integrated: true),
           "Window behaviour actions need built-in tiling")
     check((try? JSONDecoder().decode(MouseButtonBindings.self, from: Data(#"{"middle":"key:bogus","back":"key:panel"}"#.utf8)))
           == MouseButtonBindings(back: .shortcut("panel")),
@@ -512,6 +512,7 @@ do {
         }
         testEvents()
         testMouseSideButtons()
+        MainActor.assumeIsolated { testMouseShortcuts() }
         testArrangement()
         try testConfigEditor()
         print("PASS: CLI, workspace parsing, monitor cycling, the Strip, the app model, subscription events, built-in mouse buttons, monitor arrangement and config editing")
@@ -552,6 +553,7 @@ do {
             testSettingsPages()
             testHoldShortcuts()
             testCommandNames()
+            await testMouseGestures()
             testMainWindow()
             await testSnapAndFixes()
             await testWindowPlaces()

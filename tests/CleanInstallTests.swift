@@ -231,6 +231,7 @@ private final class FakeMouseTap: MouseTap {
     var isEnabled = true, isStopped = false
 
     init(_ handler: @escaping @MainActor (CGEventType, CGEvent) -> Unmanaged<CGEvent>?) { self.handler = handler }
+    func post(_ event: CGEvent) {}
 
     func enable() { isEnabled = true }
     func stop() { (isEnabled, isStopped) = (false, true) }
@@ -243,7 +244,11 @@ private func testStoppedMouseTap(_ middle: CGEvent) async {
     var taps: [FakeMouseTap] = [], questions: [CheckedContinuation<Bool, Never>] = [], pauses: [CheckedContinuation<Void, Never>] = []
     var lost = 0, shortcuts = 0, trusted = true, follow = true
     let mouse = MouseButtonsController()
-    mouse.makeTap = { handler in taps.append(FakeMouseTap(handler)); return taps.last }
+    mouse.makeTap = { events, handler in
+        let tap = FakeMouseTap(handler)
+        if events == .buttons { taps.append(tap) } // The one for movement comes and goes with each press
+        return tap
+    }
     mouse.confirmAccess = { await withCheckedContinuation { questions.append($0) } }
     mouse.pause = { await withCheckedContinuation { pauses.append($0) } }
     mouse.onShortcut = { _ in shortcuts += 1 }
