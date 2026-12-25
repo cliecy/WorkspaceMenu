@@ -90,6 +90,7 @@ func axFront(async isAsync: Bool = true) {
     if isAsync { DispatchQueue.global(qos: .userInteractive).async(execute: work) } else { work() }
 }
 var axError = "-"
+var onActive: (() -> Void)?
 
 let asks: [(name: String, does: (Anchor) -> Void)] = [
     ("now", { $0.makeKey(); me.activate(); axFront() }), // What the app does
@@ -107,6 +108,11 @@ let asks: [(name: String, does: (Anchor) -> Void)] = [
         axFront(async: false)
     }),
     ("server", { $0.makeKey(); axError = windowServerFront(UInt32($0.windowNumber)) }),
+    ("server-active", { window in
+        window.makeKey()
+        onActive = { window.makeKey() }
+        axError = windowServerFront(UInt32(window.windowNumber))
+    }),
     ("server-order", { $0.makeKeyAndOrderFront(nil); axError = windowServerFront(UInt32($0.windowNumber)) }),
     ("server-first", { axError = windowServerFront(UInt32($0.windowNumber)); $0.makeKey() }),
     ("server-0", { $0.makeKey(); axError = windowServerFront(0) }),
@@ -136,6 +142,7 @@ var hotkeyAt: Double?, onHotkey: (() -> Void)?
 
 @MainActor func play(_ trial: Trial, _ window: Anchor, _ target: NSRunningApplication) -> String {
     let element = AXUIElementCreateApplication(target.processIdentifier)
+    onActive = nil
     window.orderOut(nil)
     pass(50)
     for _ in 0 ..< 5 where NSWorkspace.shared.frontmostApplication != target || NSApp.isActive {
@@ -198,6 +205,7 @@ var hotkeyAt: Double?, onHotkey: (() -> Void)?
         onHotkey?()
         return noErr
     }
+    NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: nil) { _ in onActive?() }
     var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed)), hotkey: EventHotKeyRef?
     InstallEventHandler(GetApplicationEventTarget(), handler, 1, &spec, nil, nil)
     let registered = RegisterEventHotKey(UInt32(kVK_ANSI_9), UInt32(optionKey), EventHotKeyID(signature: 1, id: 1), GetApplicationEventTarget(), 0, &hotkey)
@@ -215,7 +223,7 @@ var hotkeyAt: Double?, onHotkey: (() -> Void)?
     }
     let anchors = Dictionary(uniqueKeysWithValues: kinds.map { ($0, makeAnchor($0)) })
     write("window\task\ttrigger\ttarget\tfront ms\tactive ms\tkey ms\tkey at 150\tkey at 900\twindow is\tin the list\terror", to: "result.tsv")
-    for _ in 0 ..< 4 {
+    for _ in 0 ..< 3 {
         for trial in trials.shuffled() {
             let result = play(trial, anchors[trial.window]!, target)
             write("\(trial.window)\t\(asks[trial.ask].name)\t\(trial.isByHotkey ? "hotkey" : "none")\t\(trial.isParked ? "parked" : "in view")\t\(result)", to: "result.tsv")
