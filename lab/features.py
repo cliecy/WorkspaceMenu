@@ -1,0 +1,508 @@
+"""What nobody can try without a hand at the Mac: mouse buttons, direction keys over two and three displays, closing right after a
+change of tab, and a scrolling row beside another display. Only on a hosted Mac.
+
+features.py --candidate <label>=<app bundle> [--parts mouse directions close edge] [--tries 10] --out <folder>"""
+import argparse, json, os, pathlib, plistlib, shutil, subprocess, sys, threading, time, traceback
+
+here = pathlib.Path(__file__).resolve().parent
+sys.path[:0] = [str(here / "local"), str(here)]
+from managers import WorkspaceMenu, home, run
+
+PARTS = ["mouse", "close", "edge", "directions"]
+WORK = pathlib.Path("/tmp/lab/features")
+ACTS = WORK / "acts"
+KEY = {"w": 13, "h": 4, "j": 38, "k": 40, "l": 37}
+WAY = {"h": "left", "j": "down", "k": "up", "l": "right"}
+COLORS = {"a": (220, 60, 50), "b": (60, 170, 70), "c": (60, 90, 230), "d": (230, 180, 30), "e": (150, 60, 200), "f": (40, 180, 190)}
+MORE = "\n".join(
+    ["", "alt-w = 'close'"]
+    + [f"alt-{k} = 'focus --boundaries all-monitors-outer-frame {way}'" for k, way in WAY.items()]
+    + [f"alt-shift-{k} = 'move --boundaries all-monitors-outer-frame {way}'" for k, way in WAY.items()]
+    + [f"alt-ctrl-{k} = 'exec-and-forget echo {way} >> {ACTS}'" for k, way in WAY.items()]
+    + [f"alt-ctrl-u = 'exec-and-forget echo click >> {ACTS}'", "",
+       "[workspace-to-monitor-force-assignment]", *(f"{ws} = '{d}'" for ws, d in ((1, "main"), (2, "main"), (5, "Lab 2"), (6, "Lab 2"), (7, "Lab 3"), (8, "Lab 3"))), ""])
+FOUR = lambda button: {f"{button}.{way}": f"config:alt-ctrl-{k}" for k, way in WAY.items()}
+BUTTONS = {"back": "config:alt-ctrl-u", "middle": "pass", **FOUR("middle"), "forward": "config:alt-ctrl-u", **FOUR("forward"),
+           "button5": "press:#79", "alt-back": "previous", "alt-forward": "next"}
+BACK, FORWARD, MIDDLE, FIFTH = 3, 4, 2, 5
+
+
+class Lines:
+    """A program that is told lines and answers with JSON lines."""
+
+    def __init__(self, *command):
+        self.events, self.count = [], 0
+        self.process = subprocess.Popen([str(c) for c in command], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        threading.Thread(target=self.read, daemon=True).start()
+
+    def read(self):
+        for line in self.process.stdout:
+            try:
+                self.events.append(json.loads(line))
+            except ValueError:
+                print("?", line.strip(), flush=True)
+
+    def tell(self, line):
+        self.process.stdin.write(line + "\n")
+        self.process.stdin.flush()
+
+    def wait(self, wanted, since=0, most=10):
+        end = time.monotonic() + most
+        while time.monotonic() < end:
+            for e in self.events[since:]:
+                if wanted(e):
+                    return e
+            time.sleep(0.005)
+        raise RuntimeError(f"{self.process.args[0]} did not answer")
+
+    def of(self, kind, since=0):
+        return [e for e in self.events[since:] if e["e"] == kind]
+
+    def stop(self):
+        """Ours, by its own process."""
+        try:
+            self.process.stdin.close()
+            self.process.wait(5)
+        except (OSError, subprocess.TimeoutExpired):
+            self.process.kill()
+
+
+class Hands(Lines):
+    def do(self, words, most=10):
+        self.count += 1
+        tag, since = f"t{self.count}", len(self.events)
+        self.tell(f"{tag} {words}")
+        return self.wait(lambda e: e["e"] == "done" and e.get("tag") == tag, since, most)
+
+
+class App(Lines):
+    def __init__(self, name, color, **options):
+        bundle = WORK / f"Lab-{name}.app"
+        if not bundle.exists():
+            (bundle / "Contents/MacOS").mkdir(parents=True)
+            shutil.copy(WORK / "TabApp", bundle / "Contents/MacOS/TabApp")
+            (bundle / "Contents/Info.plist").write_bytes(plistlib.dumps({
+                "CFBundleIdentifier": f"lab.features.{name}", "CFBundleName": f"Lab-{name}", "CFBundleExecutable": "TabApp", "CFBundlePackageType": "APPL",
+                "CFBundleShortVersionString": "1.0", "CFBundleVersion": "1", "NSHighResolutionCapable": True, "NSAppSleepDisabled": True}))
+        super().__init__(bundle / "Contents/MacOS/TabApp", "--name", name, "--color", ",".join(map(str, color)), *(x for k, v in options.items() for x in (f"--{k}", v)))
+        self.name = name
+        self.ready = self.wait(lambda e: e["e"] == "ready", most=20)
+        self.pid, self.ids = self.ready["pid"], {int(n): w for n, w in self.ready["windows"].items()}
+
+    def look(self):
+        since = len(self.events)
+        self.tell("list")
+        return self.wait(lambda e: e["e"] == "list", since)
+
+
+class Lab:
+    def __init__(self, manager, tries, out):
+        self.m, self.tries, self.out, self.rows, self.apps = manager, tries, out, [], []
+        self.hands = Hands(WORK / "Hands")
+        if not self.hands.wait(lambda e: e["e"] == "up")["tap"]:
+            raise RuntimeError("macOS allows no event tap here")
+
+    def cli(self, *words):
+        return run(self.m.cli, *words)
+
+    def app(self, name, ws=None, **options):
+        app = App(name, COLORS[name], **options)
+        self.apps.append(app)
+        self.until(lambda: all(self.m.knows(w) for w in list(app.ids.values())[-1:]), 10)
+        if ws:
+            for w in app.ids.values():
+                self.m.place(w, ws)
+        return app
+
+    def clear(self):
+        for app in self.apps:
+            app.stop()
+        self.apps = []
+        time.sleep(1)
+
+    def until(self, right, most=1.5):
+        """Seconds until it was so, or None."""
+        start = time.monotonic()
+        while time.monotonic() - start < most:
+            if right():
+                return time.monotonic() - start
+            time.sleep(0.01)
+
+    def focused(self):
+        out = self.cli("list-windows", "--focused", "--format", "%{window-id}")
+        return int(out) if out.isdigit() else None
+
+    def key(self, code, modifiers):
+        return self.hands.do(f"key {code} {modifiers}")
+
+    def row(self, name, tries):
+        """tries: [(None or what was wrong, milliseconds or None)]"""
+        wrong, times = [w for w, _ in tries if w], sorted(t for _, t in tries if t is not None)
+        self.rows.append({"row": name, "tries": len(tries), "wrong": wrong, "median": times[len(times) // 2] if times else None, "longest": times[-1] if times else None})
+        print(f"{'ok  ' if not wrong else 'FAIL'} {name}: {len(wrong)} of {len(tries)}" + (f", {times[len(times) // 2]:.0f} ms, longest {times[-1]:.0f}" if times else "") + "".join(f"\n       {w}" for w in wrong[:5]), flush=True)
+
+    # ---- mouse
+
+    def acts(self):
+        return ACTS.read_text().split() if ACTS.exists() else []
+
+    def mouse(self):
+        app = self.app("a", 1)
+        self.app("b", 2)
+        self.cli("workspace", "1")
+        time.sleep(1)
+        hands, home_at = self.hands, (500, 400)
+
+        def one(steps, wanted, to_app=(), moved=None, after=0.35, stays=True, typed=()):
+            """One go: the steps, then what ran, what apps heard, where the pointer is and which buttons are down."""
+            ACTS.unlink(missing_ok=True)
+            hands.do(f"go {home_at[0]} {home_at[1]}")
+            time.sleep(0.12)  # macOS ignores the mouse for a moment after that
+            start, most, faults = len(hands.events), 0, []
+            began = hands.do("state")["at"]
+            for step in steps:
+                if isinstance(step, (int, float)):
+                    time.sleep(step)
+                    continue
+                last = hands.do(step)
+                if step.startswith("move"):
+                    most = max(most, last["most"])
+            sent, ran = time.monotonic(), None
+            if wanted:
+                ran = self.until(lambda: len(self.acts()) >= len(wanted), 2)
+            time.sleep(after)  # One too many may come later
+            end = hands.do("state")
+            heard = [("down " if e["down"] else "up ") + str(e["n"]) for e in hands.of("app", start)]
+            if self.acts() != list(wanted):
+                faults.append(f"ran {self.acts() or 'nothing'}, not {list(wanted) or 'nothing'}")
+            if heard != list(to_app):
+                faults.append(f"apps heard {heard or 'nothing'}, not {list(to_app) or 'nothing'}")
+            if (keys := [e["code"] for e in hands.of("typed", start)]) != list(typed):
+                faults.append(f"apps got the keys {keys}, not {list(typed)}")
+            off = max(abs(a - b) for a, b in zip(began, end["at"]))
+            if stays and off > 2:
+                faults.append(f"the pointer ended {off:.0f} pt away")
+            if moved and most < moved:
+                faults.append(f"the pointer was held: it got only {most:.0f} pt away")
+            if end["hid"] or end["session"]:
+                faults.append(f"buttons still down: {end['hid']} {end['session']}")
+                for n in {*end["hid"], *end["session"]}:
+                    hands.do(f"up {n}")
+            self.farthest = max(getattr(self, "farthest", 0), most if stays else 0)
+            return "; ".join(faults) or None, None if ran is None else ran * 1000
+
+        many = lambda name, *a, times=1, **k: self.row(f"mouse: {name}", [one(*a, **k) for _ in range(self.tries * times)])
+        down, up = f"down {FORWARD}", f"up {FORWARD}"
+        go = lambda dx, dy, ms=8, button=FORWARD: f"move {dx} {dy} {max(abs(dx), abs(dy)) // 5} {ms} {button}"
+        many("a click runs its keys once, no app hears it", [f"down {BACK}", 0.03, f"up {BACK}"], ["click"])
+        many("with Command the click goes to the app", [f"down {BACK} cmd", 0.03, f"up {BACK} cmd"], [], [f"down {BACK}", f"up {BACK}"])
+        many("a button that presses a key presses it once", [f"down {FIFTH}", 0.03, f"up {FIFTH}"], [], typed=[79])
+        for way, (dx, dy) in {"left": (-60, 0), "down": (0, 60), "up": (0, -60), "right": (60, 0)}.items():
+            many(f"held and moved {way} by 60 pt is one action, the pointer stays", [down, 0.05, go(dx, dy), 0.05, up], [way])
+        many("fast, 60 pt in 24 ms", [down, f"move 60 0 6 4 {FORWARD}", up], ["right"])
+        many("slow, 60 pt in 1.2 s", [down, f"move 60 0 60 20 {FORWARD}", up], ["right"])
+        many("190 pt is three actions", [down, 0.05, go(190, 0), 0.05, up], ["right"] * 3)
+        many("to and fro is one action", [down, 0.05, go(60, 0), go(-60, 0), 0.05, up], ["right"])
+        many("three strokes in a row", [x for dx in (60, -60, 60) for x in (down, go(dx, 0, 4), up)], ["right", "left", "right"])
+        many("Escape ends it without an action and reaches no app", [down, 0.08, "key 53", 0.05, go(60, 0), up], [], stays=False)
+        many("a click that shakes 5 pt is a click", [down, f"move 5 0 5 8 {FORWARD}", f"move -5 0 5 8 {FORWARD}", up], ["click"])
+        many("a button with directions only keeps its click", [f"down {MIDDLE}", 0.05, f"move 4 0 4 8 {MIDDLE}", 0.02, f"up {MIDDLE}"], [], [f"down {MIDDLE}", f"up {MIDDLE}"])
+        many("a second button ends it, no app hears either", [down, 0.05, "down 1", 0.03, "up 1", go(60, 0), up], [], stays=False)
+        locked, unlocked = "note com.apple.screenIsLocked", "note com.apple.screenIsUnlocked"
+        many("the lock ends it: no action, the pointer is free, nothing stays down",
+             [down, 0.08, locked, 0.15, go(60, 0), up, unlocked], [], moved=50, stays=False)
+        many("and the next click works", [down, 0.08, locked, 0.1, up, unlocked, 0.3, f"down {BACK}", 0.03, f"up {BACK}"], ["click"])
+        many("and the next stroke works", [down, 0.08, locked, 0.1, up, unlocked, 0.3, down, 0.05, go(-60, 0), up], ["left"])
+        tries = []
+        for i in range(self.tries * 2):
+            before = self.m.current()
+            button = BACK if i % 2 else FORWARD
+            start = len(hands.events)
+            hands.do(f"down {button} alt")
+            time.sleep(0.03)
+            hands.do(f"up {button} alt")
+            other = "2" if before == "1" else "1"
+            took = self.until(lambda: self.m.current() == other)
+            heard = hands.of("app", start)
+            tries.append((None if took is not None and not heard else f"from {before} to {self.m.current()}, apps heard {len(heard)}", took and took * 1000))
+            time.sleep(0.5)
+        self.row("mouse: next and previous workspace", tries)
+        print(f"     the farthest the pointer got while it was held: {self.farthest:.0f} pt; the app itself heard {len(app.of('button'))} buttons", flush=True)
+        # WorkspaceMenu ends in the middle of a hold: the pointer is free, and nothing stays down
+        tries = []
+        for _ in range(2):
+            hands.do(f"go {home_at[0]} {home_at[1]}")
+            time.sleep(0.12)
+            hands.do(down)
+            hands.do(go(30, 0))
+            self.m.stop()
+            most = hands.do(go(60, 0))["most"]
+            hands.do(up)
+            time.sleep(0.2)
+            end = hands.do("state")
+            tries.append((None if most > 50 and not end["hid"] and not end["session"] else f"the pointer moved {most:.0f} pt, down: {end['hid']} {end['session']}", None))
+            self.m._launch()
+            time.sleep(1)
+        self.row("mouse: WorkspaceMenu killed in a hold", tries)
+
+    # ---- closing after a change of tab
+
+    def close(self):
+        other = self.app("b", 1)
+        for delay in (0, 100):
+            for wait in (60, 300, 1000, 2500):
+                first, second = [], []
+                for i in range(self.tries):
+                    app = self.app("a", 1, tabs=3, delay=delay)
+                    self.cli("workspace", "1")
+                    time.sleep(1.2)
+                    which = i % 3 + 1  # The one in front already, too
+                    app.tell(f"select {which}")
+                    start = time.monotonic()
+                    app.wait(lambda e: e["e"] == "selected")
+                    time.sleep(max(0, start + wait / 1000 - time.monotonic()))
+                    closed = lambda: [e["n"] for e in app.of("closed")]
+                    self.key(KEY["w"], "alt")
+                    took = self.until(lambda: closed(), 3)
+                    time.sleep(0.3)
+                    now = app.look()
+                    fault = None if closed() == [which] else f"tab {which} was in front, closed {closed() or 'none'}"
+                    if not fault and not (now["active"] and now["key"] and now["key"] == now["front"]):
+                        fault = f"after tab {which} the keyboard is at {now['key'] or 'no tab'}, in front {now['front']}, active {now['active']}"
+                    first.append((fault, took and took * 1000))
+                    if not fault:
+                        self.key(KEY["w"], "alt")
+                        took = self.until(lambda: len(closed()) > 1, 3)
+                        time.sleep(0.3)
+                        second.append((None if closed() == [which, now["front"]] else f"tab {now['front']} was in front, closed {closed()[1:] or 'none'}", took and took * 1000))
+                    if len(other.look()["windows"]) != 1:
+                        first[-1] = ("the window beside it was closed", None)
+                        other = self.app("b", 1)
+                    self.apps.remove(app)
+                    app.stop()
+                    time.sleep(0.4)
+                slow = f", {delay} ms per answer" if delay else ""
+                self.row(f"close: {wait} ms after the tab changed{slow}", first)
+                self.row(f"close: the next tab 0.3 s later, {wait} ms{slow}", second)
+
+    # ---- displays
+
+    def displays(self, *some):
+        """[(name, x, y, width, height)], the main one first"""
+        self.away()
+        self.screens = subprocess.Popen([str(WORK / "displays"), *some], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        lines, info = [], None
+        while line := self.screens.stdout.readline():
+            lines.append(line.strip())
+            if line.startswith("{"):
+                info = json.loads(line)
+                break
+        if not info or len(info["displays"]) != len(some) + 1:
+            raise RuntimeError(f"no such displays: {lines}")
+        time.sleep(3)
+        found = sorted(info["displays"], key=lambda d: (not d["main"], d["id"]))
+        names = self.cli("list-monitors", "--format", "%{monitor-name}").splitlines()
+        print("     displays:", [d["at"] for d in found], names, flush=True)
+        if len(names) != len(found):
+            raise RuntimeError(f"WorkspaceMenu sees {names}")
+        return [d["at"] for d in found]
+
+    def away(self):
+        if screens := getattr(self, "screens", None):
+            screens.stdin.close()
+            try:
+                screens.wait(5)
+            except subprocess.TimeoutExpired:
+                screens.kill()
+            self.screens = None
+            time.sleep(3)
+
+    def pairs(self, *workspaces):
+        """Two windows side by side in each: a b, c d, e f"""
+        self.where, names = {}, iter("abcdef")
+        for ws in workspaces:
+            self.cli("workspace", ws)
+            for name in (next(names), next(names)):
+                self.where[self.app(name, ws).ids[1]] = name
+                time.sleep(0.4)
+            self.cli("workspace", ws)
+        time.sleep(1)
+        self.by = {name: w for w, name in self.where.items()}
+        order = {}
+        for ws in workspaces:
+            order[ws] = [self.where.get(int(w)) for w in self.cli("list-windows", "--workspace", ws, "--format", "%{window-id}").split()]
+        print("     windows:", order, flush=True)
+
+    def walk(self, start, keys, wanted):
+        """Each key from there on, and the window that has the focus and the keyboard after it."""
+        self.cli("focus", "--window-id", self.by[start])
+        self.until(lambda: self.focused() == self.by[start])
+        time.sleep(1.2)  # Longer than the way back is remembered counts as a new start
+        out, slowest = [], 0
+        apps = {app.name: app for app in self.apps}
+        for key, name in zip(keys, wanted):
+            self.key(KEY[key], "alt")
+            took = self.until(lambda: self.focused() == self.by[name])
+            typing = took is not None and self.until(lambda: apps[name].look()["active"])
+            if took is None or typing is None:
+                out.append(f"from {start} {' '.join(WAY[k] for k in keys[:len(out) + 1])}: at {self.where.get(self.focused())}, not {name}" + ("" if took is None else ", without the keyboard"))
+                return "; ".join(out[-1:]), None
+            out.append("")
+            slowest = max(slowest, took * 1000)
+            time.sleep(0.15)
+        return None, slowest
+
+    def directions(self):
+        some = [
+            ("two side by side", ["1280x800@right"], ["1", "5"], [("a", "lllhhh", "bcdcba"), ("a", "llllh", "bcddc"), ("d", "hhhhl", "cbaab")]),
+            ("three in a row", ["1280x800@right", "1024x768@left"], ["1", "5", "7"], [("e", "lllllhhhhh", "fabcddcbaf"[:5] + "cbafe"), ("a", "hhhl", "feef"), ("b", "lhlh", "cbcb")]),
+            ("one above", ["1280x800@above"], ["1", "5"], [("b", "kj", "db"), ("c", "jk", "ac"), ("a", "l", "b"), ("c", "lh", "dc")]),
+            ("two above a wide one", ["1280x800@right", "2560x1080@below"], ["1", "5", "7"], [("d", "jk", "fd"), ("a", "lll", "bcd"), ("e", "kj", "ae"), ("e", "l", "f")]),
+        ]
+        for name, screens, workspaces, walks in some:
+            try:
+                self.displays(*screens)
+                self.pairs(*workspaces)
+                for start, keys, wanted in walks:
+                    self.row(f"directions, {name}: from {start} {' '.join(WAY[k] for k in keys)}", [self.walk(start, keys, wanted) for _ in range(self.tries)])
+                if name == "two side by side":
+                    tries = []
+                    for _ in range(self.tries):  # A window goes over the shared edge and back
+                        self.cli("focus", "--window-id", self.by["b"])
+                        time.sleep(1.2)
+                        place = lambda: self.cli("list-windows", "--focused", "--format", "%{window-id} %{workspace}")
+                        self.key(KEY["l"], "alt+shift")
+                        there = self.until(lambda: place() == f"{self.by['b']} 5")
+                        time.sleep(0.5)
+                        self.key(KEY["h"], "alt+shift")
+                        back = there is not None and self.until(lambda: place() == f"{self.by['b']} 1")
+                        tries.append((None if there is not None and back is not None else f"{'back' if there is not None else 'there'}: {place()} (window b is {self.by['b']})", there and there * 1000))
+                        time.sleep(0.5)
+                    self.row(f"directions, {name}: a window over the edge and back", tries)
+            except Exception as e:
+                traceback.print_exc()
+                self.row(f"directions, {name}", [(f"the part itself failed: {e}", None)])
+            self.clear()
+        self.away()
+
+    # ---- a scrolling row beside another display
+
+    def edge(self):
+        for side in ("right", "left"):
+            eyes = None
+            try:
+                screens = self.displays(f"1280x800@{side}")
+                row, quiet = self.app("a", 1, windows=5), self.app("b", 5)
+                self.cli("workspace", "5")
+                self.cli("workspace", "1")
+                self.cli("arrange", "--workspace", "1", "scrolling")
+                time.sleep(2)
+                eyes = Lines(WORK / "GateTool", "order")
+                eyes.tell(f"wm {run('pgrep', '-x', 'WorkspaceMenu').split()[0]}")
+                eyes.tell(f"own {row.pid} {quiet.pid}")
+                for d in screens:
+                    eyes.tell("display " + " ".join(map(str, d)))
+                x, y, w, h = map(int, screens[1])
+                # The other display's own side of the edge, from top to bottom, and its corners
+                at = [(i if side == "right" else w - 1 - i, int(h * part)) for i in (0, 1, 4, 9, 30, 200) for part in (0.06, 0.3, 0.6, 0.9, 0.995)]
+                eyes.tell("points 1 " + " ".join(f"{px},{py}" for px, py in at))
+                main = list(map(int, screens[0]))
+                eyes.tell("points 0 " + " ".join(f"{int(main[2] * part)},{int(main[3] / 2)}" for part in (0.1, 0.3, 0.5, 0.7, 0.9)))
+                eyes.tell("eyes")
+                eyes.wait(lambda e: e["e"] == "eyes" and e["ok"] and e["d"] == 1, most=20)
+                near = lambda c, name: bool(c) and max(abs(p - q) for p, q in zip(c, COLORS[name])) < 45
+                time.sleep(1)
+                for what, keys, modifiers in (("focus along the row", "hhhhllll", "alt"), ("a window moved along the row", "hhll", "alt+shift")):
+                    tries = []
+                    self.cli("focus", "--window-id", row.ids[5])
+                    time.sleep(1)
+                    for _ in range(self.tries):
+                        since = len(eyes.events)
+                        for key in keys:
+                            self.key(KEY[key], modifiers)
+                            time.sleep(0.45)
+                        seen = [e for e in eyes.of("seen", since) if e["d"] == 1]
+                        own = [e for e in eyes.of("seen", since) if e["d"] == 0]
+                        strange = [(e["t"], [at[i] for i, c in enumerate(e["c"]) if near(c, "a")]) for e in seen]
+                        strange = [(t, some) for t, some in strange if some]
+                        fault = f"the row was seen on the other display {len(strange)} times, first at {strange[0][1][:4]}" if strange else None
+                        if not fault and not own:
+                            fault = "no picture of the row changed, so nothing was measured"
+                        tries.append((fault, None))
+                    self.row(f"edge, other display on the {side}: {what}", tries)
+                first = [e["c"] for e in eyes.of("seen") if e["d"] == 1][:1]
+                print("     the other display at rest:", first, flush=True)
+            except Exception as e:
+                traceback.print_exc()
+                self.row(f"edge, other display on the {side}", [(f"the part itself failed: {e}", None)])
+            if eyes:
+                eyes.tell("quit")
+                eyes.stop()
+            self.cli("arrange", "--workspace", "1", "free")
+            self.clear()
+        self.away()
+
+
+def compile_all():
+    WORK.mkdir(parents=True, exist_ok=True)
+    swift = lambda source: ["swiftc", "-swift-version", "5", "-O", "-suppress-warnings", str(source), "-o", str(WORK / source.stem)]
+    jobs = [subprocess.Popen(swift(source)) for source in (here / "TabApp.swift", here / "Hands.swift", here / "local/GateTool.swift")]
+    jobs.append(subprocess.Popen(["clang", "-fobjc-arc", "-w", "-framework", "AppKit", str(here / "probe/displays.m"), "-o", str(WORK / "displays")]))
+    if any([j.wait() for j in jobs]):
+        sys.exit("The programs did not compile")
+
+
+def prepare(m, build, style):
+    m.install(build)
+    (home / ".config/aerospace/aerospace.toml").write_text((here / "hosted.toml").read_text() + MORE)
+    run("defaults", "write", m.id, "workspaceMenu.mouseSideButtons", "custom", check=True)
+    run("defaults", "write", m.id, "workspaceMenu.mouseButtons", "-data", json.dumps(BUTTONS).encode().hex(), check=True)
+    run("defaults", "write", m.id, "workspaceMenu.switchStyle", style, check=True)
+    run("defaults", "write", m.id, "switchLog", "-bool", "YES", check=True)
+    m._launch()
+
+
+def main():
+    a = argparse.ArgumentParser()
+    a.add_argument("--candidate", required=True)
+    a.add_argument("--parts", nargs="+", default=PARTS)
+    a.add_argument("--tries", type=int, default=10)
+    a.add_argument("--style", default="slide")
+    a.add_argument("--out", type=pathlib.Path, required=True)
+    a = a.parse_args()
+    m = WorkspaceMenu()  # Refuses to run on any other Mac
+    out = a.out.resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    compile_all()
+    label, build = a.candidate.split("=", 1)
+    lab = None
+    try:
+        prepare(m, build, a.style)
+        lab = Lab(m, a.tries, out)
+        for part in a.parts:
+            print(f"\n== {part}", flush=True)
+            try:
+                getattr(lab, part)()
+            except Exception as e:
+                traceback.print_exc()
+                lab.row(part, [(f"the part itself failed: {e}", None)])
+            lab.clear()
+    finally:
+        rows = lab.rows if lab else []
+        if lab:
+            lab.away()
+            (out / "features.json").write_text(json.dumps({"build": label, "macOS": run("sw_vers", "-productVersion"), "rows": rows, "hands": lab.hands.events}))
+        logs = home / "Library/Logs/WorkspaceMenu"
+        if logs.exists():
+            shutil.copytree(logs, out / "log", dirs_exist_ok=True)
+        ms = lambda v: "" if v is None else f"{v:.0f} ms"
+        (out / "features.md").write_text("\n".join([
+            f"# Mouse, directions, close and shared edges: {label} on macOS {run('sw_vers', '-productVersion')}", "", "| Case | Wrong | Median | Longest |", "| --- | --- | --- | --- |",
+            *(f"| {r['row']} | {len(r['wrong'])} of {r['tries']} | {ms(r['median'])} | {ms(r['longest'])} |" for r in rows), "",
+            *(f"- {r['row']}: {w}" for r in rows for w in r["wrong"][:5]), ""]))
+        m.stop()
+    sys.exit(any(r["wrong"] for r in rows))
+
+
+if __name__ == "__main__":
+    main()

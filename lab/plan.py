@@ -27,5 +27,7 @@ print(f"blocks={blocks}")
 print("candidate=" + (os.environ.get("CANDIDATE") or settings.get("candidate", "")).replace("/", "-"))
 print("reference=" + (os.environ.get("REFERENCE") or settings.get("reference", "")).replace("/", "-"))
 print("gate_args=" + settings.get("gate_args", ""))  # For hosted.py, for example "--compare --parts switch keys"
+print("features_args=" + settings.get("features_args", ""))  # For features.py, for example "--parts mouse --tries 20"
+print(f"features={json.dumps(settings.get('features', False))}")
 for part in ("measure", "gate"):  # Either can be left out with false in run.json
     print(f"{part}={json.dumps(settings.get(part, True))}")

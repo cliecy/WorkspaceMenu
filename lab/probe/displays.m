@@ -43,7 +43,8 @@ int main(int argc, char **argv) {
             d.name = [NSString stringWithFormat:@"Lab %d", i + 1];
             d.maxPixelsWide = w; d.maxPixelsHigh = h;
             d.sizeInMillimeters = CGSizeMake(w * 0.25, h * 0.25);
-            d.vendorID = 0x1AB; d.productID = 0x100 + i; d.serialNum = i;
+            // Its own number for each size and side: macOS remembers where a display was and puts it back there
+            d.vendorID = 0x1AB; d.productID = 0x100 + i; d.serialNum = (unsigned)[@(argv[i]) hash] & 0xFFFFFF;
             CGVirtualDisplay *display = [[CGVirtualDisplay alloc] initWithDescriptor:d];
             CGVirtualDisplaySettings *s = [CGVirtualDisplaySettings new];
             s.hiDPI = 0;

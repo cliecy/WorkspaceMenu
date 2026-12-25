@@ -1,1 +1,1 @@
-{"builds": "1d7956c", "arrivals": 20, "candidate": "1d7956c", "reference": "", "bad": "", "gate": true, "measure": false}
+{"builds": "969e302", "arrivals": 20, "candidate": "969e302", "reference": "", "bad": "", "gate": false, "measure": false, "features": true, "features_args": "--tries 5"}
