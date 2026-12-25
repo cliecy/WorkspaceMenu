@@ -212,6 +212,8 @@ func watchOrder() {
 final class Eyes: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     let lock = NSLock(), index: Int
     var points: [(Int, Int)] = [], last = "", stream: SCStream?, tries = 0, turn = 0, wanted = false, seeing = false, wallpaper = false
+    /// The programs in the pictures. `asked`: those of a filter that no picture was made with yet, and since when it is in use.
+    var used: Set<pid_t> = [], asked: (programs: Set<pid_t>, since: Double)?, work: Task<Void, Never>?
     init(_ index: Int) { self.index = index }
     func begin() async {
         let turn = lock.withLock { () -> Int in wanted = true; tries = 0; self.turn += 1; return self.turn }
@@ -224,18 +226,7 @@ final class Eyes: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendabl
         guard CGPreflightScreenCaptureAccess() else { return lost(NSError(domain: "no permission", code: 0), nil, turn) }
         var made: SCStream?
         do {
-            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
-            let area = shared.displays[index], programs = shared.own.union([shared.wm])
-            guard let display = content.displays.first(where: { $0.frame == area }) else { return emit(["t": now(), "e": "eyes", "d": index, "ok": false, "why": "no display"]) }
-            // The wallpaper is a window far below all others; which program has it depends on the macOS version. Not the
-            // Finder: its desktop shows file names. Other windows of the same program stay out.
-            let icons = Int(CGWindowLevelForKey(.desktopIconWindow))
-            let low = content.windows.filter { $0.windowLayer < icons && $0.frame.intersects(area) }
-            let owners = Set(low.compactMap { $0.owningApplication?.processID })
-            let behind = content.applications.filter { owners.contains($0.processID) && $0.bundleIdentifier != "com.apple.finder" && !programs.contains($0.processID) }
-            let others = content.windows.filter { w in w.windowLayer >= icons && behind.contains { $0.processID == w.owningApplication?.processID } }
-            emit(["t": now(), "e": "behind", "d": index, "of": Array(Set(low.map { "\($0.owningApplication?.bundleIdentifier ?? "no program") on layer \($0.windowLayer)" })).sorted(), "taken": behind.map(\.bundleIdentifier)])
-            let apps = content.applications.filter { programs.contains($0.processID) } + behind
+            guard let (filter, display, programs, behind) = try await look() else { return emit(["t": now(), "e": "eyes", "d": index, "ok": false, "why": "no display"]) }
             let c = SCStreamConfiguration()
             c.width = display.width; c.height = display.height
             c.pixelFormat = kCVPixelFormatType_32BGRA
@@ -243,16 +234,62 @@ final class Eyes: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendabl
             c.minimumFrameInterval = CMTime(value: 1, timescale: 120)
             c.showsCursor = false
             c.queueDepth = 6
-            let s = SCStream(filter: SCContentFilter(display: display, including: apps, exceptingWindows: others), configuration: c, delegate: self)
+            let s = SCStream(filter: filter, configuration: c, delegate: self)
             try s.addStreamOutput(self, type: .screen, sampleHandlerQueue: DispatchQueue(label: "eyes", qos: .userInteractive))
             guard lock.withLock({ () -> Bool in
                 guard wanted, self.turn == turn else { return false }
-                stream = s; wallpaper = !behind.isEmpty
+                stream = s; wallpaper = behind; used = programs; asked = (programs, 0)
                 return true
             }) else { return }
             made = s
             try await s.startCapture()
         } catch { lost(error, made, turn) }
+    }
+    /// What the pictures may show now: (filter, display, the programs of ours that macOS knows already, whether the wallpaper is in it)
+    func look() async throws -> (SCContentFilter, SCDisplay, Set<pid_t>, Bool)? {
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+        let area = shared.displays[index], programs = shared.own.union([shared.wm])
+        guard let display = content.displays.first(where: { $0.frame == area }) else { return nil }
+        // The wallpaper is a window far below all others; which program has it depends on the macOS version. Not the
+        // Finder: its desktop shows file names. Other windows of the same program stay out.
+        let icons = Int(CGWindowLevelForKey(.desktopIconWindow))
+        let low = content.windows.filter { $0.windowLayer < icons && $0.frame.intersects(area) }
+        let owners = Set(low.compactMap { $0.owningApplication?.processID })
+        let behind = content.applications.filter { owners.contains($0.processID) && $0.bundleIdentifier != "com.apple.finder" && !programs.contains($0.processID) }
+        let others = content.windows.filter { w in w.windowLayer >= icons && behind.contains { $0.processID == w.owningApplication?.processID } }
+        emit(["t": now(), "e": "behind", "d": index, "of": Array(Set(low.map { "\($0.owningApplication?.bundleIdentifier ?? "no program") on layer \($0.windowLayer)" })).sorted(), "taken": behind.map(\.bundleIdentifier)])
+        let ours = content.applications.filter { programs.contains($0.processID) }
+        return (SCContentFilter(display: display, including: ours + behind, exceptingWindows: others), display, Set(ours.map(\.processID)), !behind.isEmpty)
+    }
+    /// A new test app, or the window manager after a restart, is in no picture until the filter has it. One change after
+    /// the other, or an older one could end last.
+    func refresh() {
+        lock.withLock {
+            let before = work
+            work = Task {
+                await before?.value
+                await change()
+            }
+        }
+    }
+    func change() async {
+        for _ in 0..<10 {
+            let missing = { shared.own.union([shared.wm]).filter { $0 != 0 && kill($0, 0) == 0 } }
+            guard let s = lock.withLock({ wanted ? stream : nil }), !lock.withLock({ used }).isSuperset(of: missing()) else { return }
+            do {
+                if let (filter, _, programs, behind) = try await look(), programs.isSuperset(of: missing()) {
+                    try await s.updateContentFilter(filter)
+                    lock.withLock {
+                        guard stream === s else { return }
+                        used = programs; wallpaper = behind; asked = (programs, now()); last = ""
+                    }
+                    return
+                }
+            } catch {
+                emit(["t": now(), "e": "filter", "d": index, "ok": false, "why": "\((error as NSError).domain) \((error as NSError).code)"])
+            }
+            try? await Task.sleep(for: .milliseconds(100))  // macOS does not know the new program yet
+        }
     }
     func stop() async {
         let s = lock.withLock { wanted = false; turn += 1; seeing = false; defer { stream = nil }; return stream }
@@ -276,10 +313,13 @@ final class Eyes: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendabl
     }
     func stream(_ stream: SCStream, didOutputSampleBuffer buffer: CMSampleBuffer, of type: SCStreamOutputType) {
         // It works from its first picture on, not from the moment macOS says so
-        let (points, first, wallpaper) = lock.withLock { () -> ([(Int, Int)], Bool, Bool) in
-            guard self.stream === stream, buffer.imageBuffer != nil else { return ([], false, false) }
+        let made = CMTimeGetSeconds(buffer.presentationTimeStamp)
+        let (points, first, wallpaper, programs) = lock.withLock { () -> ([(Int, Int)], Bool, Bool, Set<pid_t>?) in
+            guard self.stream === stream, buffer.imageBuffer != nil else { return ([], false, false, nil) }
             defer { seeing = true }
-            return (self.points, !seeing, self.wallpaper)
+            guard let asked, made > asked.since else { return (self.points, !seeing, self.wallpaper, nil) }
+            self.asked = nil
+            return (self.points, !seeing, self.wallpaper, asked.programs)
         }
         if first { emit(["t": now(), "e": "eyes", "d": index, "ok": true, "wallpaper": wallpaper]) }
         guard !points.isEmpty, let image = buffer.imageBuffer else { return }
@@ -293,7 +333,9 @@ final class Eyes: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendabl
             return [Int(p[2]), Int(p[1]), Int(p[0])]
         }
         let text = "\(colors)"
-        if text != last { last = text; emit(["t": CMTimeGetSeconds(buffer.presentationTimeStamp), "e": "seen", "d": index, "c": colors]) }
+        // The first picture with these programs in it, after its colours
+        defer { if let programs { emit(["t": made, "e": "filter", "d": index, "ok": true, "own": programs.map { Int($0) }]) } }
+        if text != last { last = text; emit(["t": made, "e": "seen", "d": index, "c": colors]) }
     }
 }
 
@@ -388,9 +430,12 @@ func record(hands: Bool) {
             let p = line.split(separator: line.contains("\t") ? "\t" : " ").map(String.init)  // Tabs where a path can have spaces
             switch p.first {
             case "rest": shared.rest = p[1] == "on"
-            case "wm": shared.wm = pid_t(p[1])!
+            case "wm":
+                shared.wm = pid_t(p[1])!
+                if shared.wm != 0 { for e in eyes { e.refresh() } }
             case "track": shared.tracked = Set(p.dropFirst().compactMap { Int($0) })
             case "own": shared.own = Set(p.dropFirst().compactMap { pid_t($0) })
+                for e in eyes { e.refresh() }
             case "display":
                 eyes.append(Eyes(eyes.count))
                 shared.displays.append(CGRect(x: Double(p[1])!, y: Double(p[2])!, width: Double(p[3])!, height: Double(p[4])!))

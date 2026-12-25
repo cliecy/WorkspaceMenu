@@ -805,6 +805,34 @@ class Flow(unittest.TestCase):
         self.assertEqual([c.args for c in kill.call_args_list].count((g.wm, gate.signal.SIGKILL)), 4)
         self.assertIn("8 Killed and started again: every window in its place 0 of 4", said)
 
+    def test_no_colour_speaks_for_an_app_that_is_in_no_picture(self):
+        g = gate.Gate("x", [])
+        g.displays, g.wallpaper = [{"screen": SCREEN, "area": AREA}], ["0"]
+        points = gate.analyse.grid(AREA)
+        wall = [[9 + i, 99, 50] for i in range(len(points))]
+        g.blank, g.windows, g.pids = {"0": wall}, {"plain": 1, "extra": 2}, {"plain": 11, "extra": 12}
+        x, y, width, height = AREA
+        left, right = [x, y, width // 2, height], [x + width // 2, y, width // 2, height]
+        blue = lambda p: [60, 90, 230] if p[0] < x + width // 2 else None
+        colours = [blue(p) or wall[i] for i, p in enumerate(points)]
+        told = lambda *own: {"e": "filter", "d": 0, "ok": True, "own": list(own), "t": 1}
+        g.tool = unittest.mock.Mock(events=[told(11), {"e": "seen", "d": 0, "c": colours, "t": 2}])
+        unseen = []
+        self.assertEqual((g.wall_seen(0, {1: left, 2: right}, unseen), unseen), ([], ["extra"]))
+        # The app that is in the pictures still counts beside it
+        g.tool.events[1] = {"e": "seen", "d": 0, "c": wall, "t": 2}
+        self.assertEqual(g.wall_seen(0, {1: left, 2: right}), ["wallpaper where a window should be"])
+        # And the new one as soon as a picture was made with it
+        g.tool.events = [told(11), {"e": "seen", "d": 0, "c": colours, "t": 3}, told(11, 12)]
+        unseen = []
+        self.assertEqual((g.wall_seen(0, {1: left, 2: right}, unseen), unseen), (["wallpaper where a window should be"], []))
+        start = gate.clock()
+        g.wait_pictured("extra")
+        self.assertLess(gate.clock() - start, 0.5)
+        g.tool.events, g.tool.sleep = [told(11), {"e": "filter", "d": 0, "ok": False, "why": "x"}], gate.time.sleep
+        g.wait_pictured("extra", most=0.05)
+        self.assertEqual(g.pictured(0), {11})
+
     def test_a_wrong_try_keeps_its_moment(self):
         g = FakeGate(Mac(), [])
         tries = gate.Tries()

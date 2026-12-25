@@ -251,8 +251,8 @@ class Gate:
     def begin(self):
         if not TOOL.exists() or not all((BUILD / f"Lab-{n}.app").exists() for n in APPS):
             raise Stop("run 'gate.sh build' first")
-        if any(p.startswith("daily") for p in self.parts) and any(source.stat().st_mtime > (BUILD / name).stat().st_mtime for name, source in SOURCES.items()):
-            raise Stop("the part 'daily' needs the newer test apps: run 'gate.sh build' first")
+        if any(p.startswith(("daily", "strip")) for p in self.parts) and any(source.stat().st_mtime > (BUILD / name).stat().st_mtime for name, source in SOURCES.items()):
+            raise Stop("the parts 'daily' and 'strip' need the newer test apps: run 'gate.sh build' first")
         info = json.loads(subprocess.run([str(TOOL), "idle"], capture_output=True, text=True, timeout=20).stdout)
         posted = RESULTS / "last-input"  # Our own keys count as a touch for macOS
         last = float(posted.read_text()) if posted.exists() else 0
@@ -1541,13 +1541,16 @@ class Gate:
         display, others = self.displays[d], [o["screen"] for i, o in enumerate(self.displays) if i != d]
         look = lambda: {w: list(t.rects[w]) for w in ids if w in t.rects}
         shown = lambda: {w: r for w, r in look().items() if not self.hidden(r)}
-        wrong = lambda: judge.strip_faults(look(), t.top, ids, display, others, self.strip_gaps) + self.faults(ws, set(self.windows.values())) + self.wall_seen(d, shown())
-        rows = {}
+        wrong = lambda: judge.strip_faults(look(), t.top, ids, display, others, self.strip_gaps) + self.faults(ws, set(self.windows.values())) + self.wall_seen(d, shown(), unseen)
+        rows, unseen, blind = {}, [], {}
 
         def step(row, *extra, least=0.35):
             """`extra`: more faults, or functions that are asked once everything is still and give one or None."""
             self.settle(least)
-            rows.setdefault(row, []).append(wrong() + [x for x in (e() if callable(e) else e for e in extra) if x])
+            unseen.clear()
+            rows.setdefault(row, Tries()).append(wrong() + [x for x in (e() if callable(e) else e for e in extra) if x])
+            if unseen:
+                blind.setdefault(row, []).append(unseen[0])
 
         def there(name):  # Not `visit`, which waits for the places from before the windows were gathered here
             self.cli("workspace", name)
@@ -1580,7 +1583,7 @@ class Gate:
                     over(way, seen[-1])
                     break
                 seen.append(t.top)
-                rows.setdefault("each step of the walk", []).append(wrong())
+                rows.setdefault("each step of the walk", Tries()).append(wrong())
             return seen
 
         def over(way, column):
@@ -1602,7 +1605,7 @@ class Gate:
                     out.append(f"back came {ids.get(t.top, 'another window')}, not {ids[column]}")
                 self.cli("focus", "--window-id", column)
                 self.settle()
-            rows.setdefault("past the last column to the display beside, and back to the same column", []).append(out + wrong())
+            rows.setdefault("past the last column to the display beside, and back to the same column", Tries()).append(out + wrong())
 
         def middle():
             """Focus on a column with others on both sides."""
@@ -1622,7 +1625,7 @@ class Gate:
             walk("left")
             passed = walk("right")
             back = walk("left")
-            rows.setdefault("the walk passes every column, and back the same way", []).append(
+            rows.setdefault("the walk passes every column, and back the same way", Tries()).append(
                 ([] if set(passed) == set(ids) else [f"{len(set(passed))} of {len(ids)} windows had the focus"]) + ([] if back == passed[::-1] else ["another order on the way back"]))
         for _ in range(3):
             middle()
@@ -1655,6 +1658,7 @@ class Gate:
             extra = self.windows["extra"]
             ids[extra] = "extra"
             t.track(self.known | {extra})
+            self.wait_pictured("extra")
             step("one opened", not taken and "not taken in 4 s")
             if taken:
                 self.cli("focus", "--window-id", extra)
@@ -1690,7 +1694,7 @@ class Gate:
             walk("left")
             hidden = [w for w, r in look().items() if self.hidden(r)]
             if not hidden:
-                rows.setdefault("the app of a hidden column comes forward", []).append(None)
+                rows.setdefault("the app of a hidden column comes forward", Tries()).append(None)
                 continue
             target = hidden[len(rows.get("the app of a hidden column comes forward", [])) % len(hidden)]
             t.sleep(1)  # Later than what a switch still answers for
@@ -1701,15 +1705,33 @@ class Gate:
             rows["away and back"] = [None]
         for row, tries in rows.items():
             self.tally(f"S Scrolling: {row}", tries, len(tries))
+        for row, names in blind.items():
+            self.rows.append([f"S Scrolling: {row}, by its colours", f"{len(names)} of {len(rows[row])} not seen", "0 wrong", "not measured"])
+            self.notes.append(f"S Scrolling: {row}: in {len(names)} of {len(rows[row])} tries no picture with Lab-{names[0]} came in 2 s, so its colours say nothing there. The window list was judged.")
 
-    def wall_seen(self, d, windows):
-        """Whether the wallpaper shows at two points side by side where the windows are by the list."""
+    def pictured(self, d):
+        """The programs that the pictures of display `d` show: those of the last filter that a picture was made with."""
+        return next((set(e["own"]) for e in reversed(self.tool.events) if e["e"] == "filter" and e["d"] == d and e["ok"]), set())
+
+    def wait_pictured(self, name, most=2):
+        """Until the pictures of every display show this app, too."""
+        end = clock() + (most if self.blank else 0)
+        while clock() < end and not all(self.pids[name] in self.pictured(int(d)) for d in self.blank):
+            self.tool.sleep(0.01)
+
+    def wall_seen(self, d, windows, unseen=None):
+        """Whether the wallpaper shows at two points side by side where the windows are by the list. Where a window
+        stands whose app is in no picture yet, nobody can say; it goes to `unseen`."""
         seen = next((e["c"] for e in reversed(self.tool.events) if e["e"] == "seen" and e["d"] == d), None)
         blank = self.blank.get(str(d))
         if not seen or not blank or str(d) not in self.wallpaper:
             return []
         points = analyse.grid(self.displays[d]["area"])
-        open_ = {i for i, p in enumerate(points) if any(analyse.covers(r, p) for r in windows.values()) and judge.is_blank(seen[i], blank[i], 3)}
+        names, there = {w: n for n, w in self.windows.items()}, self.pictured(d)
+        new = {w: r for w, r in windows.items() if self.pids.get(names.get(w)) not in there}
+        if unseen is not None:
+            unseen += [names.get(w, f"window {w}") for w in new]
+        open_ = {i for i, p in enumerate(points) if any(analyse.covers(r, p) for r in windows.values()) and not any(analyse.covers(r, p) for r in new.values()) and judge.is_blank(seen[i], blank[i], 3)}
         beside = judge.neighbours(points)
         return ["wallpaper where a window should be"] if any(open_ & set(beside[i]) for i in open_) else []
 
