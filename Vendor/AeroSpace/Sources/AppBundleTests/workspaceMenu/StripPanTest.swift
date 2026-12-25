@@ -133,6 +133,15 @@ struct StripPanTest {
         bench.session(command, picksFocus: true) { _ = workspaceMenuRunStripAction(.centerColumn, workspace: "1") }
     }
 
+    /// The glide begins with the speed of the hand, goes only towards the goal, and gets there.
+    @Test(arguments: [0.4, -0.4, 0.01], [0.0, 0.5, 2, 5.4, 9, -3]) func theGlideGoesOnAsFastAsTheHand(_ distance: Double, _ towards: Double) {
+        let speed = distance > 0 ? -towards : towards, glide = PanGlide(distance: distance, speed: speed), moment = 1e-6
+        let first = (glide.left(after: moment) - glide.left(after: 0)) / moment
+        #expect(abs(first - (towards < 0 ? 0 : speed)) < 0.01)
+        let all = (0 ... 100).map { glide.left(after: glide.time * Double($0) / 100) / distance }
+        #expect(all[0] == 1 && all[100] == 0 && zip(all, all.dropFirst()).allSatisfy { $0 >= $1 - 1e-12 } && glide.time <= PanGlide.time)
+    }
+
     // MARK: The four phases
 
     @Test(arguments: Screens.allCases, [true, false]) func theRowFollowsAndTheFocusChangesOnceAtTheEnd(_ screens: Screens, _ clips: Bool) async throws {
