@@ -73,7 +73,7 @@ final class SavedPlaces {
     private var screens: [CGRect] { globalUnsortedMonitorInfos.map(\.rect.cgRect) }
     /// The numbers of all windows on any Space. One that has closed is on none, also if its app keeps it. Nil if nobody
     /// knows, or if the engine has its own numbers.
-    private var shownWindows: Set<UInt64>? { experimentalNativeTabs ? nil : server?.shown().flatMap { $0.isEmpty ? nil : $0 } }
+    var shownWindows: Set<UInt64>? { experimentalNativeTabs ? nil : server?.shown().flatMap { $0.isEmpty ? nil : $0 } }
     var isRunning: (Int32) -> Bool = { kill($0, 0) == 0 || errno == EPERM }
     /// The apps that were launched a short while ago, whether or not they have a window yet.
     var startingApps: () -> Set<String> = {
@@ -90,6 +90,9 @@ final class SavedPlaces {
         if !isSameSession || experimentalNativeTabs, let another = saved?.fromAnotherSession {
             saved = another
             waiting = Dictionary(uniqueKeysWithValues: another.windows.map { ($0.id, $0) })
+        }
+        for workspace in saved?.workspaces ?? [] {
+            if let strip = workspace.scroll.flatMap(KeptStrip.init) { strips[workspace.name] = strip }
         }
         displays = (saved?.displays ?? []).map { Display(saved: $0) }
         connectDisplays()
@@ -144,6 +147,8 @@ final class SavedPlaces {
     // MARK: Waiting
 
     var isWaiting: Bool { saved != nil }
+    /// Windows that are not back and still can come. A strip keeps their columns.
+    var missing: [SavedWindow] { Array(waiting.values) }
 
     /// From now on every window that opens is a new one.
     func stop() {
@@ -352,6 +357,7 @@ final class SavedPlaces {
         for (id, place) in recognised.sorted(by: { $0.key < $1.key }) {
             let window = byId[id]!, isSame = place.pid == window.app.pid || place.id == id
             waiting[place.id] = nil
+            for name in strips.keys { strips[name]?.strip.replace(place.id, by: id) }
             if !isSame, !isSameSession, let app = window.app.rawAppBundleId, appSince[app] == nil { appSince[app] = now }
             // The user moved it. Into the Dock it only went before it was looked at
             if let first = firstSeen[window.windowId], let now = window.nodeWorkspace?.name, first != now { continue }
@@ -562,8 +568,13 @@ final class SavedPlaces {
         }
         result.workspaces = workspaces.map { LeftPlaces.saved($0, without: unplaced) }.filter { !$0.recent.isEmpty }
         result.displays = displays.map(\.saved)
-        guard let saved else { return result }
-        return result.keeping(Array(waiting.values), from: saved)
+        if let saved { result = result.keeping(Array(waiting.values), from: saved) }
+        let known = Set(result.windows.map(\.id))
+        for index in result.workspaces.indices {
+            let name = result.workspaces[index].name
+            if tilingLayout(of: name) == .scrolling, let kept = strips[name], kept.isCurrent { result.workspaces[index].scroll = kept.saved(known) }
+        }
+        return result
     }
 }
 

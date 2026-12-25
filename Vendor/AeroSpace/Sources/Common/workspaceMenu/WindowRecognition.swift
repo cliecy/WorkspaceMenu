@@ -107,9 +107,7 @@ extension SavedArrangement {
             result.workspaces[index].whole = workspace.whole?.renamed { Int(number(UInt64($0))) }
             result.workspaces[index].order = workspace.order.map(number)
             result.workspaces[index].recent = workspace.recent.map(number)
-            for column in (workspace.scroll?.columns ?? []).indices {
-                result.workspaces[index].scroll?.columns[column].windows = workspace.scroll!.columns[column].windows.map(number)
-            }
+            result.workspaces[index].scroll = workspace.scroll?.renumbered(number)
         }
         return result
     }

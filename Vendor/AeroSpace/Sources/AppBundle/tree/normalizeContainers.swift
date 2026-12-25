@@ -28,10 +28,10 @@ extension TilingContainer {
                 }
                 self.copyFrom(child)
             }
+            self.lifeStatus = .alive
             for child in children {
                 (child as? TilingContainer)?.unbindEmptyAndFlattenContainersRecursive()
             }
-            self.lifeStatus = .alive
         } else if let child = children.singleOrNil(), config.enableNormalizationFlattenContainers {
             child.unbindFromParent()
             let mru = parent?.mostRecentChild
@@ -44,6 +44,8 @@ extension TilingContainer {
                 child.markAsMostRecentChild()
             }
         } else {
+            // WorkspaceMenu: the mark of an earlier pass must not refuse what flattening the children binds here
+            lifeStatus = .alive
             var inhabitedChildrenCount = 0
             for child in children {
                 (child as? TilingContainer)?.unbindEmptyAndFlattenContainersRecursive()

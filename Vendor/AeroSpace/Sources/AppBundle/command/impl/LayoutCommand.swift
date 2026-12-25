@@ -53,6 +53,11 @@ struct LayoutCommand: Command {
             }
         }
 
+        // WorkspaceMenu: a scrolling workspace has its own answer to these.
+        if target.workspace.scrolls, !args.toggleBetween.val.contains(where: { $0 == .floating || $0 == .tiling }) {
+            return await layoutInStrip(args.toggleBetween.val, target.workspace, failIfNoop: args.failIfNoop, io)
+        }
+
         let node: ConventionalWindowParentCases
         switch args.root ? nil : target.windowOrNil {
             case let window?:
@@ -79,6 +84,10 @@ struct LayoutCommand: Command {
             ?? args.toggleBetween.val.first.orDie()
         // WorkspaceMenu: an explicit float request, even a no-op one, keeps the window floating in every mode.
         if targetDescription == .floating, let window = target.windowOrNil, !args.root { recordExplicitFloating(window.windowId) }
+        // WorkspaceMenu: such as `layout tiling accordion` on a tiled window
+        if target.workspace.scrolls, targetDescription != .floating, targetDescription != .tiling, node.tilingContainerOrNil != nil {
+            return await layoutInStrip([targetDescription], target.workspace, failIfNoop: args.failIfNoop, io)
+        }
         // WorkspaceMenu: an explicitly requested orientation, even a no-op one, is the user's and survives monitor changes
         if targetDescription.orientation != nil { node.tilingContainerOrNil?.autoRootOrientation = nil }
         if node.matchesDescription(targetDescription) {

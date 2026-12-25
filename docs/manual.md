@@ -217,8 +217,9 @@ Release over the highlighted slot on the display where you started dragging. Mov
 | **Maximize all** | `maximize` | Every window fills the workspace inside outer gaps |
 | **Cascade** | `cascade` | 70%×70% windows stepped diagonally by `32 pt`; can only be arranged once |
 | **Free tiling** | `free` | Stock AeroSpace tree that splits wherever windows open; only with Keep layout on |
+| **Scrolling** | `scrolling` | Windows line up in one long row and scroll sideways instead of getting narrower; only with Keep layout on |
 
-The panel and Settings show five layouts: **Free tiling**, **Main window** (*Main and stack* / *Main on top*), **Even split** (*Columns* / *Rows*), **Grid** and **Centered main**, plus **More** (*Maximize all*, *Cascade*, custom layouts), which opens in place; a workspace that uses one of those shows it in More's place. The ids above all keep working in commands and settings. New installs start every workspace with Main window following the screen.
+The panel and Settings show six layouts: **Free tiling**, **Main window** (*Main and stack* / *Main on top*), **Even split** (*Columns* / *Rows*), **Grid**, **Centered main** and **Scrolling**, plus **More** (*Maximize all*, *Cascade*, custom layouts), which opens in place; a workspace that uses one of those shows it in More's place. The ids above all keep working in commands and settings. New installs start every workspace with Main window following the screen.
 
 Every layout except *Cascade* can be kept. Custom layouts can be kept when their slots can be cut into tiles; **Settings → Layouts** marks each one **Can be kept** or **This layout can only be arranged once**, and the ones that can't are dimmed while Keep layout is on. A layout puts windows in the same places whether it is kept or arranged once, apart from app minimum sizes.
 

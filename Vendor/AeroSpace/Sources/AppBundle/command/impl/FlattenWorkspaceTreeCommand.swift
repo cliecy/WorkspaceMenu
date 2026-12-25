@@ -12,6 +12,10 @@ struct FlattenWorkspaceTreeCommand: Command {
             let result = await handler("arrange", "apply", workspace.name)
             return result.ok ? .succ : .fail(io.err(result.message))
         }
+        if workspace.scrolls { // WorkspaceMenu
+            flattenStrip(workspace)
+            return .succ
+        }
         let windows = workspace.rootTilingContainer.allLeafWindowsRecursive
         for window in windows {
             window.bind(to: workspace.rootTilingContainer, adaptiveWeight: 1, index: INDEX_BIND_LAST)

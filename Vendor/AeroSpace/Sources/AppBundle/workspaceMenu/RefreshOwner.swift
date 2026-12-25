@@ -151,7 +151,11 @@ final class RefreshOwner {
     private func step() {
         // Without the permission everything asked for waits here
         guard let source, TrayMenuModel.shared.isEnabled, WindowPermission.shared.mayRefresh() else { return endLook() }
-        let actions = requests.next(now: now, allApps: source.apps)
+        let actions = requests.next(now: now, haveDisplaysMoved: { haveMonitorsMoved }, allApps: source.apps)
+        if requests.isBetweenDisplays {
+            endLook()
+            pass?.cancel()
+        }
         let isAway = actions.contains { if case .ask = $0 { true } else { false } } && source.isAway()
         for action in actions {
             switch action {
@@ -223,6 +227,10 @@ final class RefreshOwner {
                 switch doubts.find(window.windowId, in: answer, now: now) {
                     case .there: isThere(window, answer)
                     case .out: leave(window)
+                    // For a moment after the screen was unlocked, an app can name no window at all. The window server has them
+                    case .gone where answer.windows.namesNone && SavedPlaces.shared.shownWindows?.contains(window.windowId.rawId) == true:
+                        unsettled.unread.insert(pid)
+                        continue
                     case .gone: remove(window)
                     case .unknown: break
                 }
@@ -281,6 +289,7 @@ final class RefreshOwner {
     private func remove(_ window: Window) {
         leave(window)
         if let workspace = window.nodeWorkspace { before[workspace.name] = nil }
+        doubts.removed(window.windowId)
         window.garbageCollect()
     }
 

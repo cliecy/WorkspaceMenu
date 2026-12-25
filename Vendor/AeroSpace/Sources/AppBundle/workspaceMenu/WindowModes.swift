@@ -256,8 +256,7 @@ enum NewWindowOrigin {
 @MainActor func enforceWorkspaceWindowModes() async throws {
     try await NativeTabs.shared.beforeLayout()
     try await SavedPlaces.shared.beforeLayout()
-    let alive = Set(isUnitTest ? (Workspace.all.flatMap(\.allLeafWindowsRecursive) + macosMinimizedWindowsContainer.allLeafWindowsRecursive).map(\.windowId)
-        : Array(MacWindow.allWindowsMap.keys))
+    let alive = Set(Window.all.map(\.windowId))
     // Keep flags of windows that may come back from the closed-windows cache (lock screen, display sleep).
     let keep = { (id: OpaqueWindowId) in alive.contains(id) || isInClosedWindowsCache(id) }
     modeFloatedWindows = modeFloatedWindows.filter(keep)

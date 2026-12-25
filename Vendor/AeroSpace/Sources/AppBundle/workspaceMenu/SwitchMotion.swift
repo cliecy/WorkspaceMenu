@@ -1,7 +1,7 @@
 import CoreGraphics
 import DefiMacOS
 
-/// WorkspaceMenu: how a change of the workspace looks. Nil, as long as nobody has chosen, is the same as `slide`: the
+/// WorkspaceMenu: how a change of the workspace looks, and with pictures also a scrolling one that scrolls. Nil, as long as nobody has chosen, is the same as `slide`: the
 /// windows slide if macOS allows pictures of them, and otherwise it is `soft`.
 public enum WorkspaceMenuSwitchStyle: String, CaseIterable, Sendable {
     /// Pictures of the windows slide. Needs the Screen Recording permission, which is never asked for here.
@@ -37,7 +37,7 @@ final class SwitchMotion {
     init(host: any MotionHosting = MotionHost.shared, blur: any SoftBlurring = SoftBlur.shared, world: @escaping () -> SwitchCover.World,
          isDragging: @escaping () -> Bool, tell: @escaping (SwitchOwner.Event) -> Void) {
         (self.host, blurring) = (host, blur)
-        cover = SwitchCover(host: host, world: world, isDragging: isDragging, tell: tell)
+        cover = SwitchCover(host: host, world: world, isDragging: isDragging, tell: tell, sleep: { await EngineTime.current.sleep(EngineTime.current.now() + $0) })
         self.blur = SwitchBlur(blur, isDragging: isDragging)
         Self.current = self
         apply()
@@ -102,8 +102,10 @@ final class SwitchBlur {
     /// The display changes its workspace, and no pictures cover that.
     private func comes(_ old: SwitchOwner.Stage?, _ new: SwitchOwner.Stage) -> Bool {
         guard new.cover == nil, !new.isOutOfSight, let old, let before = old.scene, let after = new.scene else { return false }
-        // Asked for pictures, and there are none
-        return before.workspace != after.workspace || old.cover?.phase == .asked || old.cover?.phase == .changing
+        if before.workspace != after.workspace { return true }
+        // Asked for pictures, and there are none. A strip that scrolls just stands at its new place then
+        guard let cover = old.cover, !cover.isScroll else { return false }
+        return cover.phase == .asked || cover.phase == .changing
     }
 
     /// Nothing will change there, for example from one empty workspace to another.

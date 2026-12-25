@@ -88,6 +88,18 @@ enum SwitchOwner {
         var windows: [Shown]
         /// A native fullscreen Space is in front of it, so nobody sees the order and the window list doesn't have it.
         var isOutOfSight = false
+        /// Where each window of a scrolling workspace stands on its strip, in and out of view. Nil for other workspaces.
+        var strip: [WindowId: CGRect]?
+
+        /// How far the strip has moved sideways since `old`: what most of its windows have in common. The others were moved
+        /// on the strip. Nil if it hasn't scrolled.
+        func scroll(since old: [WindowId: CGRect]?) -> CGFloat? {
+            guard let strip, let old else { return nil }
+            var counts: [CGFloat: Int] = [:]
+            for (id, frame) in strip { if let before = old[id] { counts[(frame.minX - before.minX).rounded(), default: 0] += 1 } }
+            let most = counts.max { ($0.value, -abs($0.key), $0.key) < ($1.value, -abs($1.key), $1.key) }
+            return most.flatMap { abs($0.key) > 1 ? $0.key : nil }
+        }
     }
 
     enum Focus: Equatable {
@@ -104,7 +116,7 @@ enum SwitchOwner {
         var hidden: [WindowId: AppId]
         /// Nil if nobody asked for anything, as in a refresh. That also leaves the limits as they are.
         var focus: Focus?
-        /// Pictures may cover a display that changes its workspace.
+        /// Pictures may cover a display that changes its workspace or scrolls.
         var slides = false
     }
 
@@ -119,10 +131,9 @@ enum SwitchOwner {
         case took(CGRect)
         /// The end of `park`, with the frame the app itself named right before.
         case parked(from: CGRect?)
-        /// Refused or withdrawn: nothing is on its way any more, and there is no newer ask.
+        /// Refused or withdrawn: nothing is on its way any more, and there is no newer ask. Or its app doesn't have the window
+        /// now. That is no end either: after `close` it can refuse to close it, and has it again a moment later.
         case failed
-        /// The app doesn't know the window any more. A refresh finds out what became of it.
-        case gone
     }
 
     enum Event {
@@ -209,7 +220,7 @@ enum SwitchOwner {
         let goal: Goal
         let at: CGRect
         /// It is the goal, or the same place twice. Then it is what the app makes of this goal.
-        let isSure: Bool
+        var isSure: Bool
     }
 
     struct Home: Equatable {
@@ -269,6 +280,12 @@ enum SwitchOwner {
             if goal == .hidden { restedAway = rest } else { rested = rest }
         }
 
+        /// What it was asked for when it came to rest here.
+        func asked(for frame: CGRect) -> CGRect? {
+            guard let rested, rested.at.isSame(frame), case .at(let asked) = rested.goal else { return nil }
+            return asked
+        }
+
         mutating func forgetTries() { (tries, refusals, retryAt) = (0, 0, nil) }
     }
 
@@ -279,6 +296,8 @@ enum SwitchOwner {
         var askedAt: Time
         /// `Stage.version` it was asked for.
         var version: Int
+        /// The workspace stays the same.
+        var isScroll = false
     }
 
     struct Stage {
@@ -465,7 +484,9 @@ private struct Step {
                 state.windows[shown.window, default: Owner.Window(app: shown.app, display: stage.display.id)].wanted = .shown(shown.place)
                 state.windows[shown.window]!.display = stage.display.id
                 if case .stays(let frame) = shown.place {
-                    state.windows[shown.window]!.moveHome(Owner.Home(frame: frame, display: stage.display), now)
+                    // The plan only knows where it is seen, and that may be what its app made of its place
+                    let window = state.windows[shown.window]!
+                    state.windows[shown.window]!.moveHome(Owner.Home(frame: window.asked(for: frame) ?? frame, display: stage.display), now)
                     state.windows[shown.window]!.isFromHome = false
                     // It was seen before the owner knew it
                     if state.windows[shown.window]!.seen == nil { state.windows[shown.window]!.seen = frame }
@@ -473,15 +494,19 @@ private struct Step {
             }
             guard scene.isOther(than: stage.scene) else { continue }
             let isSwitch = stage.scene.map { $0.workspace != scene.workspace } ?? false
+            let isScroll = !isSwitch && scene.scroll(since: stage.scene?.strip) != nil
+            if isSwitch { stage.cover?.isScroll = false }
             stage.scene = scene
             stage.version += 1
-            if isCommand || isSwitch {
+            if isCommand || isSwitch || isScroll {
                 stage.since = now
                 stage.isFresh = false
             }
             switch stage.phase {
-                case nil, .landing: if isSwitch, wish.slides, !scene.isOutOfSight, !state.isLocked, now >= state.noCoverUntil { askCover(&stage, .asked) }
-                case .up: askCover(&stage, .changing)
+                case nil, .landing: if isSwitch || isScroll, wish.slides, !scene.isOutOfSight, !state.isLocked, now >= state.noCoverUntil {
+                    askCover(&stage, .asked, isScroll: isScroll)
+                }
+                case .up: askCover(&stage, .changing, isScroll: stage.cover!.isScroll)
                 case .asked, .changing: break // Again when it has answered
             }
             state.stages[index] = stage
@@ -519,9 +544,9 @@ private struct Step {
             case .parked(let from):
                 state.windows[id]!.ask!.hasMoved = true
                 state.windows[id]!.ask!.doneAt = now
-                // Newer than any list: it may have been dragged right before. Where it came to rest after our last ask is no
-                // news: an app that always ends up a little beside its place would creep with each visit
-                if let from, !state.windows[id]!.ask!.isOnItsWay, !isHidden(from), !(state.windows[id]!.rested?.at.isSame(from) ?? false) { state.windows[id]!.home = home(from) }
+                // Newer than any list: it may have been dragged right before. An app that always ends up a little beside
+                // its place says that one, and with it the window would creep at each visit
+                if let from, !state.windows[id]!.ask!.isOnItsWay, !isHidden(from) { state.windows[id]!.home = home(state.windows[id]!.asked(for: from) ?? from) }
             case .failed:
                 var window = state.windows[id]!
                 // It takes its place each time and refuses the rest. Where it is seen decides, as after any other answer
@@ -540,10 +565,6 @@ private struct Step {
                 window.refusals += 1
                 window.retryAt = now + Limit.refused << (window.refusals - 1)
                 return state.windows[id] = window
-            case .gone:
-                state.windows[id]!.ask = nil
-                state.windows[id]!.refusals = Limit.refusals
-                return
         }
         // The place alone is no end: the size may still be refused
         if answer != .moved { (state.windows[id]!.refusals, state.windows[id]!.retryAt) = (0, nil) }
@@ -560,7 +581,10 @@ private struct Step {
             if !state.isPaused || isOut { window.wanted = .nothing }
             window.isFromHome = window.isFromHome || window.home != nil && !isOut
             window.ask = window.ask.map { Owner.Ask(number: $0.number, goal: nil, isOnItsWay: true) }
-            (window.seen, window.rested, window.restedAway, window.reachedAt, window.isOffScreen) = (nil, nil, nil, nil, false)
+            (window.seen, window.reachedAt, window.isOffScreen) = (nil, nil, false)
+            // It may make something else of its goals now. But if it is still there, that is not its own place
+            window.rested?.isSure = false
+            window.restedAway = nil
             window.forgetTries()
             window.isAdrift = false
             state.windows[id] = window
@@ -659,9 +683,9 @@ private struct Step {
 
     private func stage(_ display: Owner.DisplayId) -> Int? { state.stages.firstIndex { $0.display.id == display } }
 
-    private mutating func askCover(_ stage: inout Owner.Stage, _ phase: Owner.Cover.Phase) {
+    private mutating func askCover(_ stage: inout Owner.Stage, _ phase: Owner.Cover.Phase, isScroll: Bool) {
         state.lastNumber += 1
-        stage.cover = Owner.Cover(phase: phase, number: state.lastNumber, askedAt: now, version: stage.version)
+        stage.cover = Owner.Cover(phase: phase, number: state.lastNumber, askedAt: now, version: stage.version, isScroll: isScroll)
         actions.append(.cover(stage.display.id, number: state.lastNumber))
     }
 
@@ -675,7 +699,7 @@ private struct Step {
             state.stages[index].cover = nil
         } else if cover.version < state.stages[index].version {
             var stage = state.stages[index]
-            askCover(&stage, .changing)
+            askCover(&stage, .changing, isScroll: cover.isScroll)
             state.stages[index] = stage
         } else {
             state.stages[index].cover!.phase = .up
@@ -775,8 +799,7 @@ private struct Step {
             if !window.isFromHome {
                 let hasMoved = before.map { !$0.isSame(inView) } ?? true
                 // Nobody asked it to go there, so it is the user's or the app's choice
-                let isKnown = [window.rested?.at, window.home?.frame].contains { $0.map(inView.isSame) ?? false }
-                if hasMoved, !isKnown, let home = home(inView) { window.moveHome(home, now) }
+                if hasMoved, !(window.home?.frame.isSame(inView) ?? false), let home = home(window.asked(for: inView) ?? inView) { window.moveHome(home, now) }
                 window.goal = goal(window)
                 if window.goal != nil, window.goal != .hidden, !isReached(window), before != nil, hasMoved {
                     window.isAdrift = true

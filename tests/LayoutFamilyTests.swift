@@ -27,6 +27,7 @@ func testLayoutFamilies() async {
     testWindowCardsFill()
     testDisplayMapFills()
     testLayoutRowFits()
+    await testScrolling()
     print("PASS: layout families, More, turning back to the screen's direction, and rows that fill the Panel")
 }
 
@@ -39,6 +40,7 @@ private func testFamilyMapping() {
     let expected: [(String, LayoutFamily?)] = [
         (WindowModeSettings.freeLayout, .free), (LayoutSpec.followScreen, .main), ("main-left", .main), ("main-top", .main),
         (LayoutFamily.evenSplit, .even), ("columns", .even), ("rows", .even), ("grid", .grid), ("centered", .centered),
+        (WindowModeSettings.scrollingLayout, .scrolling),
         ("maximize", nil), ("cascade", nil), ("my-layout", nil),
     ]
     for (id, family) in expected { checkFamily(LayoutFamily.of(id) == family, "\(id) belongs to \(String(describing: family))") }
@@ -453,24 +455,73 @@ private func testDisplayMapFills() {
     }
 }
 
-/// The five families and More fit one row at every Panel width, with one-line names in English and Chinese.
+/// The six families and More fit one row at every Panel width, with one-line names in English and Chinese.
 private func testLayoutRowFits() {
     let font = NSFont.systemFont(ofSize: 11)
     let titles = [
-        ["Free tiling", "Main window", "Even split", "Grid", "Centered", "More"],
-        ["自由平铺", "主窗口", "平分", "网格", "居中主窗口", "更多"],
+        ["Free tiling", "Main window", "Even split", "Grid", "Centered", "Scrolling", "More"],
+        ["自由平铺", "主窗口", "平分", "网格", "居中主窗口", "卷轴", "更多"],
     ]
     checkFamily(LayoutFamily.allCases.map(\.title) + [LayoutFamily.moreTitle] == titles[0]
                 || LayoutFamily.allCases.map(\.title) + [LayoutFamily.moreTitle] == titles[1], "The titles tested are the ones shown")
     for panel in panelWidths {
         let cells = FillRows.widths(LayoutChoices.perRow, width: panel - 2 * DS.Space.l, spacing: DS.Space.xs)
-        checkFamily(cells.reduce(0, +) + DS.Space.xs * 5 == panel - 2 * DS.Space.l, "The row fills \(panel) pt")
+        checkFamily(cells.reduce(0, +) + DS.Space.xs * CGFloat(LayoutChoices.perRow - 1) == panel - 2 * DS.Space.l, "The row fills \(panel) pt")
         for language in titles {
             for (title, cell) in zip(language, cells) {
+                let title = title == "Main window" && cell < 68 ? "Main" : title // `narrowTitle`
                 let needed = (title as NSString).size(withAttributes: [.font: font]).width
                 checkFamily(needed <= cell, "“\(title)” fits one line at \(panel) pt: \(needed) of \(cell)")
             }
         }
-        checkFamily(min(cells.min()!, LayoutThumb.maxElastic) >= 60, "Pictures grow with the Panel: \(cells)")
+        checkFamily(min(cells.min()!, LayoutThumb.maxElastic) >= 58, "Pictures grow with the Panel: \(cells)")
+    }
+}
+
+/// Scrolling is a layout like the others: chosen, stepped to, kept, undone with "Restore previous", and stored so that an
+/// older version goes back to the layout before it.
+@MainActor
+private func testScrolling() async {
+    let id = WindowModeSettings.scrollingLayout
+    let language = AppLanguage.current
+    AppLanguage.current = .english
+    checkFamily(L.windowsAside(WindowsAside(left: 1, right: 0)) == "1 more window on the left"
+                && L.windowsAside(WindowsAside(left: 0, right: 2)) == "2 more windows on the right"
+                && L.windowsAside(WindowsAside(left: 2, right: 1)) == "2 more windows on the left, 1 on the right", "Windows out of view")
+    AppLanguage.current = language
+    checkFamily(LayoutSpec.reserved.contains(id) && LayoutFamily.allCases.last == .scrolling, "The last family, and no custom layout's id")
+    var settings = decoded(stored138)
+    settings.setUnifiedLayout(id, for: "4")
+    checkFamily(settings.unifiedLayout(for: "4") == id && settings.keepLayout(for: "4"), "Chosen")
+    let again = try! JSONDecoder().decode(WindowModeSettings.self, from: JSONEncoder().encode(settings))
+    checkFamily(again == settings, "Read back as written")
+    // 1.x reads every key but the new one
+    var json = try! JSONSerialization.jsonObject(with: JSONEncoder().encode(settings)) as! [String: Any]
+    var spaces = json["workspaces"] as! [String: [String: Any]]
+    checkFamily(spaces["4"]!.removeValue(forKey: "scrolling") as? Bool == true, "Its own key")
+    json["workspaces"] = spaces
+    checkFamily(decoded(String(data: try! JSONSerialization.data(withJSONObject: json), encoding: .utf8)!).unifiedLayout(for: "4") == "rows", "An older version has Rows again")
+    settings.setUnifiedLayout("grid", for: "4")
+    checkFamily(settings.unifiedLayout(for: "4") == "grid" && settings.workspaces["4"]?.scrolling == nil, "Another layout ends it")
+    settings.setLayoutForAll(id, names: ["1", "4", "new"])
+    checkFamily(["1", "4", "8", "new", "later"].allSatisfy { settings.unifiedLayout(for: $0) == id } && settings.usesLayoutEverywhere(id, ["1", "4"]), "Everywhere, and in new workspaces")
+    checkFamily(try! JSONDecoder().decode(WindowModeSettings.self, from: JSONEncoder().encode(settings)) == settings, "All of it is stored")
+    checkFamily(settings.restorePrevious() && settings.unifiedLayout(for: "1") == "main-left" && settings.unifiedLayout(for: "4") == "grid"
+                && settings.unifiedLayout(for: "later") == LayoutSpec.followScreen, "Restore previous")
+
+    await withController(stored138) { modes, engine in
+        var result = await modes.handle(command: "arrange", action: id, workspace: "5")
+        checkFamily(result.ok && engine.installedKept.1["5"] == .scrolling && modes.shownLayout(for: "5") == id, "arrange scrolling")
+        checkFamily(modes.directionState("5") == .none, "It has no direction line")
+        result = await modes.handle(command: "arrange", action: "prev", workspace: "5")
+        checkFamily(result.ok && modes.settings.unifiedLayout(for: "5") == "centered", "It comes after Centered main")
+        result = await modes.handle(command: "arrange", action: "next", workspace: "5")
+        result = await modes.handle(command: "arrange", action: "next", workspace: "5")
+        checkFamily(result.ok && modes.settings.unifiedLayout(for: "5") == "maximize" && engine.installedKept.1["5"] == .shaped(.maximize), "Then Maximize all")
+        // Without Keep layout nobody would scroll it
+        let before = modes.settings
+        result = await modes.handle(command: "arrange", action: id, workspace: "7")
+        checkFamily(!result.ok && !result.message.isEmpty && modes.settings == before, "It says that it needs Keep layout")
+        checkFamily(!modes.cycleIds(keep: false).contains(id), "Next layout skips it then")
     }
 }

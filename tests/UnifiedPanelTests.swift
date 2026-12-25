@@ -29,15 +29,16 @@ private func testUnifiedLayoutIds() {
     func cells(_ shown: String?, keep: Bool = true, open: Bool = false) -> (row: [LayoutCell], more: [LayoutCell]) {
         LayoutChoices.cells(shown: shown, keep: keep, more: more, keepable: keepable, open: open)
     }
-    // One row: the five families and More, whatever the number of layouts.
+    // One row: the six families and More, whatever the number of layouts.
     let row = cells(LayoutSpec.followScreen).row
-    checkPanel(row.count == LayoutChoices.perRow, "Five families and More in one row: \(row)")
+    checkPanel(row.count == LayoutChoices.perRow, "Six families and More in one row: \(row)")
     checkPanel(row.first == .family(.free, chosen: false, dimmed: false) && row[1] == .family(.main, chosen: true, dimmed: false),
                "Free tiling first; Follow screen is the Main window family: \(row)")
     checkPanel(row.last == .more(inUse: nil, open: false), "More last, nothing under it in use")
     // A fixed direction is its family.
     for (id, family) in [("main-top", LayoutFamily.main), ("rows", .even), ("columns", .even), (LayoutFamily.evenSplit, .even),
-                         ("grid", .grid), ("centered", .centered), (WindowModeSettings.freeLayout, .free)] {
+                         ("grid", .grid), ("centered", .centered), (WindowModeSettings.freeLayout, .free),
+                         (WindowModeSettings.scrollingLayout, .scrolling)] {
         let chosen = cells(id).row.compactMap { cell -> LayoutFamily? in
             if case .family(let family, true, _) = cell { return family }
             return nil
@@ -58,6 +59,7 @@ private func testUnifiedLayoutIds() {
                == .layout("mine", chosen: false, dimmed: false), "Settings › Layouts leaves Custom… out")
     // Free tiling needs Keep layout: dimmed, not moved, so the row never shifts.
     checkPanel(cells("columns", keep: false).row.first == .family(.free, chosen: false, dimmed: true), "Off: Free tiling dimmed in place")
+    checkPanel(cells("columns", keep: false).row.contains(.family(.scrolling, chosen: false, dimmed: true)), "…and Scrolling")
     checkPanel(LayoutFamily.moreIds(LayoutSpec.builtIn) == ["maximize", "cascade"], "Built-in layouts under More")
 }
 

@@ -330,7 +330,7 @@ struct LayoutConformTest {
 
 extension TreeNode {
     /// Every node below this one, depth first, to detect a rebuild by identity.
-    @MainActor fileprivate var nodesInOrder: [TreeNode] { children.flatMap { [$0] + $0.nodesInOrder } }
+    @MainActor var nodesInOrder: [TreeNode] { children.flatMap { [$0] + $0.nodesInOrder } }
 }
 
 /// A test window that records the frames the layout applies.

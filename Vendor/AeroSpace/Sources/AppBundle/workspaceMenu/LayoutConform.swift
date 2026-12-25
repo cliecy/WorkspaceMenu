@@ -1,5 +1,6 @@
 import AppKit
 import Common
+import Strip
 
 // WorkspaceMenu extension: layouts the engine keeps.
 //
@@ -18,6 +19,8 @@ public enum WorkspaceMenuTilingLayout: Equatable, Sendable {
     case free
     /// The engine keeps the tree in this recipe's shape.
     case shaped(LayoutRecipe)
+    /// Columns on a strip that can be wider than the display (StripWorkspace.swift).
+    case scrolling
 }
 
 @MainActor private var defaultTilingLayout: WorkspaceMenuTilingLayout = .free
@@ -70,6 +73,7 @@ private struct ConformedRecipe: Equatable {
     defaultTilingLayout = .free
     workspaceTilingLayoutTable = [:]
     slotOrders = [:]
+    strips = [:]
     conformedRecipes = [:]
     conformedWindows = [:]
 }
@@ -81,8 +85,10 @@ private struct ConformedRecipe: Equatable {
     conformedWindows.removeValue(forKey: name)
 }
 
-/// A native tab takes over another one's slot (NativeTabs.swift). `order` is the order before the old tab closed.
-@MainActor func replaceSlot(_ old: OpaqueWindowId, by new: OpaqueWindowId, _ name: String, order before: [OpaqueWindowId]?) {
+/// A native tab takes over another one's slot (NativeTabs.swift). `order` and `strip` are from before the old tab closed.
+@MainActor func replaceSlot(_ old: OpaqueWindowId, by new: OpaqueWindowId, _ name: String, order before: [OpaqueWindowId]?,
+                            strip: ColumnStrip?) {
+    strips[name]?.strip.replace(old.rawId, by: new.rawId, before: strip)
     if var order = slotOrders[name] {
         order.removeAll { $0 == new }
         if let index = order.firstIndex(of: old) {
@@ -103,7 +109,8 @@ private struct ConformedRecipe: Equatable {
 
 /// The slot order of a workspace, for the host and for tests.
 @MainActor public func workspaceMenuSlotOrder(_ name: String) -> [UInt64] {
-    (slotOrders[name] ?? []).map(\.rawId)
+    if let strip = scrollingStrip(of: name) { return strip.orderWithAway }
+    return (slotOrders[name] ?? []).map(\.rawId)
 }
 
 /// Keeps every shaped tiling workspace in its layout's shape. Runs in each layout pass, after the window modes
@@ -114,6 +121,7 @@ private struct ConformedRecipe: Equatable {
     for name in Set(slotOrders.keys).union(conformedRecipes.keys).union(conformedWindows.keys) where !names.contains(name) {
         forgetConformState(name)
     }
+    if !SavedPlaces.shared.isWaiting { strips = strips.filter { names.contains($0.key) } } // Else its windows may still come back
     for workspace in Workspace.all { workspace.conformToLayout() }
     noteWorkspaceWindowSets()
     workspaceMenuArrangementNoted?()
@@ -121,10 +129,27 @@ private struct ConformedRecipe: Equatable {
 
 extension Workspace {
     @MainActor func conformToLayout() {
-        guard !floatsByMode, case .shaped(let recipe) = tilingLayout(of: name) else {
+        if floatsByMode {
             forgetConformState(name)
+            strips[name]?.isWaiting = true
             return
         }
+        // Only the user decides which workspace of a display was used last
+        keepingRecency {
+            switch tilingLayout(of: name) {
+                case .free:
+                    forgetConformState(name)
+                    strips[name]?.isCurrent = false
+                case .shaped(let recipe): conform(to: recipe)
+                case .scrolling:
+                    let order = slotOrders[name]
+                    forgetConformState(name)
+                    conformToStrip(order: order)
+            }
+        }
+    }
+
+    @MainActor private func conform(to recipe: LayoutRecipe) {
         // Closing a window leaves empty or one-child containers until the next normalization. Do it now, so the
         // tree is compared in its normal form.
         normalizeContainers()
@@ -132,7 +157,8 @@ extension Workspace {
         let live = root.allLeafWindowsRecursive.filter { $0.lifeStatus.isInhabited }
 
         let present = Set(allLeafWindowsRecursive.map(\.windowId))
-        var order = (slotOrders[name] ?? seedSlotOrder(live, recipe)).filter(present.contains)
+        let stripOrder = takeStripOrder()
+        var order = (slotOrders[name] ?? stripOrder ?? seedSlotOrder(live, recipe)).filter(present.contains)
         let known = Set(order)
         order += live.map(\.windowId).filter { !known.contains($0) } // New windows join at the end
         slotOrders[name] = order
@@ -209,8 +235,8 @@ extension Workspace {
 
     /// Rebuilds the tiling tree in the given shape. Windows that are not alive (closed, on another macOS Space)
     /// stay in the root so they can come back; they take no space. Focus history is kept.
-    @MainActor private func rebuild(_ root: TilingContainer, _ shape: LayoutShape, _ windows: [Window],
-                                    keepingProportions: Bool, settled settledIds: Set<OpaqueWindowId>) {
+    @MainActor func rebuild(_ root: TilingContainer, _ shape: LayoutShape, _ windows: [Window],
+                            keepingProportions: Bool = false, settled settledIds: Set<OpaqueWindowId> = []) {
         let recency = root.windowsByRecency
         let mostRecent = mostRecentWindowRecursive
         // Keep the user's proportions at the top level when it keeps its direction and number of parts, so a
