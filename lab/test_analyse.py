@@ -34,6 +34,15 @@ def judge(*events, keys=((1.03, 2),), scene=SCENE):
 
 
 class SwitchTests(unittest.TestCase):
+    def test_who_has_the_keyboard(self):
+        said = lambda *lines: [{"t": t, "e": e, "w": w} for t, e, w in lines]
+        slow = said((1, "key", 7), (2, "key", 9), (2, "unkey", 9))
+        self.assertEqual(analyse.keyboard(slow, 3), 7)  # The slow app got it late and gave it back at once
+        self.assertEqual(analyse.keyboard(slow[:2], 3), 9)
+        self.assertEqual(analyse.keyboard(slow + said((2.5, "key", 9)), 3), 9)
+        self.assertEqual(analyse.keyboard(said((1, "key", 7), (2, "unkey", 7)), 3), 7)
+        self.assertIsNone(analyse.keyboard([], 3))
+
     def test_the_sliver_of_a_small_window_is_out_of_sight(self):
         parked = lambda x, y, w, h: analyse.parked((x, y, w, h), (0, 0, 1000, 800))
         self.assertTrue(parked(982, 722, 226, 503))  # iPhone Mirroring: macOS keeps 18 x 78 points

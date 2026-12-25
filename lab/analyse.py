@@ -201,8 +201,7 @@ def switch(events, app_events, scene, go, end, target, start=None):
     keys = [e["t"] for e in app_events if e["e"] == "key" and e["w"] == focus and go < e["t"] <= end]
     result["keys_late"] = ms(keys[0]) if keys else None
     # Whose keyboard it is at the end, and which window of the front app is on top. Another program's app may not say.
-    last_key = max((e for e in app_events if e["e"] == "key" and e["t"] <= end), key=lambda e: e["t"], default=None)
-    result["keys_wrong"] = not scene["windows"][focus].get("silent") and (last_key is None or last_key["w"] != focus)
+    result["keys_wrong"] = not scene["windows"][focus].get("silent") and keyboard(app_events, end) != focus
     tops = [e for e in events if e["e"] == "top" and e["t"] <= end]
     result["top_wrong"] = bool(tops) and tops[-1]["w"] != focus
     # How often each arriving window was told where to go
@@ -214,6 +213,18 @@ def switch(events, app_events, scene, go, end, target, start=None):
     result["measured"] = result["blind"] <= 17
     result["ok"] = not (result["keys_wrong"] or result["top_wrong"] or result["in_corner"] or result["off"] or result["left_over"] or result["order_wrong"] or result["front_wrong_after"])
     return result
+
+
+def keyboard(app_events, end):
+    """The window that has the keyboard at the end. A slow app may get it late and give it back at once, while the app in
+    front never lost it: then it is the one that still has it, not the one that got it last."""
+    held, last = [], None
+    for e in sorted((e for e in app_events if e["e"] in ("key", "unkey") and e["t"] <= end), key=lambda e: e["t"]):
+        held = [w for w in held if w != e["w"]]
+        if e["e"] == "key":
+            held.append(e["w"])
+            last = e["w"]
+    return held[-1] if held else last
 
 
 def middle(values):
