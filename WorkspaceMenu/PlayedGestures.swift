@@ -5,11 +5,14 @@ import AppKit
 /// it is written.
 ///
 /// One line for each word of the trackpad: milliseconds since the first, and how far three fingers have gone in widths of the
-/// trackpad, to the right positive. They lift at the last line. Lines that begin with # say nothing.
+/// trackpad, to the right positive. They lift at the last line, and at a line with `up` in place of the way: what follows is the
+/// next gesture. Lines that begin with # say nothing.
 @MainActor
 final class PlayedGestures: GestureListening {
     struct Word: Equatable {
-        var at: TimeInterval, x: CGFloat
+        var at: TimeInterval
+        /// Nil: they lift.
+        var x: CGFloat?
     }
 
     private let handler: GestureHandler
@@ -38,8 +41,10 @@ final class PlayedGestures: GestureListening {
     static func words(_ text: String) -> [Word]? {
         var words: [Word] = []
         for line in text.split(whereSeparator: \.isNewline) where !line.hasPrefix("#") {
-            let parts = line.split(separator: " ").map { Double($0) }
-            guard parts.count == 2, let time = parts[0], let x = parts[1], time.isFinite, x.isFinite, time >= 0, time / 1000 >= words.last?.at ?? 0 else { return nil }
+            let parts = line.split(separator: " ")
+            guard parts.count == 2, let time = Double(parts[0]), time.isFinite, time >= 0, time / 1000 >= words.last?.at ?? 0 else { return nil }
+            if parts[1] == "up" { words.append(Word(at: time / 1000, x: nil)); continue }
+            guard let x = Double(parts[1]), x.isFinite else { return nil }
             words.append(Word(at: time / 1000, x: x))
         }
         return words.isEmpty ? nil : words
@@ -68,13 +73,14 @@ final class PlayedGestures: GestureListening {
         number += 1
         let current = number, start = ProcessInfo.processInfo.systemUptime + 0.05
         for (index, word) in words.enumerated() {
-            let fingers = Self.fingers(at: word.x, isNew: index == 0), isLast = index == words.count - 1
+            let isNew = index == 0 || words[index - 1].x == nil, isLast = index == words.count - 1
+            let fingers = word.x.map { Self.fingers(at: $0, isNew: isNew) } ?? []
             let deadline = DispatchTime(uptimeNanoseconds: UInt64((start + word.at) * 1e9))
             DispatchQueue.main.asyncAfter(deadline: deadline, qos: .userInteractive, flags: .enforceQoS) { [weak self] in
                 MainActor.assumeIsolated {
                     guard let self, self.number == current else { return }
                     self.handler(fingers, "played", start + word.at)
-                    if isLast { self.handler([], "played", start + word.at) }
+                    if isLast, word.x != nil { self.handler([], "played", start + word.at) }
                 }
             }
         }
