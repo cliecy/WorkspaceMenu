@@ -95,6 +95,8 @@ struct Scenario {
     var maximized = false
     /// Workspace 1 scrolls. Older checkouts don't know the key and show its layout before.
     var scrolling = false
+    /// A window of the selected workspace is dragged over this workspace. Older checkouts show the panel without the drag.
+    var draggedOver: String? = nil
 }
 
 let scenarios: [Scenario] = [
@@ -120,6 +122,8 @@ let scenarios: [Scenario] = [
     Scenario(name: "keep-720", dark: false, unified: true, selected: nil, width: 720, windowCount: 5, perWorkspace: true),
     Scenario(name: "keep-scrolling", dark: false, unified: true, selected: nil, windowCount: 5, perWorkspace: true, scrolling: true),
     Scenario(name: "keep-scrolling-zh-dark", dark: true, unified: true, selected: nil, chinese: true, windowCount: 5, perWorkspace: true, scrolling: true),
+    Scenario(name: "keep-drag", dark: false, unified: true, selected: "2", perWorkspace: true, draggedOver: "3"),
+    Scenario(name: "keep-drag-zh-dark", dark: true, unified: true, selected: "2", chinese: true, perWorkspace: true, draggedOver: "3"),
     Scenario(name: "keep-720-dark", dark: true, unified: true, selected: nil, width: 720, windowCount: 2, perWorkspace: true),
 ]
 
@@ -173,6 +177,10 @@ func renderPanel(_ model: AppModel, _ scenario: Scenario, to url: URL) {
     let state = PanelState()
     state.selected = scenario.selected
     state.width = scenario.width
+    #if DROP_CHIP
+    state.dropChip = scenario.draggedOver
+    state.dropHint = scenario.draggedOver.flatMap { PanelDrop.hint(workspace: nil, chip: $0, display: "") }
+    #endif
     let view = PanelView(model: model, state: state).background(Color(nsColor: .windowBackgroundColor))
     let host = NSHostingView(rootView: view)
     let appearance = NSAppearance(named: scenario.dark ? .darkAqua : .aqua)!

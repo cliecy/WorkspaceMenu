@@ -42,10 +42,16 @@ Notes for 3.0 collect here while it is built on the `next` branch, so that 2.x r
 - After a window comes out of the Dock, shortcuts act on it.
 - A tile you drag right before Mission Control opens goes back to its place afterwards.
 - A window that you let go of while WorkspaceMenu is paused no longer stays in view on every workspace.
+- When a tab closes or changes just before you pause or quit WorkspaceMenu, the tab behind it no longer stays off the edge of the screen.
 - Switching tabs while a window is still moving no longer leaves an empty place in the layout, and a shortcut right after it acts on the window.
 - A window in full screen or in the Dock no longer jumps into the layout when its app is slow to answer or the screen is locked.
 - Long messages at the bottom of the screen are no longer cut off, and they stay for six seconds.
 - Settings and messages name the permission as your macOS does: Accessibility, Device Control and Data Access (27.0 to 27.2) or System & App Protection Override (from 27.3).
+- **The pointer stays where it is when you switch workspaces.** If your configuration moves the pointer to the focused window (`move-mouse` in `on-focus-changed`), it now does so between windows and to another display, not when a workspace changes on the same display. Settings → General explains it and can turn it off.
+- **Turn off the macOS click that moves all windows aside.** By default macOS shows the desktop when you click the wallpaper, which happens easily on an empty workspace. Settings → General and the first setup now have the switch for it. WorkspaceMenu changes it only when you do.
+- While you drag a window or a workspace in the panel, a dashed outline and a line of text say where it will go.
+- Settings → Menu bar says on which display the menu bar has no room for all your workspaces, or may not have it, and what to change.
+- On the Workspaces page, displays keep their places when the details open, the workspace you selected stays in view, and the arrow keys go to the workspace that is really beside it.
 
 ## 简体中文
 
@@ -87,7 +93,13 @@ Notes for 3.0 collect here while it is built on the `next` branch, so that 2.x r
 - 窗口从程序坞回来后，快捷键会作用在它上面。
 - 在打开调度中心前刚拖动过的平铺窗口，之后会回到自己的位置。
 - 暂停期间松开正在拖动的窗口后，它不会再出现在每个工作区里。
+- 暂停或退出 WorkspaceMenu 之前刚好有标签页关闭或切换时，后面的那个标签页不会再留在屏幕边缘外。
 - 窗口还在移动时切换标签页，布局里不会再留下空位；切换后马上按快捷键，也会作用在这个窗口上。
 - 应用响应慢或屏幕锁定时，全屏的窗口或收进程序坞的窗口不会再被排进布局。
 - 屏幕底部较长的提示不再被截断，并会停留六秒。
 - 设置和提示按你的 macOS 版本称呼这项权限：辅助功能、设备控制和数据访问（27.0 到 27.2）或系统与App保护覆盖（27.3 起）。
+- **切换工作区时，鼠标留在原处。** 如果你的配置会让鼠标跟到获得焦点的窗口上（`on-focus-changed` 里的 `move-mouse`），现在只在窗口之间移动焦点或换到另一台显示器时才跟过去，在同一台显示器上切换工作区时不会。“设置 → 通用”里有说明，也可以改回来。
+- **可以关掉“点一下墙纸，窗口全部移开”。** macOS 默认在点按墙纸时显示桌面，在空的工作区里很容易误点。“设置 → 通用”和新手引导里现在有这个开关，只有你动它时才会改变。
+- 在面板里拖动窗口或工作区时，虚线框和一行文字会说明松手后它会去哪里。
+- “设置 → 菜单栏”会说明哪台显示器的菜单栏放不下或可能放不下所有工作区，以及可以怎么改。
+- 在“工作区”页面打开详情时，显示器的位置不再变化，选中的工作区保持可见，方向键会移到真正相邻的工作区。

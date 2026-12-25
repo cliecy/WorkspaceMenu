@@ -405,6 +405,17 @@ enum L {
     static var shortcutsEllipsis: String { tr("Shortcuts…", "快捷键…") }
     static var setShortcut: String { tr("Set shortcut…", "设置快捷键…") }
     static var openWorkspaceMenu: String { tr("Open WorkspaceMenu", "打开 WorkspaceMenu") }
+    static var pointerStays: String { tr("Leave the pointer where it is when switching workspaces", "切换工作区时鼠标留在原处") }
+    static var pointerStaysCaption: String {
+        tr("Your configuration moves the pointer to the window that gets the focus (move-mouse in on-focus-changed). It still follows to another display and between windows.",
+           "你的配置会让鼠标跟到获得焦点的窗口上（on-focus-changed 里的 move-mouse）。换到另一台显示器，或在窗口之间移动焦点时，鼠标仍会跟过去。")
+    }
+    static var wallpaperClick: String { tr("Click the wallpaper to show the desktop", "点按墙纸时显示桌面") }
+    static var wallpaperClickCaption: String {
+        tr("A setting of macOS. While it is on, one click on an empty workspace moves the windows on every display aside.",
+           "这是 macOS 的设置。打开时，在空的工作区里点一下，所有显示器上的窗口都会被移开。")
+    }
+
     static var quitWorkspaceMenu: String { tr("Quit WorkspaceMenu", "退出 WorkspaceMenu") }
     static var quit: String { tr("Quit", "退出") }
     static var aboutWorkspaceMenu: String { tr("About WorkspaceMenu", "关于 WorkspaceMenu") }
@@ -662,6 +673,23 @@ enum L {
     static var doThisEveryTimeShort: String { tr("Do this every time?", "以后都这样？") }
     static func noBundleForRule(_ app: String) -> String {
         tr("\(app) has no bundle ID, so no rule was made", "\(app) 没有 bundle ID，无法建立规则")
+    }
+    static func dropMoves(to workspace: String) -> String { tr("Move this window to workspace \(workspace)", "把这个窗口移到工作区 \(workspace)") }
+    static func dropKeeps(_ workspace: String, on display: String) -> String {
+        tr("Keep workspace \(workspace) on \(display)", "把工作区 \(workspace) 固定到「\(display)」")
+    }
+    /// Beside a notch the strip can't show, whatever app is in front. Elsewhere it depends on that app's menus.
+    static func stripTooWide(_ width: Int, room: Int, besideNotch: [String], elsewhere: [String]) -> String {
+        func names(_ displays: [String]) -> String { tr(displays.joined(separator: ", "), displays.map { "「\($0)」" }.joined(separator: "、")) }
+        var text = tr("The strip is \(width) points wide.", "菜单栏条宽 \(width) 点。")
+        if !besideNotch.isEmpty {
+            text += tr(" The menu bar of \(names(besideNotch)) has room for \(room) at most beside the notch, so macOS hides it there.",
+                       "\(names(besideNotch))的刘海旁最多只放得下 \(room) 点，macOS 会在那里隐藏它。")
+        }
+        if !elsewhere.isEmpty {
+            text += tr(" On \(names(elsewhere)) it may not fit when the app in front has many menus.", "在\(names(elsewhere))上，最前面的应用菜单较多时可能放不下。")
+        }
+        return text + tr(" Show fewer app icons, or only the current workspace.", "可以减少应用图标，或只显示当前工作区。")
     }
     static var stripPositionHint: String {
         tr("Try switching to Finder to free up space. When WorkspaceMenu appears, hold ⌘ Command and drag it to the right, near the clock.",

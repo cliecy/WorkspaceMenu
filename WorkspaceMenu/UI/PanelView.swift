@@ -218,7 +218,7 @@ struct PanelView: View {
                 PinChoiceView(model: model, request: request).transition(.opacity)
             }
             // Dragging a workspace to another display is in the chips' tooltip; it is rare.
-            Text(L.panelHint)
+            Text(state.dropHint ?? L.panelHint)
                 .font(DS.Font.caption).foregroundStyle(DS.textFaint).fixedSize(horizontal: false, vertical: true)
         }
         .focusable()
@@ -547,8 +547,8 @@ private struct DisplayBox: View {
         .padding(Overview.padding)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(shape.fill(DS.muted))
-        .overlay(shape.strokeBorder(targeted ? DS.text : DS.hairline, lineWidth: targeted ? 1.5 : 1))
-        .onDrop(of: [.text], delegate: PanelDropDelegate(targeted: $targeted) { drag in
+        .overlay(shape.strokeBorder(targeted ? DS.text : DS.hairline, style: StrokeStyle(lineWidth: targeted ? 1.5 : 1, dash: targeted ? [4, 3] : [])))
+        .onDrop(of: [.text], delegate: PanelDropDelegate(display: display.label, state: state, targeted: $targeted) { drag in
             PanelDrop.perform(drag, onChip: nil, display: display, model: model, state: state)
         })
         .accessibilityElement(children: .contain)
@@ -568,11 +568,12 @@ private struct SpaceChip: View {
     /// The display box's highlight, shown while a workspace is dragged over this chip.
     @Binding var boxTargeted: Bool
     @State private var hovering = false
-    @State private var targeted = false
 
     static let height: CGFloat = 26
     /// Two digits, two icons, "+9" and the lock or behaviour letter, so a number is never cut.
     static let minWidth: CGFloat = 96
+
+    private var targeted: Bool { state.dropChip == space.name }
 
     private var icons: [NSImage] {
         var seen: Set<Int32> = []
@@ -585,7 +586,8 @@ private struct SpaceChip: View {
     }
 
     private var ring: Color {
-        if selected || targeted { return DS.info }
+        if targeted { return DS.text }
+        if selected { return DS.info }
         return space.visible && !space.focus ? DS.textMuted : DS.hairline
     }
 
@@ -609,7 +611,7 @@ private struct SpaceChip: View {
         .onTapGesture(perform: pick)
         .onHover { inside in withDSAnimation(DS.Motion.quick) { hovering = inside } }
         .workspaceDraggable(space.name)
-        .onDrop(of: [.text], delegate: ChipDropDelegate(chip: space.name, targeted: $targeted, boxTargeted: $boxTargeted) { drag in
+        .onDrop(of: [.text], delegate: ChipDropDelegate(chip: space.name, display: display.label, state: state, boxTargeted: $boxTargeted) { drag in
             PanelDrop.perform(drag, onChip: space.name, display: display, model: model, state: state)
         })
         .help(tooltip)
@@ -641,7 +643,8 @@ private struct SpaceChip: View {
         .padding(.horizontal, 6)
         .frame(height: Self.height)
         .background(shape.fill(fill))
-        .overlay(shape.strokeBorder(ring, lineWidth: width))
+        // Dashes tell where a window would go from the workspace whose details show, also without the colours
+        .overlay(shape.strokeBorder(ring, style: StrokeStyle(lineWidth: width, dash: targeted ? [4, 3] : [])))
         .contentShape(shape)
     }
 
@@ -654,7 +657,8 @@ private struct SpaceChip: View {
 /// because dropping it here keeps it on that display, as dropping it on the box would.
 private struct ChipDropDelegate: DropDelegate {
     let chip: String
-    @Binding var targeted: Bool
+    let display: String
+    let state: PanelState
     @Binding var boxTargeted: Bool
     let perform: (PanelDrag?) -> Void
 
@@ -664,16 +668,21 @@ private struct ChipDropDelegate: DropDelegate {
         info.hasItemsConforming(to: [.text]) && PinAnchors.shared.dragging != chip
     }
     func dropEntered(info: DropInfo) {
-        withDSAnimation(DS.Motion.quick) { if workspaceDrag { boxTargeted = true } else { targeted = true } }
+        state.dropHint = PanelDrop.hint(workspace: PinAnchors.shared.dragging, chip: chip, display: display)
+        withDSAnimation(DS.Motion.quick) { if workspaceDrag { boxTargeted = true } else { state.dropChip = chip } }
     }
     func dropExited(info: DropInfo) {
-        withDSAnimation(DS.Motion.quick) { targeted = false; boxTargeted = false }
+        let hint = PanelDrop.hint(workspace: PinAnchors.shared.dragging, chip: chip, display: display)
+        if state.dropHint == hint { state.dropHint = nil }
+        // The next chip may have been entered already
+        withDSAnimation(DS.Motion.quick) { if state.dropChip == chip { state.dropChip = nil }; boxTargeted = false }
     }
     func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
 
     func performDrop(info: DropInfo) -> Bool {
-        targeted = false
+        state.dropChip = nil
         boxTargeted = false
+        state.dropHint = nil
         guard let provider = info.itemProviders(for: [.text]).first else { return false }
         let perform = perform
         _ = provider.loadObject(ofClass: NSString.self) { object, _ in
@@ -744,6 +753,12 @@ enum PanelDrop: Equatable {
         }
     }
 
+    /// What letting go would do. `workspace` is the one that is dragged, or nil for a window.
+    static func hint(workspace: String?, chip: String?, display: String) -> String? {
+        if let workspace { return workspace == chip ? nil : L.dropKeeps(workspace, on: display) }
+        return chip.map(L.dropMoves)
+    }
+
     /// Runs a drop on `display`: keeps a workspace there (asking first when a pin points to a display that is
     /// not connected) or moves a window to the chip's workspace.
     @MainActor
@@ -760,16 +775,26 @@ enum PanelDrop: Equatable {
 
 /// Accepts a dragged workspace name or window.
 private struct PanelDropDelegate: DropDelegate {
+    let display: String
+    let state: PanelState
     @Binding var targeted: Bool
     let perform: (PanelDrag?) -> Void
 
-    func validateDrop(info: DropInfo) -> Bool { info.hasItemsConforming(to: [.text]) }
-    func dropEntered(info: DropInfo) { withDSAnimation(DS.Motion.quick) { targeted = true } }
-    func dropExited(info: DropInfo) { withDSAnimation(DS.Motion.quick) { targeted = false } }
+    /// Only a workspace: a window belongs on one of the chips.
+    func validateDrop(info: DropInfo) -> Bool { info.hasItemsConforming(to: [.text]) && PinAnchors.shared.dragging != nil }
+    func dropEntered(info: DropInfo) {
+        state.dropHint = PanelDrop.hint(workspace: PinAnchors.shared.dragging, chip: nil, display: display)
+        withDSAnimation(DS.Motion.quick) { targeted = true }
+    }
+    func dropExited(info: DropInfo) {
+        if state.dropHint == PanelDrop.hint(workspace: PinAnchors.shared.dragging, chip: nil, display: display) { state.dropHint = nil }
+        withDSAnimation(DS.Motion.quick) { targeted = false }
+    }
     func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
 
     func performDrop(info: DropInfo) -> Bool {
         targeted = false
+        state.dropHint = nil
         guard let provider = info.itemProviders(for: [.text]).first else { return false }
         let perform = perform
         _ = provider.loadObject(ofClass: NSString.self) { object, _ in

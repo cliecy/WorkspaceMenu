@@ -1164,6 +1164,7 @@ final class PassBench {
             list: server.source,
             writer: { ($0 as? BenchWindow)?.benchApp.writer },
             writers: { [unowned self] in apps.map(\.writer) },
+            strayWriter: { [unowned self] _, pid in apps.first { $0.pid == pid }?.writer },
             askSize: { window, answer in
                 guard let window = window as? BenchWindow else { return answer(nil) }
                 window.benchApp.send(RunLoopJob(.nonCancellable)) { _ in answer(window.benchApp.reply(orElse: nil) { window.isClosed ? nil : window.place.end.size }) }
@@ -1928,6 +1929,6 @@ extension SwitchDriver.Outside {
     /// No apps and no screen.
     @MainActor static let none = SwitchDriver.Outside(
         list: WindowListSource(onScreen: { nil }, only: { _ in nil }, displays: { [] }, now: { EngineTime.current.now() }),
-        writer: { _ in nil }, writers: { [] }, askSize: { _, answer in answer(nil) },
+        writer: { _ in nil }, writers: { [] }, strayWriter: { _, _ in nil }, askSize: { _, answer in answer(nil) },
     )
 }

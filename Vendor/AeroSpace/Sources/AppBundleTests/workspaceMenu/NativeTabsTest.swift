@@ -704,3 +704,19 @@ private final class TabTestWindow: Window {
         lastFrame = CGRect(x: topLeft.x, y: topLeft.y, width: size.width, height: size.height)
     }
 }
+
+@Suite struct AppNoticesTest {
+    private func all(_ result: ResOrTimeout<[Int]>) -> [Int]? { if case .succ(let all) = result { all } else { nil } }
+
+    /// An app that refuses the notice about its main window, or answers late, keeps the others. Without them it would not be managed.
+    @Test func theExtraNoticeCostsNothing() {
+        #expect(all(MacApp.withExtra(.succ([1, 2])) { .succ([3]) }) == [1, 2, 3])
+        #expect(all(MacApp.withExtra(.succ([1, 2])) { .succ([]) }) == [1, 2])
+        #expect(all(MacApp.withExtra(.succ([1, 2])) { .timeout }) == [1, 2])
+    }
+
+    @Test func nobodyAsksForMoreWithoutTheOthers() {
+        #expect(all(MacApp.withExtra(.succ([])) { Issue.record("asked"); return .succ([3]) }) == [])
+        #expect(all(MacApp.withExtra(.timeout) { Issue.record("asked"); return .succ([3]) }) == nil)
+    }
+}

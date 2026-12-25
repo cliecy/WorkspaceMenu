@@ -38,6 +38,9 @@ final class EmbeddedWindowEngine: WindowEngine {
         workspaceMenuSetSwitchStyle(style.flatMap { WorkspaceMenuSwitchStyle(rawValue: $0.rawValue) })
     }
 
+    static func setPointerStaysOnSwitch(_ stays: Bool) { workspaceMenuPointerStaysOnSwitch = stays }
+    static var pointerFollowsFocus: Bool { workspaceMenuPointerFollowsFocus() }
+
     func promoteFocusedWindow() -> Bool { workspaceMenuPromoteFocusedWindow() }
 
     func scrolls(_ workspace: String) -> Bool { workspaceMenuScrolls(workspace) }
