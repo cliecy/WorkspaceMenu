@@ -49,7 +49,10 @@ let package = Package(
         ),
         .testTarget(
             name: "AppBundleTests", dependencies: ["AppBundle", "Macros"],
-            path: engine + "AppBundleTests", swiftSettings: options
+            path: engine + "AppBundleTests", swiftSettings: options,
+            // The simulated Mac has an executor of its own, and with that the tests ask for a function that only macOS 26 has. Built with
+            // Xcode 26 they didn't load on macOS 15. A weak library leaves out what isn't there. The app has no such executor.
+            linkerSettings: [.unsafeFlags(["-Xlinker", "-weak-lswift_Concurrency"])]
         ),
         .executableTarget(
             name: "WorkspaceMenu", dependencies: ["AppBundle", "Common"],
