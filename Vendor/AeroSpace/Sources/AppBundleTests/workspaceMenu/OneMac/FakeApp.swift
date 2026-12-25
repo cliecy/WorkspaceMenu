@@ -712,7 +712,8 @@ extension FakeMac {
         }
     }
 
-    func bringBack(_ window: FakeWindow, at frame: CGRect? = nil) {
+    /// `isFetched`: by the person. Its app can also bring it back behind the window in front.
+    func bringBack(_ window: FakeWindow, at frame: CGRect? = nil, isFetched: Bool = true) {
         guard window.place == .dock || window.place == .fullscreen else { return }
         let wasFullscreen = window.place == .fullscreen
         window.place = .desktop
@@ -720,7 +721,8 @@ extension FakeMac {
         if let frame = frame ?? window.frameBefore { put(window, at: frame) }
         window.frameBefore = nil
         watcher?.screenChanged()
-        if !wasFullscreen || front === window.app { comesToFront(window.app, window) }
+        if !isFetched, window.app.mainWindow == nil { window.app.becomes(window) }
+        if isFetched, !wasFullscreen || front === window.app { comesToFront(window.app, window) }
     }
 
     func hide(_ app: FakeApp) {

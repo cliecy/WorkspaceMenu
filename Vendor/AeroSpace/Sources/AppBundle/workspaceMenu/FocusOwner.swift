@@ -75,6 +75,8 @@ final class FocusOwner {
         activation += 1
         toClose = nil
         docked = nil
+        untoldInDock = [:]
+        onScreen = []
         FocusTurn.bodies = []
         refresh = Self.realRefresh
         withdraw = Self.realWithdraw
@@ -157,6 +159,8 @@ final class FocusOwner {
 
     /// The data should flow (from nativeFocused to focused).
     func reported(_ window: Window?, read: Int) async {
+        if let window { await comesOutOfDock(window) }
+        looksIntoDock()
         if let window, let overlays, overlays.pid == window.app.pid, overlays.ids.contains(where: { !SwitchDriver.shared.isOnScreen($0) }) {
             self.overlays = nil
             requests.overlayClosed(pid: window.app.pid)
@@ -227,6 +231,7 @@ final class FocusOwner {
     /// show again what they did.
     func hid(_ pid: Int32) {
         if app(pid)?.isAccessory != true { hidden = (pid, now) }
+        untoldInDock = untoldInDock.filter { Window.get(byId: $0.key)?.app.pid != pid } // They only looked like it
         requests.hid(pid, now: now)
         guard let index = unsure.firstIndex(where: { $0.pid == pid }) else { return }
         let unsure = unsure.remove(at: index)
@@ -292,13 +297,55 @@ final class FocusOwner {
 
     /// Its app can be slow to say that a window is in the Dock. Then the window is on no Space, unlike one on another desktop.
     private func isInDock(_ window: Window) -> Bool {
-        if window.app.isHidden || !SwitchDriver.shared.isOffScreen(window.number) || NativeTabs.shared.isBackgroundTab(window.windowId) { return false }
-        if SavedPlaces.shared.shownWindows.map({ $0.contains(UInt64(window.number)) }) ?? true { return false }
+        guard SwitchDriver.shared.isOffScreen(window.number), isOffScreenInDock(window) else { return false }
         docked = window.windowId
         return true
     }
     /// The last one of which `isInDock` was true.
     private var docked: OpaqueWindowId?
+
+    private func isOffScreenInDock(_ window: Window) -> Bool {
+        if window.app.isHidden || NativeTabs.shared.isBackgroundTab(window.windowId) { return false }
+        return SavedPlaces.shared.shownWindows.map { !$0.contains(UInt64(window.number)) } ?? false
+    }
+
+    /// The windows that went there from the screen and of which their app hasn't said so, and since when they are back. A slow app may never
+    /// say it.
+    private var untoldInDock: [OpaqueWindowId: ContinuousClock.Instant?] = [:]
+    /// Those that were on screen at the last look, also in a corner.
+    private var onScreen: Set<OpaqueWindowId> = []
+
+    /// At each command and each pass, so before the user is on another workspace. One that was never on screen is only slow to show.
+    fileprivate func looksIntoDock() {
+        let tabs = NativeTabs.shared
+        let windows = Window.all.filter { $0.layoutReason == .standard && !$0.inNativeSpace && $0.lifeStatus != .dead && !tabs.isBackgroundTab($0.windowId) }
+        guard !windows.isEmpty, let shown = SwitchDriver.shared.onScreen(of: windows.map(\.number)) else { return }
+        var untold: [OpaqueWindowId: ContinuousClock.Instant?] = [:]
+        for window in windows {
+            let id = window.windowId
+            if !shown.contains(window.number) {
+                if untoldInDock[id] != nil || onScreen.contains(id) && isOffScreenInDock(window) && !tabs.nextTabShows(after: window) { untold[id] = .some(nil) }
+            } else if let since = untoldInDock[id] { // The keyboard goes there with it. If it didn't, nobody has fetched it
+                if isFetched(since) { untold[id] = .some(since ?? now) }
+            }
+        }
+        untoldInDock = untold
+        onScreen = Set(windows.filter { shown.contains($0.number) }.map(\.windowId))
+    }
+    private static let untoldLimit: Duration = .seconds(3)
+    private func isFetched(_ since: ContinuousClock.Instant?) -> Bool { since.map { now < $0 + Self.untoldLimit } ?? true }
+
+    /// The app in front names this window. If it has just come out of the Dock it goes to the workspace that the user is on, as it would
+    /// once a slow app has said that it is no longer there. Until then it has no workspace, and a command would work on the window before.
+    fileprivate func comesOutOfDock(_ window: Window) async {
+        let wasThere = untoldInDock.removeValue(forKey: window.windowId).map(isFetched) ?? false, workspace = currentFocus.live.workspace
+        guard !window.app.isHidden, SwitchDriver.shared.isOnScreen(window.number) else { return }
+        if wasThere, window.layoutReason == .standard, !window.inNativeSpace, let old = window.nodeWorkspace, old != workspace {
+            LeftPlaces.leave(window, from: old, to: macosMinimizedWindowsContainer) // Nobody has said that it went there
+        }
+        guard window.parent is MacosMinimizedWindowsContainer, case .macos(let kind) = window.layoutReason else { return }
+        try? await exitMacOsNativeUnconventionalState(window: window, prevParentKind: kind, workspace: workspace, .nonCancellable)
+    }
 
     private func hasQuit(_ pid: Int32) -> Bool { app(pid)?.hasQuit ?? true }
 
@@ -634,6 +681,7 @@ final class FocusTurn {
 
     init(picksWorkspace: WorkspacePick?, picksFocus: Bool) {
         let owner = FocusOwner.shared
+        owner.looksIntoDock()
         self.picksWorkspace = picksWorkspace
         self.picksFocus = picksFocus
         read = owner.nextRead()
@@ -726,8 +774,11 @@ final class FocusTurn {
 
     private func heard(_ window: Window?) async throws {
         let owner = FocusOwner.shared
-        if let window { front = window }
-        if let window { try await NativeTabs.shared.beforeCommand(in: window) }
+        if let window {
+            front = window
+            try await NativeTabs.shared.beforeCommand(in: window)
+            await owner.comesOutOfDock(window)
+        }
         // Overruled while it asked, and the user pressed the key with this window in front
         if let live = window?.toLiveFocusOrNil(), let window, isOverruled, !isInBody,
            owner.requests.wasInFront(.init(window: window.windowId, pid: window.app.pid), isElsewhere: live.workspace.name != focus.workspaceName, read: read, atKey, at: time)

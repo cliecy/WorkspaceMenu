@@ -1300,6 +1300,83 @@ import Testing
         }
     }
 
+    /// A window goes to the Dock, and its app says so only after the person has gone on and brought it back. It belongs where they are, and
+    /// not to the workspace that it was on. `told`: the app says it that much later. Seeds 10725 and 10950 at 400 ms.
+    @Test(arguments: [1, 40, 80], [0, 330, 1500]) func d22AWindowOutOfTheDockComesToThePerson(_ cost: Int, _ told: Int) {
+        for (seed, (pause, stay)) in [400, 700].flatMap({ pause in [400, 700, 1500].map { (pause, $0) } }).enumerated() {
+            for tiles in [true, false] {
+                var world = world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 1), w(1, 2), w(2, 3)])
+                (world.seed, world.habits.tellsMinimisedAfter) = (UInt64(seed + 1), told.ms)
+                on(world) { run in
+                    run.does("workspace 1; wait 1000; click -1; wait 1000; \(tiles ? "" : "layout floating; wait 500; ")minimise -1; wait \(pause); workspace 3; wait \(stay); restore 0; wait 3000")
+                    #expect(run.home(of: 1) == "3", "pause \(pause) stay \(stay)")
+                    run.expect(3, 1)
+                }
+            }
+        }
+    }
+
+    /// The person brings a window back from the Dock, and the command right after that is about it, however slow its app is. Seeds 10088, 10777
+    /// and 10816 at 400 ms.
+    @Test(arguments: [1, 40, 80], [60, 150, 400]) func d23ACommandRightAfterTheDockTakesThatWindow(_ cost: Int, _ pause: Int) {
+        for (seed, told) in [0, 330].enumerated() {
+            for command in ["move-node-to-workspace 3", "close"] {
+                for before in ["wait 1500", "workspace 2; wait 1500"] {
+                    var world = world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 1), w(1, 2), w(2, 3)])
+                    (world.seed, world.habits.tellsMinimisedAfter) = (UInt64(seed + 1), told.ms)
+                    on(world) { run in
+                        run.does("workspace 1; wait 1000; click -1; wait 1000; minimise -1; \(before); restore 0; wait \(pause); \(command); wait 3000")
+                        if command == "close" { #expect(run.mac.windows[1]?.place == .closed) } else { #expect(run.home(of: 1) == "3") }
+                        run.expect(before.hasPrefix("workspace") ? 2 : 1, before.hasPrefix("workspace") ? 3 : 2)
+                    }
+                }
+            }
+        }
+    }
+
+    /// The other side: a window that was only out of sight has its workspace still, and the person goes there with it. ⌘H, or another tab
+    /// in front of it, and its app is slow to say so.
+    @Test(arguments: ["hide 0; wait 700; workspace 3; wait 700; unhide 0", "changeTab -1; wait 400; workspace 3; wait 700; tab 0"], [1, 40, 80]) func d24AWindowThatWasOnlyOutOfSightKeepsItsWorkspace(_ steps: String, _ cost: Int) {
+        for told in [0, 80, 150] {
+            var world = world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 1), w(1, 2), w(2, 3)])
+            (world.habits.tellsHiddenAfter, world.habits.hidesWindowsAfter) = (told.ms, 15.ms)
+            on(world) { run in
+                run.does("workspace 1; wait 1000; click -1; wait 1000; \(steps); wait 3000")
+                #expect(run.focused == "1" && run.mac.front === run.mac.apps[0], "told \(told)")
+            }
+        }
+    }
+
+    /// Nobody has fetched this window: it came out of the Dock by itself, behind the one in front, and its app never said that it was there.
+    /// The person goes to it later, and it is where it always was.
+    @Test(arguments: [1, 40, 80]) func d25AWindowThatCameBackByItselfKeepsItsWorkspace(_ cost: Int) {
+        var world = world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 1), w(1, 2), w(2, 3)])
+        world.habits.tellsMinimisedAfter = 5000.ms
+        on(world) { run in
+            run.does("workspace 1; wait 1000; click -1; wait 1000; minimise -1; wait 700; workspace 3; wait 700")
+            run.mac.bringBack(run.window(1), isFetched: false)
+            run.does("workspace 2; wait 2000; workspace 3; wait 2000; tab 0; wait 3000")
+            #expect(run.home(of: 1) == "1")
+            run.expect(1, 1)
+        }
+    }
+
+    /// A tab that goes behind another one also leaves the screen. It isn't in the Dock: once it shows again it is where its window is, though
+    /// the person has gone on in the meantime. Seeds 184 and 357.
+    @Test(arguments: [1, 15, 40], [30, 100, 1500]) func d26ATabThatShowsAgainStaysWithItsWindow(_ cost: Int, _ pause: Int) {
+        for seed in 1 ... 4 {
+            for command in ["", "focus left; "] {
+                var world = world([takes(cost.ms), usual, usual], [w(0, 3), w(1, 3), w(2, 1), w(2, 2)])
+                world.seed = UInt64(seed)
+                let run = MacRun(world, isTraced: true)
+                run.does("workspace 3; wait 1500; click -1; wait 1500; changeTab front; wait \(pause); \(command)wait 1500; click front; close; workspace 1; wait 3000")
+                #expect(run.home(of: 1) == nil || run.home(of: 1) == "3", "seed \(seed) \(command)")
+                #expect(run.focused == "1", "seed \(seed) \(command)")
+                _ = run.end()
+            }
+        }
+    }
+
     /// Two apps in a row. macOS brings the second one, which is slow and hasn't said which window it has when its turn comes, or our own
     /// next one is there by then. Nobody has chosen what comes after that. Seed 10166 at 400 ms, with a fix for 43 that asks only about
     /// the first app.
@@ -1691,7 +1768,7 @@ import Testing
     @Test(arguments: ["minimise front", "native; wait 1500; workspace 1"], ["shut front", "hide front", "quits front"]) func j47TheTabBehindIsNoWindow(_ away: String, _ step: String) {
         for cost in [1, 40] {
             // App 0 has another window on workspace 2
-            on(world([takes(cost.ms), usual, usual, usual], [w(0, 1), w(1, 1), w(0, 2), w(2, 3), w(3, 4)]), known: "47: a tab whose front tab is away counts as a window") { run in
+            on(world([takes(cost.ms), usual, usual, usual], [w(0, 1), w(1, 1), w(0, 2), w(2, 3), w(3, 4)])) { run in
                 run.does("click -1; wait 1500; changeTab front; wait \(1500 + cost * 25); \(away); wait 1500; click -2; wait 500; \(step); wait 3000")
                 #expect(run.mac.isProgramInFront && run.focused == "1")
                 run.does("workspace 2; wait 1500; workspace 1; wait 1500")
@@ -1702,7 +1779,7 @@ import Testing
 
     /// 47, seed 10195. Its app was hidden and is back. The tab behind takes no space.
     @Test(arguments: [1, 40], [true, false]) func j47TabsComeBackFromHiding(_ cost: Int, _ isAlone: Bool) {
-        on(world([takes(cost.ms), usual, usual], [w(0, 1), w(isAlone ? 1 : 0, isAlone ? 2 : 1), w(2, 3)]), known: "47: a tab whose front tab is away counts as a window") { run in
+        on(world([takes(cost.ms), usual, usual], [w(0, 1), w(isAlone ? 1 : 0, isAlone ? 2 : 1), w(2, 3)])) { run in
             run.does("click -1; wait 1500; changeTab front; wait \(1500 + cost * 25); hide front; wait 1500; unhide 0; wait 3000")
             #expect(run.window(4).shown.width > (isAlone ? 1900 : 900))
         }

@@ -186,6 +186,11 @@ final class WindowSight {
         return WindowGlance(layer: window.layer, isOnScreen: row[kCGWindowIsOnscreen as String] as? Bool == true)
     }
 
+    /// Which of these are on screen. Nil if the window server says nothing.
+    func onScreen(of ids: [UInt32]) -> Set<UInt32>? {
+        source.only(ids).map { rows in Set(rows.filter { $0[kCGWindowIsOnscreen as String] as? Bool == true }.compactMap { ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value }) }
+    }
+
     /// The window server doesn't know it any more. False also if the window server says nothing.
     func isGone(_ id: UInt32) -> Bool { source.only([id])?.isEmpty == true }
 

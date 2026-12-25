@@ -748,6 +748,7 @@ final class SwitchDriver {
 
     /// See `FocusOwner.cameToFront`.
     func overlays(of pid: Int32) -> Set<UInt32> { sight.overlays(of: pid) }
+    func onScreen(of ids: [UInt32]) -> Set<UInt32>? { sight.onScreen(of: ids) }
     func isGone(_ id: UInt32) -> Bool { sight.isGone(id) }
     /// The window server has it, but shows it nowhere: hidden, minimized or on another desktop.
     func isOffScreen(_ id: UInt32) -> Bool { sight.glance(at: id)?.isOnScreen == false }
