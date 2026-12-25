@@ -110,6 +110,11 @@ struct GoldenFramesTest {
                 guard let golden = GoldenFrames.recorded[golden.name]?[window.label] else { continue }
                 frames[window.label] = GoldenFrame(topLeft: golden.topLeft.map { _ in window.frame.topLeftCorner }, size: golden.size.map { _ in window.frame.size })
             }
+            for window in bench.windows where !isRecording {
+                let old = GoldenFrames.recorded[golden.name]?[window.label]
+                if old?.size != nil, frames[window.label]?.size == nil { frames[window.label]?.size = window.frame.size } // It had it
+                if old?.size == nil, window.isInCorner { frames[window.label]?.size = nil } // It takes the size of its slot there
+            }
             lines.append(GoldenFrames.line(golden.name, frames))
             if !isRecording { differences += GoldenFrames.differences(golden.name, frames) }
             try await bench.finish()

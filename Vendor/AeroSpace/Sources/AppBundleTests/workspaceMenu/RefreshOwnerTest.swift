@@ -227,7 +227,8 @@ struct RefreshOwnerTest {
         #expect(Workspace.get(byName: "1").allLeafWindowsRecursive.map(\.windowId) == [bench.windows[0].windowId])
         try await bench.show("2")
         try await bench.show("1")
-        #expect(focus.windowOrNil == bench.windows[0])
+        #expect(globalFocus.windowOrNil == bench.windows[0])
+        try await bench.finish()
     }
 
     // MARK: Pausing, starting and quitting

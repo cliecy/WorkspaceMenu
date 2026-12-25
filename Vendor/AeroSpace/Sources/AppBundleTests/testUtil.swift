@@ -62,6 +62,8 @@ func setUpWorkspacesForTests() {
             child.unbindFromParent()
         }
     }
+    // Windows that an earlier test left there have the same numbers as those of this one
+    for child in macosMinimizedWindowsContainer.children + macosPopupWindowsContainer.children { child.unbindFromParent() }
     FocusOwner.shared.reset()
     check(Workspace.get(byName: "setUpWorkspacesForTests").focusWorkspace())
     Workspace.garbageCollectUnusedWorkspaces()

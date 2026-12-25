@@ -273,7 +273,7 @@ struct SwitchOwnerTest {
         world.switchTo("2")
         let start = world.now
         world.settle()
-        #expect(world.count(.asked(new)) == SwitchOwner.Limit.tries && world.state.timer == nil)
+        #expect(world.count(.asked(new)) == SwitchOwner.Limit.refusals && world.state.timer == nil)
         #expect(world.time(.parked(old)) == start + SwitchOwner.Limit.hide, "No answer counts as there")
         world.app(of: new).failures = 0
         world.switchTo("2")

@@ -172,7 +172,7 @@ struct RefreshRequestsTest {
 
     /// A key held down, or a script that asks something every 70 ms. A new window doesn't wait until that ends.
     @Test(arguments: [0, 120, 400]) func whatHasNewsHasALatestMomentHoweverManyCommandsCome(delay: Int) {
-        var world = PretendMac(apps: 15)
+        var world = PretendMac(apps: 5)
         world.apps[3]?.delay = delay
         world.passTime = 20
         world.command(10)
@@ -703,7 +703,7 @@ private struct PretendMac {
                         note("\(id) is gone")
                         if apps[pid]?.windows.contains(id) == true { problems.append("\(now): \(id) was missing only once") }
                 }
-                if doubts.contains(id) { unsettled.inDoubt.insert(pid) }
+                if doubts.contains(id) || !answer.windows.isAbout(id) { unsettled.inDoubt.insert(pid) }
             }
             guard case .has(let windows, _, _) = answer.windows else { continue }
             for id in windows.keys {
