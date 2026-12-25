@@ -1,0 +1,44 @@
+@font-face{font-family:NSC;src:url(/noto/noto-sans-sc-chinese-simplified-900-normal.woff2) format("woff2");font-weight:800 900}
+@font-face{font-family:NSC;src:url(/noto/noto-sans-sc-chinese-simplified-700-normal.woff2) format("woff2");font-weight:600 750}
+@font-face{font-family:NSC;src:url(/noto/noto-sans-sc-chinese-simplified-500-normal.woff2) format("woff2");font-weight:100 550}
+@font-face{font-family:JBM;src:url(/jbm/jetbrains-mono-latin-500-normal.woff2) format("woff2")}
+:root{--head:Gabarito,NSC;--text:"Instrument Sans",NSC;--mono:JBM,NSC}
+html{scroll-behavior:auto}
+*,*:before,*:after{transition:none!important;animation:none!important}
+body{overflow:hidden;background:#000}
+#film{position:absolute;left:0;top:0;width:var(--FW);height:var(--FH);overflow:hidden;background:#1420c8}
+.sc,.bg,.world{position:absolute;left:0;top:0}
+.sc,.bg{width:100%;height:100%;overflow:hidden}.sc{isolation:isolate}
+.bg svg{position:absolute;inset:0;width:100%;height:100%}
+.world{transform-origin:0 0}
+.dd{position:absolute}.dd .scr{aspect-ratio:auto;border-width:8px;border-radius:15px}
+.dd .stand{height:44px}
+.dd .mb time{font-weight:600}
+.win{container-type:size}
+.win .tb span{padding-right:36px}
+.slot{position:absolute;left:0;top:0;border:3px solid #12e0d6;border-radius:10px;z-index:25}
+.ttl{position:absolute;left:0;top:0;white-space:pre;font-family:var(--head);font-weight:900;letter-spacing:-.02em;line-height:1;z-index:50}
+.ttl span{display:inline-block;will-change:auto}
+.slab{position:absolute;z-index:48;background:#1420c8;color:#fff;font:900 100px/1 var(--head);letter-spacing:-.02em;white-space:nowrap;padding:.2em .32em .24em;border-radius:.16em;left:0;top:0}
+.fly1{position:absolute;left:0;top:0;z-index:60;overflow:visible}
+.caps{position:absolute;display:flex;gap:18px;z-index:49;left:0;top:0;transform-origin:50% 100%}
+.caps b{display:grid;place-items:center;min-width:1.72em;height:1.6em;border-radius:.34em;background:#fff;color:#0b0d2c;font:700 84px/1 var(--text);box-shadow:0 0 0 5px #0b0d2c,0 .15em 0 5px #0b0d2c,0 .32em .6em 5px rgba(5,8,60,.45)}
+.caps.dn b{background:#12e0d6;box-shadow:0 0 0 5px #0b0d2c,0 .03em 0 5px #0b0d2c,0 .1em .3em 5px rgba(5,8,60,.4);transform:translateY(.11em)}
+.m0{position:absolute;left:0;top:0;background:#0b0d2c;transform-origin:50% 50%}
+.t0{position:absolute;background:#fff;left:0;top:0;display:grid;place-items:center;overflow:hidden}
+.t0.m{background:#12e0d6}
+.t0:before{content:"";position:absolute;left:calc(var(--u)*1.2);top:calc(var(--u)*1.1);width:calc(var(--u)*.9);height:calc(var(--u)*.9);border-radius:50%;background:rgba(11,13,44,.3);box-shadow:calc(var(--u)*1.45) 0 rgba(11,13,44,.3),calc(var(--u)*2.9) 0 rgba(11,13,44,.3)}
+.nm{position:absolute;left:0;top:0;font:900 50px/1 var(--head);color:#0b0d2c;white-space:nowrap;letter-spacing:-.01em}
+.lapS,.extS{position:absolute;background:linear-gradient(160deg,#2a7bff,#1420c8);border:12px solid #1e2150;border-radius:20px}
+.extS .off0{position:absolute;inset:0;background:#0f1132;border-radius:8px}
+.lapS{border-radius:20px 20px 0 0}
+.lapB{position:absolute;background:#b9bfe6;border-radius:0 0 18px 18px}
+.st1{position:absolute;background:linear-gradient(#4a5096,#7a81c9)}.st2{position:absolute;background:#a7aee6;border-radius:8px 8px 0 0}
+.pcx{position:absolute;left:0;top:0;display:flex;align-items:center;gap:.36em;height:2em;padding:0 .5em 0 .55em;border-radius:.42em;background:#fff;color:#0b0d2c;font:800 46px/1 var(--head);z-index:20;box-shadow:0 10px 26px rgba(4,6,40,.35)}
+.pcx .ico{--s:1.32em}.pcx .icons .ico+.ico{margin-left:-.26em}
+.floor0{position:absolute;left:-400px;width:3000px;background:#171a48}
+.card0{position:absolute;left:0;top:0;background:#fff;color:#0b0d2c;z-index:30;display:flex;flex-direction:column;align-items:center;justify-content:center;box-shadow:0 40px 110px rgba(4,6,60,.5)}
+.card0 img{display:block}.card0 .n{font:800 100px/1 var(--head);letter-spacing:-.025em;white-space:nowrap}
+.card0 .g{font:800 50px/1.1 var(--head);color:#1420c8;white-space:nowrap}.card0 .u{font:700 40px/1 var(--text);white-space:nowrap}
+.lens{position:absolute;left:0;top:0;white-space:nowrap}
+.extS .wallp,.lapS .wallp{border-radius:8px}.extS,.lapS{overflow:hidden}
