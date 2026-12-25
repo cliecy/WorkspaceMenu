@@ -109,3 +109,10 @@ private func refresh(_ id: UInt64) -> RibbonProxyRefresh {
         #expect(store.byteCount == 0)
     }
 }
+
+/// Reading for a while and then typing on: the picture of that window must not stay the one from before the pause.
+@MainActor @Test func picturesAreRenewedAgainAfterAPause() async {
+    var isIdle = [false, true, true, false, false], round = 0, worked: [Int] = []
+    await ribbonProxyKeepWarm(isOn: { round <= 5 }, isIdle: { isIdle.removeFirst() }, pause: { round += 1 }) { worked.append(round) }
+    #expect(worked == [1, 4, 5])
+}

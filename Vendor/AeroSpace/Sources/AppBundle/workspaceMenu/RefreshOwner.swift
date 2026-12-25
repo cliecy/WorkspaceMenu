@@ -59,7 +59,7 @@ final class RefreshOwner {
     private var doubts = WindowDoubts()
     /// Apps that were asked for their windows and didn't say, or not everything. They may have more.
     private(set) var unanswered: Set<pid_t> = []
-    /// Workspaces as they were before a window in them counted as closed.
+    /// Workspaces as they were before a window in them counted as closed, until the user changes a layout.
     private var before: [String: TreeSnapshot] = [:]
 
     private var now: ContinuousClock.Instant { EngineTime.current.now() }
@@ -81,7 +81,6 @@ final class RefreshOwner {
     }
 
     func commandBegan() {
-        before = [:] // It can change the workspaces on purpose
         endLook() // It asks for the focus itself, and lays out
         if requests.commandBegan(now: now) { cut() }
         step()
@@ -92,6 +91,9 @@ final class RefreshOwner {
         if requests.commandEnded(now: now) { cut() }
         step()
     }
+
+    /// The user has changed something about it, and that stays.
+    func layoutChanged() { before = [:] }
 
     // MARK: Starting and stopping
 
@@ -283,8 +285,22 @@ final class RefreshOwner {
         let wasOut = window.lifeStatus == .dead
         window.lifeStatus = status
         guard wasOut, let workspace = window.nodeWorkspace else { return }
-        if before[workspace.name]?.restore() == true { before[workspace.name] = nil } // The others had taken its space
+        if before[workspace.name]?.restore() == true { before[workspace.name] = nil } else { giveSpaceBack(to: window) }
         workspace.normalizeContainers()
+    }
+
+    /// The others have taken its space, and the layout takes what is too much from all of them alike. This one gets so much
+    /// that it is as big as before after that.
+    private func giveSpaceBack(to window: Window) {
+        var node: TreeNode = window
+        while let parent = node.parent as? TilingContainer {
+            let others = parent.inhabitedChildren.filter { $0 !== node }
+            if others.isEmpty { node = parent; continue }
+            if parent.layout == .accordion { return }
+            let size = node.getWeight(parent.orientation)
+            let free = others.reduce(parent.getWeight(parent.orientation)) { $0 - $1.getWeight(parent.orientation) }
+            return node.setWeight(parent.orientation, size + (size - free) / CGFloat(others.count))
+        }
     }
 
     private func remove(_ window: Window) {

@@ -41,7 +41,6 @@ protocol MotionStage: AnyObject, Sendable {
     @MainActor func observe(_ host: MotionHost)
     @MainActor var overlayWindows: Set<CGWindowID> { get }
     @MainActor var pictureBytes: Int { get }
-    func noteInput()
     var missingCalls: [String] { get }
 }
 
@@ -257,8 +256,6 @@ final class DefiStage: MotionStage {
         WindowCaptureStore.shared.byteCount + WindowCaptureStore.shared.backgroundByteCount
     }
 
-    func noteInput() { wakeKeepWarmOnInput() }
-
     var missingCalls: [String] {
         typealias Call = @convention(c) () -> Void
         func has(_ names: String...) -> Bool { names.contains { SkyLight.symbol($0, as: Call.self) != nil } }
@@ -273,6 +270,13 @@ final class DefiStage: MotionStage {
 
     // MARK: - System events
 
+    @MainActor private var locks: [AtOnce]?
+
+    @MainActor static func observeLock(_ host: MotionHost, lock: String = "com.apple.screenIsLocked",
+        unlock: String = "com.apple.screenIsUnlocked") -> [AtOnce] {
+        [AtOnce(.init(lock)) { [weak host] in host?.system(.lock) }, AtOnce(.init(unlock)) { [weak host] in host?.system(.unlock) }]
+    }
+
     @MainActor func observe(_ host: MotionHost) {
         func on(_ center: NotificationCenter, _ names: [Notification.Name], _ event: MotionHost.SystemEvent) {
             for name in names {
@@ -282,7 +286,6 @@ final class DefiStage: MotionStage {
             }
         }
         let app = NotificationCenter.default, workspace = NSWorkspace.shared.notificationCenter
-        let distributed = DistributedNotificationCenter.default()
         on(app, [NSApplication.didChangeScreenParametersNotification], .displays)
         on(app, [NSApplication.willTerminateNotification], .quit)
         on(app, [.NSProcessInfoPowerStateDidChange], .settings)
@@ -292,8 +295,7 @@ final class DefiStage: MotionStage {
         on(workspace, [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification], .wake)
         on(workspace, [NSWorkspace.sessionDidResignActiveNotification], .sessionLeft)
         on(workspace, [NSWorkspace.sessionDidBecomeActiveNotification], .sessionBack)
-        on(distributed, [Notification.Name("com.apple.screenIsLocked")], .lock)
-        on(distributed, [Notification.Name("com.apple.screenIsUnlocked")], .unlock)
+        locks = Self.observeLock(host)
         NavigationActor.enqueue { [weak host] in
             RibbonProxyPresenter.onMotionStopped = { [weak host] in host?.motionStopped() }
         }

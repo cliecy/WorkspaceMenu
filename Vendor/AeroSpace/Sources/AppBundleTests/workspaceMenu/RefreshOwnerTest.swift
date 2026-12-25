@@ -580,23 +580,67 @@ struct RefreshOwnerTest {
         try await bench.finish()
     }
 
-    /// "Save changes?" The user has gone on to 3 by then. The window is on 1, where it was, and its rules don't run again.
-    @Test func aWindowThatDoesNotCloseIsBackInItsPlace() async throws {
-        let bench = try await makeBench([("a", "1"), ("b", "1"), ("c", "1"), ("d", "3")])
-        let b = bench.windows[1], tiles = view(bench)
-        bench.click(b)
+    /// "Save changes?" The window is back and everything beside it is as before, whatever the user has looked at meanwhile, or
+    /// changed on another workspace. Its rules don't run again. The second time there is one more window.
+    @Test(arguments: [(nil, []), (nil, ["workspace 3"]), (nil, ["workspace 3", "workspace 1"]), (nil, ["focus left"]),
+                      (nil, ["workspace 3", "resize width +100"]), (.columns, ["workspace 3"])] as [(LayoutRecipe?, [String])])
+    func aWindowThatDoesNotCloseIsBackInItsPlace(layout: LayoutRecipe?, meanwhile commands: [String]) async throws {
+        let bench = try await makeBench([("a", "1"), ("b", "1"), ("c", "1"), ("d", "3"), ("e", "3")])
+        let a = bench.windows[0], b = bench.windows[1]
+        if let layout { workspaceMenuSetTilingLayouts(default: .free, workspaces: ["1": .shaped(layout)]) }
+        bench.click(a)
         try await bench.settle()
         b.refusesToClose = true
+        for isAgain in [false, true] {
+            if isAgain { bench.open("f") }
+            try await bench.settle()
+            bench.click(a)
+            try await bench.settle()
+            bench.command("resize width +100")
+            try await bench.settle()
+            bench.click(b)
+            try await bench.settle()
+            let before = view(bench)
+            #expect(a.frame.width > b.frame.width + 100)
+            bench.log.clear()
+            bench.command("close")
+            await bench.pass(50)
+            #expect(view(bench) != before)
+            for command in commands { bench.command(command) }
+            try await bench.settle()
+            #expect(globalFocus.workspace.name == (commands.last { $0.hasPrefix("workspace") }.map { String($0.suffix(1)) } ?? "1"))
+            bench.command("workspace 1")
+            try await bench.settle()
+            #expect(view(bench) == before && b.nodeWorkspace?.name == "1" && !bench.log.has(.joined("b")))
+        }
+        try await bench.finish()
+    }
+
+    /// The same, but the user has changed something about the others by then, or another window has closed. That stays.
+    @Test(arguments: ["resize width +200", "move right", "balance-sizes", "close"], [50, 200, 280])
+    func aWindowThatDoesNotCloseUndoesNothing(meanwhile command: String, after time: Int) async throws {
+        let bench = try await makeBench([("a", "1"), ("b", "1"), ("c", "1"), ("d", "1")])
+        let b = bench.windows[1]
+        /// From left to right, and how much wider each is than the last one.
+        func others() -> [String] {
+            let row = bench.windows.filter { $0 !== b && !$0.isClosed }.sorted { $0.frame.minX < $1.frame.minX }
+            return row.map { "\($0.label) \(Int(($0.frame.width - row.last!.frame.width).rounded()))" }
+        }
+        bench.click(bench.windows[0])
+        try await bench.settle()
+        bench.command("resize width +100")
+        try await bench.settle()
+        bench.click(b)
+        try await bench.settle()
+        let before = others(), width = b.frame.width
+        b.refusesToClose = true
         bench.command("close")
-        await bench.pass(50)
-        #expect(bench.windows[0].frame.width == 960)
-        bench.command("workspace 3")
+        await bench.pass(time)
+        bench.command(command)
+        await bench.pass(1)
+        let changed = others()
         try await bench.settle()
-        #expect(globalFocus.workspace.name == "3" && b.nodeWorkspace?.name == "1" && !bench.log.has(.joined("b")))
-        bench.command("workspace 1")
-        try await bench.settle()
-        #expect(view(bench).mapValues(\.self).keys.sorted() == tiles.keys.sorted())
-        #expect([0, 1, 2].map { bench.windows[$0].frame.minX }.sorted() == [0, 1, 2].map { bench.windows[$0].frame.minX })
+        #expect(changed != before && others() == changed && abs(b.frame.width - width) <= 1, "\(before), then \(changed), then \(others())")
         try await bench.finish()
     }
 
@@ -616,22 +660,6 @@ struct RefreshOwnerTest {
         bench.command("workspace 1")
         try await bench.settle()
         #expect(view(bench) == tiles)
-        try await bench.finish()
-    }
-
-    /// The same, but the user waits for it.
-    @Test func aWindowThatDoesNotCloseGetsItsSpaceBack() async throws {
-        let bench = try await makeBench([("a", "1"), ("b", "1"), ("c", "1")])
-        bench.click(bench.windows[1])
-        bench.command("resize width +100")
-        try await bench.settle()
-        let before = view(bench)
-        bench.windows[1].refusesToClose = true
-        bench.command("close")
-        await bench.pass(200)
-        #expect(bench.windows[0].frame.width == 960)
-        try await bench.settle()
-        #expect(view(bench) == before)
         try await bench.finish()
     }
 

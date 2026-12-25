@@ -21,7 +21,6 @@ final class MotionOnMac: MotionHosting {
 
     nonisolated var isMoving: Bool { mac.covers.values.contains { $0.stillAt > mac.clock.now } }
     nonisolated func isCovered(_ display: CGDirectDisplayID) -> Bool { mac.covers[display] != nil }
-    nonisolated func noteInput(click _: Bool) {}
 
     func begin(_ plans: [MotionPlan], in _: MotionScene, deadline _: ContinuousClock.Instant) async -> [CGDirectDisplayID: MotionAnswer] {
         count += 1

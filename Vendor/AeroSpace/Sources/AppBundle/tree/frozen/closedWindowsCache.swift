@@ -129,4 +129,5 @@ private func restoreTreeRecursive(frozenContainer: FrozenContainer, parent: NonL
 // and with mouse manipulations
 @MainActor func resetClosedWindowsCache() {
     closedWindowsCache = FrozenWorld(workspaces: [], windowIds: [])
+    RefreshOwner.shared.layoutChanged() // WorkspaceMenu: nor does one that its app doesn't close bring the old sizes back
 }
