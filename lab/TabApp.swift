@@ -52,6 +52,7 @@ final class Solid: NSView {
     override var acceptsFirstResponder: Bool { true }
     override func draw(_ dirty: NSRect) { color.setFill(); bounds.fill() }
     override func keyDown(with event: NSEvent) { say("key", ["code": Int(event.keyCode)]) }
+    override func mouseDown(with event: NSEvent) { say("button", ["n": 0, "down": true]) }
     override func otherMouseDown(with event: NSEvent) { say("button", ["n": event.buttonNumber, "down": true]) }
     override func otherMouseUp(with event: NSEvent) { say("button", ["n": event.buttonNumber, "down": false]) }
 }

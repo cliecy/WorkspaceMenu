@@ -2,7 +2,8 @@
 // A tap at the very end of the session's line hears only what no other program has held back.
 // Input, each answered with {"e":"done","tag":…}: down <button> [modifiers] | up <button> [modifiers] | go <x> <y>
 //   | move <dx> <dy> <steps> <ms per step> [button] | key <code> [modifiers]
-//   | command <code,code…> <ms between> <ms held after> (Command stays down over all of them) | note <distributed notification> | state | quit
+//   | press <code> <modifiers> (as key; says which windows were in front, from the front, right before it and 30 ms after it)
+//   | front (the windows in view, from the front) | windows (all there are) | dock <name> (where its icon in the Dock is) | command <code,code…> <ms between> <ms held after> (Command stays down over all of them) | note <distributed notification> | state | quit
 import AppKit
 
 guard ProcessInfo.processInfo.environment["RUNNER_ENVIRONMENT"] == "github-hosted" else { print("Only for a hosted Mac"); exit(1) }
@@ -48,6 +49,26 @@ func key(_ code: CGKeyCode, _ modifiers: String?) {
     for m in used.reversed() { now.remove(m.2); post(m.1, false) }
 }
 
+/// The ordinary windows of the window server, those in view from front to back, or all
+func windows(all: Bool = false) -> [Int] {
+    let some = CGWindowListCopyWindowInfo(all ? [.optionAll] : [.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+    return some.filter { $0[kCGWindowLayer as String] as? Int == 0 }.compactMap { $0[kCGWindowNumber as String] as? Int }
+}
+func icon(_ name: String) -> [Double]? {
+    guard let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first else { return nil }
+    let get = { (e: AXUIElement, key: String) -> CFTypeRef? in var v: CFTypeRef?; AXUIElementCopyAttributeValue(e, key as CFString, &v); return v }
+    for list in get(AXUIElementCreateApplication(dock.processIdentifier), kAXChildrenAttribute) as? [AXUIElement] ?? [] {
+        for item in get(list, kAXChildrenAttribute) as? [AXUIElement] ?? [] where get(item, kAXTitleAttribute) as? String == name {
+            guard let p = get(item, kAXPositionAttribute), let s = get(item, kAXSizeAttribute) else { continue }
+            var at = CGPoint.zero, size = CGSize.zero
+            AXValueGetValue(p as! AXValue, .cgPoint, &at)
+            AXValueGetValue(s as! AXValue, .cgSize, &size)
+            return [Double(at.x + size.width / 2), Double(at.y + size.height / 2)]
+        }
+    }
+    return nil
+}
+
 let kinds: [CGEventType] = [.leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp, .keyDown]
 let heard: CGEventTapCallBack = { _, type, event, _ in
     if type == .keyDown { say("typed", ["code": event.getIntegerValueField(.keyboardEventKeycode), "flags": event.flags.intersection([.maskCommand, .maskControl, .maskAlternate, .maskShift]).rawValue]) }
@@ -84,6 +105,15 @@ Thread {
             }
             more["most"] = (most * 10).rounded() / 10
         case "key": key(CGKeyCode(UInt16(p[2])!), word(3))
+        case "press":
+            more["before"] = windows()
+            more["pressed"] = ProcessInfo.processInfo.systemUptime
+            key(CGKeyCode(UInt16(p[2])!), word(3))
+            usleep(30_000)
+            more["after"] = windows()
+        case "front": more["windows"] = windows()
+        case "windows": more["windows"] = windows(all: true)
+        case "dock": more["icon"] = icon(p.dropFirst(2).joined(separator: " ")) ?? []
         case "command":
             let post = { (code: Int, down: Bool, on: Bool) in
                 let e = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(code), keyDown: down)!

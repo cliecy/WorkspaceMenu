@@ -1,1 +1,1 @@
-{"builds": "aae183c", "arrivals": 20, "candidate": "aae183c", "reference": "", "bad": "", "gate": true, "gate_args": "--parts switch burst keys move daily life kill tab --tries 20", "measure": false, "features": true, "features_args": "--tries 12", "starts": ""}
+{"builds": "009d99cc", "arrivals": 20, "candidate": "009d99cc", "reference": "", "bad": "", "gate": false, "measure": false, "features": true, "features_args": "--parts clicked browser --tries 200", "starts": ""}

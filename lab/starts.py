@@ -325,7 +325,7 @@ class Starts(Lab):
         for app in self.apps:
             if app.name in but:
                 continue
-            what = [f"{e['e']} {e.get('at', '')}".strip() for e in app.events[app.mark:] if e["e"] in ("asked", "closed", "hide", "minimize", "quits", "key")]
+            what = [f"{e['e']} {e.get('at', '')}".strip() for e in app.events[app.mark:] if e["e"] in ("asked", "closed", "minimize", "quits", "key")]  # "hide" says Electron also of a covered window
             app.mark = len(app.events)
             if app.process.poll() is not None:
                 out.append(f"{app.name} has ended")

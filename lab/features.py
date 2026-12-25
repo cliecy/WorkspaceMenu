@@ -9,7 +9,7 @@ sys.path[:0] = [str(here / "local"), str(here)]
 from drive import CHROMIUM
 from managers import WorkspaceMenu, home, run
 
-PARTS = ["mouse", "close", "tab", "edge", "directions", "bystander", "clicks", "chrome"]
+PARTS = ["mouse", "close", "tab", "edge", "directions", "bystander", "clicks", "chrome", "clicked", "browser"]
 WORK = pathlib.Path("/tmp/lab/features")
 ACTS = WORK / "acts"
 KEY = {"w": 13, "h": 4, "j": 38, "k": 40, "l": 37}
@@ -477,6 +477,182 @@ class Lab:
 
     # ---- close must not reach a window that somebody else has open
 
+    def clicked(self):
+        """Nothing but a click on a window of the other display, to see what the rows of clicks are worth on this macOS."""
+        self.displays("1280x800@right")
+        c, a = self.app("c", "3"), self.app("a", "5")
+        rows = []
+        for held in (0, 0.05):
+            for _ in range(min(self.tries, 8)):
+                self.cli("focus", "--window-id", c.ids[1])
+                self.cli("focus", "--window-id", a.ids[1])
+                time.sleep(1)
+                since = len(c.events)
+                self.hands.do("go 960 560")
+                self.hands.do("down 0")
+                time.sleep(held)
+                self.hands.do("up 0")
+                time.sleep(1.2)
+                got = [e["e"] for e in c.events[since:]]
+                at = self.focused()
+                fault = None if at == c.ids[1] else f"window {at} has the focus; the clicked app said {got}, its window is at {c.look()['frames']}, active {c.look()['active']}"
+                rows.append((fault, None))
+            self.row(f"a click alone on a window of the other display, held {held * 1000:.0f} ms", rows)
+            rows = []
+        self.clear()
+        self.away()
+
+    # ---- close, with the real browser
+
+    def browser(self):
+        """The steps of 26 December, 04:40, with the browser's own windows of three tabs each. For every press the window server says what was
+        in front right before it. Only that window may close. A press while the one before is still at it closes nothing, by design."""
+        run("defaults", "write", "com.apple.dock", "autohide", "-bool", "false")
+        run("killall", "Dock")
+        self.displays("1280x800@right")
+        profile, urls = f"/tmp/lab/chromium-{time.time_ns()}", []
+        for n in range(3):
+            page = WORK / f"tab{n + 1}.html"
+            page.write_text(f"<title>Lab {n + 1}</title><body style='background: rgb(60, {90 + 60 * n}, 230)'>")
+            urls.append(f"file://{page}")
+        words = [CHROMIUM, f"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check", "--use-mock-keychain", "--password-store=basic",
+                 "--disable-sync", "--disable-component-update", "--disable-background-networking", "--window-size=700,500", "--new-window", *urls]
+
+        def listed():
+            """{window: (bundle, workspace)}"""
+            rows = (r.split("|") for r in self.cli("list-windows", "--all", "--format", "%{window-id}|%{app-bundle-id}|%{workspace}").splitlines())
+            return {int(w): (b, ws) for w, b, ws in rows}
+        of_browser = lambda: {w for w, (b, _) in listed().items() if b == "com.google.Chrome"}
+        process = None
+
+        def more(n, ws):
+            nonlocal process
+            before = of_browser()
+            for _ in range(n):
+                started = subprocess.Popen(words, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                if not process:  # The later ones hand their pages to the first and end
+                    process = started
+                    self.until(of_browser, 40)
+            if self.until(lambda: len(of_browser() - before) >= n, 25) is None:
+                raise RuntimeError(f"the browser showed {len(of_browser() - before)} windows of {n}")
+            new = of_browser() - before
+            time.sleep(0.5)
+            for w in new:
+                self.m.place(w, ws)
+            return new
+
+        raw, counted = [], {}
+        try:
+            around = {"c": more(1, "3").pop(), "d": more(1, "4").pop()}
+            b, e = self.app("b", "5", windows=3), self.app("e", "6", windows=2)
+            there = lambda: set(listed()) & set(self.hands.do("windows")["windows"])
+            gaps, waits = (0.1, 0.15, 0.2, 0.27, 0.35, 0.45, 0.6), (0.03, 0.06, 0.1, 0.2, 0.3, 0.6)
+            for kind in ("twice", "after a tab change", "after a click in the Dock", "after Cmd-Tab"):
+                n = {what: 0 for what in ("tries", "presses", "closed the one in front", "during the close before", "WRONG window closed", "nothing closed", "front changed at the press", "only a window of the other display in view")}
+                faults, broken = [], 0
+                while n["tries"] < self.tries and broken < 10:
+                    i = n["tries"]
+                    try:
+                        now = listed()
+                        mine = [w for w, (bundle, ws) in now.items() if bundle == "com.google.Chrome" and w not in around.values()]
+                        if len(mine) < 3:
+                            mine += more(4, "5")
+                        for app, ws, least in ((b, "5", 2), (e, "6", 1)):
+                            while len(app.look()["windows"]) < least:
+                                since = len(app.events)
+                                app.tell("open")
+                                app.wait(lambda x: x["e"] == "opened", since)
+                                w = max(app.look()["windows"].values())
+                                self.until(lambda: self.m.knows(w), 5)
+                                self.m.place(w, ws)
+                        # Whose window is in front before, and which app is chosen
+                        turn = i % 4  # From the browser to b on the same workspace, to e on another one, and from those to the browser
+                        first = mine[i % len(mine)] if kind in ("twice", "after a tab change") or turn < 2 else list((b if turn == 2 else e).look()["windows"].values())[0]
+                        app = b if turn in (0, 2) else e
+                        self.cli("focus", "--window-id", around["c"])
+                        if kind in ("after Cmd-Tab", "after a click in the Dock"):  # Cmd-Tab takes the app used before, and the Dock the window of it used last
+                            self.cli("focus", "--window-id", list(app.look()["windows"].values())[0] if turn < 2 else mine[0])
+                            time.sleep(0.5)
+                        self.cli("focus", "--window-id", first)
+                        front = lambda some: next((w for w in some if w in known), None)
+                        known = set(listed())
+                        if self.until(lambda: front(self.hands.do("front")["windows"]) == first and self.focused() == first, 5) is None:
+                            raise RuntimeError(f"window {first} did not come to the front")
+                        time.sleep(0.7)
+                        before = there()
+                        wait, gap = waits[i % len(waits)], gaps[i % len(gaps)]
+                        if kind == "after a tab change":
+                            self.key((18, 19, 20)[i % 3], "cmd")
+                        elif kind == "after a click in the Dock":
+                            name = "Google Chrome" if turn >= 2 else f"Lab-{app.name}"
+                            icon = self.hands.do(f"dock {name}")["icon"]
+                            if not icon:
+                                raise RuntimeError(f"no icon of {name} in the Dock")
+                            self.hands.do(f"go {icon[0]:.0f} {icon[1]:.0f}")
+                            time.sleep(0.1)
+                            self.hands.do("down 0")
+                            self.hands.do("up 0")
+                        elif kind == "after Cmd-Tab":
+                            self.hands.do("command 48 0 60")
+                        if kind != "twice":
+                            time.sleep(wait)
+                        at = time.strftime("%H:%M:%S", time.gmtime()) + f".{int(time.time() % 1 * 1000):03}"
+                        one = self.hands.do(f"press {KEY['w']} alt")
+                        time.sleep(max(0, one["pressed"] + gap - one["t"]))
+                        two = self.hands.do(f"press {KEY['w']} alt")
+                        self.until(lambda: len(before - there()) >= 2, 1.6)
+                        time.sleep(0.3)
+                        gone = before - there()
+                    except (RuntimeError, IndexError) as error:
+                        broken += 1
+                        print(f"     a try that broke off: {error}", flush=True)
+                        continue
+                    n["tries"] += 1
+                    allowed, due = set(), set()
+                    real = two["pressed"] - one["pressed"]
+                    told = []
+                    for number, press in ((1, one), (2, two)):
+                        n["presses"] += 1
+                        x, y = front(press["before"]), front(press["after"])
+                        if x in around.values():  # The workspace is empty. That one was never meant
+                            n["only a window of the other display in view"] += 1
+                            continue
+                        allowed |= {x}
+                        if x != y and not (y is None or x not in press["after"]):
+                            allowed |= {y}  # Another window came to the front in these 30 ms
+                            n["front changed at the press"] += 1
+                        if x is None:
+                            continue
+                        if x in due:
+                            n["during the close before"] += 1
+                        elif x in gone or y in gone - due:
+                            n["closed the one in front"] += 1
+                            due |= {x if x in gone else y}
+                        else:
+                            n["nothing closed"] += 1
+                            told.append(f"press {number} closed nothing, window {x} ({now_name(listed(), x)}) in front")
+                    wrong = gone - allowed | gone & set(around.values())
+                    if wrong:
+                        n["WRONG window closed"] += len(wrong)
+                        told.append(f"WRONG window closed: {sorted(wrong)}, in front {front(one['before'])}, then {front(two['before'])}")
+                    raw.append({"kind": kind, "try": i, "at": at, "wait": wait, "gap": real, "one": one, "two": two, "gone": sorted(gone), "known": sorted(known), "told": told, "around": around})
+                    faults.append((f"{at}, " + ("" if kind == "twice" else f"{wait * 1000:.0f} ms after it, ") + f"{real * 1000:.0f} ms between: " + "; ".join(told) if told else None, None))
+                    for name, ws in (("c", "3"), ("d", "4")):
+                        if around[name] in gone:
+                            around[name] = more(1, ws).pop()
+                counted[kind] = n
+                print(f"     {kind}: {n}", flush=True)
+                self.row(f"real browser, close {kind}", faults or [("no try worked", None)])
+        finally:
+            (self.out / "browser.json").write_text(json.dumps({"counted": counted, "raw": raw}))
+            if process:
+                process.kill()
+                process.wait(10)
+            run("defaults", "write", "com.apple.dock", "autohide", "-bool", "true")
+            run("killall", "Dock")
+        self.clear()
+        self.away()
+
     def clicks(self):
         self.bystander(steps=False, clicks=True)
 
@@ -728,6 +904,10 @@ class Lab:
             self.cli("arrange", "--workspace", "1", "free")
             self.clear()
         self.away()
+
+
+def now_name(windows, w):
+    return windows.get(w, ("gone by now",))[0]
 
 
 def compile_all():
