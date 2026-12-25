@@ -263,10 +263,29 @@ extension MacSequence {
         return sequence
     }
 
+    /// The seeds above this have the desks and the people of the last kinds but one, and what else hands do all day: ⌘`, and clicks on windows and on
+    /// the wallpaper.
+    static let handDesks: UInt64 = 90_000
+
+    private static func handDesk(_ number: UInt64) -> MacSequence {
+        var sequence = number % 2 == 0 ? fullDesk(6000 + number) : rowDesk(6000 + number), random = BenchRandom(seed: ~(number &* 15_487_469))
+        sequence.steps = sequence.steps.flatMap { step -> [MacStep] in
+            guard case .wait = step, random.number(0 ... 4) == 0 else { return [step] }
+            let hand: MacStep = switch random.number(0 ... 9) {
+                case ..<5: .cycle
+                case ..<8: .wallpaper(random.number(0 ... 3))
+                default: .click(random.number(0 ... 11))
+            }
+            return [step, hand, .wait(random.pick([5, 40, 300, 1500]))]
+        }
+        return sequence
+    }
+
     /// `swap` goes to the next display only if the key says so, as `move` and `focus` do.
     private static let swapsOverDisplays = parseCommand("swap --boundaries all-monitors-outer-frame left").cmdOrNil != nil
 
     static func desk(_ seed: UInt64) -> MacSequence {
+        if seed > handDesks { return handDesk(seed - handDesks) }
         if seed > pointerDesks { return pointerDesk(seed - pointerDesks) }
         if seed > rowDesks { return rowDesk(seed - rowDesks) }
         if seed > fullDesks { return fullDesk(seed - fullDesks) }

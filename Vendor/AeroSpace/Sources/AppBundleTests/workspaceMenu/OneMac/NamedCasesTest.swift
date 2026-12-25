@@ -2516,6 +2516,33 @@ import Testing
         }
     }
 
+    /// ⌘` goes to the next window of the app in front. One that waits on another workspace brings that workspace along, and pressed once more it goes on.
+    @Test(arguments: [1, 15, 70, 120], [0, 300, 1500]) func k1TheNextWindowOfTheSameApp(_ cost: Int, _ pause: Int) {
+        for held in [nil, 0, 60, 400] as [Int?] {
+            var world = world([takes(cost.ms), usual], [w(0, 1), w(0, 2), w(1, 2), w(0, 3)], displays: two)
+            world.habits.holdsCommandFor = held?.ms
+            on(world) { run in
+                run.does("click -1; wait 1500; cycle; wait 2500")
+                run.expect(2, 2)
+                run.does("cycle; wait \(pause); cycle; wait 2500")
+                run.expect(1, 1)
+            }
+        }
+    }
+
+    /// Both windows are on this workspace, and a key for the window in front comes right behind. It is about the one that has just come.
+    @Test(arguments: [1, 15, 70, 120], [30, 100, 300]) func k2AKeyRightAfterTheNextWindow(_ cost: Int, _ pause: Int) {
+        for held in [0, 60, 400] {
+            var world = world([takes(cost.ms), usual], [w(0, 1), w(0, 1), w(1, 2)])
+            world.habits.holdsCommandFor = held.ms
+            on(world) { run in
+                run.does("click -1; wait 1500; cycle; wait \(pause); move-node-to-workspace 3; wait 2500")
+                #expect(run.home(of: 2) == "3" && run.home(of: 1) == "1")
+                run.expect(1, 1)
+            }
+        }
+    }
+
     /// The owner's screen on 26 December: five columns, and another display beside them. No part of the row stays empty as long as a column could show
     /// there, from the first to the last one and back.
     @Test(arguments: [[], [2], [3], [2, 3]], [true, false]) func s12NoPartOfTheRowStaysEmpty(_ beside: [UInt32], _ hasSpaces: Bool) {

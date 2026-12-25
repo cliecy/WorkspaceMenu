@@ -26,6 +26,8 @@ enum MacStep: Equatable, CustomStringConvertible {
     case wallpaper(Int)
     /// Cmd-Tab, a click in the Dock, or something in a menu that opens the app. With Option held the Dock also hides the app in front.
     case pick(app: Int, isDock: Bool, isMenu: Bool = false, hidesOther: Bool = false)
+    /// ⌘`: the next window of the app in front, also one that waits in its corner.
+    case cycle
     case drag(Int, x: Int, y: Int)
     /// The same, but they keep it in their hand and go on with shortcuts. Anything else lets it go first.
     case grab(Int, x: Int, y: Int), letGo
@@ -61,7 +63,7 @@ enum MacStep: Equatable, CustomStringConvertible {
     /// Cmd-Tab, Cmd-W, Cmd-H and the like.
     var isWithCommand: Bool {
         switch self {
-            case .pick(_, isDock: false, isMenu: false, _), .close, .minimise, .hide, .quits: true
+            case .pick(_, isDock: false, isMenu: false, _), .cycle, .close, .minimise, .hide, .quits: true
             default: false
         }
     }
@@ -88,6 +90,7 @@ enum MacStep: Equatable, CustomStringConvertible {
             case "clickLate": .clickLate(number(0))
             case "wallpaper": .wallpaper(number(0))
             case "tab": .pick(app: number(0), isDock: false)
+            case "cycle": .cycle
             case "dock": .pick(app: number(0), isDock: true)
             case "dockOption": .pick(app: number(0), isDock: true, hidesOther: true)
             case "menu": .pick(app: number(0), isDock: false, isMenu: true)
@@ -152,6 +155,7 @@ enum MacStep: Equatable, CustomStringConvertible {
             case .hover(let window): "the pointer goes to window \(window)"
             case .nudge: "the pointer moves a little"
             case .wallpaper(let display): "click the wallpaper of display \(display)"
+            case .cycle: "Cmd-` to the next window of the app"
             case .pan(let x, let time, let rest): "fingers go \(x) points in \(time) ms, rest \(rest) ms and are lifted"
             case .panAndHold(let x, let time): "fingers go \(x) points in \(time) ms and stay down"
             case .lift: "the fingers are lifted"
@@ -626,6 +630,15 @@ final class MacRun {
                     judge.hides(other)
                     mac.hide(other)
                 }
+            case .cycle:
+                guard let app = mac.front, !app.isHidden, !app.isHung, let now = mac.keyWindow else { break }
+                let all = app.windows.filter { $0.place == .desktop && $0.isOnScreen }.sorted { $0.id < $1.id }
+                guard all.count > 1, let index = all.firstIndex(where: { $0 === now }) else { break }
+                let next = all[(index + 1) % all.count]
+                judge.picks(next.id)
+                mac.pressCommand(holdingFor: mac.habits.holdsCommandFor ?? 60.ms)
+                mac.pass(mac.pick(1.ms ... 10.ms))
+                if next.place == .desktop { mac.comesToFront(app, next) }
             case .drag(let number, let x, let y):
                 guard let window = window(number, living.filter { isInView($0) && isShown($0) }) else { break }
                 grabs(window, x, y)
