@@ -826,6 +826,12 @@ class Flow(unittest.TestCase):
     def test_a_display_without_a_free_key_strip(self):
         self.keyless(["strip"])
 
+    def test_only_command_w_and_tab(self):
+        with unittest.mock.patch.object(gate, "TRIES", 3):
+            g, stopped, said = self.run_gate(Mac(), ["tab"])
+        self.assertIsNone(stopped, said)
+        self.assertEqual([(r[0], r[3]) for r in g.rows if r[0].startswith("14")], [("14 Cmd-W and Tab with Command held: the chosen app is followed", "pass")], said)
+
     def test_a_display_without_a_free_key_daily(self):
         g, text = self.keyless(["daily"], empty=True)
         self.assertEqual({d: sum(r[0].endswith(f"display {d}") for r in g.rows) for d in (1, 2)}, {1: 16, 2: 16})

@@ -1,1 +1,1 @@
-{"builds": "969e302", "arrivals": 20, "candidate": "969e302", "reference": "", "bad": "", "gate": false, "measure": false, "features": true, "features_args": "--parts mouse close edge --tries 6", "starts": "2.1.3"}
+{"builds": "816900d 4e17402", "arrivals": 20, "candidate": "4e17402", "reference": "816900d", "bad": "", "gate": true, "gate_args": "--compare --parts tab --styles slide off --tries 30", "measure": false}

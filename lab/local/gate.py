@@ -1153,6 +1153,11 @@ class Gate:
         for some in sets:
             self.a_day(*some, f", display {place(some[0]) + 1}" if several else "")
 
+    def part_tab(self):
+        """Only the row with Cmd-W and Tab, many times. For a fault that comes now and then."""
+        one, two, single = "chat", "mate", "slider"
+        self.a_day(one, two, single, "", chosen_only=TRIES)
+
     def part_daily1(self):
         self.part_daily(0)
 
@@ -1162,7 +1167,7 @@ class Gate:
     def part_daily3(self):
         self.part_daily(2)
 
-    def a_day(self, one, two, single, where, tries=5):
+    def a_day(self, one, two, single, where, tries=5, chosen_only=0):
         """What a day brings besides switching, all with the test apps. Letters are real keys with Command, so they only
         go to a test app in front; the rest the apps do by themselves when told (`say`). `one` and `two` share a workspace, `single` has one of the same display."""
         t, w = self.tool, self.windows
@@ -1295,6 +1300,53 @@ class Gate:
             bad = self.faults(c)
             if bad:
                 self.notes.append(f"daily{where}: workspace {c} could not be put in order again, so later rows may show an earlier fault: {'; '.join(bad)}.")
+
+        def empty(so):
+            """The workspace of `single` for the extra app alone, or as it was."""
+            for n in self.where[a]:
+                self.cli("move-node-to-workspace", "--window-id", w[n], b if so else a)
+            cleared[:] = [a] if so else []
+
+        def last_window(tab, found, tries):
+            """Cmd-W of the only window of a workspace, and with `tab` also Tab before Command goes up."""
+            for _ in range(tries):
+                extra(a)
+                focus(c, one)  # The app before this one, so Command and Tab choose it
+                focus(a, "extra")
+                doing[0] = f"Cmd-W{' and Tab' if tab else ' of the last window'}"
+                since = clock()
+                pressed = press(*([W, TAB] if tab else [W]))
+                t.sleep(1.5)
+                if not pressed:
+                    found.append(None)
+                elif not tab:
+                    found.append(shown(a) + to())
+                elif t.front == self.wm:  # Command and Tab never offer it, so it took the front from the chosen one
+                    fronts = [e["pid"] for e in t.events if e["e"] == "front" and e["t"] >= since]
+                    lost = next((name(p) for p in reversed(fronts) if p in self.pids.values() and p != self.pids["extra"]), None)
+                    found.append([f"{lost} came to the front and WorkspaceMenu took it back" if lost else "WorkspaceMenu is in front, not the chosen app"])
+                elif t.front not in self.pids.values() or t.front == self.pids["extra"]:
+                    self.notes.append(f"daily: Command, W and Tab chose {name(t.front)}.")
+                    found.append(None)
+                else:
+                    app = name(t.front)
+                    at = b if app in self.where[a] else self.lab_ws(app)
+                    self.shows(at)
+                    if self.display_of[at] in beside:
+                        beside[self.display_of[at]] = at
+                    found.append(shown(at) + to(app))
+                visit(a)
+                away()
+
+        if chosen_only:
+            chosen = Tries()
+            empty(True)
+            still()
+            last_window(True, chosen, chosen_only)
+            empty(False)
+            self.visit(a)
+            self.settle()
+            return self.tally(f"14 Cmd-W and Tab with Command held: the chosen app is followed{where}", chosen, chosen_only)
 
         # 1 One of two is hidden, and comes back with Command and Tab, or at once if the owner has set that
         hidden, back = Tries(), Tries()
@@ -1498,9 +1550,7 @@ class Gate:
                 again()
 
         # The only app of a workspace. Its own test apps go to another one meanwhile
-        for n in self.where[a]:
-            self.cli("move-node-to-workspace", "--window-id", w[n], b)
-        cleared.append(a)
+        empty(True)
         still()
         if second:
             for held in (200, 30, 200):
@@ -1542,40 +1592,11 @@ class Gate:
             t.sleep(1)
         self.tally(f"14 Cmd-H of the only app{' (unhide is on): back at once in its place, with the keys' if self.unhides else ': the workspace stays, nobody gets the key'}{where}", alone, tries)
         away()
-        for tab, found in ((False, closed), (True, chosen)):
-            for _ in range(tries):
-                extra(a)
-                focus(c, one)  # The app before this one, so Command and Tab choose it
-                focus(a, "extra")
-                doing[0] = f"Cmd-W{' and Tab' if tab else ' of the last window'}"
-                since = clock()
-                pressed = press(*([W, TAB] if tab else [W]))
-                t.sleep(1.5)
-                if not pressed:
-                    found.append(None)
-                elif not tab:
-                    found.append(shown(a) + to())
-                elif t.front == self.wm:  # Command and Tab never offer it, so it took the front from the chosen one
-                    fronts = [e["pid"] for e in t.events if e["e"] == "front" and e["t"] >= since]
-                    lost = next((name(p) for p in reversed(fronts) if p in self.pids.values() and p != self.pids["extra"]), None)
-                    found.append([f"{lost} came to the front and WorkspaceMenu took it back" if lost else "WorkspaceMenu is in front, not the chosen app"])
-                elif t.front not in self.pids.values() or t.front == self.pids["extra"]:
-                    self.notes.append(f"daily: Command, W and Tab chose {name(t.front)}.")
-                    found.append(None)
-                else:
-                    app = name(t.front)
-                    at = b if app in self.where[a] else self.lab_ws(app)
-                    self.shows(at)
-                    if self.display_of[at] in beside:
-                        beside[self.display_of[at]] = at
-                    found.append(shown(at) + to(app))
-                visit(a)
-                away()
+        last_window(False, closed, tries)
+        last_window(True, chosen, tries)
         self.tally(f"14 Cmd-W of the last window: the workspace stays, nobody gets the key{where}", closed, tries)
         self.tally(f"14 Cmd-W and Tab with Command held: the chosen app is followed{where}", chosen, tries)
-        for n in self.where[a]:
-            self.cli("move-node-to-workspace", "--window-id", w[n], a)
-        cleared.clear()
+        empty(False)
         self.visit(a)
         self.settle()
         self.tally(f"14 Afterwards every window is where it was{where}", [self.faults(a)], 1)
