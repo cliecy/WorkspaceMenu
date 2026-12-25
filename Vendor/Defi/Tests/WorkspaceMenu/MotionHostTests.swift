@@ -1,6 +1,7 @@
 import CoreGraphics
 import DefiModel
 import Dispatch
+import Foundation
 import Synchronization
 import Testing
 
@@ -83,7 +84,6 @@ final class FakeStage: MotionStage {
     @MainActor func observe(_ host: MotionHost) {}
     @MainActor var overlayWindows: Set<CGWindowID> { [] }
     @MainActor var pictureBytes: Int { state.value.pictures }
-    func noteInput() {}
     var missingCalls: [String] { [] }
 }
 
@@ -520,14 +520,6 @@ private func fakePlanner(_ area: CGRect) -> MotionPlanner { planner(area) }
         #expect(cancelled == ["1 watchdog"])
     }
 
-    @Test func aClickLeavesTheCoverUp() async {
-        _ = await begin(switching([leaving(1)]), switching([leaving(3, portrait)], on: 2))
-        host.noteInput(click: true)
-        await settle()
-        #expect(host.isCovered(1) && host.isCovered(2))
-        #expect(cancelled.isEmpty)
-    }
-
     @Test func cancelsOneDisplayOrAll() async {
         _ = await begin(switching([leaving(1)]), switching([leaving(3, portrait)], on: 2))
         host.cancel("drag", on: 2, fading: false)
@@ -609,5 +601,24 @@ private func fakePlanner(_ area: CGRect) -> MotionPlanner { planner(area) }
         release()
         await settle()
         #expect(await begin(switching([leaving(1)])) == [1: .plain(MotionReason.quitting)])
+    }
+
+    /// Another app is nearly always the active one, and macOS holds other processes' notices back then. The names are
+    /// made up: the real ones would tell every app on this Mac that the screen is locked.
+    @Test func aLockIsHeardWhileAnotherAppIsActive() async {
+        let center = DistributedNotificationCenter.default(), names = (lock: "test.lock.\(UUID())", unlock: "test.unlock.\(UUID())")
+        let wasSuspended = center.suspended
+        center.suspended = true
+        defer { center.suspended = wasSuspended }
+        let observers = DefiStage.observeLock(host, lock: names.lock, unlock: names.unlock)
+        func post(_ name: String, until isDone: () -> Bool) async {
+            center.postNotificationName(.init(name), object: nil, userInfo: nil, options: [])
+            let end = Date(timeIntervalSinceNow: 5)
+            while !isDone(), Date() < end { try? await Task.sleep(for: .milliseconds(5)) }
+        }
+        await post(names.lock) { host.standstill == MotionReason.locked }
+        #expect(host.standstill == MotionReason.locked)
+        await post(names.unlock) { host.standstill != MotionReason.locked }
+        #expect(host.standstill != MotionReason.locked && observers.count == 2)
     }
 }

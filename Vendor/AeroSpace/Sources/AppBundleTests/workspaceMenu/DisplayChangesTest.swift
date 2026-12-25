@@ -77,14 +77,16 @@ struct DisplayChangesTest {
         try await bench.finish()
     }
 
+    enum UnderWay: CaseIterable { case nothing, aPass, aLook }
+
     /// On waking, or when a cable is plugged in, macOS can leave out one of two displays for a moment. Whatever else happens
-    /// meanwhile, each display goes on showing what it showed, and no window is sent away. `isSlow`: a refresh is under way.
-    @Test(arguments: [0, 1], [false, true]) func aDisplayThatIsMissingForAMomentChangesNothing(stays: Int, isSlow: Bool) async throws {
+    /// meanwhile, each display goes on showing what it showed, and no window is sent away.
+    @Test(arguments: [0, 1], UnderWay.allCases) func aDisplayThatIsMissingForAMomentChangesNothing(stays: Int, underWay: UnderWay) async throws {
         let bench = try await makeBench(.sideBySide, on: ["1", "2", "3"])
         let both = bench.displays, before = arrangement(bench)
-        if isSlow {
+        if underWay != .nothing {
             bench.windows[0].benchApp.answers = .after(40)
-            bench.changeTitle(of: bench.windows[2])
+            if underWay == .aPass { bench.changeTitle(of: bench.windows[2]) } else { RefreshOwner.shared.request(.look, .globalObserver("didActivateApplication")) }
             await bench.pass(10)
             #expect(bench.log.has(.readFocus("a")))
         }

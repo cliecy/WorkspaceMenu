@@ -112,7 +112,9 @@ struct GeneralPage: View, SettingsPageInfo {
     @State private var externalRunning = EngineSession.externalRunning
     @State private var hoveredEngine: EngineMode?
     @State private var screenRecording = GuidedPermission.screenRecording.allowed
+    @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     static var title: String { Page.general.title }
     static var symbol: String { Page.general.symbol }
@@ -160,9 +162,11 @@ struct GeneralPage: View, SettingsPageInfo {
         }
         .onAppear(perform: refresh)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange).receive(on: RunLoop.main)) { _ in refresh() }
     }
 
     private func refresh() {
+        lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
         let status = SMAppService.mainApp.status
         loginEnabled = status == .enabled
         loginNeedsApproval = status == .requiresApproval
@@ -173,9 +177,10 @@ struct GeneralPage: View, SettingsPageInfo {
     // MARK: Switching workspaces
 
     @ViewBuilder private var switchStyleRows: some View {
-        let shown = SwitchStyle.shown(model.switchStyle, allowed: screenRecording)
+        let shown = model.switchStyle ?? .standard
         DSPickerRow(title: SwitchStyle.settingTitle,
-                    caption: SwitchStyle.caption(shown, allowed: screenRecording, reduceMotion: reduceMotion)) {
+                    caption: SwitchStyle.caption(shown, allowed: screenRecording, reduceMotion: reduceMotion, lowPower: lowPower,
+                                                 reduceTransparency: reduceTransparency)) {
             DSSegmented(selection: Binding(get: { shown }, set: model.setSwitchStyle),
                         options: SwitchStyle.allCases.map { ($0, $0.title, "") })
         }
@@ -365,10 +370,11 @@ struct GeneralPage: View, SettingsPageInfo {
 
     static let documentation = URL(string: "https://github.com/cliecy/WorkspaceMenu#readme")!
 
-    /// WorkspaceMenu's license and AeroSpace's licenses, as the app bundle carries them.
-    static var licenses: [URL] {
-        guard let resources = Bundle.main.resourceURL else { return [] }
-        return [resources.appendingPathComponent("LICENSE"), resources.appendingPathComponent("AeroSpace")]
+    static var licenses: [URL] { Bundle.main.resourceURL.map(licenses(in:)) ?? [] }
+
+    /// The licenses of WorkspaceMenu, AeroSpace and Defi, as the app bundle carries them (`scripts/bundle.sh`).
+    static func licenses(in resources: URL) -> [URL] {
+        ["LICENSE", "AeroSpace", "Defi"].map(resources.appendingPathComponent)
             .filter { FileManager.default.fileExists(atPath: $0.path) }
     }
 }

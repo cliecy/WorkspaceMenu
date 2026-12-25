@@ -368,45 +368,73 @@ struct RefreshOwnerTest {
         try await bench.finish()
     }
 
-    /// A shortcut moves a window, and its tab changes at any moment after that. The next shortcut can come before the app has
-    /// said that there is a new one.
-    @Test(arguments: BenchTabs.allCases, [["layout tiling"], ["layout tiling", "workspace 2"], ["workspace 2"], ["workspace 2", "workspace 1"]])
+    /// A shortcut moves a free window or a tile, and its tab changes at any moment after that. The next shortcut can come before
+    /// the app has said that there is a new one.
+    @Test(arguments: BenchTabs.allCases, [
+        ["floating", "layout tiling"], ["floating", "layout tiling", "workspace 2"], ["floating", "workspace 2"], ["floating", "workspace 2", "workspace 1"],
+        ["tiling", "layout floating"], ["tiling", "move left", "workspace 2"], ["tiling", "workspace 2"], ["tiling", "workspace 2", "workspace 1"],
+    ])
     func aTabThatChangesWhileItsWindowMovesTakesItsPlace(tabs: BenchTabs, commands: [String]) async throws {
+        var start: [String: String] = [:]
         /// How it ends, on workspace 1 and with the name of the first tab.
-        func play(changeAfter delay: Int?) async throws -> [String: String] {
+        func play(answersAfter: Int, changeAfter delay: Int?) async throws -> [String: String] {
             let bench = try await makeBench([("a", "1"), ("tab", "1"), ("b", "2")])
             bench.tabs = tabs
             let tab = bench.windows[1]
             bench.click(tab)
-            bench.command("layout floating")
+            bench.command("layout \(commands[0])")
             try await bench.settle()
-            tab.movesItself(to: Point(x: 300, y: 200))
-            await bench.pass(500)
-            tab.benchApp.answers = .after(15)
-            bench.command(commands[0])
+            if tab.isFloating { tab.movesItself(to: Point(x: 300, y: 200)) }
+            try await bench.settle()
+            start = view(bench)
+            tab.benchApp.answers = .after(answersAfter)
+            bench.command(commands[1])
             if let delay {
                 await bench.pass(delay)
                 bench.selectTab("new", insteadOf: tab)
             }
-            for command in commands.dropFirst() {
+            for command in commands.dropFirst(2) {
                 await bench.pass(5)
                 bench.command(command)
             }
-            await bench.pass(1500)
+            try await bench.settle()
             bench.command("workspace 1")
-            await bench.pass(1500)
+            try await bench.settle()
             var view = view(bench)
             #expect(view["new"] != nil || delay == nil, "\(delay ?? 0) ms: \(view)")
             view["tab"] = view["tab"] ?? view.removeValue(forKey: "new")
             try await bench.finish()
             return view
         }
-        let end = try await play(changeAfter: nil)
-        #expect(end.keys.sorted() == ["a", "tab"])
-        for delay in stride(from: 0, through: 60, by: 4) {
-            let view = try await play(changeAfter: delay)
-            #expect(view == end, "\(delay) ms")
+        for (answersAfter, delays) in [(15, [0, 10, 16, 24, 32, 44, 60]), (100, [50, 110, 150, 210, 260, 320, 400])] {
+            let end = try await play(answersAfter: answersAfter, changeAfter: nil)
+            #expect(end.keys.sorted() == ["a", "tab"])
+            for delay in delays {
+                let view = try await play(answersAfter: answersAfter, changeAfter: delay)
+                // Until its app has said what is in front, no command changes a window. Then it is the new tab's, which gets the place of the old one
+                let isTooEarly = delay < answersAfter && !commands[1].hasPrefix("workspace")
+                #expect(view == (isTooEarly ? start : end), "\(delay) ms, answers after \(answersAfter) ms")
+            }
         }
+    }
+
+    /// An app closes a free window and opens another one, where the first one was some time ago. That is no tab of it.
+    @Test func aNewWindowWhereAClosedOneOnceWasIsNew() async throws {
+        let bench = try await makeBench([("old", "1"), ("b", "1")])
+        let old = bench.windows[0], once = Point(x: 300, y: 200)
+        bench.click(old)
+        bench.command("layout floating")
+        for place in [once, Point(x: 900, y: 500)] {
+            try await bench.settle()
+            old.movesItself(to: place)
+        }
+        try await bench.settle()
+        let size = old.frame.size
+        bench.close(old)
+        let new = bench.open("new", app: "old", at: Rect(topLeftX: once.x, topLeftY: once.y, width: size.width, height: size.height))
+        try await bench.settle()
+        #expect(old.frame.minX == 900 && new.parent is TilingContainer, "\(view(bench))")
+        try await bench.finish()
     }
 
     /// What ran in the tab has ended while its workspace was away. The next tab of the window stays on it.
@@ -471,7 +499,7 @@ struct RefreshOwnerTest {
         bench.isAway = false
         for window in bench.windows { window.isLeftOut = window === b ? 6 : 0 }
         bench.wake()
-        let views = await views(bench, 5000)
+        let views = await views(bench, 8000) // The seventh answer is right
         #expect(views == [before] && b.isLeftOut == 0 && b.isBound)
 
         // It never answers better. Nobody asks for ever, and once the window has closed it goes
@@ -552,23 +580,67 @@ struct RefreshOwnerTest {
         try await bench.finish()
     }
 
-    /// "Save changes?" The user has gone on to 3 by then. The window is on 1, where it was, and its rules don't run again.
-    @Test func aWindowThatDoesNotCloseIsBackInItsPlace() async throws {
-        let bench = try await makeBench([("a", "1"), ("b", "1"), ("c", "1"), ("d", "3")])
-        let b = bench.windows[1], tiles = view(bench)
-        bench.click(b)
+    /// "Save changes?" The window is back and everything beside it is as before, whatever the user has looked at meanwhile, or
+    /// changed on another workspace. Its rules don't run again. The second time there is one more window.
+    @Test(arguments: [(nil, []), (nil, ["workspace 3"]), (nil, ["workspace 3", "workspace 1"]), (nil, ["focus left"]),
+                      (nil, ["workspace 3", "resize width +100"]), (.columns, ["workspace 3"])] as [(LayoutRecipe?, [String])])
+    func aWindowThatDoesNotCloseIsBackInItsPlace(layout: LayoutRecipe?, meanwhile commands: [String]) async throws {
+        let bench = try await makeBench([("a", "1"), ("b", "1"), ("c", "1"), ("d", "3"), ("e", "3")])
+        let a = bench.windows[0], b = bench.windows[1]
+        if let layout { workspaceMenuSetTilingLayouts(default: .free, workspaces: ["1": .shaped(layout)]) }
+        bench.click(a)
         try await bench.settle()
         b.refusesToClose = true
+        for isAgain in [false, true] {
+            if isAgain { bench.open("f") }
+            try await bench.settle()
+            bench.click(a)
+            try await bench.settle()
+            bench.command("resize width +100")
+            try await bench.settle()
+            bench.click(b)
+            try await bench.settle()
+            let before = view(bench)
+            #expect(a.frame.width > b.frame.width + 100)
+            bench.log.clear()
+            bench.command("close")
+            await bench.pass(50)
+            #expect(view(bench) != before)
+            for command in commands { bench.command(command) }
+            try await bench.settle()
+            #expect(globalFocus.workspace.name == (commands.last { $0.hasPrefix("workspace") }.map { String($0.suffix(1)) } ?? "1"))
+            bench.command("workspace 1")
+            try await bench.settle()
+            #expect(view(bench) == before && b.nodeWorkspace?.name == "1" && !bench.log.has(.joined("b")))
+        }
+        try await bench.finish()
+    }
+
+    /// The same, but the user has changed something about the others by then, or another window has closed. That stays.
+    @Test(arguments: ["resize width +200", "move right", "balance-sizes", "close"], [50, 200, 280])
+    func aWindowThatDoesNotCloseUndoesNothing(meanwhile command: String, after time: Int) async throws {
+        let bench = try await makeBench([("a", "1"), ("b", "1"), ("c", "1"), ("d", "1")])
+        let b = bench.windows[1]
+        /// From left to right, and how much wider each is than the last one.
+        func others() -> [String] {
+            let row = bench.windows.filter { $0 !== b && !$0.isClosed }.sorted { $0.frame.minX < $1.frame.minX }
+            return row.map { "\($0.label) \(Int(($0.frame.width - row.last!.frame.width).rounded()))" }
+        }
+        bench.click(bench.windows[0])
+        try await bench.settle()
+        bench.command("resize width +100")
+        try await bench.settle()
+        bench.click(b)
+        try await bench.settle()
+        let before = others(), width = b.frame.width
+        b.refusesToClose = true
         bench.command("close")
-        await bench.pass(50)
-        #expect(bench.windows[0].frame.width == 960)
-        bench.command("workspace 3")
+        await bench.pass(time)
+        bench.command(command)
+        await bench.pass(1)
+        let changed = others()
         try await bench.settle()
-        #expect(globalFocus.workspace.name == "3" && b.nodeWorkspace?.name == "1" && !bench.log.has(.joined("b")))
-        bench.command("workspace 1")
-        try await bench.settle()
-        #expect(view(bench).mapValues(\.self).keys.sorted() == tiles.keys.sorted())
-        #expect([0, 1, 2].map { bench.windows[$0].frame.minX }.sorted() == [0, 1, 2].map { bench.windows[$0].frame.minX })
+        #expect(changed != before && others() == changed && abs(b.frame.width - width) <= 1, "\(before), then \(changed), then \(others())")
         try await bench.finish()
     }
 
@@ -588,22 +660,6 @@ struct RefreshOwnerTest {
         bench.command("workspace 1")
         try await bench.settle()
         #expect(view(bench) == tiles)
-        try await bench.finish()
-    }
-
-    /// The same, but the user waits for it.
-    @Test func aWindowThatDoesNotCloseGetsItsSpaceBack() async throws {
-        let bench = try await makeBench([("a", "1"), ("b", "1"), ("c", "1")])
-        bench.click(bench.windows[1])
-        bench.command("resize width +100")
-        try await bench.settle()
-        let before = view(bench)
-        bench.windows[1].refusesToClose = true
-        bench.command("close")
-        await bench.pass(200)
-        #expect(bench.windows[0].frame.width == 960)
-        try await bench.settle()
-        #expect(view(bench) == before)
         try await bench.finish()
     }
 

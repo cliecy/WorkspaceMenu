@@ -2,7 +2,7 @@
 
 Parts of [Defi](https://github.com/qeude/Defi) by Quentin Eude, under its [MIT license](LICENSE), taken from commit `d908b15bce01ded67b1e0f2e1e394a6055aef4de` (2026-12-24, 27 commits after v0.19.0).
 
-Nothing in WorkspaceMenu calls this code yet.
+The slides and the soft blur between workspaces use it (`SwitchMotion` in the engine), and so does the maths of scrolling workspaces (`Sources/Strip`).
 
 ## Files
 
@@ -37,6 +37,8 @@ Every change to a listed file is in [patches](patches), applied in order.
 6. `06-moving-on-one-display.patch`: says whether pictures travel on one display, so that two displays end their motions independently.
 7. `07-only-the-desktop-is-wallpaper.patch`: the wallpaper picture holds the desktop only, and not every window below layer 0. The main window of some apps is on layer -1.
 8. `08-pictures-leave-no-surfaces.patch`: a picture is copied without Core Image, which kept a surface for every one, and a capture pass scales pictures down before its end once they take twice the cap.
+9. `09-warm-again-after-a-pause.patch`: the loop that renews pictures goes on while nobody uses the Mac, and does nothing then. Defi ends it and wakes it from its event tap, which we did not take.
+10. `10-the-theme-change-at-once.patch`: a change between light and dark renews the pictures at once, also while another app is active.
 
 ## Tests left out
 

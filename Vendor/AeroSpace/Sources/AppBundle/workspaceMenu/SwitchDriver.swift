@@ -154,6 +154,9 @@ final class SwitchDriver {
     private var lastAsk = 0
     /// Where the app or the window list had a window that the owner doesn't know yet.
     private var told: [UInt32: Rect] = [:]
+    /// Where a window can be, the newest first: where it was on screen last, and everywhere it was asked to go meanwhile. The
+    /// owner forgets that when it leaves the screen.
+    private var places: [UInt32: [CGRect]] = [:]
     /// Minimized, in native fullscreen, or hidden with their app. The owner has heard of it.
     private var away: Set<UInt32> = []
     /// Asked away, and not seen at rest in sight since.
@@ -357,6 +360,8 @@ final class SwitchDriver {
         let known = Set(windows.values.map(\.windowId.rawId))
         smallestSizes = smallestSizes.filter { known.contains($0.key) }
         answeredAt = answeredAt.filter { windows[$0.key] != nil }
+        retried = retried.filter { windows[$0] != nil }
+        places = places.filter { windows[$0.key] != nil }
         let unseen = windows.filter { id, window in state.windows[id]?.seen == nil && window.nodeWorkspace != nil && !window.inNativeSpace }
         if !state.hasLooked || !unseen.isEmpty { look(also: Set(unseen.keys)) }
     }
@@ -450,12 +455,20 @@ final class SwitchDriver {
             return later { $0.tell(.answered(number, .failed)) }
         }
         outside.note(window, wanted)
+        if let topLeft = wanted.topLeft { note(id, at: CGRect(origin: topLeft.asCGPoint, size: wanted.size ?? places[id]?.first?.size ?? .zero)) }
         // The home of a tile is its place in the layout. A window of a hidden app is in neither tree, and may be a free one
         let key = writer.ask(id, wanted, isFocused: currentFocus.live.windowOrNil === window, wantsFrameBefore: isParking && !(window.parent is TilingContainer))
         let pid = window.app.pid, same = requests[pid]?[key]
         requests[pid, default: [:]][key] = Request(window: id, number: number, isPlaced: same?.isPlaced ?? false)
+        guard let same else { return }
         // It joined the one that is open, which may be half done
-        if same?.isPlaced == true { later { $0.tell(.answered(number, .moved)) } }
+        later { $0.replaced(same.number) }
+        if same.isPlaced { later { $0.tell(.answered(number, .moved)) } }
+    }
+
+    /// The newer one has an end of its own. But if this was the old tab, the ask belongs to the new one now.
+    private func replaced(_ number: Int) {
+        if state.windows.values.contains(where: { $0.ask?.number == number }) { tell(.answered(number, .failed)) }
     }
 
     /// From any thread, in the order things happened.
@@ -481,8 +494,7 @@ final class SwitchDriver {
                         let isHidden = state.windows[request.window]?.ask?.goal == .hidden
                         tell(.answered(request.number, isHidden ? .parked(from: before) : frame.map { .took($0) } ?? .done))
                     case .failed, .withdrawn, .gone: tell(.answered(request.number, .failed))
-                    // The newer one has an end of its own. But if this was the old tab, the ask belongs to the new one now
-                    case .replaced: if state.windows.values.contains(where: { $0.ask?.number == request.number }) { tell(.answered(request.number, .failed)) }
+                    case .replaced: replaced(request.number)
                 }
         }
     }
@@ -494,7 +506,20 @@ final class SwitchDriver {
         guard let answer, let slot = slotSize(id) else { return }
         let isWider = answer.width > slot.width + Self.width, isHigher = answer.height > slot.height + Self.height
         refusals[id] = isWider || isHigher ? CGSize(width: isWider ? answer.width : 0, height: isHigher ? answer.height : 0) : nil
-        if refusals[id] != nil { lookAfterEcho() }
+        if refusals[id] != nil { lookAfterEcho() } else { retried.remove(id) }
+    }
+
+    /// Windows the user wants smaller although they refused before.
+    private var retried: Set<UInt32> = []
+
+    /// The next wish may ask for sizes these have refused before. `says`: once they refuse again, the user hears why the
+    /// columns are as they were.
+    func askAnew(_ ids: [UInt64], says: Bool) {
+        let numbers = Set(windows.filter { ids.contains($0.value.windowId.rawId) }.keys)
+        if numbers.isEmpty { return }
+        for id in numbers { sizedFor[id] = nil }
+        if says { retried.formUnion(numbers) }
+        tell(.askAnew(numbers))
     }
 
     /// The size a tile was asked for. Some apps snap to whole lines, so a small difference says nothing.
@@ -519,6 +544,7 @@ final class SwitchDriver {
             if smallest == .zero || smallest == smallestSizes[window.windowId.rawId] { continue }
             smallestSizes[window.windowId.rawId] = smallest
             hasLearned = hasLearned || window.scrollingWorkspace != nil
+            if retried.remove(id) != nil, window.scrollingWorkspace != nil { workspaceMenuStripRefused?(.smallest) }
         }
         // It takes a smaller one after all
         for (id, window) in windows {
@@ -630,6 +656,8 @@ final class SwitchDriver {
                 case .here where away.contains(id) || windows[id]?.inNativeSpace == true: frames[id] = .some(nil)
                 case .here(let window):
                     frames[id] = .some(window.frame)
+                    if state.windows[id]?.ask == nil { places[id] = nil }
+                    note(id, at: window.frame)
                     told[id] = state.windows[id] == nil ? Rect(window.frame) : nil
                 case .offScreen, .gone: frames[id] = .some(nil)
                 case .notAsked, .unclear: break
@@ -725,6 +753,7 @@ final class SwitchDriver {
         (asks[new], told[new], corners[new], slots[new]) = (asks[old], told[old], corners[old], slots[old])
         (asks[old], told[old], corners[old], slots[old]) = (nil, nil, nil, nil)
         slotHomes[new] = slotHomes.removeValue(forKey: old)
+        (places[old], places[new]) = (nil, places[old])
         (sizedFor[old], sizedFor[new]) = (nil, nil)
         refusals[old] = nil
         (askNumbers[new], carriedOut[new]) = (askNumbers[old], carriedOut[old])
@@ -752,16 +781,11 @@ final class SwitchDriver {
         return it.seen.map { Rect($0) }
     }
 
-    /// Where it was seen last, and where it was asked to go. If it leaves the screen on its way, it can be at either.
-    func places(of id: UInt32) -> [CGRect] {
-        guard let it = state.windows[id] else { return [] }
-        let from = it.seen ?? it.ask?.from
-        let goal: CGRect? = switch it.goal {
-            case .at(let frame): frame
-            case .hidden: corners[id].map { CGRect(origin: $0.asCGPoint, size: slots[id] ?? from?.size ?? .zero) }
-            case nil: nil
-        }
-        return [from, goal].compactMap { $0 }
+    /// If it left the screen on its way, it was at one of them.
+    func places(of id: UInt32) -> [CGRect] { places[id] ?? [] }
+
+    private func note(_ id: UInt32, at frame: CGRect) {
+        places[id] = Array(([frame] + (places[id] ?? []).filter { $0 != frame }).prefix(20)) // Some apps slide a window
     }
 
     /// Its app has made it too small to work in, and nobody has asked for that.
