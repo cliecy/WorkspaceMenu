@@ -293,10 +293,13 @@ final class FakeApp: @unchecked Sendable {
         for request in open { finish(request, isAlive: false) }
     }
 
-    /// Another program, or macOS.
+    /// Another program, or macOS. Its request waits in the same queue as everybody's, also behind those we gave up on.
     func othersSetFlag(_ value: Bool) {
         if hasEnded { return }
-        (flag, flagOfOthers, othersSetFlagAt) = (value, value, mac.clock.now)
+        backlog.append(Request(nextCost()) { [self] isAlive in
+            if isAlive { (flag, flagOfOthers, othersSetFlagAt) = (value, value, mac.clock.now) }
+        })
+        serve()
     }
 
     /// It was asked to come to the front and hasn't yet. One that ignores that never does.
