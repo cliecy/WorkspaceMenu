@@ -98,6 +98,14 @@ final class DirectionJudge: @unchecked Sendable {
         if let display { displays[display] = count }
     }
 
+    /// They went on before they could see which of the two had the keys. Either can count as the one used last.
+    func usesEither(_ one: UInt32, _ other: UInt32) {
+        let times = [one, other].compactMap { windows[$0] }
+        guard let newest = times.max() else { return }
+        // Several keys in a row: any of those on the way
+        for (window, time) in windows where times.contains(time) { windows[window] = newest }
+    }
+
     /// Another tab is in front in the same place. For the person it is the window that it was.
     func changesTab(_ old: UInt32, _ new: UInt32) {
         windows[new] = windows[old] ?? windows[new]
@@ -213,7 +221,8 @@ final class DirectionJudge: @unchecked Sendable {
             let start = start(command, window, here, key, slack: slack)
             guard let index = mac.displays.firstIndex(where: { $0.id == here }) else { return nil }
             let targets = DirectionRule.displays(mac.displays.map(\.frame), from: index, start, key).map { mac.displays[$0] }
-            guard let target = last(targets) ?? (command.options.contains("--wrap-around") ? farthest(key.opposite, from: index) : nil), target.id != here else { return stays }
+            let wraps = command.options.contains("--wrap-around") || command.options.contains("wrap-around-all-monitors")
+            guard let target = last(targets) ?? (wraps ? farthest(key.opposite, from: index) : nil), target.id != here else { return stays }
             return crossing(command, window, to: target.id, landing: lands(on: target.id, from: start, key, command), here)
         }
         return answers.isEmpty ? nil : answers

@@ -5,7 +5,14 @@ struct CloseCommand: Command {
     let args: CloseCmdArgs
     /*conforms*/ let shouldResetClosedWindowsCache = false
 
+    /// WorkspaceMenu: a press that has waited this long for a slow app closes nothing. The person has gone on.
+    static let pressLimit: Duration = .seconds(5)
+
     func run(_ env: CmdEnv, _ io: CmdIo) async -> BinaryExitCode {
+        // WorkspaceMenu: the program may be on its way out by now
+        if let turn = FocusTurn.current, EngineTime.current.now() > turn.time + Self.pressLimit || SwitchDriver.shared.state.hasQuit {
+            return .fail(io.err("Too late to close a window"))
+        }
         // WorkspaceMenu: the window that the person sees in front can be one that has no workspace
         let isNamed = args.windowId != nil || args.workspaceName != nil || env.windowId != nil || env.workspaceName != nil
         if !isNamed, let turn = FocusTurn.current, let other = turn.otherInFront {
@@ -16,12 +23,24 @@ struct CloseCommand: Command {
             }
             return .succ
         }
-        guard let target = args.resolveTargetOrReportError(env, io) else { return .fail }
-        guard let window = target.windowOrNil else {
-            return .fail(io.err("Empty workspace"))
+        let window: Window
+        // WorkspaceMenu: not what has the focus by now, that can be another one
+        if !isNamed, let turn = FocusTurn.current, turn.knowsWhatToClose {
+            guard let inFront = await turn.windowToClose() else { return .fail(io.err("No window was in front")) }
+            window = inFront
+            if window.parent is MacosPopupWindowsContainer {
+                window.closeAxWindow()
+                return .succ
+            }
+        } else {
+            guard let target = args.resolveTargetOrReportError(env, io) else { return .fail }
+            guard let focused = target.windowOrNil else {
+                return .fail(io.err("Empty workspace"))
+            }
+            window = focused
         }
         // WorkspaceMenu
-        guard RefreshOwner.shared.mayClose(window, isNamed: isNamed) else { return .fail(io.err("The window closes already, or another tab is in front of it")) }
+        guard RefreshOwner.shared.mayClose(window) else { return .fail(io.err("The window closes already, or another tab is in front of it")) }
         // todo bug: getAxWindowsCount doesn't count for macos native fullscreen windows
         // Access ax directly. Not cool :(
         // WorkspaceMenu: Accessibility names neither the tabs behind another one nor what is on other desktops

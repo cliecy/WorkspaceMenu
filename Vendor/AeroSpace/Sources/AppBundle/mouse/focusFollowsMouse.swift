@@ -20,12 +20,12 @@ import Common
     // Interestingly, this callback seems to not fire when the mouse is down which is good,
     // because this is how I want it to work for windows/tabs/files dragging
     focusFollowsMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { @MainActor event in
-        mouseMoved(to: event.locationInWindow.asMyPoint.withYAxisFlipped, isOverWindow: PointerLookup.shared.isOverWindow)
+        mouseMoved(to: event.locationInWindow.asMyPoint.withYAxisFlipped, whatIsAt: PointerLookup.shared.whatIsAt)
     }
     if FocusOwner.shared.requests.appInFront == myPid { watchPointerOnDesktop() }
 }
 
-@MainActor func mouseMoved(to location: Point, isOverWindow: @escaping @Sendable (Point) async -> Bool?) {
+@MainActor func mouseMoved(to location: Point, whatIsAt: @escaping @Sendable (Point) async -> PointerSight) {
     focusFollowsTask?.cancel()
     guard let token: RunSessionGuard = .isServerEnabled else { return }
     // WorkspaceMenu: a row passes below the pointer. What is there once it stands was put there
@@ -36,11 +36,27 @@ import Common
         try checkCancellation(.cancellable)
         // Ignores macOS menubar dropdown, but, unfortunately, it doesn't ignore non-native menu-like fake windows.
         // todo: It would be cool to somehow reuse isWindowHeuristic logic here
-        if await isOverWindow(location) == false { return }
+        // WorkspaceMenu: the window that lies on top there, and not one that lies behind it. One that nobody manages changes nothing
+        let window: Window?
+        switch await whatIsAt(location) {
+            case .nothing: return
+            case .window(let number):
+                guard let known = Window.all.first(where: { $0.number == number }) else { return }
+                window = known
+            case .unknown:
+                try checkCancellation(.cancellable)
+                window = try await windowUnderMouse(location)
+        }
         try checkCancellation(.cancellable)
-        let window = try await windowUnderMouse(location)
-        // WorkspaceMenu
-        if let point = hover.commandAt { hover.putThere(try await windowUnderMouse(point)?.windowId) }
+        if let point = hover.commandAt {
+            let there: Window? = switch await whatIsAt(point) {
+                case .nothing: nil
+                case .window(let number): Window.all.first { $0.number == number }
+                case .unknown: try await windowUnderMouse(point)
+            }
+            try checkCancellation(.cancellable) // A newer question comes before this one, and then this answer says nothing
+            hover.putThere(there?.windowId)
+        }
         guard let window else { return hover.left() }
         guard hover.isNew(window.windowId) else { return }
         try await FocusTurn.$cause.withValue(number) {
@@ -54,8 +70,11 @@ import Common
     }
 }
 
+/// WorkspaceMenu: a guess, for an app that doesn't answer.
 @MainActor private func windowUnderMouse(_ location: Point) async throws -> Window? {
-    let workspace = location.monitorApproximation.visibleWorkspace
+    let monitor = location.monitorApproximation, workspace = monitor.visibleWorkspace
+    // WorkspaceMenu: it covers all others there, and the focus on one of those would end the full screen
+    if let window = SwitchDriver.shared.windowInFullscreenSpace(on: monitor) { return window }
     for child in workspace.floatingWindowsContainer.childrenByUse {
         try checkCancellation(.cancellable)
         guard let child = child as? Window else { continue }
@@ -115,7 +134,7 @@ struct Hover {
             defer { last = location }
             // Our settings are our app too, and nothing takes the keyboard from them. Nor is this for the end of a drag
             if location == last || isLeftMouseButtonDown || workspaceMenuDesktopHasKeyboard?() != true { continue }
-            mouseMoved(to: location, isOverWindow: PointerLookup.shared.isOverWindow)
+            mouseMoved(to: location, whatIsAt: PointerLookup.shared.whatIsAt)
         }
     }
 }
@@ -127,23 +146,32 @@ struct Hover {
     hover = Hover()
 }
 
+/// WorkspaceMenu: what macOS says is under the pointer.
+enum PointerSight: Sendable, Equatable {
+    /// No window. Or the pointer has moved on before anybody looked.
+    case nothing
+    /// The one on top, by the number that the window server gives it.
+    case window(UInt32)
+    /// The app there doesn't answer, or says nothing about its window.
+    case unknown
+}
+
 /// WorkspaceMenu: looks at what is under the pointer, one place after another, and leaves out those that the pointer has passed. An
 /// app that hangs blocks the question for as long as the accessibility timeout. On the threads that all tasks share, a few
 /// dozen of these would hold up everything that waits for a time.
 @MainActor final class PointerLookup {
-    typealias Look = @Sendable (Point, @escaping @Sendable (Bool?) -> Void) -> Void
+    typealias Look = @Sendable (Point, @escaping @Sendable (PointerSight) -> Void) -> Void
     static let shared = PointerLookup()
 
     private nonisolated static let queue = DispatchQueue(label: "PointerLookup", qos: .userInteractive)
-    static let realLook: Look = { location, tell in queue.async { tell(isAxWindowUnderMouse(location)) } }
+    static let realLook: Look = { location, tell in queue.async { tell(axSight(at: location)) } }
     var look = realLook
     private var isLooking = false
-    private var next: (location: Point, answer: CheckedContinuation<Bool?, Never>)?
+    private var next: (location: Point, answer: CheckedContinuation<PointerSight, Never>)?
 
-    /// False too if the pointer has moved on before its turn came.
-    func isOverWindow(_ location: Point) async -> Bool? {
+    func whatIsAt(_ location: Point) async -> PointerSight {
         await withCheckedContinuation { answer in
-            next?.answer.resume(returning: false)
+            next?.answer.resume(returning: .nothing)
             next = (location, answer)
             goOn()
         }
@@ -163,12 +191,14 @@ struct Hover {
     }
 }
 
-private nonisolated func isAxWindowUnderMouse(_ location: Point) -> Bool? {
+private nonisolated func axSight(at location: Point) -> PointerSight {
     let systemwide = AXUIElementCreateSystemWide()
     var element: AXUIElement?
     if unsafe AXUIElementCopyElementAtPosition(systemwide, Float(location.x), Float(location.y), &element) != .success {
-        return nil
+        return .unknown
     }
-    guard let element else { return nil }
-    return element.getIndividual(Ax.parentWindowRecursive).valueOrNil != nil || element.getIndividual(Ax.roleAttr).valueOrNil == kAXWindowRole
+    guard let element else { return .unknown }
+    let isWindow = element.getIndividual(Ax.roleAttr).valueOrNil == kAXWindowRole
+    guard let window = element.getIndividual(Ax.parentWindowRecursive).valueOrNil ?? (isWindow ? element : nil) else { return .nothing }
+    return window.containingNativeWindowId().valueOrNil.map { .window($0) } ?? .unknown
 }

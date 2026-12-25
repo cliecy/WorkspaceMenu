@@ -52,6 +52,23 @@ struct MouseBindingsTest {
         try await bench.finish()
     }
 
+    /// A swipe or a click on a number does what `aerospace workspace` does, without that program.
+    @Test func toAWorkspaceInTheApp() async throws {
+        let bench = try await makeBench()
+        for (name, window) in [("2", "c"), ("2", "c"), ("1", "b")] {
+            var hasSwitched: Bool?
+            Task { hasSwitched = await workspaceMenuGoToWorkspace(name) }
+            try await bench.settle()
+            #expect(hasSwitched == true && globalFocus.workspace.name == name && !bench[window].isInCorner)
+        }
+        #expect(await workspaceMenuGoToWorkspace("") == false) // No name of a workspace
+        TrayMenuModel.shared.isEnabled = false
+        #expect(await workspaceMenuGoToWorkspace("2") == false)
+        TrayMenuModel.shared.isEnabled = true
+        #expect(globalFocus.workspace.name == "1")
+        try await bench.finish()
+    }
+
     /// A key of another mode runs without that mode, and one that starts a mode starts it.
     @Test func modes() async throws {
         let bench = try await makeBench()

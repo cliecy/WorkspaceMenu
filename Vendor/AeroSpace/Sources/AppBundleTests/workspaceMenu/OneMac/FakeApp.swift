@@ -18,6 +18,8 @@ final class FakeWindow: @unchecked Sendable {
     fileprivate(set) var settles: Micro = 0
     /// A change by hand ends what is on its way.
     fileprivate var motion = 0
+    /// It slides there by itself until then.
+    fileprivate var slide: (target: CGPoint, end: Micro)?
     /// What its app is about to say about it.
     fileprivate var unsaid: Set<String> = []
     /// Where it was before native fullscreen.
@@ -26,6 +28,10 @@ final class FakeWindow: @unchecked Sendable {
     fileprivate var group: UInt32
     /// Its app lists it already, and the screen doesn't have it yet.
     fileprivate var isOpening = false
+    /// "Open…", or the settings of an app: Accessibility calls it a dialog.
+    fileprivate(set) var isDialog = false
+    /// Above the windows of lower levels, whichever was used last: 3 is one that somebody keeps on top, 8 a file dialog or an alert.
+    var level = 0 { didSet { row = nil } }
     /// The display that it left a moment ago, as far as macOS cuts its sizes there.
     fileprivate var left: (display: CGRect, until: Micro)?
     /// The size that its app believes it has, if that isn't true.
@@ -88,6 +94,8 @@ final class FakeApp: @unchecked Sendable {
         /// Sizes are whole numbers of these, as in a terminal.
         var cell: CGSize?
         var refusesSizes = false
+        /// macOS gives no picture of its windows.
+        var refusesPictures = false
         /// It puts a window this far from where it was asked to, for example out from under the menu bar.
         var shift = CGPoint.zero
         /// Another program switches the flag on this long after the app came to the front.
@@ -149,6 +157,9 @@ final class FakeApp: @unchecked Sendable {
     /// Its main thread does something else until then.
     private var freeAt: Micro = 0
     private var hungUntil: Micro = 0
+    /// It has just been started: until then macOS has nobody to ask, and says so at once, and until then the app is busy with itself.
+    private var deafUntil: Micro = 0, isUpAt: Micro = 0
+    var isStarting: Bool { isHung && mac.clock.now < isUpAt }
 
     private final class Request {
         let cost: Micro
@@ -168,8 +179,8 @@ final class FakeApp: @unchecked Sendable {
     }
 
     /// The program has gone, and nobody asks or listens any more. What it was asked before it still carries out.
+    /// A program that crashes can't give the flag back. The next one has to.
     func isLeft() {
-        flagOfOthers = flag // A program that crashes can't give it back, and the next one knows nothing of it
         thread.finish()
         thread = FakeAppThread(mac.clock, mac.main)
         listener = nil
@@ -206,9 +217,9 @@ final class FakeApp: @unchecked Sendable {
         requests += 1
         mac.trace.add("  \(name) is asked: \(what())")
         if thread.isOver { return .gone }
-        if hasEnded {
+        if hasEnded || clock.now < deafUntil {
             thread.spend(50)
-            return .refused
+            return hasEnded ? .refused : .silent
         }
         let end = max(clock.now, freeAt, hungUntil == .max ? 0 : hungUntil) + cost
         if backlog.isEmpty, hungUntil != .max, end - clock.now <= limit {
@@ -284,6 +295,11 @@ final class FakeApp: @unchecked Sendable {
 
     /// It answers nobody for this long, or until `wakesUp`.
     func hangs(for time: Micro? = nil) { hungUntil = time.map { max(hungUntil, mac.clock.now + $0) } ?? .max }
+
+    fileprivate func startsUp(for time: Micro) {
+        hangs(for: time)
+        (deafUntil, isUpAt) = (mac.clock.now + time / 3, mac.clock.now + time)
+    }
 
     func wakesUp() {
         guard isHung else { return }
@@ -366,6 +382,10 @@ final class FakeApp: @unchecked Sendable {
         return true
     }
 
+    /// macOS asks the app whose window is there.
+    /// The first thing that anybody asks, and each request to be told of something.
+    func readRole(limit: Duration) -> AppReply<Bool> { ask(limit, "who are you?") { [self] in fails() ? .refused : .answer(true) } }
+    func readAtPointer(limit: Duration) -> AppReply<Bool> { ask(limit, "what is at the pointer?") { [self] in fails() ? .refused : .answer(true) } }
     func readMainWindow(limit: Duration) -> AppReply<UInt32?> { ask(limit, "main window?") { [self] in fails() ? .refused : .answer(mainWindow?.id) } }
 
     /// Also those in the Dock. Tabs that don't show are missing, and so is everything on a Space that doesn't show.
@@ -489,27 +509,41 @@ extension FakeMac {
         return window
     }
 
-    /// The app's own idea changes at once, the screen later. What is on its way arrives first.
+    /// The app's own idea changes at once, the screen later. What is on its way arrives first. But nothing ends a slide (AppWriter.swift):
+    /// a place asked for meanwhile is taken at once, and the next step of the slide takes it away again. It ends where it was going.
     fileprivate func move(_ window: FakeWindow, to frame: CGRect, after delay: Micro, slides: Bool) {
         if window.place == .fullscreen { return }
-        window.own = frame
-        let start = max(clock.now + delay, window.settles), motion = window.motion
-        window.settles = start + (slides ? Self.slide : 0)
+        let motion = window.motion
         func show(_ frame: CGRect) {
             guard window.motion == motion, window.shown != frame else { return }
             hasChanged(window, to: frame)
         }
+        if let slide = window.slide, clock.now < slide.end {
+            let isSize = frame.size != window.own.size
+            window.own = frame
+            if !isSize { return show(CGRect(origin: frame.origin, size: window.shown.size)) }
+            window.settles = max(window.settles, clock.now + delay)
+            clock.at(clock.now + delay) { show(CGRect(origin: window.shown.origin, size: frame.size)) }
+            return
+        }
+        let start = max(clock.now + delay, window.settles)
         if !slides {
+            window.own = frame
+            window.settles = start
             if start == clock.now { show(frame) } else { clock.at(start) { show(frame) } }
             return
         }
+        window.settles = start + Self.slide
+        window.slide = (frame.origin, window.settles)
         var from = window.shown
         clock.at(start) { from = window.shown }
         // All steps now: what is asked for later arrives later, also if that is at the same time as the last step
         for step in 1 ... Self.slideSteps {
             clock.at(start + Self.slide * step / Self.slideSteps) {
+                guard window.motion == motion else { return }
                 // Only its place. A size that was asked for later may be there already
-                show(CGRect(origin: from.moved(to: frame, by: CGFloat(step) / CGFloat(Self.slideSteps)).origin, size: window.shown.size))
+                window.own.origin = step == Self.slideSteps ? frame.origin : from.moved(to: frame, by: CGFloat(step) / CGFloat(Self.slideSteps)).origin
+                show(CGRect(origin: window.own.origin, size: window.shown.size))
             }
         }
     }
@@ -518,6 +552,7 @@ extension FakeMac {
     func put(_ window: FakeWindow, at frame: CGRect) {
         window.motion += 1
         window.settles = clock.now
+        window.slide = nil
         window.own = frame
         guard window.shown != frame else { return }
         hasChanged(window, to: frame)
@@ -593,6 +628,7 @@ extension FakeMac {
         let before = (front, keyWindow?.id)
         front = app
         isProgramInFront = app == nil && isProgram
+        if app != nil { endsReveal() }
         if let app {
             if app.isHidden { shows(app) }
             if let window { app.becomes(window) } else if app.mainWindow == nil { app.becomes(app.windows.first(where: \.isOnScreen)) }
@@ -641,9 +677,9 @@ extension FakeMac {
     // MARK: Windows come and go
 
     /// A new window in front, as after Cmd-N or a click in the Dock.
-    func open(_ app: FakeApp, _ frame: CGRect) -> FakeWindow {
+    func open(_ app: FakeApp, _ frame: CGRect, isDialog: Bool = false) -> FakeWindow {
         let window = makeWindow(app, frame), delay = app.pick(app.traits.opensAfter)
-        window.isOpening = true
+        (window.isOpening, window.isDialog) = (true, isDialog)
         // It has the keyboard once it shows, also if it is the only one, and only then its app says so
         if app.mainWindow === window { app.mainWindow = nil }
         app.says(kAXWindowCreatedNotification, about: window)
@@ -658,6 +694,31 @@ extension FakeMac {
             comesToFront(app, window)
         }
         if delay == 0 { show() } else { later(delay, show) }
+        return window
+    }
+
+    /// Somebody has started an app that didn't run, and here it is: in front, and without a window. For this long it answers nobody. Then macOS says that
+    /// it has started.
+    func launch(_ traits: FakeApp.Traits, flag: Bool, isBusyFor time: Micro) -> FakeApp {
+        let app = makeApp("app\(apps.count)", traits, flag: flag)
+        app.startsUp(for: time)
+        later(time + pick(500 ... 3.ms)) { [self] in
+            if !app.hasEnded { tell("has started: \(app.name)") { $0.workspace(NSWorkspace.didLaunchApplicationNotification, app.pid) } }
+        }
+        comesToFront(app)
+        return app
+    }
+
+    /// The first window of an app that has been started and is no longer in front. It opens behind the one with the keys.
+    func openBehind(_ app: FakeApp, _ frame: CGRect) -> FakeWindow {
+        let window = makeWindow(app, frame)
+        order.removeAll { $0 === window }
+        order.insert(window, at: order.firstIndex { $0 === keyWindow }.map { $0 + 1 } ?? 0)
+        app.says(kAXWindowCreatedNotification, about: window)
+        if app.mainWindow === window { app.mainWindow = nil }
+        app.becomes(window)
+        trace.add("window \(window.id) of \(app.name) opens behind the others")
+        watcher?.screenChanged()
         return window
     }
 
@@ -713,10 +774,12 @@ extension FakeMac {
     /// All its windows go at once, and macOS shows another app.
     func quits(_ app: FakeApp) {
         if app.hasEnded { return }
+        let hadWindows = !app.windows.isEmpty
         for tab in windows.values where tab.app === app && tab.place == .behindTab { tab.place = .closed }
         for window in app.windows { close(window) }
         for window in windows.values where window.app === app { window.stillSeen = nil } // Nothing fades then
         app.ends()
+        if app.windows.isEmpty, app.mainWindow == nil, front === app, !hadWindows { picksNext(after: app) } // No window of it says so
         later(pick(1.ms ... 10.ms)) { [self] in
             main.post("ended") { [self] in
                 app.isKnownToHaveEnded = true
@@ -838,8 +901,9 @@ extension FakeMac {
     /// The window of the tabs is one thing on the screen. What is on its way for it arrives for the tab that shows.
     private func shows(_ new: FakeWindow, insteadOf old: FakeWindow) {
         new.motion += 1
-        (new.own, new.shown, new.settles) = (old.shown, old.shown, 0)
-        if old.own != old.shown { move(new, to: old.own, after: max(0, old.settles - clock.now), slides: false) }
+        let slide = old.slide.flatMap { clock.now < $0.end ? $0 : nil }, target = CGRect(origin: slide?.target ?? old.own.origin, size: old.own.size)
+        (new.own, new.shown, new.settles, new.slide) = (old.shown, old.shown, 0, nil)
+        if target != old.shown { move(new, to: target, after: max(0, old.settles - clock.now), slides: false) }
         order.removeAll { $0 === new }
         order[order.firstIndex { $0 === old }!] = new
         if old.app.mainWindow === old { old.app.becomes(new, isOtherTab: old.place != .closed) }

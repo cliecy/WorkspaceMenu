@@ -1,5 +1,6 @@
 import AppKit
 import Common
+import DefiMacOS
 import Foundation
 @testable import AppBundle
 
@@ -44,6 +45,10 @@ struct Sabotage {
     var pointer: (CGPoint) -> CGPoint? = { $0 }
     /// What macOS says when it is asked whether a window is on any Space.
     var isOnASpace: @MainActor (_ window: FakeWindow, _ truth: Bool) -> Bool = { $1 }
+    /// What the engine wants to have up beside a scrolling row, and what was up before.
+    var pictures: @MainActor (_ new: [RowPicture], _ before: [RowPicture]) -> [RowPicture] = { new, _ in new }
+    /// Whether the program believes that it may take pictures, and whether macOS gives a new one when it is asked for this many of them.
+    var mayTakePictures: @MainActor (_ truth: Bool) -> Bool = { $0 }, takesPicture: @MainActor (_ number: Int) -> Bool = { _ in true }
 }
 
 /// The engine's state is global, so there is one of these at a time, from `init` to `finish`. In between nothing may wait with
@@ -60,6 +65,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
     init(_ mac: FakeMac, gaps: Gaps = .zero, _ sabotage: Sabotage = Sabotage()) {
         (self.mac, self.sabotage) = (mac, sabotage)
         motion = mac.habits.covers == .none && !mac.habits.glides ? nil : MotionOnMac(mac)
+        pictures = PicturesOnMac(mac, sabotage)
         mac.main.takesTasks()
         setUpWorkspacesForTests()
         TrayMenuModel.shared.isEnabled = true
@@ -75,15 +81,19 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
             if let point = sabotage.pointer(point) { mac.putPointer(at: point) }
             return true
         }
-        config.onWindowDetected = []
+        config.onWindowDetected = mac.habits.sends.sorted { $0.key < $1.key }.map { app, workspace in
+            WindowDetectedCallback(matcher: .legacy(LegacyWindowDetectedCallbackMatcher(appId: "fake.\(app)")), rawRun: parseCommand("move-node-to-workspace \(workspace)").cmdOrDie)
+        }
         config.execOnWorkspaceChange = []
-        config.workspaceToMonitorForceAssignment = [:]
+        config.workspaceToMonitorForceAssignment = mac.habits.binds.mapValues { [.pattern("^Display \($0)$")!] }
         config.gaps = gaps
         currentlyManipulatedWithMouseWindowId = nil
         workspaceMenuSwitchRequested = nil
         resetClosedWindowsCache()
         CloseHides.shared.reset()
 
+        makeRowDisplayLink = { [mac] in LinkOnMac(mac, $0, $1) }
+        RowFill.shared = RowFill(pictures)
         displaysClipWindows = { [mac] in mac.habits.hasSeparateSpaces ?? true }
 
         let clock = mac.clock, main = mac.main
@@ -94,7 +104,17 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         check(Workspace.get(byName: "1").focusWorkspace())
         Workspace.garbageCollectUnusedWorkspaces()
 
-        mac.handMoves = { unsafe mouseForTests = ($0, Point(x: $1.x, y: $1.y)) }
+        config.focusFollowsMouse.enabled = mac.habits.focusFollowsPointer
+        resetHoverForTests()
+        PointerLookup.shared.look = { [mac] point, tell in
+            guard let window = mac.window(at: CGPoint(x: point.x, y: point.y)) else { return mac.main.post("pointer") { tell(.nothing) } }
+            let app = window.app, id = window.id
+            app.thread.run {
+                let sight: PointerSight = if case .answer(true) = app.readAtPointer(limit: .seconds(1)) { .window(id) } else { .unknown }
+                mac.main.post("pointer") { tell(sight) }
+            }
+        }
+        mac.handMoves = { [unowned self] in handMoves($0, $1) }
         mac.moveHand(isDown: false)
         appForTests = FrontOnMac(self)
         nativeTabsServerForTests = tabs
@@ -137,7 +157,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
 
     /// `initAppBundle` once more: nobody has told it of any window, and it has only what was saved.
     func startsAgain(from saved: SavedArrangement?) {
-        for app in mac.apps where !app.isKnownToHaveEnded { takes(app) }
+        for app in mac.apps where !app.isKnownToHaveEnded && !app.isStarting { takes(app) }
         workspaceMenuRestore(sabotage.restores(saved), sameSession: true)
         SavedPlaces.shared.displayUUIDs = displayUUIDs
         SavedPlaces.shared.isRunning = { [mac] pid in mac.apps.contains { $0.pid == pid && !$0.isKnownToHaveEnded } }
@@ -149,13 +169,28 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         }
     }
 
+    /// The monitor for `.mouseMoved` hears nothing while a button is down, and nothing that goes to our own app.
+    private func handMoves(_ isDown: Bool, _ at: CGPoint) {
+        let before = unsafe mouseForTests, point = Point(x: at.x, y: at.y)
+        unsafe mouseForTests = (isDown, point)
+        // A picture beside the row is a window of ours. It hears what no monitor does
+        if !isDown, before?.isLeftButtonDown == false, before?.location != point, mac.rowView(at: at) != nil { return mac.main.post("pointer") { [pictures] in pictures.onMove?(at) } }
+        if !mac.habits.focusFollowsPointer || isDown || before?.isLeftButtonDown != false || before?.location == point || mac.toldFront == myPid { return }
+        mac.main.post("pointer") { mouseMoved(to: point, whatIsAt: PointerLookup.shared.whatIsAt) }
+    }
+
     /// The app's own.
     private var movesPointer: @MainActor (CGPoint) -> Bool = { _ in false }
 
     /// Nothing of this run may reach the next one.
     func finish() {
         workspaceMenuMovePointer = movesPointer
-        (config.onFocusChanged, config.onFocusedMonitorChanged) = (.empty, .empty)
+        makeRowDisplayLink = { _, _ in nil }
+        RowFill.shared.end()
+        RowFill.shared = RowFill(FakeRowPictures(isAllowed: false))
+        pictures.finish()
+        (config.onFocusChanged, config.onFocusedMonitorChanged, config.focusFollowsMouse.enabled) = (.empty, .empty, false)
+        resetHoverForTests() // Before the sleepers wake: it looks again and again
         mac.program = nil
         mac.watcher = nil
         RefreshOwner.shared.reset()
@@ -235,11 +270,49 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         return app
     }
 
+    /// `MacApp.windows(of:)`
+    private func windows(of pid: Int32) async throws -> AppWindows {
+        if let app = apps[pid] { return try await app.windows() }
+        guard let fake = mac.app(pid) else { return .has([:]) } // The Finder, and our own
+        if fake.isKnownToHaveEnded { return .quit }
+        return try await meets(pid)?.windows() ?? .silent
+    }
+
+    /// `MacApp.getOrRegister`. An app that has just been started is asked what it is, and to tell us what happens in it. Nil: it says nothing yet. Whoever
+    /// asks meanwhile waits for the same answer.
+    fileprivate func meets(_ pid: Int32) async throws -> EngineApp? {
+        if let app = apps[pid] { return app }
+        guard let fake = mac.app(pid), !fake.isKnownToHaveEnded else { return nil }
+        try checkCancellation(.cancellable)
+        if meeting[pid] != nil {
+            await withCheckedContinuation { meeting[pid]!.append($0) }
+            return apps[pid]
+        }
+        meeting[pid] = []
+        let early = Early()
+        let answers = try? await fake.thread.ask(.nonCancellable) { _ in
+            for _ in 0 ..< 4 { guard case .answer = fake.readRole(limit: EngineApp.limit) else { return false } }
+            fake.listener = { early.notices.append(($0, $1)) }
+            return true
+        }
+        if answers == true, !isOver {
+            let app = takes(fake)
+            for (notice, window) in early.notices { app.heard(notice, about: window) }
+        }
+        for goOn in meeting.removeValue(forKey: pid) ?? [] { goOn.resume() }
+        return apps[pid]
+    }
+
+    private var meeting: [Int32: [CheckedContinuation<Void, Never>]] = [:]
+
+    /// What an app says between its answer and the moment when the main thread has heard of that.
+    private final class Early: @unchecked Sendable { var notices: [(String, UInt32)] = [] }
+
     /// `RefreshSource.live`
     private var source: RefreshSource {
         RefreshSource(
-            apps: { [unowned self] in Set(apps.values.filter { !$0.fake.isKnownToHaveEnded }.map(\.pid)).union(Window.all.map(\.app.pid)) },
-            ask: { [unowned self] in try await apps[$0]?.windows() ?? .has([:]) }, // The Finder, and our own
+            apps: { [mac] in Set(mac.apps.filter { !$0.isKnownToHaveEnded }.map(\.pid)).union(Window.all.map(\.app.pid)) },
+            ask: { [unowned self] in try await windows(of: $0) },
             register: { [unowned self] id, pid in try await apps[pid]?.register(UInt32(id.rawId)) },
             isAway: { [mac] in mac.isLocked },
         )
@@ -252,7 +325,11 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         NativeTabsServer(
             shown: { [mac, sabotage] in
                 mac.main.spend(mac.pick(mac.habits.thinks))
-                return Set(mac.windows.values.filter { sabotage.isOnASpace($0, $0.stillSeen ?? (($0.place == .desktop || $0.place == .fullscreen) && !$0.app.isHidden)) }.map { UInt64($0.id) } + [Self.foreign])
+                var shown = Set(mac.windows.values.filter { sabotage.isOnASpace($0, $0.stillSeen ?? (($0.place == .desktop || $0.place == .fullscreen) && !$0.app.isHidden)) }.map { UInt64($0.id) })
+                shown.insert(Self.foreign)
+                for window in mac.bubbles.keys { shown.insert(UInt64(FakeMac.bubbles + window)) }
+                if mac.habits.drawsFrames { for window in mac.windows.values where window.isOnScreen { shown.insert(UInt64(FakeMac.frames + window.id)) } }
+                return shown
             },
             frames: { [mac] ids in
                 Dictionary(uniqueKeysWithValues: ids.compactMap { id in mac.windows[UInt32(id.rawId)].flatMap { $0.place == .closed ? nil : (id, $0.shown) } })
@@ -262,6 +339,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
                 var windows = Dictionary(uniqueKeysWithValues: mac.windows.values.filter { $0.app.pid == pid && ($0.place != .closed || $0.stillSeen != nil) }
                     .map { (OpaqueWindowId(UInt64($0.id)), (frame: $0.shown, isOnScreen: $0.stillSeen ?? $0.isOnScreen)) })
                 if mac.apps.contains(where: { $0.pid == pid && $0.traits.hasHiddenWindow }) { windows[OpaqueWindowId(9_000_000 + UInt64(pid))] = (CGRect(x: 10, y: 10, width: 600, height: 400), false) }
+                for window in mac.windows.values where window.app.pid == pid { if let frame = mac.bubble(over: window) { windows[OpaqueWindowId(UInt64(FakeMac.bubbles + window.id))] = (frame, true) } }
                 return windows
             },
         )
@@ -286,14 +364,13 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
 
     /// Pictures between two workspaces. Nil: the user has switched them off.
     let motion: MotionOnMac?
+    let pictures: PicturesOnMac
 
     // MARK: The front
 
     /// The writer's number of the raise that an activation waits for, as in `MacApp`.
     private var raising: (app: EngineApp, number: Int)?
     private var heldDisplay: UInt32 = 1
-    /// The app that `NSWorkspace` has in front.
-    fileprivate var frontApp: EngineApp? { apps[mac.toldFront] }
 
     /// `MacApp.nativeFocus`
     fileprivate func focus(_ window: EngineWindow, raise: Bool) {
@@ -365,9 +442,18 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
 
     /// `GlobalObserver.initObserver`: leftMouseDown
     func buttonDown(on window: UInt32?, isMenu: Bool) {
+        pressedDesktop = false
         SwitchDriver.shared.pressed()
+        leftButtonWentDown(on: window.flatMap { self.window($0) })
         if TrayMenuModel.shared.isEnabled { FocusOwner.shared.clicked(window.flatMap { self.window($0) }, isMenu: isMenu) }
     }
+
+    func wallpaperDown() {
+        buttonDown(on: nil, isMenu: false)
+        pressedDesktop = true
+    }
+
+    private var pressedDesktop = false
 
     /// `GlobalObserver.modifiersChanged`
     func commandChanged(isDown: Bool, at time: Micro) {
@@ -376,13 +462,20 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         if isDown { FocusOwner.shared.pressed(isCommand: true) }
     }
 
-    /// `GlobalObserver.initObserver`: leftMouseUp, not on the desktop
+    /// `GlobalObserver.initObserver`: leftMouseUp
     func buttonUp() {
         SwitchDriver.shared.released()
-        let isEnabled = TrayMenuModel.shared.isEnabled
+        leftButtonWentUp()
+        let token: RunSessionGuard? = .isServerEnabled, startedOnDesktop = pressedDesktop
         begins("button up") {
             try await resetManipulatedWithMouseIfPossible()
-            if isEnabled { RefreshOwner.shared.request(.everything, .globalObserverLeftMouseUp) }
+            guard let token else { return }
+            let point = mouseLocation, clicked = point.monitorApproximation
+            if startedOnDesktop, isDesktopClick(point, monitor: clicked.rect, visible: clicked.visibleRect, menuBarHeight: 24), clicked.visibleWorkspace != globalFocus.workspace {
+                _ = try await runLightSession(.globalObserverLeftMouseUp, token) { clicked.visibleWorkspace.focusWorkspace() }
+            } else {
+                RefreshOwner.shared.request(.everything, .globalObserverLeftMouseUp)
+            }
         }
     }
 
@@ -412,6 +505,16 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
             guard TrayMenuModel.shared.isEnabled else { hasIgnored?(raw); return } // Paused meanwhile: then there is no `activeMode`
             FocusOwner.shared.usedShortcut()
             try await runCommandSession(.hotkeyBinding, .forceRun, picksWorkspace: command.picksWorkspace, picksFocus: command.picksFocus, closes: command.closes) { await run(command, raw) }
+        }
+    }
+
+    /// WorkspaceMenu has written another number into the configuration and sends `reload-config`. Not that command itself: it reads a file, and it
+    /// sets up shortcuts and the start at login of this Mac.
+    func changesGaps(_ points: Int) {
+        begins("reload-config") {
+            try await runCommandSession(.configAutoReload, .forceRun) {
+                config.gaps = Gaps(inner: .init(vertical: points, horizontal: points), outer: .init(left: points, bottom: points, top: points, right: points))
+            }
         }
     }
 
@@ -523,7 +626,7 @@ private final class FrontOnMac: AbstractApp, @unchecked Sendable {
     private unowned let engine: EngineOnMac
 
     init(_ engine: EngineOnMac) { self.engine = engine }
-    @MainActor func getFocusedWindow(_ cm: CancellationMode) async throws -> Window? { try await engine.frontApp?.getFocusedWindow(cm) }
+    @MainActor func getFocusedWindow(_ cm: CancellationMode) async throws -> Window? { try await engine.meets(engine.mac.toldFront)?.getFocusedWindow(cm) }
 }
 
 private final class RunningOnMac: NSRunningApplication, @unchecked Sendable {
@@ -589,7 +692,7 @@ final class EngineApp: AbstractApp, @unchecked Sendable {
     // MARK: Questions
 
     /// What `AXUIElementSetMessagingTimeout` is set to.
-    private static let limit = Duration.seconds(1)
+    fileprivate static let limit = Duration.seconds(1)
 
     /// Something about one window, in this many calls.
     private func ask(_ id: UInt32, calls: Int = 1) -> AxResult<(place: FakeWindow.Place, frame: CGRect)> {
@@ -647,9 +750,10 @@ final class EngineApp: AbstractApp, @unchecked Sendable {
                 inTree: inTree,
                 answers: { id in
                     try job.checkCancellation()
+                    writer.letPass()
                     return switch ask(id) { case .succ: .succ(id); case .fail: .fail; case .timeout: .timeout }
                 },
-                add: { id, _ in try job.checkCancellation(); return listen(to: id) },
+                add: { id, _ in try job.checkCancellation(); writer.letPass(); return listen(to: id) },
             )
             known = Set(reading.there.keys).union(reading.missing.keys.filter(inTree.contains))
             return (Set(reading.there.keys), reading.unread)
@@ -675,7 +779,7 @@ final class EngineApp: AbstractApp, @unchecked Sendable {
 
     /// `MacApp.getAxUiElementWindowType`
     @MainActor fileprivate func kind(of id: UInt32, _ cm: CancellationMode) async throws -> ResOrTimeout<AxUiElementWindowType>? {
-        let kind = engine.sabotage.kind(id)
+        let kind: AxUiElementWindowType = fake.mac.windows[id]?.isDialog == true ? .dialog : engine.sabotage.kind(id)
         return try await fake.thread.ask(cm) { [self] _ in
             guard known.contains(id) else { return nil }
             return switch ask(id, calls: 5) {
@@ -748,7 +852,7 @@ final class EngineApp: AbstractApp, @unchecked Sendable {
 
     /// `refreshObs`, `movedObs` and `resizedObs`. Accessibility calls them on the app's thread. Some notices are the app's, for the others
     /// the engine listens to the window.
-    private func heard(_ notice: String, about id: UInt32) {
+    fileprivate func heard(_ notice: String, about id: UInt32) {
         fake.thread.hears { [self, pid] in
             let isAboutApp = [kAXWindowCreatedNotification, kAXFocusedWindowChangedNotification, kAXMainWindowChangedNotification].contains(notice)
             if isAboutApp, !MacApp.notices.contains(notice) { return }
@@ -778,8 +882,9 @@ final class EngineWindow: Window, @unchecked Sendable {
 
     @MainActor override func getAxRect(_ cm: CancellationMode) async throws -> Rect? {
         if !isLeftMouseButtonDown, let frame = SwitchDriver.shared.frame(of: self) { return frame }
-        return try await engineApp.frame(of: number, cm)
+        return try await askAxRect(cm)
     }
+    @MainActor override func askAxRect(_ cm: CancellationMode) async throws -> Rect? { try await engineApp.frame(of: number, cm) }
 
     @MainActor override func getAxSize(_ cm: CancellationMode) async throws -> CGSize? { try await getAxRect(cm)?.size }
     override func getTitle(_ cm: CancellationMode) async throws -> String { "" }

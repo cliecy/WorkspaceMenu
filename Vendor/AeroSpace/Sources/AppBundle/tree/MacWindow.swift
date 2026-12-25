@@ -117,8 +117,10 @@ final class MacWindow: Window {
     /// mouse moves it, only the app knows.
     @MainActor override func getAxRect(_ cm: CancellationMode) async throws -> Rect? {
         if !isLeftMouseButtonDown, let frame = SwitchDriver.shared.frame(of: self) { return frame }
-        return try await macApp.getAxRect(windowId, cm)
+        return try await askAxRect(cm)
     }
+
+    @MainActor override func askAxRect(_ cm: CancellationMode) async throws -> Rect? { try await macApp.getAxRect(windowId, cm) }
 
     @MainActor override func getAxSize(_ cm: CancellationMode) async throws -> CGSize? { try await getAxRect(cm)?.size }
 }

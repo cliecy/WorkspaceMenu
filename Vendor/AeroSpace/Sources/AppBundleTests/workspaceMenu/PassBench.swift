@@ -645,6 +645,10 @@ final class BenchWindow: Window, CustomStringConvertible, @unchecked Sendable {
 
     @MainActor override func getAxRect(_ cm: CancellationMode) async throws -> Rect? {
         if !isLeftMouseButtonDown, let frame = SwitchDriver.shared.frame(of: self) { return frame } // As `MacWindow`
+        return try await askAxRect(cm)
+    }
+
+    @MainActor override func askAxRect(_ cm: CancellationMode) async throws -> Rect? {
         bench.log.add(.read(label))
         return try await benchApp.ask(cm, orElse: nil) { [self] in
             if benchApp.takesFailure() { bench.log.add(.failed(label)); return nil }

@@ -24,7 +24,6 @@ final class RowGlides {
     }
 
     private struct Glide {
-        let number: Int
         let workspace: String
         var from: StripLag
         let since: ContinuousClock.Instant
@@ -32,11 +31,11 @@ final class RowGlides {
 
     private var drawn: [CGDirectDisplayID: Drawn] = [:]
     private var glides: [CGDirectDisplayID: Glide] = [:]
-    private var lastNumber = 0
+    private var ticks: [CGDirectDisplayID: RowTicks] = [:]
+    /// The refresh that the step under way is for.
+    private var tickedAt: ContinuousClock.Instant?
 
     static let duration: Duration = .milliseconds(220)
-    /// Apps get this long to answer a step.
-    private static let answer: Duration = .milliseconds(100)
 
     var displays: Set<CGDirectDisplayID> { Set(glides.keys) }
 
@@ -51,7 +50,11 @@ final class RowGlides {
     func lag(of workspace: String) -> StripLag { drawn.values.first { $0.workspace == workspace }?.lag ?? StripLag() }
 
     /// Everything stands at its place with the next layout, and that one does not count as scrolling.
-    func end() { (drawn, glides, movedAt) = ([:], [:], [:]) }
+    func end() {
+        (drawn, glides, movedAt) = ([:], [:], [:])
+        for (_, it) in ticks { it.stop() }
+        ticks = [:]
+    }
 
     /// The fingers take the row: how far right of its place it is seen.
     func take(_ display: CGDirectDisplayID) -> Double? {
@@ -70,7 +73,7 @@ final class RowGlides {
 
     /// Once in every layout, after the strips have changed and before the frames are worked out.
     func prepare() {
-        let driver = SwitchDriver.shared, now = EngineTime.current.now(), all = globalUnsortedMonitorInfos.map(\.rect)
+        let driver = SwitchDriver.shared, now = tickedAt ?? EngineTime.current.now(), all = globalUnsortedMonitorInfos.map(\.rect)
         var next: [CGDirectDisplayID: Drawn] = [:]
         for monitor in globalUnsortedMonitorInfos {
             let id = monitor.displayID, workspace = monitor.visibleWorkspace
@@ -98,23 +101,24 @@ final class RowGlides {
         }
         drawn = next
         glides = glides.filter { next[$0.key] != nil }
+        for (id, it) in ticks where !globalUnsortedMonitorInfos.contains(where: { $0.displayID == id }) {
+            it.stop()
+            ticks[id] = nil
+        }
     }
 
     private func begin(_ workspace: String, _ from: StripLag, _ now: ContinuousClock.Instant, _ display: CGDirectDisplayID) -> Glide {
-        lastNumber += 1
-        let number = lastNumber, frame: Duration = .seconds(1) / max(picturesPerSecond(display), 30)
-        Task.startUnstructured { @MainActor [self] in
-            var steppedAt = now
-            while glides[display]?.number == number {
-                await EngineTime.current.sleep(EngineTime.current.now() + frame)
-                guard glides[display]?.number == number else { return }
-                // Nothing waits in a line: the next step goes to where the row is to be by then
-                let time = EngineTime.current.now()
-                if FocusTurn.isAnyInBody || SwitchDriver.shared.isPlacing(on: display) && time < steppedAt + Self.answer { continue }
-                steppedAt = time
+        if ticks[display] == nil {
+            ticks[display] = RowTicks(display) { [unowned self] time in
+                if glides[display] == nil { return false }
+                if FocusTurn.isAnyInBody { return true } // The next step goes to where the row is to be by then
+                tickedAt = time
                 SwitchDriver.shared.wish(isCommand: false)
+                tickedAt = nil
+                return true
             }
         }
-        return Glide(number: number, workspace: workspace, from: from, since: now)
+        ticks[display]!.run()
+        return Glide(workspace: workspace, from: from, since: now)
     }
 }

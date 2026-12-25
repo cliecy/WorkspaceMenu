@@ -5,8 +5,8 @@ import Strip
 // WorkspaceMenu extension: a scrolling row follows the fingers on the trackpad.
 //
 // Each step puts the view of the strip where the fingers have it, and an ordinary wish asks the windows to go there. So the
-// shared edges, the corners and late apps are treated as always. At most one step for each picture of the display, and none
-// while an app still has to answer the last one: then the next step goes to where the fingers are by that time.
+// shared edges, the corners and late apps are treated as always. One step for each refresh of the display. No app waits for another
+// one: whoever still has to answer the last step goes to the newest place after that, and nothing waits in a line.
 
 public enum StripPanPhase: Sendable { case began, changed, ended, cancelled }
 
@@ -23,16 +23,16 @@ public enum StripPanAnswer: Sendable {
 @MainActor private struct RowPan {
     enum Stage {
         case held
-        /// Let go. The row is on its way to the strip's `panGoal`, and was this far from it at the beginning.
-        case gliding(distance: Double, since: ContinuousClock.Instant)
-        /// Let go, and pictures take it to its goal once the focus has changed.
+        /// Let go. The row is on its way to the strip's `panGoal`.
+        case gliding(PanGlide, since: ContinuousClock.Instant)
+        /// Let go, and pictures take it to its goal. Its windows are asked to go there, and only the focus is still to come.
         case waiting
     }
 
     let number: Int
     let workspace: String
     let display: CGDirectDisplayID
-    let frame: Duration
+    let ticks: RowTicks
     /// Had the focus when it began, or was about to get it.
     var focused: UInt64
     /// Had it when this one began. The end of the pan before may still be about to move the focus.
@@ -48,8 +48,31 @@ public enum StripPanAnswer: Sendable {
     /// In screens, positive towards the end of the row.
     var share = 0.0
     var heardAt: ContinuousClock.Instant
-    var steppedAt: ContinuousClock.Instant
-    var isStepDue = false
+}
+
+/// The last way of a row that was let go. It goes on as fast as the hand was: a row that a slow hand has left standing sets off
+/// gently, and one that was thrown doesn't hold back.
+struct PanGlide {
+    static let time = 0.22
+    /// To the goal, at the beginning.
+    let distance: Double
+    /// In seconds.
+    let time: Double
+    /// How much of the way it would go in `time` at the speed of the hand. With more than 3 it would go past the goal.
+    private let push: Double
+
+    /// `speed`: of the view, in the units of `distance` per second and in its direction.
+    init(distance: Double, speed: Double) {
+        self.distance = distance
+        let push = distance == 0 || !speed.isFinite ? 0 : max(0, -speed * Self.time / distance)
+        (time, self.push) = push > 3 ? (Self.time * 3 / push, 3) : (Self.time, push)
+    }
+
+    /// How far it is from the goal after so many seconds.
+    func left(after seconds: Double) -> Double {
+        let part = min(max(seconds / time, 0), 1)
+        return distance * (1 - part) * (1 - part) * (1 + (2 - push) * part)
+    }
 }
 
 @MainActor private var pan: RowPan?
@@ -59,11 +82,8 @@ public enum StripPanAnswer: Sendable {
 @MainActor private var focusing: Set<Int> = []
 
 private enum PanLimit {
-    /// Apps get this long to answer a step.
-    static let answer: Duration = .milliseconds(100)
     /// Its windows get this long to be below the pictures.
     static let cover: Duration = .milliseconds(250)
-    static let glide: Duration = .milliseconds(220)
     /// After a window with the focus is gone, macOS says this long which one has it now.
     static let heir: Duration = .milliseconds(300)
     /// The end of a gesture can get lost.
@@ -82,9 +102,11 @@ private enum PanLimit {
 /// The display whose row is in the hand or on its way after that. Its windows are written one step after the other.
 @MainActor func pannedDisplay() -> CGDirectDisplayID? { pan?.display }
 
-/// The same once no pictures hide its windows. Until then the steps are ordinary scrolls, and the pictures bend to them.
+/// The same while no pictures hide its windows. Until then, and when the last way goes to pictures, it is an ordinary scroll.
 @MainActor func bareDisplay() -> CGDirectDisplayID? {
-    if let pan, case .none = pan.pictures { pan.display } else { nil }
+    guard let pan, case .none = pan.pictures else { return nil }
+    if case .waiting = pan.stage { return nil }
+    return pan.display
 }
 
 /// Whether the view of this strip still belongs to the fingers. Not once somebody has changed the focus or the workspace.
@@ -106,7 +128,10 @@ private enum PanLimit {
     return isOurs
 }
 
-@MainActor private func drop() { pan = nil }
+@MainActor private func drop() {
+    pan?.ticks.stop()
+    pan = nil
+}
 
 /// A native tab takes over the place of another one of its window.
 @MainActor func renameInPan(_ old: UInt64, _ new: UInt64) {
@@ -147,7 +172,7 @@ public func workspaceMenuStripPan(_ phase: StripPanPhase, translation: CGFloat, 
         case .began, .changed: scheduleStep()
         case .ended where abs(translation) >= 3 || abs(velocity) >= PanLimit.swipe:
             let isSwipe = abs(velocity) >= PanLimit.swipe && translation * velocity > 0
-            end(at: -(translation + velocity * PanLimit.throwing) / unit, towards: isSwipe ? (velocity < 0 ? 1 : -1) : 0)
+            end(at: -(translation + velocity * PanLimit.throwing) / unit, towards: isSwipe ? (velocity < 0 ? 1 : -1) : 0, speed: -velocity / unit)
         case .ended, .cancelled: goHome()
     }
     return .taken
@@ -173,8 +198,9 @@ public func workspaceMenuStripPan(_ phase: StripPanPhase, translation: CGFloat, 
     strips[workspace.name]?.strip = strip
     lastPan += 1
     let now = EngineTime.current.now(), number = lastPan
-    pan = RowPan(number: number, workspace: workspace.name, display: display, frame: .seconds(1) / max(picturesPerSecond(display), 30),
-                 focused: focused, former: strip.focusedWindow, heardAt: now, steppedAt: now - .seconds(1))
+    let ticks = RowTicks(display) { pan?.number == number && step(at: $0) }
+    pan?.ticks.stop()
+    pan = RowPan(number: number, workspace: workspace.name, display: display, ticks: ticks, focused: focused, former: strip.focusedWindow, heardAt: now)
     if driver.hasRowPictures(display) { takeOver(number) }
     Task.startUnstructured { @MainActor in
         while let it = pan, it.number == number, case .held = it.stage {
@@ -206,12 +232,13 @@ public func workspaceMenuStripPan(_ phase: StripPanPhase, translation: CGFloat, 
 
 // MARK: Letting go
 
-@MainActor private func end(at share: Double, towards: Int) {
+/// `speed`: of the hand, in screens per second.
+@MainActor private func end(at share: Double, towards: Int, speed: Double = 0) {
     guard let now = pan, let window = strips[now.workspace]?.strip.releasePan(at: share, towards: towards) else { return goHome() }
     let number = now.number
     pan!.target = window
     focusing.insert(number)
-    glide()
+    glide(speed)
     Task.startUnstructured { @MainActor in
         if let token: RunSessionGuard = .isServerEnabled { try? await runLightSession(.menuBarButton, token) {
             // A newer pan that began meanwhile counts on it too. Anything else that got the focus keeps it
@@ -233,10 +260,18 @@ public func workspaceMenuStripPan(_ phase: StripPanPhase, translation: CGFloat, 
     if SwitchDriver.shared.slidesPictures, focusing.isEmpty { letGo() } else { glide() }
 }
 
-@MainActor private func glide() {
+@MainActor private func glide(_ speed: Double = 0) {
     guard let now = pan, let strip = strips[now.workspace]?.strip, let goal = strip.panGoal else { return letGo() }
-    if SwitchDriver.shared.slidesPictures { return pan!.stage = .waiting }
-    pan!.stage = .gliding(distance: strip.offset - goal, since: EngineTime.current.now())
+    if SwitchDriver.shared.slidesPictures {
+        // At once, and not only with the layout after the focus: until then the row would stand still under a hand that has just thrown it
+        var strip = strip
+        strip.movePan(to: goal)
+        strips[now.workspace]?.strip = strip
+        pan!.stage = .waiting
+        if !FocusTurn.isAnyInBody { SwitchDriver.shared.wish(isCommand: false) } // It ends with a layout
+        return
+    }
+    pan!.stage = .gliding(PanGlide(distance: strip.offset - goal, speed: speed), since: EngineTime.current.now())
     scheduleStep()
 }
 
@@ -253,67 +288,56 @@ public func workspaceMenuStripPan(_ phase: StripPanPhase, translation: CGFloat, 
 
 // MARK: Steps
 
-@MainActor private func scheduleStep() {
-    guard let now = pan else { return }
-    step(at: max(now.steppedAt + now.frame, EngineTime.current.now()))
-}
+@MainActor private func scheduleStep() { pan?.ticks.run() }
 
-/// One picture later.
-@MainActor private func waitForNext() {
-    guard let now = pan else { return }
-    step(at: EngineTime.current.now() + now.frame)
-}
-
-@MainActor private func step(at due: ContinuousClock.Instant) {
-    guard let now = pan, !now.isStepDue else { return }
-    pan!.isStepDue = true
-    let number = now.number
-    Task.startUnstructured { @MainActor in
-        await EngineTime.current.sleep(due)
-        guard pan?.number == number else { return }
-        pan!.isStepDue = false
-        step()
-    }
-}
-
-@MainActor private func step() {
-    guard let now = pan else { return }
-    let time = EngineTime.current.now()
-    // Nothing waits in a line: the next step goes to where the row is to be by then
-    if FocusTurn.isAnyInBody || SwitchDriver.shared.isPlacing(on: now.display) && time < now.steppedAt + PanLimit.answer { return waitForNext() }
+/// Whether there was something to do, or will be.
+@MainActor private func step(at time: ContinuousClock.Instant) -> Bool {
+    guard let now = pan else { return false }
+    if FocusTurn.isAnyInBody { return true }
     switch now.pictures {
         case .none: break
-        case .asked: return waitForNext()
+        case .asked: return true
         case .up(let until):
-            if case .held = now.stage, SwitchDriver.shared.isRowCovered(now.display), time < until { return waitForNext() }
+            if case .held = now.stage, SwitchDriver.shared.isRowCovered(now.display), time < until { return true }
             pan!.pictures = .none
     }
     guard let workspace = Workspace.all.first(where: { $0.name == now.workspace }), workspace.scrolls, var strip = strips[now.workspace]?.strip, strip.isPanned,
           let unit = unit(of: workspace)
-    else { return letGo() }
+    else {
+        letGo()
+        return false
+    }
     var isOver = false
     let wanted: Double?
     switch now.stage {
         case .held: wanted = strip.offset(pannedBy: now.share)
-        case .waiting: return
-        case .gliding(let distance, let since):
-            let left = 1 - min(max((time - since) / PanLimit.glide, 0), 1)
-            wanted = strip.panGoal.map { $0 + distance * left * left * left }
-            isOver = left <= 0
+        case .waiting: return false
+        case .gliding(let glide, let since):
+            let seconds = (time - since) / .seconds(1)
+            wanted = strip.panGoal.map { $0 + glide.left(after: seconds) }
+            isOver = seconds >= glide.time
     }
-    guard let wanted else { return letGo() }
+    guard let wanted else {
+        letGo()
+        return false
+    }
     let offset = isOver ? wanted : (wanted * unit).rounded() / unit // Whole points, or the gaps would tremble
     let before = strip.offset
     strip.movePan(to: offset)
     strips[now.workspace]?.strip = strip
-    if abs(strip.offset - before) * unit >= 0.5 {
-        pan!.steppedAt = time
-        SwitchDriver.shared.wish(isCommand: false)
+    let hasMoved = abs(strip.offset - before) * unit >= 0.5
+    if hasMoved { SwitchDriver.shared.wish(isCommand: false) }
+    guard let after = pan, after.number == now.number else { return false }
+    if isOver, focusing.isEmpty {
+        letGo()
+        return false
     }
-    guard let after = pan, after.number == now.number else { return }
-    if isOver, focusing.isEmpty { return letGo() }
-    if case .gliding = after.stage { waitForNext() }
+    if case .gliding = after.stage { return true }
+    return hasMoved
 }
 
 /// For tests.
-@MainActor func resetPanForTests() { (pan, focusing) = (nil, []) }
+@MainActor func resetPanForTests() {
+    drop()
+    focusing = []
+}

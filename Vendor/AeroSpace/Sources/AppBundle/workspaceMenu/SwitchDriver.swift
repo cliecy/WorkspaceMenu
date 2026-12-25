@@ -96,7 +96,7 @@ final class SwitchDriver {
                 // A tile takes the size of its slot where nobody sees it, and comes back in one step
                 let size = missingSize(id)
                 if let size { sizedFor[id] = size }
-                write(id, WantedFrame(topLeft: corner, size: size), number, isParking: true)
+                write(id, WantedFrame(topLeft: corner, size: size), number, isParking: true, canWait: .size)
             case .focus: sendFocus()
             case .dropFocus: break // `FocusOwner` has taken it back when it was asked for something else
             case .look: lookSoon()
@@ -110,7 +110,8 @@ final class SwitchDriver {
                         if !Task.isCancelled { self.tell(.timer) }
                     }
                 }
-            // `motion` answers these three, if there is one
+            // `motion` answers these, if there is one
+            case .hold(let display, let number): if motion == nil { later { $0.tell(.cover(display, number: number, isUp: false)) } }
             case .cover(let display, let number): if motion == nil { later { $0.tell(.cover(display, number: number, isUp: false)) } }
             case .land(let display), .cancelCover(let display): if motion == nil { later { $0.tell(.lifted(display)) } }
         }
@@ -137,7 +138,7 @@ final class SwitchDriver {
     /// started. Nobody waits for that, so it comes after everything else, and only once for each size: the app may refuse.
     private func sizeHiddenTiles() {
         if state.isPaused || state.isLocked || state.hasQuit { return }
-        for (id, window) in state.windows.sorted(by: { $0.key < $1.key }) where window.goal == .hidden && window.ask == nil && window.seen != nil && window.opensUntil == nil {
+        for (id, window) in state.windows.sorted(by: { $0.key < $1.key }) where window.ask == nil && window.opensUntil == nil && SwitchOwner.isAway(id, state) {
             guard let corner = corners[id] else { continue }
             let size = missingSize(id).flatMap { sizedFor[id] == $0 ? nil : $0 }
             // Its app keeps a part of it in view, and in this corner that is less
@@ -145,7 +146,7 @@ final class SwitchDriver {
             if size == nil, !isBetter { continue }
             if let size { sizedFor[id] = size }
             parkedAt[id] = corner
-            write(id, WantedFrame(topLeft: corner, size: size), 0, isParking: false)
+            write(id, WantedFrame(topLeft: corner, size: size), 0, isParking: false, canWait: .all)
         }
     }
 
@@ -217,6 +218,7 @@ final class SwitchDriver {
         let held = currentlyManipulatedWithMouseWindowId
         if isCarried || lastHeld != nil && held != lastHeld { look() } // The user has let go of it, somewhere
         (lastHeld, isCarried) = (held, false)
+        if isCommand { SwitchLog.shared?.reached(.tree) }
 
         let known = knowledge(), plan = FramePlan.make(known, held: held, paused: false)
         plan.store()
@@ -260,6 +262,7 @@ final class SwitchDriver {
 
         let request = FocusOwner.shared.requests.newest.flatMap { $0.state == .waiting ? $0 : nil }
         tell(.wish(translated(plan, known, hasFocus: isCommand || request != nil, isCommand: isCommand)))
+        releasedDisplay = nil
         if let request, !request.waitsForFrame { sendFocus() }
     }
 
@@ -351,6 +354,7 @@ final class SwitchDriver {
             focus: hasFocus ? currentFocus.live.windowOrNil.map { .window($0.number) } ?? .desktop : nil, slides: motion?.slides ?? false,
             panned: RowGlides.shared.displays.union(bareDisplay().map { [$0] } ?? []),
             isCommand: isCommand,
+            released: releasedDisplay,
         )
     }
 
@@ -383,13 +387,33 @@ final class SwitchDriver {
         return !stage.isOutOfSight && stage.cover?.isScroll ?? true
     }
 
-    /// An app has not taken the last place of its window yet.
-    func isPlacing(on display: UInt32) -> Bool {
-        state.windows.values.contains { window in
-            guard window.display == display, let ask = window.ask, case .at = ask.goal else { return false }
-            return !ask.hasMoved
-        }
+    // MARK: Held by the fingers
+
+    /// Fingers begin to move what this display shows: the pictures come up, and no window there is asked for anything until they let go.
+    /// Call it once more every few seconds while they are there, or the hold ends. False: there will be no pictures, so the windows have
+    /// to be moved themselves. If it is true and `isHeld` is false later, somebody else has ended it, or there were none after all.
+    func hold(_ display: UInt32, isScroll: Bool) -> Bool {
+        guard state.stages.contains(where: { $0.display.id == display && $0.isHeld }) || slidesPictures && (isScroll ? mayPan(display) : mayHold(display)) else { return false }
+        tell(.hold(display, isScroll: isScroll))
+        return isHeld(display)
     }
+
+    func isHeld(_ display: UInt32) -> Bool { state.stages.contains { $0.display.id == display && $0.isHeld } }
+
+    /// Any workspace can be held, also while the pictures of the last swipe or switch are still on their way.
+    private func mayHold(_ display: UInt32) -> Bool {
+        !state.isPaused && !state.isLocked && !state.hasQuit && plan != nil && state.stages.contains { $0.display.id == display && !$0.isOutOfSight }
+    }
+
+    /// They have let go, and the next wish says where it goes, also if that is where it was. Follow it with that wish in the same turn.
+    func releases(_ display: UInt32) { if isHeld(display) { releasedDisplay = display } }
+
+    /// The gesture is lost: back to where it was.
+    func letGo(_ display: UInt32? = nil) { tell(.release(display)) }
+
+    func spaceChanged() { tell(.spaceChanged) }
+
+    private var releasedDisplay: UInt32?
 
     private var hasDragged = false
     private var isDragging: Bool { hasDragged && isLeftMouseButtonDown }
@@ -406,7 +430,10 @@ final class SwitchDriver {
     /// What the windows made of their places when the left button went down.
     private var restedAtPress: [UInt32: SwitchOwner.Rest]?
 
-    func pressed() { restedAtPress = state.windows.compactMapValues(\.rested) }
+    func pressed() {
+        restedAtPress = state.windows.compactMapValues(\.rested)
+        if state.stages.contains(where: \.isHeld) { letGo() } // A click is for what is there, and not for a picture of it
+    }
 
     /// A window that somebody holds can't take its place, and where it came to rest meanwhile was the hand's doing and not its app's.
     /// That happens right after a switch, when nobody can tell its move from the one we asked for.
@@ -618,7 +645,7 @@ final class SwitchDriver {
     /// macOS tells of a move up to this long after the app has answered.
     private static let echo: Duration = .milliseconds(300)
 
-    private func write(_ id: UInt32, _ wanted: WantedFrame, _ number: Int, isParking: Bool) {
+    private func write(_ id: UInt32, _ wanted: WantedFrame, _ number: Int, isParking: Bool, canWait: AppWriter.Waiting = .nothing) {
         // When quitting it is tried all the same: a window in its corner has no other chance
         guard WindowPermission.shared.mayAsk || state.hasQuit, let window = windows[id], !window.inNativeSpace, let writer = outside.writer(window) else {
             return later { $0.tell(.answered(number, .failed)) }
@@ -626,7 +653,7 @@ final class SwitchDriver {
         outside.note(window, wanted)
         if let topLeft = wanted.topLeft { note(id, at: CGRect(origin: topLeft.asCGPoint, size: wanted.size ?? places[id]?.first?.size ?? .zero)) }
         // The home of a tile is its place in the layout. A window of a hidden app is in neither tree, and may be a free one
-        let key = writer.ask(id, wanted, isFocused: currentFocus.live.windowOrNil === window, wantsFrameBefore: isParking && !(window.parent is TilingContainer))
+        let key = writer.ask(id, wanted, isFocused: currentFocus.live.windowOrNil === window, wantsFrameBefore: isParking && !(window.parent is TilingContainer), canWait: canWait)
         let pid = window.app.pid, same = requests[pid]?[key]
         requests[pid, default: [:]][key] = Request(window: id, number: number, isPlaced: same?.isPlaced ?? false)
         guard let same else { return }
@@ -938,6 +965,11 @@ final class SwitchDriver {
     /// See `FocusOwner.cameToFront`.
     func overlays(of pid: Int32) -> Set<UInt32> { sight.overlays(of: pid) }
     func isGone(_ id: UInt32) -> Bool { sight.isGone(id) }
+    /// The normal windows on the screen, front to back. Without bars, bubbles and the like. Nil if the list can't be read.
+    func order() -> [SeenWindow]? {
+        let windows = sight.onScreen()
+        return windows.isEmpty ? nil : windows.filter { $0.layer == 0 && min($0.frame.width, $0.frame.height) >= 100 }
+    }
     /// The window server has it, but shows it nowhere: hidden, minimized or on another desktop.
     func isOffScreen(_ id: UInt32) -> Bool { sight.glance(at: id)?.isOnScreen == false }
     func isOnScreen(_ id: UInt32) -> Bool { sight.glance(at: id)?.isOnScreen == true }

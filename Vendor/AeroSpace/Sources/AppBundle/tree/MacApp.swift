@@ -175,8 +175,10 @@ final class MacApp: AbstractApp {
         if serverArgs.isReadOnly { return }
         guard let nativeWindowId = nativeWindowId(of: windowId) else { return }
         writer.withdraw(nativeWindowId)
+        // WorkspaceMenu: an app that hangs gets to this when it is back. By then nobody means that press any more
+        let until = ContinuousClock.now + CloseCommand.pressLimit
         _ = withWindowAsync(windowId, .cancellable) { [windows] window, job in
-            guard let closeButton = window.getIndividual(Ax.closeButtonAttr).valueOrNil else { return }
+            guard ContinuousClock.now < until, let closeButton = window.getIndividual(Ax.closeButtonAttr).valueOrNil else { return }
             if AXUIElementPerformAction(closeButton.cast, kAXPressAction as CFString) == .success {
                 windows.threadGuarded.removeValue(forKey: nativeWindowId)
             }
@@ -355,7 +357,7 @@ final class MacApp: AbstractApp {
         let inTree = MacWindow.allWindows.filter { $0.macApp === self }.map(\.windowId).toSet()
         let nativeInTree = inTree.compactMap(nativeWindowId).toSet()
         let read = try await thread
-            .runInLoop(.cancellable) { [nsApp, windows, axApp, renewal, bgTabsScheduledForPrune] (job) -> ([UInt32: WindowLifeStatus], [UInt32: AxNativeTabGroupFingerprint], unread: Set<UInt32>)? in
+            .runInLoop(.cancellable) { [nsApp, windows, axApp, renewal, bgTabsScheduledForPrune, writer] (job) -> ([UInt32: WindowLifeStatus], [UInt32: AxNativeTabGroupFingerprint], unread: Set<UInt32>)? in
                 let axWindows: [WindowIdAndAxUiElement]
                 switch axApp.threadGuarded.getIndividual(Ax.windowsAttr) {
                     case .succ(let it): axWindows = it
@@ -367,8 +369,8 @@ final class MacApp: AbstractApp {
                     known: windows.threadGuarded.filter { !bgTabsScheduledForPrune.contains($0.key) },
                     listed: axWindows.map { ($0.windowId, $0.ax) },
                     inTree: nativeInTree,
-                    answers: { try job.checkCancellation(); return $0.ax.containingNativeWindowId() },
-                    add: { try job.checkCancellation(); return try AxWindow.new(windowId: $0, $1, nsApp, job) },
+                    answers: { try job.checkCancellation(); writer.letPass(); return $0.ax.containingNativeWindowId() },
+                    add: { try job.checkCancellation(); writer.letPass(); return try AxWindow.new(windowId: $0, $1, nsApp, job) },
                 )
                 // As long as the tree has a missing window, it can be asked once more
                 windows.threadGuarded = reading.there.merging(reading.missing.filter { nativeInTree.contains($0.key) }) { there, _ in there }

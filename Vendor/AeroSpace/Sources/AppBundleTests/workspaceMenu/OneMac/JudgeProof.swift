@@ -1,6 +1,7 @@
 @testable import AppBundle
 import AppKit
 import Common
+import DefiMacOS
 import Testing
 
 /// A judge that has never found anything proves nothing. On a perfect Mac it has nothing to say, and for each of its questions
@@ -44,6 +45,26 @@ import Testing
         let good = MacSequence(world: .perfect(), steps: steps).run(isTraced: true), bad = MacSequence(world: .perfect(), steps: steps).run(sabotage, isTraced: true)
         #expect(good.findings.isEmpty, "\(good.findings)\n\(good.log)")
         #expect(bad.findings.contains { $0.question == .keysWrong }, "\(bad.findings)\n\(bad.log)")
+    }
+
+    enum BrokenPicture: CaseIterable { case none, isNotAllowed, liesOnTheOtherDisplay, staysAfterTheSwitch, staysBesideTheWindow, isOld, isMissing }
+
+    @Test(arguments: BrokenPicture.allCases) func findsABrokenPicture(_ fault: BrokenPicture) {
+        var world = MacWorld.pictured
+        if fault == .isNotAllowed { world.habits.allowsPictures = false }
+        let sabotage: Sabotage = switch fault {
+            case .none: Sabotage()
+            case .isNotAllowed: Sabotage(mayTakePictures: { _ in true })
+            case .liesOnTheOtherDisplay: Sabotage(pictures: { new, _ in new.map { RowPicture(window: $0.window, frame: $0.frame, area: $0.area.union(FakeMac.Display.right.area)) } })
+            case .staysAfterTheSwitch: Sabotage(pictures: { new, before in new.isEmpty ? before : new })
+            case .staysBesideTheWindow: Sabotage(pictures: { new, before in before.filter { old in !new.contains { $0.window == old.window } } + new })
+            case .isOld: Sabotage(takesPicture: { $0 == 1 })
+            case .isMissing: Sabotage(pictures: { _, _ in [] })
+        }
+        let next: MacStep = fault == .staysBesideTheWindow ? .key("focus right") : .key("workspace 2")
+        let outcome = MacSequence(world: world, steps: [.key("resize width +496"), .wait(4000), next, .wait(3000)]).run(sabotage, isTraced: true)
+        #expect(outcome.findings.isEmpty == (fault == .none), "\(outcome.findings)\n\(outcome.log)")
+        #expect(fault == .none || outcome.findings.contains { $0.question == (fault == .isMissing ? .empty : .picture) }, "\(outcome.findings)\n\(outcome.log)")
     }
 
     /// A window as wide as its display, and another display beside it. As soon as the fingers have the row it goes to its corner.
@@ -180,6 +201,10 @@ private struct Fault {
                     return go(id == 3 && count % 4 == 3 ? Point(x: point.x + 90, y: point.y) : point)
                 } }
             }
+            // It stands beside the place that the row has for its window
+            case .picture: Fault(world: .pictured, steps: [.key("resize width +496"), .wait(3000)]) {
+                Sabotage(pictures: { new, _ in new.map { RowPicture(window: $0.window, frame: $0.frame.offsetBy(dx: -300, dy: 0), area: $0.area) } })
+            }
             // Its two tiles have changed places
             case .order: Fault { ran { engine, _ in if let a = engine.window(2), let b = engine.window(6) { swapWindows(mruDominant: a, b) } } }
             // Behind the back of the person one of their tiles gets wider while its workspace is hidden
@@ -279,6 +304,13 @@ extension MacWorld {
         var world = MacWorld.perfect(displays: displays, windows: (0 ..< 4).map { Window(app: $0, workspace: 1) })
         world.habits.glides = glides
         world.layouts = [1: .scrolling]
+        return world
+    }
+
+    /// Beside a column as wide as 1456 points there is no room for a window, so the picture of the next one stands there.
+    fileprivate static var pictured: MacWorld {
+        var world = MacWorld.scrolling(displays: [.wide, .right])
+        (world.habits.allowsPictures, world.habits.hasSeparateSpaces, world.habits.glides) = (true, true, true)
         return world
     }
 
