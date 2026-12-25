@@ -1908,6 +1908,32 @@ import Testing
         }
     }
 
+    /// J's seeds 30093 and 30140. A shell ends or a page opens a tab by itself, while its window goes to its corner or comes back from there.
+    /// The new tab belongs to the tile of the old one. The app puts its windows elsewhere than asked, and in its own size.
+    @Test(arguments: [true, false], [1, 40, 100]) func e57TheTabChangesWhileItsWindowGoes(_ isLeaving: Bool, _ cost: Int) {
+        for pause in [0, 1, 5, 20, 60, 120, 300, 700] {
+            for isShifted in [false, true] {
+                var app = takes(cost.ms)
+                if isShifted { (app.shift, app.refusesSizes) = (CGPoint(x: 0, y: 6), true) }
+                // The third one waits in the corner, where all windows of an app that refuses sizes look the same
+                let run = MacRun(world([app, usual], [w(0, 1), w(1, 4), w(0, 3)]), isTraced: true)
+                run.does("wait \(1500 + cost * 40)")
+                if !isLeaving { run.does("workspace 4; wait \(1500 + cost * 40)") }
+                run.does(isLeaving ? "workspace 4; wait \(pause)" : "wait 1")
+                if !isLeaving { run.mac.main.post("key") { run.engine.pressed("workspace 1") }; run.does("wait \(pause)") }
+                let new = run.mac.changeTab(run.window(1), isNew: true).id
+                run.does("wait \(3000 + cost * 60)")
+                let end = isLeaving ? "4" : "1"
+                #expect(run.home(of: new) == "1" && run.focused == end && run.shown == [end] && run.mac.keyWindow?.id == (isLeaving ? 2 : new),
+                        "pause \(pause), shifted \(isShifted): on \(run.home(of: new) ?? "none"), shown \(run.shown), keys \(run.mac.keyWindow?.id ?? 0)")
+                _ = run.end()
+                if let folder = ProcessInfo.processInfo.environment["WM_CASE_LOGS"] {
+                    try? run.mac.trace.text.write(toFile: "\(folder)/goes-\(isLeaving)-\(cost)-\(pause)-\(isShifted).txt", atomically: true, encoding: .utf8)
+                }
+            }
+        }
+    }
+
     /// 56, seed 22. A key right after a tab change, and the app needs long to say which tab it has now. What the person means is the window,
     /// whichever of its tabs the engine knows by then.
     @Test(arguments: [1, 40, 70, 100], [true, false]) func e56AKeyAfterATabChangeWorksOnTheWindow(_ cost: Int, _ isNew: Bool) {

@@ -446,7 +446,11 @@ final class NativeTabs {
         let others = shownBefore.sorted { $0.rawId < $1.rawId }.filter { id in
             windows[id].map { $0.app.pid == window.app.pid && $0.inNativeSpace == window.inNativeSpace } == true
         }
-        if let same = others.first(where: { sameFrame(frames[$0], frames[window.windowId]) }) { return same }
+        // In the corner all windows of an app can stand alike. One that was on the screen itself has no owner there
+        let isOwnWindow = !isUnseen(window.windowId)
+        if let same = others.first(where: { id in
+            sameFrame(frames[id], frames[window.windowId]) && !(isOwnWindow && windows[id].map(SwitchDriver.shared.mayBeParked) == true)
+        }) { return same }
         // Its app was so slow to name it that the next tab has gone to its tile already. That one came where this one still is
         return isUnseen(window.windowId) ? others.first { sameFrame(firstFrames[$0], frames[window.windowId]) } : nil
     }
