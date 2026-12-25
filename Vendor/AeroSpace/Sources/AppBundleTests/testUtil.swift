@@ -67,6 +67,7 @@ func setUpWorkspacesForTests() {
     FocusOwner.shared.reset()
     FocusOwner.shared.insist = { _ in } // Tests bring nothing to the front
     FocusOwner.shared.appInFront = { nil }
+    FocusOwner.shared.windows = { $0(nil) }
     FocusOwner.shared.app = { _ in TestApp.shared }
     resetHoverForTests()
     check(Workspace.get(byName: "setUpWorkspacesForTests").focusWorkspace())

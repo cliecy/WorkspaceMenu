@@ -91,6 +91,85 @@ struct FocusBenchTest {
         try await bench.finish()
     }
 
+    /// The switch to 2 is done in the model, but its app hasn't come yet. The old one is still in front and answers slowly, and
+    /// by then the user has done the next thing. The command is meant for the window of 2 (judge 1, seeds 238 and 290).
+    @Test(arguments: ["a click", "Cmd-Tab", "another key"]) func anOvertakenCommandDoesNotTakeTheWindowThatIsStillInFront(_ next: String) async throws {
+        let bench = try await bench(["4", "2", "1"])
+        bench.window("beside", on: "2")
+        for name in ["2", "1"] { try await bench.show(name) }
+        let one = bench.mac.front!, two = Workspace.get(byName: "2").mostRecentWindowRecursive as! BenchWindow
+        let beside = bench.windows.first { $0 !== two && $0.nodeWorkspace?.name == "2" }!
+        #expect(one.label == "w1")
+        two.benchApp.comesToFrontAfter = 400
+        bench.command("workspace 2")
+        await bench.pass(100)
+        one.benchApp.answers = .held
+        bench.command("move-node-to-workspace 3")
+        await bench.pass(50)
+        switch next {
+            case "a click": bench.click(beside)
+            case "Cmd-Tab": bench.chooseApp(of: bench.windows[0])
+            default: bench.command("workspace 4")
+        }
+        await bench.pass(50)
+        one.benchApp.answers = .after(0)
+        try await bench.settle()
+        #expect(two.nodeWorkspace?.name == "3" && one.nodeWorkspace?.name == "1" && beside.nodeWorkspace?.name == "2", "\(bench.log.text)")
+        let end = next == "a click" ? beside : bench.windows[0]
+        #expect(globalFocus.windowOrNil === end && bench.mac.front === end)
+        try await bench.finish()
+    }
+
+    /// It goes back from where the command before it goes, so it has to wait for that one (judge 9, seed 332).
+    @Test(arguments: ["workspace-back-and-forth", "workspace prev", "workspace --auto-back-and-forth 3"])
+    func aCommandThatNeedsTheOneBeforeItDoesNotOvertake(_ back: String) async throws {
+        let bench = try await bench(["4", "3", "2"])
+        bench.window("beside", on: "2") // Otherwise 2 is gone once its window has left
+        try await bench.show("2")
+        let front = bench.mac.front!
+        front.benchApp.answers = .after(60)
+        bench.command("move-node-to-workspace --focus-follows-window 3")
+        await bench.pass(5)
+        bench.command(back)
+        try await bench.settle()
+        #expect(bench.log.inOrder(.ended("move-node-to-workspace --focus-follows-window 3"), .runs(back)), "\(bench.log.text)")
+        #expect(front.nodeWorkspace?.name == "3" && globalFocus.workspace.name == "2")
+        try await bench.finish()
+    }
+
+    /// An app that says nothing doesn't hold them up for longer than before.
+    @Test func goingBackDoesNotWaitForASilentApp() async throws {
+        let bench = try await bench(["2", "1"])
+        bench.app("w1").answers = .held
+        let time = bench.clock.now
+        bench.command("workspace-back-and-forth")
+        try await bench.until("it has switched") { globalFocus.workspace.name == "2" }
+        #expect(bench.clock.now - time <= 20)
+        bench.app("w1").answers = .after(0)
+        try await bench.settle()
+        expectEnd("2", bench, "back")
+        try await bench.finish()
+    }
+
+    /// Both are overtaken. The second one still goes on from where the first one has gone (judge 10, seed 61).
+    @Test func theSecondOfTwoOvertakenCommandsGoesOnFromTheFirst() async throws {
+        let bench = try await bench(["2", "4", "1"], .sideBySide)
+        #expect(bench.displays[1].setVisibleWorkspace(Workspace.get(byName: "2")))
+        try await bench.show("1")
+        let one = bench.mac.front!, two = bench.windows[0]
+        one.benchApp.answers = .held
+        for command in ["focus-monitor --wrap-around next", "move-node-to-workspace --focus-follows-window 3", "workspace 4"] {
+            bench.command(command)
+            await bench.pass(5)
+        }
+        await bench.pass(50)
+        one.benchApp.answers = .after(0)
+        try await bench.settle()
+        #expect(two.nodeWorkspace?.name == "3" && one.nodeWorkspace?.name == "1", "\(bench.log.text)")
+        #expect(globalFocus.workspace.name == "4")
+        try await bench.finish()
+    }
+
     @Test func aCommandForTheWorkspaceInFrontAlsoDecides() async throws {
         let bench = try await bench(["2", "1"], .sideBySide)
         #expect(bench.displays[1].setVisibleWorkspace(Workspace.get(byName: "2")))

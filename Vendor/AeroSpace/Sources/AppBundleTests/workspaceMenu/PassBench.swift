@@ -909,6 +909,8 @@ private final class BenchFront: AbstractApp {
 /// Where windows are, as the window server lists them: not where they were asked to go, and possibly a little late.
 @MainActor
 final class BenchWindowServer {
+    /// When the list of windows was read.
+    var reads: [Int] = []
     struct Row: Equatable { let id: UInt64; let pid: Int32; let layer: Int; let frame: CGRect }
 
     private unowned let bench: PassBench
@@ -953,8 +955,14 @@ final class BenchWindowServer {
             !window.isBackgroundTab && !window.isElsewhere && !window.benchApp.isHidden && window.nativeState != .nativeMinimized && !window.isClosed && bench.clock.now >= window.showsAt
         }
         return WindowListSource(
-            onScreen: { [bench] in rows(bench.mac.order.filter(isOnScreen)) },
-            only: { [bench] ids in rows(bench.windows.filter { ids.contains($0.number) && (!$0.isClosed || $0.isOrderedOut) }) },
+            onScreen: { [bench, unowned self] in
+                reads.append(bench.clock.now)
+                return rows(bench.mac.order.filter(isOnScreen))
+            },
+            only: { [bench, unowned self] ids in
+                reads.append(bench.clock.now)
+                return rows(bench.windows.filter { ids.contains($0.number) && (!$0.isClosed || $0.isOrderedOut) })
+            },
             displays: { [bench, unowned self] in displays ?? bench.displays.map(\.rect.cgRect) },
             now: { EngineTime.current.now() },
         )
@@ -1123,6 +1131,7 @@ final class PassBench {
         EngineTime.current = clock.engineTime
         FocusOwner.shared.activate = { [weak self] pid in self?.mac.activate(pid: pid) }
         FocusOwner.shared.insist = { [weak self] pid in self?.mac.insist(pid: pid) }
+        FocusOwner.shared.windows = { [weak self] tell in tell(self.map { Set($0.windows.filter { !$0.isClosed }.map(\.number)) }) }
         FocusOwner.shared.appInFront = { [weak self] in self?.mac.frontPid }
         FocusOwner.shared.app = { [weak self] pid in self?.apps.first { $0.pid == pid } }
         FocusOwner.shared.withdraw = { [weak self] in self?.mac.withdrawFocus() }
@@ -1202,7 +1211,7 @@ final class PassBench {
     // MARK: What the engine does
 
     @discardableResult
-    func session(_ what: String, _ event: RefreshSessionEvent = .hotkeyBinding, picksWorkspace: Bool = false, picksFocus: Bool = false,
+    func session(_ what: String, _ event: RefreshSessionEvent = .hotkeyBinding, picksWorkspace: WorkspacePick? = nil, picksFocus: Bool = false,
                  _ body: @escaping @MainActor () async throws -> Void) -> BenchSession {
         start(what) { try await runLightSession(event, .forceRun, picksWorkspace: picksWorkspace, picksFocus: picksFocus, body: body) }
     }
