@@ -484,6 +484,7 @@ struct RefreshOwnerTest {
     @Test(arguments: [
         (0, false, false, false), (15, true, false, false), (130, true, false, true),
         (0, false, true, false), (0, true, true, true), (15, false, true, true), (15, true, true, false),
+        (60, false, true, false), (130, false, true, true), (130, true, true, true), // It answers when the overlay has closed
     ]) func anOverlayInTheMiddleOfABurstLeavesNothingBehind(answersAfter: Int, openedBefore: Bool, hasMain: Bool, pressesLater: Bool) async throws {
         func burst(overlayAt moment: Int?) async throws -> [String] {
             let bench = try await makeBench([("a", "1"), ("b", "2"), ("c", "2"), ("d", "3")] + (hasMain ? [("claude", "5")] : []))
