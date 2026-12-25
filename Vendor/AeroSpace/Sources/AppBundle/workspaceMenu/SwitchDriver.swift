@@ -102,9 +102,9 @@ final class SwitchDriver {
                         if !Task.isCancelled { self.tell(.timer) }
                     }
                 }
-            case .cover, .land, .cancelCover where motion != nil: break
-            case .cover(let display, let number): later { $0.tell(.cover(display, number: number, isUp: false)) }
-            case .land(let display), .cancelCover(let display): later { $0.tell(.lifted(display)) }
+            // `motion` answers these three, if there is one
+            case .cover(let display, let number): if motion == nil { later { $0.tell(.cover(display, number: number, isUp: false)) } }
+            case .land(let display), .cancelCover(let display): if motion == nil { later { $0.tell(.lifted(display)) } }
         }
     }
 
@@ -453,7 +453,8 @@ final class SwitchDriver {
                     case .taken(let frame): tell(.answered(request.number, frame.map { .took($0) } ?? .done))
                     case .failed, .withdrawn: tell(.answered(request.number, .failed))
                     case .gone: tell(.answered(request.number, .gone))
-                    case .replaced: break // The newer one has an end of its own
+                    // The newer one has an end of its own. But if this was the old tab, the ask belongs to the new one now
+                    case .replaced: if state.windows.values.contains(where: { $0.ask?.number == request.number }) { tell(.answered(request.number, .failed)) }
                 }
         }
     }
