@@ -492,7 +492,7 @@ private struct Step {
 
     private mutating func take(_ answer: Owner.Answer, _ number: Int) {
         // Also if the ask is over, because the window went away meanwhile: nothing else says where it was
-        if let id = state.windows.first(where: { $0.value.firstPark == number })?.key {
+        if answer != .moved, let id = state.windows.first(where: { $0.value.firstPark == number })?.key {
             if case .parked(let from?) = answer, state.windows[id]!.home == nil, !isHidden(from) { state.windows[id]!.home = home(from) }
             state.windows[id]!.firstPark = nil
         }
