@@ -84,6 +84,10 @@ private struct Fault {
             case .inView: Fault(also: [.oldOverNew, .oldStays]) { app { $0.moves = { app, id, point, go in id == 5 && !app.isInView(point) ? .answer(()) : go(point) } } }
             // Window 6 comes to a place beside its own, whatever it is asked for
             case .place: Fault(also: [.bare, .writes, .oldOverNew]) { app { $0.moves = { app, id, point, go in go(id == 6 && app.isInView(point) ? Point(x: point.x + 40, y: point.y) : point) } } }
+            // Four columns, and the left one of the two in view comes to a place where it covers the other
+            case .strip: Fault(also: [.place, .writes, .oldOverNew, .slides], world: .scrolling, steps: [.key("focus right"), .wait(1500), .key("focus right"), .wait(3000)]) {
+                app { $0.moves = { app, id, point, go in go(id == 2 && app.isInView(point) ? Point(x: point.x + 300, y: point.y) : point) } }
+            }
             // Its two tiles have changed places
             case .order: Fault { ran { engine, _ in if let a = engine.window(2), let b = engine.window(6) { swapWindows(mruDominant: a, b) } } }
             // "Yes, it is on again"
@@ -157,6 +161,13 @@ struct FaultyApp: WriterApp, @unchecked Sendable {
 }
 
 extension MacWorld {
+    /// Four windows on workspace 1, two of them in view.
+    fileprivate static var scrolling: MacWorld {
+        var world = MacWorld.perfect(displays: [.wide], windows: (0 ..< 4).map { Window(app: $0, workspace: 1) })
+        world.layouts = [1: .scrolling]
+        return world
+    }
+
     fileprivate static func perfect(flag: Bool = false, covers: FakeMac.Covers = .none) -> MacWorld {
         var world = MacWorld.perfect(displays: [.wide])
         for index in world.apps.indices { world.apps[index].flag = flag }

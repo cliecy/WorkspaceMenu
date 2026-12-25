@@ -312,7 +312,7 @@ final class FakeApp: @unchecked Sendable {
     }
 
     func place(_ asked: CGPoint, _ size: CGSize) -> CGPoint {
-        guard mac.isOutOfSight(CGRect(origin: asked, size: size)) else { return CGPoint(x: asked.x + traits.shift.x, y: asked.y + traits.shift.y) }
+        guard mac.isOutOfSight(CGRect(origin: asked, size: size)) else { return mac.keptInSight(CGPoint(x: asked.x + traits.shift.x, y: asked.y + traits.shift.y), size) }
         var place = CGPoint(x: asked.x, y: asked.y - traits.lift)
         if let sliver = traits.sliver, let area = mac.displays.first(where: { $0.area.insetBy(dx: -2, dy: -2).intersects(CGRect(origin: asked, size: size)) })?.area {
             place.x = asked.x > area.midX ? area.maxX - sliver.width : area.minX + sliver.width - size.width

@@ -146,7 +146,7 @@ struct MacWorld {
     var apps: [App]
     var windows: [Window]
     /// By workspace. The others keep the windows as they come.
-    var layouts: [Int: LayoutRecipe] = [:]
+    var layouts: [Int: WorkspaceMenuTilingLayout] = [:]
     /// What the smallest job on the main thread takes.
     var least: Micro = 50
     /// Between two things that the person does.
@@ -183,7 +183,7 @@ final class MacRun {
         breath = world.breath
         engine = EngineOnMac(mac, sabotage)
         for (index, app) in world.apps.enumerated() { engine.takes(mac.makeApp("app\(index)", app.traits, flag: app.flag)) }
-        workspaceMenuSetTilingLayouts(default: .free, workspaces: Dictionary(uniqueKeysWithValues: world.layouts.map { ("\($0)", .shaped($1)) }))
+        workspaceMenuSetTilingLayouts(default: .free, workspaces: Dictionary(uniqueKeysWithValues: world.layouts.map { ("\($0)", $1) }))
         for number in 1 ... 4 { _ = Workspace.get(byName: "\(number)") }
         if world.displays.count > 1 {
             let second = unsafe testMonitorInfos[1]

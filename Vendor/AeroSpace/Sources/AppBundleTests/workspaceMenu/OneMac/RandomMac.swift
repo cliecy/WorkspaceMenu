@@ -23,12 +23,36 @@ extension MacSequence {
             let grab = MacStep.grab(more.number(0 ... 11), x: more.pick([-300, 60, 400]), y: more.pick([-60, 0, 120]))
             steps.insert(contentsOf: [grab, .key("workspace \(more.number(1 ... 4))"), .wait(more.pick([5, 60, 250, 1500])), .letGo, .wait(600)], at: more.number(0 ... steps.count))
         }
+        for piece in Self.scrolling(world, seed) { steps.insert(contentsOf: piece, at: more.number(0 ... steps.count)) }
         // Then a look at every workspace, a pause, or the end. Some faults only show there
         switch random.number(0 ... 9) {
             case ..<3: steps += [.wait(1500)] + (1 ... 4).flatMap { [.key("workspace \($0)"), .wait(1500)] }
             case ..<4: steps += [.pause, .wait(1500)]
             case ..<6: steps.append(.quit)
             default: break
+        }
+    }
+}
+
+extension MacSequence {
+    /// What people do in a scrolling workspace, if this Mac has one.
+    private static func scrolling(_ world: MacWorld, _ seed: UInt64) -> [[MacStep]] {
+        guard let number = world.layouts.first(where: { $0.value == .scrolling })?.key else { return [] }
+        var random = BenchRandom(seed: ~(seed &* 15_485_863))
+        return (0 ..< 5).map { _ in
+            let there: [MacStep] = [.key("workspace \(number)"), .wait(random.pick([20, 60, 600, 1500]))], side = random.pick(["left", "right"])
+            switch random.number(0 ... 9) {
+                // Through the columns, slowly or not
+                case ..<4: return there + (0 ..< random.number(2 ... 5)).flatMap { _ in [.key("focus \(side)"), .wait(random.pick([5, 40, 120, 600]))] }
+                case ..<7:
+                    let command = random.pick(["move left", "move right", "join-with left", "join-with right", "resize width +150", "resize width -150", "fullscreen", "balance-sizes",
+                                               "flatten-workspace-tree", "layout floating tiling", "close"])
+                    return there + [.key("focus \(side)"), .wait(random.pick([5, 600])), .key(command), .wait(random.pick([40, 600]))]
+                // Away in the middle of a scroll, and back
+                case ..<9: return there + [.key("focus \(side)"), .wait(random.pick([5, 20, 60])), .key("workspace \(number % 4 + 1)"), .wait(random.pick([20, 60, 600])), .key("workspace \(number)"), .wait(600)]
+                // An app whose column may be out of view
+                default: return there + [.pick(app: random.number(0 ... 4), isDock: false), .wait(600)]
+            }
         }
     }
 }
@@ -112,8 +136,14 @@ extension MacWorld {
         // Two windows on each workspace. Apps 0 to 2 have windows on several
         var windows = (0 ..< 8).map { Window(app: $0 % 5, workspace: $0 % 4 + 1) }
         for _ in 0 ..< random.number(0 ... 3) { windows[random.number(0 ... 7)].isFree = true }
-        return MacWorld(seed: seed, displays: displays, habits: habits, apps: apps, windows: windows,
-                        layouts: Dictionary(uniqueKeysWithValues: layouts.enumerated().compactMap { index, recipe in recipe.map { (index + 1, $0) } }))
+        var kept: [Int: WorkspaceMenuTilingLayout] = Dictionary(uniqueKeysWithValues: layouts.enumerated().compactMap { index, recipe in recipe.map { (index + 1, .shaped($0)) } })
+        // Every third Mac has a workspace that scrolls, with most of the windows
+        if seed % 3 == 0 {
+            let number = more.number(1 ... 4)
+            kept[number] = .scrolling
+            for index in windows.indices where more.number(0 ... 1) == 0 { windows[index].workspace = number }
+        }
+        return MacWorld(seed: seed, displays: displays, habits: habits, apps: apps, windows: windows, layouts: kept)
     }
 }
 

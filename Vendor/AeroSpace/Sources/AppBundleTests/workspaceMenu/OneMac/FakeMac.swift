@@ -195,6 +195,14 @@ final class FakeMac: @unchecked Sendable {
     }
 
     /// The display that has most of it, or is next to it.
+    /// macOS leaves at least 40 points of a window in view that hangs over a side edge.
+    func keptInSight(_ place: CGPoint, _ size: CGSize) -> CGPoint {
+        let frame = CGRect(origin: place, size: size)
+        func shown(_ display: Display) -> CGRect { display.frame.intersection(frame) }
+        guard let display = displays.max(by: { shown($0).width < shown($1).width }), !shown(display).isNull, shown(display).width < min(40, size.width) else { return place }
+        return CGPoint(x: frame.midX > display.frame.midX ? display.frame.maxX - 40 : display.frame.minX + 40 - size.width, y: place.y)
+    }
+
     func display(of window: FakeWindow) -> UInt32 {
         let center = CGPoint(x: window.own.midX, y: window.own.midY)
         func distance(_ display: Display) -> CGFloat {

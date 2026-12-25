@@ -655,6 +655,70 @@ import Testing
         }
     }
 
+    // MARK: Scrolling workspaces
+
+    /// Two columns are in view. What the judge asks of the columns at every rest: see `judgeStrips`.
+    private var row: MacWorld {
+        var world = world([usual, usual, usual, usual, usual], [w(0, 1), w(1, 1), w(2, 1), w(3, 1), w(4, 1), w(0, 2), w(1, 3)])
+        world.layouts = [1: .scrolling]
+        return world
+    }
+
+    @Test(arguments: [1500, 40]) func s1ThroughAllColumnsAndBack(_ pause: Int) {
+        on(row) { run in
+            for _ in 1 ... 4 { run.does("focus right; wait \(pause)") }
+            run.does("wait 1500")
+            run.expect(1, 5)
+            for _ in 1 ... 4 { run.does("focus left; wait \(pause)") }
+            run.does("wait 1500")
+            run.expect(1, 1)
+        }
+    }
+
+    @Test func s2ColumnsChange() {
+        on(row) { run in
+            for step in ["focus right", "resize width +200", "focus right", "resize width -200", "move left", "move right", "join-with left", "focus up", "focus down", "join-with right",
+                         "fullscreen", "fullscreen", "balance-sizes", "layout floating tiling", "layout floating tiling", "flatten-workspace-tree"]
+            { run.does("\(step); wait 1500") }
+        }
+    }
+
+    @Test func s3OneInTheMiddleClosesAndOneOpens() {
+        on(row) { run in
+            run.does("focus right; wait 1500; focus right; wait 1500; close; wait 1500; open 0; wait 1500; focus left; wait 1500; focus right; wait 1500")
+        }
+    }
+
+    @Test(arguments: [5, 40, 1500]) func s4AwayInTheMiddleOfAScroll(_ pause: Int) {
+        on(row) { run in
+            run.does("focus right; wait 1500; focus right; wait \(pause); workspace 2; wait \(pause); workspace 1; wait 1500")
+            run.expect(1, 3)
+            run.does("move-node-to-workspace 2; wait \(pause); workspace 2; wait 1500; move-node-to-workspace --focus-follows-window 1; wait 1500")
+            run.expect(1, 3)
+        }
+    }
+
+    /// Window 5 waits out of view.
+    @Test func s5TheAppOfAColumnOutOfViewComes() {
+        on(row) { run in
+            run.does("tab 4; wait 1500")
+            run.expect(1, 5)
+            run.does("tab 1; wait 1500")
+            run.expect(1, 2)
+        }
+    }
+
+    /// Nothing stands on the other display, and all columns are in view when the engine lets go.
+    @Test(arguments: ["pause", "quit"]) func s6WithAnotherDisplayBeside(_ end: String) {
+        var world = row
+        world.displays = two
+        on(world) { run in
+            for step in ["focus right", "focus right", "focus right", "focus right", "focus left", "focus left", "resize width +200", "workspace 3", "workspace 1"] { run.does("\(step); wait 1500") }
+            run.does("\(end); wait 3000")
+            for id in 1 ... 5 { #expect(run.mac.displays[0].area.insetBy(dx: -1, dy: -1).contains(run.window(UInt32(id)).shown), "window \(id)") }
+        }
+    }
+
     // MARK: Worlds
 
     /// Quick to answer, and like most apps not at once on the screen or in front.

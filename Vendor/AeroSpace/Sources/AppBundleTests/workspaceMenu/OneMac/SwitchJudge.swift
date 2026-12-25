@@ -24,6 +24,7 @@ enum Question: String, CaseIterable, Comparable {
     case corner = "a window of a visible workspace is out of sight"
     case inView = "a window of a hidden workspace is in view"
     case place = "a window is not at its place"
+    case strip = "the columns of a scrolling workspace don't stand right"
     case order = "a tile has another place among the others than before"
     case flag = "an app has not got its flag back"
     case waiting = "something still waits"
@@ -106,6 +107,8 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     /// that app is shown on its display is a matter of milliseconds.
     private var isOtherDisplayOpen = false
     private var isPaused = false
+    /// Columns of a scrolling workspace that are out of view, as of the last rest.
+    private var parked: Set<UInt32> = []
     /// The tab that shows now in the place of this one.
     private var tabs: [UInt32: UInt32] = [:]
     /// Closed or in the Dock, and the program may not know it yet.
@@ -196,7 +199,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         piece?.commands += 1
         // Some layouts and a maximized window follow the focus
         let isFocus = raw.hasPrefix("workspace") || raw.hasPrefix("focus")
-        if !isFocus || Workspace.all.contains(where: { $0.allLeafWindowsRecursive.contains(where: \.isFullscreen) }) { piece?.arranges += 1 }
+        if !isFocus || Workspace.all.contains(where: { $0.isVisible && $0.scrolls || $0.allLeafWindowsRecursive.contains(where: \.isFullscreen) }) { piece?.arranges += 1 }
     }
 
     /// If the judge can't say which window has the focus, it is the one that the engine takes it to be.
@@ -314,6 +317,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         begins(isPlain: true)
         overtakesPick()
         piece?.picks += 1
+        if Workspace.all.contains(where: { $0.isVisible && $0.scrolls }) { piece?.arranges += 1 }
         lastPick = mac.clock.now
         acts.append(Act(what: .goes(window, from: window.flatMap { homes[$0] }), at: mac.clock.now))
         goOn()
@@ -532,6 +536,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     /// Everything is at rest, or at the end of a run should be.
     @MainActor private func rests() {
         endMoment()
+        parked = Self.columnsOutOfView()
         if let piece, piece.isPlain, !isPaused { judge(piece) }
         piece = nil
         hardUntilRest = false
@@ -720,7 +725,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         }
     }
 
-    private func isWanted(_ window: UInt32) -> Bool { homes[window].map { shown.values.contains($0) } ?? false }
+    private func isWanted(_ window: UInt32) -> Bool { homes[window].map { shown.values.contains($0) } ?? false && !parked.contains(window) }
 
     private func judgeBare(_ piece: Piece, isExcused: Bool) {
         for (display, state) in screen.displays.sorted(by: { $0.key < $1.key }) {
@@ -883,6 +888,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         }
         if isRearranged || keys == .open { adopt() }
         judgeWindows()
+        judgeStrips()
         judgeOrder()
         judgeFocus()
     }
@@ -919,7 +925,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
             if homes[window.id] == nil, workspace.name == current, keys == .desktop { keys = .open } // It came later, and now the workspace has a window
             homes[window.id] = workspace.name
             let isAway = isAway(window)
-            guard workspace.isVisible else {
+            guard workspace.isVisible, !parked.contains(window.id) else {
                 if !isAway { find(.inView, window: window.id, " of workspace \(workspace.name) at \(Self.text(window.shown))") }
                 continue
             }
@@ -931,6 +937,36 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
                 if let place = places[window.id], !window.shown.isAbout(place) { find(.place, "free window \(window.id) is at \(Self.text(window.shown)), not \(Self.text(place))") }
                 places[window.id] = window.shown
             }
+        }
+    }
+
+    /// Of the scrolling workspaces that are shown: those that the plan has a place for, but not in view.
+    @MainActor private static func columnsOutOfView() -> Set<UInt32> {
+        let plan = FramePlan.make([:], held: nil, paused: false)
+        return plan.displays.reduce(into: []) { out, display in
+            guard let strip = display.strip else { return }
+            out.formUnion(Set(strip.keys).subtracting(display.windows.map(\.window.number)))
+        }
+    }
+
+    /// What a person expects of the columns, whatever the plan says.
+    @MainActor private func judgeStrips() {
+        for workspace in Workspace.all where workspace.isVisible && workspace.scrolls {
+            guard let display = mac.displays.first(where: { $0.id == Self.display(of: workspace) }) else { continue }
+            let tiles = workspace.rootTilingContainer.allLeafWindowsRecursive.compactMap { mac.windows[$0.number] }.filter { $0.isOnScreen && $0.place == .desktop && !isAway($0) }
+            let area = display.area.insetBy(dx: -2, dy: -2)
+            for (index, tile) in tiles.enumerated() {
+                let part = display.frame.intersection(tile.shown)
+                if part.isNull || part.width < min(40, tile.shown.width) - 1 { find(.strip, window: tile.id, " shows \(part.isNull ? 0 : Int(part.width)) points at \(Self.text(tile.shown))") }
+                if let other = mac.displays.first(where: { $0.id != display.id && $0.frame.insetBy(dx: 2, dy: 2).intersects(tile.shown) }) { find(.strip, window: tile.id, " stands on display \(other.id) too") }
+                // One that refuses a size can't be helped
+                for next in tiles[(index + 1)...] where tile.shown.insetBy(dx: 9, dy: 18).intersects(next.shown.insetBy(dx: 9, dy: 18)) && !tile.app.traits.refusesSizes && !next.app.traits.refusesSizes {
+                    find(.strip, "windows \(tile.id) and \(next.id) overlap: \(Self.text(tile.shown)) and \(Self.text(next.shown))")
+                }
+            }
+            guard let focused = workspace.rootTilingContainer.mostRecentWindowRecursive.flatMap({ mac.windows[$0.number] }), focused.isOnScreen, focused.place == .desktop else { continue }
+            let isInView = !isAway(focused) && (focused.shown.width > area.width || focused.shown.minX >= area.minX - 8 && focused.shown.maxX <= area.maxX + 8)
+            if !isInView { find(.strip, window: focused.id, " has the focus on \(workspace.name) and is at \(Self.text(focused.shown)), not all in view") }
         }
     }
 
