@@ -452,8 +452,7 @@ final class SwitchDriver {
                 switch end {
                     case .taken where state.windows[request.window]?.ask?.goal == .hidden: tell(.answered(request.number, .parked(from: before)))
                     case .taken(let frame): tell(.answered(request.number, frame.map { .took($0) } ?? .done))
-                    case .failed, .withdrawn: tell(.answered(request.number, .failed))
-                    case .gone: tell(.answered(request.number, .gone))
+                    case .failed, .withdrawn, .gone: tell(.answered(request.number, .failed))
                     // The newer one has an end of its own. But if this was the old tab, the ask belongs to the new one now
                     case .replaced: if state.windows.values.contains(where: { $0.ask?.number == request.number }) { tell(.answered(request.number, .failed)) }
                 }
@@ -675,6 +674,18 @@ final class SwitchDriver {
         if it.goal == .hidden || it.isFromHome, let home = it.home { return Rect(home.frame) }
         if it.ask != nil, case .at(let frame) = it.goal { return Rect(frame) }
         return it.seen.map { Rect($0) }
+    }
+
+    /// Where it was seen last, and where it was asked to go. If it leaves the screen on its way, it can be at either.
+    func places(of id: UInt32) -> [CGRect] {
+        guard let it = state.windows[id] else { return [] }
+        let from = it.seen ?? it.ask?.from
+        let goal: CGRect? = switch it.goal {
+            case .at(let frame): frame
+            case .hidden: corners[id].map { CGRect(origin: $0.asCGPoint, size: slots[id] ?? from?.size ?? .zero) }
+            case nil: nil
+        }
+        return [from, goal].compactMap { $0 }
     }
 
     /// Its app has made it too small to work in, and nobody has asked for that.
