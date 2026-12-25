@@ -329,7 +329,7 @@ struct FocusRequests {
         }
         put(window, read, now)
         if isPickedByMacOS(window, now) || isAfterPopup && !isChosen(window, isDebt: true) {
-            guard isElsewhere else { return follow(window, read) }
+            guard isElsewhere else { return follow(window, read, isChosen: false) }
             end = nil
             choice = nil
             decidedAt = nextNumber() // What is left on the workspace has to be asked for
@@ -340,11 +340,11 @@ struct FocusRequests {
         hasCome(window)
         if isDebt, newest != nil { return echo(now, isDebt: true) }
         if isUnasked { return echo(now) }
-        guard let newest else { return follow(window, read) }
+        guard let newest else { return follow(window, read, isChosen: false) }
         // The app is there, its window isn't yet. One that opened here since is no answer: the user has gone on
         if newest.state != .confirmed, newest.target?.pid == window.pid, !isNew || isElsewhere { return missed(now) }
         if isElsewhere, newest.state == .waiting || newest.state == .sent { return echo(now) }
-        let actions = follow(window, read)
+        let actions = follow(window, read, isChosen: false)
         unexplained = (window.window, newest)
         return actions
     }
@@ -387,9 +387,11 @@ struct FocusRequests {
     /// Within a second of the last command. An app that was asked for before it can still be late.
     private func isRecent(_ time: ContinuousClock.Instant) -> Bool { askedAt.map { time <= $0 + Self.lateness } ?? false }
 
-    private mutating func follow(_ window: Target, _ read: Int) -> [Action] {
+    /// `isChosen`: by the user. A window that came by itself takes nothing from a command whose key was pressed before that and
+    /// that still waits: the key is the last thing that the user did.
+    private mutating func follow(_ window: Target, _ read: Int, isChosen: Bool = true) -> [Action] {
         // The user chose the app earlier than it said which window it has
-        if newest?.app != window.pid { decidedBy = max(decidedBy, read) }
+        if isChosen, newest?.app != window.pid { decidedBy = max(decidedBy, read) }
         decidedAt = nextNumber()
         choice = nil
         end = nil

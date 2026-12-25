@@ -82,6 +82,14 @@ struct FocusRequestsTest {
         #expect(follows(requests.reported(.window(Self.target(8, pid: 7), isElsewhere: true, isNew: true), read: requests.nextNumber(), now: at(3050))) == nil)
     }
 
+    /// The key was pressed before, and the command still waits for a slow app (seed 2172).
+    @Test(arguments: [true, false]) func aWindowThatComesByItselfDoesNotOverruleAKey(isChosen: Bool) {
+        arrive(one, 0)
+        let key = requests.nextNumber()
+        if isChosen { requests.pressed(isCommand: true) }
+        #expect(follows(report(nine, 3000)) == 9 && requests.isOverruled(key) == isChosen)
+    }
+
     /// Judge 11, seed 246: a burst, then Cmd-Tab. An app from the burst comes before the one that was chosen.
     @Test(arguments: [true, false]) func aLateAppDoesNotUseUpCommandTab(saysItsWindow: Bool) {
         arrive(one, 0)
