@@ -4,7 +4,7 @@
 
 本指南将带你从首次启动一步步建立顺手的日常工作流——无论你是第一次接触 macOS 窗口平铺、经常在多台显示器之间切换，还是准备迁移现有的 AeroSpace 配置。
 
-在 macOS 14 或更高版本上[安装 WorkspaceMenu](install.zh-CN.md)。使用 Homebrew 时运行 `brew install --cask cliecy/tap/workspacemenu`，它会自动校验。手动下载时请先核对 SHA-256。若来源可信且仅提示无法验证开发者，可按 [Apple 官方说明](https://support.apple.com/en-us/102445)在**系统设置 → 隐私与安全性**中选择**仍要打开**。校验失败或系统提示损坏、恶意软件时请停止。
+在 Apple 芯片、macOS 15.4 或更高版本的 Mac 上[安装 WorkspaceMenu](install.zh-CN.md)。系统更旧或是 Intel Mac，请用[版本 2](https://github.com/cliecy/WorkspaceMenu/releases?q=v2)，它是支持这些 Mac 的最后一个版本。使用 Homebrew 时运行 `brew install --cask cliecy/tap/workspacemenu`，它会自动校验。手动下载时请先核对 SHA-256。若来源可信且仅提示无法验证开发者，可按 [Apple 官方说明](https://support.apple.com/en-us/102445)在**系统设置 → 隐私与安全性**中选择**仍要打开**。校验失败或系统提示损坏、恶意软件时请停止。
 
 ---
 
@@ -241,7 +241,7 @@ macOS 台前调度是全局开关，会与窗口平铺互相冲突。默认开�
 
 在**设置 → 通用 → 关于**点击**检查更新**，或在主窗口状态栏的 **⋯** 菜单选择**检查更新…**。有新版本时，面板顶部那一行也会提示。**自动检查更新**默认开启，启动约 15 秒后按需静默查询 [GitHub 发布页](https://github.com/cliecy/WorkspaceMenu/releases)，每 24 小时最多自动检查一次。在“关于”关闭后仍可随时手动检查。请求包含应用版本，不发送遥测数据。
 
-发现稳定版更新时，侧栏的**通用**旁、状态栏的 **⋯** 菜单和面板顶部会显示版本号。**查看更新说明**打开 GitHub，**下载安装包**打开通用版 ZIP 链接，找不到安装包时打开发布页。WorkspaceMenu 会校验链接是否指向本项目的 GitHub 发布路径。下载、核对 SHA-256 校验值和安装均由你完成。
+发现稳定版更新时，侧栏的**通用**旁、状态栏的 **⋯** 菜单和面板顶部会显示版本号。**查看更新说明**打开 GitHub，**下载安装包**下载适合这台 Mac 的 ZIP，找不到时打开发布页。WorkspaceMenu 会校验链接是否指向本项目的 GitHub 发布路径。下载、核对 SHA-256 校验值和安装均由你完成。
 
 ### 诊断报告
 
