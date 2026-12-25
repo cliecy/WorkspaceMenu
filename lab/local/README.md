@@ -29,6 +29,7 @@ With two displays every row says which one it is about, each is judged by its ow
 ## What it does not do
 
 - It does not start when the screen is locked, somebody touched the Mac in the last 30 s (`GATE_IDLE`), WorkspaceMenu is paused, or fewer than 2 workspaces with a shortcut are empty.
+- `GATE_NOT="<display name>,…"` keeps it off those displays: no test window and no switch there, and their windows are not looked at. The scrolling part still presses the focus key at the last column, which may go on to such a display. `daily1`, `daily2` and `daily3` do `daily` on that display only.
 - It stops at a key, click or scroll that no program made, when the screen locks, and when WorkspaceMenu ends or needs more than 4 s for an answer. Moving the pointer alone does not stop it, because WorkspaceMenu moves the pointer itself.
 - Every wait lasts until no blur of the soft style is up. If one stays, or the test windows don't come up right at the first visit, it stops and says what it saw: the windows shown, the one on top, the app in front and the cover. `raw.json` is there after such a stop too.
 - It checks that WorkspaceMenu runs before every shortcut, and that it answers before every burst.

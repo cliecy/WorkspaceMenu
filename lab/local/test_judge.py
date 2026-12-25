@@ -593,13 +593,15 @@ class Mac:
         self.scrolls, self.columns, self.sizes, self.view, self.broken, self.can_scroll = None, [], {}, 0, 0, True
         self.settings = {"workspaces": {ws: {"freeTiling": True, "keepLayout": True, "layout": "rows"} for ws in ("5", "8", "10", "S")}}
         self.overlay, self.open, self.held, self.keys = overlay, False, False, []
-        self.shown = ["6"] if len(displays) == 1 else ["1", "6"]
+        self.shown = ["6"] if len(displays) == 1 else ["1", "6", "20"][:len(displays)]
+        if len(displays) > 2:
+            self.placed["20"] = 2
         self.windows = {100 + i: (ws, 900 + i, f"App{i}") for i, ws in enumerate(["1", "2", "3", "4", "9", "6"])}
 
     def display(self, ws):
         if ws.isdigit() and int(ws) > 10:  # No rule: a new one comes up on the main display
             return self.placed.setdefault(ws, 0)
-        return 1 if len(self.displays) == 2 and ws in ("6", "7", "8", "9", "10") else 0
+        return 1 if len(self.displays) >= 2 and ws in ("6", "7", "8", "9", "10") else 0
 
     # A small scrolling layout: columns of windows on a strip, the one with the focus always in view
     def strip_places(self):
@@ -690,8 +692,7 @@ class FakeGate(gate.Gate):
         self.read_displays()
         self.home_shown = dict(self.shown)
         used = {v[0] for v in self.mac.windows.values()}
-        self.own_ws = self.choose(self.more([ws for ws in ("5", "8", "10", "S") if ws not in used], used))
-        self.owner_ws = sorted(used)
+        self.pick([ws for ws in ("5", "8", "10", "S") if ws not in used], used)
         self.out.mkdir(parents=True)
         self.tool = FakeTool(self.mac)
         self.start_apps()
@@ -932,6 +933,22 @@ class Flow(unittest.TestCase):
         self.assertIsNone(stopped)
         self.assertEqual(rows["14 A sheet over a window stays with it over a switch away and back, no size changes"][1], "5 of 5")
         self.assertEqual(rows["14 The app in front quits by itself: the workspace stays, the neighbour gets the keys"][1], "5 of 5")
+
+    def test_a_display_to_keep_off(self):
+        """Nothing is opened or switched to on it, and the switches from display to display go on between the others."""
+        three = [*PAIR, {"name": "TV", "screen": [1800, 0, 800, 600], "area": [1800, 30, 800, 570], "hz": 60}]
+        mac = Mac(three)
+        mac.at = "1"
+        with unittest.mock.patch.dict(gate.os.environ, {"GATE_NOT": "Built-in"}):
+            g, stopped, said = self.run_gate(mac, ["switch"])
+        self.assertIsNone(stopped, said)
+        self.assertEqual({g.display_of[ws] for ws in g.own_ws}, {0, 2})
+        went = [g.display_of[w["to"]] for w in g.switches]
+        self.assertEqual(set(went), {0, 2})
+        self.assertGreaterEqual(sum(a != b for a, b in zip(went, went[1:])), 11)
+        self.assertEqual(mac.shown[1], "6")
+        with unittest.mock.patch.dict(gate.os.environ, {"GATE_NOT": "Biult-in"}):
+            self.assertIn("GATE_NOT names no display of this Mac: Biult-in", self.run_gate(Mac(PAIR), ["switch"])[1])
 
     def test_a_kill_is_only_for_a_hosted_mac(self):
         with unittest.mock.patch.dict(gate.os.environ, {"RUNNER_ENVIRONMENT": ""}), unittest.mock.patch.object(gate.os, "kill") as kill:

@@ -11,7 +11,7 @@ TOOL = BUILD / "GateTool"
 IDLE = float(os.environ.get("GATE_IDLE", 30))  # Seconds without a key, click or scroll before it starts
 CODES = {"1": 18, "2": 19, "3": 20, "4": 21, "5": 23, "6": 22, "7": 26, "8": 28, "9": 25, "10": 29, "S": 1}
 PARTS = ["switch", "burst", "keys", "move", "load", "energy", "life", "strip", "daily"]
-ONE_DISPLAY = ["behind", "daily1", "daily2"]  # `daily` on that display only
+ONE_DISPLAY = ["behind", "daily1", "daily2", "daily3"]  # `daily` on that display only
 KEYS = {**{k.lower(): v for k, v in CODES.items()}, "0": 29, "h": 4, "j": 38, "k": 40, "l": 37, "minus": 27, "equal": 24, "left": 123, "right": 124, "down": 125, "up": 126}
 # Colours are far apart and none is dark: black is where none of these apps is.
 APPS = {
@@ -175,6 +175,7 @@ class Gate:
         self.own_ws, self.owner_ws, self.where = [], [], {}
         self.shown, self.display_of, self.displays = {}, {}, []  # What each display shows now, and which one a workspace belongs to
         self.blank, self.wallpaper, self.binding, self.scrolled = {}, [], {}, None
+        self.left_alone = set()
         self.eyes = self.paused = self.down = False
         self.unhides = False  # The owner's setting: an app hidden with Cmd-H comes back at once
         self.number, self.keyless, self.ruled = {}, [], set()  # Number of a display for the window manager; test workspaces without a key; those with a rule
@@ -285,10 +286,9 @@ class Gate:
         before = self.listed()
         used = {ws for ws, _, _ in before.values()}
         free = [ws for ws in ("5", "8", "10", "S", "7", "6", "4", "3", "2", "1", "9") if ws in self.display_of and ws not in used and ws in self.keys and ws != self.home]
-        self.own_ws = self.choose(self.more(free, used))
+        self.pick(free, used)
         if len(self.own_ws) < 2:
             raise Stop(f"only {len(self.own_ws)} workspaces with a shortcut are empty; 2 are needed, better 4")
-        self.owner_ws = sorted(used, key=lambda w: (len(w), w))
         self.out.mkdir(parents=True)
         subprocess.Popen(["/usr/bin/caffeinate", "-di", "-w", str(os.getpid())])
         self.tool = Tool()
@@ -302,10 +302,19 @@ class Gate:
                 raise Stop("the recorder did not start")
         self.start_apps()
 
+    def pick(self, free, used):
+        """The workspaces for the test apps and those of the owner, none of them on a display to keep off."""
+        off = {n.strip() for n in os.environ.get("GATE_NOT", "").split(",")} - {""}  # GATE_NOT="name,name": displays the test keeps off
+        if off - {d["name"] for d in self.displays}:
+            raise Stop(f"GATE_NOT names no display of this Mac: {', '.join(sorted(off - {d['name'] for d in self.displays}))}. There are: {', '.join(d['name'] for d in self.displays)}")
+        self.left_alone = {i for i, d in enumerate(self.displays) if d["name"] in off}
+        self.own_ws = self.choose(self.more([ws for ws in free if self.display_of[ws] not in self.left_alone], used))
+        self.owner_ws = sorted((ws for ws in used if self.display_of.get(ws) not in self.left_alone), key=lambda ws: (len(ws), ws))
+
     def more(self, free, used):
         """A display whose workspaces with a key are all in use gets some without one, from 11 on."""
         for d in range(len(self.displays) if len(self.displays) > 1 else 0):
-            missing = 2 - sum(self.display_of[ws] == d for ws in free)
+            missing = 0 if d in self.left_alone else 2 - sum(self.display_of[ws] == d for ws in free)
             names = [str(n) for n in range(11, 30) if str(n) not in used and str(n) not in self.display_of and str(n) not in self.ruled]
             for ws in names[:max(missing, 0)]:
                 self.display_of[ws] = d
@@ -320,7 +329,7 @@ class Gate:
         """At most 4 empty workspaces, two on each display where there are two."""
         each = [[ws for ws in free if self.display_of[ws] == d] for d in range(len(self.displays))]
         for d, some in enumerate(each):
-            if len(some) < 2 and len(self.displays) > 1:
+            if len(some) < 2 and len(self.displays) > 1 and d not in self.left_alone:
                 self.notes.append(f"Display {d + 1} ({self.displays[d]['name']}) has {len(some)} empty workspace(s) for the test apps, so fewer of their switches happen there.")
         chosen = [ws for turn in range(2) for some in each for ws in some[turn:turn + 1]]
         return (chosen + [ws for ws in free if ws not in chosen])[:4]
@@ -366,6 +375,8 @@ class Gate:
         windows are not in the pictures, so an empty workspace is only the first choice."""
         t, self.blank = self.tool, {}
         for d in range(len(self.displays)):
+            if d in self.left_alone:
+                continue
             here = [ws for ws in self.display_of if self.display_of[ws] == d and ws not in self.own_ws and (ws in CODES or ws == self.home_shown.get(d))]
             ws = next((ws for ws in here if ws not in self.owner_ws), next(iter(here), None))
             if not ws:
@@ -633,20 +644,22 @@ class Gate:
                 made += mine == (group == "own")
                 # Over the owner's windows a command switches, so no key is needed there.
                 self.go([ws], "key" if mine else "cli", part, "own" if mine else "owner")
-        if len(self.displays) > 1:
+        turns = [d for d in range(len(self.displays)) if d not in self.left_alone]
+        after = lambda d: next((other for other in turns if other > d), turns[0])
+        if len(turns) > 1:
             for i in range(12):  # From display to display, between workspaces that are visible already
-                d = (self.display_of[self.switches[-1]["to"]] + 1) % len(self.displays)
+                d = after(self.display_of[self.switches[-1]["to"]])
                 ws = self.shown.get(d)
                 if ws not in self.places:
                     ws = next((ws for ws in self.places if self.display_of[ws] == d), None)
                     if not ws:
                         continue
                     self.visit(ws)
-                    self.visit(self.shown[(d + 1) % len(self.displays)])
+                    self.visit(self.shown[after(d)])
                 self.go([ws], "key" if ws in ours else "cli", part, "own" if ws in ours else "owner")
 
         if part == "switch":
-            for d in range(len(self.displays)):
+            for d in turns:
                 self.behind(d)
 
     def stack(self):
@@ -662,7 +675,7 @@ class Gate:
 
     def part_behind(self):
         """Only these switches, `TRIES` times each, to compare builds."""
-        for d in range(len(self.displays)):
+        for d in sorted(set(range(len(self.displays))) - self.left_alone):
             self.behind(d, TRIES)
 
     def behind(self, d, tries=5):
@@ -1145,6 +1158,9 @@ class Gate:
 
     def part_daily2(self):
         self.part_daily(1)
+
+    def part_daily3(self):
+        self.part_daily(2)
 
     def a_day(self, one, two, single, where, tries=5):
         """What a day brings besides switching, all with the test apps. Letters are real keys with Command, so they only
