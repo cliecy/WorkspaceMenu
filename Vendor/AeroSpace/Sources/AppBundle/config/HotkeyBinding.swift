@@ -53,10 +53,12 @@ extension HotKey {
     for binding in targetBindings.values where !hotkeys.keys.contains(binding.descriptionWithKeyCode) {
         hotkeys[binding.descriptionWithKeyCode] = makeBindingKey(binding, {
             SwitchLog.shared?.reached(.heard)
-            Task.startUnstructured {
-                if let activeMode {
-                    try await runBinding(binding.descriptionWithKeyCode, notation: binding.descriptionWithKeyNotation, mode: activeMode,
-                                         .checkServerIsEnabledOrDie())
+            FocusTurn.$keyAt.withValue(FocusOwner.shared.lastKeyAt) { // WorkspaceMenu
+                _ = Task.startUnstructured {
+                    if let activeMode {
+                        try await runBinding(binding.descriptionWithKeyCode, notation: binding.descriptionWithKeyNotation, mode: activeMode,
+                                             .checkServerIsEnabledOrDie())
+                    }
                 }
             }
         })

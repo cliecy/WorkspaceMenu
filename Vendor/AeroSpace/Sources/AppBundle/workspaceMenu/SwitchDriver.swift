@@ -913,10 +913,15 @@ final class SwitchDriver {
     /// See `FocusOwner.cameToFront`.
     func overlays(of pid: Int32) -> Set<UInt32> { sight.overlays(of: pid) }
     func isGone(_ id: UInt32) -> Bool { sight.isGone(id) }
-    /// The normal windows on the screen, front to back. Without bars, bubbles and the like. Nil if the list can't be read.
+    /// The windows of apps on the screen, front to back, also those that stay on top and file dialogs. Without bars, tooltips, and what programs
+    /// that are no apps draw. Nil if the list can't be read.
     func order() -> [SeenWindow]? {
         let windows = sight.onScreen()
-        return windows.isEmpty ? nil : windows.filter { $0.layer == 0 && min($0.frame.width, $0.frame.height) >= 100 }
+        if windows.isEmpty { return nil }
+        return windows.filter {
+            $0.layer >= 0 && !WindowGlance(layer: $0.layer, isOnScreen: true).isAboveAll && !FocusOwner.shared.isNoApp($0.pid)
+                && (min($0.frame.width, $0.frame.height) >= 100 || Window.get(byId: OpaqueWindowId(UInt64($0.id))) != nil)
+        }
     }
     /// The window server has it, but shows it nowhere: hidden, minimized or on another desktop.
     func isOffScreen(_ id: UInt32) -> Bool { sight.glance(at: id)?.isOnScreen == false }

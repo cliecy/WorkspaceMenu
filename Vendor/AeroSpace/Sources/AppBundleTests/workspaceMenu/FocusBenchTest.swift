@@ -307,7 +307,7 @@ struct FocusBenchTest {
         await bench.pass(5)
         one.benchApp.answers = .after(0)
         try await bench.settle()
-        #expect(one.isClosed && !two.isClosed, "\(bench.log.text)")
+        #expect(!one.isClosed && !two.isClosed, "\(bench.log.text)") // Its window is no longer in front
         expectEnd("2", bench, "clicked")
         try await bench.finish()
     }
