@@ -174,8 +174,10 @@ final class MacApp: AbstractApp {
         if serverArgs.isReadOnly { return }
         guard let nativeWindowId = nativeWindowId(of: windowId) else { return }
         writer.withdraw(nativeWindowId)
+        // WorkspaceMenu: an app that hangs gets to this when it is back. By then nobody means that press any more
+        let until = ContinuousClock.now + CloseCommand.pressLimit
         _ = withWindowAsync(windowId, .cancellable) { [windows] window, job in
-            guard let closeButton = window.getIndividual(Ax.closeButtonAttr).valueOrNil else { return }
+            guard ContinuousClock.now < until, let closeButton = window.getIndividual(Ax.closeButtonAttr).valueOrNil else { return }
             if AXUIElementPerformAction(closeButton.cast, kAXPressAction as CFString) == .success {
                 windows.threadGuarded.removeValue(forKey: nativeWindowId)
             }

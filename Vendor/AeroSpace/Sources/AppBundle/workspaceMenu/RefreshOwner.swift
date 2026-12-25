@@ -71,6 +71,9 @@ final class RefreshOwner {
         let since: ContinuousClock.Instant
         /// Another tab may show in its place. So it keeps the place and the keys until its app has said that it is gone.
         let keepsPlace: Bool
+        let app: pid_t
+        /// What was on the screen then.
+        let shown: Set<UInt32>
         /// If it doesn't: the window that has the focus instead. Nobody has chosen that one.
         var heir: OpaqueWindowId?
         /// Since when it has gone, and no other tab is where it was.
@@ -301,18 +304,30 @@ final class RefreshOwner {
 
     /// The `close` command must never reach a window that the user doesn't mean. Pressed again before the last window has gone, it would
     /// close the one beside it, and right after another tab has come to the front the one behind that. It closes nothing then.
-    /// `isNamed`: the command says which one.
-    func mayClose(_ window: Window, isNamed: Bool = false) -> Bool {
+    func mayClose(_ window: Window) -> Bool {
         let pressed = FocusTurn.current?.time ?? now // An app that is slow can hold up the command for longer than the limit
         for (id, closing) in closings where id == window.windowId || closing.heir == window.windowId {
-            if pressed < closing.overAt ?? closing.since + Self.closingLimit { return false }
+            // Its app can say later that it is gone. The person saw the next one in front by then
+            if id != window.windowId, FocusTurn.current?.sawGone(id, of: closing.app, beside: closing.shown, behind: window.windowId) == true { continue }
+            let overAt = closing.overAt ?? closing.since + Self.closingLimit
+            if pressed < overAt { return false }
+            if id != window.windowId, pressed < overAt + .milliseconds(500), FocusTurn.current?.sawNew(of: closing.app, beside: closing.shown) == true { return false }
         }
-        if !isNamed, let turn = FocusTurn.current, !turn.wasThere(window) || !turn.isInFront(window) { return false }
         return window.app.isHidden || window.parent is MacosMinimizedWindowsContainer || NativeTabs.shared.isShown(window.windowId)
     }
 
     /// A command has told its app to close it, and the app has said neither that it is gone nor that it stays.
     func isStillClosing(_ id: OpaqueWindowId) -> Bool { closings[id].map { $0.overAt == nil } ?? false }
+
+    /// A tab of its app has been closed, and the next one may not show yet. For a moment this one is the first in the list instead.
+    func isBesideClosing(_ window: Window) -> Bool {
+        closings.contains { id, closing in
+            id != window.windowId && closing.keepsPlace && closing.overAt == nil && closing.app == window.app.pid && closing.shown.contains(window.number) && now < closing.since + Self.closingLimit
+        }
+    }
+
+    /// A command has closed it, or is about to.
+    func isClosedByCommand(_ id: OpaqueWindowId) -> Bool { closings[id] != nil }
 
     /// `close`: the window counts as closed at once, unless another tab may take its place. If its app refuses, it comes back to it.
     func closing(_ window: Window, isAppQuitting: Bool = false) {
@@ -322,7 +337,7 @@ final class RefreshOwner {
         FocusOwner.shared.closing(window)
         let keepsPlace = !isAppQuitting && NativeTabs.shared.mayHaveTabBehind(window)
         closings = closings.filter { now < $0.value.since + .seconds(10) }
-        closings[id] = Closing(since: now, keepsPlace: keepsPlace)
+        closings[id] = Closing(since: now, keepsPlace: keepsPlace, app: window.app.pid, shown: SwitchDriver.shared.order().map { Set($0.map(\.id)) } ?? [])
         if keepsPlace { return }
         let hadFocus = globalFocus.windowOrNil == window
         leave(window)
