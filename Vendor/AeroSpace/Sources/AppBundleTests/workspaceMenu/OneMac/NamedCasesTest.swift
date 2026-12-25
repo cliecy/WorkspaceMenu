@@ -2477,6 +2477,45 @@ import Testing
         }
     }
 
+    /// The same with the wallpaper of the other display, which shows an empty workspace. The press belongs to no window, and so not to the tile.
+    @Test(arguments: [1, 15, 40, 70, 120, 250], [0, 30, 100, 200, 350]) func p8ATileIsLetGoAndTheNextClickIsOnTheWallpaper(_ cost: Int, _ pause: Int) {
+        on(world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 1)], displays: two)) { run in
+            run.does("click -1; wait 1500; drag -1 7 2; wait \(pause); wallpaper 1; wait 3000")
+            #expect(run.home(of: 1) == "1")
+            run.expect(3, nil)
+        }
+    }
+
+    /// Somebody clicks the wallpaper of the other display, which shows an empty workspace, and opens an app there. The window belongs to that display.
+    /// Then they click the first display and come back.
+    @Test(arguments: [1, 15, 70, 120], [0, 60, 400, 1500]) func p9TheWallpaperOfTheOtherDisplay(_ cost: Int, _ pause: Int) {
+        on(world([takes(cost.ms), takes(cost.ms), takes(cost.ms)], [w(0, 1), w(1, 1)], displays: two)) { run in
+            run.does("click -1; wait 1500; wallpaper 1; wait \(pause); open 2; wait 3000")
+            run.expect(3, 3)
+            #expect(run.home(of: 3) == "3")
+            run.does("click -2; wait \(pause); shut -3; wait 1500; wallpaper 1; wait 2500")
+            run.expect(3, nil)
+            run.does("click -1; wait 2500")
+            run.expect(1, 1)
+        }
+    }
+
+    /// The other display shows a window with wallpaper around it. A click on the wallpaper goes there, and that window has the keys. On their own display
+    /// the Finder gets them, as macOS does it, and nobody takes them from it. The next key goes on from the window that had the focus.
+    @Test(arguments: [1, 15, 70, 120], [0, 60, 1500]) func p10TheWallpaperAroundAWindow(_ cost: Int, _ pause: Int) {
+        let there = CGRect(x: FakeMac.Display.right.area.minX + 300, y: FakeMac.Display.right.area.minY + 200, width: 640, height: 480)
+        on(world([takes(cost.ms), takes(cost.ms), takes(cost.ms)], [w(0, 1, free), w(1, 2), w(2, 3, there)], displays: two)) { run in
+            run.does("click -1; wait 1500; wallpaper 1; wait 2500")
+            run.expect(3, 3)
+            run.does("wallpaper 1; wait 2500")
+            #expect(run.mac.front == nil && !run.mac.isProgramInFront)
+            run.does("wallpaper 0; wait \(pause); workspace 2; wait 2500")
+            run.expect(2, 2)
+            run.does("workspace 1; wait 2000; wallpaper 0; wait \(pause); focus-monitor right; wait 2500")
+            run.expect(3, 3)
+        }
+    }
+
     /// The owner's screen on 26 December: five columns, and another display beside them. No part of the row stays empty as long as a column could show
     /// there, from the first to the last one and back.
     @Test(arguments: [[], [2], [3], [2, 3]], [true, false]) func s12NoPartOfTheRowStaysEmpty(_ beside: [UInt32], _ hasSpaces: Bool) {

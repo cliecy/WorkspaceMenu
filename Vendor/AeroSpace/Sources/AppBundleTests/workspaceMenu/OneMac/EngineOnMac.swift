@@ -383,10 +383,18 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
 
     /// `GlobalObserver.initObserver`: leftMouseDown
     func buttonDown(on window: UInt32?, isMenu: Bool) {
+        pressedDesktop = false
         SwitchDriver.shared.pressed()
         leftButtonWentDown(on: window.flatMap { self.window($0) })
         if TrayMenuModel.shared.isEnabled { FocusOwner.shared.clicked(window.flatMap { self.window($0) }, isMenu: isMenu) }
     }
+
+    func wallpaperDown() {
+        buttonDown(on: nil, isMenu: false)
+        pressedDesktop = true
+    }
+
+    private var pressedDesktop = false
 
     /// `GlobalObserver.modifiersChanged`
     func commandChanged(isDown: Bool, at time: Micro) {
@@ -395,14 +403,20 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         if isDown { FocusOwner.shared.pressed(isCommand: true) }
     }
 
-    /// `GlobalObserver.initObserver`: leftMouseUp, not on the desktop
+    /// `GlobalObserver.initObserver`: leftMouseUp
     func buttonUp() {
         SwitchDriver.shared.released()
         leftButtonWentUp()
-        let isEnabled = TrayMenuModel.shared.isEnabled
+        let token: RunSessionGuard? = .isServerEnabled, startedOnDesktop = pressedDesktop
         begins("button up") {
             try await resetManipulatedWithMouseIfPossible()
-            if isEnabled { RefreshOwner.shared.request(.everything, .globalObserverLeftMouseUp) }
+            guard let token else { return }
+            let point = mouseLocation, clicked = point.monitorApproximation
+            if startedOnDesktop, isDesktopClick(point, monitor: clicked.rect, visible: clicked.visibleRect, menuBarHeight: 24), clicked.visibleWorkspace != globalFocus.workspace {
+                _ = try await runLightSession(.globalObserverLeftMouseUp, token) { clicked.visibleWorkspace.focusWorkspace() }
+            } else {
+                RefreshOwner.shared.request(.everything, .globalObserverLeftMouseUp)
+            }
         }
     }
 

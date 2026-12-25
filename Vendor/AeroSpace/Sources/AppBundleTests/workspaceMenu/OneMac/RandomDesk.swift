@@ -253,7 +253,12 @@ extension MacSequence {
         sequence.world.habits.focusFollowsPointer = true
         sequence.steps = sequence.steps.flatMap { step -> [MacStep] in
             guard case .wait = step, random.number(0 ... 4) == 0 else { return [step] }
-            return [step, random.number(0 ... 9) < 6 ? .hover(random.number(0 ... 11)) : .nudge, .wait(random.pick([5, 40, 300, 1500]))]
+            let hand: MacStep = switch random.number(0 ... 9) {
+                case ..<6: .hover(random.number(0 ... 11))
+                case ..<9: .nudge
+                default: .wallpaper(random.number(0 ... 3))
+            }
+            return [step, hand, .wait(random.pick([5, 40, 300, 1500]))]
         }
         return sequence
     }

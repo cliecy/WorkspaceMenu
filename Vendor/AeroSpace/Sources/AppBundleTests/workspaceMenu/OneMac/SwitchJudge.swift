@@ -171,6 +171,8 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
             case goes(UInt32?, from: String?)
             /// To something that isn't managed.
             case leaves
+            /// To what another display shows.
+            case visits(String)
             /// This window opened in front of them.
             case opens(UInt32)
             /// They let it go on a display that showed this workspace. Nil: a command was still busy, and only the program can say
@@ -429,6 +431,10 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
                     goes(to: home)
                     wants(.window(window), since: act.at)
                 case .leaves: wants(.other, since: act.at)
+                case .visits(let workspace):
+                    goes(to: workspace)
+                    let isEmpty = !homes.contains { $1 == workspace && mac.windows[$0].map { $0.place == .desktop && !$0.app.isHidden } == true }
+                    wants(isEmpty && !isAnyonesGuess ? .desktop : .open, since: act.at)
                 case .opens(let window):
                     if act.isBlind { isAnyonesGuess = true }
                     wants(act.isBlind ? .open : .window(window), since: act.at)
@@ -648,6 +654,13 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     /// The person goes to something that isn't managed.
     @MainActor func leaves() { picks(.leaves) }
 
+    /// They click the wallpaper of this display. On another one they go to what it shows, on their own to the Finder.
+    @MainActor func clicksWallpaper(of display: UInt32) {
+        if !acts.isEmpty || isRearranged { (isAnyonesGuess, isOtherDisplayOpen) = (true, true) }
+        guard !isPaused, let name = shown[display], name != current || isAnyonesGuess else { return leaves() }
+        picks(.visits(name))
+    }
+
     @MainActor private func picks(_ what: Act.What) {
         begins(isPlain: true)
         overtakesPick()
@@ -806,6 +819,8 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         (lastSurprise, lastUpheaval) = (mac.clock.now, mac.clock.now)
         (tabs[new], tabs[old]) = (nil, new)
         tabAt[new] = mac.clock.now
+        // They went on in that app while a shortcut of ours was still under way. Whichever comes last, nobody can complain
+        if !byItself, !acts.isEmpty, !acts.contains(where: \.isPick) { (isAnyonesGuess, isOtherDisplayOpen) = (true, true) }
         if !byItself || chosen == old { chosen = new }
         directions.changesTab(old, new)
         shapes.shows(new, insteadOf: old)

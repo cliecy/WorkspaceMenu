@@ -13,6 +13,8 @@ protocol FakeMacProgram: AnyObject {
     func commandChanged(isDown: Bool, at time: Micro)
     /// The left button. `window`: what lies on top at the pointer.
     func buttonDown(on window: UInt32?, isMenu: Bool)
+    /// The same on the wallpaper, or an icon there.
+    func wallpaperDown()
     func buttonUp()
     /// What `NSWorkspace` says, about this app if it is about one.
     func workspace(_ notice: Notification.Name, _ app: Int32?)
@@ -360,6 +362,13 @@ final class FakeMac: @unchecked Sendable {
     /// Where the hand can take it to move it: its title bar.
     func openHandle(of window: FakeWindow) -> CGPoint? {
         openPoint(of: window, ([0.5, 0.3, 0.7, 0.15, 0.85] as [CGFloat]).map { CGPoint(x: window.shown.minX + window.shown.width * $0, y: window.shown.minY + 10) })
+    }
+
+    /// Where the wallpaper of this display shows, and somebody can click it.
+    func openWallpaper(of display: Display) -> CGPoint? {
+        let top = max(display.area.minY, display.frame.minY + 30), area = CGRect(x: display.area.minX, y: top, width: display.area.width, height: display.area.maxY - top).insetBy(dx: 2, dy: 2)
+        let steps = [0.5, 0, 1, 0.25, 0.75, 0.1, 0.9] as [CGFloat]
+        return steps.flatMap { y in steps.map { x in CGPoint(x: area.minX + area.width * x, y: area.minY + area.height * y) } }.first { window(at: $0) == nil }
     }
 
     private func openPoint(of window: FakeWindow, _ points: [CGPoint]) -> CGPoint? {

@@ -22,6 +22,8 @@ enum MacStep: Equatable, CustomStringConvertible {
     case wait(Int)
     // The person
     case click(Int), clickLate(Int)
+    /// A click where no window is, on this display.
+    case wallpaper(Int)
     /// Cmd-Tab, a click in the Dock, or something in a menu that opens the app. With Option held the Dock also hides the app in front.
     case pick(app: Int, isDock: Bool, isMenu: Bool = false, hidesOther: Bool = false)
     case drag(Int, x: Int, y: Int)
@@ -84,6 +86,7 @@ enum MacStep: Equatable, CustomStringConvertible {
             case "wait": .wait(number(0))
             case "click": .click(number(0))
             case "clickLate": .clickLate(number(0))
+            case "wallpaper": .wallpaper(number(0))
             case "tab": .pick(app: number(0), isDock: false)
             case "dock": .pick(app: number(0), isDock: true)
             case "dockOption": .pick(app: number(0), isDock: true, hidesOther: true)
@@ -148,6 +151,7 @@ enum MacStep: Equatable, CustomStringConvertible {
             case .point(let display): "the pointer goes to display \(display)"
             case .hover(let window): "the pointer goes to window \(window)"
             case .nudge: "the pointer moves a little"
+            case .wallpaper(let display): "click the wallpaper of display \(display)"
             case .pan(let x, let time, let rest): "fingers go \(x) points in \(time) ms, rest \(rest) ms and are lifted"
             case .panAndHold(let x, let time): "fingers go \(x) points in \(time) ms and stay down"
             case .lift: "the fingers are lifted"
@@ -553,6 +557,16 @@ final class MacRun {
                 rests()
                 let hand = mac.hand.at, below = mac.window(at: hand)
                 if let point = [3, -3].map({ CGPoint(x: hand.x + $0, y: hand.y) }).first(where: { mac.window(at: $0) === below }) { movesPointer(to: point) }
+            case .wallpaper(let number):
+                if mac.displays.isEmpty { break }
+                let display = mac.displays[number % mac.displays.count]
+                guard let point = mac.openWallpaper(of: display) else { break }
+                judge.clicksWallpaper(of: display.id)
+                mac.moveHand(to: point, isDown: true)
+                mac.tell("button") { $0.wallpaperDown() }
+                mac.comesToFront(nil)
+                mac.pass(80.ms)
+                letGo()
             case .pan(let x, let time, let rest):
                 pans(by: x, in: time)
                 mac.pass(rest.ms)
