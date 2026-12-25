@@ -214,6 +214,8 @@ struct MacWorld {
     var windows: [Window]
     /// By workspace. The others keep the windows as they come.
     var layouts: [Int: WorkspaceMenuTilingLayout] = [:]
+    /// Between windows, and around them.
+    var gap = 0
     /// The display of each workspace, as a place in `displays`. Each display shows its first one.
     var places: [Int]?
 
@@ -251,15 +253,19 @@ final class MacRun {
     private(set) var before: [UInt32: (positions: Int, sizes: Int)] = [:]
     func remember() { before = mac.windows.mapValues { ($0.positions, $0.sizes) } }
 
+    /// With WM_CASE_SEED=100 the named cases run with other seeds: the apps and macOS take other times, in the same order of steps.
+    private static let otherSeeds = ProcessInfo.processInfo.environment["WM_CASE_SEED"].flatMap { UInt64($0) } ?? 0
+
     init(_ world: MacWorld, _ sabotage: Sabotage = Sabotage(), isTraced: Bool = false) {
-        mac = FakeMac(world.displays, seed: world.seed)
+        mac = FakeMac(world.displays, seed: world.seed + Self.otherSeeds)
         fingers = FingersOnMac(mac)
         mac.habits = world.habits
         mac.main.least = world.least
         mac.trace.isOn = isTraced
         spare = world.displays
         breath = world.breath
-        engine = EngineOnMac(mac, sabotage)
+        let gap = world.gap
+        engine = EngineOnMac(mac, gaps: Gaps(inner: .init(vertical: gap, horizontal: gap), outer: .init(left: gap, bottom: gap, top: gap, right: gap)), sabotage)
         for (index, app) in world.apps.enumerated() { engine.takes(mac.makeApp("app\(index)", app.traits, flag: app.flag)) }
         layouts = Dictionary(uniqueKeysWithValues: world.layouts.map { ("\($0)", $1) })
         tellsLayouts()
@@ -318,7 +324,7 @@ final class MacRun {
         for app in mac.apps { app.isLeft() }
         mac.main.starts()
         mac.pass(time.ms)
-        engine = EngineOnMac(mac, engine.sabotage)
+        engine = EngineOnMac(mac, gaps: config.gaps, engine.sabotage)
         tellsLayouts()
         engine.startsAgain(from: saved)
         mac.pass(1000.ms)
@@ -379,8 +385,8 @@ final class MacRun {
     private func isShown(_ window: FakeWindow) -> Bool { engine.window(window.id)?.nodeWorkspace?.isVisible ?? false }
 
     /// The left button goes down on this window, and its app comes to the front with it.
-    private func press(on window: FakeWindow) {
-        mac.moveHand(to: mac.openPoint(of: window), isDown: true)
+    private func press(on window: FakeWindow, at point: CGPoint? = nil) {
+        mac.moveHand(to: point ?? mac.openPoint(of: window), isDown: true)
         mac.tell("button") { $0.buttonDown(on: window.id, isMenu: false) }
         mac.comesToFront(window.app, window)
     }
@@ -388,16 +394,18 @@ final class MacRun {
     /// The window in the hand.
     private var held: FakeWindow?
 
+    /// A hand needs an eighth of a second for a few points, and half a second from one display to the next.
     private func grabs(_ window: FakeWindow, _ x: Int, _ y: Int) {
+        guard let handle = mac.openHandle(of: window) else { return }
         held = window
         judge.picks(window.id)
         judge.grabs(window.id)
-        press(on: window)
-        let start = window.shown.origin, hand = mac.hand.at
-        for step in 1 ... 5 {
-            mac.pass(10.ms)
+        press(on: window, at: handle)
+        let start = window.shown.origin, hand = mac.hand.at, steps = 8 + (abs(x) + abs(y)) / 80
+        for step in 1 ... steps {
+            mac.pass(16.ms)
             if window.place != .desktop { break }
-            let point = mac.onDisplays(CGPoint(x: hand.x + CGFloat(x * step / 5), y: hand.y + CGFloat(y * step / 5)))
+            let point = mac.onDisplays(CGPoint(x: hand.x + CGFloat(x * step / steps), y: hand.y + CGFloat(y * step / steps)))
             mac.moveHand(to: point, isDown: true)
             // Meanwhile its app can still give it another size
             mac.put(window, at: CGRect(origin: CGPoint(x: start.x + point.x - hand.x, y: start.y + point.y - hand.y), size: window.own.size))
@@ -469,6 +477,16 @@ final class MacRun {
         if let time = mac.habits.holdsCommandFor { return mac.pressCommand(holdingFor: time) }
         mac.moveHand(to: window.flatMap(mac.openPoint), isDown: true)
         mac.tell("person") { [id = window?.id] in $0.buttonDown(on: id, isMenu: id == nil) }
+        mac.pass(60.ms)
+        letGo()
+    }
+
+    /// An app that isn't in front opens a window when somebody has typed its name, or clicked it in the Dock.
+    private func calls() {
+        if mac.habits.isDoneByProgram { return }
+        if mac.habits.holdsCommandFor != nil { return mac.pressKey() }
+        mac.moveHand(isDown: true)
+        mac.tell("person") { $0.buttonDown(on: nil, isMenu: false) }
         mac.pass(60.ms)
         letGo()
     }
@@ -580,7 +598,7 @@ final class MacRun {
                 guard let app = app(number), !app.isHidden, !app.isHung, mac.windows.values.count(where: { $0.place != .closed }) < 14 else { break }
                 let area = mac.displays.first?.area ?? .zero
                 let isRace = judge.isBringing
-                asks(app)
+                if app === mac.front { asks(app) } else { calls() }
                 judge.opens(mac.open(app, CGRect(x: area.minX + 100, y: area.minY + 80, width: 700, height: 500)).id, isRace: isRace)
             case .close(let number):
                 guard let window = window(number, living), living.count > 3 || number < 0 else { break }
@@ -597,7 +615,9 @@ final class MacRun {
                 mac.take(window, to: .dock)
             case .restore(let number):
                 guard let window = window(number, mac.windows.values.filter { $0.place == .dock && !$0.app.isHidden }.sorted { $0.id < $1.id }) else { break }
-                judge.opens(window.id, isRace: judge.isBringing)
+                // It was there for a moment only. If the program hasn't heard of it, the window has never left its workspace
+                let isHeard = Window.get(byId: OpaqueWindowId(UInt64(window.id)))?.parent is MacosMinimizedWindowsContainer
+                judge.opens(window.id, isRace: judge.isBringing || !isHeard)
                 // With a click in the Dock
                 mac.moveHand(isDown: true)
                 mac.tell("person") { $0.buttonDown(on: nil, isMenu: false) }

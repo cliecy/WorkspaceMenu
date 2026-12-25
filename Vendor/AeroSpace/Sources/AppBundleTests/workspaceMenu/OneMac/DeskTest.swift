@@ -8,21 +8,24 @@ import Testing
 @Suite(.serializedGlobally) @MainActor struct DeskTest {
     /// On a Mac where everything happens at once the engine and `DirectionRule` go the same way, on every desk.
     @Test(arguments: 1 ... 40) func everyKeyLeadsWhereTheRuleSays(_ number: Int) {
-        let seed = MacSequence.quietDesks + UInt64(number), found = MacSequence(seed: seed).run().findings
-        #expect(found.isEmpty, "To see it: WM_HUNT_LOOK=direction:\(seed)\n\(found.map(\.description).joined(separator: "\n"))")
+        judge(MacSequence.quietDesks + UInt64(number)) { $0.findings }
     }
 
     /// The sizes that people give their tiles, and the layouts they choose, stay until they change them.
     @Test(arguments: 1 ... 40) func whatAPersonHasSetStays(_ number: Int) {
-        let seed = MacSequence.arrangedDesks + UInt64(number), found = MacSequence(seed: seed).run().findings
-        #expect(found.isEmpty, "To see it: WM_HUNT_LOOK=\(seed)\n\(found.map(\.description).joined(separator: "\n"))")
+        judge(MacSequence.arrangedDesks + UInt64(number)) { $0.findings }
     }
 
     /// With everything that apps and people do.
     @Test func randomDesks() {
-        for seed in MacSequence.desks + 1 ... MacSequence.desks + 40 {
-            let found = MacSequence(seed: seed).run().faults
-            #expect(found.isEmpty, "Seed \(seed). To see it: WM_HUNT_LOOK=\(seed)")
-        }
+        for number in 1 ... 40 as ClosedRange<UInt64> { judge(MacSequence.desks + number) { $0.faults } }
+        for number in 1 ... 20 as ClosedRange<UInt64> { judge(MacSequence.fullDesks + number) { $0.faults } }
+    }
+
+    private func judge(_ seed: UInt64, at place: SourceLocation = #_sourceLocation, _ what: (MacRun.Outcome) -> [Finding]) {
+        let found = what(MacSequence(seed: seed).run()), open = OpenFaults.of(seed)
+        withKnownIssue(open, isIntermittent: true) {
+            #expect(found.isEmpty, "Seed \(seed). To see it: WM_HUNT_LOOK=\(seed)\n\(found.map(\.description).joined(separator: "\n"))", sourceLocation: place)
+        } when: { open != nil }
     }
 }

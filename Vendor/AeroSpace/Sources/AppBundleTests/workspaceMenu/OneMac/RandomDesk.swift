@@ -79,7 +79,6 @@ extension MacWorld {
         world.habits.hasSeparateSpaces = hasSeparateSpaces
         world.displays = FakeMac.Display.desk(count, &random, dock: random.pick([.bottom, .bottom, .left, .right, .none]), hasSeparateSpaces: hasSeparateSpaces)
         // Beside another display each of these leaves a strip over there (33). Nothing else would be seen on such a desk
-        if count > 1 { for index in world.apps.indices { (world.apps[index].traits.sliver, world.apps[index].traits.lift) = (nil, 0) } }
         // Every display has at least one, and the first one is on the main display
         let workspaces = max(4, 2 * count)
         world.places = (0 ..< workspaces).map { $0 < count ? $0 : random.number(0 ... count - 1) }
