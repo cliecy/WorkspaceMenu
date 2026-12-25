@@ -527,6 +527,7 @@ class Lab:
                 time.sleep(1)
                 since = len(c.events)
                 self.hands.do("go 960 560")
+                time.sleep(0.2)  # macOS 26 loses a click right after the pointer was put somewhere
                 self.hands.do("down 0")
                 time.sleep(held)
                 self.hands.do("up 0")
@@ -860,10 +861,11 @@ class Lab:
                         begin()
                         a = new("a", tabs=3, closing=300 if i % 2 else 0)
                         time.sleep(0.5)
+                        self.hands.do(middle)
+                        time.sleep(0.2)
                         at = stamp()
                         w()
                         time.sleep(wait)
-                        self.hands.do(middle)
                         self.hands.do("down 0")
                         self.hands.do("up 0")
                         if gap is not None:
