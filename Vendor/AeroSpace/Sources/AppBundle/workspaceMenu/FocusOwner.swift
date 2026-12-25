@@ -113,6 +113,11 @@ final class FocusOwner {
         if let newest = requests.newest { perform(requests.send(newest.number, now: now)) }
     }
 
+    /// These apps refused us and answer again, or nil if it may be any.
+    func tryAgain(_ apps: Set<Int32>?) {
+        if let actions = requests.tryAgain(apps, now: now) { perform(actions) } else { refresh() }
+    }
+
     /// At the end of a refresh, which may have changed the tree: a window closed or opened, or a click didn't take. The
     /// newest request is always for the window that the model has.
     func askIfUnasked() {
@@ -293,6 +298,7 @@ final class FocusOwner {
             switch action {
                 case .withdraw: withdraw()
                 case .activate(let pid): activate(pid)
+                case .send where !WindowPermission.shared.mayAsk: break // The app would be asked to raise the window
                 case .send(FocusRequests.Target.desktop.window, _): holdDesktop()
                 case .send(let id, let raise):
                     guard let window = Window.get(byId: id) else { continue }

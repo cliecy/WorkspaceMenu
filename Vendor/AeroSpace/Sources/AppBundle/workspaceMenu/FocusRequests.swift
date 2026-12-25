@@ -462,6 +462,32 @@ struct FocusRequests {
         return sendNewest(now)
     }
 
+    /// These apps refused us and answer again, or nil if it may be any. Nobody else would ask for a window that hasn't come, and
+    /// another one may have the keyboard meanwhile, out of sight. What was sent lately may have been refused as well.
+    ///
+    /// Nil if macOS has to be asked first where the focus is, as with `due`.
+    mutating func tryAgain(_ apps: Set<Int32>?, now: ContinuousClock.Instant) -> [Action]? {
+        // The app in front may only have refused to say what it has. If that is the same as before, it is no news
+        if let front, apps?.contains(front.pid) != false { blankSince = nil }
+        guard let newest, newest.state == .missed || newest.state == .sent, !newest.isClick, !isUnasked,
+              let target = newest.target, apps?.contains(target.pid) != false else { return [] }
+        // Another app has come since, such as System Settings from our panel, where nobody hears the click. The next read follows it
+        if let front, front.pid != target.pid, front.number > newest.number, !front.isEcho {
+            self.newest?.state = .missed // It is no longer under way, and a command has to ask anew
+            return []
+        }
+        if !isRecent(now) { onTheWay = [] } // As `asked`
+        self.newest?.isRepeated = false
+        askedAt = now
+        if isChoiceOpen { // Perhaps in a window that nobody knows yet. If the keyboard is where it was, the read asks for ours
+            if front?.window == nil { front?.isEcho = false }
+            self.newest?.state = .sent
+            self.newest?.isDue = true
+            return nil
+        }
+        return sendNewest(now)
+    }
+
     /// macOS says that an app came to the front. Unlike a read, this doesn't wait for the app. `isLeftHidden`: the app that
     /// was in front before is hidden by now.
     mutating func cameToFront(pid: Int32, isLeftHidden: Bool = false, now: ContinuousClock.Instant) -> [Action] {

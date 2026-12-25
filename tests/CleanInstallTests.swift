@@ -222,4 +222,121 @@ private func testMouseRouting() async {
     precondition(!press())
     await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } }
     precondition(wentBack == 2 && selected.count == 2)
+    await testStoppedMouseTap(middle)
+}
+
+@MainActor
+private final class FakeMouseTap: MouseTap {
+    let handler: @MainActor (CGEventType, CGEvent) -> Unmanaged<CGEvent>?
+    var isEnabled = true, isStopped = false
+
+    init(_ handler: @escaping @MainActor (CGEventType, CGEvent) -> Unmanaged<CGEvent>?) { self.handler = handler }
+
+    func enable() { isEnabled = true }
+    func stop() { (isEnabled, isStopped) = (false, true) }
+}
+
+/// macOS stops the listener after a click that it held up for too long. Once the permission is gone every click does that,
+/// and macOS can go on saying that all is well. So the listener waits until an app has let us in.
+@MainActor
+private func testStoppedMouseTap(_ middle: CGEvent) async {
+    var taps: [FakeMouseTap] = [], questions: [CheckedContinuation<Bool, Never>] = [], pauses: [CheckedContinuation<Void, Never>] = []
+    var lost = 0, shortcuts = 0, trusted = true, follow = true
+    let mouse = MouseButtonsController()
+    mouse.makeTap = { handler in taps.append(FakeMouseTap(handler)); return taps.last }
+    mouse.confirmAccess = { await withCheckedContinuation { questions.append($0) } }
+    mouse.pause = { await withCheckedContinuation { pauses.append($0) } }
+    mouse.onShortcut = { _ in shortcuts += 1 }
+    func sync() {
+        mouse.sync(bindings: MouseButtonBindings(middle: .shortcut("panel")), canIntercept: true, axTrusted: trusted)
+    }
+    // The app looks at the permission then, and at the listener too.
+    mouse.onAccessLost = { lost += 1; if follow { sync() } }
+    func settle() async {
+        for _ in 1...20 { await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } } }
+    }
+    func answer(_ isAllowed: Bool) async {
+        precondition(questions.count == 1, "\(questions.count) questions")
+        questions.removeFirst().resume(returning: isAllowed)
+        await settle()
+    }
+    func click(_ type: CGEventType) -> Bool { taps.last!.handler(type, middle) == nil }
+
+    sync()
+    precondition(taps.count == 1 && mouse.isRunning && questions.isEmpty)
+    precondition(click(.otherMouseDown) && click(.otherMouseDragged) && click(.otherMouseUp), "A click of ours reaches no app")
+
+    // Stopped while a button is down. It comes up in the app. Whatever else changes meanwhile, nothing turns the listener on.
+    for reason in [CGEventType.tapDisabledByTimeout, .tapDisabledByUserInput] {
+        precondition(click(.otherMouseDown))
+        taps[0].isEnabled = false
+        precondition(!click(reason) && !click(.otherMouseUp))
+        sync()
+        sync()
+        await settle()
+        precondition(!taps[0].isEnabled && taps.count == 1 && questions.count == 1)
+        await answer(true)
+        precondition(taps[0].isEnabled && taps.count == 1 && mouse.isRunning && lost == 0 && questions.isEmpty)
+        // With that the matter is closed. This runs with every change of the engine.
+        sync()
+        await settle()
+        precondition(taps[0].isEnabled && questions.isEmpty, "Asked although an app has answered")
+    }
+    // The message about it can come after something else has changed.
+    taps[0].isEnabled = false
+    sync()
+    await settle()
+    precondition(!taps[0].isEnabled)
+    await answer(true)
+    precondition(!click(.tapDisabledByTimeout))
+    await settle()
+    await answer(true)
+    precondition(taps[0].isEnabled && taps.count == 1 && mouse.isRunning)
+
+    // No app lets us in, though macOS says that all is well: no listener, and they are asked again and again.
+    taps[0].isEnabled = false
+    precondition(!click(.tapDisabledByTimeout))
+    await settle()
+    for time in 1...3 {
+        await answer(false)
+        precondition(taps[0].isStopped && taps.count == 1 && !mouse.isRunning && lost == time && questions.isEmpty && pauses.count == 1)
+        pauses.removeFirst().resume()
+        await settle()
+    }
+    await answer(true)
+    precondition(taps.count == 2 && mouse.isRunning && lost == 3)
+
+    // The permission is gone: nobody is asked any more.
+    trusted = false
+    precondition(!click(.tapDisabledByTimeout))
+    await settle()
+    await answer(false)
+    precondition(taps[1].isStopped && !mouse.isRunning && lost == 4)
+    pauses.removeFirst().resume()
+    await settle()
+    precondition(questions.isEmpty, "Asked without the permission")
+    // Back, an app has to say so first. It goes once more just then, so what that app says afterwards doesn't count.
+    trusted = true
+    sync()
+    await settle()
+    let late = questions.removeFirst()
+    trusted = false
+    sync()
+    trusted = true
+    sync()
+    await settle()
+    late.resume(returning: true)
+    await settle()
+    precondition(taps.count == 2 && !mouse.isRunning, "An old answer")
+    await answer(true)
+    precondition(taps.count == 3 && mouse.isRunning)
+
+    // Turned off while an app is asked.
+    precondition(!click(.tapDisabledByTimeout))
+    await settle()
+    follow = false
+    mouse.stop()
+    await answer(true)
+    precondition(taps.count == 3 && taps[2].isStopped && !mouse.isRunning)
+    precondition(shortcuts == 3)
 }
