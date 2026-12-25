@@ -26,7 +26,7 @@ struct StripPanTest {
     private func bench(_ screens: Screens = .one, _ windows: [String] = ["a", "b", "c", "d", "e"], slides: Bool = false, clips: Bool = true, focus: String = "a") async throws -> (PassBench, FakeHost) {
         let displays = screens.displays
         let host = FakeHost(Dictionary(uniqueKeysWithValues: displays.map { (CGDirectDisplayID($0.monitorAppKitNsScreenScreensId), $0.visibleRect.cgRect) }))
-        SwitchMotion.style = slides ? .slide : .off
+        SwitchMotion.style = slides ? .slide : .soft
         let bench = try await PassBench(displays, motion: { $0.makeMotion(host: host, blur: FakeBlur()) })
         displaysClipWindows = { clips }
         host.liftsAtOnce = true

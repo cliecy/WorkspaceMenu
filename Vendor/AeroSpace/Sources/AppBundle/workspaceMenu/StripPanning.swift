@@ -98,6 +98,7 @@ private enum PanLimit {
 /// A pause, the lock screen or the end of the app: the row is where it was before, or where it was going, without another step.
 /// Whoever calls this lays out.
 @MainActor func interruptPan() {
+    RowGlides.shared.end()
     guard let last = pan else { return }
     drop()
     guard var strip = strips[last.workspace]?.strip, strip.isPanned else { return }
@@ -146,7 +147,7 @@ public func workspaceMenuStripPan(_ phase: StripPanPhase, translation: CGFloat, 
     // The last one may still be on its way. The new one goes on from there, and from the window that was to get the focus
     if pan?.workspace != workspace.name || !kept.strip.isPanned { letGo() }
     guard var strip = strips[workspace.name]?.strip, !strip.isEmpty else { return .busy }
-    strip.beginPan()
+    strip.beginPan(at: RowGlides.shared.take(display).map { strip.offset - $0 })
     guard let focused = strip.panWindow else { return .busy }
     strips[workspace.name]?.strip = strip
     lastPan += 1

@@ -96,6 +96,8 @@ func setUpWorkspacesForTests() {
     displaysClipWindows = { true }
     picturesPerSecond = { _ in 60 }
     resetPanForTests()
+    RowGlides.shared.end()
+    SwitchMotion.reducesMotion = { false }
     resetWorkspaceWindowSetsForTests()
     resetFloatingOriginsForTests()
     RefusedApps.shared.reset()

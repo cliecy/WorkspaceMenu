@@ -317,7 +317,7 @@ struct FramePlan {
             workspace: workspace, display: index, area: displays[index].info.visibleRectPaddedByOuterGaps,
             gaps: ResolvedGaps(gaps: config.gaps, monitor: displays[index].info),
             held: held, isPaused: paused, mostRecentTiled: root?.mostRecentWindowRecursive,
-            strip: scrollingStrip(of: workspace.name), screen: StripScreen(displays[index].info, all: displays.map(\.rect)),
+            strip: scrollingStrip(of: workspace.name), lag: paused || !isShown ? StripLag() : RowGlides.shared.lag(of: workspace.name), screen: StripScreen(displays[index].info, all: displays.map(\.rect)),
         )
         let layout = Layout(root, context, fullscreenFrame)
         if isShown { show(workspace, root, layout, context) }
@@ -337,6 +337,8 @@ struct FramePlan {
         let mostRecentTiled: Window?
         /// Of a scrolling workspace.
         let strip: ColumnStrip?
+        /// It scrolls, and its windows are still on their way.
+        let lag: StripLag
         let screen: StripScreen
     }
 
@@ -493,7 +495,7 @@ struct FramePlan {
             // While paused nobody has told the strip what came and went
             var columns = kept
             columns.sync(windows: live.map(\.windowId.rawId), focused: nil, portrait: context.screen.isPortrait)
-            let places = Dictionary(uniqueKeysWithValues: columns.placements(on: context.screen).map { ($0.window, $0) })
+            let places = Dictionary(uniqueKeysWithValues: columns.placements(on: context.screen, context.lag).map { ($0.window, $0) })
             note(root, context.area, context.area)
             leftAlone += windows.filter { !$0.lifeStatus.isInhabited }.map { LeftAlone(window: $0, reason: .takesNoSpace) }
             var stands: [UInt32: CGRect] = [:]
