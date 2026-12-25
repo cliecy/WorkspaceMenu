@@ -91,6 +91,9 @@ func swapWindows(mruDominant window1: Window, _ window2: Window) {
     let binding2 = window2.unbindFromParent()
     let binding1 = window1.unbindFromParent()
 
+    // WorkspaceMenu: a container left with one window and a tab in the background is marked to be flattened, and takes
+    // windows all the same
+    for parent in [binding1.parent, binding2.parent] { (parent as? TilingContainer)?.lifeStatus = .alive }
     window2.bind(to: binding1.parent, adaptiveWeight: binding1.adaptiveWeight, index: binding1.index)
     window1.bind(to: binding2.parent, adaptiveWeight: binding2.adaptiveWeight, index: binding2.index)
 }

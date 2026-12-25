@@ -1,0 +1,199 @@
+@testable import AppBundle
+import AppKit
+import Common
+import Strip
+import Testing
+
+// WorkspaceMenu: a scrolling workspace on the screen (`FramePlan`, `SwitchDriver`), with the bench's apps and displays.
+@MainActor
+@Suite(.serializedGlobally)
+struct ScrollingScreenTest {
+    private func bench(_ displays: [BenchDisplay] = .one, windows: [String] = ["a", "b", "c", "d"]) async throws -> PassBench {
+        let bench = try await PassBench(displays)
+        bench.refreshesFollow = true
+        scroll(["1", "11"])
+        for label in windows { bench.window(label, on: "1") }
+        try await bench.onePass()
+        return bench
+    }
+
+    private func scroll(_ names: [String]) {
+        workspaceMenuSetTilingLayouts(default: .free, workspaces: Dictionary(uniqueKeysWithValues: names.map { ($0, .scrolling) }))
+    }
+
+    private func places(_ bench: PassBench, _ name: String = "1") -> [UInt64: StripPlacement] {
+        let ws = Workspace.get(byName: name)
+        return Dictionary(uniqueKeysWithValues: strips[name]!.strip.placements(on: ws.stripScreen).map { ($0.window, $0) })
+    }
+
+    /// What is wrong with the windows of a scrolling workspace that is shown.
+    private func faults(_ bench: PassBench, _ name: String = "1") -> [String] {
+        let places = places(bench, name)
+        return Workspace.get(byName: name).rootTilingContainer.allLeafWindowsRecursive.compactMap { $0 as? BenchWindow }.compactMap { window in
+            guard let place = places[window.windowId.rawId] else { return "\(window) has no place" }
+            if place.isParked { return window.isInCorner ? nil : "\(window) is at \(window.frame), but out of view" }
+            let (is_, wanted) = (window.frame.cgRect, place.stripFrame)
+            let isThere = abs(is_.minX - wanted.minX) <= 1 && abs(is_.minY - wanted.minY) <= 1 && abs(is_.width - wanted.width) <= 1 && abs(is_.height - wanted.height) <= 1
+            return isThere ? nil : "\(window) is at \(is_), not \(wanted)"
+        }
+    }
+
+    private func inSight(_ bench: PassBench) -> [String] { bench.windows.filter { !$0.isInCorner }.map(\.label) }
+
+    @Test func theFocusedColumnIsAlwaysOnScreen() async throws {
+        let bench = try await bench()
+        for command in ["focus left", "focus left", "focus left", "focus right", "focus right", "focus right"] {
+            bench.command(command)
+            try await bench.settle()
+            #expect(faults(bench) == [], "after \(command)")
+            #expect((globalFocus.windowOrNil as? BenchWindow)?.isInCorner == false)
+            #expect(inSight(bench).count == 2)
+        }
+        try await bench.finish()
+    }
+
+    /// Nothing moves when nothing has changed, and a parked column is not asked again and again.
+    @Test func anotherPassAsksNobody() async throws {
+        let bench = try await bench()
+        bench.forgetAsked()
+        try await bench.onePass()
+        #expect(bench.windows.allSatisfy { $0.asked.topLeft == nil && $0.asked.size == nil })
+        try await bench.finish()
+    }
+
+    @Test func aSwitchHidesAllAndBringsTheSameBack() async throws {
+        let bench = try await bench()
+        bench.command("focus left")
+        try await bench.settle()
+        let before = bench.windows.map(\.frame.cgRect)
+        try await bench.show("2")
+        #expect(inSight(bench) == [])
+        try await bench.show("1")
+        #expect(bench.windows.map(\.frame.cgRect) == before)
+        #expect(faults(bench) == [])
+        try await bench.finish()
+    }
+
+    /// The engine lets go: every column is in sight, and as it was once it takes over again.
+    @Test func pauseAndQuitBringEveryColumnBack() async throws {
+        for quits in [false, true] {
+            for displays in [[BenchDisplay].one, .sideBySide, .wideAndTall, .dock(.left)] {
+                let bench = try await bench(displays)
+                if quits { bench.quit() } else {
+                    bench.pause()
+                    try await bench.settle()
+                }
+                for window in bench.windows {
+                    let own = displays[0].visibleRect.cgRect.insetBy(dx: -1, dy: -1)
+                    #expect(own.contains(window.frame.cgRect), "\(quits ? "quit" : "pause"): \(window) is at \(window.frame)")
+                }
+                if !quits {
+                    bench.resume()
+                    try await bench.settle()
+                    #expect(faults(bench) == [])
+                }
+                try await bench.finish()
+            }
+        }
+    }
+
+    /// A window that opened or closed while paused is not in the strip yet.
+    @Test func whatCameAndWentWhilePausedIsShownToo() async throws {
+        let bench = try await bench()
+        bench.pause()
+        try await bench.settle()
+        bench.close(bench["b"])
+        bench.open("e")
+        try await bench.settle()
+        #expect(inSight(bench).contains("e"))
+        bench.resume()
+        try await bench.settle()
+        #expect(faults(bench) == [])
+        assertEquals(places(bench).count, 4)
+        try await bench.finish()
+    }
+
+    /// With a neighbour display, a column goes to the corner instead of onto it.
+    @Test func nothingStandsOnTheNeighbourDisplay() async throws {
+        let bench = try await bench(.sideBySide)
+        for command in ["focus left", "focus left", "focus left", "focus right", "focus right", "focus right"] {
+            bench.command(command)
+            try await bench.settle()
+            for window in bench.windows where !window.isInCorner {
+                #expect(!window.frame.cgRect.intersects(bench.displays[1].rect.cgRect.insetBy(dx: 2, dy: 2)), "\(command): \(window) \(window.frame)")
+            }
+            #expect(faults(bench) == [])
+        }
+        try await bench.finish()
+    }
+
+    @Test func aWindowThatStaysWiderGetsAWiderColumn() async throws {
+        let bench = try await bench(windows: ["a", "b", "c"])
+        bench["b"].smallest = CGSize(width: 1100, height: 0)
+        bench.command("balance-sizes")
+        for command in ["focus left", "resize width -50"] {
+            bench.command(command)
+            try await bench.settle()
+        }
+        #expect(smallestSizes[bench["b"].windowId.rawId]?.width == 1100)
+        #expect(faults(bench) == [])
+        #expect(places(bench)[bench["b"].windowId.rawId]?.stripFrame.width == 1100)
+        try await bench.finish()
+    }
+
+    /// An app that answers late still has its old size for a while. That is no smallest size.
+    @Test func aLateAppHasNoSmallestSize() async throws {
+        let bench = try await bench()
+        bench["a"].benchApp.answers = .after(200)
+        bench.command("focus left"); bench.command("focus left"); bench.command("focus left")
+        bench.command("resize width -200")
+        try await bench.settle()
+        #expect(smallestSizes[bench["a"].windowId.rawId] == nil)
+        #expect(faults(bench) == [])
+        try await bench.finish()
+    }
+
+    /// Whatever the user does and in whatever order, the windows end where the strip says.
+    @Test func afterRandomChangesEveryColumnIsInItsPlace() async throws {
+        let seed = ProcessInfo.processInfo.environment["WM_STRIP_SEED"].flatMap { UInt64($0) } ?? UInt64.random(in: 0 ... 999_999_999)
+        print("ScrollingScreenTest: WM_STRIP_SEED=\(seed)")
+        let commands = [
+            "focus left", "focus right", "focus left", "focus right", "focus up", "focus down", "move left", "move right", "join-with left", "join-with right",
+            "resize width +150", "resize width -150", "resize height +80", "fullscreen", "balance-sizes", "swap left", "swap right", "workspace 1",
+            "workspace 2", "workspace 11", "move-node-to-workspace 11", "move-node-to-workspace --focus-follows-window 1", "layout floating tiling",
+            "focus-monitor --wrap-around next", "flatten-workspace-tree",
+        ]
+        var parked = 0, checked = 0
+        let only = ProcessInfo.processInfo.environment["WM_STRIP_ONLY"].flatMap { UInt64($0) }
+        for sequence in 0 ..< UInt64(60) where only == nil || only == sequence {
+            var random = BenchRandom(seed: seed &+ sequence)
+            let bench = try await bench(random.pick([.one, .sideBySide, .wideAndTall, .portrait]))
+            var next = 0, log: [String] = []
+            func act(_ what: String, _ body: () async throws -> Void) async throws { log.append(what); try await body() }
+            for step in 0 ..< 25 {
+                switch random.number(0 ... 14) {
+                    case 0: next += 1; try await act("open w\(next)") { bench.open("w\(next)") }
+                    case 1:
+                        let open = bench.windows.filter { !$0.isClosed }
+                        if !open.isEmpty { let window = random.pick(open); try await act("close \(window)") { bench.close(window) } }
+                    case 2: try await act("pause and resume") { bench.pause(); try await bench.settle(); bench.resume() }
+                    case 3: try await act("click") {
+                        let shown = bench.windows.filter { !$0.isClosed && $0.isBound && !$0.isInCorner }
+                        if !shown.isEmpty { bench.click(random.pick(shown)) }
+                    }
+                    default: let raw = random.pick(commands); try await act(raw) { bench.command(raw) }
+                }
+                if random.number(0 ... 2) == 0 { continue } // The next one comes at once
+                try await bench.settle()
+                for name in ["1", "11"] where Workspace.get(byName: name).isVisible && strips[name]?.strip.isEmpty == false {
+                    let faults = faults(bench, name)
+                    if !faults.isEmpty { Issue.record("seed \(seed), sequence \(sequence), step \(step), workspace \(name): \(faults)\nafter \(log.joined(separator: ", "))"); if only != nil { print(bench.log.text) }; try await bench.finish(); return }
+                    parked += places(bench, name).values.count(where: \.isParked)
+                    checked += 1
+                }
+            }
+            try await bench.finish()
+        }
+        #expect(parked > 200 && checked > 500, "\(parked) \(checked)")
+    }
+}

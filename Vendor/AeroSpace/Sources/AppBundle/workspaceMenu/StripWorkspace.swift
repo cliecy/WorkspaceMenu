@@ -27,7 +27,7 @@ struct KeptStrip {
 /// same columns.
 @MainActor var strips: [String: KeptStrip] = [:]
 
-/// The smallest sizes windows are known to have (`WindowPlacements`). A stack never asks for less.
+/// The smallest sizes windows are known to take, zero where nothing is known (`SwitchDriver`). A column never asks for less.
 @MainActor var smallestSizes: [UInt64: CGSize] = [:]
 
 /// The strip of a workspace that scrolls now.
