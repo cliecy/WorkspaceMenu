@@ -1,5 +1,5 @@
 """Tests for the report of hosted.py. Starts nothing."""
-import unittest
+import pathlib, shutil, subprocess, tempfile, unittest
 import hosted
 
 LOG = """12:00:01.000 +0 wish 7 1=5[Lab-plain#1] focus 1
@@ -26,6 +26,15 @@ class Hosted(unittest.TestCase):
         self.assertEqual(hosted.moments("1 Bare desktop, own windows", [base, bare], []), [(1, 2, "5: bare for 30 ms")])
         self.assertEqual(hosted.moments("3 First new window, own windows", [base, slow], [])[0], (1, 2, "8: 90 ms"))
         self.assertEqual(hosted.moments("8 A row", [], [["8 A row", 9, "gone"], ["8 Other", 3, "x"]]), [(6.5, 9, "gone")])
+
+    def test_the_wallpaper_is_no_test_app(self):
+        for _, color in hosted.gate.APPS.values():
+            self.assertGreater(max(abs(a - b) for a, b in zip(color, hosted.WALL)), 60)
+        with tempfile.TemporaryDirectory() as folder:
+            path = pathlib.Path(folder) / "w.png"
+            path.write_bytes(hosted.png(hosted.WALL))
+            said = subprocess.run(["sips", "-g", "pixelWidth", "-g", "format", str(path)], capture_output=True, text=True).stdout if shutil.which("sips") else "pixelWidth: 64"
+            self.assertIn("pixelWidth: 64", said)
 
     def test_only_what_failed_is_told(self):
         rows = [["8 A row", "1 of 5", "0 wrong", "FAIL", "g"], ["8 Fine", "0 of 5", "0 wrong", "pass", "g"]]

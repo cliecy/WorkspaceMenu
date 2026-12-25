@@ -1208,15 +1208,17 @@ class Gate:
         self.tally("14 Afterwards every window is where it was", [self.faults(a)], 1)
 
     def part_kill(self):
-        """The window manager is killed, twice at rest and once 30 ms after a key, and started again. Only on a hosted
-        Mac: until it runs again, the windows of the other workspaces stay out of sight."""
+        """The window manager is killed and started again: twice 5 s after a switch, once 1.5 s and once 30 ms after one.
+        It writes down 3 s after a change what a restart needs, so only after that the workspace has to be the same.
+        Only on a hosted Mac: until it runs again, the windows of the other workspaces stay out of sight."""
         if os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
             raise Stop("the part 'kill' is only for a hosted Mac")
         t, at = self.tool, self.lab_ws("chat")
         known = {w: x["app"] for p in self.places.values() for w, x in p["windows"].items()}
         before = {w: v[0] for w, v in self.listed().items()}
-        front, members, places, hidden = Tries(), Tries(), Tries(), 0
-        for hurry in (False, False, True):
+        front, members, places, hidden, soon = Tries(), Tries(), Tries(), 0, "none"
+        for rest in (5, 5, 1.5, 0):
+            hurry = not rest
             self.visit(self.lab_ws("plain"))
             t.sleep(1)
             if hurry:
@@ -1227,7 +1229,7 @@ class Gate:
                 t.sleep(0.03)
             else:
                 self.visit(at)
-                t.sleep(1.5)
+                t.sleep(rest)
             old, self.down = self.wm, True
             t.both("wm 0")  # Or its end would stop the run
             os.kill(old, signal.SIGKILL)
@@ -1236,10 +1238,12 @@ class Gate:
             self.launch()
             t.sleep(3)
             shown = self.current()
-            if not hurry:  # In the middle of a switch either workspace is right
+            if rest == 1.5:
+                soon = shown
+            if rest == 5:
                 front.append([] if shown == at else [f"workspace {shown}, not {at}"])
             now = {w: v[0] for w, v in self.listed().items()}
-            when = "30 ms after a key: " if hurry else ""
+            when = {5: "", 1.5: "1.5 s after a switch: ", 0: "30 ms after a key: "}[rest]
             members.append([f"{when}{known[w]} on workspace {now.get(w, 'none')}, not {before[w]}" for w in known if now.get(w) != before.get(w)])
             wrong = []
             for ws in self.places:
@@ -1247,9 +1251,10 @@ class Gate:
                 wrong += [when + f for f in self.faults(ws)]
             places.append(wrong)
         self.rows.append(["8 Killed: windows out of sight until it runs again", f"{hidden} of {len(known)}", "nobody can bring them back then", "info"])
-        self.tally("8 Killed and started again: the same workspace in front", front, 2)
-        self.tally("8 Killed and started again: every window on its workspace", members, 3)
-        self.tally("8 Killed and started again: every window in its place", places, 3)
+        self.tally("8 Killed 5 s after a switch and started again: the same workspace in front", front, 2)
+        self.rows.append(["8 Killed 1.5 s after a switch and started again: workspace in front", f"{soon}, it was {at}", "saved 3 s after a change", "info"])
+        self.tally("8 Killed and started again: every window on its workspace", members, 4)
+        self.tally("8 Killed and started again: every window in its place", places, 4)
 
     def part_life(self):
         t = self.tool

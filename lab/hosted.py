@@ -2,7 +2,7 @@
 the piece of the app's own switch log.
 
 hosted.py --candidate <label>=<app bundle> [--reference <label>=<app bundle>] --out <folder>"""
-import argparse, os, pathlib, re, shutil, sys, time, traceback
+import argparse, os, pathlib, re, shutil, struct, sys, time, traceback, zlib
 
 os.environ["GATE_IDLE"] = "0"  # Nobody uses this Mac
 here = pathlib.Path(__file__).resolve().parent
@@ -13,6 +13,7 @@ from managers import WorkspaceMenu, home, run
 PARTS = ["switch", "burst", "keys", "move", "daily", "life", "kill"]
 STYLES = ["slide", "soft", "off"]
 LOGS = home / "Library/Logs/WorkspaceMenu"
+WALL = (245, 245, 245)  # Far from every test app
 TIMED = re.compile(r"^(3|4|5 (New window in front|Keyboard|First key))")  # Rows with milliseconds
 WHY = "The owner's windows and a second display do not exist here, so their rows are missing. macOS has no public way to make a virtual display."
 
@@ -96,6 +97,22 @@ def faults(label, rows, judged, faulty, log, offset, most=3):
     return out
 
 
+def png(color, size=64):
+    chunk = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    lines = (b"\0" + bytes(color) * size) * size
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(lines)) + chunk(b"IEND", b"")
+
+
+def plain_wallpaper(folder):
+    """The hosted Mac's own wallpaper has the colour of a test app, and then nobody can tell a bare desktop from a window."""
+    path = folder / "wallpaper.png"
+    path.write_bytes(png(WALL))
+    run("osascript", "-l", "JavaScript", "-e", f"""ObjC.import("AppKit");
+        const url = $.NSURL.fileURLWithPath("{path}"), all = $.NSScreen.screens.js;
+        if (!all.every(s => $.NSWorkspace.sharedWorkspace.setDesktopImageURLForScreenOptionsError(url, s, $(), null))) throw "refused";""", check=True)
+    time.sleep(3)
+
+
 def prepare(m, build, style):
     m.install(build)
     shutil.copy(here / "hosted.toml", home / ".config/aerospace/aerospace.toml")
@@ -122,6 +139,10 @@ def main():
     for name, width in (("chat", 420), ("web", 340), ("narrow", 610)):
         gate.APPS[name][0]["min_width"] = width
     gate.build()
+    try:
+        plain_wallpaper(pathlib.Path("/tmp/lab"))
+    except Exception as e:  # Then only the bare desktop is not measured, and the table says so
+        print(f"The wallpaper stays: {e}", flush=True)
     name, app = a.candidate.split("=", 1)
     todo = [(f"{name}-{style}", app, style) for style in a.styles]
     if a.reference:

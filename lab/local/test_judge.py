@@ -709,8 +709,8 @@ class Flow(unittest.TestCase):
         with unittest.mock.patch.dict(gate.os.environ, {"RUNNER_ENVIRONMENT": "github-hosted"}), unittest.mock.patch.object(gate.os, "kill") as kill:
             g, stopped, said = self.run_gate(mac, ["kill"])
         self.assertIsNone(stopped)
-        self.assertEqual([c.args for c in kill.call_args_list].count((g.wm, gate.signal.SIGKILL)), 3)
-        self.assertIn("8 Killed and started again: every window in its place 0 of 3", said)
+        self.assertEqual([c.args for c in kill.call_args_list].count((g.wm, gate.signal.SIGKILL)), 4)
+        self.assertIn("8 Killed and started again: every window in its place 0 of 4", said)
 
     def test_a_wrong_try_keeps_its_moment(self):
         g = FakeGate(Mac(), [])
