@@ -787,7 +787,6 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         begins(isPlain: false)
         places[window] = nil
         directions.touches(window)
-        nudged.insert(window)
         piece?.moved.insert(window)
     }
 
@@ -1623,14 +1622,6 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         mac.trace.add("  \(program.knows(of: window))")
     }
 
-    /// Moved by hand, but so little that nobody sees it. The engine leaves it there.
-    private func isNudged(_ window: FakeWindow, from place: CGRect) -> Bool {
-        nudged.contains(window.id) && abs(window.shown.minX - place.minX) <= 3 && abs(window.shown.minY - place.minY) <= 3
-            && CGRect(origin: place.origin, size: window.shown.size).isAbout(place)
-    }
-
-    private var nudged: Set<UInt32> = []
-
     @MainActor private func judgeWindows() {
         var tree = Dictionary(Workspace.all.flatMap { workspace in workspace.allLeafWindowsRecursive.map { ($0.number, workspace) } }) { $1 }, slots = slots()
         for (new, (old, _)) in unheard where tree[new] == nil { (tree[new], slots[new]) = (tree[old], slots.removeValue(forKey: old)) }
@@ -1651,7 +1642,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
             if isAway, !isNarrow { find(.corner, window: window.id, " of workspace \(workspace.name) at \(Self.text(window.shown))"); continue }
             if let slot {
                 // macOS may cut a size that its app insists on (`cutsSizesFor`), and then the window is right after all
-                if !window.shown.isAbout(slot), !window.shown.isAbout(slots[window.id]!), !isNudged(window, from: slot) { find(.place, window: window.id, " is at \(Self.text(window.shown)), not \(Self.text(slot))") }
+                if !window.shown.isAbout(slot), !window.shown.isAbout(slots[window.id]!) { find(.place, window: window.id, " is at \(Self.text(window.shown)), not \(Self.text(slot))") }
             } else {
                 if let place = places[window.id], !window.shown.isAbout(place) {
                     // Some apps always put a window a bit lower than they were asked to, or round its size. Once that can't be helped,
