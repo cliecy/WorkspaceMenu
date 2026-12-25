@@ -46,11 +46,12 @@ private func moveWithMouse(_ window: Window) async throws { // todo cover with t
 
 @MainActor
 private func moveFloatingWindow(_ window: Window) async throws {
-    guard let targetWorkspace = try await window.getCenter(.cancellable)?.monitorApproximation.visibleWorkspace else { return }
-    guard let parent = window.parent else { return }
+    guard let display = try await window.getCenter(.cancellable)?.monitorApproximation else { return }
+    guard window.isFloating, let own = window.nodeMonitorInfo else { return }
     if isLeftMouseButtonDown { currentlyManipulatedWithMouseWindowId = window.windowId } // WorkspaceMenu: nobody else moves it now
-    if targetWorkspace != parent {
-        window.bindAsFloatingWindow(to: targetWorkspace)
+    // WorkspaceMenu: displays and not workspaces. If a command has shown another workspace here meanwhile, nobody dragged it there
+    if display.rect.topLeftCorner != own.rect.topLeftCorner {
+        window.bindAsFloatingWindow(to: display.visibleWorkspace)
     }
 }
 

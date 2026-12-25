@@ -315,6 +315,17 @@ import Testing
         }
     }
 
+    /// 14 in the judge's second list: the slow app says where its window is when the next workspace is there already.
+    @Test(arguments: ["workspace 2", "tab 1"], [1, 70, 120]) func j14ADraggedWindowStaysOnItsWorkspace(_ next: String, _ cost: Int) {
+        on(world([takes(cost.ms), usual, usual], [w(0, 1, free), w(1, 2), w(2, 1)])) { run in
+            run.does("drag -1 200 100; \(next); wait 2500")
+            #expect(run.home(of: 1) == "1")
+            run.expect(2, 2)
+            run.does("workspace 1; wait 2000")
+            #expect(run.window(1).shown == free.offsetBy(dx: 200, dy: 100))
+        }
+    }
+
     /// It moves itself away after every request, and in the end it stays where it wants to be.
     @Test func o6AWindowThatDoesntWantToStay() {
         on(world([usual, usual], [w(0, 1), w(1, 2)]), allows: [.place]) { run in
