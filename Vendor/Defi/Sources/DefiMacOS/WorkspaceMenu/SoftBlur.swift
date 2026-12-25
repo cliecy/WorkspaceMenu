@@ -8,8 +8,11 @@ import Synchronization
     func prepare()
     /// Takes everything away.
     func dismantle()
-    /// Starts the blur, or keeps the one that is up. Nil: no blur, for example with "Reduce transparency".
-    func press(_ display: CGDirectDisplayID) -> Int?
+    /// Starts the blur, or keeps the one that is up. Nil: no blur, for example with "Reduce transparency". With `waits` its window
+    /// comes in with `show`, or by itself after `SoftDriver.wait`.
+    func press(_ display: CGDirectDisplayID, waits: Bool) -> Int?
+    /// Bringing in the window holds the main thread for up to 10 ms. So whoever has something more urgent to send does that first.
+    func show(_ display: CGDirectDisplayID)
     /// The windows are in place. Counts only for the newest press. Without it the blur goes by itself.
     func lift(_ display: CGDirectDisplayID, _ press: Int)
     func liftAll()
@@ -107,20 +110,27 @@ final class SoftDriver: Sendable {
 
     var isUp: Bool { let now = now(); return state.withLock { !$0.isOver(at: now) } || !surface.isClear }
 
-    @MainActor func press() -> Int {
+    /// As long as most apps take to move their windows. Later the blur would come after what it lies over.
+    static let wait = 0.02
+
+    @MainActor func press(waits: Bool = false) -> Int {
         let now = now()
         let (press, end) = state.withLock { ($0.press(at: now), $0.end) }
         if runs {
             // Bringing in the window takes a moment, and what goes on beneath must not wait for that.
-            DispatchQueue.main.async { self.showIfUp() }
+            if waits { DispatchQueue.main.asyncAfter(deadline: .now() + Self.wait) { self.showIfUp() } } else { show() }
             run()
             DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + (end - now) + 0.3) { [weak self] in
                 self?.rescue(press)
             }
-        } else {
+        } else if !waits {
             showIfUp()
         }
         return press
+    }
+
+    @MainActor func show() {
+        if runs { DispatchQueue.main.async { self.showIfUp() } } else { showIfUp() }
     }
 
     func lift(_ press: Int) { let now = now(); state.withLock { $0.lift(press, at: now) } }
@@ -229,10 +239,12 @@ final class SoftDriver: Sendable {
 
     private func remove(_ display: CGDirectDisplayID) { covers.removeValue(forKey: display)?.panel.orderOut(nil) }
 
-    public func press(_ display: CGDirectDisplayID) -> Int? {
+    public func press(_ display: CGDirectDisplayID, waits: Bool) -> Int? {
         prepare()
-        return covers[display]?.driver.press()
+        return covers[display]?.driver.press(waits: waits)
     }
+
+    public func show(_ display: CGDirectDisplayID) { covers[display]?.driver.show() }
 
     public func lift(_ display: CGDirectDisplayID, _ press: Int) { covers[display]?.driver.lift(press) }
     public func liftAll() { for cover in covers.values { cover.driver.lift() } }

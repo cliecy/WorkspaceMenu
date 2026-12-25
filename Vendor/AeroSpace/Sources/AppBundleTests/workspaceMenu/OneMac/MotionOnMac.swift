@@ -72,7 +72,8 @@ final class MotionOnMac: MotionHosting {
 final class NoBlur: SoftBlurring {
     func prepare() {}
     func dismantle() {}
-    func press(_: CGDirectDisplayID) -> Int? { nil }
+    func press(_: CGDirectDisplayID, waits _: Bool) -> Int? { nil }
+    func show(_: CGDirectDisplayID) {}
     func lift(_: CGDirectDisplayID, _: Int) {}
     func liftAll() {}
     var overlayWindows: Set<CGWindowID> { [] }
