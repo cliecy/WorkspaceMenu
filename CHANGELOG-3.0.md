@@ -13,6 +13,7 @@ Notes for 3.0 collect here while it is built on the `next` branch, so that 2.x r
 - **After a restart, an update or a crash everything is as it was.** Windows are back in their workspaces in the same order, with the same splits and sizes, every display shows the workspace it showed, and the focused window has the focus. Nothing resizes when you first go to a workspace. Windows you closed stay closed, and a new window opens on the workspace you are on. After the Mac restarts, windows go to their places as their apps open them, for three minutes or until you go to another workspace.
 - **A display that comes back gets its workspaces back.** Unplug a display and plug it in again, and it shows what it showed before. Workspaces you moved meanwhile stay where you put them.
 - **Windows come back to their own place.** A window that returns from full screen, from the Dock or with its hidden app goes back to where it was, with its size, also after a restart.
+- **Closing or minimizing a window keeps you where you are.** macOS then often brings another window of the same app, or another app, to the front. That no longer takes you to another workspace. An app that you choose yourself right after that, with ⌘Tab or in the Dock, is followed.
 - **Windows come back even if WorkspaceMenu doesn't.** If it crashed and no longer starts, `open -n -a WorkspaceMenu --args --bring-windows-back` in Terminal brings back the windows it had hidden. Settings → Health offers the same when the tiling engine isn't running.
 - Quitting leaves tiled windows where they are instead of centring them.
 - After an unlock, a workspace you switched to while apps were still coming back stays. Windows no longer end up on the workspace in front when another window was closed before the lock, and floating windows no longer stay in a corner.
@@ -42,6 +43,7 @@ Notes for 3.0 collect here while it is built on the `next` branch, so that 2.x r
 - **重启、更新或崩溃之后，一切照旧。** 窗口回到原来的工作区，顺序、分割和大小都不变；每块显示器还是显示原来的工作区；焦点也在原来的窗口上。第一次切到某个工作区时，窗口不会再变大小。关掉的窗口不会再回来，新窗口总是开在你所在的工作区。电脑重启后，各个应用的窗口一打开就回到原来的位置，直到三分钟后，或你切换到别的工作区为止。
 - **接回来的显示器会拿回自己的工作区。** 拔掉显示器再接上，它显示的还是原来的内容。这期间你移动过的工作区留在你放的地方。
 - **窗口会回到自己原来的位置。** 窗口从全屏、程序坞回来，或随隐藏的应用一起重新显示时，会回到原处，大小也不变，重启之后也一样。
+- **关闭或最小化窗口后，你会留在原来的工作区。** 这时 macOS 常会把同一应用的另一个窗口或别的应用带到前面，现在不会再因此跳到别的工作区。如果你紧接着自己用 ⌘Tab 或程序坞选了应用，仍会切过去。
 - **WorkspaceMenu 打不开时，窗口也能找回。** 如果它崩溃后无法启动，在“终端”里运行 `open -n -a WorkspaceMenu --args --bring-windows-back`，就能找回它藏起来的窗口。平铺引擎没有运行时，“设置 → 状态检查”里也有同样的按钮。
 - 退出时，平铺的窗口留在原处，不再移到屏幕中间。
 - 解锁后，如果你在应用陆续恢复时切换了工作区，会停在你切到的那个。锁屏前关过窗口时，其他窗口不会再跑到当前工作区；浮动窗口也不会再留在屏幕角落。
