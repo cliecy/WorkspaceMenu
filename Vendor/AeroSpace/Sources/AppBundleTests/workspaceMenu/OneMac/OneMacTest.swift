@@ -58,4 +58,16 @@ import Testing
         let outcome = sequence.run(isTraced: true)
         #expect(outcome.findings.isEmpty, "\(outcome.findings)\n\(outcome.log)")
     }
+
+    /// The engine's `close` reaches the window while the person still presses the keys for its next tab.
+    @Test(arguments: [nil, 100.ms]) func aWindowGoesBeforeItsTabChanges(_ holding: Micro?) {
+        var world = MacWorld.perfect()
+        for index in world.apps.indices { world.apps[index].traits.cost = .steady(20.ms) }
+        world.habits.holdsCommandFor = holding
+        let run = MacRun(world), window = run.mac.keyWindow
+        run.does("close; changeTab -1; wait 1000")
+        #expect(window?.place == .closed)
+        #expect(run.mac.windows.count == world.windows.count)
+        _ = run.end()
+    }
 }

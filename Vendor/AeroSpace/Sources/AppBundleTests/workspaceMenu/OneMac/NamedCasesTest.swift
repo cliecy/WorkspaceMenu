@@ -1525,6 +1525,17 @@ import Testing
         }
     }
 
+    /// 45, seed 3703. With the other hand on the shortcut for the pause. Nobody hears then that the window is let go: it counts as held
+    /// until the next click, and stays in view on every workspace.
+    @Test(arguments: [true, false]) func j45ADragEndsWhilePaused(_ isFree: Bool) {
+        on(world([usual, usual], [w(0, 1, isFree ? free : nil), w(1, 2)]), known: "45: a drag that ends during a pause goes on") { run in
+            run.does("grab -1 60 60")
+            run.pauses()
+            run.does("wait 300; letGo; wait 500; resume; wait 1500; workspace 2; wait 1500")
+            run.expect(2, 2)
+        }
+    }
+
     /// 15, seed 344.
     @Test func j15ATileDraggedToTheOtherDisplayKeepsTheKeys() {
         on(world([usual, usual, usual], [w(0, 1), w(1, 1), w(2, 3)], displays: two)) { run in
@@ -1565,6 +1576,26 @@ import Testing
             #expect(run.window(4).shown.width > 1900)
             run.does("workspace 2; wait 3000")
             #expect(run.home(of: 4) == "1")
+        }
+    }
+
+    /// 46, seeds 10419 and 10455. The next tab takes the place and the keys of the one that closes, and nothing beside it moves.
+    @Test(arguments: ["close", "shut front"], [1, 40, 100]) func j46ATabCloses(_ step: String, _ cost: Int) {
+        on(world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 1), w(2, 2)]), known: "46: `close` on a window with tabs") { run in
+            run.does("click -1; wait 1500; changeTab -1; wait 1500; wait \(cost * 25)")
+            let sizes = run.window(2).sizes
+            run.does("\(step); wait 2000")
+            run.expect(1, 1)
+            #expect(run.window(2).sizes == sizes)
+        }
+    }
+
+    /// Twice for two tabs. The window beside them stays.
+    @Test(arguments: [1, 40, 100], [150, 400, 1000]) func j46TwoTabsClose(_ cost: Int, _ pause: Int) {
+        on(world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 1), w(2, 2)]), known: "46: `close` on a window with tabs") { run in
+            run.does("click -1; wait 1500; changeTab -1; wait 1500; changeTab -4; wait 1500; close; wait \(pause); close; wait 2000")
+            #expect(run.window(2).place == .desktop, "the window beside them has closed")
+            run.expect(1, 1)
         }
     }
 
@@ -1633,6 +1664,11 @@ extension MacRun {
     fileprivate func home(of window: UInt32) -> String? { engine.window(window)?.nodeWorkspace?.name }
     /// When the log said this last, in ms.
     fileprivate func time(of end: String) -> Double? { mac.trace.text.split(separator: "\n").last { $0.hasSuffix(end) }.flatMap { Double($0.prefix { $0 != " " }) } }
+    /// The step lets go of the window in the hand first.
+    fileprivate func pauses() {
+        judge.pauses()
+        mac.main.post("pause") { [engine] in engine.enable(false) }
+    }
     /// How often its app was asked to raise it.
     fileprivate func raises(of window: UInt32) -> Int { mac.trace.text.split(separator: "\n").count { $0.hasSuffix("is asked: raise \(window)") } }
     fileprivate var focused: String { globalFocus.workspace.name }
