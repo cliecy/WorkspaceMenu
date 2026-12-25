@@ -48,6 +48,10 @@ struct StripPanTest {
 
     @discardableResult
     private func pan(_ phase: StripPanPhase, _ translation: CGFloat = 0, _ velocity: CGFloat = 0, at point: CGPoint? = nil) -> Bool {
+        ask(phase, translation, velocity, at: point) == .taken
+    }
+
+    private func ask(_ phase: StripPanPhase, _ translation: CGFloat = 0, _ velocity: CGFloat = 0, at point: CGPoint? = nil) -> StripPanAnswer {
         workspaceMenuStripPan(phase, translation: translation, velocity: velocity, at: point ?? middle)
     }
 
@@ -157,16 +161,16 @@ struct StripPanTest {
         try await bench.finish()
     }
 
-    /// `ended` never comes. After ten seconds the row goes back.
-    @Test func anEndThatGetsLost() async throws {
+    /// `ended` never comes. After ten seconds the row goes to the nearest place, as if it had been let go without a swing.
+    @Test(arguments: [(-600.0, 1.0), (-300, 0.5)] as [(CGFloat, Double)]) func anEndThatGetsLost(_ end: CGFloat, _ offset: Double) async throws {
         let (bench, _) = try await bench(focus: "c"), before = strip
         #expect(pan(.began))
-        await drag(bench, to: -600)
+        await drag(bench, to: end)
         await bench.pass(9000)
         #expect(pannedDisplay() == 1)
         await bench.pass(1500)
         try await expectRest(bench, from: before)
-        #expect(strip == before)
+        #expect(abs(strip.offset - offset) < 1e-6 && focused == "c", "\(strip.offset)")
         try await bench.finish()
     }
 
@@ -321,8 +325,8 @@ struct StripPanTest {
         await drag(bench, to: -300)
         bench.close(bench["a"])
         await bench.pass(600)
-        #expect(!pan(.changed, -400) && pannedDisplay() == nil)
-        #expect(!pan(.began)) // An empty row
+        #expect(ask(.changed, -400) == .busy && pannedDisplay() == nil)
+        #expect(ask(.began) == .noRow) // An empty row
         try await bench.finish()
     }
 
@@ -359,13 +363,16 @@ struct StripPanTest {
         try await bench.onePass()
         bench.command("workspace 3")
         try await bench.settle()
-        #expect(!pan(.began)) // Nothing scrolls here
+        #expect(ask(.began) == .noRow) // Nothing scrolls here
         host.liftsAtOnce = false
         bench.command("workspace 1")
         var began = false, count = 0
         await bench.pass(400) {
             if began { return }
-            began = pan(.began)
+            let answer = ask(.began), size = strips["1"]?.strip.isPanned
+            #expect(answer != .noRow || globalFocus.workspace.name != "1")
+            if answer == .busy { #expect(size != true && pannedDisplay() == nil) } // It leaves nothing behind
+            began = answer == .taken
             count += 1
             #expect(!began || !host.isCovered(1))
         }
@@ -482,6 +489,104 @@ struct StripPanTest {
         try await bench.finish()
     }
 
+    /// A swipe on a row that is there but not free must not become a change of the workspace.
+    @Test func aRowThatIsNotFree() async throws {
+        let (bench, _) = try await bench()
+        currentlyManipulatedWithMouseWindowId = bench["a"].windowId
+        #expect(ask(.began) == .busy)
+        currentlyManipulatedWithMouseWindowId = nil
+        unsafe mouseForTests = (true, Point(x: 900, y: 500))
+        #expect(ask(.began) == .busy)
+        unsafe mouseForTests = nil
+        _ = bench.pause()
+        try await bench.settle()
+        #expect(ask(.began) == .busy)
+        _ = bench.resume()
+        try await bench.settle()
+        #expect(ask(.began) == .taken && ask(.cancelled) == .taken)
+        try await expectRest(bench)
+        try await bench.finish()
+    }
+
+    /// The swipe has its window, but the app in front doesn't say yet which of its windows has the focus. A second touch that
+    /// comes to nothing meanwhile takes nothing back.
+    @Test(arguments: [false, true], [100, 600]) func aSecondTouchBeforeTheFocusIsThere(_ slides: Bool, _ pause: Int) async throws {
+        let (bench, _) = try await bench(slides: slides), before = strip
+        bench.session("something slow") { await EngineTime.current.sleep(EngineTime.current.now() + .milliseconds(900)) }
+        await bench.pass(10)
+        #expect(pan(.began) && pan(.ended, -70, -800))
+        await bench.pass(pause)
+        #expect(focused == "a")
+        #expect(pan(.began))
+        await bench.pass(30)
+        #expect(pan(.cancelled))
+        await bench.pass(1500)
+        try await expectRest(bench, from: before)
+        #expect(focused == "b" && abs(strip.offset - 0.5) < 1e-6, "\(focused ?? "") at \(strip.offset)")
+        try await bench.finish()
+    }
+
+    /// The row goes to the other display under the fingers. It has another width there, so they have it no longer.
+    @Test(arguments: [true, false]) func toAnotherDisplayMeanwhile(_ isHeld: Bool) async throws {
+        let (bench, _) = try await bench(.right)
+        #expect(pan(.began))
+        await drag(bench, to: -700)
+        if !isHeld { #expect(pan(.ended, -700)) }
+        bench.command("move-workspace-to-monitor --wrap-around next")
+        await bench.pass(20)
+        #expect(Workspace.get(byName: "1").workspaceMonitorInfo.displayID == 2 && pannedDisplay() == nil)
+        #expect(ask(.changed, -900) == .busy)
+        await bench.pass(800)
+        try await bench.settle()
+        #expect(!strip.isPanned && faults(bench) == [], "\(faults(bench))")
+        try await bench.finish()
+    }
+
+    /// `on-focus-changed = ['move-mouse window-lazy-center']` runs while the row still glides.
+    @Test func thePointerGoesWhereTheWindowWillStand() async throws {
+        let (bench, _) = try await bench(.right)
+        #expect(pan(.began))
+        await drag(bench, to: -300)
+        #expect(pan(.ended, -300, -900))
+        await bench.pass(40)
+        #expect(focused == "b" && pannedDisplay() == 1)
+        let target = try #require(await mouseTargetRect(bench["b"])).cgRect
+        try await expectRest(bench)
+        let frame = bench["b"].frame.cgRect
+        #expect(abs(target.midX - frame.midX) <= 1 && abs(target.midY - frame.midY) <= 1, "\(target), but it is at \(frame)")
+        try await bench.finish()
+    }
+
+    /// Focus follows mouse: a window that the row has put under the pointer doesn't get the focus by a small movement of it, also
+    /// if one came while the row was on its way.
+    @Test func thePointerMovesALittleMeanwhile() async throws {
+        let (bench, _) = try await bench()
+        let pointer = Point(x: 1500, y: 500)
+        unsafe mouseForTests = (false, pointer)
+        defer { unsafe mouseForTests = nil }
+        for point in [Point(x: 300, y: 500), pointer] {
+            mouseMoved(to: point) { _ in true }
+            try await bench.settle()
+        }
+        #expect(focused == "b")
+        #expect(pan(.began))
+        await drag(bench, to: -100)
+        #expect(pan(.ended, -100, -900))
+        for step in 1 ... 5 {
+            mouseMoved(to: Point(x: pointer.x + CGFloat(step), y: pointer.y)) { _ in true }
+            await bench.pass(16)
+        }
+        try await expectRest(bench)
+        let after = focused
+        mouseMoved(to: Point(x: pointer.x + 9, y: pointer.y)) { _ in true }
+        try await bench.settle()
+        #expect(focused == after)
+        mouseMoved(to: Point(x: 300, y: 500)) { _ in true } // Into another window it does
+        try await bench.settle()
+        #expect(bench.windows.first { $0.frame.contains(Point(x: 300, y: 500)) }?.label == focused)
+        try await bench.finish()
+    }
+
     // MARK: Rows of other kinds
 
     @Test(arguments: Screens.allCases, [true, false]) func oneColumn(_ screens: Screens, _ clips: Bool) async throws {
@@ -538,7 +643,7 @@ struct StripPanTest {
         let (bench, _) = try await bench()
         workspaceMenuSetTilingLayouts(default: .free, workspaces: [:])
         try await bench.onePass()
-        #expect(!pan(.began) && !pan(.changed, 5) && !pan(.ended, 5) && !pan(.cancelled))
+        #expect(ask(.began) == .noRow && ask(.changed, 5) == .busy && ask(.ended, 5) == .busy && ask(.cancelled) == .busy)
         try await bench.finish()
     }
 

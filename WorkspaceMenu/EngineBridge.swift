@@ -94,7 +94,7 @@ final class EmbeddedWindowEngine: WindowEngine {
         case .ended: .ended
         case .cancelled: .cancelled
         }
-        return workspaceMenuStripPan(phase, translation: translation, velocity: velocity, at: pointer)
+        return workspaceMenuStripPan(phase, translation: translation, velocity: velocity, at: pointer) == .taken
     }
     static func pointerMoved(_ handler: @escaping @MainActor (CGPoint) -> Void) { workspaceMenuPointerMoved = handler }
 

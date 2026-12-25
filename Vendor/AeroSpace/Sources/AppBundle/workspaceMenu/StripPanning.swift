@@ -10,6 +10,16 @@ import Strip
 
 public enum StripPanPhase: Sendable { case began, changed, ended, cancelled }
 
+public enum StripPanAnswer: Sendable {
+    /// The row follows.
+    case taken
+    /// There is a row, but something else has it. After `began` it may be free a moment later: ask again if you like. Later on
+    /// the rest of the gesture counts for nothing.
+    case busy
+    /// Only after `began`: nothing scrolls there.
+    case noRow
+}
+
 @MainActor private struct RowPan {
     enum Stage {
         case held
@@ -31,7 +41,6 @@ public enum StripPanPhase: Sendable { case began, changed, ended, cancelled }
     var stage = Stage.held
     /// In screens, positive towards the end of the row.
     var share = 0.0
-    var isFocusDone = false
     var heardAt: ContinuousClock.Instant
     var steppedAt: ContinuousClock.Instant
     var isStepDue = false
@@ -39,6 +48,9 @@ public enum StripPanPhase: Sendable { case began, changed, ended, cancelled }
 
 @MainActor private var pan: RowPan?
 @MainActor private var lastPan = 0
+/// Pans that have been let go and whose window still has to get the focus. The app in front may take its time, and a new pan may
+/// have begun by then: it counts on that focus.
+@MainActor private var focusing: Set<Int> = []
 
 private enum PanLimit {
     /// Apps get this long to answer a step.
@@ -63,6 +75,7 @@ private enum PanLimit {
 /// Whether the view of this strip still belongs to the fingers. Not once somebody has changed the focus or the workspace.
 @MainActor func keepsPan(_ strip: ColumnStrip, _ workspace: Workspace) -> Bool {
     guard let pan, pan.workspace == workspace.name else { return false }
+    if workspace.workspaceMonitorInfo.displayID != pan.display { drop(); return false }
     let isOurs = strip.focusedWindow.map { $0 == pan.focused || $0 == pan.former || $0 == pan.target } ?? false
         && workspace.isVisible && currentlyManipulatedWithMouseWindowId == nil && TrayMenuModel.shared.isEnabled
     if !isOurs { drop() }
@@ -83,17 +96,17 @@ private enum PanLimit {
 }
 
 /// `translation`: points since `began`, positive for fingers that go to the right; the row goes with them. `velocity`: points per
-/// second now. `pointer` is a point as in `CGEvent.location`, from the top left. False: there is no row, or something else has it.
+/// second now. `pointer` is a point as in `CGEvent.location`, from the top left.
 @MainActor @discardableResult
-public func workspaceMenuStripPan(_ phase: StripPanPhase, translation: CGFloat, velocity: CGFloat, at pointer: CGPoint) -> Bool {
-    guard translation.isFinite, velocity.isFinite else { return false }
+public func workspaceMenuStripPan(_ phase: StripPanPhase, translation: CGFloat, velocity: CGFloat, at pointer: CGPoint) -> StripPanAnswer {
+    guard translation.isFinite, velocity.isFinite else { return .busy }
     if phase == .began { return begin(at: pointer) }
-    guard let now = pan, case .held = now.stage else { return false } // Also what comes after the end
-    guard let workspace = Workspace.all.first(where: { $0.name == now.workspace }), workspace.isVisible,
+    guard let now = pan, case .held = now.stage else { return .busy } // Also what comes after the end
+    guard let workspace = Workspace.all.first(where: { $0.name == now.workspace }), workspace.isVisible, workspace.workspaceMonitorInfo.displayID == now.display,
           workspace.scrolls, strips[now.workspace]?.strip.isPanned == true, let unit = unit(of: workspace)
     else {
         letGo()
-        return false
+        return .busy
     }
     pan!.heardAt = EngineTime.current.now()
     pan!.share = -translation / unit
@@ -104,7 +117,7 @@ public func workspaceMenuStripPan(_ phase: StripPanPhase, translation: CGFloat, 
             end(at: -(translation + velocity * PanLimit.throwing) / unit, towards: isSwipe ? (velocity < 0 ? 1 : -1) : 0)
         case .ended, .cancelled: goHome()
     }
-    return true
+    return .taken
 }
 
 /// The points of one screen of the strip.
@@ -113,18 +126,17 @@ public func workspaceMenuStripPan(_ phase: StripPanPhase, translation: CGFloat, 
     return unit > 0 ? unit : nil
 }
 
-@MainActor private func begin(at pointer: CGPoint) -> Bool {
+@MainActor private func begin(at pointer: CGPoint) -> StripPanAnswer {
     let driver = SwitchDriver.shared
-    guard TrayMenuModel.shared.isEnabled, pointer.x.isFinite, pointer.y.isFinite, !globalUnsortedMonitorInfos.isEmpty, currentlyManipulatedWithMouseWindowId == nil,
-          !isLeftMouseButtonDown
-    else { return false }
+    guard TrayMenuModel.shared.isEnabled, pointer.x.isFinite, pointer.y.isFinite, !globalUnsortedMonitorInfos.isEmpty else { return .busy }
     let monitor = Point(x: pointer.x, y: pointer.y).monitorApproximation, workspace = monitor.visibleWorkspace, display = monitor.displayID
-    guard workspace.scrolls, driver.mayPan(display), let kept = strips[workspace.name], kept.isCurrent, !kept.isWaiting else { return false }
+    guard workspace.scrolls, !workspace.rootTilingContainer.allLeafWindowsRecursive.isEmpty else { return .noRow }
+    guard currentlyManipulatedWithMouseWindowId == nil, !isLeftMouseButtonDown, driver.mayPan(display), let kept = strips[workspace.name], kept.isCurrent, !kept.isWaiting else { return .busy }
     // The last one may still be on its way. The new one goes on from there, and from the window that was to get the focus
     if pan?.workspace != workspace.name || !kept.strip.isPanned { letGo() }
-    guard var strip = strips[workspace.name]?.strip, !strip.isEmpty else { return false }
+    guard var strip = strips[workspace.name]?.strip, !strip.isEmpty else { return .busy }
     strip.beginPan()
-    guard let focused = strip.panWindow else { return false }
+    guard let focused = strip.panWindow else { return .busy }
     strips[workspace.name]?.strip = strip
     lastPan += 1
     let now = EngineTime.current.now(), number = lastPan
@@ -132,12 +144,12 @@ public func workspaceMenuStripPan(_ phase: StripPanPhase, translation: CGFloat, 
                  focused: focused, former: strip.focusedWindow, heardAt: now, steppedAt: now - .seconds(1))
     Task.startUnstructured { @MainActor in
         while let it = pan, it.number == number, case .held = it.stage {
-            if EngineTime.current.now() >= it.heardAt + PanLimit.silence { return goHome() }
+            if EngineTime.current.now() >= it.heardAt + PanLimit.silence { return end(at: it.share, towards: 0) }
             await EngineTime.current.sleep(it.heardAt + PanLimit.silence)
             if Task.isCancelled { return }
         }
     }
-    return true
+    return .taken
 }
 
 // MARK: Letting go
@@ -146,27 +158,27 @@ public func workspaceMenuStripPan(_ phase: StripPanPhase, translation: CGFloat, 
     guard let now = pan, let window = strips[now.workspace]?.strip.releasePan(at: share, towards: towards) else { return goHome() }
     let number = now.number
     pan!.target = window
+    focusing.insert(number)
     glide()
     Task.startUnstructured { @MainActor in
-        await workspaceMenuSession {
+        if let token: RunSessionGuard = .isServerEnabled { try? await runLightSession(.menuBarButton, token) {
             // A newer pan that began meanwhile counts on it too. Anything else that got the focus keeps it
             guard let now = pan, now.number == number && now.target == window || now.focused == window, strips[now.workspace]?.strip.isPanned == true,
                   let it = Window.get(byId: OpaqueWindowId(window)), it.nodeWorkspace?.name == now.workspace, it.nodeWorkspace?.isVisible == true
             else { return }
             _ = it.focusWindow()
-            if now.number == number, case .waiting = now.stage { drop() } // The layout after this shows it at its place
-        }
-        guard let now = pan, now.number == number else { return }
-        pan!.isFocusDone = true
-        if case .waiting = now.stage { letGo() } // There was no session
+            focusing.remove(number)
+            if focusing.isEmpty, case .waiting = now.stage { drop() } // The layout after this shows it at its place
+        } }
+        focusing.remove(number) // Also if there was no session, or somebody else has the focus
+        if focusing.isEmpty, let now = pan, case .waiting = now.stage { letGo() }
     }
 }
 
 @MainActor private func goHome() {
     guard let now = pan, strips[now.workspace] != nil else { return drop() }
     strips[now.workspace]?.strip.returnPan()
-    pan!.isFocusDone = true
-    if SwitchDriver.shared.slidesPictures { letGo() } else { glide() }
+    if SwitchDriver.shared.slidesPictures, focusing.isEmpty { letGo() } else { glide() }
 }
 
 @MainActor private func glide() {
@@ -182,6 +194,7 @@ public func workspaceMenuStripPan(_ phase: StripPanPhase, translation: CGFloat, 
     drop()
     guard strips[last.workspace]?.strip.isPanned == true else { return }
     strips[last.workspace]?.strip.endPan()
+    if mouseLocation.monitorApproximation.displayID == last.display { pointerIsOverSomethingNew() }
     if FocusTurn.isAnyInBody { return } // It ends with a layout
     SwitchDriver.shared.wish(isCommand: false)
 }
@@ -238,9 +251,9 @@ public func workspaceMenuStripPan(_ phase: StripPanPhase, translation: CGFloat, 
         SwitchDriver.shared.wish(isCommand: false)
     }
     guard let after = pan, after.number == now.number else { return }
-    if isOver, after.isFocusDone { return letGo() }
+    if isOver, focusing.isEmpty { return letGo() }
     if case .gliding = after.stage { waitForNext() }
 }
 
 /// For tests.
-@MainActor func resetPanForTests() { drop() }
+@MainActor func resetPanForTests() { (pan, focusing) = (nil, []) }

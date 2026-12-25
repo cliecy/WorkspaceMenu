@@ -130,6 +130,15 @@ extension ColumnStrip {
         settle()
     }
 
+    /// As it will stand once the fingers and the glide after them are done, with the focus on this window. The same if it isn't panned.
+    public func rested(on window: UInt64? = nil) -> ColumnStrip {
+        guard isPanned else { return self }
+        var next = self
+        next.select(window)
+        next.endPan()
+        return next
+    }
+
     /// Every way in which left and right can leave the row, beginning with how it was before the pan.
     private func rests(from window: UInt64) -> [ColumnStrip] {
         struct Rest: Hashable {
