@@ -109,13 +109,16 @@ final class SoftDriver: Sendable {
 
     @MainActor func press() -> Int {
         let now = now()
-        surface.show()
         let (press, end) = state.withLock { ($0.press(at: now), $0.end) }
         if runs {
+            // Bringing in the window takes a moment, and what goes on beneath must not wait for that.
+            DispatchQueue.main.async { self.showIfUp() }
             run()
             DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + (end - now) + 0.3) { [weak self] in
                 self?.rescue(press)
             }
+        } else {
+            showIfUp()
         }
         return press
     }
@@ -127,6 +130,7 @@ final class SoftDriver: Sendable {
     func rescue(_ press: Int) {
         guard state.withLock({ $0.press == press }), !surface.isClear else { return }
         surface.hideNow()
+        DispatchQueue.main.async { self.hideIfOver() }
     }
 
     /// One picture frame. True when it was the last.
@@ -139,6 +143,11 @@ final class SoftDriver: Sendable {
         surface.set(level)
         if isOver { DispatchQueue.main.async { self.hideIfOver() } }
         return isOver
+    }
+
+    @MainActor private func showIfUp() {
+        let now = now()
+        if state.withLock({ !$0.isOver(at: now) }) { surface.show() }
     }
 
     @MainActor private func hideIfOver() {
@@ -211,7 +220,7 @@ final class SoftDriver: Sendable {
         panel.contentView = view
         panel.orderFrontRegardless()
         ribbonProxyClearEventShape?(panel.windowNumber)
-        let window = SoftWindow(root, UInt32(max(panel.windowNumber, 0)))
+        let window = SoftWindow(root, panel)
         window.hide() // AppKit shows a new window's layer once by itself.
         return Cover(frame: frame, panel: panel, driver: SoftDriver(window))
     }
@@ -230,13 +239,15 @@ final class SoftDriver: Sendable {
     public var overlayWindows: Set<CGWindowID> { Set(covers.values.map { CGWindowID(max($0.panel.windowNumber, 0)) }) }
 }
 
-/// The real blur: a clear window over the display with the window server's blur behind it, which keeps the colours.
+/// The real blur: a clear window over the display with the window server's blur behind it, which keeps the colours. It is
+/// on screen only while there is a blur: one that stays gets in the way of screenshots, shared windows and full-screen video.
 final class SoftWindow: SoftSurface {
     /// In points, at its thickest.
     static let radius = 40.0
 
     private struct Root: @unchecked Sendable { let layer: CALayer }
     private let root: Root
+    @MainActor private let panel: NSPanel
     private let id: UInt32
     private let shown = Mutex(0.0)
 
@@ -250,9 +261,10 @@ final class SoftWindow: SoftSurface {
     }()
     static var isPossible: Bool { setRadius != nil }
 
-    @MainActor init(_ root: CALayer, _ id: UInt32) {
+    @MainActor init(_ root: CALayer, _ panel: NSPanel) {
         self.root = Root(layer: root)
-        self.id = id
+        self.panel = panel
+        id = UInt32(max(panel.windowNumber, 0))
     }
 
     var isClear: Bool { shown.withLock { $0 == 0 } }
@@ -266,8 +278,18 @@ final class SoftWindow: SoftSurface {
         }
     }
 
-    @MainActor func show() { setHidden(false) }
-    @MainActor func hide() { setHidden(true) }
+    @MainActor func show() {
+        if !panel.isVisible {
+            panel.orderFrontRegardless()
+            // As the overlay does whenever it comes back: clicks go through it.
+            ribbonProxyClearEventShape?(panel.windowNumber)
+        }
+        setHidden(false)
+    }
+    @MainActor func hide() {
+        setHidden(true)
+        panel.orderOut(nil)
+    }
 
     func hideNow() {
         set(0)
