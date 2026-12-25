@@ -248,7 +248,8 @@ final class AppWriter: Sendable {
     private let thread: any WriterThread
     private let isAssisted: @Sendable () -> Bool
     private let news: @Sendable (WriteNews) -> Void
-    private let state = Mutex(State())
+    private let debt: OwedFlags.Debt
+    private let state: Mutex<State>
 
     /// The flag is off because of this writer and not given back yet.
     var owesFlag: Bool { state.withLock { $0.owesFlag } }
@@ -258,17 +259,31 @@ final class AppWriter: Sendable {
 
     /// `news` is called on the app's thread or inside a call on the caller's, in the order things happened. It should
     /// only pass them on, in order. `isAssisted` says whether VoiceOver or Switch Control runs, which need the flag. It
-    /// is called on the app's thread.
+    /// is called on the app's thread. `debt` is what outlives a crash of it: the flag that an earlier writer has left off is
+    /// given back like one of its own.
     init(
         app: any WriterApp,
         thread: any WriterThread,
         isAssisted: @escaping @Sendable () -> Bool = { AssistiveTools.shared.areRunning },
+        debt: OwedFlags.Debt = OwedFlags.Debt(),
         news: @escaping @Sendable (WriteNews) -> Void,
     ) {
         self.app = app
         self.thread = thread
         self.isAssisted = isAssisted
         self.news = news
+        self.debt = debt
+        var first = State()
+        if debt.isOwed {
+            first.heard = .on
+            first.owesFlag = true
+            first.giveBackAt = thread.now + Self.holdsFlag // Its windows get their places first
+        }
+        state = Mutex(first)
+        if debt.isOwed {
+            thread.run { self.setTimer() }
+            return
+        }
         // The app has just answered when its windows were registered. Later it may not, and then this is what we know.
         thread.run {
             guard self.state.withLock({ $0.heard == .nothing && $0.finishBy == nil && !$0.isClosed }), !isAssisted() else { return }
@@ -666,10 +681,12 @@ final class AppWriter: Sendable {
     private func sendOff() {
         if isAssisted() { return giveBack() }
         let now = thread.now
-        state.withLock { state in
-            state.owesFlag = true
+        let isNew = state.withLock { state in
+            defer { state.owesFlag = true }
             state.giveBackAt = now + Self.holdsFlag
+            return !state.owesFlag
         }
+        if isNew { debt.note(true) }
         _ = request(within: Self.offAnswer) { app.setFlag(false, limit: $0) }
     }
 
@@ -694,7 +711,7 @@ final class AppWriter: Sendable {
             }
         }
         let now = thread.now
-        state.withLock { state in
+        let isOver = state.withLock { state in
             if isRefused { state.refusedGiveBacks += 1 }
             if isBack || state.refusedGiveBacks >= Self.refusedGiveBacks {
                 state.owesFlag = false
@@ -704,7 +721,9 @@ final class AppWriter: Sendable {
                 state.failedGiveBacks += 1
                 state.giveBackAt = now + .seconds(min(1 << min(state.failedGiveBacks - 1, 5), 30))
             }
+            return !state.owesFlag
         }
+        if isOver { debt.note(false) }
         setTimer()
     }
 
