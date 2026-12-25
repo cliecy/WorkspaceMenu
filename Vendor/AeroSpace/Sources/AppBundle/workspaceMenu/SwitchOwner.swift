@@ -162,6 +162,8 @@ enum SwitchOwner {
         case pause, resume, quit
         /// An app that refused may answer again. The limits for that count for nothing any more.
         case tryAgain
+        /// The user wants these smaller than they once took. What they made of a goal before doesn't count any more.
+        case askAnew(Set<WindowId>)
         case opened
         case closed(WindowId)
         /// Minimised, in native fullscreen, or its app is hidden. The next wish leaves it out.
@@ -438,6 +440,11 @@ private struct Step {
             case .tryAgain:
                 for id in state.windows.keys { state.windows[id]!.forgetTries() }
                 restartLimits()
+            case .askAnew(let windows):
+                for id in windows {
+                    state.windows[id]?.rested?.isSure = false
+                    state.windows[id]?.forgetTries()
+                }
             case .opened: (needsRefresh, needsLook) = (true, true)
             case .closed(let window):
                 state.windows[window] = nil
