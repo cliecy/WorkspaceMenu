@@ -362,7 +362,7 @@ private final class FakeWallpaperClick: WallpaperClickSwitch {
 /// Issues 78 and 90: the pointer stays unless somebody turns that off, and nothing of macOS changes without the user.
 @MainActor
 private func testPointerAndWallpaper() {
-    let suite = "WorkspaceMenuTests.pointerAndWallpaper", defaults = UserDefaults(suiteName: suite)!
+    let suite = testSuite("WorkspaceMenuTests.pointerAndWallpaper"), defaults = UserDefaults(suiteName: suite)!
     defaults.removePersistentDomain(forName: suite)
     defer { defaults.removePersistentDomain(forName: suite) }
     let feedback = FeedbackCenter()
@@ -417,7 +417,7 @@ private func testSwitchStyle() {
     checkPages(SwitchStyle.caption(.slide, allowed: true, reduceMotion: true) != SwitchStyle.caption(.slide, allowed: false, reduceMotion: true),
                "The missing permission goes before Reduce Motion")
 
-    let suite = "WorkspaceMenuTests.switchStyle", defaults = UserDefaults(suiteName: suite)!
+    let suite = testSuite("WorkspaceMenuTests.switchStyle"), defaults = UserDefaults(suiteName: suite)!
     defaults.removePersistentDomain(forName: suite)
     defer { defaults.removePersistentDomain(forName: suite) }
     let feedback = FeedbackCenter()

@@ -66,7 +66,7 @@ private final class SlotEngine: WindowEngine {
 
 @MainActor
 func testMoveBetweenSlots() async {
-    let suite = "WorkspaceMenuMoveBetweenSlots.\(UUID().uuidString)"
+    let suite = testSuite("WorkspaceMenuMoveBetweenSlots")
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     let modes = WindowModeController(defaults: defaults, layoutsFile: FileManager.default.temporaryDirectory

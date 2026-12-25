@@ -117,7 +117,7 @@ private func testCountAndReturnAll() {
 
 @MainActor
 private func testMessages() {
-    let suite = "WorkspaceMenu.floating.\(UUID().uuidString)"
+    let suite = testSuite("WorkspaceMenu.floating")
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     let feedback = FeedbackCenter()

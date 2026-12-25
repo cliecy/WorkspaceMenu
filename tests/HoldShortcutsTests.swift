@@ -136,7 +136,7 @@ private func testHoldHint() {
 // MARK: Settings
 
 private func testDefaults() -> (UserDefaults, String) {
-    let suite = "HoldShortcutsTests.\(UUID().uuidString)"
+    let suite = testSuite("HoldShortcutsTests")
     let defaults = UserDefaults(suiteName: suite)!
     AppLanguage.english.save(defaults) // A new model reads the language again.
     return (defaults, suite)
