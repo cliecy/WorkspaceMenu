@@ -104,7 +104,7 @@ private func newConnection(_ connection: NWConnection) async { // todo add exit 
 
 /// WorkspaceMenu: a command that only reads is no session. It answers from the tree as it is and holds nothing up.
 @MainActor
-private func runSocketCommand<T>(_ command: any Command, _ token: RunSessionGuard, body: @MainActor () async throws -> T) async throws -> T {
+func runSocketCommand<T>(_ command: any Command, _ token: RunSessionGuard, body: @MainActor () async throws -> T) async throws -> T {
     if command.onlyReads { return try await body() }
     let result = try await runCommandSession(.socketServer(command.args), token, picksWorkspace: command.picksWorkspace, picksFocus: command.picksFocus, closes: command.closes, body: body)
     await SwitchDriver.shared.focusSent() // Who asked may type next

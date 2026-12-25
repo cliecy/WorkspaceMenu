@@ -266,7 +266,7 @@ enum AeroSpace {
 final class MenuController: NSObject, NSApplicationDelegate {
     // The first and only item keeps AppKit's default Item-0 identity across launches.
     private lazy var item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-    private let commands = DispatchQueue(label: "WorkspaceMenu.commands", qos: .userInitiated)
+    private let commands = CommandQueue()
     private var ready = false
     private var spaces: [Workspace] = []
     private var history = WorkspaceHistory()
@@ -911,25 +911,22 @@ final class MenuController: NSObject, NSApplicationDelegate {
 
     private func readSnapshot(_ process: Process, native: [FullscreenSpace], maximized: [String: MaximizedWindow],
                               read: @escaping @Sendable () -> [Workspace]?) {
-        commands.async { [weak self] in
-            let result = read()
-            DispatchQueue.main.async {
-                guard let self, self.subscription === process else { return }
-                self.refreshing = false
-                guard self.stream.enabled else { return }
-                guard let result, !result.isEmpty else {
-                    self.unavailable(.unreadable)
-                    return
-                }
-                let hand = self.model.integrated ? self.modes.engine?.handFloatedWindows() ?? [] : []
-                let aside = self.model.integrated ? self.modes.engine?.windowsAside() ?? [:] : [:]
-                var spaces = Workspace.markingMaximized(Workspace.markingHandFloated(result, hand), maximized)
-                for index in spaces.indices { spaces[index].aside = aside[spaces[index].name] }
-                self.loaded(spaces, native: native)
-                if self.pending {
-                    self.pending = false
-                    self.refresh()
-                }
+        commands.outside(onlyReads: true, read) { [weak self] result in
+            guard let self, self.subscription === process else { return }
+            self.refreshing = false
+            guard self.stream.enabled else { return }
+            guard let result, !result.isEmpty else {
+                self.unavailable(.unreadable)
+                return
+            }
+            let hand = self.model.integrated ? self.modes.engine?.handFloatedWindows() ?? [] : []
+            let aside = self.model.integrated ? self.modes.engine?.windowsAside() ?? [:] : [:]
+            var spaces = Workspace.markingMaximized(Workspace.markingHandFloated(result, hand), maximized)
+            for index in spaces.indices { spaces[index].aside = aside[spaces[index].name] }
+            self.loaded(spaces, native: native)
+            if self.pending {
+                self.pending = false
+                self.refresh()
             }
         }
     }
@@ -1250,16 +1247,19 @@ final class MenuController: NSObject, NSApplicationDelegate {
             return
         }
         changes += 1
-        commands.async { [weak self] in
-            let switched = AeroSpace.run(cli, ["workspace", "--", name]) != nil
-            DispatchQueue.main.async {
-                guard let self, self.subscription === process else { return }
-                if !switched {
-                    self.cycle = WorkspaceCycle()
-                    self.feedback.post(L.switchFailed(name), kind: .error)
-                }
-                self.refresh()
+        let then: @MainActor @Sendable (Bool) -> Void = { [weak self] switched in
+            guard let self, self.subscription === process else { return }
+            if !switched {
+                self.cycle = WorkspaceCycle()
+                self.feedback.post(L.switchFailed(name), kind: .error)
             }
+            self.refresh()
+        }
+        if model.integrated, let engine = modes.engine {
+            // Without a program that has to start first: a swipe or a shortcut shows its workspace that much sooner
+            commands.inside { Task { then(await engine.goToWorkspace(name)) } }
+        } else {
+            commands.outside({ AeroSpace.run(cli, ["workspace", "--", name]) != nil }, then: then)
         }
     }
 
@@ -1375,10 +1375,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
             completion(nil)
             return
         }
-        commands.async {
-            let result = AeroSpace.run(cli, arguments)
-            DispatchQueue.main.async { completion(result) }
-        }
+        commands.outside({ AeroSpace.run(cli, arguments) }, then: completion)
     }
 
     // MARK: - Clicks

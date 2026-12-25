@@ -84,6 +84,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         resetClosedWindowsCache()
         CloseHides.shared.reset()
 
+        makeRowDisplayLink = { [mac] in LinkOnMac(mac, $0, $1) }
         displaysClipWindows = { [mac] in mac.habits.hasSeparateSpaces ?? true }
 
         let clock = mac.clock, main = mac.main
@@ -155,6 +156,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
     /// Nothing of this run may reach the next one.
     func finish() {
         workspaceMenuMovePointer = movesPointer
+        makeRowDisplayLink = { _, _ in nil }
         (config.onFocusChanged, config.onFocusedMonitorChanged) = (.empty, .empty)
         mac.program = nil
         mac.watcher = nil

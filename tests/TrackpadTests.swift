@@ -570,9 +570,52 @@ private func testTouches() {
     check(GestureTap.fingers([lifted]).map(\.value.count) == [0], "The last finger that lifts does say something")
 }
 
+/// The file that the lab plays goes the same way as real fingers.
+@MainActor
+private func testPlayedGestures(_ pad: Pad) async {
+    check(PlayedGestures.words("# a hand\n0 0\n8.5 0.1\n") == [.init(at: 0, x: 0), .init(at: 0.0085, x: 0.1)], "Lines")
+    for broken in ["", "# nothing", "0 0\n8", "8 0\n4 1", "0 nan", "-1 0", "a b"] { check(PlayedGestures.words(broken) == nil, "Broken: \(broken)") }
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("played-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: file) }
+    try? "0 0\n10 -0.3\n".write(to: file, atomically: true, encoding: .utf8)
+    let played = PlayedGestures(file) { pad.taps.last!.heard($0, $1, $2) }
+    defer { played.stop() }
+    try? await Task.sleep(for: .milliseconds(400))
+    check(pad.result().isEmpty, "What was there before is not played")
+    pad.hasRow = true
+    let track = (0 ... 20).map { "\($0 * 10) \(-0.015 * Double($0))" }.joined(separator: "\n")
+    try? track.write(to: file, atomically: true, encoding: .utf8)
+    try? await Task.sleep(for: .milliseconds(900))
+    check(pad.translations.contains { $0 < -300 }, "It has gone all the way: \(pad.translations)")
+    let result = pad.result()
+    check(result == ["began", "changed", "ended"], "Played: \(result)")
+    pad.hasRow = false
+}
+
+@MainActor
+private func testCommandOrder() async {
+    let queue = CommandQueue()
+    var order: [String] = []
+    queue.inside { order.append("alone") }
+    check(order == ["alone"], "Nothing waits, so at once")
+    queue.outside(onlyReads: true, { usleep(30_000) }) { order.append("read") }
+    queue.inside { order.append("beside a read") }
+    check(order.count == 2, "One that only reads holds nobody up")
+    queue.outside({ usleep(30_000) }) { order.append("move") }
+    queue.inside { order.append("switch") }
+    queue.outside({}) { order.append("move again") }
+    queue.inside { order.append("switch again") }
+    check(order.count == 2, "The switch waits for the move before it")
+    for _ in 0 ..< 200 where order.count < 7 { try? await Task.sleep(for: .milliseconds(10)) }
+    check(order == ["alone", "beside a read", "read", "move", "switch", "move again", "switch again"], "In order: \(order)")
+    queue.inside { order.append("later") }
+    check(order.last == "later", "Everything is done")
+}
+
 @MainActor
 func testTrackpadGestures() async {
     testTouches()
+    await testCommandOrder()
     let left = hand(3, by: CGVector(dx: -0.3, dy: 0), time: 0.3), right = hand(3, by: CGVector(dx: 0.3, dy: 0), time: 0.3)
     let up4 = hand(4, by: CGVector(dx: 0, dy: 0.3), time: 0.3)
     let tap = (0..<3).map { Track(at: CGPoint(x: 0.3 + 0.1 * CGFloat($0), y: 0.4), to: 0.1, id: $0) }
@@ -581,6 +624,8 @@ func testTrackpadGestures() async {
         let result = pad.result()
         check(result == wanted, "\(message): \(result)", line: line)
     }
+
+    await testPlayedGestures(pad)
 
     // The preset: content follows the fingers
     pad.play(left)

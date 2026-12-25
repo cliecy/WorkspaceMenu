@@ -371,14 +371,6 @@ final class SwitchDriver {
         return !stage.isOutOfSight && stage.cover?.isScroll ?? true
     }
 
-    /// An app has not taken the last place of its window yet.
-    func isPlacing(on display: UInt32) -> Bool {
-        state.windows.values.contains { window in
-            guard window.display == display, let ask = window.ask, case .at = ask.goal else { return false }
-            return !ask.hasMoved
-        }
-    }
-
     private var hasDragged = false
     private var isDragging: Bool { hasDragged && isLeftMouseButtonDown }
 

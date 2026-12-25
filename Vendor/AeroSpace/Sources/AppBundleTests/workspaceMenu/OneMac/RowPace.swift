@@ -72,6 +72,12 @@ struct RowPace {
         }
     }
 
+    func only(_ columns: Set<Int>) -> RowPace {
+        var pace = self
+        for index in refreshes.indices { pace.refreshes[index].windows = refreshes[index].windows.filter { columns.contains($0.key) } }
+        return pace
+    }
+
     /// While the fingers have it.
     var held: Summary {
         var sum = Summary(), late: [CGFloat] = [], gaps: [CGFloat] = [], uneven: [CGFloat] = [], still: [Int: Int] = [:]
@@ -125,8 +131,8 @@ extension MacRun {
             }
         }
         let end = start + track.points.last!.at + 700.ms
-        // The refreshes of the display have nothing to do with when the fingers began
-        for time in stride(from: start + pace.frame / 3, to: end, by: pace.frame) {
+        // Before anybody else hears of a refresh: this is what it shows
+        for time in stride(from: mac.nextRefresh(perSecond: rate), to: end, by: pace.frame) {
             mac.clock.at(time) { [mac] in
                 MainActor.assumeIsolated {
                     var windows: [Int: CGFloat] = [:]
