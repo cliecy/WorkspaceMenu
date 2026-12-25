@@ -5,6 +5,7 @@ The sources of the 3.0 films (42 s, 60 fps, three versions). Everything runs hea
     npm install                                   # playwright, sharp, ffmpeg-static, ffprobe-static, fonts
     python3 -m venv venv && venv/bin/pip install numpy scipy pillow soundfile
     bash all.sh                                   # three videos into ~/Movies/WorkspaceMenu-3.0 (OUT=... to change, SLOT=<command> in front of heavy steps)
+    bash web.sh                                   # the two landscape films small, 1280x720 under 3.5 MB, and posters, into .../web (needs the frames in work/)
     bash checkall.sh                              # all checks on the finished files, into work/final
     node cover.js zh|en h|v out.png               # a cover
 
