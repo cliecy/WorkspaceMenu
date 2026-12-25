@@ -898,6 +898,14 @@ final class BenchMac {
         bench.log.add(.focused("a panel"))
     }
 
+    /// Our settings open while the empty desktop has the keyboard. Our app is in front already.
+    func openSettings() {
+        front = nil
+        isDesktop = false
+        frontPid = myPid
+        bench.log.add(.focused("our settings"))
+    }
+
     /// Our settings close, and AppKit gives the keyboard to our invisible window. Our app was in front all the time.
     func closeSettings() {
         front = nil

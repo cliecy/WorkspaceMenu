@@ -200,6 +200,7 @@ final class FocusOwner {
     func cameToFront(pid: Int32) {
         let isLeftHidden = requests.appInFront.map { $0 != pid && app($0)?.isHidden == true } ?? false
         perform(requests.cameToFront(pid: pid, isLeftHidden: isLeftHidden, now: now))
+        if pid == FocusRequests.Target.desktop.pid { watchPointerOnDesktop() }
         overlays = pid == FocusRequests.Target.desktop.pid ? nil : (pid, SwitchDriver.shared.overlays(of: pid))
         Task.startUnstructured { @MainActor in // It can show a moment after its app has come
             await EngineTime.current.sleep(self.now + Self.overlayLimit)

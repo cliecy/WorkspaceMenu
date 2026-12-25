@@ -22,6 +22,7 @@ import Common
     focusFollowsMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { @MainActor event in
         mouseMoved(to: event.locationInWindow.asMyPoint.withYAxisFlipped, isOverWindow: PointerLookup.shared.isOverWindow)
     }
+    if FocusOwner.shared.requests.appInFront == myPid { watchPointerOnDesktop() }
 }
 
 @MainActor func mouseMoved(to location: Point, isOverWindow: @escaping @Sendable (Point) async -> Bool?) {
@@ -92,8 +93,30 @@ struct Hover {
     hover.commandRan(at: pointer)
 }
 
+/// WorkspaceMenu: on an empty workspace our own app has the keyboard, and the monitor for the pointer hears only what goes to
+/// other apps. So its place is read there, for as long as that lasts.
+@MainActor private var pointerWatch: Task<Void, Never>?
+@MainActor func watchPointerOnDesktop() {
+    if !config.focusFollowsMouse.enabled { return }
+    pointerWatch?.cancel()
+    pointerWatch = Task.startUnstructured { @MainActor in
+        var last = mouseLocation
+        while config.focusFollowsMouse.enabled, FocusOwner.shared.requests.appInFront == myPid {
+            await EngineTime.current.sleep(EngineTime.current.now() + .milliseconds(50))
+            if Task.isCancelled { return }
+            let location = mouseLocation
+            defer { last = location }
+            // Our settings are our app too, and nothing takes the keyboard from them. Nor is this for the end of a drag
+            if location == last || isLeftMouseButtonDown || workspaceMenuDesktopHasKeyboard?() != true { continue }
+            mouseMoved(to: location, isOverWindow: PointerLookup.shared.isOverWindow)
+        }
+    }
+}
+
 @MainActor func resetHoverForTests() {
     focusFollowsTask?.cancel()
+    pointerWatch?.cancel()
+    PointerLookup.shared.look = PointerLookup.realLook
     hover = Hover()
 }
 

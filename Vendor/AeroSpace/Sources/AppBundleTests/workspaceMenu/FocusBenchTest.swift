@@ -553,6 +553,31 @@ struct FocusBenchTest {
         try await bench.finish()
     }
 
+    /// Our own app has the keyboard on an empty workspace, and nobody hears of the pointer (focus-7).
+    @Test(arguments: [true, false]) func thePointerIsFollowedFromAnEmptyWorkspace(isInSettings: Bool) async throws {
+        let bench = try await PassBench(.sideBySide)
+        let there = bench.window("there", on: "2")
+        #expect(bench.displays[1].setVisibleWorkspace(Workspace.get(byName: "2")))
+        config.focusFollowsMouse = FocusFollowsMouse(enabled: true)
+        try await bench.show("1")
+        bench.refreshesFollow = true
+        PointerLookup.shared.look = { _, tell in tell(true) }
+        let start = Point(x: 100, y: 300), end = there.frame.center
+        unsafe mouseForTests = (false, start)
+        defer { unsafe mouseForTests = nil }
+        bench.command("workspace 5")
+        try await bench.settle()
+        await bench.pass(300)
+        #expect(globalFocus.workspace.name == "5" && bench.mac.isDesktop, "\(bench.log.text)")
+        if isInSettings { bench.mac.openSettings() }
+        unsafe mouseForTests = (false, end)
+        await bench.pass(200)
+        try await bench.settle()
+        #expect((bench.mac.front === there) == !isInSettings, "\(bench.log.text)")
+        config.focusFollowsMouse = FocusFollowsMouse(enabled: false)
+        try await bench.finish()
+    }
+
     /// The question what is under the pointer blocks its thread while the app there hangs (focus-6, threads-4).
     @Test func theQuestionsAboutThePointerDoNotPileUp() async {
         let lookup = PointerLookup()
