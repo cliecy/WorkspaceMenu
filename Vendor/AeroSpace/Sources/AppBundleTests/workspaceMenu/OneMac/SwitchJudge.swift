@@ -709,7 +709,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     var workspace: String { current }
 
     /// Windows close, or go to the Dock. The workspace stays.
-    func loses(_ windows: [UInt32], isForAWhile: Bool = false) {
+    @MainActor func loses(_ windows: [UInt32], isForAWhile: Bool = false) {
         if !isForAWhile { for window in windows { shapes.touches(homes[window]) } }
         gone.formUnion(windows)
         hides(windows)
@@ -718,7 +718,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
 
     /// The person hides this app. One that is on its way to the front already comes all the same. And right after a command the
     /// program asks once more for an app that isn't in front, because macOS says only later that it is hidden.
-    func hides(_ app: FakeApp) {
+    @MainActor func hides(_ app: FakeApp) {
         if !mac.habits.unhidesApps, acts.isEmpty, !app.isExpected, ranAt.map({ mac.clock.now - $0 > 300.ms }) ?? true { hidden[app.pid] = mac.clock.now }
         hides(app.windows.map(\.id))
     }
@@ -747,7 +747,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     /// When windows last went out of sight without a command. It takes a moment until the program knows.
     private var lastLoss: Micro = -1_000_000
 
-    private func hides(_ windows: [UInt32]) {
+    @MainActor private func hides(_ windows: [UInt32]) {
         begins(isPlain: false)
         lastLoss = mac.clock.now
         // They had just gone to it, and nobody has seen its workspace yet
