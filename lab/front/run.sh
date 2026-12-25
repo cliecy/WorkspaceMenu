@@ -30,6 +30,7 @@ for _ in $(seq 1 1200); do
     pgrep -x Probe >/dev/null || { sleep 2; pgrep -x Probe >/dev/null || break; }
     sleep 1
 done
+/usr/bin/log show --last 20m --info --debug --predicate 'eventMessage CONTAINS "Rejecting expired request" OR eventMessage CONTAINS "SETFRONT"' > /tmp/front/system.log 2>&1 || true
 cp ~/Library/Logs/DiagnosticReports/Probe* /tmp/front/ 2>/dev/null || true
 screencapture -x /tmp/front/end.png || true
 python3 -B table.py /tmp/front/result.tsv | tee /tmp/front/table.md

@@ -38,29 +38,16 @@ func runTarget() {
 
 let skyLight = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY)
 typealias SetFront = @convention(c) (UnsafeMutablePointer<ProcessSerialNumber>, UInt32, UInt32) -> CGError
-typealias PostRecord = @convention(c) (UnsafeMutablePointer<ProcessSerialNumber>, UnsafeMutablePointer<UInt8>) -> CGError
 typealias ProcessForPid = @convention(c) (pid_t, UnsafeMutablePointer<ProcessSerialNumber>) -> OSStatus
 let setFront = dlsym(skyLight, "_SLPSSetFrontProcessWithOptions").map { unsafeBitCast($0, to: SetFront.self) }
-let postRecord = dlsym(skyLight, "SLPSPostEventRecordTo").map { unsafeBitCast($0, to: PostRecord.self) }
 let processForPid = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "GetProcessForPID").map { unsafeBitCast($0, to: ProcessForPid.self) }
 
-func windowServerFront(_ window: UInt32, isKey: Bool) -> String {
+/// Brings an app to the front as a user would. 0x200 is "user generated", 0x100 all windows, 0x400 no windows.
+func windowServerFront(_ window: UInt32, _ options: UInt32 = 0x200) -> String {
     guard let setFront, let processForPid else { return "no such call" }
     var process = ProcessSerialNumber()
-    let found = processForPid(getpid(), &process), error = setFront(&process, window, 0x200)
-    if isKey, let postRecord {
-        // "This window is key now", as the window server tells it. The layout is known from yabai (MIT)
-        var bytes = [UInt8](repeating: 0, count: 0xf8)
-        bytes[0x04] = 0xf8
-        bytes[0x3a] = 0x10
-        for index in 0x20 ..< 0x30 { bytes[index] = 0xff }
-        withUnsafeBytes(of: window) { for (index, byte) in $0.enumerated() { bytes[0x3c + index] = byte } }
-        for kind in [1, 2] as [UInt8] {
-            bytes[0x08] = kind
-            _ = postRecord(&process, &bytes)
-        }
-    }
-    return "\(found) \(error.rawValue)"
+    let found = processForPid(getpid(), &process)
+    return "\(found) \(setFront(&process, window, options).rawValue)"
 }
 
 // MARK: The probe
@@ -119,8 +106,12 @@ let asks: [(name: String, does: (Anchor) -> Void)] = [
         me.activate()
         axFront(async: false)
     }),
-    ("server", { $0.makeKey(); axError = windowServerFront(UInt32($0.windowNumber), isKey: false) }),
-    ("server-key", { $0.makeKey(); axError = windowServerFront(UInt32($0.windowNumber), isKey: true) }),
+    ("server", { $0.makeKey(); axError = windowServerFront(UInt32($0.windowNumber)) }),
+    ("server-order", { $0.makeKeyAndOrderFront(nil); axError = windowServerFront(UInt32($0.windowNumber)) }),
+    ("server-first", { axError = windowServerFront(UInt32($0.windowNumber)); $0.makeKey() }),
+    ("server-0", { $0.makeKey(); axError = windowServerFront(0) }),
+    ("server-none", { $0.makeKey(); axError = windowServerFront(0, 0x600) }),
+    ("server-now", { $0.makeKey(); axError = windowServerFront(UInt32($0.windowNumber)); me.activate(); axFront() }),
 ]
 
 struct Trial { let window: String, ask: Int, isByHotkey: Bool, isParked: Bool }
@@ -161,7 +152,9 @@ var hotkeyAt: Double?, onHotkey: (() -> Void)?
         AXUIElementSetAttributeValue(first, kAXPositionAttribute as CFString, AXValueCreate(.cgPoint, &place)!)
     }
     window.orderBack(nil) // As in the app, long before the request
-    pass(350)
+    pass(200)
+    post(CGKeyCode(kVK_ANSI_L)) // The user types in the other app. macOS then takes every request of ours for an old one
+    pass(150)
     (Anchor.typed, axError, hotkeyAt) = ([], "-", nil)
     let before = targetTyped().count
     var asked = nowMs()
@@ -208,14 +201,14 @@ var hotkeyAt: Double?, onHotkey: (() -> Void)?
     var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed)), hotkey: EventHotKeyRef?
     InstallEventHandler(GetApplicationEventTarget(), handler, 1, &spec, nil, nil)
     let registered = RegisterEventHotKey(UInt32(kVK_ANSI_9), UInt32(optionKey), EventHotKeyID(signature: 1, id: 1), GetApplicationEventTarget(), 0, &hotkey)
-    write("# hotkey \(registered), trusted \(AXIsProcessTrusted()), \(ProcessInfo.processInfo.operatingSystemVersionString), \(NSScreen.screens.map(\.frame)), calls \(setFront != nil) \(postRecord != nil) \(processForPid != nil)", to: "result.tsv")
+    write("# hotkey \(registered), trusted \(AXIsProcessTrusted()), \(ProcessInfo.processInfo.operatingSystemVersionString), \(NSScreen.screens.map(\.frame)), calls \(setFront != nil) \(processForPid != nil)", to: "result.tsv")
     guard let target = NSRunningApplication.runningApplications(withBundleIdentifier: "com.workspacemenu.lab.front.target").first else {
         return write("# no target", to: "result.tsv")
     }
     var trials: [Trial] = []
     for isByHotkey in [false, true] {
         for kind in kinds { trials.append(Trial(window: kind, ask: 0, isByHotkey: isByHotkey, isParked: true)) }
-        for kind in ["tiny", "full-clear", "desk-faint"] {
+        for kind in ["tiny", "full-clear"] {
             for ask in asks.indices.dropFirst() { trials.append(Trial(window: kind, ask: ask, isByHotkey: isByHotkey, isParked: true)) }
         }
         trials.append(Trial(window: "tiny", ask: 0, isByHotkey: isByHotkey, isParked: false))
