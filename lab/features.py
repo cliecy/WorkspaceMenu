@@ -658,6 +658,8 @@ class Lab:
                         continue
                     n["tries"] += 1
                     allowed, due = set(), set()
+                    # The Dock can bring the browser's window on the other display, which is then in front for the person, too
+                    brought = kind == "after a click in the Dock" and turn >= 2
                     real = two["pressed"] - one["pressed"]
                     told = []
                     for number, press in ((1, one), (2, two)):
@@ -666,7 +668,7 @@ class Lab:
                         if kind == "with a file dialog" and press["before"] and press["before"][0] not in known:  # The dialog
                             n["a dialog was in front"] += 1
                             continue
-                        if x in around.values():  # The workspace is empty. That one was never meant
+                        if x in around.values() and not brought:  # The workspace is empty. That one was never meant
                             n["only a window of the other display in view"] += 1
                             continue
                         allowed |= {x}
@@ -683,11 +685,11 @@ class Lab:
                         else:
                             n["nothing closed"] += 1
                             told.append(f"press {number} closed nothing, window {x} ({now_name(listed(), x)}) in front")
-                    wrong = gone - allowed | gone & set(around.values())
+                    wrong = gone - allowed | (set() if brought else gone & set(around.values()))
                     if wrong:
                         n["WRONG window closed"] += len(wrong)
                         told.append(f"WRONG window closed: {sorted(wrong)}, in front {front(one['before'])}, then {front(two['before'])}")
-                    raw.append({"kind": kind, "try": i, "at": at, "wait": wait, "gap": real, "one": one, "two": two, "gone": sorted(gone), "known": sorted(known), "told": told, "around": around})
+                    raw.append({"kind": kind, "try": i, "at": at, "wait": wait, "gap": real, "one": one, "two": two, "gone": sorted(gone), "known": sorted(known), "told": told, "around": dict(around)})
                     faults.append((f"{at}, " + ("" if kind == "twice" else f"{wait * 1000:.0f} ms after it, ") + f"{real * 1000:.0f} ms between: " + "; ".join(told) if told else None, None))
                     if around.get("f") in gone or around.get("note") in gone:
                         raise RuntimeError("the note or the window kept on top is gone, so this kind ends here")
