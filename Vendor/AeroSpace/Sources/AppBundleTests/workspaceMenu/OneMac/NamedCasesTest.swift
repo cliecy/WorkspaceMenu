@@ -890,6 +890,14 @@ import Testing
         }
     }
 
+    /// 32, seed 22. The key comes before the engine has learnt that the window it moves is a tab of the one before it.
+    @Test(arguments: [1, 40, 70]) func j32ATabThatWasMovedStaysThere(_ cost: Int) {
+        on(world([takes(cost.ms), usual], [w(0, 1), w(1, 2)]), known: cost < 40 ? nil : "32: the tab goes back to where the tab before it was") { run in
+            run.does("changeTab -1; wait 600; move-node-to-workspace 2; wait 4000")
+            #expect(run.home(of: 3) == "2")
+        }
+    }
+
     /// 24, seeds 69 and 187. The tab that goes has the new size by now, and the one that comes still has the old one.
     @Test(arguments: [1, 40, 100]) func j24ATabChangesWhileItsWindowGetsAnotherSize(_ cost: Int) {
         on(world([usual, takes(cost.ms), usual], [w(0, 1), w(1, 1), w(2, 2)])) { run in
