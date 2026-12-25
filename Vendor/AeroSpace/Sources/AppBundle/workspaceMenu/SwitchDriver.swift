@@ -208,6 +208,7 @@ final class SwitchDriver {
         let held = currentlyManipulatedWithMouseWindowId
         if isCarried || lastHeld != nil && held != lastHeld { look() } // The user has let go of it, somewhere
         (lastHeld, isCarried) = (held, false)
+        if isCommand { SwitchLog.shared?.reached(.tree) }
 
         let known = knowledge(), plan = FramePlan.make(known, held: held, paused: false)
         plan.store()
