@@ -427,9 +427,14 @@ final class FakeMac: @unchecked Sendable {
         }
     }
 
+    /// Where it has put them.
+    private(set) var pulled: [UInt32: CGRect] = [:]
+
     func pullBack(_ window: FakeWindow) {
         guard window.isOnScreen, isOutOfSight(window.own), let area = displays.first?.area else { return }
-        put(window, at: CGRect(origin: CGPoint(x: max(area.minX, area.maxX - window.own.width - 60), y: area.minY + 60), size: window.own.size))
+        let frame = CGRect(origin: CGPoint(x: max(area.minX, area.maxX - window.own.width - 60), y: area.minY + 60), size: window.own.size)
+        pulled[window.id] = frame
+        put(window, at: frame)
     }
 
     // MARK: Mission Control

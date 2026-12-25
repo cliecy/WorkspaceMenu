@@ -1126,6 +1126,8 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
                   let other = mac.displays(showing: seen).first(where: { $0.id != own && min($0.area.intersection(seen).width, $0.area.intersection(seen).height) > 10 }),
                   !(screen.displays[other.id]?.isCovered ?? false)
             else { finds(beside: window); continue }
+            // After it wakes, macOS takes some out of their corners
+            if mac.pulled[window] == fake.shown { continue }
             if besides[window] == nil { besides[window] = (mac.clock.now, other.id, fake.shown) }
         }
     }
@@ -1528,7 +1530,10 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     /// Nobody can say which window the person has moved among the others.
     private var isOrderOpen = true
 
-    private func forgetsOrder(of window: UInt32) { for name in order.keys { order[name]!.removeAll { $0 == window } } }
+    /// It goes elsewhere. On which side of it those come back that are away meanwhile, nobody can say then.
+    private func forgetsOrder(of window: UInt32) {
+        for name in order.keys where order[name]!.contains(window) { order[name]!.removeAll { $0 == window || isAwayForAWhile($0) } }
+    }
 
     /// In the Dock, in native fullscreen, or its app is hidden. When it comes back, it has the place that it had.
     private func isAwayForAWhile(_ window: UInt32) -> Bool {
@@ -1546,8 +1551,8 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
             if before != now { find(.order, "workspace \(workspace.name) has windows \(now), and had \(before)") }
             var all = tiles
             for (index, window) in known.enumerated() where !tiles.contains(window) && isAwayForAWhile(window) {
-                let neighbour = known[..<index].last { all.contains($0) }
-                all.insert(window, at: neighbour.flatMap { all.firstIndex(of: $0) }.map { $0 + 1 } ?? 0)
+                if let left = known[..<index].last(where: all.contains) { all.insert(window, at: all.firstIndex(of: left)! + 1) }
+                else if let right = known[(index + 1)...].first(where: all.contains) { all.insert(window, at: all.firstIndex(of: right)!) }
             }
             order[workspace.name] = all
         }
