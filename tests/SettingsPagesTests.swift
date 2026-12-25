@@ -339,6 +339,19 @@ private func testSwitchStyle() {
     let pictures = SwitchStyle.caption(.slide, allowed: true, reduceMotion: false)!
     for word in ["pictures of your windows", "only in memory", "dot"] { checkPages(pictures.contains(word), "Slide says: \(word)") }
     checkPages(SwitchStyle.caption(.slide, allowed: false, reduceMotion: false)!.hasPrefix(pictures), "Before the permission too")
+    // Whatever keeps the choice from doing what it says is named, with what happens instead
+    func line(_ style: SwitchStyle, allowed: Bool = true, motion: Bool = false, power: Bool = false, transparency: Bool = false) -> String {
+        SwitchStyle.caption(style, allowed: allowed, reduceMotion: motion, lowPower: power, reduceTransparency: transparency) ?? ""
+    }
+    for (text, cause) in [(line(.slide, allowed: false), "Screen Recording"), (line(.slide, motion: true), "Reduce Motion"), (line(.slide, power: true), "Low Power Mode")] {
+        checkPages(text.contains(cause) && text.hasSuffix("Soft is used."), "Slide falls back: \(text)")
+    }
+    for text in [line(.slide, allowed: false, transparency: true), line(.slide, motion: true, transparency: true), line(.slide, power: true, transparency: true),
+                 line(.soft, transparency: true)] {
+        checkPages(text.hasSuffix("windows change at once.") && !text.contains("Soft"), "No blur with Reduce Transparency: \(text)")
+    }
+    checkPages(line(.slide, transparency: true) == pictures, "Pictures don't need it")
+    checkPages(line(.soft, allowed: false, motion: true, power: true).isEmpty && line(.off, transparency: true).isEmpty, "Soft and Off do what they say")
     checkPages(SwitchStyle.caption(.slide, allowed: true, reduceMotion: true) != SwitchStyle.caption(.slide, allowed: false, reduceMotion: true),
                "The missing permission goes before Reduce Motion")
 

@@ -27,16 +27,18 @@ enum SwitchStyle: String, CaseIterable {
     }
 
     /// What sliding takes, and where the choice doesn't do what it says.
-    static func caption(_ shown: SwitchStyle, allowed: Bool, reduceMotion: Bool) -> String? {
-        guard shown == .slide else { return nil }
+    static func caption(_ shown: SwitchStyle, allowed: Bool, reduceMotion: Bool = false, lowPower: Bool = false,
+                        reduceTransparency: Bool = false) -> String? {
+        let noBlur = tr("Reduce Transparency is on in System Settings, so windows change at once.",
+                        "系统设置里打开了「降低透明度」，所以窗口直接更换。")
+        guard shown == .slide else { return shown == .soft && reduceTransparency ? noBlur : nil }
         let pictures = tr("Slide takes pictures of your windows, only in memory, and macOS shows its dot by the clock.",
                           "滑动会给你的窗口拍画面，只留在内存里，macOS 会在时钟旁显示小圆点。")
-        if !allowed {
-            return pictures + tr(" Until you allow Screen Recording, Soft is used.", "允许「录屏」之前，按「柔和」切换。")
-        }
-        if reduceMotion {
-            return pictures + tr(" Reduce Motion is on in System Settings, so Soft is used.", "系统设置里打开了「减弱动态效果」，所以按「柔和」切换。")
-        }
+        // Slide falls back to the blur, and without see-through things there is no blur either
+        let instead = reduceTransparency ? tr("windows change at once", "窗口直接更换") : tr("Soft is used", "按「柔和」切换")
+        if !allowed { return pictures + tr(" Until you allow Screen Recording, \(instead).", "允许「录屏」之前，\(instead)。") }
+        if reduceMotion { return pictures + tr(" Reduce Motion is on in System Settings, so \(instead).", "系统设置里打开了「减弱动态效果」，所以\(instead)。") }
+        if lowPower { return pictures + tr(" Low Power Mode is on, so \(instead).", "低电量模式已打开，所以\(instead)。") }
         return pictures
     }
 }
