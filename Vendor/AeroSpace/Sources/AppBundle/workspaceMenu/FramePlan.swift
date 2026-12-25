@@ -196,6 +196,7 @@ struct FramePlan {
     /// Don't wait to see it there.
     struct BroughtOut {
         let window: Window
+        let display: CGDirectDisplayID
         let topLeft: Point
         /// Nil: it keeps its own.
         let size: CGSize?
@@ -291,7 +292,7 @@ struct FramePlan {
             if window.windowId == held {
                 leftAlone.append(LeftAlone(window: window, reason: .heldByMouse))
             } else if let display, isAway(window), let place = freePlace(window, on: display) {
-                broughtOut.append(BroughtOut(window: window, topLeft: place.topLeft, size: place.size, source: place.source))
+                broughtOut.append(BroughtOut(window: window, display: displays[display].id, topLeft: place.topLeft, size: place.size, source: place.source))
             } else {
                 leftAlone.append(LeftAlone(window: window, reason: reason))
             }

@@ -485,6 +485,8 @@ final class BenchWindow: Window, CustomStringConvertible, @unchecked Sendable {
     @MainActor var isLeftOut = 0
     /// Its app lists it but says nothing about it, or the mouse button is down.
     @MainActor var isUnread = false
+    /// It is on another Space, or its app has taken it off the screen.
+    @MainActor var isElsewhere = false
     /// It stays although its close button is pressed.
     @MainActor var refusesToClose = false
     @MainActor var nativeState = MacosWindowNativeState.normal
@@ -815,6 +817,8 @@ private final class BenchFront: AbstractApp {
 /// Where windows are, as the window server lists them: not where they were asked to go, and possibly a little late.
 @MainActor
 final class BenchWindowServer {
+    /// When the list of windows was read.
+    var reads: [Int] = []
     struct Row: Equatable { let id: UInt64; let pid: Int32; let layer: Int; let frame: CGRect }
 
     private unowned let bench: PassBench
@@ -822,6 +826,8 @@ final class BenchWindowServer {
     var lag = 0
     /// The list can't be read.
     var fails = false
+    /// It has other displays already, or still.
+    var displays: [CGRect]?
     /// Windows of programs the engine doesn't manage, in front of all others.
     var others: [Row] = []
 
@@ -854,12 +860,18 @@ final class BenchWindowServer {
             }
         }
         func isOnScreen(_ window: BenchWindow) -> Bool {
-            !window.isBackgroundTab && !window.benchApp.isHidden && window.nativeState != .nativeMinimized && !window.isClosed && bench.clock.now >= window.showsAt
+            !window.isBackgroundTab && !window.isElsewhere && !window.benchApp.isHidden && window.nativeState != .nativeMinimized && !window.isClosed && bench.clock.now >= window.showsAt
         }
         return WindowListSource(
-            onScreen: { [bench] in rows(bench.mac.order.filter(isOnScreen)) },
-            only: { [bench] ids in rows(bench.windows.filter { ids.contains($0.number) && (!$0.isClosed || $0.isOrderedOut) }) },
-            displays: { [bench] in bench.displays.map(\.rect.cgRect) },
+            onScreen: { [bench, unowned self] in
+                reads.append(bench.clock.now)
+                return rows(bench.mac.order.filter(isOnScreen))
+            },
+            only: { [bench, unowned self] ids in
+                reads.append(bench.clock.now)
+                return rows(bench.windows.filter { ids.contains($0.number) && (!$0.isClosed || $0.isOrderedOut) })
+            },
+            displays: { [bench, unowned self] in displays ?? bench.displays.map(\.rect.cgRect) },
             now: { EngineTime.current.now() },
         )
     }

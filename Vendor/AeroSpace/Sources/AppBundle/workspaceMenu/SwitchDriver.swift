@@ -143,6 +143,10 @@ final class SwitchDriver {
     private var slots: [UInt32: CGSize] = [:]
     /// What commands want of windows, until they are seen there.
     private var asks: [UInt32: FramePlan.Ask] = [:]
+    /// Which one it is, and which one the last plan has carried out.
+    private var askNumbers: [UInt32: Int] = [:]
+    private var carriedOut: [UInt32: Int] = [:]
+    private var lastAsk = 0
     /// Where the app or the window list had a window that the owner doesn't know yet.
     private var told: [UInt32: Rect] = [:]
     /// Minimized, in native fullscreen, or hidden with their app. The owner has heard of it.
@@ -155,6 +159,8 @@ final class SwitchDriver {
     private var isWishDue = false
     /// The next wish says them.
     private var hasNewAsks = false
+    /// The window under the mouse, at the last wish.
+    private var lastHeld: OpaqueWindowId?
 
     /// The end of every command and of every refresh: what the tree says now is what is wanted. The window modes have been
     /// applied. `beforeFocus` runs right before the focus goes out.
@@ -181,8 +187,11 @@ final class SwitchDriver {
         if isCommand, state.isLocked { tell(.wake) } // Somebody pressed a key
         conformWorkspaceLayouts()
         takeTree()
+        let held = currentlyManipulatedWithMouseWindowId
+        if lastHeld != nil, held != lastHeld { look() } // The user has let go of it, somewhere
+        lastHeld = held
 
-        let known = knowledge(), plan = FramePlan.make(known, held: currentlyManipulatedWithMouseWindowId, paused: false)
+        let known = knowledge(), plan = FramePlan.make(known, held: held, paused: false)
         plan.store()
         self.plan = plan
         for display in plan.displays {
@@ -191,8 +200,12 @@ final class SwitchDriver {
                 away.remove(id)
                 switch shown.source {
                     // A free window is made fullscreen only once
-                    case .fullscreen where shown.window.isFloating: asks[id] = FramePlan.Ask(topLeft: shown.topLeft, size: shown.size, display: display.rect)
+                    case .fullscreen where shown.window.isFloating:
+                        asks[id] = FramePlan.Ask(topLeft: shown.topLeft, size: shown.size, display: display.rect)
+                        lastAsk += 1
+                        (askNumbers[id], carriedOut[id]) = (lastAsk, lastAsk)
                     case .fullscreen, .slot: asks[id] = nil
+                    case .ask: carriedOut[id] = askNumbers[id]
                     default: break
                 }
             }
@@ -243,6 +256,8 @@ final class SwitchDriver {
         }
         ask.size = size ?? ask.size
         asks[id] = ask
+        lastAsk += 1
+        askNumbers[id] = lastAsk
         hasNewAsks = true
         if FocusTurn.isAnyInBody || isWishDue { return }
         isWishDue = true
@@ -252,7 +267,6 @@ final class SwitchDriver {
     private func translated(_ plan: FramePlan, _ known: FramePlan.Knowledge, hasFocus: Bool) -> SwitchOwner.Wish {
         let covered = displaysBehindFullscreen()
         var scenes: [UInt32: SwitchOwner.Scene] = [:]
-        let main = plan.displays.first?.id
         for display in plan.displays {
             guard let workspace = display.workspace else { continue }
             let placed = display.windows.map { shown in
@@ -261,8 +275,8 @@ final class SwitchDriver {
                 let place = size.map { SwitchOwner.Place.frame(CGRect(origin: shown.topLeft.asCGPoint, size: $0)) }
                 return SwitchOwner.Shown(window: shown.window.number, app: shown.window.app.pid, place: place ?? .ownPlace)
             }
-            let staying = display.stays.map { SwitchOwner.Shown(window: $0.window.number, app: $0.window.app.pid, place: .ownPlace) }
-            let out: [SwitchOwner.Shown] = display.id != main ? [] : plan.broughtOut.map { out in
+            let staying = display.stays.map { SwitchOwner.Shown(window: $0.window.number, app: $0.window.app.pid, place: $0.frame.map { .stays($0.cgRect) } ?? .ownPlace) }
+            let out: [SwitchOwner.Shown] = plan.broughtOut.filter { $0.display == display.id }.map { out in
                 let size = out.size ?? known[out.window.windowId]?.seen?.size ?? out.window.lastFloatingSize
                 let place = size.map { SwitchOwner.Place.frame(CGRect(origin: out.topLeft.asCGPoint, size: $0)) }
                 return SwitchOwner.Shown(window: out.window.number, app: out.window.app.pid, place: place ?? .ownPlace)
@@ -313,22 +327,30 @@ final class SwitchDriver {
         windows = Dictionary(Window.all.map { ($0.number, $0) }) { $1 }
         for id in state.windows.keys.sorted() where windows[id] == nil { tell(.closed(id)) }
         for id in Set(asks.keys).union(told.keys).union(corners.keys).union(away).union(sentAway) where windows[id] == nil {
-            (asks[id], told[id], corners[id], slots[id], answeredAt[id], sizedFor[id]) = (nil, nil, nil, nil, nil, nil)
+            (asks[id], told[id], corners[id], slots[id], sizedFor[id], askNumbers[id], carriedOut[id]) = (nil, nil, nil, nil, nil, nil, nil)
             away.remove(id)
             sentAway.remove(id)
         }
         let known = Set(windows.values.map(\.windowId.rawId))
         smallestSizes = smallestSizes.filter { known.contains($0.key) }
+        answeredAt = answeredAt.filter { windows[$0.key] != nil }
         let unseen = windows.filter { id, window in state.windows[id]?.seen == nil && window.nodeWorkspace != nil && !window.inNativeSpace }
         if !state.hasLooked || !unseen.isEmpty { look(also: Set(unseen.keys)) }
     }
 
-    private func knowledge() -> FramePlan.Knowledge {
-        for shown in plan?.displays.flatMap(\.windows) ?? [] where shown.source == .ask {
-            guard let window = state.windows[shown.window.number] else { continue }
-            // There, or the user has taken it elsewhere
-            if window.ask == nil && window.reachedAt != nil || window.isAdrift { asks[shown.window.number] = nil }
+    /// Those that were carried out are over once their window is there, or the user has taken it elsewhere. What the app
+    /// made of it counts from then on. A newer one stays.
+    private func endAsks() {
+        for (id, number) in carriedOut {
+            guard let window = state.windows[id] else { carriedOut[id] = nil; continue }
+            guard window.ask == nil && window.reachedAt != nil || window.isAdrift else { continue }
+            carriedOut[id] = nil
+            if askNumbers[id] == number { asks[id] = nil }
         }
+    }
+
+    private func knowledge() -> FramePlan.Knowledge {
+        endAsks()
         var knowledge: FramePlan.Knowledge = [:]
         for (id, window) in windows {
             var known = FramePlan.Known()
@@ -404,8 +426,8 @@ final class SwitchDriver {
             return later { $0.tell(.answered(number, .failed)) }
         }
         outside.note(window, wanted)
-        // The home of a tile is its place in the layout
-        let key = writer.ask(id, wanted, isFocused: currentFocus.live.windowOrNil === window, wantsFrameBefore: isParking && window.isFloating)
+        // The home of a tile is its place in the layout. A window of a hidden app is in neither tree, and may be a free one
+        let key = writer.ask(id, wanted, isFocused: currentFocus.live.windowOrNil === window, wantsFrameBefore: isParking && !(window.parent is TilingContainer))
         let pid = window.app.pid, same = requests[pid]?[key]
         requests[pid, default: [:]][key] = Request(window: id, number: number, isPlaced: same?.isPlaced ?? false)
         // It joined the one that is open, which may be half done
@@ -430,8 +452,10 @@ final class SwitchDriver {
             case .ended(let end, let before):
                 requests[pid]?[news.number] = nil
                 switch end {
-                    case .taken(let frame): noteSize(request.window, frame?.size)
-                        tell(.answered(request.number, state.windows[request.window]?.ask?.goal == .hidden ? .parked(from: before) : .done))
+                    case .taken(let frame):
+                        noteSize(request.window, frame?.size)
+                        let isHidden = state.windows[request.window]?.ask?.goal == .hidden
+                        tell(.answered(request.number, isHidden ? .parked(from: before) : frame.map { .took($0) } ?? .done))
                     case .failed, .withdrawn: tell(.answered(request.number, .failed))
                     case .gone: tell(.answered(request.number, .gone))
                     case .replaced: break // The newer one has an end of its own
@@ -514,7 +538,37 @@ final class SwitchDriver {
         if due <= now { return later { if $0.nextLook == nil { $0.look() } } }
         nextLook = Task.startUnstructured { @MainActor in
             await EngineTime.current.sleep(due)
-            self.look()
+            // Another look came first, and its answer may have ordered the next one already
+            if !Task.isCancelled { self.look() }
+        }
+    }
+
+    /// So many looks in a row were made for other displays than these.
+    private var mismatches = 0
+    private var restLook: Task<Void, Never>?
+
+    /// The window server hears of a display change before `NSScreen` does, and then windows are elsewhere for another
+    /// reason. That lasts a moment. If it lasts longer, the two will never agree.
+    private func isForTheseDisplays(_ seen: SeenWindows) -> Bool {
+        func isSame() -> Bool {
+            let mine = displays.map(\.frame)
+            return mine.count == seen.displays.count && mine.allSatisfy { frame in
+                seen.displays.contains { abs($0.minX - frame.minX) <= 1 && abs($0.minY - frame.minY) <= 1 && abs($0.width - frame.width) <= 1 && abs($0.height - frame.height) <= 1 }
+            }
+        }
+        if isSame() { mismatches = 0; return true }
+        if mismatches >= 20 { return true }
+        mismatches += 1
+        return false
+    }
+
+    /// Whether a window really is as small as it looks shows only once it rests.
+    private func lookAtRest() {
+        if restLook != nil { return }
+        restLook = Task.startUnstructured { @MainActor in
+            await EngineTime.current.sleep(self.now + WindowSight.restsBeforeAsking)
+            self.restLook = nil
+            self.lookSoon()
         }
     }
 
@@ -531,12 +585,22 @@ final class SwitchDriver {
         if reading.seenOrNil?.isProven == false { reading = sight.lookAtAll(and: ids, resizing: resizing) }
         for id in sight.sizesToAsk {
             guard let window = windows[id] else { continue }
-            outside.askSize(window) { [self] in sight.appSays(id, $0) }
+            outside.askSize(window) { [self] in
+                sight.appSays(id, $0)
+                lookSoon()
+            }
         }
+        if sight.hasSuspects { lookAtRest() }
         guard let seen = reading.seenOrNil else { return tell(.looked(nil)) }
+        if !isForTheseDisplays(seen) {
+            takeDisplays()
+            return lookSoon()
+        }
         var frames: [UInt32: CGRect?] = [:]
         for id in ids {
             switch seen[id] {
+                // In its own Space it is as large as the display
+                case .here where away.contains(id) || windows[id]?.inNativeSpace == true: frames[id] = .some(nil)
                 case .here(let window):
                     frames[id] = .some(window.frame)
                     told[id] = state.windows[id] == nil ? Rect(window.frame) : nil
@@ -546,6 +610,7 @@ final class SwitchDriver {
         }
         tell(.looked(frames))
         learnSmallestSizes()
+        endAsks()
         let usable = displays.map { Rect($0.area) }
         for id in sentAway {
             guard let window = state.windows[id], window.ask == nil, window.goal != .hidden, let seen = window.seen else { continue }
@@ -583,6 +648,7 @@ final class SwitchDriver {
         formerDisplays.removeAll { old in new.contains { $0.known == old.known } }
         formerDisplays = Array((formerDisplays + displays.filter { old in !new.contains { $0.known == old.known } }).suffix(20))
         displays = new
+        mismatches = 0
         tell(.displays(new.map(\.known)))
     }
 
@@ -623,6 +689,8 @@ final class SwitchDriver {
         (asks[old], told[old], corners[old], slots[old]) = (nil, nil, nil, nil)
         (sizedFor[old], sizedFor[new]) = (nil, nil)
         refusals[old] = nil
+        (askNumbers[new], carriedOut[new]) = (askNumbers[old], carriedOut[old])
+        (askNumbers[old], carriedOut[old]) = (nil, nil)
         away.remove(new)
         if sentAway.remove(old) != nil { sentAway.insert(new) } else { sentAway.remove(new) }
         if state.windows[old] != nil { tell(.tab(from: old, to: new)) }
@@ -632,6 +700,7 @@ final class SwitchDriver {
     /// it was seen last. Nil if nobody knows.
     func frame(of window: Window) -> Rect? {
         let id = window.number
+        if asks[id] == nil, sight.isSuspect(id) { return nil }
         guard var frame = state.windows[id].flatMap(frame) ?? told[id] else { return nil }
         if let ask = asks[id] {
             frame = Rect(CGRect(origin: ask.topLeft?.asCGPoint ?? frame.topLeftCorner.asCGPoint, size: ask.size ?? frame.size))

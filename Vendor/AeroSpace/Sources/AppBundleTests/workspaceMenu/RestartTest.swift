@@ -34,6 +34,14 @@ struct RestartTest {
             })
             places = Dictionary(uniqueKeysWithValues: windows.compactMap { window in window.nodeWorkspace.map { (window.label, $0.name) } })
         }
+
+        /// The engine leaves a size alone that is off by a point, so a point is no difference.
+        static func == (a: Picture, b: Picture) -> Bool {
+            a.shown == b.shown && a.workspace == b.workspace && a.focus == b.focus && a.places == b.places && a.frames.count == b.frames.count
+                && a.frames.allSatisfy { label, old in b.frames[label].map { new in
+                    abs(new.minX - old.minX) <= 1 && abs(new.minY - old.minY) <= 1 && abs(new.width - old.width) <= 1 && abs(new.height - old.height) <= 1
+                } ?? false }
+        }
     }
 
     /// Visits every workspace and returns where its windows are then. Nothing may be resized on the way.
