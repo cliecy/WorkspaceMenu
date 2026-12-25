@@ -704,6 +704,11 @@ class Gate:
                 return None
             old, new = (put(partner), hosts) if arriving else (hosts, put(partner))
             odd = judge.odd_pictures(pictures, points, colours, old, new, beside, self.displays[d]["area"][3])
+            # With the slide style its window is in the list from the start, also at rest
+            slides = any(e["e"] == "cover" and e["on"] and e.get("name") != judge.BLUR for e in t.events)
+            if not slides and judge.passing(odd, [at for at, _ in pictures] + [made["end"]], 1 / self.displays[d]["hz"]):
+                self.notes.append(f"15 {'In front' if front else 'Behind'}, {'arriving' if arriving else 'leaving'}{where}, a hint and not counted: one single picture {(odd[0][0] - made['go']) * 1000:.0f} ms after the key, {odd[0][1]}.")
+                return []
             return list(dict.fromkeys(f"{(at - made['go']) * 1000:.0f} ms after the key: {what}" for at, what in odd))[:3]
 
         for front, title, other in ((False, *names[:2]), (True, *names[2:])):
@@ -1115,7 +1120,19 @@ class Gate:
         b = next(ws for ws in self.own_ws if ws not in (a, c)) if len(self.own_ws) > 2 else c
         H, W, M, TAB = 4, 13, 46, 48
         name = lambda pid: next((n for n, p in self.pids.items() if p == pid), "another app")
-        shown = lambda ws: [] if self.current() == ws else [f"workspace {self.current()} shown, not {ws}"]
+        beside, doing = {d: ws for d, ws in self.shown.items() if d != self.display_of[c]}, [""]
+
+        def strangers():
+            """{display: workspace} where another display does not show what it did before this part."""
+            if not beside:
+                return {}
+            rows = [r.split("|") for r in self.cli("list-workspaces", "--all", "--format", "%{workspace}|%{monitor-id}|%{workspace-is-visible}").splitlines()]
+            now = {self.number[monitor]: ws for ws, monitor, visible in rows if visible == "true"}
+            return {d: now.get(d) for d, ws in beside.items() if now.get(d) != ws}
+
+        def shown(ws):
+            now = self.current()
+            return ([] if now == ws else [f"workspace {now} shown, not {ws}"]) + [f"display {d + 1} shows workspace {other}, not {beside[d]}" for d, other in strangers().items()]
 
         def press(*codes, held=100):
             """`held`: how long Command stays down after the last key, in ms."""
@@ -1170,16 +1187,8 @@ class Gate:
             """After what is not judged itself: until nothing has moved for 0.3 s."""
             self.settle(0.3)
 
-        beside, doing = {d: ws for d, ws in self.shown.items() if d != self.display_of[c]}, [""]
-
-        def strangers():
-            """{display: workspace} where another display does not show what it did before this part."""
-            rows = [r.split("|") for r in self.cli("list-workspaces", "--all", "--format", "%{workspace}|%{monitor-id}|%{workspace-is-visible}").splitlines()]
-            now = {self.number[monitor]: ws for ws, monitor, visible in rows if visible == "true"}
-            return {d: now.get(d) for d, ws in beside.items() if now.get(d) != ws}
-
         def focus(ws, app):
-            for d, other in strangers().items() if beside else ():
+            for d, other in strangers().items():
                 self.notes.append(f"daily{where}: display {d + 1} showed workspace {other}, not {beside[d]}, since '{doing[0]}'. Workspace {beside[d]} was shown there again by command.")
                 self.stand(beside[d])
                 self.shows(beside[d])
@@ -1407,8 +1416,8 @@ class Gate:
             t.sleep(max(0, since + 1.5 - clock()))
             seen = {elsewhere[int(i)]: e["t"] for e in reversed(t.events) if e["e"] == "win" and e["t"] >= since
                     for i, v in e["w"].items() if int(i) in elsewhere and v[5] and not self.hidden(v[1:5])}
-            out = shown(a) + [f"display {d + 1} shows workspace {ws}, not {beside[d]}" for d, ws in (strangers().items() if beside else ())] + [f"{n} of workspace {c} seen {(at - since) * 1000:.0f} ms after the key" for n, at in seen.items()]
-            if code == W and w["extra"] in t.rects:
+            out = shown(a) + [f"{n} of workspace {c} seen {(at - since) * 1000:.0f} ms after the key" for n, at in seen.items()]
+            if code == W and w["extra"] in t.rects and t.on.get(w["extra"], 1):  # The app keeps a closed window, so the list still has it
                 out.append("the window did not close")
             out += to(*left)
             gone[code].append([f"Command let go after {held} ms, {'others left there' if left else 'the workspace empty'}: {'; '.join(out)}"] if out else [])

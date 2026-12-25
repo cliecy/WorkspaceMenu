@@ -329,7 +329,7 @@ class FakeTool(gate.Tool):
             if self.rects.get(w) != r:
                 moved[str(w)] = [pid, *r, 1]
                 self.rects[w], self.on[w] = r, 1
-        gone = [w for w in self.rects if w not in m.windows]
+        gone = [w for w in self.rects if w not in m.windows and w not in m.kept]
         for w in gone:
             del self.rects[w]
         self.events.append({"t": now, "e": "win", "w": moved, "gone": gone})
@@ -410,8 +410,10 @@ class FakeTool(gate.Tool):
                     m.asleep.add(w)
                     if code == "46":
                         m.said.append({"t": self.t(), "e": "mini", "w": w, "v": "on", "app": app})
-                elif code == "13":
+                elif code == "13" and not m.clings:
                     del m.windows[w]
+                    m.kept.add(w)
+                    self.on[w] = 0
                 if code in ("13", "46") and m.throws:
                     other = next((o for o, v in m.windows.items() if v[2] == app and v[0] != m.at), None)
                     if other:
@@ -475,6 +477,12 @@ class FakeTool(gate.Tool):
     def slide(self, d, old, new):
         """Five pictures of a slide, the last one held, and then the real windows."""
         height = self.mac.displays[d]["area"][3]
+        if self.mac.paint == "one after the other":  # The tile is gone already or not there yet, the free window is
+            free = [self.mac.windows[w][0] for w in self.mac.free]
+            self.mac.paint = "floats on top"
+            self.picture(d, next((ws for ws in (new, old) if ws in free), new), None, 0, self.t(), True)
+            self.mac.paint = "one after the other"
+            return self.picture(d, new, None, 0, self.t())
         for i, left in enumerate((0.8, 0.5, 0.2, 0.05, 0)):
             self.picture(d, new, old, int(height * left), self.t(), True)
         self.picture(d, new, None, 0, self.t())
@@ -555,6 +563,7 @@ class Mac:
     """`stubborn`: an app that comes forward right after a key does not change the workspace, as it should be."""
 
     def __init__(self, displays=ONE, touched_at=0, stubborn=True, deaf=False, overlay="good", style="slide"):
+        self.kept, self.clings = set(), False  # Windows that are closed but still known to macOS; `clings`: Cmd-W does nothing
         self.throws, self.strays, self.helds = False, None, []  # `throws`: a window that goes takes the person to the app's other one; `strays`: what the first Cmd-H shows on display 1
         self.unhides, self.paint, self.order = False, None, []  # `paint`: pictures come, "right", "floats on top" or "floats missing"
         self.style, self.crosses, self.placed = style, False, {}
@@ -851,6 +860,14 @@ class Flow(unittest.TestCase):
             self.assertEqual({r[0]: r[1] for r in g.rows if r[0] in (m, w)}, {m: found, w: found}, said)
             self.assertEqual((mac.helds.count(30), mac.helds.count(200)), (6, 6))
             self.assertEqual({r[0] for r in g.rows if r[3] == "FAIL"}, {m, w} if throws else set(), said)
+        mac = Mac()
+        mac.clings = True
+        g, stopped, said = self.run_gate(mac, ["daily"])
+        self.assertTrue(all("the window did not close" in f for name, _, f in g.faulty if name == w))
+        self.assertEqual({r[1] for r in g.rows if r[0] == w}, {"6 of 6"})
+        mac = Mac()
+        mac.throws = True
+        g, stopped, said = self.run_gate(mac, ["daily"])
         told = [f for name, _, f in g.faulty if name == m]
         self.assertIn("Command let go after 30 ms, others left there: workspace ", told[0])
         self.assertIn("extra of workspace ", told[0])
@@ -890,8 +907,8 @@ class Flow(unittest.TestCase):
         self.assertEqual([c.args for c in kill.call_args_list].count((g.wm, gate.signal.SIGKILL)), 4)
         self.assertIn("8 Killed and started again: every window in its place 0 of 4", said)
 
-    def behind(self, displays, paint):
-        mac = Mac(displays)
+    def behind(self, displays, paint, style="slide"):
+        mac = Mac(displays, style=style)
         mac.paint = paint
         g, stopped = FakeGate(mac, []), None
         old = [(s, gate.signal.getsignal(s)) for s in (gate.signal.SIGINT, gate.signal.SIGTERM, gate.signal.SIGHUP)]
@@ -923,6 +940,16 @@ class Flow(unittest.TestCase):
     def test_a_free_window_missing_from_the_pictures(self):
         rows, g = self.behind(ONE, "floats missing")
         self.assertEqual([tuple(r) for r in rows.values()], [("0 of 5", "pass")] * 2 + [("5 of 5", "FAIL")] * 2, g.notes)
+
+    def test_a_single_picture_counts_only_in_a_slide(self):
+        for style, found in (("slide", "5 of 5"), ("off", "0 of 5"), ("soft", "0 of 5")):
+            rows, g = self.behind(ONE, "one after the other", style)
+            self.assertEqual([r[0] for n, r in rows.items() if "ehind" in n], [found] * 2, (style, g.notes))
+            self.assertEqual(sum("a hint and not counted" in n for n in g.notes) >= 10, style != "slide", g.notes)
+        odd = [(1.0, "x")]
+        self.assertTrue(judge.passing(odd, [0.9, 1.0, 1.017, 2], 1 / 120))
+        self.assertFalse(judge.passing(odd, [0.9, 1.0, 1.03, 2], 1 / 120))  # It stayed
+        self.assertFalse(judge.passing(odd + [(1.008, "x")], [1.0, 1.008, 1.016], 1 / 120))
 
     def test_without_the_right_order_nothing_is_judged(self):
         with unittest.mock.patch.object(FakeGate, "stack", lambda self: []):

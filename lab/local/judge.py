@@ -64,16 +64,22 @@ def odd_pictures(shown, points, colours, old, new, beside, height):
     moves = [[seen(new, x, y - way * o) | seen(old, x, y - way * (o - height)) | r for (x, y), r in zip(points, reach)]
              for way in (1, -1) for o in range(-24, int(height) + 48, 6)]
     fits = lambda picture, right: all(role is None or role in r for role, r in zip(picture, right))
-    out, last = [], None
+    out, last, fine = [], None, True
     for t, c in shown:
         picture = [named(x) for x in c]
-        if picture == last or fits(picture, still) or any(fits(picture, m) for m in moves):
-            last = picture
+        if picture != last:
+            last, fine = picture, fits(picture, still) or any(fits(picture, m) for m in moves)
+        if fine:
             continue
-        last = picture
         wrong = [(role, r) for role, r in zip(picture, still) if role and role not in r]
         out.append((t, ", ".join(dict.fromkeys(f"{role} seen where {' or '.join(sorted(r)) or 'no test window'} is" for role, r in wrong))))
     return out
+
+
+def passing(odd, times, frame):
+    """Whether only a single picture is odd and the next one came soon. Without a slide that is one app leaving a moment
+    after the other. `times`: when the pictures came, and the end."""
+    return len(odd) == 1 and next(t for t in times if t > odd[0][0]) - odd[0][0] <= 2.5 * frame
 
 
 def standing(cover):
