@@ -370,10 +370,11 @@ struct GeneralPage: View, SettingsPageInfo {
 
     static let documentation = URL(string: "https://github.com/cliecy/WorkspaceMenu#readme")!
 
-    /// WorkspaceMenu's license and AeroSpace's licenses, as the app bundle carries them.
-    static var licenses: [URL] {
-        guard let resources = Bundle.main.resourceURL else { return [] }
-        return [resources.appendingPathComponent("LICENSE"), resources.appendingPathComponent("AeroSpace")]
+    static var licenses: [URL] { Bundle.main.resourceURL.map(licenses(in:)) ?? [] }
+
+    /// The licenses of WorkspaceMenu, AeroSpace and Defi, as the app bundle carries them (`scripts/bundle.sh`).
+    static func licenses(in resources: URL) -> [URL] {
+        ["LICENSE", "AeroSpace", "Defi"].map(resources.appendingPathComponent)
             .filter { FileManager.default.fileExists(atPath: $0.path) }
     }
 }

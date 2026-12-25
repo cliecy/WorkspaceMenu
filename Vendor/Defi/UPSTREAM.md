@@ -2,7 +2,7 @@
 
 Parts of [Defi](https://github.com/qeude/Defi) by Quentin Eude, under its [MIT license](LICENSE), taken from commit `d908b15bce01ded67b1e0f2e1e394a6055aef4de` (2026-12-24, 27 commits after v0.19.0).
 
-Nothing in WorkspaceMenu calls this code yet.
+The slides and the soft blur between workspaces use it (`SwitchMotion` in the engine), and so does the maths of scrolling workspaces (`Sources/Strip`).
 
 ## Files
 

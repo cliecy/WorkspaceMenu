@@ -25,6 +25,7 @@ func testSettingsPages() {
     testDisplayHelpers()
     testPageLabels(english: english)
     testSwitchStyle()
+    testLicenses()
 }
 
 @MainActor
@@ -323,6 +324,21 @@ private func testPageLabels(english: Bool) {
     guard english else { return }
     checkPages(AdvancedPage.backupCount(12) == "12 backups next to your config", "Backup count")
     checkPages(AdvancedPage.backupCount(1) == "1 backup next to your config", "One backup")
+}
+
+/// The Licenses button shows everything whose license the app carries.
+@MainActor
+private func testLicenses() {
+    let files = FileManager.default, bundle = files.temporaryDirectory.appendingPathComponent("licenses-\(UUID())")
+    defer { try? files.removeItem(at: bundle) }
+    let script = (try? String(contentsOfFile: "scripts/bundle.sh", encoding: .utf8)) ?? ""
+    for part in ["AeroSpace", "Defi"] {
+        checkPages(script.contains("\"$res/\(part)/\""), "The bundle carries \(part)")
+        try? files.createDirectory(at: bundle.appendingPathComponent(part), withIntermediateDirectories: true)
+    }
+    checkPages(GeneralPage.licenses(in: bundle).map(\.lastPathComponent) == ["AeroSpace", "Defi"], "Only what is there")
+    files.createFile(atPath: bundle.appendingPathComponent("LICENSE").path, contents: nil)
+    checkPages(GeneralPage.licenses(in: bundle).map(\.lastPathComponent) == ["LICENSE", "AeroSpace", "Defi"], "All three")
 }
 
 /// Switching workspaces: slide, soft or off.
