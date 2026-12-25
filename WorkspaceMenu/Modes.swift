@@ -936,6 +936,8 @@ protocol WindowEngine: AnyObject {
     func runStripAction(_ action: StripAction, workspace: String) -> Bool
     /// Floating windows a person floated in workspaces that keep their layout (not rules, dialogs or modes).
     func handFloatedWindows() -> Set<UInt64>
+    /// The windows of scrolling workspaces that wait out of view, by workspace name.
+    func windowsAside() -> [String: WindowsAside]
     /// The maximized window that covers other tiled windows, by workspace name.
     func maximizedWindows() async -> [String: MaximizedWindow]
     /// What `list-workspaces` or `list-windows` prints, without running a layout pass as the command line does.
@@ -950,6 +952,7 @@ protocol WindowEngine: AnyObject {
 
 extension WindowEngine {
     func handFloatedWindows() -> Set<UInt64> { [] }
+    func windowsAside() -> [String: WindowsAside] { [:] }
     func noteRuleFloated(_ id: UInt64) {}
     func atRest() async {}
     var isMovingWindows: Bool { false }

@@ -72,6 +72,8 @@ final class EmbeddedWindowEngine: WindowEngine {
 
     var isMovingWindows: Bool { workspaceMenuIsMovingWindows }
 
+    func windowsAside() -> [String: WindowsAside] { workspaceMenuWindowsAside().mapValues { WindowsAside(left: $0.left, right: $0.right) } }
+
     func handFloatedWindows() -> Set<UInt64> { workspaceMenuHandFloatedWindows() }
 
     func maximizedWindows() async -> [String: MaximizedWindow] {

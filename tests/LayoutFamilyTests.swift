@@ -483,6 +483,12 @@ private func testLayoutRowFits() {
 @MainActor
 private func testScrolling() async {
     let id = WindowModeSettings.scrollingLayout
+    let language = AppLanguage.current
+    AppLanguage.current = .english
+    checkFamily(L.windowsAside(WindowsAside(left: 1, right: 0)) == "1 more window on the left"
+                && L.windowsAside(WindowsAside(left: 0, right: 2)) == "2 more windows on the right"
+                && L.windowsAside(WindowsAside(left: 2, right: 1)) == "2 more windows on the left, 1 on the right", "Windows out of view")
+    AppLanguage.current = language
     checkFamily(LayoutSpec.reserved.contains(id) && LayoutFamily.allCases.last == .scrolling, "The last family, and no custom layout's id")
     var settings = decoded(stored138)
     settings.setUnifiedLayout(id, for: "4")

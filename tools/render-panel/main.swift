@@ -146,6 +146,9 @@ func makeModel(_ scenario: Scenario, defaults: UserDefaults, folder: URL) -> App
         spaces[index].pids = spaces[index].windows.map(\.pid)
     }
     #if MAXIMIZED_HINT
+    if scenario.scrolling, let index = spaces.firstIndex(where: { $0.name == (scenario.selected ?? "1") }) {
+        spaces[index].aside = WindowsAside(left: 1, right: 2)
+    }
     if scenario.maximized, let index = spaces.firstIndex(where: { $0.name == (scenario.selected ?? "1") }) {
         let window = spaces[index].windows[0]
         spaces[index].maximized = MaximizedWindow(id: window.id, app: window.app, covered: spaces[index].windows.count - 1, focused: true)

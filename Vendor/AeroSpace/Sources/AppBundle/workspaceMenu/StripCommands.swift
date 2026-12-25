@@ -265,6 +265,21 @@ public enum WorkspaceMenuStripAction: String, CaseIterable, Sendable {
     Workspace.all.first { $0.name == workspace }?.scrolls == true
 }
 
+/// How many windows of each scrolling workspace wait out of view, left and right of what it shows. Without those that
+/// have all in view.
+@MainActor public func workspaceMenuWindowsAside() -> [String: (left: Int, right: Int)] {
+    guard TrayMenuModel.shared.isEnabled else { return [:] }
+    var result: [String: (left: Int, right: Int)] = [:]
+    for workspace in Workspace.all where workspace.scrolls {
+        guard let kept = strips[workspace.name], kept.isCurrent, !kept.isWaiting else { continue }
+        let screen = workspace.stripScreen
+        let aside = kept.strip.placements(on: screen).filter(\.isParked)
+        let left = aside.count { $0.stripFrame.midX < screen.area.midX }
+        if !aside.isEmpty { result[workspace.name] = (left, aside.count - left) }
+    }
+    return result
+}
+
 /// Runs one of them on the focused column of a scrolling workspace. False if there is none.
 @MainActor public func workspaceMenuRunStripAction(_ action: WorkspaceMenuStripAction, workspace name: String) -> Bool {
     guard let workspace = Workspace.all.first(where: { $0.name == name }), workspace.scrolls else { return false }

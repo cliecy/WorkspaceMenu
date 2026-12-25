@@ -815,6 +815,8 @@ private struct WorkspaceDetail: View {
             if model.showsDesktopControls, space.focus || (model.unified && model.keepLayout(space.name)) {
                 DirectionToggle(model: model, state: state, workspace: space.name)
             }
+            // Where the direction would stand: a scrolling workspace has none
+            if model.connection == .online, let aside = space.aside { AsideLine(aside: aside) }
             // One line, never two: a covered workspace is explained first, and the floats' line follows once the
             // window is restored. Until then their cards keep the Floating mark and the menu to return them.
             if let window = MaximizedLine.window(space, connection: model.connection) {
@@ -925,6 +927,19 @@ struct MaximizedLine: View {
             TextLink(L.restoreWindow, help: L.restoreWindowHelp) { state.perform(.restoreMaximized(window.id)) }
                 .fixedSize()
                 .layoutPriority(1)
+        }
+    }
+}
+
+/// "2 more windows on the left, 1 on the right": in a scrolling workspace nothing else says that there are more.
+struct AsideLine: View {
+    let aside: WindowsAside
+
+    var body: some View {
+        HStack(spacing: DS.Space.xs) {
+            Image(systemName: aside.left == 0 ? "arrow.right" : aside.right == 0 ? "arrow.left" : "arrow.left.and.right")
+                .font(.system(size: DS.Icon.caption)).foregroundStyle(DS.textMuted).accessibilityHidden(true)
+            Text(L.windowsAside(aside)).dsCaption()
         }
     }
 }

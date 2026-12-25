@@ -48,7 +48,13 @@ struct ScrollingScreenTest {
             #expect(faults(bench) == [], "after \(command)")
             #expect((globalFocus.windowOrNil as? BenchWindow)?.isInCorner == false)
             #expect(inSight(bench).count == 2)
+            // What the panel says: the ones before and after those in view
+            let first = bench.windows.firstIndex { !$0.isInCorner }!, aside = workspaceMenuWindowsAside()["1"]
+            #expect(aside?.left == first && aside?.right == 2 - first)
         }
+        bench.pause()
+        try await bench.settle()
+        #expect(workspaceMenuWindowsAside().isEmpty)
         try await bench.finish()
     }
 

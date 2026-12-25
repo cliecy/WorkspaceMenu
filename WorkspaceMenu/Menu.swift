@@ -5,6 +5,12 @@ import Darwin
 
 // MARK: - AeroSpace data
 
+/// The windows of a scrolling workspace that wait left and right of what it shows.
+struct WindowsAside: Equatable, Sendable {
+    var left: Int
+    var right: Int
+}
+
 struct Workspace: Equatable, Sendable {
     let screen: Int
     let name: String
@@ -17,6 +23,8 @@ struct Workspace: Equatable, Sendable {
     var windows: [WindowEntry] = []
     /// A maximized window that covers other tiled windows here. Only the built-in engine knows.
     var maximized: MaximizedWindow?
+    /// How many windows wait out of view in a scrolling workspace. Nil when all are in view.
+    var aside: WindowsAside?
     var target: SwitchTarget { .workspace(name) }
 
     struct WindowEntry: Equatable, Sendable, Identifiable {
@@ -810,7 +818,10 @@ final class MenuController: NSObject, NSApplicationDelegate {
                     return
                 }
                 let hand = self.model.integrated ? self.modes.engine?.handFloatedWindows() ?? [] : []
-                self.loaded(Workspace.markingMaximized(Workspace.markingHandFloated(result, hand), maximized), native: native)
+                let aside = self.model.integrated ? self.modes.engine?.windowsAside() ?? [:] : [:]
+                var spaces = Workspace.markingMaximized(Workspace.markingHandFloated(result, hand), maximized)
+                for index in spaces.indices { spaces[index].aside = aside[spaces[index].name] }
+                self.loaded(spaces, native: native)
                 if self.pending {
                     self.pending = false
                     self.refresh()
