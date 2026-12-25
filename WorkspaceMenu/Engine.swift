@@ -152,7 +152,7 @@ final class EngineSession {
                 modes?.engineChose(EmbeddedWindowEngine.convert(layout), for: workspace)
             }
             workspaceMenuStripRefused = { [weak modes] reason in
-                modes?.announce(ModeController.stripRefusal(reason.rawValue))
+                modes?.announce(WindowModeController.stripRefusal(reason.rawValue))
             }
             workspaceMenuWorkspaceShapeChanged = { [weak modes] workspace in
                 modes?.displayShapeChanged(workspace)

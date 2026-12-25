@@ -130,19 +130,6 @@ struct StripWorkspaceTest {
         assertEquals(strip(ws), before)
     }
 
-    @Test func commandsThatChangeTheTreeAreUndoneByTheNextPass() async {
-        let ws = workspace(3, focused: 2)
-        _ = window(2).focusWindow()
-        let before = strip(ws), tree = ws.rootTilingContainer.layoutDescription
-        for command in ["join-with left", "split vertical", "layout accordion", "move left"] {
-            await parseCommand(command).cmdOrDie.run(.defaultEnv, .emptyStdin)
-            ws.conformToLayout()
-            assertEquals(strip(ws), before)
-            assertEquals(ws.rootTilingContainer.layoutDescription, tree)
-            assertEquals(tilingLayout(of: ws.name), .scrolling)
-        }
-    }
-
     // MARK: Other layouts and back
 
     @Test func theNextLayoutStartsFromTheOrderOfTheStripAndBackKeepsWidthsAndStacks() {
@@ -255,7 +242,7 @@ struct StripWorkspaceTest {
         let seed = ProcessInfo.processInfo.environment["WM_STRIP_SEED"].flatMap { UInt64($0) } ?? UInt64.random(in: 0 ... 999_999_999)
         print("StripWorkspaceTest: WM_STRIP_SEED=\(seed)")
         let isLive = ProcessInfo.processInfo.environment["WM_STRIP_LIVE"] != nil
-        var compared = 0, stacked = 0, away = 0
+        var ranCommands = 0, compared = 0, stacked = 0, away = 0
         for sequence in 0 ..< UInt64(500) {
             setUpWorkspacesForTests()
             config.enableNormalizationFlattenContainers = sequence % 4 != 0
@@ -264,22 +251,35 @@ struct StripWorkspaceTest {
             let names = ["a", "b"], commands = [
                 "join-with left", "join-with down", "split vertical", "split horizontal", "layout tiles accordion", "layout horizontal vertical",
                 "move left", "move right", "move up", "swap right", "flatten-workspace-tree", "balance-sizes", "focus left", "focus right", "focus down",
-                "layout floating tiling",
+                "layout floating tiling", "move down", "move --boundaries all-monitors-outer-frame left", "move --boundaries all-monitors-outer-frame right",
+                "join-with right", "resize smart +50", "resize smart -50", "resize height +80", "resize height -80", "resize width 700",
+                "fullscreen", "fullscreen off", "swap left", "swap dfs-next --wrap-around", "swap --swap-focus down",
+                "move-node-to-workspace a", "move-node-to-workspace --focus-follows-window b", "move-node-to-monitor right",
+                "move-node-to-monitor --wrap-around next", "focus right && move left && join-with left", "layout accordion", "layout tiling vertical",
             ]
+            if sequence % 2 == 1 {
+                unsafe testMonitorInfos = [
+                    makeTestMonitorInfo(id: 1, name: "Left", rect: Rect(topLeftX: 0, topLeftY: 0, width: 1920, height: 1080)),
+                    makeTestMonitorInfo(id: 2, name: "Right", rect: Rect(topLeftX: 1920, topLeftY: 0, width: 1080, height: 1920)),
+                ]
+                rearrangeMonitorsForTests()
+            }
             var next = 1
             var layouts: [String: WorkspaceMenuTilingLayout] = ["a": .scrolling, "b": .scrolling]
             workspaceMenuSetTilingLayouts(default: .free, workspaces: layouts)
             for name in names { _ = Workspace.get(byName: name) }
             config.persistentWorkspaces = ["a", "b"]
+            if sequence % 2 == 1 { _ = globalSortedMonitorInfos[1].setVisibleWorkspace(Workspace.get(byName: "b")) }
             _ = Workspace.get(byName: "a").focusWorkspace()
             var log: [String] = []
             for id in 1 ... 5 { open(id, Workspace.get(byName: "a")); next += 1 }
             conformWorkspaceLayouts()
+            func fail(_ problem: String) { Issue.record("seed \(seed), sequence \(sequence): \(problem)\nafter \(log.joined(separator: ", "))") }
             for _ in 0 ..< 20 {
                 let ws = Workspace.get(byName: random.pick(names)), other = Workspace.get(byName: random.pick(names))
                 let windows = Workspace.all.flatMap(\.allLeafWindowsRecursive).sorted { $0.windowId.rawId < $1.windowId.rawId }
                 let any = windows.isEmpty ? nil : random.pick(windows)
-                switch random.number(0 ... 16) {
+                switch random.number(0 ... 22) {
                     case 0 ... 3: log.append("open \(next) on \(ws.name)"); open(next, ws); next += 1
                     case 4: log.append("close \(any as Any)"); any?.unbindFromParent()
                     case 5: log.append("float \(any as Any)"); if let any, let ws = any.nodeWorkspace { any.bindAsFloatingWindow(to: ws) }
@@ -291,7 +291,16 @@ struct StripWorkspaceTest {
                             any.lifeStatus = any.lifeStatus.isInhabited ? .invisible : .alive
                             log.append("\(any) is \(any.lifeStatus)")
                         }
-                    case 11, 12: let raw = random.pick(commands); log.append(raw); await parseCommand(raw).cmdOrDie.run(.defaultEnv, .emptyStdin)
+                    case 11, 12, 17...:
+                        let raw = random.pick(commands)
+                        log.append(raw)
+                        await parseCommand(raw).cmdOrDie.run(.defaultEnv, .emptyStdin)
+                        layouts = layouts.reduce(into: layouts) { $0[$1.key] = tilingLayout(of: $1.key) }
+                        ranCommands += 1
+                        // Right after the command, before any layout pass
+                        for name in names where layouts[name] == .scrolling && strips[name]?.isCurrent == true {
+                            if let problem = disagreement(Workspace.get(byName: name)) { fail("right after the command, \(problem)"); return }
+                        }
                     case 13, 14:
                         let number = random.number(0 ... 5)
                         log.append("strip edit \(number) on \(ws.name)")
@@ -313,7 +322,6 @@ struct StripWorkspaceTest {
                 if isLive { print("\(sequence): \(log.last ?? "") | \(names.map { Workspace.get(byName: $0).rootTilingContainer.layoutDescription })") }
                 let recent = names.map { Workspace.get(byName: $0).mostRecentWindowRecursive }
                 conformWorkspaceLayouts()
-                func fail(_ problem: String) { Issue.record("seed \(seed), sequence \(sequence): \(problem)\nafter \(log.joined(separator: ", "))") }
                 for (index, name) in names.enumerated() where layouts[name] == .scrolling {
                     let ws = Workspace.get(byName: name), kept = strip(ws)
                     let tiled = ws.rootTilingContainer.allLeafWindowsRecursive.filter { $0.lifeStatus.isInhabited }
@@ -332,6 +340,6 @@ struct StripWorkspaceTest {
                 }
             }
         }
-        #expect(compared > 5000 && stacked > 500 && away > 500, "\(compared) \(stacked) \(away)")
+        #expect(compared > 5000 && stacked > 500 && away > 500 && ranCommands > 2000, "\(compared) \(stacked) \(away) \(ranCommands)")
     }
 }

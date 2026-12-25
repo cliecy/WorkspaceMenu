@@ -1039,7 +1039,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
                     self.silently(.toggleFloating, workspace: nil)
                 }
             }
-        case .undoLayout, .promote:
+        case .undoLayout, .promote, .strip:
             return nil
         }
     }
