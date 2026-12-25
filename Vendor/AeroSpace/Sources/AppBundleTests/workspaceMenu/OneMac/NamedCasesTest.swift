@@ -1582,7 +1582,7 @@ import Testing
     /// 46, seeds 10419 and 10455. The next tab takes the place and the keys of the one that closes, and nothing beside it moves.
     @Test(arguments: ["close", "shut front"], [1, 40, 100]) func j46ATabCloses(_ step: String, _ cost: Int) {
         on(world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 1), w(2, 2)]), known: "46: `close` on a window with tabs") { run in
-            run.does("click -1; wait 1500; changeTab -1; wait 1500")
+            run.does("click -1; wait 1500; changeTab -1; wait 1500; wait \(cost * 25)")
             let sizes = run.window(2).sizes
             run.does("\(step); wait 2000")
             run.expect(1, 1)
