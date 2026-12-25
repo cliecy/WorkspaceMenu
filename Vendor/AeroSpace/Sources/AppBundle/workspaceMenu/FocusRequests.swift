@@ -469,13 +469,14 @@ struct FocusRequests {
     mutating func tryAgain(_ apps: Set<Int32>?, now: ContinuousClock.Instant) -> [Action]? {
         // The app in front may only have refused to say what it has. If that is the same as before, it is no news
         if let front, apps?.contains(front.pid) != false { blankSince = nil }
-        guard let newest, newest.state == .missed || newest.state == .sent, !newest.isClick, !isUnasked,
-              let target = newest.target, apps?.contains(target.pid) != false else { return [] }
+        guard let newest, newest.state == .missed || newest.state == .sent, !isUnasked,
+              let pid = newest.app ?? newest.target?.pid, apps?.contains(pid) != false else { return [] }
         // Another app has come since, such as System Settings from our panel, where nobody hears the click. The next read follows it
-        if let front, front.pid != target.pid, front.number > newest.number, !front.isEcho {
+        if let front, front.pid != pid, front.number > newest.number, !front.isEcho {
             self.newest?.state = .missed // It is no longer under way, and a command has to ask anew
             return []
         }
+        if newest.isClick || newest.app != nil { return [] } // The user is there, and the next read says in which window
         if !isRecent(now) { onTheWay = [] } // As `asked`
         self.newest?.isRepeated = false
         askedAt = now
