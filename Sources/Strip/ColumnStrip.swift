@@ -600,13 +600,17 @@ extension ColumnStrip {
             let neighbour = edge.map { $0 == .up ? row - 1 : row + 1 }
             guard column.windows.count > 1, neighbour.map(column.windows.indices.contains) != false else { return }
             let current = strip.shownHeights(column)
-            var target = current[row] + share
+            var shares = current
             if let neighbour {
                 let least = strip.limits?.leastHeights(column.windows) ?? current.map { _ in 0 }
                 func smallest(_ row: Int) -> Double { min(max(least[row], minimumStackWindowShare), current[row]) }
-                target = min(max(target, smallest(row)), current[row] + current[neighbour] - smallest(neighbour))
+                let both = current[row] + current[neighbour]
+                shares[row] = min(max(current[row] + share, smallest(row)), both - smallest(neighbour))
+                // Not `stackShares`: it raises both to `minimumStackWindowShare`, also at the cost of a window that isn't there
+                shares[neighbour] = both - shares[row]
+            } else {
+                shares = stackShares(current, setting: row, to: current[row] + share)
             }
-            let shares = stackShares(current, setting: row, to: target, absorber: neighbour)
             column.windowHeights = Dictionary(uniqueKeysWithValues: zip(column.windows, shares))
             // A window that is already as small as it gets keeps its share, so the way back is not longer.
             if zip(current, strip.shownHeights(column)).contains(where: { abs($0 - $1) > 1e-9 }) {
