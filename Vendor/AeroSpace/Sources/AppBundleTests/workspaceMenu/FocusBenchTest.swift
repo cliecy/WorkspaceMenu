@@ -530,6 +530,29 @@ struct FocusBenchTest {
         try await bench.finish()
     }
 
+    /// Dragged to the other display, a window keeps the keys (judge 15).
+    @Test(arguments: [true, false]) func aWindowDraggedToTheOtherDisplayKeepsTheKeys(isTile: Bool) async throws {
+        let bench = try await PassBench(.sideBySide)
+        let beside = bench.window("beside", on: "1"), dragged = bench.window("dragged", on: "1")
+        #expect(bench.displays[1].setVisibleWorkspace(Workspace.get(byName: "2")))
+        #expect(beside.focusWindow() && dragged.focusWindow())
+        if !isTile { dragged.bindAsFloatingWindow(to: Workspace.get(byName: "1")) }
+        try await bench.show("1")
+        await bench.pass(1500)
+        bench.refreshesFollow = true
+        let place = Point(x: 2400, y: 300)
+        unsafe mouseForTests = (true, place)
+        defer { unsafe mouseForTests = nil }
+        dragged.movesItself(to: Point(x: 2300, y: 290))
+        Task.startUnstructured { @MainActor in try await windowMoved(dragged, of: dragged.app.pid, kAXMovedNotification) } // It asks the app
+        await bench.pass(200)
+        unsafe mouseForTests = (false, place)
+        bench.refresh()
+        try await bench.settle()
+        #expect(dragged.nodeWorkspace?.name == "2" && globalFocus.windowOrNil === dragged && bench.mac.front === dragged, "\(bench.log.text)")
+        try await bench.finish()
+    }
+
     // MARK: - Slow and doubtful apps
 
     @Test func aHeldAppComesToTheFrontWithoutItsWindow() async throws {
