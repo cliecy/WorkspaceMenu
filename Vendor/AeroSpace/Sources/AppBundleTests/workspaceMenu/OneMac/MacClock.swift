@@ -282,14 +282,14 @@ final class FakeMain: @unchecked Sendable {
         let enqueue: Enqueue = { job, real in if FakeMain.executor.isAsked { FakeMain.executor.take(job) } else { real(job) } }
         unsafe Self.hook("swift_task_getMainExecutor_hook", getMain)
         unsafe Self.hook("swift_task_isMainExecutor_hook", isMain)
-        unsafe Self.hook("swift_task_enqueueGlobal_hook", enqueue)
+        Self.hook("swift_task_enqueueGlobal_hook", enqueue)
     }
 
     /// The real one again.
     @MainActor func leavesTasks() {
         unsafe Self.hook("swift_task_getMainExecutor_hook", nil as GetMain?)
         unsafe Self.hook("swift_task_isMainExecutor_hook", nil as IsMain?)
-        unsafe Self.hook("swift_task_enqueueGlobal_hook", nil as Enqueue?)
+        Self.hook("swift_task_enqueueGlobal_hook", nil as Enqueue?)
         unsafe Self.executor.main = nil
     }
 }

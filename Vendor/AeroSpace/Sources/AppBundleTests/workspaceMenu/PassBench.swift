@@ -326,6 +326,8 @@ final class BenchApp: AbstractApp, @unchecked Sendable {
 
     /// With Cmd-H.
     @MainActor fileprivate(set) var isHidden = false
+    /// Its windows are gone from the screen already. macOS says so (`isHidden`) a moment later.
+    @MainActor fileprivate(set) var isHiding = false
     @MainActor fileprivate(set) var hasQuit = false
     @MainActor private(set) var launchedAt = 0
 
@@ -639,7 +641,7 @@ final class BenchWindow: Window, CustomStringConvertible, @unchecked Sendable {
     }
 
     @MainActor override func getAxRect(_ cm: CancellationMode) async throws -> Rect? {
-        if let frame = SwitchDriver.shared.frame(of: self) { return frame } // As `MacWindow`
+        if !isLeftMouseButtonDown, let frame = SwitchDriver.shared.frame(of: self) { return frame } // As `MacWindow`
         bench.log.add(.read(label))
         return try await benchApp.ask(cm, orElse: nil) { [self] in
             if benchApp.takesFailure() { bench.log.add(.failed(label)); return nil }
@@ -853,9 +855,15 @@ final class BenchMac {
         if !isAsked { bench.clock.after(100) { if !isAsked, !job.isCancelled { isAsked = true; activate(nil) } } }
     }
 
-    /// As `FocusOwner.realInsist`: macOS doesn't refuse this.
+    /// As `FocusOwner.realInsist`: macOS doesn't refuse this. An app that is only slow comes for both requests, if another one has
+    /// come between them.
     fileprivate func insist(pid: Int32) {
-        guard refusesActivation else { return } // It has come already
+        guard refusesActivation else {
+            guard let app = bench.apps.first(where: { $0.pid == pid }) else { return }
+            return bench.clock.after(app.comesToFrontAfter) { [self] in
+                if frontPid != pid, let window = app.focusedWindow { bringToFront(window) }
+            }
+        }
         refusesActivation = false
         defer { refusesActivation = true }
         if pid != myPid, let app = bench.apps.first(where: { $0.pid == pid }), let window = app.focusedWindow {
@@ -898,6 +906,14 @@ final class BenchMac {
         bench.log.add(.focused("a panel"))
     }
 
+    /// Our settings open while the empty desktop has the keyboard. Our app is in front already.
+    func openSettings() {
+        front = nil
+        isDesktop = false
+        frontPid = myPid
+        bench.log.add(.focused("our settings"))
+    }
+
     /// Our settings close, and AppKit gives the keyboard to our invisible window. Our app was in front all the time.
     func closeSettings() {
         front = nil
@@ -919,8 +935,8 @@ final class BenchMac {
         front = window
         frontPid = window.app.pid
         isDesktop = false
-        if window.benchApp.isHidden { // macOS shows it again
-            window.benchApp.isHidden = false
+        if window.benchApp.isHiding { // macOS shows it again
+            (window.benchApp.isHiding, window.benchApp.isHidden) = (false, false)
             bench.log.add(.focused(window.label), "shown again")
         }
         bench.log.add(.focused(window.label))
@@ -936,6 +952,12 @@ final class BenchMac {
         } else if isNew {
             bench.report(window.benchApp, kAXFocusedWindowChangedNotification)
         }
+    }
+
+    /// When the app in front goes, macOS brings this one.
+    func bringLastForTests(_ window: BenchWindow) {
+        order.removeAll { $0 === window }
+        order.insert(window, at: front == nil ? 0 : 1)
     }
 
     /// Its app comes to the front, and nobody hears of a key or a click.
@@ -964,7 +986,7 @@ final class BenchMac {
     fileprivate func goOn() {
         front = nil
         frontPid = nil
-        if let next = order.first(where: { !$0.isBackgroundTab && !$0.benchApp.isHidden && !$0.benchApp.hasQuit }) { bringToFront(next) }
+        if let next = order.first(where: { !$0.isBackgroundTab && !$0.benchApp.isHiding && !$0.benchApp.hasQuit }) { bringToFront(next) }
     }
 
     /// What had the keyboard before gets it back: another window of its app if there is one, our invisible one, or the next app.
@@ -1045,7 +1067,7 @@ final class BenchWindowServer {
             }
         }
         func isOnScreen(_ window: BenchWindow) -> Bool {
-            !window.isBackgroundTab && !window.isElsewhere && !window.benchApp.isHidden && window.nativeState != .nativeMinimized && !window.isClosed && bench.clock.now >= window.showsAt
+            !window.isBackgroundTab && !window.isElsewhere && !window.benchApp.isHiding && window.nativeState != .nativeMinimized && !window.isClosed && bench.clock.now >= window.showsAt
         }
         return WindowListSource(
             onScreen: { [bench, unowned self] in
@@ -1639,13 +1661,19 @@ final class PassBench {
         }
         wish = nil
         app.hasQuit = true
+        if mac.front == nil, mac.frontPid == app.pid { mac.goOn() } // It had no window left
         RefreshOwner.shared.request(.app(app.pid), .globalObserver("didTerminateApplication"))
     }
 
     /// Cmd-H, or the app comes back. macOS goes on with the next app, whatever workspace it is on.
-    func hide(_ app: BenchApp, _ isHidden: Bool = true) {
-        app.isHidden = isHidden
-        if isHidden, !config.automaticallyUnhideMacosHiddenApps { workspaceCenter.post(name: NSWorkspace.didHideApplicationNotification, object: nil) }
+    func hide(_ app: BenchApp, _ isHidden: Bool = true, saysSoAfter delay: Int = 0) {
+        app.isHiding = isHidden
+        let say: @MainActor @Sendable () -> Void = { [self] in
+            if app.isHiding != isHidden { return }
+            app.isHidden = isHidden
+            if isHidden, !config.automaticallyUnhideMacosHiddenApps { workspaceCenter.post(name: NSWorkspace.didHideApplicationNotification, object: nil) }
+        }
+        if delay == 0 { say() } else { clock.after(delay) { say() } }
         if isHidden, mac.frontPid == app.pid { mac.goOn() }
         RefreshOwner.shared.request(.app(app.pid), .globalObserver("didUnhideApplication"))
     }
@@ -1657,7 +1685,7 @@ final class PassBench {
             case .minimized: .nativeMinimized
             case .hiddenApp, nil: .normal
         }
-        window.benchApp.isHidden = away == .hiddenApp
+        (window.benchApp.isHiding, window.benchApp.isHidden) = (away == .hiddenApp, away == .hiddenApp)
         try await onePass()
     }
 
@@ -1665,10 +1693,11 @@ final class PassBench {
     func end(_ app: BenchApp) { quit(app) }
 
     /// Cmd-H as the keys: Command goes down first, and is what the engine hears of it.
-    func pressCmdH() {
+    func pressCmdH(saysSoAfter delay: Int = 0) {
         guard let app = mac.front?.benchApp else { return }
         FocusOwner.shared.pressed(isCommand: true)
-        hide(app)
+        FocusOwner.shared.typedWithCommand()
+        hide(app, saysSoAfter: delay)
     }
 
     /// Cmd-M. The app stays in front, with its next window if it has one.
