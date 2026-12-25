@@ -650,6 +650,18 @@ struct FocusBenchTest {
         try await bench.finish()
     }
 
+    /// Seen on a real Mac, 1 of 5: the app that was left stayed in front, and a key 0.4 s after the switch went to its hidden window.
+    @Test(arguments: [1, 2]) func theEmptyDesktopHasTheKeyboardAlsoIfARequestIsLost(_ count: Int) async throws {
+        let bench = try await bench(["2", "1"])
+        bench.mac.ignoresDesktop = count
+        bench.command("workspace 8")
+        await bench.pass(390)
+        #expect(globalFocus.windowOrNil == nil && bench.mac.isDesktop, "\(bench.log.text)")
+        try await bench.settle()
+        #expect(bench.mac.isDesktop && globalFocus.workspace.name == "8", "\(bench.log.text)")
+        try await bench.finish()
+    }
+
     @Test func anAppThatMacOSRefusesToActivateComesWithTheSecondTry() async throws {
         let bench = try await bench(["2", "1"])
         bench.mac.refusesActivation = true
