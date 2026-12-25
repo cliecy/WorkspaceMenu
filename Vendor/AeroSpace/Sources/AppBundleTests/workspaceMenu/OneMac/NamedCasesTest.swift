@@ -79,6 +79,23 @@ import Testing
         }
     }
 
+    /// The same with Cmd-Tab between the two. The person has chosen an app on another workspace, and the slow one, which was asked for before
+    /// that, comes once more on top of it. The second time can take a little longer. In seeds 10939 and 10148 it is more than 100 ms longer, and
+    /// then the keys go to the slow one.
+    @Test(arguments: [1, 40, 80], [100, 180, 250]) func f19CmdTabBetweenTheTwo(_ cost: Int, _ later: Int) {
+        for (seed, pause) in [60, 120, 180, 240, 300, 360, 420, 500].enumerated() {
+            var slow = takes(cost.ms)
+            slow.comesAfter = later.ms ... (later + 80).ms
+            var world = world([usual, usual, slow], [w(0, 1), w(1, 3), w(2, 4)])
+            (world.seed, world.habits.holdsCommandFor) = (UInt64(seed + 1), 60.ms)
+            on(world) { run in
+                run.does("workspace 3; wait 800; workspace 1; wait 1500; workspace 4; wait \(pause); tab 1; wait 3000")
+                #expect(run.focused == "3", "pause \(pause)")
+                run.expect(3, 2)
+            }
+        }
+    }
+
     /// An app that is slow to come is asked twice, and comes once. That is no reason to take the keys from a window that it opens later.
     @Test(arguments: [30, 60, 120], [300, 600, 900]) func f18AWindowThatOpensKeepsTheKeys(_ later: Int, _ pause: Int) {
         for last in [1, 3] {
@@ -1233,13 +1250,97 @@ import Testing
         }
     }
 
+    /// Somebody quits an app and goes on to another one right away. The app that macOS brings instead is slow and hasn't said yet which
+    /// window it has. So the closed window is still the last one that had the keyboard when the chosen app reports. Its end counts once
+    /// more, as if it was now, and the choice is taken for the pick of macOS.
+    @Test(arguments: [40, 70, 100], [150, 200, 300, 400]) func d17AnotherAppRightAfterCmdQ(_ cost: Int, _ pause: Int) {
+        for seed in 1 ... 8 {
+            var world = world([takes(cost.ms), usual, usual, takes(cost.ms)], [w(0, 2), w(1, 2), w(2, 1), w(3, 3), w(1, 4)])
+            (world.seed, world.habits.holdsCommandFor) = (UInt64(seed), seed % 3 == 0 ? nil : 100.ms)
+            on(world, known: "43: Cmd-Tab right after Cmd-Q is taken back while the next app hasn't said which window it has") { run in
+                run.does("workspace 1; wait 1500; workspace 2; wait 1000; click -2; wait 2000")
+                #expect(run.mac.front === run.mac.apps[1])
+                run.does("quits 1; wait \(pause); tab 1; wait 3000") // That is app 2, the one that has quit doesn't count
+                run.expect(1, 3)
+            }
+        }
+    }
+
+    /// Somebody quits the only app of a workspace. The app that macOS goes on with, on the other display, comes just before the empty
+    /// desktop does, which was asked for already. `cost`: it can say only after that which window it has. `late`: the desktop takes up to
+    /// that long. `lost`: macOS loses the requests for it for that long.
+    @Test(arguments: ["click -2", "workspace 4"], [nil, 1, 60, 100]) func d18TheOnlyAppOfAWorkspaceQuits(_ before: String, _ held: Int?) {
+        for seed in 1 ... 3 as ClosedRange<UInt64> {
+            for (cost, late, lost) in [(0, 0, 0), (0, 40, 0), (20, 40, 0), (60, 40, 0), (60, 40, 200)] {
+                var world = world([usual, takes(cost.ms), usual, usual], [w(0, 1), w(1, 4), w(2, 4), w(3, 2)], displays: two)
+                (world.seed, world.habits.holdsCommandFor, world.habits.programComesAfter) = (seed, held?.ms, 0 ... late.ms)
+                world.habits.losesProgramFor = lost.ms
+                on(world) { run in
+                    run.does("workspace 4; wait 1500; \(before); wait 400; workspace 1; wait \(seed == 2 ? 3000 : 400); quits front; wait 3000")
+                    #expect(run.shown == ["1", "4"], "cost \(cost) late \(late) lost \(lost) seed \(seed)")
+                    run.expect(1, nil)
+                }
+            }
+        }
+    }
+
+    /// Its window only looks as if it had gone when Command goes down: another tab is in front of it, or it comes out of the Dock just now,
+    /// and its slow app hasn't said so yet. The end comes with the key, and what macOS brings after that is no choice of the person.
+    /// Seeds 10469, 10063 and 10672 at 400 ms, with the first fix for 43.
+    @Test(arguments: ["changeTab -1", "minimise -1; wait 1500; restore 0"], ["quits front", "hide front"]) func d19AnAppGoesWhoseWindowOnlyLookedGone(_ before: String, _ step: String) {
+        for (seed, pause) in [150, 250, 400, 600].enumerated() {
+            for cost in [1, 40, 70] {
+                var world = world([takes(cost.ms), usual, usual, usual], [w(0, 1), w(1, 1), w(2, 2), w(3, 3)])
+                (world.seed, world.habits.holdsCommandFor) = (UInt64(seed + 1), 100.ms)
+                on(world) { run in
+                    run.does("click -1; wait 600; workspace 2; wait 1000; workspace 1; wait 1500; layout floating tiling; wait 400; \(before); wait \(pause); \(step); wait 3000")
+                    run.expect(1, 2)
+                }
+            }
+        }
+    }
+
+    /// Two apps in a row. macOS brings the second one, which is slow and hasn't said which window it has when its turn comes, or our own
+    /// next one is there by then. Nobody has chosen what comes after that. Seed 10166 at 400 ms, with a fix for 43 that asks only about
+    /// the first app.
+    @Test(arguments: ["quits front", "hide front"], ["quits front", "hide front"]) func d20TwoAppsGoInARow(_ first: String, _ second: String) {
+        for (seed, (cost, pause)) in [1, 40, 100].flatMap({ cost in [100, 200, 400].map { (cost, $0) } }).enumerated() {
+            for (told, settled) in [(0, 60), (40, 400), (150, 2000)] {
+                var world = world([usual, takes(cost.ms), usual, usual, usual], [w(0, 1), w(1, 3), w(2, 2), w(3, 1), w(4, 4), w(1, 3)])
+                (world.seed, world.habits.tellsHiddenAfter, world.habits.hidesWindowsAfter) = (UInt64(seed + 1), told.ms, [0, 15.ms, 30.ms][seed % 3])
+                world.habits.holdsCommandFor = seed % 4 == 3 ? nil : 100.ms
+                on(world, known: second == "hide front" ? "42: an app that macOS has brought is hidden before it has said which window it has" : nil) { run in
+                    run.does("click -1; wait 600; workspace 2; wait 1000; workspace 3; wait 1500; workspace 1; wait \(settled); \(first); wait \(pause); \(second); wait 3000")
+                    let gone = run.mac.apps.map { $0.isHidden || $0.hasEnded }
+                    #expect(gone.count { $0 } == 2)
+                    run.expect(1, gone[0] ? gone[3] ? nil : 4 : 1)
+                }
+            }
+        }
+    }
+
+    /// The window of a slow app closes before the app has said that this is the one it has. It goes on with its other window, which is on
+    /// another workspace. Nobody has chosen that. Seeds 10282 and 10744 at 400 ms, with a fix for 43 that takes the app before for one
+    /// in between.
+    @Test(arguments: [1, 60, 100, 200], [100, 200, 400]) func d21TheAppGoesOnWithItsOtherWindow(_ cost: Int, _ pause: Int) {
+        for seed in 1 ... 3 as ClosedRange<UInt64> {
+            var world = world([usual, takes(cost.ms)], [w(0, 1), w(1, 3), w(1, 4)])
+            (world.seed, world.habits.holdsCommandFor) = (seed, seed == 3 ? nil : 100.ms)
+            on(world) { run in
+                run.does("workspace 3; wait 1500; workspace 1; wait 1500; workspace 4; wait \(pause); shut front; wait 3000")
+                #expect(run.focused == "4" && run.shown == ["4"])
+            }
+        }
+    }
+
     /// Its last window closes, and it hands over to the app that was in front before, on the other display. That is heard so late that
     /// Command is up again and a tenth of a second has passed, as with Cmd-Tab.
     @Test(arguments: [0, 40, 80, 150], [nil, 60, 100, 160]) func d11TheNextAppIsHeardLateAfterCmdW(_ heard: Int, _ held: Int?) {
-        for seed in 1 ... 6 as ClosedRange<UInt64> {
+        // If the neighbour's app is quick, ours can have it in front before macOS picks the other one
+        for (seed, cost) in (1 ... 3 as ClosedRange<UInt64>).flatMap({ seed in [0, 40].map { (seed, $0) } }) {
             var late = usual
             late.tellsAfter = heard.ms ... heard.ms
-            var world = world([late, usual, usual], [w(0, 1), w(1, 3), w(2, 3)], displays: two)
+            var world = world([late, usual, takes(cost.ms)], [w(0, 1), w(1, 3), w(2, 3)], displays: two)
             (world.seed, world.habits.holdsCommandFor) = (seed, held?.ms)
             on(world, known: heard >= 80 && held != nil ? "40: the next app is heard more than 100 ms after the window has gone" : nil) { run in
                 run.does("workspace 3; wait 600; click -1; wait 600; click -2; wait 2000; shut front; wait 3000")
