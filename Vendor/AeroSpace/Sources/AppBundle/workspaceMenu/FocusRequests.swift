@@ -145,6 +145,8 @@ struct FocusRequests {
     private var blankSince: ContinuousClock.Instant?
     private var isBlank: Bool { blankSince != nil }
     private var choice: Choice?
+    /// The user has clicked since the last command, also in the window that has the focus: on a link, for example.
+    private var hasClicked = false
     /// Since when an app may still be the one chosen with Command: the app that came first was also on its way by itself.
     private var commandSince: ContinuousClock.Instant?
     private var end: End?
@@ -176,6 +178,7 @@ struct FocusRequests {
         decidedBy = command
         decidedAt = nextNumber()
         choice = nil
+        hasClicked = false
         commandSince = nil
         end = nil
         if front?.window == nil { front?.isEcho = true } // It was there before
@@ -373,7 +376,7 @@ struct FocusRequests {
         // The app is there, its window isn't yet. One that opened here since is no answer: the user has gone on
         if newest.state != .confirmed, newest.target?.pid == window.pid, !isNew || isElsewhere { return missed(now) }
         if isElsewhere, newest.state == .waiting || newest.state == .sent { return echo(now) }
-        if isElsewhere, !isNew, !hasSpace, newest.state == .confirmed, newest.target != nil, isRecent(time) { return echo(now) }
+        if isElsewhere, !isNew, !hasSpace, !hasClicked, newest.state == .confirmed, newest.target != nil, isRecent(time) { return echo(now) }
         let actions = follow(window, read, isChosen: false)
         unexplained = (window.window, newest)
         return actions
@@ -656,6 +659,7 @@ struct FocusRequests {
         end = nil
         unexplained = nil
         commandSince = nil
+        hasClicked = true
         guard let window else { choice = .any; return [] }
         choice = .app(window.pid)
         decidedBy = nextNumber() // Also over a command that still waits, if the window has the focus already

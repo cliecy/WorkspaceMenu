@@ -243,6 +243,20 @@ struct FocusRequestsTest {
     }
 
     /// The user has started a program, or has swiped to a Space. No key and no click says so.
+    /// A link in the window that has just got the focus opens in an app on another workspace (focus-4).
+    @Test(arguments: [true, false]) func whatAClickInTheFocusedWindowOpensIsFollowed(isClicked: Bool) {
+        _ = go(two, 0)
+        _ = comes(2, 50)
+        _ = report(two, 51, here: true)
+        if isClicked { _ = requests.clicked(two, now: at(700)) }
+        #expect(follows(comes(9, 800) + report(nine, 820)) == (isClicked ? 9 : nil))
+        // The click doesn't count for the next command
+        _ = go(two, 1000)
+        _ = comes(2, 1050)
+        _ = report(two, 1051, here: true)
+        #expect(follows(comes(9, 1200) + report(nine, 1220)) == nil)
+    }
+
     @Test(arguments: [true, false]) func aNewWindowOrASpaceIsFollowedRightAfterACommand(isNew: Bool) {
         arrive(nine, 0)
         _ = comes(2, 100)
