@@ -939,6 +939,19 @@ struct FocusBenchTest {
         try await bench.finish()
     }
 
+    /// It was asked twice, so it comes twice (judge 29).
+    @Test(arguments: [55, 80, 110]) func anAppThatIsAskedTwiceIsLateTwice(_ pause: Int) async throws {
+        let bench = try await bench(["2", "1"])
+        bench.app("w2").comesToFrontAfter = 120
+        bench.command("workspace 2")
+        await bench.pass(pause)
+        bench.command("workspace 1")
+        try await bench.settle()
+        #expect(bench.log.count(.focused("w2")) == 2, "\(bench.log.text)")
+        expectEnd("1", bench, "back after \(pause) ms")
+        try await bench.finish()
+    }
+
     @Test(arguments: ["closes", "quits", "moves away"])
     func noWindowHasTheKeyboardAfterTheLastOneHasGone(_ how: String) async throws {
         let bench = try await bench(["2", "1"])

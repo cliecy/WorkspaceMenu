@@ -399,6 +399,11 @@ struct FocusRequests {
 
     private func recentEnd(_ now: ContinuousClock.Instant) -> End? { end.flatMap { now < $0.time + Self.lateness ? $0 : nil } }
 
+    /// The app has been asked to come once more, by another way. Both can bring it, and between them the user may go on.
+    mutating func insisted(pid: Int32) {
+        onTheWay.append(onTheWay.last { $0.pid == pid } ?? .anyWindow(ofApp: pid))
+    }
+
     /// One that was sent for twice can also come twice.
     private mutating func hasCome(_ window: Target) {
         let index = onTheWay.firstIndex(of: window) ?? onTheWay.firstIndex(of: .anyWindow(ofApp: window.pid))
