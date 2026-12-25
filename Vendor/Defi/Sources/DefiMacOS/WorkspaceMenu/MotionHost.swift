@@ -553,6 +553,12 @@ final class MotionRunner: Sendable {
     @NavigationActor func hold(_ plan: MotionPlan, _ number: UInt64, in scene: MotionScene) -> Result<CGFloat, MotionPlain> {
         let display = plan.display
         guard let planner = stage.planner(for: display) else { return .failure(MotionPlain(reason: MotionReason.display)) }
+        // The watchdog has hidden the row in the hand, and the word of that hasn't come here yet.
+        if runs[display]?.isHeld == true {
+            takeFromHand(display)
+            stage.cancel(MotionReason.held, on: display, fading: false)
+            runs[display] = nil
+        }
         let isUp = stage.isCovering(display)
         // The motion that runs goes on as if nobody had asked.
         guard let (slide, row) = planner.hold(plan, in: scene, running: isUp ? runs[display] : nil) else {

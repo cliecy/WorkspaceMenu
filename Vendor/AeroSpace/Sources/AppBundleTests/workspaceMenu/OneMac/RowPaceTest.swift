@@ -47,6 +47,27 @@ struct RowPaceTest {
         #expect(pace.astray == 0 && held.due > 40, "\(held)\n\(pace.table)")
     }
 
+    /// With pictures no app is asked for a place while the fingers are there, so none can hold the row up. After that each window is
+    /// asked as for any other scroll, and the pictures go.
+    @Test(arguments: [1.0, 20, 50, 100], [900, 120]) func onPicturesNoWindowIsWritten(_ cost: Double, _ time: Int) {
+        let apps = [1, cost, 1, cost].map { FakeApp.Traits(cost: .steady($0.ms), showsAfter: 2.ms ... 2.ms, comesAfter: 15.ms ... 15.ms) }
+        var world = MacWorld(apps: apps.map { MacWorld.App(traits: $0) }, windows: apps.indices.map { MacWorld.Window(app: $0, workspace: 1) })
+        (world.layouts, world.habits.covers) = ([1: .scrolling], .works)
+        let run = MacRun(world)
+        swipesPictures = true
+        run.mac.pass(2500.ms)
+        func asked() -> [Int] { run.mac.windows.sorted { $0.key < $1.key }.map(\.value.positions) }
+        let before = asked(), offset = strips["1"]!.strip.offset
+        var held: [[Int]] = []
+        for at in stride(from: 40, to: time, by: 20) { run.mac.clock.at(run.mac.clock.now + at.ms) { MainActor.assumeIsolated { held.append(asked()) } } }
+        _ = run.plays(.hand(-900, for: time), perSecond: 60)
+        #expect(!held.isEmpty && held.allSatisfy { $0 == before }, "\(before): \(held)")
+        #expect(strips["1"]!.strip.offset > offset && asked() != before)
+        let outcome = run.end()
+        #expect(run.mac.covers.isEmpty && zip(asked(), before).allSatisfy { $0 - $1 <= 3 }, "\(before), \(asked())")
+        #expect(outcome.faults.isEmpty, "\(outcome.faults)\n\(outcome.log.suffix(3000))")
+    }
+
     @Test func aTrackIsTheSameAfterItWasWritten() {
         let track = FingerTrack.hand(-900, for: 400)
         #expect(FingerTrack(track.text)?.text == track.text)
