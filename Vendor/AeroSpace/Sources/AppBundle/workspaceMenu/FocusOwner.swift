@@ -23,7 +23,7 @@ final class FocusOwner {
     static let activationLimit: Duration = .milliseconds(50)
 
     private(set) var requests = FocusRequests()
-    fileprivate var lastTurn: FocusTurn?
+    fileprivate var lastPlace: OrderPlace?
 
     // For tests
     static let realRefresh: @MainActor () -> Void = { RefreshOwner.shared.request(.layout, .globalObserver("focus")) }
@@ -76,7 +76,7 @@ final class FocusOwner {
 
     func reset() {
         requests = FocusRequests()
-        lastTurn = nil
+        lastPlace = nil
         followedFrom = nil
         unsure = []
         hidden = nil
@@ -690,10 +690,84 @@ final class FocusOwner {
     }
 }
 
-/// WorkspaceMenu: one command or other session that may change the focus, from when it started. Bodies start in the order of
-/// the keys. They can still overlap, because some of them wait for apps, and are not made to wait for each other. Instead
-/// a command only decides about the focus as long as no newer one has (`setFocus`). After that it goes on with the focus
-/// as it last saw it, so that it doesn't act on a window of the newer command.
+/// WorkspaceMenu: the place of an order among the others, taken in the moment a key, a mouse button, a gesture or a command is heard.
+/// What runs only a few milliseconds later, because the main thread was busy, keeps it.
+@MainActor
+final class OrderPlace {
+    /// For the session that the order is about to begin.
+    @TaskLocal static var heard: OrderPlace?
+
+    let number: Int
+    let time = EngineTime.current.now()
+    /// The one before it wasn't done yet.
+    let isInARow: Bool
+    fileprivate var previous: OrderPlace?
+    /// Where this one has left the focus.
+    fileprivate(set) var focus: FrozenFocus
+    /// Its session has begun, or there is none. Only then is it known how long it may wait.
+    fileprivate let taken = Signal()
+    /// Its body has begun.
+    fileprivate let begun = Signal()
+    fileprivate let done = Signal()
+    /// It ended before its body ran.
+    private(set) var isOver = false
+    /// It goes to a workspace by its name, and so it never waits long.
+    fileprivate var isWorkspaceNamed = false
+    /// Ends the wait for the app in front. Nil if this one must not go on without its answer.
+    fileprivate var goOn: (@MainActor () -> Void)?
+
+    /// What follows from another one. Nobody waits for it.
+    fileprivate init(following _: Void) {
+        number = 0
+        focus = currentFocus
+        isInARow = false
+    }
+
+    init() {
+        let owner = FocusOwner.shared
+        number = owner.nextRead()
+        focus = currentFocus
+        previous = owner.lastPlace
+        isInARow = previous?.done.isFired == false
+        owner.lastPlace = self
+    }
+
+    /// Runs `body` as the order that was heard now.
+    static func run(_ body: @escaping @MainActor () async throws -> Void) {
+        let place = OrderPlace()
+        $heard.withValue(place) {
+            _ = Task.startUnstructured { @MainActor in
+                defer { place.end() }
+                try await body()
+            }
+        }
+    }
+
+    /// Nobody has to wait for it any more.
+    fileprivate func end() {
+        if begun.isFired { return }
+        isOver = true
+        taken.fire()
+        begun.fire()
+        done.fire()
+    }
+
+    /// A later one goes to a workspace and is held up. This one and those before it go on without the apps they wait for, as they would a
+    /// little later anyway. False if one of them can't.
+    fileprivate func hurry() -> Bool {
+        if begun.isFired { return done.isFired }
+        if isOver { return previous?.hurry() ?? true }
+        guard let goOn, previous?.hurry() ?? true else { return false }
+        goOn()
+        return true
+    }
+}
+
+/// WorkspaceMenu: one command or other session that may change the focus, from when it started. Bodies start in the order in which
+/// the orders were heard (`OrderPlace`). They can still overlap, because some of them wait for apps. Only one that can't go on without
+/// the answer of an app, because it doesn't know the window in front, is passed by a command that goes to a workspace. It runs later, and does
+/// its work with its own window: a command only decides about the focus as long as no newer one has (`setFocus`). After that it goes on with
+/// the focus as it last saw it, so that it doesn't act on a window of the newer command.
 @MainActor
 final class FocusTurn {
     @TaskLocal static var current: FocusTurn?
@@ -702,31 +776,28 @@ final class FocusTurn {
     /// The number of the session or refresh that this runs in. What follows from a command isn't newer than the command.
     @TaskLocal static var cause: Int?
 
+    private let place: OrderPlace
     let number: Int
     private let read: Int
-    let time: ContinuousClock.Instant
+    var time: ContinuousClock.Instant { place.time }
     private let deadline: ContinuousClock.Instant?
-    private var previous: FocusTurn?
-    private let begun = Signal()
-    private let done = Signal()
     fileprivate static var bodies: Set<ObjectIdentifier> = []
     static var isAnyInBody: Bool { !bodies.isEmpty }
     private(set) var isInBody = false
-    /// It ended before its body ran.
-    private var isOver = false
     /// It goes to a workspace, whatever is in front.
     private let picksWorkspace: WorkspacePick?
     /// It says where the focus goes, also if the model has it there already.
     private let picksFocus: Bool
     private var before: Window?
+    /// The app in front has said what it has, or nobody waits for that any more.
+    private let answered = Signal()
     /// What the app in front has said for this command.
     private var front: Window?
     /// Where the focus is for this command. Until its body runs, where it was when the key was pressed.
-    fileprivate(set) var focus: FrozenFocus
+    fileprivate(set) var focus: FrozenFocus { didSet { place.focus = focus } }
     /// The rules when the key was pressed.
     private let atKey: FocusRequests
-    /// The command before it wasn't done when the key was pressed.
-    private let isInARow: Bool
+    private var isInARow: Bool { place.isInARow }
     /// Where that one has left the focus.
     private var handedOn: FrozenFocus?
     /// The windows that were to be seen when the key was pressed, also those that the engine doesn't know. Nil: nobody has looked.
@@ -740,10 +811,10 @@ final class FocusTurn {
     init(picksWorkspace: WorkspacePick?, picksFocus: Bool, closes: Bool) {
         let owner = FocusOwner.shared
         self.picksWorkspace = picksWorkspace
-        read = owner.nextRead()
+        let heard = OrderPlace.heard.flatMap { $0.taken.isFired ? nil : $0 }
+        place = heard ?? OrderPlace()
+        read = place.number
         number = Self.cause ?? read
-        let time = EngineTime.current.now()
-        self.time = time
         SwitchLog.shared?.reached(.command)
         focus = currentFocus
         let seen = picksWorkspace == nil ? NativeTabs.shared.shownNow : nil
@@ -759,12 +830,14 @@ final class FocusTurn {
             : picksWorkspace != nil ? FocusOwner.frontLimit
             : isSure && isBehind && closes ? .seconds(3)
             : isSure || hasOtherTab ? FocusOwner.sureLimit : nil
-        deadline = limit.map { time + $0 }
-        previous = owner.lastTurn
+        deadline = limit.map { EngineTime.current.now() + $0 }
         atKey = owner.requests
         (appInFront, ownWindow, closingInFront) = closes ? (owner.appInFront(), owner.ownWindow(), owner.closingInFront) : (nil, nil, nil)
-        isInARow = previous?.done.isFired == false
-        owner.lastTurn = self
+        // A wrong guess would close another window
+        if deadline != nil, !closes { place.goOn = { [answered] in answered.fire() } }
+        place.focus = focus
+        place.isWorkspaceNamed = picksWorkspace == .named
+        place.taken.fire()
     }
 
     private init(following cause: Int) {
@@ -772,11 +845,10 @@ final class FocusTurn {
         picksFocus = false
         read = cause
         number = cause
-        time = EngineTime.current.now()
+        place = OrderPlace(following: ())
         deadline = nil
         atKey = FocusOwner.shared.requests
         (appInFront, ownWindow, closingInFront) = (nil, nil, nil)
-        isInARow = false
         seen = nil
         focus = currentFocus
     }
@@ -838,9 +910,8 @@ final class FocusTurn {
     /// does one that knows its window.
     func readFront() async throws {
         if let deadline {
-            let answered = Signal()
             Task.startUnstructured { @MainActor in
-                defer { answered.fire() }
+                defer { self.answered.fire() }
                 do { try await self.heard(try await self.focusedWindow()) } catch {} // The next refresh asks again
             }
             await answered.wait(until: deadline)
@@ -849,15 +920,31 @@ final class FocusTurn {
             try await heard(try await focusedWindow())
         }
         SwitchLog.shared?.reached(.front)
-        while let last = previous {
-            await last.begun.wait(until: picksWorkspace == .named ? deadline : picksWorkspace == .fromHere ? time + FocusOwner.bodyLimit : nil)
-            // The others go on from where the one before has left the focus and the windows
-            if picksWorkspace != .named { await last.done.wait(until: EngineTime.current.now() + FocusOwner.bodyLimit) }
-            if last.isOver { previous = last.previous; continue } // It never ran: then the one before it counts
+        while let last = place.previous {
+            if picksWorkspace == .named {
+                guard await hasBegun(last) else { place.previous = last.previous; continue }
+            } else {
+                await last.begun.wait(until: picksWorkspace == .fromHere ? time + FocusOwner.bodyLimit : nil)
+                // The others go on from where the one before has left the focus and the windows
+                await last.done.wait(until: EngineTime.current.now() + FocusOwner.bodyLimit)
+            }
+            if last.isOver { place.previous = last.previous; continue } // It never ran: then the one before it counts
             if isInARow, last.begun.isFired, !atKey.isOverruled(last.number) { handedOn = last.focus }
-            previous = nil
+            place.previous = nil
         }
         before = globalFocus.windowOrNil
+    }
+
+    /// Waits until the one before has begun. False if that takes an app that doesn't answer: then this one goes past it.
+    private func hasBegun(_ last: OrderPlace) async -> Bool {
+        await last.taken.wait(until: EngineTime.current.now() + FocusOwner.bodyLimit)
+        if last.isWorkspaceNamed { // It waits for nobody either
+            await last.begun.wait(until: EngineTime.current.now() + FocusOwner.bodyLimit)
+        } else {
+            await last.begun.wait(until: deadline)
+            if !last.begun.isFired, last.hurry() { await last.begun.wait(until: EngineTime.current.now() + FocusOwner.bodyLimit) }
+        }
+        return last.begun.isFired
     }
 
     private func focusedWindow() async throws -> Window? {
@@ -894,12 +981,12 @@ final class FocusTurn {
         {
             focus = live.frozen
         }
-        begun.fire()
-        previous = nil
+        place.begun.fire()
+        place.previous = nil
         defer {
             if picksWorkspace != nil { FocusOwner.shared.decided(by: self) }
             settleFocus()
-            done.fire()
+            place.done.fire()
         }
         return try await inBody(body)
     }
@@ -935,12 +1022,7 @@ final class FocusTurn {
     }
 
     /// Nobody has to wait for it any more.
-    func end() {
-        if begun.isFired { return }
-        isOver = true
-        begun.fire()
-        done.fire()
-    }
+    func end() { place.end() }
 }
 
 /// Something that happens once.

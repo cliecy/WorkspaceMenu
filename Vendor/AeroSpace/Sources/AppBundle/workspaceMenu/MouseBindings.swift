@@ -28,7 +28,7 @@ import Common
 @MainActor @discardableResult public func workspaceMenuRunBinding(_ keys: String, mode: String) -> Bool {
     guard workspaceMenuEngineReady || isUnitTest, let binding = loadedBinding(keys, mode: mode), RunSessionGuard.isServerEnabled != nil
     else { return false }
-    Task.startUnstructured { @MainActor in
+    OrderPlace.run {
         guard let token: RunSessionGuard = .isServerEnabled else { return } // Paused since
         try await runBinding(binding.descriptionWithKeyCode, notation: binding.descriptionWithKeyNotation, mode: mode, token)
     }
@@ -40,7 +40,7 @@ import Common
 @MainActor @discardableResult public func workspaceMenuRunCommand(_ command: String) -> Bool {
     guard workspaceMenuEngineReady || isUnitTest, RunSessionGuard.isServerEnabled != nil,
           case .cmd(let commands) = parseCommand(command, allowExecAndForget: false, allowEval: false) else { return false }
-    Task.startUnstructured { @MainActor in
+    OrderPlace.run {
         guard let token: RunSessionGuard = .isServerEnabled else { return }
         try await runShortcut(commands, token)
     }

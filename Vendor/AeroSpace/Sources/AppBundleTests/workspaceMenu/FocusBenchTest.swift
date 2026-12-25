@@ -68,9 +68,9 @@ struct FocusBenchTest {
         }
     }
 
-    /// Bench seeds 4, 24, 28 …: an older command still waits for a slow app when a newer one is through.
+    /// Bench seeds 4, 24, 28 …: an older command waits for an app that hangs. It goes on without it, and the newer one decides.
     @Test(arguments: ["focus-monitor --wrap-around next", "move-node-to-workspace --focus-follows-window 2", "focus left"])
-    func anOlderCommandThatWaitsLongerDoesNotDecide(_ older: String) async throws {
+    func anOlderCommandThatWaitsRunsBeforeTheNewerOne(_ older: String) async throws {
         let bench = try await bench(["4", "2", "1"], .sideBySide)
         bench.window("beside", on: "1")
         try await bench.show("1")
@@ -80,10 +80,9 @@ struct FocusBenchTest {
         await bench.pass(5)
         bench.command("workspace 4")
         try await bench.until("the newer one is through") { globalFocus.workspace.name == "4" }
-        #expect(!bench.log.has(.runs(older)))
         front.benchApp.answers = .after(0)
         try await bench.settle()
-        #expect(bench.log.inOrder(.runs("workspace 4"), .runs(older)))
+        #expect(bench.log.inOrder(.runs(older), .runs("workspace 4")))
         expectEnd("4", bench, older)
         // What it does apart from that, it does to the window it was meant for
         if older.hasPrefix("move") { #expect(front.nodeWorkspace?.name == "2") }
@@ -262,6 +261,89 @@ struct FocusBenchTest {
         try await bench.settle()
         #expect(globalFocus.windowOrNil === next && bench.mac.front === next, "\(bench.log.text)")
         try await bench.finish()
+    }
+
+    // MARK: - In the order in which they were heard
+
+    enum Way: String, CaseIterable { case key, button, gesture, swipe, terminal }
+
+    /// 1 and 3 are on the left display, 2 and 4 on the right one, and 1 has the keyboard.
+    private func twoDisplays() async throws -> PassBench {
+        let bench = try await PassBench(.sideBySide)
+        config.workspaceToMonitorForceAssignment = ["1": [.main], "3": [.main], "2": [.secondary], "4": [.secondary]]
+        for name in ["1", "2", "3", "4"] { bench.window("w\(name)", on: name) }
+        bench.refreshesFollow = true
+        for name in ["3", "4", "2", "1"] { try await bench.show(name) }
+        let parsed = parseConfig("[mode.main.binding]\n" + (1 ... 4).map { "alt-\($0) = 'workspace \($0)'" }.joined(separator: "\n") + "\nalt-tab = 'workspace-back-and-forth'")
+        #expect(parsed.errors.isEmpty)
+        config.modes = parsed.config.modes
+        config.keyMapping = parsed.config.keyMapping
+        resetHotKeys()
+        await activateMode_nonCancellable(activeMode)
+        return bench
+    }
+
+    private func order(_ raw: String, _ way: Way, _ bench: PassBench) {
+        let key = raw == "workspace-back-and-forth" ? "alt-tab" : "alt-" + raw.suffix(1)
+        switch way {
+            case .key: TestKey.press(key)
+            case .button: #expect(workspaceMenuRunBinding(key, mode: "main"))
+            case .gesture: #expect(workspaceMenuRunCommand(raw))
+            case .swipe: workspaceMenuSwitch(raw.split(separator: " ").map(String.init)) { #expect($0) }
+            case .terminal:
+                let command = parseCommand(raw).cmdOrDie
+                bench.session(raw, .socketServer(command.flatten()[0].args), picksWorkspace: command.picksWorkspace) { _ = await command.run(.defaultEnv, .emptyStdin) }
+        }
+    }
+
+    /// Two orders in a row for two displays, with a slow app in front (order-x29): both are done, and the later one has the keyboard.
+    @Test(arguments: Way.allCases, Way.allCases) func theLaterOfTwoOrdersHasTheKeyboard(_ first: Way, _ second: Way) async throws {
+        // In the same moment, a key is heard first: see below
+        for gap in (first == .terminal ? [] : [0]) + [1, 4, 6, 10, 30, 60, 100] {
+            for cost in [0, 15, 60, 400] {
+                let bench = try await twoDisplays()
+                bench.app("w1").answers = .after(cost)
+                order("workspace 4", first, bench)
+                if gap > 0 { await bench.pass(gap) }
+                order("workspace 3", second, bench)
+                try await bench.settle()
+                expectEnd("3", bench, "\(first), \(gap) ms later \(second), the app takes \(cost) ms")
+                #expect(Workspace.get(byName: "4").isVisible, "\(first), \(gap) ms later \(second), the app takes \(cost) ms")
+                try await bench.finish()
+            }
+        }
+    }
+
+    /// The main thread was busy: a command from a terminal was in its queue already when the key was heard, but it hadn't begun.
+    @Test(arguments: [Way.key, .button, .gesture, .swipe]) func whatIsHeardFirstComesFirst(_ way: Way) async throws {
+        let bench = try await twoDisplays()
+        order("workspace 3", .terminal, bench)
+        order("workspace 4", way, bench)
+        try await bench.settle()
+        expectEnd("3", bench, "\(way)")
+        #expect(Workspace.get(byName: "4").isVisible)
+        try await bench.finish()
+    }
+
+    /// The one before goes back, or acts on the window in front, and waits longer for a slow app than one that names its workspace.
+    @Test(arguments: ["workspace-back-and-forth", "workspace --wrap-around next", "focus-monitor right", "move-node-to-workspace --focus-follows-window 4", "summon-workspace 4"],
+          [1, 4, 6, 10, 30, 60, 100]) func nobodyIsPassed(_ older: String, _ gap: Int) async throws {
+        for cost in [15, 60, 400] {
+            let bench = try await twoDisplays()
+            let front = bench.mac.front!
+            front.benchApp.answers = .after(cost)
+            let start = bench.clock.now
+            bench.command(older)
+            await bench.pass(gap)
+            bench.command("workspace 3")
+            try await bench.until("the later one is through") { bench.log.has(.runs("workspace 3")) && globalFocus.workspace.name == "3" }
+            #expect(bench.clock.now - start <= gap + 10, "\(older), \(cost) ms: \(bench.clock.now - start) ms")
+            #expect(bench.log.inOrder(.runs(older), .runs("workspace 3")), "\(older), \(cost) ms\n\(bench.log.text)")
+            try await bench.settle()
+            expectEnd("3", bench, "\(older), \(gap) ms, \(cost) ms")
+            if older.hasPrefix("move-node") { #expect(front.nodeWorkspace?.name == "4") }
+            try await bench.finish()
+        }
     }
 
     // MARK: - What an overtaken command does besides

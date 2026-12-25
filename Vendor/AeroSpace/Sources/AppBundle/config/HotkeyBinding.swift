@@ -53,9 +53,10 @@ extension HotKey {
     for binding in targetBindings.values where !hotkeys.keys.contains(binding.descriptionWithKeyCode) {
         hotkeys[binding.descriptionWithKeyCode] = makeBindingKey(binding, {
             SwitchLog.shared?.reached(.heard)
-            Task.startUnstructured {
-                if let activeMode {
-                    try await runBinding(binding.descriptionWithKeyCode, notation: binding.descriptionWithKeyNotation, mode: activeMode,
+            let mode = activeMode // One that began since doesn't know this key
+            OrderPlace.run {
+                if let mode, activeMode != nil {
+                    try await runBinding(binding.descriptionWithKeyCode, notation: binding.descriptionWithKeyNotation, mode: mode,
                                          .checkServerIsEnabledOrDie())
                 }
             }

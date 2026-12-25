@@ -413,13 +413,15 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
     private var open: [Int: String] = [:]
     private var count = 0
 
-    private func begins(_ what: String, _ body: @escaping @MainActor () async throws -> Void) {
+    /// `isHeard`: a key or a button, with a place in the order from now on. A command from outside takes its own when it begins.
+    private func begins(_ what: String, isHeard: Bool = false, _ body: @escaping @MainActor () async throws -> Void) {
         count += 1
         open[count] = what
-        Task.startUnstructured { @MainActor [self, count] in
+        let run: @MainActor () async throws -> Void = { [self, count] in
             defer { open[count] = nil }
             try await body()
         }
+        if isHeard { OrderPlace.run(run) } else { Task.startUnstructured { @MainActor in try await run() } }
     }
 
     /// `HotKey`: the keys go down, first Option and then the shortcut. While paused nobody listens to it. Commands that only read
@@ -430,7 +432,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         let command = parseCommand(raw).cmdOrDie
         if command.flatten().allSatisfy(\.onlyReads) { return begins(raw) { [self] in await run(command, raw) } }
         if !byMouse { FocusOwner.shared.pressed(isCommand: false) }
-        begins(raw) { [self] in
+        begins(raw, isHeard: true) { [self] in
             guard TrayMenuModel.shared.isEnabled else { hasIgnored?(raw); return } // Paused meanwhile: then there is no `activeMode`
             FocusOwner.shared.usedShortcut()
             try await runCommandSession(.hotkeyBinding, .forceRun, picksWorkspace: command.picksWorkspace, picksFocus: command.picksFocus, closes: command.closes) { await run(command, raw) }
