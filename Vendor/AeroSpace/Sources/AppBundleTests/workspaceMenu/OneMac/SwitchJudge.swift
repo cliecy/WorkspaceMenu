@@ -1153,9 +1153,10 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         return 300.ms + need
     }
 
-    /// After keys. A click has the pointer where it is right already. With another key right behind it, the window may have gone on.
+    /// After keys. A click has the pointer where it is right already, and so have fingers that move a row. With another key right behind it, the window
+    /// may have gone on.
     @MainActor private func judgePointer(_ piece: Piece) {
-        guard mac.habits.pointerFollows != .nothing, piece.commands > 0, piece.picks == 0, mac.handMovedAt < piece.since, !isRearranged, let own = display[current], let before = restedOn.display else { return }
+        guard mac.habits.pointerFollows != .nothing, piece.commands > 0, piece.picks == 0, !piece.hasRowInHand, mac.handMovedAt < piece.since, !isRearranged, let own = display[current], let before = restedOn.display else { return }
         let hand = mac.hand.at, isDisplay = mac.habits.pointerFollows == .display, isSwitch = piece.lastCommand.hasPrefix("workspace ")
         func text(_ point: CGPoint) -> String { "\(Int(point.x)),\(Int(point.y))" }
         // A workspace that comes on the same display leaves it where it is, and so does everything else that stays there
