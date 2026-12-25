@@ -136,6 +136,10 @@ class Judging(unittest.TestCase):
             for during in ([[1, 1, 1]] * 4, [[c + 6 for c in p] for p in WALL], [WALL[0], new, new, new], [WALL[0], new, new, WALL[3]]):
                 self.assertEqual(see(during, group=group)["bare_sure"], 0, (group, during))
             self.assertGreater(see([WALL[0], WALL[1], new, new], group=group)["bare_sure"], 0, group)
+        # The wallpaper of the picture before, and the slide in the next one: nobody saw the gap between
+        short = [e for e in recording([(0.02, A, OUT), (0.045, B, IN)]) if e["e"] != "seen"]
+        r = judged(short + [picture(-5, WALL), picture(0.032, [[120, 120, 120]] * 4), end], FOUR, group="owner")
+        self.assertEqual((r["bare_sure"], r["bare_span"][0] > 16), (0, True))
         # Without a real wallpaper nothing stands in for it
         for scene in ({**FOUR, "wallpaper": []}, {**FOUR, "wallpaper": False}, {**FOUR, "blank": {}}, {**FOUR, "blank": {"0": [[0, 0, 0]] * 4}}):
             r = see([[0, 0, 0]] * 4, scene)
@@ -338,6 +342,7 @@ echo "{\\"t\\": 1, \\"e\\": \\"up\\"}"
 while read -r line; do case "$line" in
   track*) if [ $1 = record ]; then echo '{"t": 2, "p": 1.9, "e": "win", "w": {"7": [0, 1, 2, 3, 4, 1]}, "gone": []}'; else sleep 0.2; echo '{"t": 3, "p": 2.9, "e": "on", "w": {"7": 0}}'; fi ;;
   key*) [ $1 = record ] && echo '{"t": 4, "e": "go", "tag": "1"}' || echo '{"t": 4, "e": "go", "tag": "wrong"}' ;;
+  eyes*) echo "{\\"t\\": 5, \\"e\\": \\"eyes\\", \\"of\\": \\"$1\\"}" ;;
   quit) exit 0 ;;
 esac; done
 ''')
@@ -354,9 +359,13 @@ esac; done
                 tool.tell("key 18 1")
                 self.assertEqual(tool.when("go", "1")["t"], 4)
                 self.assertFalse(any(e.get("tag") == "wrong" for e in tool.events))
+                tool.tell("eyes")
+                while not any(e["e"] == "eyes" for e in tool.events) and gate.clock() < end:
+                    gate.time.sleep(0.01)
                 tool.armed = False
                 tool.both("quit")
                 self.assertEqual((tool.process.wait(3), tool.second.wait(3)), (0, 0))
+                self.assertEqual([e["of"] for e in tool.events if e["e"] == "eyes"], ["order"])
             finally:
                 gate.TOOL = kept
                 for p in (tool.process, tool.second):

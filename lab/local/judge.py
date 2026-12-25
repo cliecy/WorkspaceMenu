@@ -239,7 +239,8 @@ def bare_by_colour(shown, surely, maybe, points, rest, wall, frame, own, cover, 
             continue
         certain = next(((x, y) for x, y, q in surely if q == point and x >= a and y <= b), (0, 0))
         if certain[1] - certain[0] > frame:
-            sure += [(max(x, certain[0]), min(y, certain[1])) for x, y in looks if min(y, certain[1]) > max(x, certain[0])]
+            # At least one whole picture has to fall into the gap. A shorter one was over before the next picture was made.
+            sure += [(max(x, certain[0]), min(y, certain[1])) for x, y in looks if min(y, certain[1]) - max(x, certain[0]) > frame]
         elif b - a > frame:
             possible = True
     if own and shown:

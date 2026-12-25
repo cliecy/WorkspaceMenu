@@ -100,10 +100,12 @@ class Tool:
 
     def tell(self, line):
         self.check()
-        if line.split(None, 1)[0] in ("track", "wm", "own", "display", "rest", "eyes", "blind", "points"):
+        word = line.split(None, 1)[0]
+        if word in ("track", "wm", "own", "display", "rest"):
             return self.both(line)
-        self.process.stdin.write(line + "\n")
-        self.process.stdin.flush()
+        process = self.second if word in ("eyes", "blind", "points") else self.process  # Pictures are for one of them only
+        process.stdin.write(line + "\n")
+        process.stdin.flush()
 
     def tag(self):
         self.count += 1
