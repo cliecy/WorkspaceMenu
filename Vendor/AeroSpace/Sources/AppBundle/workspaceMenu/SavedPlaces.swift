@@ -147,6 +147,7 @@ final class SavedPlaces {
     // MARK: Waiting
 
     var isWaiting: Bool { saved != nil }
+    func isWaiting(for apps: Set<pid_t>) -> Bool { waiting.values.contains { apps.contains($0.pid) } }
     /// Windows that are not back and still can come. A strip keeps their columns.
     var missing: [SavedWindow] { Array(waiting.values) }
 
