@@ -256,8 +256,8 @@ final class FakeBlur: SoftBlurring {
     var overlayWindows: Set<CGWindowID> { [] }
 }
 
-/// One after the other: the style is the app's.
-@MainActor @Suite(.serialized)
+/// One after the other, also with other suites: the style is the app's.
+@MainActor @Suite(.serializedGlobally)
 struct SwitchCoverTest {
     init() { SwitchMotion.style = nil }
 

@@ -307,7 +307,8 @@ final class RefreshOwner {
         let display = isStartup ? SwitchDriver.shared.frame(of: window)?.center.monitorApproximation ?? mainMonitorInfo : nil
         window.relayoutWindow(as: type, on: display?.visibleWorkspace ?? globalFocus.workspace)
         let isNew = window.isNewSince != nil
-        window.isNewSince = nil
+        // Its rules can wait, and take it elsewhere. Until then nobody else follows it here (`FocusOwner.reported`)
+        defer { window.isNewSince = nil }
         if isNew, try await restoreClosedWindowsCacheIfNeeded(newlyDetectedWindow: window) { return }
         await runOnWindowDetected(ifConventional: window)
     }
