@@ -214,6 +214,8 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
 
     /// What the person did, in order. What they did last counts, also if the body of an earlier command runs later.
     private var acts: [Act] = []
+    /// The last command that went from one window to another.
+    private var step: (before: UInt32, after: UInt32, at: Micro)?
     private var lastCommand: Micro
     /// When the body of the last command ran that is about a window.
     private var lastRun: Micro = 0
@@ -421,6 +423,9 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
                 case .command(let raw):
                     ran(raw, act)
                     if acts.contains(where: \.isPick), let before = act.look?.window, let after = act.result?.window { directions.usesEither(before, after) }
+                    // They were in that one for a moment only, on the way to the next
+                    if let step, step.after == act.look?.window, act.at - step.at < 300.ms { directions.usesEither(step.before, step.after) }
+                    step = if let before = act.look?.window, let after = act.result?.window, before != after { (before, after, act.at) } else { nil }
                 case .goes(let window, let from):
                     guard let window, let home = homes[window] else {
                         // It has just opened, or was let go right after a key. Only the program can say where it is
@@ -1208,13 +1213,13 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     private func judgePictures() {
         var wrong: [String: Micro] = [:]
         for view in mac.rowViews.values.sorted(by: { $0.window < $1.window }) {
-            let name = "that of window \(view.window)", on = mac.displays.filter { $0.frame.intersects(view.part) }, fake = mac.windows[view.window]
+            let name = "that of window \(view.window)", on = mac.displays.filter { $0.frame.intersects(view.part) }
             if !mac.habits.allowsPictures { wrong["\(name), and nobody has allowed it to take pictures"] = 0 }
             // The program hears a bit later that displays have changed
             if on.count != 1 || !on[0].frame.contains(view.part) { wrong["\(name) lies on \(on.count == 1 ? "no display with all of it" : "\(on.count) displays")"] = isRearranged ? 1000.ms : 0 }
             if isPaused || mac.isLocked { wrong["\(name), and the program is \(isPaused ? "paused" : "behind the lock screen")"] = 100.ms }
             // Until the program has heard that the window is gone, or has planned the switch
-            guard let fake, fake.isOnScreen, fake.place == .desktop else { wrong["\(name), which isn't on the desktop any more"] = 2000.ms; continue }
+            guard let fake = mac.windows[view.window], fake.isOnScreen, fake.place == .desktop else { wrong["\(name), which isn't on the desktop any more"] = 2000.ms; continue }
             let own = columns[view.window]
             if own == nil || !isRearranged && !on.contains(where: { $0.id == own }) { wrong["\(name), and \(own == nil ? "no row in view has it" : "its row is on another display")"] = 150.ms + (isRearranged ? 1000.ms : 0) }
             // It stays below the window until that has been seen there
