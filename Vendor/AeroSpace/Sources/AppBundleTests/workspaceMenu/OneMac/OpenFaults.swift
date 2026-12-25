@@ -18,6 +18,8 @@ enum OpenFaults {
         "j55ATabIsKnownLateWhileSomethingCloses": "An app that takes 0.1 s for each answer has a new tab, the person goes to another workspace and closes a window that asks first. The keyboard goes back to the app with the tab",
         "j57ANewWindowRightAfterAClosedOne": "Within a second after a window has closed, a launcher opens a new one. The window that was there before takes the keyboard from it",
         "j58AnAppThatTakesOverIsHeardLate": "The last window of a workspace closes, and its app hands over to the next one more than 0.1 s later. The person is taken to the workspace of that app",
+        "p6AKeyThatTakesThePointerAlong": "The focus follows the pointer, and `focus-monitor` takes the pointer along to the middle of the other display. The window that lies there gets the keyboard, not the one used last there",
+        "p7ThePointerInNativeFullscreen": "The focus follows the pointer, and an app is in full screen. A small movement of the pointer goes to a window behind it, and the full screen slides away",
         // Tabs
         "j54TheNextTabStaysWhereTheClosedOneWas": "`close` closes a tab of a slow app, and the person clicks on the other display. The next tab goes to the workspace there",
         "j56ATabThatChangesUnheard": "A window that isn't in front changes its tab without a word from its app. Until the next look its tile belongs to a tab that isn't there",
@@ -32,7 +34,6 @@ enum OpenFaults {
         43: "A command 30 ms after Command and Tab, and overtaken 30 ms later, works on the window that was in front before",
         30_033: "A window that its app keeps in sight in the corner is not asked to go once more. Half a second long a part of a hidden workspace shows",
         50_011: "An app is unhidden while its window is behind a full screen. Nothing has the keyboard",
-        60_010: "WorkspaceMenu crashes while it moves the windows of an app. What VoiceOver needs of that app stays switched off until the app starts again",
         60_011: "While a scrolling row glides, an app that rounds its sizes is asked for every step twice, and nothing moves",
     ]
 }

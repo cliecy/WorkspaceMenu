@@ -168,8 +168,8 @@ final class FakeApp: @unchecked Sendable {
     }
 
     /// The program has gone, and nobody asks or listens any more. What it was asked before it still carries out.
+    /// A program that crashes can't give the flag back. The next one has to.
     func isLeft() {
-        flagOfOthers = flag // A program that crashes can't give it back, and the next one knows nothing of it
         thread.finish()
         thread = FakeAppThread(mac.clock, mac.main)
         listener = nil
