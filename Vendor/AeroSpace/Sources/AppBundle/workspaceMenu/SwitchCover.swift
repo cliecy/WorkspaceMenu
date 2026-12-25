@@ -41,6 +41,8 @@ final class SwitchCover {
         var windows: [WindowId: Window] = [:]
         /// Every window on screen, front to back, read just now. Empty: the list can't be read.
         var onScreen: [Row] = []
+        /// macOS shows a window only on the display that its middle is on, so a piece of it over another one is not to be seen.
+        var clipsWindows = false
         /// Has the keys, or gets them with this switch.
         var focused: WindowId?
         /// Comes on top of the others soon, and `onScreen` doesn't show that yet.
@@ -174,7 +176,7 @@ final class SwitchCover {
         for (id, window) in after.windows.sorted(by: { $0.key < $1.key }) {
             guard let known = world.windows[id], !known.isClosed else { continue }
             let wasDrawn = running?.roles[id]
-            let isInView = rows[id].map { Self.shows($0, on: stage.display.area) } ?? false
+            let isInView = rows[id].map { shows($0, stage.display, after, world) } ?? false
             // Under a cover the real windows are anywhere, and only the pictures count.
             let isThere = running == nil ? isInView : wasDrawn != nil
             // Some apps keep a piece of a hidden window in view. That is not where it comes from.
@@ -207,7 +209,7 @@ final class SwitchCover {
         }
         // Nobody has told the owner about these. The host takes them for ours, so they would be missing under the cover
         for (id, known) in world.windows.sorted(by: { $0.key < $1.key }) where after.windows[id] == nil && !known.isClosed {
-            guard let now = rows[id], Self.shows(now, on: stage.display.area) else { continue }
+            guard let now = rows[id], shows(now, stage.display, after, world) else { continue }
             windows.append(MotionWindow(id: id, pid: known.pid, bundleId: known.bundleId, now: now, asked: now, role: .still))
         }
         pictures[display] = Pictures(workspace: scene.workspace, goesUp: goesUp, strip: scene.strip, isScroll: scroll != nil,
@@ -248,6 +250,12 @@ final class SwitchCover {
         if let parking = known.parking { return parking }
         let area = (state.stages.first { $0.display.id == window.display } ?? state.stages.first)?.display.area ?? .zero
         return CGPoint(x: area.maxX - 1, y: area.maxY - 1)
+    }
+
+    private func shows(_ frame: CGRect, _ display: SwitchOwner.Display, _ state: SwitchOwner.State, _ world: World) -> Bool {
+        let middle = CGPoint(x: frame.midX, y: frame.midY)
+        if world.clipsWindows, state.stages.contains(where: { $0.display.id != display.id && $0.display.area.contains(middle) }) { return false }
+        return Self.shows(frame, on: display.area)
     }
 
     /// More than the sliver of a parked window.

@@ -222,6 +222,23 @@ struct RestartTest {
         try await bench.finish()
     }
 
+    /// `b` gets no narrower than 1100 of 1920 points and hangs over to the next display, or `a` does at the other side.
+    @Test(arguments: [true, false], [0, 1, 2]) func aColumnCutOffBesideAnotherDisplayStaysInItsRow(crash: Bool, _ steps: Int) async throws {
+        let bench = try await PassBench(.sideBySide)
+        bench.refreshesFollow = true
+        let settings = keep(.scrolling)
+        settings()
+        for label in ["a", "b", "c"] { bench.window(label, on: "1").smallest = CGSize(width: label == "b" ? 1100 : 0, height: 0) }
+        try await bench.show("1")
+        for _ in 0 ..< steps { bench.command("focus left"); try await bench.settle() }
+        #expect(bench.windows.contains { !$0.isInCorner && $0.frame.width - $0.frame.cgRect.intersection(bench.displays[0].rect.cgRect).width > 100 })
+        let old = strips["1"]!.strip
+        try await expectSame(bench) { try await bench.restart(crash: crash, finding: ["c", "a", "b"], settings) }
+        #expect(strips["1"]!.strip.order == old.order && strips["1"]!.strip.offset == old.offset)
+        #expect(bench.windows.allSatisfy { $0.nodeWorkspace?.name == "1" })
+        try await bench.finish()
+    }
+
     /// The apps come back one after the other, and the user has gone on meanwhile.
     @Test func columnsWaitForTheirWindows() async throws {
         let bench = try await PassBench()

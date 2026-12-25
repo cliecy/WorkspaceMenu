@@ -1258,7 +1258,9 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
             for (index, tile) in tiles.enumerated() {
                 let part = display.frame.intersection(tile.shown)
                 if part.isNull || part.width < min(40, tile.shown.width) - 1 { find(.strip, window: tile.id, " shows \(part.isNull ? 0 : Int(part.width)) points at \(Self.text(tile.shown))") }
-                if let other = mac.displays.first(where: { $0.id != display.id && $0.frame.insetBy(dx: 2, dy: 2).intersects(tile.shown) }) { find(.strip, window: tile.id, " stands on display \(other.id) too") }
+                // macOS cuts it off at the edge as long as clearly more than half of it is here
+                let isOurs = displaysClipWindows() && part.width >= tile.shown.width * 0.55 - 1
+                if !isOurs, let other = mac.displays.first(where: { $0.id != display.id && $0.frame.insetBy(dx: 2, dy: 2).intersects(tile.shown) }) { find(.strip, window: tile.id, " stands on display \(other.id) too") }
                 // One that refuses a size can't be helped
                 for next in tiles[(index + 1)...] where tile.shown.insetBy(dx: 9, dy: 18).intersects(next.shown.insetBy(dx: 9, dy: 18)) && !tile.app.traits.refusesSizes && !next.app.traits.refusesSizes {
                     find(.strip, "windows \(tile.id) and \(next.id) overlap: \(Self.text(tile.shown)) and \(Self.text(next.shown))")

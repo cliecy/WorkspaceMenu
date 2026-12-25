@@ -67,6 +67,10 @@ extension Workspace {
     }
 }
 
+/// Whether each display cuts its windows off at its edges, so that none reaches into another one. A setting of macOS that
+/// counts from the next login on. Tests say it themselves.
+@MainActor var displaysClipWindows: () -> Bool = { NSScreen.screensHaveSeparateSpaces }
+
 extension StripScreen {
     @MainActor init(_ monitor: any MonitorInfo, all displays: [Rect]) {
         let gaps = ResolvedGaps(gaps: config.gaps, monitor: monitor)
@@ -74,7 +78,7 @@ extension StripScreen {
         area.size.height -= 1 // As in every layout, see `FramePlan.Layout`
         self.init(
             frame: monitor.rect.cgRect, visible: monitor.visibleRect.cgRect, area: area,
-            others: displays.filter { $0.topLeftCorner != monitor.rect.topLeftCorner }.map(\.cgRect),
+            others: displays.filter { $0.topLeftCorner != monitor.rect.topLeftCorner }.map(\.cgRect), clipsWindows: displaysClipWindows(),
             columnGap: Double(gaps.inner.horizontal), stackGap: Double(gaps.inner.vertical),
         )
     }
@@ -208,7 +212,7 @@ extension StripPlacement {
     }
     if sizes == smallestSizes { return false }
     var next = strip
-    next.fit(on: screen, minimumSizes: sizes)
+    next.fit(on: screen, minimumSizes: sizes, holdsView: isEdgeHeld(in: next))
     if next.columns.count < strip.columns.count { return false }
     (smallestSizes, strip) = (sizes, next)
     return true
@@ -291,6 +295,10 @@ extension StripPlacement {
 @MainActor private var held: (window: OpaqueWindowId, isWide: Bool, isHigh: Bool)?
 
 @MainActor func releaseEdge() { held = nil }
+
+@MainActor func isEdgeHeld(in strip: ColumnStrip) -> Bool {
+    held.map { $0.window == currentlyManipulatedWithMouseWindowId && strip.contains($0.window.rawId) } ?? false
+}
 
 /// The user has dragged an edge of the window, which is at `rect` now. The strip follows: the column gets that width and no
 /// other column changes its own; in a stack the neighbour at that edge gives or takes the height.
