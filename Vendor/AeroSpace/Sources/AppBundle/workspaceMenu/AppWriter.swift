@@ -15,7 +15,7 @@ enum WriteEnd: Equatable, Sendable {
     /// is what the app said right afterwards. If that is another size than the wanted one, it was asked for twice: it is a
     /// size of its own, or the old one if the app is late.
     case taken(frame: CGRect?)
-    /// The app didn't answer in time, or answered with an error. It may still do it later.
+    /// The app didn't answer in time (`isSilent`), or answered with an error. It may still do it later.
     case failed
     /// The window or its app no longer exists, or the writer is closed.
     case gone
@@ -241,6 +241,9 @@ final class AppWriter: Sendable {
     /// The flag is off because of this writer and not given back yet.
     var owesFlag: Bool { state.withLock { $0.owesFlag } }
 
+    /// The app hasn't answered since a request went without an answer.
+    var isSilent: Bool { state.withLock { $0.silentUntil != nil } }
+
     /// `news` is called on the app's thread or inside a call on the caller's, in the order things happened. It should
     /// only pass them on, in order. `isAssisted` says whether VoiceOver or Switch Control runs, which need the flag. It
     /// is called on the app's thread.
@@ -453,7 +456,7 @@ final class AppWriter: Sendable {
                     case .gone: return end(window, nil, .gone)
                     default: return end(window, number, .failed)
                 }
-            case .silent: return end(window, number, .failed)
+            case .silent: return wasNotAnswered(window, number)
             case .gone: return end(window, nil, .gone)
         }
         guard let write = state.withLock({ state -> Write? in
@@ -473,23 +476,27 @@ final class AppWriter: Sendable {
         let reply = request { app.setSize(window, size, limit: $0) }
         noteWrite()
         switch reply {
-            case .answer, .refused: conclude(window, number, hasRefused: { if case .refused = reply { true } else { false } }())
-            case .silent:
-                let hasMore = state.withLock { state in
-                    guard state.writes[window]?.number == number, state.writes[window]?.needsTopLeft == true else { return false }
-                    state.writes[window]?.hasFailed = true
-                    return true
-                }
-                if !hasMore { end(window, number, .failed) }
+            case .answer: conclude(window, number)
+            case .refused: conclude(window, number, hasRefused: true)
+            case .silent: wasNotAnswered(window, number)
             case .gone: end(window, nil, .gone)
         }
     }
 
+    /// The rest is sent all the same: an app that hangs has to find both in its queue when it wakes up.
+    private func wasNotAnswered(_ window: UInt32, _ number: Int) {
+        let hasMore = state.withLock { state in
+            guard let write = state.writes[window], write.number == number, write.needsTopLeft || write.needsSize else { return false }
+            state.writes[window]?.hasFailed = true
+            return true
+        }
+        if !hasMore { end(window, number, .failed) }
+    }
+
     /// Position and size are out. Asks the app what became of them.
     private func conclude(_ window: UInt32, _ number: Int, hasRefused: Bool = false) {
-        guard let wanted = state.withLock({ state in
-            state.writes[window].flatMap { $0.number == number && !$0.needsTopLeft ? $0.wanted : nil }
-        }) else { return }
+        guard let write = state.withLock({ $0.writes[window] }), write.number == number, !write.needsTopLeft else { return }
+        let wanted = write.wanted, hasRefused = hasRefused || write.hasFailed
         /// The app has said where it is now. Its size gets a second chance.
         func conclude(_ frame: CGRect) {
             let now = thread.now

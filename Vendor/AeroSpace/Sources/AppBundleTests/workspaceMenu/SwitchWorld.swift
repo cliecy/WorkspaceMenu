@@ -122,6 +122,8 @@ final class SwitchWorld {
         /// It says yes and goes back to its place when parked.
         var refusesParking = false
         var hangs = false { didSet { if !hangs { let all = stuck; stuck = []; all.forEach { $0() } } } }
+        /// It hangs, nobody waits longer than `delay`, and what it was asked for is lost.
+        var isSilent = false
         fileprivate var stuck: [() -> Void] = []
         fileprivate var jobs: [Job] = []
         fileprivate var isBusy = false
@@ -226,6 +228,11 @@ final class SwitchWorld {
                 after(app.delay) { [self] in answer(app) { [self] in
                     guard windows[id] != nil else { return finish() }
                     if ask.number == withdrawn { return finish() }
+                    if app.isSilent {
+                        note(.failed(id))
+                        feed(.answered(ask.number, .silent))
+                        return finish()
+                    }
                     if app.failures > 0 || isLocked {
                         app.failures = max(0, app.failures - 1)
                         note(.failed(id))

@@ -437,6 +437,14 @@ import Testing
         }
     }
 
+    /// Two tiles on 1. One of them goes, and the app of the other one hangs until long after that.
+    @Test(arguments: [0, 1], [60_000, 600_000]) func o10AnAppThatHungGetsItsSizeWhenItWakesUp(_ app: Int, _ time: Int) {
+        on(world([usual, usual], [w(0, 1), w(1, 1)])) { run in
+            run.does("focus \(app == 0 ? "right" : "left"); wait 1000; hangs \(app) \(time); move-node-to-workspace 2; wait \(time + 7000)")
+            #expect(run.window(UInt32(app + 1)).shown == CGRect(x: 0, y: 25, width: 1920, height: 1054))
+        }
+    }
+
     /// The layout of 2 changes while it is hidden.
     @Test func o11HiddenTilesGetTheirSizeBefore() {
         on(usualWorld) { run in

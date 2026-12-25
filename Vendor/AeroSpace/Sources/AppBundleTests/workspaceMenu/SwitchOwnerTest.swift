@@ -280,6 +280,20 @@ struct SwitchOwnerTest {
         end(world)
     }
 
+    /// That is no refusal, however long it takes.
+    @Test func anAppThatHangsIsAskedUntilItWakesUp() {
+        let (world, old, new) = two()
+        world.app(of: new).isSilent = true
+        world.switchTo("2")
+        let start = world.now
+        world.pass(600_000)
+        #expect(world.count(.parked(old)) == 1 && world.time(.parked(old)) == start + SwitchOwner.Limit.hide)
+        #expect((90 ... 110).contains(world.count(.asked(new))))
+        world.app(of: new).isSilent = false
+        end(world)
+        #expect(world.count(.seen(new)) == 1 && world.time(.seen(new))! < start + 607_000)
+    }
+
     /// An app that never sits where it is asked to costs one wait, not one for each visit.
     @Test func thePlaceAnAppInsistsOnIsRemembered() {
         let (world, old, new) = two()

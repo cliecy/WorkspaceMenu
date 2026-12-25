@@ -302,9 +302,13 @@ struct RefreshOwnerTest {
     @Test(arguments: [nil, LayoutRecipe.grid(stacked: nil)]) func aMistakeAmongNewsIsTakenBackExactly(layout: LayoutRecipe?) async throws {
         let bench = try await makeBench([("a", "1"), ("b", "1"), ("c", "1")])
         if let layout { workspaceMenuSetTilingLayouts(default: .free, workspaces: ["1": .shaped(layout)]) }
+        bench.refresh()
+        try await bench.settle()
+        let even = view(bench)
         bench.command("resize width +100")
         bench.windows[1].benchApp.answers = .after(1)
         try await bench.settle()
+        #expect(view(bench) != even)
         bench.windows[1].isLeftOut = 1
         bench.changeTitle(of: bench.windows[1])
         let views = await views(bench)
