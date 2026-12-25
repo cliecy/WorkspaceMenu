@@ -143,6 +143,14 @@ private struct Fault {
             case .beside: Fault(also: [.place, .strip, .writes, .slides], world: .scrolling(displays: [.wide, .right]), steps: [.key("focus right"), .wait(1500), .key("focus right"), .wait(3000)]) {
                 app { $0.moves = { app, id, point, go in go(id == 3 && app.isInView(point) ? Point(x: 2100, y: point.y) : point) } }
             }
+            // On its way one of them goes back again and again
+            case .glides: Fault(also: [.strip, .writes], world: .scrolling(displays: [.wide], glides: true), steps: [.key("focus right"), .wait(1500), .key("focus right"), .wait(1500), .key("focus right"), .wait(3000)]) {
+                var count = 0
+                return app { $0.moves = { app, id, point, go in
+                    count += id == 3 && app.isInView(point) ? 1 : 0
+                    return go(id == 3 && count % 4 == 3 ? Point(x: point.x + 90, y: point.y) : point)
+                } }
+            }
             // Its two tiles have changed places
             case .order: Fault { ran { engine, _ in if let a = engine.window(2), let b = engine.window(6) { swapWindows(mruDominant: a, b) } } }
             // Behind the back of the person one of their tiles gets wider while its workspace is hidden
@@ -236,8 +244,9 @@ extension MacWorld {
 
     /// Four windows on workspace 1, two of them in view.
     fileprivate static var scrolling: MacWorld { .scrolling(displays: [.wide]) }
-    fileprivate static func scrolling(displays: [FakeMac.Display]) -> MacWorld {
+    fileprivate static func scrolling(displays: [FakeMac.Display], glides: Bool = false) -> MacWorld {
         var world = MacWorld.perfect(displays: displays, windows: (0 ..< 4).map { Window(app: $0, workspace: 1) })
+        world.habits.glides = glides
         world.layouts = [1: .scrolling]
         return world
     }

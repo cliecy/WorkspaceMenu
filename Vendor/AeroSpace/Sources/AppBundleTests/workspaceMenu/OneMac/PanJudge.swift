@@ -2,6 +2,23 @@ import AppKit
 import Common
 @testable import AppBundle
 
+/// A scrolling row as it is once nothing moves any more. The plan has its windows where they are drawn on the way there.
+struct RestingRow {
+    let workspace: Workspace
+    /// All of its windows, in and out of view.
+    let frames: [UInt32: CGRect]
+    let isAway: Set<UInt32>
+
+    @MainActor init?(on display: UInt32) {
+        guard let monitor = globalUnsortedMonitorInfos.first(where: { $0.displayID == display }), let strip = scrollingStrip(of: monitor.visibleWorkspace.name) else { return nil }
+        let places = strip.placements(on: StripScreen(monitor, all: globalUnsortedMonitorInfos.map(\.rect)))
+        if places.isEmpty { return nil }
+        workspace = monitor.visibleWorkspace
+        frames = Dictionary(places.map { (UInt32(truncatingIfNeeded: $0.window), $0.stripFrame) }) { $1 }
+        isAway = Set(places.filter(\.isParked).map { UInt32(truncatingIfNeeded: $0.window) })
+    }
+}
+
 /// What a person sees of a scrolling row that they move with their fingers. It must be where the fingers have it, and the keys stay where they
 /// are until the fingers are lifted. Then the row goes to a place where all of a column can be seen, and a quick swipe goes at least one on.
 final class PanJudge: @unchecked Sendable {
@@ -61,8 +78,7 @@ final class PanJudge: @unchecked Sendable {
     init(_ mac: FakeMac) { self.mac = mac }
 
     @MainActor static func strip(on display: UInt32) -> (workspace: Workspace, frames: [UInt32: CGRect])? {
-        guard let shown = FramePlan.make([:], held: nil, paused: false).displays.first(where: { $0.id == display }), let workspace = shown.workspace, let frames = shown.strip, !frames.isEmpty else { return nil }
-        return (workspace, frames)
+        RestingRow(on: display).map { ($0.workspace, $0.frames) }
     }
 
     @MainActor func begins(on display: UInt32, keys: UInt32?, at start: CGFloat = 0) {

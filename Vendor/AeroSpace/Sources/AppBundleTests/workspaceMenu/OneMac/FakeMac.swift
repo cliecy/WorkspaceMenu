@@ -135,6 +135,10 @@ final class FakeMac: @unchecked Sendable {
         /// How long a desktop slides aside for a window in native fullscreen, and back again. On a real Mac about 450 ms.
         var slidesSpacesFor: Micro = 0
         var covers = Covers.none
+        /// The soft style, which people have who never chose one: a scrolling row glides to its new place. Otherwise it stands there at once.
+        var glides = false
+        /// What they have told macOS.
+        var reducesMotion = false
         var coversAfter = 8.ms ... 16.ms
     }
 

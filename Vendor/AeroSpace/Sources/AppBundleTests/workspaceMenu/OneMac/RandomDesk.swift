@@ -148,6 +148,8 @@ extension MacSequence {
     private static func fullDesk(_ number: UInt64) -> MacSequence {
         var world = MacWorld.desk(fullDesks + number), random = BenchRandom(seed: ~(number &* 67_867_967)), steps: [MacStep] = []
         for index in world.apps.indices where random.number(0 ... 3) == 0 { world.apps[index].traits.hasHiddenWindow = true }
+        world.habits.glides = world.habits.covers == .none && number % 10 != 3
+        world.habits.reducesMotion = number % 10 == 7
         // Every third of these people takes their time. What goes wrong then stays to be seen
         let isCalm = random.number(0 ... 2) == 0
         func pause() -> MacStep { .wait(random.pick(isCalm ? [700, 1500, 2500] : [5, 40, 120, 300, 600, 1500])) }

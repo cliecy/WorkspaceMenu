@@ -23,7 +23,8 @@ import Testing
 /// from 10,001 on are people who hide, close, minimise and quit what is in front, and those from 20,001 on close windows and tabs.
 ///
 /// They do that with the pointer. With WM_HUNT_COMMAND=80 it is Cmd-W and the like, and Command stays down that many milliseconds. With
-/// WM_HUNT_COMMAND=keep it stays down until they do something without it: Cmd-W, and then only Tab.
+/// WM_HUNT_COMMAND=keep it stays down until they do something without it: Cmd-W, and then only Tab. With WM_HUNT_STYLE=soft scrolling rows
+/// glide to their places, as they do in the seeds above 60,000.
 @MainActor
 @Suite(.serializedGlobally)
 struct SwitchHuntTest {
@@ -32,6 +33,7 @@ struct SwitchHuntTest {
     private static func sequence(_ seed: UInt64) -> MacSequence {
         var sequence = MacSequence(seed: seed)
         if let pace = setting("WM_HUNT_PACE").flatMap({ Int($0) }) { sequence.world.breath = pace.ms }
+        if setting("WM_HUNT_STYLE") == "soft" { sequence.world.habits.glides = sequence.world.habits.covers == .none }
         if let command = setting("WM_HUNT_COMMAND") {
             sequence.world.habits.holdsCommandFor = (Int(command) ?? 2000).ms
             sequence.world.habits.keepsCommand = command == "keep"

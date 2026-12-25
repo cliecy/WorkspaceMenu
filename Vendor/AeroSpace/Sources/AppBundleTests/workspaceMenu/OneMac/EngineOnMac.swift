@@ -57,7 +57,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
 
     init(_ mac: FakeMac, gaps: Gaps = .zero, _ sabotage: Sabotage = Sabotage()) {
         (self.mac, self.sabotage) = (mac, sabotage)
-        motion = mac.habits.covers == .none ? nil : MotionOnMac(mac)
+        motion = mac.habits.covers == .none && !mac.habits.glides ? nil : MotionOnMac(mac)
         mac.main.takesTasks()
         setUpWorkspacesForTests()
         TrayMenuModel.shared.isEnabled = true
@@ -266,7 +266,8 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
                 Task.startUnstructured { @MainActor in answer(try? await (window.app as? EngineApp)?.frame(of: window.number, .nonCancellable)?.size) }
             },
         )
-        if motion != nil { SwitchMotion.style = .slide }
+        SwitchMotion.style = mac.habits.covers != .none ? .slide : mac.habits.glides ? .soft : .off
+        SwitchMotion.reducesMotion = { [mac] in mac.habits.reducesMotion }
         if let motion { outside.motion = { $0.makeMotion(host: motion, blur: NoBlur()) } }
         return outside
     }
@@ -461,6 +462,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         var open = open.sorted { $0.key < $1.key }.map { "session \($0.value)" }
         if !SwitchDriver.shared.isAtRest { open.append("the switch: \(SwitchDriver.shared.waiting)") }
         if !RefreshOwner.shared.isAtRest { open.append("a refresh") }
+        if !RowGlides.shared.displays.isEmpty { open.append("a row that glides") }
         if TrayMenuModel.shared.isEnabled, let request = FocusOwner.shared.requests.newest, request.state == .waiting || request.state == .sent { open.append("the focus") }
         for app in apps.values.sorted(by: { $0.pid < $1.pid }) where app.writer.owesFlag && !app.fake.hasEnded { open.append("\(app.fake.name) has not got its flag back") }
         if mac.isRestless { open.append("the main thread, which never comes to an end") }

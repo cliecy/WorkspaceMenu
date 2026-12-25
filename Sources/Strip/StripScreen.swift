@@ -154,7 +154,20 @@ extension ColumnStrip {
     /// (`StripScreen.clipsWindows`) and enough of it is on this display (`leastShareHere`), else it is parked too.
     ///
     /// Smallest sizes the strip was told with `fit` count here too, also on another screen.
-    public func placements(on screen: StripScreen) -> [StripPlacement] {
+    ///
+    /// `lag`: windows that are drawn beside their places while the row scrolls. The same rules decide what is parked then.
+    public func placements(on screen: StripScreen, _ lag: StripLag) -> [StripPlacement] {
+        var all = placements(on: screen)
+        for shift in Set(lag.shifts.values).sorted() {
+            let shifted = placements(on: screen, shift: shift)
+            for index in all.indices where lag.shifts[all[index].window] == shift { all[index] = shifted[index] }
+        }
+        return all
+    }
+
+    public func placements(on screen: StripScreen) -> [StripPlacement] { placements(on: screen, shift: 0) }
+
+    private func placements(on screen: StripScreen, shift: Double) -> [StripPlacement] {
         var strip = self
         strip.fit(on: screen, minimumSizes: Dictionary(
             uniqueKeysWithValues: (limits?.minimumSizes ?? [:]).map { ($0.key.rawValue, $0.value) }), holdsView: holdsView)
@@ -163,7 +176,9 @@ extension ColumnStrip {
         let others = screen.others.map(Rect.init)
         let visible = screen.visible
 
-        let assignments = computeLayout(workspace: strip.shownWorkspace, viewport: Rect(screen.area), windows: windows, settings: settings)
+        var shown = strip.shownWorkspace
+        (shown.scrollOffset, shown.targetScrollOffset) = (shown.scrollOffset - shift, shown.targetScrollOffset - shift)
+        let assignments = computeLayout(workspace: shown, viewport: Rect(screen.area), windows: windows, settings: settings)
         return assignments.map { assignment in
             let frame = CGRect(assignment.frame)
             let isParked = strip.limits!.isParked(minX: frame.minX - screen.area.minX, maxX: frame.maxX - screen.area.minX)

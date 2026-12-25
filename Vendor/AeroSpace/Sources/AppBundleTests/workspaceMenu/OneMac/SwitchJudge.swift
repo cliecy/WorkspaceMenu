@@ -41,6 +41,7 @@ enum Question: String, CaseIterable, Comparable {
     // Rows
     case fingers = "a scrolling row doesn't go with the fingers"
     case beside = "a column is seen on the display beside its own"
+    case glides = "a scrolling row doesn't glide to its new place"
     // The program itself
     case blocked = "the main thread stands still for more than 100 ms"
     case restart = "something isn't as it was before the program started again"
@@ -281,6 +282,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         lastCommand = mac.clock.now
         piece?.waits = need
         piece?.commands += 1
+        piece?.lastCommand = raw
         // Some layouts and a maximized window follow the focus
         let isFocus = raw.hasPrefix("workspace") || raw.hasPrefix("focus")
         func isStack(_ tiles: TilingContainer) -> Bool { tiles.layout == .accordion && tiles.children.count > 2 || tiles.children.contains { ($0 as? TilingContainer).map(isStack) ?? false } }
@@ -868,6 +870,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         var heardAfter: Micro = 0
         /// What the last command has to wait for before it can run: the app in front has to say which window that is.
         var waits: Micro = 0
+        var lastCommand = ""
         var lastAct: Micro
     }
 
@@ -1284,6 +1287,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         // While windows change their sizes there is a hole between a fast app and a slow one
         if piece.arranges == 0 { judgeBare(piece, isExcused: piece.isHard || end.keys.contains { isWanted($0) && need($0) > Limit.old }) }
         judgeTracks(piece)
+        judgeGlides(piece)
         judgeChange(piece, new)
         for (window, writes) in piece.writes.sorted(by: { $0.key < $1.key }) {
             // An app that insists on something else is asked for the place, the size, the size once more and the place again. The
@@ -1347,13 +1351,39 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
             }
         }
         for (window, track) in tracks.sorted(by: { $0.key < $1.key }) {
-            if track.origins > piece.arranges { find(.slides, at: piece.since, "window \(window) at \(track.origins + 1) places", isExcused: piece.isHard || isHopeless(window, piece)) }
+            if track.origins > piece.arranges, !(rowsGlide && columns[window] != nil) { find(.slides, at: piece.since, "window \(window) at \(track.origins + 1) places", isExcused: piece.isHard || isHopeless(window, piece)) }
             // If its slot changed while it was out of view, the place comes first, and the size right after it
             let hasNewSlot = !track.before.isInView && track.before.size != track.frame.size
             if track.sizes > piece.arranges + (hasNewSlot ? 1 : 0) { find(.sizes, at: piece.since, "window \(window) with \(track.sizes + 1) sizes", isExcused: piece.isHard) }
         }
         for (window, flash) in flashes.sorted(by: { $0.key < $1.key }) {
             find(.flashes, at: flash.since, "window \(window) of workspace \(homes[window] ?? ""), \(flash.time / 1000) ms", isExcused: piece.isHard)
+        }
+    }
+
+    private var rowsGlide: Bool { mac.habits.glides && mac.habits.covers == .none && !mac.habits.reducesMotion }
+
+    /// The way of each column after the last key: never back and forth, not for longer than it takes, and no jump if the apps are fast.
+    private func judgeGlides(_ piece: Piece) {
+        guard rowsGlide, piece.workspaces.isSubset(of: Set(shown.values)) else { return }
+        for (window, _) in columns.sorted(by: { $0.key < $1.key }) where !piece.moved.contains(window) && !piece.insists.contains(window) {
+            guard let fake = mac.windows[window], fake.app.traits.flagAgainAfter == nil, fake.app.traits.flagInFront == nil, !isHopeless(window, piece) else { continue }
+            // What it was asked for before the last key can still be on its way
+            let begin = piece.lastAct + (piece.commands + piece.picks > 1 ? need(window) + Limit.slack : 0)
+            var way: [(at: Micro, x: CGFloat)] = []
+            for moment in piece.moments where moment.to > begin {
+                guard let row = moment.screen.rows.first(where: { $0.window == window }), !isAway(row.frame, window), !isUnderCover(row.frame, moment.screen) else { continue }
+                if way.last?.x != row.frame.minX { way.append((moment.from, row.frame.minX)) }
+            }
+            guard way.count > 1 else { continue }
+            let steps = zip(way, way.dropFirst()).map { $1.x - $0.x }, far = way.last!.x - way.first!.x
+            // One that has another place in the row now goes there at once, and the rest of the way with the row
+            let back = steps.filter { $0 * far < 0 }.map(abs).max() ?? 0
+            if back > 2, piece.lastCommand.hasPrefix("focus") { find(.glides, at: piece.lastAct, "window \(window) goes \(Int(back)) points back on its way: \(way.map { "\(Int($0.x))" }.joined(separator: ", "))", isExcused: piece.isHard) }
+            let time = way.last!.at - way[1].at, limit = 220.ms + 100.ms + 2 * need(window) + Limit.slack
+            if time > limit { find(.glides, at: piece.lastAct, "window \(window) is on its way for \(time / 1000) ms, and \(limit / 1000) would do", isExcused: piece.isHard) }
+            guard piece.commands == 1, piece.picks == 0, piece.lastCommand.hasPrefix("focus"), need(window) < 40.ms, abs(far) >= 200 else { continue }
+            if steps.contains(where: { abs($0) > abs(far) / 2 }) { find(.glides, at: piece.lastAct, "window \(window) jumps: \(way.map { "\(Int($0.x))" }.joined(separator: ", "))", isExcused: piece.isHard) }
         }
     }
 
@@ -1546,8 +1576,8 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     @MainActor private static func columnsOutOfView() -> Set<UInt32> {
         let plan = FramePlan.make([:], held: nil, paused: false)
         return plan.displays.reduce(into: []) { out, display in
-            guard let strip = display.strip else { return }
-            out.formUnion(Set(strip.keys).subtracting(display.windows.map { $0.window.number }))
+            guard let row = RestingRow(on: display.id) else { return }
+            out.formUnion(row.isAway.subtracting(display.windows.filter { $0.source == .fullscreen }.map { $0.window.number }))
         }
     }
 

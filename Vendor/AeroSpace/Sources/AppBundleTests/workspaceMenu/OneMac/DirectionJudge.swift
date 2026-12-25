@@ -230,8 +230,8 @@ final class DirectionJudge: @unchecked Sendable {
         let display = mac.displays.first { $0.id == here }!.frame
         var frame: CGRect?
         if !command.isAboutDisplays, let window, let shown = plan().first(where: { $0.id == here }) {
-            if let slot = shown.windows.first(where: { $0.window.number == window }), slot.source == .slot, let size = slot.size {
-                frame = CGRect(origin: slot.topLeft.asCGPoint, size: size)
+            if let place = places(shown).first(where: { $0.window.number == window }) {
+                frame = place.frame
             } else if shown.stays.contains(where: { $0.window.number == window }) || shown.windows.contains(where: { $0.window.number == window && $0.source != .fullscreen }) {
                 frame = mac.windows[window]?.own
             }
@@ -239,6 +239,17 @@ final class DirectionJudge: @unchecked Sendable {
         var start = DirectionRule.start(frame, on: display, key)
         if frame != nil { (start.top, start.bottom) = (start.top - slack, start.bottom + slack) }
         return start
+    }
+
+    /// Its tiles in view, except the one that covers the others. A row that glides counts as if it had come to rest.
+    @MainActor private func places(_ shown: FramePlan.Display) -> [(window: Window, frame: CGRect)] {
+        guard let row = RestingRow(on: shown.id) else {
+            return shown.windows.filter { $0.source == .slot }.compactMap { place in place.size.map { (place.window, CGRect(origin: place.topLeft.asCGPoint, size: $0)) } }
+        }
+        let front = Set(shown.windows.filter { $0.source == .fullscreen }.map(\.window.number))
+        return row.workspace.rootTilingContainer.allLeafWindowsRecursive.compactMap { window in
+            front.contains(window.number) || row.isAway.contains(window.number) ? nil : row.frames[window.number].map { (window, $0) }
+        }
     }
 
     @MainActor private func workspace(on display: UInt32) -> Workspace? { plan().first { $0.id == display }?.workspace }
@@ -267,8 +278,7 @@ final class DirectionJudge: @unchecked Sendable {
         guard !whole, !newest.isEmpty, let shown = plan().first(where: { $0.id == display }), let workspace = shown.workspace else { return newest }
         let isOnTop = newest.count == 1 && workspace.allLeafWindowsRecursive.contains { newest.contains($0.number) && ($0.isFloating || $0.isFullscreen) }
         if isOnTop { return newest }
-        var tiles = shown.windows.filter { $0.source == .slot && isThere($0.window.number) && isInFront($0.window) }
-            .compactMap { place in place.size.map { (id: place.window.number, frame: CGRect(origin: place.topLeft.asCGPoint, size: $0)) } }
+        var tiles = places(shown).filter { isThere($0.window.number) && isInFront($0.window) }.map { (id: $0.window.number, frame: $0.frame) }
         if shown.strip != nil, let area = mac.displays.first(where: { $0.id == display })?.area {
             let whole = tiles.filter { $0.frame.minX >= area.minX - 1.5 && $0.frame.maxX <= area.maxX + 1.5 }
             func part(_ frame: CGRect) -> CGFloat { min(frame.maxX, area.maxX) - max(frame.minX, area.minX) }

@@ -202,6 +202,7 @@ final class SwitchDriver {
         }
         if isCommand, state.isLocked { tell(.wake) } // Somebody pressed a key
         conformWorkspaceLayouts()
+        RowGlides.shared.prepare()
         takeTree()
         let held = currentlyManipulatedWithMouseWindowId
         if isCarried || lastHeld != nil && held != lastHeld { look() } // The user has let go of it, somewhere
@@ -336,7 +337,7 @@ final class SwitchDriver {
         return SwitchOwner.Wish(
             number: state.wish + 1, scenes: scenes, hidden: Dictionary(plan.hidden.map { ($0.window.number, $0.window.app.pid) }) { $1 },
             focus: hasFocus ? currentFocus.live.windowOrNil.map { .window($0.number) } ?? .desktop : nil, slides: motion?.slides ?? false,
-            panned: bareDisplay(),
+            panned: RowGlides.shared.displays.union(bareDisplay().map { [$0] } ?? []),
             isCommand: isCommand,
         )
     }
@@ -352,6 +353,8 @@ final class SwitchDriver {
 
     /// Pictures would slide if a row scrolled now.
     var slidesPictures: Bool { motion?.slides ?? false }
+    /// A row that scrolls glides there without them.
+    var glidesRows: Bool { motion?.glides ?? false }
 
     /// The pictures of a row that scrolls are up there and hide its windows. False once the windows are in place below them.
     func isRowCovered(_ display: UInt32) -> Bool {
