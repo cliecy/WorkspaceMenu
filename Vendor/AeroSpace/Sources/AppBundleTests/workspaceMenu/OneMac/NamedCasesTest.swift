@@ -439,6 +439,24 @@ import Testing
         }
     }
 
+    /// Its window says at every step that it has moved. That was one question more for each: 36, and 47 with the mouse.
+    @Test(arguments: [false, true]) func aSlidingWindowAsksASlowAppLittle(_ isInHand: Bool) {
+        on(world([takes(70.ms), usual, usual], [w(0, 1, free), w(1, 2), w(2, 3)])) { run in
+            run.does("wait 2000")
+            let app = run.window(1).app, before = app.requests
+            if isInHand { run.does("grab -1 60 60") }
+            for step in 1 ... 15 {
+                run.mac.pass(16.ms)
+                run.mac.put(run.window(1), at: free.offsetBy(dx: 60 + CGFloat(step) * 10, dy: 60))
+            }
+            if isInHand { run.does("letGo") }
+            run.does("workspace 2; wait 700; workspace 3; wait 2250")
+            run.expect(3, 3)
+            let asked = app.requests - before
+            #expect(asked <= 24, "\(asked) questions")
+        }
+    }
+
     /// It moves itself away after every request, and in the end it stays where it wants to be.
     @Test func o6AWindowThatDoesntWantToStay() {
         on(world([usual, usual], [w(0, 1), w(1, 2)]), allows: [.place]) { run in
@@ -796,6 +814,16 @@ import Testing
             let slots = run.frames
             run.does("click -2; wait 500; \(steps); wait 2000")
             #expect(run.frames == slots)
+        }
+    }
+
+    /// Whether its app says first that it has the keys, or that it is out of the Dock, is a matter of a millisecond.
+    @Test(arguments: 1 ... 30 as ClosedRange<UInt64>) func aWindowFromTheDockHasTheFocus(_ seed: UInt64) {
+        var world = world([usual, usual, usual], [w(0, 1), w(1, 1), w(2, 1)])
+        world.seed = seed
+        on(world) { run in
+            run.does("click -2; wait 500; minimise -2; wait 1000; restore 0; wait 2000")
+            run.expect(1, 2)
         }
     }
 

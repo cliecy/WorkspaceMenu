@@ -4,8 +4,8 @@ import Common
 @MainActor
 private var moveWithMouseTask: Task<(), any Error>? = nil
 
-func movedObs(_: AXObserver, ax: AXUIElement, notif: CFString, _: UnsafeMutableRawPointer?) {
-    let nativeWindowId = ax.containingNativeWindowId().valueOrNil
+func movedObs(_: AXObserver, _: AXUIElement, notif: CFString, context: UnsafeMutableRawPointer?) {
+    let nativeWindowId = unsafe noticedWindow(context) // WorkspaceMenu
     let notif = notif as String
     let pid = axTaskLocalAppThreadToken.orDie().pid
     Task.startUnstructured { @MainActor in try await windowMoved(nativeWindowId.flatMap { Window.get(byNativeId: $0, pid: pid) }, of: pid, notif) }
@@ -16,7 +16,10 @@ func movedObs(_: AXObserver, ax: AXUIElement, notif: CFString, _: UnsafeMutableR
 func windowMoved(_ window: Window?, of pid: pid_t, _ notif: String) async throws {
     guard let token: RunSessionGuard = .isServerEnabled else { return }
     // WorkspaceMenu: a late notice of a frame we asked for is no drag, also while a file is dragged
-    guard let window, !RefreshOwner.shared.isOurs(window), try await isManipulatedWithMouse(window) else {
+    let isOthers = window.map { !RefreshOwner.shared.isOurs($0) } ?? false
+    // WorkspaceMenu: nil if an earlier step of the same move is still asking. What it finds goes for this one too
+    guard let isInHand = isOthers ? try await isManipulatedWithMouse(window.orDie(), notif) : false else { return }
+    guard let window, isInHand else {
         RefreshOwner.shared.moved(window, of: pid, .ax(notif))
         return
     }
