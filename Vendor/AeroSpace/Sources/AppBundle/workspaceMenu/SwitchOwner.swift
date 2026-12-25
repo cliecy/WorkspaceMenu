@@ -840,6 +840,9 @@ private struct Step {
     /// Answered and seen at its place. Only this lets old windows go before their limit.
     private func hasArrived(_ window: Owner.Window) -> Bool {
         guard case .at(let frame) = window.goal, !window.isOffScreen else { return true }
+        // It came to rest a little beside its place once. It is asked again, but nobody has to wait for that. On its way elsewhere, it may only
+        // be seen there still
+        if window.ask.map({ $0.goal == window.goal && $0.hasMoved }) ?? true, let rested = window.rested, rested.goal == window.goal, rested.at.isAt(frame, 50, 50), window.seen?.isSame(rested.at) ?? false { return true }
         guard let ask = window.ask else { return isReached(window) || window.seen?.isAt(frame) ?? false }
         return ask.goal == window.goal && ask.isSeen
     }
