@@ -12,6 +12,7 @@ import Strip
 //     new one takes over the old one's place, size, slot, floating state and workspace. Nothing else moves.
 //     If the window was on its way, macOS may have moved only one of the two tabs. So the frame may also be one that
 //     the old tab had when it left, or was asked for. If the two are known to belong together, it can be any frame.
+//     A command that comes before the pass looks first, so it acts on the window and not only on its new tab.
 //   - A window on no Space whose frame is that of a shown window of the same app (or that was seen in its tab group)
 //     is a background tab. After `settle` it takes no space. It is only marked, not moved, so a window marked by
 //     mistake is back in its place at the first pass that sees it on a Space again.
@@ -148,6 +149,11 @@ final class NativeTabs {
         bringStripsInLine() // Closed windows are noted with the strip they were in
         snapshots = [:]
         for workspace in Workspace.all { snapshots[workspace.name] = TreeSnapshot(workspace) }
+    }
+
+    /// Start of every command, which acts on the window in front. That can be a tab that no layout pass has seen shown yet.
+    func beforeCommand(in front: Window) async throws {
+        if observing, !shownBefore.contains(front.windowId) { try await beforeLayout() }
     }
 
     /// Start of every layout pass, before any frame.

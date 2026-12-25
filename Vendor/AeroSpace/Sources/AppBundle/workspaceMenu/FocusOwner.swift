@@ -528,12 +528,12 @@ final class FocusTurn {
             let answered = Signal()
             Task.startUnstructured { @MainActor in
                 defer { answered.fire() }
-                do { await self.heard(try await self.focusedWindow()) } catch {} // The next refresh asks again
+                do { try await self.heard(try await self.focusedWindow()) } catch {} // The next refresh asks again
             }
             await answered.wait(until: deadline)
             try checkCancellation(.cancellable)
         } else {
-            await heard(try await focusedWindow())
+            try await heard(try await focusedWindow())
         }
         while let last = previous {
             await last.begun.wait(until: picksWorkspace == .named ? deadline : picksWorkspace == .fromHere ? time + FocusOwner.bodyLimit : nil)
@@ -554,8 +554,9 @@ final class FocusTurn {
         }
     }
 
-    private func heard(_ window: Window?) async {
+    private func heard(_ window: Window?) async throws {
         let owner = FocusOwner.shared
+        if let window { try await NativeTabs.shared.beforeCommand(in: window) }
         // Overruled while it asked, and the user pressed the key with this window in front
         if let live = window?.toLiveFocusOrNil(), let window, isOverruled, !isInBody,
            owner.requests.wasInFront(.init(window: window.windowId, pid: window.app.pid), isElsewhere: live.workspace.name != focus.workspaceName, read: read, atKey, at: time)
