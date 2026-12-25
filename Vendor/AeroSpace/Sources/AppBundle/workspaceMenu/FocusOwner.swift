@@ -1,5 +1,6 @@
 import AppKit
 import Common
+import os
 
 /// WorkspaceMenu: the only one that asks macOS for the focus and that follows what macOS says about it. `FocusRequests`
 /// decides, this carries it out.
@@ -33,15 +34,22 @@ final class FocusOwner {
         }
     }
     var insist = realInsist
+    static let realAppInFront: @MainActor () -> Int32? = { NSWorkspace.shared.frontmostApplication?.processIdentifier }
+    var appInFront = realAppInFront
+    static let realApp: @MainActor (Int32) -> (any AbstractApp)? = { MacApp.allAppsMap[$0] }
+    var app = realApp
 
     func reset() {
         requests = FocusRequests()
         lastTurn = nil
+        sent = nil
         FocusTurn.bodies = []
         refresh = Self.realRefresh
         withdraw = Self.realWithdraw
         activate = Self.realActivate
         insist = Self.realInsist
+        appInFront = Self.realAppInFront
+        app = Self.realApp
     }
 
     // MARK: Asking
@@ -55,6 +63,13 @@ final class FocusOwner {
     func askAtOnce(_ window: Window, raises: Bool) {
         ask(window, raises: raises, waitsForFrame: false)
         if let newest = requests.newest { perform(requests.send(newest.number, now: now)) }
+    }
+
+    /// The user picked it in our panel, outside of any command.
+    func choose(_ window: Window) {
+        requests.decided(by: requests.nextNumber())
+        _ = window.focusWindow()
+        askAtOnce(window, raises: true)
     }
 
     /// The newest request goes out, if it hasn't yet.
@@ -73,6 +88,7 @@ final class FocusOwner {
     /// At the end of a refresh, which may have changed the tree: a window closed or opened, or a click didn't take. The
     /// newest request is always for the window that the model has.
     func askIfUnasked() {
+        leaveHiddenApp()
         settleFocus()
         let focus = currentFocus.live.windowOrNil
         if !isAskedFor(focus) { ask(focus) }
@@ -84,9 +100,12 @@ final class FocusOwner {
 
     /// The data should flow (from nativeFocused to focused).
     func reported(_ window: Window?, read: Int) async {
-        if let last = requests.leaves(report(window), read: read, now: now), await hasEnded(last) {
-            _ = requests.ended(last, now: now)
+        if let last = requests.leaves(report(window), read: read, now: now), await hasEnded(last.window) {
+            // One that hides as soon as another one is chosen has not made macOS choose that one
+            let isAppGone = hasQuit(last.pid) || app(last.pid)?.isHidden == true && requests.newest?.app != window?.app.pid
+            _ = requests.ended(last, isAppGone: isAppGone, inFront: appInFront(), now: now)
         }
+        if let pid = requests.waitsForQuit(report(window), read: read, now: now), await quits(pid) { requests.quit(pid: pid) }
         // The user was in this window when the key was pressed, and the answer came too late for the command
         if let window, let workspace = window.nodeWorkspace, workspace != currentFocus.live.workspace, requests.isFromBefore(target(window), read: read) {
             window.markAsMostRecentChild()
@@ -118,13 +137,45 @@ final class FocusOwner {
         return hasEnded
     }
 
-    func cameToFront(pid: Int32) { perform(requests.cameToFront(pid: pid, now: now)) }
+    private func hasQuit(_ pid: Int32) -> Bool { app(pid)?.hasQuit ?? true }
+
+    /// Its windows close a moment before it is gone. In a task of its own: a command cancels the refresh that asks this, and
+    /// then no sleep in it waits any more. A fixed number of rounds ends whatever the clock does.
+    private func quits(_ pid: Int32) async -> Bool {
+        if hasQuit(pid) { return true }
+        let known = Signal()
+        Task.startUnstructured { @MainActor in
+            for _ in 0 ..< 10 where !self.hasQuit(pid) { await EngineTime.current.sleep(self.now + Self.endLimit / 10) }
+            known.fire()
+        }
+        await known.wait(until: nil)
+        return hasQuit(pid)
+    }
+
+    func cameToFront(pid: Int32) {
+        let isLeftHidden = requests.appInFront.map { $0 != pid && app($0)?.isHidden == true } ?? false
+        perform(requests.cameToFront(pid: pid, isLeftHidden: isLeftHidden, now: now))
+    }
+
+    /// The user has hidden the app of the focused window. Asking for it would show it again. The next window here has the
+    /// focus now. A command that names a hidden window still gets it: that request is on its way.
+    @discardableResult
+    func leaveHiddenApp() -> Bool {
+        let focus = currentFocus.live
+        guard let window = focus.windowOrNil, window.app.isHidden,
+              !config.automaticallyUnhideMacosHiddenApps || CloseHides.shared.keepsHidden(pid: window.app.pid, isHidden: true) else { return false }
+        if requests.isComing(target(window)) { return false }
+        _ = setFocus(to: focus.workspace.toLiveFocus())
+        closed(window, on: focus.workspace)
+        return true
+    }
 
     /// The window is no longer in the tree, and the focus is where it belongs without it.
     func closed(_ window: Window, on workspace: Workspace) {
         let hadKeyboard = requests.isInFront(window.windowId)
         let focus = currentFocus.live
-        guard requests.ended(window.windowId, now: now), workspace == focus.workspace else { return }
+        let isAppGone = hasQuit(window.app.pid) || window.app.isHidden
+        guard requests.ended(target(window), isAppGone: isAppGone, inFront: appInFront(), now: now), workspace == focus.workspace else { return }
         // Guard against "Apple Reminders popup" bug: https://github.com/nikitabobko/AeroSpace/issues/201
         if hadKeyboard, focus.windowOrNil?.app.pid == window.app.pid {
             requests.leaveToMacOS()
@@ -140,8 +191,10 @@ final class FocusOwner {
 
     // MARK: The user
 
-    /// Nil is anything that isn't a window of ours, such as the Dock.
+    /// Nil is anything that isn't a window of ours, such as the Dock. A popup is no window to follow either: it is on no
+    /// workspace, and only its app comes to the front.
     func clicked(_ window: Window?) {
+        let window = window?.visualWorkspace == nil ? nil : window
         if let window, window.nodeWorkspace?.isVisible != true, requests.isMisplaced(target(window), now: now) { return }
         perform(requests.clicked(window.map(target), now: now))
     }
@@ -167,8 +220,25 @@ final class FocusOwner {
         insist(FocusRequests.Target.desktop.pid) // There is no second try
     }
 
+    /// Nobody presses that many keys. If it happens, one request leads to the next, and the chain has to end.
+    static let mostInASecond = 200
+    private(set) var sent: (since: ContinuousClock.Instant, count: Int)?
+
+    /// The app may be asked once more.
+    private func mayAsk() -> Bool {
+        if let since = sent?.since, now < since + .seconds(1) { sent!.count += 1 } else { sent = (now, 1) }
+        if sent!.count == Self.mostInASecond + 1 {
+            Logger(subsystem: aeroSpaceAppId, category: "focus").fault("More than \(Self.mostInASecond) requests for the focus in a second. The rest of them is dropped")
+        }
+        return sent!.count <= Self.mostInASecond
+    }
+
     private func perform(_ actions: [FocusRequests.Action]) {
         for action in actions {
+            switch action {
+                case .activate, .send: if !mayAsk() { continue }
+                default: break
+            }
             switch action {
                 case .withdraw: withdraw()
                 case .activate(let pid): activate(pid)
@@ -330,6 +400,7 @@ final class FocusTurn {
     /// The body is done. The model has its focus, and macOS gets to know.
     func ask(_ intent: SwitchIntent) {
         let owner = FocusOwner.shared
+        if !picksFocus, before == globalFocus.windowOrNil, owner.leaveHiddenApp() { return }
         let focus = globalFocus.windowOrNil
         if isOverruled {
             // It can still have moved the focused window away. A click is newer than that

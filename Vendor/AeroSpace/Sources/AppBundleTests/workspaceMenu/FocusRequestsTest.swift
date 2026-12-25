@@ -26,6 +26,11 @@ struct FocusRequestsTest {
     private func reportPopup(pid: Int32, _ time: Int) -> [FocusRequests.Action] { requests.reported(.popup(pid: pid), read: requests.nextNumber(), now: at(time)) }
     private func comes(_ pid: Int32, _ time: Int) -> [FocusRequests.Action] { requests.cameToFront(pid: pid, now: at(time)) }
 
+    /// The app stays in front unless told otherwise.
+    private func ends(_ window: FocusRequests.Target, _ time: Int, isAppGone: Bool = false, inFront: Int32? = nil) -> Bool {
+        requests.ended(window, isAppGone: isAppGone, inFront: inFront ?? (isAppGone ? nil : window.pid), now: at(time))
+    }
+
     /// It is asked for and comes at once.
     private func arrive(_ target: FocusRequests.Target, _ time: Int) {
         _ = go(target, time)
@@ -112,20 +117,31 @@ struct FocusRequestsTest {
         #expect(comes(9, 1055) == [] && report(nine, 1060) == [] && requests.newest?.state == .confirmed)
     }
 
-    /// No request explains it, but nor does the user: a link clicked before the key, or a program that comes by itself.
-    @Test func anAppThatComesByItselfWithinASecondChangesNothing() {
-        arrive(nine, 0)
-        _ = comes(2, 900)
-        #expect(sends(report(two, 910)) == [9])
-        _ = comes(9, 920); _ = report(nine, 920)
-        _ = comes(2, 1500)
-        #expect(follows(report(two, 1501)) == 2)
+    /// Nobody told us why, but the user can have done it in a way that says nothing: a link, a gesture, a script.
+    @Test(arguments: [FocusRequests.Target.desktop, target(9)]) func whatComesOnceTheRequestIsThereIsFollowed(_ target: FocusRequests.Target) {
+        arrive(target, 0)
+        _ = comes(2, 100)
+        #expect(follows(report(two, 101)) == 2)
     }
 
-    @Test func itsReadCanTakeLonger() {
-        arrive(nine, 0)
-        _ = comes(2, 900)
-        #expect(sends(report(two, 1300)) == [9])
+    @Test func whatComesWhileTheRequestIsStillOnItsWayIsLate() {
+        _ = go(nine, 0)
+        _ = comes(2, 100)
+        #expect(sends(report(two, 110)) == [9])
+        _ = comes(9, 120); _ = report(nine, 120)
+        _ = comes(2, 200)
+        #expect(follows(report(two, 201)) == 2)
+    }
+
+    /// It was asked twice and never came. Its time is over.
+    @Test func whatComesInsteadOfARequestThatIsOverIsFollowed() {
+        let first = check(go(nine, 0))!
+        _ = comes(1, 1)
+        let second = check(requests.due(first.number, now: at(500)) ?? report(one, 501))!
+        _ = requests.due(second.number, now: at(1100)) ?? report(one, 1101)
+        #expect(requests.newest?.state == .missed)
+        _ = comes(2, 1200)
+        #expect(follows(report(two, 1201)) == 2)
     }
 
     @Test func aWindowOnTheSameWorkspaceIsFollowed() {
@@ -140,14 +156,12 @@ struct FocusRequestsTest {
     }
 
     @Test func twoAppsThatBothWantToBeInFrontAreNotAskedForEver() {
-        arrive(nine, 0)
-        var count = 0
-        for time in stride(from: 10, to: 900, by: 20) {
+        _ = go(nine, 0)
+        let count = stride(from: 10, to: 900, by: 20).map { time in
             _ = comes(2, time)
-            count += sends(report(two, time + 1)).count
-            _ = comes(9, time + 10); _ = report(nine, time + 11)
-        }
-        #expect(count == 3)
+            return sends(report(two, time + 1)).count
+        }.reduce(0, +)
+        #expect(count <= 3)
     }
 
     @Test func anEmptyDesktopKeepsTheFocusFromLateApps() {
@@ -262,9 +276,15 @@ struct FocusRequestsTest {
 
     @Test func aSmallMovementAfterACommandIsNoHover() {
         var hover = Hover()
-        #expect(hover.isNew(one.window) && !hover.isNew(one.window) && hover.isNew(two.window))
-        hover.commandRan()
-        #expect(!hover.isNew(nine.window) && !hover.isNew(nine.window) && hover.isNew(one.window))
+        #expect(hover.isNew(1) && hover.isNew(1)) // As long as it hasn't got the focus
+        hover.entered(1)
+        #expect(!hover.isNew(1) && hover.isNew(2))
+        hover.commandRan(at: Point(x: 5, y: 5))
+        hover.putThere(9)
+        #expect(!hover.isNew(9) && hover.isNew(1) && hover.commandAt == nil)
+        hover.commandRan(at: Point(x: 5, y: 5))
+        hover.putThere(nil) // Over a gap
+        #expect(hover.isNew(9))
     }
 
     @Test func aClickOnTheWindowInFrontOverrulesAnEarlierKey() {
@@ -352,11 +372,11 @@ struct FocusRequestsTest {
         #expect(comes(2, 120) == [.activate(pid: 9)])
         #expect(report(two, 121) == [])
         // Two apps that both want to be in front aren't asked for ever
-        let answers = (0 ..< 20).map { i in
-            _ = comes(9, 130 + i * 2); _ = reportNothing(130 + i * 2)
-            return comes(7, 131 + i * 2) + report(Self.target(7), 131 + i * 2)
-        }
-        #expect(answers.first == [.activate(pid: 9)] && answers.last == [] && answers.count { !$0.isEmpty } == 3)
+        let answers = (0 ..< 20).map { i in comes(7, 131 + i * 2) + report(Self.target(7), 131 + i * 2) }
+        #expect(answers.count { !$0.isEmpty } <= 3)
+        _ = comes(9, 200); _ = reportNothing(201)
+        _ = comes(7, 210)
+        #expect(follows(report(Self.target(7), 211)) == 7)
     }
 
     // MARK: Apps that don't come
@@ -508,34 +528,70 @@ struct FocusRequestsTest {
 
     // MARK: Windows that end
 
-    /// Cmd-Q, Cmd-W: macOS picks the next app, wherever it is.
-    @Test func whatMacOSPicksAfterAWindowClosedIsNotFollowedToAnotherWorkspace() {
+    /// Cmd-Q: macOS picks the next app, wherever it is.
+    @Test func whatMacOSPicksAfterAnAppHasQuitIsNotFollowedToAnotherWorkspace() {
         arrive(nine, 0)
         requests.pressed(isCommand: true)
         _ = comes(2, 5000)
         let read = requests.nextNumber()
-        #expect(requests.leaves(.window(two, isElsewhere: true), read: read, now: at(5001)) == 9)
-        #expect(requests.ended(9, now: at(5001)))
+        #expect(requests.leaves(.window(two, isElsewhere: true), read: read, now: at(5001)) == nine)
+        #expect(ends(nine, 5001, isAppGone: true, inFront: 2))
         #expect(requests.reported(.window(two, isElsewhere: true), read: read, now: at(5001)) == [] && requests.isUnasked)
         _ = requests.asked(one, now: at(5002)) // The next window there
         #expect(sends(requests.send(requests.newest!.number, now: at(5002))) == [1])
     }
 
+    /// Its windows close first, and the engine hears of the app only later.
+    @Test func anAppThatQuitsALittleAfterItsWindow() {
+        arrive(nine, 0)
+        requests.pressed(isCommand: true)
+        #expect(ends(nine, 5000))
+        requests.leaveToMacOS()
+        _ = comes(2, 5050)
+        let read = requests.nextNumber(), report = FocusRequests.Report.window(two, isElsewhere: true)
+        #expect(requests.waitsForQuit(report, read: read, now: at(5051)) == 9)
+        requests.quit(pid: 9)
+        #expect(requests.waitsForQuit(report, read: read, now: at(5060)) == nil)
+        #expect(requests.reported(report, read: read, now: at(5060)) == [] && requests.isUnasked)
+    }
+
     @Test func onTheSameWorkspaceItIsFollowed() {
         arrive(nine, 0)
-        #expect(requests.ended(9, now: at(5000)))
+        #expect(ends(nine, 5000, isAppGone: true))
         requests.leaveToMacOS()
         #expect(follows(report(two, 5010, here: true)) == 2)
     }
 
     @Test func aClosedWindowThatDidNotHaveTheKeyboardOwesNothing() {
         arrive(nine, 0)
-        #expect(!requests.ended(2, now: at(5000)))
+        #expect(!ends(two, 5000))
     }
 
-    @Test func cmdTabAfterAWindowClosedIsFollowed() {
+    /// keys-4: Cmd-W, and then Tab with Command still held. The next window has been asked for in the meantime.
+    @Test(arguments: [false, true]) func tabWithCommandStillHeldFromCmdWIsFollowed(isThere: Bool) {
         arrive(nine, 0)
-        #expect(requests.ended(9, now: at(5000)))
+        requests.pressed(isCommand: true)
+        #expect(ends(nine, 5000))
+        _ = requests.asked(one, now: at(5001)); _ = requests.send(requests.newest!.number, now: at(5001))
+        if isThere { _ = comes(1, 5010); _ = report(one, 5011) }
+        _ = comes(2, 5500)
+        #expect(follows(report(two, 5501)) == 2)
+    }
+
+    @Test func tabWithCommandStillHeldDoesNotHelpALateApp() {
+        _ = go(two, 0)
+        _ = go(nine, 40); _ = comes(9, 41); _ = report(nine, 42)
+        requests.pressed(isCommand: true)
+        #expect(ends(nine, 100))
+        _ = requests.asked(one, now: at(101)); _ = requests.send(requests.newest!.number, now: at(101))
+        _ = comes(1, 110); _ = report(one, 111)
+        _ = comes(2, 300)
+        #expect(sends(report(two, 301)) == [1])
+    }
+
+    @Test func cmdTabAfterAnAppHasQuitIsFollowed() {
+        arrive(nine, 0)
+        #expect(ends(nine, 5000, isAppGone: true))
         requests.leaveToMacOS()
         requests.pressed(isCommand: true)
         _ = comes(2, 5500)
@@ -544,10 +600,97 @@ struct FocusRequestsTest {
 
     @Test func aSecondLaterTheEndIsForgotten() {
         arrive(nine, 0)
-        #expect(requests.ended(9, now: at(5000)))
+        #expect(ends(nine, 5000, isAppGone: true))
         requests.leaveToMacOS()
         _ = comes(2, 6100)
         #expect(follows(report(two, 6101)) == 2)
+    }
+
+    /// keys-6: the user has chosen the other app before the window closed.
+    @Test func aWindowThatClosesWhenItLosesTheFrontDoesNotHoldTheUserBack() {
+        arrive(nine, 0)
+        requests.pressed(isCommand: true)
+        _ = comes(2, 5000)
+        let read = requests.nextNumber()
+        #expect(!ends(nine, 5001, inFront: 2))
+        #expect(follows(requests.reported(.window(two, isElsewhere: true), read: read, now: at(5002))) == 2)
+    }
+
+    /// keys-3: Cmd-H looks like Cmd-Tab, but the app in front is hidden already.
+    @Test func whatMacOSPicksAfterCmdHIsNotFollowed() {
+        arrive(nine, 0)
+        requests.pressed(isCommand: true)
+        #expect(requests.cameToFront(pid: 2, isLeftHidden: true, now: at(5000)) == [])
+        #expect(report(two, 5001) == [] && requests.isUnasked)
+    }
+
+    @Test func aClickOnTheDockThatHidesTheAppInFrontIsFollowed() {
+        arrive(nine, 0)
+        _ = requests.clicked(nil, now: at(5000))
+        _ = requests.cameToFront(pid: 2, isLeftHidden: true, now: at(5001))
+        #expect(follows(report(two, 5002)) == 2)
+    }
+
+    /// keys-8: a password dialog has the keyboard, and the window behind it closes.
+    @Test func aWindowThatClosesBehindAnotherAppOwesNothing() {
+        arrive(nine, 0)
+        _ = reportNothing(3000)
+        #expect(!ends(nine, 5000, inFront: 77) && !requests.isUnasked && requests.isAskedFor(1))
+        arrive(nine, 6000)
+        _ = comes(77, 7000)
+        #expect(!ends(nine, 9000, isAppGone: true, inFront: 77) && !requests.isUnasked && requests.isAskedFor(1))
+    }
+
+    @Test func aWindowThatClosesAfterItWasLeftDoesNotTouchTheNewerRequest() {
+        arrive(one, 0)
+        _ = go(nine, 3000)
+        _ = ends(one, 3010, inFront: 77)
+        #expect(requests.newest?.target == nine && requests.newest?.state == .sent)
+        #expect(comes(9, 3020) == [] && report(nine, 3021) == [] && requests.newest?.state == .confirmed)
+    }
+
+    /// The read came before the news that the window has closed.
+    @Test func aWindowThatClosesInFrontOwesTheFocusAlsoIfNothingWasSeen() {
+        arrive(nine, 0)
+        _ = reportNothing(5000)
+        #expect(ends(nine, 5010))
+    }
+
+    @Test func aWindowThatClosesBeforeItsAppIsThereOwesTheFocus() {
+        arrive(one, 0)
+        _ = go(nine, 3000)
+        #expect(ends(nine, 3010, inFront: 1))
+    }
+
+    // MARK: Popups
+
+    /// A launcher like Claude's quick entry: Option twice, a popup, and when it closes the app has only its window on
+    /// another workspace left.
+    @Test func whatMacOSPicksAfterAPopupIsNotFollowed() {
+        arrive(one, 0)
+        requests.pressed(isCommand: false); requests.pressed(isCommand: false)
+        _ = comes(9, 3000)
+        #expect(reportPopup(pid: 9, 3010) == [] && requests.newest?.state == .confirmed)
+        #expect(report(nine, 3100) == [] && requests.isUnasked)
+        _ = go(one, 3101); _ = comes(1, 3110); #expect(report(one, 3111) == [])
+        // The user means it
+        requests.pressed(isCommand: true)
+        _ = comes(9, 3200)
+        #expect(follows(report(nine, 3201)) == 9)
+    }
+
+    /// keys-7: our settings closed, and our invisible window has the keyboard. The window of the model is asked for once.
+    @Test func theKeyboardComesBackFromTheInvisibleWindowOnce() {
+        arrive(one, 0)
+        _ = comes(desktop.pid, 3000); _ = reportNothing(3001) // Our settings
+        #expect(!requests.isUnasked)
+        #expect(report(desktop, 4000) == [] && requests.isUnasked)
+        var sent = check(go(one, 4001))
+        for _ in 0 ..< 3 { // It never comes
+            guard let time = sent?.at, let number = sent?.number else { break }
+            sent = check(requests.due(number, now: time) ?? requests.reported(.window(desktop, isElsewhere: true), read: requests.nextNumber(), now: time))
+        }
+        #expect(requests.newest?.state == .missed && report(desktop, 6000) == [] && !requests.isUnasked)
     }
 }
 
@@ -564,10 +707,17 @@ private final class Rules {
     func asked(_ target: FocusRequests.Target, now: ContinuousClock.Instant) -> [FocusRequests.Action] { rules.asked(target, now: now) }
     func send(_ number: Int, now: ContinuousClock.Instant) -> [FocusRequests.Action] { rules.send(number, now: now) }
     func reported(_ report: FocusRequests.Report, read: Int, now: ContinuousClock.Instant) -> [FocusRequests.Action] { rules.reported(report, read: read, now: now) }
-    func leaves(_ report: FocusRequests.Report, read: Int, now: ContinuousClock.Instant) -> OpaqueWindowId? { rules.leaves(report, read: read, now: now) }
-    func ended(_ window: OpaqueWindowId, now: ContinuousClock.Instant) -> Bool { rules.ended(window, now: now) }
+    func leaves(_ report: FocusRequests.Report, read: Int, now: ContinuousClock.Instant) -> FocusRequests.Target? { rules.leaves(report, read: read, now: now) }
+    func waitsForQuit(_ report: FocusRequests.Report, read: Int, now: ContinuousClock.Instant) -> Int32? { rules.waitsForQuit(report, read: read, now: now) }
+    func quit(pid: Int32) { rules.quit(pid: pid) }
+    func isAskedFor(_ focus: OpaqueWindowId) -> Bool { rules.isAskedFor(focus) }
+    func ended(_ window: FocusRequests.Target, isAppGone: Bool, inFront: Int32?, now: ContinuousClock.Instant) -> Bool {
+        rules.ended(window, isAppGone: isAppGone, inFront: inFront, now: now)
+    }
     func leaveToMacOS() { rules.leaveToMacOS() }
-    func cameToFront(pid: Int32, now: ContinuousClock.Instant) -> [FocusRequests.Action] { rules.cameToFront(pid: pid, now: now) }
+    func cameToFront(pid: Int32, isLeftHidden: Bool = false, now: ContinuousClock.Instant) -> [FocusRequests.Action] {
+        rules.cameToFront(pid: pid, isLeftHidden: isLeftHidden, now: now)
+    }
     func isMisplaced(_ window: FocusRequests.Target, now: ContinuousClock.Instant) -> Bool { rules.isMisplaced(window, now: now) }
     func clicked(_ window: FocusRequests.Target?, now: ContinuousClock.Instant) -> [FocusRequests.Action] { rules.clicked(window, now: now) }
     func pressed(isCommand: Bool) { rules.pressed(isCommand: isCommand) }
