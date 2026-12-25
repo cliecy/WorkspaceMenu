@@ -457,6 +457,7 @@ final class SwitchWorld {
     private func checkPark(_ id: WindowId) {
         guard !isBlind, !state.isBlind, !moved.contains(id), let window = windows[id], now >= window.start + window.slide, !isHidden(id), let display = displays.max(by: { shared($0, id) < shared($1, id) })?.id else { return }
         if isShown(id) { fault("window \(id) is parked, but wanted") }
+        if state.windows[id]?.seen == nil { return } // Nobody has seen it yet, so it goes at once
         if awaited[display] != nil { fault("window \(id) is parked before the cover") }
         if covers[display] != nil || now >= changedAt[display, default: 0] + Owner.Limit.hide { return }
         for (other, frame) in frames(on: display) where !strayed.contains(other) && !isNear(self.frame(other), frame) {

@@ -17,6 +17,11 @@ import Common
 @MainActor public var workspaceMenuHoldDesktop: (@MainActor (Int) -> Bool)?
 /// The invisible window has the keyboard.
 @MainActor public var workspaceMenuDesktopHasKeyboard: (@MainActor () -> Bool)?
+/// The invisible window has got the keyboard. If the engine hasn't asked for that, for example because our settings have
+/// closed, the focused window gets it back. macOS says nothing by itself, because our app was in front already.
+@MainActor public func workspaceMenuDesktopGotKeyboard() {
+    if TrayMenuModel.shared.isEnabled { RefreshOwner.shared.request(.look, .menuBarButton) }
+}
 
 @MainActor public var workspaceMenuSpacesChanged: (@MainActor () -> Void)?
 @MainActor private var reportedSpaces = Set<OpaqueWindowId>()
@@ -65,7 +70,9 @@ public struct NativeSpaceWindow: Sendable {
           let window = MacWindow.allWindowsMap[OpaqueWindowId(id)], window.inNativeSpace,
           window.lifeStatus != .dead, window.macApp.pid == pid,
           window.macApp.nativeWindowId(of: window.windowId) == nativeID else { return false }
-    FocusOwner.shared.askAtOnce(window, raises: true)
+    // The focus of the model goes there first. Otherwise the next refresh asks for the window that still has it
+    FocusOwner.shared.choose(window)
+    RefreshOwner.shared.request(.layout, .menuBarButton)
     return true
 }
 
