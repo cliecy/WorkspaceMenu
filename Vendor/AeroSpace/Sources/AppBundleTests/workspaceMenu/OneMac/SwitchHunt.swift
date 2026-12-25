@@ -13,7 +13,7 @@ import Testing
 ///     SWIFT_DETERMINISTIC_HASHING=1 WM_HUNT_LOOK="shown:2,26;corner:80;17" WM_HUNT_DIR=/tmp/looks swift test …
 ///
 /// writes the shortest sequences that still turn a question red to a file each, with everything that happened. Without a question
-/// it is all that were found.
+/// it is all that were found. With WM_HUNT_FULL=1 it is the whole sequence instead.
 ///
 ///     WM_HUNT_PLAY="6: workspace 3; wait 40; workspace 1" WM_HUNT_DIR=/tmp/looks swift test …
 ///
@@ -86,9 +86,10 @@ struct SwitchHuntTest {
         let parts = what.split(separator: ":").map(String.init), seeds = parts.last!.split(separator: ",").compactMap { UInt64($0) }
         let question = Question.allCases.first { parts.count > 1 && "\($0)" == parts[0] }
         for seed in seeds {
-            let sequence = Self.sequence(seed), outcome = sequence.run()
+            let sequence = Self.sequence(seed), isFull = Self.setting("WM_HUNT_FULL") != nil, outcome = sequence.run(isTraced: isFull)
             var text = "Seed \(seed): \(sequence.steps)\n" + outcome.findings.map(\.description).joined(separator: "\n")
-            var seen: Set<Question> = []
+            if isFull { text += "\n\(sequence.world)\n\(outcome.log)" }
+            var seen: Set<Question> = isFull ? Set(Question.allCases) : []
             for finding in outcome.findings where (question == nil || question == finding.question) && seen.insert(finding.question).inserted {
                 let short = sequence.shortened(keeping: finding.question, isExcused: finding.isExcused)
                 let outcome = short.run(isTraced: true)

@@ -139,6 +139,8 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         var need: Micro = 0
         /// What had the focus right after the body of a command, and when that was. Until then nobody knows what it does.
         var result: (workspace: String, window: UInt32?, at: Micro)?
+        /// The windows that it has sent to another workspace, as the tree says.
+        var sent: [UInt32] = []
         var isOver: Bool { if case .command = what { result != nil } else { true } }
     }
 
@@ -225,6 +227,9 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     @MainActor private func hasRun(_ raw: String) {
         guard let index = acts.firstIndex(where: { if case .command(raw) = $0.what { $0.result == nil } else { false } }) else { return }
         acts[index].result = (globalFocus.workspace.name, globalFocus.windowOrNil?.number, mac.clock.now)
+        if raw.hasPrefix("move-node-to-workspace"), let target = Workspace.all.first(where: { $0.name == raw.split(separator: " ").last.map(String.init) }) {
+            acts[index].sent = target.allLeafWindowsRecursive.map(\.number).filter { homes[$0] != target.name }
+        }
         goOn()
     }
 
@@ -268,6 +273,10 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
             // It is about the window in front, and nobody can say which one the program took for that. The person sees what it did
             (isRearranged, isAnyonesGuess, isOrderOpen) = (true, true, true)
             places = [:]
+            for window in act.sent {
+                leavesHole(window)
+                homes[window] = nil
+            }
             piece?.isPlain = false
             goes(to: result.workspace)
             previous = nil
@@ -976,10 +985,15 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         judgeFocus()
     }
 
-    /// The person can't have known what the program makes of it. But the workspace they are on stays shown.
+    /// The person can't have known what the program makes of it. But the workspace they are on stays shown, windows stay on their
+    /// workspace, and nothing happens on another display that nobody has touched.
     @MainActor private func adopt() {
-        let before = current, mayBeAnywhere = isJustResumed || isAnyonesGuess, why = isRearranged ? ", after the displays changed" : ""
+        let before = current, homes = homes, shown = shown, isOtherDisplayOpen = isOtherDisplayOpen
+        let mayBeAnywhere = isJustResumed || isAnyonesGuess, why = isRearranged ? ", after the displays changed" : "", areDisplaysOpen = isRearranged || mayBeAnywhere
+        let isResumed = isJustResumed
         learn()
+        if !isResumed { self.homes = homes }
+        if !areDisplaysOpen { (self.shown, self.isOtherDisplayOpen) = (shown, isOtherDisplayOpen) }
         if current != before, !mayBeAnywhere { find(.shown, "workspace \(current) has the focus instead of \(before)\(why)") }
     }
 
@@ -1018,8 +1032,10 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
                 if !window.shown.isAbout(place) { find(.place, window: window.id, " is at \(Self.text(window.shown)), not \(Self.text(place))") }
             } else {
                 if let place = places[window.id], !window.shown.isAbout(place) {
-                    // Some apps always put a window a bit lower than they were asked to. Once that can't be helped, but it must not add up
-                    if window.shown.isAbout(window.app.outcome(of: place, for: window)) { continue }
+                    // Some apps always put a window a bit lower than they were asked to, or round its size. Once that can't be helped,
+                    // but it must not add up
+                    let made = window.app.outcome(of: place, for: window)
+                    if [place.origin, made.origin].contains(where: { window.shown.isAbout(CGRect(origin: $0, size: place.size)) || window.shown.isAbout(CGRect(origin: $0, size: made.size)) }) { continue }
                     find(.place, "free window \(window.id) is at \(Self.text(window.shown)), not \(Self.text(place))")
                 }
                 places[window.id] = window.shown
