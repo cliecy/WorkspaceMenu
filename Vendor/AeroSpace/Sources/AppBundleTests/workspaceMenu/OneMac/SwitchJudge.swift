@@ -265,7 +265,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
                     if act.isBlind { isAnyonesGuess = true }
                     wants(act.isBlind ? .open : .window(window), since: act.at)
                 case .drops(let window, let workspace):
-                    if homes[window] == workspace { continue }
+                    if let workspace, homes[window] == workspace { continue }
                     forgetsHomes(of: [window])
                     guard let workspace else {
                         (isAnyonesGuess, isOtherDisplayOpen) = (true, true)
