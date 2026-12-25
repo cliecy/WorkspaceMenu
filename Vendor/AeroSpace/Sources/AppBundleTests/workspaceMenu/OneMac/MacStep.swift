@@ -323,6 +323,7 @@ final class MacRun {
     func play(_ step: MacStep) {
         if held != nil, step.isOfPerson, step != .letGo { if case .key = step {} else { play(.letGo) } }
         mac.trace.add("-- \(step)")
+        defer { if case .wait = step {} else { judge.lastStep = mac.clock.now } }
         if hasQuit {
             // Its last requests are still on their way
             if case .wait(let time) = step { mac.pass(time.ms) }
@@ -332,6 +333,7 @@ final class MacRun {
             mac.pass(max(0, lastAct + breath - mac.clock.now))
             mac.letGoOfCommand()
             lastAct = mac.clock.now
+            if case .close = step {} else { judge.acts(isClose: step == .key("close")) }
         }
         switch step {
             case .key(let raw):
@@ -393,6 +395,7 @@ final class MacRun {
             case .close(let number):
                 guard let window = window(number, living), living.count > 3 || number < 0 else { break }
                 let next = mac.tabAfter(window)
+                judge.acts(closes: window.id)
                 if window === mac.keyWindow { asks(window.app, in: window) }
                 if next == nil { judge.loses([window.id]) }
                 mac.close(window)
