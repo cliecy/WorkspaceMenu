@@ -35,6 +35,24 @@ import Testing
         app.thread.finish()
     }
 
+    /// As a run loop takes them on a real Mac.
+    @Test func manyNoticesKeepNoJobWaiting() {
+        final class Log: @unchecked Sendable { var lines: [String] = [] }
+        let mac = FakeMac([.wide], seed: 1), log = Log()
+        let app = mac.makeApp("a", FakeApp.Traits(cost: .steady(1.ms)), flag: false), thread = app.thread
+        for number in 1 ... 3 {
+            thread.hears {
+                thread.spend(10.ms)
+                log.lines.append("notice \(number)")
+            }
+        }
+        mac.pass(5.ms)
+        for number in 1 ... 2 { thread.run { log.lines.append("job \(number)") } }
+        mac.pass(100.ms)
+        #expect(log.lines == ["notice 1", "job 1", "job 2", "notice 2", "notice 3"])
+        thread.finish()
+    }
+
     @Test func aPlainSwitch() {
         let sequence = MacSequence(world: .perfect(), steps: [.key("workspace 2"), .wait(1000), .key("workspace 3"), .wait(40), .key("workspace 1"), .wait(1000)])
         let outcome = sequence.run(isTraced: true)

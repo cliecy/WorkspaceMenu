@@ -294,11 +294,12 @@ final class FakeMain: @unchecked Sendable {
     }
 }
 
-/// The thread on which the engine talks to one app: one job after another.
+/// The thread on which the engine talks to one app: one job after another, and the app's notices. A run loop takes all jobs that
+/// wait and then one notice, so many notices don't keep a job waiting.
 final class FakeAppThread: WriterThread, @unchecked Sendable {
     private let clock: MacClock, main: FakeMain
     private var thread: FakeThread!
-    private var jobs: [() -> Void] = []
+    private var jobs: [() -> Void] = [], notices: [() -> Void] = []
     private var isRunning = false
     private(set) var openTimers = 0
     /// The run is over: calls take no time any more, and nothing new starts.
@@ -307,17 +308,33 @@ final class FakeAppThread: WriterThread, @unchecked Sendable {
     init(_ clock: MacClock, _ main: FakeMain) {
         (self.clock, self.main) = (clock, main)
         thread = .take { [unowned self] in
-            while !jobs.isEmpty { jobs.removeFirst()() }
+            while !jobs.isEmpty || !notices.isEmpty {
+                let waiting = jobs
+                jobs = []
+                for job in waiting { job() }
+                if !notices.isEmpty { notices.removeFirst()() }
+            }
             isRunning = false
         }
     }
 
-    var openJobs: Int { jobs.count + (isRunning ? 1 : 0) }
+    var openJobs: Int { jobs.count + notices.count + (isRunning ? 1 : 0) }
     var now: ContinuousClock.Instant { clock.instant }
 
     func run(_ body: @escaping @Sendable () -> Void) {
         if isOver { return }
         jobs.append(body)
+        starts()
+    }
+
+    /// As the callback of an `AXObserver`.
+    func hears(_ body: @escaping @Sendable () -> Void) {
+        if isOver { return }
+        notices.append(body)
+        starts()
+    }
+
+    private func starts() {
         if isRunning { return }
         isRunning = true
         clock.after(0) { [self] in if !isOver { thread.run() } }
@@ -380,7 +397,7 @@ final class FakeAppThread: WriterThread, @unchecked Sendable {
     func finish() {
         if isOver { return }
         isOver = true
-        if !jobs.isEmpty { isRunning = true }
+        if !jobs.isEmpty || !notices.isEmpty { isRunning = true }
         while isRunning { thread.run() }
         thread.giveBack()
     }
