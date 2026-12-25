@@ -76,7 +76,6 @@ final class FakeHost: MotionHosting {
     var liftsAtOnce = false
     func land(_ display: CGDirectDisplayID) { landed.append(display); if liftsAtOnce { lift(display) } }
     func noteWindows(_ windows: [MotionWindow]) { noted.append(windows) }
-    nonisolated func noteInput(click _: Bool) {}
     func displaysChanged() {}
     func setFullscreenDisplays(_ displays: Set<CGDirectDisplayID>) { fullscreen.append(displays) }
     func health() -> MotionHealth { .init(state: "", covered: 0, plain: [:], watchdog: 0, missingCalls: [], pictureBytes: 0) }

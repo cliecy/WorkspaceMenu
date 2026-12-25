@@ -41,7 +41,6 @@ protocol MotionStage: AnyObject, Sendable {
     @MainActor func observe(_ host: MotionHost)
     @MainActor var overlayWindows: Set<CGWindowID> { get }
     @MainActor var pictureBytes: Int { get }
-    func noteInput()
     var missingCalls: [String] { get }
 }
 
@@ -256,8 +255,6 @@ final class DefiStage: MotionStage {
     @MainActor var pictureBytes: Int {
         WindowCaptureStore.shared.byteCount + WindowCaptureStore.shared.backgroundByteCount
     }
-
-    func noteInput() { wakeKeepWarmOnInput() }
 
     var missingCalls: [String] {
         typealias Call = @convention(c) () -> Void

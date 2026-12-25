@@ -686,14 +686,15 @@ final package class WindowCaptureStore: @unchecked Sendable {
   }
 }
 
-private let keepWarmParked = Atomic<Bool>(false)
-
-/// Called on the event tap thread for each input event: re-arms an idle-parked keep-warm loop once.
-func wakeKeepWarmOnInput() {
-  guard keepWarmParked.load(ordering: .relaxed),
-    keepWarmParked.exchange(false, ordering: .acquiringAndReleasing)
-  else { return }
-  DispatchQueue.main.async { MainActor.assumeIsolated { WindowCaptureCache.shared.keepWarm() } }
+/// WorkspaceMenu: `work` after every pause, but not while nobody uses the Mac. The loop goes on through that time: Defi
+/// ends it and starts it again with the next key or click, and we have no event tap that could tell.
+@MainActor
+func ribbonProxyKeepWarm(isOn: () -> Bool, isIdle: () -> Bool, pause: () async -> Void, work: () -> Void) async {
+  while true {
+    await pause()
+    guard isOn() else { return }
+    if !isIdle() { work() }
+  }
 }
 
 /// Main-thread side: decides what to capture and when, for every consumer.
@@ -792,51 +793,49 @@ final package class WindowCaptureCache {
 
   /// While someone uses the Mac, visible windows are recaptured on a gentle cadence so
   /// the next motion departs with a recent picture and a window opening can hold the screen
-  /// (pictures under `ribbonProxyPictureFreshness`). An idle desktop parks the loop until
+  /// (pictures under `ribbonProxyPictureFreshness`). An idle desktop is left alone until
   /// the next input event; fresh pictures or a running motion capture nothing, and
   /// ScreenCaptureKit never refreshes a picture that is merely old.
   fileprivate func keepWarm() {
     guard warming == nil else { return }
     warming = Task { [weak self] in
-      while !Task.isCancelled {
-        try? await Task.sleep(for: .seconds(2.5))
-        guard let self else { return }
-        guard RibbonProxyRenderer.shared.enabled else { warming = nil; return }
-        guard CGEventSource.secondsSinceLastEventType(.combinedSessionState,
-          eventType: CGEventType(rawValue: ~0)!) < ribbonProxyPictureFreshness
-        else {
-          warming = nil
-          keepWarmParked.store(true, ordering: .releasing)
-          return
-        }
-        guard RibbonProxyStore.shared.isAuthorized, windowCaptureService.canCaptureDirect,
-          !RibbonProxyStore.shared.isMoving
-        else { continue }
-        // Checked here, in memory, against the last pass's WindowServer list: a pass only
-        // starts when a capture is due. Not `distance`: a staircase offsets it from the screen.
-        let now = CACurrentMediaTime(), store = WindowCaptureStore.shared
-        // Wallpaper and desktop icons change without any signal: recaptured when aged,
-        // aged from the attempt so a failing capture never retries every tick.
-        let staleScreens = RibbonProxyStore.shared.allScreens.filter {
-          backgroundCapturedAt[$0.displayID].map { now - $0 > ribbonProxyBackgroundMaxAge } == true
-        }
-        for screen in staleScreens {
-          pendingDisplays[screen.displayID] = screen
-          agedBackgrounds.insert(screen.displayID)
-          backgroundCapturedAt[screen.displayID] = now
-        }
-        let shown = Set(RibbonProxyStore.shared.onScreen.filter { ribbonProxyVisibleOnScreen($0.frame) }.map(\.id))
-        // The app worked in keeps fresh pictures; static windows beside it age longer.
-        let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier
-        let due = pendingRefresh.filter { window in
-          let maximumAge: CFTimeInterval = window.processID == frontmost ? 2.5 : 6
-          return shown.contains(window.id) && store.picture(window.id).map { now - $0.capturedAt > maximumAge } == true
-        }.map(\.id)
-        guard !due.isEmpty || !staleScreens.isEmpty else { continue }
-        warmIDs = Set(due)
-        scheduleRefresh(after: 0, afterLanding: false)
+      await ribbonProxyKeepWarm(isOn: { RibbonProxyRenderer.shared.enabled }, isIdle: {
+        CGEventSource.secondsSinceLastEventType(.combinedSessionState,
+          eventType: CGEventType(rawValue: ~0)!) >= ribbonProxyPictureFreshness
+      }, pause: { try? await Task.sleep(for: .seconds(2.5), tolerance: .seconds(0.25)) }) {
+        self?.renewAged()
       }
+      self?.warming = nil
     }
+  }
+
+  private func renewAged() {
+    guard RibbonProxyStore.shared.isAuthorized, windowCaptureService.canCaptureDirect,
+      !RibbonProxyStore.shared.isMoving
+    else { return }
+    // Checked here, in memory, against the last pass's WindowServer list: a pass only
+    // starts when a capture is due. Not `distance`: a staircase offsets it from the screen.
+    let now = CACurrentMediaTime(), store = WindowCaptureStore.shared
+    // Wallpaper and desktop icons change without any signal: recaptured when aged,
+    // aged from the attempt so a failing capture never retries every tick.
+    let staleScreens = RibbonProxyStore.shared.allScreens.filter {
+      backgroundCapturedAt[$0.displayID].map { now - $0 > ribbonProxyBackgroundMaxAge } == true
+    }
+    for screen in staleScreens {
+      pendingDisplays[screen.displayID] = screen
+      agedBackgrounds.insert(screen.displayID)
+      backgroundCapturedAt[screen.displayID] = now
+    }
+    let shown = Set(RibbonProxyStore.shared.onScreen.filter { ribbonProxyVisibleOnScreen($0.frame) }.map(\.id))
+    // The app worked in keeps fresh pictures; static windows beside it age longer.
+    let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier
+    let due = pendingRefresh.filter { window in
+      let maximumAge: CFTimeInterval = window.processID == frontmost ? 2.5 : 6
+      return shown.contains(window.id) && store.picture(window.id).map { now - $0.capturedAt > maximumAge } == true
+    }.map(\.id)
+    guard !due.isEmpty || !staleScreens.isEmpty else { return }
+    warmIDs = Set(due)
+    scheduleRefresh(after: 0, afterLanding: false)
   }
 
   /// The Overview opening counts as a landing: the cards it shows (distance 0) are

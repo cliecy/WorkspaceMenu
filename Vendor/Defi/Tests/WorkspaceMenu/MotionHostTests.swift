@@ -83,7 +83,6 @@ final class FakeStage: MotionStage {
     @MainActor func observe(_ host: MotionHost) {}
     @MainActor var overlayWindows: Set<CGWindowID> { [] }
     @MainActor var pictureBytes: Int { state.value.pictures }
-    func noteInput() {}
     var missingCalls: [String] { [] }
 }
 
@@ -518,14 +517,6 @@ private func fakePlanner(_ area: CGRect) -> MotionPlanner { planner(area) }
         #expect(lifted.value == 1)
         #expect(host.health().watchdog == 1)
         #expect(cancelled == ["1 watchdog"])
-    }
-
-    @Test func aClickLeavesTheCoverUp() async {
-        _ = await begin(switching([leaving(1)]), switching([leaving(3, portrait)], on: 2))
-        host.noteInput(click: true)
-        await settle()
-        #expect(host.isCovered(1) && host.isCovered(2))
-        #expect(cancelled.isEmpty)
     }
 
     @Test func cancelsOneDisplayOrAll() async {
