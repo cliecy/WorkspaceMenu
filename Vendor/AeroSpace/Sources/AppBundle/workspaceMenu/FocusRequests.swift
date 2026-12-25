@@ -53,6 +53,8 @@ struct FocusRequests {
         fileprivate(set) var app: Int32?
         /// It was sent once more because it hadn't come.
         fileprivate(set) var isRepeated = false
+        /// How often the empty desktop was sent for once more because it hadn't come.
+        fileprivate(set) var desktopTries = 0
         /// How often it was sent again because an app that nobody had asked for came on top.
         fileprivate(set) var echoes = 0
         /// macOS picks the window. See `leaveToMacOS`.
@@ -88,6 +90,9 @@ struct FocusRequests {
     /// How long an app that was asked for earlier can still come to the front by itself.
     static let lateness: Duration = .milliseconds(1000)
     static let patience: Duration = .milliseconds(500)
+    /// The same for the empty desktop, for each time that it is asked for. Until our own app is in front, the keys go to a window
+    /// that is hidden, and nothing is raised by asking again.
+    static let desktopPatience: [Duration] = [.milliseconds(100), .milliseconds(150), .milliseconds(250)]
     /// Two apps that both want to be in front must not be asked for ever.
     private static let mostEchoes = 3
 
@@ -207,7 +212,7 @@ struct FocusRequests {
         guard let request = newest, let target = request.target else { return [] }
         newest?.state = .sent
         onTheWay.append(target)
-        return [.send(target.window, raise: request.raises || request.isRepeated), check(at: now + Self.patience)]
+        return [.send(target.window, raise: request.raises || request.isRepeated), check(at: now + (target == .desktop ? Self.desktopPatience[request.desktopTries] : Self.patience))]
     }
 
     private mutating func check(at time: ContinuousClock.Instant) -> Action {
@@ -454,7 +459,11 @@ struct FocusRequests {
             decidedAt = nextNumber()
             return []
         }
-        if newest.isRepeated || newest.target == .desktop { // Nothing there could be raised
+        if newest.target == .desktop, newest.desktopTries + 1 < Self.desktopPatience.count {
+            self.newest?.desktopTries += 1
+            return sendNewest(now)
+        }
+        if newest.isRepeated || newest.target == .desktop {
             self.newest?.state = .missed
             return []
         }
@@ -469,13 +478,14 @@ struct FocusRequests {
     mutating func tryAgain(_ apps: Set<Int32>?, now: ContinuousClock.Instant) -> [Action]? {
         // The app in front may only have refused to say what it has. If that is the same as before, it is no news
         if let front, apps?.contains(front.pid) != false { blankSince = nil }
-        guard let newest, newest.state == .missed || newest.state == .sent, !newest.isClick, !isUnasked,
-              let target = newest.target, apps?.contains(target.pid) != false else { return [] }
+        guard let newest, newest.state == .missed || newest.state == .sent, !isUnasked,
+              let pid = newest.app ?? newest.target?.pid, apps?.contains(pid) != false else { return [] }
         // Another app has come since, such as System Settings from our panel, where nobody hears the click. The next read follows it
-        if let front, front.pid != target.pid, front.number > newest.number, !front.isEcho {
+        if let front, front.pid != pid, front.number > newest.number, !front.isEcho {
             self.newest?.state = .missed // It is no longer under way, and a command has to ask anew
             return []
         }
+        if newest.isClick || newest.app != nil { return [] } // The user is there, and the next read says in which window
         if !isRecent(now) { onTheWay = [] } // As `asked`
         self.newest?.isRepeated = false
         askedAt = now

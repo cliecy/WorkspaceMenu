@@ -559,7 +559,7 @@ extension FakeMac {
         isProgramInFront = app == nil && isProgram
         if let app {
             if app.isHidden { shows(app) }
-            if let window { app.becomes(window) }
+            if let window { app.becomes(window) } else if app.mainWindow == nil { app.becomes(app.windows.first(where: \.isOnScreen)) }
             if let main = app.mainWindow {
                 order.removeAll { $0 === main }
                 order.insert(main, at: 0)

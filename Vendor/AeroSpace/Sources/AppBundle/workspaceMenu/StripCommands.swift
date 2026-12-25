@@ -94,12 +94,36 @@ extension Window {
 /// another one's place. And windows that floated because of the workspace's mode, or that
 /// come back after a restart, take their places only in the pass.
 @MainActor func bringStripsInLine() {
-    for workspace in Workspace.all where workspace.scrolls {
-        guard let kept = strips[workspace.name], kept.isCurrent, !kept.isWaiting,
-              !workspace.rootTilingContainer.allLeafWindowsRecursive.contains(where: { NativeTabs.shared.isUnseen($0.windowId) })
-        else { continue }
-        workspace.conformToLayout()
+    for workspace in Workspace.all where workspace.scrolls { workspace.bringStripInLine() }
+}
+
+extension Workspace {
+    @MainActor fileprivate func bringStripInLine() {
+        guard let kept = strips[name], kept.isCurrent, !kept.isWaiting,
+              !rootTilingContainer.allLeafWindowsRecursive.contains(where: { NativeTabs.shared.isUnseen($0.windowId) })
+        else { return }
+        conformToLayout()
     }
+}
+
+extension StripPlacement {
+    /// The frame, moved sideways as little as needed to be in `area`.
+    func scrolledIn(_ area: CGRect) -> CGRect {
+        var frame = stripFrame
+        frame.origin.x = min(max(frame.minX, area.minX), max(area.maxX - frame.width, area.minX))
+        return frame
+    }
+}
+
+/// Where a window of a scrolling workspace is to be, for the pointer. `on-focus-changed` runs before the pass that scrolls, so
+/// what the last pass noted can be far beside the display. Nil if the strip doesn't have the window.
+@MainActor func placeInStrip(_ window: Window) -> Rect? {
+    guard let workspace = window.scrollingWorkspace else { return nil }
+    if TrayMenuModel.shared.isEnabled { workspace.bringStripInLine() }
+    let screen = workspace.stripScreen
+    guard let place = strips[workspace.name]?.strip.placements(on: screen).first(where: { $0.window == window.windowId.rawId }) else { return nil }
+    if place.isParked { return Rect(place.scrolledIn(screen.area)) }
+    return Rect(place.stripFrame.intersection(screen.area)) // One without the focus may hang over the edge
 }
 
 // MARK: Commands

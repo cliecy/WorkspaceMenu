@@ -14,6 +14,8 @@ final class FocusOwner {
     static let bodyLimit: Duration = .milliseconds(500)
     /// How long an app has to say whether its window is still there. One that hangs keeps its windows.
     static let endLimit: Duration = .milliseconds(100)
+    /// How long an app that macOS lets come to the front takes for that. After it macOS has refused.
+    static let activationLimit: Duration = .milliseconds(50)
 
     private(set) var requests = FocusRequests()
     fileprivate var lastTurn: FocusTurn?
@@ -56,6 +58,7 @@ final class FocusOwner {
         sent = nil
         known = nil
         overlays = nil
+        activation += 1
         FocusTurn.bodies = []
         refresh = Self.realRefresh
         withdraw = Self.realWithdraw
@@ -273,7 +276,22 @@ final class FocusOwner {
     private func holdDesktop() {
         guard !serverArgs.isReadOnly, workspaceMenuHoldDesktop?(globalFocus.workspace.workspaceMonitorInfo.monitorAppKitNsScreenScreensId) == true else { return }
         activate(FocusRequests.Target.desktop.pid)
-        insist(FocusRequests.Target.desktop.pid) // There is no second try
+        insist(FocusRequests.Target.desktop.pid)
+    }
+
+    /// Counts what was asked to come to the front, and what was taken back.
+    private var activation = 0
+
+    /// `NSRunningApplication.comeToFront` has asked for it, after the raise if there is one. Until the app is there, the keys go to
+    /// a window that can be hidden, so nobody waits for the second try of the request.
+    func activated(_ pid: Int32) {
+        if pid == FocusRequests.Target.desktop.pid { return } // `holdDesktop` insists at once
+        activation += 1
+        let number = activation
+        Task.startUnstructured { @MainActor in
+            await EngineTime.current.sleep(self.now + Self.activationLimit)
+            if self.activation == number, !serverArgs.isReadOnly, self.appInFront() != pid { self.insist(pid) }
+        }
     }
 
     /// Nobody presses that many keys. If it happens, one request leads to the next, and the chain has to end.
@@ -296,14 +314,15 @@ final class FocusOwner {
                 default: break
             }
             switch action {
-                case .withdraw: withdraw()
+                case .withdraw:
+                    activation += 1
+                    withdraw()
                 case .activate(let pid): activate(pid)
                 case .send where !WindowPermission.shared.mayAsk: break // The app would be asked to raise the window
                 case .send(FocusRequests.Target.desktop.window, _): holdDesktop()
                 case .send(let id, let raise):
                     guard let window = Window.get(byId: id) else { continue }
                     window.nativeFocus(raise: raise)
-                    if requests.newest?.isRepeated == true, !serverArgs.isReadOnly { insist(window.app.pid) } // Perhaps macOS has refused the first
                 case .check(let number, let time):
                     Task.startUnstructured { @MainActor in
                         await EngineTime.current.sleep(time)
