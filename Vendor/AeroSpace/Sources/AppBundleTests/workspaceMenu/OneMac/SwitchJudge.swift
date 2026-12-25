@@ -954,7 +954,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
 
     func pointerWasPut(at point: CGPoint) { puts.append(point) }
 
-    /// After keys. A click has the pointer where it is right already.
+    /// After keys. A click has the pointer where it is right already. With another key right behind it, the window may have gone on.
     @MainActor private func judgePointer(_ piece: Piece) {
         guard mac.habits.pointerFollows != .nothing, piece.commands > 0, piece.picks == 0, mac.handMovedAt < piece.since, !isRearranged, let own = display[current], let before = restedOn.display else { return }
         let hand = mac.hand.at, isDisplay = mac.habits.pointerFollows == .display, isSwitch = piece.lastCommand.hasPrefix("workspace ")
@@ -966,7 +966,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         if isDisplay {
             guard own != before, let frame = mac.displays.first(where: { $0.id == own })?.frame, !frame.contains(hand) else { return }
             find(.pointer, at: piece.since, "it is at \(text(hand)) after `\(piece.lastCommand)`, and the focus on display \(own)", isExcused: piece.isHard)
-        } else if !isSwitch || own != before, let window = mac.keyWindow, window.id != restedOn.window, window.isOnScreen, window.place == .desktop, isRight == true, homes[window.id] == current, !isAway(window) {
+        } else if piece.commands == 1, !isSwitch || own != before, let window = mac.keyWindow, window.id != restedOn.window, window.isOnScreen, window.place == .desktop, isRight == true, homes[window.id] == current, !isAway(window) {
             if window.shown.insetBy(dx: -2, dy: -2).contains(hand) { return }
             find(.pointer, at: piece.since, "it is at \(text(hand)) after `\(piece.lastCommand)`, and window \(window.id) has the focus at \(Self.text(window.shown))", isExcused: piece.isHard)
         }
@@ -1324,7 +1324,9 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
             // An app that insists on something else is asked for the place, the size, the size once more and the place again. The
             // first time it is asked three times
             let isRefusing = asked[window]?.values.contains(where: \.isRefused) ?? false || mac.windows[window]?.app.traits.refusesSizes ?? false
-            let limit = 1 + (piece.commands + piece.picks) * (isRefusing ? 5 : 1) + (piece.insists.contains(window) ? 10 : 0)
+            // The program looks after 150 ms whether the window is there, and asks once more if not
+            let isShownLate = mac.windows[window].map { $0.app.traits.showsAfter.upperBound > 100.ms } ?? false
+            let limit = 1 + (piece.commands + piece.picks) * (isRefusing ? 5 : 1) + (piece.insists.contains(window) ? 10 : 0) + (isShownLate ? 4 : 0)
             if writes.useless <= limit { continue }
             find(.writes, at: piece.since, "window \(window): \(writes.positions) positions and \(writes.sizes) sizes, \(writes.useless) of them for nothing", isExcused: piece.isHard)
         }

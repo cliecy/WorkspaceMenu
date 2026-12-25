@@ -11,6 +11,10 @@ import Common
         /// The tree or the row in words, without sizes, and the share that each part has of its container, in the same order.
         var shape: String, shares: [CGFloat]
         var tiled: Set<UInt32>, free: Set<UInt32>
+        /// Those in a Space of their own, and those of a hidden app.
+        var away: Set<UInt32>
+
+        func has(_ window: UInt32) -> Bool { tiled.contains(window) || free.contains(window) || away.contains(window) }
     }
 
     private var spaces: [String: Space] = [:]
@@ -38,11 +42,12 @@ import Common
             spaces[workspace.name] = Space(
                 display: UInt32(workspace.workspaceMonitorInfo.monitorAppKitNsScreenScreensId), isShown: workspace.isVisible, shape: text, shares: shares,
                 tiled: tiled, free: Set(workspace.floatingWindows.map(\.number)),
+                away: Set(workspace.allLeafWindowsRecursive.map(\.number)).subtracting(tiled).subtracting(workspace.floatingWindows.map(\.number)),
             )
         }
     }
 
-    private func home(of window: UInt32) -> String? { spaces.first { $0.value.tiled.contains(window) || $0.value.free.contains(window) }?.key }
+    private func home(of window: UInt32) -> String? { spaces.first { $0.value.has(window) }?.key }
 
     /// `windows`: those that were there before, and still are.
     func changes(since before: DeskPicture, with windows: [UInt32]) -> [String] {
