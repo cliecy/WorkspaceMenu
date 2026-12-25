@@ -494,22 +494,25 @@ struct FramePlan {
             var columns = kept
             columns.sync(windows: live.map(\.windowId.rawId), focused: nil, portrait: context.screen.isPortrait)
             let places = Dictionary(uniqueKeysWithValues: columns.placements(on: context.screen).map { ($0.window, $0) })
-            for container in windows.compactMap({ $0.parent as? TilingContainer }) { note(container, context.area, context.area) }
+            note(root, context.area, context.area)
             leftAlone += windows.filter { !$0.lifeStatus.isInhabited }.map { LeftAlone(window: $0, reason: .takesNoSpace) }
             var stands: [UInt32: CGRect] = [:]
+            var stacks: [(container: TilingContainer, frame: CGRect)] = []
             defer { self.strip = stands }
             for window in live {
                 guard let place = places[window.windowId.rawId] else { continue }
                 stands[window.number] = place.stripFrame
                 note(window, Rect(place.stripFrame), Rect(place.stripFrame))
+                if let stack = window.parent as? TilingContainer, stack !== root {
+                    if stacks.last?.container === stack { stacks[stacks.count - 1].frame = stacks[stacks.count - 1].frame.union(place.stripFrame) } else { stacks.append((stack, place.stripFrame)) }
+                }
                 if window.isFullscreen { endFullscreen.append(window) }
                 if window.windowId == context.held { leftAlone.append(LeftAlone(window: window, reason: .heldByMouse)); continue }
-                var frame = place.stripFrame
-                if place.isParked { // Where it would be once it is scrolled in, and where it goes when the engine lets go
-                    frame.origin.x = min(max(frame.minX, context.area.minX), max(context.area.maxX - frame.width, context.area.minX))
-                }
+                // A parked one: where it would be once it is scrolled in, and where it goes when the engine lets go
+                let frame = place.isParked ? place.scrolledIn(context.area.cgRect) : place.stripFrame
                 slots.append(Slot(window: window, frame: Rect(frame), isFullscreen: false, isInView: !place.isParked || context.isPaused))
             }
+            for stack in stacks { note(stack.container, Rect(stack.frame), Rect(stack.frame)) } // Only its column: the mouse looks for windows by it
         }
 
         /// A rect that keeps lengths below zero, which layouts with too little room get. `Rect` makes them zero, and the
