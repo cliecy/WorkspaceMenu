@@ -60,7 +60,7 @@ final class AxSubscription {
 }
 
 /// WorkspaceMenu: the window a notice is about, for observers that listen to one window. Its app isn't asked: a window that slides
-/// says so at every step, and with a slow app the commands would wait behind all these questions.
+/// says so at every step, and each of these questions would take a slow app's time.
 func noticedWindow(_ context: UnsafeMutableRawPointer?) -> UInt32? { unsafe context.map { UInt32(truncatingIfNeeded: UInt(bitPattern: $0)) } }
 
 typealias HandlerToNotifKeyMapping = [(AXObserverCallback, [String])]

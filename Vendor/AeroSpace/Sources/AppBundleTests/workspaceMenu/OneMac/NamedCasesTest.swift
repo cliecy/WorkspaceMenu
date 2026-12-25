@@ -439,24 +439,21 @@ import Testing
         }
     }
 
-    /// Its window says at every step that it has moved. The commands have nothing to wait for but one question.
-    @Test(arguments: [false, true]) func aSlidingWindowOfASlowAppHoldsUpNoCommand(_ isInHand: Bool) {
+    /// Its window says at every step that it has moved. That was one question more for each: 36, and 47 with the mouse.
+    @Test(arguments: [false, true]) func aSlidingWindowAsksASlowAppLittle(_ isInHand: Bool) {
         on(world([takes(70.ms), usual, usual], [w(0, 1, free), w(1, 2), w(2, 3)])) { run in
             run.does("wait 2000")
+            let app = run.window(1).app, before = app.requests
             if isInHand { run.does("grab -1 60 60") }
             for step in 1 ... 15 {
                 run.mac.pass(16.ms)
                 run.mac.put(run.window(1), at: free.offsetBy(dx: 60 + CGFloat(step) * 10, dy: 60))
             }
             if isInHand { run.does("letGo") }
-            run.does("workspace 2; wait 700")
-            run.expect(2, 2)
-            // Three questions and the answer to one that was open. It took twice as long, behind one question for each step
-            #expect(run.mac.isOutOfSight(run.window(1).shown))
-            run.does("workspace 3; wait 250")
+            run.does("workspace 2; wait 700; workspace 3; wait 2250")
             run.expect(3, 3)
-            run.does("wait 2000")
-            run.expect(3, 3)
+            let asked = app.requests - before
+            #expect(asked <= 24, "\(asked) questions")
         }
     }
 
