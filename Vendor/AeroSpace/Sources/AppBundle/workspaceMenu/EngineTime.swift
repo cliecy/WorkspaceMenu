@@ -12,7 +12,8 @@ struct EngineTime {
 
     /// Runs this on the main thread after what runs there now, in the order asked for. From any thread. Tests that make up the
     /// main thread bring their own.
-    nonisolated(unsafe) static var soon: @Sendable (@escaping @MainActor () -> Void) -> Void = { body in
+    nonisolated(unsafe) static var soon = realSoon
+    nonisolated static let realSoon: @Sendable (@escaping @MainActor () -> Void) -> Void = { body in
         DispatchQueue.main.async { MainActor.assumeIsolated(body) }
     }
 }

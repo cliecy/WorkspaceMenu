@@ -52,6 +52,8 @@ final class SwitchDriver {
     private var time: Int { Int(((now - start) / .milliseconds(1)).rounded(.up)) }
     private var untold: [SwitchOwner.Event] = []
     private var isTelling = false
+    /// For tests: hears of every step.
+    static var trace: ((SwitchOwner.Event, [SwitchOwner.Action]) -> Void)?
     private var timer: Task<Void, Never>?
 
     private func tell(_ event: SwitchOwner.Event) {
@@ -64,6 +66,7 @@ final class SwitchDriver {
             let (state, actions) = SwitchOwner.step(state, event, now: time)
             self.state = state
             SwitchLog.shared?.note(event, actions, state, time) { [self] in windows[$0]?.app.name }
+            Self.trace?(event, actions)
             for action in actions { carryOut(action) }
         }
         if !owesFocus { endFocusWaits() }
