@@ -356,8 +356,16 @@ final class MouseButtonsController {
         var missed = 0
     }
     private var held: [Int64: Held] = [:]
-    /// Buttons nobody waits for any more. Should a release come after all, it is held back too, because no app has seen the press.
-    private var released: Set<Int64> = []
+    /// A button nobody waits for any more. Should its release come after all, it is held back too, because no app has seen the press.
+    /// But not for ever: the release may be lost, and then the next one belongs to a press the app has seen.
+    private struct Late {
+        /// The hardware knows it. Once it is up, the release counts only until the next check.
+        var isHardware: Bool
+        var wasUp = false
+        /// For a button only another program knows, if its next press may go unheard.
+        var until: TimeInterval?
+    }
+    private var released: [Int64: Late] = [:]
     /// The button that shows the shortcuts.
     private var showing: MouseButton?
 
@@ -399,6 +407,7 @@ final class MouseButtonsController {
         tap = nil
         interrupt()
         held.removeAll()
+        limitReleased()
         listen()
         setRunning(false)
     }
@@ -480,6 +489,15 @@ final class MouseButtonsController {
 
     /// Starts and stops what runs only while a button is held.
     private func listen() {
+        let isWaiting = !held.isEmpty || released.values.contains { $0.isHardware || $0.until != nil }
+        if !isWaiting {
+            checks?.invalidate()
+            checks = nil
+        } else if checks == nil {
+            let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.check() } }
+            RunLoop.main.add(timer, forMode: .common)
+            checks = timer
+        }
         // Left and right that ended a direction are held back until they are up
         let events: MouseTapEvents? = tap == nil || held.isEmpty ? nil
             : gesture != nil || held.keys.contains { $0 < 2 } ? .gesture : .drags
@@ -487,14 +505,9 @@ final class MouseButtonsController {
         holdTap?.tap.stop()
         holdTap = events.flatMap { events in makeTap(events, handler).map { ($0, events) } }
         if events == nil {
-            checks?.invalidate()
-            checks = nil
             for (center, observer) in observers { center.removeObserver(observer) }
             observers = []
-        } else if checks == nil {
-            let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.check() } }
-            RunLoop.main.add(timer, forMode: .common)
-            checks = timer
+        } else if observers.isEmpty {
             let workspace = NSWorkspace.shared.notificationCenter
             let ends: [(NotificationCenter, Notification.Name)] = [
                 (workspace, NSWorkspace.willSleepNotification), (workspace, NSWorkspace.screensDidSleepNotification),
@@ -513,6 +526,7 @@ final class MouseButtonsController {
 
     /// A release can get lost: behind the lock screen, or in another app's tap. Then nothing stays held here either.
     func check() {
+        forget()
         for number in held.keys {
             guard var item = held[number] else { continue }
             if isDown(number) {
@@ -533,9 +547,31 @@ final class MouseButtonsController {
                 if showing?.number == number { continue }
             }
             held[number] = nil
-            released.insert(number)
+            giveUp(number, isHardware: item.wasSeenDown, wasUp: item.wasSeenDown)
         }
         listen()
+    }
+
+    private func giveUp(_ number: Int64, isHardware: Bool, wasUp: Bool) {
+        // Presses of left and right are heard only during a direction
+        released[number] = Late(isHardware: isHardware, wasUp: wasUp, until: number < 2 ? now() + 2 : nil)
+    }
+
+    /// Late releases that can't come any more.
+    private func forget() {
+        for (number, late) in released {
+            if late.isHardware {
+                // Down again after it was up is a press nobody has heard
+                if late.wasUp { released[number] = nil } else if !isDown(number) { released[number]?.wasUp = true }
+            } else if let until = late.until, now() > until {
+                released[number] = nil
+            }
+        }
+    }
+
+    /// The tap hears nothing for a while, so any button can be pressed again unheard.
+    private func limitReleased() {
+        for number in released.keys where released[number]?.until == nil { released[number]?.until = now() + 2 }
     }
 
     private func hold(_ number: Int64) {
@@ -600,7 +636,9 @@ final class MouseButtonsController {
         switch type {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
             interrupt()
-            released.formUnion(held.keys)
+            for (number, item) in held { giveUp(number, isHardware: item.wasSeenDown || isDown(number), wasUp: false) }
+            // Or it was only the one for movement
+            if tap?.isEnabled != true { limitReleased() }
             held.removeAll()
             listen()
             isInDoubt = true
@@ -622,9 +660,10 @@ final class MouseButtonsController {
     /// Whether the press is held back.
     private func pressed(_ event: CGEvent) -> Bool {
         let number = event.getIntegerValueField(.mouseEventButtonNumber)
+        forget()
         // An earlier release got lost. If this press goes to the app, its release must too.
         held[number] = nil
-        released.remove(number)
+        released[number] = nil
         if let current = gesture {
             let isSecond = current.button.number != number && isGestureAlive
             interrupt()
@@ -683,7 +722,9 @@ final class MouseButtonsController {
     private func released(_ event: CGEvent) -> Bool {
         let number = event.getIntegerValueField(.mouseEventButtonNumber)
         defer { listen() }
-        let isLate = released.remove(number) != nil, wasHeld = held.removeValue(forKey: number) != nil || isLate
+        let isLate = released.removeValue(forKey: number) != nil, wasHeld = held.removeValue(forKey: number) != nil || isLate
+        // After its own, which comes just as the hardware says that it is up
+        forget()
         if showing?.number == number, gesture == nil { hideShortcuts() }
         guard let current = gesture, current.button.number == number else { return wasHeld }
         interrupt()

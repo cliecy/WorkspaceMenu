@@ -852,6 +852,59 @@ func testMouseGestures() async {
     let result = await mouse.result()
     check(result.done == ["alt-1"] && !result.app.contains("back down"), "It works again: \(result)")
 
+    // A release that got lost must not take the place of a later one, whose press the app has seen.
+    mouse.press(back)
+    mouse.press(0)
+    mouse.down = []
+    mouse.controller.check()
+    mouse.release(back)
+    mouse.controller.check()
+    await expect([], [], "Left ended the direction, and its release got lost")
+    mouse.controller.check()
+    mouse.press(0)
+    mouse.press(middle)
+    mouse.release(0)
+    mouse.release(middle)
+    let left = await mouse.result().app
+    check(left.filter { $0 == "left down" }.count == left.filter { $0 == "left up" }.count, "The app sees left up again: \(left)")
+    // The same with a button of ours, while macOS has the tap off. Seen down meanwhile or not.
+    for isSeen in [true, false] {
+        mouse.press(back)
+        mouse.taps[0].isEnabled = false
+        _ = mouse.taps[0].handler(.tapDisabledByTimeout, event)
+        mouse.release(back)
+        mouse.controller.check()
+        if isSeen { mouse.press(back) }
+        mouse.controller.check()
+        if !isSeen { mouse.press(back) }
+        await mouse.settle()
+        mouse.release(back)
+        let app = await mouse.result().app
+        check(app == ["back up", "back down", "back up"], "Back, tap off, seen \(isSeen): \(app)")
+    }
+    // And with one of another program, which only time can tell
+    mouse.controller.isDown = { _ in false }
+    for isGone in [true, false] {
+        mouse.press(back)
+        mouse.taps[0].isEnabled = false
+        _ = mouse.taps[0].handler(.tapDisabledByTimeout, event)
+        await mouse.settle()
+        mouse.time += isGone ? 3 : 1
+        mouse.controller.check()
+        mouse.release(back)
+        let app = await mouse.result().app
+        check(app == (isGone ? ["back up"] : []), "Software button, tap off: \(app)")
+    }
+    // Only the tap for movement: its presses are heard all the while
+    mouse.press(back)
+    _ = mouse.taps.last!.handler(.tapDisabledByTimeout, event)
+    await mouse.settle()
+    mouse.time += 60
+    mouse.controller.check()
+    mouse.release(back)
+    await expect([], [], "Software button, the tap for movement off")
+    mouse.controller.isDown = { mouse.down.contains($0) }
+
     // What makes no sense several times is done once per hold, however far the hand goes.
     let before = mouse.bindings
     for (action, name) in [(MouseButtonAction.press(Shortcut(aerospace: "cmd-w")!), "press ⌘W"), (.shortcut("panel"), "panel"), (.command("fullscreen"), "fullscreen"), (.lastWorkspace, "")] {
