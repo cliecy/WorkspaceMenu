@@ -65,7 +65,6 @@ struct SwitchHuntTest {
 
     /// Faults that are known and not fixed yet, by seed.
     private static let known: [UInt64: Comment] = [
-        22: "32: a tab that was moved before the engine knew it goes back to where the tab before it was",
         43: "A command 30 ms after Cmd-Tab, and overtaken 30 ms later, works on the window from before",
     ]
 

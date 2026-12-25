@@ -366,7 +366,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
             mac.main.block(atMost: 2100.ms) { open.count == 0 }
         }
         hasQuit = true
-        mac.program = nil
+        mac.programEnds()
         mac.main.stops()
         for app in mac.apps { app.thread.finish() }
     }

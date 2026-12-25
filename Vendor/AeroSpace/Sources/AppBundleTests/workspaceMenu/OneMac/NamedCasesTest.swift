@@ -312,6 +312,26 @@ import Testing
         }
     }
 
+    /// A list that is no use says nothing, and then somebody has to look once more. Seeds 1416 and 4642.
+    @Test(arguments: ["mission 200; moves 0", "drag -1 60 0; mission 600"]) func o2AWindowThatMovedAroundMissionControl(_ steps: String) {
+        on(world([usual, usual], [w(0, 1), w(1, 2)]), known: "34: nobody looks again after a list that was no use") { run in
+            let slot = run.window(1).shown
+            run.does("\(steps); wait 3000")
+            #expect(run.window(1).shown == slot)
+        }
+    }
+
+    /// Its app answers at once and shows what it did 110 ms later. So the window seems to be back while it hasn't even gone. Then it
+    /// shows up in its corner, with 18x76 of it in sight, and that is no place that anybody has chosen.
+    @Test(arguments: [20, 60, 100, 140]) func o2AWindowComesBackBeforeItHasGone(_ later: Int) {
+        var late = shows(110.ms)
+        late.sliver = CGSize(width: 18, height: 76)
+        on(world([usual, late], [w(0, 1), w(1, 1, free), w(0, 2)])) { run in
+            run.does("workspace 2; wait \(later); workspace 1; wait 3000")
+            #expect(run.window(2).shown == free)
+        }
+    }
+
     @Test func o1ANewSizeIsThereAfterQuitting() {
         on(world([usual, usual], [w(0, 1, free), w(1, 2)])) { run in
             let frame = CGRect(x: 300, y: 200, width: 900, height: 700)
@@ -910,7 +930,7 @@ import Testing
 
     /// 14, seed 480. Its app takes so long to say where the window is that another workspace is in view meanwhile.
     @Test func j14ADraggedWindowStaysOnItsWorkspace() {
-        on(world([takes(70.ms), usual], [w(0, 1, free), w(1, 2)]), known: "14: the window goes to the workspace that is in view when its app has answered") { run in
+        on(world([takes(70.ms), usual], [w(0, 1, free), w(1, 2)])) { run in
             run.does("drag -1 200 100; wait 30; tab 1; wait 3000")
             #expect(run.home(of: 1) == "1")
             run.expect(2, 2)
@@ -929,7 +949,7 @@ import Testing
     /// 18, seeds 472 and 86. A window goes off the screen while everything is still small. At the end the judge asks whether the
     /// engine still works although nothing happens.
     @Test(arguments: ["minimise -2", "changeTab -2"]) func j18QuietAfterMissionControl(_ step: String) {
-        on(world([usual, usual, usual], [w(0, 1), w(1, 1), w(2, 2)]), known: "18: the window that is gone is looked at for ever") { run in run.does("mission 600; \(step); wait 3000") }
+        on(world([usual, usual, usual], [w(0, 1), w(1, 1), w(2, 2)])) { run in run.does("mission 600; \(step); wait 3000") }
     }
 
     /// 21, seed 35.
@@ -944,7 +964,7 @@ import Testing
 
     /// 32, seed 22. The key comes before the engine has learnt that the window it moves is a tab of the one before it.
     @Test(arguments: [1, 40, 70]) func j32ATabThatWasMovedStaysThere(_ cost: Int) {
-        on(world([takes(cost.ms), usual], [w(0, 1), w(1, 2)]), known: cost < 40 ? nil : "32: the tab goes back to where the tab before it was") { run in
+        on(world([takes(cost.ms), usual], [w(0, 1), w(1, 2)])) { run in
             run.does("changeTab -1; wait 600; move-node-to-workspace 2; wait 4000")
             #expect(run.home(of: 3) == "2")
         }
