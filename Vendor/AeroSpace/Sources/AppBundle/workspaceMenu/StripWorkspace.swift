@@ -14,12 +14,12 @@ import Strip
 // The frames come from the strip too (FramePlan.swift). Columns out of view wait in the corner like the windows of a
 // hidden workspace.
 
-struct KeptStrip {
+struct KeptStrip: Sendable {
     var strip: ColumnStrip
     /// Whether the workspace still is this strip, or was when its windows began to float. Otherwise another layout has
     /// tiled them since, and only the widths and stacks count, not the order.
     var isCurrent = true
-    /// Its windows float because of the workspace's mode, or did until the next layout pass.
+    /// Its windows float because of the workspace's mode, or are not back after a restart, or were so until the next layout pass.
     var isWaiting = false
 }
 
@@ -29,6 +29,21 @@ struct KeptStrip {
 
 /// The smallest sizes windows are known to take, zero where nothing is known (`SwitchDriver`). A column never asks for less.
 @MainActor var smallestSizes: [UInt64: CGSize] = [:]
+
+extension KeptStrip {
+    /// As it was saved. Windows that are not back yet are away until then (`conformToStrip`).
+    init?(_ saved: SavedScroll) {
+        guard let data = try? JSONEncoder().encode(saved), let strip = try? JSONDecoder().decode(ColumnStrip.self, from: data) else { return nil }
+        self.init(strip: strip, isWaiting: true)
+    }
+
+    /// For the file, with only these windows.
+    func saved(_ windows: Set<UInt64>) -> SavedScroll? {
+        var strip = strip
+        strip.renumber { windows.contains($0) ? $0 : nil }
+        return (try? JSONEncoder().encode(strip)).flatMap { try? JSONDecoder().decode(SavedScroll.self, from: $0) }
+    }
+}
 
 /// The strip of a workspace that scrolls now.
 @MainActor func scrollingStrip(of name: String) -> ColumnStrip? {
@@ -48,8 +63,9 @@ extension Workspace {
         let root = rootTilingContainer
         let live = root.allLeafWindowsRecursive.filter { $0.lifeStatus.isInhabited }
         let ids = live.map(\.windowId.rawId), here = Set(ids)
-        // Floating, in native fullscreen, minimized, of a hidden app, or a tab in the background: they keep their places
-        let away = Set((allLeafWindowsRecursive + macosMinimizedWindowsContainer.allLeafWindowsRecursive).map(\.windowId.rawId)).subtracting(here)
+        // Floating, in native fullscreen, minimized, of a hidden app, a tab in the background, or not back yet after a restart: they keep their places
+        let away = Set((allLeafWindowsRecursive + macosMinimizedWindowsContainer.allLeafWindowsRecursive).map(\.windowId.rawId))
+            .union(SavedPlaces.shared.missing.map(\.id)).subtracting(here)
         let focused = (recent?.windowId.rawId).flatMap { here.contains($0) ? $0 : nil }
 
         let kept = strips[name]

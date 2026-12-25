@@ -91,7 +91,8 @@ extension Window {
 /// After every command, and before the next one: strips learn what a command did to the tree and the focus.
 ///
 /// Two cases wait for the layout pass. A window that NativeTabs has not looked at may be a tab that takes over
-/// another one's place. And windows that floated because of the workspace's mode tile again only in the pass.
+/// another one's place. And windows that floated because of the workspace's mode, or that
+/// come back after a restart, take their places only in the pass.
 @MainActor func bringStripsInLine() {
     for workspace in Workspace.all where workspace.scrolls {
         guard let kept = strips[workspace.name], kept.isCurrent, !kept.isWaiting,

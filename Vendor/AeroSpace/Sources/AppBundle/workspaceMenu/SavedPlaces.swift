@@ -76,6 +76,9 @@ final class SavedPlaces {
             saved = another
             waiting = Dictionary(uniqueKeysWithValues: another.windows.map { ($0.id, $0) })
         }
+        for workspace in saved?.workspaces ?? [] {
+            if let strip = workspace.scroll.flatMap(KeptStrip.init) { strips[workspace.name] = strip }
+        }
         displays = (saved?.displays ?? []).map { Display(saved: $0) }
         connectDisplays()
         if let saved {
@@ -286,6 +289,7 @@ final class SavedPlaces {
         for (id, place) in recognised.sorted(by: { $0.key < $1.key }) {
             let window = byId[id]!, isSame = place.pid == window.app.pid || place.id == id
             waiting[place.id] = nil
+            for name in strips.keys { strips[name]?.strip.replace(place.id, by: id) }
             if place.pid != window.app.pid { appSince[window.app.pid] = appSince[window.app.pid] ?? now }
             if let first = firstSeen[window.windowId], first != window.nodeWorkspace?.name { continue } // The user moved it
             back.append(Back(window: window, saved: place, frame: frames[window.windowId], isSame: isSame))
@@ -488,8 +492,13 @@ final class SavedPlaces {
         }
         result.workspaces = workspaces.filter { !$0.isEffectivelyEmpty }.map { SavedWorkspace($0, without: unplaced) }
         result.displays = displays.map(\.saved)
-        guard let saved else { return result }
-        return result.keeping(Array(waiting.values), from: saved)
+        if let saved { result = result.keeping(Array(waiting.values), from: saved) }
+        let known = Set(result.windows.map(\.id))
+        for index in result.workspaces.indices {
+            let name = result.workspaces[index].name
+            if tilingLayout(of: name) == .scrolling, let kept = strips[name], kept.isCurrent { result.workspaces[index].scroll = kept.saved(known) }
+        }
+        return result
     }
 }
 

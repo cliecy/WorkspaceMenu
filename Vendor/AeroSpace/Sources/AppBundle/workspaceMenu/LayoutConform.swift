@@ -121,7 +121,7 @@ private struct ConformedRecipe: Equatable {
     for name in Set(slotOrders.keys).union(conformedRecipes.keys).union(conformedWindows.keys) where !names.contains(name) {
         forgetConformState(name)
     }
-    strips = strips.filter { names.contains($0.key) }
+    if !SavedPlaces.shared.isWaiting { strips = strips.filter { names.contains($0.key) } } // Else its windows may still come back
     for workspace in Workspace.all { workspace.conformToLayout() }
     noteWorkspaceWindowSets()
     workspaceMenuArrangementNoted?()

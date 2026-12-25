@@ -297,6 +297,8 @@ struct StripWorkspaceTest {
                         log.append(raw)
                         // As every session does first
                         for name in names where layouts[name] != .scrolling { Workspace.get(byName: name).normalizeContainers() }
+                        // A tab in the background never has the focus, and stock `split` stops the app when it does
+                        if raw.hasPrefix("split"), currentFocus.live.windowOrNil?.lifeStatus.isInhabited == false { continue }
                         await parseCommand(raw).cmdOrDie.run(.defaultEnv, .emptyStdin)
                         layouts = layouts.reduce(into: layouts) { $0[$1.key] = tilingLayout(of: $1.key) }
                         ranCommands += 1
