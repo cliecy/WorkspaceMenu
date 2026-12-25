@@ -83,9 +83,11 @@ extension MacWorld {
     static func random(_ random: inout BenchRandom, seed: UInt64) -> MacWorld {
         let docks: [BenchDisplay.Dock] = [.bottom, .bottom, .left, .right, .none]
         var displays = [FakeMac.Display(1, CGRect(x: 0, y: 0, width: 1920, height: 1080), dock: random.pick(docks))]
-        if random.number(0 ... 1) == 1 { displays.append(.right) }
+        if random.number(0 ... 3) > 0 { displays.append(.right) }
         var habits = FakeMac.Habits()
         habits.tellsDisplaysAfter = 0 ... 40.ms
+        habits.repeatsAfter = 40.ms ... 250.ms
+        habits.programComesAfter = 1.ms ... 15.ms
         habits.pullsAfterWaking = random.pick([0, 0, 50, 100])
         habits.readsList = random.pick([500 ... 1.ms, 1.ms ... 3.ms, 4.ms ... 9.ms])
         habits.thinks = 300 ... 2.ms
@@ -108,7 +110,7 @@ extension FakeApp.Traits {
         traits.resizesAfter = random.pick([0 ... 0, 0 ... 0, 0 ... 10.ms, 10.ms ... 65.ms])
         traits.draws = random.pick([0, 0, 10.ms, 45.ms])
         traits.comesAfter = random.pick([1.ms ... 5.ms, 5.ms ... 20.ms, 5.ms ... 20.ms, 30.ms ... 80.ms, 100.ms ... 250.ms])
-        traits.tellsAfter = random.pick([0 ... 3.ms, 0 ... 3.ms, 5.ms ... 40.ms, 100.ms ... 400.ms])
+        traits.tellsAfter = random.pick([0 ... 3.ms, 0 ... 3.ms, 5.ms ... 40.ms, 30.ms ... 100.ms])
         traits.lift = random.pick([0, 0, 0, 28, 51])
         if random.number(0 ... 9) == 0 { traits.sliver = CGSize(width: 18, height: 76) }
         if random.number(0 ... 5) == 0 { traits.smallest = random.pick([CGSize(width: 500, height: 400), CGSize(width: 820, height: 300)]) }

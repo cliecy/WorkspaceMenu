@@ -393,7 +393,10 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     }
 
     /// Between two steps. If everything is at rest, the piece is over.
-    @MainActor func looksAround() { if piece != nil, isAtRest { rests() } }
+    @MainActor func looksAround() {
+        judgeCovers()
+        if piece != nil, isAtRest { rests() }
+    }
 
     /// Everything is at rest, or at the end of a run should be.
     @MainActor private func rests() {
@@ -463,7 +466,13 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     func screenChanged() {
         endMoment()
         screen = Self.look(at: mac)
-        for (id, cover) in mac.covers where mac.clock.now - cover.since > 4500.ms { find(.cover, at: cover.since, "on display \(id)") }
+    }
+
+    /// When the covers began that have been found already.
+    private var covers: Set<Micro> = []
+
+    private func judgeCovers() {
+        for (id, cover) in mac.covers where mac.clock.now - cover.since > 4500.ms && covers.insert(cover.since).inserted { find(.cover, at: cover.since, "on display \(id)") }
     }
 
     private func endMoment() {
@@ -664,9 +673,9 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     private var places: [UInt32: CGRect] = [:]
 
     @MainActor private func judgeRest() {
-        for app in mac.apps where !app.hasEnded && app.flag != app.flagOfOthers { find(.flag, app.name ?? "") }
+        for app in mac.apps where !app.hasEnded && app.flag != app.flagOfOthers { find(.flag, app.name) }
         if program.hasQuit || isPaused {
-            for window in mac.windows.values.sorted(by: { $0.id < $1.id }) where window.isOnScreen && homes[window.id] != nil && isAway(window) {
+            for window in mac.windows.values.sorted(by: { $0.id < $1.id }) where window.isOnScreen && window.place == .desktop && homes[window.id] != nil && isAway(window) {
                 find(.corner, "window \(window.id) at \(Self.text(window.shown)), and the program has let go of it")
             }
             return
@@ -695,7 +704,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     @MainActor private func judgeWindows() {
         let tree = Dictionary(Workspace.all.flatMap { workspace in workspace.allLeafWindowsRecursive.map { ($0.number, workspace) } }) { $1 }
         let slots = slots()
-        for window in mac.windows.values.sorted(by: { $0.id < $1.id }) where window.isOnScreen {
+        for window in mac.windows.values.sorted(by: { $0.id < $1.id }) where window.isOnScreen && window.place == .desktop {
             guard let workspace = tree[window.id] else { find(.lost, "window \(window.id)"); continue }
             if let home = homes[window.id], home != workspace.name { find(.homes, "window \(window.id) is on \(workspace.name), not \(home)") }
             homes[window.id] = workspace.name
@@ -717,7 +726,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
 
     /// The layout of the visible workspaces, straight from the tree.
     @MainActor private func slots() -> [UInt32: CGRect] {
-        let plan = FramePlan.make([:], paused: false)
+        let plan = FramePlan.make([:], held: nil, paused: false)
         var slots: [UInt32: CGRect] = [:]
         for shown in plan.displays.flatMap(\.windows) where shown.source == .slot || shown.source == .fullscreen && !shown.window.isFloating {
             if let size = shown.size { slots[shown.window.number] = CGRect(origin: shown.topLeft.asCGPoint, size: size) }
@@ -750,7 +759,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     /// At the end of a run, long after the last step.
     @MainActor func ends() {
         if !isAtRest {
-            var open = program.waiting + mac.main.openJobs.map { "job \($0)" } + mac.apps.filter { $0.thread.openJobs > 0 }.map { "thread of \($0.name ?? "")" }
+            var open = program.waiting + mac.main.openJobs.map { "job \($0)" } + mac.apps.filter { $0.thread.openJobs > 0 }.map { "the thread for \($0.name)" }
             if mac.underWay > 0 { open.append("macOS has something to say") }
             find(.waiting, open.isEmpty ? "windows are still moving" : open.joined(separator: ", "))
         }

@@ -113,6 +113,10 @@ final class FakeThread: @unchecked Sendable {
         var threads: [FakeThread] = []
     }
 
+    private static let mark = "FakeThread"
+    /// This code runs on one of them.
+    static var isCurrent: Bool { Thread.current.name == mark }
+
     private init() {
         let thread = Thread { [self] in
             while true {
@@ -121,6 +125,7 @@ final class FakeThread: @unchecked Sendable {
                 back.signal()
             }
         }
+        thread.name = Self.mark
         thread.stackSize = 1 << 20
         thread.qualityOfService = .userInitiated
         thread.start()
@@ -152,12 +157,15 @@ final class FakeThread: @unchecked Sendable {
     }
 }
 
-/// The main actor of the program under test: one job after another, and each takes time. While one runs, macOS and the
-/// apps go on, but no other job starts.
+/// The main thread of the program under test: one job after another, and each takes time. While one runs, macOS and the
+/// apps go on, but no other job starts. A job is a block of the main queue, or what a task does from one `await` to the next.
+/// Both come in the order they were asked for, as on a real Mac.
 final class FakeMain: @unchecked Sendable {
-    struct Job {
-        let what: String
-        let body: @MainActor () async -> Void
+    private enum Job {
+        case closure(String, @MainActor () -> Void)
+        case task(UnownedJob)
+
+        var what: String { if case .closure(let what, _) = self { what } else { "a task" } }
     }
 
     private let clock: MacClock
@@ -166,34 +174,119 @@ final class FakeMain: @unchecked Sendable {
     /// How long the longest job held up all others, and which it was.
     private(set) var longest: (time: Micro, what: String, at: Micro) = (0, "", 0)
     /// Each job takes at least this long.
-    var least: Micro = 50
+    var least: Micro = 10
+    /// The process has ended. Nothing runs here any more.
+    private(set) var isOver = false
+    private var isEnding = false
 
     init(_ clock: MacClock) { self.clock = clock }
 
-    var wantsTurn: Bool { !isBusy && !jobs.isEmpty }
-    var openJobs: [String] { jobs.map(\.what) }
+    var wantsTurn: Bool { !isBusy && !isOver && !jobs.isEmpty }
+    var openJobs: [String] { isOver ? [] : jobs.map(\.what) }
 
-    func post(_ what: String, _ body: @escaping @MainActor () async -> Void) { jobs.append(Job(what: what, body: body)) }
-    func forgetAll() { jobs = [] }
+    func post(_ what: String, _ body: @escaping @MainActor () -> Void) { jobs.append(.closure(what, body)) }
 
-    @MainActor func runNext() async {
+    func stops() { isOver = true }
+
+    /// After a run: whatever still waits here comes to its end, and no time passes. Something that never ends is left behind.
+    @MainActor func endsEverything() {
+        isEnding = true
+        var count = 0
+        while !jobs.isEmpty, count < 20000 {
+            runNext()
+            count += 1
+        }
+        jobs = []
+        isOver = true
+    }
+
+    /// For the log of a run.
+    var afterJob: (@MainActor () -> Void)?
+
+    @MainActor func runNext() {
         let job = jobs.removeFirst(), start = clock.now
         isBusy = true
-        await job.body()
+        switch job {
+            case .closure(_, let body): body()
+            case .task(let body): body.runSynchronously(on: Self.executor.asUnownedSerialExecutor())
+        }
+        afterJob?()
         spend(least)
         isBusy = false
         if clock.now - start > longest.time { longest = (clock.now - start, job.what, start) }
     }
 
     /// In a job: it takes this long, and the world goes on meanwhile.
-    func spend(_ time: Micro) { block(atMost: time) { false } }
+    func spend(_ time: Micro) { if time > 0, !isEnding { block(atMost: time) { false } } }
 
     /// In a job: the main thread stands still until it is so, but only this long.
     func block(atMost time: Micro, until isDone: () -> Bool) {
+        if isEnding { return }
         var isOver = false
         let end = clock.after(time) { isOver = true }
         while !isOver, !isDone() { clock.fire() }
         end.cancel()
+    }
+
+    // MARK: Tasks
+
+    // Swift asks which executor the main actor has. While a run is on, the answer is this one, and nothing that a task does
+    // reaches the real main thread. So the engine's tasks need no real time, nobody has to guess when all of them wait, and the
+    // order is the same in every run.
+
+    private final class Executor: SerialExecutor {
+        nonisolated(unsafe) var main: FakeMain?
+
+        func asUnownedSerialExecutor() -> UnownedSerialExecutor { UnownedSerialExecutor(ordinary: self) }
+        func checkIsolated() { precondition(pthread_main_np() != 0) }
+
+        func enqueue(_ job: consuming ExecutorJob) { take(UnownedJob(job)) }
+        func take(_ job: UnownedJob) {
+            if let main { return main.jobs.append(.task(job)) }
+            // Something of a run that is over
+            DispatchQueue.main.async { job.runSynchronously(on: self.asUnownedSerialExecutor()) }
+        }
+
+        /// Other suites go on beside this one, on other threads.
+        var isAsked: Bool { main != nil && (pthread_main_np() != 0 || FakeThread.isCurrent) }
+    }
+
+    private static let executor = Executor()
+
+    private typealias RealGetMain = @convention(thin) () -> UnownedSerialExecutor
+    private typealias RealIsMain = @convention(thin) (UnownedSerialExecutor) -> Bool
+    private typealias RealEnqueue = @convention(thin) (UnownedJob) -> Void
+    private typealias GetMain = @convention(thin) (RealGetMain) -> UnownedSerialExecutor
+    private typealias IsMain = @convention(thin) (UnownedSerialExecutor, RealIsMain) -> Bool
+    private typealias Enqueue = @convention(thin) (UnownedJob, RealEnqueue) -> Void
+
+    private static func hook<T>(_ name: String, _ body: T?) {
+        guard let symbol = dlsym(dlopen(nil, RTLD_LAZY), name) else { dieT("The Swift runtime has no \(name) any more") }
+        unsafe symbol.assumingMemoryBound(to: T?.self).pointee = body
+    }
+
+    /// From now on the main actor is here. Nothing may wait with `await` for a task in between, so a run is one plain function.
+    @MainActor func takesTasks() {
+        precondition(Self.executor.main == nil, "One run at a time")
+        Self.executor.main = self
+        let getMain: GetMain = { real in FakeMain.executor.isAsked ? FakeMain.executor.asUnownedSerialExecutor() : real() }
+        let isMain: IsMain = { it, real in
+            // Its object, then its protocol table
+            unsafe unsafeBitCast(it, to: (UInt, UInt).self).0 == UInt(bitPattern: Unmanaged.passUnretained(FakeMain.executor).toOpaque()) || real(it)
+        }
+        // What belongs to no actor runs here too
+        let enqueue: Enqueue = { job, real in if FakeMain.executor.isAsked { FakeMain.executor.take(job) } else { real(job) } }
+        Self.hook("swift_task_getMainExecutor_hook", getMain)
+        Self.hook("swift_task_isMainExecutor_hook", isMain)
+        Self.hook("swift_task_enqueueGlobal_hook", enqueue)
+    }
+
+    /// The real one again.
+    @MainActor func leavesTasks() {
+        Self.hook("swift_task_getMainExecutor_hook", nil as GetMain?)
+        Self.hook("swift_task_isMainExecutor_hook", nil as IsMain?)
+        Self.hook("swift_task_enqueueGlobal_hook", nil as Enqueue?)
+        Self.executor.main = nil
     }
 }
 
@@ -223,14 +316,36 @@ final class FakeAppThread: WriterThread, @unchecked Sendable {
         jobs.append(body)
         if isRunning { return }
         isRunning = true
-        clock.after(0) { [self] in thread.run() }
+        clock.after(0) { [self] in if !isOver { thread.run() } }
     }
 
     func run(after delay: Duration, _ body: @escaping @Sendable () -> Void) {
+        if isOver { return }
         openTimers += 1
         clock.after(delay.micro) { [self] in
             openTimers -= 1
             run(body)
+        }
+    }
+
+    /// As `Thread.runInLoop`: a task waits for the answer. A question that is no longer needed when its turn comes isn't asked.
+    @MainActor func ask<T>(_ cm: CancellationMode, _ body: @escaping @Sendable (RunLoopJob) throws -> T) async throws -> T {
+        try checkCancellation(cm)
+        let job = RunLoopJob(cm)
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                if isOver { return continuation.resume(throwing: CancellationError()) }
+                run {
+                    do {
+                        try job.checkCancellation()
+                        continuation.resume(returning: try body(job))
+                    } catch {
+                        continuation.resume(throwing: error)
+                    }
+                }
+            }
+        } onCancel: {
+            job.cancel()
         }
     }
 
@@ -256,12 +371,13 @@ final class FakeAppThread: WriterThread, @unchecked Sendable {
         thread.wait()
     }
 
-    /// On the main thread: the program has ended, and its threads with it. What the app has been asked stays asked.
+    /// On the main thread: the program has ended, and its threads with it. What the app has been asked stays asked. What still
+    /// waits here comes to its end without an answer.
     func finish() {
         if isOver { return }
         isOver = true
+        if !jobs.isEmpty { isRunning = true }
         while isRunning { thread.run() }
-        jobs = []
         thread.giveBack()
     }
 }

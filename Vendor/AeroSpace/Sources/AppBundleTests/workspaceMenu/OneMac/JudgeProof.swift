@@ -1,0 +1,161 @@
+@testable import AppBundle
+import AppKit
+import Common
+import Testing
+
+/// A judge that has never found anything proves nothing. On a perfect Mac it has nothing to say, and for each of its questions
+/// there is one fault, put into one part, that it has to find.
+@Suite(.serializedGlobally) @MainActor struct JudgeProofTest {
+    @Test(arguments: [[FakeMac.Display.wide], [.wide, .right]]) func aPerfectMacHasNoFindings(_ displays: [FakeMac.Display]) {
+        let keys = ["workspace 2", "workspace 3", "workspace 4", "workspace-back-and-forth", "workspace 1", "focus right", "move-node-to-workspace 2", "workspace 2", "workspace 1"]
+        let slow = MacSequence(world: .perfect(displays: displays), steps: keys.flatMap { [.key($0), .wait(1500)] }).run(isTraced: true)
+        #expect(slow.findings.isEmpty, "\(slow.findings)\n\(slow.log)")
+        let fast = MacSequence(world: .perfect(displays: displays), steps: keys.flatMap { [.key($0), .wait(40)] } + [.wait(2000)]).run(isTraced: true)
+        #expect(fast.findings.isEmpty, "\(fast.findings)\n\(fast.log)")
+    }
+
+    @Test(arguments: Question.allCases) func findsItsFault(_ question: Question) {
+        let fault = Fault.of(question), outcome = MacSequence(world: fault.world, steps: fault.steps).run(fault.sabotage(), isTraced: true)
+        let red = Set(outcome.findings.map(\.question))
+        #expect(red.contains(question), "\(outcome.findings)\n\(outcome.log)")
+        #expect(red.subtracting(fault.also).subtracting([question]).isEmpty, "\(outcome.findings)\n\(outcome.log)")
+    }
+}
+
+/// One fault, and what else a person would see because of it.
+private struct Fault {
+    var also: Set<Question> = []
+    var world = MacWorld.perfect()
+    /// From workspace 1 with windows 1 and 5 to workspace 2 with 2 and 6.
+    var steps: [MacStep] = [.key("workspace 2"), .wait(3000)]
+    /// Made anew for each run, because some of them count.
+    let sabotage: () -> Sabotage
+
+    static func of(_ question: Question) -> Fault {
+        switch question {
+            // The new windows say yes and come so late that nobody can wait for them
+            case .bare: Fault(also: [.keysLate]) { app { $0.moves = { app, id, point, go in if app.isInView(point) { app.mac.later(700.ms) { _ = go(point) }; return .answer(()) } else { return go(point) } } } }
+            // The flag isn't switched off, and nobody notices
+            case .slides: Fault(also: [.oldOverNew, .oldStays], world: .perfect(flag: true)) { app { $0.flag = { _, value, go in value ? go() : .answer(()) } } }
+            // In view it takes one size, and then the right one
+            case .sizes: Fault(also: [.writes, .bare]) {
+                app { $0.moves = { app, id, point, go in
+                    let reply = go(point)
+                    guard app.isInView(point), let size = app.mac.windows[id]?.own.size else { return reply }
+                    _ = app.fake.setSize(id, CGSize(width: size.width - 100, height: size.height), limit: .seconds(1))
+                    app.mac.later(20.ms) { _ = app.fake.setSize(id, size, limit: .seconds(1)) }
+                    return reply
+                } }
+            }
+            // Window 4 is on workspace 4, and nobody has asked for that
+            case .flashes: Fault { ran { engine, _ in
+                guard let window = engine.mac.windows[4] else { return }
+                let before = window.own
+                engine.mac.put(window, at: CGRect(x: 300, y: 300, width: 400, height: 300))
+                engine.mac.later(30.ms) { engine.mac.put(window, at: before) }
+            } }
+            case .oldOverNew: Fault { parks(after: 250.ms) }
+            case .oldStays: Fault(also: [.oldOverNew]) { parks(after: 900.ms) }
+            case .keysLate: Fault(also: [.keysHidden]) { fronts { _ in 300.ms } }
+            // The old app comes once more by itself, and what the engine does about it takes effect late
+            case .keysTaken: Fault {
+                var sabotage = fronts { $0 == 0 ? 0 : 900.ms }
+                sabotage.hasRun = { engine, _ in engine.mac.later(300.ms) { engine.mac.comesToFront(engine.mac.apps[0]) } }
+                return sabotage
+            }
+            case .writes: Fault { app { $0.moves = { _, _, point, go in
+                for _ in 0 ..< 4 { _ = go(point) }
+                return go(point)
+            } } }
+            case .cover: Fault(world: .perfect(covers: .works), steps: [.key("workspace 2"), .wait(6000), .key("workspace 1"), .wait(1000)]) { ran { engine, command in
+                if command == "workspace 2" { engine.mac.cover(1) { _ in } }
+            } }
+            // Two windows of a workspace in view, and the keys stay where they were
+            case .keysWrong: Fault(also: [.model], steps: [.key("focus right"), .wait(3000)]) { fronts { _ in nil } }
+            case .keysHidden: Fault(also: [.keysWrong, .model]) { fronts { _ in nil } }
+            case .shown: Fault { ran { _, command in if command == "workspace 2" { _ = Workspace.get(byName: "3").focusWorkspace() } } }
+            // Window 3 is on workspace 3
+            case .homes: Fault { ran { engine, _ in
+                engine.window(3)?.bind(to: Workspace.get(byName: "4").rootTilingContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
+            } }
+            case .lost: Fault { ran { engine, _ in
+                engine.window(3)?.bind(to: macosPopupWindowsContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
+            } }
+            // Window 6 says yes and stays in its corner
+            case .corner: Fault(also: [.writes]) { app { $0.moves = { app, id, point, go in id == 6 && app.isInView(point) ? .answer(()) : go(point) } } }
+            // Window 5 says yes and stays in view
+            case .inView: Fault(also: [.oldOverNew, .oldStays]) { app { $0.moves = { app, id, point, go in id == 5 && !app.isInView(point) ? .answer(()) : go(point) } } }
+            // Window 6 comes to a place beside its own, whatever it is asked for
+            case .place: Fault(also: [.bare, .writes]) { app { $0.moves = { app, id, point, go in go(id == 6 && app.isInView(point) ? Point(x: point.x + 40, y: point.y) : point) } } }
+            // "Yes, it is on again"
+            case .flag: Fault(world: .perfect(flag: true)) { app {
+                $0.flag = { app, value, go in value ? .answer(()) : go() }
+                $0.isFlagOn = { app in true }
+            } }
+            case .waiting: Fault { ran { engine, _ in engine.mac.later(100_000.ms) {} } }
+            // Without a command the focus of the engine is another one, long after everything else
+            case .model: Fault { ran { engine, _ in engine.mac.later(2500.ms) { engine.mac.main.post("fault") { _ = engine.window(6)?.focusWindow() } } } }
+            case .blocked: Fault { ran { engine, _ in engine.mac.later(1500.ms) { engine.mac.main.post("fault") { engine.mac.main.spend(150.ms) } } } }
+        }
+    }
+
+    private static func app(_ change: @escaping (inout FaultyApp) -> Void) -> Sabotage {
+        Sabotage(app: { app in
+            var faulty = FaultyApp(fake: app)
+            change(&faulty)
+            return faulty
+        })
+    }
+
+    /// Windows go into their corner this much later than they say.
+    private static func parks(after delay: Micro) -> Sabotage {
+        app { $0.moves = { app, id, point, go in
+            if app.isInView(point) { return go(point) }
+            app.mac.later(delay) { _ = go(point) }
+            return .answer(())
+        } }
+    }
+
+    private static func ran(_ body: @escaping @MainActor (EngineOnMac, String) -> Void) -> Sabotage { Sabotage(hasRun: body) }
+
+    /// Each time an app is to come to the front it comes this much later, or never. The count is from the first command on.
+    private static func fronts(_ delay: @escaping (Int) -> Micro?) -> Sabotage {
+        var count = 0
+        return Sabotage(activate: { engine, _, goOn in
+            guard engine.isJudged else { return goOn() }
+            count += 1
+            if let delay = delay(count - 1) { engine.mac.later(delay, goOn) }
+        })
+    }
+}
+
+/// Between a writer and its app. What isn't changed goes on to the app.
+private struct FaultyApp: WriterApp, @unchecked Sendable {
+    let fake: FakeApp
+    var mac: FakeMac { fake.mac }
+    var moves: (FaultyApp, UInt32, Point, (Point) -> AppReply<Void>) -> AppReply<Void> = { $3($2) }
+    var flag: (FaultyApp, Bool, () -> AppReply<Void>) -> AppReply<Void> = { $2() }
+    var isFlagOn: ((FaultyApp) -> Bool)?
+
+    private var isOn: Bool { mac.watcher != nil }
+
+    func isInView(_ point: Point) -> Bool { !mac.isOutOfSight(CGRect(x: point.x, y: point.y, width: 200, height: 200)) }
+
+    func readFlag(limit: Duration) -> AppReply<Bool> { isOn ? isFlagOn.map { .answer($0(self)) } ?? fake.readFlag(limit: limit) : fake.readFlag(limit: limit) }
+    func setFlag(_ value: Bool, limit: Duration) -> AppReply<Void> { isOn ? flag(self, value) { fake.setFlag(value, limit: limit) } : fake.setFlag(value, limit: limit) }
+    func readFrame(_ window: UInt32, limit: Duration) -> AppReply<CGRect> { fake.readFrame(window, limit: limit) }
+    func setTopLeft(_ window: UInt32, _ topLeft: Point, limit: Duration) -> AppReply<Void> {
+        isOn ? moves(self, window, topLeft) { fake.setTopLeft(window, $0, limit: limit) } : fake.setTopLeft(window, topLeft, limit: limit)
+    }
+    func setSize(_ window: UInt32, _ size: CGSize, limit: Duration) -> AppReply<Void> { fake.setSize(window, size, limit: limit) }
+    func raise(_ window: UInt32, limit: Duration) -> AppReply<Void> { fake.raise(window, limit: limit) }
+}
+
+extension MacWorld {
+    fileprivate static func perfect(flag: Bool = false, covers: FakeMac.Covers = .none) -> MacWorld {
+        var world = MacWorld.perfect(displays: [.wide])
+        for index in world.apps.indices { world.apps[index].flag = flag }
+        world.habits.covers = covers
+        return world
+    }
+}

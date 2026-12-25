@@ -3,33 +3,22 @@ import Common
 import Foundation
 @testable import AppBundle
 
-/// What macOS tells the program under test. Everything arrives on the main actor, a little after it happened.
+/// What macOS tells the program under test. Everything arrives on the main thread, a little after it happened. What an app says
+/// goes to `FakeApp.listener`.
 @MainActor
 protocol FakeMacProgram: AnyObject {
     /// A shortcut of ours.
-    func pressed(_ command: String) async
+    func pressed(_ command: String)
     /// Command went down without a shortcut of ours, as for Cmd-Tab.
     func pressedCommandKey()
     /// The left button. `window`: what lies on top at the pointer.
-    func buttonDown(on window: UInt32?, of app: Int32?)
+    func buttonDown(on window: UInt32?)
     func buttonUp()
-
-    func cameToFront(_ app: Int32?)
-    func moved(_ window: UInt32)
-    func opened(_ window: UInt32, _ app: Int32)
-    func closed(_ window: UInt32, _ app: Int32)
-    func ended(_ app: Int32)
-    /// Into the Dock or a Space of its own, and back.
-    func left(_ window: UInt32, _ app: Int32)
-    func back(_ window: UInt32, _ app: Int32)
-    func hidden(_ app: Int32)
-    func unhidden(_ app: Int32)
-    func changedTab(_ old: UInt32, _ new: UInt32, _ app: Int32)
-
+    /// What `NSWorkspace` says, about this app if it is about one.
+    func workspace(_ notice: Notification.Name, _ app: Int32?)
+    /// `FakeMac.toldDisplays` is new, or macOS says it once more.
     func displaysChanged()
     func locked()
-    /// After sleep, and after unlocking.
-    func woke()
 }
 
 /// Hears of everything on the fake Mac at the moment it happens. Must not change anything.
@@ -84,12 +73,16 @@ final class FakeMac: @unchecked Sendable {
     struct Habits {
         /// From a display change until the engine's list of displays has it.
         var tellsDisplaysAfter = 0 ... 0
+        /// It says so in several steps, and also that the Mac has woken up. The last one comes this much later.
+        var repeatsAfter = 0 ... 0
         /// A window that waits in a corner is brought back into sight after waking, this often out of a hundred.
         var pullsAfterWaking = 0
         /// To read all windows on the main thread. Only some of them takes a third of that.
         var readsList: ClosedRange<Micro> = 0 ... 0
         /// How long the engine works on the main thread for one plan.
         var thinks: ClosedRange<Micro> = 0 ... 0
+        /// The program's own invisible window takes the keyboard this long after it was told to.
+        var programComesAfter = 0 ... 0
         var covers = Covers.none
         var coversAfter = 8.ms ... 16.ms
     }
@@ -108,9 +101,20 @@ final class FakeMac: @unchecked Sendable {
     /// Front to back, also those that wait in a corner.
     var order: [FakeWindow] = []
     var front: FakeApp?
+    /// The program's own invisible window has the keyboard. Otherwise, with no app in front, it is the Finder.
+    var isProgramInFront = false
+    /// The process that is in front as far as the program has heard. It hears in the order in which things happened.
+    var toldFront = FakeMac.finder
+    var frontToTell = FakeMac.finder
+    var frontToldAt: Micro = 0
+    static let finder: Int32 = 500
     /// Windows in native fullscreen whose Space is in front of the desktop, by display.
     var spaces: [UInt32: FakeWindow] = [:]
     private(set) var isLocked = false
+    /// The left button and the pointer.
+    private(set) var hand = (isDown: false, at: CGPoint.zero)
+    /// Hears of it at once, as anybody who asks for the state of the mouse.
+    var handMoves: ((_ isDown: Bool, _ at: CGPoint) -> Void)?
     weak var program: (any FakeMacProgram)?
     weak var watcher: (any FakeMacWatcher)?
     private var random: BenchRandom
@@ -138,6 +142,11 @@ final class FakeMac: @unchecked Sendable {
         main.post(what) { [weak self] in if let program = self?.program { news(program) } }
     }
 
+    func moveHand(to point: CGPoint? = nil, isDown: Bool) {
+        hand = (isDown, point ?? hand.at)
+        handMoves?(hand.isDown, hand.at)
+    }
+
     /// What macOS, the apps and the person are about to do or say. The Mac isn't at rest before.
     private(set) var underWay = 0
 
@@ -152,22 +161,26 @@ final class FakeMac: @unchecked Sendable {
     // MARK: Time
 
     /// Lets everything happen that is due until then.
-    @MainActor func run(until end: Micro) async {
-        var isOver = false
+    @MainActor func run(until end: Micro) {
+        var isOver = false, jobs = 0, last = clock.now
         clock.at(end) { isOver = true }
         while !isOver {
-            if main.wantsTurn { await main.runNext() } else { clock.fire() }
+            if main.wantsTurn, !isRestless {
+                main.runNext()
+                jobs = clock.now == last ? jobs + 1 : 0
+                last = clock.now
+                // One job asks for the next, for ever
+                if jobs > 20000 { isRestless = true }
+            } else {
+                clock.fire()
+            }
         }
     }
 
-    @MainActor func pass(_ time: Micro) async { await run(until: clock.now + time) }
+    /// The main thread had so much to do that time stood still. Nothing runs there any more.
+    private(set) var isRestless = false
 
-    @MainActor func finish() {
-        program = nil
-        watcher = nil
-        main.forgetAll()
-        for app in apps { app.thread.finish() }
-    }
+    @MainActor func pass(_ time: Micro) { run(until: clock.now + time) }
 
     // MARK: What is where
 
@@ -230,9 +243,17 @@ final class FakeMac: @unchecked Sendable {
         for id in covers.keys where !new.contains(where: { $0.id == id }) { covers[id] = nil }
         watcher?.screenChanged()
         later(pick(habits.tellsDisplaysAfter)) { [self] in
-            toldDisplays = new
-            tell("displays") { $0.displaysChanged() }
+            main.post("displays") { [self] in
+                toldDisplays = displays
+                program?.displaysChanged()
+            }
+            repeats("displays") { $0.displaysChanged() }
         }
+    }
+
+    private func repeats(_ what: String, _ news: @escaping @MainActor (any FakeMacProgram) -> Void) {
+        if habits.repeatsAfter.upperBound == 0 { return }
+        for _ in 0 ..< pick(1 ... 2) { later(pick(habits.repeatsAfter)) { [self] in tell(what, news) } }
     }
 
     // MARK: Lock and sleep
@@ -252,7 +273,10 @@ final class FakeMac: @unchecked Sendable {
             later(pick(0 ... 1500.ms)) { [self] in pullBack(window) }
         }
         watcher?.screenChanged()
-        later(pick(1.ms ... 30.ms)) { [self] in tell("woke") { $0.woke() } }
+        later(pick(1.ms ... 30.ms)) { [self] in
+            tell("woke") { $0.workspace(NSWorkspace.didWakeNotification, nil) }
+            repeats("woke") { $0.workspace(NSWorkspace.screensDidWakeNotification, nil) }
+        }
     }
 
     func pullBack(_ window: FakeWindow) {
