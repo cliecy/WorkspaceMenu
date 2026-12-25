@@ -54,6 +54,8 @@ struct RestartTest {
             for (label, place) in now.places where place == name {
                 frames[label] = now.frames[label]
                 guard let size = now.frames[label]?.size, let parked = before.frames[label]?.size else { continue }
+                // A floating window that is larger than its display gets smaller whenever it comes out, with or without a restart
+                if let display = bench[label].nodeMonitorInfo?.rect.cgRect.size, parked.width > display.width || parked.height > display.height { continue }
                 // Apps round sizes, so less than a point is left alone, also by the engine
                 #expect(abs(size.width - parked.width) < 1 && abs(size.height - parked.height) < 1, "\(label) is resized in view", sourceLocation: sourceLocation)
             }

@@ -1511,8 +1511,7 @@ final class PassBench {
     func changeTitle(of window: BenchWindow) { report(window.benchApp, kAXFocusedWindowChangedNotification) }
 
     /// `quits`: with its last window the app goes too, and macOS brings the next one to the front. `later`: that takes the app
-    /// some time after its window has closed.
-    /// `keeps`: its app only takes it off the screen, and may show it again: `reopen`.
+    /// some time after its window has closed. `keeps`: its app only takes it off the screen, and may show it again: `reopen`.
     func close(_ window: BenchWindow, quits: Bool = false, later: Int = 0, keeps: Bool = false) {
         guard !window.isClosed else { return }
         log.add(.closed(window.label))
