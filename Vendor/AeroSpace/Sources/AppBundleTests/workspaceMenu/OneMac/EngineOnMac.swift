@@ -90,7 +90,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         FocusOwner.shared.withdraw = { [unowned self] in raising = nil }
         FocusOwner.shared.appInFront = { [mac] in mac.toldFront }
         FocusOwner.shared.app = { [unowned self] in apps[$0] }
-        FocusOwner.shared.keys = { (false, .seconds(3600)) } // Not the keyboard of the Mac that runs this
+        FocusOwner.shared.keys = { [mac] in (mac.keyboard.isCommandDown, mac.keyboard.keyAt.map { .microseconds(mac.clock.now - $0) } ?? .seconds(3600)) }
         FocusOwner.shared.windows = { [mac] tell in
             let numbers = mac.isListReadable ? Set(mac.windows.values.filter { $0.place != .closed }.map(\.id)) : nil
             mac.clock.after(mac.main.least == 0 ? 0 : mac.pick(1.ms ... 5.ms)) { mac.main.post("all windows") { tell(numbers) } }
@@ -303,8 +303,12 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         if TrayMenuModel.shared.isEnabled { FocusOwner.shared.clicked(window.flatMap { self.window($0) }) }
     }
 
-    /// `GlobalObserver.initObserver`: flagsChanged
-    func pressedCommandKey() { if TrayMenuModel.shared.isEnabled { FocusOwner.shared.pressed(isCommand: true) } }
+    /// `GlobalObserver.modifiersChanged`
+    func commandChanged(isDown: Bool, at time: Micro) {
+        guard TrayMenuModel.shared.isEnabled else { return }
+        FocusOwner.shared.commandChanged(isDown: isDown, ago: .microseconds(mac.clock.now - time))
+        if isDown { FocusOwner.shared.pressed(isCommand: true) }
+    }
 
     /// `GlobalObserver.initObserver`: leftMouseUp, not on the desktop
     func buttonUp() {
