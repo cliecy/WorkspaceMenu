@@ -82,6 +82,23 @@ struct FocusRequestsTest {
         #expect(follows(requests.reported(.window(Self.target(8, pid: 7), isElsewhere: true, isNew: true), read: requests.nextNumber(), now: at(3050))) == nil)
     }
 
+    /// Judge 11, seed 246: a burst, then Cmd-Tab. An app from the burst comes before the one that was chosen.
+    @Test(arguments: [true, false]) func aLateAppDoesNotUseUpCommandTab(saysItsWindow: Bool) {
+        arrive(one, 0)
+        let three = Self.target(3), four = Self.target(4)
+        _ = go(three, 100)
+        _ = go(one, 101)
+        _ = go(two, 102)
+        requests.pressed(isCommand: true)
+        _ = comes(3, 150)
+        if saysItsWindow { _ = report(three, 151) } // It can be the chosen one. Nobody knows yet
+        _ = comes(4, 200)
+        #expect(follows(report(four, 201)) == 4 && requests.newest?.target == four)
+        // Once
+        _ = comes(2, 250)
+        #expect(follows(report(two, 251)) == nil)
+    }
+
     /// The click brought its app, and not the request from before, which is still on its way.
     @Test func aClickIsNoAnswerToAnEarlierRequest() {
         arrive(one, 0)

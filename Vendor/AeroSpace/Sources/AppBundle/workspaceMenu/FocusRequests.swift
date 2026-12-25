@@ -134,6 +134,8 @@ struct FocusRequests {
     private var blankSince: ContinuousClock.Instant?
     private var isBlank: Bool { blankSince != nil }
     private var choice: Choice?
+    /// Since when an app may still be the one chosen with Command: the app that came first was also on its way by itself.
+    private var commandSince: ContinuousClock.Instant?
     private var end: End?
     private var count = 0
     /// The command or read that made the last decision, and when it did.
@@ -163,6 +165,7 @@ struct FocusRequests {
         decidedBy = command
         decidedAt = nextNumber()
         choice = nil
+        commandSince = nil
         end = nil
         if front?.window == nil { front?.isEcho = true } // It was there before
     }
@@ -222,6 +225,18 @@ struct FocusRequests {
 
     /// A read that a command has overtaken names the window that was in front when its key was pressed.
     func isFromBefore(_ window: Target, read: Int) -> Bool { read < decidedAt && !isOnTheWay(window) }
+
+    /// The user pressed a key that has been overruled since, and only now does the app in front say that this is its window.
+    /// True if the user was in it, and not where the focus was then (`isElsewhere`: it is on another workspace than that).
+    /// `atKey`: the rules when the key was pressed. If they take the answer for an echo, the window was there only because a
+    /// request hadn't been carried out yet.
+    func wasInFront(_ window: Target, isElsewhere: Bool, read: Int, _ atKey: FocusRequests, at time: ContinuousClock.Instant) -> Bool {
+        guard isNews(window) else { return false }
+        if let front, front.pid == window.pid, front.window == nil, front.number > read { return false } // It came after the key
+        if let newest, newest.number > read, newest.target == window || newest.app == window.pid { return false }
+        var rules = atKey
+        return rules.reported(.window(window, isElsewhere: isElsewhere), read: rules.nextNumber(), now: time).contains(.follow(window.window))
+    }
 
     /// The window isn't known to be in front yet.
     func isNews(_ window: Target) -> Bool {
@@ -449,7 +464,8 @@ struct FocusRequests {
         }
         // A read says which window it is. Only then is it no longer on the way
         let isDebt = isRecent(now) && onTheWay.contains { $0.pid == pid }
-        if isChosen(.anyWindow(ofApp: pid), isDebt: isDebt) {
+        if isChosen(.anyWindow(ofApp: pid), isDebt: isDebt) || !isDebt && commandSince.map({ now < $0 + Self.lateness }) == true {
+            if case .key(isCommand: true) = choice, isDebt { commandSince = now } else { commandSince = nil }
             decidedBy = nextNumber()
             decidedAt = decidedBy
             choice = .app(pid)
@@ -575,6 +591,7 @@ struct FocusRequests {
     mutating func clicked(_ window: Target?, now: ContinuousClock.Instant) -> [Action] {
         end = nil
         unexplained = nil
+        commandSince = nil
         guard let window else { choice = .any; return [] }
         choice = .app(window.pid)
         decidedBy = nextNumber() // Also over a command that still waits, if the window has the focus already
@@ -595,6 +612,7 @@ struct FocusRequests {
 
     /// Command, Control or Option went down.
     mutating func pressed(isCommand: Bool) {
+        commandSince = nil
         if isCommand { end = nil }
         switch choice {
             case .app, nil, .key: choice = .key(isCommand: isCommand)
