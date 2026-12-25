@@ -299,7 +299,7 @@ final class FakeMac: @unchecked Sendable {
     /// The display that has most of it, or is next to it.
     func display(of window: FakeWindow) -> UInt32 { display(with: window.own) }
 
-    private func display(with frame: CGRect) -> UInt32 {
+    func display(with frame: CGRect) -> UInt32 {
         let center = CGPoint(x: frame.midX, y: frame.midY)
         func distance(_ display: Display) -> CGFloat {
             let part = display.frame.intersection(frame)

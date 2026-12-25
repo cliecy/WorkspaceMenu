@@ -276,7 +276,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
               let workspace = Workspace.all.first(where: { $0.name == current }) else { return }
         let window: UInt32? = if case .window(let id) = keys { id } else { nil }
         let isKnown = index == 0 && !acts[0].isBlind && (window != nil || keys == .desktop) && !isRearranged && !isJustResumed && !isAnyonesGuess
-            && !mac.apps.contains { $0.isHidden && !$0.isKnownToBeHidden }
+            && !mac.apps.contains { $0.isHidden && !$0.isKnownToBeHidden } && mac.clock.now - lastLoss > 1000.ms
             && window.map { mac.windows[$0].map { $0.isOnScreen && $0.place == .desktop } ?? false } ?? true
         acts[index].look = directions.looks(raw, window, on: workspace, display, isKnown: isKnown)
     }
@@ -635,8 +635,12 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         }
     }
 
+    /// When windows last went out of sight without a command. It takes a moment until the program knows.
+    private var lastLoss: Micro = -1_000_000
+
     private func hides(_ windows: [UInt32]) {
         begins(isPlain: false)
+        lastLoss = mac.clock.now
         // They had just gone to it, and nobody has seen its workspace yet
         if let picked, windows.contains(picked), !isPickInView { (isAnyonesGuess, isOtherDisplayOpen, previous) = (true, true, nil) }
         for window in windows { leavesHole(window) }
@@ -944,7 +948,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         screen = Self.look(at: mac)
         judgeHidden()
         judgeColumns()
-        fingers.looks(need)
+        fingers.looks(need, isAway: isAway)
     }
 
     // MARK: - Fingers on a row
@@ -954,16 +958,25 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     /// Seen on another display since then.
     private var besides: [UInt32: (since: Micro, display: UInt32, frame: CGRect)] = [:]
 
+    /// Those that were in sight on another display when they got this one, and have not come to it yet.
+    private var travellers: Set<UInt32> = []
+
     @MainActor private func learnColumns() {
+        let old = columns
         columns = FramePlan.make([:], held: nil, paused: false).displays.reduce(into: [:]) { columns, display in
             for window in (display.strip ?? [:]).keys { columns[window] = display.id }
+        }
+        travellers = travellers.filter { columns[$0] == old[$0] }
+        for (window, own) in columns where old[window] != own {
+            if let fake = mac.windows[window], fake.isOnScreen, !isAway(fake), mac.display(with: fake.shown) != own { travellers.insert(window) }
         }
     }
 
     /// At any moment. Nobody has put them there, unlike a free window.
     private func judgeColumns() {
         for (window, own) in columns {
-            guard let fake = mac.windows[window], fake.isOnScreen, fake.place == .desktop, !isRearranged, !isPaused, held?.window != window, piece?.moved.contains(window) != true,
+            if travellers.contains(window), let fake = mac.windows[window], !fake.isOnScreen || isAway(fake) || mac.display(with: fake.shown) == own { travellers.remove(window) }
+            guard let fake = mac.windows[window], fake.isOnScreen, fake.place == .desktop, !travellers.contains(window), !isRearranged, !isPaused, longest == nil, held?.window != window, piece?.moved.contains(window) != true,
                   let other = mac.displays(showing: fake.shown).first(where: { $0.id != own && min($0.area.intersection(fake.shown).width, $0.area.intersection(fake.shown).height) > 10 }),
                   !(screen.displays[other.id]?.isCovered ?? false)
             else { finds(beside: window); continue }
@@ -982,17 +995,22 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     /// Three fingers begin to go sideways, with the pointer on this display.
     @MainActor func touches(_ display: UInt32?) {
         fingers.isOver()
+        pans.append(mac.clock.now)
         touched = display
         mustTake = isAtRest && !isPaused && display.map { mac.covers[$0] == nil && mac.spaces[$0] == nil && PanJudge.strip(on: $0) != nil } ?? false
         begins(isPlain: false, isHeard: false)
     }
 
     private var touched: UInt32?
+    private var pans: [Micro] = []
 
     @MainActor func hears(_ touch: FingersOnMac.Touch, isOnRow: Bool) {
         switch touch {
             case .began:
-                if isOnRow, let touched { fingers.begins(on: touched, keys: mac.keyWindow?.id) } else if mustTake { find(.fingers, "the row on display \(touched ?? 0) doesn't take the fingers") }
+                if isOnRow, let touched {
+                    fingers.begins(on: touched, keys: mac.keyWindow?.id)
+                    if !acts.isEmpty { fingers.isMixed() } // A command from before is still to come
+                } else if mustTake { find(.fingers, "the row on display \(touched ?? 0) doesn't take the fingers") }
             case .moved, .lifted:
                 guard !isOnRow, let row = fingers.row, !row.isLost else { break }
                 if !row.isMixed { find(.fingers, "the row on display \(row.display) is taken out of their hand") }
@@ -1003,7 +1021,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
 
     func fingersMove(to x: CGFloat) {
         fingers.moves(to: x)
-        fingers.looks(need)
+        fingers.looks(need, isAway: isAway)
     }
 
     /// The row gets the focus, also on another display, unless hardly anything has happened.
@@ -1038,14 +1056,16 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         let edges = frames.values.flatMap { [abs($0.minX - row.area.minX), abs($0.maxX - row.area.maxX)] }
         if abs(gone) > 2, (edges.min() ?? 0) > 2 { find(.fingers, at: end.at, "the row stops between two places, \(Int(edges.min()!)) points beside the nearest one", isExcused: isExcused) }
         // It goes on a little as if thrown, and then to the nearest place: never farther from there than the width of a column
-        let thrown = row.shift(end.x + end.speed * 0.15), widest = frames.values.map(\.width).max() ?? 0
-        if abs(thrown - gone) > widest + 2 { find(.fingers, at: end.at, "the row stops \(Int(abs(thrown - gone))) points away from where they have thrown it", isExcused: isExcused) }
+        let thrown = row.shift(end.x + end.speed * 0.15), widest = frames.values.map(\.width).max() ?? 0, away = max(thrown.lowerBound - gone, gone - thrown.upperBound)
+        if away > widest + 2 { find(.fingers, at: end.at, "the row stops \(Int(away)) points away from where they have thrown it", isExcused: isExcused) }
         // A quick swipe goes on by one at least: the row does, or the focus in it
         guard abs(end.speed) >= 250, end.x * end.speed > 0, let before = row.focus.flatMap(row.columns.firstIndex), let now = workspace.rootTilingContainer.mostRecentWindowRecursive.flatMap({ row.columns.firstIndex(of: $0.number) }) else { return }
         let side: CGFloat = end.x < 0 ? -1 : 1, isLast = side < 0 ? row.frames[row.columns[before]]!.maxX >= row.frames.values.map(\.maxX).max()! - 2 : row.frames[row.columns[before]]!.minX <= row.frames.values.map(\.minX).min()! + 2
         let hasGone = gone * side > 2, hasFocusGone = CGFloat(before - now) * side > 0
         if !hasGone, !hasFocusGone, !isLast { find(.fingers, at: end.at, "a swipe with \(Int(end.speed)) points a second, and the row and its focus stay where they were", isExcused: isExcused) }
-        if gone * side < -2 { find(.fingers, at: end.at, "a swipe with \(Int(end.speed)) points a second, and the row goes \(Int(abs(gone))) points the other way", isExcused: isExcused) }
+        // From beyond its end it comes back in any case
+        let (least, most) = row.ends, back = least > most ? gone : min(max(0, least), most)
+        if (gone - back) * side < -2 { find(.fingers, at: end.at, "a swipe with \(Int(end.speed)) points a second, and the row goes \(Int(abs(gone))) points the other way", isExcused: isExcused) }
     }
 
     /// When the covers began that have been found already.
@@ -1464,7 +1484,8 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
                 if part.isNull || part.width < min(40, tile.shown.width) - 1 { find(.strip, window: tile.id, " shows \(part.isNull ? 0 : Int(part.width)) points at \(Self.text(tile.shown))") }
                 // macOS cuts it off at the edge as long as clearly more than half of it is here
                 let isOurs = mac.habits.hasSeparateSpaces != false && part.width >= tile.shown.width * 0.55 - 1
-                if !isOurs, let other = mac.displays.first(where: { $0.id != display.id && $0.frame.insetBy(dx: 2, dy: 2).intersects(tile.shown) }) { find(.strip, window: tile.id, " stands on display \(other.id) too") }
+                let shift = tile.app.traits.shift // It always stands so far from where it was asked to go
+                if !isOurs, let other = mac.displays.first(where: { $0.id != display.id && $0.frame.insetBy(dx: 2 + abs(shift.x), dy: 2 + abs(shift.y)).intersects(tile.shown) }) { find(.strip, window: tile.id, " stands on display \(other.id) too") }
                 // One that refuses a size can't be helped
                 for next in tiles[(index + 1)...] where tile.shown.insetBy(dx: 9, dy: 18).intersects(next.shown.insetBy(dx: 9, dy: 18)) && !tile.app.traits.refusesSizes && !next.app.traits.refusesSizes {
                     find(.strip, "windows \(tile.id) and \(next.id) overlap: \(Self.text(tile.shown)) and \(Self.text(next.shown))")
@@ -1473,6 +1494,8 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
             guard let focused = workspace.rootTilingContainer.mostRecentWindowRecursive.flatMap({ mac.windows[$0.number] }), focused.isOnScreen, focused.place == .desktop else { continue }
             if globalFocus.windowOrNil?.number == focused.id { lastColumn[workspace.name] = focused.id }
             if lastColumn[workspace.name] != focused.id { continue }
+            // As long as the fingers have the row it is where they want it
+            if let row = fingers.row, row.workspace == workspace.name, row.end == nil, !row.isLost, mac.clock.now - (row.way.last?.at ?? row.since) < 11_000.ms { continue }
             let isInView = !isAway(focused) && (focused.shown.width > area.width || focused.shown.minX >= area.minX - 8 && focused.shown.maxX <= area.maxX + 8)
             if !isInView { find(.strip, window: focused.id, " has the focus on \(workspace.name) and is at \(Self.text(focused.shown)), not all in view") }
         }
@@ -1511,7 +1534,8 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     }
 
     /// So many jobs ran on the main thread in ten seconds, long after everything had come to rest.
-    func wasQuiet(_ jobs: Int) { if jobs > 2 { find(.busy, "\(jobs) jobs in ten seconds") } }
+    /// Each pan looks once more after ten seconds whether its end got lost.
+    func wasQuiet(_ jobs: Int) { if jobs > 2 + pans.filter({ mac.clock.now - $0 < 25_000.ms }).count { find(.busy, "\(jobs) jobs in ten seconds") } }
 
     /// At the end of a run, long after the last step.
     @MainActor func ends() {

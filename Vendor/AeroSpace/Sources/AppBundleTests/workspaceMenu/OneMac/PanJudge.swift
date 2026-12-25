@@ -29,11 +29,21 @@ final class PanJudge: @unchecked Sendable {
         /// The farthest that a window was from where the fingers had it.
         var worst: (by: CGFloat, window: UInt32, at: Micro)?
 
-        /// The row follows as far as it has something to show, and beyond that at a third.
-        func shift(_ x: CGFloat) -> CGFloat {
-            guard let left = frames.values.map(\.minX).min(), let right = frames.values.map(\.maxX).max() else { return 0 }
-            let room = x > 0 ? max(0, area.minX - left) : max(0, right - area.maxX), wanted = abs(x)
-            return (wanted <= room ? wanted : room + (wanted - room) / 3) * (x < 0 ? -1 : 1)
+        /// How far it can go to the left (below zero) and to the right until its last or first column is in line with the side of the display.
+        /// Turned round if all of it is in view. Without zero in it, the fingers have caught the row on its way back from beyond its end.
+        var ends: (CGFloat, CGFloat) {
+            guard let left = frames.values.map(\.minX).min(), let right = frames.values.map(\.maxX).max() else { return (0, 0) }
+            return (area.maxX - right, area.minX - left)
+        }
+
+        /// The row follows as far as it has something to show, and beyond that at a third. If the fingers have caught it beyond its end, the way
+        /// that it was pulled before can count or not.
+        func shift(_ x: CGFloat) -> ClosedRange<CGFloat> {
+            let (least, most) = ends, room = max(0, x > 0 ? most : -least), wanted = abs(x)
+            let plain = (wanted <= room ? wanted : room + (wanted - room) / 3) * (x < 0 ? -1 : 1)
+            guard least <= most, least > 0 || most < 0 else { return plain ... plain }
+            let pulled = x - 2 * (least > 0 ? least : most), other = pulled > most ? most + (pulled - most) / 3 : pulled < least ? least + (pulled - least) / 3 : pulled
+            return min(plain, other) ... max(plain, other)
         }
     }
 
@@ -65,17 +75,25 @@ final class PanJudge: @unchecked Sendable {
 
     func isOver() { row = nil }
 
-    /// The screen has changed, or the fingers have.
-    func looks(_ need: (UInt32) -> Micro) {
+    /// The screen has changed, or the fingers have. `isAway`: it is in its corner.
+    func looks(_ need: (UInt32) -> Micro, isAway: (FakeWindow) -> Bool) {
         guard let row, row.end == nil, !row.isLost, !row.isMixed else { return }
         let now = mac.clock.now
         for window in mac.order where window.isOnScreen && window.place == .desktop {
-            guard let start = row.frames[window.id], !mac.isOutOfSight(window.shown) else { continue }
-            let from = now - Self.lag - need(window.id)
+            guard let start = row.frames[window.id] else { continue }
+            let isAway = isAway(window), from = now - Self.lag - need(window.id) - (isAway ? 100.ms : 0)
             // Where the fingers were in that time, and just before it
             let before = row.way.last { $0.at <= from }?.x ?? 0, places = ([before] + row.way.filter { $0.at > from }.map(\.x)).map(row.shift)
-            let shift = window.shown.minX - start.minX, by = max(places.min()! - shift, shift - places.max()!, 0)
+            if isAway, !places.allSatisfy({ mustShow(start.offsetBy(dx: $0.lowerBound, dy: 0), row) && mustShow(start.offsetBy(dx: $0.upperBound, dy: 0), row) }) { continue }
+            let shift = window.shown.minX - start.minX, by = max(places.map(\.lowerBound).min()! - shift, shift - places.map(\.upperBound).max()!, 0)
             if by > self.row!.worst?.by ?? 3 { self.row!.worst = (by, window.id, now) }
         }
+    }
+
+    /// A column that reaches onto another display may be left out, because macOS would show a part of it there.
+    private func mustShow(_ frame: CGRect, _ row: Row) -> Bool {
+        let part = row.area.intersection(frame)
+        if part.isNull || part.width < 60 { return false }
+        return !mac.displays.contains { $0.id != row.display && $0.frame.intersects(frame) }
     }
 }

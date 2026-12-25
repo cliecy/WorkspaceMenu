@@ -99,7 +99,22 @@ extension MacSequence {
     /// The seeds above this have a desk.
     static let desks: UInt64 = 30_000
 
+    /// The seeds above this have the same desks, only that everything there happens at once, and nothing but direction keys.
+    static let quietDesks: UInt64 = 40_000
+
+    private static func quietDesk(_ number: UInt64) -> MacSequence {
+        var world = MacWorld.desk(desks + number), random = BenchRandom(seed: number), steps: [MacStep] = []
+        world.makePerfect()
+        for _ in 0 ..< 60 {
+            let command = random.pick(["focus --boundaries all-monitors-outer-frame", "focus --boundaries all-monitors-outer-frame", "focus --boundaries all-monitors-outer-frame",
+                                       "move --boundaries all-monitors-outer-frame", "swap", "focus-monitor", "move-node-to-monitor --focus-follows-window"])
+            steps += [.key("\(command) \(random.pick(["left", "down", "up", "right"]))"), .wait(random.pick([100, 400, 400, 400, 11_000]))]
+        }
+        return MacSequence(world: world, steps: steps)
+    }
+
     static func desk(_ seed: UInt64) -> MacSequence {
+        if seed > quietDesks { return quietDesk(seed - quietDesks) }
         let world = MacWorld.desk(seed)
         var random = BenchRandom(seed: ~(seed &* 141_650_939)), steps: [MacStep] = []
         while steps.count < 26 {
@@ -183,5 +198,17 @@ extension MacSequence {
                 return .key(words.joined(separator: " "))
             default: return step
         }
+    }
+}
+
+extension MacWorld {
+    /// The desk stays, and nothing takes any time.
+    fileprivate mutating func makePerfect() {
+        let hasSeparateSpaces = habits.hasSeparateSpaces
+        habits = FakeMac.Habits()
+        habits.hasSeparateSpaces = hasSeparateSpaces
+        apps = apps.map { _ in App() }
+        for index in windows.indices { windows[index].tabs = 1 }
+        least = 0
     }
 }

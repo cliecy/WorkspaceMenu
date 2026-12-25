@@ -430,8 +430,9 @@ extension FakeApp: WriterApp {
             window.claims = nil
             if let left = window.left, mac.clock.now < left.until {
                 let whole = new
-                if window.own.minX < left.display.maxX { new.width = min(new.width, left.display.maxX - window.own.minX) }
-                if window.own.minY < left.display.maxY { new.height = min(new.height, left.display.maxY - window.own.minY) }
+                // As seen on a real one it takes away a part, not the whole window
+                if window.own.minX < left.display.maxX { new.width = min(new.width, max(left.display.maxX - window.own.minX, whole.width / 2)) }
+                if window.own.minY < left.display.maxY { new.height = min(new.height, max(left.display.maxY - window.own.minY, whole.height / 2)) }
                 if new != whole { window.claims = whole }
             }
             window.sizes += 1
