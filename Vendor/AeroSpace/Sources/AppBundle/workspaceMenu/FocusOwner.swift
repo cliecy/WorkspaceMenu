@@ -252,7 +252,7 @@ final class FocusOwner {
     /// The window counts as closed already, but its app is still at it. The model has gone on. macOS is asked only when the
     /// window has left the screen, unless something else decides before that.
     private func waitsForClose(_ window: Window, on workspace: Workspace) {
-        requests.leaveToMacOS()
+        requests.leaveToMacOS(isClosing: true)
         waiting = requests.newest?.number
         let number = waiting, end = now + Self.closeLimit
         Task.startUnstructured { @MainActor in
@@ -261,7 +261,12 @@ final class FocusOwner {
                 if self.requests.newest?.number != number || self.requests.isUnasked { return }
             }
             self.waiting = nil
-            if window.lifeStatus == .dead { return self.closed(window, on: workspace) }
+            if window.lifeStatus == .dead {
+                self.closed(window, on: workspace)
+                // Its app has handed over to another one meanwhile
+                if self.requests.newest?.number == number { self.ask(currentFocus.live.windowOrNil) }
+                return self.sendNow() // Perhaps no layout pass follows
+            }
             // It asks, and is back in its place
             if currentFocus.live.workspace == window.nodeWorkspace, window.focusWindow() { self.ask(window) }
         }

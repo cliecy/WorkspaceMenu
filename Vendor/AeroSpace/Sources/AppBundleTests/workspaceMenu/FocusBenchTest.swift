@@ -456,7 +456,7 @@ struct FocusBenchTest {
         try await bench.settle()
         #expect(bench.windows.map(\.frame.cgRect) == places, "\(bench.log.text)")
         #expect(bench.mac.front === hidden && globalFocus.windowOrNil === hidden, "\(bench.log.text)")
-        #expect(bench.windows.allSatisfy { !bench.log.has(.moved($0.label)) }, "\(bench.log.text)")
+        #expect(bench.windows.allSatisfy { $0 === hidden || !bench.log.has(.moved($0.label)) }, "\(bench.log.text)")
         try await bench.finish()
     }
 
@@ -491,7 +491,7 @@ struct FocusBenchTest {
 
     /// keys-4
     @Test func cmdWThenTabIsFollowed() async throws {
-        for (gap, isAlone) in [(10, true), (200, true), (10, false), (200, false), (700, false)] {
+        for (gap, isAlone) in [(120, true), (200, true), (120, false), (200, false), (700, false)] {
             let bench = try await bench(["7", "1"])
             if !isAlone { bench.window("beside", on: "1") }
             FocusOwner.shared.pressed(isCommand: true)
@@ -949,6 +949,19 @@ struct FocusBenchTest {
         }
         try await bench.settle()
         #expect(globalFocus.workspace.name == "1" && globalFocus.windowOrNil == nil && bench.mac.isDesktop, "\(bench.log.text)")
+        try await bench.finish()
+    }
+
+    /// Some apps hand over to the next one with their last window, and don't quit. Its window is on another workspace.
+    @Test(arguments: [5, 80]) func anAppThatHandsOverWithItsLastWindowChangesNoWorkspace(_ gap: Int) async throws {
+        let bench = try await bench(["2", "1"])
+        FocusOwner.shared.pressed(isCommand: true)
+        FocusOwner.shared.typedWithCommand()
+        bench.close(bench.windows[1])
+        await bench.pass(gap)
+        bench.mac.bringToFrontForTests(bench.windows[0])
+        try await bench.settle()
+        #expect(globalFocus.workspace.name == "1" && bench.mac.isDesktop, "\(bench.log.text)")
         try await bench.finish()
     }
 

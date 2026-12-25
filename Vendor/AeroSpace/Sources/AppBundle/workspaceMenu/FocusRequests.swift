@@ -59,6 +59,8 @@ struct FocusRequests {
         fileprivate(set) var echoes = 0
         /// macOS picks the window. See `leaveToMacOS`.
         fileprivate(set) var isLeft = false
+        /// A command has closed the window with the keyboard, and it is still on the screen.
+        fileprivate(set) var isClosing = false
         /// Its time is up. The next report settles it.
         fileprivate(set) var isDue = false
     }
@@ -357,7 +359,7 @@ struct FocusRequests {
             return missed(now)
         }
         put(window, read, now)
-        if isPickedByMacOS(window, now) || isAfterPopup && !isChosen(window, isDebt: true) {
+        if isPickedByMacOS(window, time) || isAfterPopup && !isChosen(window, isDebt: true) {
             if !isElsewhere {
                 // The model has gone on to a window of another app, and that was asked for. What the app of the closed one shows
                 // meanwhile is no news
@@ -371,6 +373,7 @@ struct FocusRequests {
             decidedAt = nextNumber() // What is left on the workspace has to be asked for
             return []
         }
+        if newest?.isClosing == true, !isChosen(window, isDebt: true) { return [] } // The model has gone on, and is asked for when it has closed
         let isDebt = isOnTheWay(window) && isRecent(time)
         if newest?.app == window.pid || isChosen(window, isDebt: isDebt) { return follow(window, read) }
         hasCome(window)
@@ -386,8 +389,12 @@ struct FocusRequests {
         return actions
     }
 
-    private func isPickedByMacOS(_ window: Target, _ now: ContinuousClock.Instant) -> Bool {
-        recentEnd(now).map { $0.isAppGone || $0.pid == window.pid } ?? false
+    /// Some apps hand over to the next one when their last window has closed, and stay. Nobody presses Tab as soon as that.
+    private static let handOver: Duration = .milliseconds(100)
+
+    /// `time`: when its app came.
+    private func isPickedByMacOS(_ window: Target, _ time: ContinuousClock.Instant) -> Bool {
+        recentEnd(time).map { $0.isAppGone || $0.pid == window.pid || !isClickOpen && time <= $0.time + Self.handOver } ?? false
     }
 
     private func recentEnd(_ now: ContinuousClock.Instant) -> End? { end.flatMap { now < $0.time + Self.lateness ? $0 : nil } }
@@ -657,9 +664,9 @@ struct FocusRequests {
     }
 
     /// The window with the keyboard closed, and its app picks the next one by itself.
-    mutating func leaveToMacOS() {
+    mutating func leaveToMacOS(isClosing: Bool = false) {
         askedAt = nil
-        newest = Request(target: nil, number: nextNumber(), state: .confirmed, isLeft: true)
+        newest = Request(target: nil, number: nextNumber(), state: .confirmed, isLeft: true, isClosing: isClosing)
     }
 
     /// macOS has it too. A new tab that landed on an empty workspace is in focus there only for want of another window.
