@@ -102,7 +102,7 @@ struct StripLimits: Equatable, Sendable {
     func isParked(minX: Double, maxX: Double) -> Bool {
         let tolerance = 0.01
         if min(maxX, visible.upperBound) - max(minX, visible.lowerBound) < ColumnStrip.leastShown { return true }
-        guard sharesLeft && minX < visible.lowerBound - tolerance || sharesRight && maxX > visible.upperBound + tolerance else { return false }
+        guard sharesLeft && minX < display.lowerBound - tolerance || sharesRight && maxX > display.upperBound + tolerance else { return false }
         let isHere = min(maxX, display.upperBound) - max(minX, display.lowerBound)
         return !clips || isHere < (maxX - minX) * ColumnStrip.leastShareHere
     }
@@ -124,7 +124,7 @@ struct StripLimits: Equatable, Sendable {
     /// The offsets with which only just enough of a column is in view, at the right and at the left.
     func lastOffsets(from left: Double, to right: Double) -> [Double] {
         let unit = area.width + columnGap, width = (right - left) * unit - columnGap
-        let spare = 0.1, seen = ColumnStrip.leastShown + spare, here = width * ColumnStrip.leastShareHere + spare
+        let spare = 0.1, seen = ColumnStrip.leastShown + spare, here = clips ? width * ColumnStrip.leastShareHere + spare : width
         let minX = min(visible.upperBound - seen, sharesRight ? display.upperBound - here : .infinity)
         let maxX = max(visible.lowerBound + seen, sharesLeft ? display.lowerBound + here : -.infinity)
         return [left - minX / unit, left + (width - maxX) / unit]

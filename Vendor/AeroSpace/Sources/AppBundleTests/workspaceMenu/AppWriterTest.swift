@@ -87,6 +87,72 @@ struct AppWriterTest {
         }
     }
 
+    /// J's keysLate-30403: an app of 100 ms, two hidden windows that get another size, and then a window that somebody waits for.
+    /// Whenever it comes, at most what the app is at work on goes before it, and what each write asks right before its position.
+    @Test(arguments: [AppWriter.Waiting.size, .all]) func whatNobodySeesGivesWay(_ waiting: AppWriter.Waiting) {
+        for index in 0 ... 14 {
+            let world = World(flag: true, takes: .milliseconds(100))
+            var hasMoved = false
+            world.app.onRequest = { [app = world.app, writer = world.writer] name in
+                if name == "frame1?", !hasMoved { // It has moved with its new size, as many do in the corner
+                    hasMoved = true
+                    app.move(1, to: app.frames[1]!.offsetBy(dx: 40, dy: 0))
+                }
+                if app.requests.count == index { writer.ask(3, home, isFocused: true) }
+            }
+            world.writer.ask(1, WantedFrame(topLeft: corner.topLeft, size: half.size), canWait: waiting)
+            world.writer.ask(2, WantedFrame(topLeft: corner.topLeft, size: half.size), canWait: waiting)
+            world.clock.pass(.seconds(10))
+            let before = index
+            guard world.app.frames[3]?.origin != parked.origin else { continue } // It was done before
+            let after = world.app.requests.map(\.name).dropFirst(before)
+            #expect(after.prefix { $0 != "position3" }.count <= 3, "\(index): \(world.app.requests.map(\.name))")
+            #expect(world.app.frames[1]?.size == half.size && world.app.frames[2]?.size == half.size && world.app.frames[3]?.origin == rect(home).origin)
+            #expect(Set(world.news.all.map(\.number)).allSatisfy { world.news.ends($0).count == 1 })
+        }
+    }
+
+    /// Waiting sizes come in the end, each window whole before the next, and they hold no other job up.
+    @Test func whatNobodySeesComesLast() {
+        let world = World(flag: false)
+        let sent = world.changes {
+            world.writer.ask(1, WantedFrame(topLeft: corner.topLeft, size: half.size), canWait: .all)
+            world.writer.ask(2, half)
+            world.writer.raise(2)
+        }
+        #expect(sent == ["position2", "raise2", "size2", "position1", "size1"])
+    }
+
+    /// J's oldOverNew-60402: a refresh has begun with its questions.
+    @Test func aMoveGoesBetweenTwoQuestions() {
+        let world = World(flag: false, takes: .milliseconds(70))
+        world.clock.run { [writer = world.writer, app = world.app] in
+            for id in 1 ... 3 as ClosedRange<UInt32> {
+                writer.letPass()
+                _ = app.readFrame(id, limit: .seconds(1))
+                if id == 1 { writer.ask(2, home); writer.ask(3, half, canWait: .all) }
+            }
+        }
+        world.clock.pass(.seconds(3))
+        let names = world.app.requests.map(\.name).filter { $0 != "on?" }
+        #expect(names.prefix(4) == ["frame1?", "position2", "frame2?", "frame3?"], "\(names)")
+        #expect(world.app.frames[3] == rect(half) && world.news.all.count { if case .ended = $0.what { true } else { false } } == 2)
+    }
+
+    /// J's writes-60415: an app that stands 30 points lower than asked and refuses its size says so once, and that is what counts.
+    @Test func anAppWithAPlaceAndASizeOfItsOwnIsAskedTwice() {
+        let world = World(flag: false)
+        world.app.fault = { $0 == "size1" ? .refused : nil }
+        world.app.move(1, to: CGRect(x: 100, y: 100, width: 300, height: 300))
+        world.app.onRequest = { [app = world.app] in
+            if $0 == "frame1?" { app.move(1, to: CGRect(origin: rect(half).offsetBy(dx: 0, dy: 30).origin, size: CGSize(width: 300, height: 300))) }
+        }
+        var number = 0
+        let sent = world.changes { number = world.writer.ask(1, half) }
+        #expect(sent == ["position1", "size1", "position1", "size1"], "\(sent)")
+        #expect(world.news.ends(number) == [.taken(frame: CGRect(x: 3, y: 66, width: 300, height: 300))])
+    }
+
     @Test func aNewerFrameTakesTheOldPlaceInTheQueue() {
         let world = World(flag: false)
         let sent = world.changes {

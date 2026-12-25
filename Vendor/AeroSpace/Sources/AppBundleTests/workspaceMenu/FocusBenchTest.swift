@@ -638,13 +638,13 @@ struct FocusBenchTest {
         #expect(beside.isInCorner)
         unsafe mouseForTests = (false, pointer)
         defer { unsafe mouseForTests = mouseAtRest }
-        mouseMoved(to: pointer) { _ in true } // Over the window that is there now
+        mouseMoved(to: pointer) { _ in .unknown } // Over the window that is there now
         try await bench.settle()
         #expect(globalFocus.workspace.name == "1")
         bench.chooseApp(of: two)
         try await bench.settle()
         #expect(globalFocus.windowOrNil === two)
-        mouseMoved(to: Point(x: pointer.x + 1, y: pointer.y)) { _ in true }
+        mouseMoved(to: Point(x: pointer.x + 1, y: pointer.y)) { _ in .unknown }
         try await bench.settle()
         #expect(globalFocus.windowOrNil === two && bench.mac.front === two, "\(bench.log.text)")
         try await bench.finish()
@@ -658,7 +658,7 @@ struct FocusBenchTest {
         config.focusFollowsMouse = FocusFollowsMouse(enabled: true)
         try await bench.show("1")
         bench.refreshesFollow = true
-        PointerLookup.shared.look = { _, tell in tell(true) }
+        PointerLookup.shared.look = { _, tell in tell(.unknown) }
         let start = Point(x: 100, y: 300), end = there.frame.center
         unsafe mouseForTests = (false, start)
         defer { unsafe mouseForTests = mouseAtRest }
@@ -668,7 +668,7 @@ struct FocusBenchTest {
         #expect(globalFocus.workspace.name == "5" && bench.mac.isDesktop, "\(bench.log.text)")
         if isInSettings { bench.mac.openSettings() }
         // The answer takes real time, as on a busy Mac, and none of the bench's
-        PointerLookup.shared.look = { _, tell in DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(30)) { tell(true) } }
+        PointerLookup.shared.look = { _, tell in DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(30)) { tell(.unknown) } }
         unsafe mouseForTests = (false, end)
         if !isInSettings { try await bench.until("the window has the keyboard") { bench.mac.front === there } }
         await bench.pass(200)
@@ -681,10 +681,10 @@ struct FocusBenchTest {
     /// The question what is under the pointer blocks its thread while the app there hangs (focus-6, threads-4).
     @Test func theQuestionsAboutThePointerDoNotPileUp() async {
         let lookup = PointerLookup()
-        var asked: [(place: Point, tell: @Sendable (Bool?) -> Void)] = [], answers: [Int: Bool?] = [:]
+        var asked: [(place: Point, tell: @Sendable (PointerSight) -> Void)] = [], answers: [Int: PointerSight] = [:]
         lookup.look = { place, tell in MainActor.assumeIsolated { asked.append((place, tell)) } }
         for step in 0 ..< 50 {
-            Task { answers[step] = await lookup.isOverWindow(Point(x: CGFloat(step), y: 0)) }
+            Task { answers[step] = await lookup.whatIsAt(Point(x: CGFloat(step), y: 0)) }
             await Task.yield()
         }
         // Every wait has an end, so that a fault makes this fail and not hang
@@ -693,10 +693,10 @@ struct FocusBenchTest {
         for places in [[0], [0, 49]] as [[CGFloat]] {
             await wait { asked.count >= places.count && answers.count >= 47 + places.count }
             #expect(asked.map(\.place.x) == places)
-            while told < asked.count { asked[told].tell(true); told += 1 }
+            while told < asked.count { asked[told].tell(.unknown); told += 1 }
         }
         await wait { answers.count == 50 }
-        #expect(answers.filter { $0.value == true }.keys.sorted() == [0, 49])
+        #expect(answers.filter { $0.value == .unknown }.keys.sorted() == [0, 49])
     }
 
     // MARK: - Slow and doubtful apps
@@ -1334,11 +1334,11 @@ struct FocusBenchTest {
         let one = bench.windows[0], beside = bench.window("beside", on: "1")
         #expect(one.focusWindow())
         try await bench.show("1")
-        mouseMoved(to: middle(one)) { _ in true }
+        mouseMoved(to: middle(one)) { _ in .unknown }
         try await bench.settle()
         one.benchApp.answers = .after(50)
         for step in 0 ..< 5 {
-            mouseMoved(to: Point(x: middle(beside).x + CGFloat(step), y: middle(beside).y)) { _ in true }
+            mouseMoved(to: Point(x: middle(beside).x + CGFloat(step), y: middle(beside).y)) { _ in .unknown }
             await bench.pass(10)
         }
         try await bench.settle()
@@ -1354,12 +1354,12 @@ struct FocusBenchTest {
         try await bench.show("2")
         let start = isOverGap ? Point(x: -50, y: -50) : middle(beside)
         cancelFocusFollowsMouse(.hotkeyBinding, pointer: start)
-        mouseMoved(to: Point(x: middle(beside).x + 1, y: middle(beside).y)) { _ in true }
+        mouseMoved(to: Point(x: middle(beside).x + 1, y: middle(beside).y)) { _ in .unknown }
         try await bench.settle()
         #expect(globalFocus.windowOrNil === (isOverGap ? beside : two), "\(bench.log.text)")
-        mouseMoved(to: middle(two)) { _ in true }
+        mouseMoved(to: middle(two)) { _ in .unknown }
         try await bench.settle()
-        mouseMoved(to: middle(beside)) { _ in true }
+        mouseMoved(to: middle(beside)) { _ in .unknown }
         try await bench.settle()
         #expect(globalFocus.windowOrNil === beside && bench.mac.front === beside, "\(bench.log.text)")
         try await bench.finish()

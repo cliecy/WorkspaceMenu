@@ -50,7 +50,12 @@ Notes for 3.0 collect here while it is built on the `next` branch, so that 2.x r
 - With Centered main or your own columns, two windows get their old sizes back after a third one opened and closed.
 - If WorkspaceMenu crashes, the next start puts back what VoiceOver needs in the apps it was working on.
 - A tile you nudge right after a switch goes back to its exact place.
+- When you switch, a slow app shows the window you want first, and only then deals with its hidden windows.
+- From a window in full screen, `workspace-back-and-forth` goes to the last desktop you used.
+- After a crash, at most the last second of your changes to the arrangement is lost. It was three.
 - A tile that you move a little and let go no longer jumps to another display, or changes places, when you click elsewhere right after that.
+- Drag the edge of a window and let go at once: it stays there, also when the app is slow.
+- With `focus-follows-mouse`, a floating window behind another one no longer comes to the front.
 - With `focus-follows-mouse`, a movement of the pointer no longer ends the full screen of a window, and `focus-monitor` gives the focus to the window you used last there, not to the one in the middle.
 - Windows hardly ever slide on their way into or out of view any more when an assistive program switches AXEnhancedUserInterface on in their app.
 - After a window comes out of the Dock, shortcuts act on it.
@@ -115,7 +120,12 @@ Notes for 3.0 collect here while it is built on the `next` branch, so that 2.x r
 - 使用“居中主窗口”或自定义分栏时，第三个窗口打开又关闭后，原来的两个窗口会恢复原来的大小。
 - 如果 WorkspaceMenu 崩溃，下次启动时会恢复旁白（VoiceOver）在相关应用中需要的设置。
 - 切换工作区后马上轻轻挪动一个平铺窗口，松手后它会准确回到原位。
+- 切换工作区时，反应慢的应用会先显示你要的窗口，再处理隐藏的窗口。
+- 在全屏窗口中使用 `workspace-back-and-forth`，会回到你上次使用的桌面。
+- 崩溃后，窗口排列最多丢失最后一秒的改动，以前是三秒。
 - 轻轻拖动窗口后松手、随即点击别处时，窗口不再跳到另一块显示器，也不再与旁边的窗口互换位置。
+- 拖动窗口边缘后立刻松手，边缘会停在松手的位置，应用反应慢时也一样。
+- 开启 `focus-follows-mouse` 时，被挡住的浮动窗口不会再自己跑到前面。
 - 开启 `focus-follows-mouse` 时，移动鼠标不再让全屏窗口退出全屏；`focus-monitor` 会聚焦你在那块显示器上最后使用的窗口，而不是中间的那个。
 - 辅助类程序在应用中打开 AXEnhancedUserInterface 时，窗口在显示或收起的途中几乎不会再滑动。
 - 窗口从程序坞回来后，快捷键会作用在它上面。
