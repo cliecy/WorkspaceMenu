@@ -326,6 +326,16 @@ import Testing
         }
     }
 
+    /// In one quick move to the other display, let go at once, and the app is slow to say where it is.
+    @Test(arguments: [1, 15, 40, 70, 120]) func p1AQuickDragToTheOtherDisplayStays(_ cost: Int) {
+        on(world([takes(cost.ms), usual, usual], [w(0, 1, free), w(1, 1), w(2, 3)], displays: two)) { run in
+            run.does("drag -1 1900 60; wait 2500")
+            #expect(run.home(of: 1) == "3" && run.window(1).shown == free.offsetBy(dx: 1900, dy: 60))
+            run.does("drag -1 -1900 -60; wait 2500")
+            #expect(run.home(of: 1) == "1" && run.window(1).shown == free)
+        }
+    }
+
     /// It moves itself away after every request, and in the end it stays where it wants to be.
     @Test func o6AWindowThatDoesntWantToStay() {
         on(world([usual, usual], [w(0, 1), w(1, 2)]), allows: [.place]) { run in

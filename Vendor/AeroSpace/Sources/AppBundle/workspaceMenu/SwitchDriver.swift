@@ -164,6 +164,8 @@ final class SwitchDriver {
     private var hasNewAsks = false
     /// The window under the mouse, at the last wish.
     private var lastHeld: OpaqueWindowId?
+    /// The mouse took a window to another display. What was seen of it before is no place on this one.
+    private var isCarried = false
 
     /// The end of every command and of every refresh: what the tree says now is what is wanted. The window modes have been
     /// applied. `beforeFocus` runs right before the focus goes out.
@@ -191,8 +193,8 @@ final class SwitchDriver {
         conformWorkspaceLayouts()
         takeTree()
         let held = currentlyManipulatedWithMouseWindowId
-        if lastHeld != nil, held != lastHeld { look() } // The user has let go of it, somewhere
-        lastHeld = held
+        if isCarried || lastHeld != nil && held != lastHeld { look() } // The user has let go of it, somewhere
+        (lastHeld, isCarried) = (held, false)
 
         let known = knowledge(), plan = FramePlan.make(known, held: held, paused: false)
         plan.store()
@@ -310,6 +312,19 @@ final class SwitchDriver {
         if isDragging { return }
         hasDragged = true
         motion?.dragBegan()
+    }
+
+    func carried() { isCarried = true }
+
+    /// Where the window list has it now, without asking its app, which may be slow. Nil while it is on its way for us, and if
+    /// nobody can say.
+    func frameInHand(of window: Window) -> Rect? {
+        let id = window.number
+        guard asks[id] == nil, state.windows[id]?.ask == nil else { return nil }
+        var reading = sight.look(at: [id])
+        if reading.seenOrNil?.isProven == false { reading = sight.lookAtAll(and: [id]) }
+        guard let seen = reading.seenOrNil, isForTheseDisplays(seen), case .here(let it) = seen[id] else { return nil }
+        return Rect(it.frame)
     }
 
     private func world() -> SwitchCover.World {
