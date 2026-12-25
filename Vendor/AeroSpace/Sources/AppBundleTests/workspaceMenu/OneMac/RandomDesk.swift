@@ -128,6 +128,14 @@ extension MacWorld {
         }
         let workspaces = 6
         world.places = (0 ..< workspaces).map { $0 % frames.count }
+        // Some have all workspaces that they use on the first display, and the others show one more. Many have bound them to their displays
+        if frames.count == 2, random.number(0 ... 3) == 0 { world.places = [0, 0, 0, 0, 0, 1] }
+        if frames.count > 1, random.number(0 ... 2) > 0 {
+            let isFirstOnly = random.number(0 ... 1) == 0
+            for (index, place) in world.places!.enumerated() where place == 0 || !isFirstOnly { world.habits.binds["\(index + 1)"] = UInt32(place + 1) }
+        }
+        // Apps that always open on the same workspace, also some that don't run yet
+        for app in 0 ..< 8 where random.number(0 ... 7) == 0 { world.habits.sends["app\(app)"] = "\(random.number(1 ... workspaces))" }
         world.windows = (0 ..< random.number(8 ... 13)).map { index in
             Window(app: index % 5, workspace: random.number(1 ... workspaces), isFree: random.number(0 ... 11) == 0, tabs: random.pick([1, 1, 1, 1, 2, 3]))
         }

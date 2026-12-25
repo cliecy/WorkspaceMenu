@@ -447,6 +447,12 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
                     wants(isEmpty && !isAnyonesGuess ? .desktop : .open, since: act.at)
                 case .opens(let window):
                     if act.isBlind { isAnyonesGuess = true }
+                    // A rule of theirs takes it to its workspace, and they go with it
+                    if let name = ruled.removeValue(forKey: window) {
+                        if name != current { places[window] = nil }
+                        homes[window] = name
+                        goes(to: name)
+                    }
                     wants(act.isBlind ? .open : .window(window), since: act.at)
                 case .drops(let window, let workspace):
                     if let workspace, homes[window] == workspace { continue }
@@ -744,9 +750,13 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     /// A command is still bringing a window. If another one opens now, it is a race who gets the keys.
     var isBringing: Bool { !acts.isEmpty || isRight == false || mac.clock.now - lastCommand < 300.ms }
 
+    /// New windows of apps that always open on the same workspace, and that one.
+    private var ruled: [UInt32: String] = [:]
+
     /// A window opens, or comes back from the Dock. `isRace`: `isBringing` before that, because some are in front at once.
-    @MainActor func opens(_ window: UInt32, isRace: Bool) {
+    @MainActor func opens(_ window: UInt32, isRace: Bool, isBack: Bool = false) {
         openedAt[window] = mac.clock.now
+        ruled[window] = isBack ? nil : mac.windows[window].flatMap { mac.habits.sends[$0.app.name] }
         chosen = window
         wants(mac.windows[window]?.app)
         begins(isPlain: false)
@@ -801,6 +811,19 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
             parked.remove(window) // Also what the row had out of view
         }
         shapes.touches(workspace)
+    }
+
+    /// A setting that moves the windows of every workspace: the gaps between them.
+    func changesSettings() {
+        begins(isPlain: false)
+        piece?.arranges += 1
+        isPutThere = true
+        for window in homes.keys {
+            places[window] = nil
+            directions.touches(window)
+        }
+        parked = []
+        for name in Set(homes.values) { shapes.touches(name) }
     }
 
     /// The workspace that they are on.
@@ -1811,6 +1834,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
             return
         }
         if isRearranged || keys == .open { adopt() }
+        judgeBound()
         judgeWindows()
         judgeStrips()
         judgePicturesAtRest()
@@ -1853,6 +1877,15 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     @MainActor private func find(_ question: Question, window: UInt32, _ what: String) {
         find(question, "window \(window)\(what)")
         mac.trace.add("  \(program.knows(of: window))")
+    }
+
+    /// A workspace that is bound to a display is there, as long as that display is.
+    @MainActor private func judgeBound() {
+        for (name, display) in mac.habits.binds.sorted(by: { $0.key < $1.key }) where mac.toldDisplays.contains(where: { $0.id == display }) {
+            guard let workspace = Workspace.all.first(where: { $0.name == name }) else { continue }
+            let own = Self.display(of: workspace)
+            if own != display { find(.homes, "workspace \(name) is bound to display \(display), and is on display \(own)") }
+        }
     }
 
     @MainActor private func judgeWindows() {

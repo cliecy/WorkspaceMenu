@@ -28,6 +28,8 @@ enum MacStep: Equatable, CustomStringConvertible {
     case click(Int), clickLate(Int)
     /// A click where no window is, on this display.
     case wallpaper(Int)
+    /// In the settings: so many points between the windows.
+    case gaps(Int)
     /// Cmd-Tab, a click in the Dock, or something in a menu that opens the app. With Option held the Dock also hides the app in front.
     case pick(app: Int, isDock: Bool, isMenu: Bool = false, hidesOther: Bool = false)
     /// ⌘`: the next window of the app in front, also one that waits in its corner.
@@ -105,6 +107,7 @@ enum MacStep: Equatable, CustomStringConvertible {
             case "click": .click(number(0))
             case "clickLate": .clickLate(number(0))
             case "wallpaper": .wallpaper(number(0))
+            case "gaps": .gaps(number(0))
             case "tab": .pick(app: number(0), isDock: false)
             case "cycle": .cycle
             case "dock": .pick(app: number(0), isDock: true)
@@ -183,6 +186,7 @@ enum MacStep: Equatable, CustomStringConvertible {
             case .clickPicture(let number): "click picture \(number) beside the row"
             case .hoverPicture(let number): "the pointer goes to picture \(number) beside the row"
             case .wallpaper(let display): "click the wallpaper of display \(display)"
+            case .gaps(let points): "in the settings: \(points) points between the windows"
             case .cycle: "Cmd-` to the next window of the app"
             case .edge(let window, let x, let y): "drag the edge of window \(window) by \(x),\(y)"
             case .pan(let x, let time, let rest): "fingers go \(x) points in \(time) ms, rest \(rest) ms and are lifted"
@@ -642,6 +646,11 @@ final class MacRun {
                 mac.touches()
                 judge.arranges(name)
                 mac.main.post("panel") { [engine, layouts, loose] in engine.arranges(layouts, loose: loose) }
+            case .gaps(let points):
+                if !TrayMenuModel.shared.isEnabled { break }
+                mac.touches()
+                judge.changesSettings()
+                engine.changesGaps(points)
             case .mouse(let raw):
                 // For macOS it is no shortcut of ours, but something that the person has done
                 mac.touches()
@@ -770,7 +779,7 @@ final class MacRun {
                 guard let window = window(number, mac.windows.values.filter { $0.place == .dock && !$0.app.isHidden }.sorted { $0.id < $1.id }) else { break }
                 // It was there for a moment only. If the program hasn't heard of it, the window has never left its workspace
                 let isHeard = Window.get(byId: OpaqueWindowId(UInt64(window.id)))?.parent is MacosMinimizedWindowsContainer
-                judge.opens(window.id, isRace: judge.isBringing || !isHeard)
+                judge.opens(window.id, isRace: judge.isBringing || !isHeard, isBack: true)
                 // With a click in the Dock
                 mac.moveHand(isDown: true)
                 mac.tell("person") { $0.buttonDown(on: nil, isMenu: false) }

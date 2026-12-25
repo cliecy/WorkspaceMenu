@@ -1145,6 +1145,83 @@ import Testing
         }
     }
 
+    /// Somebody tries the gap between the windows in the settings, and each number is written and read anew. Both displays follow, and a hidden
+    /// workspace has the last gap as soon as it comes. In the end all is as if it had been so from the beginning.
+    @Test(arguments: [1, 40, 120], [false, true]) func y1TheGapsAreChanged(_ cost: Int, _ isScrolling: Bool) {
+        for quick in [60, 400, 1500] {
+            var seen: [[String: CGRect]] = []
+            for first in [8, 0] {
+                var world = world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 1), w(2, 2), w(0, 2), w(1, 3), w(2, 1)], displays: two)
+                if isScrolling { world.layouts = [1: .scrolling, 2: .scrolling] }
+                world.gap = first
+                on(world) { run in
+                    run.does("click -1; wait 2000")
+                    if first == 0 { run.does("gaps 12; wait \(quick); gaps 30; wait \(quick); gaps 8") }
+                    run.does("wait \(1500 + cost * 20)")
+                    var places: [String: CGRect] = [:]
+                    for name in ["1", "3", "2", "1"] {
+                        run.does("workspace \(name); wait \(1200 + cost * 15)")
+                        for window in run.mac.windows.values where window.isOnScreen && run.home(of: window.id) == name { places["\(name): \(window.id)"] = window.shown }
+                    }
+                    #expect(places.count == 6)
+                    seen.append(places)
+                }
+            }
+            let other = seen[0].filter { name, place in seen[1][name].map { max(abs($0.minX - place.minX), abs($0.minY - place.minY), abs($0.maxX - place.maxX), abs($0.maxY - place.maxY)) > 2 } ?? true }
+            #expect(other.isEmpty, "\(quick) ms between two numbers: \(other), and after the changes \(seen[1])")
+        }
+    }
+
+    // MARK: What the configuration says
+
+    /// "Always open this app on workspace 3." The person opens a window of it, or starts it, and is on that workspace with it. The one that they come
+    /// from is as it was. If they have gone on by then, they stay where they went.
+    @Test(arguments: [1, 15, 40, 120], [2, 3]) func b1AnAppThatAlwaysOpensOnOneWorkspace(_ cost: Int, _ target: Int) {
+        for isBound in [false, true] {
+            for step in ["open 1", "launch 1 300 340", "launch 1 600 1500"] {
+                var world = world([usual, takes(cost.ms), usual], [w(0, 1), w(2, 1), w(0, 3), w(2, 2)], displays: two)
+                for app in ["app1", "app3", "app4"] { world.habits.sends[app] = "\(target)" }
+                if isBound { world.habits.binds = ["1": 1, "2": 1, "3": 2] }
+                on(world) { run in
+                    run.does("click -1; wait 1500; \(step); wait \(3500 + cost * 10)")
+                    run.expect(target, 5)
+                    #expect(run.home(of: 5) == "\(target)", "\(step)")
+                    run.does("workspace 1; wait 1500")
+                    run.expect(1, 1)
+                    run.does("\(step); wait 150; focus right; wait \(3500 + cost * 10)")
+                    #expect(run.home(of: 6) == "\(target)", "\(step), and a key right after it")
+                }
+            }
+        }
+    }
+
+    /// All workspaces that somebody uses are bound to the display of the notebook, and the one beside it shows another one. A shortcut for a bound
+    /// workspace works from there too, a window can be sent over, and after the display was away everything is where it was.
+    @Test(arguments: [1, 40, 120], [false, true]) func b2TheWorkspacesAreBoundToADisplay(_ cost: Int, _ isOtherBound: Bool) {
+        var world = world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 1), w(2, 2), w(0, 2), w(1, 4), w(2, 4)], displays: two)
+        world.places = [0, 0, 0, 1]
+        world.habits.binds = ["1": 1, "2": 1, "3": 1]
+        if isOtherBound { world.habits.binds["4"] = 2 }
+        on(world) { run in
+            let rest = "wait \(1200 + cost * 15)"
+            run.does("click -1; wait 2000; focus-monitor right; \(rest)")
+            #expect(run.focused == "4")
+            run.does("workspace 2; \(rest)")
+            #expect(run.focused == "2" && Workspace.get(byName: "4").isVisible)
+            run.does("focus-monitor right; \(rest)")
+            let sent = run.mac.keyWindow!.id
+            run.does("move-node-to-workspace 3; \(rest)")
+            #expect(run.focused == "4" && run.home(of: sent) == "3" && Workspace.get(byName: "2").isVisible)
+            run.does("workspace 3; \(rest)")
+            run.expect(3, sent)
+            run.does("move-node-to-monitor right; \(rest)")
+            #expect(run.home(of: sent) == "4")
+            run.does("workspace 1; \(rest); workspace-back-and-forth; \(rest); workspace 1; \(rest)")
+            run.does("unplug; wait 2500; workspace 4; \(rest); workspace 1; \(rest); plug; wait 3000; workspace 4; \(rest)")
+            #expect(run.home(of: sent) == "4" && Workspace.get(byName: "4").isVisible && Workspace.get(byName: "1").isVisible)
+        }
+    }
+
     /// 18 in the judge's second list: it goes to the Dock, closes, or its app takes it off the screen while everything is small.
     @Test(arguments: ["minimise -2", "shut -2", "hide 1", "minimise -1"]) func j18TheEngineRestsAfterMissionControl(_ step: String) {
         on(world([usual, usual, usual], [w(0, 1), w(1, 1), w(2, 1)])) { run in

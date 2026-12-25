@@ -81,9 +81,11 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
             if let point = sabotage.pointer(point) { mac.putPointer(at: point) }
             return true
         }
-        config.onWindowDetected = []
+        config.onWindowDetected = mac.habits.sends.sorted { $0.key < $1.key }.map { app, workspace in
+            WindowDetectedCallback(matcher: .legacy(LegacyWindowDetectedCallbackMatcher(appId: "fake.\(app)")), rawRun: parseCommand("move-node-to-workspace \(workspace)").cmdOrDie)
+        }
         config.execOnWorkspaceChange = []
-        config.workspaceToMonitorForceAssignment = [:]
+        config.workspaceToMonitorForceAssignment = mac.habits.binds.mapValues { [.pattern("^Display \($0)$")!] }
         config.gaps = gaps
         currentlyManipulatedWithMouseWindowId = nil
         workspaceMenuSwitchRequested = nil
@@ -503,6 +505,16 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
             guard TrayMenuModel.shared.isEnabled else { hasIgnored?(raw); return } // Paused meanwhile: then there is no `activeMode`
             FocusOwner.shared.usedShortcut()
             try await runCommandSession(.hotkeyBinding, .forceRun, picksWorkspace: command.picksWorkspace, picksFocus: command.picksFocus, closes: command.closes) { await run(command, raw) }
+        }
+    }
+
+    /// WorkspaceMenu has written another number into the configuration and sends `reload-config`. Not that command itself: it reads a file, and it
+    /// sets up shortcuts and the start at login of this Mac.
+    func changesGaps(_ points: Int) {
+        begins("reload-config") {
+            try await runCommandSession(.configAutoReload, .forceRun) {
+                config.gaps = Gaps(inner: .init(vertical: points, horizontal: points), outer: .init(left: points, bottom: points, top: points, right: points))
+            }
         }
     }
 

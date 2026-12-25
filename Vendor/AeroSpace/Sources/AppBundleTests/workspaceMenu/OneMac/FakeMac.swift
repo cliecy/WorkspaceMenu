@@ -155,6 +155,10 @@ final class FakeMac: @unchecked Sendable {
         /// "Click wallpaper to reveal desktop", as every Mac has it since macOS 14: a click on the wallpaper moves all windows aside, until an app
         /// comes to the front or somebody clicks the wallpaper once more.
         var revealsDesktop = false
+        /// Workspaces that the configuration binds to a display (`workspace-to-monitor-force-assignment`): while it is there they show on no other.
+        var binds: [String: UInt32] = [:]
+        /// "Always open this app on workspace 3": a rule for the new windows of an app, by its name.
+        var sends: [String: String] = [:]
         var coversAfter = 8.ms ... 16.ms
     }
 
