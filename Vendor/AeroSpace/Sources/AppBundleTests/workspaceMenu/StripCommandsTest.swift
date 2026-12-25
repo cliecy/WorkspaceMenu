@@ -187,7 +187,84 @@ final class StripCommandsTest {
         #expect(disagreement(ws) == nil)
     }
 
+    /// On another display it goes to the side of that column the mouse is on, with its own width.
+    @Test func droppingAWindowBesideAColumnOfTheOtherDisplay() async {
+        for before in [true, false] {
+            let ws = workspace([[1], [2]], focused: 2, "from \(before)"), other = workspace([[7], [8], [9]], focused: 9, "to \(before)")
+            _ = window(2).focusWindow()
+            await run("resize width +192")
+            let width = widths(ws)[1], brings = prepareStrip(of: other, for: window(2))
+            window(2).bind(to: other.rootTilingContainer, adaptiveWeight: WEIGHT_AUTO, index: 0)
+            enterStrip(window(2), width: brings, moving: nil, beside: window(8), before: before)
+            assertEquals(stacks(other), before ? [[7], [2], [8], [9]] : [[7], [8], [2], [9]])
+            assertEquals(widths(other).filter { $0 != 0.5 }, [width])
+            #expect(disagreement(other, focusToo: false) == nil)
+            for id in [1, 2, 7, 8, 9] { window(id).unbindFromParent() }
+        }
+    }
+
     // MARK: Sizes
+
+    /// The mouse reports the window again and again while it is dragged, a bit further each time.
+    @Test func draggingAnEdgeChangesOneColumn() async {
+        let ws = workspace([[1], [2], [3], [4]], focused: 2), screen = ws.stripScreen
+        func frame(_ id: Int) -> CGRect { strip(ws).placements(on: screen).first { $0.window == UInt64(id) }!.stripFrame }
+        let start = [1, 2, 3].map(frame)
+        var held = frame(2)
+        for _ in 0 ..< 20 { // The right edge, inwards
+            held.size.width -= 13
+            dragEdge(of: window(2), to: held, in: ws)
+            #expect(abs(frame(2).width - held.width) <= 1 && abs(frame(2).minX - held.minX) <= 1 && disagreement(ws) == nil, "\(held) \(frame(2)) \(disagreement(ws) ?? "")")
+        }
+        releaseEdge()
+        #expect(abs(frame(2).width - start[1].width + 260) <= 1 && frame(1) == start[0] && frame(3).width == start[2].width)
+        held = frame(2)
+        for step in 0 ..< 20 { // The left one, inwards and back again. The right one stays
+            let by: CGFloat = step < 10 ? -10 : 10
+            held = CGRect(x: held.minX - by, y: held.minY, width: held.width + by, height: held.height)
+            dragEdge(of: window(2), to: held, in: ws)
+            #expect(abs(frame(2).width - held.width) <= 1 && abs(frame(2).maxX - held.maxX) <= 1 && abs(frame(1).maxX - held.minX) <= 1)
+        }
+        releaseEdge()
+        #expect(frame(1).width == start[0].width && frame(3).width == start[2].width)
+        assertEquals(refused, [])
+    }
+
+    /// The window is wider than the display: the strip scrolls under the mouse, and the width still follows the hand.
+    @Test func draggingAnEdgePastTheScreenIsNoTugOfWar() async {
+        let ws = workspace([[1], [2], [3]], focused: 2), screen = ws.stripScreen
+        func frame(_ id: Int) -> CGRect { strip(ws).placements(on: screen).first { $0.window == UInt64(id) }!.stripFrame }
+        var held = frame(2)
+        for _ in 0 ..< 60 {
+            held.size.width += 20
+            dragEdge(of: window(2), to: held, in: ws)
+            dragEdge(of: window(2), to: held, in: ws) // The same again changes nothing
+            #expect(abs(frame(2).width - min(held.width, screen.area.width)) <= 1)
+        }
+        releaseEdge()
+        #expect(strip(ws).isFullWidth(2) && disagreement(ws) == nil)
+    }
+
+    @Test func draggingAnEdgeInAStackTakesTheHeightFromTheNeighbour() async {
+        let ws = workspace([[1], [2, 3, 4]], focused: 3), screen = ws.stripScreen
+        func frame(_ id: Int) -> CGRect { strip(ws).placements(on: screen).first { $0.window == UInt64(id) }!.stripFrame }
+        let start = [1, 2, 3, 4].map(frame)
+        var held = start[2]
+        for _ in 0 ..< 10 {
+            held = CGRect(x: held.minX, y: held.minY - 8, width: held.width, height: held.height + 8)
+            dragEdge(of: window(3), to: held, in: ws)
+        }
+        releaseEdge()
+        #expect(abs(frame(3).height - start[2].height - 80) <= 1 && abs(frame(2).height - start[1].height + 80) <= 1 && abs(frame(4).minY - start[3].minY) <= 1)
+        #expect(frame(3).width == start[2].width && frame(1) == start[0])
+        // A terminal that is a few points off its slot in height, dragged sideways: the heights stay
+        let before = frame(3).height
+        held = frame(3).insetBy(dx: 0, dy: 4)
+        held.size.width -= 100
+        dragEdge(of: window(3), to: held, in: ws)
+        releaseEdge()
+        #expect(frame(3).height == before && abs(frame(3).width - start[2].width + 100) <= 1)
+    }
 
     @Test func resizeChangesTheColumnAndNoOther() async {
         let ws = workspace([[1], [2], [3]], focused: 2)

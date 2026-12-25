@@ -52,6 +52,36 @@ struct ScrollingScreenTest {
         try await bench.finish()
     }
 
+    /// The other columns follow the edge while it is dragged, nobody writes to the window under the mouse, and in the end
+    /// every column is in its place.
+    @Test func theOthersFollowADraggedEdge() async throws {
+        let bench = try await bench()
+        let window = bench["c"], ws = Workspace.get(byName: "1")
+        for command in ["focus left", "focus left", "focus right"] { bench.command(command); try await bench.settle() } // b and c are in view
+        bench.forgetAsked()
+        var frame = window.frame.cgRect
+        let right = frame.maxX
+        for _ in 0 ..< 10 {
+            frame = CGRect(x: frame.minX - 15, y: frame.minY, width: frame.width + 15, height: frame.height)
+            let now = frame
+            window.movesItself(to: Point(x: now.minX, y: now.minY))
+            window.resizesItself(to: now.size)
+            bench.session("drag") {
+                currentlyManipulatedWithMouseWindowId = window.windowId
+                dragEdge(of: window, to: now, in: ws)
+            }
+            try await bench.settle()
+            #expect(abs(bench["b"].frame.maxX - now.minX) <= 1)
+        }
+        #expect(window.asked.size == nil && window.asked.topLeft == nil)
+        currentlyManipulatedWithMouseWindowId = nil
+        releaseEdge()
+        bench.session("let go") {}
+        try await bench.settle()
+        #expect(faults(bench) == [] && abs(window.frame.maxX - right) <= 1)
+        try await bench.finish()
+    }
+
     /// Nothing moves when nothing has changed, and a parked column is not asked again and again.
     @Test func anotherPassAsksNobody() async throws {
         let bench = try await bench()

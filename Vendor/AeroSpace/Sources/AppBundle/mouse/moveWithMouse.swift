@@ -63,6 +63,7 @@ private func moveTilingWindow(_ window: Window) {
             .findWindowRecursively(in: targetWorkspace.rootTilingContainer, virtual: false, fullscreenCoversAll: false)?
             .takeIf { $0 != window }
         if targetWorkspace != window.nodeWorkspace { // Move window to a different monitor
+            let width = prepareStrip(of: targetWorkspace, for: window) // WorkspaceMenu
             let parent: TilingContainer
             let index: Int
             if let swapTarget,
@@ -78,6 +79,10 @@ private func moveTilingWindow(_ window: Window) {
                 index = 0
             }
             window.bind(to: parent, adaptiveWeight: WEIGHT_AUTO, index: index)
+            if targetWorkspace.scrolls { // WorkspaceMenu
+                let isBefore = swapTarget?.lastAppliedLayoutPhysicalRect.map { mouseLocation.x < $0.center.x } ?? false
+                enterStrip(window, width: width, moving: nil, beside: swapTarget, before: isBefore)
+            }
         } else if let swapTarget {
             swapWindows(mruDominant: window, swapTarget)
         }

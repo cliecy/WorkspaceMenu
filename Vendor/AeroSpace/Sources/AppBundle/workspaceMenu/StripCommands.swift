@@ -199,23 +199,57 @@ extension Window {
 // MARK: Moving between workspaces
 
 /// Before a window moves to another workspace: the strip there is settled without it. Returns the width the window
-/// takes along from its own strip, unless one display is upright and the other is not.
+/// takes along from its own strip if the user chose it, unless one display is upright and the other is not.
 @MainActor func prepareStrip(of target: Workspace, for window: Window) -> Double? {
     if target.scrolls { target.conformToLayout() }
     guard let workspace = window.scrollingWorkspace, workspace.isPortrait == target.isPortrait else { return nil }
-    return strips[workspace.name]?.strip.columns.first { $0.windows.contains(window.windowId.rawId) }?.width
+    return strips[workspace.name]?.strip.columns.first { $0.windows.contains(window.windowId.rawId) }.flatMap { $0.hasOwnWidth ? $0.width : nil }
 }
 
 /// After it. From the display to the left it enters at the left end, so the opposite key takes it straight back;
-/// up, down or without a direction it goes beside the focused column, like a new window.
-@MainActor func enterStrip(_ window: Window, width: Double?, moving direction: CardinalDirection?) {
+/// up, down or without a direction it goes beside the focused column, like a new window. The mouse drops it beside `target`.
+@MainActor func enterStrip(_ window: Window, width: Double?, moving direction: CardinalDirection?, beside target: Window? = nil, before: Bool = false) {
     guard window.lifeStatus.isInhabited, let workspace = window.scrollingWorkspace, var strip = strips[workspace.name]?.strip else { return }
+    if let target { strip.focus(target.windowId.rawId) }
     strip.add(window.windowId.rawId, width: width, portrait: workspace.isPortrait)
+    if before { strip.moveColumn(.left) }
     if let direction, direction.orientation == .h {
         while strip.moveColumn(direction == .right ? .left : .right) {}
     }
     strips[workspace.name]?.strip = strip
     workspace.conformToLayout()
+}
+
+// MARK: The mouse
+
+/// The window whose edge the mouse holds, and whether its width or height has changed noticeably since.
+@MainActor private var held: (window: OpaqueWindowId, isWide: Bool, isHigh: Bool)?
+
+@MainActor func releaseEdge() { held = nil }
+
+/// The user has dragged an edge of the window, which is at `rect` now. The strip follows: the column gets that width and no
+/// other column changes its own; in a stack the neighbour at that edge gives or takes the height.
+@MainActor func dragEdge(of window: Window, to rect: CGRect, in workspace: Workspace) {
+    let id = window.windowId.rawId, screen = workspace.stripScreen
+    if held?.window != window.windowId { held = (window.windowId, false, false) }
+    workspace.editStrip { strip in
+        guard let slot = strip.placements(on: screen).first(where: { $0.window == id })?.stripFrame else { return false }
+        // Only the size counts: the strip may have scrolled since, and the window under the mouse stays where it is.
+        // Some apps snap to whole characters, so a small difference at first is not the user's.
+        let width = rect.width - slot.width, height = rect.height - slot.height
+        held!.isWide = held!.isWide || abs(width) > 5
+        held!.isHigh = held!.isHigh || abs(height) > 12
+        var hasChanged = false
+        if held!.isWide, abs(width) > 0.5 {
+            let edge = abs(rect.minX - slot.minX) > abs(rect.maxX - slot.maxX) ? StripDirection.left : .right
+            hasChanged = strip.moveEdge(edge, of: id, by: screen.share(ofPoints: width))
+        }
+        if held!.isHigh, abs(height) > 0.5 {
+            let edge = abs(rect.minY - slot.minY) > abs(rect.maxY - slot.maxY) ? StripDirection.up : .down
+            hasChanged = strip.moveEdge(edge, of: id, by: screen.heightShare(ofPoints: height)) || hasChanged
+        }
+        return hasChanged
+    }
 }
 
 // MARK: Words of `arrange`
