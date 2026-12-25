@@ -3,7 +3,8 @@ import AppKit
 import Common
 import Testing
 
-/// What happens when macOS takes the permission away while the engine runs, and gives it back. The answers are made up.
+/// When a session may begin, and what follows when macOS takes the permission away or gives it back. The answers are made
+/// up. What becomes of windows and keys is in PermissionLossTest.
 @MainActor
 @Suite(.serializedGlobally)
 struct WindowPermissionTest {
@@ -15,63 +16,99 @@ struct WindowPermissionTest {
         setUpWorkspacesForTests()
         permission = WindowPermission(refused: apps)
         permission.ask = { [mac] in mac.saysYes }
+        permission.askApps = { [mac] in
+            mac.questions += 1
+            mac.saysYes = mac.saysYesAfterwards ?? mac.saysYes
+            return mac.answers
+        }
         permission.registered = { [mac] in mac.apps }
         permission.isPaused = { [mac] in mac.isPaused }
-        permission.refresh = { [mac] _ in mac.refreshes += 1 }
-        permission.onChange = { [mac] in mac.news += 1 }
-        apps.onChange = {}
+        permission.leaveMode = { [mac] in mac.follows.append(.leaveMode) }
+        permission.tryAgain = { [mac] in mac.follows.append(.tryAgain($0)) }
+        permission.refresh = { [mac] in mac.follows.append(.refresh($0)) }
+        permission.tellHost = { [mac] in mac.follows.append(.tellHost) }
+        apps.onChange = { [permission] in permission.appsChanged() }
     }
 
-    /// Whether the app had to be registered with anew when it answered.
-    private func isRegisteredAnew(_ pid: pid_t) -> Bool {
-        var isAnew = false
-        apps.answered(pid) {
-            isAnew = true
-            return true
-        }
-        return isAnew
-    }
-
-    private func news() async -> Int {
-        await Task.startUnstructured { @MainActor in }.value // Behind the news on their way
-        defer { mac.news = 0 }
-        return mac.news
+    /// What has followed since the last time.
+    private func follows() async -> [Mac.Step] {
+        await newsHasArrived()
+        defer { mac.follows = [] }
+        return mac.follows
     }
 
     // MARK: - Orders of events
 
     @Test func nothingBeginsUntilThePermissionIsBack() async {
         #expect(permission.mayRefresh() && permission.mayRun())
-        #expect(await news() == 0)
+        #expect(await follows() == [])
 
         mac.saysYes = false
         for _ in 1 ... 3 { #expect(!permission.mayRefresh() && !permission.mayRun()) }
-        #expect(await news() == 1)
+        #expect(permission.isAway && !permission.mayAsk)
+        #expect(await follows() == [.leaveMode, .tellHost])
 
         mac.saysYes = true
         // A command may be the first to notice. It doesn't have to wait until the apps were asked
         #expect(permission.mayRun() && permission.mayRefresh())
-        #expect(await news() == 1)
-        #expect(isRegisteredAnew(1) && isRegisteredAnew(2))
-        #expect(!isRegisteredAnew(1))
+        #expect(!permission.isAway && permission.mayAsk)
+        #expect(await follows() == [.tryAgain(nil), .refresh(.displays), .tellHost])
+        #expect(apps.takeLapsed(1) && apps.takeLapsed(2))
     }
 
     @Test func startIsNeverStopped() {
         mac.saysYes = false
-        #expect(permission.mayRefresh(.startup) && permission.mayRun(.startup))
-        #expect(!permission.mayRefresh(.hotkeyBinding) && !permission.mayRun(.hotkeyBinding))
+        #expect(permission.mayRun(.startup))
+        #expect(!permission.mayRun(.hotkeyBinding))
     }
 
     /// macOS says yes all the while. Only the apps tell.
-    @Test func commandsWaitWhileEveryAppRefuses() {
+    @Test func commandsWaitWhileEveryAppRefuses() async {
         apps.refused(1)
         #expect(permission.mayRun()) // The other one's windows can move
+        #expect(await follows() == [.tellHost])
         apps.refused(2)
         apps.refused(3) // Never registered
         #expect(!permission.mayRun())
-        #expect(permission.mayRefresh()) // This is how they are asked again
+        #expect(permission.mayRefresh() && permission.mayAsk) // This is how they are asked again
+        #expect(await follows().first == .leaveMode)
         apps.answered(2)
         #expect(permission.mayRun())
+        #expect(await follows() == [.tryAgain(nil), .refresh(.displays), .tellHost])
+        #expect(!apps.takeLapsed(1) && apps.takeLapsed(2))
+    }
+
+    /// Without any session, refresh or question from the host in between.
+    @Test func whatTheAppsSayIsEnough() async {
+        apps.refused(1)
+        apps.refused(2)
+        #expect(await follows().filter { $0 != .tellHost } == [.leaveMode])
+        #expect(permission.isAway)
+        apps.answered(1)
+        #expect(await follows() == [.tryAgain(nil), .refresh(.displays), .tellHost])
+        #expect(!permission.isAway)
+    }
+
+    /// If a hung app counted as one that lets us move its windows, commands would go on although nothing moves.
+    @Test func appThatHangsDoesNotHideTheLoss() async {
+        mac.apps = [1, 2, 3]
+        apps.silent(3)
+        #expect(permission.mayRun())
+        apps.refused(1)
+        apps.refused(2)
+        #expect(!permission.mayRun())
+        _ = await follows()
+        apps.answered(3)
+        #expect(permission.mayRun())
+        #expect(await follows() == [.tryAgain(nil), .refresh(.displays), .tellHost])
+    }
+
+    /// The others have never stopped. Its windows may be where the last refused request left them.
+    @Test func whatAnAppRefusedIsTriedAgainOnceItAnswers() async {
+        apps.refused(1)
+        #expect(await follows() == [.tellHost])
+        apps.answered(1)
+        #expect(await follows() == [.tryAgain([1]), .tellHost])
     }
 
     @Test func refusalFromBeforeTheLossDoesNotOutliveIt() {
@@ -86,130 +123,122 @@ struct WindowPermissionTest {
         #expect(!permission.mayRun()) // It was not for them
     }
 
-    @Test func resumingWorksAfterEveryAppRefusedBeforeThePause() {
-        apps.refused(1)
-        apps.refused(2)
-        #expect(!permission.mayRun())
-        mac.isPaused = true
-        // Nothing asks the apps now. If their old answer counted, `enable` would be turned away for good
-        #expect(permission.mayRun())
-        mac.isPaused = false
-        #expect(permission.mayRun())
-        #expect(isRegisteredAnew(1))
-    }
-
-    @Test func resumingRegistersAnewWhenThePermissionCameAndWentInThePause() {
-        mac.isPaused = true
-        mac.saysYes = false // Nobody looks
-        mac.saysYes = true
-        #expect(permission.mayRun())
-        #expect(isRegisteredAnew(1) && isRegisteredAnew(2))
-    }
-
-    @Test func resumingWithoutThePermissionIsTurnedAway() {
-        mac.isPaused = true
+    /// The mode is left behind the command that found out. By then the permission can be back.
+    @Test func modeStaysIfThePermissionIsBackAtOnce() async {
         mac.saysYes = false
         #expect(!permission.mayRun())
         mac.saysYes = true
         #expect(permission.mayRun())
+        #expect(await follows() == [.tellHost, .tryAgain(nil), .refresh(.displays), .tellHost])
+    }
+
+    // MARK: - Paused
+
+    @Test func resumingWorksAfterEveryAppRefusedBeforeThePause() {
+        mac.apps = [1, 2, 3]
+        apps.silent(3)
+        apps.refused(1)
+        apps.refused(2)
+        #expect(!permission.mayRun())
+        mac.isPaused = true
+        // Nothing asks the apps now. If their old answer counted, nobody would see how things are after the pause
+        #expect(permission.mayRun())
+        mac.isPaused = false
+        #expect(permission.mayRun())
+        #expect(apps.takeLapsed(1) && apps.takeLapsed(2))
+    }
+
+    /// It costs about eleven requests for each window, and a slow app would keep its own answer waiting for seconds.
+    @Test func resumingRegistersNothingAnew() {
+        mac.isPaused = true
+        #expect(permission.mayRun())
+        mac.isPaused = false
+        #expect(permission.mayRun())
+        #expect(!apps.takeLapsed(1) && !apps.takeLapsed(2))
+    }
+
+    /// The host asks when macOS says that something changed, also in a pause.
+    @Test func lossInThePauseIsNoticedByTheHost() async {
+        mac.isPaused = true
+        mac.saysYes = false
+        #expect(!permission.mayRunForHost())
+        #expect(await follows() == [.leaveMode, .tellHost])
+        mac.saysYes = true
+        #expect(permission.mayRunForHost())
+        #expect(await follows() == [.tryAgain(nil), .refresh(.displays), .tellHost])
+        #expect(apps.takeLapsed(1) && apps.takeLapsed(2))
+    }
+
+    /// A paused engine doesn't refresh, so the host would wait for an answer that never comes.
+    @Test func hostIsNotKeptWaitingByAPausedEngine() async {
+        apps.refused(1)
+        apps.refused(2)
+        #expect(!permission.mayRunForHost())
+        _ = await follows()
+        mac.isPaused = true
+        #expect(permission.mayRunForHost())
+        #expect(!(await follows()).contains(.refresh(.everything)))
     }
 
     // MARK: - For the host
 
-    @Test func hostMakesTheEngineLookAgain() {
+    @Test func hostMakesTheEngineLookAgain() async {
         #expect(permission.mayRunForHost())
-        #expect(mac.refreshes == 0)
+        #expect(await follows() == [])
 
         mac.saysYes = false
         #expect(!permission.mayRunForHost() && !permission.mayRunForHost())
-        #expect(mac.refreshes == 0) // Nobody would answer
+        #expect(await follows() == [.leaveMode, .tellHost]) // Nobody would answer
         mac.saysYes = true
-        #expect(permission.mayRunForHost())
-        #expect(mac.refreshes == 1)
-        #expect(permission.mayRunForHost())
-        #expect(mac.refreshes == 1)
+        #expect(permission.mayRunForHost() && permission.mayRunForHost())
+        #expect(await follows() == [.tryAgain(nil), .refresh(.displays), .tellHost])
 
         apps.refused(1)
         apps.refused(2)
+        _ = await follows()
         #expect(!permission.mayRunForHost() && !permission.mayRunForHost())
-        #expect(mac.refreshes == 3)
+        #expect(await follows() == [.refresh(.everything), .refresh(.everything)])
         apps.answered(1)
         #expect(permission.mayRunForHost())
-        #expect(mac.refreshes == 3)
+        #expect(!(await follows()).contains(.refresh(.everything)))
     }
 
-    /// A paused engine doesn't refresh, so the host would wait for an answer that never comes.
-    @Test func hostIsNotKeptWaitingByAPausedEngine() {
-        apps.refused(1)
-        apps.refused(2)
-        mac.isPaused = true
-        #expect(permission.mayRunForHost())
-        mac.saysYes = false
-        #expect(!permission.mayRunForHost())
-        mac.saysYes = true
-        #expect(permission.mayRunForHost())
-        #expect(mac.refreshes == 0)
-    }
-
-    // MARK: - Sessions
-
-    /// Whether the engine's own sessions ask. The app in front cancels a session at its first question, so none goes on to
-    /// the real apps of this Mac even if this is broken.
-    @Test func sessionsAskFirst() async throws {
-        let front = Front()
-        appForTests = front
-        let ask = WindowPermission.shared.ask
-        WindowPermission.shared.ask = { false }
-        defer {
-            WindowPermission.shared.ask = ask
-            _ = WindowPermission.shared.mayRefresh()
-            appForTests = nil
-        }
-        let before = globalFocus.workspace
-        await #expect(throws: WindowPermissionMissing.self) {
-            try await runLightSession(.hotkeyBinding, .forceRun) { _ = Workspace.get(byName: "other").focusWorkspace() }
-        }
-        #expect(globalFocus.workspace === before)
-        #expect(front.questions == 0)
-
-        WindowPermission.shared.ask = { true }
-        await #expect(throws: CancellationError.self) { try await runLightSession(.hotkeyBinding, .forceRun) {} }
-        #expect(front.questions == 1)
+    /// Before a mouse tap is switched on again.
+    @Test func anAppHasToConfirmWhatMacOSSays() async {
+        #expect(await permission.isConfirmed())
+        mac.answers = false
+        #expect(await !permission.isConfirmed())
+        mac.answers = true
+        mac.saysYesAfterwards = false // It goes while the app answers
+        #expect(await !permission.isConfirmed())
+        #expect(mac.questions == 3)
+        #expect(await !permission.isConfirmed())
+        #expect(mac.questions == 3) // Nobody is asked while macOS says no
     }
 
     /// The panel opens to say that the permission is missing. A question by macOS would close it again.
     @Test func openingThePanelAsksNoApp() async {
+        defer { WindowPermission.shared = WindowPermission(refused: .shared) }
         let window = TestWindow.new(id: 1, parent: globalFocus.workspace.rootTilingContainer)
         _ = window.focusWindow()
         #expect(await workspaceMenuFocusedWindowState().title == window.description)
-
-        let ask = WindowPermission.shared.ask
         WindowPermission.shared.ask = { false }
-        defer {
-            WindowPermission.shared.ask = ask
-            _ = WindowPermission.shared.mayRefresh()
-        }
         let info = await workspaceMenuFocusedWindowState()
         #expect(info.state == .tiled)
         #expect(info.title == nil)
     }
 }
 
-/// What the engine finds out from macOS.
+/// What the engine finds out from macOS, and what it does about it.
 @MainActor private final class Mac {
+    enum Step: Equatable { case leaveMode, tryAgain(Set<pid_t>?), refresh(RefreshRequests.Subject), tellHost }
+
     var saysYes = true
+    /// Once an app has been asked.
+    var saysYesAfterwards: Bool?
+    var answers = true
+    var questions = 0
     var apps: Set<pid_t> = [1, 2]
     var isPaused = false
-    var refreshes = 0
-    var news = 0
-}
-
-private final class Front: AbstractApp {
-    let pid: Int32 = -3
-    let name: String? = nil, rawAppBundleId: String? = nil, execPath: String? = nil, bundlePath: String? = nil
-    @MainActor var questions = 0
-    @MainActor func getFocusedWindow(_ cm: CancellationMode) async throws -> Window? {
-        questions += 1
-        throw CancellationError()
-    }
+    var follows: [Step] = []
 }

@@ -142,6 +142,8 @@ enum SwitchOwner {
         /// Awake or unlocked.
         case wake
         case pause, resume, quit
+        /// An app that refused may answer again. The limits for that count for nothing any more.
+        case tryAgain
         case opened
         case closed(WindowId)
         /// Minimised, in native fullscreen, or its app is hidden. The next wish leaves it out.
@@ -383,6 +385,10 @@ private struct Step {
             case .quit:
                 state.hasQuit = true
                 bringOut()
+            case .tryAgain:
+                for id in state.windows.keys { state.windows[id]!.forgetTries() }
+                restartLimits()
+                (needsRefresh, needsLook) = (true, true)
             case .opened: (needsRefresh, needsLook) = (true, true)
             case .closed(let window):
                 state.windows[window] = nil

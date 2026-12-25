@@ -1,5 +1,5 @@
-import AppKit
 import Common
+import Foundation
 import Synchronization
 
 /// WorkspaceMenu: the apps that macOS doesn't let us reach.
@@ -9,102 +9,114 @@ import Synchronization
 /// chosen apps leaves out. `AXIsProcessTrusted()` can say yes all the while.
 ///
 /// A refusal says nothing about the app's windows. `AxResult` counts it as no answer, so they stay where they are in the
-/// tree, and here it is noted which app it was.
+/// tree, and here it is noted which app it was. Only what an app is asked for counts, not what we register for: an app that
+/// answered the one and refused the other would come and go for ever.
 final class RefusedApps: Sendable {
-    static let shared = RefusedApps()
-
-    /// An app we have no thread for yet is tried again after this long, then each time after twice as long, up to
-    /// `longestWait`. Every refresh would try it otherwise, and a try costs a thread.
-    static let firstWait: Duration = .milliseconds(500)
-    static let longestWait: Duration = .seconds(64)
-
-    private struct Refusal {
-        var wait = RefusedApps.firstWait
-        var nextTry: ContinuousClock.Instant
-    }
+    static let shared: RefusedApps = .init()
 
     private struct Notes {
-        var refusals: [pid_t: Refusal] = [:]
-        /// They may answer now, but macOS may have dropped what we registered for with them.
+        var refused: Set<pid_t> = []
+        /// They let the last question run out. That says nothing about the permission.
+        var silent: Set<pid_t> = []
+        /// They were refused, or may have been. macOS may have dropped what we registered for with them.
         var lapsed: Set<pid_t> = []
     }
 
     private let notes = Mutex(Notes())
 
-    /// Runs after an app was refused for the first time, and after one that was refused answers again.
-    @MainActor var onChange: @MainActor () -> Void = { workspaceMenuAccessChanged?() }
+    /// Runs after an app was refused for the first time, and after one that was refused answers again or quits.
+    @MainActor var onChange: @MainActor () -> Void = { WindowPermission.shared.appsChanged() }
 
-    var all: Set<pid_t> { notes.withLock { Set($0.refusals.keys) } }
+    var all: Set<pid_t> { notes.withLock(\.refused) }
 
-    /// Called on the app's thread, like `answered`, so that the later one of the two counts.
-    func refused(_ pid: pid_t? = axTaskLocalAppThreadToken?.pid, now: ContinuousClock.Instant = .now) {
+    /// Every one of these apps refuses us, apart from those that say nothing at all. Without any, one refusal is enough: then
+    /// we could not register with a single app.
+    func isRefused(byAll registered: @autoclosure () -> Set<pid_t>) -> Bool {
+        let (refused, silent) = notes.withLock { ($0.refused, $0.silent) }
+        if refused.isEmpty { return false }
+        let registered = registered(), telling = registered.subtracting(silent)
+        return telling.isSubset(of: refused) && (!telling.isEmpty || registered.isEmpty)
+    }
+
+    // These are called on the app's thread, so that the last one counts.
+
+    func refused(_ pid: pid_t? = axTaskLocalAppThreadToken?.pid) {
         guard let pid else { return }
-        let isNew = notes.withLock { notes in
-            guard var refusal = notes.refusals[pid] else {
-                notes.refusals[pid] = Refusal(nextTry: now + Self.firstWait)
-                return true
-            }
-            // One try can bring several refusals
-            guard now >= refusal.nextTry else { return false }
-            refusal.wait = min(refusal.wait * 2, Self.longestWait)
-            refusal.nextTry = now + refusal.wait
-            notes.refusals[pid] = refusal
+        note { notes in
+            notes.silent.remove(pid)
+            return notes.refused.insert(pid).inserted
+        }
+    }
+
+    /// An app that is known to refuse us has not changed its mind.
+    func silent(_ pid: pid_t? = axTaskLocalAppThreadToken?.pid) {
+        guard let pid else { return }
+        note { notes in !notes.refused.contains(pid) && notes.silent.insert(pid).inserted && !notes.refused.isEmpty }
+    }
+
+    func answered(_ pid: pid_t) {
+        note { notes in
+            let wasSilent = notes.silent.remove(pid) != nil
+            if notes.refused.remove(pid) == nil { return wasSilent && !notes.refused.isEmpty }
+            notes.lapsed.insert(pid)
+            return true
+        }
+    }
+
+    /// True once after a refusal: what we registered for with the app has to be registered for anew.
+    func takeLapsed(_ pid: pid_t) -> Bool { notes.withLock { $0.lapsed.remove(pid) != nil } }
+
+    /// The permission has been away. Whoever refuses us still has to say so again, and macOS may have dropped everything we
+    /// registered for with these apps.
+    func startOver(registered: Set<pid_t>) {
+        notes.withLock { notes in
+            notes.lapsed.formUnion(registered)
+            notes.lapsed.formUnion(notes.refused)
+            notes.refused = []
+        }
+    }
+
+    /// The app has quit. A new one can get the same process number.
+    func forget(_ pid: pid_t) {
+        note { notes in
+            notes.lapsed.remove(pid)
+            let wasSilent = notes.silent.remove(pid) != nil
+            return notes.refused.remove(pid) != nil || wasSilent && !notes.refused.isEmpty
+        }
+    }
+
+    /// For tests.
+    func reset() { notes.withLock { $0 = Notes() } }
+
+    private func note(_ change: (inout Notes) -> Bool) {
+        if notes.withLock({ change(&$0) }) { Task.detached(priority: .userInitiated) { @MainActor in self.onChange() } }
+    }
+}
+
+/// WorkspaceMenu: what we had registered for with one app, and have to register for anew because macOS may have dropped it.
+/// One at a time, so that whatever else the app is asked never waits for all of them.
+struct LapsedRegistrations {
+    enum Item: Equatable {
+        /// New windows, and the one with the focus.
+        case app
+        case window(UInt32)
+    }
+
+    private var items: [Item] = []
+    var isEmpty: Bool { items.isEmpty }
+
+    mutating func add(windows: some Sequence<UInt32>) { items = [.app] + windows.sorted().map(Item.window) }
+
+    /// Registers for the next one, and says whether to go on with another. `register` answers with a time-out if the app says
+    /// nothing or refuses. Then the rest waits for the app's next answer, and that one comes last.
+    mutating func renewNext(_ register: (Item) -> ResOrTimeout<Void>) -> Bool {
+        if items.isEmpty { return false }
+        let item = items.removeFirst()
+        guard case .succ = register(item) else {
+            items.append(item)
             return false
         }
-        if isNew { changed() }
-    }
-
-    /// The app has answered, and we have just registered with it.
-    func answered(_ pid: pid_t) { answered(pid) { true } }
-
-    /// The app has answered. After a refusal nothing may tell us about its windows any more, so `register` registers for
-    /// them anew. Until that has worked, each answer tries again. False if it hasn't worked.
-    @discardableResult
-    func answered(_ pid: pid_t, register: () throws -> Bool) rethrows -> Bool {
-        let (wasRefused, hadLapsed) = notes.withLock { notes in
-            (notes.refusals.removeValue(forKey: pid) != nil, notes.lapsed.remove(pid) != nil)
-        }
-        if wasRefused { changed() }
-        if !wasRefused && !hadLapsed { return true }
-        var isRegistered = false
-        defer { if !isRegistered { notes.withLock { _ = $0.lapsed.insert(pid) } } }
-        isRegistered = try register()
-        return isRegistered
-    }
-
-    func mayTry(_ pid: pid_t, now: ContinuousClock.Instant = .now) -> Bool {
-        notes.withLock { $0.refusals[pid].map { now >= $0.nextTry } ?? true }
-    }
-
-    /// The permission has been away, or may have been. Every app may be tried right away, and those we had registered with
-    /// are registered with anew.
-    func startOver(registered: Set<pid_t>) {
-        let hadRefusals = notes.withLock { notes in
-            defer { notes.refusals = [:] }
-            notes.lapsed.formUnion(registered)
-            notes.lapsed.formUnion(notes.refusals.keys)
-            return !notes.refusals.isEmpty
-        }
-        if hadRefusals { changed() }
-    }
-
-    /// Forgets the apps that have quit. A new one can get the same process number.
-    func forgetQuit(running: @autoclosure () -> [pid_t]) {
-        let known = notes.withLock { $0.lapsed.union($0.refusals.keys) }
-        if known.isEmpty { return }
-        let quit = known.subtracting(running())
-        if quit.isEmpty { return }
-        let hadRefusals = notes.withLock { notes in
-            notes.lapsed.subtract(quit)
-            let before = notes.refusals.count
-            quit.forEach { notes.refusals[$0] = nil }
-            return notes.refusals.count != before
-        }
-        if hadRefusals { changed() }
-    }
-
-    private func changed() {
-        Task.startUnstructured { @MainActor in self.onChange() }
+        return !items.isEmpty
     }
 }
 
@@ -119,13 +131,15 @@ extension AxResult<Bool> {
     }
 }
 
-extension Window {
-    /// What the window is by what its app says now. What the app doesn't answer is as it was last time, which shows in the
-    /// container the window went into. Without this, a window in native fullscreen or in the Dock is laid out among the
-    /// others whenever its app is slow or refused.
-    func nativeState(isFullscreen: Bool?, isMinimized: Bool?) -> MacosWindowNativeState {
-        if isFullscreen ?? inNativeSpace { return .nativeFullscreen }
-        if isMinimized ?? (parent is MacosMinimizedWindowsContainer) { return .nativeMinimized }
-        return .normal
+extension MacosWindowNativeState {
+    /// Nil if the app has not said enough. Then nothing is known, and the window has to stay where it is: one in native
+    /// fullscreen or in the Dock would be laid out among the others whenever its app is slow or refused.
+    init?(isFullscreen: Bool?, isMinimized: Bool?) {
+        switch (isFullscreen, isMinimized) {
+            case (true, _): self = .nativeFullscreen
+            case (_, true): self = .nativeMinimized
+            case (false, false): self = .normal
+            default: return nil
+        }
     }
 }

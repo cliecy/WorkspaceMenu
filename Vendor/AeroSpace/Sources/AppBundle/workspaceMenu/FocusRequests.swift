@@ -371,6 +371,15 @@ struct FocusRequests {
         return sendNewest(now)
     }
 
+    /// These apps refused us and answer again, or nil if it may be any. Nobody else would ask for a window that hasn't come, and
+    /// another one of its app may have the keyboard meanwhile, out of sight.
+    mutating func tryAgain(_ apps: Set<Int32>?, now: ContinuousClock.Instant) -> [Action] {
+        guard let newest, newest.state == .missed, !isUnasked, let target = newest.target, apps?.contains(target.pid) != false else { return [] }
+        self.newest?.isRepeated = false
+        askedAt = now
+        return sendNewest(now)
+    }
+
     /// macOS says that an app came to the front. Unlike a read, this doesn't wait for the app.
     mutating func cameToFront(pid: Int32, now: ContinuousClock.Instant) -> [Action] {
         if front?.pid == pid, !isBlank || !isChosen(.anyWindow(ofApp: pid), isDebt: true) {

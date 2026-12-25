@@ -7,9 +7,11 @@ import Testing
 @Suite(.serializedGlobally)
 struct RefusedAppsTest {
     private let apps = RefusedApps()
-    private let start = ContinuousClock.now
 
-    init() { setUpWorkspacesForTests() }
+    init() {
+        setUpWorkspacesForTests()
+        apps.onChange = {}
+    }
 
     // MARK: - What a refusal means
 
@@ -23,7 +25,7 @@ struct RefusedAppsTest {
 
     @Test func refusalIsNotedForTheAppThatWasAsked() {
         let asked: pid_t = 4242
-        defer { RefusedApps.shared.answered(asked) }
+        defer { RefusedApps.shared.reset() }
         $axTaskLocalAppThreadToken.withValue(AxAppThreadToken(pid: asked, idForDebug: "test")) {
             _ = AxResult<Int>(.cannotComplete)
             #expect(!RefusedApps.shared.all.contains(asked))
@@ -34,141 +36,124 @@ struct RefusedAppsTest {
         #expect(RefusedApps.shared.all == [asked])
     }
 
-    @Test func windowStaysWhereItIsWithoutAnAnswer() {
-        let workspace = Workspace.get(byName: name)
-        let tiled = TestWindow.new(id: 1, parent: workspace.rootTilingContainer)
-        let fullscreen = TestWindow.new(id: 2, parent: workspace.macOsNativeFullscreenWindowsContainer)
-        let minimized = TestWindow.new(id: 3, parent: macosMinimizedWindowsContainer)
-        defer { minimized.unbindFromParent() }
-
-        #expect(tiled.nativeState(isFullscreen: nil, isMinimized: nil) == .normal)
-        #expect(fullscreen.nativeState(isFullscreen: nil, isMinimized: nil) == .nativeFullscreen)
-        #expect(minimized.nativeState(isFullscreen: nil, isMinimized: nil) == .nativeMinimized)
-
-        #expect(tiled.nativeState(isFullscreen: true, isMinimized: nil) == .nativeFullscreen)
-        #expect(tiled.nativeState(isFullscreen: nil, isMinimized: true) == .nativeMinimized)
-        #expect(fullscreen.nativeState(isFullscreen: false, isMinimized: nil) == .normal)
-        // An app that never says anything about fullscreen must not keep its window in the Dock
-        #expect(minimized.nativeState(isFullscreen: nil, isMinimized: false) == .normal)
+    @Test func windowWithoutAnAnswerIsInNoKnownState() {
+        typealias State = MacosWindowNativeState
+        #expect(State(isFullscreen: nil, isMinimized: nil) == nil)
+        #expect(State(isFullscreen: true, isMinimized: nil) == .nativeFullscreen)
+        #expect(State(isFullscreen: nil, isMinimized: true) == .nativeMinimized)
+        #expect(State(isFullscreen: false, isMinimized: nil) == nil)
+        #expect(State(isFullscreen: nil, isMinimized: false) == nil)
+        #expect(State(isFullscreen: false, isMinimized: false) == .normal)
+        // An app that doesn't know the attribute has answered
+        #expect(AxResult<Bool>(.attributeUnsupported).answer == false)
+        #expect(AxResult<Bool>(.apiDisabled).answer == nil)
+        #expect(AxResult<Bool>(.cannotComplete).answer == nil)
     }
 
-    // MARK: - When an app without a thread is tried again
+    // MARK: - Whether nobody lets us move a window
 
-    @Test func eachRefusedTryMakesTheNextWaitLonger() {
-        #expect(apps.mayTry(1, now: start))
-        apps.refused(1, now: start)
-        apps.refused(1, now: start) // One try, two refused requests
-        #expect(!apps.mayTry(1, now: start + RefusedApps.firstWait - .nanoseconds(1)))
-        #expect(apps.mayTry(1, now: start + RefusedApps.firstWait))
-
-        let second = start + RefusedApps.firstWait
-        apps.refused(1, now: second)
-        #expect(!apps.mayTry(1, now: second + RefusedApps.firstWait))
-        #expect(apps.mayTry(1, now: second + RefusedApps.firstWait * 2))
-        #expect(apps.mayTry(2, now: start)) // Another app has nothing to do with it
-    }
-
-    @Test func waitHasALimit() {
-        var now = start
-        for _ in 1 ... 20 {
-            apps.refused(1, now: now)
-            now += RefusedApps.longestWait
-            #expect(apps.mayTry(1, now: now))
-        }
-        apps.refused(1, now: now)
-        #expect(!apps.mayTry(1, now: now + RefusedApps.longestWait - .nanoseconds(1)))
-    }
-
-    @Test func answerForgetsTheRefusal() {
-        var now = start
-        for _ in 1 ... 5 {
-            apps.refused(1, now: now)
-            now += RefusedApps.longestWait
-        }
+    @Test func everyAppHasToRefuse() {
+        #expect(!apps.isRefused(byAll: [1, 2]))
+        apps.refused(1)
+        #expect(!apps.isRefused(byAll: [1, 2]))
+        apps.refused(2)
+        #expect(apps.isRefused(byAll: [1, 2]))
+        #expect(!apps.isRefused(byAll: [1, 2, 3]))
         apps.answered(1)
-        #expect(apps.all.isEmpty)
-        #expect(apps.mayTry(1, now: now))
-        // Refused later on, it starts with the short wait again
-        apps.refused(1, now: now)
-        #expect(apps.mayTry(1, now: now + RefusedApps.firstWait))
+        #expect(!apps.isRefused(byAll: [1, 2]))
     }
 
-    @Test func everyAppMayBeTriedAtOnceWhenThePermissionIsBack() {
-        var now = start
-        for _ in 1 ... 5 {
-            apps.refused(1, now: now)
-            now += RefusedApps.longestWait
-        }
-        apps.refused(1, now: now)
-        apps.refused(2, now: now)
-        apps.startOver(registered: [])
-        #expect(apps.mayTry(1, now: now) && apps.mayTry(2, now: now))
+    /// An app that hangs says nothing about the permission, neither way.
+    @Test func appThatHangsDoesNotCount() {
+        apps.silent(3)
+        #expect(!apps.isRefused(byAll: [1, 2, 3])) // Only slow
+        apps.refused(1)
+        #expect(!apps.isRefused(byAll: [1, 2, 3]))
+        apps.refused(2)
+        #expect(apps.isRefused(byAll: [1, 2, 3]))
+        apps.answered(3)
+        #expect(!apps.isRefused(byAll: [1, 2, 3]))
+        apps.silent(3)
+        #expect(apps.isRefused(byAll: [1, 2, 3]))
+        apps.silent(1) // It refused before
+        #expect(apps.isRefused(byAll: [1, 2, 3]))
+        apps.refused(3)
+        #expect(apps.isRefused(byAll: [1, 2, 3]))
+    }
+
+    @Test func oneRefusalSaysNothingWhileTheOthersHang() {
+        apps.silent(1)
+        apps.silent(2)
+        apps.refused(3) // Not registered
+        #expect(!apps.isRefused(byAll: [1, 2]))
+        #expect(apps.isRefused(byAll: [])) // We could register with nobody
+    }
+
+    // MARK: - What has to be registered for anew
+
+    @Test func onlyAnAppThatWasRefusedIsRegisteredWithAnew() {
+        apps.answered(1)
+        apps.silent(2)
+        apps.answered(2)
+        apps.refused(3)
+        #expect(!apps.takeLapsed(3)) // It would refuse
+        apps.answered(3)
+        #expect(!apps.takeLapsed(1) && !apps.takeLapsed(2) && apps.takeLapsed(3))
+        #expect(!apps.takeLapsed(3))
+    }
+
+    @Test func everyAppIsRegisteredWithAnewWhenThePermissionIsBack() {
+        apps.refused(3) // Never registered: it refused from the start
+        apps.startOver(registered: [1, 2])
         #expect(apps.all.isEmpty)
-        apps.refused(1, now: now) // The permission was not for this app
-        #expect(!apps.mayTry(1, now: now))
-        #expect(apps.mayTry(1, now: now + RefusedApps.firstWait))
-        #expect(apps.mayTry(2, now: now))
+        for pid: pid_t in 1 ... 3 { #expect(apps.takeLapsed(pid)) }
+        for pid: pid_t in 1 ... 4 { #expect(!apps.takeLapsed(pid)) }
     }
 
     @Test func appThatQuitIsForgotten() {
         apps.startOver(registered: [1, 2])
-        apps.refused(1, now: start)
-        apps.refused(2, now: start)
-        apps.forgetQuit(running: [2, 3])
-        #expect(apps.all == [2])
-        // A new app with the same number
-        #expect(apps.mayTry(1, now: start))
-        #expect(registrations(whenAnswered: 1) == 0)
-        #expect(registrations(whenAnswered: 2) == 1)
+        apps.refused(1)
+        apps.silent(2)
+        for pid: pid_t in 1 ... 2 { apps.forget(pid) }
+        #expect(apps.all.isEmpty)
+        // New apps with the same numbers
+        #expect(!apps.takeLapsed(1) && !apps.takeLapsed(2))
+        apps.refused(3)
+        #expect(!apps.isRefused(byAll: [2, 3]))
     }
 
-    // MARK: - When we register with an app anew
-
-    /// How often `answered` asked to register, which it did with this outcome.
-    private func registrations(whenAnswered pid: pid_t, works: Bool = true) -> Int {
-        var count = 0
-        let isRegistered = apps.answered(pid) {
-            count += 1
-            return works
+    /// One after the other, and what isn't answered comes again after the app's next answer.
+    @Test func registrationsAreRenewedOneByOneUntilEachHasWorked() {
+        var lapsed = LapsedRegistrations(), hangs: Set<UInt32> = []
+        /// As `MacApp.renewRegistrations`, after one answer of the app.
+        func round() -> [LapsedRegistrations.Item] {
+            var asked: [LapsedRegistrations.Item] = []
+            while lapsed.renewNext({ item in
+                asked.append(item)
+                if case .window(let id) = item, hangs.contains(id) { return .timeout }
+                return .succ(())
+            }) {}
+            return asked
         }
-        #expect(isRegistered == (works || count == 0))
-        return count
-    }
+        #expect(round() == [])
 
-    @Test func appIsRegisteredAnewAfterARefusal() {
-        #expect(registrations(whenAnswered: 1) == 0) // It has answered all along
-        apps.refused(1, now: start)
-        #expect(registrations(whenAnswered: 1) == 1)
-        #expect(registrations(whenAnswered: 1) == 0)
-        #expect(registrations(whenAnswered: 2) == 0)
-    }
+        lapsed.add(windows: [2, 1, 3])
+        hangs = [1]
+        #expect(round() == [.app, .window(1)])
+        #expect(round() == [.window(2), .window(3), .window(1)]) // One that never answers doesn't keep the others from it
+        #expect(!lapsed.isEmpty)
+        #expect(round() == [.window(1)])
+        hangs = []
+        #expect(round() == [.window(1)])
+        #expect(lapsed.isEmpty)
+        #expect(round() == [])
 
-    @Test func registeringGoesOnUntilItHasWorked() {
-        apps.refused(1, now: start)
-        #expect(registrations(whenAnswered: 1, works: false) == 1)
-        #expect(apps.all.isEmpty) // It did answer
-        // A newer refresh takes over in the middle
-        #expect(throws: CancellationError.self) { try apps.answered(1) { throw CancellationError() } }
-        #expect(registrations(whenAnswered: 1) == 1)
-        #expect(registrations(whenAnswered: 1) == 0)
-    }
-
-    @Test func refusalInTheMiddleOfRegisteringCounts() {
-        apps.refused(1, now: start)
-        apps.answered(1) {
-            apps.refused(1, now: start) // One of the app's windows
-            return true
-        }
-        #expect(apps.all == [1])
-        #expect(registrations(whenAnswered: 1) == 1)
-        #expect(registrations(whenAnswered: 1) == 0)
-    }
-
-    @Test func everyAppIsRegisteredAnewWhenThePermissionIsBack() {
-        apps.refused(3, now: start) // Never registered: it refused from the start
-        apps.startOver(registered: [1, 2])
-        for pid: pid_t in 1 ... 3 { #expect(registrations(whenAnswered: pid) == 1) }
-        for pid: pid_t in 1 ... 4 { #expect(registrations(whenAnswered: pid) == 0) }
+        // The permission goes and returns once more in the middle
+        lapsed.add(windows: [1, 2])
+        let isMore = lapsed.renewNext { _ in .succ(()) }
+        #expect(isMore)
+        lapsed.add(windows: [1, 2])
+        #expect(round() == [.app, .window(1), .window(2)])
     }
 
     // MARK: - News
@@ -177,35 +162,41 @@ struct RefusedAppsTest {
         let news = News()
         apps.onChange = { [apps] in news.seen.append(apps.all) }
         func told() async -> [Set<pid_t>] {
-            await Task.startUnstructured { @MainActor in }.value // Behind the news on their way
+            await newsHasArrived()
             defer { news.seen = [] }
             return news.seen
         }
 
-        apps.refused(1, now: start)
+        apps.silent(9)
+        apps.answered(9)
+        #expect(await told() == []) // Only slow
+        apps.refused(1)
+        apps.refused(1)
         #expect(await told() == [[1]])
-        apps.refused(1, now: start + RefusedApps.firstWait)
-        #expect(await told() == [])
-        apps.refused(2, now: start)
+        apps.refused(2)
         #expect(await told() == [[1, 2]])
+        apps.silent(1)
         apps.answered(3)
         #expect(await told() == [])
+        apps.silent(3) // That can make the difference while others refuse
+        #expect(await told() == [[1, 2]])
+        apps.answered(3)
+        #expect(await told() == [[1, 2]])
         apps.answered(1)
         #expect(await told() == [[2]])
-        apps.forgetQuit(running: [2])
+        apps.answered(1)
+        apps.forget(1)
         #expect(await told() == [])
-        apps.forgetQuit(running: [])
+        apps.forget(2)
         #expect(await told() == [[]])
-        apps.startOver(registered: [4, 5])
-        apps.answered(4)
-        apps.forgetQuit(running: [])
-        #expect(await told() == []) // None of them was refused
-        apps.refused(6, now: start)
-        apps.startOver(registered: [])
-        #expect(await told() == [[], []])
     }
 }
 
 @MainActor private final class News {
     var seen: [Set<pid_t>] = []
+}
+
+/// News about apps, and what follows from it, come in tasks of their own.
+@MainActor func newsHasArrived() async {
+    for _ in 0 ..< 5 { await Task.detached(priority: .userInitiated) { @MainActor in }.value }
 }

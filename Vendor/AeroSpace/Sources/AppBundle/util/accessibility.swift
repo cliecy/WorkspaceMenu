@@ -424,7 +424,11 @@ enum AxResult<T> {
     case timeout
 
     init(_ error: AXError) {
-        if error == .apiDisabled { RefusedApps.shared.refused() } // WorkspaceMenu
+        switch error { // WorkspaceMenu
+            case .apiDisabled: RefusedApps.shared.refused()
+            case .cannotComplete: RefusedApps.shared.silent()
+            default: break
+        }
         self = error.isNoAnswer ? .timeout : .fail
     }
 
