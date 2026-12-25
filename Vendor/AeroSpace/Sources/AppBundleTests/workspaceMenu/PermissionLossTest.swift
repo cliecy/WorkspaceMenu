@@ -284,7 +284,7 @@ struct PermissionLossTest {
         await bench.pass(2000)
         bench.setDisplays(.one)
         bench.wake()
-        mouseMoved(to: bench["c"].frame.center) { _ in Issue.record("Asked which window the pointer is over"); return true }
+        mouseMoved(to: bench["c"].frame.center) { _ in Issue.record("Asked which window the pointer is over"); return .unknown }
         _ = await workspaceMenuFocusedWindowState()
         _ = await WindowPermission.shared.isConfirmed()
         _ = try await send("enable off", bench)

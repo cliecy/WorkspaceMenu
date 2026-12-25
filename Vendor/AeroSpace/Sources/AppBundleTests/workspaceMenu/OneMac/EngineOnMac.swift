@@ -105,10 +105,11 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         config.focusFollowsMouse.enabled = mac.habits.focusFollowsPointer
         resetHoverForTests()
         PointerLookup.shared.look = { [mac] point, tell in
-            guard let app = mac.window(at: CGPoint(x: point.x, y: point.y))?.app else { return mac.main.post("pointer") { tell(false) } }
+            guard let window = mac.window(at: CGPoint(x: point.x, y: point.y)) else { return mac.main.post("pointer") { tell(.nothing) } }
+            let app = window.app, id = window.id
             app.thread.run {
-                let isWindow: Bool? = if case .answer(true) = app.readAtPointer(limit: .seconds(1)) { true } else { nil }
-                mac.main.post("pointer") { tell(isWindow) }
+                let sight: PointerSight = if case .answer(true) = app.readAtPointer(limit: .seconds(1)) { .window(id) } else { .unknown }
+                mac.main.post("pointer") { tell(sight) }
             }
         }
         mac.handMoves = { [unowned self] in handMoves($0, $1) }
@@ -173,7 +174,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         // A picture beside the row is a window of ours. It hears what no monitor does
         if !isDown, before?.isLeftButtonDown == false, before?.location != point, mac.rowView(at: at) != nil { return mac.main.post("pointer") { [pictures] in pictures.onMove?(at) } }
         if !mac.habits.focusFollowsPointer || isDown || before?.isLeftButtonDown != false || before?.location == point || mac.toldFront == myPid { return }
-        mac.main.post("pointer") { mouseMoved(to: point, isOverWindow: PointerLookup.shared.isOverWindow) }
+        mac.main.post("pointer") { mouseMoved(to: point, whatIsAt: PointerLookup.shared.whatIsAt) }
     }
 
     /// The app's own.
@@ -864,8 +865,9 @@ final class EngineWindow: Window, @unchecked Sendable {
 
     @MainActor override func getAxRect(_ cm: CancellationMode) async throws -> Rect? {
         if !isLeftMouseButtonDown, let frame = SwitchDriver.shared.frame(of: self) { return frame }
-        return try await engineApp.frame(of: number, cm)
+        return try await askAxRect(cm)
     }
+    @MainActor override func askAxRect(_ cm: CancellationMode) async throws -> Rect? { try await engineApp.frame(of: number, cm) }
 
     @MainActor override func getAxSize(_ cm: CancellationMode) async throws -> CGSize? { try await getAxRect(cm)?.size }
     override func getTitle(_ cm: CancellationMode) async throws -> String { "" }

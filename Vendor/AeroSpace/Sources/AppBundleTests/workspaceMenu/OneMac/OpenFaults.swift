@@ -18,10 +18,6 @@ enum OpenFaults {
         "j55ATabIsKnownLateWhileSomethingCloses": "An app that takes 0.1 s for each answer has a new tab, the person goes to another workspace and closes a window that asks first. The keyboard goes back to the app with the tab",
         "j57ANewWindowRightAfterAClosedOne": "Within a second after a window has closed, a launcher opens a new one. The window that was there before takes the keyboard from it",
         "j58AnAppThatTakesOverIsHeardLate": "The last window of a workspace closes, and its app hands over to the next one more than 0.1 s later. The person is taken to the workspace of that app",
-        "p11ATileInFrontOfAFloatingWindow": "The focus follows the pointer. It moves in a tile that lies in front of a floating window, and that one comes to the front",
-        "p12FromTheWallpaperOfATileToItsWindow": "The focus follows the pointer. It is over the wallpaper beside a window that is smaller than its tile while a key chooses another one, and then it comes to that window, which doesn't get the keyboard",
-        "e1TheBorderBetweenTwoTiles": "Somebody drags the edge of a tile and lets go without a pause, and the app takes 15 ms or more for each answer. The edge goes back to where it was a moment before",
-        "e3TheEdgeOfAColumn": "The same with the edge of a column in a scrolling row",
         "k1TheNextWindowOfTheSameApp": "⌘` to a window on another workspace, in an app that takes 0.12 s for each answer. Its workspace comes only after 1.5 s",
         // Tabs
         "j54TheNextTabStaysWhereTheClosedOneWas": "`close` closes a tab of a slow app, and the person clicks on the other display. The next tab goes to the workspace there",
