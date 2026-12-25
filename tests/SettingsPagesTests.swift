@@ -387,7 +387,7 @@ private func testPointerAndWallpaper() {
     checkPages(wallpaper.isOn, "And back")
 }
 
-/// Switching workspaces: slide, soft or off.
+/// Switching workspaces: Slide, Soft or Instant (stored as off).
 @MainActor
 private func testSwitchStyle() {
     let language = AppLanguage.current
@@ -396,7 +396,12 @@ private func testSwitchStyle() {
     checkPages(SwitchStyle.standard == .soft, "Nobody gets pictures of all windows without choosing them")
     for style in SwitchStyle.allCases {
         let line = SwitchStyle.caption(style, allowed: true, reduceMotion: false)
-        checkPages((line != nil) == (style == .slide), "Only Slide needs a line")
+        checkPages((line == nil) == (style == .soft), "Slide and Instant have a line")
+    }
+    checkPages(SwitchStyle.off.title == "Instant" && SwitchStyle.off.rawValue == "off", "A name people find, stored as before")
+    for transparency in [false, true] {
+        checkPages(SwitchStyle.caption(.off, allowed: false, reduceMotion: true, reduceTransparency: transparency) == "Windows change at once, as before 3.0.",
+                   "Instant says that it is as before")
     }
     let pictures = SwitchStyle.caption(.slide, allowed: true, reduceMotion: false)!
     for word in ["pictures of your windows", "only in memory", "dot"] { checkPages(pictures.contains(word), "Slide says: \(word)") }
@@ -413,7 +418,7 @@ private func testSwitchStyle() {
         checkPages(text.hasSuffix("windows change at once.") && !text.contains("Soft"), "No blur with Reduce Transparency: \(text)")
     }
     checkPages(line(.slide, transparency: true) == pictures, "Pictures don't need it")
-    checkPages(line(.soft, allowed: false, motion: true, power: true).isEmpty && line(.off, transparency: true).isEmpty, "Soft and Off do what they say")
+    checkPages(line(.soft, allowed: false, motion: true, power: true).isEmpty, "Soft does what it says")
     checkPages(SwitchStyle.caption(.slide, allowed: true, reduceMotion: true) != SwitchStyle.caption(.slide, allowed: false, reduceMotion: true),
                "The missing permission goes before Reduce Motion")
 

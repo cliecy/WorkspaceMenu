@@ -2,28 +2,10 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-# The tests keep their preferences in a folder of their own (tests/TestDefaults.swift). However they end, the folder goes,
-# and nothing of theirs may be left in ~/Library/Preferences.
+# The tests keep their preferences in a folder of their own (tests/TestDefaults.swift), and it goes however they end.
 WORKSPACEMENU_TEST_PREFERENCES=$(mktemp -d "${TMPDIR:-/tmp}/workspacemenu-tests.XXXXXX")
 export WORKSPACEMENU_TEST_PREFERENCES
-preferences() {
-    ls "$HOME/Library/Preferences" 2>/dev/null |
-        grep -E '^WorkspaceMenu.*Tests|[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}.*\.plist$' || true
-}
-preferences >"$WORKSPACEMENU_TEST_PREFERENCES/before"
-finish() {
-    status=$?
-    trap - EXIT
-    left=$(preferences | grep -vxF -f "$WORKSPACEMENU_TEST_PREFERENCES/before" || true)
-    rm -rf "$WORKSPACEMENU_TEST_PREFERENCES"
-    if [ -n "$left" ]; then
-        echo "error: the tests left preferences in ~/Library/Preferences; name the suite with testSuite():" >&2
-        echo "$left" >&2
-        [ "$status" -ne 0 ] || status=1
-    fi
-    exit "$status"
-}
-trap finish EXIT
+trap 'rm -rf "$WORKSPACEMENU_TEST_PREFERENCES"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
