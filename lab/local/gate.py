@@ -259,24 +259,27 @@ class Gate:
         self.where = plan
         if self.info["pictures"]:
             self.tool.tell("eyes")
-            end = clock() + 5
-            answered = lambda: {e["d"]: e["ok"] for e in self.tool.events if e["e"] == "eyes"}
-            while clock() < end and len(answered()) < len(self.displays):
-                self.tool.sleep(0.05)
-            self.eyes = len(answered()) == len(self.displays) and all(answered().values())
-        if not self.eyes:
-            self.notes.append("Colours could not be read (no Screen Recording permission for this terminal, or the stream failed), so check 1 rests on the window list alone.")
-        else:
             for i, d in enumerate(self.displays):
                 x, y, _, _ = d["screen"]
                 self.tool.tell(f"points {i} " + " ".join(f"{px - x:.0f},{py - y:.0f}" for px, py in analyse.grid(d["area"])))
+            end = clock() + 5
+            state = lambda: {e["d"]: e for e in self.tool.events if e["e"] == "eyes"}  # The last word on each display
+            while clock() < end and sum(e["ok"] for e in state().values()) < len(self.displays):
+                self.tool.sleep(0.05)
+            self.eyes = sum(e["ok"] for e in state().values()) == len(self.displays)
+            if not self.eyes:
+                reasons = {e.get("why", "") for e in self.tool.events if e["e"] == "eyes" and not e["ok"]}
+                self.notes.append(f"Colours: the stream did not start in 5 s ({'; '.join(sorted(reasons)) or 'no answer'}). Switches after a later start still count.")
+        else:
+            self.notes.append("Colours could not be read: macOS says this terminal has no Screen Recording permission. Check 1 rests on the window list alone.")
         self.tool.track(self.listed())
         for ws in [*self.own_ws, *self.owner_ws]:
             self.learn(ws)
         self.known = {w for p in self.places.values() for w in p["windows"]}
         self.tool.track(self.known)
 
-    def start_app(self, name, ws):
+    def start_app(self, name, ws, every=0.3, must=True):
+        """Whether the window manager took the window. It is asked `every` so many seconds."""
         # New windows go to the workspace in front, so an empty one has to be there first: nobody else's window may move.
         self.cli("workspace", ws)
         self.tool.quiet(clock(), 0.1, 0.08, 1)
@@ -295,14 +298,16 @@ class Gate:
             self.tool.sleep(0.05)
         else:
             raise Stop(f"the test app {name} did not start")
+        self.windows[name], end = window, clock() + (8 if must else 4)
         while clock() < end:
             at = self.listed().get(window)
             if at:
                 if at[0] != ws:
                     self.cli("move-node-to-workspace", "--window-id", window, ws)
-                self.windows[name] = window
-                return
-            self.tool.sleep(0.05)
+                return True
+            self.tool.sleep(every)
+        if not must:
+            return False
         raise Stop(f"WorkspaceMenu did not take the window of {name}")
 
     def read(self, name):
@@ -322,7 +327,7 @@ class Gate:
         screen, shown = self.displays[self.display_of[ws]]["screen"], {}
         for w, (at, pid, app) in self.listed().items():
             r = t.rects.get(w)
-            if at == ws and r and t.on.get(w, 1):
+            if at == ws and r and t.on.get(w, 1) and min(r[2], r[3]) >= 20:
                 if analyse.parked(r, screen):
                     self.notes.append(f"Before the first check: a window of {app} was already in a corner of workspace {ws}.")
                 else:
@@ -330,10 +335,13 @@ class Gate:
         front, top = t.front, t.top
         if ws in self.own_ws and (len(shown) != len(self.where[ws]) or top != self.windows[self.where[ws][0]]):
             raise Stop(f"the test windows on workspace {ws} did not settle")
-        if top not in shown or shown[top]["pid"] != front:
+        if top not in shown:
             self.notes.append(f"Workspace {ws} is left out: none of its windows was in front at the first visit.")
             return
         self.places[ws] = {"windows": shown, "focus": top, "display": self.display_of[ws]}
+        if shown[top]["pid"] != front:
+            self.places[ws]["front"] = front
+            self.notes.append(f"On workspace {ws} a tiny window of another program (process {front}) has the keyboard. It is judged by its topmost real window.")
 
     def scene(self):
         """What analyse.switch has to know. Roles are unique; names (apps) are only for the table."""
@@ -343,7 +351,7 @@ class Gate:
         return {"displays": [{"screen": d["screen"], "area": d["area"], "hz": d["hz"] or 60, "points": analyse.grid(d["area"])} for d in self.displays], "eyes": False,
                 "colors": [list(c) for _, c in APPS.values()],
                 "windows": {w: {"role": role(w), "pid": x["pid"], "silent": w not in names} for w, x in all_windows.items()},
-                "workspaces": {ws: {"windows": {w: x["rect"] for w, x in p["windows"].items()}, "tiled": [], "focus": p["focus"], "display": p["display"]} for ws, p in self.places.items()}}
+                "workspaces": {ws: {"windows": {w: x["rect"] for w, x in p["windows"].items()}, "tiled": [], "focus": p["focus"], "display": p["display"], "front": p.get("front")} for ws, p in self.places.items()}}
 
     def end(self):
         """Always runs, also after a person's touch. Then only our own things are taken away."""
@@ -668,8 +676,26 @@ class Gate:
             self.windows.pop("extra")
             if not self.is_ours(self.pids["extra"], "extra"):
                 self.pids.pop("extra")
-        t.track(self.known)
         self.tally("8 A window is closed, the other takes its place", closed, 3)
+        # Asking all the time must not keep a new window from being taken
+        polled = []
+        for _ in range(3):
+            taken = self.start_app("extra", a, every=0.07, must=False)
+            t.tell("own " + " ".join(map(str, self.pids.values())))
+            if not taken:
+                t.sleep(1.5)
+                later = self.listed().get(w["extra"])
+                polled.append(["not taken in 4 s, " + ("but 1.5 s after the last question" if later else "and not 1.5 s after the last question either")])
+            else:
+                polled.append([])
+            t.tell(f"end {self.pids['extra']}")
+            self.settle(0.8)
+            self.windows.pop("extra")
+            if not self.is_ours(self.pids["extra"], "extra"):
+                self.pids.pop("extra")
+        t.track(self.known)
+        self.visit(a)
+        self.tally("8 A new window is taken while a program asks list-windows every 70 ms", polled, 3)
         # Late, wanted and clicked
         late, wanted, clicked = [], [], []
         for _ in range(8):
@@ -748,7 +774,7 @@ class Gate:
                 if program in before:
                     self.rows.append([f"13 {program} {name}", f"{(after[program][0] - before[program][0]) / took * 100:.1f} % of a core, {after[program][1]:.0f} MB", "beside the other build", "info"])
         t.tell("rest off")
-        if self.eyes:
+        if self.info["pictures"]:
             t.tell("eyes")
         t.sleep(0.5)
 
@@ -829,7 +855,7 @@ class Gate:
     def run(self):
         self.begin()
         scene = self.scene()
-        scene["eyes"] = self.eyes
+        scene["eyes"] = self.info["pictures"]
         self.scenes.append(scene)
         for part in self.parts:
             print(f"{part} …", flush=True)
@@ -857,7 +883,7 @@ def report(folder):
         if w["group"] == "way":
             continue
         scene = raw["scenes"][w["scene"]]
-        if w["group"] != "own":  # Colours are only read where every window is ours
+        if w["group"] != "own" or not judge.watching(raw["events"], scene["workspaces"][w["to"]]["display"], w["start"], w["end"]):  # Colours are only read where every window is ours
             scene = {**scene, "eyes": False}
         names = {v["role"]: v["role"].rsplit(" ", 1)[0] if v["silent"] else v["role"] for v in scene["windows"].values()}
         judged.append({**judge.switch(raw["events"], raw["apps"], scene, w), "names": names})

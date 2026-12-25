@@ -15,7 +15,7 @@ It uses the WorkspaceMenu that is running; it never installs or starts one. **It
 | `switch` | 64 switches to the test apps with the real shortcuts, 42 to the owner's workspaces by command; with two displays 12 more from one to the other between workspaces that are visible already | 90 s |
 | `burst` | 50 quick bursts with the real shortcuts, each judged 2.5 s after its last key | 150 s |
 | `keys` | F20, which types nothing, every 15 ms during 20 switches: which test window gets it; 5 times on an empty workspace | 30 s |
-| `move` | test windows moved with and without following, a free one, one closed; the chat app coming forward 0.3 s after a key and later; a click | 90 s |
+| `move` | test windows moved with and without following, a free one, one closed, one that opens while a program asks `list-windows` every 70 ms; the chat app coming forward 0.3 s after a key and later; a click | 90 s |
 | `load` | `switch` again while 8 cores are busy | 90 s |
 | `energy` | processor time and memory of WorkspaceMenu and the window server, 20 s at rest and 20 s switching; the recorder looks only 4 times a second then | 45 s |
 | `life` | pause and resume, **quit and start WorkspaceMenu**: every window where it was | 60 s |

@@ -182,7 +182,15 @@ func watchOrder() {
                 emit(["t": t, "p": p, "e": "cover", "d": d, "on": covered])
             }
         }
-        if let pid = frontPid(), let w = shown.first(where: { ordinary($0) && $0.pid == Int(pid) })?.id, w != top { top = w; emit(["t": t, "p": p, "e": "top", "w": w]) }
+        if let pid = frontPid() {
+            var w = shown.first { ordinary($0) && $0.pid == Int(pid) }?.id
+            // Some helpers have the keyboard with a window of one point. Then the topmost real window beside it counts.
+            if w == nil, let dot = shown.first(where: { $0.layer == 0 && $0.pid == Int(pid) && min($0.rect.width, $0.rect.height) < 20 }),
+               let display = shared.displays.first(where: { $0.insetBy(dx: -2, dy: -2).intersects(dot.rect) }) {
+                w = shown.first { let part = $0.rect.intersection(display); return shared.tracked.contains($0.id) && ordinary($0) && part.width > 2 && part.height > 2 }?.id
+            }
+            if let w, w != top { top = w; emit(["t": t, "p": p, "e": "top", "w": w]) }
+        }
     }
 }
 
@@ -190,16 +198,20 @@ func watchOrder() {
 
 final class Eyes: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     let lock = NSLock(), index: Int
-    var points: [(Int, Int)] = [], last = "", stream: SCStream?
+    var points: [(Int, Int)] = [], last = "", stream: SCStream?, tries = 0, wanted = false, seeing = false
     init(_ index: Int) { self.index = index }
+    func begin() async {
+        lock.withLock { wanted = true; tries = 0 }
+        await start()
+    }
     func start() async {
         // Asking without the permission would bring up the system's question, so this only looks whether it is there.
         guard CGPreflightScreenCaptureAccess() else { return emit(["t": now(), "e": "eyes", "d": index, "ok": false, "why": "no permission"]) }
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
-            let area = shared.displays[index], wanted = shared.own.union([shared.wm])
+            let area = shared.displays[index], programs = shared.own.union([shared.wm])
             guard let display = content.displays.first(where: { $0.frame == area }) else { return emit(["t": now(), "e": "eyes", "d": index, "ok": false, "why": "no display"]) }
-            let apps = content.applications.filter { wanted.contains($0.processID) }
+            let apps = content.applications.filter { programs.contains($0.processID) }
             let c = SCStreamConfiguration()
             c.width = display.width; c.height = display.height
             c.pixelFormat = kCVPixelFormatType_32BGRA
@@ -209,15 +221,36 @@ final class Eyes: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendabl
             c.queueDepth = 6
             let s = SCStream(filter: SCContentFilter(display: display, including: apps, exceptingWindows: []), configuration: c, delegate: self)
             try s.addStreamOutput(self, type: .screen, sampleHandlerQueue: DispatchQueue(label: "eyes", qos: .userInteractive))
+            guard lock.withLock({ () -> Bool in if wanted { stream = s }; return wanted }) else { return }
             try await s.startCapture()
-            stream = s
-            emit(["t": now(), "e": "eyes", "d": index, "ok": true])
-        } catch { emit(["t": now(), "e": "eyes", "d": index, "ok": false, "why": "\(error)"]) }
+        } catch { lost(error) }
     }
-    func stop() async { try? await stream?.stopCapture(); stream = nil }
-    func stream(_ stream: SCStream, didStopWithError error: Error) { emit(["t": now(), "e": "eyes", "d": index, "ok": false, "why": "\(error)"]) }
+    func stop() async {
+        let s = lock.withLock { wanted = false; seeing = false; defer { stream = nil }; return stream }
+        try? await s?.stopCapture()
+        emit(["t": now(), "e": "eyes", "d": index, "ok": false, "why": "switched off"])
+    }
+    /// macOS cuts such a stream off now and then, also while it starts. A few more tries, each said in the recording.
+    func lost(_ error: Error) {
+        let again = lock.withLock { () -> Bool in
+            seeing = false; last = ""; stream = nil; tries += 1
+            return wanted && tries < 8
+        }
+        emit(["t": now(), "e": "eyes", "d": index, "ok": false, "why": "\((error as NSError).domain) \((error as NSError).code)", "again": again])
+        if again { Task { try? await Task.sleep(for: .milliseconds(300)); await start() } }
+    }
+    func stream(_ stream: SCStream, didStopWithError error: Error) {
+        guard lock.withLock({ self.stream === stream }) else { return }
+        lost(error)
+    }
     func stream(_ stream: SCStream, didOutputSampleBuffer buffer: CMSampleBuffer, of type: SCStreamOutputType) {
-        let points = lock.withLock { self.points }
+        // It works from its first picture on, not from the moment macOS says so
+        let (points, first) = lock.withLock { () -> ([(Int, Int)], Bool) in
+            guard self.stream === stream, buffer.imageBuffer != nil else { return ([], false) }
+            defer { seeing = true }
+            return (self.points, !seeing)
+        }
+        if first { emit(["t": now(), "e": "eyes", "d": index, "ok": true]) }
         guard !points.isEmpty, let image = buffer.imageBuffer else { return }
         CVPixelBufferLockBaseAddress(image, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(image, .readOnly) }
@@ -291,7 +324,7 @@ func record(hands: Bool) {
             case "display":
                 eyes.append(Eyes(eyes.count))
                 shared.displays.append(CGRect(x: Double(p[1])!, y: Double(p[2])!, width: Double(p[3])!, height: Double(p[4])!))
-            case "eyes": for e in eyes { Task { await e.start() } }
+            case "eyes": for e in eyes { Task { await e.begin() } }
             case "blind": for e in eyes { Task { await e.stop() } }
             case "key":
                 guard shared.wm != 0, kill(shared.wm, 0) == 0 else { refuse(p[2], "the window manager is not running"); break }

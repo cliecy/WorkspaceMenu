@@ -128,6 +128,18 @@ class Judging(unittest.TestCase):
         self.assertEqual((r["ok"], r["moved"], r["window_front"]), (True, False, (18, 30)))
         self.assertTrue(judged(events + [win(10.1, 3, [1001, 30, 800, 570])], TWO, **same)["moved"])
 
+    def test_a_broken_stream_is_not_a_clean_switch(self):
+        eye = lambda t, ok: {"t": t, "e": "eyes", "d": 0, "ok": ok}
+        see = lambda *states: judge.watching([eye(*s) for s in states], 0, 10, 12)
+        self.assertEqual([see(), see((5, False)), see((5, False), (6, True)), see((6, True), (11, False)), see((11, True))], [False, False, True, False, False])
+
+    def test_a_tiny_window_of_a_helper_may_have_the_keyboard(self):
+        places = {**SCENE["workspaces"], "2": {**SCENE["workspaces"]["2"], "front": 99}}
+        scene = {**SCENE, "workspaces": places, "windows": {**SCENE["windows"], B: {**SCENE["windows"][B], "silent": True}}}
+        events = [{**e, "pid": 99} if e["e"] == "front" and e["t"] > 10 else e for e in recording(GOOD)]
+        self.assertTrue(judged(events, scene)["ok"])
+        self.assertFalse(judged(events)["ok"])
+
     def test_nothing_measured_is_never_a_pass(self):
         self.assertEqual(judge.count("x", "0", 0, 0, 1)[3], "not measured")
         self.assertEqual(judge.times("x", [None], 1, 1, 1)[3], "not measured")
@@ -203,12 +215,12 @@ class FakeTool(gate.Tool):
             m.left = True
         if p[0] == "run" and p[2] == "/usr/bin/open":
             name = p[3].rsplit("Lab-")[1][:-4]
-            if not m.stubborn or self.t() - m.asked > 0.005:  # Late activations are the ones that come right after a key
+            if not m.stubborn or m.asked != "key":  # Late activations are the ones that come right after a key
                 m.go(next(v[0] for v in m.windows.values() if v[2] == name))
         elif p[0] in ("key", "run"):
             ws = next(k for k, v in gate.CODES.items() if v == int(p[1])) if p[0] == "key" else p[-1]
             m.switched += 1
-            m.asked = self.t()
+            m.asked = p[0]
             if m.touched_at == m.switched:
                 self.stopped = "somebody touched the Mac"
             m.go(ws)
@@ -262,9 +274,9 @@ esac; done
 class Mac:
     """`stubborn`: an app that comes forward right after a key does not change the workspace, as it should be."""
 
-    def __init__(self, displays=ONE, touched_at=0, stubborn=True):
-        self.displays, self.log, self.said, self.switched, self.touched_at, self.stubborn = displays, [], [], 0, touched_at, stubborn
-        self.at, self.focus, self.free, self.paused, self.left, self.asked = "6", {}, {}, False, False, 0
+    def __init__(self, displays=ONE, touched_at=0, stubborn=True, deaf=False):
+        self.displays, self.log, self.said, self.switched, self.touched_at, self.stubborn, self.deaf = displays, [], [], 0, touched_at, stubborn, deaf
+        self.at, self.focus, self.free, self.paused, self.left, self.asked = "6", {}, {}, False, False, ""
         self.shown = ["6"] if len(displays) == 1 else ["1", "6"]
         self.windows = {100 + i: (ws, 900 + i, f"App{i}") for i, ws in enumerate(["1", "2", "3", "4", "9", "6"])}
 
@@ -325,7 +337,7 @@ class FakeGate(gate.Gate):
         self.tool.show()
         return ""
 
-    def start_app(self, name, ws):
+    def start_app(self, name, ws, every=0.3, must=True):
         self.cli("workspace", ws)
         n = 200 + len(self.mac.said) + len(self.pids)
         while n in self.mac.windows:
@@ -333,6 +345,7 @@ class FakeGate(gate.Gate):
         self.pids[name], self.windows[name] = 5000 + n, n
         self.mac.windows[n] = (ws, 5000 + n, name)
         self.tool.show()
+        return must or not self.mac.deaf
 
     def launch(self):
         self.mac.left = self.down = False
@@ -399,6 +412,12 @@ class Flow(unittest.TestCase):
     def test_a_late_app_that_wins_is_found(self):
         _, _, said = self.run_gate(Mac(stubborn=False), ["move"])
         self.assertIn("comes forward 0.3 s after a key changes nothing | 8 of 8 | 0 wrong | **FAIL**", said)
+
+    def test_a_window_not_taken_while_somebody_asks_fails_only_that(self):
+        _, stopped, said = self.run_gate(Mac(deaf=True), ["move"])
+        self.assertIsNone(stopped)
+        self.assertIn("asks list-windows every 70 ms | 3 of 3 | 0 wrong | **FAIL**", said)
+        self.assertEqual(said.count("**FAIL**"), 1)
 
     def test_over_the_owners_windows_only_bursts_press_keys(self):
         g, _, _ = self.run_gate(Mac(PAIR), ["switch"])

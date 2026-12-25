@@ -57,6 +57,13 @@ def compact(events, start):
     return [{"t": start - 1, "e": "win", "w": state, "gone": []}, *sorted(last.values(), key=lambda e: e["t"]), *rest]
 
 
+def watching(events, d, start, end):
+    """Whether pictures of display `d` came in all that time. Silence of a broken stream must not look like a clean switch."""
+    states = [e for e in events if e["e"] == "eyes" and e["d"] == d and e["t"] <= end]
+    before = [e["ok"] for e in states if e["t"] <= start]
+    return bool(before) and before[-1] and all(e["ok"] for e in states if e["t"] > start)
+
+
 def on(events, d):
     """The events of one display, and those that belong to none."""
     return [e for e in events if e.get("d", d) == d]
@@ -158,7 +165,10 @@ def switch(events, app_events, scene, w):
     everything = compact([e for e in events if e["t"] <= w["end"]], w["start"] - 0.5)
     d = scene["workspaces"][w["to"]]["display"]
     display = scene["displays"][d]
+    place = scene["workspaces"][w["to"]]
     scene = {**scene, "screen": display["screen"], "points": display["points"]}
+    if place.get("front"):  # Another program's tiny window has the keyboard there: that is how it should look again
+        scene["windows"] = {**scene["windows"], place["focus"]: {**scene["windows"][place["focus"]], "pid": place["front"]}}
     events = on(everything, d)
     app_events = [e for e in app_events if e["t"] <= w["end"]]
     raw = analyse.switch(events, app_events, scene, w["go"], w["end"], w["to"], w["start"])
