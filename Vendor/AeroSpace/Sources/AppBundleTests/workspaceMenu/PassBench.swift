@@ -1454,9 +1454,11 @@ final class PassBench {
         // An app that was asked for comes once. Twice looks as if the user had chosen it
         if FocusOwner.shared.requests.onTheWay.contains(where: { $0.pid == window.app.pid }) { return }
         log.add(.chosen(window.label), "by itself")
-        // As long as what the user asked for is still on its way, that is no reason to leave the workspace. Later it is
-        let newest = FocusOwner.shared.requests.newest
+        // For a second after a command, and as long as what the user asked for is still on its way, that is no reason to leave the
+        // workspace. Later it is, and also if a key has gone down since
+        let requests = FocusOwner.shared.requests, newest = requests.newest
         let isPending = newest?.state == .waiting || newest?.state == .sent
+            || newest?.state == .confirmed && newest?.target != nil && !requests.isChoiceOpen && requests.isRecent(EngineTime.current.now())
         if !isPending || window.nodeWorkspace == globalFocus.workspace || (globalFocus.windowOrNil?.app as? BenchApp)?.hasIgnoredFocus == true { wish = nil }
         mac.bringToFront(window)
     }

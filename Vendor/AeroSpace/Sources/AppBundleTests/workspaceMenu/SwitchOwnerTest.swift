@@ -665,6 +665,142 @@ struct SwitchOwnerTest {
 
     // MARK: -
 
+    // MARK: - What the judge found on the real writer (its seeds)
+
+    /// Point 4, seeds 111 and 277: the place is taken each time, and the rest ends in an error. It must come to an end, and
+    /// the next visits must not start all over again.
+    @Test func anAppThatTakesThePlaceAndRefusesTheRestIsNotAskedForEver() {
+        for sliver in [0, 30] as [CGFloat] {
+            let (world, old, new) = two()
+            for id in [old, new] { (world.app(of: id).sizeErrors, world.app(of: id).sliver) = (.max, sliver) }
+            world.movesItself(new, to: CGRect(x: 500, y: 300, width: 640, height: 480))
+            world.movesItself(old, to: CGRect(x: 40, y: 60, width: 640, height: 480))
+            world.switchTo("2")
+            #expect(world.settle(), "sliver \(sliver)")
+            #expect(world.count(.parked(old)) <= 5 && world.count(.asked(new)) <= 5, "sliver \(sliver): \(world.text)")
+            #expect(world.state.windows.values.allSatisfy { $0.ask == nil } && world.state.timer == nil)
+            for _ in 0 ..< 2 { world.switchTo("1"); world.settle(); world.switchTo("2"); world.settle() }
+            world.clearLog()
+            world.switchTo("1")
+            #expect(world.settle())
+            #expect(world.count(.parked(new)) == 1 && world.count(.asked(old)) == 1, "sliver \(sliver): \(world.text)")
+        }
+    }
+
+    /// Paused, too (seed 77).
+    @Test func aRefusalEndsWhilePaused() {
+        let (world, _, new) = two()
+        world.app(of: new).sizeErrors = .max
+        world.pause()
+        #expect(world.settle() && world.state.timer == nil)
+        #expect(world.count(.asked(new)) <= 5)
+    }
+
+    /// Point 5, seeds 8 and 456 (6 pt), 105, 134 and 395 (30 pt): it lands beside its place, each time.
+    @Test func aFreeWindowDoesNotCreep() {
+        for (shift, drop) in [(0, 6), (3, 12), (30, 0), (0, 30)] as [(CGFloat, CGFloat)] {
+            for pause in [100, 350, 2500] {
+                let world = SwitchWorld()
+                let free = world.window(on: "1", free: true)
+                world.window(on: "2")
+                (world.app(of: free).shift, world.app(of: free).drop, world.app(of: free).cell) = (shift, drop, 9)
+                world.start("1")
+                let home = world.frame(free)
+                for _ in 0 ..< 8 { world.switchTo("2"); world.pass(pause); world.switchTo("1"); world.pass(pause) }
+                #expect(world.settle())
+                let frame = world.frame(free)
+                #expect(frame.minX - home.minX == shift && frame.minY - home.minY == drop, "\(shift), \(drop), after \(pause) ms: \(frame) for \(home)")
+                #expect(home.width - frame.width < 9)
+                // And the user can still move it
+                world.app(of: free).slide = 0
+                world.movesItself(free, to: frame.offsetBy(dx: 0, dy: -8))
+                world.pass(100)
+                world.switchTo("2"); world.settle(); world.switchTo("1")
+                #expect(world.settle())
+                #expect(world.frame(free).minY == frame.minY - 8 + drop)
+            }
+        }
+    }
+
+    /// Point 7, seeds 8, 189, 388 and 454: commands came before three tries in a row, so it never learned.
+    @Test func whatAnAppInsistsOnIsLearnedAlthoughCommandsCome() {
+        for (shift, cell) in [(30, 0), (0, 45), (30, 45)] as [(CGFloat, CGFloat)] {
+            let (world, old, new) = two()
+            (world.app(of: new).shift, world.app(of: new).cell, world.app(of: new).claimsItsSize) = (shift, cell, false)
+            for _ in 0 ..< 3 { world.switchTo("2"); world.pass(450); world.switchTo("1"); world.pass(450) }
+            for _ in 0 ..< 3 {
+                world.clearLog()
+                world.switchTo("2")
+                let start = world.now
+                world.pass(700)
+                #expect(world.count(.asked(new)) == 1 && world.time(.parked(old))! < start + 100, "\(shift), \(cell): \(world.text)")
+                world.switchTo("1")
+                world.pass(700)
+            }
+        }
+    }
+
+    /// The same on the first visit: the app says where it is, and there it is seen. Nobody needs to wait for more.
+    @Test func anAppThatNamesItsOwnPlaceIsThere() {
+        let (world, old, new) = two()
+        (world.app(of: new).shift, world.app(of: new).cell, world.app(of: new).claimsItsSize) = (30, 45, false)
+        world.window(on: "2") // So the other one gets a new size
+        world.settle()
+        world.clearLog()
+        world.switchTo("2")
+        let start = world.now
+        world.settle()
+        #expect(world.time(.parked(old))! < start + 100, "\(world.text)")
+    }
+
+    /// Point 8, seeds 170 and 342: "shown" wrote over what was learned for "hidden".
+    @Test func whatStaysInViewOfAHiddenWindowIsLearnedOnce() {
+        let (world, old, _) = two()
+        world.app(of: old).sliver = 40
+        for _ in 0 ..< 2 { world.switchTo("2"); world.settle(); world.switchTo("1"); world.settle() }
+        for _ in 0 ..< 3 {
+            world.clearLog()
+            world.switchTo("2")
+            #expect(world.settle())
+            #expect(world.count(.parked(old)) == 1 && world.count(.asked(old)) == 0)
+            world.switchTo("1")
+            #expect(world.settle())
+            #expect(world.count(.asked(old)) == 1 && !world.isHidden(old))
+        }
+    }
+
+    /// Much of it in view is no sliver: it is asked again at each switch.
+    @Test func aHiddenWindowInFullViewIsNeverAccepted() {
+        let (world, old, _) = two()
+        world.app(of: old).refusesParking = true
+        for _ in 0 ..< 3 {
+            world.clearLog()
+            world.switchTo("2")
+            #expect(world.settle())
+            #expect(world.count(.parked(old)) == SwitchOwner.Limit.tries)
+            world.switchTo("1")
+            #expect(world.settle())
+        }
+    }
+
+    /// Point 12: a parked window that comes into view at a smaller size is only that, and not Mission Control.
+    @Test func aSmallerWindowInViewDoesNotStopTheList() {
+        let (world, old, new) = two()
+        world.switchTo("2")
+        world.settle()
+        world.clearLog()
+        let size = world.frame(old).size
+        world.movesItself(old, to: CGRect(x: 400, y: 300, width: size.width / 2, height: size.height / 2))
+        world.pass(500)
+        #expect(world.count(.parked(old)) == 1 && world.isHidden(old))
+        world.switchTo("1")
+        let start = world.now
+        end(world)
+        #expect(world.time(.parked(new))! < start + 100)
+    }
+
+    // MARK: -
+
     /// A close or fullscreen command took the write back, and then the app refused it.
     @Test func aWriteThatWasWithdrawnIsMadeAgain() {
         let (world, _, new) = two()

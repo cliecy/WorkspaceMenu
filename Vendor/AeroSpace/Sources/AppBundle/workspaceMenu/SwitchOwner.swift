@@ -33,6 +33,8 @@ enum SwitchOwner {
         static let look = 10
         /// How often a window is asked for the same goal: once, and twice more if it doesn't stay there.
         static let tries = 3
+        /// So much of a hidden window may stay in view, if its app or macOS insists.
+        static let sliver: CGFloat = 100
         /// The list may show the old size for this long after an app has said that it has the new one. Measured: 30 ms at
         /// most, unless the window slides.
         static let late = 50
@@ -194,6 +196,18 @@ enum SwitchOwner {
         /// The size is asked for once more at once, but only once. The ask stays the same with a new number, so nobody
         /// who waits for the window waits longer.
         var hasRepeated = false
+        /// The place the app named with it, and where the window was before. An app that names another place than it was
+        /// asked for, and is seen there, is there.
+        var tookAt: CGPoint?
+        var from: CGRect?
+    }
+
+    /// Where a window came to rest after it was asked for a goal.
+    struct Rest {
+        let goal: Goal
+        let at: CGRect
+        /// It is the goal, or the same place twice. Then it is what the app makes of this goal.
+        let isSure: Bool
     }
 
     struct Home: Equatable {
@@ -219,8 +233,10 @@ enum SwitchOwner {
         var stillSince = 0
         /// Since when it has been at its goal.
         var reachedAt: Time?
-        /// What it made of a goal: another size, or a place it insists on.
-        var settled: (goal: Goal, at: CGRect)?
+        /// What it makes of its goals: another size, a place it insists on, or a sliver in view when it is hidden. One for
+        /// each, as every visit asks for both. Commands don't change them.
+        var rested: Rest?, restedAway: Rest?
+        var settled: (goal: Goal, at: CGRect)? { rested.flatMap { $0.isSure ? ($0.goal, $0.at) : nil } }
         /// Its place while it is in view. Kept from the moment it is asked away until it is seen back.
         var home: Home?
         var homeSince = 0
@@ -243,6 +259,12 @@ enum SwitchOwner {
             if home == new { return }
             if now - homeSince > Limit.fullscreen { homeBefore = home }
             (home, homeSince) = (new, now)
+        }
+
+        mutating func rests(_ goal: Goal, at frame: CGRect, isRight: Bool = false) {
+            let last = goal == .hidden ? restedAway : rested
+            let rest = Rest(goal: goal, at: frame, isSure: isRight || last.map { $0.goal == goal && $0.at.isSame(frame) } ?? false)
+            if goal == .hidden { restedAway = rest } else { rested = rest }
         }
 
         mutating func forgetTries() { (tries, refusals, retryAt) = (0, 0, nil) }
@@ -470,7 +492,7 @@ private struct Step {
 
     private mutating func take(_ answer: Owner.Answer, _ number: Int) {
         // Also if the ask is over, because the window went away meanwhile: nothing else says where it was
-        if let id = state.windows.first(where: { $0.value.firstPark == number })?.key {
+        if answer != .moved, let id = state.windows.first(where: { $0.value.firstPark == number })?.key {
             if case .parked(let from?) = answer, state.windows[id]!.home == nil, !isHidden(from) { state.windows[id]!.home = home(from) }
             state.windows[id]!.firstPark = nil
         }
@@ -485,17 +507,23 @@ private struct Step {
             case .took(let frame):
                 state.windows[id]!.ask!.hasMoved = true
                 state.windows[id]!.ask!.doneAt = now
-                state.windows[id]!.ask!.took = frame.size
+                (state.windows[id]!.ask!.took, state.windows[id]!.ask!.tookAt) = (frame.size, frame.origin)
             case .done:
                 state.windows[id]!.ask!.hasMoved = true
                 state.windows[id]!.ask!.doneAt = now
             case .parked(let from):
                 state.windows[id]!.ask!.hasMoved = true
                 state.windows[id]!.ask!.doneAt = now
-                // Newer than any list: it may have been dragged right before
-                if let from, !state.windows[id]!.ask!.isOnItsWay, !isHidden(from) { state.windows[id]!.home = home(from) }
+                // Newer than any list: it may have been dragged right before. Where it came to rest after our last ask is no
+                // news: an app that always ends up a little beside its place would creep with each visit
+                if let from, !state.windows[id]!.ask!.isOnItsWay, !isHidden(from), !(state.windows[id]!.rested?.at.isSame(from) ?? false) { state.windows[id]!.home = home(from) }
             case .failed:
                 var window = state.windows[id]!
+                // It takes its place each time and refuses the rest. Where it is seen decides, as after any other answer
+                if window.ask!.hasMoved, window.refusals >= Limit.refusals / 4 {
+                    window.ask!.doneAt = now
+                    return state.windows[id] = window
+                }
                 // Nobody knows where it was, but it is still there
                 if window.ask?.goal == .hidden, window.home == nil, !(window.seen.map(isHidden) ?? false) {
                     window.isFromHome = false
@@ -512,7 +540,8 @@ private struct Step {
                 state.windows[id]!.refusals = Limit.refusals
                 return
         }
-        (state.windows[id]!.refusals, state.windows[id]!.retryAt) = (0, nil)
+        // The place alone is no end: the size may still be refused
+        if answer != .moved { (state.windows[id]!.refusals, state.windows[id]!.retryAt) = (0, nil) }
         if state.isBlind { state.windows[id]!.seen = nil } // It was seen before that
     }
 
@@ -526,7 +555,7 @@ private struct Step {
             if !state.isPaused || isOut { window.wanted = .nothing }
             window.isFromHome = window.isFromHome || window.home != nil && !isOut
             window.ask = window.ask.map { Owner.Ask(number: $0.number, goal: nil, isOnItsWay: true) }
-            (window.seen, window.settled, window.reachedAt, window.isOffScreen) = (nil, nil, nil, false)
+            (window.seen, window.rested, window.restedAway, window.reachedAt, window.isOffScreen) = (nil, nil, nil, nil, false)
             window.forgetTries()
             window.isAdrift = false
             state.windows[id] = window
@@ -664,6 +693,14 @@ private struct Step {
         }
     }
 
+    /// macOS keeps this much of some windows in view. More of it is no way to be hidden, however often it happens.
+    private func isSliver(_ frame: CGRect) -> Bool {
+        state.stages.allSatisfy {
+            let visible = $0.display.area.intersection(frame)
+            return visible.isNull || min(visible.width, visible.height) <= Limit.sliver
+        }
+    }
+
     private mutating func look(_ frames: [Owner.WindowId: CGRect?]?) {
         state.lastLook = now
         // No picture may hide Mission Control, and without a list nobody knows when the windows beneath are there
@@ -701,27 +738,29 @@ private struct Step {
             // The place it insisted on the last time will do
             let isThere = inView.map { $0.isAt(frame) && $0.hasSize(of: frame) || window.settled?.goal == ask.goal && $0.isSame(window.settled!.at) } ?? false
             let isAsTaken = inView.map { inView in inView.isAt(frame) && ask.took.map { inView.hasSize(of: CGRect(origin: frame.origin, size: $0)) } ?? false } ?? false
-            window.ask!.isSeen = (isThere || isAsTaken) && now - window.stillSince >= Limit.still
+            let isWhereItSays = inView.map { inView in
+                guard let took = ask.took, let at = ask.tookAt else { return false }
+                let named = CGRect(origin: at, size: took)
+                return inView.isAt(named) && inView.hasSize(of: named) && !(ask.from?.isAt(named) ?? false)
+            } ?? false
+            window.ask!.isSeen = (isThere || isAsTaken || isWhereItSays) && now - window.stillSince >= Limit.still
             window.ask!.lacksSize = !isThere && inView?.isAt(frame) ?? false && ask.doneAt.map { hasTakenAnother(window) || now - $0 >= Limit.late } ?? false
             isRight = isThere
         }
         if let ask = window.ask, let doneAt = ask.doneAt {
             let isAtRest = now - doneAt >= Limit.rest
-            if case .at(let frame) = ask.goal, let inView, ask.isSeen && isRight || isAtRest && inView.isAt(frame) && (inView.hasSize(of: frame) || window.tries > 1) { // A size can get lost
+            if ask.isSeen && isRight || isAtRest || ask.goal == .hidden && inView == nil {
                 window.ask = nil
-                window.settled = (.at(frame), inView)
-                window.isFromHome = false
-                if let home = home(CGRect(origin: inView.isAt(frame) ? frame.origin : inView.origin, size: inView.size)) { window.moveHome(home, now) }
-            } else if ask.goal == .hidden, inView == nil {
-                window.ask = nil
-            } else if isAtRest {
-                window.ask = nil
-                if window.tries >= Limit.tries, let goal = ask.goal, goal == window.goal, let inView { // It insists
-                    window.settled = (goal, inView)
-                    if ask.goal != .hidden, let home = home(inView) {
+                if case .at(let frame) = ask.goal, let inView {
+                    // A size can get lost, so it is asked for twice
+                    window.rests(.at(frame), at: inView, isRight: isRight || inView.isAt(frame) && (inView.hasSize(of: frame) || window.tries > 1))
+                    // Its own place stays the one it was asked for, whatever it made of it. Else each visit moves it further
+                    if ask.goal == window.goal, window.rested!.isSure {
                         window.isFromHome = false
-                        window.moveHome(home, now)
+                        if let home = home(frame) { window.moveHome(home, now) }
                     }
+                } else if ask.goal == .hidden, let inView, isSliver(inView) {
+                    window.rests(.hidden, at: inView)
                 }
             }
         }
@@ -731,7 +770,7 @@ private struct Step {
             if !window.isFromHome {
                 let hasMoved = before.map { !$0.isSame(inView) } ?? true
                 // Nobody asked it to go there, so it is the user's or the app's choice
-                let isKnown = [window.settled?.at, window.home?.frame].contains { $0.map(inView.isSame) ?? false }
+                let isKnown = [window.rested?.at, window.home?.frame].contains { $0.map(inView.isSame) ?? false }
                 if hasMoved, !isKnown, let home = home(inView) { window.moveHome(home, now) }
                 window.goal = goal(window)
                 if window.goal != nil, window.goal != .hidden, !isReached(window), before != nil, hasMoved {
@@ -764,7 +803,9 @@ private struct Step {
         switch goal {
             case .at(let frame): return window.seen?.isSame(frame) ?? false
             // Not on screen isn't hidden: behind a native fullscreen Space nothing is, and it comes back with the desktop
-            case .hidden: return window.seen.map(isHidden) ?? window.isFromHome
+            case .hidden:
+                if let away = window.restedAway, away.isSure, let seen = window.seen, seen.isSame(away.at) { return true }
+                return window.seen.map(isHidden) ?? window.isFromHome
         }
     }
 
@@ -899,7 +940,7 @@ private struct Step {
                 if window.home == nil { window.firstPark = state.lastNumber }
                 actions.append(.park(id, on: window.display, number: state.lastNumber))
         }
-        window.ask = Owner.Ask(number: state.lastNumber, goal: goal, isOnItsWay: isOnItsWay)
+        window.ask = Owner.Ask(number: state.lastNumber, goal: goal, isOnItsWay: isOnItsWay, from: window.seen)
         window.tries += 1
         state.windows[id] = window
     }
