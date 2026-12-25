@@ -145,6 +145,14 @@ import Testing
         }
     }
 
+    /// Seeds 174 and 189: the window before it belongs to another app, and macOS shows the other window of the same app first.
+    @Test(arguments: [15, 100, 200]) func f4AfterCloseTheWindowBeforeItKeepsTheKeys(_ later: Int) {
+        on(world([usual, comes(later.ms)], [w(0, 1), w(1, 1), w(0, 1)]), known: later < 200 ? nil : "22: the next window of the closed one's app is taken for the person's choice") { run in
+            run.does("click -2; wait 1500; click -3; wait 1500; close; wait 3000")
+            run.expect(1, 2)
+        }
+    }
+
     /// The person types in something that isn't ours, such as a password dialog.
     @Test func f4AWindowThatDidntHaveTheKeysCloses() {
         on(world([usual, usual], [w(0, 1), w(1, 1), w(1, 2)])) { run in
@@ -591,7 +599,7 @@ import Testing
     @Test(arguments: ["wait 2000", "wait 30; workspace 3; wait 2000"]) func r6AnAppThatDoesntCloseItsWindow(_ steps: String) {
         var careful = usual
         careful.asksBeforeClosing = true
-        on(world([careful, usual, usual], [w(0, 1), w(1, 1), w(2, 3)]), allows: [.slides, .sizes], known: "17: the window comes back without its size or the keys") { run in
+        on(world([careful, usual, usual], [w(0, 1), w(1, 1), w(2, 3)]), allows: [.slides, .sizes], known: "17: the window comes back without its size") { run in
             let before = run.frames
             run.does("close; \(steps)")
             #expect(run.home(of: 1) == "1")
