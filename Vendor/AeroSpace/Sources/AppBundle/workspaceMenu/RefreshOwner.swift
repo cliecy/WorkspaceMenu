@@ -35,6 +35,10 @@ struct RefreshSource {
     private static var wasOnConsole = false
 }
 
+extension RefreshRequests.Answer {
+    fileprivate func has(_ id: OpaqueWindowId) -> Bool { if case .has(let has, _, _) = windows { has[id] != nil } else { false } }
+}
+
 /// WorkspaceMenu: keeps the tree in line with the apps. `RefreshRequests` says when, and this does it: it asks the apps, runs
 /// the passes, and lets windows into the tree and out of it.
 @MainActor
@@ -61,6 +65,24 @@ final class RefreshOwner {
     private(set) var unanswered: Set<pid_t> = []
     /// Workspaces as they were before a window in them counted as closed, until the user changes a layout.
     private var before: [String: TreeSnapshot] = [:]
+
+    /// A window that was told to close, until it is clear what has become of it.
+    private struct Closing {
+        let since: ContinuousClock.Instant
+        /// Another tab may show in its place. So it keeps the place and the keys until its app has said that it is gone.
+        let keepsPlace: Bool
+        /// If it doesn't: the window that has the focus instead. Nobody has chosen that one.
+        var heir: OpaqueWindowId?
+        /// Since when it has gone, and no other tab is where it was.
+        var overAt: ContinuousClock.Instant?
+
+        mutating func isOver(_ now: ContinuousClock.Instant) { overAt = overAt ?? now }
+    }
+    private var closings: [OpaqueWindowId: Closing] = [:]
+    /// Since when their app no longer has these windows, though another tab has not taken their place yet.
+    private var goneSince: [OpaqueWindowId: ContinuousClock.Instant] = [:]
+    /// How long that can take, or an app that asks "Save?" before it closes a window.
+    private static let closingLimit: Duration = .seconds(1)
 
     private var now: ContinuousClock.Instant { EngineTime.current.now() }
 
@@ -127,6 +149,7 @@ final class RefreshOwner {
         isOurs = Self.realIsOurs
         requests = RefreshRequests()
         doubts = WindowDoubts()
+        (closings, goneSince) = ([:], [:])
         unanswered = []
         before = [:]
     }
@@ -227,8 +250,13 @@ final class RefreshOwner {
         for (pid, answer) in answers {
             for window in windows[pid] ?? [] {
                 switch doubts.find(window.windowId, in: answer, now: now) {
-                    case .there: isThere(window, answer)
-                    case .out: leave(window)
+                    case .there:
+                        (closings[window.windowId], goneSince[window.windowId]) = (nil, nil)
+                        isThere(window, answer)
+                    case .out where keepsPlace(window, answer), .gone where keepsPlace(window, answer): unsettled.inDoubt.insert(pid)
+                    case .out:
+                        leave(window)
+                        if !answer.has(window.windowId), !SwitchDriver.shared.isOnScreen(window.number) { closings[window.windowId]?.isOver(now) }
                     // For a moment after the screen was unlocked, an app can name no window at all. The window server has them
                     case .gone where answer.windows.namesNone && SavedPlaces.shared.shownWindows?.contains(window.windowId.rawId) == true:
                         unsettled.unread.insert(pid)
@@ -263,11 +291,43 @@ final class RefreshOwner {
         return unsettled
     }
 
-    /// `close`: the window counts as closed at once. If its app refuses, it comes back to its place.
-    func closing(_ window: Window) {
-        doubts.closing(window.windowId, now: now)
+    /// The `close` command must never reach a window that the user doesn't mean. Pressed again before the last window has gone, it would
+    /// close the one beside it, and right after another tab has come to the front the one behind that. It closes nothing then.
+    func mayClose(_ window: Window) -> Bool {
+        let pressed = FocusTurn.current?.time ?? now // An app that is slow can hold up the command for longer than the limit
+        for (id, closing) in closings where id == window.windowId || closing.heir == window.windowId {
+            if pressed < closing.since + Self.closingLimit, closing.overAt.map({ pressed < $0 }) ?? true { return false }
+        }
+        return window.app.isHidden || window.parent is MacosMinimizedWindowsContainer || NativeTabs.shared.isShown(window.windowId)
+    }
+
+    /// `close`: the window counts as closed at once, unless another tab may take its place. If its app refuses, it comes back to it.
+    func closing(_ window: Window, isAppQuitting: Bool = false) {
+        let id = window.windowId
+        doubts.closing(id, now: now)
         FocusOwner.shared.closing(window)
+        let keepsPlace = !isAppQuitting && NativeTabs.shared.mayHaveTabBehind(window)
+        closings = closings.filter { now < $0.value.since + .seconds(10) }
+        closings[id] = Closing(since: now, keepsPlace: keepsPlace)
+        if keepsPlace { return }
+        let hadFocus = globalFocus.windowOrNil == window
         leave(window)
+        if hadFocus { closings[id]?.heir = globalFocus.windowOrNil?.windowId }
+    }
+
+    /// The window that got the focus when this one closed. If another tab shows after all, the keys belong there.
+    func heir(of id: OpaqueWindowId) -> OpaqueWindowId? { closings[id].flatMap { now < $0.since + .seconds(3) ? $0.heir : nil } }
+
+    /// The app no longer has the window before the window server shows the next tab instead, and a slow one needs longer to say which that
+    /// is. If the others took the space and the keys meanwhile, all would move twice, and the next key would go to the wrong window.
+    private func keepsPlace(_ window: Window, _ answer: RefreshRequests.Answer) -> Bool {
+        let id = window.windowId
+        if answer.windows == .quit { return false }
+        if answer.has(id) { return closings[id]?.keepsPlace == true }
+        let since = goneSince[id] ?? now
+        goneSince[id] = since
+        guard now < since + Self.closingLimit else { return false }
+        return NativeTabs.shared.nextTabShows(after: window) || SwitchDriver.shared.isOnScreen(window.number) && NativeTabs.shared.mayHaveTabBehind(window)
     }
 
     private func leave(_ window: Window) {
@@ -307,6 +367,8 @@ final class RefreshOwner {
         leave(window)
         if let workspace = window.nodeWorkspace { before[workspace.name] = nil }
         doubts.removed(window.windowId)
+        goneSince[window.windowId] = nil
+        closings[window.windowId]?.isOver(now)
         window.garbageCollect()
     }
 

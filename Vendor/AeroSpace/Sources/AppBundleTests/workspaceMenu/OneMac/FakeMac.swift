@@ -103,6 +103,9 @@ final class FakeMac: @unchecked Sendable {
         var tellsHiddenAfter: Micro = 0
         /// Its windows go off the screen this much later than the app hides. On a real Mac the next app can be in front before that.
         var hidesWindowsAfter: Micro = 0
+        /// Once a tab has closed, its app says so at once, and the window list has it for this much longer instead of the next one. On real
+        /// Macs it is 5 to 70 ms.
+        var swapsTabsAfter: Micro = 0
         /// The setting `automatically-unhide-macos-hidden-apps`.
         var unhidesApps = false
         /// Until an app says that a window is in the Dock. It is off the screen as soon as it begins to go there. On a real Mac 330 ms.
@@ -448,7 +451,7 @@ final class FakeMac: @unchecked Sendable {
     // MARK: The window list
 
     private func isListed(_ window: FakeWindow) -> Bool {
-        if slide(of: window) == nil { return window.isOnScreen }
+        if slide(of: window) == nil { return window.stillSeen ?? window.isOnScreen }
         return window.place == .desktop && !window.app.isHidden && isOutOfSight(window.own)
     }
 
@@ -468,7 +471,7 @@ final class FakeMac: @unchecked Sendable {
         }
         return WindowListSource(
             onScreen: { [self] in read { [self] in barRows + order.filter(isListed).map(row) } },
-            only: { [self] ids in read(share: 3) { [self] in ids.compactMap { windows[$0] }.filter { $0.place != .closed }.map(row) } },
+            only: { [self] ids in read(share: 3) { [self] in ids.compactMap { windows[$0] }.filter { $0.place != .closed || $0.stillSeen != nil }.map(row) } },
             displays: { [self] in displays.map(\.frame) },
             now: { [self] in clock.instant },
         )
