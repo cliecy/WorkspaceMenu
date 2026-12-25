@@ -608,9 +608,13 @@ struct WindowEmptyState: View {
                              primary: (L.tryAgainNow, { model.perform(.reconnect) }))
             }
         case .accessibility:
-            DSEmptyState(symbol: "hand.raised", title: L.allowToArrange, message: L.allowMessage,
-                         caption: L.waitingForPermission,
-                         primary: (L.openAccessibilitySettings, { model.perform(.openAccessibilitySettings) }))
+            let isReplaced = model.accessProblem == .replaced
+            DSEmptyState(symbol: isReplaced ? "arrow.clockwise" : "hand.raised", title: L.accessTitle(model.accessProblem),
+                         message: L.accessMessage(model.accessProblem, offersRestart: model.accessOffersRestart),
+                         caption: isReplaced ? nil : L.waitingForPermission,
+                         primary: (model.accessFix.title, { model.perform(model.accessFix.action) }),
+                         secondary: isReplaced || !model.accessOffersRestart ? nil
+                             : (GuidedPermission.restartButton, { model.perform(.relaunch) }))
         case .notRunning:
             DSEmptyState(symbol: "power", title: L.problemSentence(.aeroSpaceNotRunning),
                          primary: (L.openAeroSpace, { model.perform(.launchAeroSpace) }),

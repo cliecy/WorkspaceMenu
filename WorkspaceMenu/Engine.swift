@@ -53,6 +53,25 @@ enum EngineMode: String, CaseIterable {
     static let onboardedKey = "workspaceMenu.onboarded"
 }
 
+/// The app's own program file. When an update puts another one in its place while WorkspaceMenu runs, macOS keeps the
+/// apps opened from then on out of its reach until it restarts.
+struct AppFiles: Equatable {
+    private let device: Int32, file: UInt64, size: Int64, written: Int, nanoseconds: Int
+
+    /// Nil when there is no file: moved or deleted, not replaced.
+    init?(path: String) {
+        var info = stat()
+        guard stat(path, &info) == 0 else { return nil }
+        (device, file, size) = (info.st_dev, info.st_ino, info.st_size)
+        (written, nanoseconds) = (info.st_mtimespec.tv_sec, info.st_mtimespec.tv_nsec)
+    }
+
+    private static let path = Bundle.main.executablePath ?? ""
+    static let atLaunch = AppFiles(path: path)
+    static var replaced: Bool { wasReplaced(atLaunch, now: AppFiles(path: path)) }
+    static func wasReplaced(_ before: AppFiles?, now: AppFiles?) -> Bool { before != nil && now != nil && before != now }
+}
+
 @MainActor
 final class EngineSession {
     private(set) var mode: EngineMode = .companion
@@ -62,6 +81,10 @@ final class EngineSession {
     var floatingChanged: @MainActor (_ id: UInt64, _ app: String, _ floating: Bool, _ focused: Bool) -> Void = { _, _, _, _ in }
     /// `fullscreen` maximized or restored a window; never a rule, or the engine ending it by itself.
     var maximizedChanged: @MainActor (_ id: UInt64, _ app: String, _ maximized: Bool, _ focused: Bool) -> Void = { _, _, _, _ in }
+    /// macOS started or stopped letting the engine move windows, those of one app or all.
+    var accessChanged: @MainActor () -> Void = {}
+    /// A shortcut from the config did nothing, because macOS doesn't let the engine move windows.
+    var shortcutRefused: @MainActor () -> Void = {}
     /// A window came to a workspace or left it. Engine events don't say so for a window that closes in the background.
     var windowsChanged: @MainActor () -> Void = {}
     private var started = false
@@ -97,6 +120,7 @@ final class EngineSession {
 
     func begin(modes: WindowModeController, places: WindowPlacesController) -> Bool {
         #if INTEGRATED
+        _ = AppFiles.atLaunch
         lock = Self.takeLock()
         guard lock >= 0 else { return false }
 
@@ -178,6 +202,8 @@ final class EngineSession {
             workspaceMenuWindowMaximizedChanged = { [weak self] id, app, maximized, focused in
                 self?.maximizedChanged(id, app, maximized, focused)
             }
+            workspaceMenuAccessChanged = { [weak self] in self?.accessChanged() }
+            workspaceMenuShortcutRefused = { [weak self] in self?.shortcutRefused() }
             workspaceMenuWorkspaceWindowsChanged = { [weak self] _ in self?.windowsChanged() }
             // Host shortcuts start after the engine registered its own bindings, and yield to them.
             HotkeyCenter.shared.reserved = {
@@ -228,6 +254,8 @@ final class EngineSession {
             workspaceMenuStripRefused = nil
             workspaceMenuWindowFloatingChanged = nil
             workspaceMenuWindowMaximizedChanged = nil
+            workspaceMenuAccessChanged = nil
+            workspaceMenuShortcutRefused = nil
             workspaceMenuWorkspaceWindowsChanged = nil
             workspaceMenuOnReady = nil
             workspaceMenuBindingsWillChange = nil

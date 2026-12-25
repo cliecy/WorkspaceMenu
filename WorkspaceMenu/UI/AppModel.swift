@@ -199,7 +199,14 @@ final class AppModel: ObservableObject {
     @Published var focusMode: WindowMode?
     /// Changes whenever window behaviour settings change, so views reading `modes` refresh.
     @Published var modeRevision = 0
+    /// Set by `noteAccess`, and by the image tool (tools/render-panel).
     @Published var axTrusted = Permission.trusted
+    /// Why not, while `axTrusted` is false.
+    @Published private(set) var accessProblem = AccessProblem.notAllowed
+    /// That has been so for a while (`PermissionWait`).
+    @Published var accessOffersRestart = false
+    /// Apps whose windows macOS keeps from WorkspaceMenu although it has the permission, by name.
+    @Published var refusedApps: [String] = []
     /// True while the built-in CGEventTap for mouse side buttons is active.
     @Published var mouseButtonsActive = false
 
@@ -539,7 +546,7 @@ final class AppModel: ObservableObject {
 
     /// `stageManager: false` leaves out the Stage Manager part for surfaces that show it separately.
     func liveStatus(stageManager: Bool) -> String {
-        guard connection == .online, integrated else { return L.status(connection, engine: engine, problem: problem) }
+        guard connection == .online, integrated else { return L.status(connection, engine: engine, problem: problem, access: accessProblem) }
         if let full = focusedFullscreen { return full.label }
         let visible = spaces.filter(\.visible).sorted { $0.focus && !$1.focus }
         guard !visible.isEmpty else { return L.status(connection, engine: engine, problem: problem) }
@@ -1438,6 +1445,20 @@ final class AppModel: ObservableObject {
         NotificationCenter.default.post(name: Self.languageChanged, object: self)
     }
 
+    /// Notes what macOS allows now. It can still say yes when no app lets WorkspaceMenu in any more, for example once
+    /// WorkspaceMenu was removed from the list. The engine finds that out, and `problem` says so.
+    func noteAccess(_ access: Permission.Access = Permission.access, isReplaced: Bool = AppFiles.replaced) {
+        let trusted = access == .all && problem != .accessibility
+        let reason = AccessProblem.of(access, isReplaced: isReplaced)
+        if axTrusted != trusted { axTrusted = trusted }
+        if accessProblem != reason { accessProblem = reason }
+    }
+
+    /// What helps when the permission is missing.
+    var accessFix: (title: String, action: AppAction) {
+        accessProblem == .replaced ? (GuidedPermission.restartButton, .relaunch) : (L.openAccessibilitySettings, .openAccessibilitySettings)
+    }
+
     // MARK: Health
 
     func healthContext() -> HealthContext {
@@ -1445,10 +1466,11 @@ final class AppModel: ObservableObject {
         switch connection {
         case .online: engineState = .running
         case .paused: engineState = .paused
-        case .connecting: engineState = problem == .none ? .connecting : .problem(L.problemSentence(problem))
-        case .offline: engineState = .problem(L.status(.offline, engine: engine, problem: problem))
+        case .connecting: engineState = problem == .none ? .connecting : .problem(L.problemSentence(problem, access: accessProblem))
+        case .offline: engineState = .problem(L.status(.offline, engine: engine, problem: problem, access: accessProblem))
         }
-        return HealthContext(integrated: integrated, accessibility: axTrusted, engine: engineState, config: config.state,
+        return HealthContext(integrated: integrated, accessibility: axTrusted, accessProblem: accessProblem,
+                             offersRestart: accessOffersRestart, refusedApps: refusedApps, engine: engineState, config: config.state,
                              configChangedOutside: config.changedOutside, stageManagerWorkspace: stageManagerReason,
                              mouseSideButtons: mouseSideButtons, mouseButtonsActive: mouseButtonsActive,
                              fullscreenCount: presentedFullscreen.count, autoUpdates: updates.autoCheckUpdates,
@@ -1459,6 +1481,7 @@ final class AppModel: ObservableObject {
     func action(for fix: HealthFix) -> AppAction? {
         switch fix {
         case .openAccessibility: return .openAccessibilitySettings
+        case .restart: return .relaunch
         case .reconnect: return .reconnect
         case .resume: return .togglePause
         case .createConfig: return .createConfigFile

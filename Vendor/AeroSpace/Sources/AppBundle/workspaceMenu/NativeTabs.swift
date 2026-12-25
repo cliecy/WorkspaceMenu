@@ -154,7 +154,7 @@ final class NativeTabs {
         var notTabs: Set<OpaqueWindowId> = []
         for window in managedWindows() where !shownNow.contains(window.windowId.rawId) && !window.inNativeSpace {
             guard let since = suspected[window.windowId], server.now() - since >= Self.settle else { continue }
-            if try await window.getMacosWindowNativeState(.cancellable) ?? .normal != .normal { notTabs.insert(window.windowId) }
+            if let state = try await window.getMacosWindowNativeState(.cancellable), state != .normal { notTabs.insert(window.windowId) }
         }
         update(server, shownNow, notTabs) // No suspension point: the tree cannot change halfway
     }
@@ -253,6 +253,8 @@ final class NativeTabs {
                 fullscreenBackground.insert(id)
             } else {
                 background[id] = Mark(since: now, before: window.nodeWorkspace.flatMap { snapshots[$0.name] })
+                // It can't come to the front any more. A tab opened so soon after its window that no pass has seen that one
+                if globalFocus.windowOrNil == window, let other = windows[owner], other.nodeWorkspace === window.nodeWorkspace { refocus(window, id, other) }
             }
         }
 

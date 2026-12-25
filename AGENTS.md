@@ -80,13 +80,11 @@ Sort the new commits into bug fixes, macOS accessibility changes, features, refa
 
 ### Known pending work
 
-v0.22.2-Beta (`fe2dc612`, "Adopt to macOS 27.3 ax changes") changes how the engine checks the Accessibility permission on macOS 27.3. It passes `kAXTrustedCheckOptionTargetBundleIdentifier = kAXTrustedCheckTargetAllApplications`, and it shows its own prompt because 27.3 no longer shows one. Taking only the engine part fixes half the problem.
+Upstream's commits after the reviewed one that matter to us, as of 2026-12-25. Compare each with our own patches first:
 
-- Done ahead of the sync: the host checks through `WorkspaceMenu/Permission.swift` with the same option and guides the user with a panel whose icon they drag into the app picker, and the engine's check already carries the option (see UPSTREAM.md).
-- Still to decide at the sync: drop upstream's own NSAlert prompt and menu text, because the host's guide covers it. If it is kept, it must say WorkspaceMenu, not `aeroSpaceAppName`, and must not compete with the host's onboarding.
-- In the trial merge, the only conflicts were `initAppBundle.swift` and `util/accessibility.swift`. Keep our removal of the `tccutil reset`.
-
-Do this together with the next sync, either before the owner installs macOS 27.3 or when upstream has more changes worth taking, whichever comes first.
+- `6d4865a9`: a fix, empty workspaces with a fixed display were never removed. We patched the same function, `Workspace.forceAssignWorkspaces`.
+- `a3852575` and `30ba9bfa`: windows come back when a signal ends the app. Our quit goes through the host.
+- `f53f54e5`: Typeless' status window counts as a popup.
 
 ### Talking to upstream
 

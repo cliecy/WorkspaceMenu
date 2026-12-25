@@ -948,6 +948,13 @@ protocol WindowEngine: AnyObject {
     var isMovingWindows: Bool { get }
     /// The host applied an app rule that floats this open window: it floats by rule from now on.
     func noteRuleFloated(_ id: UInt64)
+    /// Whether macOS lets the engine move windows now. No session runs while it doesn't. Asking then also makes the
+    /// engine look again.
+    func canMoveWindows() -> Bool
+    /// The same, but it takes an app's word for it instead of macOS's.
+    func confirmAccess() async -> Bool
+    /// The apps whose windows macOS keeps from the engine, by name.
+    func refusedApps() -> [String]
 }
 
 extension WindowEngine {
@@ -958,6 +965,14 @@ extension WindowEngine {
     var isMovingWindows: Bool { false }
     func maximizedWindows() async -> [String: MaximizedWindow] { [:] }
     func list(_ arguments: [String]) async -> Data? { nil }
+    func canMoveWindows() -> Bool { true }
+    func confirmAccess() async -> Bool { canMoveWindows() }
+    func refusedApps() -> [String] { [] }
+
+    /// Why a session didn't run.
+    var notRunning: String {
+        canMoveWindows() ? tr("Tiling is paused or still starting.", "平铺已暂停或仍在启动。") : L.accessSentence(.current)
+    }
 }
 
 // MARK: - Controller
@@ -1129,8 +1144,7 @@ final class WindowModeController {
             return (moved > 0, label)
         }
         guard let result else {
-            return Outcome(ok: false, message: tr("Tiling is paused or still starting.", "平铺已暂停或仍在启动。"),
-                           symbol: "pause.circle")
+            return Outcome(ok: false, message: engine.notRunning, symbol: "pause.circle")
         }
         return Outcome(ok: result.ok, message: result.ok ? tr("Snapped · \(label)", "已吸附 · \(label)") : label,
                        symbol: "rectangle.3.group", recordedUndo: undoSteps != steps)
@@ -1470,8 +1484,7 @@ final class WindowModeController {
             return (outcome.ok, outcome.message)
         }
         guard let result else {
-            return Outcome(ok: false, message: tr("Tiling is paused or still starting.", "平铺已暂停或仍在启动。"),
-                           symbol: "pause.circle")
+            return Outcome(ok: false, message: engine.notRunning, symbol: "pause.circle")
         }
         return Outcome(ok: result.ok, message: result.message, symbol: symbol, toggled: toggled,
                        recordedUndo: undoSteps != steps)

@@ -286,7 +286,8 @@ enum L {
     }
 
     /// The one-line status sentence for the Panel header, the logo tooltip and Health.
-    static func status(_ connection: AppModel.Connection, engine: EngineMode, problem: Problem) -> String {
+    static func status(_ connection: AppModel.Connection, engine: EngineMode, problem: Problem,
+                       access: AccessProblem = .notAllowed) -> String {
         switch connection {
         case .online:
             return engine == .integrated ? tr("WorkspaceMenu is on", "WorkspaceMenu 已开启") : tr("AeroSpace is on", "AeroSpace 已开启")
@@ -295,9 +296,9 @@ enum L {
                 ? tr("Tiling is paused. Windows stay where they are.", "平铺已暂停，窗口保持原位。")
                 : tr("AeroSpace is paused. Windows stay where they are.", "AeroSpace 已暂停，窗口保持原位。")
         case .connecting:
-            return problem == .none ? connecting : problemSentence(problem)
+            return problem == .none ? connecting : problemSentence(problem, access: access)
         case .offline:
-            return problem == .none ? problemSentence(.unreadable) : problemSentence(problem)
+            return problem == .none ? problemSentence(.unreadable) : problemSentence(problem, access: access)
         }
     }
 
@@ -318,11 +319,10 @@ enum L {
         return stageManagerOff ? line + tr(" · Stage Manager off", " · 台前调度已关闭") : line
     }
 
-    static func problemSentence(_ problem: Problem) -> String {
+    static func problemSentence(_ problem: Problem, access: AccessProblem = .notAllowed) -> String {
         switch problem {
         case .none: return ""
-        case .accessibility:
-            return tr("WorkspaceMenu needs \(permission) permission to move windows.", "WorkspaceMenu 需要\(permission)权限才能移动窗口。")
+        case .accessibility: return accessSentence(access)
         case .aeroSpaceNotRunning: return tr("AeroSpace isn't running.", "AeroSpace 未运行。")
         case .aeroSpaceNotInstalled: return tr("AeroSpace isn't installed.", "未安装 AeroSpace。")
         case .cliMissing:
@@ -332,6 +332,19 @@ enum L {
             return tr("The aerospace command-line tool couldn't start. Check its path and permissions.",
                       "aerospace 命令行工具无法启动，请检查路径和权限。")
         case .unreadable: return tr("Can't read workspaces right now.", "暂时无法读取工作区。")
+        }
+    }
+
+    /// Why WorkspaceMenu can't move windows, wherever one sentence has to say it.
+    static func accessSentence(_ problem: AccessProblem) -> String {
+        switch problem {
+        case .notAllowed:
+            return tr("WorkspaceMenu needs \(permission) permission to move windows.", "WorkspaceMenu 需要\(permission)权限才能移动窗口。")
+        case .chosenApps:
+            return tr("Only the apps you chose are allowed. Tiling needs all of them.", "只允许了你选取的 App。平铺需要控制所有 App。")
+        case .replaced:
+            return tr("WorkspaceMenu was updated while it was running. Restart it to go on tiling.",
+                      "WorkspaceMenu 在运行时被更新了。重新启动后，平铺会继续。")
         }
     }
 
@@ -417,13 +430,11 @@ enum L {
     static var quitAeroSpace: String { tr("Quit AeroSpace", "退出 AeroSpace") }
     static var quitAeroSpaceEllipsis: String { tr("Quit AeroSpace…", "退出 AeroSpace…") }
     static var quitAeroSpaceExplanation: String { tr("Tiling stops; WorkspaceMenu stays open.", "平铺将停止，WorkspaceMenu 继续运行。") }
-    /// What System Settings calls the permission: System & App Protection Override from macOS 27.3, Accessibility before.
-    static var permission: String {
-        Permission.protectionOverride ? tr("System & App Protection Override", "系统与App保护覆盖") : tr("Accessibility", "辅助功能")
-    }
+    /// What System Settings calls the permission on this macOS.
+    static var permission: String { Permission.Pane.current.name }
     static var permissionTitle: String { tr("\(permission) permission", "\(permission)权限") }
     static var openAccessibilitySettings: String {
-        Permission.protectionOverride ? tr("Open Privacy Settings", "打开隐私设置") : tr("Open Accessibility Settings", "打开辅助功能设置")
+        Permission.Pane.current == .accessibility ? tr("Open Accessibility Settings", "打开辅助功能设置") : tr("Open Privacy Settings", "打开隐私设置")
     }
     static var openDisplaysSettings: String { tr("Open Displays Settings", "打开显示器设置") }
 
@@ -462,9 +473,23 @@ enum L {
 
     // MARK: Panel and window states
 
-    static var allowToArrange: String { tr("Allow WorkspaceMenu to arrange windows", "允许 WorkspaceMenu 排列窗口") }
-    static var allowMessage: String {
-        tr("macOS needs your permission first. This updates by itself once you allow it.", "macOS 需要你先授权。授权后这里会自动更新。")
+    static func accessTitle(_ problem: AccessProblem) -> String {
+        problem == .replaced ? tr("Restart WorkspaceMenu to arrange windows", "重新启动 WorkspaceMenu 才能排列窗口")
+            : tr("Allow WorkspaceMenu to arrange windows", "允许 WorkspaceMenu 排列窗口")
+    }
+    /// `offersRestart`: macOS has said no for a while, which can be an old answer.
+    static func accessMessage(_ problem: AccessProblem, offersRestart: Bool) -> String {
+        switch problem {
+        case .notAllowed:
+            return offersRestart
+                ? tr("macOS needs your permission first. If you have already allowed it, restart WorkspaceMenu.",
+                     "macOS 需要你先授权。如果已经授权，请重新启动 WorkspaceMenu。")
+                : tr("macOS needs your permission first. This updates by itself once you allow it.", "macOS 需要你先授权。授权后这里会自动更新。")
+        case .chosenApps: return accessSentence(.chosenApps)
+        case .replaced:
+            return tr("It was updated while it was running. Until it restarts, macOS doesn't let it move windows.",
+                      "它在运行时被更新了。重新启动之前，macOS 不让它移动窗口。")
+        }
     }
     static var waitingForPermission: String { tr("Waiting for permission…", "等待授权…") }
     static var openAeroSpace: String { tr("Open AeroSpace", "打开 AeroSpace") }
@@ -700,6 +725,20 @@ enum L {
     }
     static var connected: String { tr("Connected", "已连接") }
     static var permissionGranted: String { tr("Permission granted. Workspace switching is ready.", "已授权，可以切换工作区。") }
+    /// Quitting can't bring the windows of other workspaces back then. The next start with the permission does.
+    static func permissionLost(_ problem: AccessProblem) -> String {
+        switch problem {
+        case .notAllowed:
+            return tr("macOS no longer lets WorkspaceMenu move windows. Allow it again before you quit: the windows of other workspaces wait at the edge of the screen.",
+                      "macOS 不再允许 WorkspaceMenu 移动窗口。请先重新授权再退出：其他工作区的窗口还停在屏幕边缘。")
+        case .chosenApps:
+            return tr("Tiling needs all apps, not only those you chose. Allow them before you quit: the windows of other workspaces wait at the edge of the screen.",
+                      "平铺需要控制所有 App，而不只是你选取的。请先允许所有 App 再退出：其他工作区的窗口还停在屏幕边缘。")
+        case .replaced: return accessSentence(.replaced)
+        }
+    }
+    /// "Notes, Slack" / 「备忘录、Slack」.
+    static func names(_ names: [String]) -> String { names.joined(separator: tr(", ", "、")) }
     static var shortcutSaved: String { tr("Shortcut saved", "已保存快捷键") }
     static var shortcutRemoved: String { tr("Shortcut removed", "已移除快捷键") }
     static func shortcutsFilled(_ count: Int) -> String {

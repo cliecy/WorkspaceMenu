@@ -564,9 +564,16 @@ final class SwitchWorld {
         }
         let width = area.width / CGFloat(max(1, columns.count))
         return present.filter { columns.contains($0) || windows[$0]!.isFree }.map { id in
-            let place: Owner.Place = columns.firstIndex(of: id).map { .frame(CGRect(x: area.minX + CGFloat($0) * width, y: area.minY, width: width, height: area.height)) } ?? .ownPlace
+            let place: Owner.Place = columns.firstIndex(of: id).map { .frame(CGRect(x: area.minX + CGFloat($0) * width, y: area.minY, width: width, height: area.height)) } ?? stays(id, area) ?? .ownPlace
             return Owner.Shown(window: id, app: windows[id]!.app.id, place: arranged[id].map { .frame($0) } ?? place)
         }
+    }
+
+    /// As the plan has it for a free window in view on its display: it stays where it is seen, or where it is on its way to.
+    private func stays(_ id: WindowId, _ area: CGRect) -> Owner.Place? {
+        guard let it = state.windows[id], !it.isFromHome, it.goal != .hidden, var frame = it.seen else { return nil }
+        if it.ask != nil, case .at(let asked) = it.goal { frame = asked }
+        return area.contains(CGPoint(x: frame.midX, y: frame.midY)) ? .stays(frame) : nil
     }
 
     /// The window of the workspace that has the focus, or the first one that can.

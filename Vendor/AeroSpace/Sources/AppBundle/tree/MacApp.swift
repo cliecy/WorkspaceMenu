@@ -12,6 +12,7 @@ final class MacApp: AbstractApp {
     private let axApp: ThreadGuardedValue<AXUIElement>
     private let appAxSubscriptions: ThreadGuardedValue<[AxSubscription]> // keep subscriptions in memory
     private let windows: ThreadGuardedValue<[UInt32: AxWindow]> = .init([:])
+    private let renewal: Renewal // WorkspaceMenu
     let writer: AppWriter // WorkspaceMenu: the only one that asks the app to move its windows
     private var thread: Thread?
     private var windowIdMapping = BiDictionary<OpaqueWindowId, UInt32>()
@@ -43,6 +44,7 @@ final class MacApp: AbstractApp {
         assert(!axSubscriptions.isEmpty)
         self.appAxSubscriptions = .init(axSubscriptions)
         self.thread = thread
+        renewal = Renewal(nsApp: nsApp, axApp: self.axApp, subscriptions: appAxSubscriptions, windows: windows)
         writer = AppWriter(
             app: AxWriterApp(app: { [axApp = self.axApp] in axApp.threadGuarded }, window: { [windows] in windows.threadGuarded[$0]?.ax }),
             thread: RunLoopWriterThread(thread: thread),
@@ -70,15 +72,15 @@ final class MacApp: AbstractApp {
         let thread = Thread {
             $axTaskLocalAppThreadToken.withValue(AxAppThreadToken(pid: pid, idForDebug: nsApp.idForDebug)) {
                 let axApp = AXUIElementCreateApplication(nsApp.processIdentifier)
-                let handlers: HandlerToNotifKeyMapping = unsafe [
-                    (refreshObs, [kAXWindowCreatedNotification, kAXFocusedWindowChangedNotification] + (experimentalNativeTabs ? [kAXMainWindowChangedNotification] : [])),
-                ]
                 let job = RunLoopJob(.cancellable)
-                let subscriptions = (try? unsafe AxSubscription.bulkSubscribe(nsApp, axApp, job, handlers))?.valueOrNilIfTimeout ?? []
+                // WorkspaceMenu: a question comes first, because it notes a refusal. What we can't register for doesn't say why
+                let answers = if case .timeout = axApp.getIndividual(Ax.roleAttr) { false } else { true }
+                let subscriptions = answers ? (try? subscribe(nsApp, axApp, job))?.valueOrNilIfTimeout ?? [] : []
                 let isGood = !subscriptions.isEmpty
                 let app = isGood ? MacApp(nsApp, axApp, subscriptions, Thread.current) : nil
 
                 let appAxSubscriptionsThreadGuarded = app?.appAxSubscriptions
+                let lapsedThreadGuarded = app?.renewal.lapsed
                 let windowsThreadGuarded = app?.windows
                 let axAppThreadGuarded = app?.axApp
 
@@ -91,6 +93,7 @@ final class MacApp: AbstractApp {
                     CFRunLoopRun()
 
                     // Destroy AX objects in reverse order of their creation
+                    lapsedThreadGuarded?.destroy()
                     appAxSubscriptionsThreadGuarded?.destroy()
                     windowsThreadGuarded?.destroy()
                     axAppThreadGuarded?.destroy()
@@ -102,6 +105,13 @@ final class MacApp: AbstractApp {
 
         try await wip.await(.cancellable)
         return allAppsMap[pid]
+    }
+
+    fileprivate static func subscribe(_ nsApp: NSRunningApplication, _ axApp: AXUIElement, _ job: RunLoopJob) throws -> ResOrTimeout<[AxSubscription]> {
+        let handlers: HandlerToNotifKeyMapping = unsafe [
+            (refreshObs, [kAXWindowCreatedNotification, kAXFocusedWindowChangedNotification] + (experimentalNativeTabs ? [kAXMainWindowChangedNotification] : [])),
+        ]
+        return try unsafe AxSubscription.bulkSubscribe(nsApp, axApp, job, handlers)
     }
 
     func nativeWindowId(of windowId: OpaqueWindowId) -> UInt32? { experimentalNativeTabs ? windowIdMapping.forward[windowId] : UInt32.init(windowId.rawId) }
@@ -268,12 +278,8 @@ final class MacApp: AbstractApp {
     /// WorkspaceMenu: nil if the app doesn't say, as while the screen is locked.
     func getMacosWindowNativeState(_ windowId: OpaqueWindowId, _ cm: CancellationMode) async throws -> MacosWindowNativeState? {
         try await withWindow(windowId, cm) { window, job in
-            switch window.getMultiple(Ax.isFullscreenAttr, Ax.minimizedAttr) {
-                case (.succ(true), _): .nativeFullscreen
-                case (_, .succ(true)): .nativeMinimized
-                case (.succ, _), (_, .succ): .normal
-                default: nil
-            }
+            let (isFullscreen, isMinimized) = window.getMultiple(Ax.isFullscreenAttr, Ax.minimizedAttr)
+            return MacosWindowNativeState(isFullscreen: isFullscreen, isMinimized: isMinimized)
         }
     }
 
@@ -282,6 +288,7 @@ final class MacApp: AbstractApp {
         if pid == myPid { return .has([:]) } // AX requests crash if you send them to yourself
         guard let nsApp = allAppsMap[pid]?.nsApp ?? NSRunningApplication(processIdentifier: pid), !nsApp.isTerminated else {
             await allAppsMap[pid]?.destroy()
+            RefusedApps.shared.forget(pid)
             return .quit
         }
         // "About this Mac" window, TouchID, and a lot of other utility windows
@@ -296,13 +303,14 @@ final class MacApp: AbstractApp {
         let inTree = MacWindow.allWindows.filter { $0.macApp === self }.map(\.windowId).toSet()
         let nativeInTree = inTree.compactMap(nativeWindowId).toSet()
         let read = try await thread
-            .runInLoop(.cancellable) { [nsApp, windows, axApp, bgTabsScheduledForPrune] (job) -> ([UInt32: WindowLifeStatus], [UInt32: AxNativeTabGroupFingerprint], unread: Set<UInt32>)? in
+            .runInLoop(.cancellable) { [nsApp, windows, axApp, renewal, bgTabsScheduledForPrune] (job) -> ([UInt32: WindowLifeStatus], [UInt32: AxNativeTabGroupFingerprint], unread: Set<UInt32>)? in
                 let axWindows: [WindowIdAndAxUiElement]
                 switch axApp.threadGuarded.getIndividual(Ax.windowsAttr) {
                     case .succ(let it): axWindows = it
                     case .fail: axWindows = []
                     case .timeout: return nil
                 }
+                RefusedApps.shared.answered(nsApp.processIdentifier)
                 let reading = try WindowReading(
                     known: windows.threadGuarded.filter { !bgTabsScheduledForPrune.contains($0.key) },
                     listed: axWindows.map { ($0.windowId, $0.ax) },
@@ -312,6 +320,7 @@ final class MacApp: AbstractApp {
                 )
                 // As long as the tree has a missing window, it can be asked once more
                 windows.threadGuarded = reading.there.merging(reading.missing.filter { nativeInTree.contains($0.key) }) { there, _ in there }
+                renewal.goOn()
                 let listed = axWindows.map(\.windowId).toSet()
                 return (
                     reading.there.keys.associate(with: { it in !experimentalNativeTabs || listed.contains(it) ? .alive : .invisible }),
@@ -333,6 +342,22 @@ final class MacApp: AbstractApp {
         }
         let unreadIds = unread.map(getOrRegisterOpaqueWindowId).toSet()
         return .has(aliveOrInvisibleMap, missing: inTree.subtracting(aliveOrInvisibleMap.keys).subtracting(unreadIds), unread: unreadIds)
+    }
+
+    /// For `WindowPermission`: whether any app that we know answers now. Those that hang or refuse don't hold up the others.
+    @MainActor static func doesAnyAnswer() async -> Bool {
+        let settled = Signal()
+        var (open, hasAnswer) = (allAppsMap.count, false)
+        for app in allAppsMap.values {
+            Task.startUnstructured { @MainActor in
+                let role = try? await app.thread?.runInLoop(.cancellable) { [axApp = app.axApp] _ in axApp.threadGuarded.getIndividual(Ax.roleAttr).valueOrNil }
+                open -= 1
+                if role != nil { hasAnswer = true }
+                if hasAnswer || open == 0 { settled.fire() }
+            }
+        }
+        if open > 0 { await settled.wait(until: nil) }
+        return hasAnswer
     }
 
     private var bgTabsScheduledForPrune: Set<UInt32> = []
@@ -394,6 +419,35 @@ final class MacApp: AbstractApp {
     }
 }
 
+/// WorkspaceMenu: registers anew with an app for what macOS may have dropped. Each one is a job of its own, behind what the app
+/// is asked meanwhile.
+private struct Renewal: Sendable {
+    let nsApp: NSRunningApplication
+    let axApp: ThreadGuardedValue<AXUIElement>
+    let subscriptions: ThreadGuardedValue<[AxSubscription]>
+    let windows: ThreadGuardedValue<[UInt32: AxWindow]>
+    let lapsed: ThreadGuardedValue<LapsedRegistrations> = .init(.init())
+
+    /// On the app's thread, after an answer.
+    func goOn() {
+        if RefusedApps.shared.takeLapsed(nsApp.processIdentifier) { lapsed.threadGuarded.add(windows: windows.threadGuarded.keys) }
+        if lapsed.threadGuarded.isEmpty { return }
+        Thread.current.runInLoopAsync(job: RunLoopJob(.nonCancellable)) { job in
+            let isMore = lapsed.threadGuarded.renewNext { item in
+                switch item {
+                    case .app:
+                        guard case .succ(let new)? = try? MacApp.subscribe(nsApp, axApp.threadGuarded, job) else { return .timeout }
+                        if !new.isEmpty { subscriptions.threadGuarded = new }
+                        return .succ(())
+                    // Nothing to do for one that has closed meanwhile
+                    case .window(let id): return windows.threadGuarded[id]?.subscribeAnew(nsApp, job) ?? .succ(())
+                }
+            }
+            if isMore { goOn() }
+        }
+    }
+}
+
 // periphery:ignore - Equatable
 private struct AxNativeTabGroupFingerprint: Equatable, Sendable {
     var axSubrole: String
@@ -407,7 +461,7 @@ private final class AxWindow {
     let ax: AXUIElement
     let fingerprint: AxNativeTabGroupFingerprint
     // periphery:ignore
-    private let axSubscriptions: [AxSubscription] // keep subscriptions in memory
+    private var axSubscriptions: [AxSubscription] // keep subscriptions in memory
 
     private init(windowId: UInt32, _ ax: AXUIElement, _ fingerprint: AxNativeTabGroupFingerprint, _ axSubscriptions: [AxSubscription]) {
         self.windowId = windowId
@@ -441,13 +495,24 @@ private final class AxWindow {
             hasFullscreenButton: fullscreenButton != nil,
             hasMinimizeButton: minimizeButton != nil,
         )
+        guard case .succ(let subscriptions) = try subscribe(ax, nsApp, job) else { return .timeout }
+        return .succ(subscriptions.isEmpty ? nil : AxWindow(windowId: windowId, ax, fingerprint, subscriptions))
+    }
+
+    private static func subscribe(_ ax: AXUIElement, _ nsApp: NSRunningApplication, _ job: RunLoopJob) throws -> ResOrTimeout<[AxSubscription]> {
         let handlers: HandlerToNotifKeyMapping = unsafe [
             (refreshObs, [kAXUIElementDestroyedNotification, kAXWindowDeminiaturizedNotification, kAXWindowMiniaturizedNotification]),
             (movedObs, [kAXMovedNotification]),
             (resizedObs, [kAXResizedNotification]),
         ]
-        guard case .succ(let subscriptions) = try unsafe AxSubscription.bulkSubscribe(nsApp, ax, job, handlers) else { return .timeout }
-        return .succ(subscriptions.isEmpty ? nil : AxWindow(windowId: windowId, ax, fingerprint, subscriptions))
+        return try unsafe AxSubscription.bulkSubscribe(nsApp, ax, job, handlers)
+    }
+
+    /// WorkspaceMenu: the old ones stay until the new ones work. A window that can't be subscribed to any more has closed.
+    func subscribeAnew(_ nsApp: NSRunningApplication, _ job: RunLoopJob) -> ResOrTimeout<Void> {
+        guard case .succ(let new)? = try? Self.subscribe(ax, nsApp, job) else { return .timeout }
+        if !new.isEmpty { axSubscriptions = new }
+        return .succ(())
     }
 }
 
