@@ -28,6 +28,7 @@ Notes for 3.0 collect here while it is built on the `next` branch, so that 2.x r
 - **Apps that macOS keeps from WorkspaceMenu keep their place in the layout.** Settings → Health names them.
 - Hiding an app with ⌘H no longer shows another workspace on any display.
 - A window that a slow app opens right after a switch keeps the keyboard.
+- Windows no longer slide in from the corner when an assistive program switches AXEnhancedUserInterface on while their app comes to the front.
 - After a window comes out of the Dock, shortcuts act on it.
 - A tile you drag right before Mission Control opens goes back to its place afterwards.
 - Switching tabs while a window is still moving no longer leaves an empty place in the layout, and a shortcut right after it acts on the window.
@@ -61,6 +62,7 @@ Notes for 3.0 collect here while it is built on the `next` branch, so that 2.x r
 - **macOS 不让控制的应用会保留在布局里的位置。** “设置 → 状态检查”会列出它们。
 - 用 ⌘H 隐藏应用后，任何显示器都不会再切到别的工作区。
 - 切换后，反应较慢的应用新开的窗口不会再丢掉键盘焦点。
+- 应用切到前台时，即使辅助类程序打开了 AXEnhancedUserInterface，窗口也不会再从屏幕角落滑进来。
 - 窗口从程序坞回来后，快捷键会作用在它上面。
 - 在打开调度中心前刚拖动过的平铺窗口，之后会回到自己的位置。
 - 窗口还在移动时切换标签页，布局里不会再留下空位；切换后马上按快捷键，也会作用在这个窗口上。
