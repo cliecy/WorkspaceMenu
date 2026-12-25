@@ -1,5 +1,6 @@
 import AppKit
 import Common
+import Strip
 @testable import AppBundle
 
 /// A scrolling row as it is once nothing moves any more. The plan has its windows where they are drawn on the way there.

@@ -40,6 +40,8 @@ struct Sabotage {
     var restores: (SavedArrangement?) -> SavedArrangement? = { $0 }
     /// What an app calls its window.
     var kind: @MainActor (_ window: UInt32) -> AxUiElementWindowType = { _ in .window }
+    /// Where the pointer goes when the engine wants it somewhere. Nil: it stays.
+    var pointer: (CGPoint) -> CGPoint? = { $0 }
     /// What macOS says when it is asked whether a window is on any Space.
     var isOnASpace: @MainActor (_ window: FakeWindow, _ truth: Bool) -> Bool = { $1 }
 }
@@ -61,13 +63,18 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         mac.main.takesTasks()
         setUpWorkspacesForTests()
         TrayMenuModel.shared.isEnabled = true
-        // As in the app. The callbacks could move the pointer or start programs.
+        // As in the app. No callback starts a program here.
         config.enableNormalizationFlattenContainers = true
         config.enableNormalizationOppositeOrientationForNestedContainers = true
         config.defaultRootContainerOrientation = .auto
         config.automaticallyUnhideMacosHiddenApps = mac.habits.unhidesApps
-        config.onFocusChanged = .empty
-        config.onFocusedMonitorChanged = .empty
+        config.onFocusChanged = mac.habits.pointerFollows == .window ? parseCommand("move-mouse window-lazy-center").cmdOrDie : .empty
+        config.onFocusedMonitorChanged = mac.habits.pointerFollows == .display ? parseCommand("move-mouse monitor-lazy-center").cmdOrDie : .empty
+        movesPointer = workspaceMenuMovePointer
+        workspaceMenuMovePointer = { [mac] point in
+            if let point = sabotage.pointer(point) { mac.putPointer(at: point) }
+            return true
+        }
         config.onWindowDetected = []
         config.execOnWorkspaceChange = []
         config.workspaceToMonitorForceAssignment = [:]
@@ -142,8 +149,13 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         }
     }
 
+    /// The app's own.
+    private var movesPointer: @MainActor (CGPoint) -> Bool = { _ in false }
+
     /// Nothing of this run may reach the next one.
     func finish() {
+        workspaceMenuMovePointer = movesPointer
+        (config.onFocusChanged, config.onFocusedMonitorChanged) = (.empty, .empty)
         mac.program = nil
         mac.watcher = nil
         RefreshOwner.shared.reset()

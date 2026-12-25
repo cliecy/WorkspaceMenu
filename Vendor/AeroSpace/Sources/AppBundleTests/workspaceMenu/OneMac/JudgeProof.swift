@@ -12,6 +12,12 @@ import Testing
         #expect(slow.findings.isEmpty, "\(slow.findings)\n\(slow.log)")
         let fast = MacSequence(world: .perfect(displays: displays), steps: keys.flatMap { [.key($0), .wait(40)] } + [.wait(2000)]).run(isTraced: true)
         #expect(fast.findings.isEmpty, "\(fast.findings)\n\(fast.log)")
+        // The pointer follows the focus to another display, or to another window
+        for what in [FakeMac.PointerFollows.display, .window] {
+            let around: [MacStep] = ["focus-monitor right", "focus-monitor left", "workspace 2", "focus right", "focus left", "move-node-to-monitor --focus-follows-window right", "workspace 1", "workspace 3"].flatMap { [.key($0), .wait(1500)] }
+            let followed = MacSequence(world: .following(what), steps: around).run(isTraced: true)
+            #expect(followed.findings.isEmpty, "\(what): \(followed.findings)\n\(followed.log)")
+        }
         // It ends, or crashes, and starts again
         let again: [MacStep] = [.key("workspace 2"), .wait(1500), .restart(isCrash: false, after: 500), .wait(1500), .key("workspace 3"), .wait(1500), .restart(isCrash: true, after: 500), .wait(1500), .key("workspace 1"), .wait(1500)]
         let restarted = MacSequence(world: .perfect(displays: displays), steps: again).run(isTraced: true)
@@ -171,6 +177,8 @@ private struct Fault {
             // Without a command the focus of the engine is another one, long after everything else
             case .model: Fault { ran { engine, _ in engine.mac.later(2500.ms) { engine.mac.main.post("fault") { _ = engine.window(2)?.focusWindow() } } } }
             // Nothing of the file is left
+            // The focus goes to the display on the right, and the pointer stays
+            case .pointer: Fault(world: .following(.display), steps: [.key("focus-monitor right"), .wait(3000)]) { Sabotage(pointer: { _ in nil }) }
             case .restart: Fault(steps: [.restart(isCrash: false, after: 500), .wait(3000)]) { Sabotage(restores: { _ in nil }) }
             case .blocked: Fault { ran { engine, _ in engine.mac.later(1500.ms) { engine.mac.main.post("fault") { engine.mac.main.spend(150.ms) } } } }
         }
@@ -248,6 +256,13 @@ extension MacWorld {
         var world = MacWorld.perfect(displays: displays, windows: (0 ..< 4).map { Window(app: $0, workspace: 1) })
         world.habits.glides = glides
         world.layouts = [1: .scrolling]
+        return world
+    }
+
+    /// Two displays, and the pointer follows the focus.
+    fileprivate static func following(_ what: FakeMac.PointerFollows) -> MacWorld {
+        var world = MacWorld.perfect(displays: [.wide, .right])
+        world.habits.pointerFollows = what
         return world
     }
 

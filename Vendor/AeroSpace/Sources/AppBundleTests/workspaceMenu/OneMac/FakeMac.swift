@@ -30,6 +30,8 @@ protocol FakeMacWatcher: AnyObject {
     /// Another window has the keyboard.
     func keysChanged()
     func wrote(_ window: FakeWindow, _ write: FakeMac.Write)
+    /// Not by the person.
+    func pointerWasPut(at point: CGPoint)
 }
 
 /// What happened in one run, to read afterwards.
@@ -139,10 +141,13 @@ final class FakeMac: @unchecked Sendable {
         var glides = false
         /// What they have told macOS.
         var reducesMotion = false
+        /// The configuration lets the pointer follow the focus: to the middle of another display, or of another window.
+        var pointerFollows = PointerFollows.nothing
         var coversAfter = 8.ms ... 16.ms
     }
 
     enum Covers { case none, works, saysPlain, neverAnswers }
+    enum PointerFollows { case nothing, display, window }
 
     let clock = MacClock()
     let trace: MacTrace
@@ -207,7 +212,19 @@ final class FakeMac: @unchecked Sendable {
     func moveHand(to point: CGPoint? = nil, isDown: Bool) {
         if isDown { touchedAt = clock.now }
         hand = (isDown, point ?? hand.at)
+        handMovedAt = clock.now
         handMoves?(hand.isDown, hand.at)
+    }
+
+    /// When the person moved the pointer last, or pressed the button.
+    private(set) var handMovedAt = Micro.min / 2
+
+    /// A program puts it somewhere else. The button stays as it is.
+    func putPointer(at point: CGPoint) {
+        trace.add("the program puts the pointer at \(Int(point.x)),\(Int(point.y))")
+        hand.at = point
+        handMoves?(hand.isDown, hand.at)
+        watcher?.pointerWasPut(at: point)
     }
 
     func pressKey() { (keyboard.keyAt, touchedAt) = (clock.now, clock.now) }

@@ -45,6 +45,7 @@ enum Question: String, CaseIterable, Comparable {
     // The program itself
     case blocked = "the main thread stands still for more than 100 ms"
     case restart = "something isn't as it was before the program started again"
+    case pointer = "the pointer doesn't follow the focus as the configuration says"
 
     static func < (a: Question, b: Question) -> Bool { allCases.firstIndex(of: a)! < allCases.firstIndex(of: b)! }
 }
@@ -934,12 +935,39 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         for window in besides.keys.sorted() { finds(beside: window) }
         learnColumns()
         judgeLanding()
-        if let piece, piece.isPlain, !isPaused { judge(piece) }
+        if let piece, piece.isPlain, !isPaused { judge(piece); judgePointer(piece) }
         piece = nil
+        (puts, restedOn) = ([], (display[current], mac.keyWindow?.id))
         hardUntilRest = false
         for window in asked.keys { asked[window]![isWanted(window)]?.isKnown = true }
         judgeRest()
         for (display, name) in shown { covered[name] = screen.displays[display]?.grid }
+    }
+
+    // MARK: - The pointer
+
+    /// Where the program has put it since everything was at rest, and what had the focus then.
+    private var puts: [CGPoint] = []
+    private var restedOn: (display: UInt32?, window: UInt32?) = (nil, nil)
+
+    func pointerWasPut(at point: CGPoint) { puts.append(point) }
+
+    /// After keys. A click has the pointer where it is right already.
+    @MainActor private func judgePointer(_ piece: Piece) {
+        guard mac.habits.pointerFollows != .nothing, piece.commands > 0, piece.picks == 0, mac.handMovedAt < piece.since, !isRearranged, let own = display[current], let before = restedOn.display else { return }
+        let hand = mac.hand.at, isDisplay = mac.habits.pointerFollows == .display, isSwitch = piece.lastCommand.hasPrefix("workspace ")
+        func text(_ point: CGPoint) -> String { "\(Int(point.x)),\(Int(point.y))" }
+        // A workspace that comes on the same display leaves it where it is, and so does everything else that stays there
+        if piece.commands == 1, own == before, isDisplay || isSwitch, let put = puts.last {
+            return find(.pointer, at: piece.since, "it goes to \(text(put)) after `\(piece.lastCommand)`, and the focus stays on display \(own)", isExcused: piece.isHard)
+        }
+        if isDisplay {
+            guard own != before, let frame = mac.displays.first(where: { $0.id == own })?.frame, !frame.contains(hand) else { return }
+            find(.pointer, at: piece.since, "it is at \(text(hand)) after `\(piece.lastCommand)`, and the focus on display \(own)", isExcused: piece.isHard)
+        } else if !isSwitch || own != before, let window = mac.keyWindow, window.id != restedOn.window, window.isOnScreen, window.place == .desktop, isRight == true, homes[window.id] == current, !isAway(window) {
+            if window.shown.insetBy(dx: -2, dy: -2).contains(hand) { return }
+            find(.pointer, at: piece.since, "it is at \(text(hand)) after `\(piece.lastCommand)`, and window \(window.id) has the focus at \(Self.text(window.shown))", isExcused: piece.isHard)
+        }
     }
 
     // MARK: - The screen
