@@ -270,7 +270,7 @@ private final class FakeSource: WindowPictureSource, @unchecked Sendable {
 
 @MainActor
 private final class Fixture {
-    let suite = "WindowCardTests.\(UUID().uuidString)"
+    let suite = testSuite("WindowCardTests")
     let defaults: UserDefaults
     let pictures: WindowPictures
     let source: FakeSource

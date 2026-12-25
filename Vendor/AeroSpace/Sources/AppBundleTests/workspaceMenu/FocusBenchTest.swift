@@ -494,10 +494,12 @@ struct FocusBenchTest {
         for (gap, isAlone) in [(120, true), (200, true), (120, false), (200, false), (700, false)] {
             let bench = try await bench(["7", "1"])
             if !isAlone { bench.window("beside", on: "1") }
-            FocusOwner.shared.pressed(isCommand: true)
+            bench.pressCommand(held: gap + 30)
             bench.close(bench.windows[1])
             await bench.pass(gap)
-            bench.mac.bringToFrontForTests(bench.windows[0]) // Command was never let go, so nobody hears of it
+            bench.pressTab() // Nobody hears of it
+            await bench.pass(30)
+            bench.mac.bringToFrontForTests(bench.windows[0]) // Command is let go
             try await bench.settle()
             expectEnd("7", bench, "Tab after \(gap) ms")
             try await bench.finish()
@@ -611,7 +613,7 @@ struct FocusBenchTest {
         bench.refreshesFollow = true
         let place = Point(x: 2400, y: 300)
         unsafe mouseForTests = (true, place)
-        defer { unsafe mouseForTests = nil }
+        defer { unsafe mouseForTests = mouseAtRest }
         dragged.movesItself(to: Point(x: 2300, y: 290))
         Task.startUnstructured { @MainActor in try await windowMoved(dragged, of: dragged.app.pid, kAXMovedNotification) } // It asks the app
         await bench.pass(200)
@@ -635,7 +637,7 @@ struct FocusBenchTest {
         await bench.pass(1500)
         #expect(beside.isInCorner)
         unsafe mouseForTests = (false, pointer)
-        defer { unsafe mouseForTests = nil }
+        defer { unsafe mouseForTests = mouseAtRest }
         mouseMoved(to: pointer) { _ in true } // Over the window that is there now
         try await bench.settle()
         #expect(globalFocus.workspace.name == "1")
@@ -659,7 +661,7 @@ struct FocusBenchTest {
         PointerLookup.shared.look = { _, tell in tell(true) }
         let start = Point(x: 100, y: 300), end = there.frame.center
         unsafe mouseForTests = (false, start)
-        defer { unsafe mouseForTests = nil }
+        defer { unsafe mouseForTests = mouseAtRest }
         bench.command("workspace 5")
         try await bench.settle()
         await bench.pass(300)

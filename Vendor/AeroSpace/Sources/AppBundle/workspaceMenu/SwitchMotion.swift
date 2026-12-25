@@ -62,6 +62,9 @@ final class SwitchMotion {
     /// How far right of their places the pictures of a row that scrolls are drawn right now.
     func shift(on display: CGDirectDisplayID) async -> CGFloat? { await host.shift(on: display) }
 
+    /// The new window has been asked to take the keys. Until then nothing may hold the main thread that can wait.
+    static func focusWent() { current?.blur.focusWent() }
+
     func dragBegan() {
         cover.dragBegan()
         blur.end()
@@ -85,15 +88,19 @@ final class SwitchBlur {
     private let blur: any SoftBlurring
     private let isDragging: () -> Bool
     private var pressed: [DisplayId: Int] = [:]
+    /// Its window comes in when the focus has gone out.
+    private var waiting: Set<DisplayId> = []
 
     init(_ blur: any SoftBlurring, isDragging: @escaping () -> Bool) { (self.blur, self.isDragging) = (blur, isDragging) }
 
     func follow(from before: SwitchOwner.State, to after: SwitchOwner.State) {
         if after.isLocked || after.isPaused || after.hasQuit { return end() }
+        let waits = after.focus.map { !$0.isConfirmed } ?? false
         for stage in after.stages {
             let display = stage.display.id
-            if comes(before.stages.first { $0.display.id == display }, stage), !isDone(display, after), !isDragging(), let press = blur.press(display) {
+            if comes(before.stages.first { $0.display.id == display }, stage), !isDone(display, after), !isDragging(), let press = blur.press(display, waits: waits) {
                 pressed[display] = press
+                if waits { waiting.insert(display) }
             }
         }
         for (display, press) in pressed where hasArrived(display, after) {
@@ -102,7 +109,13 @@ final class SwitchBlur {
         }
     }
 
+    func focusWent() {
+        for display in waiting { blur.show(display) }
+        waiting = []
+    }
+
     func end() {
+        waiting = []
         if pressed.isEmpty { return }
         pressed = [:]
         blur.liftAll()

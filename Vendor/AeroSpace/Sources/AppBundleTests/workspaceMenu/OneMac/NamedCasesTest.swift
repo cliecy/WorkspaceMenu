@@ -294,7 +294,7 @@ import Testing
                     var world = world([usual, takes(cost.ms), usual], [w(0, 1), w(1, 2), w(1, 4), w(2, 3)])
                     world.seed = UInt64(seed)
                     (world.habits.holdsCommandFor, world.habits.tellsMinimisedAfter) = (held?.ms, told.ms)
-                    on(world) { run in
+                    on(world, isRead: true) { run in
                         run.does("workspace 4; wait \(pause); \(step)")
                         let raises = run.raises(of: 3)
                         run.does("wait 4000")
@@ -674,9 +674,9 @@ import Testing
         }
     }
 
-    /// Its app takes that long to do it, or macOS that long to show it.
+    /// Its app takes that long to do it, or macOS that long to show it. Then it is still seen at its place when the person is back, but it has yet to go.
     @Test(arguments: [30, 70, 130, 200], [false, true]) func o4BackAndForthWhileAWindowIsOnItsWayOut(_ latency: Int, isSeenLate: Bool) {
-        on(world([isSeenLate ? shows(latency.ms) : takes(latency.ms), usual, usual, usual], one), known: isSeenLate ? "20: gone for some milliseconds" : nil) { run in
+        on(world([isSeenLate ? shows(latency.ms) : takes(latency.ms), usual, usual, usual], one)) { run in
             run.does("workspace 2; wait 35; workspace 1; wait 2000")
             run.expect(1, 1)
         }
@@ -718,6 +718,52 @@ import Testing
             run.expect(2, 2)
             run.does("workspace 1; wait 2000")
             #expect(run.window(1).shown == free.offsetBy(dx: 200, dy: 100))
+        }
+    }
+
+    /// Somebody only nudges a tile. It stands where it was as soon as they let go, and not a few points beside its place. One point is as good
+    /// as none, because apps round, but two times one are not.
+    @Test(arguments: [(1, 0), (3, 0), (-2, 5), (0, 4), (0, 12), (-3, -11), (5, 0), (0, 20)]) func aTileMovedALittleGoesBack(_ x: Int, _ y: Int) {
+        on(world([usual, usual], [w(0, 1), w(1, 1)])) { run in
+            run.does("wait 1500")
+            let places = run.frames
+            run.does("drag -1 \(x) \(y); wait 2500; drag -1 \(x) \(y); wait 2500; drag -1 \(x) \(y); wait 2500")
+            for (window, place) in places {
+                let frame = run.window(window).shown
+                #expect(frame.size == place.size && abs(frame.minX - place.minX) <= 1 && abs(frame.minY - place.minY) <= 1, "window \(window) at \(frame), not \(place)")
+            }
+        }
+    }
+
+    /// The same right after a switch, while the engine still asks for the places. Seed 60128.
+    @Test(arguments: [5, 45, 100, 200, 400], [1, 15, 70]) func aTileMovedALittleRightAfterASwitchGoesBack(_ pause: Int, _ cost: Int) {
+        on(world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 1), w(2, 2)])) { run in
+            run.does("wait 1500")
+            let places = run.frames
+            run.does("workspace 2; wait 1500; workspace 1; wait \(pause); drag -1 8 -3; wait 3000")
+            for (window, place) in places where window != 3 {
+                let frame = run.window(window).shown
+                #expect(frame.size == place.size && abs(frame.minX - place.minX) <= 1 && abs(frame.minY - place.minY) <= 1, "window \(window) at \(frame), not \(place)")
+            }
+        }
+    }
+
+    /// `on-focus-changed = ['move-mouse window-lazy-center']`: the pointer goes to where the window will be. It is told before the windows get
+    /// their places. Seeds 60021, 60051, 60052, 60134, 60136, 60194, 60249 and 60279.
+    @Test(arguments: [
+        "focus right; wait 900; focus left; wait 900; swap --swap-focus right", // The other one comes to where the pointer is
+        "focus right; wait 900; move --boundaries all-monitors-outer-frame right", // It goes to the other display
+        "workspace 3", // It keeps its own size, and doesn't fill its tile
+        "workspace 3; wait 900; workspace 4; wait 900; workspace 1; wait 900; move-node-to-workspace 3; wait 900; workspace 3", // Its tile has changed out of sight
+    ]) func aPointerThatFollowsGoesWhereTheWindowWillBe(_ steps: String) {
+        var fixed = usual
+        fixed.refusesSizes = true
+        var world = world([usual, usual, fixed], [w(0, 1), w(1, 1), w(2, 3)], displays: two)
+        world.habits.pointerFollows = .window
+        on(world) { run in
+            run.does("wait 900; \(steps); wait 2500")
+            let window = run.mac.keyWindow, hand = run.mac.hand.at
+            #expect(window?.shown.contains(hand) == true, "the pointer is at \(hand), and the window at \(window.map { "\($0.shown)" } ?? "none")")
         }
     }
 
@@ -1334,7 +1380,7 @@ import Testing
     @Test(arguments: [100, 200, 300]) func d14ALateAppMeetsAShortcutWithCommand(_ later: Int) {
         var world = world([comes(later.ms), usual, usual], [w(0, 1), w(1, 2), w(2, 3)])
         world.habits.holdsCommandForShortcuts = 500.ms
-        on(world) { run in
+        on(world, isRead: true) { run in
             run.does("workspace 3; wait 2000; workspace 1; wait 30; workspace 2; wait 3000")
             run.expect(2, 2)
             let came = run.time(of: "in front: app0, window 1") ?? 0, again = run.time(of: "focus: window 2 sent") ?? 0
@@ -1401,7 +1447,7 @@ import Testing
                 var world = world([usual, takes(cost.ms), usual, usual, usual], [w(0, 1), w(1, 3), w(2, 2), w(3, 1), w(4, 4), w(1, 3)])
                 (world.seed, world.habits.tellsHiddenAfter, world.habits.hidesWindowsAfter) = (UInt64(seed + 1), told.ms, [0, 15.ms, 30.ms][seed % 3])
                 world.habits.holdsCommandFor = seed % 4 == 3 ? nil : 100.ms
-                on(world, known: second == "hide front" ? "42: an app that macOS has brought is hidden before it has said which window it has" : nil) { run in
+                on(world) { run in
                     run.does("click -1; wait 600; workspace 2; wait 1000; workspace 3; wait 1500; workspace 1; wait \(settled); \(first); wait \(pause); \(second); wait 3000")
                     let gone = run.mac.apps.map { $0.isHidden || $0.hasEnded }
                     #expect(gone.count { $0 } == 2)
@@ -1434,7 +1480,7 @@ import Testing
             late.tellsAfter = heard.ms ... heard.ms
             var world = world([late, usual, takes(cost.ms)], [w(0, 1), w(1, 3), w(2, 3)], displays: two)
             (world.seed, world.habits.holdsCommandFor) = (seed, held?.ms)
-            on(world, known: heard >= 80 && held != nil ? "40: the next app is heard more than 100 ms after the window has gone" : nil) { run in
+            on(world) { run in
                 run.does("workspace 3; wait 600; click -1; wait 600; click -2; wait 2000; shut front; wait 3000")
                 #expect(run.shown == ["1", "3"])
                 run.expect(3, 3)
@@ -1684,14 +1730,14 @@ import Testing
                     window.tabs = 3
                     var world = world([takes(cost.ms), usual, usual], [window, w(beside, 1), w(2, 2)])
                     (world.breath, world.habits.swapsTabsAfter) = (0, late.ms)
-                    let run = MacRun(world, isTraced: true)
+                    let run = MacRun(world, isTraced: Self.logs != nil)
                     if !isListed { run.listsNoTabs() }
                     run.does("click -3; wait \(1500 + cost * 25); close; wait \(pause); close; wait 4000")
                     let gone = run.mac.windows.values.filter { $0.place == .closed }.map(\.id).sorted(), what: Comment = "pause \(pause), cost \(cost), beside app \(beside): gone \(gone), keys \(run.mac.keyWindow?.id ?? 0)"
                     #expect(!gone.isEmpty && gone.allSatisfy { $0 <= 3 }, what)
                     if isListed { #expect(run.mac.keyWindow.map { $0.id <= 3 } == true, what) }
                     _ = run.end()
-                    if let folder = ProcessInfo.processInfo.environment["WM_CASE_LOGS"] {
+                    if let folder = Self.logs {
                         try? run.mac.trace.text.write(toFile: "\(folder)/late-\(late)-\(isListed ? "listed" : "unlisted")-\(pause)-\(cost)-\(beside).txt", atomically: true, encoding: .utf8)
                     }
                 }
@@ -1800,7 +1846,7 @@ import Testing
                         if areOld { window.tabs = tabs }
                         var world = world([app, usual, usual], [window, w(beside, 1), w(2, 2)])
                         world.breath = 0
-                        let run = MacRun(world, isTraced: true)
+                        let run = MacRun(world, isTraced: Self.logs != nil)
                         var ours = areOld ? (1 ... UInt32(tabs)).map { $0 } : [1]
                         let others = run.mac.windows.keys.filter { !ours.contains($0) }.sorted()
                         for _ in ours.count ..< tabs {
@@ -1813,7 +1859,7 @@ import Testing
                         #expect(gone.isEmpty, "\(what)")
                         #expect(left.isEmpty || left.contains(run.mac.keyWindow?.id ?? 0), "\(what)")
                         _ = run.end()
-                        if let folder = ProcessInfo.processInfo.environment["WM_CASE_LOGS"] {
+                        if let folder = Self.logs {
                             try? run.mac.trace.text.write(toFile: "\(folder)/two-\(tabs)-\(pause)-\(what).txt", atomically: true, encoding: .utf8)
                         }
                     }
@@ -1832,7 +1878,7 @@ import Testing
                     window.tabs = 3
                     var world = world([takes(cost.ms), usual], [window, w(1, 2)])
                     world.breath = 0
-                    let run = MacRun(world, isTraced: true)
+                    let run = MacRun(world, isTraced: Self.logs != nil)
                     run.does("workspace 2; wait \(1500 + cost * 25); \(step); wait \(wait)")
                     if end == "pause" { run.pauses() } else { run.does("quit") }
                     run.does("wait \(3000 + cost * 40)")
@@ -1842,7 +1888,7 @@ import Testing
                         #expect(FakeMac.Display.wide.area.contains(window.shown.insetBy(dx: 5, dy: 5)), "\(what): window \(window.id) at \(window.shown)")
                     }
                     _ = run.end()
-                    if let folder = ProcessInfo.processInfo.environment["WM_CASE_LOGS"] {
+                    if let folder = Self.logs {
                         try? run.mac.trace.text.write(toFile: "\(folder)/corner \(what).txt", atomically: true, encoding: .utf8)
                     }
                 }
@@ -1855,7 +1901,7 @@ import Testing
         for cost in [1, 40, 100] {
             var world = world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 1), w(2, 2)])
             world.breath = 0
-            let run = MacRun(world, isTraced: true)
+            let run = MacRun(world, isTraced: Self.logs != nil)
             run.does("click -1; wait \(1500 + cost * 25); changeTab \(MacStep.front)")
             if !isNew {
                 run.does("wait \(1500 + cost * 25)")
@@ -1868,7 +1914,7 @@ import Testing
             #expect(gone.isEmpty || gone == [front], "\(what)")
             #expect(run.mac.keyWindow?.app === run.mac.apps[0], "\(what)")
             _ = run.end()
-            if let folder = ProcessInfo.processInfo.environment["WM_CASE_LOGS"] {
+            if let folder = Self.logs {
                 try? run.mac.trace.text.write(toFile: "\(folder)/after-\(pause)-\(isNew ? "new" : "known")-\(what).txt", atomically: true, encoding: .utf8)
             }
         }
@@ -1900,13 +1946,13 @@ import Testing
         for pause in stride(from: 100, through: 2500, by: 150) {
             var app = takes(cost.ms)
             app.asksBeforeClosing = true
-            let run = MacRun(world([app, usual], [w(0, 1), w(isSameApp ? 0 : 1, 1), w(1, 2)]), isTraced: true)
+            let run = MacRun(world([app, usual], [w(0, 1), w(isSameApp ? 0 : 1, 1), w(1, 2)]), isTraced: Self.logs != nil)
             run.does("click -1; wait \(1500 + cost * 25)")
             run.mac.apps[1].traits.asksBeforeClosing = false
             run.does("close; wait \(pause); close; wait 3000")
             #expect(run.gone.isEmpty && run.mac.keyWindow?.id == 1, "pause \(pause): keys \(run.mac.keyWindow?.id ?? 0)")
             _ = run.end()
-            if let folder = ProcessInfo.processInfo.environment["WM_CASE_LOGS"] {
+            if let folder = Self.logs {
                 try? run.mac.trace.text.write(toFile: "\(folder)/asks-\(cost)-\(isSameApp)-\(pause).txt", atomically: true, encoding: .utf8)
             }
         }
@@ -1917,11 +1963,11 @@ import Testing
         for pause in [0, 10, 20, 35, 50, 75, 100, 150, 200, 300, 450, 600, 900, 1300] {
             var app = takes(cost.ms)
             (app.asksBeforeClosing, app.hasHiddenWindow) = (true, hasHidden)
-            let run = MacRun(world([app, usual], [w(0, 1), w(1, 1), w(1, 2)]), isTraced: true)
+            let run = MacRun(world([app, usual], [w(0, 1), w(1, 1), w(1, 2)]), isTraced: Self.logs != nil)
             run.does("click -1; wait \(1500 + cost * 25); close; wait \(pause); open 0; wait \(2000 + cost * 25)")
             #expect(globalFocus.windowOrNil?.windowId == 4 && run.mac.keyWindow?.id == 4, "pause \(pause): keys \(run.mac.keyWindow?.id ?? 0)")
             _ = run.end()
-            if let folder = ProcessInfo.processInfo.environment["WM_CASE_LOGS"] {
+            if let folder = Self.logs {
                 try? run.mac.trace.text.write(toFile: "\(folder)/question-\(cost)-\(hasHidden)-\(pause).txt", atomically: true, encoding: .utf8)
             }
         }
@@ -1945,7 +1991,7 @@ import Testing
     @Test(arguments: [1, 40, 100], [60, 1000]) func e56AKeyWithCloseAndFocusAfterATabChange(_ cost: Int, _ pause: Int) {
         var window = w(0, 1)
         window.tabs = 4
-        let run = MacRun(world([takes(cost.ms), usual], [window, w(1, 1), w(1, 2)]), isTraced: true)
+        let run = MacRun(world([takes(cost.ms), usual], [window, w(1, 1), w(1, 2)]), isTraced: Self.logs != nil)
         run.does("click -4; wait \(1500 + cost * 25)")
         let front = run.mac.changeTab(run.mac.keyWindow!, isNew: false).id
         run.does("wait \(pause)")
@@ -1953,8 +1999,62 @@ import Testing
         run.does("wait 3000")
         #expect(run.gone == [front])
         _ = run.end()
-        if let folder = ProcessInfo.processInfo.environment["WM_CASE_LOGS"] {
+        if let folder = Self.logs {
             try? run.mac.trace.text.write(toFile: "\(folder)/key-\(cost)-\(pause).txt", atomically: true, encoding: .utf8)
+        }
+    }
+
+    /// J's seeds 30093 and 30140. A shell ends or a page opens a tab by itself, while its window goes to its corner or comes back from there.
+    /// The new tab belongs to the tile of the old one. The app puts its windows elsewhere than asked, and in its own size.
+    @Test(arguments: [true, false], [1, 40, 100]) func e57TheTabChangesWhileItsWindowGoes(_ isLeaving: Bool, _ cost: Int) {
+        for pause in [0, 1, 5, 20, 60, 120, 300, 700] {
+            for isShifted in [false, true] {
+                var app = takes(cost.ms)
+                if isShifted { (app.shift, app.refusesSizes) = (CGPoint(x: 0, y: 6), true) }
+                // The third one waits in the corner, where all windows of an app that refuses sizes look the same
+                let run = MacRun(world([app, usual], [w(0, 1), w(1, 4), w(0, 3)]), isTraced: Self.logs != nil)
+                run.does("wait \(1500 + cost * 40)")
+                if !isLeaving { run.does("workspace 4; wait \(1500 + cost * 40)") }
+                run.does(isLeaving ? "workspace 4; wait \(pause)" : "wait 1")
+                if !isLeaving { run.mac.main.post("key") { run.engine.pressed("workspace 1") }; run.does("wait \(pause)") }
+                let new = run.mac.changeTab(run.window(1), isNew: true).id
+                run.does("wait \(3000 + cost * 60)")
+                let end = isLeaving ? "4" : "1"
+                #expect(run.home(of: new) == "1" && run.focused == end && run.shown == [end] && run.mac.keyWindow?.id == (isLeaving ? 2 : new),
+                        "pause \(pause), shifted \(isShifted): on \(run.home(of: new) ?? "none"), shown \(run.shown), keys \(run.mac.keyWindow?.id ?? 0)")
+                _ = run.end()
+                if let folder = Self.logs {
+                    try? run.mac.trace.text.write(toFile: "\(folder)/goes-\(isLeaving)-\(cost)-\(pause)-\(isShifted).txt", atomically: true, encoding: .utf8)
+                }
+            }
+        }
+    }
+
+    /// J's seeds 30165, 30186 and 30276. The same while the displays are arranged anew or change their size: macOS moves the windows, and the
+    /// new tab never stood where anybody saw the old one.
+    @Test(arguments: ["moves", "shrinks", "goes"], [1, 40, 100]) func e57TheTabChangesWhileTheDisplaysChange(_ how: String, _ cost: Int) {
+        for pause in [-300, -40, -1, 0, 1, 40, 300] {
+            for isBeside in [false, true] {
+                let run = MacRun(world([takes(cost.ms), usual], [w(0, 3), w(1, 3), w(1, 1)] + (isBeside ? [w(0, 3), w(0, 4)] : []), displays: two), isTraced: Self.logs != nil)
+                run.does("wait \(1500 + cost * 40)")
+                func change() {
+                    run.judge.displaysChange()
+                    let first = FakeMac.Display.wide, second = FakeMac.Display.right
+                    run.mac.setDisplays(how == "goes" ? [first] : [first, how == "moves" ? second.moved(by: -first.frame.width - second.frame.width)
+                            : .init(2, CGRect(x: second.frame.minX, y: second.frame.minY, width: 1280, height: 800))])
+                }
+                var new: UInt32 = 0
+                func tab() { new = run.mac.changeTab(run.window(1), isNew: true).id }
+                if pause < 0 { change() } else { tab() }
+                if pause != 0 { run.does("wait \(abs(pause))") }
+                if pause < 0 { tab() } else { change() }
+                run.does("wait \(4000 + cost * 80)")
+                #expect(run.home(of: new) == "3" && run.engine.window(1)?.lifeStatus == .invisible, "pause \(pause), beside \(isBeside): on \(run.home(of: new) ?? "none")")
+                _ = run.end()
+                if let folder = Self.logs {
+                    try? run.mac.trace.text.write(toFile: "\(folder)/displays-\(how)-\(cost)-\(pause)-\(isBeside).txt", atomically: true, encoding: .utf8)
+                }
+            }
         }
     }
 
@@ -1998,7 +2098,7 @@ import Testing
     @Test(arguments: ["minimise front", "native; wait 1500; workspace 1"], ["shut front", "hide front", "quits front"]) func j47TheTabBehindIsNoWindow(_ away: String, _ step: String) {
         for cost in [1, 40] {
             // App 0 has another window on workspace 2
-            on(world([takes(cost.ms), usual, usual, usual], [w(0, 1), w(1, 1), w(0, 2), w(2, 3), w(3, 4)]), known: "47: a tab whose front tab is away counts as a window") { run in
+            on(world([takes(cost.ms), usual, usual, usual], [w(0, 1), w(1, 1), w(0, 2), w(2, 3), w(3, 4)])) { run in
                 run.does("click -1; wait 1500; changeTab front; wait \(1500 + cost * 25); \(away); wait 1500; click -2; wait 500; \(step); wait 3000")
                 #expect(run.mac.isProgramInFront && run.focused == "1")
                 run.does("workspace 2; wait 1500; workspace 1; wait 1500")
@@ -2009,7 +2109,7 @@ import Testing
 
     /// 47, seed 10195. Its app was hidden and is back. The tab behind takes no space.
     @Test(arguments: [1, 40], [true, false]) func j47TabsComeBackFromHiding(_ cost: Int, _ isAlone: Bool) {
-        on(world([takes(cost.ms), usual, usual], [w(0, 1), w(isAlone ? 1 : 0, isAlone ? 2 : 1), w(2, 3)]), known: "47: a tab whose front tab is away counts as a window") { run in
+        on(world([takes(cost.ms), usual, usual], [w(0, 1), w(isAlone ? 1 : 0, isAlone ? 2 : 1), w(2, 3)])) { run in
             run.does("click -1; wait 1500; changeTab front; wait \(1500 + cost * 25); hide front; wait 1500; unhide 0; wait 3000")
             #expect(run.window(4).shown.width > (isAlone ? 1900 : 900))
         }
@@ -2125,10 +2225,228 @@ import Testing
         }
     }
 
+    // MARK: Found by the random desks
+
+    /// Three displays in a row end at the same height, and windows of the one in the middle wait. macOS stops some a little above their corner, and
+    /// some apps keep a piece in sight. Nothing of them shows on the displays beside it. Seeds 60020, 60106, 60132, 60183 and 60199 (33).
+    @Test(arguments: [true, false], [0, 28, 51]) func o14NothingOfTheDisplayInTheMiddleShowsBesideIt(_ isSeparate: Bool, _ lift: Int) {
+        var app = usual
+        (app.lift, app.sliver) = (CGFloat(lift), lift == 0 ? CGSize(width: 18, height: 76) : nil)
+        let middle = CGRect(x: 0, y: 0, width: 1512, height: 982)
+        let displays = [0, 1, -1].enumerated().map { FakeMac.Display(UInt32($0 + 1), middle.offsetBy(dx: CGFloat($1) * 1512, dy: 0)) }
+        var world = world([app, app, app, app], [w(0, 1), w(1, 2), w(2, 3), w(3, 4)], displays: displays)
+        world.places = [0, 1, 2, 0]
+        world.habits.hasSeparateSpaces = isSeparate
+        on(world) { run in run.does("workspace 4; wait 2000; workspace 1; wait 2000") }
+    }
+
+    /// An update while somebody watches a film in native fullscreen. No app says anything about the windows behind that until they are back.
+    /// Then each is on its workspace. Seed 60060.
+    @Test(arguments: ["restart 300", "crash 300"], ["leave", "workspace 1", "workspace 2"]) func r8TheProgramStartsBehindNativeFullscreen(_ start: String, _ back: String) {
+        var world = world([usual, usual, usual], [w(0, 1), w(1, 1), w(2, 1), w(1, 2)])
+        world.habits.slidesSpacesFor = 450.ms
+        on(world) { run in
+            run.does("wait 1500; native; wait 1500; \(start); wait 2000; \(back); wait 3000; workspace 2; wait 1500; workspace 1; wait 1500; leave; wait 2000")
+            for (window, home) in [1: "1", 2: "1", 3: "1", 4: "2"] as [UInt32: String] { #expect(run.home(of: window) == home, "window \(window)") }
+        }
+    }
+
+    /// What has the keys goes to a display that shows a window in native fullscreen. They want to see it there, so the desktop has to come to the
+    /// front. The window had the keys before, and that isn't enough. Seeds 60043 and 60080.
+    @Test(arguments: ["move-workspace-to-monitor --wrap-around next", "move-node-to-monitor --focus-follows-window --wrap-around next", "move --boundaries all-monitors-outer-frame right"], [0, 450])
+    func f56ToADisplayInNativeFullscreen(_ command: String, _ slide: Int) {
+        var world = world([usual, usual, usual], [w(0, 3), w(1, 1), w(2, 3)], displays: two)
+        (world.habits.hasSeparateSpaces, world.habits.slidesSpacesFor) = (true, slide.ms)
+        on(world) { run in
+            run.does("workspace 3; wait 1500; native; wait 1500; workspace 1; wait 1500; \(command); wait 3000")
+            #expect(run.mac.spaces.isEmpty && run.mac.keyWindow?.id == 2)
+        }
+    }
+
+    /// A swipe, and at once Cmd-Tab. The row chooses its column a moment later, and the app takes a moment to come. But Cmd-Tab is what they did
+    /// last. Seed 60229.
+    @Test(arguments: [0, 20, 40, 80, 120, 200, 300], [5, 60, 100]) func s9AnotherAppRightAfterASwipe(_ pause: Int, _ comes: Int) {
+        // The row has asked for its window, and that app comes only after the chosen one
+        var late = usual, slow = takes(15.ms)
+        late.comesAfter = comes.ms ... comes.ms
+        slow.comesAfter = 70.ms ... 70.ms
+        var world = world([slow, slow, slow, slow, slow, late], [w(0, 1), w(1, 1), w(2, 1), w(3, 1), w(4, 1), w(5, 2)])
+        world.layouts = [1: .scrolling]
+        on(world) { run in
+            run.does("wait 1500; pan -700 110 0; wait \(pause); tab 5; wait 3000")
+            run.expect(2, 6)
+        }
+    }
+
+    /// Cmd-T, and at once the fingers take the row. The new tab stands where the old one stood, wherever that is by now. It is no column of its own,
+    /// and none stays empty. Seed 60086.
+    @Test(arguments: [1, 15, 40], [1, 3]) func s10ANewTabWhileTheFingersHaveTheRow(_ cost: Int, _ count: Int) {
+        for pause in [0, 40, 150, 400] {
+            for way in [2339, -900] {
+                var world = world([takes(cost.ms), usual, usual, usual], Array([w(0, 1), w(1, 1), w(2, 1)].prefix(count)) + [w(3, 2)])
+                world.layouts = [1: .scrolling]
+                on(world) { run in
+                    run.does("wait 1500")
+                    run.changesTab(isNew: true)
+                    run.does("wait \(pause); pan \(way) 530 150; wait 3000")
+                    let columns = scrollingStrip(of: "1")?.columns.count
+                    #expect(columns == count, "\(columns ?? 0) columns, cost \(cost), pause \(pause), \(way) points")
+                }
+            }
+        }
+    }
+
+    /// An app that needs more width than its column has. Another of its tabs shows, and the next column still stands beside it. Seed 60127.
+    @Test(arguments: [1, 40], [true, false]) func s11AnotherTabInAColumnThatIsWiderThanAsked(_ cost: Int, _ isNew: Bool) {
+        var wide = takes(cost.ms)
+        wide.smallest = CGSize(width: 1100, height: 300)
+        var world = world([wide, usual, usual], [w(0, 1), w(1, 1), w(2, 1), w(1, 2)])
+        world.windows[0].tabs = 2
+        world.layouts = [1: .scrolling]
+        on(world) { run in
+            run.does("wait 1500")
+            run.changesTab(isNew: isNew)
+            run.does("wait 3000; focus right; wait 1500; focus left; wait 1500")
+        }
+    }
+
+    /// `close` closes a tab. Its app is slow, and by the time it says anything the person is on the other display. The next tab is where the closed one
+    /// was. Seed 60158.
+    @Test(arguments: [15, 40, 70, 100], [60, 300, 600]) func j54TheNextTabStaysWhereTheClosedOneWas(_ cost: Int, _ pause: Int) {
+        // The app has a window on both displays, and there the next one takes the keys back to it
+        var world = world([takes(cost.ms), usual, usual, usual], [w(0, 1), w(1, 1), w(0, 3), w(2, 3), w(3, 3)], displays: two)
+        world.windows[0].tabs = 2
+        on(world) { run in
+            run.does("wait 1500; workspace 3; wait 1500; workspace 1; wait 5; close; wait \(pause); click -5; wait 600; layout floating tiling; wait 1500; close; wait 5000")
+            for window in run.mac.windows.values where window.app === run.mac.apps[0] && window.place == .desktop {
+                #expect(run.home(of: window.id) == (window.id == 4 ? "3" : "1"), "window \(window.id)")
+            }
+        }
+    }
+
+    /// Cmd-T in a slow app, and then to another workspace. `close` there asks an app that asks the person first. Meanwhile the slow app has
+    /// told of its tab, and that is no reason to go back there. Seed 60074.
+    @Test(arguments: [40, 70, 100], [1500, 2000, 2500, 3000]) func j55ATabIsKnownLateWhileSomethingCloses(_ cost: Int, _ pause: Int) {
+        var world = world([asks, takes(cost.ms), usual], [w(0, 1), w(1, 3), w(1, 3), w(2, 1)])
+        world.windows[1].tabs = 2
+        on(world) { run in
+            run.does("workspace 3; wait 2000")
+            run.changesTab(isNew: true)
+            run.does("wait 700; workspace 1; wait \(pause); click -1; wait 5; close; wait 4000")
+            run.expect(1, 1)
+        }
+    }
+
+    /// A window that isn't its app's main one shows another of its tabs, as when a script picks it. Its app says nothing about that. The next thing
+    /// that happens on this Mac tells the engine, also if it has to do with another app. Seed 60156.
+    @Test(arguments: ["tab 2", "click -4", "focus right", "workspace 2; wait 1000; workspace 1"]) func j56ATabThatChangesUnheard(_ next: String) {
+        var world = world([usual, usual, usual], [w(0, 1), w(0, 1), w(1, 1), w(2, 1), w(1, 2)])
+        world.windows[0].tabs = 2
+        on(world) { run in
+            run.does("click -3; wait 1500")
+            // The second one is in front at the start
+            run.judge.changesTab(2, run.mac.changeTab(run.window(2), isNew: false).id, byItself: true, isHeard: false)
+            run.does("wait 1500; \(next); wait 3000")
+            #expect(run.window(1).place == .desktop && run.home(of: 1) == "1")
+        }
+    }
+
+    /// Somebody moves a tile a little, and clicks a window on the other display as soon as it is let go. By the time its app has answered, the button is down
+    /// again, elsewhere. The tile stays on its display. Seed 60289.
+    @Test(arguments: [1, 15, 40, 70, 120, 250], [0, 30, 100, 200, 350]) func p2ATileIsLetGoAndTheNextClickIsOnTheOtherDisplay(_ cost: Int, _ pause: Int) {
+        on(world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 1), w(2, 3)], displays: two)) { run in
+            run.does("click -1; wait 1500; drag -1 7 2; wait \(pause); click -3; wait 3000")
+            #expect(run.home(of: 1) == "1")
+            run.expect(3, 3)
+        }
+    }
+
+    /// The same with the tile beside it: the two don't change places.
+    @Test(arguments: [1, 15, 40, 70, 120, 250], [0, 30, 100, 200, 350]) func p3ATileIsLetGoAndTheNextClickIsOnTheTileBesideIt(_ cost: Int, _ pause: Int) {
+        on(world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 1), w(2, 2)])) { run in
+            run.does("click -1; wait 1500")
+            let (left, right) = (run.window(1).shown, run.window(2).shown)
+            run.does("drag -1 7 2; wait \(pause); click -2; wait 3000")
+            #expect(run.window(1).shown == left && run.window(2).shown == right)
+            run.expect(1, 2)
+        }
+    }
+
+    /// The owner's screen on 26 December: five columns, and another display beside them. No part of the row stays empty as long as a column could show
+    /// there, from the first to the last one and back.
+    @Test(arguments: [[], [2], [3], [2, 3]], [true, false]) func s12NoPartOfTheRowStaysEmpty(_ beside: [UInt32], _ hasSpaces: Bool) {
+        let others = [FakeMac.Display(2, CGRect(x: 1920, y: -420, width: 1080, height: 1920)), FakeMac.Display(3, CGRect(x: -1600, y: 0, width: 1600, height: 900))]
+        var world = world([usual, usual, usual, usual, usual, usual], (0 ..< 5).map { w($0, 1) } + [w(5, 2)], displays: [.wide] + others.filter { beside.contains($0.id) })
+        (world.gap, world.layouts, world.habits.hasSeparateSpaces) = (3, [1: .scrolling], hasSpaces)
+        world.places = [0, 0] + beside.indices.map { $0 + 1 }
+        on(world) { run in
+            // 1456, 956, 1756, 1856 and 1556 points
+            run.does("wait 1500; resize width +500; wait 900; focus right; wait 900; focus right; wait 600; resize width +800; wait 900; focus right; wait 600; resize width +900")
+            run.does("wait 900; focus right; wait 600; resize width +600; wait 1500")
+            for direction in ["left", "right", "left"] { for _ in 0 ..< 4 { run.does("focus \(direction); wait 1500") } }
+        }
+    }
+
+    /// They have the row in their fingers, and close its focused window with a key of the other hand. The row stays where they have it. Once they lift them,
+    /// it goes to a column.
+    @Test(arguments: [1, 15, 40, 100]) func s13TheFocusedWindowClosesInTheirHand(_ cost: Int) {
+        for way in [-300, -900, 500] {
+            var world = world(Array(repeating: takes(cost.ms), count: 5), (0 ..< 5).map { w($0, 1) })
+            world.layouts = [1: .scrolling]
+            on(world) { run in
+                run.does("wait 1500; focus right; wait 1200; focus right; wait 1200; panHold \(way) 400; wait 300; close; wait 1500; lift; wait 3000")
+                #expect(run.home(of: 3) == nil && run.mac.keyWindow != nil)
+            }
+        }
+    }
+
+    /// Somebody closes a window and at once opens another one, in the same app or in the next. It has the keys, and keeps them: macOS picks no window that
+    /// wasn't there when the other one closed. Seeds 20561, 20218, 20432 and 20138.
+    @Test(arguments: [1, 15, 70], [300, 600, 900, 1500]) func j57ANewWindowRightAfterAClosedOne(_ cost: Int, _ pause: Int) {
+        for (app, held) in [(1, nil), (1, 60), (2, nil), (2, 60)] as [(Int, Int?)] {
+            var world = world([usual, takes(cost.ms), takes(cost.ms)], [w(0, 1), w(1, 1), w(2, 2), w(1, 3)])
+            world.habits.holdsCommandFor = held?.ms
+            on(world) { run in
+                run.does("click -2; wait 1500; close; wait \(pause); open \(app); wait 3000")
+                run.expect(1, 5)
+            }
+        }
+    }
+
+    /// The last window here closes, and its app hands over to the next one, which has its window elsewhere. macOS can be slow to say which app is in front.
+    /// Nobody has pressed a key or clicked since, so nobody has chosen that app, and the person stays where they are. Seeds 20157 and 20243.
+    @Test(arguments: [0, 60, 120, 200, 400], [nil, 60]) func j58AnAppThatTakesOverIsHeardLate(_ late: Int, _ held: Int?) {
+        var next = usual
+        next.tellsAfter = late.ms ... late.ms
+        var world = world([usual, next], [w(0, 1), w(1, 2)])
+        world.habits.holdsCommandFor = held?.ms
+        on(world) { run in
+            run.does("click -1; wait 1500; close; wait 3000")
+            run.expect(1, nil)
+        }
+    }
+
+    /// The next tab, and at once a new one. The tile is where it was, and there is only one. Seed 20256.
+    @Test(arguments: [1, 15, 40], [5, 60, 150, 300]) func j59ANewTabRightAfterTheNextOne(_ cost: Int, _ pause: Int) {
+        var world = world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 1), w(2, 1)])
+        world.windows[0].tabs = 2
+        on(world) { run in
+            run.does("click -2; wait 1500")
+            let place = run.window(2).shown
+            run.changesTab(isNew: false)
+            run.does("wait \(pause)")
+            run.changesTab(isNew: true)
+            run.does("wait 4000")
+            #expect(run.mac.keyWindow?.app === run.mac.apps[0] && run.mac.keyWindow?.shown == place)
+        }
+    }
+
     // MARK: Worlds
 
     /// Quick to answer, and like most apps not at once on the screen or in front.
     private let usual = FakeApp.Traits(cost: .steady(1.ms), showsAfter: 5.ms ... 5.ms, comesAfter: 15.ms ... 15.ms)
+    /// Every run writes its log into this folder.
+    private static let logs = ProcessInfo.processInfo.environment["WM_CASE_LOGS"]
     private func takes(_ cost: Micro) -> FakeApp.Traits { var app = usual; app.cost = .steady(cost); return app }
     private func shows(_ later: Micro) -> FakeApp.Traits { var app = usual; app.showsAfter = later ... later; return app }
     private func comes(_ later: Micro) -> FakeApp.Traits { var app = usual; app.comesAfter = later ... later; return app }
@@ -2147,15 +2465,17 @@ import Testing
     }
 
     /// Nothing that the judge finds is all right, unless an app hangs and nobody could do better.
-    /// `known`: a fault of a part that has its number in the judge's lists and isn't fixed yet.
-    private func on(_ world: MacWorld, _ sabotage: Sabotage = Sabotage(), allows: Set<Question> = [], known: Comment? = nil, test: String = #function, at place: SourceLocation = #_sourceLocation, _ body: (MacRun) -> Void) {
+    /// What is known to be wrong is in `OpenFaults`.
+    /// `isRead`: the case reads the log. Without that and without `WM_CASE_LOGS` nobody writes it, because that takes longer than all the rest.
+    private func on(_ world: MacWorld, _ sabotage: Sabotage = Sabotage(), allows: Set<Question> = [], isRead: Bool = false, test: String = #function, at place: SourceLocation = #_sourceLocation, _ body: (MacRun) -> Void) {
+        let known = OpenFaults.of(test)
         withKnownIssue(known, isIntermittent: true) {
-            let run = MacRun(world, sabotage, isTraced: true)
+            let run = MacRun(world, sabotage, isTraced: isRead || Self.logs != nil)
             run.remember()
             body(run)
             let outcome = run.end(), findings = outcome.faults.filter { !allows.contains($0.question) }
             #expect(findings.isEmpty, "\(findings)", sourceLocation: place)
-            if let folder = ProcessInfo.processInfo.environment["WM_CASE_LOGS"] {
+            if let folder = Self.logs {
                 let name = "\(folder)/\(test.prefix { $0 != "(" })"
                 let number = (1...).first { !FileManager.default.fileExists(atPath: "\(name)-\($0).txt") }!
                 try? "\(findings.map(\.description).joined(separator: "\n"))\n\(outcome.log)".write(toFile: "\(name)-\(number).txt", atomically: true, encoding: .utf8)

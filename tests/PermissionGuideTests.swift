@@ -91,7 +91,7 @@ private func testChosenApps() {
     checkGuide(limited.enumerated().allSatisfy { $1.hasPrefix("\($0 + 1). ") }, "Numbered: \(limited)")
     checkGuide(GuidedPermission.accessibility.rows(pane: .protectionOverride, access: .chosenApps, offersRestart: false).count == 1, "Only the steps")
 
-    let defaults = UserDefaults(suiteName: "WorkspaceMenuTests-\(UUID().uuidString)")!
+    let defaults = UserDefaults(suiteName: testSuite("WorkspaceMenuTests"))!
     let model = AppModel(config: ConfigService(), health: HealthModel(), feedback: FeedbackCenter(), defaults: defaults)
     model.engine = .integrated
     model.connection = .offline
@@ -163,7 +163,7 @@ private func testAccessProblems() {
     checkGuide(Set(AccessProblem.allCases.map(L.accessSentence)).count == 3 && Set(AccessProblem.allCases.map(L.permissionLost)).count == 3
                && Set(AccessProblem.allCases.map { L.accessMessage($0, offersRestart: false) }).count == 3, "Three reasons")
 
-    let defaults = UserDefaults(suiteName: "WorkspaceMenuTests-\(UUID().uuidString)")!
+    let defaults = UserDefaults(suiteName: testSuite("WorkspaceMenuTests"))!
     let model = AppModel(config: ConfigService(), health: HealthModel(), feedback: FeedbackCenter(), defaults: defaults)
     model.engine = .integrated
     model.connection = .offline

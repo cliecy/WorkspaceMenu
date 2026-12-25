@@ -57,12 +57,11 @@ extension Workspace {
     /// Brings the strip in line with the windows, and the tree in line with the strip. `order` is the window order of
     /// the layout the workspace had until now, if it kept one.
     @MainActor func conformToStrip(order: [OpaqueWindowId]?) {
-        // A window that is tiled again, or that opened in the background, is the most recent one of the tree without
-        // having the focus.
+        // A window that opened in the background is the most recent one of the tree without having the focus.
         let focus = currentFocus.live
         let recent = focus.workspace === self && focus.windowOrNil?.nodeWorkspace === self ? focus.windowOrNil : mostRecentWindowRecursive
+        if mostRecentWindowRecursive !== recent { recent?.markAsMostRecentChild() }
         normalizeContainers() // As for the other kept layouts: compare the tree in its normal form
-        if mostRecentWindowRecursive !== recent { recent?.markAsMostRecentChild() } // Flattening binds windows anew
         let root = rootTilingContainer
         let live = root.allLeafWindowsRecursive.filter { $0.lifeStatus.isInhabited }
         let ids = live.map(\.windowId.rawId), here = Set(ids)

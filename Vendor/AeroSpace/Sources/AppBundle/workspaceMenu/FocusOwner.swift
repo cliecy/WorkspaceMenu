@@ -178,7 +178,8 @@ final class FocusOwner {
         let left = requests.leftOnScreen(report(window), read: read, now: now)
         if let left {
             var hasGone = isHidden(left.pid)
-            if !hasGone { hasGone = await leavesScreen(left.window, within: requests.isByShortcut ? Self.sightLimit : .zero) }
+            let limit = requests.isByShortcut ? Self.sightLimit : .zero
+            if !hasGone, left == .anyWindow(ofApp: left.pid) { hasGone = await becomes(within: limit) { self.hasLeftScreen(left.pid) } } else if !hasGone { hasGone = await leavesScreen(left.window, within: limit) }
             if hasGone { requests.leftHasGone(left.pid) }
         }
         if let pid = requests.leftOffScreen(report(window)) {
@@ -202,9 +203,9 @@ final class FocusOwner {
         }
         let before = currentFocus, shown = window?.nodeWorkspace?.workspaceMonitorInfo.visibleWorkspace.name
         perform(requests.reported(report(window), read: read, now: now))
-        if let left, let shown, currentFocus.workspaceName != before.workspaceName, let number = requests.newest?.number {
-            unsure.removeAll { $0.pid == left.pid || now > $0.time + FocusRequests.regret }
-            unsure.append(Unsure(pid: left.pid, from: before, followed: currentFocus.workspaceName, shown: shown, number: number, time: now))
+        if let left = left?.pid ?? window.flatMap({ requests.doubtedLeft(before: $0.app.pid, now: now) }), let shown, currentFocus.workspaceName != before.workspaceName, let number = requests.newest?.number {
+            unsure.removeAll { $0.pid == left || now > $0.time + FocusRequests.regret }
+            unsure.append(Unsure(pid: left, from: before, followed: currentFocus.workspaceName, shown: shown, number: number, time: now))
         }
     }
 
@@ -240,7 +241,7 @@ final class FocusOwner {
     /// show again what they did.
     func hid(_ pid: Int32) {
         if app(pid)?.isAccessory != true { hidden = (pid, now) }
-        requests.hid(pid, now: now)
+        if requests.hid(pid, now: now), !leaveHiddenApp() { ask(currentFocus.live.windowOrNil) }
         guard let index = unsure.firstIndex(where: { $0.pid == pid }) else { return }
         let unsure = unsure.remove(at: index)
         guard now < unsure.time + FocusRequests.regret else { return }
@@ -335,16 +336,25 @@ final class FocusOwner {
         return isTrue()
     }
 
+    /// None of its windows is on the screen, as far as they are known. For an app that hasn't said yet which of them had the keyboard.
+    private func hasLeftScreen(_ pid: Int32) -> Bool {
+        let windows = Window.all.filter { $0.app.pid == pid && $0.lifeStatus != .dead && !($0.parent is MacosMinimizedWindowsContainer) }
+        return !windows.isEmpty && windows.allSatisfy { !$0.inNativeSpace && SwitchDriver.shared.isOffScreen($0.number) }
+    }
+
     func cameToFront(pid: Int32) {
         if commandDownAt != nil, !keys().isCommandDown { // Heard before the key
             letsGoOfCommand()
             commandDownAt = nil
         }
+        // Known by now, and the next app would cover it
+        if let left = requests.leftOfFront, left != pid, isHidden(left) { requests.leftIsHidden(left, now: now) }
+        if pid != FocusRequests.Target.desktop.pid, isWithoutKeySinceEnd { requests.nobodyPressed() }
         let isLeftHidden = requests.appInFront.map { $0 != pid && isHidden($0) } ?? false
         if hidden?.pid == pid { hidden = nil }
         let isLeftAccessory = requests.appInFront.map { app($0)?.isAccessory == true } ?? false
         let left = requests.windowInFront.flatMap { $0.pid == pid || $0 == .desktop ? nil : Window.get(byId: $0.window) }
-        let isLeftOffScreen = left.map { !$0.inNativeSpace && SwitchDriver.shared.isOffScreen($0.number) } ?? false
+        let isLeftOffScreen = left.map { !$0.inNativeSpace && SwitchDriver.shared.isOffScreen($0.number) } ?? (requests.windowInFront == nil && requests.appInFront.map { $0 != pid && hasLeftScreen($0) } == true)
         // Otherwise nobody would take it for a choice of the user. After `close` no key that went down later has closed it
         let isLeftGone = requests.isChoiceOpen && isKeyboardGone && toClose.map { $0 != requests.lastKeyboard?.window } ?? true
         perform(requests.cameToFront(pid: pid, isLeftHidden: isLeftHidden, isLeftAccessory: isLeftAccessory, isLeftOffScreen: isLeftOffScreen, isLeftGone: isLeftGone, isByShortcut: isShortcutHeld, now: now))
@@ -537,6 +547,15 @@ final class FocusOwner {
     func somethingClosed(in pid: Int32) { somethingClosed = (pid, now) }
     private var somethingClosed: (pid: Int32, at: ContinuousClock.Instant)?
 
+    /// A window has closed, and no key has gone down since. So the Command that was heard is the one of ⌘W, and an app that comes now is the
+    /// pick of macOS, however late that is heard: ⌘Tab and launchers need a key.
+    private var isWithoutKeySinceEnd: Bool {
+        // Its app says at once that something has closed. Which window that was can take a slow one longer than ⌘Tab takes the person
+        guard let heardAt = requests.lastEndAt, now < heardAt + FocusRequests.lateness,
+              let closed = somethingClosed, closed.pid == requests.appInFront, closed.at <= heardAt, heardAt < closed.at + FocusRequests.lateness else { return false }
+        return now - keys().sinceKey <= closed.at
+    }
+
     /// See `FocusRequests.cameToFront`.
     private var isShortcutHeld: Bool {
         guard let commandDownAt else { return false }
@@ -603,6 +622,7 @@ final class FocusOwner {
     /// `NSRunningApplication.comeToFront` has asked for it, after the raise if there is one. Until the app is there, the keys go to
     /// a window that can be hidden, so nobody waits for the second try of the request.
     func activated(_ pid: Int32) {
+        SwitchMotion.focusWent()
         if pid == FocusRequests.Target.desktop.pid { return } // See `OwnFront`
         activation += 1
         let number = activation
@@ -721,6 +741,7 @@ final class FocusTurn {
         number = Self.cause ?? read
         let time = EngineTime.current.now()
         self.time = time
+        SwitchLog.shared?.reached(.command)
         focus = currentFocus
         let seen = picksWorkspace == nil ? NativeTabs.shared.shownNow : nil
         self.seen = seen
@@ -823,6 +844,7 @@ final class FocusTurn {
         } else {
             try await heard(try await focusedWindow())
         }
+        SwitchLog.shared?.reached(.front)
         while let last = previous {
             await last.begun.wait(until: picksWorkspace == .named ? deadline : picksWorkspace == .fromHere ? time + FocusOwner.bodyLimit : nil)
             // The others go on from where the one before has left the focus and the windows

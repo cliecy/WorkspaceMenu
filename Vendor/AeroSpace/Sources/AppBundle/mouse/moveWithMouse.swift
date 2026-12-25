@@ -115,6 +115,7 @@ func swapWindows(mruDominant window1: Window, _ window2: Window) {
     for parent in [binding1.parent, binding2.parent] { (parent as? TilingContainer)?.lifeStatus = .alive }
     window2.bind(to: binding1.parent, adaptiveWeight: binding1.adaptiveWeight, index: binding1.index)
     window1.bind(to: binding2.parent, adaptiveWeight: binding2.adaptiveWeight, index: binding2.index)
+    if globalFocus.windowOrNil == window1 { window1.markAsMostRecentChild() } // WorkspaceMenu: also if others have opened since it got the focus
 }
 
 extension Point {

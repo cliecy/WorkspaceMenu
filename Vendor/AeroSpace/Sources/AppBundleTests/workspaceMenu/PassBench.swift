@@ -1027,7 +1027,8 @@ private final class BenchFront: AbstractApp {
 @MainActor
 final class BenchWindowServer {
     /// When the list of windows was read.
-    var reads: [Int] = []
+    /// When it was asked for some windows. One look may ask for the whole list as well, if these prove nothing.
+    var looks: [Int] = []
     struct Row: Equatable { let id: UInt64; let pid: Int32; let layer: Int; let frame: CGRect }
 
     private unowned let bench: PassBench
@@ -1073,11 +1074,10 @@ final class BenchWindowServer {
         }
         return WindowListSource(
             onScreen: { [bench, unowned self] in
-                reads.append(bench.clock.now)
                 return rows(bench.mac.order.filter(isOnScreen))
             },
             only: { [bench, unowned self] ids in
-                reads.append(bench.clock.now)
+                looks.append(bench.clock.now)
                 return rows(bench.windows.filter { ids.contains($0.number) && (!$0.isClosed || $0.isOrderedOut) })
             },
             displays: { [bench, unowned self] in displays ?? bench.displays.map(\.rect.cgRect) },
@@ -1565,7 +1565,7 @@ final class PassBench {
         if let newest = requests.newest, newest.state == .sent, newest.target?.pid == window.app.pid { wish = nil }
         if requests.onTheWay.contains(where: { $0.pid == window.app.pid }) { wish = nil }
         if windows.contains(where: { $0.isClosed && $0.isBound }) { wish = nil } // The engine hears of the closed window only later: as after Cmd-W, see `close`
-        if isHeard { FocusOwner.shared.pressed(isCommand: true) }
+        if isHeard { (typedAt, _) = (clock.now, FocusOwner.shared.pressed(isCommand: true)) }
         mac.bringToFront(window)
     }
 
@@ -1715,6 +1715,9 @@ final class PassBench {
             FocusOwner.shared.commandChanged(isDown: false)
         }
     }
+
+    /// Tab with Command kept down. Nobody hears of it.
+    func pressTab() { typedAt = clock.now }
 
     /// Cmd-H as the keys: Command goes down first, and is what the engine hears of it.
     func pressCmdH(saysSoAfter delay: Int = 0) {

@@ -228,6 +228,11 @@ enum NewWindowOrigin {
 
 /// Where a floating window was before `fullscreen` maximized it.
 @MainActor func frameBeforeMaximizing(_ id: OpaqueWindowId) -> CGRect? { floatingFullscreenRestoreFrames[id] }
+@MainActor func noteBeforeMaximizing(_ id: OpaqueWindowId, _ frame: CGRect) { floatingFullscreenRestoreFrames[id] = frame }
+/// It floats only because its workspace doesn't keep its layout, so it becomes a tile in one that does.
+@MainActor func isFloatedByMode(_ id: OpaqueWindowId) -> Bool { modeFloatedWindows.contains(id) && !pinnedWindows.contains(id) }
+
+@MainActor func becomesTile(_ id: OpaqueWindowId) { modeFloatedWindows.remove(id) }
 
 /// A window is back after a restart (SavedPlaces.swift), about to go to `workspace`. Nobody asked for anything just now,
 /// so nothing is announced, and its place counts more than what a rule or a guess made of it.
@@ -273,7 +278,6 @@ enum NewWindowOrigin {
     for workspace in Workspace.all {
         if workspace.floatsByMode {
             let tiled = workspace.rootTilingContainer.allLeafWindowsRecursive
-            let mru = workspace.mostRecentWindowRecursive
             for window in tiled {
                 floatKeepingGeometry(window, in: workspace, byMode: true)
             }
@@ -282,8 +286,6 @@ enum NewWindowOrigin {
             {
                 modeFloatedWindows.insert(window.windowId)
             }
-            // Rebinding marks each window most recent. Keep the user's focus memory.
-            if !tiled.isEmpty { mru?.markAsMostRecentChild() }
             if workspace.windowMode == .onDemand {
                 // Keep tracking windows that temporarily leave the visible floating set (hidden in corner on
                 // workspace switch, macOS native fullscreen, or minimized) so returning to the workspace or
@@ -321,7 +323,6 @@ enum NewWindowOrigin {
             modeFloatedWindows.contains($0.windowId) && !pinnedWindows.contains($0.windowId) && $0.lifeStatus.isInhabited
         }
         if candidates.isEmpty { continue }
-        let mru = workspace.mostRecentWindowRecursive
         // Tile in reading order so the new tree resembles the floating arrangement.
         var ordered: [(window: Window, x: CGFloat, y: CGFloat, index: Int)] = []
         for (index, window) in candidates.enumerated() {
@@ -336,7 +337,6 @@ enum NewWindowOrigin {
         if workspace.rootTilingContainer.allLeafWindowsRecursive.isEmpty {
             seedSlotOrderFromFloating(workspace, ordered.map { ($0.window.windowId, $0.x, $0.y) })
         }
-        var changed = false
         for (window, _, _, _) in ordered {
             // A suspension point above may have moved the window. Recheck before changing the tree.
             // A skipped window keeps its flag, so the next pass handles it wherever it now lives.
@@ -345,9 +345,7 @@ enum NewWindowOrigin {
             else { continue }
             modeFloatedWindows.remove(window.windowId)
             _ = try await window.relayoutWindow(on: workspace, .cancellable, forceTile: true)
-            changed = true
         }
-        if changed, let mru, mru.nodeWorkspace == workspace { mru.markAsMostRecentChild() }
     }
 }
 
@@ -639,7 +637,7 @@ enum FloatingFullscreenOutcome: Equatable {
 }
 
 /// Apps with character-cell or aspect-ratio size increments can sit slightly smaller than target.
-private func approximatelyMatches(_ rect: Rect, _ expected: CGRect) -> Bool {
+func approximatelyMatches(_ rect: Rect, _ expected: CGRect) -> Bool {
     abs(rect.topLeftX - expected.minX) <= 24
         && abs(rect.topLeftY - expected.minY) <= 24
         && abs(rect.width - expected.width) <= 48

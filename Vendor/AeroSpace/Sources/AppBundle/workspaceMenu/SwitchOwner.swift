@@ -226,6 +226,18 @@ enum SwitchOwner {
         /// asked for, and is seen there, is there.
         var tookAt: CGPoint?
         var from: CGRect?
+        /// It was being asked away when it was asked back. Until it has been seen away, seeing it in view says nothing: macOS may
+        /// still show it where it was, and then it goes, and comes again.
+        var leaving: Leaving?
+
+        func mayStillLeave(_ now: Time) -> Bool { leaving?.until.map { now < $0 } ?? false }
+    }
+
+    struct Leaving: Equatable {
+        /// Of the ask that sends it away. If its app does that only later, its answer still comes.
+        let number: Int
+        /// Then it has gone and come back between two looks. Nil while nobody knows whether the app has heard of it.
+        var until: Time?
     }
 
     /// Where a window came to rest after it was asked for a goal.
@@ -584,6 +596,11 @@ private struct Step {
         }
         guard let id = state.windows.first(where: { $0.value.ask?.number == number })?.key else {
             needsLook = true // Too late, but the window may have moved
+            switch answer {
+                case .moved, .done, .took, .parked:
+                    for id in state.windows.keys where state.windows[id]!.ask?.leaving?.number == number { state.windows[id]!.ask!.leaving!.until = now + Limit.rest }
+                case .failed, .silent: break
+            }
             return
         }
         // It may be there already, and the old windows go only after that
@@ -816,6 +833,7 @@ private struct Step {
         let inView = window.seen.flatMap { isHidden($0) ? nil : $0 }
         if window.seen != nil { window.isBackUnseen = false }
         if window.seen != nil, inView == nil { (window.isFromHome, window.isAdrift) = (true, false) }
+        if window.seen != nil, inView == nil { window.ask?.leaving = nil }
         if !window.isWanted, let inView, let place = home(inView, nil) { window.display = place.display.id } // The one it covers
 
         if let before, let seen = window.seen, before.isAt(seen, 1, 1) {} else { window.stillSince = now }
@@ -829,8 +847,8 @@ private struct Step {
                 let named = CGRect(origin: at, size: took)
                 return inView.isAt(named) && inView.hasSize(of: named) && !(ask.from?.isAt(named) ?? false)
             } ?? false
-            window.ask!.isSeen = (isThere || isAsTaken || isWhereItSays) && now - window.stillSince >= Limit.still
-            window.ask!.lacksSize = !isThere && inView?.isAt(frame) ?? false && ask.doneAt.map { hasTakenAnother(window) || now - $0 >= Limit.late } ?? false
+            window.ask!.isSeen = !ask.mayStillLeave(now) && (isThere || isAsTaken || isWhereItSays) && now - window.stillSince >= Limit.still
+            window.ask!.lacksSize = !isThere && inView?.isAt(frame) ?? false && ask.doneAt.map { hasTakenAnother(window) || now - $0 >= late(window) } ?? false
             isRight = isThere
         }
         if let ask = window.ask, let doneAt = ask.doneAt {
@@ -905,6 +923,7 @@ private struct Step {
     /// Answered and seen at its place. Only this lets old windows go before their limit.
     private func hasArrived(_ window: Owner.Window) -> Bool {
         guard case .at(let frame) = window.goal, !window.isOffScreen else { return true }
+        if window.ask?.mayStillLeave(now) ?? false { return false }
         // It came to rest a little beside its place once. It is asked again, but nobody has to wait for that. On its way elsewhere, it may only
         // be seen there still
         if window.ask.map({ $0.goal == window.goal && $0.hasMoved }) ?? true, let rested = window.rested, rested.goal == window.goal, rested.at.isAt(frame, 50, 50), window.seen?.isSame(rested.at) ?? false { return true }
@@ -1040,7 +1059,11 @@ private struct Step {
                 if window.home == nil { window.firstPark = state.lastNumber }
                 actions.append(.park(id, on: window.display, number: state.lastNumber))
         }
-        window.ask = Owner.Ask(number: state.lastNumber, goal: goal, isOnItsWay: isOnItsWay, from: window.seen)
+        var leaving: Owner.Leaving?
+        if goal != .hidden, let old = window.ask, !(window.seen.map(isHidden) ?? true) {
+            leaving = old.goal == .hidden ? Owner.Leaving(number: old.number, until: old.hasMoved ? (old.doneAt ?? now) + Limit.rest : nil) : old.leaving
+        }
+        window.ask = Owner.Ask(number: state.lastNumber, goal: goal, isOnItsWay: isOnItsWay, from: window.seen, leaving: leaving)
         window.tries += 1
         state.windows[id] = window
     }
@@ -1114,14 +1137,28 @@ private struct Step {
                     // its new place, up to 80 ms after the position. So at 10, 20, 40, 80 and 160 ms, at most
                     let since = max(0, state.lastLook - doneAt)
                     if hasTakenAnother(window) { if since < Limit.rest / 2 { return doneAt + max(Limit.look, since * 2) } }
-                    else if state.lastLook >= doneAt, state.lastLook < doneAt + Limit.late, case .at(let frame) = window.ask!.goal, let seen = window.seen, seen.isAt(frame), !seen.hasSize(of: frame) { return doneAt + Limit.late }
+                    else if state.lastLook < doneAt + late(window), case .at(let frame) = window.ask!.goal, let seen = window.seen, state.lastLook < doneAt || !seen.isAt(frame) || !seen.hasSize(of: frame) { return doneAt + late(window) }
+                }
+                // If the next wish wants it back, only having seen it away tells that it has gone. So at 20, 40, 80 and 160 ms, at most
+                if window.goal == .hidden, window.ask!.goal == .hidden, window.seen.map({ !isHidden($0) }) ?? false {
+                    let since = max(0, state.lastLook - doneAt)
+                    if since < Limit.rest / 2 { return doneAt + max(2 * Limit.look, since * 2) }
                 }
                 return max(doneAt, state.lastLook) + Limit.rest
             }
+            if window.ask!.mayStillLeave(now) { return state.lastLook + Limit.look }
             // It is there, and only has to stay
             if case .at(let frame) = window.goal, let seen = window.seen, seen.isAt(frame), now < window.stillSince + Limit.still { return window.stillSince + Limit.still }
             return state.lastLook + Limit.look
         }.min()
+    }
+
+    /// How long the list may show another size than the app says it has. macOS cuts one only at the edge of a display that the window
+    /// has just left. Everywhere else the app is only slow to draw, also when it comes out of the corner of its own display.
+    private func late(_ window: Owner.Window) -> Owner.Time {
+        guard let from = window.ask?.from, case .at(let frame) = window.ask?.goal, let new = home(frame, nil)?.display,
+              state.stages.allSatisfy({ $0.display.id == new.id || !$0.display.area.intersects(from) }), new.area.intersects(from) else { return Limit.late }
+        return Limit.rest
     }
 
     private func hasTakenAnother(_ window: Owner.Window) -> Bool {
