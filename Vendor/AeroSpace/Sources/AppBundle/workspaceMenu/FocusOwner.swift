@@ -273,7 +273,7 @@ final class FocusOwner {
     private func holdDesktop() {
         guard !serverArgs.isReadOnly, workspaceMenuHoldDesktop?(globalFocus.workspace.workspaceMonitorInfo.monitorAppKitNsScreenScreensId) == true else { return }
         activate(FocusRequests.Target.desktop.pid)
-        insist(FocusRequests.Target.desktop.pid) // There is no second try
+        insist(FocusRequests.Target.desktop.pid)
     }
 
     /// Nobody presses that many keys. If it happens, one request leads to the next, and the chain has to end.
