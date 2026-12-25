@@ -492,6 +492,18 @@ import Testing
         }
     }
 
+    /// 18 in the judge's second list: it goes to the Dock, closes, or its app takes it off the screen while everything is small.
+    @Test(arguments: ["minimise -2", "shut -2", "hide 1", "minimise -1"]) func j18TheEngineRestsAfterMissionControl(_ step: String) {
+        on(world([usual, usual, usual], [w(0, 1), w(1, 1), w(2, 1)])) { run in
+            run.does("workspace 1; wait 1000") // A look at rest, so that their sizes are known
+            run.judge.disturbs()
+            run.mac.beginsMissionControl()
+            run.does("wait 400; workspace 1; wait 100; \(step); wait 700")
+            run.mac.endsMissionControl()
+            run.does("wait 3000")
+        }
+    }
+
     // MARK: Plan
 
     @Test(arguments: ["unplug", "resolution"]) func p1AFreeWindowComesBackIntoView(_ change: String) {

@@ -328,6 +328,7 @@ final class SwitchDriver {
     /// What opened and closed since the last wish.
     private func takeTree() {
         windows = Dictionary(Window.all.map { ($0.number, $0) }) { $1 }
+        sight.keepSuspects(among: windows.keys)
         for id in state.windows.keys.sorted() where windows[id] == nil { tell(.closed(id)) }
         for id in Set(asks.keys).union(told.keys).union(corners.keys).union(away).union(sentAway) where windows[id] == nil {
             (asks[id], told[id], corners[id], slots[id], sizedFor[id], askNumbers[id], carriedOut[id]) = (nil, nil, nil, nil, nil, nil, nil)
