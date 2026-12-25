@@ -18,8 +18,6 @@ enum OpenFaults {
         "j55ATabIsKnownLateWhileSomethingCloses": "An app that takes 0.1 s for each answer has a new tab, the person goes to another workspace and closes a window that asks first. The keyboard goes back to the app with the tab",
         "j57ANewWindowRightAfterAClosedOne": "Within a second after a window has closed, a launcher opens a new one. The window that was there before takes the keyboard from it",
         "j58AnAppThatTakesOverIsHeardLate": "The last window of a workspace closes, and its app hands over to the next one more than 0.1 s later. The person is taken to the workspace of that app",
-        "p6AKeyThatTakesThePointerAlong": "The focus follows the pointer, and `focus-monitor` takes the pointer along to the middle of the other display. The window that lies there gets the keyboard, not the one used last there",
-        "p7ThePointerInNativeFullscreen": "The focus follows the pointer, and an app is in full screen. A small movement of the pointer goes to a window behind it, and the full screen slides away",
         // Tabs
         "j54TheNextTabStaysWhereTheClosedOneWas": "`close` closes a tab of a slow app, and the person clicks on the other display. The next tab goes to the workspace there",
         "j56ATabThatChangesUnheard": "A window that isn't in front changes its tab without a word from its app. Until the next look its tile belongs to a tab that isn't there",

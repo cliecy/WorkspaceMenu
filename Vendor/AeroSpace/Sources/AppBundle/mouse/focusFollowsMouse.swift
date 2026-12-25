@@ -55,7 +55,9 @@ import Common
 }
 
 @MainActor private func windowUnderMouse(_ location: Point) async throws -> Window? {
-    let workspace = location.monitorApproximation.visibleWorkspace
+    let monitor = location.monitorApproximation, workspace = monitor.visibleWorkspace
+    // WorkspaceMenu: it covers all others there, and the focus on one of those would end the full screen
+    if let window = SwitchDriver.shared.windowInFullscreenSpace(on: monitor) { return window }
     for child in workspace.floatingWindowsContainer.childrenByUse {
         try checkCancellation(.cancellable)
         guard let child = child as? Window else { continue }
