@@ -89,6 +89,8 @@ private struct Fault {
             case .keysWrong: Fault(also: [.model], steps: [.key("focus right"), .wait(3000)]) { fronts { _ in nil } }
             case .keysHidden: Fault(also: [.keysWrong, .model]) { fronts { _ in nil } }
             case .shown: Fault(also: [.flashes]) { ran { _, command in if command == "workspace 2" { _ = Workspace.get(byName: "3").focusWorkspace() } } }
+            // The first app shows again when another workspace comes
+            case .unhidden: Fault(also: [.order], steps: [.hide(app: 0), .wait(1500), .key("workspace 2"), .wait(3000)]) { ran { engine, _ in for app in engine.mac.apps { engine.mac.unhide(app) } } }
             // Window 3 is on workspace 3
             case .homes: Fault { ran { engine, _ in
                 engine.window(3)?.bind(to: Workspace.get(byName: "4").rootTilingContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)

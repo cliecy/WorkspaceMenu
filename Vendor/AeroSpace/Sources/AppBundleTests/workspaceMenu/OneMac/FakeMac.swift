@@ -85,6 +85,12 @@ final class FakeMac: @unchecked Sendable {
         var thinks: ClosedRange<Micro> = 0 ... 0
         /// The program's own invisible window takes the keyboard this long after it was told to.
         var programComesAfter = 0 ... 0
+        /// macOS loses it that the program's window is to have the keyboard, for this long after the program has begun to ask.
+        /// Seen on a real Mac in one of five switches to an empty workspace.
+        var losesProgramFor: Micro = 0
+        /// Until other programs hear that an app is hidden. Its windows are gone at once, and macOS has the next app in front before
+        /// that. On a real Mac more than 80 ms.
+        var tellsHiddenAfter: Micro = 0
         var covers = Covers.none
         var coversAfter = 8.ms ... 16.ms
     }
@@ -105,6 +111,8 @@ final class FakeMac: @unchecked Sendable {
     var front: FakeApp?
     /// The program's own invisible window has the keyboard. Otherwise, with no app in front, it is the Finder.
     var isProgramInFront = false
+    /// When the program began to ask for the keyboard, and when it asked last.
+    var programAsked: (first: Micro, last: Micro) = (.min / 2, .min / 2)
     /// The process that is in front as far as the program has heard. It hears in the order in which things happened.
     var toldFront = FakeMac.finder
     var frontToTell = FakeMac.finder

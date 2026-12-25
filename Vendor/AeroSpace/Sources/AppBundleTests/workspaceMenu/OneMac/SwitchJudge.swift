@@ -19,6 +19,7 @@ enum Question: String, CaseIterable, Comparable {
     case keysWrong = "the keys go to the wrong window for good"
     case keysHidden = "a window of a hidden workspace has the keys"
     case shown = "another workspace is shown than the one asked for"
+    case unhidden = "an app that the person has hidden shows again by itself"
     case homes = "a window is on another workspace than the person put it"
     case lost = "a window is on no workspace"
     case corner = "a window of a visible workspace is out of sight"
@@ -201,13 +202,18 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         previous = nil
     }
 
+    /// What the person picked last can be seen. They may have done that in the Dock, and before the program shows its workspace
+    /// they can't know which window it is.
+    private var picked: UInt32?
+    private var isPickInView: Bool { picked.flatMap { mac.windows[$0] }.map { $0.place != .desktop || !isAway($0) } ?? true }
+
     /// A key of ours goes down.
     @MainActor func presses(_ raw: String) {
         if isPaused || !mac.isPermitted { return } // Without the permission the program refuses it
         begins(isPlain: true)
         overtakesPick()
         let need = raw.hasPrefix("workspace") ? 0 : (acts.last { !$0.isOver }?.need ?? 0) + (mac.front.map(need) ?? 0)
-        let isBlind = mac.frontToTell != mac.toldFront || mac.clock.now - lastSurprise < 300.ms || lastPick > lastCommand && isRight == false
+        let isBlind = mac.frontToTell != mac.toldFront || mac.clock.now - lastSurprise < 300.ms || lastPick > lastCommand && (isRight == false || !isPickInView)
         acts.append(Act(what: .command(raw), at: mac.clock.now, isBlind: isBlind, need: need))
         if raw.hasPrefix("list-") { return }
         lastCommand = mac.clock.now
@@ -324,6 +330,8 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
                 guard let window, let target = words.last else {
                     isOrderOpen = true
                     forgetsHomes(of: act.sent)
+                    // Whichever window it is, the person goes with it
+                    if keys != .desktop, words.contains("--focus-follows-window") { goes(to: result.workspace); keys = .open }
                     break
                 }
                 forgetsOrder(of: window)
@@ -340,8 +348,8 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
             case "focus": if keys != .desktop { keys = .some }
             case "close":
                 guard let window, let fake = mac.windows[window] else { break }
-                // It has a question first. Whether that needs the keys, nobody can say
-                if fake.app.traits.asksBeforeClosing { keys = .open; break }
+                // It has a question first, and the person has to answer that
+                if fake.app.traits.asksBeforeClosing { break }
                 piece?.isPlain = false
                 if let next = mac.tabAfter(fake) { return changesTab(window, next.id) }
                 homes[window] = nil
@@ -375,6 +383,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         if Workspace.all.contains(where: { $0.isVisible && $0.scrolls }) { piece?.arranges += 1 }
         if case .goes(let window?, _) = what, let app = mac.windows[window]?.app { piece!.heardAfter = max(piece!.heardAfter, app.traits.comesAfter.upperBound + app.traits.tellsAfter.upperBound) }
         lastPick = mac.clock.now
+        picked = if case .goes(let window, _) = what { window } else { nil }
         acts.append(Act(what: what, at: mac.clock.now))
         goOn()
     }
@@ -413,6 +422,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     /// A window opens, or comes back from the Dock.
     @MainActor func opens(_ window: UInt32) {
         openedAt[window] = mac.clock.now
+        wants(mac.windows[window]?.app)
         begins(isPlain: false)
         overtakesPick()
         homes[window] = nil
@@ -431,8 +441,25 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         for window in windows { homes[window] = nil }
     }
 
-    /// Their app is hidden.
-    func hides(_ windows: [UInt32]) {
+    /// The person hides this app. One that is on its way to the front already comes all the same.
+    func hides(_ app: FakeApp) {
+        if acts.isEmpty, !app.isExpected { hidden[app.pid] = mac.clock.now }
+        hides(app.windows.map(\.id))
+    }
+
+    /// The apps that stay hidden until the person wants them back.
+    private var hidden: [Int32: Micro] = [:]
+
+    func wants(_ app: FakeApp?) { if let app { hidden[app.pid] = nil } }
+
+    private func judgeHidden() {
+        for (pid, since) in hidden where mac.app(pid)?.isHidden != true {
+            hidden[pid] = nil
+            find(.unhidden, "\(mac.app(pid)?.name ?? "\(pid)") after \((mac.clock.now - since) / 1000) ms")
+        }
+    }
+
+    private func hides(_ windows: [UInt32]) {
         begins(isPlain: false)
         for window in windows { leavesHole(window) }
         if case .window(let window) = keys, windows.contains(window) { wants(.open, since: mac.clock.now) }
@@ -707,6 +734,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     func screenChanged() {
         endMoment()
         screen = Self.look(at: mac)
+        judgeHidden()
     }
 
     /// When the covers began that have been found already.
@@ -791,7 +819,8 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
 
     /// What the app may take to come to the front: its window is raised behind everything else it was asked for.
     private var needForKeys: Micro {
-        guard case .window(let window) = keys, let app = mac.windows[window]?.app else { return needBefore }
+        // The program can only ask again, and look whether it has come
+        guard case .window(let window) = keys, let app = mac.windows[window]?.app else { return needBefore + 2 * mac.habits.losesProgramFor }
         return needBefore + app.need(5 + 2 * app.windows.count) + app.traits.draws * app.windows.count + app.traits.comesAfter.upperBound + app.traits.opensAfter.upperBound
     }
 

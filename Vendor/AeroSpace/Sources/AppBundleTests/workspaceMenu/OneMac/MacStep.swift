@@ -367,13 +367,14 @@ final class MacRun {
                 mac.bringBack(window)
             case .hide(let number):
                 guard let app = app(number), !app.isHidden, mac.apps.count(where: { !$0.isHidden && !$0.hasEnded }) > 2 else { break }
-                judge.hides(app.windows.map(\.id))
+                judge.hides(app)
                 mac.hide(app)
             case .unhide(let number):
                 let hidden = mac.apps.filter { $0.isHidden && !$0.hasEnded }
                 guard !hidden.isEmpty else { break }
                 let app = hidden[number % hidden.count]
                 judge.disturbs()
+                judge.wants(app)
                 judge.picks(app.mainWindow?.id)
                 mac.tell("person") { $0.pressedCommandKey() }
                 mac.pass(mac.pick(5.ms ... 30.ms))
