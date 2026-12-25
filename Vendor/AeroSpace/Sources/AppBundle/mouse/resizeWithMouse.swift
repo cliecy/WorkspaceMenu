@@ -16,6 +16,7 @@ func resizedObs(_: AXObserver, ax: AXUIElement, notif: CFString, _: UnsafeMutabl
             RefreshOwner.shared.moved(window, of: pid, .ax(notif))
             return
         }
+        SwitchDriver.shared.drags() // WorkspaceMenu
         resizeWithMouseTask?.cancel()
         resizeWithMouseTask = Task.startUnstructured {
             try checkCancellation(.cancellable)

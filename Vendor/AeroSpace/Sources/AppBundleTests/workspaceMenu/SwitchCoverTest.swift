@@ -6,7 +6,7 @@ import Testing
 
 /// Stands in for the motion host. Its plans go through the real planner, so what would slide where is known.
 @MainActor
-private final class FakeHost: MotionHosting {
+final class FakeHost: MotionHosting {
     enum Mood { case agrees, refuses, waits }
     var mood = Mood.agrees
     var enabled = true
@@ -72,7 +72,9 @@ private final class FakeHost: MotionHosting {
         for display in display.map({ [$0] }) ?? Array(areas.keys) { lift(display) }
     }
 
-    func land(_ display: CGDirectDisplayID) { landed.append(display) }
+    /// The pictures go as soon as the engine says so.
+    var liftsAtOnce = false
+    func land(_ display: CGDirectDisplayID) { landed.append(display); if liftsAtOnce { lift(display) } }
     func noteWindows(_ windows: [MotionWindow]) { noted.append(windows) }
     nonisolated func noteInput(click _: Bool) {}
     func displaysChanged() {}
@@ -221,7 +223,7 @@ private final class SlidingMac {
 
 /// Only notes what is asked of it.
 @MainActor
-private final class FakeBlur: SoftBlurring {
+final class FakeBlur: SoftBlurring {
     var log: [String] = []
     var isPossible = true
     /// Each display counts for itself, as in `SoftBlur`.
@@ -430,7 +432,7 @@ struct SwitchCoverTest {
     @Test func aWindowThatOpensDuringASlideDoesNotTurnTheOthers() async {
         let mac = await nine("2")
         mac.show("1")
-        await mac.pass(40)
+        await mac.pass(10) // Before the windows below are ready
         mac.layout["1"]![10] = left
         mac.add(11, "1", right)
         mac.frames[11] = CGRect(x: 300, y: 300, width: 800, height: 960)

@@ -865,7 +865,7 @@ private struct Step {
     private func isAwaited(_ window: Owner.Window) -> Bool {
         guard let index = stage(window.display), !state.stages[index].isOutOfSight else { return false }
         switch state.stages[index].phase {
-            case .up, .changing: return !isReached(window) && !(window.goal != .hidden && hasArrived(window))
+            case .up, .changing: return !(window.goal == .hidden ? isReached(window) : hasArrived(window)) // As `land`
             case .asked: return false
             case nil, .landing: return !hasArrived(window) && hasOldWindows(window.display) && now < state.stages[index].since + Limit.hide
         }

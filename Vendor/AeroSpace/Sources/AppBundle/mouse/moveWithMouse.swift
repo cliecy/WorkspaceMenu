@@ -16,6 +16,7 @@ func movedObs(_: AXObserver, ax: AXUIElement, notif: CFString, _: UnsafeMutableR
             RefreshOwner.shared.moved(window, of: pid, .ax(notif))
             return
         }
+        SwitchDriver.shared.drags() // WorkspaceMenu
         moveWithMouseTask?.cancel()
         moveWithMouseTask = Task.startUnstructured {
             try checkCancellation(.cancellable)
