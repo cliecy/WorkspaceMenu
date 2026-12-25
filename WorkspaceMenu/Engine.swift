@@ -135,11 +135,12 @@ final class EngineSession {
             let embedded = EmbeddedWindowEngine()
             modes.engine = embedded
             modes.installModes()
-            // Read what the last run left before this run starts recording over it.
+            // Everything goes back to where it was before the engine lays anything out.
             places.engine = embedded
             places.locked = { ScreenLock.isLocked }
             lockWatcher = ScreenLockWatcher { [weak places] locked in places?.screenLockChanged(locked) }
-            places.loadPrevious()
+            places.begin()
+            workspaceMenuArrangementNoted = { [weak places] in places?.note() }
             workspaceMenuHandlingClick = { [weak self] in self?.handlingMenuClick() == true }
             workspaceMenuActionHandler = { [weak modes] command, action, workspace in
                 guard let modes else { return (false, "WorkspaceMenu is quitting") }
@@ -171,12 +172,7 @@ final class EngineSession {
                 HotkeyCenter.shared.seedDefaultsIfNeeded()
                 HotkeyCenter.shared.deduplicateDefaultsAgainstConfig()
                 HotkeyCenter.shared.start()
-                Task { @MainActor in
-                    let result = await places?.engineReady()
-                    if let result, result.rescued + result.returned > 0 {
-                        NSLog("WorkspaceMenu: brought back \(result.rescued) stuck windows, returned \(result.returned) to their workspaces")
-                    }
-                }
+                places?.engineReady()
             }
             started = true
             initAppBundle(promptForAccessibility: defaults.bool(forKey: EngineMode.onboardedKey))
@@ -215,8 +211,9 @@ final class EngineSession {
             workspaceMenuWindowMaximizedChanged = nil
             workspaceMenuOnReady = nil
             workspaceMenuBindingsWillChange = nil
+            workspaceMenuArrangementNoted = nil
             HotkeyCenter.shared.stop()
-            // Brings every parked window back where it was, on its workspace's display, within a time limit.
+            // Saves the arrangement and brings every parked window back where it belongs, within a time limit.
             // This replaces the engine's own quit handler (`workspaceMenuWillQuit`), which centred them all.
             places.quit()
         }

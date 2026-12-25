@@ -86,6 +86,8 @@ func setUpWorkspacesForTests() {
     CornerArrivals.shared.focusLimit = CornerArrivals.defaultFocusLimit
     nativeTabsServerForTests = nil
     NativeTabs.shared.reset()
+    SavedPlaces.resetForTests()
+    workspaceMenuArrangementNoted = nil
 }
 
 extension ParsedCmd {

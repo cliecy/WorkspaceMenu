@@ -1,7 +1,8 @@
 import AppKit
 
-// Windows hidden in screen corners must never be lost: quitting brings them back, a record keeps which workspace
-// each window is on, and a relaunch pulls stuck windows back and returns recorded ones to their workspaces.
+// Windows hidden in screen corners must never be lost: quitting brings them back, and the arrangement is kept in a file
+// that survives a crash, a locked screen and a logout. What the engine does with it is tested with the engine:
+// Vendor/AeroSpace/Sources/AppBundleTests/workspaceMenu/RestartTest.swift and SavedArrangementTest.swift.
 
 private func checkPlaces(_ ok: Bool, _ message: String, line: UInt = #line) {
     if !ok {
@@ -32,11 +33,10 @@ private func inside(_ rect: CGRect, _ area: CGRect) -> Bool {
 }
 
 private func placement(_ id: UInt64, pid: Int32 = 100, bundleId: String? = "com.example.app", workspace: String? = "1",
-                       visible: Bool = true, state: WindowPlacement.State = .normal, floating: Bool = false,
-                       keeps: Bool = false, hidden: Bool = false, position: CGPoint? = nil, size: CGSize? = nil,
+                       visible: Bool = true, state: WindowPlacement.State = .normal, floating: Bool = false, hidden: Bool = false, position: CGPoint? = nil, size: CGSize? = nil,
                        tile: CGRect? = nil, on area: ScreenArea? = landscape) -> WindowPlacement {
     WindowPlacement(id: id, pid: pid, bundleId: bundleId, workspace: workspace, workspaceVisible: visible, state: state,
-                    floating: floating, keepsGeometry: keeps, hiddenInCorner: hidden, hiddenPosition: position,
+                    floating: floating, hiddenInCorner: hidden, hiddenPosition: position,
                     floatingSize: size, tileFrame: tile, monitorFrame: area?.frame, monitorVisibleFrame: area?.visible)
 }
 
@@ -45,15 +45,14 @@ func testWindowPlaces() async {
     testStuckWindows()
     testUnparkedFrames()
     testQuitFrames()
-    testRecord()
-    await testReturns()
-    testRescueFrames()
-    testRecorder()
+    testHomes()
+    testFile()
+    await testRecorder()
     await testLaunchAndQuit()
     await testLockedScreen()
     await testLateWindows()
     testQuitSignals()
-    print("PASS: window places (stuck windows, quit restore, the window record and relaunch)")
+    print("PASS: window places (stuck windows, quit frames, the arrangement's file, launch and quit)")
 }
 
 private func testStuckWindows() {
@@ -107,10 +106,17 @@ private func testUnparkedFrames() {
     let broken = placement(8, floating: true, hidden: true, position: CGPoint(x: CGFloat.nan, y: 0), size: CGSize(width: 600, height: 400))
     checkPlaces(WindowPlaces.unparkedFrame(broken, fallback: landscape) == CGRect(x: 660, y: 325, width: 600, height: 400), "NaN position centres")
     // Its saved spot is the corner it was parked in: centred instead of pressed against the edge
-    let parkedSpot = placement(10, hidden: true, position: CGPoint(x: -799.0 / 1920, y: 1024.0 / 1080),
-                               tile: CGRect(x: 0, y: 25, width: 960, height: 1000))
+    let parkedSpot = placement(10, floating: true, hidden: true, position: CGPoint(x: -799.0 / 1920, y: 1024.0 / 1080),
+                               size: CGSize(width: 960, height: 1000))
     checkPlaces(WindowPlaces.unparkedFrame(parkedSpot, fallback: landscape) == CGRect(x: 480, y: 25, width: 960, height: 1000),
                 "A corner spot is not a place to return to")
+    // The tile counts for a tiled window, whatever it was parked from; not one on another display
+    let tile = CGRect(x: 0, y: 25, width: 960, height: 1000)
+    let moved = placement(11, hidden: true, position: CGPoint(x: 0.5, y: 0.5), tile: tile)
+    checkPlaces(WindowPlaces.unparkedFrame(moved, fallback: landscape) == tile, "Its tile")
+    let elsewhere = placement(12, hidden: true, tile: tile, on: portrait)
+    checkPlaces(WindowPlaces.unparkedFrame(elsewhere, fallback: landscape) == CGRect(x: 1980, y: 106, width: 960, height: 1000),
+                "Centred on its own display: \(WindowPlaces.unparkedFrame(elsewhere, fallback: landscape))")
     // A window outside every workspace (minimized) uses the fallback display
     let nowhere = placement(9, workspace: nil, state: .minimized, floating: true, hidden: true,
                             size: CGSize(width: 600, height: 400), on: nil)
@@ -120,34 +126,36 @@ private func testUnparkedFrames() {
 private func testQuitFrames() {
     let windows = [
         // Manual workspace on the portrait display, hidden
-        placement(1, workspace: "6", visible: false, floating: true, keeps: true, hidden: true,
+        placement(1, workspace: "6", visible: false, floating: true, hidden: true,
                   position: CGPoint(x: 0.1, y: 0.1), size: CGSize(width: 540, height: 800), on: portrait),
         // Auto-tile, hidden
         placement(2, workspace: "2", visible: false, hidden: true, position: CGPoint(x: 0, y: 25.0 / 1080),
                   tile: CGRect(x: 0, y: 25, width: 960, height: 1000)),
         // Arrange by layout or Manual, visible: the user's geometry stays
-        placement(3, workspace: "1", floating: true, keeps: true, size: CGSize(width: 700, height: 500)),
-        // Auto-tile, visible: centred at the display's size, as the engine's quit handler did
+        placement(3, workspace: "1", floating: true, size: CGSize(width: 700, height: 500)),
+        // Auto-tile, visible: its tile, also on another display, or centred if it has none yet
         placement(4, workspace: "1"),
+        placement(12, workspace: "1", tile: CGRect(x: 960, y: 25, width: 960, height: 1000)),
+        placement(13, workspace: "7", tile: CGRect(x: 1920, y: 605, width: 1080, height: 948), on: portrait),
         placement(5, state: .fullscreen, hidden: false),
         placement(6, workspace: nil, state: .minimized, floating: true, size: CGSize(width: 300, height: 300), on: nil),
         placement(7, workspace: nil, state: .minimized, floating: true, hidden: true, size: CGSize(width: 300, height: 300), on: nil),
         placement(8, state: .popup),
-        // Floated by hand in an Auto-tile workspace on the portrait display, visible
+        // Floated by hand in an Auto-tile workspace on the portrait display, visible: it stays too
         placement(9, workspace: "7", floating: true, size: CGSize(width: 700, height: 500), on: portrait),
         // Arrange by layout, hidden on the landscape display
-        placement(10, workspace: "3", visible: false, floating: true, keeps: true, hidden: true,
+        placement(10, workspace: "3", visible: false, floating: true, hidden: true,
                   position: CGPoint(x: 0.25, y: 0.25), size: CGSize(width: 900, height: 600)),
         placement(11, workspace: "4", visible: false, state: .hiddenApp, floating: true, hidden: false),
     ]
     let frames = WindowPlaces.quitFrames(windows, fallback: landscape)
-    checkPlaces(Set(frames.keys) == [1, 2, 4, 7, 9, 10], "Windows moved on quit: \(frames.keys.sorted())")
+    checkPlaces(Set(frames.keys) == [1, 2, 4, 7, 10, 12, 13], "Windows moved on quit: \(frames.keys.sorted())")
     checkPlaces(frames[1] == CGRect(x: 2028, y: -175, width: 540, height: 800), "Portrait Manual window back on the portrait display")
     checkPlaces(frames[2] == CGRect(x: 0, y: 25, width: 960, height: 1000), "Tiled window back in its tile")
     checkPlaces(frames[4] == landscape.visible, "Visible tiled window fills its display")
     checkPlaces(inside(frames[7]!, landscape.visible), "Parked minimized window goes to the fallback display")
-    checkPlaces(frames[9].map { inside($0, portrait.visible) } == true && frames[9]?.size == CGSize(width: 700, height: 500),
-                "Hand-floated window stays on its own display")
+    checkPlaces(frames[12] == windows.first { $0.id == 12 }?.tileFrame && frames[13] == windows.first { $0.id == 13 }?.tileFrame,
+                "Visible tiled windows keep their tiles")
     checkPlaces(frames[10] == CGRect(x: 480, y: 270, width: 900, height: 600), "Arrange-by-layout window back")
     for (id, frame) in frames {
         checkPlaces(!WindowPlaces.isStuck(frame, screens: bothScreens), "Window \(id) is reachable after quitting")
@@ -155,375 +163,217 @@ private func testQuitFrames() {
     checkPlaces(WindowPlaces.quitFrames([], fallback: landscape).isEmpty, "Nothing to do")
 }
 
-private func testRecord() {
-    let windows = [
-        placement(1, workspace: "6", visible: false, floating: true, hidden: true,
-                  position: CGPoint(x: 0.1, y: 0.1), size: CGSize(width: 540, height: 800), on: portrait),
-        placement(3, workspace: "1"),
-        placement(2, workspace: "2", visible: false, hidden: true, tile: CGRect(x: 0, y: 25, width: 960, height: 1000)),
-        placement(4, workspace: nil, state: .minimized),
-        placement(5, state: .fullscreen),
-        placement(6, workspace: ""),
-    ]
-    let saved = Date(timeIntervalSince1970: 1_800_000_000)
-    let record = WindowRecord(windows, boot: 1_790_000_000.25, saved: saved, fallback: landscape)
-    checkPlaces(record.windows.map(\.id) == [1, 2, 3], "Only normal windows on a workspace, by number")
-    checkPlaces(record.windows[0].frame == CGRect(x: 2028, y: -175, width: 540, height: 800), "Parked window keeps its frame")
-    checkPlaces(record.windows[2].frame == nil && record.windows[2].workspace == "1", "Visible window needs no frame")
-    guard let data = record.encoded(), let decoded = WindowRecord.decode(data) else { return checkPlaces(false, "Round trip") }
-    checkPlaces(decoded == record, "Saved and read back unchanged")
-    checkPlaces(decoded.entries(boot: 1_790_000_000.25).count == 3, "Same start of the Mac")
-    checkPlaces(decoded.entries(boot: 1_790_000_001).count == 3, "Boot time rounding is tolerated")
-    checkPlaces(decoded.entries(boot: 1_790_050_000).isEmpty, "Restarted since: window numbers mean nothing")
-    var future = decoded
-    future.version = WindowRecord.currentVersion + 1
-    checkPlaces(future.entries(boot: 1_790_000_000.25).isEmpty, "Unknown format is ignored")
-    checkPlaces(WindowRecord.decode(Data("{\"broken\":".utf8)) == nil, "Damaged file is ignored")
-    checkPlaces(WindowRecord.decode(Data()) == nil, "Empty file is ignored")
-    checkPlaces(WindowRecord.bootTime > 1_000_000_000, "Boot time is read")
+private func testHomes() {
+    let size = CGSize(width: 800, height: 600), spot = CGRect(x: 200, y: 100, width: 800, height: 600)
+    checkPlaces(WindowPlaces.home(size, recorded: spot, on: landscape) == spot, "Back where it was")
+    checkPlaces(WindowPlaces.home(size, recorded: nil, on: landscape) == CGRect(x: 560, y: 225, width: 800, height: 600), "Centred when nobody knows")
+    checkPlaces(WindowPlaces.home(size, recorded: CGRect(x: 2028, y: -175, width: 540, height: 800), on: landscape)
+                    == CGRect(x: 560, y: 225, width: 800, height: 600), "A frame on a missing display is not used")
+    checkPlaces(WindowPlaces.home(size, recorded: parkedBottomLeft(size, on: landscape), on: landscape)
+                    == CGRect(x: 560, y: 225, width: 800, height: 600), "Nor is a corner")
+    checkPlaces(inside(WindowPlaces.home(size, recorded: CGRect(x: 1500, y: 700, width: 800, height: 600), on: landscape), landscape.visible), "Fitted")
+    checkPlaces(WindowPlaces.home(CGSize(width: 3000, height: 2000), recorded: nil, on: landscape) == landscape.visible, "Shrunk to fit")
 }
 
-@MainActor
-private func testReturns() async {
-    let record: [UInt64: WindowRecord.Entry] = [
-        1: .init(id: 1, pid: 100, bundleId: "com.example.app", workspace: "3"),
-        2: .init(id: 2, pid: 100, bundleId: "com.example.app", workspace: "1"),
-        3: .init(id: 3, pid: 100, bundleId: "com.example.app", workspace: "4"),
-        4: .init(id: 4, pid: 101, bundleId: "com.example.other", workspace: "5"),
-        5: .init(id: 5, pid: 102, bundleId: nil, workspace: "6"),
-        6: .init(id: 6, pid: 103, bundleId: "com.example.app", workspace: "7"),
-        7: .init(id: 7, pid: 104, bundleId: "com.example.app", workspace: "8"),
-        9: .init(id: 9, pid: 100, bundleId: "com.example.app", workspace: "9"),
-    ]
-    let current = [
-        placement(7, pid: 104, workspace: "1", state: .minimized), // minimized: macOS owns it now
-        placement(1, workspace: "1"),                           // back to 3
-        placement(2, workspace: "1"),                           // already there
-        placement(3, pid: 200, workspace: "1"),                 // the app restarted: a new window that reuses the number
-        placement(4, pid: 101, bundleId: "com.example.app", workspace: "1"), // another app
-        placement(5, pid: 102, bundleId: "com.example.x", workspace: "2"),   // app unknown in the record: pid decides
-        placement(6, pid: 103, workspace: "1", state: .fullscreen), // native fullscreen stays in its space
-        placement(8, workspace: "1"),                           // new since the record
-        // 9 closed before the crash: nothing to do
-    ]
-    for (windows, expected) in [(record, [1: "3", 5: "6"]), ([:], [:])] as [([UInt64: WindowRecord.Entry], [UInt64: String])] {
-        let run = PlacesRun(WindowRecord(boot: 1_790_000_000, saved: Date(), windows: Array(windows.values)))
-        defer { run.remove() }
-        run.engine.current = current
-        run.places.loadPrevious()
-        await run.places.engineReady()
-        checkPlaces(run.moves == expected, "Windows returned: \(run.moves)")
+/// A folder of its own for the files of one test.
+private func testFolder() -> URL {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("WorkspaceMenuTests-\(UUID().uuidString)", isDirectory: true)
+    try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    return url
+}
+
+/// `places` by window number.
+private func savedArrangement(_ places: [UInt64: String], boot: TimeInterval = PlacesRun.boot, pid: Int32 = 100) -> SavedArrangement {
+    let windows = places.sorted { $0.key < $1.key }.map {
+        SavedWindow(id: $0.key, pid: pid, bundleId: "com.example.app", workspace: $0.value, frame: CGRect(x: 200, y: 100, width: 800, height: 600))
     }
+    let workspaces = Dictionary(grouping: windows, by: \.workspace).sorted { $0.key < $1.key }.map { name, windows in
+        SavedWorkspace(name: name, tree: .tiles(vertical: false, equal: windows.map { .slot(Int($0.id)) }), recent: windows.map(\.id))
+    }
+    let display = SavedDisplay(name: "Wide", frame: landscape.frame, shows: "1", workspaces: workspaces.map(\.name))
+    return SavedArrangement(boot: boot, saved: Date(timeIntervalSince1970: 1_800_000_000), salt: 7, focus: SavedFocus(workspace: "1"),
+                            displays: [display], workspaces: workspaces, windows: windows)
 }
 
-private func testRescueFrames() {
-    let bounds = CGRect(x: 8, y: 33, width: 1904, height: 984)
-    let stuck = parkedBottomLeft(CGSize(width: 800, height: 600), on: landscape)
-    let recorded = CGRect(x: 200, y: 100, width: 800, height: 600)
-    checkPlaces(WindowPlaces.rescueFrame(stuck, recorded: recorded, bounds: bounds, screens: bothScreens) == recorded,
-                "Back where the record had it")
-    checkPlaces(WindowPlaces.rescueFrame(stuck, recorded: nil, bounds: bounds, screens: bothScreens)
-                    == CGRect(x: 560, y: 225, width: 800, height: 600), "Centred without a record")
-    // The record points at the unplugged portrait display
-    let gone = CGRect(x: 2028, y: -175, width: 540, height: 800)
-    let rescued = WindowPlaces.rescueFrame(stuck, recorded: gone, bounds: bounds, screens: [landscape.frame])
-    checkPlaces(inside(rescued, bounds), "A frame on a missing display is not used: \(rescued)")
-    // Recorded partly outside its workspace: moved in
-    let partly = CGRect(x: 1500, y: 700, width: 800, height: 600)
-    checkPlaces(inside(WindowPlaces.rescueFrame(stuck, recorded: partly, bounds: bounds, screens: bothScreens), bounds), "Fitted")
-    let large = CGRect(x: 0, y: 0, width: 3000, height: 2000)
-    checkPlaces(WindowPlaces.rescueFrame(large, recorded: nil, bounds: bounds, screens: bothScreens) == bounds, "Shrunk to fit")
+private func testFile() {
+    let folder = testFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let file = ArrangementFile(url: folder.appendingPathComponent("deeper", isDirectory: true).appendingPathComponent("places.json"))
+    checkPlaces(file.read() == nil, "No file yet")
+    let first = savedArrangement([1: "1", 2: "3"]), second = savedArrangement([1: "4", 2: "5", 3: "6"])
+    try! file.write(first)
+    checkPlaces(file.read() == first, "Written and read back, in a folder that wasn't there")
+    checkPlaces((try? FileManager.default.attributesOfItem(atPath: file.url.path)[.posixPermissions] as? Int) == 0o600, "Nobody else reads it")
+    checkPlaces(!FileManager.default.fileExists(atPath: file.unfinished.path), "Nothing is left over")
+
+    // A crash in the middle: the new one is half there, under another name
+    try! second.encoded().prefix(100).write(to: file.unfinished)
+    checkPlaces(file.read() == first, "The old one is whole")
+    let old = try! FileHandle(forReadingFrom: file.url)
+    try! file.write(second)
+    checkPlaces(file.read() == second, "What a crash left over is in nobody's way")
+    checkPlaces((try? old.readToEnd()) == first.encoded(), "The old one was never written to, only replaced")
+
+    // It can't be written: the old one stays
+    try! FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: file.url.deletingLastPathComponent().path)
+    var failed = false
+    do { try file.write(first) } catch { failed = true }
+    try! FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.url.deletingLastPathComponent().path)
+    checkPlaces(failed && file.read() == second, "A failed write says so and changes nothing")
 }
 
 @MainActor
-private func testRecorder() {
-    let url = FileManager.default.temporaryDirectory
-        .appendingPathComponent("WorkspaceMenuTests-\(UUID().uuidString)", isDirectory: true)
-        .appendingPathComponent("window-workspaces.json")
-    defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
-    let recorder = WindowRecorder(url: url, boot: 1_790_000_000, delay: 3)
-    var timers: [@MainActor () -> Void] = []
+private func testRecorder() async {
+    let folder = testFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let recorder = WindowRecorder(file: ArrangementFile(url: folder.appendingPathComponent("places.json")), boot: PlacesRun.boot, delay: 3)
+    var timers: [@MainActor () -> Void] = [], looks = 0, clock: TimeInterval = 0
+    var now: SavedArrangement? = savedArrangement([1: "1"])
     recorder.schedule = { delay, work in
-        checkPlaces(delay == 3, "Waits before writing")
+        checkPlaces(delay == 3, "Waits before looking")
         timers.append(work)
     }
-    checkPlaces(recorder.load() == nil, "No record yet")
-    recorder.note([placement(1, workspace: "1")], fallback: landscape)
-    recorder.note([placement(1, workspace: "2")], fallback: landscape)
-    recorder.note([placement(1, workspace: "3")], fallback: landscape)
-    checkPlaces(timers.count == 1 && recorder.writes == 0, "A burst of refreshes waits for one write")
-    timers.removeFirst()()
-    checkPlaces(recorder.writes == 1, "Written once")
-    checkPlaces(recorder.load()?.windows.map(\.workspace) == ["3"], "The latest state is on disk")
-    recorder.note([placement(1, workspace: "3")], fallback: landscape)
-    checkPlaces(timers.isEmpty, "Unchanged windows are not written again")
-    recorder.flush()
-    checkPlaces(recorder.writes == 1, "Nothing pending, nothing written")
-    recorder.note([placement(1, workspace: "4")], fallback: landscape)
-    recorder.flush()
-    checkPlaces(recorder.writes == 2 && recorder.load()?.windows.first?.workspace == "4", "Quitting writes at once")
-    timers.removeFirst()()
-    checkPlaces(recorder.writes == 2, "The timer finds nothing left to write")
-    checkPlaces(recorder.load()?.entries(boot: 1_790_000_000)[1]?.workspace == "4", "Readable at the next launch")
+    recorder.capture = { looks += 1; return now }
+    recorder.time = { clock }
+    func fire() { let due = timers; timers = []; due.forEach { $0() }; recorder.finish() }
+    var saved: [UInt64: String] { (recorder.file.read()?.windows ?? []).reduce(into: [:]) { $0[$1.id] = $1.workspace } }
+
+    for _ in 0..<100 { recorder.note() }
+    checkPlaces(timers.count == 1 && looks == 0, "A burst of layout passes costs nothing")
+    now = savedArrangement([1: "3"])
+    fire()
+    checkPlaces(looks == 1 && recorder.writes == 1 && saved == [1: "3"], "One look and one write, of what is there by then")
+    recorder.note()
+    fire()
+    checkPlaces(looks == 2 && recorder.writes == 1, "Nothing new, nothing written")
+    // Titles, the order of use and where floating windows are change all the time: only with the next change
+    now?.windows[0].title = 5
+    now?.windows[0].frame?.origin.x += 40
+    now?.saved = Date()
+    recorder.note()
+    fire()
+    checkPlaces(recorder.writes == 1, "Hints alone are not worth a write")
+    recorder.save(final: true)
+    checkPlaces(recorder.writes == 2 && recorder.file.read()?.windows.first?.title == 5, "Quitting writes them too, at once")
+    now = nil
+    recorder.note()
+    fire()
+    recorder.save(final: true)
+    checkPlaces(recorder.writes == 2, "Nothing is written while the engine sees nothing")
+
+    // A logout: the apps quit one by one, and their windows go before WorkspaceMenu does
+    now = savedArrangement([1: "1", 2: "3", 3: "3"])
+    recorder.note()
+    fire()
+    let before = recorder.file.read()
+    for left in [[1: "1", 3: "3"], [1: "1"], [:]] as [[UInt64: String]] {
+        clock += 20
+        now = savedArrangement(left)
+        recorder.note()
+        fire()
+    }
+    recorder.save(final: true)
+    checkPlaces(recorder.file.read()?.windows == before?.windows, "Everything is there for when they come back: \(saved)")
+    checkPlaces(recorder.file.read()?.workspaces.first { $0.name == "3" }?.tree?.slots == [2, 3], "In the same order")
+    // Without a logout they are forgotten after a while, the first one first
+    clock += WindowRecorder.goneTime - 30
+    now = savedArrangement([4: "2"])
+    recorder.note()
+    fire()
+    checkPlaces(saved == [1: "1", 3: "3", 4: "2"], "Gone for too long: \(saved)")
+    // One that is back counts where it is
+    now = savedArrangement([3: "5", 4: "2"])
+    recorder.note()
+    fire()
+    checkPlaces(saved == [1: "1", 3: "5", 4: "2"], "Back, and somewhere else: \(saved)")
+
+    // A failed write is made up for at the next look
+    try! FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
+    now = savedArrangement([3: "6", 4: "2"])
+    recorder.save(final: true)
+    try! FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+    checkPlaces(saved[3] == "5", "Not written")
+    try? await Task.sleep(nanoseconds: 50_000_000) // The main queue hears of it
+    recorder.note()
+    fire()
+    checkPlaces(saved[3] == "6", "The next look tries again")
 }
 
-/// Stands in for the embedded engine.
+/// Stands in for the embedded engine: windows are where the test says, and those that are missing are waited for.
 @MainActor
 private final class FakePlacesEngine: WindowPlacesEngine {
     var current: [WindowPlacement] = []
-    var spaces: [String: EngineWorkspace] = [:]
-    var setFrameCalls: [(workspace: String, frames: [UInt64: CGRect])] = []
-    var restored: [UInt64: CGRect]?
-    var restoreTimeout: TimeInterval?
+    var restored: (saved: SavedArrangement?, sameSession: Bool)?
+    var quitFrames: [UInt64: CGRect]?
+    var quitTimeout: TimeInterval?
     var paused = false
     var sessions = 0
+    private var saved: SavedArrangement?
 
     func placements() -> [WindowPlacement] { current }
-    func workspace(_ name: String) async -> EngineWorkspace? { spaces[name] }
-    /// Dialogs and pinned windows: floating, but left out of `workspace(_:)` like the real engine does.
-    var dialogsAndPinned: [String: [LayoutWindow]] = [:]
-    func floatingWindows(_ name: String) async -> [LayoutWindow] {
-        (spaces[name]?.windows ?? []) + (dialogsAndPinned[name] ?? [])
+    func restore(_ saved: SavedArrangement?, sameSession: Bool) {
+        restored = (saved, sameSession)
+        self.saved = saved
     }
-    func setFrames(_ frames: [UInt64: CGRect], workspace: String) -> Int {
-        setFrameCalls.append((workspace, frames))
-        return frames.count
+
+    /// As the engine: with the windows that are missing where they will come back to.
+    func arrangement() -> SavedArrangement {
+        let places = current.reduce(into: [UInt64: String]()) { if let workspace = $1.workspace { $0[$1.id] = workspace } }
+        let now = savedArrangement(places)
+        return saved.map { now.keeping(missingWindows() ?? [], from: $0) } ?? now
     }
+
+    func missingWindows() -> [SavedWindow]? {
+        guard let saved else { return nil }
+        let missing = saved.windows.filter { window in !current.contains { $0.id == window.id } }
+        if missing.isEmpty { self.saved = nil } // From now on they are the engine's own
+        return missing.isEmpty ? nil : missing
+    }
+
+    func stopWaiting() { saved = nil }
+
     func session(hotkey: Bool, _ body: @MainActor () async -> (ok: Bool, message: String)) async -> (ok: Bool, message: String)? {
         guard !paused else { return nil }
         sessions += 1
         return await body()
     }
+
     func restoreForQuit(_ frames: [UInt64: CGRect], timeout: TimeInterval) -> Int {
-        restored = frames
-        restoreTimeout = timeout
+        quitFrames = frames
+        quitTimeout = timeout
         return frames.count
     }
 }
 
-@MainActor
-private func testLaunchAndQuit() async {
-    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("WorkspaceMenuTests-\(UUID().uuidString)", isDirectory: true)
-    defer { try? FileManager.default.removeItem(at: folder) }
-    let url = folder.appendingPathComponent("window-workspaces.json")
-    let boot: TimeInterval = 1_790_000_000
-    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-
-    // The crashed run: 1 was hidden on workspace 3 (Manual), 2 visible on 1, 3 hidden on 4 by an app that has
-    // since restarted, 5 on the unplugged portrait display's workspace 6
-    let before = WindowRecord(boot: boot, saved: Date(), windows: [
-        .init(id: 1, pid: 100, bundleId: "com.example.app", workspace: "3", frame: CGRect(x: 200, y: 100, width: 800, height: 600)),
-        .init(id: 2, pid: 100, bundleId: "com.example.app", workspace: "1"),
-        .init(id: 3, pid: 100, bundleId: "com.example.app", workspace: "4", frame: CGRect(x: 300, y: 200, width: 500, height: 400)),
-        .init(id: 5, pid: 101, bundleId: "com.example.other", workspace: "6", frame: CGRect(x: 2028, y: -175, width: 540, height: 800)),
-    ])
-    try? before.encoded()?.write(to: url)
-
-    // After relaunch the engine put everything on the visible workspace 1 (Manual) of the only display
-    let bounds = CGRect(x: 0, y: 25, width: 1920, height: 1000)
-    let engine = FakePlacesEngine()
-    engine.current = [
-        placement(1, floating: true), placement(2, floating: true), placement(3, pid: 300, floating: true),
-        placement(4, pid: 400, floating: true), placement(5, pid: 101, bundleId: "com.example.other", floating: true),
-        placement(6, workspace: "1", state: .fullscreen),
-    ]
-    engine.spaces["1"] = EngineWorkspace(name: "1", bounds: bounds, gapX: 0, gapY: 0, windows: [
-        LayoutWindow(id: 1, frame: parkedBottomLeft(CGSize(width: 800, height: 600), on: landscape), focused: false),
-        LayoutWindow(id: 2, frame: CGRect(x: 100, y: 100, width: 800, height: 600), focused: true),
-        LayoutWindow(id: 3, frame: parkedBottomRight(CGSize(width: 500, height: 400), on: landscape), focused: false),
-        LayoutWindow(id: 4, frame: parkedBottomRight(CGSize(width: 640, height: 480), on: landscape, offset: 0), focused: false),
-        LayoutWindow(id: 5, frame: CGRect(x: 2028, y: -175, width: 540, height: 800), focused: false),
-    ], rootLayout: "h_tiles")
-
-    let recorder = WindowRecorder(url: url, boot: boot, delay: 3)
-    var timers: [@MainActor () -> Void] = []
-    recorder.schedule = { _, work in timers.append(work) }
-    let places = WindowPlacesController(recorder: recorder)
-    places.screens = { [landscape] }
-    var moves: [(UInt64, String)] = []
-    places.move = { id, workspace in
-        moves.append((id, workspace))
-        return true
-    }
-    places.loadPrevious()
-    places.engine = engine
-    places.note()
-    checkPlaces(timers.isEmpty, "Nothing is recorded before the launch pass, so the crashed run's record survives")
-
-    let result = await places.engineReady()
-    checkPlaces(engine.setFrameCalls.count == 1 && engine.setFrameCalls[0].workspace == "1", "One rescue on the visible workspace")
-    let rescued = engine.setFrameCalls.first?.frames ?? [:]
-    checkPlaces(Set(rescued.keys) == [1, 3, 4, 5], "Every stuck window is pulled back: \(rescued.keys.sorted())")
-    checkPlaces(rescued[1] == CGRect(x: 200, y: 100, width: 800, height: 600), "Recorded spot for the same window")
-    checkPlaces(rescued[3] == CGRect(x: 710, y: 325, width: 500, height: 400), "A reused number is centred, not put at the old spot")
-    checkPlaces(rescued[4] == CGRect(x: 640, y: 285, width: 640, height: 480), "Unrecorded stuck window is centred")
-    checkPlaces(rescued[5].map { inside($0, bounds) } == true, "Window from the unplugged display comes onto this one")
-    checkPlaces(rescued[2] == nil, "A visible window is left alone")
-    checkPlaces(moves.map(\.0) == [1, 5] && moves.map(\.1) == ["3", "6"], "Recorded windows return: \(moves)")
-    checkPlaces(result == .init(rescued: 4, returned: 2), "Counted: \(result)")
-    checkPlaces(places.recording && timers.count == 1, "Recording starts after the launch pass")
-
-    // Once per launch
-    let again = await places.engineReady()
-    checkPlaces(again == .init() && engine.setFrameCalls.count == 1 && moves.count == 2, "The launch pass runs once")
-
-    // Quit: windows 1 and 5 now hidden in their workspaces; one is visible and was chosen by the user
-    engine.current = [
-        placement(1, workspace: "3", visible: false, floating: true, keeps: true, hidden: true,
-                  position: CGPoint(x: 200.0 / 1920, y: 100.0 / 1080), size: CGSize(width: 800, height: 600)),
-        placement(2, workspace: "1", floating: true, keeps: true, size: CGSize(width: 800, height: 600)),
-        placement(5, pid: 101, bundleId: "com.example.other", workspace: "6", visible: false, floating: true, hidden: true,
-                  position: CGPoint(x: 0.4, y: 0.1), size: CGSize(width: 540, height: 800)),
-    ]
-    places.quit()
-    checkPlaces(engine.restoreTimeout == WindowPlacesController.quitTimeout, "Quitting has a time limit")
-    checkPlaces(engine.restored?[1] == CGRect(x: 200, y: 100, width: 800, height: 600), "Hidden window back on quit")
-    checkPlaces(engine.restored?[5].map { inside($0, landscape.visible) } == true, "Every hidden window comes back")
-    checkPlaces(engine.restored?[2] == nil, "Visible Manual window stays")
-    checkPlaces(!places.recording, "No recording after quit")
-    let saved = recorder.load()?.entries(boot: boot)
-    checkPlaces(saved?[1]?.workspace == "3" && saved?[5]?.workspace == "6" && saved?[2]?.workspace == "1", "Quit writes the record")
-    checkPlaces(saved?[1]?.frame == CGRect(x: 200, y: 100, width: 800, height: 600), "With where hidden windows were")
-
-    // After a restart the record is ignored, but stuck windows still come back
-    let restarted = WindowPlacesController(recorder: WindowRecorder(url: url, boot: boot + 86_400, delay: 3))
-    restarted.recorder.schedule = { _, _ in }
-    restarted.screens = { [landscape] }
-    var restartedMoves = 0
-    restarted.move = { _, _ in restartedMoves += 1; return true }
-    restarted.loadPrevious()
-    let fresh = FakePlacesEngine()
-    fresh.current = [placement(1, floating: true)]
-    fresh.spaces["1"] = EngineWorkspace(name: "1", bounds: bounds, gapX: 0, gapY: 0, windows: [
-        LayoutWindow(id: 1, frame: parkedBottomLeft(CGSize(width: 800, height: 600), on: landscape), focused: false),
-    ], rootLayout: "h_tiles")
-    restarted.engine = fresh
-    let afterRestart = await restarted.engineReady()
-    checkPlaces(afterRestart == .init(rescued: 1, returned: 0) && restartedMoves == 0, "Restarted Mac: rescue only")
-    checkPlaces(fresh.setFrameCalls.first?.frames[1] == CGRect(x: 560, y: 225, width: 800, height: 600), "Centred, not the old spot")
-
-    // Paused tiling at launch: nothing can move, so the pass waits and the crashed run's record is kept
-    let pausedURL = folder.appendingPathComponent("paused.json")
-    try? WindowRecord(boot: boot, saved: Date(), windows: [
-        .init(id: 1, pid: 100, bundleId: "com.example.app", workspace: "3", frame: CGRect(x: 200, y: 100, width: 800, height: 600)),
-    ]).encoded()?.write(to: pausedURL)
-    let pausedRecorder = WindowRecorder(url: pausedURL, boot: boot, delay: 3)
-    var pausedTimers: [@MainActor () -> Void] = []
-    pausedRecorder.schedule = { _, work in pausedTimers.append(work) }
-    let paused = WindowPlacesController(recorder: pausedRecorder)
-    paused.screens = { [landscape] }
-    var pausedMoves: [(UInt64, String)] = []
-    paused.move = { id, workspace in pausedMoves.append((id, workspace)); return true }
-    paused.loadPrevious()
-    let pausedEngine = FakePlacesEngine()
-    pausedEngine.paused = true
-    pausedEngine.current = fresh.current
-    pausedEngine.spaces = fresh.spaces
-    paused.engine = pausedEngine
-    checkPlaces(await paused.engineReady() == .init(), "Paused: nothing rescued")
-    checkPlaces(paused.waitingForResume && !paused.recording && !paused.launched, "Waits for tiling to resume")
-    paused.note()
-    _ = await paused.resumed?.value
-    checkPlaces(paused.waitingForResume && pausedTimers.isEmpty, "Still paused: still waiting, nothing recorded")
-    checkPlaces(pausedEngine.setFrameCalls.isEmpty && pausedMoves.isEmpty, "Nothing moved while paused")
-    checkPlaces(pausedRecorder.load()?.windows.first?.workspace == "3", "The crashed run's record is kept while paused")
-    // Tiling resumes: workspaces load again, and the pass runs then
-    pausedEngine.paused = false
-    paused.note()
-    let resumedResult = await paused.resumed?.value
-    checkPlaces(resumedResult == .init(rescued: 1, returned: 1), "The pass runs after resuming: \(String(describing: resumedResult))")
-    checkPlaces(pausedMoves.map(\.0) == [1] && pausedMoves.map(\.1) == ["3"], "Returned to its workspace after resuming")
-    checkPlaces(pausedEngine.setFrameCalls.first?.frames[1] == CGRect(x: 200, y: 100, width: 800, height: 600), "Recorded spot used")
-    checkPlaces(paused.recording && !paused.waitingForResume && pausedTimers.count == 1, "Recording starts after the pass")
-    paused.note()
-    checkPlaces(paused.resumed == nil, "The pass does not run again")
-
-    // Quit while still waiting for tiling to resume: the old record stays for the next launch
-    let waitingURL = folder.appendingPathComponent("waiting.json")
-    try? FileManager.default.copyItem(at: url, to: waitingURL)
-    let waitingRecorder = WindowRecorder(url: waitingURL, boot: boot, delay: 3)
-    waitingRecorder.schedule = { _, _ in }
-    let waiting = WindowPlacesController(recorder: waitingRecorder)
-    waiting.screens = { [landscape] }
-    waiting.loadPrevious()
-    let waitingEngine = FakePlacesEngine()
-    waitingEngine.paused = true
-    waitingEngine.current = [placement(1, workspace: "1")]
-    waiting.engine = waitingEngine
-    await waiting.engineReady()
-    let kept = try? Data(contentsOf: waitingURL)
-    waiting.quit()
-    checkPlaces(waitingRecorder.writes == 0 && (try? Data(contentsOf: waitingURL)) == kept, "Quitting while paused keeps the old record")
-
-    // Dialogs and pinned windows stuck on a visible workspace come back too
-    let dialogs = WindowPlacesController(recorder: WindowRecorder(url: folder.appendingPathComponent("dialogs.json"), boot: boot, delay: 3))
-    dialogs.recorder.schedule = { _, _ in }
-    dialogs.screens = { [landscape] }
-    let dialogEngine = FakePlacesEngine()
-    dialogEngine.current = [placement(20, workspace: "2", floating: true), placement(21, workspace: "2", floating: true),
-                            placement(22, workspace: "2", floating: true)]
-    dialogEngine.spaces["2"] = EngineWorkspace(name: "2", bounds: bounds, gapX: 0, gapY: 0, windows: [
-        LayoutWindow(id: 20, frame: CGRect(x: 100, y: 100, width: 600, height: 400), focused: true),
-    ], rootLayout: "h_tiles")
-    dialogEngine.dialogsAndPinned["2"] = [
-        LayoutWindow(id: 21, frame: parkedBottomLeft(CGSize(width: 500, height: 300), on: landscape), focused: false), // a dialog
-        LayoutWindow(id: 22, frame: parkedBottomRight(CGSize(width: 700, height: 500), on: landscape), focused: false), // pinned
-    ]
-    dialogs.engine = dialogEngine
-    let dialogResult = await dialogs.engineReady()
-    checkPlaces(dialogResult.rescued == 2, "Dialog and pinned window rescued: \(dialogResult)")
-    checkPlaces(dialogEngine.setFrameCalls.first?.frames[21] == CGRect(x: 710, y: 375, width: 500, height: 300), "Dialog centred")
-    checkPlaces(dialogEngine.setFrameCalls.first?.frames[22] == CGRect(x: 610, y: 275, width: 700, height: 500), "Pinned window centred")
-    checkPlaces(dialogEngine.setFrameCalls.first?.frames[20] == nil, "The visible window stays")
-    // Quitting without an engine is harmless
-    WindowPlacesController(recorder: WindowRecorder(url: folder.appendingPathComponent("none.json"), boot: boot)).quit()
-}
-
-/// One run of the app on a stand-in engine, with a record left by the last run. Waiting takes no time.
+/// One run of the app on a stand-in engine, with a file left by the last run. Waiting takes no time.
 @MainActor
 private final class PlacesRun {
-    static let boot: TimeInterval = 1_790_000_000
-    let url: URL
+    nonisolated static let boot: TimeInterval = 1_790_000_000
+    let folder: URL
     let engine = FakePlacesEngine()
     let places: WindowPlacesController
     var locked = false
     var owners: [UInt64: Int32] = [:]
-    var moves: [UInt64: String] = [:]
-    var moveCount = 0
-    var floated: [UInt64] = []
     var timers: [@MainActor () -> Void] = []
     /// Seconds waited for an unlock's windows since the last reset, and what happens at each look.
     var waited: TimeInterval = 0
     var onWait: (TimeInterval) -> Void = { _ in }
-    /// The same for windows that turn up after the launch pass.
+    /// The same for windows that turn up late.
     var lateWaited: TimeInterval = 0
     var onLate: (TimeInterval) -> Void = { _ in }
 
-    init(_ record: WindowRecord? = nil, url: URL? = nil) {
-        self.url = url ?? FileManager.default.temporaryDirectory
-            .appendingPathComponent("WorkspaceMenuTests-\(UUID().uuidString)", isDirectory: true).appendingPathComponent("record.json")
-        try? FileManager.default.createDirectory(at: self.url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? record?.encoded()?.write(to: self.url)
-        owners = (record?.windows ?? []).reduce(into: [:]) { $0[$1.id] = $1.pid }
-        places = WindowPlacesController(recorder: WindowRecorder(url: self.url, boot: Self.boot, delay: 3))
+    init(_ saved: SavedArrangement? = nil, folder: URL? = nil, boot: TimeInterval = PlacesRun.boot) {
+        self.folder = folder ?? testFolder()
+        let file = ArrangementFile(url: self.folder.appendingPathComponent("places.json"))
+        if let saved { try! file.write(saved) }
+        owners = (saved?.windows ?? []).reduce(into: [:]) { $0[$1.id] = $1.pid }
+        places = WindowPlacesController(recorder: WindowRecorder(file: file, boot: boot, delay: 3))
         places.recorder.schedule = { [weak self] _, work in self?.timers.append(work) }
         places.engine = engine
         places.screens = { [landscape] }
         places.locked = { [weak self] in self?.locked ?? false }
+        places.paused = { [weak self] in self?.engine.paused ?? false }
         places.windowOwners = { [weak self] in self?.owners ?? [:] }
-        places.move = { [weak self] id, workspace in
-            guard let self, !engine.paused else { return false }
-            moves[id] = workspace
-            moveCount += 1
-            change(id) { $0.workspace = workspace }
-            return true
-        }
-        places.float = { [weak self] id in
-            guard let self, !engine.paused else { return false }
-            floated.append(id)
-            change(id) { ($0.floating, $0.keepsGeometry) = (true, true) }
-            return true
-        }
         places.pause = { [weak self] seconds in
             if let self {
                 if places.settling != nil {
@@ -538,15 +388,24 @@ private final class PlacesRun {
         }
     }
 
-    func remove() { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+    func remove() { try? FileManager.default.removeItem(at: folder) }
 
-    func change(_ id: UInt64, _ edit: (inout WindowPlacement) -> Void) {
-        if let index = engine.current.firstIndex(where: { $0.id == id }) { edit(&engine.current[index]) }
+    /// The engine finds windows, or finds them somewhere else.
+    func show(_ places: [UInt64: String]) {
+        engine.current = places.sorted { $0.key < $1.key }.map { placement($0.key, workspace: $0.value) }
     }
 
-    var entries: [UInt64: WindowRecord.Entry] { places.recorder.load()?.entries(boot: Self.boot) ?? [:] }
-    var saved: [UInt64: String] { entries.mapValues(\.workspace) }
-    var shown: [UInt64: String] { engine.current.reduce(into: [:]) { $0[$1.id] = $1.workspace } }
+    var file: SavedArrangement? { places.recorder.file.read() }
+    var saved: [UInt64: String] {
+        places.recorder.finish()
+        return (file?.windows ?? []).reduce(into: [:]) { $0[$1.id] = $1.workspace }
+    }
+
+    /// A layout pass, and what is due after it.
+    func pass() {
+        places.note()
+        fire()
+    }
 
     func fire() {
         let due = timers
@@ -566,11 +425,72 @@ private final class PlacesRun {
     }
 
     func finished() async {
-        while let task = places.late { await task.value }
+        while let task = places.waiting { await task.value }
     }
 }
 
-/// The screen was locked: the engine sees no windows until the unlock, and a record taken then is worthless.
+private let homes: [UInt64: String] = [1: "1", 2: "3", 3: "4", 4: "7", 5: "9", 6: "S"]
+
+@MainActor
+private func testLaunchAndQuit() async {
+    checkPlaces(WindowRecorder.bootTime > 1_000_000_000, "Boot time is read")
+    // The same start of the Mac: numbers of windows still mean the same
+    let run = PlacesRun(savedArrangement(homes))
+    run.places.titles = { [1: "A title", 2: "", 9: "Another"] }
+    run.pass()
+    run.places.begin()
+    checkPlaces(run.engine.restored?.saved == savedArrangement(homes) && run.engine.restored?.sameSession == true, "The engine gets what was saved before it starts")
+    run.pass()
+    checkPlaces(run.timers.isEmpty && run.places.recorder.writes == 0, "Nothing is recorded before it has put it back")
+    run.show(homes)
+    run.places.engineReady()
+    checkPlaces(run.timers.count == 1 && run.places.waiting == nil, "Everything is back: nothing to wait for")
+    run.fire()
+    checkPlaces(run.saved == homes && run.file?.boot == PlacesRun.boot, "Recorded")
+    checkPlaces(run.file?.windows.map(\.title) == [SavedArrangement.hash(title: "A title", salt: 7), nil, nil, nil, nil, nil], "With the titles as hashes")
+    checkPlaces(!String(decoding: run.file!.encoded(), as: UTF8.self).contains("A title"), "Never the titles")
+
+    // Quit
+    run.show(homes.merging([2: "5"]) { $1 })
+    run.engine.current[1].hiddenInCorner = true
+    run.engine.current[1].tileFrame = CGRect(x: 960, y: 25, width: 960, height: 1000)
+    run.places.quit()
+    checkPlaces(run.saved == homes.merging([2: "5"]) { $1 }, "Quitting saves at once")
+    checkPlaces(run.engine.quitFrames?[2] == CGRect(x: 960, y: 25, width: 960, height: 1000), "Parked windows come back")
+    checkPlaces(run.engine.quitTimeout == WindowPlacesController.quitTimeout, "Within a time limit")
+    run.show([:])
+    run.pass()
+    checkPlaces(run.saved.count == 6, "Nothing is recorded after quitting")
+
+    // The Mac was started again: numbers start over, and the apps open one by one
+    let rebooted = PlacesRun(savedArrangement(homes), boot: PlacesRun.boot + 86_400)
+    rebooted.places.begin()
+    checkPlaces(rebooted.engine.restored?.sameSession == false, "Another start of the Mac")
+    checkPlaces(rebooted.places.waitingTime == 180, "That takes longer")
+    // The user logged out and in: the Mac didn't start again, the numbers did
+    let login = PlacesRun(savedArrangement(homes))
+    login.owners = [1: 900, 2: 901, 77: 100]
+    login.places.begin()
+    checkPlaces(login.engine.restored?.sameSession == false, "No number belongs to its process any more")
+    // Written a moment apart, the time of the start differs a little
+    let rounding = PlacesRun(savedArrangement(homes), boot: PlacesRun.boot + 0.75)
+    rounding.places.begin()
+    checkPlaces(rounding.engine.restored?.sameSession == true, "The same start of the Mac")
+
+    let fresh = PlacesRun()
+    fresh.places.begin()
+    checkPlaces(fresh.engine.restored?.saved == nil && fresh.engine.restored != nil, "No file")
+    fresh.show([1: "1"])
+    fresh.places.engineReady()
+    fresh.fire()
+    checkPlaces(fresh.saved == [1: "1"], "The first one")
+    // Quitting without an engine is harmless
+    WindowPlacesController(recorder: WindowRecorder(file: ArrangementFile(url: fresh.folder.appendingPathComponent("none.json")))).quit()
+    checkPlaces(!FileManager.default.fileExists(atPath: fresh.folder.appendingPathComponent("none.json").path), "And writes nothing")
+    for run in [run, rebooted, login, rounding, fresh] { run.remove() }
+}
+
+/// The screen was locked: the engine sees no windows until the unlock, and an arrangement taken then is worthless.
 @MainActor
 private func testLockedScreen() async {
     checkPlaces(!ScreenLock.isLocked(nil), "Without a session nothing is known")
@@ -579,409 +499,232 @@ private func testLockedScreen() async {
     checkPlaces(!ScreenLock.isLocked([kCGSessionOnConsoleKey as String: true, "CGSSessionScreenIsLocked": 0]), "Not locked")
     checkPlaces(ScreenLock.isLocked([kCGSessionOnConsoleKey as String: false]), "Another user is on the screen")
 
-    let boot: TimeInterval = 1_790_000_000
-    let size = CGSize(width: 800, height: 600)
-    let bounds = CGRect(x: 0, y: 25, width: 1920, height: 1000)
-    let homes: [UInt64: String] = [1: "1", 2: "3", 3: "4", 4: "7", 5: "9", 6: "S"]
-
-    func start() -> PlacesRun {
-        PlacesRun(WindowRecord(boot: boot, saved: Date(), windows: homes.sorted { $0.key < $1.key }.map {
-            .init(id: $0.key, pid: 100, bundleId: "com.example.app", workspace: $0.value,
-                  frame: $0.key == 1 ? nil : CGRect(x: 200, y: 100, width: 800, height: 600))
-        }))
-    }
-    // What the engine does with windows it first sees after the unlock: all on the focused workspace.
-    func scattered(_ ids: [UInt64]) -> [WindowPlacement] { ids.map { placement($0, workspace: "8") } }
-    func home() -> [WindowPlacement] { homes.sorted { $0.key < $1.key }.map { placement($0.key, workspace: $0.value) } }
-    let all = homes.keys.sorted()
-
     // Launched behind the lock screen, then unlocked: the engine finds the windows bit by bit
-    let launch = start()
+    let launch = PlacesRun(savedArrangement(homes))
     launch.locked = true
-    launch.places.loadPrevious()
-    checkPlaces(await launch.places.engineReady() == .init() && !launch.places.launched, "Locked: the launch pass waits")
-    launch.places.note()
-    launch.fire()
-    checkPlaces(!launch.places.recording && launch.saved == homes, "Locked: the record stays")
-    launch.engine.spaces["8"] = EngineWorkspace(name: "8", bounds: bounds, gapX: 0, gapY: 0, windows: [
-        LayoutWindow(id: 2, frame: parkedBottomLeft(size, on: landscape), focused: false),
-    ], rootLayout: "h_tiles")
+    launch.places.begin()
+    launch.places.engineReady()
+    launch.pass()
+    checkPlaces(launch.places.holding && launch.saved == homes && launch.places.waiting == nil, "Locked: the file stays")
     launch.onWait = { waited in
-        if waited == 1 { launch.engine.current = scattered([1, 2, 3]) }
+        if waited == 1 { launch.show([1: "1", 2: "3", 3: "4"]) }
         if waited == 1.5 {
-            launch.places.note()
-            checkPlaces(!launch.places.launched && launch.moves.isEmpty && launch.timers.isEmpty, "Half the windows are not enough")
+            launch.pass()
+            checkPlaces(launch.places.holding && launch.places.recorder.writes == 0, "Half the windows are not enough")
         }
-        if waited == 3 { launch.engine.current = scattered(all) }
+        if waited == 3 { launch.show(homes) }
     }
     await launch.unlock()
-    checkPlaces(launch.moves == homes, "After the unlock every window goes home: \(launch.moves)")
-    checkPlaces(launch.waited == 3, "As soon as the last one is back: \(launch.waited)")
-    checkPlaces(launch.engine.setFrameCalls.first?.frames[2] == CGRect(x: 200, y: 100, width: 800, height: 600),
-                "A window left in the corner by quitting while locked is pulled back")
-    checkPlaces(launch.places.launched && launch.places.recording && !launch.places.holding, "Then it records as usual")
+    checkPlaces(launch.waited == 3 && !launch.places.holding, "As soon as the last one is back: \(launch.waited)")
     launch.fire()
-    checkPlaces(launch.saved == homes, "And the record is still right")
+    checkPlaces(launch.places.recorder.writes == 1 && launch.saved == homes, "Then it records")
 
-    // Unlocked before the engine was ready: the pass still waits for the windows
-    let early = start()
+    // Unlocked before the engine was ready: it still waits for the windows
+    let early = PlacesRun(savedArrangement(homes))
     early.locked = true
-    early.places.loadPrevious()
+    early.places.begin()
     await early.unlock()
-    checkPlaces(!early.places.launched, "Nothing to do before the engine is ready")
-    early.onWait = { if $0 == 2 { early.engine.current = scattered(all) } }
-    await early.places.engineReady()
+    checkPlaces(early.places.holding, "Nothing to do before the engine is ready")
+    early.onWait = { if $0 == 2 { early.show(homes) } }
+    early.places.engineReady()
     await early.settled()
-    checkPlaces(early.moves == homes && early.places.launched, "The pass runs once the windows are there")
+    checkPlaces(early.waited == 2 && !early.places.holding, "It goes on once the windows are there")
 
     // One window never comes back: the others don't wait for it longer than the limit
-    let missing = start()
+    let missing = PlacesRun(savedArrangement(homes))
     missing.locked = true
-    missing.places.loadPrevious()
-    await missing.places.engineReady()
-    missing.engine.current = scattered([1, 2, 3, 4, 5])
+    missing.places.begin()
+    missing.places.engineReady()
+    missing.show(homes.filter { $0.key != 6 })
     await missing.unlock()
     checkPlaces(missing.waited == WindowPlacesController.settleTimeout, "The wait has a limit: \(missing.waited)")
     checkPlaces(missing.engine.sessions < 10, "The engine is asked to look only now and then: \(missing.engine.sessions)")
-    checkPlaces(missing.places.launched && missing.moves.count == 5 && missing.moves[6] == nil, "The others go home")
+    missing.places.quit()
+    checkPlaces(missing.saved == homes, "It keeps its place all the same")
     // One that was closed meanwhile isn't waited for at all
-    let closed = start()
+    let closed = PlacesRun(savedArrangement(homes))
     closed.locked = true
-    closed.places.loadPrevious()
-    await closed.places.engineReady()
+    closed.places.begin()
+    closed.places.engineReady()
     closed.owners[6] = nil
     closed.owners[5] = 999 // its number now belongs to another app's window
-    closed.engine.current = scattered([1, 2, 3, 4])
+    closed.show(homes.filter { $0.key < 5 })
     await closed.unlock()
-    checkPlaces(closed.waited == 0 && closed.moves.count == 4, "Closed windows are not waited for: \(closed.waited)")
+    checkPlaces(closed.waited == 0 && !closed.places.holding, "Closed windows are not waited for: \(closed.waited)")
 
     // The system still says "locked" for a moment after the unlock; if it stays so, nothing happens
-    let lagging = start()
+    let lagging = PlacesRun(savedArrangement(homes))
     lagging.locked = true
-    lagging.places.loadPrevious()
-    await lagging.places.engineReady()
-    lagging.engine.current = scattered(all)
+    lagging.places.begin()
+    lagging.places.engineReady()
+    lagging.show(homes)
     lagging.places.screenLockChanged(false)
     await lagging.settled()
-    checkPlaces(!lagging.places.launched && lagging.places.holding && lagging.saved == homes, "Still locked: still waiting")
+    checkPlaces(lagging.places.holding, "Still locked: still waiting")
     lagging.waited = 0
     lagging.onWait = { if $0 == 1 { lagging.locked = false } }
     lagging.places.screenLockChanged(false)
     await lagging.settled()
-    checkPlaces(lagging.places.launched && lagging.moves == homes, "Unlocked a second later")
-
-    // Locked again in the middle of the pass: it is not over
-    let again = start()
-    again.places.loadPrevious()
-    again.engine.current = scattered(all)
-    let move = again.places.move
-    again.places.move = { id, workspace in
-        if id == 3 { again.locked = true }
-        return again.locked ? false : await move(id, workspace)
-    }
-    await again.places.engineReady()
-    again.fire()
-    checkPlaces(!again.places.launched && again.saved == homes, "Locked during the pass: not done, nothing recorded")
-    await again.unlock()
-    again.places.move = move
-    await again.unlock()
-    checkPlaces(again.places.launched, "Finished after the unlock")
-
-    // Locked and unlocked while the pass is moving windows: the moves that failed are made again
-    let blink = start()
-    blink.places.loadPrevious()
-    blink.engine.current = scattered(all)
-    let blinkMove = blink.places.move
-    blink.places.move = { id, workspace in
-        if id == 3 { blink.places.screenLockChanged(true) }
-        if id == 5 {
-            blink.places.screenLockChanged(false)
-            for _ in 0..<20 { await Task.yield() }
-        }
-        return (3...5).contains(id) && blink.moves[6] == nil ? false : await blinkMove(id, workspace)
-    }
-    await blink.places.engineReady()
-    checkPlaces(!blink.places.launched && blink.moves.count == 3, "The interrupted pass is not done: \(blink.moves)")
-    await blink.settled()
-    checkPlaces(blink.places.launched && blink.moves == homes, "The rest follows: \(blink.moves)")
+    checkPlaces(!lagging.places.holding, "Unlocked a second later")
 
     // Locked while running: whatever the engine reports until the windows are back is not recorded
-    let running = start()
-    running.places.loadPrevious()
-    running.engine.current = home()
-    await running.places.engineReady()
-    checkPlaces(running.places.launched && running.moves.isEmpty, "Everything is where it was")
-    running.engine.current[0].workspace = "2"
-    running.places.note()
+    let running = PlacesRun(savedArrangement(homes))
+    running.places.begin()
+    running.show(homes)
+    running.places.engineReady()
+    running.fire()
     let expected = homes.merging([1: "2"]) { $1 }
+    running.show(expected)
+    running.places.note()
     running.locked = true
     running.places.screenLockChanged(true)
-    running.fire()
-    checkPlaces(running.saved == expected, "A change noted before the lock is written")
-    for current in [[], scattered([1, 2])] {
-        running.engine.current = current
-        running.places.note()
-        running.fire()
+    checkPlaces(running.saved == expected, "A change right before the lock is written at once")
+    for current in [[:], [1: "8", 2: "8"]] as [[UInt64: String]] {
+        running.show(current)
+        running.pass()
     }
     checkPlaces(running.saved == expected, "Nothing seen while locked is")
-    let returned = running.engine
+    let after = expected.merging([2: "5"]) { $1 }
     running.onWait = { waited in
         if waited == 0.5 {
-            running.places.note()
-            running.fire()
+            running.pass()
             checkPlaces(running.saved == expected, "Nor while the windows are coming back")
         }
-        if waited == 1 {
-            returned.current = home()
-            returned.current[0].workspace = "2"
-            returned.current[1].workspace = "5"
-        }
+        if waited == 1 { running.show(after) }
     }
     await running.unlock()
     running.fire()
-    checkPlaces(running.saved == expected.merging([2: "5"]) { $1 }, "Then it records again")
-    // Windows already disappearing when the last note was taken
-    returned.current = scattered([1])
+    checkPlaces(running.saved == after, "Then it records again: \(running.saved)")
+    // The system says "locked" before the notice comes, and windows are already disappearing
+    running.show([1: "8"])
     running.places.note()
     running.locked = true
     running.fire()
-    checkPlaces(running.saved == expected.merging([2: "5"]) { $1 }, "A note that lost windows is dropped")
+    checkPlaces(running.saved == after && running.places.holding, "What has lost windows is dropped: \(running.saved) \(running.places.holding)")
 
-    // Quit while locked: the record from before the lock stays, and the next launch puts everything back
-    returned.current = scattered([1])
-    returned.current[0].hiddenInCorner = true
+    // Quit while locked: the file from before the lock stays
+    running.engine.current[0].hiddenInCorner = true
     running.places.quit()
-    checkPlaces(running.saved == expected.merging([2: "5"]) { $1 }, "Quitting while locked keeps the record")
-    checkPlaces(returned.restored?.count == 1, "It still tries to bring hidden windows back")
+    checkPlaces(running.saved == after, "Quitting while locked keeps the file")
+    checkPlaces(running.engine.quitFrames?.count == 1, "It still tries to bring hidden windows back")
     await running.unlock()
-    checkPlaces(running.places.settling == nil && running.saved.count == homes.count, "Nothing starts after quitting")
-    let next = PlacesRun(url: running.url)
-    next.owners = running.owners
-    next.engine.current = scattered(all)
-    next.engine.spaces["8"] = launch.engine.spaces["8"]
-    next.places.loadPrevious()
-    let result = await next.places.engineReady()
-    checkPlaces(result == .init(rescued: 1, returned: 6) && next.moves == running.saved, "The next launch rescues them: \(result)")
-    checkPlaces(next.waited == 0, "Unlocked launches don't wait")
+    checkPlaces(running.places.settling == nil && running.saved == after, "Nothing starts after quitting")
 
-    // Locked and paused: the pass waits for both
-    let paused = start()
+    // Locked and paused: it waits for both
+    let paused = PlacesRun(savedArrangement(homes))
     paused.locked = true
     paused.engine.paused = true
-    paused.places.loadPrevious()
-    await paused.places.engineReady()
+    paused.places.begin()
+    paused.places.engineReady()
     await paused.unlock()
-    checkPlaces(!paused.places.launched && paused.saved == homes, "Unlocked but still paused")
+    checkPlaces(paused.places.holding, "Unlocked but still paused")
     paused.engine.paused = false
-    paused.engine.current = scattered(all)
-    paused.places.note()
+    paused.show(homes)
+    paused.pass()
     await paused.settled()
-    checkPlaces(paused.places.launched && paused.moves == homes, "Resumed: the pass runs")
+    checkPlaces(!paused.places.holding && paused.saved == homes, "Resumed")
 
-    // Without a record there is nothing to compare with: windows that stay the same for a second are enough
-    let none = PlacesRun(nil)
+    // Without a file there is nothing to compare with: windows that stay the same for a second are enough
+    let none = PlacesRun()
     none.locked = true
-    none.places.loadPrevious()
-    await none.places.engineReady()
-    none.onWait = { if $0 == 1 { none.engine.current = scattered(all) } }
+    none.places.begin()
+    none.places.engineReady()
+    none.onWait = { if $0 == 1 { none.show(homes) } }
     await none.unlock()
-    checkPlaces(none.places.launched && none.moves.isEmpty && none.waited == 2, "No record: \(none.waited)")
+    checkPlaces(!none.places.holding && none.waited == 2, "No file: \(none.waited)")
+    for run in [launch, early, missing, closed, lagging, running, paused, none] { run.remove() }
 }
 
-/// Apps that show their windows only after the launch pass: those still go back where they were.
+/// Apps that show their windows late: the engine brings them back by itself, as long as it is told to wait.
 @MainActor
 private func testLateWindows() async {
-    let homes: [UInt64: String] = [1: "1", 2: "3", 3: "4", 4: "7", 5: "9"]
-    let spot = CGRect(x: 200, y: 100, width: 800, height: 600)
-    func start(floating: Set<UInt64> = []) -> PlacesRun {
-        PlacesRun(WindowRecord(boot: PlacesRun.boot, saved: Date(), windows: homes.sorted { $0.key < $1.key }.map {
-            .init(id: $0.key, pid: 100, bundleId: "com.example.app", workspace: $0.value, frame: $0.key == 1 ? nil : spot,
-                  floating: floating.contains($0.key) ? true : nil)
-        }))
-    }
-    /// The engine finds windows on the focused workspace, 8.
-    @MainActor func find(_ run: PlacesRun, _ ids: UInt64...) { run.engine.current += ids.map { placement($0, workspace: "8") } }
-
-    // In several steps: each goes home at once, and the record is right all the time
-    let steps = start()
-    find(steps, 1, 2)
-    steps.places.loadPrevious()
-    let first = await steps.places.engineReady()
-    checkPlaces(first.returned == 2 && steps.shown == [1: "1", 2: "3"], "Those that are there don't wait: \(steps.shown)")
+    // In several steps, and the file is right all the time
+    let steps = PlacesRun(savedArrangement(homes))
+    steps.places.begin()
+    steps.show([1: "1", 2: "3"])
+    steps.places.engineReady()
     steps.fire()
-    checkPlaces(steps.saved == homes, "The missing ones keep their entries: \(steps.saved)")
+    checkPlaces(steps.saved == homes, "The missing ones keep their places: \(steps.saved)")
     steps.onLate = { waited in
-        if waited == 0.5 {
-            find(steps, 3)
-            // A refresh notes the windows before the late one has gone back
-            steps.places.note()
-            steps.fire()
-            checkPlaces(steps.saved == homes, "A wrong place is never recorded")
-        }
-        if waited == 0.75 { checkPlaces(steps.moves[3] == "4" && steps.moves[4] == nil, "The next goes home at once: \(steps.moves)") }
-        if waited == 8 { find(steps, 4, 5) }
+        if waited == 3 { steps.show([1: "1", 2: "3", 3: "4"]); steps.pass() }
+        checkPlaces(steps.saved == homes, "All the time")
+        if waited == 8 { steps.show(homes) }
     }
     await steps.finished()
-    checkPlaces(steps.shown == homes && steps.moveCount == 5, "Every window went home once: \(steps.shown)")
-    checkPlaces(steps.lateWaited == 8, "Nothing to wait for any more: \(steps.lateWaited)")
-    checkPlaces(steps.engine.sessions < 10, "The engine is made to look only now and then: \(steps.engine.sessions)")
-    steps.fire()
-    checkPlaces(steps.saved == homes && steps.places.missing.isEmpty, "And recorded")
-    find(steps, 9)
-    steps.places.note()
-    checkPlaces(steps.moveCount == 5, "A new window stays where it opened")
+    checkPlaces(steps.lateWaited == 8 && steps.engine.missingWindows() == nil, "Nothing to wait for any more: \(steps.lateWaited)")
+    checkPlaces(steps.engine.sessions == 4, "The engine is made to look only now and then: \(steps.engine.sessions)")
 
-    // One never turns up: the wait has an end, and a window that comes after it is a new one
-    let never = start()
-    find(never, 1, 2, 3, 4)
-    never.places.loadPrevious()
-    await never.places.engineReady()
+    // One never turns up: the wait has an end
+    let never = PlacesRun(savedArrangement(homes))
+    never.places.begin()
+    never.show(homes.filter { $0.key != 5 })
+    never.places.engineReady()
+    never.places.recorder.time = { never.lateWaited }
     never.onLate = { waited in
-        never.fire()
+        never.pass()
         checkPlaces(waited > 60 || never.saved == homes, "Kept until the end: \(waited)")
     }
     await never.finished()
-    checkPlaces(never.lateWaited == WindowPlacesController.lateTimeout, "The wait has a limit: \(never.lateWaited)")
-    never.fire()
-    checkPlaces(never.saved.keys.sorted() == [1, 2, 3, 4], "Then it is forgotten")
-    find(never, 5)
-    never.places.note()
-    checkPlaces(never.places.late == nil && never.moves[5] == nil, "Too late")
-    // One that was closed meanwhile ends the wait at the next look
-    let closed = start()
-    find(closed, 1, 2, 3, 4)
-    closed.places.loadPrevious()
-    await closed.places.engineReady()
+    checkPlaces(never.lateWaited == 60 && never.engine.missingWindows() == nil, "The wait has a limit: \(never.lateWaited)")
+    never.lateWaited += WindowRecorder.goneTime * 2
+    never.pass()
+    never.lateWaited += WindowRecorder.goneTime
+    never.pass()
+    checkPlaces(never.saved[5] == nil && never.saved.count == 5, "Then it is forgotten: \(never.saved)")
+    // One that was closed meanwhile: there is nothing to look for
+    let closed = PlacesRun(savedArrangement(homes))
+    closed.places.begin()
+    closed.show(homes.filter { $0.key != 5 })
     closed.owners[5] = nil
+    closed.places.engineReady()
     await closed.finished()
-    checkPlaces(closed.lateWaited == 1, "Closed windows are not waited for: \(closed.lateWaited)")
-
-    // The user moves windows while others are on their way: they stay where the user put them
-    let user = start()
-    find(user, 1, 2, 3)
-    user.places.loadPrevious()
-    let move = user.places.move
-    user.places.move = { id, workspace in
-        if id == 2 { user.change(3) { $0.workspace = "5" } } // During the launch pass
-        if id == 4 { user.change(5) { $0.workspace = "6" } } // During a late one
-        return await move(id, workspace)
-    }
-    await user.places.engineReady()
-    checkPlaces(user.moves == [1: "1", 2: "3"], "Moved by the user during the pass: \(user.moves)")
-    user.onLate = { if $0 == 1 { find(user, 4, 5) } }
-    await user.finished()
-    checkPlaces(user.moves == [1: "1", 2: "3", 4: "7"] && user.shown[3] == "5" && user.shown[5] == "6",
-                "Moved by the user after the start: \(user.shown)")
-    user.fire()
-    checkPlaces(user.saved == [1: "1", 2: "3", 3: "5", 4: "7", 5: "6"], "The user's place is recorded: \(user.saved)")
-
-    // A move that fails is tried again, unless the user moved the window since
-    let failing = start()
-    find(failing, 1, 2, 3, 4, 5)
-    failing.places.loadPrevious()
-    let working = failing.places.move
-    failing.places.move = { id, workspace in id == 2 || id == 3 ? false : await working(id, workspace) }
-    await failing.places.engineReady()
-    checkPlaces(Set(failing.places.missing.keys) == [2, 3], "Still to do: \(failing.places.missing.keys)")
-    failing.onLate = { if $0 == 0.5 { failing.change(3) { $0.workspace = "6" }; failing.places.move = working } }
-    await failing.finished()
-    checkPlaces(failing.moves[2] == "3" && failing.moves[3] == nil && failing.shown[3] == "6", "Tried again: \(failing.moves)")
+    checkPlaces(closed.engine.sessions == 0, "No session for windows that don't exist: \(closed.engine.sessions)")
 
     // Quit during the wait, twice in a row: nothing is lost
-    let quit = start()
-    find(quit, 1, 2, 3)
-    quit.places.loadPrevious()
-    await quit.places.engineReady()
-    quit.onLate = { if $0 == 0.5 { find(quit, 4); quit.change(1) { $0.workspace = "2" }; quit.places.quit() } }
+    let quit = PlacesRun(savedArrangement(homes))
+    quit.places.begin()
+    quit.show([1: "2", 2: "3"])
+    quit.places.engineReady()
+    quit.onLate = { if $0 == 2 { quit.places.quit() } }
     await quit.finished()
     let after = homes.merging([1: "2"]) { $1 }
-    checkPlaces(quit.saved == after && quit.moves[4] == nil, "Quitting keeps what is missing, and what the user changed: \(quit.saved)")
-    checkPlaces(quit.entries[5]?.frame == spot, "With where it was")
-    let second = PlacesRun(url: quit.url)
+    checkPlaces(quit.saved == after, "Quitting keeps what is missing, and what the user changed: \(quit.saved)")
+    let second = PlacesRun(folder: quit.folder)
     second.owners = quit.owners
-    second.places.loadPrevious()
-    await second.places.engineReady()
+    second.places.begin()
+    second.places.engineReady()
     second.places.quit()
     await second.finished()
     checkPlaces(second.saved == after, "A second quick restart that finds no window at all: \(second.saved)")
 
-    // Floating windows return floating, where they were
-    let floats = start(floating: [1, 2, 3, 4, 5])
-    floats.places.keepsLayout = { $0 != "7" }
-    find(floats, 1, 2)
-    floats.places.loadPrevious()
-    await floats.places.engineReady()
-    checkPlaces(floats.floated == [1, 2] && floats.moves == [1: "1", 2: "3"], "At the launch pass: \(floats.floated)")
-    checkPlaces(floats.engine.setFrameCalls.map(\.frames) == [[2: spot]], "Back in its spot before it is hidden")
-    floats.onLate = { waited in
-        guard waited == 1 else { return }
-        find(floats, 3, 4, 5)
-        floats.change(5) { ($0.floating, $0.keepsGeometry) = (true, true) } // An app rule floated it already
-    }
-    await floats.finished()
-    checkPlaces(floats.floated == [1, 2, 3] && floats.moves == homes, "And later, where the workspace keeps a layout: \(floats.floated)")
-    floats.change(4) { ($0.floating, $0.keepsGeometry) = (true, true) }
-    find(floats, 6)
-    floats.change(6) { $0.floating = true } // A dialog
-    floats.places.note()
-    floats.fire()
-    checkPlaces(Set(floats.entries.filter { $0.value.floating == true }.keys) == [1, 2, 3, 4, 5], "Recorded as floating, dialogs not")
-    checkPlaces(WindowRecord.decode(Data(#"{"version":1,"boot":1,"saved":1,"windows":[{"id":1,"pid":2,"workspace":"3"}]}"#.utf8))?
-        .windows.first == .init(id: 1, pid: 2, bundleId: nil, workspace: "3"), "Records without the field are read")
-    // A stuck one is pulled back first
-    let stuck = start()
-    stuck.places.loadPrevious()
-    await stuck.places.engineReady()
-    stuck.engine.spaces["8"] = EngineWorkspace(name: "8", bounds: landscape.visible, gapX: 0, gapY: 0, windows: [2, 7].map {
-        LayoutWindow(id: $0, frame: parkedBottomLeft(spot.size, on: landscape), focused: false)
-    }, rootLayout: "h_tiles")
-    stuck.onLate = { if $0 == 1 { find(stuck, 1, 2, 3, 4, 5) } }
-    await stuck.finished()
-    checkPlaces(stuck.engine.setFrameCalls.map(\.frames) == [[2: spot]] && stuck.shown == homes, "Only the late one is pulled back")
-
     // Locked during the wait: it goes on after the unlock, and the time in between doesn't count
-    let locked = start()
-    find(locked, 1, 2, 3)
-    locked.places.loadPrevious()
-    await locked.places.engineReady()
-    locked.onLate = { if $0 == 2 { locked.locked = true; locked.engine.current = [] } }
+    let locked = PlacesRun(savedArrangement(homes))
+    locked.places.begin()
+    locked.show([1: "1", 2: "3"])
+    locked.places.engineReady()
+    locked.onLate = { if $0 == 2 { locked.locked = true; locked.show([:]) } }
     await locked.finished()
-    locked.places.note()
-    locked.fire()
-    checkPlaces(locked.saved == homes && locked.places.missing.count == 2, "Locked: nothing is lost")
-    locked.onWait = { if $0 == 1 { find(locked, 1, 2, 3); for id: UInt64 in 1...3 { locked.change(id) { $0.workspace = homes[id] } } } }
-    locked.onLate = { if $0 == 5 { find(locked, 4, 5) } }
+    locked.pass()
+    checkPlaces(locked.saved == homes && locked.places.holding && locked.places.waiting == nil, "Locked: nothing is lost, nothing runs")
+    locked.onWait = { if $0 == 1 { locked.show([1: "1", 2: "3"]) } }
+    locked.onLate = { if $0 == 40 { locked.show(homes) } }
     await locked.unlock()
     await locked.finished()
-    checkPlaces(locked.shown == homes, "After the unlock the others go home too: \(locked.shown)")
+    checkPlaces(locked.lateWaited == 40 && locked.engine.missingWindows() == nil, "The wait goes on: \(locked.lateWaited)")
 
-    // Launched locked or paused: the pass waits as before, and windows that turn up after it still go back
-    let behind = start()
-    behind.locked = true
-    behind.places.loadPrevious()
-    await behind.places.engineReady()
-    find(behind, 1, 2, 3, 4)
-    behind.onLate = { if $0 == 3 { find(behind, 5) } }
-    await behind.unlock()
-    await behind.finished()
-    checkPlaces(behind.shown == homes, "Locked start: \(behind.shown)")
-    let paused = start()
-    paused.engine.paused = true
-    find(paused, 1, 2)
-    paused.places.loadPrevious()
-    await paused.places.engineReady()
-    checkPlaces(paused.places.waitingForResume && paused.places.late == nil && paused.saved == homes, "Paused start: nothing runs")
-    paused.engine.paused = false
-    paused.places.note()
-    _ = await paused.places.resumed?.value
+    // Paused for ten minutes: the wait stands still
+    let paused = PlacesRun(savedArrangement(homes))
+    paused.places.begin()
+    paused.show([1: "1"])
+    paused.places.engineReady()
     paused.onLate = { waited in
-        // Paused again for ten minutes: the wait stands still
-        if waited == 1 { paused.engine.paused = true }
-        if waited == 601 { paused.engine.paused = false; find(paused, 3, 4, 5) }
+        if waited == 10 { paused.engine.paused = true }
+        if waited == 610 { paused.engine.paused = false }
+        if waited == 650 { paused.show(homes) }
     }
     await paused.finished()
-    checkPlaces(paused.shown == homes, "Paused start and pause: \(paused.shown)")
-    for run in [steps, never, closed, user, failing, quit, floats, stuck, locked, behind, paused] { run.remove() }
+    checkPlaces(paused.lateWaited == 650, "Paused time doesn't count: \(paused.lateWaited)")
+    for run in [steps, never, closed, quit, second, locked, paused] { run.remove() }
 }
 
 private final class SignalLog: @unchecked Sendable {

@@ -116,6 +116,8 @@ private struct ConformedRecipe: Equatable {
     }
     for workspace in Workspace.all { workspace.conformToLayout() }
     noteWorkspaceWindowSets()
+    SavedPlaces.shared.beforeFrames()
+    workspaceMenuArrangementNoted?()
 }
 
 extension Workspace {
@@ -153,6 +155,43 @@ extension Workspace {
 
     @MainActor var isPortrait: Bool { nodeMonitorInfo?.autoRootOrientation == .v }
 
+    /// The tree as far as its sizes are the kept layout's or the user's. A window that arrived since the last pass has a
+    /// weight AeroSpace guessed.
+    @MainActor var settledShape: LayoutShape? {
+        guard let recipe = keptRecipe, conformedRecipes[name] == ConformedRecipe(recipe: recipe, portrait: isPortrait),
+              let settled = conformedWindows[name] else { return nil }
+        return tilingShape(settled.contains)
+    }
+
+    /// Gives the windows the order, tree and recency worked out for them (SavedPlaces.swift). Tiled windows it doesn't
+    /// name go to the end.
+    @MainActor func take(_ target: SavedWorkspace) {
+        let windows = Dictionary(allLeafWindowsRecursive.map { ($0.windowId.rawId, $0) }, uniquingKeysWith: { first, _ in first })
+        if !floatsByMode {
+            let recipe = keptRecipe
+            if recipe != nil { slotOrders[name] = target.order.map(OpaqueWindowId.init) }
+            let root = rootTilingContainer
+            root.layout = target.root.accordion ? .accordion : .tiles
+            root.changeOrientation(target.root.vertical ? .v : .h)
+            var tiled: [Window] = []
+            let shape = target.tree?.renamed { id in
+                guard let window = windows[UInt64(id)], window.parent is TilingContainer else { return nil }
+                tiled.append(window)
+                return tiled.count - 1
+            }
+            if let shape { rebuild(root, shape, tiled, keepingProportions: false, settled: []) }
+            if let recipe {
+                conformedRecipes[name] = ConformedRecipe(recipe: recipe, portrait: isPortrait)
+                conformedWindows[name] = Set(tiled.map(\.windowId))
+            } else {
+                root.autoRootOrientation = target.followsDisplay ? root.orientation : nil
+                alignAutoRootOrientationWithMonitorShape()
+                noteTilingLayoutKept(self)
+            }
+        }
+        for id in target.recent.reversed() { windows[id]?.markAsMostRecentChild() }
+    }
+
     /// The first order for a workspace that starts keeping a layout: windows go to the slot nearest to where they
     /// were last laid out. Windows the engine never laid out follow, in tree order.
     @MainActor private func seedSlotOrder(_ live: [Window], _ recipe: LayoutRecipe) -> [OpaqueWindowId] {
@@ -160,20 +199,13 @@ extension Workspace {
         let area = monitor.visibleRectPaddedByOuterGaps
         let placed = live.filter { $0.lastAppliedLayoutPhysicalRect != nil }
         let rest = live.filter { $0.lastAppliedLayoutPhysicalRect == nil }
-        guard placed.count > 1, area.width > 0, area.height > 0,
-              let slots = recipe.shape(placed.count, portrait: isPortrait)?.unitRects
-        else { return live.map(\.windowId) }
-        let cost = placed.map { window in
+        guard placed.count > 1, area.width > 0, area.height > 0 else { return live.map(\.windowId) }
+        let positions = placed.map { window in
             let rect = window.lastAppliedLayoutPhysicalRect!
-            let x = Double((rect.topLeftX - area.topLeftX) / area.width), y = Double((rect.topLeftY - area.topLeftY) / area.height)
-            return slots.map { slot in
-                let dx = x - Double(slot.minX), dy = y - Double(slot.minY)
-                return dx * dx + dy * dy
-            }
+            return (id: window.windowId, x: (rect.topLeftX - area.topLeftX) / area.width, y: (rect.topLeftY - area.topLeftY) / area.height)
         }
-        var bySlot = [OpaqueWindowId?](repeating: nil, count: placed.count)
-        for (row, slot) in LayoutShapes.assignment(cost).enumerated() { bySlot[slot] = placed[row].windowId }
-        return bySlot.compactMap { $0 } + rest.map(\.windowId)
+        guard let order = recipe.order(of: positions, portrait: isPortrait) else { return live.map(\.windowId) }
+        return order + rest.map(\.windowId)
     }
 
     /// Rebuilds the tiling tree in the given shape. Windows that are not alive (closed, on another macOS Space)
@@ -198,7 +230,7 @@ extension Workspace {
                 where keepingProportions && root.layout == .tiles && root.orientation == (vertical ? .v : .h)
                 && settled.count == parts.count
                 && zip(settled, parts).allSatisfy({ child, part in
-                    settledWindows(child).isSubset(of: part.shape.slotIndices.map { windows[$0].windowId })
+                    settledWindows(child).isSubset(of: part.shape.slots.map { windows[$0].windowId })
                 }):
                 settled.map { $0.getWeight(root.orientation) }
             default: nil
@@ -291,16 +323,5 @@ extension TreeNode {
         let recent = Array(_mruChildren)
         let ordered = recent + children.filter { child in !recent.contains { $0 === child } }
         return ordered.flatMap(\.windowsByRecency)
-    }
-}
-
-extension LayoutShape {
-    /// The slot indices this shape holds, in tree order.
-    var slotIndices: [Int] {
-        switch self {
-            case .slot(let index): [index]
-            case .tiles(_, let parts): parts.flatMap(\.shape.slotIndices)
-            case .accordion(_, let children): children.flatMap(\.slotIndices)
-        }
     }
 }
