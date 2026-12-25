@@ -62,7 +62,10 @@ private final class Hand: Sendable {
         _ = driver.press(waits: true)
         #expect(surface.isHidden)
         // Another test may hold the main thread meanwhile, and then the window never comes in. It must not come after the blur is over either
-        for _ in 0 ..< 20000 where driver.isUp { try await Task.sleep(for: .milliseconds(1)) }
+        // The clock says that it is over up to a frame before the window is told to go.
+        for _ in 0 ..< 20000 where driver.isUp || !surface.isHidden { try await Task.sleep(for: .milliseconds(1)) }
+        #expect(!driver.isUp && surface.isHidden)
+        try await Task.sleep(for: .milliseconds(50))
         #expect(!driver.isUp && surface.isHidden)
     }
 
