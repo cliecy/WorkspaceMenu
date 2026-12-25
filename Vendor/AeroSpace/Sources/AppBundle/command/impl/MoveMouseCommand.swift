@@ -40,19 +40,9 @@ struct MoveMouseCommand: Command {
 }
 
 @MainActor private func moveMouse(_ io: CmdIo, _ point: Point) -> BinaryExitCode {
-    let event = CGEvent(
-        mouseEventSource: nil,
-        mouseType: CGEventType.mouseMoved,
-        mouseCursorPosition: point.asCGPoint,
-        mouseButton: CGMouseButton.left,
-    )
-    switch event {
-        case nil: return .fail(io.err("Failed to move mouse"))
-        case let event?:
-            workspaceMenuPointerMoved?(point.asCGPoint) // WorkspaceMenu
-            event.post(tap: CGEventTapLocation.cghidEventTap)
-            return .succ
-    }
+    // WorkspaceMenu: the host is told, and tests replace what moves the pointer
+    workspaceMenuPointerMoved?(point.asCGPoint)
+    return workspaceMenuMovePointer(point.asCGPoint) ? .succ : .fail(io.err("Failed to move mouse"))
 }
 
 @MainActor
