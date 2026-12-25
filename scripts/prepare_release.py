@@ -210,6 +210,8 @@ def beta_notes(version, minimum, zip_name, en, zh):
 
 **A test version for people who want to try 3.0 early.** It needs macOS {minimum} or later and Apple silicon. Things can still break. Its update check tells you about the next test version and about 3.0.0. Copies of version 2 and Homebrew do not offer it. To go back, quit WorkspaceMenu and replace it with the newest [release of version 2]({OLDER}).
 
+**If you installed WorkspaceMenu with Homebrew**, run `brew pin --cask cliecy/tap/workspacemenu` first. Otherwise the next `brew upgrade` puts version 2 back in place of the test version. To let Homebrew update it again, run `brew unpin --cask cliecy/tap/workspacemenu`.
+
 ### New in 3.0 so far
 
 {en}
@@ -217,6 +219,8 @@ def beta_notes(version, minimum, zip_name, en, zh):
 ---
 
 **给想提前试用 3.0 的人的测试版。**需要 macOS {minimum} 或更高版本和 Apple 芯片，仍可能出问题。它的检查更新会告诉你下一个测试版和 3.0.0 正式版。版本 2 的检查更新和 Homebrew 都不会提供它。想换回去时，退出 WorkspaceMenu，用最新的[版本 2]({OLDER}) 替换即可。
+
+**如果你是用 Homebrew 安装的**，请先运行 `brew pin --cask cliecy/tap/workspacemenu`，否则下一次 `brew upgrade` 会用版本 2 换掉测试版。想让 Homebrew 重新更新它时，运行 `brew unpin --cask cliecy/tap/workspacemenu`。
 
 ### 3.0 目前的新内容
 

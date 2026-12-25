@@ -34,10 +34,12 @@ PROTECTED = [
     "scripts/pr_gate.py",
     "scripts/pr_report.py",
     "scripts/prepare_release.py",
+    # These came with 3.0.
+    "Vendor/Defi/LICENSE",
+    "scripts/release_plan.py",
+    "scripts/cask.py",
+    "scripts/tap.sh",
 ]
-# Protected in pull requests into the 3.0 line as well: files main does not have before 3.0. Move them into
-# PROTECTED when `next` is merged into it.
-NEXT_PROTECTED = ["Vendor/Defi/LICENSE", "scripts/release_plan.py", "scripts/cask.py"]
 # On the 3.0 line only the integrator edits these. Everyone else puts their lines into the PR description.
 INTEGRATOR_FILES = ["Vendor/AeroSpace/UPSTREAM.md", "CHANGELOG.md", "CHANGELOG-3.0.md"]
 # The integrator's pull requests into `next`: the collected 3.0 work, and main's fixes.
@@ -109,7 +111,7 @@ def check(files, external, release_pr=False, no_changelog=False, base="main", he
         owner.append(f"Brings the 3.0 line into {base}. Only the owner decides when that happens; "
                      "if this is 3.0 work, change the base branch to next.")
 
-    protected = [n for n in names if matches(n, PROTECTED + (NEXT_PROTECTED if to_next else []))]
+    protected = [n for n in names if matches(n, PROTECTED)]
     if protected:
         msg = "Touches protected files: " + ", ".join(protected)
         (blocked if external else owner).append(msg)

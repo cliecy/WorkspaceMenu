@@ -1,7 +1,7 @@
 name: Release
 
 # Publishes a release when the "Release X.Y.Z" commit lands on main ("bump" style):
-# when CI passes on main for the last commit that changed Info.plist and its version has no tag yet,
+# when CI passes on main for the last commit that changed Info.plist and its version is not published yet,
 # this signs CI's universal ZIP with the release identity, tags that commit, publishes the GitHub
 # release with notes from CHANGELOG and opens the Homebrew tap PR.
 #
@@ -34,7 +34,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
-      contents: read
+      contents: write # only to see drafts, which GitHub hides from a token that can just read
       actions: read
     env:
       GH_TOKEN: ${{ github.token }}
@@ -62,9 +62,20 @@ jobs:
           git checkout --quiet "$sha"
           version=$(python3 -B scripts/prepare_release.py version)
           tag="v$version"
-          if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
-            echo "$tag already exists. Nothing to release."
+          state=$(gh release list -R "$REPO" --limit 1000 --json tagName,isDraft --jq "[.[] | select(.tagName == \"$tag\") | .isDraft]
+                    | if any(not) then \"published\" elif length > 0 then \"draft\" else \"none\" end")
+          if [ "$state" = published ]; then
+            echo "$tag is already published. Nothing to release."
             exit 0
+          fi
+          if tagged=$(git rev-parse -q --verify "refs/tags/$tag^{commit}"); then
+            # The draft is made before the tag, so a try that failed leaves both. A tag alone means that somebody
+            # deleted the release, and the next push must not bring it back.
+            if [ "$state" = none ] && [ "${{ github.event_name }}" != workflow_dispatch ]; then
+              echo "::notice::$tag has a tag but no release, so it was withdrawn. Run this workflow by hand to publish it again."
+              exit 0
+            fi
+            [ "$tagged" = "$sha" ] || { echo "::error::$tag is on $tagged, not on the release commit $sha"; exit 1; }
           fi
           python3 -B scripts/prepare_release.py notes "$version" >/dev/null
           # This workflow runs on the latest main, so CI for an earlier commit can finish while the release
@@ -169,12 +180,24 @@ jobs:
           set -euo pipefail
           zip="WorkspaceMenu-$VERSION-macOS-universal.zip"
           out="build/release-$VERSION"
+          # Every line here can run again: a try that failed anywhere goes on with the draft and the tag it left.
+          state=$(gh release list -R "$REPO" --limit 1000 --json tagName,isDraft --jq "[.[] | select(.tagName == \"$TAG\") | .isDraft]
+                    | if any(not) then \"published\" elif length > 0 then \"draft\" else \"none\" end")
+          if [ "$state" = published ]; then
+            # Only the tap PR is missing. It needs the checksum of what is out, not of what was signed just now.
+            gh release download "$TAG" -R "$REPO" -p "$zip" -p "$zip.sha256" -D "$out" --clobber
+            (cd "$out" && shasum -a 256 -c "$zip.sha256")
+            exit 0
+          fi
           (cd "$out" && shasum -a 256 -c "$zip.sha256")
-          git tag "$TAG" "$SHA"
-          git push origin "refs/tags/$TAG"
-          # Draft first so the update checker never sees a release without its ZIP.
-          gh release create "$TAG" -R "$REPO" --draft --verify-tag --title "WorkspaceMenu $VERSION" \
-            --notes-file "$RUNNER_TEMP/notes.md" "$out/$zip" "$out/$zip.sha256"
+          # Draft first so the update checker never sees a release without its ZIP, and before the tag, so that
+          # a tag without a release always means that the release was withdrawn.
+          if [ "$state" = none ]; then
+            gh release create "$TAG" -R "$REPO" --draft --title "WorkspaceMenu $VERSION" --notes-file "$RUNNER_TEMP/notes.md"
+          fi
+          tagged=$(git ls-remote --tags origin "refs/tags/$TAG")
+          [ -n "$tagged" ] || git push origin "$SHA:refs/tags/$TAG"
+          gh release upload "$TAG" -R "$REPO" --clobber "$out/$zip" "$out/$zip.sha256"
           check=$(mktemp -d)
           gh release download "$TAG" -R "$REPO" -p "$zip" -p "$zip.sha256" -D "$check"
           cmp "$check/$zip" "$out/$zip"
@@ -199,12 +222,24 @@ jobs:
           cd "$tap"
           branch="workspacemenu-$VERSION"
           git switch -c "$branch"
+          current=$(sed -nE 's/^  version "([^"]+)"$/\1/p' Casks/workspacemenu.rb)
+          if [ "$(printf '%s\n' "$current" "$VERSION" | sort -V | tail -n 1)" != "$VERSION" ]; then
+            echo "Homebrew already has $current, which is newer."; exit 0
+          fi
           sed -i '' -E "s/^  version \"[^\"]+\"/  version \"$VERSION\"/; s/^  sha256 \"[0-9a-f]+\"/  sha256 \"$sha256\"/" Casks/workspacemenu.rb
           grep -q "version \"$VERSION\"" Casks/workspacemenu.rb
           grep -q "sha256 \"$sha256\"" Casks/workspacemenu.rb
+          if git diff --quiet; then echo "Homebrew already has $VERSION."; exit 0; fi
           git -c user.name="WorkspaceMenu release" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
             commit -qam "workspacemenu $VERSION"
-          git push -q origin "$branch"
+          # An earlier try may have pushed the branch, and opened the PR.
+          if git rev-parse -q --verify "origin/$branch" >/dev/null; then
+            git diff --quiet "origin/$branch" -- Casks/workspacemenu.rb || { echo "::error::$branch in the tap has another change. Delete it and run this again."; exit 1; }
+          else
+            git push -q origin "$branch"
+          fi
+          pr=$(GH_TOKEN="$TAP_TOKEN" gh api "repos/cliecy/homebrew-tap/pulls?state=open&head=cliecy:$branch" --jq '.[0].html_url // empty')
+          if [ -n "$pr" ]; then echo "$pr"; exit 0; fi
           GH_TOKEN="$TAP_TOKEN" gh api repos/cliecy/homebrew-tap/pulls -f title="workspacemenu $VERSION" \
             -f head="$branch" -f base=main \
             -f body="Update WorkspaceMenu to [$VERSION](https://github.com/$REPO/releases/tag/$TAG). SHA-256 of the published ZIP: \`$sha256\`." \

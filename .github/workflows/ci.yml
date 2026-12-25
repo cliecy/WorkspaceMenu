@@ -1,14 +1,15 @@
 name: CI
 
-# One run per change: pushes to main, next (the 3.0 line) and release tags, and pull requests (not every
-# branch push too). A push to next never releases: release.yml only follows CI on main.
+# One run per change: pushes to main, next (the 3.0 line), release/2.x (once it exists) and release tags, and
+# pull requests (not every branch push too). A push to next never releases: release.yml only follows CI on
+# main and release/2.x.
 # A pull request that only touches files the app build cannot see (docs, the website, the review and release
 # automation other than this file) runs the Python tests on Linux in a minute or two. Everything else,
 # and every push to main or next, builds and packages the app on macOS, because releases sign that build.
 # The two macos-15 jobs cover the oldest macOS that GitHub offers: 15.8 today, WorkspaceMenu 3 needs 15.4.
 on:
   push:
-    branches: [main, next]
+    branches: [main, next, 'release/2.x']
     tags: ['v*']
   pull_request:
 
@@ -49,7 +50,7 @@ jobs:
             case "$f" in
               .github/workflows/ci.yml) build=true ;;
               .github/*|docs/*|site/*|*.md|LICENSE) ;;
-              scripts/release.sh|scripts/sign-package.sh|scripts/pr_gate.py|scripts/pr_report.py|scripts/prepare_release.py|scripts/release_plan.py|scripts/cask.py) ;;
+              scripts/release.sh|scripts/sign-package.sh|scripts/pr_gate.py|scripts/pr_report.py|scripts/prepare_release.py|scripts/release_plan.py|scripts/cask.py|scripts/tap.sh) ;;
               tests/test_*.py|tests/fixtures/release-2.x/*) ;;
               *) build=true ;;
             esac

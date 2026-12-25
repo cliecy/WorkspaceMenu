@@ -27,42 +27,44 @@ SHA_A, SHA_B, SHA_C = "a" * 64, "b" * 64, "c" * 64
 
 # Just enough of gh. State is one JSON file; every call is logged.
 FAKE_GH = r'''#!/usr/bin/env python3
-import json, os, shutil, sys
+import json, os, shutil, subprocess, sys
 from pathlib import Path
 hub = Path(os.environ["HUB"])
 state = json.loads((hub / "state.json").read_text())
 a = sys.argv[1:]
 with open(hub / "log", "a") as log:
-    log.write(" ".join(a) + "\n")
+    log.write(" ".join(" ".join(a).split()) + "\n")
+fail = hub / "fail"  # "release edit": this call fails once
+if fail.exists() and " ".join(a).startswith(fail.read_text()):
+    fail.unlink()
+    sys.exit("HTTP 502")
 def opt(name, default=None):
     return a[a.index(name) + 1] if name in a else default
+def show(value):
+    text = json.dumps(value)
+    if "--jq" in a:
+        text = subprocess.run(["jq", "-r", opt("--jq")], input=text, capture_output=True, text=True, check=True).stdout
+    print(text.rstrip("\n"))
 def save():
     (hub / "state.json").write_text(json.dumps(state))
 releases = state["releases"]
 if a[:2] == ["run", "list"]:
     runs = [r for r in state["runs"] if r["sha"] == opt("--commit", r["sha"]) and r["ref"] == opt("--branch", r["ref"])]
-    if runs and opt("--json") == "conclusion":
-        print(runs[0]["conclusion"])
-    elif runs:
-        print(runs[0]["id"], runs[0]["status"], runs[0]["conclusion"])
+    show([{"databaseId": r["id"], "headSha": r["sha"], "headBranch": r["ref"], "status": r["status"],
+           "conclusion": r["conclusion"]} for r in runs[:int(opt("--limit"))]])
 elif a[:2] == ["run", "download"]:
     run = next(r for r in state["runs"] if r["id"] == int(a[2]))
-    source = hub / "artifacts" / run["ref"].replace("/", "_") / opt("-n")
+    source = hub / "artifacts" / a[2] / opt("-n")
     if not source.is_dir():
         sys.exit("no artifact " + opt("-n"))
     shutil.copytree(source, opt("-D"), dirs_exist_ok=True)
 elif a[:2] == ["release", "list"]:
-    print(json.dumps([{k: r[k] for k in ("tagName", "isDraft", "isPrerelease", "isLatest")} for r in releases]))
+    show([{k: r[k] for k in ("tagName", "isDraft", "isPrerelease", "isLatest")} for r in releases])
 elif a[:2] == ["release", "view"]:
     r = next((r for r in releases if r["tagName"] == a[2]), None)
     if not r:
         sys.exit("release not found")
-    if "isDraft,isPrerelease" in a:
-        print(str(r["isDraft"]).lower(), str(r["isPrerelease"]).lower())
-    elif "isDraft" in a:
-        print(str(r["isDraft"]).lower())
-    else:
-        print(r["body"])
+    show(r)
 elif a[:2] in (["release", "create"], ["release", "upload"]):
     tag = a[2]
     folder = hub / "assets" / tag
@@ -77,7 +79,10 @@ elif a[:2] in (["release", "create"], ["release", "upload"]):
 elif a[:2] == ["release", "download"]:
     for i, x in enumerate(a):
         if x == "-p":
-            shutil.copy(hub / "assets" / a[2] / a[i + 1], opt("-D"))
+            to = Path(opt("-D")) / a[i + 1]
+            if to.exists() and "--clobber" not in a:
+                sys.exit(f"{to} already exists")
+            shutil.copy(hub / "assets" / a[2] / a[i + 1], to)
 elif a[:2] == ["release", "edit"]:
     r = next(r for r in releases if r["tagName"] == a[2])
     if "--draft=false" in a:
@@ -91,8 +96,10 @@ elif a[:2] == ["release", "edit"]:
     save()
 elif a[:2] == ["repo", "clone"]:
     os.execvp("git", ["git", "clone", "-q", str(hub / "tap"), a[3]])
-elif a[:2] == ["pr", "create"]:
-    state["tap_prs"].append(opt("--head"))
+elif a[0] == "api" and "/pulls?" in a[1]:
+    show([{"html_url": "https://github.com/cliecy/homebrew-tap/pull/" + b} for b in state["tap_prs"] if a[1].endswith(":" + b)])
+elif a[0] == "api" or a[:2] == ["pr", "create"]:
+    state["tap_prs"].append(opt("--head") or next(x for x in a if x.startswith("head="))[5:])
     save()
 else:
     sys.exit("stand-in for gh does not know: " + " ".join(a))
@@ -104,7 +111,12 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 version=${WORKSPACEMENU_VERSION:-$(sed -n '/CFBundleShortVersionString/{n;s/.*<string>\(.*\)<.*/\1/p;}' WorkspaceMenu/Info.plist)}
 mkdir -p "build/release-$version"
-cp build/ci/WorkspaceMenu-"$version"-macOS* "build/release-$version/"
+cd "build/release-$version"
+cp ../ci/WorkspaceMenu-"$version"-macOS* .
+if [[ -f $HUB/meanwhile ]]; then python3 "$HUB/meanwhile"; fi  # somebody else publishes something
+# Signing twice never gives the same file: the signature holds the time.
+for zip in *.zip; do uuidgen >> "$zip"; shasum -a 256 "$zip" > "$zip.sha256"; done
+cd ../..
 echo "signed by $(cat scripts/package.sh)" >&2
 '''
 
@@ -180,7 +192,7 @@ class Hub:
     def write_3(self):
         """What the 3.0 line changes: the minimum, the release tools and its own notes. Not the version."""
         self.write(PLIST, set_plist((self.clone / PLIST).read_text(encoding="utf-8"), minimum="15.4"))
-        for name in ("prepare_release.py", "release_plan.py", "cask.py", "release.sh"):
+        for name in ("prepare_release.py", "release_plan.py", "cask.py", "tap.sh", "release.sh"):
             self.write(f"scripts/{name}", (project / "scripts" / name).read_text(encoding="utf-8"))
         self.write("scripts/package.sh", "3.x\n")
         self.write("CHANGELOG-3.0.md", CHANGELOG_3)
@@ -200,14 +212,15 @@ class Hub:
     def run_ci(self, ref, sha, conclusion="success"):
         """A push run of CI, with the ZIP that build.sh and package.sh name after Info.plist or the beta tag."""
         done = conclusion != "running"
-        self.load()["runs"].insert(0, {"id": len(self.state["runs"]) + 1, "ref": ref, "sha": sha,
+        run = max((r["id"] for r in self.load()["runs"]), default=0) + 1
+        self.state["runs"].insert(0, {"id": run, "ref": ref, "sha": sha,
                                        "status": "completed" if done else "in_progress", "conclusion": conclusion if done else ""})
         self.save()
         text = self.git("show", f"{sha}:{PLIST}")
         minimum = prepare_release.plist_value(text, "LSMinimumSystemVersion")
         version = ref[1:] if "-beta." in ref else prepare_release.plist_value(text, "CFBundleShortVersionString")
         name = f"WorkspaceMenu-{version}-macOS" + ("-universal.zip" if minimum == "14.0" else f"{minimum}-arm64.zip")
-        folder = self.root / "artifacts" / ref.replace("/", "_") / ("WorkspaceMenu-universal" if minimum == "14.0" else "WorkspaceMenu-arm64")
+        folder = self.root / "artifacts" / str(run) / ("WorkspaceMenu-universal" if minimum == "14.0" else "WorkspaceMenu-arm64")
         shutil.rmtree(folder.parent, ignore_errors=True)
         folder.mkdir(parents=True)
         (folder / name).write_text(f"{name} from {sha}\n", encoding="utf-8")
@@ -306,12 +319,26 @@ class Hub:
         pairs = dict(l.split("=", 1) for l in out.read_text(encoding="utf-8").splitlines())
         return pairs, done.returncode, done.stdout + done.stderr
 
-    def publish(self, found, yml=RELEASE_YML):
-        """The release job for one entry of the matrix. Signing is replaced, the steps are the real ones."""
+    def fail_once(self, call):
+        """The next call of gh that starts like this fails, or the next push of a tag."""
+        hook = self.root / "origin.git/hooks/pre-receive"
+        if call == "push the tag":
+            hook.write_text('#!/bin/bash\ngrep -q refs/tags/ || exit 0\nrm "$0"\nexit 1\n', encoding="utf-8")
+            hook.chmod(0o755)
+        elif call == "push to the tap":
+            hook = self.root / "tap/.git/hooks/pre-receive"
+            hook.write_text('#!/bin/bash\nrm "$0"\nexit 1\n', encoding="utf-8")
+            hook.chmod(0o755)
+        else:
+            (self.root / "fail").write_text(call, encoding="utf-8")
+
+    def publish(self, found, yml=RELEASE_YML, fails=False):
+        """The release job for one entry of the matrix. Signing is replaced, the steps are the real ones. With `fails`
+        it returns the step that failed."""
         folder = self.runner("release")
         work, tmp = folder / "work", folder / "tmp"
         if yml == RELEASE_YML:
-            for name in ("release_plan.py", "cask.py"):  # on main once next is merged
+            for name in ("release_plan.py", "cask.py", "tap.sh"):  # on main once next is merged
                 if not (work / "scripts" / name).exists():
                     shutil.copy(project / "scripts" / name, work / "scripts" / name)
         env = {**self.env, "RUNNER_TEMP": tmp, "GITHUB_OUTPUT": folder / "out", "TAP_TOKEN": "t",
@@ -326,15 +353,16 @@ class Hub:
             if name.startswith("Open") and yml == RELEASE_YML and "homebrew=yes" not in (folder / "out").read_text():
                 break
             script = workflow.step(yml, name)
-            if name.startswith("Open"):
-                # The pull request itself is one API call; everything up to the pushed branch is real.
-                script = script[:script.index('GH_TOKEN="$TAP_TOKEN" gh api')]
-                script = re.sub(r"sed -i '' ", "sed -i.bak ", script)
+            if yml != RELEASE_YML and not shutil.which("plutil"):
+                script = script.replace("sed -i ''", "sed -i")  # GNU sed
             done = workflow.run(script, work, env)
+            if done.returncode and fails:
+                self.load()
+                return name
             if done.returncode:
                 raise AssertionError(f"{name}: {done.stdout}{done.stderr}")
         self.load()
-        return folder
+        return None if fails else folder
 
     def tap_cask(self, version):
         """The cask on the branch that the tap PR would be opened from, or None."""
@@ -345,6 +373,8 @@ class Hub:
     # scripts/release.sh
 
     def release_sh(self, *args, answers="y\ny\n", script=project / "scripts/release.sh"):
+        # It waits 30 seconds between looks at CI. A test that gets there would wait for an hour.
+        workflow.tool(self.bin, "sleep", "echo 'waited for CI' >&2; kill $PPID\n")
         self.git("fetch", "-q", "origin")
         shutil.copytree(project / "scripts", self.root / "mac/scripts", dirs_exist_ok=True)
         shutil.copy(script, self.root / "mac/scripts/release.sh")
@@ -357,7 +387,13 @@ class Hub:
                               capture_output=True, text=True, timeout=60)
 
 
-WRITES = re.compile(r"^(release (create|upload|edit)|repo clone|pr create|run download)")
+def the_pr(line):
+    """The tap PR as `gh api` opens it, written like `gh pr create`, which the 2.x script used."""
+    m = re.match(r"api repos/(\S+)/pulls -f title=(.*?) -f head=(\S+) -f base=main -f body=(.*) --jq .html_url$", line)
+    return "pr create -R {} --head {} --title {} --body {}".format(m[1], m[3], m[2], m[4]) if m else line
+
+
+WRITES = re.compile(r"^(release (create|upload|edit)|repo clone|pr create|api .*pulls -f|run download)")
 
 
 class Names(unittest.TestCase):
@@ -397,10 +433,12 @@ def published(*items, latest=None):
 
 class Marks(unittest.TestCase):
     """Which marks a release gets. Together with the ZIP's name they decide who is offered it."""
-    pre, plain, latest = "--prerelease --latest=false", "--latest=false", "--latest"
+    pre, plain, latest = "--prerelease --latest=false", "--prerelease=false --latest=false", "--latest"
 
     def check(self, version, releases, flags, homebrew):
-        self.assertEqual(release_plan.marks(version, releases), {"flags": flags, "homebrew": homebrew}, version)
+        how = release_plan.marks(version, releases)
+        self.assertEqual((how["flags"], how["homebrew"]), (flags, homebrew), version)
+        return how["note"]
 
     def test_before_3_0(self):
         now = published("v2.1.0", latest="v2.1.0")
@@ -422,10 +460,26 @@ class Marks(unittest.TestCase):
         self.check("2.1.2", out, self.latest, True)
         self.check("3.1.0-beta.1", out, self.pre, False)
 
-    def test_after_the_owner_moved_the_latest_mark(self):
-        out = published("v3.0.0", "v2.1.1", latest="v3.0.0")
-        self.check("3.0.1", out, self.latest, True)
-        self.check("2.1.2", out, self.plain, True)
+    def test_a_beta_without_its_mark_is_not_a_promotion(self):
+        """Somebody edits the notes of a beta on the website and clears the box."""
+        out = published("v3.0.0-beta.2", ("v3.0.0-beta.1", "pre"), "v2.1.1", latest="v2.1.1")
+        self.check("3.0.0", out, self.pre, False)
+        self.check("3.0.0-beta.3", out, self.pre, False)
+
+    def test_latest_comes_back_to_version_2(self):
+        """2.1.2 was withdrawn after the promotion, and GitHub picked 3.0.0. Copies up to 2.1.0 offer it on every Mac
+        until the next 2.x takes the mark back."""
+        out = published("v3.0.0", ("v2.1.2", "pre"), "v2.1.1", latest="v3.0.0")
+        self.assertIn("moves from v3.0.0 to v2.1.3", self.check("2.1.3", out, self.latest, True))
+        self.assertIn("stays on v3.0.0", self.check("3.0.1", out, self.plain, True))
+
+    def test_an_older_version_that_comes_late(self):
+        out = published("v3.1.0", "v3.0.0", "v2.1.3", "v2.1.1", latest="v2.1.3")
+        note = self.check("2.1.2", out, "--latest=false", False)
+        self.assertEqual(note, "Latest stays on v2.1.3. 2.1.2 is not the newest 2.x.")
+        self.check("3.0.2", out, self.plain, False)
+        self.check("2.1.3", out, self.latest, True)  # itself, when only its tap PR is missing
+        self.check("3.1.0", out, self.plain, True)
 
     def test_drafts_do_not_count(self):
         draft = published("v3.0.0", "v2.1.1", latest="v2.1.1")
@@ -469,7 +523,7 @@ class Workflow(unittest.TestCase):
         self.assertEqual((found[0]["sha"], found[0]["tag"]), (sha, "v2.1.1"))
 
         def without_paths(lines):
-            return [re.sub(r"/\S+/", "", l) for l in lines if not l.startswith("release list")]
+            return [re.sub(r"`\w{64}`", "SHA", re.sub(r" /\S+/", " ", l)) for l in lines if not l.startswith("release list")]
         results = []
         for yml in (OLD / "release.yml", RELEASE_YML):
             hub = Hub(self)
@@ -544,7 +598,7 @@ class Workflow(unittest.TestCase):
             for by_hand in (False, True):
                 found, code, text = hub.find(by_hand)
                 self.assertEqual((found, code), ([], 0), (name, text))
-                self.assertIn("already exists. Nothing to release", text)
+                self.assertIn("already published. Nothing to release", text)
             # Nor does anything that lands on main afterwards.
             hub.write("docs/x.md", "x")
             hub.commit("Docs")
@@ -739,7 +793,7 @@ class OnTheMac(unittest.TestCase):
             self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
             release = hub.release("v2.1.1")
             text = hub.tap_cask("2.1.1")
-            log = [re.sub(r"/\S+/(tmp\.\w+)?", "", l) for l in hub.log() if WRITES.match(l)]
+            log = [re.sub(r"/\S+/(tmp\.\w+)?", "", l) for l in map(the_pr, hub.log()) if WRITES.match(l)]
             log = [re.sub(r"`\w{64}`", "SHA", l) for l in log]
             results.append((log, release["body"], release["isLatest"], release["isPrerelease"], hub.assets("v2.1.1"),
                             hub.git("ls-remote", "origin", "refs/tags/v2.1.1").split()[0] == sha,
@@ -769,8 +823,13 @@ class OnTheMac(unittest.TestCase):
         self.assertIn('if MacOS.full_version >= "15.4"\n      version "3.0.0"', text)
         self.assertEqual(text.count('version "2.1.0"'), 2)
         self.assertEqual(self.hub.load()["tap_prs"], ["workspacemenu-3.0.0"])
-        # A second time there is nothing to promote.
-        self.assertIn("not a published pre-release", self.hub.release_sh("--promote", "v3.0.0").stderr)
+        # A second time everything is there already.
+        self.hub.clear_log()
+        again = self.hub.release_sh("--promote", "v3.0.0")
+        self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
+        self.assertIn("promoted already", again.stdout)
+        self.assertEqual([l for l in self.hub.log() if WRITES.match(l) and not l.startswith("repo clone")], [])
+        self.assertEqual(self.hub.load()["tap_prs"], ["workspacemenu-3.0.0"])
 
     def test_only_a_finished_3x_is_promoted(self):
         self.hub.start_next()
@@ -907,7 +966,8 @@ class Build(unittest.TestCase):
 
     def test_ci_runs_for_next_and_on_macos_15(self):
         text = (project / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-        self.assertIn("    branches: [main, next]\n", text)
+        # Without release/2.x here, no fix of version 2 could be released once that branch is cut.
+        self.assertIn("    branches: [main, next, 'release/2.x']\n", text)
         self.assertEqual(text.count("runs-on: macos-15\n"), 2)
         self.assertIn("name: WorkspaceMenu-arm64\n", text)
 

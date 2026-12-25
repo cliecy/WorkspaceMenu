@@ -35,13 +35,13 @@ struct AppVersion: Comparable, Sendable {
     }
 
     /// Whether a copy of this version may be told about `other`, a release that GitHub marks as a pre-release or not.
-    /// Test versions and pre-releases are only for copies that test the same version. The final version counts too:
-    /// it comes out as a pre-release, and testers should not have to wait until it is promoted.
+    /// The mark is there for copies of version 2: a new 3.x keeps it until it is promoted. Whoever has 3.x already
+    /// hears about every newer 3.x, because the fix for their version comes out with the mark too.
+    /// Test versions are only for copies that test the same version.
     func offers(_ other: Self, prerelease: Bool) -> Bool {
         guard other > self else { return false }
-        // Only a test version has something newer with its own number.
-        if (other.major, other.minor, other.patch) == (major, minor, patch) { return true }
-        return !prerelease && other.beta == nil
+        if other.beta != nil { return (other.major, other.minor, other.patch) == (major, minor, patch) }
+        return !prerelease || major >= 3 && other.major == major
     }
 }
 
@@ -118,7 +118,7 @@ struct UnsupportedMajor: Equatable, Sendable {
 }
 
 /// One page of GitHub's release list. Entries that cannot be read or trusted are left out. Drafts are never
-/// offered, and pre-releases only to copies that test the same version, so promoting one is what starts offering it.
+/// offered, and pre-releases never to version 2, so promoting one is what starts offering it there.
 struct ReleaseList {
     struct Item: Decodable {
         struct Asset: Decodable { let name: String; let browserDownloadUrl: URL }

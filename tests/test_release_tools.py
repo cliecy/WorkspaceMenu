@@ -172,11 +172,19 @@ class GateForNext(unittest.TestCase):
         self.assertIn("hourly maintainer leaves it alone", text)
         self.assertIn("The owner accepted", text)
 
-    def test_main_keeps_its_list_of_protected_files(self):
+    def test_release_files_of_3_0_are_protected_on_every_branch(self):
+        """`next` brings them to main; from then on they decide what gets signed there."""
+        for name in ("scripts/release_plan.py", "scripts/cask.py", "scripts/tap.sh", "Vendor/Defi/LICENSE"):
+            for base in ("main", "release/2.x", "next"):
+                got = self.check([f(name)], base=base, head="", external=True)
+                self.assertEqual(got["verdict"], "blocked", (name, base))
+
+    def test_the_list_of_protected_files(self):
         self.assertEqual(pr_gate.PROTECTED, [
             "LICENSE", "Vendor/AeroSpace/LICENSE.txt", "Vendor/AeroSpace/legal/*", ".github/workflows/*",
             "scripts/package.sh", "scripts/sign-package.sh", "scripts/local-signing.sh", "scripts/release.sh",
-            ".github/*", "scripts/pr_gate.py", "scripts/pr_report.py", "scripts/prepare_release.py"])
+            ".github/*", "scripts/pr_gate.py", "scripts/pr_report.py", "scripts/prepare_release.py",
+            "Vendor/Defi/LICENSE", "scripts/release_plan.py", "scripts/cask.py", "scripts/tap.sh"])
 
 
 @unittest.skipUnless(workflow.modern_bash(), "the runner's shell is bash 4 or later")

@@ -90,16 +90,17 @@ import Foundation
 
     // Every running version (rows) with every single release (columns), published the way releases are: test versions
     // as pre-releases, the rest normally. "x" means it is offered. Then the same with every release a pre-release.
-    let versions = ["2.1.1", "2.2.0", "3.0.0-beta.1", "3.0.0-beta.2", "3.0.0", "3.0.1", "3.1.0-beta.1", "3.1.0"]
+    let versions = ["2.1.1", "2.2.0", "3.0.0-beta.1", "3.0.0-beta.2", "3.0.0", "3.0.1", "3.1.0-beta.1", "3.1.0", "4.0.0"]
     let pairs: [(current: String, normal: String, preview: String)] = [
-        ("2.1.1",        ".x..xx.x", "........"),
-        ("2.2.0",        "....xx.x", "........"),
-        ("3.0.0-beta.1", "...xxx.x", "...xx..."),
-        ("3.0.0-beta.2", "....xx.x", "....x..."),
-        ("3.0.0",        ".....x.x", "........"),
-        ("3.0.1",        ".......x", "........"),
-        ("3.1.0-beta.1", ".......x", ".......x"),
-        ("3.1.0",        "........", "........")
+        ("2.1.1",        ".x..xx.xx", "........."),
+        ("2.2.0",        "....xx.xx", "........."),
+        ("3.0.0-beta.1", "...xxx.xx", "...xxx.x."),
+        ("3.0.0-beta.2", "....xx.xx", "....xx.x."),
+        ("3.0.0",        ".....x.xx", ".....x.x."),
+        ("3.0.1",        ".......xx", ".......x."),
+        ("3.1.0-beta.1", ".......xx", ".......x."),
+        ("3.1.0",        "........x", "........."),
+        ("4.0.0",        ".........", ".........")
     ]
     precondition(pairs.map(\.current) == versions)
     for pair in pairs {
@@ -124,6 +125,11 @@ import Foundation
         ("second test version", [old("2.2.0"), beta2, beta1, old("2.1.1")], ["2.2.0", "3.0.0-beta.2", nil, nil]),
         ("3.0.0 waits to be promoted", [new("3.0.0", preview: true), beta2, old("2.2.0"), beta1], ["2.2.0", "3.0.0", "3.0.0", nil]),
         ("3.0.0 promoted", [new("3.0.0"), beta2, old("2.2.0"), beta1], ["3.0.0", "3.0.0", "3.0.0", nil]),
+        ("3.0.0 and its fix both wait", [new("3.0.1", preview: true), new("3.0.0", preview: true), beta2, old("2.2.0")],
+         ["2.2.0", "3.0.1", "3.0.1", "3.0.1"]),
+        ("3.0.0 taken back, its fix waits", [old("2.2.0"), new("3.0.1", preview: true), new("3.0.0", preview: true)],
+         ["2.2.0", "3.0.1", "3.0.1", "3.0.1"]),
+        ("4.0.0 waits", [new("4.0.0", preview: true), new("3.0.0"), old("2.2.0")], ["3.0.0", "3.0.0", "3.0.0", nil]),
         ("a test version of 3.1", [new("3.1.0-beta.1", preview: true), new("3.0.0"), beta2, beta1], ["3.0.0", "3.0.0", "3.0.0", nil]),
         ("a test version not marked as one", [new("3.0.0-beta.2"), old("2.2.0")], ["2.2.0", "3.0.0-beta.2", nil, nil]),
         ("a draft", [new("3.0.0", draft: true), new("3.0.0-beta.2", draft: true)], [nil, nil, nil, nil])
