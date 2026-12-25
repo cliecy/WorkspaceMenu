@@ -6,6 +6,7 @@ name: Switch lab
 on:
   push:
     branches: ['claude/switch-lab*']
+    paths-ignore: ['lab/local/**', 'lab/README.md']  # Not used by this lab, and a run takes over 2 hours
   workflow_dispatch:
     inputs:
       builds:

@@ -6,10 +6,10 @@ Measures how switching workspaces really looks: the real app, real windows and a
 
 ## Start it
 
-- **By push:** write the commits or tags to compare into `run.json`, and push to a branch whose name starts with `claude/switch-lab`. `kinds` is optional and limits the run to some kinds of app; `blocks` goes through the builds several times in turn.
+- **By push:** write the commits or tags to compare into `run.json`, and push to a branch whose name starts with `claude/switch-lab`. `kinds` is optional and limits the run to some kinds of app; `blocks` goes through the builds several times in turn. A push that only changes `lab/local` or this file starts nothing.
 - **By hand:** Actions → Switch lab → Run workflow, once the workflow is on `main`. Commits that are only in a pull request work if their branch is in this repository.
 
-One run at a time, at most 2 Mac jobs, so that pull request checks and releases always find a free machine. The table is in the job summary of `report`. The artifact `switch-lab-summary` has the same numbers as JSON; `measured-*` has every switch, every recorded change (`*.raw.json`) and a picture of the screen per scene.
+Four builds with 20 arrivals took 2 h 20 min on macOS 26 and 27. One run at a time, at most 2 Mac jobs, so that pull request checks and releases always find a free machine. The table is in the job summary of `report`. The artifact `switch-lab-summary` has the same numbers as JSON; `measured-*` has every switch, every recorded change (`*.raw.json`) and a picture of the screen per scene.
 
 ## What happens
 
@@ -71,6 +71,10 @@ One virtual display, 1024 × 768 at 1x and 60 Hz, on 3 shared virtual cores. Two
 ## Another window manager
 
 `managers.py` holds everything the driver knows about one: install, start, stop, place, focus, switch. Write a class with the same methods, add it to `MANAGERS` and pass `--manager`. Ask a maintainer before running another product here.
+
+## A Mac in use
+
+[local/](local/README.md) has a separate gate that a maintainer runs on their own Mac. It uses the test apps from here, but none of the setup.
 
 ## Files
 
