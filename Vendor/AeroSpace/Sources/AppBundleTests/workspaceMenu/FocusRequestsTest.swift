@@ -997,6 +997,14 @@ struct FocusRequestsTest {
         #expect(follows(requests.reported(.window(two, isElsewhere: true), read: read, now: at(5002))) == 2)
     }
 
+    /// After a lock, for example, the windows come back one after the other. Random restart 36.
+    @Test func aWindowThatComesToAnEmptyWorkspaceIsAskedFor() {
+        arrive(nine, 0)
+        #expect(ends(nine, 5000))
+        requests.leaveToMacOS(isOnEmptyWorkspace: true) // Its app keeps the keys
+        #expect(requests.isAskedFor(desktop.window) && !requests.isAskedFor(two.window))
+    }
+
     /// Its app hands over to the next one with its last window. The engine may hear of that one first.
     @Test(arguments: [true, false]) func whatComesWithAClosedWindowIsNotFollowed(isFirst: Bool) {
         arrive(nine, 0)
@@ -1120,7 +1128,7 @@ private final class Rules {
     func ended(_ window: FocusRequests.Target, isAppGone: Bool, inFront: Int32?, now: ContinuousClock.Instant) -> Bool {
         rules.ended(window, isAppGone: isAppGone, inFront: inFront, now: now)
     }
-    func leaveToMacOS() { rules.leaveToMacOS() }
+    func leaveToMacOS(isOnEmptyWorkspace: Bool = false) { rules.leaveToMacOS(isOnEmptyWorkspace: isOnEmptyWorkspace) }
     func insisted(pid: Int32) { rules.insisted(pid: pid) }
     func cameToFront(pid: Int32, isLeftHidden: Bool = false, now: ContinuousClock.Instant) -> [FocusRequests.Action] {
         rules.cameToFront(pid: pid, isLeftHidden: isLeftHidden, now: now)

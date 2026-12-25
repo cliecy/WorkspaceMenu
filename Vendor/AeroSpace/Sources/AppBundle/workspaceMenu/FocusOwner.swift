@@ -289,7 +289,7 @@ final class FocusOwner {
         let keepsKeys = focus.windowOrNil == nil && isAppInFront && !isAppGone && !hasWindow(window.app.pid, besides: window)
         if keepsKeys || hadKeyboard && focus.windowOrNil?.app.pid == window.app.pid {
             // Without a window of its own to type into, the app keeps the keys. ⌘N and ⌘T open the next one
-            requests.leaveToMacOS()
+            requests.leaveToMacOS(isOnEmptyWorkspace: keepsKeys)
         } else {
             // Force focus to fix macOS annoyance with focused apps without windows.
             //   https://github.com/nikitabobko/AeroSpace/issues/65

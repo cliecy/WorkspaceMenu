@@ -59,6 +59,8 @@ struct FocusRequests {
         fileprivate(set) var echoes = 0
         /// macOS picks the window. See `leaveToMacOS`.
         fileprivate(set) var isLeft = false
+        /// It keeps the keys because no window is left here. Any that comes has to be asked for.
+        fileprivate(set) var isOnEmptyWorkspace = false
         /// A command has closed the window with the keyboard, and it is still on the screen.
         fileprivate(set) var isClosing = false
         /// Its time is up. The next report settles it.
@@ -677,9 +679,9 @@ struct FocusRequests {
     }
 
     /// The window with the keyboard closed, and its app picks the next one by itself.
-    mutating func leaveToMacOS(isClosing: Bool = false) {
+    mutating func leaveToMacOS(isOnEmptyWorkspace: Bool = false, isClosing: Bool = false) {
         askedAt = nil
-        newest = Request(target: nil, number: nextNumber(), state: .confirmed, isLeft: true, isClosing: isClosing)
+        newest = Request(target: nil, number: nextNumber(), state: .confirmed, isLeft: true, isOnEmptyWorkspace: isOnEmptyWorkspace, isClosing: isClosing)
     }
 
     /// macOS has it too. A new tab that landed on an empty workspace is in focus there only for want of another window.
@@ -696,6 +698,7 @@ struct FocusRequests {
     /// The focus of the model is asked for, or needn't be.
     func isAskedFor(_ focus: OpaqueWindowId) -> Bool {
         if isUnasked { return false }
+        if newest?.isOnEmptyWorkspace == true { return focus == Target.desktop.window }
         guard let newest, !newest.isLeft, newest.app == nil, !newest.isClick || newest.state == .confirmed else { return true }
         return newest.target?.window == focus
     }
