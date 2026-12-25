@@ -149,6 +149,8 @@ struct FramePlan {
         /// While paused also the windows of the display's other workspaces.
         fileprivate(set) var windows: [Shown] = []
         fileprivate(set) var stays: [Staying] = []
+        /// Where each window of a scrolling workspace stands on its strip, in and out of view. Nil for other workspaces.
+        fileprivate(set) var strip: [UInt32: CGRect]?
         fileprivate let info: any MonitorInfo
     }
 
@@ -348,6 +350,7 @@ struct FramePlan {
         rows += layout.rows
         endFullscreen += layout.endFullscreen
         leftAlone += layout.leftAlone
+        displays[context.display].strip = context.isPaused ? nil : layout.strip
         displays[context.display].windows += layout.slots.filter(\.isInView).map {
             Shown(window: $0.window, workspace: workspace, topLeft: $0.frame.topLeftCorner, size: $0.frame.size, source: $0.isFullscreen ? .fullscreen : .slot)
         }
@@ -465,6 +468,7 @@ struct FramePlan {
         private(set) var rects: [Rects] = []
         private(set) var endFullscreen: [Window] = []
         private(set) var leftAlone: [LeftAlone] = []
+        private(set) var strip: [UInt32: CGRect]?
 
         private let context: Context
         private let fullscreenFrame: @MainActor (Window, Context) -> Rect
@@ -486,13 +490,16 @@ struct FramePlan {
         @MainActor private mutating func addColumns(_ root: TilingContainer, _ kept: ColumnStrip) {
             let windows = root.allLeafWindowsRecursive, live = windows.filter(\.lifeStatus.isInhabited)
             // While paused nobody has told the strip what came and went
-            var strip = kept
-            strip.sync(windows: live.map(\.windowId.rawId), focused: nil, portrait: context.screen.isPortrait)
-            let places = Dictionary(uniqueKeysWithValues: strip.placements(on: context.screen).map { ($0.window, $0) })
+            var columns = kept
+            columns.sync(windows: live.map(\.windowId.rawId), focused: nil, portrait: context.screen.isPortrait)
+            let places = Dictionary(uniqueKeysWithValues: columns.placements(on: context.screen).map { ($0.window, $0) })
             for container in windows.compactMap({ $0.parent as? TilingContainer }) { note(container, context.area, context.area) }
             leftAlone += windows.filter { !$0.lifeStatus.isInhabited }.map { LeftAlone(window: $0, reason: .takesNoSpace) }
+            var stands: [UInt32: CGRect] = [:]
+            defer { self.strip = stands }
             for window in live {
                 guard let place = places[window.windowId.rawId] else { continue }
+                stands[window.number] = place.stripFrame
                 note(window, Rect(place.stripFrame), Rect(place.stripFrame))
                 if window.isFullscreen { endFullscreen.append(window) }
                 if window.windowId == context.held { leftAlone.append(LeftAlone(window: window, reason: .heldByMouse)); continue }

@@ -61,6 +61,43 @@ struct ScrollingScreenTest {
         try await bench.finish()
     }
 
+    /// Pictures of the columns slide by what the strip scrolls. A wider column that scrolls nothing has none.
+    @Test func theStripSlidesWhenItScrolls() async throws {
+        let host = FakeHost([1: CGRect(x: 0, y: 25, width: 1920, height: 1055)]), blur = FakeBlur()
+        SwitchMotion.style = nil
+        let bench = try await PassBench(motion: { $0.makeMotion(host: host, blur: blur) })
+        host.liftsAtOnce = true
+        bench.refreshesFollow = true
+        scroll(["1"])
+        for label in ["a", "b", "c", "d"] { bench.window(label, on: "1") }
+        try await bench.onePass()
+        await bench.pass(3000) // Not right after the displays have changed
+        #expect(!blur.log.contains { $0.hasPrefix("press") }, "\(blur.log)")
+        blur.log = []
+        let start = host.begun.count, old = places(bench)
+        for _ in 0 ..< 2 {
+            bench.command("focus left")
+            try await bench.settle()
+        }
+        #expect(host.begun.count == start + 1) // The first one only moves the focus, the second scrolls
+        let plan = try #require(host.begun.last?.first), new = places(bench)
+        for window in bench.windows {
+            let id = window.windowId.rawId
+            let role = plan.windows.first { $0.id == window.number }?.role
+            switch (old[id]!.isParked, new[id]!.isParked) {
+                case (true, true): #expect(role == nil)
+                case (true, false): #expect(role == .arrives)
+                case (false, true): #expect(role == .leaves)
+                case (false, false): #expect(role == .moves)
+            }
+        }
+        guard case .strip(let travel) = plan.kind else { Issue.record("\(plan.kind)"); return }
+        let shift = new[bench["b"].windowId.rawId]!.stripFrame.minX - old[bench["b"].windowId.rawId]!.stripFrame.minX
+        #expect(travel.dy == 0 && abs(travel.dx - shift) <= 1 && shift > 100)
+        #expect(!host.isCovered(1) && blur.log.isEmpty && faults(bench) == [])
+        try await bench.finish()
+    }
+
     @Test func aSwitchHidesAllAndBringsTheSameBack() async throws {
         let bench = try await bench()
         bench.command("focus left")
