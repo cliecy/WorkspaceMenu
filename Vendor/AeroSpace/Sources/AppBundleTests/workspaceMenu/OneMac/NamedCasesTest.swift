@@ -1221,13 +1221,32 @@ import Testing
         }
     }
 
+    /// Somebody quits the only app of a workspace. The app that macOS goes on with, on the other display, comes just before the empty
+    /// desktop does, which was asked for already. `cost`: it can say only after that which window it has. `late`: the desktop takes up to
+    /// that long. `lost`: macOS loses the requests for it for that long.
+    @Test(arguments: ["click -2", "workspace 4"], [nil, 1, 60, 100]) func d18TheOnlyAppOfAWorkspaceQuits(_ before: String, _ held: Int?) {
+        for seed in 1 ... 3 as ClosedRange<UInt64> {
+            for (cost, late, lost) in [(0, 0, 0), (0, 40, 0), (20, 40, 0), (60, 40, 0), (60, 40, 200)] {
+                var world = world([usual, takes(cost.ms), usual, usual], [w(0, 1), w(1, 4), w(2, 4), w(3, 2)], displays: two)
+                (world.seed, world.habits.holdsCommandFor, world.habits.programComesAfter) = (seed, held?.ms, 0 ... late.ms)
+                world.habits.losesProgramFor = lost.ms
+                on(world) { run in
+                    run.does("workspace 4; wait 1500; \(before); wait 400; workspace 1; wait \(seed == 2 ? 3000 : 400); quits front; wait 3000")
+                    #expect(run.shown == ["1", "4"], "cost \(cost) late \(late) lost \(lost) seed \(seed)")
+                    run.expect(1, nil)
+                }
+            }
+        }
+    }
+
     /// Its last window closes, and it hands over to the app that was in front before, on the other display. That is heard so late that
     /// Command is up again and a tenth of a second has passed, as with Cmd-Tab.
     @Test(arguments: [0, 40, 80, 150], [nil, 60, 100, 160]) func d11TheNextAppIsHeardLateAfterCmdW(_ heard: Int, _ held: Int?) {
-        for seed in 1 ... 6 as ClosedRange<UInt64> {
+        // If the neighbour's app is quick, ours can have it in front before macOS picks the other one
+        for (seed, cost) in (1 ... 3 as ClosedRange<UInt64>).flatMap({ seed in [0, 40].map { (seed, $0) } }) {
             var late = usual
             late.tellsAfter = heard.ms ... heard.ms
-            var world = world([late, usual, usual], [w(0, 1), w(1, 3), w(2, 3)], displays: two)
+            var world = world([late, usual, takes(cost.ms)], [w(0, 1), w(1, 3), w(2, 3)], displays: two)
             (world.seed, world.habits.holdsCommandFor) = (seed, held?.ms)
             on(world, known: heard >= 80 && held != nil ? "40: the next app is heard more than 100 ms after the window has gone" : nil) { run in
                 run.does("workspace 3; wait 600; click -1; wait 600; click -2; wait 2000; shut front; wait 3000")
