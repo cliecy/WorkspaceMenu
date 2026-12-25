@@ -74,6 +74,7 @@ func setUpWorkspacesForTests() {
     FocusOwner.shared.appInFront = { nil }
     FocusOwner.shared.windows = { $0(nil) }
     FocusOwner.shared.app = { _ in TestApp.shared }
+    FocusOwner.shared.isNoApp = { _ in false }
     DisplayPath.shared.reset()
     FloatingMoves.shared.reset()
     workspaceMenuMoveSlotHandler = nil
