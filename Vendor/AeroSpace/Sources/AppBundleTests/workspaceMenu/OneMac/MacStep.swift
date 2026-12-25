@@ -353,8 +353,9 @@ final class MacRun {
             case .open(let number):
                 guard let app = app(number), !app.isHidden, !app.isHung, mac.windows.values.count(where: { $0.place != .closed }) < 14 else { break }
                 let area = mac.displays.first?.area ?? .zero
+                let isRace = judge.isBringing
                 pressesCommand(app)
-                judge.opens(mac.open(app, CGRect(x: area.minX + 100, y: area.minY + 80, width: 700, height: 500)).id)
+                judge.opens(mac.open(app, CGRect(x: area.minX + 100, y: area.minY + 80, width: 700, height: 500)).id, isRace: isRace)
             case .close(let number):
                 guard let window = window(number, living), living.count > 3 || number < 0 else { break }
                 let next = mac.tabAfter(window)
@@ -369,7 +370,7 @@ final class MacRun {
                 mac.take(window, to: .dock)
             case .restore(let number):
                 guard let window = window(number, mac.windows.values.filter { $0.place == .dock && !$0.app.isHidden }.sorted { $0.id < $1.id }) else { break }
-                judge.opens(window.id)
+                judge.opens(window.id, isRace: judge.isBringing)
                 mac.bringBack(window)
             case .fullscreen:
                 guard let window = mac.keyWindow, window.place == .desktop, isInView(window), isShown(window) else { break }

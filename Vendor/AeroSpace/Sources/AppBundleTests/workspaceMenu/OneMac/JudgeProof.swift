@@ -27,6 +27,15 @@ import Testing
         #expect(outcome.findings.contains { $0.question == question }, "\(outcome.findings)\n\(outcome.log)")
     }
 
+    /// A window is in front as soon as it opens, and half a second later the one before it takes the keys back.
+    @Test func findsThatANewWindowLosesTheKeys() {
+        let steps: [MacStep] = [.key("workspace 2"), .wait(1500), .open(app: 2), .wait(3000)]
+        let sabotage = Sabotage(hasRun: { engine, _ in engine.mac.later(2000.ms) { engine.mac.comesToFront(engine.mac.windows[2]!.app, engine.mac.windows[2]) } })
+        let good = MacSequence(world: .perfect(), steps: steps).run(isTraced: true), bad = MacSequence(world: .perfect(), steps: steps).run(sabotage, isTraced: true)
+        #expect(good.findings.isEmpty, "\(good.findings)\n\(good.log)")
+        #expect(bad.findings.contains { $0.question == .keysWrong }, "\(bad.findings)\n\(bad.log)")
+    }
+
     /// Some apps always put a window a bit lower than they were asked to. That can't be helped, but it must not add up.
     @Test(arguments: [false, true]) func findsAWindowThatCreeps(_ addsUp: Bool) {
         var world = MacWorld.perfect(displays: [.wide], windows: [.init(app: 0, workspace: 1, isFree: true, frame: CGRect(x: 400, y: 300, width: 640, height: 480)), .init(app: 1, workspace: 2)])

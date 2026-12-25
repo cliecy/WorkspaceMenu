@@ -283,7 +283,12 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
             switch act.what {
                 case .command(let raw): ran(raw, act)
                 case .goes(let window, let from):
-                    guard let window, let home = homes[window] else { wants(.open, since: act.at); continue }
+                    guard let window, let home = homes[window] else {
+                        // It has just opened, or was let go right after a key. Only the program can say where it is
+                        if window != nil { isAnyonesGuess = true }
+                        wants(.open, since: act.at)
+                        continue
+                    }
                     // A command before that has sent it away, only nobody could see it yet
                     if home != from { piece?.isClickedLate = true; continue }
                     goes(to: home)
@@ -450,16 +455,17 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     /// that was clicked. And if the person has gone somewhere since the command, it depends on what was still on its way.
     var canSayWhoIsClicked: Bool { acts.isEmpty && !((lastPick > lastCommand ? 0 : 800.ms) ... 1300.ms).contains(mac.clock.now - lastCommand) }
 
-    /// A window opens, or comes back from the Dock.
-    @MainActor func opens(_ window: UInt32) {
+    /// A command is still bringing a window. If another one opens now, it is a race who gets the keys.
+    var isBringing: Bool { !acts.isEmpty || isRight == false || mac.clock.now - lastCommand < 300.ms }
+
+    /// A window opens, or comes back from the Dock. `isRace`: `isBringing` before that, because some are in front at once.
+    @MainActor func opens(_ window: UInt32, isRace: Bool) {
         openedAt[window] = mac.clock.now
         wants(mac.windows[window]?.app)
         begins(isPlain: false)
         overtakesPick()
         homes[window] = nil
         gone.remove(window)
-        // While a command is still bringing another window, it is a race who gets the keys
-        let isRace = !acts.isEmpty || isRight == false || mac.clock.now - lastCommand < 300.ms
         lastSurprise = mac.clock.now
         acts.append(Act(what: .opens(window), at: mac.clock.now, isBlind: isRace))
         goOn()
