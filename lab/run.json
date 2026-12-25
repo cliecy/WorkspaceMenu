@@ -1,1 +1,1 @@
-{"builds": "v2.1.0 ff1073d 0b45f58 e0a9599", "arrivals": 20, "candidate": "e0a9599", "reference": "e0a9599", "bad": "v2.1.0 ff1073d 0b45f58"}
+{"builds": "v2.1.2 4fedd7f", "arrivals": 20, "candidate": "4fedd7f", "reference": "v2.1.2", "bad": "", "gate": true, "measure": false}

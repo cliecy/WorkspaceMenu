@@ -30,6 +30,18 @@ class Stop(Exception):
     pass
 
 
+class Tries(list):
+    """What was wrong per try, and when that was seen, so a fault can be found in the recording and in the app's log."""
+
+    def __init__(self, *some):
+        super().__init__(*some)
+        self.times = [clock()] * len(self)
+
+    def append(self, faults):
+        super().append(faults)
+        self.times.append(clock())
+
+
 def build():
     compile_all({"LabApp": here.parent / "LabApp.swift", "GateTool": here / "GateTool.swift"}, BUILD)
     for name, (k, color) in APPS.items():
@@ -145,6 +157,7 @@ class Gate:
         self.tool, self.pids, self.windows, self.helpers = None, {}, {}, []
         self.switches, self.scenes, self.notes, self.rows = [], [], [], []
         self.home = self.home_window = self.last = None
+        self.faulty = []   # [row, when, what]
         self.places = {}   # workspace: what it shows when all is well
         self.own_ws, self.owner_ws, self.where = [], [], {}
         self.shown, self.display_of, self.displays = {}, {}, []  # What each display shows now, and which one a workspace belongs to
@@ -602,7 +615,7 @@ class Gate:
 
     def overlay(self, ws):
         """Option twice opens an assistant's window on some Macs, and twice again closes it. Neither may change anything."""
-        t, tries = self.tool, []
+        t, tries = self.tool, Tries()
         above = lambda: set(next((e["w"] for e in reversed(t.events) if e["e"] == "above"), []))
         for _ in range(3):
             self.visit(ws)
@@ -665,6 +678,9 @@ class Gate:
         """`tries`: a list of faults per try, None where nothing could be tried."""
         done = [f for f in tries if f is not None]
         self.rows.append(judge.count(name, limit, sum(bool(f) for f in done), len(done), need))
+        for when, faults in zip(getattr(tries, "times", [clock()] * len(tries)), tries):
+            if faults:
+                self.faulty.append([name, when, "; ".join(faults)])
         for text in list(dict.fromkeys("; ".join(f) for f in done if f))[:3]:
             self.notes.append(f"{name}: {text}")
 
@@ -683,7 +699,7 @@ class Gate:
         """The test key every 15 ms while a switch runs: who gets it, and from when on. F20 types nothing anywhere."""
         t, ours = self.tool, [ws for ws in self.own_ws if ws in self.places]
         self.visit(ours[0])
-        firsts, wrong = [], []
+        firsts, wrong = [], Tries()
         for i in range(1, 21):
             ws = ours[i % len(ours)]
             self.answers()
@@ -711,7 +727,7 @@ class Gate:
         beside = [n for n in self.where[there] if n != "slider"]
         for n in ["slider", *beside]:
             self.cli("move-node-to-workspace", "--window-id", self.windows[n], base)
-        tries, others = [], {x["pid"] for ws in self.owner_ws if ws in self.places for x in self.places[ws]["windows"].values()}
+        tries, others = Tries(), {x["pid"] for ws in self.owner_ws if ws in self.places for x in self.places[ws]["windows"].values()}
         for _ in range(5):
             self.cli("workspace", base)
             self.settle()
@@ -737,7 +753,7 @@ class Gate:
         mover = self.where[a][-1]
         beside = {w[n] for n in self.where[there]} | {i for i in self.places[c]["windows"]}
         corner = lambda name, ws: analyse.parked(t.rects[w[name]], self.displays[self.display_of[ws]]["screen"])
-        follow, home, stay = [], [], []
+        follow, home, stay = Tries(), Tries(), Tries()
         for _ in range(5):
             self.visit(a)
             self.cli("focus", "--window-id", w[mover])
@@ -767,7 +783,7 @@ class Gate:
         self.tally("8 A window moved away, not followed", stay, 5)
         # A free window keeps its place
         self.visit(there)
-        free = []
+        free = Tries()
         self.cli("layout", "--window-id", w["slider"], "floating")
         self.settle()
         place = t.rects[w["slider"]]
@@ -780,7 +796,7 @@ class Gate:
         self.settle()
         self.tally("8 A free window keeps its place", free, 5)
         # Closing
-        closed = []
+        closed = Tries()
         for _ in range(3):
             self.start_app("extra", a)
             t.tell("own " + " ".join(map(str, self.pids.values())))
@@ -794,7 +810,7 @@ class Gate:
                 self.pids.pop("extra")
         self.tally("8 A window is closed, the other takes its place", closed, 3)
         # Asking all the time must not keep a new window from being taken
-        polled = []
+        polled = Tries()
         for _ in range(3):
             taken = self.start_app("extra", a, every=0.07, must=False)
             t.tell("own " + " ".join(map(str, self.pids.values())))
@@ -813,7 +829,7 @@ class Gate:
         self.visit(a)
         self.tally("8 A new window is taken while a program asks list-windows every 70 ms", polled, 3)
         # Late, wanted and clicked
-        late, wanted, clicked = [], [], []
+        late, wanted, clicked = Tries(), Tries(), Tries()
         for _ in range(8):
             self.visit(c)
             self.answers()
@@ -909,6 +925,50 @@ class Gate:
                 self.tool.both(f"wm {self.wm}")
                 return
         raise Stop("WorkspaceMenu did not answer 40 s after its start")
+
+    def part_kill(self):
+        """The window manager is killed, twice at rest and once 30 ms after a key, and started again. Only on a hosted
+        Mac: until it runs again, the windows of the other workspaces stay out of sight."""
+        if os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
+            raise Stop("the part 'kill' is only for a hosted Mac")
+        t, at = self.tool, self.lab_ws("chat")
+        known = {w: x["app"] for p in self.places.values() for w, x in p["windows"].items()}
+        before = {w: v[0] for w, v in self.listed().items()}
+        front, members, places, hidden = Tries(), Tries(), Tries(), 0
+        for hurry in (False, False, True):
+            self.visit(self.lab_ws("plain"))
+            t.sleep(1)
+            if hurry:
+                tag = t.tag()
+                t.tell(f"key {CODES[at]} {tag}")
+                self.shows(at)
+                t.when("go", tag)
+                t.sleep(0.03)
+            else:
+                self.visit(at)
+                t.sleep(1.5)
+            old, self.down = self.wm, True
+            t.both("wm 0")  # Or its end would stop the run
+            os.kill(old, signal.SIGKILL)
+            t.sleep(1.5)
+            hidden = max(hidden, sum(w in t.rects and self.hidden(t.rects[w]) for w in known))
+            self.launch()
+            t.sleep(3)
+            shown = self.current()
+            if not hurry:  # In the middle of a switch either workspace is right
+                front.append([] if shown == at else [f"workspace {shown}, not {at}"])
+            now = {w: v[0] for w, v in self.listed().items()}
+            when = "30 ms after a key: " if hurry else ""
+            members.append([f"{when}{known[w]} on workspace {now.get(w, 'none')}, not {before[w]}" for w in known if now.get(w) != before.get(w)])
+            wrong = []
+            for ws in self.places:
+                self.visit(ws)
+                wrong += [when + f for f in self.faults(ws)]
+            places.append(wrong)
+        self.rows.append(["8 Killed: windows out of sight until it runs again", f"{hidden} of {len(known)}", "nobody can bring them back then", "info"])
+        self.tally("8 Killed and started again: the same workspace in front", front, 2)
+        self.tally("8 Killed and started again: every window on its workspace", members, 3)
+        self.tally("8 Killed and started again: every window in its place", places, 3)
 
     def part_life(self):
         t = self.tool
@@ -1230,16 +1290,17 @@ class Gate:
         if not self.tool:
             return
         raw = {"label": self.label, "parts": self.done, "stopped": stopped, "info": self.info, "scenes": self.scenes, "events": sorted(self.tool.events, key=lambda e: e["t"]),
-               "apps": sorted((e for name in self.pids for e in self.read(name)), key=lambda e: e["t"]), "switches": self.switches, "rows": self.rows, "notes": self.notes}
+               "apps": sorted((e for name in self.pids for e in self.read(name)), key=lambda e: e["t"]), "switches": self.switches, "rows": self.rows, "notes": self.notes, "faulty": self.faulty}
         (self.out / "raw.json").write_text(json.dumps(raw))
-        report(self.out)
+        return report(self.out)
 
 
 def report(folder):
     """Judges a raw.json (again), and puts the last run of another label beside it."""
     raw = json.loads((folder / "raw.json").read_text())
     if not raw["scenes"]:
-        return print(f"Stopped before the first check: {raw['stopped']}. What the recorder saw: {folder}/raw.json")
+        print(f"Stopped before the first check: {raw['stopped']}. What the recorder saw: {folder}/raw.json")
+        return [], []
     for s in raw["scenes"]:  # JSON has no numbers as keys
         for w in s["windows"].values():
             w["color"] = APPS[w["role"]][1] if w["role"] in APPS else None
@@ -1286,6 +1347,7 @@ def report(folder):
                  + "".join(f", {w['names'].get(r, r)} {x['steps']} steps in {x['slide_ms']} ms" for r, x in w["windows"].items() if x["steps"] > 1) for w in shown[:25]]]
     (folder / "table.md").write_text("\n".join(text) + "\n")
     print("\n".join(text) + f"\n\nAll rows: {folder}/table-full.md")
+    return rows, judged
 
 
 def main():
@@ -1298,6 +1360,11 @@ def main():
     label, parts = sys.argv[1], sys.argv[2:] or PARTS
     if "/" in label or label.startswith(".") or set(parts) - set(PARTS):
         sys.exit("A label without slashes, and parts out of: " + " ".join(PARTS))
+    sys.exit(2 if go(label, parts)[1] else 0)
+
+
+def go(label, parts):
+    """One run with its report: (gate, why it stopped, (rows, judged switches))"""
     RESULTS.mkdir(exist_ok=True)
     gate, stopped = Gate(label, parts), None
 
@@ -1316,8 +1383,7 @@ def main():
         gate.end()
     if stopped:
         print(f"STOPPED: {stopped}", file=sys.stderr)
-    gate.finish(stopped)
-    sys.exit(2 if stopped else 0)
+    return gate, stopped, gate.finish(stopped) or ([], [])
 
 
 if __name__ == "__main__":

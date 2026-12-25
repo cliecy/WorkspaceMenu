@@ -1,5 +1,5 @@
 """Tests for judge.py and the flow of gate.py on a simulated Mac: no window, no key, no program is started."""
-import io, contextlib, json, pathlib, sys, tempfile, threading, unittest
+import io, contextlib, json, pathlib, sys, tempfile, threading, unittest, unittest.mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import gate, judge
@@ -619,6 +619,27 @@ class Flow(unittest.TestCase):
                 self.assertEqual({ws: g.places[ws]["focus"] for ws in g.own_ws}, {ws: g.windows[g.where[ws][0]] for ws in g.own_ws})
                 self.assertEqual(bool(g.tool.blurs), style == "soft")
                 self.assertNotIn("**FAIL**", said, said)
+
+    def test_a_kill_is_only_for_a_hosted_mac(self):
+        with unittest.mock.patch.dict(gate.os.environ, {"RUNNER_ENVIRONMENT": ""}), unittest.mock.patch.object(gate.os, "kill") as kill:
+            self.assertIn("only for a hosted Mac", self.run_gate(Mac(), ["kill"])[1])
+            self.assertFalse([c for c in kill.call_args_list if c.args[1] == gate.signal.SIGKILL])
+
+    def test_a_kill_and_a_start(self):
+        mac = Mac()
+        with unittest.mock.patch.dict(gate.os.environ, {"RUNNER_ENVIRONMENT": "github-hosted"}), unittest.mock.patch.object(gate.os, "kill") as kill:
+            g, stopped, said = self.run_gate(mac, ["kill"])
+        self.assertIsNone(stopped)
+        self.assertEqual([c.args for c in kill.call_args_list].count((g.wm, gate.signal.SIGKILL)), 3)
+        self.assertIn("8 Killed and started again: every window in its place 0 of 3", said)
+
+    def test_a_wrong_try_keeps_its_moment(self):
+        g = FakeGate(Mac(), [])
+        tries = gate.Tries()
+        tries.append([])
+        tries.append(["gone", "late"])
+        g.tally("a row", tries)
+        self.assertEqual(g.faulty, [["a row", tries.times[1], "gone; late"]])
 
     def test_a_cover_is_never_the_window_on_top(self):
         t = FakeTool(Mac(PAIR, style="off"))

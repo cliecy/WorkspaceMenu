@@ -6,7 +6,7 @@ name: Switch lab
 on:
   push:
     branches: ['claude/switch-lab*']
-    paths-ignore: ['lab/local/**', 'lab/README.md']  # Not used by this lab, and a run takes over 2 hours
+    paths-ignore: ['lab/local/**', 'lab/README.md']  # The gate for a Mac in use; hosted.py takes it along with the next run
   workflow_dispatch:
     inputs:
       builds:
@@ -45,18 +45,24 @@ jobs:
       jobs: ${{ steps.plan.outputs.jobs }}
       arrivals: ${{ steps.plan.outputs.arrivals }}
       blocks: ${{ steps.plan.outputs.blocks }}
+      candidate: ${{ steps.plan.outputs.candidate }}
+      reference: ${{ steps.plan.outputs.reference }}
+      measure: ${{ steps.plan.outputs.measure }}
+      gate: ${{ steps.plan.outputs.gate }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
           fetch-depth: 0
-      - run: python3 -B lab/test_analyse.py && python3 -B lab/test_gate.py
+      - run: python3 -B lab/test_analyse.py && python3 -B lab/test_gate.py && python3 -B lab/test_hosted.py
       - id: plan
         env:
           BUILDS: ${{ inputs.builds }}
           KINDS: ${{ inputs.kinds }}
           ARRIVALS: ${{ inputs.arrivals }}
           BLOCKS: ${{ inputs.blocks }}
+          CANDIDATE: ${{ inputs.candidate }}
+          REFERENCE: ${{ inputs.reference }}
         run: python3 -B lab/plan.py >> "$GITHUB_OUTPUT"
 
   build:
@@ -94,8 +100,55 @@ jobs:
           path: app.zip
           retention-days: 14
 
-  measure:
+  # The checks of lab/local with the test apps, in every switch style. Before `measure`, so never more than 2 Macs at once.
+  gate:
     needs: [plan, build]
+    if: needs.plan.outputs.gate == 'true' && needs.plan.outputs.candidate != ''
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        runner: [macos-26, xcode-27]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: app-*
+          path: apps
+      - name: Prepare this Mac
+        run: |
+          bash lab/setup-mac.sh report
+          bash lab/setup-mac.sh settings
+          for zip in apps/app-*/app.zip; do
+              name=$(basename "$(dirname "$zip")")
+              ditto -x -k "$zip" "/tmp/lab/builds/${name#app-}"
+          done
+      - name: Gate
+        env:
+          CANDIDATE: ${{ needs.plan.outputs.candidate }}
+          REFERENCE: ${{ needs.plan.outputs.reference }}
+        run: |
+          app() { echo "$1=/tmp/lab/builds/$1/WorkspaceMenu.app"; }
+          other=()
+          if [[ -n $REFERENCE && $REFERENCE != "$CANDIDATE" ]]; then other=(--reference "$(app "$REFERENCE")"); fi
+          python3 -B lab/hosted.py --candidate "$(app "$CANDIDATE")" ${other[@]+"${other[@]}"} --out out
+      - if: always()
+        run: |
+          if [[ -f out/gate.md ]]; then head -c 900000 out/gate.md >> "$GITHUB_STEP_SUMMARY"; fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: gate-${{ matrix.runner }}
+          path: out
+          retention-days: 30
+
+  measure:
+    needs: [plan, build, gate]
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.plan.outputs.measure == 'true' }}
     strategy:
       fail-fast: false
       max-parallel: 2
@@ -143,7 +196,7 @@ jobs:
 
   report:
     needs: [plan, measure]
-    if: always() && needs.plan.result == 'success'
+    if: always() && needs.plan.result == 'success' && needs.measure.result != 'skipped'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
