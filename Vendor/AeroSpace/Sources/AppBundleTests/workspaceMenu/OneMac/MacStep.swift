@@ -436,10 +436,10 @@ final class MacRun {
                     press(on: window)
                     mac.pass(60.ms)
                     letGo()
-                    if window.place != .desktop { break }
                 } else {
                     asks(window.app, in: window)
                 }
+                if window.place != .desktop { break }
                 let new = mac.changeTab(window, isNew: number.isMultiple(of: 2))
                 judge.changesTab(window.id, new.id)
             case .missionControl(let time):
