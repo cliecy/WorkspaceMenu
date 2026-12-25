@@ -63,6 +63,13 @@ struct TrackpadGesture: Hashable, Sendable {
         return (modifiers.isEmpty ? "" : Shortcut.symbols(modifiers.flags) + " ") + fingers + way
     }
 
+    /// As VoiceOver says it: the direction in a word instead of an arrow.
+    var spoken: String {
+        guard let direction else { return title }
+        let plain = title.replacingOccurrences(of: " " + direction.symbol, with: "")
+        return tr("\(plain), \(direction.title.lowercased())", "\(plain)向\(direction.title)")
+    }
+
     fileprivate var place: (Int, Int, Int, Int) {
         let ways: [MouseDirection] = [.left, .right, .up, .down]
         return (isUsual ? 0 : 1, fingers, direction.flatMap(ways.firstIndex(of:)) ?? ways.count, modifiers.rawValue)

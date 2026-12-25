@@ -70,15 +70,15 @@ struct TrackpadCard: View {
         let place = ActionPlace.trackpad(gesture)
         VStack(alignment: .leading, spacing: DS.Space.xs) {
             HStack(spacing: DS.Space.s) {
-                Text(gesture.title).dsBody().lineLimit(1).frame(width: names, alignment: .leading)
-                ActionButton(name: gesture.title, isNothing: action == .passThrough,
+                Text(gesture.title).dsBody().lineLimit(1).frame(width: names, alignment: .leading).accessibilityLabel(gesture.spoken)
+                ActionButton(name: gesture.spoken, isNothing: action == .passThrough,
                              label: MouseButtonsCard.label(action, place, catalogue, isLoading: model.config.state == .loading), isOpen: open == gesture) {
                     withDSAnimation(DS.Motion.reveal) { open = open == gesture ? nil : gesture }
                 }
                 .focused($focused, equals: gesture)
                 if hasAdded {
                     // Also in the rows that can't be removed, so that they stay in line
-                    DSIconButton(symbol: "xmark.circle", help: tr("Remove \(gesture.title)", "移除\(gesture.title)")) {
+                    DSIconButton(symbol: "xmark.circle", help: tr("Remove \(gesture.spoken)", "移除\(gesture.spoken)")) {
                         if open == gesture { open = nil }
                         model.removeGesture(gesture)
                     }

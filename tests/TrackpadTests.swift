@@ -506,6 +506,7 @@ func testTrackpadSettings() {
     let language = AppLanguage.current
     AppLanguage.current = .english
     defer { AppLanguage.current = language }
+    check(TrackpadGesture(rawValue: "alt-4.up")!.spoken == "⌥ Four fingers, up" && TrackpadGesture(rawValue: "3.tap")!.spoken == "Three fingers, tap", "In words")
     func decode(_ json: String) -> TrackpadBindings? { try? JSONDecoder().decode(TrackpadBindings.self, from: Data(json.utf8)) }
     func stored(_ bindings: TrackpadBindings) -> [String: String] {
         try! JSONDecoder().decode([String: String].self, from: JSONEncoder().encode(bindings))
