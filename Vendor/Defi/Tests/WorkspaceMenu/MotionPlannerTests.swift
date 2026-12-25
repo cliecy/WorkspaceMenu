@@ -197,6 +197,18 @@ struct MotionPlannerTests {
         #expect(places.values.allSatisfy { $0 > 0 }, "Above the wallpaper and what closes")
     }
 
+    /// Whatever its app was asked for, and also when a second plan bends the motion.
+    @Test func aWindowThatIsStillStaysWhereItIsSeen() throws {
+        let wide = CGRect(x: 800, y: 40, width: 950, height: 960)
+        let plan = switching([leaving(2), arriving(3), moving(1, wide, rightHalf, role: .still)])
+        let first = try #require(planner().plan(plan, in: scene(), running: nil).slide)
+        #expect(first.path(1) == [wide, wide] && first.windows.first { $0.id == CGWindowID(1).motion }?.floats == true)
+        let second = switching([leaving(3), arriving(4), moving(1, wide, wide, role: .still)])
+        #expect(planner().plan(second, in: scene(), running: first.run).slide?.path(1) == [wide, wide])
+        // A grey card with an icon would be worse than nothing.
+        #expect(planner(pictures: [2, 3]).plan(plan, in: scene(), running: nil).slide?.ids == [2, 3])
+    }
+
     @Test func windowsToHideAtOnceAreManagedButNotDrawn() throws {
         let slide = try #require(planner().plan(
             switching([leaving(1), leaving(2)]), in: scene(managed: [1, 2, 3], hide: [2, 8]), running: nil).slide)

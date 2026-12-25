@@ -128,6 +128,8 @@ private final class SlidingMac {
     var isRaising = false
     /// Where these stay although they were asked into the corner.
     var slivers: [SwitchOwner.WindowId: CGPoint] = [:]
+    /// Their apps don't make them narrower.
+    var widths: [SwitchOwner.WindowId: CGFloat] = [:]
     var isDragging = false
     var outOfSight: Set<SwitchOwner.DisplayId> = []
     private(set) var log: [String] = []
@@ -176,7 +178,7 @@ private final class SlidingMac {
                 case .ask(let id, let frame, _, let number):
                     log.append("show \(id)")
                     if isAppStuck { break }
-                    frames[id] = frame
+                    frames[id] = CGRect(origin: frame.origin, size: CGSize(width: max(frame.width, widths[id] ?? 0), height: frame.height))
                     queue.append(.answered(number, .done))
                 case .park(let id, _, let number):
                     log.append("hide \(id)")
@@ -1032,6 +1034,93 @@ struct SwitchCoverTest {
         let path = try #require(mac.host.ways(1)[6])
         #expect(path.from == place.offsetBy(dx: 0, dy: way.count == 1 ? height : -height) && path.to == place)
         #expect(mac.host.pictures(1).prefix(3) == [4, 5, 6])
+    }
+
+    /// 1 is on the first display, and its app keeps it so wide that it reaches into the second one.
+    private func reaching() async -> SlidingMac {
+        let mac = await pair()
+        mac.add(1, "1", right)
+        mac.widths[1] = 950
+        mac.add(3, "2", right)
+        mac.wish()
+        await mac.pass(1500)
+        mac.order = [1, 6, 7, 8]
+        mac.forget()
+        return mac
+    }
+
+    /// It lay behind the pages until the pictures got the order of the windows, and slid away with the old one.
+    @Test func aWindowOfAnotherDisplayStandsStillWhereItReachesIn() async throws {
+        let mac = await reaching(), place = CGRect(x: 800, y: 40, width: 950, height: 960)
+        #expect(mac.frames[1] == place)
+        mac.show("8", on: 2)
+        await mac.pass(30)
+        for workspace in ["6", "8"] { // Also after a second key
+            let way = try #require(mac.host.ways(2)[1])
+            #expect(way.from == place && way.to == place && mac.role(1) == .still && mac.host.pictures(2).first == 1)
+            #expect(mac.role(7) == .leaves)
+            mac.show(workspace, on: 2)
+            await mac.pass(30)
+        }
+        #expect(mac.host.ways(2)[8]?.to == SlidingMac.two.area)
+        #expect(!mac.host.isCovered(1) && mac.frames[1] == place)
+    }
+
+    /// The page that comes and the one that goes are the same without it.
+    @Test func whatReachesInChangesNothingForTheOthers() async throws {
+        let with = await reaching(), without = await pair()
+        for mac in [with, without] {
+            for workspace in ["8", "6"] { mac.show(workspace, on: 2); await mac.pass(30) }
+        }
+        let others = with.host.ways(2).filter { $0.key != 1 }, all = without.host.ways(2)
+        #expect(Set(others.keys) == Set(all.keys) && Set(all.keys) == [6, 7, 8])
+        for (id, way) in all { #expect(try #require(others[id]) == way) }
+    }
+
+    /// Both displays change at once: the piece of the old window goes with its own page, not with this one.
+    @Test func whatReachesInAndGoesHasNoPictureOnThisDisplay() async {
+        let mac = await reaching()
+        mac.visible = [1: "2", 2: "8"]
+        mac.wish()
+        await mac.pass(30)
+        #expect(mac.host.ways(1)[1]?.to.maxY == 40 && mac.host.ways(2)[1] == nil && mac.host.ways(2)[8] != nil)
+    }
+
+    /// A window of a third workspace whose app keeps a piece of it in view. With one display and with two.
+    @Test(arguments: [true, false], [CGPoint(x: 1500, y: 920), CGPoint(x: 1100, y: 500)])
+    func aPieceOfAHiddenWindowDoesNotSlideWithThePages(_ isAlone: Bool, _ piece: CGPoint) async {
+        let mac = SlidingMac(isAlone ? [SlidingMac.one] : [SlidingMac.one, SlidingMac.two])
+        mac.add(1, "1", left)
+        mac.add(4, "2", left)
+        await mac.start([1: "1"])
+        mac.add(7, "3", right)
+        mac.slivers[7] = piece
+        for workspace in ["3", "1"] {
+            mac.show(workspace)
+            await mac.pass(1500)
+            mac.host.lift(1)
+            await mac.pass(1500)
+        }
+        #expect(mac.frames[7]?.origin == mac.slivers[7])
+        mac.show("2")
+        await mac.pass(30)
+        #expect(mac.host.ways(1)[7] == nil && mac.host.ways(1)[4] != nil)
+        mac.show("3") // From where the others come, and not from its corner
+        await mac.pass(30)
+        #expect(mac.role(7) == .arrives)
+    }
+
+    /// Known, and on no workspace.
+    @Test func aWindowWithoutAWorkspaceStandsStill() async throws {
+        let mac = await nine("1"), place = CGRect(x: 300, y: 300, width: 400, height: 300)
+        mac.world.windows[99] = .init(pid: 1, bundleId: "app", parking: SlidingMac.corner)
+        mac.frames[99] = place
+        await mac.pass(100)
+        mac.show("2")
+        await mac.pass(30)
+        let way = mac.host.ways(1)[99]
+        let isStill = way.map { $0.from == place && $0.to == place } ?? !mac.host.scenes.last!.managed.contains(99)
+        #expect(isStill, "Defi draws it if we don't")
     }
 
     @Test func offShowsNothing() async {

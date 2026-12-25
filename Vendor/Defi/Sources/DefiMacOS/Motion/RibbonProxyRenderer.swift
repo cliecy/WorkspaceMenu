@@ -532,7 +532,7 @@ final class RibbonProxyPresenter {
           from: $0.from.size, to: $0.to.size, elapsed: now - $0.start, velocity: $0.sizeVelocity, spring: previousSpring)
       } ?? .zero
       return (window.id, (local(window.from, area), current, velocity, sizeVelocity,
-        window.pinned || window.floats || Self.floatingWindowIDs.contains(window.id)))
+        window.pinned || window.floats || window.unmanaged || Self.floatingWindowIDs.contains(window.id)))
     }) { first, _ in first }
     let selectedColumnIDs = ribbonSelectedColumnWindowIDs(selected: selectedWindowID, windows: shown)
     // WorkspaceMenu: like the screen, whatever floats or is selected. Anything else shows windows that nobody sees
