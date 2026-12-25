@@ -699,13 +699,17 @@ import Testing
         }
     }
 
-    /// Somebody only nudges a tile. It stands where it was as soon as they let go, and not a few points beside its place.
-    @Test(arguments: [(1, 0), (3, 0), (-2, 5), (0, 4), (0, 12), (-3, -11), (5, 0), (0, 20)]) func j59ATileMovedALittleGoesBack(_ x: Int, _ y: Int) {
+    /// Somebody only nudges a tile. It stands where it was as soon as they let go, and not a few points beside its place. One point is as good
+    /// as none, because apps round, but two times one are not.
+    @Test(arguments: [(1, 0), (3, 0), (-2, 5), (0, 4), (0, 12), (-3, -11), (5, 0), (0, 20)]) func aTileMovedALittleGoesBack(_ x: Int, _ y: Int) {
         on(world([usual, usual], [w(0, 1), w(1, 1)])) { run in
             run.does("wait 1500")
             let places = run.frames
-            run.does("drag -1 \(x) \(y); wait 2500")
-            #expect(run.frames == places)
+            run.does("drag -1 \(x) \(y); wait 2500; drag -1 \(x) \(y); wait 2500; drag -1 \(x) \(y); wait 2500")
+            for (window, place) in places {
+                let frame = run.window(window).shown
+                #expect(frame.size == place.size && abs(frame.minX - place.minX) <= 1 && abs(frame.minY - place.minY) <= 1, "window \(window) at \(frame), not \(place)")
+            }
         }
     }
 

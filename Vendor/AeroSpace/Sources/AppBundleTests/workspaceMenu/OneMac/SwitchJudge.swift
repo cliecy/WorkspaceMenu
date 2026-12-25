@@ -187,6 +187,8 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         /// The window that had the keys on the screen when the key was pressed, and the one that their hands went to last.
         var seen: UInt32?
         var chosen: UInt32?
+        /// That one was in a corner. They press for what they see, and the program says which window has the focus there.
+        var isSeenAway = false
         /// Presses of `close` with nothing else in between have the same number.
         var row = 0
         /// Nothing had happened for so long that the program must know what is in front.
@@ -276,7 +278,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         let need = raw.hasPrefix("workspace") ? 0 : (acts.last { !$0.isOver }?.need ?? 0) + (mac.front.map(need) ?? 0)
         let isBlind = mac.frontToTell != mac.toldFront || mac.clock.now - lastSurprise < 300.ms || lastPick > lastCommand && (isRight == false || !isPickInView)
         if !Self.isClose(raw) { chosen = nil }
-        acts.append(Act(what: .command(raw), at: mac.clock.now, isBlind: isBlind, need: need, seen: mac.keyWindow?.id, chosen: chosen, row: row, isCalm: !isBlind && mac.clock.now - lastStep > 1500.ms + 10 * need))
+        acts.append(Act(what: .command(raw), at: mac.clock.now, isBlind: isBlind, need: need, seen: mac.keyWindow?.id, chosen: chosen, isSeenAway: mac.keyWindow.map(isAway) ?? false, row: row, isCalm: !isBlind && mac.clock.now - lastStep > 1500.ms + 10 * need))
         if raw.hasPrefix("list-") { return }
         // Until macOS says that an app is hidden, the program takes its windows for there, and may ask for one
         for app in mac.apps where app.isHidden && !app.isKnownToBeHidden { hidden[app.pid] = nil }
@@ -423,7 +425,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         let before = closedInRow[act.row, default: []].compactMap { mac.windows[$0] }, tabs = before.filter { $0.place == .closed }.compactMap { mac.tabAfter($0)?.id }
         meant.formUnion(tabs)
         closedInRow[act.row, default: []] += act.closed
-        let isNext = !before.isEmpty && tabs.isEmpty && before.allSatisfy { $0.place == .closed }
+        let isNext = act.isSeenAway || !before.isEmpty && tabs.isEmpty && before.allSatisfy { $0.place == .closed }
         for window in act.closed where !meant.contains(window) && !(isNext && homes[window] == current && openedAt[window, default: 0] < act.at) {
             find(.closes, at: act.at, "window \(window), which \(whenInFront(window, act.at)), is told to close, and the person had \(act.seen.map { "window \($0)" } ?? "none") in front (keys: \(keys))")
         }
@@ -1539,7 +1541,8 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         if current != before, !mayBeAnywhere { find(.shown, "workspace \(current) has the focus instead of \(before)\(why)") }
         // A display keeps its workspace, unless it has to take in the one with the focus, or its own has gone back to where it came from
         for display in steady.sorted() {
-            guard let was = shown[display], let now = self.shown[display], was != now, now != current, !hadFocus.contains(now), !self.shown.contains(where: { $0.value == was && !steady.contains($0.key) }) else { continue }
+            guard let was = shown[display], let now = self.shown[display], was != now, now != current, !hadFocus.contains(now), !self.shown.contains(where: { $0.value == was && !steady.contains($0.key) }),
+                  !(self.display[was].map { $0 != display && !steady.contains($0) } ?? false) else { continue }
             find(.shown, "display \(display) shows \(now) instead of \(was)\(why)")
         }
     }
