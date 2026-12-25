@@ -42,6 +42,7 @@ Notes for 3.0 collect here while it is built on the `next` branch, so that 2.x r
 - After a window comes out of the Dock, shortcuts act on it.
 - A tile you drag right before Mission Control opens goes back to its place afterwards.
 - A window that you let go of while WorkspaceMenu is paused no longer stays in view on every workspace.
+- When a tab closes or changes just before you pause or quit WorkspaceMenu, the tab behind it no longer stays off the edge of the screen.
 - Switching tabs while a window is still moving no longer leaves an empty place in the layout, and a shortcut right after it acts on the window.
 - A window in full screen or in the Dock no longer jumps into the layout when its app is slow to answer or the screen is locked.
 - Long messages at the bottom of the screen are no longer cut off, and they stay for six seconds.
@@ -92,6 +93,7 @@ Notes for 3.0 collect here while it is built on the `next` branch, so that 2.x r
 - 窗口从程序坞回来后，快捷键会作用在它上面。
 - 在打开调度中心前刚拖动过的平铺窗口，之后会回到自己的位置。
 - 暂停期间松开正在拖动的窗口后，它不会再出现在每个工作区里。
+- 暂停或退出 WorkspaceMenu 之前刚好有标签页关闭或切换时，后面的那个标签页不会再留在屏幕边缘外。
 - 窗口还在移动时切换标签页，布局里不会再留下空位；切换后马上按快捷键，也会作用在这个窗口上。
 - 应用响应慢或屏幕锁定时，全屏的窗口或收进程序坞的窗口不会再被排进布局。
 - 屏幕底部较长的提示不再被截断，并会停留六秒。

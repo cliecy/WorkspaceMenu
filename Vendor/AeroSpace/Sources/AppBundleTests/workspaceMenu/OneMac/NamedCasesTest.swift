@@ -1750,6 +1750,34 @@ import Testing
         }
     }
 
+    /// Seeds 20444, 20659 and 20771. A window in its corner closes or changes its tab, and before the engine knows which one shows there now,
+    /// it lets go. Nobody else brings that one out.
+    @Test(arguments: ["pause", "quit"], ["shut -3", "changeTab -3", "shut -3; shut -2"]) func e58ATabInTheCornerComesOut(_ end: String, _ step: String) {
+        for cost in [1, 40, 100] {
+            for wait in [0, 30, 100, 400] {
+                for isFree in [false, true] {
+                    var window = w(0, 1, isFree ? free : nil)
+                    window.tabs = 3
+                    var world = world([takes(cost.ms), usual], [window, w(1, 2)])
+                    world.breath = 0
+                    let run = MacRun(world, isTraced: true)
+                    run.does("workspace 2; wait \(1500 + cost * 25); \(step); wait \(wait)")
+                    if end == "pause" { run.pauses() } else { run.does("quit") }
+                    run.does("wait \(3000 + cost * 40)")
+                    let what = "\(step), \(wait) ms later \(end), \(cost) ms, \(isFree ? "free" : "tiled")"
+                    // An app that shows the next tab only after we have ended can't be helped any more
+                    for window in run.mac.windows.values where window.isOnScreen && window.place == .desktop && (end == "pause" || wait > 0) {
+                        #expect(FakeMac.Display.wide.area.contains(window.shown.insetBy(dx: 5, dy: 5)), "\(what): window \(window.id) at \(window.shown)")
+                    }
+                    _ = run.end()
+                    if let folder = ProcessInfo.processInfo.environment["WM_CASE_LOGS"] {
+                        try? run.mac.trace.text.write(toFile: "\(folder)/corner \(what).txt", atomically: true, encoding: .utf8)
+                    }
+                }
+            }
+        }
+    }
+
     /// Right after another tab has come to the front. The one that closes is the one in front, or none.
     @Test(arguments: [0, 50, 150, 400, 1500], [true, false]) func j46ATabClosesRightAfterTheChange(_ pause: Int, _ isNew: Bool) {
         for cost in [1, 40, 100] {
