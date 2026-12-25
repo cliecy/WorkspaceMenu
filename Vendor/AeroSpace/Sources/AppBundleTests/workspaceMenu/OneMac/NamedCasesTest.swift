@@ -3281,6 +3281,29 @@ import Testing
     private var usualWorld: MacWorld { world([usual, usual, usual, usual], one) }
 
     /// A window of this app on this workspace: a tile, or free with this frame.
+    /// Only a measure: how much of a processor a key costs with this many windows, the pretend Mac and the judge included. WM_MANY=1
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["WM_MANY"] != nil)) func manyWindowsCostLittle() {
+        for isScrolling in [false, true] {
+            for count in [12, 40, 80, 160] {
+                let apps = 12, windows = (0 ..< count).map { w($0 % apps, 1 + $0 * 10 / count) }
+                var world = world(Array(repeating: usual, count: apps), windows, displays: two)
+                if isScrolling { world.layouts = [1: .scrolling, 2: .scrolling, 3: .scrolling] }
+                on(world, allows: Set(Question.allCases)) { run in
+                    run.does("click -1; wait 3000")
+                    func cost(_ steps: [String]) -> Double {
+                        let began = clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)
+                        for step in steps { run.does(step + "; wait 400") }
+                        return Double(clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID) - began) / 1e6 / Double(steps.count)
+                    }
+                    _ = cost((1 ... 10).map { "workspace \($0)" })
+                    let switches = cost((0 ..< 40).map { "workspace \(1 + $0 * 3 % 10)" }), keys = cost((0 ..< 40).map { "focus \($0 % 8 < 4 ? "right" : "left")" })
+                    let sends = cost((0 ..< 20).map { "move-node-to-workspace --focus-follows-window \(1 + $0 * 3 % 10)" }), rest = cost(["wait 4000"]) / 4.4
+                    print("MANY \(count) windows\(isScrolling ? ", three rows" : ""): a switch \(Int(switches * 10) / 10) ms, a focus key \(Int(keys * 10) / 10) ms, a move \(Int(sends * 10) / 10) ms, a second at rest \(Int(rest * 10) / 10) ms")
+                }
+            }
+        }
+    }
+
     private func w(_ app: Int, _ workspace: Int, _ frame: CGRect? = nil) -> MacWorld.Window { MacWorld.Window(app: app, workspace: workspace, isFree: frame != nil, frame: frame) }
     private func world(_ apps: [FakeApp.Traits], _ windows: [MacWorld.Window], displays: [FakeMac.Display] = [.wide]) -> MacWorld {
         MacWorld(displays: displays, apps: apps.map { MacWorld.App(traits: $0) }, windows: windows)
