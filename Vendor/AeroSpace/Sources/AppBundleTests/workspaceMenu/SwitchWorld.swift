@@ -99,6 +99,10 @@ final class SwitchWorld {
         var sizeLag = 0
         /// Every place it is asked for ends up this far to the right.
         var shift: CGFloat = 0
+        /// For this long after it has come to another display, its size is cut at the edge of the old one.
+        var cutsFor = 0
+        /// It only says that it is done, whatever it made of the size. Else it says which size it has.
+        var claimsItsSize = true
         /// So many sizes it says yes to and forgets.
         var lostSizes = 0
         /// So many requests to come to the front get lost.
@@ -125,6 +129,8 @@ final class SwitchWorld {
         fileprivate var from: CGRect, to: CGRect, start = 0, slide = 0
         fileprivate var open: (number: Int, frame: CGRect?, sizing: Bool, display: DisplayId)?
         fileprivate var target: CGRect?
+        /// It still counts as being there.
+        fileprivate var old: (display: CGRect, until: Int)?
     }
 
     private(set) var windows: [WindowId: Window] = [:]
@@ -218,7 +224,9 @@ final class SwitchWorld {
                     let size = windows[id]!.to.size, before = windows[id]!.to
                     let isRefused = ask.frame == nil && app.refusesParking
                     strayed.remove(id)
+                    let left = displays.max { shared($0, id) < shared($1, id) }?.area
                     if !isRefused { move(id, CGRect(origin: ask.frame.map { CGPoint(x: $0.minX + app.shift, y: $0.minY) } ?? corner(size, ask.display, app), size: size), slide: app.slide) }
+                    if let left, left != displays.max(by: { shared($0, id) < shared($1, id) })?.area { windows[id]!.old = (left, now + app.cutsFor) }
                     note(.moved(id))
                     feed(.answered(ask.number, .moved))
                     guard ask.sizing, let frame = ask.frame else {
@@ -232,14 +240,20 @@ final class SwitchWorld {
                             note(.took(id))
                             feed(.answered(ask.number, .done))
                         } else if windows[id] != nil {
+                            var size = CGSize(width: max(frame.width, app.smallestWidth), height: frame.height)
+                            if let old = windows[id]!.old, now < old.until {
+                                let origin = windows[id]!.to.origin
+                                if origin.x < old.display.maxX { size.width = min(size.width, old.display.maxX - origin.x) }
+                                if origin.y < old.display.maxY { size.height = min(size.height, old.display.maxY - origin.y) }
+                            }
                             after(app.sizeLag) { [self] in
                                 guard windows[id] != nil else { return }
-                                windows[id]!.to.size = CGSize(width: max(frame.width, app.smallestWidth), height: frame.height)
+                                windows[id]!.to.size = size
                                 moved.insert(id)
                                 noticeMove()
                             }
                             note(.took(id))
-                            feed(.answered(ask.number, .done))
+                            feed(.answered(ask.number, app.claimsItsSize ? .done : .took(CGRect(origin: windows[id]!.to.origin, size: size))))
                         }
                         finish()
                     } }

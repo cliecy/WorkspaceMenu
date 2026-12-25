@@ -41,6 +41,30 @@ struct SwitchDriverTest {
         try await bench.finish()
     }
 
+    /// The real writer asks twice within some milliseconds, both times too early. The app says which size it has, or claims
+    /// the one it was asked for. Up, down, and from a tall display to the wide one below it.
+    @Test(arguments: 0 ..< 3, [false, true]) func aSizeCutTwiceByTheOldDisplayIsMendedSoon(way: Int, claims: Bool) async throws {
+        let large = BenchDisplay(1, "Large", 1920, 1080), builtIn = BenchDisplay(2, "Built-in", x: 190, y: 1080, 1512, 982)
+        let tall = BenchDisplay(1, "Tall", 1080, 1920), wide = BenchDisplay(2, "Wide", x: 0, y: 1920, 1920, 1080)
+        let bench = try await PassBench(way == 2 ? [tall, wide] : [large, builtIn])
+        let upper = bench.displays[0].visibleWorkspace.name, lower = bench.displays[1].visibleWorkspace.name
+        let (from, to) = way == 0 ? (lower, upper) : (upper, lower)
+        let there = bench.window("there", on: to), moves = bench.window("moves", on: from)
+        try await bench.onePass()
+        bench.click(moves)
+        try await bench.settle(); await bench.pass(3000)
+        (moves.benchApp.callTakes, moves.benchApp.cutsFor, moves.benchApp.claimsItsSize) = (1, 15, claims)
+        bench.command("move-node-to-workspace --focus-follows-window \(to)")
+        let start = bench.clock.now
+        if way != 1 { try await bench.until("it is cut") { moves.frame.width == (way == 0 ? 742 : 120) } }
+        await bench.pass(150 - (bench.clock.now - start))
+        let target = bench.displays[way == 0 ? 0 : 1]
+        #expect(moves.frame.width == target.width / 2 && abs(moves.frame.height - target.visibleRect.height) <= 1, "\(moves.frame)")
+        #expect(there.frame.width == target.width / 2)
+        try await bench.settle()
+        try await bench.finish()
+    }
+
     // MARK: Free windows stay
 
     /// Its centre is on the first display, and most of what shows of it is on the second.
