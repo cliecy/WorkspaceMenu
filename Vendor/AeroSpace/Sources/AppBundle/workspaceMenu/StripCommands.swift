@@ -133,13 +133,14 @@ private func scrolledIn(_ frame: CGRect, _ area: CGRect) -> CGRect {
 
 /// Where a window of a scrolling workspace is to be, for the pointer. `on-focus-changed` runs before the pass that scrolls, so
 /// what the last pass noted can be far beside the display. Nil if the strip doesn't have the window.
-@MainActor func placeInStrip(_ window: Window) -> Rect? {
+@MainActor func placeInStrip(_ window: Window, size: (CGSize) -> CGSize = { $0 }) -> Rect? {
     guard let workspace = window.scrollingWorkspace else { return nil }
     if TrayMenuModel.shared.isEnabled { workspace.bringStripInLine() }
     let screen = workspace.stripScreen
     guard let place = strips[workspace.name]?.strip.rested(on: window.windowId.rawId).placements(on: screen).first(where: { $0.window == window.windowId.rawId }) else { return nil }
-    if place.isParked { return Rect(place.scrolledIn(screen.area)) }
-    return Rect(place.stripFrame.intersection(screen.area)) // One without the focus may hang over the edge
+    let frame = place.isParked ? place.scrolledIn(screen.area) : place.stripFrame
+    // One without the focus may hang over the edge
+    return Rect(CGRect(origin: frame.origin, size: size(frame.size)).intersection(screen.area))
 }
 
 /// The part of every window that is in view, as the strip has it now. Nil while the strip waits for the layout pass.

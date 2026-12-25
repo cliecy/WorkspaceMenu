@@ -467,6 +467,56 @@ final class SwitchDriver {
         return knowledge
     }
 
+    /// Where a window comes to rest once the next wish is carried out, as far as it is in view, without asking its app. If its
+    /// workspace isn't shown, where it would be. Nil if the plan has no place for it.
+    func placeToBe(of window: Window) -> Rect? {
+        guard TrayMenuModel.shared.isEnabled, let workspace = window.nodeWorkspace else { return nil }
+        if FocusCallback.isRunning { workspace.normalizeContainers() } // It comes right after the callbacks
+        // The next tab of another window, or one that comes back after a restart, gets its slot only in the pass
+        let isSettled = !SavedPlaces.shared.isWaiting && !workspace.allLeafWindowsRecursive.contains { NativeTabs.shared.isUnseen($0.windowId) }
+        if workspace.keptRecipe != nil, isSettled { workspace.conformToLayout() }
+
+        let plan = FramePlan.make(knowledge(), held: currentlyManipulatedWithMouseWindowId, paused: false)
+        for display in plan.displays {
+            let frame: Rect
+            if let shown = display.windows.first(where: { $0.window === window }) {
+                guard let size = shown.size ?? state.windows[window.number]?.seen?.size else { return nil }
+                frame = Rect(CGRect(origin: shown.topLeft.asCGPoint, size: shown.source == .slot || shown.source == .fullscreen ? sizeTaken(by: window, of: size) : size))
+            } else if let seen = display.stays.first(where: { $0.window === window })?.frame {
+                frame = seen
+            } else {
+                continue
+            }
+            return Self.inView(frame, on: display.visibleRect)
+        }
+        guard !window.isFloating, let slot = plan.hidden.first(where: { $0.window === window })?.slot,
+              let display = plan.displays.first(where: { $0.rect.topLeftCorner == window.nodeMonitorInfo?.rect.topLeftCorner }) else { return nil }
+        return Self.inView(Rect(CGRect(origin: slot.topLeftCorner.asCGPoint, size: sizeTaken(by: window, of: slot.size))), on: display.visibleRect)
+    }
+
+    private static func inView(_ frame: Rect, on area: Rect) -> Rect {
+        let part = frame.cgRect.intersection(area.cgRect)
+        return part.isEmpty ? frame : Rect(part)
+    }
+
+    /// What its app makes of a size: what it made of the last one. One that stayed larger or smaller than it was asked to be goes no
+    /// further this time either.
+    func sizeTaken(by window: Window, of size: CGSize) -> CGSize {
+        guard let it = state.windows[window.number] else { return size }
+        let last: (asked: CGSize, taken: CGSize)? = if it.ask == nil, !it.isSizeOpen, let seen = it.seen {
+            if case .at(let frame) = it.goal { (frame.size, seen.size) } else { sizedFor[window.number].map { ($0, seen.size) } }
+        } else if let rested = it.rested, case .at(let frame) = rested.goal {
+            (frame.size, rested.at.size)
+        } else {
+            nil
+        }
+        guard let last else { return size }
+        func length(_ wanted: CGFloat, _ asked: CGFloat, _ taken: CGFloat) -> CGFloat {
+            abs(taken - asked) <= 1 ? wanted : taken > asked ? max(wanted, taken) : min(wanted, taken)
+        }
+        return CGSize(width: length(size.width, last.asked.width, last.taken.width), height: length(size.height, last.asked.height, last.taken.height))
+    }
+
     // MARK: Focus
 
     private func sendFocus() {
