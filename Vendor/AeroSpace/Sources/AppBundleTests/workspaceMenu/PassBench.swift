@@ -271,6 +271,7 @@ final class BenchApp: AbstractApp, @unchecked Sendable {
     /// With Cmd-H.
     @MainActor fileprivate(set) var isHidden = false
     @MainActor fileprivate(set) var hasQuit = false
+    @MainActor private(set) var launchedAt = 0
 
     /// The window with the keyboard while this app is in front.
     @MainActor fileprivate(set) var focusedWindow: BenchWindow?
@@ -307,6 +308,7 @@ final class BenchApp: AbstractApp, @unchecked Sendable {
         self.pid = pid
         rawAppBundleId = "bench.\(name)"
         self.bench = bench
+        launchedAt = bench.clock.now
     }
 
     /// Requests the app has not finished.
@@ -518,6 +520,7 @@ final class BenchWindow: Window, CustomStringConvertible, @unchecked Sendable {
         (place, title, smallest) = (old.place, old.title, old.smallest)
         (refusesSizes, refusesPositions) = (old.refusesSizes, old.refusesPositions)
         (isBackgroundTab, kind, layer, nativeState) = (old.isBackgroundTab, old.kind, old.layer, old.nativeState)
+        (isClosed, isOrderedOut) = (old.isClosed, old.isOrderedOut)
     }
 
     nonisolated var description: String { label }
@@ -776,6 +779,7 @@ final class BenchMac {
     fileprivate func replace(_ new: [OpaqueWindowId: BenchWindow]) {
         order = order.map { new[$0.windowId] ?? $0 }
         front = front.map { new[$0.windowId] ?? $0 }
+        if isDesktop { (isDesktop, front) = (false, order.first { !$0.isBackgroundTab }) } // Our window went with it, and macOS chose the next one
         for app in bench.apps { app.focusedWindow = app.focusedWindow.map { new[$0.windowId] ?? $0 } }
     }
 
@@ -1246,13 +1250,16 @@ final class PassBench {
         await quiet()
         forgetTrees()
         (sessions, wish, hasQuit) = ([], nil, false)
-        let again = Dictionary(uniqueKeysWithValues: windows.filter { !$0.isClosed }.map { ($0.windowId, BenchWindow(foundAgain: $0)) })
+        let again = Dictionary(uniqueKeysWithValues: windows.filter { !$0.isClosed || $0.isOrderedOut }.map { ($0.windowId, BenchWindow(foundAgain: $0)) })
         windows = windows.compactMap { again[$0.windowId] }
         mac.replace(again)
         setUpEngine()
         settings()
         workspaceMenuRestore(saved, sameSession: sameSession)
         SavedPlaces.shared.isRunning = { [unowned self] pid in apps.contains { $0.pid == pid && !$0.hasQuit } }
+        SavedPlaces.shared.startingApps = { [unowned self] in
+            Set(apps.filter { !$0.hasQuit && clock.now - $0.launchedAt <= Int(SavedPlaces.appTime * 1000) }.compactMap(\.rawAppBundleId))
+        }
         nameDisplays()
 
         // As `initAppBundle` in the app
@@ -1382,10 +1389,11 @@ final class PassBench {
     func changeTitle(of window: BenchWindow) { report(window.benchApp, kAXFocusedWindowChangedNotification) }
 
     /// `quits`: with its last window the app goes too, and macOS brings the next one to the front.
-    func close(_ window: BenchWindow, quits: Bool = false) {
+    /// `keeps`: its app only takes it off the screen, and may show it again: `reopen`.
+    func close(_ window: BenchWindow, quits: Bool = false, keeps: Bool = false) {
         guard !window.isClosed else { return }
         log.add(.closed(window.label))
-        window.isClosed = true
+        (window.isClosed, window.isOrderedOut) = (true, keeps)
         // The user stays there, whatever macOS brings to the front
         wish = wish.flatMap { wish in (wish.workspace ?? wish.window?.nodeWorkspace?.name).map { ($0, nil) } }
         // Cmd-Tab a moment ago looks the same to the engine as Cmd-W, after which macOS picked that app

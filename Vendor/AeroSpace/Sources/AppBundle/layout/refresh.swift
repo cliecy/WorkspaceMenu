@@ -65,11 +65,12 @@ func runLightSession<T>(
         let result = try await FocusTurn.$cause.withValue(turn.number) {
             try await turn.readFront()
             await refreshModel_nonCancellable()
-            let intent = SwitchIntent()
+            let intent = SwitchIntent(), workspace = globalFocus.workspace.name
             do {
                 let result = try await turn.run {
                     try await SwitchIntent.$current.withValue(intent) { try await body() }
                 }
+                if !event.isStartup, globalFocus.workspace.name != workspace { SavedPlaces.shared.userWentElsewhere() } // WorkspaceMenu
                 await refreshModel_nonCancellable()
                 // WorkspaceMenu: `SwitchOwner` says when it goes out
                 turn.ask(intent)
