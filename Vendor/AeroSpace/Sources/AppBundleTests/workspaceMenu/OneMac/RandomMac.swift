@@ -131,6 +131,9 @@ extension MacWorld {
         if seed % 5 == 0 { habits.losesProgramFor = seed % 10 == 0 ? 200.ms : 50.ms }
         // Most tell late that an app is hidden
         habits.tellsHiddenAfter = [0, 40.ms, 150.ms][Int(seed % 7 + 2) / 3]
+        // Two of three slide their desktops, and most say late that a window is in the Dock
+        habits.slidesSpacesFor = [0, 450.ms, 600.ms][Int(seed / 3 % 3)]
+        habits.tellsMinimisedAfter = [0, 330.ms, 330.ms, 200.ms][Int(seed / 4 % 4)]
         // Some apps do as they are told, some don't
         var apps = (0 ..< 5).map { _ in App(traits: .random(&random), flag: random.number(0 ... 1) == 1) }
         // What came later has dice of its own, too

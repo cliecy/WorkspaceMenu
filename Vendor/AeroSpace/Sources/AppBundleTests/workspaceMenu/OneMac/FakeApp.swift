@@ -34,6 +34,9 @@ final class FakeWindow: @unchecked Sendable {
     fileprivate(set) var positions = 0, sizes = 0
     /// When it last slid because another program had switched the flag on right after somebody had looked.
     fileprivate(set) var surprisedAt: Micro?
+    /// Its app says from then on that it is in the Dock.
+    fileprivate var dockToldAt: Micro = 0
+    var isKnownInDock: Bool { place == .dock && app.mac.clock.now >= dockToldAt }
     /// Its line in the window list, as long as nothing about it changes.
     var row: (frame: CGRect, isOnScreen: Bool, row: [String: Any])?
 
@@ -606,7 +609,7 @@ extension FakeMac {
     }
 
     private func tellSpaces() {
-        later(pick(1.ms ... 30.ms)) { [self] in tell("another Space") { $0.workspace(NSWorkspace.activeSpaceDidChangeNotification, nil) } }
+        later(pick(1.ms ... 30.ms) + habits.slidesSpacesFor) { [self] in tell("another Space") { $0.workspace(NSWorkspace.activeSpaceDidChangeNotification, nil) } }
     }
 
     // MARK: Windows come and go
@@ -684,7 +687,10 @@ extension FakeMac {
             tellSpaces()
         } else {
             window.place = place
-            window.app.says(kAXWindowMiniaturizedNotification, about: window)
+            window.dockToldAt = clock.now + habits.tellsMinimisedAfter
+            if window.isKnownInDock { window.app.says(kAXWindowMiniaturizedNotification, about: window) } else {
+                later(habits.tellsMinimisedAfter) { if window.isKnownInDock { window.app.says(kAXWindowMiniaturizedNotification, about: window) } }
+            }
             leaves(window)
         }
     }

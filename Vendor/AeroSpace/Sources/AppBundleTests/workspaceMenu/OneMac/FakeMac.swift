@@ -91,6 +91,10 @@ final class FakeMac: @unchecked Sendable {
         /// Until other programs hear that an app is hidden. Its windows are gone at once, and macOS has the next app in front before
         /// that. On a real Mac more than 80 ms.
         var tellsHiddenAfter: Micro = 0
+        /// Until an app says that a window is in the Dock. It is off the screen as soon as it begins to go there. On a real Mac 330 ms.
+        var tellsMinimisedAfter: Micro = 0
+        /// How long a desktop slides aside for a window in native fullscreen, and back again. On a real Mac about 450 ms.
+        var slidesSpacesFor: Micro = 0
         var covers = Covers.none
         var coversAfter = 8.ms ... 16.ms
     }
@@ -119,7 +123,9 @@ final class FakeMac: @unchecked Sendable {
     var frontToldAt: Micro = 0
     static let finder: Int32 = 500
     /// Windows in native fullscreen whose Space is in front of the desktop, by display.
-    var spaces: [UInt32: FakeWindow] = [:]
+    var spaces: [UInt32: FakeWindow] = [:] {
+        didSet { for display in displays.map(\.id) where (oldValue[display] == nil) != (spaces[display] == nil) { beginsSlide(of: display, isBack: spaces[display] == nil) } }
+    }
     private(set) var isLocked = false
     /// The left button and the pointer.
     private(set) var hand = (isDown: false, at: CGPoint.zero)
@@ -346,7 +352,7 @@ final class FakeMac: @unchecked Sendable {
 
     private func drawn(_ window: FakeWindow) -> CGRect {
         let scale = scale
-        if scale == 1 { return window.shown }
+        if scale == 1 { return window.shown.offsetBy(dx: -aside(window), dy: 0) }
         // Each goes to a place of its own in the middle, and is there when it is as small as it gets
         let part = min(1, (1 - scale) / (1 - 344 / 1446)), index = CGFloat(window.id % 9)
         let place = CGPoint(x: 80 + 380 * (index.truncatingRemainder(dividingBy: 3)), y: 110 + 240 * (index / 3).rounded(.down))
@@ -354,7 +360,38 @@ final class FakeMac: @unchecked Sendable {
                       width: (window.shown.width * scale).rounded(), height: (window.shown.height * scale).rounded())
     }
 
+    // MARK: Desktops that slide
+
+    /// As recorded on a real Mac, five times in and out: the window list has all windows of the desktop on the way, also those that
+    /// wait in a corner, by the width of the display. Those that were in view aren't in it until the end, and neither is the one that
+    /// has the Space.
+    private var slides: [UInt32: (since: Micro, isBack: Bool)] = [:]
+
+    private func beginsSlide(of display: UInt32, isBack: Bool) {
+        if habits.slidesSpacesFor == 0 { return }
+        let since = clock.now
+        slides[display] = (since, isBack)
+        trace.add("the desktop of display \(display) slides \(isBack ? "back" : "aside")")
+        later(habits.slidesSpacesFor) { [self] in if slides[display]?.since == since { slides[display] = nil } }
+    }
+
+    private func slide(of window: FakeWindow) -> (since: Micro, isBack: Bool)? {
+        slides.isEmpty || window.place != .desktop && window.place != .fullscreen ? nil : slides[display(of: window)]
+    }
+
+    /// How far to the left of its place its desktop is.
+    private func aside(_ window: FakeWindow) -> CGFloat {
+        guard let slide = slide(of: window), let width = displays.first(where: { $0.id == display(of: window) })?.frame.width else { return 0 }
+        let time = CGFloat(clock.now - slide.since) / CGFloat(habits.slidesSpacesFor)
+        return (width * (slide.isBack ? pow(1 - time, 3) : time * time * (3 - 2 * time))).rounded()
+    }
+
     // MARK: The window list
+
+    private func isListed(_ window: FakeWindow) -> Bool {
+        if slide(of: window) == nil { return window.isOnScreen }
+        return window.place == .desktop && !window.app.isHidden && isOutOfSight(window.own)
+    }
 
     var isListReadable = true
     /// The program may use Accessibility. If not, every app gives the same error at once, and it says nothing about the app.
@@ -371,7 +408,7 @@ final class FakeMac: @unchecked Sendable {
             return rows
         }
         return WindowListSource(
-            onScreen: { [self] in read { [self] in barRows + order.filter(\.isOnScreen).map(row) } },
+            onScreen: { [self] in read { [self] in barRows + order.filter(isListed).map(row) } },
             only: { [self] ids in read(share: 3) { [self] in ids.compactMap { windows[$0] }.filter { $0.place != .closed }.map(row) } },
             displays: { [self] in displays.map(\.frame) },
             now: { [self] in clock.instant },
@@ -379,7 +416,7 @@ final class FakeMac: @unchecked Sendable {
     }
 
     private func row(_ window: FakeWindow) -> [String: Any] {
-        let frame = drawn(window), isOnScreen = window.isOnScreen
+        let frame = drawn(window), isOnScreen = isListed(window)
         if let known = window.row, known.frame == frame, known.isOnScreen == isOnScreen { return known.row }
         var row = Self.row(window.id, window.app.pid, layer: 0, frame, window.app.name)
         if !isOnScreen { row[kCGWindowIsOnscreen as String] = nil }

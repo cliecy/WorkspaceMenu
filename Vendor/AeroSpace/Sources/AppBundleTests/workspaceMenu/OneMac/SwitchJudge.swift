@@ -348,8 +348,12 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
             case "focus": if keys != .desktop { keys = .some }
             case "close":
                 guard let window, let fake = mac.windows[window] else { break }
-                // It has a question first, and the person has to answer that
-                if fake.app.traits.asksBeforeClosing { break }
+                // It has a question first, and the person has to answer that. A key right after it was meant for the next window
+                if fake.app.traits.asksBeforeClosing {
+                    lastSurprise = max(lastSurprise, act.at)
+                    for index in acts.indices where acts[index].at - act.at < 300.ms { if case .command = acts[index].what { acts[index].isBlind = true } }
+                    break
+                }
                 piece?.isPlain = false
                 if let next = mac.tabAfter(fake) { return changesTab(window, next.id) }
                 homes[window] = nil

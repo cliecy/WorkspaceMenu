@@ -608,7 +608,7 @@ final class EngineApp: AbstractApp, @unchecked Sendable {
         try await fake.thread.ask(cm) { [self] _ in
             switch ask(id).valueOrNil?.place {
                 case .fullscreen: .nativeFullscreen
-                case .dock: .nativeMinimized
+                case .dock: mac.windows[id]?.isKnownInDock == true ? .nativeMinimized : .normal
                 default: .normal
             }
         }
@@ -619,7 +619,7 @@ final class EngineApp: AbstractApp, @unchecked Sendable {
         try await fake.thread.ask(cm) { [self] _ in
             guard known.contains(id) else { return true }
             if case .fail = ask(id) { return true }
-            return ask(id).valueOrNil?.place == .dock
+            return mac.windows[id]?.isKnownInDock == true
         }
     }
 

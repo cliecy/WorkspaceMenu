@@ -239,8 +239,11 @@ import Testing
         }
     }
 
-    @Test(arguments: ["wait 1000", "wait 20"]) func o1NativeFullscreenChangesNoPlace(_ pause: String) {
-        on(world([usual, usual, usual, usual], [w(0, 1, free), w(1, 2), w(2, 3), w(3, 4)])) { run in
+    /// `slide`: how long the desktop slides aside. On the way the window list has windows in view that wait in a corner.
+    @Test(arguments: ["wait 1000", "wait 20"], [0, 450]) func o1NativeFullscreenChangesNoPlace(_ pause: String, _ slide: Int) {
+        var world = world([usual, usual, usual, usual], [w(0, 1, free), w(1, 2), w(2, 3), w(3, 4)])
+        world.habits.slidesSpacesFor = slide.ms
+        on(world, known: slide > 0 ? "29: the windows in their corner are all asked again" : nil) { run in
             run.does("workspace 2; wait 1000; workspace 1; \(pause); native; wait 1500; workspace 2; wait 1500; workspace 1; wait 1000")
             run.does("tab 0; wait 1000; leave; wait 1500")
             #expect(run.window(1).shown == free)
@@ -682,9 +685,11 @@ import Testing
         }
     }
 
-    /// Decided by the owner: a window that was away for a while comes back to its place.
-    @Test(arguments: ["native; wait 1500; leave", "minimise -2; wait 1000; restore 0", "hide 1; wait 1000; unhide 0"]) func tAWindowComesBackToItsPlace(_ steps: String) {
-        on(world([usual, usual, usual], [w(0, 1), w(1, 1), w(2, 1)])) { run in
+    /// Decided by the owner: a window that was away for a while comes back to its place. `isReal`: with the delays of a real Mac.
+    @Test(arguments: ["native; wait 1500; leave", "minimise -2; wait 1000; restore 0", "hide 1; wait 1000; unhide 0"], [false, true]) func tAWindowComesBackToItsPlace(_ steps: String, isReal: Bool) {
+        var world = world([usual, usual, usual], [w(0, 1), w(1, 1), w(2, 1)])
+        if isReal { (world.habits.slidesSpacesFor, world.habits.tellsMinimisedAfter, world.habits.tellsHiddenAfter) = (450.ms, 330.ms, 100.ms) }
+        on(world) { run in
             let slots = run.frames
             run.does("click -2; wait 500; \(steps); wait 2000")
             #expect(run.frames == slots)
