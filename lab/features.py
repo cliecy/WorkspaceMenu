@@ -271,6 +271,7 @@ class Lab:
                     app.wait(lambda e: e["e"] == "selected")
                     time.sleep(max(0, start + wait / 1000 - time.monotonic()))
                     closed = lambda: [e["n"] for e in app.of("closed")]
+                    at = time.strftime("%H:%M:%S", time.gmtime()) + f".{int(time.time() % 1 * 1000):03}"  # As in switches.log
                     self.key(KEY["w"], "alt")
                     took = self.until(lambda: closed(), 3)
                     time.sleep(0.3)
@@ -283,7 +284,7 @@ class Lab:
                         self.key(KEY["w"], "alt")
                         late = self.until(lambda: closed(), 3)
                         fault += f" within 3.3 s; the focus was at {'that tab' if focused == app.ids[which] else 'another tab' if focused in ids else 'another window'}; pressed again: {'closed ' + str(closed()) if late is not None else 'none'}"
-                    first.append((fault, took and took * 1000))
+                    first.append((fault and f"key at {at}: {fault}", took and took * 1000))
                     if not fault:
                         self.key(KEY["w"], "alt")
                         took = self.until(lambda: len(closed()) > 1, 3)
