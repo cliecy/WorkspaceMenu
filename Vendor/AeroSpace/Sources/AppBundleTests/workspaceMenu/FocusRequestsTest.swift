@@ -90,6 +90,34 @@ struct FocusRequestsTest {
         #expect(follows(report(nine, 3000)) == 9 && requests.isOverruled(key) == isChosen)
     }
 
+    /// Cmd-Tab, and the app that comes was also on its way by itself. Then a shortcut, and only after that another app (seed 3264).
+    @Test(arguments: [true, false]) func aShortcutEndsTheWaitForTheAppOfCommandTab(hasShortcut: Bool) {
+        arrive(one, 0)
+        _ = go(two, 100)
+        _ = go(one, 101)
+        requests.pressed(isCommand: true)
+        _ = comes(2, 150)
+        let key = requests.nextNumber()
+        if hasShortcut { requests.usedShortcut() }
+        _ = comes(9, 200)
+        #expect(requests.isOverruled(key) != hasShortcut)
+    }
+
+    /// Claude's quick entry closes before its slow app says that it had the keyboard. What the app names then is macOS's pick.
+    @Test(arguments: [nil, false, true] as [Bool?]) func anOverlayThatClosedBeforeItsAppAnswered(command: Bool?) {
+        let main = Self.target(5, pid: 7)
+        arrive(one, 0)
+        if let command { requests.pressed(isCommand: command) }
+        _ = comes(7, 3000)
+        requests.overlayClosed(pid: 7)
+        #expect((follows(report(main, 3200)) == 5) == (command == true)) // Cmd-Tab is about the app
+        #expect(requests.isUnasked == (command != true)) // The window of the model is asked for again
+        // Only this time
+        arrive(one, 5000)
+        _ = comes(7, 8000)
+        #expect(follows(report(main, 8001)) == 5)
+    }
+
     /// Judge 11, seed 246: a burst, then Cmd-Tab. An app from the burst comes before the one that was chosen.
     @Test(arguments: [true, false]) func aLateAppDoesNotUseUpCommandTab(saysItsWindow: Bool) {
         arrive(one, 0)
@@ -805,6 +833,7 @@ private final class Rules {
     func clicked(_ window: FocusRequests.Target?, now: ContinuousClock.Instant) -> [FocusRequests.Action] { rules.clicked(window, now: now) }
     func pressed(isCommand: Bool) { rules.pressed(isCommand: isCommand) }
     func usedShortcut() { rules.usedShortcut() }
+    func overlayClosed(pid: Int32) { rules.overlayClosed(pid: pid) }
     func resumed() { rules.resumed() }
     func replaced(_ old: OpaqueWindowId, by new: FocusRequests.Target, isElsewhere: Bool = false) -> Bool { rules.replaced(old, by: new, isElsewhere: isElsewhere) }
 }
