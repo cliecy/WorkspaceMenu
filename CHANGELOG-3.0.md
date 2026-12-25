@@ -26,6 +26,7 @@ Notes for 3.0 collect here while it is built on the `next` branch, so that 2.x r
 - **Losing the permission no longer upsets your layout.** If macOS stops letting WorkspaceMenu move windows while it runs, tiling stops and goes on where it was once you allow it again. Meanwhile shortcuts say why they do nothing, and no key stays dead because a binding mode was on. Before, switching seemed to work while no window moved.
 - **A restart is offered where only a restart helps:** when the app was replaced while it was running, and when macOS still says no some seconds after you allowed it.
 - **Apps that macOS keeps from WorkspaceMenu keep their place in the layout.** Settings → Health names them.
+- Hiding an app with ⌘H no longer shows another workspace on any display.
 - After a window comes out of the Dock, shortcuts act on it.
 - A tile you drag right before Mission Control opens goes back to its place afterwards.
 - Switching tabs while a window is still moving no longer leaves an empty place in the layout, and a shortcut right after it acts on the window.
@@ -57,6 +58,7 @@ Notes for 3.0 collect here while it is built on the `next` branch, so that 2.x r
 - **权限被收回时不再打乱布局。** 运行中如果 macOS 不再允许 WorkspaceMenu 移动窗口，平铺会停下，重新授权后从原来的样子继续。这期间按快捷键会说明原因，也不会因为停在某个按键模式里而让按键失灵。以前看起来还能切换，窗口其实没有动。
 - **只有重新启动才有用时，会直接给出按钮：** 应用在运行时被替换，或者授权几秒后 macOS 仍然不放行。
 - **macOS 不让控制的应用会保留在布局里的位置。** “设置 → 状态检查”会列出它们。
+- 用 ⌘H 隐藏应用后，任何显示器都不会再切到别的工作区。
 - 窗口从程序坞回来后，快捷键会作用在它上面。
 - 在打开调度中心前刚拖动过的平铺窗口，之后会回到自己的位置。
 - 窗口还在移动时切换标签页，布局里不会再留下空位；切换后马上按快捷键，也会作用在这个窗口上。
