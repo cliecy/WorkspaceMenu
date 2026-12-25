@@ -273,8 +273,8 @@ struct RandomSequence {
         if !isPaused, let wish = bench.wish {
             // A window that has moved on since counts by the workspace it was on. Another tab may show in its place
             let shown = wish.window.flatMap { old in bench.windows.first { $0.place === old.place && !$0.isBackgroundTab } }
-            let window = shown.flatMap { $0.nodeWorkspace?.name == wish.workspace ? $0 : nil }
-            if globalFocus.workspace.name != wish.workspace || window != nil && globalFocus.windowOrNil !== window {
+            let window = shown.flatMap { $0.nodeWorkspace != nil && [nil, $0.nodeWorkspace?.name].contains(wish.workspace) ? $0 : nil }
+            if wish.workspace != nil && globalFocus.workspace.name != wish.workspace || window != nil && globalFocus.windowOrNil !== window {
                 let last = bench.log.events.last { $0.mark.what == "focused" }?.mark.who
                 let asked = bench.log.events.last { ["ask focus", "clicked"].contains($0.mark.what) }?.mark.who
                 findings.append(BenchFinding(kind: last == asked ? .wishLost : .lateApp, who: "workspace \(wish.workspace ?? "")\(window.map { " \($0)" } ?? ""), but it is on \(globalFocus.workspace.name)\(globalFocus.windowOrNil.map { " \($0)" } ?? "")"))
@@ -319,7 +319,7 @@ struct RandomSequencesTest {
     /// How many of the default seeds may have each kind of finding: what today's code does wrong, with a little room,
     /// because any change of the engine moves the findings to other seeds. A kind that is not here must not happen. The
     /// package that fixes one lowers its number.
-    static let today: [BenchFinding.Kind: Int] = [.lateApp: 5, .wishLost: 4, .inCorner: 1, .inCornerAfterQuit: 1, .focusElsewhere: 1]
+    static let today: [BenchFinding.Kind: Int] = [.inCorner: 1, .inCornerAfterQuit: 1]
     static let defaultCount = 30
 
     nonisolated static func setting(_ name: String) -> Int? { ProcessInfo.processInfo.environment[name].flatMap { Int($0) } }
@@ -370,6 +370,19 @@ struct RandomSequencesTest {
     func theEngineOutlivesWhatEndedItOnce(seed: UInt64) async throws {
         let findings = try await RandomSequence(seed: seed).run().findings
         #expect(!findings.contains { [.lost, .waiting, .leftOnScreen].contains($0.kind) }, "\(findings)")
+    }
+
+    /// The keyboard was elsewhere than the engine thought, or the user was not where they had asked to be, with an earlier
+    /// form of the rules in `FocusRequests`.
+    @Test(arguments: [
+        8, 55, 151, // A window closed or moved, and macOS was not asked for the next one
+        56, 577, 600, 1294, 1370, 1773, 2019, 2182, 2420, 6356, 8808, // A late app was followed, or the newest request was forgotten
+        3742, 4392, 8221, // An app that the user had chosen was given up when a late one came on top, or a late one was forgotten during a pause
+        1279, 1316, // A workspace was dropped while a command waited, which ended the engine
+    ] as [UInt64])
+    func theLastRequestWins(seed: UInt64) async throws {
+        let findings = try await RandomSequence(seed: seed).run().findings
+        #expect(!findings.contains { [.lateApp, .wishLost, .focusElsewhere, .waiting, .lost].contains($0.kind) }, "\(findings)")
     }
 
     @Test func aSeedAlwaysGivesTheSameSteps() {

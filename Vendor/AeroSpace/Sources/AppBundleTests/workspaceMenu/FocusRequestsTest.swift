@@ -297,6 +297,68 @@ struct FocusRequestsTest {
         #expect(sends(report(left, 60)) == [2])
     }
 
+    @Test func theAnswerOfAChosenAppCountsAlsoWhenALateAppHasComeOnTop() {
+        arrive(one, 0)
+        _ = go(two, 100)
+        requests.pressed(isCommand: true); _ = comes(9, 110)
+        let read = requests.nextNumber()
+        #expect(comes(2, 120) == [.activate(pid: 9)])
+        #expect(follows(requests.reported(.window(nine, isElsewhere: true), read: read, now: at(130))) == 9)
+        #expect(requests.newest?.state == .sent && !requests.isInFront(9)) // Its app is still on its way back
+        _ = comes(9, 140)
+        #expect(report(nine, 141, here: true) == [] && requests.newest?.state == .confirmed)
+    }
+
+    @Test func aClickWinsOverALateWindowOfTheSameApp() {
+        let left = Self.target(1, pid: 5), right = Self.target(2, pid: 5)
+        arrive(right, 0)
+        _ = go(left, 100)
+        _ = go(right, 110)
+        _ = requests.clicked(right, now: at(120))
+        #expect(sends(report(left, 130, here: true)) == [2] && requests.newest?.target == right)
+
+        // One that nobody has asked for is what the click has opened
+        arrive(right, 3000)
+        _ = requests.clicked(right, now: at(3100))
+        #expect(follows(report(Self.target(3, pid: 5), 3110)) == 3)
+    }
+
+    @Test func aLateAppIsStillLateWithAnotherTab() {
+        let old = Self.target(2, pid: 5), new = Self.target(3, pid: 5)
+        arrive(one, 0)
+        _ = go(old, 100)
+        _ = go(one, 110)
+        requests.replaced(2, by: new)
+        #expect(sends(report(new, 200, here: true)) == [1])
+    }
+
+    @Test func aLateAppIsStillLateAfterAPause() {
+        arrive(one, 0)
+        _ = go(two, 100)
+        requests.resumed()
+        #expect(follows(report(one, 110)) == 1) // Where macOS is, whatever was asked for
+        #expect(sends(comes(2, 120)) == [1])
+
+        _ = go(two, 2000)
+        requests.resumed()
+        #expect(comes(2, 2010) == [] && follows(report(two, 2011)) == 2) // The first after the pause is followed
+    }
+
+    @Test func aChosenAppWithoutAWindowIsNotLostToALateApp() {
+        arrive(one, 0)
+        _ = go(two, 100)
+        requests.pressed(isCommand: true); _ = comes(9, 110)
+        #expect(reportNothing(111) == [])
+        #expect(comes(2, 120) == [.activate(pid: 9)])
+        #expect(report(two, 121) == [])
+        // Two apps that both want to be in front aren't asked for ever
+        let answers = (0 ..< 20).map { i in
+            _ = comes(9, 130 + i * 2); _ = reportNothing(130 + i * 2)
+            return comes(7, 131 + i * 2) + report(Self.target(7), 131 + i * 2)
+        }
+        #expect(answers.first == [.activate(pid: 9)] && answers.last == [] && answers.count { !$0.isEmpty } == 3)
+    }
+
     // MARK: Apps that don't come
 
     @Test func anAppThatDoesNotComeIsAskedOnceMoreAndRaised() {
@@ -511,4 +573,5 @@ private final class Rules {
     func pressed(isCommand: Bool) { rules.pressed(isCommand: isCommand) }
     func usedShortcut() { rules.usedShortcut() }
     func resumed() { rules.resumed() }
+    func replaced(_ old: OpaqueWindowId, by new: FocusRequests.Target) { rules.replaced(old, by: new) }
 }

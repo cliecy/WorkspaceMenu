@@ -508,6 +508,7 @@ do {
             testStrip(spaces)
             testAppModel(spaces)
             testPanelCapturesOnlyWhileOpen()
+            testEmptyDesktopWindow()
         }
         testEvents()
         testMouseSideButtons()

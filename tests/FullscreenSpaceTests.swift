@@ -14,16 +14,6 @@ import AppKit
         FullscreenSpace(windowId: UInt64(id), nativeWindowId: UInt32(id + 10), originWorkspace: "1",
                         title: "private", screen: 1, appName: "Safari", pid: 5)
     }
-    // On an empty workspace no key does anything, above all not ⌘Q in our own menu. The window is never shown here
-    let desktop = DesktopWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: true)
-    desktop.isReleasedWhenClosed = false
-    for (key, code) in [("q", 12), ("w", 13), ("h", 4), (",", 43)] as [(String, UInt16)] {
-        let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: 0, context: nil,
-                                     characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: code)!
-        precondition(desktop.performKeyEquivalent(with: event))
-    }
-    precondition(desktop.canBecomeKey && !desktop.canBecomeMain && !desktop.isVisible)
-    precondition(!DesktopSpaceAnchor().hold(screen: 1) && !DesktopSpaceAnchor().hasKeyboard) // Nothing prepared yet
     let spaces = FullscreenSpace.resolve(windows, frames: keys, screens: screens, focusedID: 2,
                                          panelActive: false, previous: nil)
     precondition(spaces.map(\.windowId) == [1, 2] && spaces.allSatisfy { $0.visible && $0.screen == 2 })
@@ -180,4 +170,17 @@ import AppKit
         case .onDemand: precondition(fake.applied.count == 2)
         }
     }
+}
+
+/// On an empty workspace no key does anything, above all not ⌘Q in our own menu. The window is never shown here.
+@MainActor func testEmptyDesktopWindow() {
+    let desktop = DesktopWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: true)
+    desktop.isReleasedWhenClosed = false
+    for (key, code) in [("q", 12), ("w", 13), ("h", 4), (",", 43)] as [(String, UInt16)] {
+        let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: 0, context: nil,
+                                     characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: code)!
+        precondition(desktop.performKeyEquivalent(with: event))
+    }
+    precondition(desktop.canBecomeKey && !desktop.canBecomeMain && !desktop.isVisible)
+    precondition(!DesktopSpaceAnchor().hold(screen: 1) && !DesktopSpaceAnchor().hasKeyboard) // Nothing prepared yet
 }
