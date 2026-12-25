@@ -2,30 +2,75 @@ import AppKit
 import Common
 @testable import AppBundle
 
-/// The host's part of a row that follows the fingers: `TrackpadGesturesController.handle` with the engine's `workspaceMenuStripPan`.
+/// The host's part of a row that follows the fingers: `TrackpadGesturesController` with the engine's `workspaceMenuStripPan`.
 /// Everything here happens on the main thread, in the order in which the trackpad says it.
 @MainActor final class FingersOnMac {
     enum Touch { case began, moved, lifted, cancelled }
 
+    private enum Row {
+        case none
+        /// It is there, but still busy. It is asked again as the fingers move on.
+        case awaited(CGPoint)
+        /// `start`: where the fingers were when it was taken.
+        case held(CGPoint, start: CGFloat)
+        case lost
+    }
+
     /// Hears what became of it: whether the row has it now.
     var hasHeard: ((Touch, _ isOnRow: Bool) -> Void)?
-    /// Where the pointer was when it began, as long as the row goes with it.
-    private var row: CGPoint?
+    private let mac: FakeMac
+    private var row = Row.none, x: CGFloat = 0, heardAt: Micro = 0
+    private var isHeld: Bool { if case .held = row { true } else { false } }
+
+    init(_ mac: FakeMac) { self.mac = mac }
 
     /// `x`: points since it began. `speed`: points per second, of the last tenth of a second.
     func hear(_ touch: Touch, x: CGFloat, speed: CGFloat, at pointer: CGPoint) {
+        self.x = x
+        heardAt = mac.clock.now
         switch touch {
             case .began:
-                if let row { _ = workspaceMenuStripPan(.cancelled, translation: 0, velocity: 0, at: row) }
-                row = workspaceMenuStripPan(.began, translation: 0, velocity: 0, at: pointer) == .taken ? pointer : nil
-            case .moved: if let place = row, workspaceMenuStripPan(.changed, translation: x, velocity: speed, at: place) != .taken { row = nil }
-            case .lifted, .cancelled:
-                guard let place = row else { break }
-                row = nil
-                let isOver = workspaceMenuStripPan(touch == .lifted ? .ended : .cancelled, translation: touch == .lifted ? x : 0, velocity: touch == .lifted ? speed : 0, at: place) == .taken
-                return hasHeard?(touch, isOver) ?? ()
+                letsGo(.cancelled)
+                row = .none
+                asks(at: pointer)
+            case .moved:
+                switch row {
+                    case .none, .lost: break
+                    case .awaited(let place): asks(at: place)
+                    case .held(let place, let start): if workspaceMenuStripPan(.changed, translation: x - start, velocity: speed, at: place) != .taken { row = .lost }
+                }
+            case .lifted: return hasHeard?(touch, letsGo(.ended, speed: speed)) ?? ()
+            case .cancelled: return hasHeard?(touch, letsGo(.cancelled)) ?? ()
         }
-        hasHeard?(touch, row != nil)
+        hasHeard?(touch, isHeld)
+    }
+
+    /// A lift can get lost. After eight seconds without a word the row stays where the fingers had it.
+    private func watches() {
+        mac.clock.after(max(0, heardAt + 8000.ms - mac.clock.now)) { [self] in
+            MainActor.assumeIsolated {
+                if !isHeld { return }
+                if mac.clock.now - heardAt < 8000.ms { return watches() }
+                mac.main.post("fingers") { [self] in if isHeld { letsGo(.ended) } }
+            }
+        }
+    }
+
+    private func asks(at place: CGPoint) {
+        switch workspaceMenuStripPan(.began, translation: 0, velocity: 0, at: place) {
+            case .taken:
+                row = .held(place, start: x)
+                watches()
+            case .busy: row = .awaited(place)
+            case .noRow: if case .awaited = row { row = .lost }
+        }
+    }
+
+    @discardableResult private func letsGo(_ end: StripPanPhase, speed: CGFloat = 0) -> Bool {
+        defer { row = .lost }
+        guard case .held(let place, let start) = row else { return false }
+        let isEnd = if case .ended = end { true } else { false }
+        return workspaceMenuStripPan(end, translation: isEnd ? x - start : 0, velocity: speed, at: place) == .taken
     }
 }
 

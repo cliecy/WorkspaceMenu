@@ -241,6 +241,7 @@ final class MacRun {
 
     init(_ world: MacWorld, _ sabotage: Sabotage = Sabotage(), isTraced: Bool = false) {
         mac = FakeMac(world.displays, seed: world.seed)
+        fingers = FingersOnMac(mac)
         mac.habits = world.habits
         mac.main.least = world.least
         mac.trace.isOn = isTraced
@@ -362,7 +363,7 @@ final class MacRun {
         "maximize": .shaped(.maximize), "scrolling": .scrolling,
     ]
 
-    private let fingers = FingersOnMac()
+    private let fingers: FingersOnMac
     /// The fingers that are on the trackpad now, and where the pointer was when they began.
     private var touch: (path: FingerPath, pointer: CGPoint)?
 

@@ -21,6 +21,8 @@ final class PanJudge: @unchecked Sendable {
         let focus: UInt32?
         let keys: UInt32?
         let since: Micro
+        /// Where the fingers were when the row was free for them.
+        let start: CGFloat
         /// The fingers since then.
         var way: [(at: Micro, x: CGFloat)]
         var end: (at: Micro, x: CGFloat, speed: CGFloat)?
@@ -59,20 +61,20 @@ final class PanJudge: @unchecked Sendable {
         return (workspace, frames)
     }
 
-    @MainActor func begins(on display: UInt32, keys: UInt32?) {
+    @MainActor func begins(on display: UInt32, keys: UInt32?, at start: CGFloat = 0) {
         guard let (workspace, frames) = Self.strip(on: display), let area = mac.displays.first(where: { $0.id == display })?.area else { return row = nil }
         row = Row(workspace: workspace.name, display: display, frames: frames, seen: frames.keys.reduce(into: [:]) { $0[$1] = mac.windows[$1]?.shown }, area: area,
                   columns: frames.sorted { ($0.value.minX, $0.value.minY) < ($1.value.minX, $1.value.minY) }.map(\.key),
-                  focus: workspace.rootTilingContainer.mostRecentWindowRecursive?.number, keys: keys, since: mac.clock.now, way: [(mac.clock.now, 0)])
+                  focus: workspace.rootTilingContainer.mostRecentWindowRecursive?.number, keys: keys, since: mac.clock.now, start: start, way: [(mac.clock.now, 0)])
     }
 
-    func moves(to x: CGFloat) { row?.way.append((mac.clock.now, x)) }
+    func moves(to x: CGFloat) { if let row { self.row!.way.append((mac.clock.now, x - row.start)) } }
     func isTaken() { row?.isLost = true }
     func isMixed() { row?.isMixed = true }
 
     func ends(x: CGFloat, speed: CGFloat) {
         moves(to: x)
-        row?.end = (mac.clock.now, x, speed)
+        if let row { self.row!.end = (mac.clock.now, x - row.start, speed) }
     }
 
     func isOver() { row = nil }

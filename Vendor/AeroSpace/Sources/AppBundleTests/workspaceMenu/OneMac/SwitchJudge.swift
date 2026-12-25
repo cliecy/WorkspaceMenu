@@ -1035,6 +1035,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     /// Three fingers begin to go sideways, with the pointer on this display.
     @MainActor func touches(_ display: UInt32?) {
         fingers.isOver()
+        way = 0
         pans.append(mac.clock.now)
         touched = display
         mustTake = isAtRest && !isPaused && display.map { mac.covers[$0] == nil && mac.spaces[$0] == nil && PanJudge.strip(on: $0) != nil } ?? false
@@ -1053,6 +1054,10 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
                     // A command from before is still to come, or what the mouse has just let go of
                     if !acts.isEmpty || lastDrop.map({ mac.clock.now - $0 < 1000.ms }) ?? false { fingers.isMixed() }
                 } else if mustTake { find(.fingers, "the row on display \(touched ?? 0) doesn't take the fingers") }
+            case .moved where isOnRow && fingers.row == nil:
+                // It was busy, and now it goes along
+                if let touched { fingers.begins(on: touched, keys: mac.keyWindow?.id, at: way) }
+                fingers.isMixed()
             case .moved, .lifted:
                 guard !isOnRow, let row = fingers.row, !row.isLost else { break }
                 if !row.isMixed { find(.fingers, "the row on display \(row.display) is taken out of their hand") }
@@ -1061,7 +1066,10 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         }
     }
 
+    private var way: CGFloat = 0
+
     func fingersMove(to x: CGFloat) {
+        way = x
         fingers.moves(to: x)
         fingers.looks(need, isAway: isAway)
     }
@@ -1071,7 +1079,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         guard let row = fingers.row, !row.isLost else { return }
         judgeFollowing(row)
         fingers.ends(x: x, speed: speed)
-        if abs(x) < 3, abs(speed) < 250 { return }
+        if abs(x - row.start) < 3, abs(speed) < 250 { return }
         if !acts.isEmpty || row.isMixed { (isAnyonesGuess, isOtherDisplayOpen) = (true, true) }
         lastPick = mac.clock.now
         picked = nil
