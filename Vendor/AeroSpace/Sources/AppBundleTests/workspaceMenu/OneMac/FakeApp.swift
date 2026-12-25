@@ -43,7 +43,7 @@ final class FakeWindow: @unchecked Sendable {
     fileprivate init(_ id: UInt32, _ app: FakeApp, _ frame: CGRect) { (self.id, self.app, own, shown, group) = (id, app, frame, frame, id) }
 
     /// Also one that waits in a corner. The desktop doesn't show while a native fullscreen Space is in front of it.
-    var isOnScreen: Bool { isOnShownSpace && !app.isHidden && !isOpening }
+    var isOnScreen: Bool { isOnShownSpace && (!app.isHidden || app.isStillSeen) && !isOpening }
 
     fileprivate var isOnShownSpace: Bool {
         switch place {
@@ -122,6 +122,8 @@ final class FakeApp: @unchecked Sendable {
     /// The window that gets the keyboard when the app is in front.
     fileprivate(set) var mainWindow: FakeWindow?
     fileprivate(set) var isHidden = false
+    /// It is hidden, and its windows haven't gone yet.
+    fileprivate(set) var isStillSeen = false
     /// Other programs hear of it later. That it shows again they know at once.
     var isKnownToBeHidden: Bool { isHidden && isToldHidden }
     fileprivate var isToldHidden = false
@@ -710,6 +712,13 @@ extension FakeMac {
     func hide(_ app: FakeApp) {
         if app.isHidden { return }
         app.isHidden = true
+        if habits.hidesWindowsAfter > 0 {
+            app.isStillSeen = true
+            later(habits.hidesWindowsAfter) { [self] in
+                app.isStillSeen = false
+                watcher?.screenChanged()
+            }
+        }
         watcher?.screenChanged()
         tellHidden(app)
         if front === app {
@@ -719,6 +728,15 @@ extension FakeMac {
     }
 
     func unhide(_ app: FakeApp) { if app.isHidden { comesToFront(app) } }
+
+    /// `NSRunningApplication.unhide`: its windows are back, and the app in front stays there.
+    func unhideInPlace(_ app: FakeApp) {
+        later(pick(1.ms ... 5.ms)) { [self] in
+            guard app.isHidden, !app.hasEnded else { return }
+            shows(app)
+            watcher?.screenChanged()
+        }
+    }
 
     private func shows(_ app: FakeApp) {
         app.isHidden = false

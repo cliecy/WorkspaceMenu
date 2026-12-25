@@ -99,6 +99,10 @@ final class FakeMac: @unchecked Sendable {
         /// Until other programs hear that an app is hidden. Its windows are gone at once, and macOS has the next app in front before
         /// that. On a real Mac more than 80 ms.
         var tellsHiddenAfter: Micro = 0
+        /// Its windows go off the screen this much later than the app hides. On a real Mac the next app can be in front before that.
+        var hidesWindowsAfter: Micro = 0
+        /// The setting `automatically-unhide-macos-hidden-apps`.
+        var unhidesApps = false
         /// Until an app says that a window is in the Dock. It is off the screen as soon as it begins to go there. On a real Mac 330 ms.
         var tellsMinimisedAfter: Micro = 0
         /// How long Command stays down with a key like Cmd-W. Nil is somebody who does all that with the pointer.
