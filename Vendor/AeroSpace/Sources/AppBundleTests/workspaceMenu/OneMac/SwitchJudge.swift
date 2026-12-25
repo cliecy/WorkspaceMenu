@@ -263,11 +263,11 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         goOn()
     }
 
-    /// The program may have a window in mind that another tab has replaced, or that is gone. Then another one gets the keys, and
-    /// only the program can say which.
+    /// The program may have a window in mind that another tab has replaced, or that is gone or hidden, and nobody has said so yet.
+    /// Then another one gets the keys, and only the program can say which.
     private func keys(of window: UInt32?) -> Keys {
         guard let window = window.map(tab) else { return .desktop }
-        return gone.contains(window) ? .open : .window(window)
+        return gone.contains(window) || mac.windows[window]?.app.isHidden == true ? .open : .window(window)
     }
 
     /// The tab that is in front now, if it was one of a window with tabs.
@@ -286,7 +286,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
                     guard let window, let home = homes[window] else {
                         // It has just opened, or was let go right after a key. Only the program can say where it is
                         if window != nil { isAnyonesGuess = true }
-                        wants(.open, since: act.at)
+                        wants(window == nil ? .other : .open, since: act.at)
                         continue
                     }
                     // A command before that has sent it away, only nobody could see it yet
@@ -400,6 +400,8 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         // An earlier command may have sent it away since then
         let isStale = result.window.map { homes[$0] != current } ?? false
         if keys == .some { keys = result.workspace == current && !isStale ? self.keys(of: result.window) : .open }
+        // The program may not know yet that a window there is back, for example of an app that was hidden
+        if keys == .desktop, homes.contains(where: { $1 == current && mac.windows[$0]?.isOnScreen == true }) { keys = .open }
         wants(keys, since: act.at, need: act.need)
         // Not `globalFocus`: an old command that a newer one has overtaken still sees the focus it began with
         let shown = currentFocus.live.workspace.name
@@ -490,6 +492,15 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
 
     func wants(_ app: FakeApp?) { if let app { hidden[app.pid] = nil } }
 
+    /// The person wants a hidden app back. If it has windows on several workspaces, only the program can say which one they get.
+    @MainActor func wants(back app: FakeApp) {
+        wants(app)
+        picks(app.mainWindow?.id)
+        guard Set(app.windows.filter { $0.place == .desktop }.compactMap { homes[$0.id] }).count > 1 else { return }
+        (isAnyonesGuess, isOtherDisplayOpen, previous) = (true, true, nil)
+        wants(.open, since: mac.clock.now)
+    }
+
     private func judgeHidden() {
         for (pid, since) in hidden where mac.app(pid)?.isHidden != true {
             hidden[pid] = nil
@@ -499,6 +510,8 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
 
     private func hides(_ windows: [UInt32]) {
         begins(isPlain: false)
+        // They had just gone to it, and nobody has seen its workspace yet
+        if let picked, windows.contains(picked), !isPickInView { (isAnyonesGuess, isOtherDisplayOpen, previous) = (true, true, nil) }
         for window in windows { leavesHole(window) }
         if case .window(let window) = keys, windows.contains(window) { wants(.open, since: mac.clock.now) }
     }
