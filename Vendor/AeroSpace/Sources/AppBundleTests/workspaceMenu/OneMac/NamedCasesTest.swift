@@ -699,6 +699,16 @@ import Testing
         }
     }
 
+    /// Somebody only nudges a tile. It stands where it was as soon as they let go, and not a few points beside its place.
+    @Test(arguments: [(1, 0), (3, 0), (-2, 5), (0, 4), (0, 12), (-3, -11), (5, 0), (0, 20)]) func j59ATileMovedALittleGoesBack(_ x: Int, _ y: Int) {
+        on(world([usual, usual], [w(0, 1), w(1, 1)])) { run in
+            run.does("wait 1500")
+            let places = run.frames
+            run.does("drag -1 \(x) \(y); wait 2500")
+            #expect(run.frames == places)
+        }
+    }
+
     /// In one quick move to the other display, let go at once, and the app is slow to say where it is.
     @Test(arguments: [1, 15, 40, 70, 120]) func p1AQuickDragToTheOtherDisplayStays(_ cost: Int) {
         on(world([takes(cost.ms), usual, usual], [w(0, 1, free), w(1, 1), w(2, 3)], displays: two)) { run in
