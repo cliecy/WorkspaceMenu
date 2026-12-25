@@ -99,6 +99,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
             closing.append(id)
             others[id] = mac.windows.values.filter { $0.app === window.app && $0 !== window && $0.place != .closed }.map(\.id).sorted()
         }
+        directions.tab = { [unowned self] in tab(of: $0) }
         rests()
     }
 
@@ -288,9 +289,14 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         piece?.lastCommand = raw
         // Some layouts and a maximized window follow the focus
         let isFocus = raw.hasPrefix("workspace") || raw.hasPrefix("focus")
-        func isStack(_ tiles: TilingContainer) -> Bool { tiles.layout == .accordion && tiles.children.count > 2 || tiles.children.contains { ($0 as? TilingContainer).map(isStack) ?? false } }
         hasLastGone = raw.hasPrefix("workspace") || raw.hasPrefix("focus-monitor")
-        if !isFocus || Workspace.all.contains(where: { $0.isVisible && ($0.scrolls || isStack($0.rootTilingContainer)) || $0.allLeafWindowsRecursive.contains(where: \.isFullscreen) }) { piece?.arranges += 1 }
+        if !isFocus || followsFocus { piece?.arranges += 1 }
+    }
+
+    /// Windows change their places when another one gets the focus.
+    @MainActor private var followsFocus: Bool {
+        func isStack(_ tiles: TilingContainer) -> Bool { tiles.layout == .accordion && tiles.children.count > 2 || tiles.children.contains { ($0 as? TilingContainer).map(isStack) ?? false } }
+        return Workspace.all.contains { $0.isVisible && ($0.scrolls || isStack($0.rootTilingContainer)) || $0.allLeafWindowsRecursive.contains(where: \.isFullscreen) }
     }
 
     @MainActor private func willRun(_ raw: String) {
@@ -298,7 +304,10 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         guard let index = acts.firstIndex(where: { if case .command(raw) = $0.what { $0.result == nil } else { false } }), let display = display[current],
               let workspace = Workspace.all.first(where: { $0.name == current }) else { return }
         let window: UInt32? = if case .window(let id) = keys { id } else { nil }
-        let isKnown = index == 0 && !acts[0].isBlind && (window != nil || keys == .desktop) && !isRearranged && !isJustResumed && !isAnyonesGuess
+        // One that has opened, and its app hasn't said anything about it yet
+        let tree = Set(Workspace.all.flatMap(\.allLeafWindowsRecursive).map { tab(of: $0.number) })
+        let isKnown = index == 0 && !acts[0].isBlind && (window != nil || keys == .desktop && mac.keyWindow == nil) && !isRearranged
+            && !openedAt.keys.contains { mac.windows[$0]?.isOnDesktop == true && !tree.contains(tab(of: $0)) } && !isJustResumed && !isAnyonesGuess
             && !mac.apps.contains { $0.isHidden && !$0.isKnownToBeHidden } && mac.clock.now - lastLoss > 1000.ms
             && window.map { mac.windows[$0].map { $0.isOnScreen && ($0.place == .desktop || mac.spaces[display] === $0) } ?? false } ?? true
         acts[index].look = directions.looks(raw, window, on: workspace, display, isKnown: isKnown)
@@ -341,11 +350,12 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         }
         if let look = acts[index].look {
             acts[index].arrived = Self.display(of: globalFocus.workspace)
+            let own = look.window.map(tab)
             for workspace in Workspace.all {
-                for window in workspace.allLeafWindowsRecursive.map(\.number) {
-                    if window == look.window { acts[index].home = Self.display(of: workspace) }
+                for window in workspace.allLeafWindowsRecursive.map({ tab(of: $0.number) }) {
+                    if window == own { acts[index].home = Self.display(of: workspace) }
                     // `swap` sends another one back
-                    if window == look.window || look.command.name == "swap" && workspace.name == look.workspace, let home = homes[window], home != workspace.name { acts[index].went[window] = workspace.name }
+                    if window == own || look.command.name == "swap" && workspace.name == look.workspace, let home = homes[window], home != workspace.name { acts[index].went[window] = workspace.name }
                 }
             }
         }
@@ -529,6 +539,11 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
                 guard let window else { isOrderOpen = true; break }
                 places[window] = nil
                 forgetsOrder(of: window)
+            case "swap":
+                // Inside the workspace. `DirectionJudge` only says between displays which one it is
+                isOrderOpen = true
+                if let window { places[window] = nil }
+                if words.contains("--swap-focus") { keys = .some }
             case "resize", "fullscreen": if let window { places[window] = nil }
             default: break
         }
@@ -594,8 +609,9 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         begins(isPlain: true)
         overtakesPick()
         piece?.picks += 1
-        if Workspace.all.contains(where: { $0.isVisible && $0.scrolls }) { piece?.arranges += 1 }
-        if case .goes(let window?, _) = what, let app = mac.windows[window]?.app { piece!.heardAfter = max(piece!.heardAfter, app.traits.comesAfter.upperBound + app.traits.tellsAfter.upperBound) }
+        if followsFocus { piece?.arranges += 1 }
+        // It has to come, to say so, and to answer which window it has
+        if case .goes(let window?, _) = what, let app = mac.windows[window]?.app { piece!.heardAfter = max(piece!.heardAfter, app.traits.comesAfter.upperBound + app.traits.tellsAfter.upperBound + app.need(3)) }
         lastPick = mac.clock.now
         chosen = if case .goes(let window, _) = what { window } else { nil }
         picked = if case .goes(let window, _) = what { window } else { nil }
@@ -656,7 +672,10 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         begins(isPlain: false)
         piece?.arranges += 1
         isOrderOpen = true
-        for (window, home) in homes where home == workspace { places[window] = nil }
+        for (window, home) in homes where home == workspace {
+            places[window] = nil
+            parked.remove(window) // Also what the row had out of view
+        }
         shapes.touches(workspace)
     }
 
@@ -729,12 +748,12 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     }
 
     /// The app has not said that this tab shows now, and in the place of which. The program sees that at the next thing that happens.
-    private var unheard: [UInt32: UInt32] = [:]
+    private var unheard: [UInt32: (old: UInt32, at: Micro)] = [:]
 
     /// `byItself`: nobody has pressed or clicked anything for it. `isHeard`: its app says so.
     func changesTab(_ old: UInt32, _ new: UInt32, byItself: Bool = false, isHeard: Bool = true) {
         begins(isPlain: false, isHeard: isHeard)
-        if !isHeard { unheard[new] = unheard.removeValue(forKey: old) ?? old }
+        if !isHeard { unheard[new] = (unheard.removeValue(forKey: old)?.old ?? old, mac.clock.now) }
         (lastSurprise, lastUpheaval) = (mac.clock.now, mac.clock.now)
         (tabs[new], tabs[old]) = (nil, new)
         if !byItself || chosen == old { chosen = new }
@@ -893,7 +912,8 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
 
     private func begins(isPlain: Bool, isHeard: Bool = true) {
         let now = mac.clock.now
-        if isHeard { unheard = [:] }
+        // Until it can be seen in the window list nothing helps
+        if isHeard { unheard = unheard.filter { now - $0.value.at < 300.ms } }
         fingers.isMixed()
         if piece == nil {
             screenBefore = screen
@@ -1115,7 +1135,8 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
                 if isOnRow, let touched {
                     fingers.begins(on: touched, keys: mac.keyWindow?.id)
                     // A command from before is still to come, or what the mouse has just let go of
-                    if !acts.isEmpty || lastDrop.map({ mac.clock.now - $0 < 1000.ms }) ?? false { fingers.isMixed() }
+                    let isBusy = !acts.isEmpty || lastDrop.map { mac.clock.now - $0 < 1000.ms } ?? false
+                    if isBusy || mac.clock.now - lastPick < 400.ms + (mac.front?.need(3) ?? 0) { fingers.isMixed() }
                 } else if mustTake { find(.fingers, "the row on display \(touched ?? 0) doesn't take the fingers") }
             case .moved where isOnRow && fingers.row == nil:
                 // It was busy, and now it goes along
@@ -1570,7 +1591,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
 
     @MainActor private func judgeWindows() {
         var tree = Dictionary(Workspace.all.flatMap { workspace in workspace.allLeafWindowsRecursive.map { ($0.number, workspace) } }) { $1 }, slots = slots()
-        for (new, old) in unheard where tree[new] == nil { (tree[new], slots[new]) = (tree[old], slots.removeValue(forKey: old)) }
+        for (new, (old, _)) in unheard where tree[new] == nil { (tree[new], slots[new]) = (tree[old], slots.removeValue(forKey: old)) }
         for window in mac.windows.values.sorted(by: { $0.id < $1.id }) where window.isOnScreen && window.place == .desktop {
             guard let workspace = tree[window.id] else { find(.lost, "window \(window.id)"); continue }
             if let home = homes[window.id], home != workspace.name { find(.homes, "window \(window.id) is on \(workspace.name), not \(home)") }

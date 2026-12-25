@@ -216,6 +216,13 @@ final class FakeMac: @unchecked Sendable {
         handMoves?(hand.isDown, hand.at)
     }
 
+    /// The pointer never leaves the displays.
+    func onDisplays(_ point: CGPoint) -> CGPoint {
+        func nearest(_ frame: CGRect) -> CGPoint { CGPoint(x: min(max(point.x, frame.minX), frame.maxX - 1), y: min(max(point.y, frame.minY), frame.maxY - 1)) }
+        func away(_ frame: CGRect) -> CGFloat { hypot(nearest(frame).x - point.x, nearest(frame).y - point.y) }
+        return displays.map(\.frame).min { away($0) < away($1) }.map(nearest) ?? point
+    }
+
     /// When the person moved the pointer last, or pressed the button.
     private(set) var handMovedAt = Micro.min / 2
 

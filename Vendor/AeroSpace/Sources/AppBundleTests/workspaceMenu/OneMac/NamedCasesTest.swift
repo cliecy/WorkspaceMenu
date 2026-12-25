@@ -2190,6 +2190,110 @@ import Testing
         }
     }
 
+    // MARK: Found by the random desks
+
+    /// Three displays in a row end at the same height, and windows of the one in the middle wait. macOS stops some a little above their corner, and
+    /// some apps keep a piece in sight. Nothing of them shows on the displays beside it. Seeds 60020, 60106, 60132, 60183 and 60199 (33).
+    @Test(arguments: [true, false], [0, 28, 51]) func o14NothingOfTheDisplayInTheMiddleShowsBesideIt(_ isSeparate: Bool, _ lift: Int) {
+        var app = usual
+        (app.lift, app.sliver) = (CGFloat(lift), lift == 0 ? CGSize(width: 18, height: 76) : nil)
+        let middle = CGRect(x: 0, y: 0, width: 1512, height: 982)
+        let displays = [0, 1, -1].enumerated().map { FakeMac.Display(UInt32($0 + 1), middle.offsetBy(dx: CGFloat($1) * 1512, dy: 0)) }
+        var world = world([app, app, app, app], [w(0, 1), w(1, 2), w(2, 3), w(3, 4)], displays: displays)
+        world.places = [0, 1, 2, 0]
+        world.habits.hasSeparateSpaces = isSeparate
+        on(world) { run in run.does("workspace 4; wait 2000; workspace 1; wait 2000") }
+    }
+
+    /// An update while somebody watches a film in native fullscreen. No app says anything about the windows behind that until they are back.
+    /// Then each is on its workspace. Seed 60060.
+    @Test(arguments: ["restart 300", "crash 300"], ["leave", "workspace 1", "workspace 2"]) func r8TheProgramStartsBehindNativeFullscreen(_ start: String, _ back: String) {
+        var world = world([usual, usual, usual], [w(0, 1), w(1, 1), w(2, 1), w(1, 2)])
+        world.habits.slidesSpacesFor = 450.ms
+        on(world) { run in
+            run.does("wait 1500; native; wait 1500; \(start); wait 2000; \(back); wait 3000; workspace 2; wait 1500; workspace 1; wait 1500; leave; wait 2000")
+            for (window, home) in [1: "1", 2: "1", 3: "1", 4: "2"] as [UInt32: String] { #expect(run.home(of: window) == home, "window \(window)") }
+        }
+    }
+
+    /// What has the keys goes to a display that shows a window in native fullscreen. They want to see it there, so the desktop has to come to the
+    /// front. The window had the keys before, and that isn't enough. Seeds 60043 and 60080.
+    @Test(arguments: ["move-workspace-to-monitor --wrap-around next", "move-node-to-monitor --focus-follows-window --wrap-around next", "move --boundaries all-monitors-outer-frame right"], [0, 450])
+    func f56ToADisplayInNativeFullscreen(_ command: String, _ slide: Int) {
+        var world = world([usual, usual, usual], [w(0, 3), w(1, 1), w(2, 3)], displays: two)
+        (world.habits.hasSeparateSpaces, world.habits.slidesSpacesFor) = (true, slide.ms)
+        on(world) { run in
+            run.does("workspace 3; wait 1500; native; wait 1500; workspace 1; wait 1500; \(command); wait 3000")
+            #expect(run.mac.spaces.isEmpty && run.mac.keyWindow?.id == 2)
+        }
+    }
+
+    /// A swipe, and at once Cmd-Tab. The row chooses its column a moment later, but that isn't what they did last. Seed 60229.
+    @Test(arguments: [0, 20, 40, 80, 120, 200, 300]) func s9AnotherAppRightAfterASwipe(_ pause: Int) {
+        var world = world([usual, usual, usual, usual, usual, usual], [w(0, 1), w(1, 1), w(2, 1), w(3, 1), w(4, 1), w(5, 2)])
+        world.layouts = [1: .scrolling]
+        on(world) { run in
+            run.does("wait 1500; pan -700 110 0; wait \(pause); tab 5; wait 3000")
+            run.expect(2, 6)
+        }
+    }
+
+    /// Cmd-T, and at once the fingers take the row. The new tab stands where the old one stood, wherever that is by now. It is no column of its own,
+    /// and none stays empty. Seed 60086.
+    @Test(arguments: [1, 15, 40], [1, 3]) func s10ANewTabWhileTheFingersHaveTheRow(_ cost: Int, _ count: Int) {
+        for pause in [0, 40, 150, 400] {
+            for way in [2339, -900] {
+                var world = world([takes(cost.ms), usual, usual, usual], Array([w(0, 1), w(1, 1), w(2, 1)].prefix(count)) + [w(3, 2)])
+                world.layouts = [1: .scrolling]
+                on(world) { run in
+                    run.does("wait 1500")
+                    run.changesTab(isNew: true)
+                    run.does("wait \(pause); pan \(way) 530 150; wait 3000")
+                    let columns = scrollingStrip(of: "1")?.columns.count
+                    #expect(columns == count, "\(columns ?? 0) columns, cost \(cost), pause \(pause), \(way) points")
+                }
+            }
+        }
+    }
+
+    /// An app that needs more width than its column has. Another of its tabs shows, and the next column still stands beside it. Seed 60127.
+    @Test(arguments: [1, 40], [true, false]) func s11AnotherTabInAColumnThatIsWiderThanAsked(_ cost: Int, _ isNew: Bool) {
+        var wide = takes(cost.ms)
+        wide.smallest = CGSize(width: 1100, height: 300)
+        var world = world([wide, usual, usual], [w(0, 1), w(1, 1), w(2, 1), w(1, 2)])
+        world.windows[0].tabs = 2
+        world.layouts = [1: .scrolling]
+        on(world) { run in
+            run.does("wait 1500")
+            run.changesTab(isNew: isNew)
+            run.does("wait 3000; focus right; wait 1500; focus left; wait 1500")
+        }
+    }
+
+    /// `close` closes a tab. Its app is slow, and by the time it says anything the person is on the other display. The next tab is where the closed one
+    /// was. Seed 60158.
+    @Test(arguments: [15, 40, 70], [60, 300, 600]) func j54TheNextTabStaysWhereTheClosedOneWas(_ cost: Int, _ pause: Int) {
+        var world = world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 1), w(2, 3)], displays: two)
+        world.windows[0].tabs = 2
+        on(world) { run in
+            run.does("wait 1500; workspace 2; wait 1500; workspace 1; wait 5; close; wait \(pause); click -4; wait 600; layout floating tiling; wait 3000")
+            for window in run.mac.windows.values where window.app === run.mac.apps[0] && window.place == .desktop { #expect(run.home(of: window.id) == "1", "window \(window.id)") }
+        }
+    }
+
+    /// Cmd-T in a slow app, and then to another workspace. `close` there asks an app that asks the person first. Meanwhile the slow app has
+    /// told of its tab, and that is no reason to go back there. Seed 60074.
+    @Test(arguments: [40, 70, 100], [1500, 2000, 2500, 3000]) func j55ATabIsKnownLateWhileSomethingCloses(_ cost: Int, _ pause: Int) {
+        var world = world([asks, takes(cost.ms), usual], [w(0, 1), w(1, 3), w(1, 3), w(2, 1)])
+        world.windows[1].tabs = 2
+        on(world) { run in
+            run.does("workspace 3; wait 2000")
+            run.changesTab(isNew: true)
+            run.does("wait 700; workspace 1; wait \(pause); click -1; wait 5; close; wait 4000")
+            run.expect(1, 1)
+        }
+    }
+
     // MARK: Worlds
 
     /// Quick to answer, and like most apps not at once on the screen or in front.

@@ -60,6 +60,8 @@ final class DirectionJudge: @unchecked Sendable {
     }
 
     private let mac: FakeMac
+    /// The tab that shows now in the place of this one. The tree can still have the one before.
+    var tab: (UInt32) -> UInt32 = { $0 }
     /// The way over the displays that the last keys took. Nil: nobody can say.
     private var path: [Step]? = []
     private var lastKey: Micro?, arrangement: [CGRect] = []
@@ -133,10 +135,10 @@ final class DirectionJudge: @unchecked Sendable {
             guard let index = row.firstIndex(where: { $0.id == here }) else { return nil }
             let next = command.options.contains("--wrap-around") ? (index + step + row.count) % row.count : index + step
             guard row.indices.contains(next) else { return [stays] }
-            return [crossing(command, window, to: row[next].id, landing: lastUsed(on: row[next].id), here)]
+            return [crossing(command, window, to: row[next].id, landing: space(on: row[next].id).map { [$0] } ?? lastUsed(on: row[next].id), here)]
         }
         guard let key = command.key else { return nil }
-        let isInFullscreen = window != nil && mac.spaces[here]?.id == window
+        let isInFullscreen = window != nil && space(on: here) == window
         if isInFullscreen {
             // It has a Space of its own, and nothing is beside it. What else than looking around makes sense there, nobody has said
             if !command.name.hasPrefix("focus") { return nil }
@@ -211,9 +213,12 @@ final class DirectionJudge: @unchecked Sendable {
 
     // MARK: On the same workspace the tree decides
 
-    private func isThere(_ window: UInt32) -> Bool { mac.windows[window].map { $0.isOnScreen && $0.place == .desktop } ?? false }
+    /// The window in native fullscreen that covers this display. Without separate Spaces the other displays only go dark with it.
+    private func space(on display: UInt32) -> UInt32? { mac.spaces[display].flatMap { mac.display(of: $0) == display ? $0.id : nil } }
+    @MainActor private func id(_ window: Window) -> UInt32 { tab(window.number) }
+    private func isThere(_ window: UInt32) -> Bool { mac.windows[tab(window)]?.isOnDesktop ?? false }
     @MainActor private func isThere(_ node: TreeNode) -> Bool { node.allLeafWindowsRecursive.contains { isThere($0.number) } }
-    @MainActor private func tile(_ window: UInt32, in workspace: Workspace) -> Window? { workspace.rootTilingContainer.allLeafWindowsRecursive.first { $0.number == window } }
+    @MainActor private func tile(_ window: UInt32, in workspace: Workspace) -> Window? { workspace.rootTilingContainer.allLeafWindowsRecursive.first { id($0) == window } }
 
     @MainActor private func neighbour(of tile: Window, _ key: CardinalDirection) -> UInt32? {
         var node: TreeNode = tile
@@ -231,11 +236,11 @@ final class DirectionJudge: @unchecked Sendable {
 
     /// Where one comes in, or across the key's direction the one used last.
     @MainActor private func nearest(in node: TreeNode, _ key: CardinalDirection) -> UInt32? {
-        if let window = node as? Window { return window.number }
+        if let window = node as? Window { return id(window) }
         let children = node.children.filter(isThere)
         if (node as? TilingContainer)?.orientation == key.orientation { return (key.isPositive ? children.first : children.last).flatMap { nearest(in: $0, key) } }
-        let last = last(Set(children.flatMap { $0.allLeafWindowsRecursive.map(\.number).filter(isThere) }))
-        return children.first { child in child.allLeafWindowsRecursive.contains { last.contains($0.number) } }.flatMap { nearest(in: $0, key) }
+        let last = last(Set(children.flatMap { $0.allLeafWindowsRecursive.map { id($0) }.filter(isThere) }))
+        return children.first { child in child.allLeafWindowsRecursive.contains { last.contains(id($0)) } }.flatMap { nearest(in: $0, key) }
     }
 
     /// A window in a container can leave that first, except where the workspace keeps its layout.
@@ -259,9 +264,9 @@ final class DirectionJudge: @unchecked Sendable {
         let display = mac.displays.first { $0.id == here }!.frame
         var frame: CGRect?
         if !command.isAboutDisplays, let window, let shown = plan().first(where: { $0.id == here }) {
-            if let place = places(shown).first(where: { $0.window.number == window }) {
+            if let place = places(shown).first(where: { id($0.window) == window }) {
                 frame = place.frame
-            } else if shown.stays.contains(where: { $0.window.number == window }) || shown.windows.contains(where: { $0.window.number == window && $0.source != .fullscreen }) {
+            } else if shown.stays.contains(where: { id($0.window) == window }) || shown.windows.contains(where: { id($0.window) == window && $0.source != .fullscreen }) {
                 frame = mac.windows[window]?.own
             }
         }
@@ -285,12 +290,12 @@ final class DirectionJudge: @unchecked Sendable {
 
     /// The windows of a workspace without a layout, the one used last first.
     @MainActor private func loose(in workspace: Workspace) -> [(id: UInt32, frame: CGRect)] {
-        workspace.allLeafWindowsRecursive.map(\.number).filter(isThere).sorted { (windows[$0] ?? 0, $1) > (windows[$1] ?? 0, $0) }.map { (id: $0, frame: mac.windows[$0]!.own) }
+        workspace.allLeafWindowsRecursive.map { id($0) }.filter(isThere).sorted { (windows[$0] ?? 0, $1) > (windows[$1] ?? 0, $0) }.map { (id: $0, frame: mac.windows[$0]!.own) }
     }
 
     @MainActor private func isShown(_ window: UInt32, on display: UInt32) -> Bool {
-        if let space = mac.spaces[display] { return space.id == window }
-        guard isThere(window), let workspace = workspace(on: display), let node = workspace.allLeafWindowsRecursive.first(where: { $0.number == window }) else { return false }
+        if let space = space(on: display) { return space == window }
+        guard isThere(window), let workspace = workspace(on: display), let node = workspace.allLeafWindowsRecursive.first(where: { id($0) == window }) else { return false }
         if node.isFloating { return true }
         let front = front(of: workspace)
         return front == nil || front == window
@@ -298,26 +303,26 @@ final class DirectionJudge: @unchecked Sendable {
 
     /// The window in full screen that covers the others, if there is one.
     @MainActor private func front(of workspace: Workspace) -> UInt32? {
-        let tiles = workspace.rootTilingContainer.allLeafWindowsRecursive.filter { isThere($0.number) }, last = last(Set(tiles.map(\.number)))
-        return tiles.first { last == [$0.number] && $0.isFullscreen }?.number
+        let tiles = workspace.rootTilingContainer.allLeafWindowsRecursive.filter { isThere($0.number) }, last = last(Set(tiles.map { id($0) }))
+        return tiles.first { last == [id($0)] && $0.isFullscreen }.map { id($0) }
     }
 
     @MainActor private func lastUsed(on display: UInt32) -> Set<UInt32> {
         guard let workspace = workspace(on: display) else { return [] }
-        return last(Set(workspace.allLeafWindowsRecursive.map(\.number).filter(isThere)))
+        return last(Set(workspace.allLeafWindowsRecursive.map { id($0) }.filter(isThere)))
     }
 
     /// Where it lands on a display.
     @MainActor private func lands(on display: UInt32, from start: DirectionRule.Box, _ key: CardinalDirection, _ command: Command) -> Set<UInt32> {
         let newest = lastUsed(on: display), isSwap = command.name == "swap"
         // One in full screen is all that can be seen there
-        if !isSwap, let space = mac.spaces[display] { return [space.id] }
+        if !isSwap, let space = space(on: display) { return [space] }
         guard !command.isAboutDisplays, !newest.isEmpty, let shown = plan().first(where: { $0.id == display }), let workspace = shown.workspace else { return newest }
         if workspace.floatsByMode, !isSwap { return last(DirectionRule.landing(loose: loose(in: workspace), from: start, key)) }
-        let isOnTop = newest.count == 1 && workspace.allLeafWindowsRecursive.contains { newest.contains($0.number) && ($0.isFloating || $0.isFullscreen) }
+        let isOnTop = newest.count == 1 && workspace.allLeafWindowsRecursive.contains { newest.contains(id($0)) && ($0.isFloating || $0.isFullscreen) }
         // It changes places with a tile, whatever lies on top of that
         if isOnTop, !isSwap { return newest }
-        var tiles = places(shown).filter { isThere($0.window.number) && isInFront($0.window) }.map { (id: $0.window.number, frame: $0.frame) }
+        var tiles = places(shown).filter { isThere($0.window.number) && isInFront($0.window) }.map { (id: id($0.window), frame: $0.frame) }
         if shown.strip != nil, let area = mac.displays.first(where: { $0.id == display })?.area {
             let whole = tiles.filter { $0.frame.minX >= area.minX - 1.5 && $0.frame.maxX <= area.maxX + 1.5 }
             func part(_ frame: CGRect) -> CGFloat { min(frame.maxX, area.maxX) - max(frame.minX, area.minX) }
@@ -332,8 +337,8 @@ final class DirectionJudge: @unchecked Sendable {
         var node: TreeNode = window
         while let parent = node.parent as? TilingContainer {
             if parent.layout == .accordion {
-                let last = last(Set(parent.children.flatMap { $0.allLeafWindowsRecursive.map(\.number).filter(isThere) }))
-                if !node.allLeafWindowsRecursive.contains(where: { last.contains($0.number) }) { return false }
+                let last = last(Set(parent.children.flatMap { $0.allLeafWindowsRecursive.map { id($0) }.filter(isThere) }))
+                if !node.allLeafWindowsRecursive.contains(where: { last.contains(id($0)) }) { return false }
             }
             node = parent
         }
@@ -344,11 +349,12 @@ final class DirectionJudge: @unchecked Sendable {
 
     /// What is wrong, if anything. `window` has the focus now, and `home` is the display of the window that had it before.
     func ran(_ look: Look, display: UInt32, window: UInt32?, home: UInt32?) -> String? {
+        let window = window.map(tab)
         defer { goesOn(look, to: display, window) }
         guard let answers = look.answers else { return nil }
         let isRight = answers.contains { answer in
             answer.display == display && (answer.home == nil || look.window == nil || answer.home == home)
-                && (answer.windows.map { windows in window.map(windows.contains) ?? windows.isEmpty } ?? true)
+                && (answer.windows.map { windows in window.map(Set(windows.map(tab)).contains) ?? windows.isEmpty } ?? true)
         }
         if isRight { return nil }
         func text(_ window: UInt32?, _ display: UInt32) -> String { "\(window.map { "window \($0)" } ?? "no window") on display \(display)" }
@@ -363,7 +369,7 @@ final class DirectionJudge: @unchecked Sendable {
         guard look.answers != nil else { return path = nil }
         if look.isBack { path!.removeLast(); return }
         let isFocus = look.command.name.hasPrefix("focus")
-        path!.append(Step(key: key, from: look.display, window: isFocus ? look.window : nil, to: display, reached: window))
+        path!.append(Step(key: key, from: look.display, window: isFocus ? look.window.map(tab) : nil, to: display, reached: window))
     }
 
     /// Something that nobody can follow has happened on the way.

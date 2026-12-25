@@ -241,6 +241,9 @@ final class MacRun {
     private(set) var judge: SwitchJudge!
     /// Of the judges before the last restart.
     private var past: (findings: [Finding], times: SwitchTimes) = ([], SwitchTimes())
+    /// Windows behind a native fullscreen Space when the program started again. Until the person is back there no app says anything about
+    /// them, and then they have to be on these workspaces.
+    private var awaited: [UInt32: String] = [:]
     /// The program has ended.
     private(set) var hasQuit = false
     private let spare: [FakeMac.Display]
@@ -323,9 +326,22 @@ final class MacRun {
         fingers = FingersOnMac(mac)
         judge = SwitchJudge(mac, engine, covered, lastCommand: mac.clock.now)
         fingers.hasHeard = { [judge] in judge!.hears($0, isOnRow: $1) }
-        for change in DeskPicture(mac).changes(since: before, with: mac.windows.values.filter { $0.place == .desktop && !$0.app.isHidden && !$0.app.hasEnded && $0.id <= UInt32(number) }.map(\.id)) {
-            past.findings.append(Finding(question: .restart, at: mac.clock.now, what: change))
-            mac.trace.add("FOUND: \(past.findings.last!)")
+        let known = mac.windows.values.filter { $0.isOnDesktop && !$0.app.isHidden && !$0.app.hasEnded && $0.id <= UInt32(number) }
+        for change in DeskPicture(mac).changes(since: before, with: known.filter(\.isOnScreen).map(\.id)) { finds(change) }
+        for window in known where !window.isOnScreen { awaited[window.id] = before.home(of: window.id) }
+    }
+
+    private func finds(_ change: String) {
+        past.findings.append(Finding(question: .restart, at: mac.clock.now, what: change))
+        mac.trace.add("FOUND: \(past.findings.last!)")
+    }
+
+    private func looksForAwaited() {
+        for (window, home) in awaited.sorted(by: { $0.key < $1.key }) {
+            guard mac.windows[window]?.isOnDesktop == true else { awaited[window] = nil; continue }
+            guard let new = engine.window(window)?.nodeWorkspace?.name else { continue }
+            awaited[window] = nil
+            if new != home { finds("window \(window) was on workspace \(home) behind a window in native fullscreen, and is on \(new) now that somebody sees it again") }
         }
     }
 
@@ -377,12 +393,14 @@ final class MacRun {
         judge.picks(window.id)
         judge.grabs(window.id)
         press(on: window)
-        let start = window.shown, hand = mac.hand.at
+        let start = window.shown.origin, hand = mac.hand.at
         for step in 1 ... 5 {
             mac.pass(10.ms)
             if window.place != .desktop { break }
-            mac.moveHand(to: CGPoint(x: hand.x + CGFloat(x * step / 5), y: hand.y + CGFloat(y * step / 5)), isDown: true)
-            mac.put(window, at: start.offsetBy(dx: CGFloat(x * step / 5), dy: CGFloat(y * step / 5)))
+            let point = mac.onDisplays(CGPoint(x: hand.x + CGFloat(x * step / 5), y: hand.y + CGFloat(y * step / 5)))
+            mac.moveHand(to: point, isDown: true)
+            // Meanwhile its app can still give it another size
+            mac.put(window, at: CGRect(origin: CGPoint(x: start.x + point.x - hand.x, y: start.y + point.y - hand.y), size: window.own.size))
         }
     }
 
@@ -467,6 +485,7 @@ final class MacRun {
                 default: play(.lift)
             }
         }
+        looksForAwaited()
         mac.trace.add("-- \(step)")
         defer { if case .wait = step {} else { judge.lastStep = mac.clock.now } }
         if hasQuit {
@@ -770,6 +789,7 @@ final class MacRun {
                 judge.wasQuiet(mac.main.count - before)
             }
         }
+        looksForAwaited()
         judge.ends()
         engine.finish()
         past.times += judge.times

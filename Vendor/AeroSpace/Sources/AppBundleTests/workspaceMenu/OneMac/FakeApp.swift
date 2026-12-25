@@ -47,6 +47,9 @@ final class FakeWindow: @unchecked Sendable {
     /// Also one that waits in a corner. The desktop doesn't show while a native fullscreen Space is in front of it.
     var isOnScreen: Bool { isOnShownSpace && (!app.isHidden || app.isStillSeen) && !isOpening }
 
+    /// Also while a native fullscreen Space is in front of the desktop.
+    var isOnDesktop: Bool { place == .desktop && (!app.isHidden || app.isStillSeen) && !isOpening }
+
     fileprivate var isOnShownSpace: Bool {
         switch place {
             case .desktop: app.mac.spaces.isEmpty || app.mac.spaces[app.mac.display(of: self)] == nil

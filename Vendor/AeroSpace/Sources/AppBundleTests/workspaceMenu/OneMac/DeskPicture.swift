@@ -49,7 +49,7 @@ import Common
         }
     }
 
-    private func home(of window: UInt32) -> String? { spaces.first { $0.value.has(window) }?.key }
+    func home(of window: UInt32) -> String? { spaces.first { $0.value.has(window) }?.key }
 
     /// `windows`: those that were there before, and still are.
     func changes(since before: DeskPicture, with windows: [UInt32]) -> [String] {
