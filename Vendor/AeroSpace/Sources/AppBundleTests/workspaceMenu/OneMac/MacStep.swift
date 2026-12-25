@@ -509,7 +509,7 @@ final class MacRun {
         "maximize": .shaped(.maximize), "scrolling": .scrolling,
     ]
 
-    private var fingers: FingersOnMac
+    var fingers: FingersOnMac
     /// The fingers that are on the trackpad now, and where the pointer was when they began.
     private var touch: (path: FingerPath, pointer: CGPoint)?
 

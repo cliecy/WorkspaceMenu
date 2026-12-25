@@ -433,6 +433,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
             guard let self, self.model.integrated, let engine = self.modes.engine else { return .noRow }
             return engine.panRow(phase, translation: translation, velocity: velocity, at: point)
         }
+        trackpad.note = { [weak self] in self?.modes.engine?.noteSwipe($0) }
         trackpad.onRecord = { [weak self] gesture in self?.model.gestureMade(gesture) }
         trackpad.isBlocked = { [weak self] in self?.panel.isVisible != false || ScreenLock.isLocked }
         trackpad.isShowingShortcuts = { [weak self] in self?.holdShortcuts.isShowing == true }
