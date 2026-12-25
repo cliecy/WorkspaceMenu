@@ -87,8 +87,9 @@ final class FakeStage: MotionStage {
     var missingCalls: [String] { [] }
 }
 
+/// Like the owner's desk: a plain screen at 60 Hz next to a built-in one with twice the pixels at 120 Hz.
 private func display(_ id: CGDirectDisplayID, _ frame: CGRect) -> MotionDisplay {
-    MotionDisplay(id: id, frame: frame, visibleFrame: frame, scale: 2, refreshRate: 60)
+    MotionDisplay(id: id, frame: frame, visibleFrame: frame, scale: id == 1 ? 1 : 2, refreshRate: id == 1 ? 60 : 120)
 }
 private func fakePlanner(_ area: CGRect) -> MotionPlanner { planner(area) }
 
@@ -586,10 +587,10 @@ private func fakePlanner(_ area: CGRect) -> MotionPlanner { planner(area) }
     }
 
     @Test(arguments: [
-        display(2, portrait.offsetBy(dx: 0, dy: 10)), MotionDisplay(id: 3, frame: portrait, visibleFrame: portrait, scale: 2, refreshRate: 60),
-        MotionDisplay(id: 2, frame: portrait, visibleFrame: portrait.insetBy(dx: 0, dy: 20), scale: 2, refreshRate: 60),
-        MotionDisplay(id: 2, frame: portrait, visibleFrame: portrait, scale: 1, refreshRate: 60),
-        MotionDisplay(id: 2, frame: portrait, visibleFrame: portrait, scale: 2, refreshRate: 120),
+        display(2, portrait.offsetBy(dx: 0, dy: 10)), MotionDisplay(id: 3, frame: portrait, visibleFrame: portrait, scale: 2, refreshRate: 120),
+        MotionDisplay(id: 2, frame: portrait, visibleFrame: portrait.insetBy(dx: 0, dy: 20), scale: 2, refreshRate: 120),
+        MotionDisplay(id: 2, frame: portrait, visibleFrame: portrait, scale: 1, refreshRate: 120),
+        MotionDisplay(id: 2, frame: portrait, visibleFrame: portrait, scale: 2, refreshRate: 60),
     ])
     func everyRealChangeOfADisplayCounts(_ changed: MotionDisplay) async {
         _ = await begin(switching([leaving(1)]))

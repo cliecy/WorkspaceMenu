@@ -106,6 +106,7 @@ private final class SlidingMac {
     var frames: [SwitchOwner.WindowId: CGRect] = [:]
     var isListBroken = false
     var isAppStuck = false
+    var layers: [SwitchOwner.WindowId: Int] = [:]
     var isDragging = false
     var outOfSight: Set<SwitchOwner.DisplayId> = []
     private(set) var log: [String] = []
@@ -125,7 +126,7 @@ private final class SlidingMac {
     var current: SwitchCover.World {
         var world = world
         for (id, frame) in frames.sorted(by: { $0.key < $1.key }) where !isListBroken && world.windows[id]?.isClosed != true {
-            world.onScreen.append(.init(id: id, pid: 1, layer: 0, frame: frame))
+            world.onScreen.append(.init(id: id, pid: 1, layer: layers[id] ?? 0, frame: frame))
         }
         for id in free { world.windows[id]?.isFree = true }
         return world
@@ -223,16 +224,17 @@ private final class SlidingMac {
 private final class FakeBlur: SoftBlurring {
     var log: [String] = []
     var isPossible = true
-    private var number = 0
+    /// Each display counts for itself, as in `SoftBlur`.
+    private var number: [CGDirectDisplayID: Int] = [:]
     func prepare() { log.append("prepare") }
     func dismantle() { log.append("dismantle") }
     func press(_ display: CGDirectDisplayID) -> Int? {
         guard isPossible else { return nil }
-        number += 1
+        number[display, default: 0] += 1
         log.append("press \(display)")
-        return number
+        return number[display]
     }
-    func lift(_ display: CGDirectDisplayID, _ press: Int) { log.append(press == number ? "lift \(display)" : "lift \(display) too early") }
+    func lift(_ display: CGDirectDisplayID, _ press: Int) { log.append(press == number[display] ? "lift \(display)" : "lift \(display) too early") }
     func liftAll() { log.append("lift all") }
     var overlayWindows: Set<CGWindowID> { [] }
 }
@@ -302,6 +304,19 @@ struct SwitchCoverTest {
         #expect(mac.role(1) == .leaves && mac.role(2) == .arrives && mac.role(3) == .moves)
         // It never left, so nobody asked it for anything
         #expect(!mac.log.contains("show 3") && !mac.log.contains("hide 3"))
+    }
+
+    /// The main window of the Claude app is on layer -1. From layer 2 on a window lies above the pictures and gets none.
+    @Test(arguments: [-20, -1, 1]) func aWindowBelowThePicturesSlidesWhateverItsLayer(_ layer: Int) async {
+        let mac = await nine("1")
+        mac.layers = [10: layer, 20: layer]
+        mac.show("2")
+        await mac.pass(30)
+        #expect(mac.role(10) == .leaves && mac.role(20) == .arrives)
+        #expect(Set(mac.host.ways(1).keys) == [10, 20])
+        mac.show("1")
+        await mac.pass(30)
+        #expect(mac.role(10) == .arrives && mac.role(20) == .leaves && Set(mac.host.ways(1).keys) == [10, 20])
     }
 
     @Test func aFreeWindowThatGoesAlongStandsStill() async throws {
@@ -579,7 +594,9 @@ struct SwitchCoverTest {
     @Test func theWindowsAreNotedOnceTheirPicturesStandStill() async {
         let mac = await nine("1")
         mac.world.windows[90]?.isClosed = true
-        let noted = SwitchCover(host: mac.host, world: { mac.current }, isDragging: { false }, tell: { _ in }, sleep: { _ in await Task.yield() })
+        let onItsWayToTheDock = SwitchCover.World.Row(id: 90, pid: 1, layer: 0, frame: SlidingMac.one.area)
+        let world = { var world = mac.current; world.onScreen.append(onItsWayToTheDock); return world }
+        let noted = SwitchCover(host: mac.host, world: world, isDragging: { false }, tell: { _ in }, sleep: { _ in await Task.yield() })
         unsafe mac.host.moves = true
         noted.noteWindows()
         noted.noteWindows()
@@ -589,6 +606,60 @@ struct SwitchCoverTest {
         await mac.turns()
         #expect(mac.host.noted.count == 1)
         #expect(mac.host.noted.first?.map(\.id) == [10, 20, 30, 40, 50, 60, 70, 80])
+    }
+
+    // MARK: - Any order
+
+    /// Keys on two displays, slow and refusing hosts, covers that end at any moment, pauses, locks and drags.
+    @Test(arguments: 1 ... 60)
+    func inAnyOrderEveryQuestionGetsOneAnswerAndNothingIsLeft(_ seed: UInt64) async {
+        let mac = await nine("1")
+        for number in 6 ... 9 { mac.add(UInt32(number) * 10, "\(number)", SlidingMac.two.area) }
+        mac.visible[2] = "6"
+        mac.wish()
+        await mac.pass(1000)
+        mac.forget()
+        mac.blur.log = []
+        var random = BenchRandom(seed: seed)
+        var steps: [String] = []
+        for _ in 0 ..< 25 {
+            let step = random.pick(["show", "show", "show", "show 2", "show 2", "wait", "go", "refuse", "lift", "pause", "lock", "drag", "standstill"])
+            steps.append(step)
+            switch step {
+                case "show": mac.show("\(random.number(1 ... 5))")
+                case "show 2": mac.show("\(random.number(6 ... 9))", on: 2)
+                case "wait": mac.host.mood = .waits
+                case "go": mac.host.mood = .agrees; mac.host.goOn()
+                case "refuse": mac.host.mood = .refuses; mac.host.goOn()
+                case "lift": mac.host.lift(CGDirectDisplayID(random.number(1 ... 2)))
+                case "pause": mac.feed(.pause); mac.feed(.resume); mac.wish()
+                case "lock": mac.feed(.lock); mac.feed(.wake); mac.wish()
+                case "drag": mac.motion.dragBegan(); mac.isDragging.toggle()
+                default: mac.host.standstill = mac.host.standstill == nil ? MotionReason.lowPower : nil
+            }
+            await mac.pass(random.pick([10, 40, 150]))
+        }
+        mac.host.mood = .agrees
+        mac.host.goOn()
+        mac.wish()
+        await mac.pass(1500)
+        for display: CGDirectDisplayID in [1, 2] {
+            // Defi ends every cover, at the latest after `land`
+            if mac.host.isCovered(display) { #expect(mac.host.landed.contains(display), "\(steps)") }
+            mac.host.lift(display)
+        }
+        await mac.pass(1500)
+        for display in [1, 2] {
+            #expect(mac.log.count { $0 == "\(display) cover?" } == mac.log.count { $0 == "\(display) up" || $0 == "\(display) plain" }, "\(steps)")
+        }
+        #expect(mac.state.stages.allSatisfy { $0.cover == nil } && !mac.host.isCovered(1) && !mac.host.isCovered(2), "\(steps)")
+        let shown = Set(mac.visible.values.flatMap { mac.layout[$0]!.keys })
+        for (id, frame) in mac.frames { #expect((frame.origin != SlidingMac.corner) == shown.contains(id), "\(id) \(steps)") }
+        // The newest press of each display was lifted, or all were
+        for display in [1, 2] {
+            let last = mac.blur.log.last { $0.hasSuffix(" \(display)") || $0 == "lift all" }
+            #expect(last == nil || last!.hasPrefix("lift"), "\(steps) \(mac.blur.log)")
+        }
     }
 
     // MARK: - The blur

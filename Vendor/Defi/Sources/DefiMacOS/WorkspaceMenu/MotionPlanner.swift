@@ -124,7 +124,7 @@ struct MotionPlanner {
         guard !scene.onScreen.isEmpty else { return [] }
         let fresh = Set(scene.onScreen.map(\.id))
         return scene.onScreen + before.filter {
-            $0.layer == 0 && managedBefore.contains($0.id) && !fresh.contains($0.id)
+            $0.layer < overlayLevel && managedBefore.contains($0.id) && !fresh.contains($0.id)
                 && !scene.managed.contains($0.id) && !scene.closed.contains($0.id)
         }
     }

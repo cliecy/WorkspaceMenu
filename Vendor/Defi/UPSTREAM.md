@@ -35,6 +35,7 @@ Every change to a listed file is in [patches](patches), applied in order.
 4. `04-protected-windows.patch`: a window that its app protects from capture counts as failed, instead of showing what lies behind it.
 5. `05-check-the-queue-on-macos-15.patch`: `NavigationActor` checks its queue with Dispatch, because macOS 15 can end SwiftPM's test runner in `preconditionIsolated`.
 6. `06-moving-on-one-display.patch`: says whether pictures travel on one display, so that two displays end their motions independently.
+7. `07-only-the-desktop-is-wallpaper.patch`: the wallpaper picture holds the desktop only, and not every window below layer 0. The main window of some apps is on layer -1.
 
 ## Tests left out
 

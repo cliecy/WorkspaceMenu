@@ -324,4 +324,19 @@ struct MotionPlannerTests {
         now.onScreen = []
         #expect(MotionPlanner.rows(now, before: before, managedBefore: [1, 2, 3]).isEmpty)
     }
+
+    // MARK: Layers
+
+    @Test func onlyTheDesktopIsWallpaper() {
+        let icons = Int(CGWindowLevelForKey(.desktopIconWindow))
+        for layer in [Int(CGWindowLevelForKey(.desktopWindow)), icons, icons + 5] { #expect(ribbonProxyIsDesktop(layer: layer)) }
+        for layer in [-20, -1, 0, 3] { #expect(!ribbonProxyIsDesktop(layer: layer)) }
+    }
+
+    @Test(arguments: [-20, -1, 0, 1])
+    func aClosedWindowBelowThePicturesKeepsItsRow(_ layer: Int) {
+        let before = [MotionScene.Row(id: 5, pid: 1, layer: layer, frame: leftHalf)]
+        let now = scene([.init(id: 6, pid: 1, layer: 0, frame: rightHalf)], managed: [6])
+        #expect(MotionPlanner.rows(now, before: before, managedBefore: [5, 6]).map(\.id) == [6, 5])
+    }
 }

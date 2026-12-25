@@ -116,7 +116,7 @@ public struct MotionScene: Sendable {
     public struct Row: Sendable, Equatable {
         public var id: CGWindowID
         public var pid: Int32
-        /// `kCGWindowLayer`: 0 for ordinary windows, 3 for always-on-top ones.
+        /// `kCGWindowLayer`: 0 for ordinary windows, 3 for always-on-top ones. The main window of some apps is on -1.
         public var layer: Int
         public var frame: CGRect
 
