@@ -112,6 +112,9 @@ def elsewhere(events, scene, w, d):
     role = lambda i: scene["windows"][i]["role"]
     here = lambda ws: scene["workspaces"].get(ws, {"windows": {}})["windows"]
     final = analyse.at(steps, w["end"])
+    homes = {i: rect for p in scene["workspaces"].values() if p["display"] != d for i, rect in p["windows"].items()}
+    # At its place on its own display, but wider than that has room for: not a fault of the switch
+    reaches = lambda i, state: i in homes and analyse.near(state, homes[i], 2)
 
     def faults(states, ws):
         out = []
@@ -119,7 +122,7 @@ def elsewhere(events, scene, w, d):
             if i in here(ws):
                 if not analyse.near(state, here(ws)[i]):
                     out.append(f"{role(i)} at {list(state)}, not {list(here(ws)[i])}")
-            elif not analyse.parked(state, screen):
+            elif not analyse.parked(state, screen) and not reaches(i, state):
                 out.append(f"{role(i)} visible on display {d + 1}")
         return out + [f"{role(i)} is gone" for i in here(ws) if i not in states]
 
@@ -134,7 +137,7 @@ def elsewhere(events, scene, w, d):
         if any(state.get(i) != start.get(i) for _, state in cuts):
             during.append(f"{role(i)} moved")
     for i in final:
-        if i not in here(before) and any(i in state and not analyse.parked(state[i], screen) for _, state in cuts):
+        if i not in here(before) and any(i in state and not analyse.parked(state[i], screen) and not reaches(i, state[i]) for _, state in cuts):
             during.append(f"{role(i)} showed up on display {d + 1}")
     bare = analyse.uncovered(steps, w["start"], w["end"], display["points"], whole=False)
     if bare:

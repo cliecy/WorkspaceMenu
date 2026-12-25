@@ -28,7 +28,10 @@ def overlap(rect, screen):
 
 
 def parked(rect, screen):
-    return min(overlap(rect, screen)) <= PARKED
+    """Out of sight. A small window of a fixed size (iPhone Mirroring) is never taken off the screen by macOS: it keeps a
+    sliver of its title bar in the corner, for every window manager."""
+    width, height = overlap(rect, screen)
+    return min(width, height) <= PARKED or (rect[2] < 400 and width <= 20 and height <= 100)
 
 
 def covers(rect, point):

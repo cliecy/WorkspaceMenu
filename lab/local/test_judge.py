@@ -236,6 +236,15 @@ class Judging(unittest.TestCase):
             self.assertIn(text, "; ".join(r["other"]))
             self.assertTrue(r["ok"], text)  # It ended right
 
+    def test_a_window_wider_than_its_display_may_reach_into_the_next(self):
+        wide, places = [0, 30, 1100, 770], TWO["workspaces"]
+        scene = {**TWO, "workspaces": {**places, "2": {**places["2"], "windows": {B: wide}}}}
+        r = judged(recording([(0.02, B, wide), (0.06, A, OUT)]) + BOTH, scene)
+        self.assertEqual((r["ok"], r["other"]), (True, []))
+        # Anywhere else it is one, at the end and on the way
+        for steps in ([(0.02, B, [300, 30, 1100, 770]), (0.06, A, OUT)], [(0.02, B, [300, 30, 1100, 770]), (0.05, B, wide), (0.06, A, OUT)]):
+            self.assertIn("b showed up on display 2", judged(recording(steps) + BOTH, scene)["other"])
+
     def test_a_burst_over_two_displays(self):
         path = {"path": ["4", "2"], "after": {"0": "2", "1": "4"}}
         right = [win(10.01, 4, FAR), win(10.02, 3, FAR_OUT)]

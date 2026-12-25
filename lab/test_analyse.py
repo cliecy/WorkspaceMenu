@@ -34,6 +34,13 @@ def judge(*events, keys=((1.03, 2),), scene=SCENE):
 
 
 class SwitchTests(unittest.TestCase):
+    def test_the_sliver_of_a_small_window_is_out_of_sight(self):
+        parked = lambda x, y, w, h: analyse.parked((x, y, w, h), (0, 0, 1000, 800))
+        self.assertTrue(parked(982, 722, 226, 503))  # iPhone Mirroring: macOS keeps 18 x 78 points
+        self.assertTrue(parked(999, 799, 900, 700))
+        self.assertFalse(parked(982, 722, 900, 503))  # Nothing excuses a big window
+        self.assertFalse(parked(970, 722, 226, 503) or parked(982, 600, 226, 503) or parked(300, 300, 226, 503))
+
     def test_clean(self):
         r = judge(win(1.02, w2=LEFT, w3=RIGHT), win(1.03, w1=CORNER), front(1.025, 12), keys=[(1.028, 2)])
         self.assertEqual((r["bare"], r["partly_bare"], r["slides"], r["spread"], r["ready"]), (0, 0, 0, 0, 20))
