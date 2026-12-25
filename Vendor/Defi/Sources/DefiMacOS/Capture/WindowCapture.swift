@@ -750,17 +750,14 @@ final package class WindowCaptureCache {
   private init() {
     // Light and dark mode redraw every window and may swap the wallpaper: pictures
     // stay as stand-ins but are recaptured as soon as each window is in view.
-    appearanceObserver = DistributedNotificationCenter.default().addObserver(
-      forName: Notification.Name("AppleInterfaceThemeChangedNotification"), object: nil, queue: .main
-    ) { _ in
-      MainActor.assumeIsolated {
-        let cache = WindowCaptureCache.shared
-        guard !WindowCaptureStore.shared.pictureIDs.isEmpty else { return }
-        ribbonProxyLogger.notice("appearance-changed pictures expired")
-        WindowCaptureStore.shared.expirePictures()
-        for screen in RibbonProxyStore.shared.allScreens { cache.requestBackground(screen, force: true) }
-        cache.scheduleRefresh(after: 0.3, afterLanding: false)
-      }
+    // WorkspaceMenu: at once, and not when our app is the active one.
+    appearanceObserver = AtOnce(Notification.Name("AppleInterfaceThemeChangedNotification")) {
+      let cache = WindowCaptureCache.shared
+      guard !WindowCaptureStore.shared.pictureIDs.isEmpty else { return }
+      ribbonProxyLogger.notice("appearance-changed pictures expired")
+      WindowCaptureStore.shared.expirePictures()
+      for screen in RibbonProxyStore.shared.allScreens { cache.requestBackground(screen, force: true) }
+      cache.scheduleRefresh(after: 0.3, afterLanding: false)
     }
   }
 
