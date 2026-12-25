@@ -193,6 +193,41 @@ import Testing
         }
     }
 
+    /// The same in an app with a window that nobody has ever seen. It could be a tab, so the closed window keeps its place until it is gone. No
+    /// tab shows, and the keys go to the window used before, which isn't the one that macOS has for this app.
+    @Test(arguments: [1, 40], [nil, 230]) func f55AfterCloseInAnAppWithAHiddenWindow(_ cost: Int, _ fades: Int?) {
+        for isSameApp in [true, false] {
+            var app = takes(cost.ms)
+            app.hasHiddenWindow = true
+            var world = world([app, usual], [w(0, 1), w(isSameApp ? 0 : 1, 1), w(0, 1)])
+            world.habits.fadesFor = fades?.ms
+            on(world) { run in
+                run.does("click -1; wait 1500; click -2; wait 1500; click -3; wait \(1500 + cost * 25); close; wait 3000")
+                run.expect(1, 2)
+            }
+        }
+    }
+
+    /// And the person does something else right after that `close`. It is newer than anything the app or the closed window still does.
+    @Test(arguments: ["click -1", "tab 2", "workspace 3"], [nil, 230]) func f55SomethingElseAfterThatClose(_ step: String, _ fades: Int?) {
+        for cost in [1, 40] {
+            for pause in [40, 80, 130, 200, 300, 450] {
+                var app = takes(cost.ms)
+                app.hasHiddenWindow = true
+                var world = world([app, usual, usual], [w(0, 1), w(1, 1), w(0, 1), w(2, 2), w(1, 3)])
+                (world.habits.fadesFor, world.habits.holdsCommandFor) = (fades?.ms, 60.ms)
+                on(world) { run in
+                    run.does("click -1; wait 1500; click -2; wait 1500; click -3; wait \(1500 + cost * 25); close; wait \(pause); \(step); wait 3000")
+                    switch step {
+                        case "click -1": run.expect(1, 1)
+                        case "tab 2": run.expect(2, 4)
+                        default: run.expect(3, 5)
+                    }
+                }
+            }
+        }
+    }
+
     /// The app quits with its last window, and only with that. `before`: what it still has, and Accessibility names none of these: a tab behind,
     /// a window in native fullscreen, or one that nobody has ever seen.
     @Test(arguments: ["changeTab front", "native", "hidden"], [1, 40]) func e54NoAppQuitsThatHasMore(_ before: String, _ cost: Int) {

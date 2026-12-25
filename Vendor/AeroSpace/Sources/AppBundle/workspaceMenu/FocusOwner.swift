@@ -162,6 +162,7 @@ final class FocusOwner {
             requests.overlayClosed(pid: window.app.pid)
         }
         if window?.isNewSince != nil { return } // Nobody knows yet whether it is a popup. The answer comes with its place
+        if let window, isPickedAfterClose(window) { return }
         let left = requests.leftOnScreen(report(window), read: read, now: now)
         if let left {
             var hasGone = isHidden(left.pid)
@@ -328,7 +329,8 @@ final class FocusOwner {
         let isLeftAccessory = requests.appInFront.map { app($0)?.isAccessory == true } ?? false
         let left = requests.windowInFront.flatMap { $0.pid == pid || $0 == .desktop ? nil : Window.get(byId: $0.window) }
         let isLeftOffScreen = left.map { !$0.inNativeSpace && SwitchDriver.shared.isOffScreen($0.number) } ?? false
-        let isLeftGone = requests.isChoiceOpen && isKeyboardGone // Otherwise nobody would take it for a choice of the user
+        // Otherwise nobody would take it for a choice of the user. After `close` no key that went down later has closed it
+        let isLeftGone = requests.isChoiceOpen && isKeyboardGone && toClose.map { $0 != requests.lastKeyboard?.window } ?? true
         perform(requests.cameToFront(pid: pid, isLeftHidden: isLeftHidden, isLeftAccessory: isLeftAccessory, isLeftOffScreen: isLeftOffScreen, isLeftGone: isLeftGone, isByShortcut: isShortcutHeld, now: now))
         if let left = requests.undecided {
             Task.startUnstructured { @MainActor in
@@ -367,6 +369,14 @@ final class FocusOwner {
     private static let closeLimit: Duration = .seconds(1)
     private var closes: (window: OpaqueWindowId, until: ContinuousClock.Instant)?
     func isStillThere(_ window: Window) { if closes?.window == window.windowId { closes?.until = now + Self.closeLimit } }
+
+    /// A command closes the window with the keys, and it keeps its place because another tab may show. Until then its app names a window of
+    /// its own choice, and nobody has chosen that one. When the place is given up, the keys go to the window used before.
+    private func isPickedAfterClose(_ window: Window) -> Bool {
+        guard let toClose, toClose != window.windowId, let closing = Window.get(byId: toClose), closing.app.pid == window.app.pid,
+              RefreshOwner.shared.keepsPlace(toClose), currentFocus.live.windowOrNil == closing, requests.isInFront(toClose) else { return false }
+        return !requests.isChoiceOpen && requests.newest?.target != target(window) && window.nodeWorkspace != nil && !NativeTabs.shared.isBackgroundTab(window.windowId)
+    }
 
     /// The request that stands for this wait.
     private var waiting: Int?
@@ -411,7 +421,8 @@ final class FocusOwner {
         guard requests.ended(target(window), isAppGone: isAppGone, inFront: appInFront(), now: now), workspace == focus.workspace else { return }
         // Guard against "Apple Reminders popup" bug: https://github.com/nikitabobko/AeroSpace/issues/201
         let keepsKeys = focus.windowOrNil == nil && isAppInFront && !isAppGone && !hasWindow(window.app.pid, besides: window)
-        if keepsKeys || hadKeyboard && focus.windowOrNil?.app.pid == window.app.pid {
+        // After `close` it is the window used before, also if this one could have been a tab and so kept its place until it was gone
+        if keepsKeys || hadKeyboard && !isAsked && focus.windowOrNil?.app.pid == window.app.pid {
             // Without a window of its own to type into, the app keeps the keys. ⌘N and ⌘T open the next one
             requests.leaveToMacOS(isOnEmptyWorkspace: keepsKeys)
         } else {

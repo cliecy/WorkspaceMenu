@@ -322,6 +322,9 @@ final class RefreshOwner {
     /// The window that got the focus when this one closed. If another tab shows after all, the keys belong there.
     func heir(of id: OpaqueWindowId) -> OpaqueWindowId? { closings[id].flatMap { now < $0.since + .seconds(3) ? $0.heir : nil } }
 
+    /// A command closes it, and its place waits for the next tab.
+    func keepsPlace(_ id: OpaqueWindowId) -> Bool { closings[id]?.keepsPlace == true }
+
     /// The app no longer has the window before the window server shows the next tab instead, and a slow one needs longer to say which that
     /// is. If the others took the space and the keys meanwhile, all would move twice, and the next key would go to the wrong window.
     private func keepsPlace(_ window: Window, _ answer: RefreshRequests.Answer) -> Bool {
