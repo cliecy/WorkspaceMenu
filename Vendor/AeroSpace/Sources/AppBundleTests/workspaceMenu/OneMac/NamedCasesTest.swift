@@ -2386,6 +2386,21 @@ import Testing
         }
     }
 
+    /// `close-all-windows-but-current`, right after the person has gone to another window of this workspace. That one stays, or nothing closes. Never
+    /// the one that they are in.
+    @Test(arguments: [1, 15, 40, 120], ["dock 1", "tab 1", "click -2"]) func e63CloseAllButTheOneInFront(_ cost: Int, _ goes: String) {
+        for pause in [5, 20, 40, 80, 150, 300, 1500] {
+            on(world([takes(cost.ms), takes(cost.ms), usual], [w(0, 1), w(1, 1), w(2, 1), w(2, 2)])) { run in
+                run.does("click -1; wait \(1500 + cost * 25); \(goes); wait \(pause)")
+                let front = run.mac.keyWindow?.id
+                run.does("close-all-windows-but-current; wait \(3000 + cost * 20)")
+                #expect(front.map { !run.gone.contains($0) } ?? true, "\(goes), \(pause) ms later: window \(front ?? 0) had the keys, and closed: \(run.gone)")
+                #expect(!run.gone.contains(4), "\(goes), \(pause) ms later: \(run.gone)")
+                #expect(pause < 1000 || run.gone == [1, 3], "\(goes), \(pause) ms later: \(run.gone)")
+            }
+        }
+    }
+
     /// tabs-3. The app is slow and asks "Save?", and the person presses the key again while its window is still in front. Nothing else closes.
     @Test(arguments: [1, 15, 40, 60, 100], [true, false]) func e56ASecondCloseWhileTheAppAsks(_ cost: Int, _ isSameApp: Bool) {
         for pause in stride(from: 100, through: 2500, by: 150) {
