@@ -76,7 +76,6 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         config.automaticallyUnhideMacosHiddenApps = mac.habits.unhidesApps
         config.onFocusChanged = mac.habits.pointerFollows == .window ? parseCommand("move-mouse window-lazy-center").cmdOrDie : .empty
         config.onFocusedMonitorChanged = mac.habits.pointerFollows == .display ? parseCommand("move-mouse monitor-lazy-center").cmdOrDie : .empty
-        movesPointer = workspaceMenuMovePointer
         workspaceMenuMovePointer = { [mac] point in
             if let point = sabotage.pointer(point) { mac.putPointer(at: point) }
             return true
@@ -179,12 +178,9 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         mac.main.post("pointer") { mouseMoved(to: point, whatIsAt: PointerLookup.shared.whatIsAt) }
     }
 
-    /// The app's own.
-    private var movesPointer: @MainActor (CGPoint) -> Bool = { _ in false }
-
     /// Nothing of this run may reach the next one.
     func finish() {
-        workspaceMenuMovePointer = movesPointer
+        workspaceMenuMovePointer = { _ in true } // What still runs must never move the real pointer of this Mac
         makeRowDisplayLink = { _, _ in nil }
         RowFill.shared.end()
         RowFill.shared = RowFill(FakeRowPictures(isAllowed: false))
