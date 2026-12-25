@@ -989,6 +989,7 @@ private struct Step {
         state.isFocusOpen = true
         state.lastNumber += 1
         let from: Owner.Echo.From = if case .window(let id) = focus.target, let app = state.windows[id]?.app { .app(app) } else { .desktop }
+        state.echoes.removeAll { now > $0.until }
         state.echoes.append(Owner.Echo(from: from, until: now + Limit.echo))
         actions.append(.focus(focus.target, number: state.lastNumber))
     }
