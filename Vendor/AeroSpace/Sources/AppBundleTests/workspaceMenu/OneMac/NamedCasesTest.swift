@@ -1412,7 +1412,7 @@ import Testing
                 var world = world([usual, takes(cost.ms), usual, usual, usual], [w(0, 1), w(1, 3), w(2, 2), w(3, 1), w(4, 4), w(1, 3)])
                 (world.seed, world.habits.tellsHiddenAfter, world.habits.hidesWindowsAfter) = (UInt64(seed + 1), told.ms, [0, 15.ms, 30.ms][seed % 3])
                 world.habits.holdsCommandFor = seed % 4 == 3 ? nil : 100.ms
-                on(world, known: second == "hide front" ? "42: an app that macOS has brought is hidden before it has said which window it has" : nil) { run in
+                on(world) { run in
                     run.does("click -1; wait 600; workspace 2; wait 1000; workspace 3; wait 1500; workspace 1; wait \(settled); \(first); wait \(pause); \(second); wait 3000")
                     let gone = run.mac.apps.map { $0.isHidden || $0.hasEnded }
                     #expect(gone.count { $0 } == 2)
@@ -1445,7 +1445,7 @@ import Testing
             late.tellsAfter = heard.ms ... heard.ms
             var world = world([late, usual, takes(cost.ms)], [w(0, 1), w(1, 3), w(2, 3)], displays: two)
             (world.seed, world.habits.holdsCommandFor) = (seed, held?.ms)
-            on(world, known: heard >= 80 && held != nil ? "40: the next app is heard more than 100 ms after the window has gone" : nil) { run in
+            on(world) { run in
                 run.does("workspace 3; wait 600; click -1; wait 600; click -2; wait 2000; shut front; wait 3000")
                 #expect(run.shown == ["1", "3"])
                 run.expect(3, 3)
