@@ -154,7 +154,7 @@ final class NativeTabs {
         var notTabs: Set<OpaqueWindowId> = []
         for window in managedWindows() where !shownNow.contains(window.windowId.rawId) && !window.inNativeSpace {
             guard let since = suspected[window.windowId], server.now() - since >= Self.settle else { continue }
-            if try await window.getMacosWindowNativeState(.cancellable) != .normal { notTabs.insert(window.windowId) }
+            if try await window.getMacosWindowNativeState(.cancellable) ?? .normal != .normal { notTabs.insert(window.windowId) }
         }
         update(server, shownNow, notTabs) // No suspension point: the tree cannot change halfway
     }
