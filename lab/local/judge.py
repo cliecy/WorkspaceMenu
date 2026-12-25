@@ -245,14 +245,76 @@ def pictures(events, start, end):
     return [(max(a["t"], start), b, a["c"]) for a, b in zip(seen, [e["t"] for e in seen[1:]] + [end]) if b > start]
 
 
-def bare_by_colour(shown, surely, maybe, points, rest, wall, frame, own, cover, start, end):
+def fading(shown, wall):
+    """(picture before, pictures) at the end of `shown` in which the cover fades out: each is the same mix of the last full
+    picture and the wallpaper everywhere. The owner's windows below are not in the pictures, so there the wallpaper comes
+    through although a window is there."""
+    def mix(c, full):
+        known = [(x, k, w) for x, k, w in zip(c, full, wall) if w and x and k and max(abs(m - n) for m, n in zip(k, w)) > 12]
+        if len(known) < 3:
+            return None
+        there = [(m - o, n - o) for x, k, w in known for m, n, o in zip(x, k, w)]
+        part = sum(m * n for m, n in there) / sum(n * n for _, n in there)
+        off = sum(max(abs(m - o - part * (n - o)) for m, n, o in zip(x, k, w)) > 8 for x, k, w in known)
+        return part if off * 5 <= len(known) else None  # Something may move in a window meanwhile
+
+    for n, (_, _, full, *_) in enumerate(shown[:-1]):
+        parts = [mix(c, full) for _, _, c, *_ in shown[n + 1:]]
+        if all(p is not None and p < 0.97 for p in parts) and any(p > 0.03 for p in parts):
+            return shown[n], shown[n + 1:]
+    return None, []
+
+
+def cover_holes(shown, cover, points, wall, frame, moved, there, crack):
+    """[(from, to)] in which a slide itself shows the empty desktop. `shown`: [(from, to, colours, bare points)]. Not counted:
+    - before the first real window moved, a point where one still is: the cover is not complete yet and they lie below
+    - while the cover fades out, a point that the last full picture had, if a real window is there
+    - the gap between two pages. It takes one row of points, for no longer than `crack` allows"""
+    a, b = cover
+    row, out, runs = lambda some: {points[i][1] for i in some}, [], []
+    inside = [p for p in shown if p[0] >= a + frame and p[1] <= b]
+    full, fades = fading(inside, wall)
+    for picture in inside + [(b, b, None, set())]:
+        x, y, _, bare = picture
+        if x < moved:
+            bare = bare - there(x)
+        if picture in fades:
+            bare = bare - (there(x) - full[3])
+        if len(bare) * 4 >= len(points):
+            runs.append((x, y, row(bare)))
+            continue
+        if runs and all(len(r) == 1 for *_, r in runs):
+            for r in {min(r) for *_, r in runs}:
+                times = [(x, y) for x, y, some in runs if r in some]
+                # A picture stays until the next one comes, so what counts is from picture to picture. While pages move, the
+                # next one is soon there, even if one is left out
+                if times[-1][0] - times[0][0] > crack or times[-1][1] - times[-1][0] > 2.5 * frame:
+                    out.append((times[0][0], times[-1][1]))
+        elif runs and runs[-1][1] - runs[0][0] > 1.5 * frame:
+            out.append((runs[0][0], runs[-1][1]))
+        runs = []
+    return out
+
+
+def crack(old, new, area, points, lasts):
+    """How long the gap between two pages can stay at one place, in s: as high as what the windows leave free at the edges,
+    and never slower than half of the slide's mean speed."""
+    top, bottom = area[1], area[1] + area[3]
+    column = lambda rects, x: [r for r in rects if r[0] <= x < r[0] + r[2]]
+    edge = lambda rects, side: max((min(map(side, column(rects, x))) for x, _ in points if column(rects, x)), default=0)
+    above, below = lambda r: max(0, r[1] - top), lambda r: max(0, bottom - r[1] - r[3])
+    height = max(edge(old, below) + edge(new, above), edge(old, above) + edge(new, below))
+    return height * 2 * lasts / area[3]
+
+
+def bare_by_colour(shown, surely, maybe, points, rest, wall, frame, own, cover, start, end, moved=0, there=lambda t: set(), gap=0):
     """(ms for sure, whether more is possible). What the pictures show decides about each moment in which the window list
     leaves room for a bare desktop:
     - something is drawn at that point in every picture of that moment: not bare
     - the empty desktop is drawn there, and the list has no window there for longer than one picture: bare
     - else: possible. The owner's windows are not in the pictures, so there the empty desktop alone proves nothing.
     Between test apps the pictures alone are enough.
-    `wall`: the wallpaper's colour at each point. It counts only where two points side by side show exactly that, so a
+    `cover`, `moved`, `there`, `gap`: see `cover_holes`. `wall`: the wallpaper's colour at each point. It counts only where two points side by side show exactly that, so a
     window that happens to have such a colour somewhere is not taken for it. `rest`: the points that belong to windows."""
     beside = neighbours(points)
     if not any(wall[i] and wall[j] for i in rest for j in beside[i] if j in rest):
@@ -284,17 +346,8 @@ def bare_by_colour(shown, surely, maybe, points, rest, wall, frame, own, cover, 
     if own and shown:
         lit = [i for i in range(len(points)) if own(shown[0][2][i]) and own(shown[-1][2][i])]
         sure += [(x, y) for x, y, _, bare in shown if bare & set(lit)]
-    # The cover itself shows an empty desktop: a gap between two pages is over in one picture. Only where neither page has a hole.
-    for a, b, _ in cover:
-        run = None
-        for x, y, c, bare in shown + [(end, end, None, None)]:
-            empty = c and x >= a + frame and y <= b and len(bare) * 4 >= len(points)
-            if empty and run is None:
-                run = x
-            elif not empty and run is not None:
-                if x - run > 1.5 * frame:
-                    sure.append((run, x))
-                run = None
+    for a, b, _ in cover:  # Only where neither page has a hole
+        sure += cover_holes(shown, (a, b), points, wall, frame, moved, there, gap)
     return length(sure), possible
 
 
@@ -357,8 +410,13 @@ def switch(events, app_events, scene, w):
         rest = {scene["points"].index(p) for p in analyse.resting(ends, scene["points"])}
         lab = lambda c: any(max(abs(x - y) for x, y in zip(c, k)) <= 40 for k in scene["colors"]) if c else False
         if shown_colours:
+            real = analyse.timeline(events, scene["windows"])
+            moved = next((t for t, state in real if t > w["start"] and state != analyse.at(real, w["start"])), w["end"])
+            there = lambda t: {i for i, p in enumerate(scene["points"]) if any(analyse.covers(rect, p) for rect in analyse.at(real, t).values())}
+            page = lambda ws: list(scene["workspaces"].get(ws, {"windows": {}})["windows"].values())
+            gap = crack(page((w.get("before") or {}).get(str(d))), page(w["to"]), display["area"], scene["points"], max((b - a for a, b, _ in solid), default=0))
             r["bare_sure"], r["bare_maybe"] = bare_by_colour(shown_colours, *(spans or ([], [])), scene["points"], rest, wall, frame,
-                                                             lab if w.get("group", "own") != "owner" else None, solid if len(rest) == len(scene["points"]) else [], w["start"], w["end"])
+                                                             lab if w.get("group", "own") != "owner" else None, solid if len(rest) == len(scene["points"]) else [], w["start"], w["end"], moved, there, gap)
             if r["bare_sure"] is None and spans and w.get("group") == "owner" and not solid:
                 # The owner's windows are not in the pictures anyway. Without a slide the list alone decides
                 r["bare_sure"] = length([x for x in spans[0] if x[1] - x[0] > frame])

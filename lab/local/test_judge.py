@@ -892,6 +892,47 @@ class Flow(unittest.TestCase):
         self.assertEqual({tuple(r) for r in rows.values()}, {("–", "not measured")})
         self.assertIn("it is not on the screen", " ".join(g.notes))
 
+    def test_what_a_slide_may_show_of_the_desktop(self):
+        area, frame = [0, 0, 800, 600], 1 / 120
+        points = gate.analyse.grid(area)
+        wall = [[20 + 9 * i, 80, 120] for i in range(12)]
+        page, new = [[200, 200 - 5 * i, 60] for i in range(12)], [[90, 220, 20 * i] for i in range(12)]
+        top, left, everything = {0, 1, 2, 3}, {0, 4, 8}, set(range(12))
+        with_hole = lambda colours, hole: [wall[i] if i in hole else c for i, c in enumerate(colours)]
+        mix = lambda part, colours: [[round(w + part * (c - w)) for c, w in zip(some, base)] for some, base in zip(colours, wall)]
+
+        def holes(*pictures, moved=0.052, there=everything, crack=0.004, end=0.38):
+            """Pictures as (ms, colours) under a cover from 40 ms on."""
+            shown = [(a / 1000, b / 1000, c, {i for i in range(12) if c[i] == wall[i]})
+                     for (a, c), b in zip(pictures, [t for t, _ in pictures[1:]] + [end * 1000])]
+            return judge.cover_holes(shown, (0.04, end), points, wall, frame, moved, lambda t: there, crack)
+
+        # The first pictures of the cover have only one column, and the real windows are still there below
+        early = [(49, with_hole(page, everything - left)), (66, page), (90, new)]
+        self.assertEqual(holes(*early, moved=0.07), [])
+        self.assertEqual(len(holes(*early, moved=0.045)), 1)  # They had left already
+        self.assertEqual(len(holes(*early, moved=0.07, there=left)), 1)  # There was none
+        # The gap between two pages passes a row, and the next picture may come late
+        self.assertEqual(holes((60, page), (150, with_hole(page, top)), (167, new)), [])
+        self.assertEqual(holes((60, page), (150, with_hole(page, top)), (158, with_hole(page, {4, 5, 6, 7})), (167, new)), [])  # Row after row
+        self.assertEqual(len(holes((60, page), (150, with_hole(page, top)), (158, with_hole(new, top)), (167, new))), 1)  # It stays there
+        self.assertEqual(len(holes((60, page), (150, with_hole(page, top)), (190, new))), 1)
+        # A hole in a page is no gap, whatever the list says
+        self.assertEqual(len(holes((60, page), (150, with_hole(page, left)), (158, with_hole(new, left)), (167, new))), 1)
+        # At the end the cover fades out over the owner's windows
+        fade = [(320, mix(0.7, new)), (330, mix(0.3, new)), (340, mix(0.02, new)), (350, wall)]
+        self.assertEqual(holes((60, page), (200, new), *fade), [])
+        self.assertEqual(len(holes((60, page), (200, new), *fade, there=everything - left)), 1)  # No window behind it
+        self.assertEqual(len(holes((60, page), (200, with_hole(new, left)), *[(t, with_hole(c, left)) for t, c in fade])), 1)  # A hole before the fade
+        self.assertEqual(len(holes((60, page), (200, new), (320, wall))), 1)  # That is no fade
+
+    def test_how_long_the_gap_between_pages_lasts(self):
+        area = [0, 0, 800, 600]
+        crack = lambda old, new: judge.crack(old, new, area, gate.analyse.grid(area), 0.3)
+        self.assertAlmostEqual(crack([[4, 3, 792, 593]], [[4, 3, 792, 593]]), 0.007)
+        halves = [[4, 3, 792, 295], [4, 302, 792, 294]]
+        self.assertAlmostEqual(crack(halves, [[4, 3, 792, 593]]), 0.007)  # What lies between two windows of a page is not at its edge
+
     def test_every_picture_of_a_slide_is_explained(self):
         area, tall = [0, 0, 800, 600], [0, 0, 800, 600]
         colours, points = {"a": [200, 0, 0], "b": [0, 200, 0], "f": [240, 130, 60]}, gate.analyse.grid(area)
