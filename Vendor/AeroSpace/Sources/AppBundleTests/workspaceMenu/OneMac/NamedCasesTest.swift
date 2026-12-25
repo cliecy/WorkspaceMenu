@@ -1106,6 +1106,24 @@ import Testing
         }
     }
 
+    /// The lid is closed at a desk with a display and opened at another one without it, and in the evening the other way round. Every window is
+    /// where it was once the display is back, and in between each workspace shows with all that it has.
+    @Test(arguments: [1, 40, 120], [false, true]) func w9TheLidIsClosedAtOneDeskAndOpenedAtAnother(_ cost: Int, _ isScrolling: Bool) {
+        for gone in [0, 1] {
+            var world = world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 1), w(2, 2), w(1, 3), w(0, 2)], displays: two)
+            if isScrolling { world.layouts = [1: .scrolling, 2: .scrolling] }
+            (world.habits.tellsDisplaysAfter, world.habits.repeatsAfter, world.habits.pullsAfterWaking) = (0 ... 40.ms, 40.ms ... 250.ms, 30)
+            on(world) { run in
+                run.does("click -1; wait 2000")
+                @MainActor func places() -> [CGRect] { ([1, 2, 3, 5] as [UInt32]).map { run.window($0).shown } } // The fourth one waits in a corner
+                let before = places()
+                run.does("sleeps \(gone) 4000; wait 3000; workspace 2; wait 1500; workspace 3; wait 1500; workspace 1; wait 1500")
+                run.does("sleeps \(gone) 4000; wait 3000; workspace 2; wait 1500; workspace 1; wait 1500")
+                #expect(places() == before && run.gone.isEmpty, "\(gone): \(before), \(places())")
+            }
+        }
+    }
+
     /// 18 in the judge's second list: it goes to the Dock, closes, or its app takes it off the screen while everything is small.
     @Test(arguments: ["minimise -2", "shut -2", "hide 1", "minimise -1"]) func j18TheEngineRestsAfterMissionControl(_ step: String) {
         on(world([usual, usual, usual], [w(0, 1), w(1, 1), w(2, 1)])) { run in

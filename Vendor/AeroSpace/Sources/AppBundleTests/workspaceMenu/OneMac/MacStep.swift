@@ -51,6 +51,8 @@ enum MacStep: Equatable, CustomStringConvertible {
     case missionControl(Int)
     /// Locked, or asleep, for this long.
     case lock(Int)
+    /// The lid is closed for so long, and meanwhile this display goes, or one that was away comes back: another desk.
+    case sleeps(display: Int, ms: Int)
     case pause, resume, quit
     /// The program ends, or crashes, and starts again so many milliseconds later.
     case restart(isCrash: Bool, after: Int)
@@ -126,6 +128,7 @@ enum MacStep: Equatable, CustomStringConvertible {
             case "changeTab": .tab(number(0))
             case "mission": .missionControl(number(0))
             case "lock": .lock(number(0))
+            case "sleeps": .sleeps(display: number(0), ms: number(1))
             case "pause": .pause
             case "resume": .resume
             case "quit": .quit
@@ -213,6 +216,7 @@ enum MacStep: Equatable, CustomStringConvertible {
             case .tab(let window): "tab change in window \(window)"
             case .missionControl(let time): "Mission Control for \(time) ms"
             case .lock(let time): "locked for \(time) ms"
+            case .sleeps(let display, let time): "asleep for \(time) ms, and meanwhile display \(display) goes or another one comes"
             case .pause: "pause"
             case .resume: "resume"
             case .quit: "quit"
@@ -820,6 +824,15 @@ final class MacRun {
                 judge.disturbs()
                 mac.lock()
                 mac.pass(time.ms)
+                mac.wake()
+                judge.unlocks()
+            case .sleeps(let number, let time):
+                judge.disturbs()
+                mac.lock()
+                mac.pass(time.ms / 2)
+                let isAnyAway = spare.contains { display in !mac.displays.contains { $0.id == display.id } }
+                play(isAnyAway ? .plugs(number) : .unplugs(number))
+                mac.pass(time.ms / 2)
                 mac.wake()
                 judge.unlocks()
             case .pause:
