@@ -1,5 +1,6 @@
 import AppKit
 import Carbon
+import Common
 
 /// WorkspaceMenu: what happened in the last switches, for test builds. Off unless
 /// `defaults write local.cliecy.WorkspaceMenu switchLog -bool YES` was set when the app started. App names, times and frames.
@@ -43,6 +44,9 @@ final class SwitchLog {
         return Step.allCases.compactMap { step in steps[step].map { "\(step) \(Int((now - $0) * 1000))" } }.joined(separator: ", ")
     }
 
+    /// Something that led to no switch, such as a swipe that a row didn't take. It belongs to no command.
+    func note(_ text: String) { files.append(["\(Self.clock()) \(text)"]) }
+
     func note(_ event: SwitchOwner.Event, _ actions: [SwitchOwner.Action], _ state: SwitchOwner.State, _ time: Int, _ name: (UInt32) -> String?) {
         func called(_ id: UInt32) -> String { "\(name(id) ?? "?")#\(id)" }
         if case .wish(let wish) = event, wish.focus != nil {
@@ -56,7 +60,7 @@ final class SwitchLog {
         switch event {
             case .wish(let wish):
                 let scenes = wish.scenes.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value.workspace)[\($0.value.windows.map { called($0.window) }.joined(separator: " "))]" }
-                text = "wish \(wish.number) \(scenes.joined(separator: " ")) focus \(wish.focus.map { "\($0) (ms before: \(takeSteps()))" } ?? "-")"
+                text = "wish \(wish.number) \(scenes.joined(separator: " ")) focus \(wish.focus.map { "\($0) (ms before: \(takeSteps()))" } ?? "-") for \(Self.cause)"
             case .looked(let frames):
                 text = "looked " + (frames.map { frames in
                     frames.sorted { $0.key < $1.key }.map { "\(called($0.key)) \($0.value.map(Self.text) ?? "-")" }.joined(separator: ", ")
@@ -113,6 +117,15 @@ final class SwitchLog {
             try? await Task.sleep(for: .seconds(1))
             guard let found = self.switches.first(where: { $0.began == began }) else { return }
             self.files.keep(["", "FAULT \(text)"] + found.lines)
+        }
+    }
+
+    /// What the engine lays out for. The names of notices only: a command or a window can tell more than belongs here.
+    private static var cause: String {
+        switch refreshSessionEvent {
+            case .globalObserver(let name), .ax(let name): name
+            case let event?: String("\(event)".prefix { $0.isLetter })
+            case nil: "a step"
         }
     }
 

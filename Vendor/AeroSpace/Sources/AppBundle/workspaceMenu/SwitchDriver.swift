@@ -391,6 +391,15 @@ final class SwitchDriver {
         return !stage.isOutOfSight && stage.cover?.isScroll ?? true
     }
 
+    /// For the switch log.
+    func whyNoPan(_ display: UInt32) -> String {
+        if state.isPaused { return "paused" }
+        if state.isLocked { return "locked" }
+        if state.hasQuit || plan == nil { return "no plan" }
+        guard let stage = state.stages.first(where: { $0.display.id == display }) else { return "unknown" }
+        return stage.isOutOfSight ? "a native fullscreen Space" : stage.cover.map { "pictures \($0.phase)" } ?? "nothing"
+    }
+
     // MARK: Held by the fingers
 
     /// Fingers begin to move what this display shows: the pictures come up, and no window there is asked for anything until they let go.

@@ -77,6 +77,7 @@ struct HealthPage: View, SettingsPageInfo {
             macOS: ProcessInfo.processInfo.operatingSystemVersionString, architecture: architecture,
             context: context, connection: model.connection, settings: model.modes?.settings ?? WindowModeSettings(),
             displays: model.screens().map(\.frame), checks: model.health.checks(context))
+        if RealMac.isLeftAlone { return }
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         if pasteboard.setString(text, forType: .string) {

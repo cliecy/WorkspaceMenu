@@ -63,6 +63,8 @@ public enum StripPanAnswer: Sendable {
     let beganAt = EngineTime.current.now()
     /// In screens, positive towards the end of the row.
     var share = 0.0
+    /// The row has gone anywhere at all.
+    var hasMoved = false
     var heardAt: ContinuousClock.Instant
 }
 
@@ -133,6 +135,12 @@ private enum PanLimit {
     if monitor.visibleWorkspace.scrolls { SwitchDriver.shared.freshen(monitor.displayID) }
 }
 
+/// Why a swipe came to nothing, for the switch log. No names and no titles. Tests listen themselves.
+@MainActor var notesSwipe: (String) -> Void = { SwitchLog.shared?.note("swipe: \($0)") }
+
+/// The same from the app, for a swipe that it didn't pass on.
+@MainActor public func workspaceMenuNoteSwipe(_ text: String) { notesSwipe(text) }
+
 /// The display whose row is in the hand or on its way after that. Its windows are written one step after the other.
 @MainActor func pannedDisplay() -> CGDirectDisplayID? { pan?.display }
 
@@ -164,11 +172,22 @@ private enum PanLimit {
 
 @MainActor private func drop() {
     guard let last = pan else { return }
+    noteStill()
     last.ticks.stop()
     pan = nil
     guard case .held = last.stage, last.pictures.isForHand else { return }
     // Somebody else has the row now. This can be in the middle of a wish, and whatever that one changes ends the hold as well
     unsafe EngineTime.soon { if pan?.display != last.display { SwitchDriver.shared.letGo(last.display) } }
+}
+
+/// The pan is over, and the row has not moved at all.
+@MainActor private func noteStill() {
+    guard let pan, !pan.hasMoved else { return }
+    let strip = strips[pan.workspace]?.strip, stage = switch pan.stage { case .held: "held"; case .gliding: "gliding"; case .waiting: "waiting" }
+    let pictures = switch pan.pictures { case .none: "none"; case .asked: "asked"; case .up: "up"; case .wanted: "wanted"; case .held: "held" }
+    notesSwipe("ended without a step, \(stage), fingers \(Int((pan.share * 1000).rounded())) of 1000, view \(strip.map { Int(($0.offset * 1000).rounded()) } ?? -1), "
+        + "goal \(strip?.panGoal.map { Int(($0 * 1000).rounded()) }.map(String.init) ?? "-"), panned \(strip?.isPanned == true), pictures \(pictures), "
+        + "command \(FocusTurn.isAnyInBody), focus to come \(focusing.count)")
 }
 
 /// A native tab takes over the place of another one of its window.
@@ -226,19 +245,26 @@ public func workspaceMenuStripPan(
 
 @MainActor private func begin(at pointer: CGPoint) -> StripPanAnswer {
     let driver = SwitchDriver.shared
-    guard TrayMenuModel.shared.isEnabled, pointer.x.isFinite, pointer.y.isFinite, !globalUnsortedMonitorInfos.isEmpty else { return .busy }
+    guard TrayMenuModel.shared.isEnabled, pointer.x.isFinite, pointer.y.isFinite, !globalUnsortedMonitorInfos.isEmpty else { return refused("paused, or no display") }
     let monitor = Point(x: pointer.x, y: pointer.y).monitorApproximation, workspace = monitor.visibleWorkspace, display = monitor.displayID
-    guard workspace.scrolls, !workspace.rootTilingContainer.allLeafWindowsRecursive.isEmpty else { return .noRow }
-    guard currentlyManipulatedWithMouseWindowId == nil, !isLeftMouseButtonDown, driver.mayPan(display), let kept = strips[workspace.name], kept.isCurrent, !kept.isWaiting else { return .busy }
+    guard workspace.scrolls, !workspace.rootTilingContainer.allLeafWindowsRecursive.isEmpty else {
+        noteOnce("no row under the pointer, on display \(display)")
+        return .noRow
+    }
+    if isLeftMouseButtonDown { return refused("the left button is down") }
+    if currentlyManipulatedWithMouseWindowId != nil { return refused("a window counts as in the hand, and the button is up") }
+    guard driver.mayPan(display) else { return refused("the display is busy: \(driver.whyNoPan(display))") }
+    guard let kept = strips[workspace.name], kept.isCurrent, !kept.isWaiting else { return refused("the row is not in line with its windows") }
     // The last one may still be on its way. The new one goes on from there, and from the window that was to get the focus
     if pan?.workspace != workspace.name || !kept.strip.isPanned { letGo() }
-    guard var strip = strips[workspace.name]?.strip, !strip.isEmpty else { return .busy }
+    guard var strip = strips[workspace.name]?.strip, !strip.isEmpty else { return refused("the row is empty") }
     strip.beginPan(at: RowGlides.shared.take(display).map { strip.offset - $0 })
-    guard let focused = strip.panWindow else { return .busy }
+    guard let focused = strip.panWindow else { return refused("no window of the row has the focus") }
     strips[workspace.name]?.strip = strip
     lastPan += 1
     let now = EngineTime.current.now(), number = lastPan
     let ticks = RowTicks(display) { pan?.number == number && step(at: $0) }
+    if case .held = pan?.stage { noteStill() } // Let go, it is only caught again
     pan?.ticks.stop()
     pan = RowPan(number: number, workspace: workspace.name, display: display, ticks: ticks, focused: focused, former: strip.focusedWindow, toldAt: now, heardAt: now)
     if swipesPictures, driver.hold(display, isScroll: true) {
@@ -257,6 +283,19 @@ public func workspaceMenuStripPan(
     }
     return .taken
 }
+
+@MainActor private func refused(_ reason: String) -> StripPanAnswer {
+    noteOnce("not taken: \(reason)")
+    return .busy
+}
+
+/// The fingers ask again at every step, and the same reason is told once.
+@MainActor private func noteOnce(_ reason: String) {
+    let now = EngineTime.current.now()
+    if lastRefusal.map({ $0.reason != reason || now - $0.at > .milliseconds(300) }) ?? true { notesSwipe(reason) }
+    lastRefusal = (reason, now)
+}
+@MainActor private var lastRefusal: (reason: String, at: ContinuousClock.Instant)?
 
 /// Takes the row out of the hands of the pictures.
 @MainActor private func takeOver(_ number: Int) {
@@ -316,6 +355,7 @@ public func workspaceMenuStripPan(
 
 @MainActor private func move(_ hand: RowPan.Hand, _ workspace: Workspace, at time: TimeInterval) {
     guard let now = pan, let place = place(hand, now.share, workspace) else { return }
+    if abs(place.shift - hand.shift) >= 0.5 { pan!.hasMoved = true }
     SwitchDriver.shared.travel(place.shift - hand.shift, on: now.display, at: time)
 }
 
@@ -376,6 +416,7 @@ public func workspaceMenuStripPan(
         strip.movePan(to: goal)
         strips[now.workspace]?.strip = strip
         pan!.stage = .waiting
+        pan!.hasMoved = true
         if !FocusTurn.isAnyInBody { SwitchDriver.shared.wish(isCommand: false) } // It ends with a layout
         return
     }
@@ -436,7 +477,10 @@ public func workspaceMenuStripPan(
     strip.movePan(to: offset)
     strips[now.workspace]?.strip = strip
     let hasMoved = abs(strip.offset - before) * unit >= 0.5
-    if hasMoved { SwitchDriver.shared.wish(isCommand: false) }
+    if hasMoved {
+        pan!.hasMoved = true
+        SwitchDriver.shared.wish(isCommand: false)
+    }
     guard let after = pan, after.number == now.number else { return false }
     if isOver, focusing.isEmpty {
         letGo()
@@ -450,4 +494,5 @@ public func workspaceMenuStripPan(
 @MainActor func resetPanForTests() {
     drop()
     focusing = []
+    lastRefusal = nil
 }

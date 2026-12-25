@@ -47,6 +47,7 @@ func terminateApp() -> Never {
 
 extension String {
     func copyToClipboard() {
+        if isUnitTest { return } // WorkspaceMenu
         let pasteboard = NSPasteboard.general
         pasteboard.declareTypes([.string], owner: nil)
         pasteboard.setString(self, forType: .string)

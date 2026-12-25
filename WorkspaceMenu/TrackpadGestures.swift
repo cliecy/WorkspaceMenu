@@ -22,6 +22,8 @@ final class TrackpadGesturesController {
     var repeats: @MainActor (MouseButtonAction) -> Bool = { _ in false }
     /// Moves the scrolling row under the pointer: points since it began, to the right positive, and points per second.
     var pan: @MainActor (RowPan, CGFloat, CGFloat, CGPoint) -> RowPanAnswer = { _, _, _, _ in .noRow }
+    /// Why a swipe is not passed on, for the switch log of test builds. Nothing of the fingers.
+    var note: @MainActor (String) -> Void = { _ in }
     /// Three fingers are down that may do something with the modifiers held, so this is no waiting for the shortcuts.
     var onFingers: @MainActor () -> Void = {}
     /// Three fingers have come down at this place and may be about to move the row there.
@@ -157,7 +159,10 @@ final class TrackpadGesturesController {
     }
 
     private func take(_ events: [TrackpadSwipe.Event], of swipe: inout TrackpadSwipe, on trackpad: AnyHashable) {
-        if swipe.isSwiping, let owner, owner != trackpad { swipe.giveUp() }
+        if swipe.isSwiping, let owner, owner != trackpad {
+            note("not begun: another trackpad's swipe is under way")
+            swipe.giveUp()
+        }
         swipes[trackpad] = swipe.isEmpty ? nil : swipe
         guard owner == nil || owner == trackpad else { return }
         if swipe.isSwiping, owner == nil {
@@ -188,13 +193,20 @@ final class TrackpadGesturesController {
             letGo(.cancelled)
             (row, way, repeated) = (.none, 0, nil)
             guard !isRecording else { return }
-            if isDragging() { return row = .lost }
+            if isDragging() {
+                note("not begun: the left button is down")
+                return row = .lost
+            }
+            if direction == .left || direction == .right, let reason = whyNothing(fingers, direction) { note("not begun: \(reason)") }
             guard let (gesture, action) = found(fingers, direction), gesture.isHorizontal, action == .followRow || action == .scrollRow else { return }
             ask(at: pointer())
         case .moved(let distance, let velocity):
             way = distance
             // macOS drags with three fingers too, if the user has switched that on. The button goes down a moment after they set off.
-            if isDragging() { return letGo(.cancelled) }
+            if isDragging() {
+                if case .held = row { note("cancelled: the left button went down") }
+                return letGo(.cancelled)
+            }
             switch row {
             case .none, .lost: break
             case .awaited(let pointer): ask(at: pointer)
@@ -253,6 +265,18 @@ final class TrackpadGesturesController {
         guard action != .passThrough, !isBlocked() else { return nil }
         if isShowingShortcuts(), gesture.modifiers.isEmpty || !bindings.has(gesture) { return nil }
         return (gesture, action)
+    }
+
+    /// Why `found` finds nothing.
+    private func whyNothing(_ fingers: Int, _ direction: MouseDirection) -> String? {
+        if found(fingers, direction) != nil { return nil }
+        let flags = flags(), modifiers = MouseModifiers(flags)
+        if !canRun { return "paused, or no engine" }
+        if flags.contains(.maskCommand) { return "Command is held" }
+        if bindings.action(TrackpadGesture(fingers: fingers, direction: direction, modifiers: modifiers)) == .passThrough {
+            return modifiers.isEmpty ? "it has no action" : "it has no action with the modifiers held"
+        }
+        return isBlocked() ? "the panel is open, or the screen is locked" : "the shortcuts are shown"
     }
 
     private func done(_ fingers: Int, _ direction: MouseDirection?) {

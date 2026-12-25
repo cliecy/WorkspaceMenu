@@ -231,6 +231,7 @@ final class EngineSession {
     /// Starts a new copy of the app once this one has exited, then quits. The new copy takes the engine
     /// lock after this process releases it. With `argument` it does only that (WorkspaceMenuEntry).
     static func relaunch(_ argument: String? = nil) {
+        if RealMac.isLeftAlone { return }
         let path = Bundle.main.bundleURL.path
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")

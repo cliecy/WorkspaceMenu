@@ -13,7 +13,8 @@ import Common
 /// The loaded configuration moves the pointer when the focus changes.
 @MainActor public func workspaceMenuPointerFollowsFocus() -> Bool { config.onFocusChanged.flatten().contains { $0 is MoveMouseCommand } }
 
-/// Moves the pointer. False if there is no event to be had. In tests nothing moves: the real pointer belongs to whoever sits at this Mac.
+/// Moves the pointer, with a real event. In a test it does nothing: the pointer of this Mac belongs to whoever works on it. False if
+/// there is no event to be had.
 @MainActor var workspaceMenuMovePointer: @MainActor (CGPoint) -> Bool = { point in
     if isUnitTest { return true }
     guard let event = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left) else { return false }
