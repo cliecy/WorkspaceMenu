@@ -299,6 +299,10 @@ final class BenchApp: AbstractApp, @unchecked Sendable {
     @MainActor var answersTravel = 0
     /// This many requests from now on fail: frames are not taken and reads return nothing.
     @MainActor var failures = 0
+    /// macOS refuses every request to it. The engine notes that where it wanted to know something.
+    @MainActor var isRefused = false
+    /// How often the engine has asked it for anything.
+    @MainActor fileprivate(set) var timesAsked = 0
     /// How long each single call of a frame write takes: reading, the size, the position. The window list shows what is
     /// in between, for example a window at its new place with its old size.
     @MainActor var callTakes = 0
@@ -374,6 +378,7 @@ final class BenchApp: AbstractApp, @unchecked Sendable {
 
     @MainActor fileprivate func send(_ job: RunLoopJob, forgotten: (@MainActor () -> Void)? = nil, _ body: @escaping @MainActor (RunLoopJob) -> Void) {
         bench.clock.activity += 1
+        timesAsked += 1
         requests.append(Request(job: job, body: body, forgotten: forgotten))
         handleNext()
     }
@@ -395,15 +400,22 @@ final class BenchApp: AbstractApp, @unchecked Sendable {
         request.body(request.job)
     }
 
+    /// What a question gets when it is its turn.
+    @MainActor fileprivate func reply<T>(orElse silence: T, _ answer: () -> T) -> T {
+        if !isRefused { return answer() }
+        RefusedApps.shared.refused(pid)
+        return silence
+    }
+
     /// Asks the app something. The answer arrives when it gets to it. A cancelled question still waits for its turn,
     /// as in `Thread.runInLoop`.
-    @MainActor fileprivate func ask<T: Sendable>(_ cm: CancellationMode, _ answer: @escaping @MainActor () -> T) async throws -> T {
+    @MainActor fileprivate func ask<T: Sendable>(_ cm: CancellationMode, orElse silence: T, _ answer: @escaping @MainActor () -> T) async throws -> T {
         try checkCancellation(cm)
         let job = RunLoopJob(cm)
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                send(job, forgotten: { continuation.resume(throwing: CancellationError()) }) { job in
-                    if job.isCancelled { continuation.resume(throwing: CancellationError()) } else { continuation.resume(returning: answer()) }
+                send(job, forgotten: { continuation.resume(throwing: CancellationError()) }) { [self] job in
+                    if job.isCancelled { continuation.resume(throwing: CancellationError()) } else { continuation.resume(returning: reply(orElse: silence, answer)) }
                 }
             }
         } onCancel: {
@@ -435,6 +447,7 @@ final class BenchApp: AbstractApp, @unchecked Sendable {
         let known = Set(bench.windows.filter { $0.benchApp === self && $0.isBound }.map(\.windowId))
         return try await askForASecond(orElse: .silent) { [self] in
             if takesFailure() { return .silent }
+            RefusedApps.shared.answered(pid)
             let windows = windowsNow
             guard case .has(let has, let missing, let unread) = windows else { return windows }
             for window in bench.windows where missing.contains(window.windowId) && window.isLeftOut > 0 { window.isLeftOut -= 1 }
@@ -467,10 +480,17 @@ final class BenchApp: AbstractApp, @unchecked Sendable {
                 }
                 send(job, forgotten: { end(.failure(CancellationError())) }) { [self] job in
                     if job.isCancelled { return end(.failure(CancellationError())) }
-                    let said = answer()
+                    let said = reply(orElse: silence, answer)
                     if answersTravel == 0 { end(.success(said)) } else { bench.clock.after(answersTravel) { end(.success(said)) } }
                 }
-                if !isOver { bench.clock.after(1000, isLimit: true) { if !job.isCancelled { job.cancel(); end(.success(silence)) } } }
+                if !isOver {
+                    bench.clock.after(1000, isLimit: true) {
+                        if isOver || job.isCancelled { return }
+                        RefusedApps.shared.silent(self.pid)
+                        job.cancel()
+                        end(.success(silence))
+                    }
+                }
             }
         } onCancel: {
             job.cancel()
@@ -621,7 +641,7 @@ final class BenchWindow: Window, CustomStringConvertible, @unchecked Sendable {
     @MainActor override func getAxRect(_ cm: CancellationMode) async throws -> Rect? {
         if let frame = SwitchDriver.shared.frame(of: self) { return frame } // As `MacWindow`
         bench.log.add(.read(label))
-        return try await benchApp.ask(cm) { [self] in
+        return try await benchApp.ask(cm, orElse: nil) { [self] in
             if benchApp.takesFailure() { bench.log.add(.failed(label)); return nil }
             bench.log.add(.answered(label))
             return isClosed ? nil : place.end
@@ -629,10 +649,19 @@ final class BenchWindow: Window, CustomStringConvertible, @unchecked Sendable {
     }
 
     @MainActor override func getAxSize(_ cm: CancellationMode) async throws -> CGSize? { try await getAxRect(cm)?.size }
-    override func getTitle(_ cm: CancellationMode) async throws -> String { await title }
+    /// How long its app takes to say the title. Rules can ask for it.
+    @MainActor var titleTakes = 0
+    override func getTitle(_ cm: CancellationMode) async throws -> String { await titleInTime() }
+    @MainActor private func titleInTime() async -> String {
+        if titleTakes > 0 { await EngineTime.current.sleep(EngineTime.current.now() + .milliseconds(titleTakes)) }
+        return title
+    }
+    /// Its app says nothing about that.
+    @MainActor var hidesNativeState = false
     /// As `MacApp.getMacosWindowNativeState`: an app that doesn't name the window doesn't say this either.
     @MainActor override func getMacosWindowNativeState(_ cm: CancellationMode) async throws -> MacosWindowNativeState? {
-        isClosed || isLocked || isLeftOut > 0 || hasNoElement ? nil : nativeState
+        benchApp.timesAsked += 1
+        return benchApp.reply(orElse: nil) { hidesNativeState || isClosed || isLocked || isLeftOut > 0 || hasNoElement ? nil : nativeState }
     }
 
     /// As `MacApp.getAxUiElementWindowType`.
@@ -655,7 +684,7 @@ final class BenchWindow: Window, CustomStringConvertible, @unchecked Sendable {
 
     @MainActor override func nativeFocus(raise: Bool) { bench.mac.askFocus(self, raise: raise) }
     @MainActor override func hasEnded() async -> Bool {
-        (try? await benchApp.ask(.cancellable) { self.isClosed || self.isLocked || self.nativeState == .nativeMinimized || self.benchApp.isHidden }) ?? false
+        (try? await benchApp.ask(.cancellable, orElse: false) { self.isClosed || self.isLocked || self.nativeState == .nativeMinimized || self.benchApp.isHidden }) ?? false
     }
 }
 
@@ -682,6 +711,7 @@ struct BenchAx: WriterApp {
     private func ask<T: Sendable>(_ call: String, _ id: UInt32? = nil, _ body: @MainActor (BenchWindow?) -> AppReply<T>) -> AppReply<T> {
         MainActor.assumeIsolated {
             let window = id.flatMap { id in bench.windows.first { $0.number == id } }
+            if app.isRefused { return .refused }
             if id != nil, window?.isClosed != false || window?.hasNoElement == true { return .gone }
             app.handle(call)
             return body(window)
@@ -805,7 +835,7 @@ final class BenchMac {
         var isAsked = false
         app.send(job) { [self] job in
             if job.isCancelled { return }
-            let hasFailed = app.takesFailure()
+            let hasFailed = app.isRefused || app.takesFailure()
             if isAsked { // Only the window comes, and only inside its app
                 if hasFailed || window.isClosed || window.isBackgroundTab { return }
                 if frontPid == app.pid { bringToFront(window) } else { app.focusedWindow = window }
@@ -944,7 +974,7 @@ private final class BenchFront: AbstractApp {
     @MainActor func getFocusedWindow(_ cm: CancellationMode) async throws -> Window? {
         guard let app = bench.mac.front?.benchApp else { return nil }
         bench.log.add(.readFocus(app.name ?? ""))
-        let window = try await app.ask(cm) { app.takesFailure() ? nil : app.focusedWindow }
+        let window = try await app.ask(cm, orElse: nil) { app.takesFailure() ? nil : app.focusedWindow }
         return try await report(window)
     }
 
@@ -1100,7 +1130,7 @@ final class PassBench {
             writers: { [unowned self] in apps.map(\.writer) },
             askSize: { window, answer in
                 guard let window = window as? BenchWindow else { return answer(nil) }
-                window.benchApp.send(RunLoopJob(.nonCancellable)) { _ in answer(window.isClosed ? nil : window.place.end.size) }
+                window.benchApp.send(RunLoopJob(.nonCancellable)) { _ in answer(window.benchApp.reply(orElse: nil) { window.isClosed ? nil : window.place.end.size }) }
             },
             note: { [unowned self] window, wanted in
                 guard let window = window as? BenchWindow else { return }
@@ -1135,6 +1165,10 @@ final class PassBench {
     }
     /// The screen is locked, for example.
     var isAway = false
+    /// What macOS says about the permission. The apps are told on their own (`BenchApp.isRefused`).
+    var isAllowed = true
+    /// An app that refuses us also tells nothing by itself. Nobody has reported yet which of the two macOS does.
+    var refusingAppsAreMute = false
     private let appCenter = NotificationCenter(), workspaceCenter = NotificationCenter()
     /// Where the focus belongs after the user's last command or click: a workspace and, if it is known, a window. Nil
     /// after something else that may move the focus, such as a window that opens or closes.
@@ -1157,6 +1191,15 @@ final class PassBench {
     /// An engine that has just loaded its config and knows no window.
     private func setUpEngine() {
         setUpWorkspacesForTests()
+        WindowPermission.shared.ask = { [weak self] in self?.isAllowed != false }
+        WindowPermission.shared.askApps = { [weak self] in
+            for app in self?.apps ?? [] where !app.hasQuit {
+                let hasAnswer = try? await app.askForASecond(orElse: false) { !app.takesFailure() }
+                if hasAnswer == true { return true }
+            }
+            return false
+        }
+        WindowPermission.shared.registered = { [weak self] in Set(self?.apps.filter { !$0.hasQuit }.map(\.pid) ?? []) }
         TrayMenuModel.shared.isEnabled = true
         // As in the app. The callbacks could move the pointer or start programs.
         config.enableNormalizationFlattenContainers = true
@@ -1208,7 +1251,10 @@ final class PassBench {
     )
 
     /// An app tells the engine something, as `refreshObs` hears it.
-    fileprivate func report(_ app: BenchApp, _ notification: String) { RefreshOwner.shared.request(.app(app.pid), .ax(notification)) }
+    fileprivate func report(_ app: BenchApp, _ notification: String) {
+        if app.isRefused, refusingAppsAreMute { return }
+        RefreshOwner.shared.request(.app(app.pid), .ax(notification))
+    }
 
     // MARK: Setting up
 
@@ -1281,6 +1327,7 @@ final class PassBench {
                 if !hasQuit { log.add(.ended(what)) } // After quitting they end in any order
             } catch {
                 session.error = error
+                if error is WindowPermissionMissing { wish = nil } // The user got nothing
                 if !hasQuit { log.add(.ended(what), "\(error)") }
             }
         }
@@ -1338,14 +1385,16 @@ final class PassBench {
     }
 
     /// Quits: windows in a corner go back to where they were, each app has `limit` milliseconds, and then the engine is
-    /// gone. As the app does it, with the bench's own `workspaceMenuRestoreFramesForQuit`.
-    func quit(limit: Int = 1000) {
+    /// gone. As the app does it, with the bench's own `workspaceMenuRestoreFramesForQuit`. Without `namesPlaces` the engine has to
+    /// know them by itself, as for windows on a display that has just gone.
+    func quit(limit: Int = 1000, namesPlaces: Bool = true) {
         hasQuit = true
         RefreshOwner.shared.stop()
         for session in sessions { session.cancel() }
         let main = displays[0]
         let frames = WindowPlaces.quitFrames(workspaceMenuWindowPlacements(), fallback: ScreenArea(frame: main.rect.cgRect, visible: main.visibleRect.cgRect))
-        SwitchDriver.shared.askForQuit(Dictionary(uniqueKeysWithValues: windows.compactMap { window in frames[window.windowId.rawId].map { (window.number, $0) } }))
+        let places = Dictionary(uniqueKeysWithValues: windows.compactMap { window in frames[window.windowId.rawId].map { (window.number, $0) } })
+        SwitchDriver.shared.askForQuit(namesPlaces ? places : [:])
         for app in apps { app.writer.finish(within: .milliseconds(limit)) }
         let end = clock.now + limit
         while clock.fireNext(until: end) {}
@@ -1659,6 +1708,7 @@ final class PassBench {
 
     /// As `movedObs` and `resizedObs` hear it.
     fileprivate func reportMove(_ window: BenchWindow) {
+        if window.benchApp.isRefused, refusingAppsAreMute { return }
         RefreshOwner.shared.moved(window.isBound ? window : nil, of: window.app.pid, .ax(kAXMovedNotification))
     }
 
@@ -1776,6 +1826,8 @@ final class PassBench {
 
     /// Releases everything, so that nothing of this test runs into the next one.
     func finish() async throws {
+        isAllowed = true
+        for app in apps { app.isRefused = false }
         refreshesFollow = false
         for session in sessions { session.cancel() }
         for app in apps { app.beforeCall = nil; if hasQuit { app.forgetRequests() } else { app.answers = .after(0) } }
@@ -1786,6 +1838,8 @@ final class PassBench {
         TrayMenuModel.shared.isEnabled = true
         appForTests = nil
         nativeTabsServerForTests = nil
+        RefusedApps.shared.reset()
+        WindowPermission.shared = WindowPermission(refused: .shared)
         workspaceMenuHoldDesktop = nil
         workspaceMenuDesktopHasKeyboard = nil
         EngineTime.current = .real

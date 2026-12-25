@@ -525,6 +525,135 @@ struct FocusRequestsTest {
         #expect(comes(9, 2000) == [] && report(nine, 2001) == [] && requests.newest?.state == .confirmed)
     }
 
+    /// It is asked for twice, and its app refuses both times.
+    private func giveUp(_ target: FocusRequests.Target, _ time: Int) {
+        let second = check(requests.due(check(go(target, time))!.number, now: at(time + 500))!)!
+        #expect(requests.due(second.number, now: at(time + 1000)) == [] && requests.newest?.state == .missed)
+    }
+
+    /// It refused us and answers again. A window that hasn't come is asked for as if for the first time.
+    @Test func anAppThatAnswersAgainIsAskedAgain() {
+        arrive(one, 0)
+        #expect(requests.tryAgain(nil, now: at(1)) == []) // It is there
+        giveUp(nine, 40)
+        #expect(requests.tryAgain([1], now: at(60_000)) == [])
+        let again = requests.tryAgain([9], now: at(60_000))!
+        #expect(again.first == .send(9, raise: false) && requests.onTheWay == [nine]) // The earlier ones don't come any more
+        let last = requests.due(check(again)!.number, now: at(60_500))!
+        #expect(last.first == .send(9, raise: true))
+        #expect(requests.due(check(last)!.number, now: at(61_000)) == [] && requests.newest?.state == .missed)
+        // A newer command has decided, and asks for its own window as soon as that is in place
+        requests.decided(by: requests.nextNumber())
+        #expect(requests.tryAgain(nil, now: at(62_000)) == [])
+        _ = requests.asked(two, now: at(62_001))
+        #expect(requests.tryAgain(nil, now: at(62_002)) == [] && requests.newest?.state == .waiting)
+    }
+
+    /// It may have refused that one as well, and nobody would ask again after the second (seed 8001).
+    @Test(arguments: [false, true]) func whatWasSentLatelyIsSentAgain(isRepeated: Bool) {
+        arrive(one, 0)
+        let first = check(go(nine, 40))!
+        if isRepeated { _ = requests.due(first.number, now: at(540)) }
+        let again = requests.tryAgain(nil, now: at(600))!
+        #expect(sends(again) == [9] && requests.due(first.number, now: at(601)) == [])
+        let last = requests.due(check(again)!.number, now: at(1100))!
+        #expect(sends(last) == [9])
+        #expect(requests.due(check(last)!.number, now: at(1600)) == [] && requests.newest?.state == .missed)
+    }
+
+    /// Its app came, but refused to raise the window. So it has another one in front, perhaps on a hidden workspace.
+    @Test func anAppThatCameWithAnotherWindowIsAskedAgain() {
+        let left = Self.target(1, pid: 7), right = Self.target(2, pid: 7)
+        arrive(nine, 0)
+        let first = check(go(left, 2000))!
+        #expect(comes(7, 2010) == [] && report(right, 2020) == [])
+        #expect(requests.due(first.number, now: at(2500)) == nil)
+        let second = check(report(right, 2501))!
+        #expect(requests.due(second.number, now: at(3001)) == nil && report(right, 3002) == [] && requests.newest?.state == .missed)
+        #expect(sends(requests.tryAgain(nil, now: at(60_000))!) == [1])
+    }
+
+    /// The user is in System Settings by then, which our panel has opened, so nobody has heard a click.
+    @Test func whoeverIsInFrontByThenStaysThere() {
+        arrive(one, 0)
+        giveUp(nine, 2000)
+        #expect(comes(5, 9000) == [] && requests.tryAgain(nil, now: at(60_000)) == [])
+        #expect(follows(report(Self.target(5), 60_001)) == 5)
+    }
+
+    /// The same, and our request was never settled, because nobody could read anything. It is over all the same: the next command
+    /// for that window sends a new one (seed 3081).
+    @Test func aRequestFromBeforeIsNotUnderWayForEver() {
+        let left = Self.target(1, pid: 7), right = Self.target(2, pid: 7)
+        arrive(nine, 0)
+        let first = check(go(left, 2000))!
+        #expect(comes(7, 2010) == [] && report(right, 2020) == [])
+        #expect(requests.due(first.number, now: at(2500)) == nil && requests.newest?.state == .sent)
+        #expect(comes(5, 9000) == [] && requests.tryAgain(nil, now: at(60_000)) == [])
+        #expect(sends(go(left, 60_100)) == [1])
+    }
+
+    /// The user has clicked or typed something since, in the app that is still in front. It can be a new window that nobody
+    /// knows yet (seed 2047). Or it was the menu bar, or Cmd-C, and nothing has changed. So macOS is asked first.
+    @Test(arguments: [true, false], [true, false]) func theUserMayBeInANewWindowByThen(isNew: Bool, isClick: Bool) {
+        arrive(one, 0)
+        giveUp(nine, 2000)
+        #expect(reportNothing(4000) == []) // The app in front refuses to say which window it has
+        if isClick { _ = requests.clicked(nil, now: at(5000)) } else { requests.pressed(isCommand: true) }
+        #expect(requests.tryAgain(nil, now: at(60_000)) == nil)
+        let actions = report(isNew ? Self.target(10, pid: 1) : one, 60_001, here: isNew)
+        #expect(follows(actions) == (isNew ? 10 : nil) && sends(actions) == (isNew ? [] : [9]))
+    }
+
+    /// The app in front refused as well, and answers first. It has the same window as before, so the user needn't have gone there,
+    /// whatever they have typed since. Had it really had none in between, they would have.
+    @Test(arguments: [true, false]) func whatARefusalHidIsNoNews(hasRefused: Bool) {
+        arrive(one, 0)
+        giveUp(nine, 2000)
+        #expect(reportNothing(4000) == [])
+        requests.pressed(isCommand: true)
+        if hasRefused { #expect(requests.tryAgain([1], now: at(5000)) == []) }
+        #expect(follows(report(one, 5001)) == (hasRefused ? nil : 1))
+        if hasRefused { #expect(requests.tryAgain([9], now: at(6000)) == nil && sends(report(one, 6001)) == [9]) }
+    }
+
+    /// They opened it right before the key, so its app was in front then already, and nobody has known its window since.
+    @Test func thatWindowMayHaveBeenThereBeforeTheKey() {
+        arrive(one, 0)
+        #expect(comes(5, 1990) == [])
+        giveUp(nine, 2000)
+        _ = requests.clicked(nil, now: at(5000))
+        #expect(requests.tryAgain(nil, now: at(60_000)) == nil)
+        #expect(follows(report(Self.target(5), 60_001, here: true)) == 5)
+    }
+
+    /// The app in front hangs, or has no window of ours.
+    @Test func thatIsSettledWithoutAnAnswerToo() {
+        arrive(one, 0)
+        giveUp(nine, 2000)
+        _ = requests.clicked(nil, now: at(5000))
+        #expect(requests.tryAgain(nil, now: at(60_000)) == nil && sends(reportNothing(60_001)) == [9])
+    }
+
+    /// The user has clicked another window of ours. Its app isn't asked for anything: a read says whether they are in it.
+    @Test func aClickMeanwhileCounts() {
+        arrive(one, 0)
+        giveUp(nine, 2000)
+        _ = requests.clicked(two, now: at(5000))
+        #expect(requests.tryAgain(nil, now: at(5100)) == [])
+        #expect(follows(report(two, 5101)) == 2)
+    }
+
+    /// It was asked for earlier, and covers the newest one. Nobody has gone there.
+    @Test func aLateAppInFrontIsNoReasonToStay() {
+        arrive(one, 0)
+        _ = go(Self.target(5), 2000)
+        _ = go(nine, 2040)
+        let second = check(requests.due(check(comes(5, 2100))!.number, now: at(2600))!)!
+        #expect(requests.due(second.number, now: at(3100)) == [] && requests.newest?.state == .missed)
+        #expect(sends(requests.tryAgain(nil, now: at(60_000))!) == [9])
+    }
+
     @Test func theAppIsThereWithAnotherWindow() {
         let left = Self.target(1, pid: 7), right = Self.target(2, pid: 7)
         arrive(nine, 0)
@@ -831,6 +960,8 @@ private final class Rules {
     func reset() { rules = FocusRequests() }
     var newest: FocusRequests.Request? { rules.newest }
     var isUnasked: Bool { rules.isUnasked }
+    var onTheWay: [FocusRequests.Target] { rules.onTheWay }
+    func tryAgain(_ apps: Set<Int32>?, now: ContinuousClock.Instant) -> [FocusRequests.Action]? { rules.tryAgain(apps, now: now) }
     func isInFront(_ window: OpaqueWindowId) -> Bool { rules.isInFront(window) }
     func nextNumber() -> Int { rules.nextNumber() }
     func isOverruled(_ command: Int) -> Bool { rules.isOverruled(command) }

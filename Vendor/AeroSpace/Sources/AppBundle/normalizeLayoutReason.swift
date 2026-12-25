@@ -1,11 +1,15 @@
 import Common
+import Darwin
 
-/// WorkspaceMenu: only these windows. Nothing is new about the others. Popups are `RefreshOwner`'s.
-@MainActor func normalizeLayoutReason(of windows: [Window]) async throws {
+/// WorkspaceMenu: only these windows. Nothing is new about the others. Popups are `RefreshOwner`'s. Returns the apps that didn't
+/// say enough about one.
+@MainActor func normalizeLayoutReason(of windows: [Window]) async throws -> Set<pid_t> {
     let windows = windows.filter { !($0.parent is MacosPopupWindowsContainer) }
     let cm = CancellationMode.cancellable
+    var unread: Set<pid_t> = []
     let states = try await windows.mapConcurrentlyOnMain(cm) { try await $0.getMacosWindowNativeState(cm) }
     for (window, state) in zip(windows, states) where window.isBound && window.lifeStatus != .dead {
+        if state == nil { unread.insert(window.app.pid) }
         // A minimized window has none. Taken only now, because an empty one can go while the apps answer
         let workspace = window.nodeWorkspace ?? globalFocus.workspace
         // If its app doesn't say, it is as before. On a locked screen no app does
@@ -42,6 +46,7 @@ import Common
                 }
         }
     }
+    return unread
 }
 
 @MainActor func exitMacOsNativeUnconventionalState(

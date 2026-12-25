@@ -23,14 +23,14 @@ func runRefreshPass(
 
             return try await FocusTurn.$cause.withValue(read) {
                 await refreshModel_nonCancellable()
-                let unsettled = try await RefreshOwner.shared.take(work, from: source)
+                var unsettled = try await RefreshOwner.shared.take(work, from: source)
                 // Garbage collect workspaces after apps, because workspaces contain apps.
                 Workspace.garbageCollectUnusedWorkspaces()
                 normalizeContainers()
 
                 updateTrayText()
                 SecureInputPanel.shared.refresh()
-                try await normalizeLayoutReason(of: Window.all.filter { work.answers[$0.app.pid] != nil || work.windows[$0.windowId] != nil })
+                unsettled.unread.formUnion(try await normalizeLayoutReason(of: Window.all.filter { work.answers[$0.app.pid] != nil || work.windows[$0.windowId] != nil }))
                 publishNativeSpaceChanges()
                 try checkCancellation(.cancellable)
                 FocusOwner.shared.askIfUnasked()
@@ -56,6 +56,7 @@ func runLightSession<T>(
 ) async throws -> T {
     let state = signposter.beginInterval(#function, "event: \(event) axTaskLocalAppThreadToken: \(axTaskLocalAppThreadToken?.idForDebug)")
     defer { signposter.endInterval(#function, state) }
+    if !WindowPermission.shared.mayRun(event) { throw WindowPermissionMissing() } // WorkspaceMenu
     if !event.isFocusFollowsMouse { RefreshOwner.shared.commandBegan() } // Give priority to runSession
     defer { if !event.isFocusFollowsMouse { RefreshOwner.shared.commandEnded(event) } }
     cancelFocusFollowsMouse(event) // WorkspaceMenu: it is older

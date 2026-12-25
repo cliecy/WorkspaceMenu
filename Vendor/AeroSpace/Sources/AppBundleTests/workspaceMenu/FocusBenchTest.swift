@@ -771,6 +771,23 @@ struct FocusBenchTest {
         try await bench.finish()
     }
 
+    /// The rule asks for the title and waits. Until it has run, the window is only passing through the workspace in front, and
+    /// somebody else who asks what is in front must not take it for its place.
+    @Test(arguments: [0, 10, 40]) func aWindowIsNotFollowedToWhereItsRuleTakesItFrom(_ pause: Int) async throws {
+        let bench = try await bench(["7", "1"])
+        var matcher = LegacyWindowDetectedCallbackMatcher()
+        matcher.windowTitleRegexSubstring = try CaseInsensitiveRegex.new("new").get()
+        config.onWindowDetected = [WindowDetectedCallback(matcher: .legacy(matcher), rawRun: parseCommand("move-node-to-workspace 5").cmdOrDie)]
+        await bench.pass(1500)
+        let new = bench.open("new", app: "w7")
+        new.titleTakes = 50
+        await bench.pass(pause)
+        bench.command("balance-sizes")
+        try await bench.settle()
+        #expect(new.nodeWorkspace?.name == "5" && globalFocus.windowOrNil === new && bench.mac.front === new, "\(bench.log.text)")
+        try await bench.finish()
+    }
+
     /// The app answers late, and the user has opened a window in it by then. Until then nobody knows that the first one came.
     @Test(arguments: [0, 100, 400, 700]) func aWindowOpenedRightAfterAKeyKeepsTheKeys(_ pause: Int) async throws {
         let bench = try await bench(["2", "1"])

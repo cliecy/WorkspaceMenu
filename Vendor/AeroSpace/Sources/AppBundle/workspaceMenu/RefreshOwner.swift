@@ -131,7 +131,8 @@ final class RefreshOwner {
 
     /// For tests.
     var isAtRest: Bool {
-        questions.isEmpty && !requests.isPassRunning && look == nil && watch == nil && (source == nil || !TrayMenuModel.shared.isEnabled || requests.due == nil)
+        questions.isEmpty && !requests.isPassRunning && look == nil && watch == nil
+            && (source == nil || !TrayMenuModel.shared.isEnabled || !WindowPermission.shared.mayAsk || requests.due == nil)
     }
 
     // MARK: Carrying out
@@ -148,7 +149,8 @@ final class RefreshOwner {
     }
 
     private func step() {
-        guard let source, TrayMenuModel.shared.isEnabled else { return endLook() }
+        // Without the permission everything asked for waits here
+        guard let source, TrayMenuModel.shared.isEnabled, WindowPermission.shared.mayRefresh() else { return endLook() }
         let actions = requests.next(now: now, haveDisplaysMoved: { haveMonitorsMoved }, allApps: source.apps)
         if requests.isBetweenDisplays {
             endLook()
@@ -316,7 +318,8 @@ final class RefreshOwner {
         let display = isStartup ? SwitchDriver.shared.frame(of: window)?.center.monitorApproximation ?? mainMonitorInfo : nil
         window.relayoutWindow(as: type, on: display?.visibleWorkspace ?? globalFocus.workspace)
         let isNew = window.isNewSince != nil
-        window.isNewSince = nil
+        // Its rules can wait, and take it elsewhere. Until then nobody else follows it here (`FocusOwner.reported`)
+        defer { window.isNewSince = nil }
         if isNew, try await restoreClosedWindowsCacheIfNeeded(newlyDetectedWindow: window) { return }
         await runOnWindowDetected(ifConventional: window)
     }

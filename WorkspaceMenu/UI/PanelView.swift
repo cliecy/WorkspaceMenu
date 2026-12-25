@@ -316,8 +316,9 @@ private struct ProblemRow: View {
                          primary: (L.tryAgainNow, { state.perform(.reconnect) }))
             }
         case .accessibility:
-            DSBanner(status: .warn, title: L.allowToArrange, caption: L.allowMessage,
-                     primary: (L.openAccessibilitySettings, { state.perform(.openAccessibilitySettings) }))
+            DSBanner(status: .warn, title: L.accessTitle(model.accessProblem),
+                     caption: L.accessMessage(model.accessProblem, offersRestart: model.accessOffersRestart),
+                     primary: (model.accessFix.title, { state.perform(model.accessFix.action) }))
         case .notRunning:
             DSBanner(status: .error, title: L.problemSentence(.aeroSpaceNotRunning),
                      primary: (L.openAeroSpace, { state.perform(.launchAeroSpace) }),

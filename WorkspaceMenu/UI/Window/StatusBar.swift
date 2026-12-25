@@ -75,9 +75,10 @@ struct StatusBarView: View {
     @ViewBuilder
     private var notice: some View {
         if let message = feedback.current {
+            // A long one gets a second line rather than the room of what stands beside it.
             InlineNotice(message: message)
-                .fixedSize(horizontal: true, vertical: false)
                 .frame(maxWidth: 640, alignment: .leading)
+                .layoutPriority(1)
         }
     }
 

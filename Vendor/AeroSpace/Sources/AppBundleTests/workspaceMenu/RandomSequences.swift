@@ -387,6 +387,7 @@ struct RandomSequencesTest {
         1279, 1316, // A workspace was dropped while a command waited, which ended the engine
         1072, 2197, 6810, 8265, // A new tab was followed before it was known whose tab it is
         1510, 2172, 7033, 7146, // A window that its app was slow to report passed for one that had opened after the request
+        4749, // The engine asked for a window that had become a background tab
         3264, // An app that came by itself passed for the one chosen with Cmd-Tab, although a shortcut had followed
         6926, // A click passed for the late answer to an earlier request
         237, // A wait in a canceled refresh went round in circles
