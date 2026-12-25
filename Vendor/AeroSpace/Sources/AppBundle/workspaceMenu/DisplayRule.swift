@@ -45,8 +45,14 @@ enum DisplayRule {
     }
 
     /// Equally good displays; the one used last wins. Empty if none lies there.
-    static func targets(_ displays: [Rect], from here: Int, _ start: Turned, _ direction: CardinalDirection) -> [Int] {
+    @MainActor static func targets(_ displays: [Rect], from here: Int, _ start: Turned, _ direction: CardinalDirection) -> [Int] {
         let turned = displays.map { Turned($0, direction) }
+        if let kept = redirected(displays)[Key(display: here, direction: direction)],
+           start.shared(turned[kept]) > 0 || turned[here].shared(turned[kept]) <= 0 { return [kept] }
+        return targets(turned, here, start)
+    }
+
+    private static func targets(_ turned: [Turned], _ here: Int, _ start: Turned) -> [Int] {
         let ahead = straightAhead(turned, here, start)
         return ahead.isEmpty ? beside(turned, here, start) : ahead
     }
@@ -96,6 +102,93 @@ enum DisplayRule {
         func aside(_ index: Int) -> CGFloat { max(0, -start.shared(turned[index])) }
         let nearest = first.map(aside).min() ?? 0
         return first.filter { aside($0) < nearest + near }
+    }
+}
+
+// MARK: Nobody is cut off
+
+extension DisplayRule {
+    fileprivate struct Key: Hashable {
+        let display: Int
+        let direction: CardinalDirection
+    }
+
+    @MainActor private static var known: (displays: [CGRect], redirected: [Key: Int])?
+
+    /// In a few arrangements no keys lead to some display, because the opposite key only goes back. There a key goes to it that
+    /// has it on its side. Worked out once for each arrangement, with windows that fill their displays.
+    @MainActor fileprivate static func redirected(_ displays: [Rect]) -> [Key: Int] {
+        guard displays.count > 2, displays.count <= 6 else { return [:] } // More would take too long
+        let frames = displays.map(\.cgRect)
+        if let known, known.displays == frames { return known.redirected }
+        let result = findRedirected(displays)
+        known = (frames, result)
+        return result
+    }
+
+    private static func findRedirected(_ displays: [Rect]) -> [Key: Int] {
+        var turned: [CardinalDirection: [Turned]] = [:]
+        var table: [Key: [Int]] = [:]
+        for direction in CardinalDirection.allCases {
+            let all = displays.map { Turned($0, direction) }
+            turned[direction] = all
+            for here in all.indices { table[Key(display: here, direction: direction)] = targets(all, here, all[here]) }
+        }
+        let usual = table
+        var result: [Key: Int] = [:]
+        var missing = cutOff(displays.count, table)
+        while !missing.isEmpty {
+            var best: (score: [CGFloat], key: Key, target: Int)?
+            for target in Set(missing.map(\.target)).sorted() {
+                for here in displays.indices where here != target {
+                    for (number, direction) in CardinalDirection.allCases.enumerated() {
+                        let key = Key(display: here, direction: direction)
+                        guard result[key] == nil, let all = turned[direction] else { continue }
+                        let from = all[here], to = all[target]
+                        guard to.x0 < from.x0, to.x1 <= from.x0 || to.x1 - from.x0 <= near && from.shared(to) >= -near else { continue }
+                        var changed = table
+                        changed[key] = [target]
+                        // What the key loses: nothing, or a display far away
+                        let lost = (usual[key] ?? []).map { from.distance(all[$0]) }.min() ?? 1e9
+                        let score = [CGFloat(cutOff(displays.count, changed).count), from.distance(to), -lost, -max(0, from.shared(to)),
+                                     from.x1 - from.x0, from.side, displays[here].minX, displays[here].minY, displays[target].minX, displays[target].minY,
+                                     CGFloat(number)]
+                        if best.map({ score.lexicographicallyPrecedes($0.score) }) ?? true { best = (score, key, target) }
+                    }
+                }
+            }
+            guard let best else { break }
+            table[best.key] = [best.target]
+            let left = cutOff(displays.count, table)
+            guard left.count < missing.count else { break } // So it ends
+            result[best.key] = best.target
+            missing = left
+        }
+        return result
+    }
+
+    /// The pairs where no keys lead from the first display to the second for sure. Of several equal ones it may be any, and the
+    /// key opposite to the last one only goes back.
+    private static func cutOff(_ count: Int, _ table: [Key: [Int]]) -> [(start: Int, target: Int)] {
+        var result: [(start: Int, target: Int)] = []
+        for target in 0 ..< count {
+            for start in 0 ..< count where start != target {
+                var seen: Set<Key> = []
+                var open: [(display: Int, by: CardinalDirection?)] = [(start, nil)]
+                var isReached = false
+                while !isReached, let (display, by) = open.popLast() {
+                    for direction in CardinalDirection.allCases where by == nil || direction != by?.opposite {
+                        let next = table[Key(display: display, direction: direction)] ?? []
+                        if next == [target] { isReached = true }
+                        for other in next where other != target {
+                            if seen.insert(Key(display: other, direction: direction)).inserted { open.append((other, direction)) }
+                        }
+                    }
+                }
+                if !isReached { result.append((start, target)) }
+            }
+        }
+        return result
     }
 }
 
