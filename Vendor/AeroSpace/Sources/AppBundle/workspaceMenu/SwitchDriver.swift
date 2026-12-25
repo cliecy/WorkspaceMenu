@@ -488,7 +488,8 @@ final class SwitchDriver {
         if due <= now { return later { if $0.nextLook == nil { $0.look() } } }
         nextLook = Task.startUnstructured { @MainActor in
             await EngineTime.current.sleep(due)
-            self.look()
+            // Another look came first, and its answer may have ordered the next one already
+            if !Task.isCancelled { self.look() }
         }
     }
 

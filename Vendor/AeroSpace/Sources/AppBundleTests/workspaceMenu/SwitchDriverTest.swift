@@ -179,6 +179,29 @@ struct SwitchDriverTest {
 
     // MARK: Looks
 
+    /// A new window has to be found while the next look is due already. That one is dropped, and doesn't bring on another.
+    @Test func aLookThatComesFirstReplacesTheNextOne() async throws {
+        let bench = try await PassBench()
+        for number in 1 ... 4 { bench.window("w\(number)", on: "2", app: "a") }
+        bench.window("b", on: "1", app: "b")
+        try await bench.onePass()
+        bench.app("a").answers = .after(60)
+        bench.server.reads = []
+        for number in 1 ... 8 {
+            bench.command("workspace \(number % 2 + 1)")
+            await bench.pass(4)
+            currentlyManipulatedWithMouseWindowId = number % 2 == 0 ? bench["b"].windowId : nil
+            bench.command("workspace \(number % 2 + 1)")
+            await bench.pass(5)
+        }
+        currentlyManipulatedWithMouseWindowId = nil
+        let atOnce = Dictionary(grouping: bench.server.reads, by: { $0 }).values.map(\.count).max() ?? 0
+        #expect(atOnce == 1, "\(bench.server.reads)")
+        bench.app("a").answers = .after(0)
+        try await bench.settle()
+        try await bench.finish()
+    }
+
     /// A video keeps its shape when the user makes it smaller, just as every window does in Mission Control.
     @Test func aSmallerVideoIsKnownSoon() async throws {
         let bench = try await PassBench()
