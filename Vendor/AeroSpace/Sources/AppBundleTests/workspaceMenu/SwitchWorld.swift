@@ -297,19 +297,19 @@ final class SwitchWorld {
     private(set) var isLocked = false
     /// The list can't be read.
     var isBlind = false
-    /// Mission Control: every window is reported small.
+    /// Mission Control: every window is reported small, and `WindowSight` doesn't pass such a list on.
     var isScaled = false { didSet { noticeMove() } }
 
     private func look() {
         guard !hasQuit else { return }
-        if isBlind { return feed(.looked(nil)) }
-        if !isScaled { moved = [] }
+        if isBlind || isScaled { return feed(.looked(nil)) }
+        moved = []
         var frames: [WindowId: CGRect?] = [:]
         for (id, window) in windows {
             if window.isAway { frames[id] = .some(nil); continue }
             let frame = frame(id)
-            frames[id] = isScaled ? CGRect(x: 300 + frame.minX / 10, y: 300 + frame.minY / 10, width: frame.width / 3, height: frame.height / 3) : frame
-            if !isScaled, let target = window.target, isNear(frame, target) { windows[id]!.target = nil; note(.seen(id)) }
+            frames[id] = frame
+            if let target = window.target, isNear(frame, target) { windows[id]!.target = nil; note(.seen(id)) }
         }
         feed(.looked(frames))
     }
