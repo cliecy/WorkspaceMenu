@@ -364,6 +364,14 @@ final class FakeMac: @unchecked Sendable {
         openPoint(of: window, ([0.5, 0.3, 0.7, 0.15, 0.85] as [CGFloat]).map { CGPoint(x: window.shown.minX + window.shown.width * $0, y: window.shown.minY + 10) })
     }
 
+    /// Where the hand can take its right edge, or the lower one.
+    func openEdge(of window: FakeWindow, isRight: Bool) -> CGPoint? {
+        let frame = window.shown
+        return openPoint(of: window, ([0.5, 0.3, 0.7, 0.15, 0.85] as [CGFloat]).map {
+            isRight ? CGPoint(x: frame.maxX - 3, y: frame.minY + frame.height * $0) : CGPoint(x: frame.minX + frame.width * $0, y: frame.maxY - 3)
+        })
+    }
+
     /// Where the wallpaper of this display shows, and somebody can click it.
     func openWallpaper(of display: Display) -> CGPoint? {
         let top = max(display.area.minY, display.frame.minY + 30), area = CGRect(x: display.area.minX, y: top, width: display.area.width, height: display.area.maxY - top).insetBy(dx: 2, dy: 2)

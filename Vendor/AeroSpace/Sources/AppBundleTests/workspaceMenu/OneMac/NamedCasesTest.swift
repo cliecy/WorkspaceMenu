@@ -2516,6 +2516,44 @@ import Testing
         }
     }
 
+    /// The border between two tiles in somebody's hand. Both follow it, and it stays where they let it go.
+    @Test(arguments: [1, 15, 40, 70, 120], [250, -300, 40]) func e1TheBorderBetweenTwoTiles(_ cost: Int, _ way: Int) {
+        for isLeftSlow in [true, false] {
+            on(world([isLeftSlow ? takes(cost.ms) : usual, isLeftSlow ? usual : takes(cost.ms), usual], [w(0, 1), w(1, 1), w(2, 2)])) { run in
+                run.does("click -1; wait 1500")
+                let (left, right) = (run.window(1).shown, run.window(2).shown)
+                run.does("edge -1 \(way) 0; wait 3000")
+                let (first, second) = (run.window(1).shown, run.window(2).shown), what: Comment = "\(isLeftSlow ? "the left" : "the right") app is slow: \(first), \(second)"
+                #expect(abs(first.width - left.width - CGFloat(way)) <= 10, what)
+                #expect(first.minX == left.minX && abs(first.maxX - second.minX) <= 2 && abs(second.maxX - right.maxX) <= 2, what)
+                run.expect(1, 1)
+            }
+        }
+    }
+
+    /// They let the border go and click the other tile at once. No window changes its place, and the two still share the display.
+    @Test(arguments: [1, 15, 40, 70, 120], [0, 30, 100, 300]) func e2TheBorderIsLetGoAndTheOtherTileClicked(_ cost: Int, _ pause: Int) {
+        on(world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 1), w(2, 2)])) { run in
+            run.does("click -1; wait 1500; edge -1 200 0; wait \(pause); click -2; wait 3000")
+            let (first, second) = (run.window(1).shown, run.window(2).shown)
+            #expect(first.minX < second.minX && abs(first.maxX - second.minX) <= 2, "\(first), \(second)")
+            run.expect(1, 2)
+        }
+    }
+
+    /// In a row they make a column wider, and the others go on beside it.
+    @Test(arguments: [1, 15, 70], [250, -300]) func e3TheEdgeOfAColumn(_ cost: Int, _ way: Int) {
+        var world = world([takes(cost.ms), takes(cost.ms), usual], [w(0, 1), w(1, 1), w(2, 1)])
+        world.layouts = [1: .scrolling]
+        on(world) { run in
+            run.does("click -1; wait 1500")
+            let width = run.window(1).shown.width
+            run.does("edge -1 \(way) 0; wait 3000")
+            #expect(abs(run.window(1).shown.width - width - CGFloat(way)) <= 10, "\(width) → \(run.window(1).shown.width)")
+            run.expect(1, 1)
+        }
+    }
+
     /// ⌘` goes to the next window of the app in front. One that waits on another workspace brings that workspace along, and pressed once more it goes on.
     @Test(arguments: [1, 15, 70, 120], [0, 300, 1500]) func k1TheNextWindowOfTheSameApp(_ cost: Int, _ pause: Int) {
         for held in [nil, 0, 60, 400] as [Int?] {

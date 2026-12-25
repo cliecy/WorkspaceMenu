@@ -263,8 +263,8 @@ extension MacSequence {
         return sequence
     }
 
-    /// The seeds above this have the desks and the people of the last kinds but one, and what else hands do all day: ⌘`, and clicks on windows and on
-    /// the wallpaper.
+    /// The seeds above this have the desks and the people of the last kinds but one, and what else hands do all day: ⌘`, clicks on windows and on
+    /// the wallpaper, and edges that they drag.
     static let handDesks: UInt64 = 90_000
 
     private static func handDesk(_ number: UInt64) -> MacSequence {
@@ -272,8 +272,9 @@ extension MacSequence {
         sequence.steps = sequence.steps.flatMap { step -> [MacStep] in
             guard case .wait = step, random.number(0 ... 4) == 0 else { return [step] }
             let hand: MacStep = switch random.number(0 ... 9) {
-                case ..<5: .cycle
-                case ..<8: .wallpaper(random.number(0 ... 3))
+                case ..<4: .cycle
+                case ..<6: .wallpaper(random.number(0 ... 3))
+                case ..<8: random.number(0 ... 2) > 0 ? .edge(random.number(0 ... 11), x: random.number(-8 ... 8) * 50 + 25, y: 0) : .edge(random.number(0 ... 11), x: 0, y: random.number(-6 ... 6) * 50 + 25)
                 default: .click(random.number(0 ... 11))
             }
             return [step, hand, .wait(random.pick([5, 40, 300, 1500]))]

@@ -29,6 +29,8 @@ enum MacStep: Equatable, CustomStringConvertible {
     /// ⌘`: the next window of the app in front, also one that waits in its corner.
     case cycle
     case drag(Int, x: Int, y: Int)
+    /// They take the right edge of a window, or the lower one, and make it wider or higher by this.
+    case edge(Int, x: Int, y: Int)
     /// The same, but they keep it in their hand and go on with shortcuts. Anything else lets it go first.
     case grab(Int, x: Int, y: Int), letGo
     case open(app: Int), close(Int), minimise(Int), restore(Int)
@@ -95,6 +97,7 @@ enum MacStep: Equatable, CustomStringConvertible {
             case "dockOption": .pick(app: number(0), isDock: true, hidesOther: true)
             case "menu": .pick(app: number(0), isDock: false, isMenu: true)
             case "drag": .drag(number(0), x: number(1), y: number(2))
+            case "edge": .edge(number(0), x: number(1), y: number(2))
             case "grab": .grab(number(0), x: number(1), y: number(2))
             case "letGo": .letGo
             case "open": .open(app: number(0))
@@ -156,6 +159,7 @@ enum MacStep: Equatable, CustomStringConvertible {
             case .nudge: "the pointer moves a little"
             case .wallpaper(let display): "click the wallpaper of display \(display)"
             case .cycle: "Cmd-` to the next window of the app"
+            case .edge(let window, let x, let y): "drag the edge of window \(window) by \(x),\(y)"
             case .pan(let x, let time, let rest): "fingers go \(x) points in \(time) ms, rest \(rest) ms and are lifted"
             case .panAndHold(let x, let time): "fingers go \(x) points in \(time) ms and stay down"
             case .lift: "the fingers are lifted"
@@ -644,6 +648,23 @@ final class MacRun {
                 grabs(window, x, y)
                 mac.pass(30.ms)
                 releases()
+            case .edge(let number, let x, let y):
+                guard let window = window(number, living.filter { isInView($0) && isShown($0) && !$0.app.isHung && !$0.app.traits.refusesSizes }),
+                      let handle = mac.openEdge(of: window, isRight: x != 0) else { break }
+                judge.picks(window.id)
+                judge.grabs(window.id)
+                press(on: window, at: handle)
+                let start = window.shown.size, steps = 8 + (abs(x) + abs(y)) / 80
+                for step in 1 ... steps {
+                    mac.pass(16.ms)
+                    if window.place != .desktop { break }
+                    let way = CGPoint(x: x * step / steps, y: y * step / steps)
+                    mac.moveHand(to: mac.onDisplays(CGPoint(x: handle.x + way.x, y: handle.y + way.y)), isDown: true)
+                    mac.put(window, at: CGRect(origin: window.own.origin, size: window.app.size(CGSize(width: max(start.width + way.x, 60), height: max(start.height + way.y, 60)))))
+                }
+                mac.pass(30.ms)
+                judge.letsGo(of: window.id, on: mac.display(of: window))
+                letGo()
             case .grab(let number, let x, let y):
                 if let window = window(number, living.filter { isInView($0) && isShown($0) }) { grabs(window, x, y) }
             case .letGo: releases()
