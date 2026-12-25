@@ -40,7 +40,7 @@ Notes for 3.0 collect here while it is built on the `next` branch, so that 2.x r
 - `close --quit-if-last-window` no longer quits an app that still has other tabs or hidden windows.
 - After `close`, the window you used before gets the keyboard, also in apps that keep hidden windows.
 - When `close` makes a slow app ask "Save?", the question keeps the keyboard. As long as the app asks, a second `close` closes nothing.
-- `close` closes what you see in front: a popup or WorkspaceMenu's own settings, no longer the window behind them. If it can't be closed, nothing is.
+- `close` closes the window that is in front when you press the key: also a popup or WorkspaceMenu's own settings, and never the one behind it or one of another app. If that window can't be closed, or its app has kept you waiting for five seconds, nothing is.
 - When you close the last window of a workspace and go straight on with ⌘Tab, the app you choose stays in front. If macOS itself brings the next app, you stay where you are.
 - A tab that changes while a display or the workspace changes keeps its place in the layout.
 - Of an app that always keeps a part of its hidden windows in view, the least possible shows once that has been seen.
@@ -108,7 +108,7 @@ Notes for 3.0 collect here while it is built on the `next` branch, so that 2.x r
 - `close --quit-if-last-window` 不再退出还有其他标签页或隐藏窗口的应用。
 - 用 `close` 关闭窗口后，键盘会回到之前用的窗口，有隐藏窗口的应用也一样。
 - 用 `close` 关闭窗口时，如果反应慢的应用询问是否保存，键盘焦点会留在这个提示上；在你回答之前，再按一次 `close` 不会关闭任何窗口。
-- `close` 关闭的是你眼前最前面的窗口：弹出窗口或 WorkspaceMenu 自己的设置窗口，不再是它们后面的窗口。如果它关不掉，就什么也不关。
+- `close` 关闭的是你按键时最前面的窗口：也可以是弹出窗口或 WorkspaceMenu 自己的设置窗口，绝不会是它后面的窗口或别的应用的窗口。如果它关不掉，或者它的应用五秒都没有反应，就什么也不关。
 - 关闭工作区里的最后一个窗口后立刻用 ⌘Tab 切换，你选的应用会留在最前面；如果是 macOS 自己换上了下一个应用，你会留在原来的工作区。
 - 在显示器变化或切换工作区的同时换了标签页，新的标签页会留在布局里原来的位置。
 - 有些应用总会让隐藏的窗口露出一部分；发现这一点后，露出的部分会尽量少。

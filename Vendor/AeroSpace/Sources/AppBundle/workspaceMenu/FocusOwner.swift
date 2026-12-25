@@ -24,6 +24,15 @@ final class FocusOwner {
 
     private(set) var requests = FocusRequests()
     fileprivate var lastTurn: FocusTurn?
+    /// When the last `close` was through.
+    fileprivate var closeEndedAt: ContinuousClock.Instant?
+    /// The last request that a command has made by picking a window or a workspace.
+    fileprivate var requestOfCommand: Int?
+    /// The window of that one, as long as it is on its way.
+    fileprivate var askedByCommand: OpaqueWindowId? {
+        guard let newest = requests.newest, newest.number == requestOfCommand, let target = newest.target, target != .desktop, requests.isComing(target) else { return nil }
+        return target.window
+    }
 
     // For tests
     static let realRefresh: @MainActor () -> Void = { RefreshOwner.shared.request(.layout, .globalObserver("focus")) }
@@ -77,7 +86,8 @@ final class FocusOwner {
 
     func reset() {
         requests = FocusRequests()
-        lastTurn = nil
+        (lastTurn, closeEndedAt) = (nil, nil)
+        requestOfCommand = nil
         followedFrom = nil
         unsure = []
         hidden = nil
@@ -303,9 +313,15 @@ final class FocusOwner {
         return Window.get(byId: last.window).map { SwitchDriver.shared.isGone($0.number) } ?? true
     }
 
+    /// It has left the screen. The window server can still have it: a closed window stays in the list as long as its app keeps it.
+    private var isKeyboardOffScreen: Bool {
+        guard let last = requests.lastKeyboard, last != .desktop, let window = Window.get(byId: last.window), !window.inNativeSpace else { return false }
+        return SwitchDriver.shared.isOffScreen(window.number)
+    }
+
     /// The user does something. If the window with the keyboard has gone by now, this has nothing to do with it.
     private func acts() {
-        if isKeyboardGone || requests.lastKeyboard.flatMap({ Window.get(byId: $0.window) }).map(isInDock) == true { requests.actsAfterEnd() }
+        if isKeyboardGone || isKeyboardOffScreen && somethingClosed?.pid == requests.lastKeyboard?.pid || requests.lastKeyboard.flatMap({ Window.get(byId: $0.window) }).map(isInDock) == true { requests.actsAfterEnd() }
     }
 
     /// Its app can be slow to say that a window is in the Dock. Then the window is on no Space, unlike one on another desktop.
@@ -353,7 +369,7 @@ final class FocusOwner {
         }
         // Known by now, and the next app would cover it
         if let left = requests.leftOfFront, left != pid, isHidden(left) { requests.leftIsHidden(left, now: now) }
-        if pid != FocusRequests.Target.desktop.pid, isWithoutKeySinceEnd { requests.nobodyPressed() }
+        let isWithoutKey = pid != FocusRequests.Target.desktop.pid && isWithoutKeySinceEnd
         let isLeftHidden = requests.appInFront.map { $0 != pid && isHidden($0) } ?? false
         if hidden?.pid == pid { hidden = nil }
         let isLeftAccessory = requests.appInFront.map { app($0)?.isAccessory == true } ?? false
@@ -361,7 +377,7 @@ final class FocusOwner {
         let isLeftOffScreen = left.map { !$0.inNativeSpace && SwitchDriver.shared.isOffScreen($0.number) } ?? (requests.windowInFront == nil && requests.appInFront.map { $0 != pid && hasLeftScreen($0) } == true)
         // Otherwise nobody would take it for a choice of the user. After `close` no key that went down later has closed it
         let isLeftGone = requests.isChoiceOpen && isKeyboardGone && toClose.map { $0 != requests.lastKeyboard?.window } ?? true
-        perform(requests.cameToFront(pid: pid, isLeftHidden: isLeftHidden, isLeftAccessory: isLeftAccessory, isLeftOffScreen: isLeftOffScreen, isLeftGone: isLeftGone, isByShortcut: isShortcutHeld, now: now))
+        perform(requests.cameToFront(pid: pid, isLeftHidden: isLeftHidden, isLeftAccessory: isLeftAccessory, isLeftOffScreen: isLeftOffScreen, isLeftGone: isLeftGone, isByShortcut: isShortcutHeld, isWithoutKey: isWithoutKey, now: now))
         if let left = requests.undecided {
             Task.startUnstructured { @MainActor in
                 if await !self.leavesScreen(left.window, within: Self.sightLimit) { self.perform(self.requests.leftStays(left, now: self.now)) }
@@ -393,7 +409,11 @@ final class FocusOwner {
     }
 
     /// A command closes it. Its app can ask whether to save first, and that question needs the keys.
-    func closing(_ window: Window) { toClose = window.windowId }
+    func closing(_ window: Window) {
+        toClose = window.windowId
+        // We let go of the window with that, so its app tells nobody that it has closed
+        somethingClosed = (window.app.pid, FocusTurn.current?.time ?? now)
+    }
     private var toClose: OpaqueWindowId?
     /// Its app has kept it. What closes it later is something else.
     func staysOpen(_ window: Window) { if toClose == window.windowId { toClose = nil } }
@@ -539,9 +559,10 @@ final class FocusOwner {
     private func letsGoOfCommand() {
         guard let commandDownAt else { return }
         let keyAt = now - keys().sinceKey
-        // Nobody may have heard yet that the window is gone. Then only its app has said that something closed
-        let isUnheard = !requests.isEndHeard && isKeyboardGone
-        let endAt = isUnheard ? somethingClosed.flatMap { $0.pid == requests.lastKeyboard?.pid ? $0.at : nil } : requests.lastEndAt
+        // Its app says at once that something has closed. That it was this window can be heard long after the Tab, or not yet
+        let closedAt = somethingClosed.flatMap { $0.pid == requests.lastKeyboard?.pid && $0.at >= commandDownAt ? $0.at : nil }
+        let isUnheard = !requests.isEndHeard && (isKeyboardGone || isKeyboardOffScreen)
+        let endAt = isUnheard ? closedAt : requests.lastEndAt.map { requests.isEndHeard ? min($0, closedAt ?? $0) : $0 }
         guard let endAt, endAt >= commandDownAt, keyAt > endAt, ownKeyAt.map({ keyAt > $0 }) ?? true else { return }
         acts()
         requests.pressed(isCommand: true)
@@ -669,6 +690,12 @@ final class FocusOwner {
                 case .send(let id, let raise):
                     // Raising it could bring it back from the Dock. Its app says soon that it is there, and then the next one is asked for
                     guard let window = Window.get(byId: id), docked != id || !isInDock(window) else { continue }
+                    // The window server no longer has it, and its slow app hasn't said so. To ask for it would only bring the app, and until the
+                    // next window is asked for no hidden one of another app may have the keys
+                    if SwitchDriver.shared.isGone(window.number) {
+                        if appInFront() != window.app.pid { holdDesktop(isRepeated: false) }
+                        continue
+                    }
                     window.nativeFocus(raise: raise)
                 case .check(let number, let time):
                     Task.startUnstructured { @MainActor in
@@ -737,10 +764,38 @@ final class FocusTurn {
     private let ownWindow: FocusOwner.OwnWindow?
     /// The keys were still with this one, which a command before had closed.
     private let closingInFront: OpaqueWindowId?
+    /// For `close`: the normal windows, front to back, when the key was pressed. The window server knows at once which one is in front, also if
+    /// the engine is still behind. Nil: nobody has looked, or the list couldn't be read.
+    private let order: [SeenWindow]?
+    private var first: OpaqueWindowId? { order?.first.map { OpaqueWindowId(UInt64($0.id)) } }
+    /// An app without a window can be in front of it, or our empty workspace. macOS names the app in front a little late, so it may also do that
+    /// by now. Then the one before it has a window here, too: if its last one has just gone, nobody has chosen what macOS brings.
+    private var isFirstInFront: Bool {
+        guard let order, let first = order.first else { return false }
+        return first.pid == appInFront || first.pid == FocusOwner.shared.appInFront() && appInFront != myPid && order.contains { $0.pid == appInFront }
+    }
+    /// A window on another workspace, also one in view on another display, is in front for the person only if they have gone there. macOS puts one
+    /// in front too when the last window here has gone.
+    private func isWhereTheyAre(_ window: Window) -> Bool {
+        guard let workspace = window.nodeWorkspace?.name else { return true }
+        return workspace == workspaceAtKey || workspace == currentFocus.workspaceName || FocusOwner.shared.requests.newest?.app == window.app.pid
+    }
+    /// The first of them was in a corner then: its workspace is hidden, and its app is in front all the same.
+    private let isFirstAway: Bool
+    /// The window that a command before has asked for, if its app wasn't in front with it yet when the key was pressed.
+    private let ledTo: OpaqueWindowId?
+    /// A command before was still picking the window or the workspace then.
+    private let isAfterPick: Bool
+    private let closes: Bool
+    /// The `close` before it was still running then. Nobody has seen yet what that one leaves in front.
+    private let isDuringClose: Bool
+    /// Where the focus was then.
+    private let workspaceAtKey: String
 
     init(picksWorkspace: WorkspacePick?, picksFocus: Bool, closes: Bool) {
         let owner = FocusOwner.shared
         self.picksWorkspace = picksWorkspace
+        self.closes = closes
         read = owner.nextRead()
         number = Self.cause ?? read
         let time = EngineTime.current.now()
@@ -754,10 +809,20 @@ final class FocusTurn {
         let isSure = owner.isSure(of: window)
         // Another tab can be in front of the window that the engine knows. `close` has to know which one, so a slow app gets longer to say it.
         // The others needn't wait: they act on the tab that the engine knows, and the one in front takes over its place
+        workspaceAtKey = currentFocus.workspaceName
+        order = closes ? SwitchDriver.shared.order() : nil
+        let first = order?.first.map { OpaqueWindowId(UInt64($0.id)) }
+        isFirstAway = first.flatMap { Window.get(byId: $0) }?.nodeWorkspace?.isVisible == false
+        ledTo = closes ? owner.askedByCommand : nil
+        // Then nobody has to say anything first
+        let isKnown = first.map { id in
+            Window.get(byId: id).map { $0.isNewSince == nil && $0.lifeStatus != .dead && !RefreshOwner.shared.isBesideClosing($0) } == true && !RefreshOwner.shared.isClosedByCommand(id)
+        } ?? false
         let isBehind = (closes || !picksFocus) && window.map { seen?.contains($0.windowId.rawId) == false } ?? false
         let hasOtherTab = isBehind && !closes && window.map { owner.isInFront($0) && owner.appInFront() == $0.app.pid && NativeTabs.shared.nextTabShows(after: $0) } == true
         let limit: Duration? = picksWorkspace == .named ? FocusOwner.namedLimit
             : picksWorkspace != nil ? FocusOwner.frontLimit
+            : isKnown ? FocusOwner.sureLimit
             : isSure && isBehind && closes ? .seconds(3)
             : isSure || hasOtherTab ? FocusOwner.sureLimit : nil
         deadline = limit.map { time + $0 }
@@ -765,6 +830,10 @@ final class FocusTurn {
         atKey = owner.requests
         (appInFront, ownWindow, closingInFront) = closes ? (owner.appInFront(), owner.ownWindow(), owner.closingInFront) : (nil, nil, nil)
         isInARow = previous?.done.isFired == false
+        isAfterPick = previous.map { !$0.done.isFired && ($0.picksWorkspace != nil || $0.picksFocus || $0.isAfterPick) } ?? false
+        // While the main thread is busy, the key can be heard only when the one before is through. Without a key of its own it is a script
+        let keyAt = refreshSessionEvent.map { if case .hotkeyBinding = $0 { true } else { false } } == true ? time - owner.keys().sinceKey : time
+        isDuringClose = closes && (previous.map { !$0.done.isFired && $0.closes } == true || owner.closeEndedAt.map { keyAt < $0 } == true)
         owner.lastTurn = self
     }
 
@@ -777,6 +846,8 @@ final class FocusTurn {
         deadline = nil
         atKey = FocusOwner.shared.requests
         (appInFront, ownWindow, closingInFront) = (nil, nil, nil)
+        (order, isFirstAway, ledTo, isAfterPick, workspaceAtKey) = (nil, false, nil, false, currentFocus.workspaceName)
+        (closes, isDuringClose) = (false, false)
         isInARow = false
         seen = nil
         focus = currentFocus
@@ -804,15 +875,58 @@ final class FocusTurn {
     var otherInFront: Other? {
         if hasDecided { return nil }
         if let own = ownWindow { return .own(own.close) }
-        guard let front, front.parent is MacosPopupWindowsContainer, front.isNewSince == nil, front.lifeStatus != .dead else { return nil }
+        guard let front, front.app.pid == appInFront ?? front.app.pid || front.app.pid == order?.first?.pid, front.parent is MacosPopupWindowsContainer, front.isNewSince == nil, front.lifeStatus != .dead else { return nil }
         return .popup(front)
     }
     private var hasDecided = false
 
+    /// `close` says itself which window it means. If not, the command has just picked one, or names one.
+    var knowsWhatToClose: Bool { !hasDecided && (order != nil || appInFront != nil) }
+
+    /// When the key went down, this one had left the screen, and the other one was in front.
+    func sawGone(_ id: OpaqueWindowId, of pid: pid_t, beside others: Set<UInt32>, behind other: OpaqueWindowId) -> Bool {
+        guard let order, first == other, isFirstInFront, !order.contains(where: { UInt64($0.id) == id.rawId }) else { return false }
+        return !sawNew(of: pid, beside: others)
+    }
+
+    /// Its app showed one that wasn't on the screen before: the next tab. Then the engine has gone on to the window beside too early.
+    func sawNew(of pid: pid_t, beside others: Set<UInt32>) -> Bool {
+        order?.contains { $0.pid == pid && !others.contains($0.id) } == true
+    }
+
+    /// What `close` may close: the window that was in front at the press and still is, or the one that the command right before it has picked.
+    /// Anything in doubt closes nothing. What has the focus by now doesn't count: the app in front can have ended while this waited, and then it
+    /// is a window that nobody meant.
+    func windowToClose() async -> Window? {
+        if isDuringClose { return nil }
+        if isAfterPick || ledTo != nil {
+            guard let picked = isAfterPick ? handedOn?.live.windowOrNil : ledTo.flatMap({ Window.get(byId: $0) }) else { return nil }
+            // The person has named it, and macOS is about to bring it
+            let deadline = EngineTime.current.now() + Self.pickLimit
+            while !isFirstNow(picked.windowId) {
+                if EngineTime.current.now() >= deadline { return nil }
+                await EngineTime.current.sleep(EngineTime.current.now() + .milliseconds(10))
+            }
+            return picked.lifeStatus == .dead ? nil : picked
+        }
+        guard order != nil else { return globalFocus.windowOrNil.flatMap { wasThere($0) && isInFront($0) ? $0 : nil } }
+        guard let id = first, isFirstInFront, isFirstNow(id), let window = Window.get(byId: id), window.lifeStatus != .dead, window.isNewSince == nil else { return nil }
+        if window.parent is MacosPopupWindowsContainer { return window }
+        // Its app knows better: another tab has the keys, and the list hasn't got it yet
+        if let front, front.app.pid == window.app.pid, front != window { return nil }
+        if front == nil, RefreshOwner.shared.isBesideClosing(window) { return nil }
+        if !window.inNativeSpace, isFirstAway || !NativeTabs.shared.isShown(id) { return nil }
+        return isWhereTheyAre(window) ? window : nil
+    }
+    private static let pickLimit: Duration = .milliseconds(500)
+
+    private func isFirstNow(_ id: OpaqueWindowId) -> Bool {
+        SwitchDriver.shared.order()?.first.map { OpaqueWindowId(UInt64($0.id)) } == id
+    }
+
     /// The person can see this window in front. The model can be elsewhere: with the next window while the one before is still closing, or with
     /// the last one while an app without any has come.
-    func isInFront(_ window: Window) -> Bool {
-        if hasDecided || isInARow { return true }
+    private func isInFront(_ window: Window) -> Bool {
         if let front, front != window, front.lifeStatus == .dead || RefreshOwner.shared.isStillClosing(front.windowId) { return false }
         if let closing = closingInFront, closing != window.windowId, RefreshOwner.shared.isStillClosing(closing) { return false }
         guard let appInFront, appInFront != window.app.pid else { return true }
@@ -901,6 +1015,7 @@ final class FocusTurn {
             if picksWorkspace != nil { FocusOwner.shared.decided(by: self) }
             settleFocus()
             done.fire()
+            if closes { FocusOwner.shared.closeEndedAt = EngineTime.current.now() }
         }
         return try await inBody(body)
     }
@@ -933,6 +1048,7 @@ final class FocusTurn {
         guard before != focus || entersNativeSpace || isElsewhere || !owner.isAskedFor(focus) else { return }
         // From a native fullscreen Space macOS switches the Space first. Nothing slides in sight there.
         owner.ask(focus, raises: focus != nil && (leavesNativeSpace || entersNativeSpace), waitsForFrame: before?.inNativeSpace != true)
+        if picksWorkspace != nil || picksFocus || hasDecided { owner.requestOfCommand = owner.requests.newest?.number }
     }
 
     /// Nobody has to wait for it any more.
