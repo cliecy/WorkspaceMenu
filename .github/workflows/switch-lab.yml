@@ -49,7 +49,7 @@ jobs:
       reference: ${{ steps.plan.outputs.reference }}
       measure: ${{ steps.plan.outputs.measure }}
       gate: ${{ steps.plan.outputs.gate }}
-      parts: ${{ steps.plan.outputs.parts }}
+      gate_args: ${{ steps.plan.outputs.gate_args }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -135,12 +135,16 @@ jobs:
         env:
           CANDIDATE: ${{ needs.plan.outputs.candidate }}
           REFERENCE: ${{ needs.plan.outputs.reference }}
-          PARTS: ${{ needs.plan.outputs.parts }}
+          ARGS: ${{ needs.plan.outputs.gate_args }}
         run: |
           app() { echo "$1=/tmp/lab/builds/$1/WorkspaceMenu.app"; }
           other=()
-          if [[ -n $REFERENCE && $REFERENCE != "$CANDIDATE" ]]; then other=(--reference "$(app "$REFERENCE")"); fi
-          if [[ -n $PARTS ]]; then read -ra some <<<"$PARTS"; other+=(--compare --parts "${some[@]}"); fi
+          if [[ -n $REFERENCE && $REFERENCE != "$CANDIDATE" ]]; then
+              other=(--reference)
+              for name in $REFERENCE; do other+=("$(app "$name")"); done
+          fi
+          read -ra some <<<"$ARGS"
+          other+=(${some[@]+"${some[@]}"})
           mkdir -p out
           # Requests for the front that macOS dropped, and which processes were WorkspaceMenu. Read only afterwards: a
           # stream of the log slows the Mac down

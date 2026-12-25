@@ -172,7 +172,7 @@ func watchPlaces() {
 /// What only the whole list of windows says: which are on screen, which one is on top, whether a cover is up. It takes
 /// several ms, so a process of its own does it and the places are never late because of it.
 func watchOrder() {
-    var top = -1, cover: Set<[Int]> = [], off: Set<Int> = [], above: Set<Int> = []
+    var top = -1, cover: Set<[Int]> = [], off: Set<Int> = [], above: Set<Int> = [], order: [Int] = []
     regularly(0.008, "order") { t, p in
         let wm = Int(shared.wm)  // Once per look, or the first look has windows of it without their names
         let shown = list(.optionOnScreenOnly, wm: wm), ids = Set(shown.filter { ordinary($0) && $0.alpha > 0 }.map(\.id))
@@ -193,6 +193,9 @@ func watchOrder() {
         }
         for key in cover.subtracting(now) { emit(["t": t, "p": p, "e": "cover", "d": key[0], "w": key[1], "on": false]) }
         cover = now
+        // The test apps' windows and the window manager's own ones, front to back: what lay over what in a picture
+        let stacked = shown.filter { shared.tracked.contains($0.id) || ($0.pid == wm && $0.layer > 0 && $0.alpha > 0.05 && $0.rect.width > 80 && $0.rect.height > 80) }.map(\.id)
+        if stacked != order { order = stacked; emit(["t": t, "p": p, "e": "order", "w": stacked]) }
         // Panels and overlays of other programs: only that they are there
         let others = Set(shown.filter { $0.pid != wm && $0.layer > 0 && $0.alpha > 0.05 && $0.rect.width > 80 && $0.rect.height > 40 }.map(\.id))
         if others != above { above = others; emit(["t": t, "p": p, "e": "above", "w": others.sorted()]) }

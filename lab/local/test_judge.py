@@ -969,6 +969,14 @@ class Flow(unittest.TestCase):
         self.assertEqual(len(rows), 8)
         self.assertEqual({tuple(r) for r in rows.values()}, {("0 of 5", "pass")}, g.notes)
 
+    def test_the_part_that_only_does_this(self):
+        mac = Mac(ONE, style="soft")
+        mac.paint = "right"
+        with unittest.mock.patch.object(gate, "TRIES", 3):
+            g, stopped, said = self.run_gate(mac, ["behind"])
+        self.assertEqual([(r[1], r[3]) for r in g.rows], [("0 of 3", "pass")] * 4, said)
+        self.assertEqual(len(g.looked), 12)
+
     def test_a_blur_in_place_of_the_slide_is_no_try(self):
         with unittest.mock.patch.object(gate.Gate, "sleep_out") as slept:
             rows, g = self.behind(ONE, "right", hung=2)

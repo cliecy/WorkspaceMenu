@@ -143,13 +143,16 @@ def prepare(m, build, style):
 def main():
     a = argparse.ArgumentParser()
     a.add_argument("--candidate", required=True)
-    a.add_argument("--reference")
+    a.add_argument("--reference", nargs="+", default=[])
+    a.add_argument("--rounds", type=int, default=1, help="With --compare: go through all builds this often, in turn")
+    a.add_argument("--tries", type=int, default=gate.TRIES, help="Of the part behind")
     a.add_argument("--parts", nargs="+", default=PARTS)
     a.add_argument("--compare", action="store_true")
     a.add_argument("--styles", nargs="+", default=STYLES)
     a.add_argument("--out", type=pathlib.Path, required=True)
     a = a.parse_args()
     m = WorkspaceMenu()  # Refuses to run on any other Mac
+    gate.TRIES = a.tries
     out = a.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
     gate.RESULTS = out / "results"
@@ -163,10 +166,12 @@ def main():
         print(f"The wallpaper stays: {e}", flush=True)
     name, app = a.candidate.split("=", 1)
     todo = [(f"{name}-{style}", app, style) for style in a.styles]
-    if a.reference:
-        name, app = a.reference.split("=", 1)
-        # With --compare in every style and in turn, so both builds have the same Mac under the same conditions
-        todo = [x for i, style in enumerate(a.styles) for x in (todo[i], (f"{name}-{style}", app, style))] if a.compare else [*todo, (name, app, None)]
+    others = [x.split("=", 1) for x in a.reference]
+    if a.compare:  # Every build in every style and in turn, so all have the same Mac under the same conditions
+        todo = [(f"{n}-{style}" + (f"-{r + 1}" if a.rounds > 1 else ""), b, style)
+                for r in range(a.rounds) for style in a.styles for n, b in ([[name, app], *others][::-1] if r % 2 else [[name, app], *others])]
+    else:
+        todo += [(n, b, None) for n, b in others]
     text, wrong, bad = [], [], 0
     for label, app, style in todo:
         print(f"\n== {label}", flush=True)
@@ -187,7 +192,7 @@ def main():
             wrong += [f"### {label}", "", f"Stopped early: {stopped}", ""]
         if (g.out / "table.md").exists():
             text += [(g.out / "table.md").read_text(), ""]
-        if label.endswith("-slide"):
+        if style == "slide":
             late = late_covers(log)
             after = [w for w in judged if any(t - 0.5 < day(w["go"], offset) < t + 30 for t in late)]
             text += [f"{label}: {len(late)} covers came later than 112 ms and were given up, {', '.join(map(spoken, late)) or 'none'}. "

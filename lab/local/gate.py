@@ -11,7 +11,7 @@ TOOL = BUILD / "GateTool"
 IDLE = float(os.environ.get("GATE_IDLE", 30))  # Seconds without a key, click or scroll before it starts
 CODES = {"1": 18, "2": 19, "3": 20, "4": 21, "5": 23, "6": 22, "7": 26, "8": 28, "9": 25, "10": 29, "S": 1}
 PARTS = ["switch", "burst", "keys", "move", "load", "energy", "life", "strip", "daily"]
-ONE_DISPLAY = ["daily1", "daily2"]  # `daily` on that display only
+ONE_DISPLAY = ["behind", "daily1", "daily2"]  # `daily` on that display only
 KEYS = {**{k.lower(): v for k, v in CODES.items()}, "0": 29, "h": 4, "j": 38, "k": 40, "l": 37, "minus": 27, "equal": 24, "left": 123, "right": 124, "down": 125, "up": 126}
 # Colours are far apart and none is dark: black is where none of these apps is.
 APPS = {
@@ -56,6 +56,9 @@ def build():
 def gate_name(pid):
     """The program of a process, for a note about who came to the front."""
     return subprocess.run(["ps", "-p", str(pid or 0), "-o", "comm="], capture_output=True, text=True).stdout.strip() or "unknown"
+
+
+TRIES = 50
 
 
 class Tool:
@@ -166,6 +169,7 @@ class Gate:
         self.tool, self.pids, self.windows, self.helpers = None, {}, {}, []
         self.switches, self.scenes, self.notes, self.rows = [], [], [], []
         self.home = self.home_window = self.last = None
+        self.looked = []  # Every try of `behind`, with all its odd pictures
         self.faulty = []   # [row, when, what]
         self.places = {}   # workspace: what it shows when all is well
         self.own_ws, self.owner_ws, self.where = [], [], {}
@@ -256,7 +260,7 @@ class Gate:
     def begin(self):
         if not TOOL.exists() or not all((BUILD / f"Lab-{n}.app").exists() for n in APPS):
             raise Stop("run 'gate.sh build' first")
-        if any(p.startswith(("daily", "strip", "switch")) for p in self.parts) and any(source.stat().st_mtime > (BUILD / name).stat().st_mtime for name, source in SOURCES.items()):
+        if any(p.startswith(("daily", "strip", "switch", "behind")) for p in self.parts) and any(source.stat().st_mtime > (BUILD / name).stat().st_mtime for name, source in SOURCES.items()):
             raise Stop("the parts 'switch', 'daily' and 'strip' need the newer test apps: run 'gate.sh build' first")
         info = json.loads(subprocess.run([str(TOOL), "idle"], capture_output=True, text=True, timeout=20).stdout)
         posted = RESULTS / "last-input"  # Our own keys count as a touch for macOS
@@ -656,6 +660,11 @@ class Gate:
         for _ in range(int(seconds)):
             self.tool.sleep(1)
 
+    def part_behind(self):
+        """Only these switches, `TRIES` times each, to compare builds."""
+        for d in range(len(self.displays)):
+            self.behind(d, TRIES)
+
     def behind(self, d, tries=5):
         """A free test window that lies completely behind a tile must not be seen in any picture of a switch, and one in
         front of it has to be in the pictures too, not only afterwards. Only the colours can say that."""
@@ -724,6 +733,7 @@ class Gate:
             old, new = (put(partner), hosts) if arriving else (hosts, put(partner))
             odd = judge.odd_pictures(pictures, points, colours, old, new, beside, self.displays[d]["area"][3])
             # With the slide style its window is in the list from the start, also at rest
+            self.looked.append({"front": front, "arriving": arriving, "start": made["start"], "go": made["go"], "end": made["end"], "odd": odd, "pictures": [at for at, _ in pictures]})
             slides = any(e["e"] == "cover" and e["on"] and e.get("name") != judge.BLUR for e in t.events)
             if not slides and judge.passing(odd, [at for at, _ in pictures] + [made["end"]], 1 / self.displays[d]["hz"]):
                 self.notes.append(f"15 {'In front' if front else 'Behind'}, {'arriving' if arriving else 'leaving'}{where}, a hint and not counted: one single picture {(odd[0][0] - made['go']) * 1000:.0f} ms after the key, {odd[0][1]}.")
@@ -1980,7 +1990,7 @@ class Gate:
         if not self.tool:
             return
         raw = {"label": self.label, "parts": self.done, "stopped": stopped, "info": self.info, "scenes": self.scenes, "events": sorted(self.tool.events, key=lambda e: e["t"]),
-               "apps": sorted((e for name in self.pids for e in self.read(name)), key=lambda e: e["t"]), "switches": self.switches, "rows": self.rows, "notes": self.notes, "faulty": self.faulty}
+               "apps": sorted((e for name in self.pids for e in self.read(name)), key=lambda e: e["t"]), "switches": self.switches, "rows": self.rows, "notes": self.notes, "faulty": self.faulty, "looked": self.looked}
         (self.out / "raw.json").write_text(json.dumps(raw))
         return report(self.out)
 
