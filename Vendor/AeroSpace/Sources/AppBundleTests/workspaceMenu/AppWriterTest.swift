@@ -540,7 +540,27 @@ struct AppWriterTest {
             world.clock.after(.milliseconds(200 + pause)) { [app = world.app] in app.hang(for: .milliseconds(110)) }
             world.writer.ask(1, home)
         }
-        #expect(moments.count <= 5, "\(moments)")
+        #expect(moments.count <= 1, "\(moments)")
+    }
+
+    /// Recorded with Chrome, Orca and QQ: another app comes to the front, the one that leaves is busy with that for 30 ms, and its
+    /// window goes to the corner meanwhile. A program that watches the front switches the flag on in the one that leaves, too.
+    /// Tried every tenth of a millisecond. Only what is sent between our "off" and our position can do harm.
+    @Test func aFlagThatComesWhileTheAppLeavesTheFrontHasHardlyAnyTimeToDoHarm() {
+        let slid = (0 ..< 400).filter { moment in
+            let world = World(flag: true, takes: .microseconds(300))
+            world.writer.ask(1, home)
+            world.clock.pass(.milliseconds(560))
+            #expect(world.app.flag) // Given back
+            world.app.forgetHistory()
+            world.app.hang(for: .milliseconds(30))
+            world.clock.after(.microseconds(moment * 100)) { [app = world.app] in app.askForFlagOn() }
+            world.writer.ask(1, corner, wantsFrameBefore: false)
+            world.clock.pass(.seconds(2))
+            #expect(world.app.frames[1]?.origin == parked.origin && world.app.flag && !world.writer.owesFlag)
+            return world.app.slides > 0
+        }
+        #expect(slid.count <= 11, "\(slid)")
     }
 
     /// The same between two asks, the second at any time after the first: while we hold the flag, while we give it back, and
@@ -554,7 +574,7 @@ struct AppWriterTest {
                 app.hang(for: .milliseconds(100))
             }
         }
-        #expect(moments.count <= 5, "\(moments)")
+        #expect(moments.count <= 1, "\(moments)")
     }
 
     /// An app whose flag was off so far is slow twice in a row: the first time is no reason to believe the second answer.
