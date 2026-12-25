@@ -234,6 +234,14 @@ final class MotionStart: Sendable {
         NavigationActor.enqueue { stage.restack(scene.order) }
     }
 
+    public func shift(on display: CGDirectDisplayID) async -> CGFloat? {
+        guard isCovered(display) else { return nil }
+        let stage = stage
+        return await withCheckedContinuation { answer in
+            NavigationActor.enqueue { answer.resume(returning: stage.isCovering(display) ? stage.shift(on: display) : nil) }
+        }
+    }
+
     public nonisolated var isMoving: Bool { stage.isMoving }
     public nonisolated func isCovered(_ display: CGDirectDisplayID) -> Bool { stage.isCovering(display) }
 
