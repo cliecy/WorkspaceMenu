@@ -674,6 +674,15 @@ enum L {
     static func noBundleForRule(_ app: String) -> String {
         tr("\(app) has no bundle ID, so no rule was made", "\(app) 没有 bundle ID，无法建立规则")
     }
+    static func dropMoves(to workspace: String) -> String { tr("Move this window to workspace \(workspace)", "把这个窗口移到工作区 \(workspace)") }
+    static func dropKeeps(_ workspace: String, on display: String) -> String {
+        tr("Keep workspace \(workspace) on \(display)", "把工作区 \(workspace) 固定到「\(display)」")
+    }
+    /// The strip can't show on these displays, whatever app is in front.
+    static func stripTooWide(_ width: Int, room: Int, on displays: [String]) -> String {
+        tr("The strip is \(width) points wide, and the menu bar of \(displays.joined(separator: ", ")) has room for \(room) at most. macOS hides it there. Show fewer app icons, or only the current workspace.",
+           "菜单栏条宽 \(width) 点，而\(displays.map { "「\($0)」" }.joined(separator: "、"))的菜单栏最多只放得下 \(room) 点，macOS 会在那里隐藏它。请减少应用图标，或只显示当前工作区。")
+    }
     static var stripPositionHint: String {
         tr("Try switching to Finder to free up space. When WorkspaceMenu appears, hold ⌘ Command and drag it to the right, near the clock.",
            "试试切到访达，给菜单栏腾出空间。看到 WorkspaceMenu 后，按住 ⌘ Command，把它向右拖到时钟旁。")

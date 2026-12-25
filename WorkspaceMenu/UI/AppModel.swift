@@ -49,6 +49,10 @@ struct ScreenSnapshot: Equatable {
     let name: String
     let frame: CGRect
     let builtIn: Bool
+    /// The most a status item can get in this menu bar: what is right of the notch, or the right half, since the left one belongs to
+    /// the menus of the app in front. The other status items take some of it as well.
+    var menuBarRoom: CGFloat { besideNotch ?? frame.width / 2 }
+    var besideNotch: CGFloat?
 }
 
 // MARK: - Pinning [R3]
@@ -351,11 +355,20 @@ final class AppModel: ObservableObject {
         NSScreen.screens.enumerated().map { index, screen in
             let number = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
             return ScreenSnapshot(number: number, index: index, name: screen.localizedName, frame: screen.frame,
-                                  builtIn: number != 0 && CGDisplayIsBuiltin(number) != 0)
+                                  builtIn: number != 0 && CGDisplayIsBuiltin(number) != 0,
+                                  besideNotch: screen.auxiliaryTopRightArea?.width)
         }
     }
 
     // MARK: Derived state
+
+    /// Why the strip can't be seen on some display, in words, or nil. It only says so: the strip never gets narrower by itself.
+    func stripTooWide(_ width: CGFloat) -> String? {
+        let small = screens().filter { $0.menuBarRoom < width }
+        guard let room = small.map(\.menuBarRoom).min() else { return nil }
+        return L.stripTooWide(Int(width.rounded(.up)), room: Int(room), on: small.map(\.name))
+    }
+    var stripTooWide: String? { stripTooWide(MenuBarStrip(content: MenuBarStrip.content(self), appearance: NSAppearance.currentDrawing(), icons: icons).width) }
 
     var connected: Bool { connection == .online }
     var integrated: Bool { engine == .integrated }

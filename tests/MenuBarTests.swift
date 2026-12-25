@@ -39,6 +39,31 @@ private func testPanelOverview() {
     checkMenuBar(PanelDrop.action(.workspace("4"), onChip: "4") == .ignore, "Workspace on its own chip")
     checkMenuBar(PanelDrop.action(.window(7), onChip: "6") == .moveWindow(7, to: "6"), "Window on a chip")
     checkMenuBar(PanelDrop.action(.window(7), onChip: nil) == .ignore, "Window on a display box")
+
+    // Issue 40: while something is dragged, the line under the overview says what letting go would do.
+    let words = AppLanguage.current
+    defer { AppLanguage.current = words }
+    AppLanguage.current = .english
+    checkMenuBar(PanelDrop.hint(workspace: nil, chip: "3", display: "DELL") == "Move this window to workspace 3", "A window over a chip")
+    checkMenuBar(PanelDrop.hint(workspace: "2", chip: "3", display: "DELL") == "Keep workspace 2 on DELL", "A workspace over a chip pins it")
+    checkMenuBar(PanelDrop.hint(workspace: "2", chip: nil, display: "DELL") == "Keep workspace 2 on DELL", "A workspace over a display")
+    checkMenuBar(PanelDrop.hint(workspace: "2", chip: "2", display: "DELL") == nil && PanelDrop.hint(workspace: nil, chip: nil, display: "DELL") == nil,
+                 "Nothing is promised where a drop does nothing")
+
+    // Issue 25: the strip never gets narrower by itself, but the settings say where it can't fit.
+    let feedback = FeedbackCenter()
+    feedback.surface = { .window }
+    let model = AppModel(config: ConfigService(), health: HealthModel(), feedback: feedback, defaults: UserDefaults(suiteName: "WorkspaceMenuTests.stripRoom")!)
+    AppLanguage.current = .english // The model reads the stored one
+    model.screens = { [
+        ScreenSnapshot(number: 1, index: 0, name: "Wide", frame: CGRect(x: 0, y: 0, width: 3840, height: 1600), builtIn: false),
+        ScreenSnapshot(number: 2, index: 1, name: "Built-in", frame: CGRect(x: 0, y: 0, width: 1512, height: 982), builtIn: true, besideNotch: 663),
+        ScreenSnapshot(number: 3, index: 2, name: "Upright", frame: CGRect(x: 0, y: 0, width: 2160, height: 3840), builtIn: false),
+    ] }
+    checkMenuBar(model.stripTooWide(663) == nil, "It fits everywhere")
+    let notch = model.stripTooWide(664) ?? "", both = model.stripTooWide(1081) ?? ""
+    checkMenuBar(notch.contains("Built-in") && notch.contains("663") && !notch.contains("Upright"), "Not beside the notch: \(notch)")
+    checkMenuBar(both.contains("Built-in, Upright") && !both.contains("Wide"), "Nor on the upright display: \(both)")
     checkMenuBar(PanelDrop.action(nil, onChip: "6") == .ignore && PanelDrop.action(nil, onChip: nil) == .ignore,
                  "Unreadable payloads")
     testPanelControls()
