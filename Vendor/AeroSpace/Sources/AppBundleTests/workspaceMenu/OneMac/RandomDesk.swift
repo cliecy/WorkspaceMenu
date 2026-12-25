@@ -163,7 +163,7 @@ extension MacSequence {
         }
         func sideways(_ least: Int, _ most: Int) -> Int { random.pick([-1, 1]) * random.number(least ... most) }
         while steps.count < 60 {
-            switch random.number(0 ... 27) {
+            switch random.number(0 ... 28) {
                 case ..<6: steps += directions(world, &random) + [pause()]
                 case ..<9: steps += fingers(world, &random)
                 // Something happens to the row while it is under their fingers
@@ -187,6 +187,7 @@ extension MacSequence {
                 case 23: steps += [.tab(random.pick([MacStep.front, MacStep.next, random.number(0 ... 11)])), pause()]
                 case 24: steps += [.changesTab(random.number(0 ... 11)), pause()]
                 case 25: if world.displays.count > 1 { steps += [displays(&random), .wait(random.pick([20, 600, 1500]))] }
+                case 26: if random.number(0 ... 1) == 0 { steps += [.restart(isCrash: random.number(0 ... 2) == 0, after: random.pick([300, 1500, 6000])), pause()] }
                 default: steps += [usual(world, &random), pause()]
             }
         }

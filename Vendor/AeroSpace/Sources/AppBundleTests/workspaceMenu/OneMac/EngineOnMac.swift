@@ -36,6 +36,8 @@ struct Sabotage {
     var closes: @MainActor (_ engine: EngineOnMac, _ window: UInt32) -> UInt32 = { $1 }
     /// Whether the app ends together with this window. The engine says that it does, or that it doesn't.
     var ends: @MainActor (_ window: UInt32, _ word: Bool) -> Bool = { $1 }
+    /// What is left of the file after a restart.
+    var restores: (SavedArrangement?) -> SavedArrangement? = { $0 }
     /// What an app calls its window.
     var kind: @MainActor (_ window: UInt32) -> AxUiElementWindowType = { _ in .window }
     /// What macOS says when it is asked whether a window is on any Space.
@@ -116,6 +118,28 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
     func start() {
         RefreshOwner.shared.source = source
         begins("the start") { try await runLightSession(.startup, .forceRun) {} }
+    }
+
+    /// What would be in the file if it was written now.
+    func save() -> SavedArrangement? {
+        SavedPlaces.shared.displayUUIDs = displayUUIDs
+        return SavedArrangement.decode(workspaceMenuArrangement().encoded())
+    }
+
+    private var displayUUIDs: () -> [(origin: CGPoint, uuid: String)] { { [mac] in mac.toldDisplays.map { ($0.frame.origin, "display \($0.id)") } } }
+
+    /// `initAppBundle` once more: nobody has told it of any window, and it has only what was saved.
+    func startsAgain(from saved: SavedArrangement?) {
+        for app in mac.apps where !app.isKnownToHaveEnded { takes(app) }
+        workspaceMenuRestore(sabotage.restores(saved), sameSession: true)
+        SavedPlaces.shared.displayUUIDs = displayUUIDs
+        SavedPlaces.shared.isRunning = { [mac] pid in mac.apps.contains { $0.pid == pid && !$0.isKnownToHaveEnded } }
+        SavedPlaces.shared.startingApps = { [] }
+        begins("the start") { [self] in
+            showFirstWorkspaces()
+            await RefreshOwner.shared.start(source)
+            try await runLightSession(.startup, .forceRun) { try await layoutAtStartup() }
+        }
     }
 
     /// Nothing of this run may reach the next one.

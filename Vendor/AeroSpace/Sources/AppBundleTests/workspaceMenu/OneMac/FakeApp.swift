@@ -110,7 +110,7 @@ final class FakeApp: @unchecked Sendable {
     let name: String
     unowned let mac: FakeMac
     /// The program's thread for it.
-    let thread: FakeAppThread
+    private(set) var thread: FakeAppThread
     /// Whoever wants to know what happens in it. `notice` is a name of Accessibility.
     var listener: ((_ notice: String, _ window: UInt32) -> Void)?
     var traits: Traits
@@ -162,6 +162,14 @@ final class FakeApp: @unchecked Sendable {
     fileprivate init(_ name: String, pid: Int32, _ mac: FakeMac, _ traits: Traits, flag: Bool, random: BenchRandom) {
         (self.name, self.pid, self.mac, self.traits, self.flag, flagOfOthers, self.random) = (name, pid, mac, traits, flag, flag, random)
         thread = FakeAppThread(mac.clock, mac.main)
+    }
+
+    /// The program has gone, and nobody asks or listens any more. What it was asked before it still carries out.
+    func isLeft() {
+        flagOfOthers = flag // A program that crashes can't give it back, and the next one knows nothing of it
+        thread.finish()
+        thread = FakeAppThread(mac.clock, mac.main)
+        listener = nil
     }
 
     var windows: [FakeWindow] { mac.order.filter { $0.app === self } }

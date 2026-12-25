@@ -36,6 +36,8 @@ enum MacStep: Equatable, CustomStringConvertible {
     /// Locked, or asleep, for this long.
     case lock(Int)
     case pause, resume, quit
+    /// The program ends, or crashes, and starts again so many milliseconds later.
+    case restart(isCrash: Bool, after: Int)
     // Apps
     case movesItself(Int)
     /// A link, a script: it comes to the front and nobody asked.
@@ -103,6 +105,7 @@ enum MacStep: Equatable, CustomStringConvertible {
             case "pause": .pause
             case "resume": .resume
             case "quit": .quit
+            case "restart", "crash": .restart(isCrash: words[0] == "crash", after: number(0))
             case "moves": .movesItself(number(0))
             case "comes": .comes(app: number(0))
             case "hangs": .hangs(app: number(0), number(1))
@@ -171,6 +174,7 @@ enum MacStep: Equatable, CustomStringConvertible {
             case .pause: "pause"
             case .resume: "resume"
             case .quit: "quit"
+            case .restart(let isCrash, let time): "the program \(isCrash ? "crashes" : "ends") and starts again after \(time) ms"
             case .movesItself(let window): "window \(window) moves itself"
             case .comes(let app): "app \(app) comes forward by itself"
             case .hangs(let app, let time): "app \(app) hangs for \(time) ms"
@@ -233,8 +237,10 @@ struct MacWorld {
 @MainActor
 final class MacRun {
     let mac: FakeMac
-    let engine: EngineOnMac
+    private(set) var engine: EngineOnMac
     private(set) var judge: SwitchJudge!
+    /// Of the judges before the last restart.
+    private var past: (findings: [Finding], times: SwitchTimes) = ([], SwitchTimes())
     /// The program has ended.
     private(set) var hasQuit = false
     private let spare: [FakeMac.Display]
@@ -253,8 +259,7 @@ final class MacRun {
         engine = EngineOnMac(mac, sabotage)
         for (index, app) in world.apps.enumerated() { engine.takes(mac.makeApp("app\(index)", app.traits, flag: app.flag)) }
         layouts = Dictionary(uniqueKeysWithValues: world.layouts.map { ("\($0)", $1) })
-        workspaceMenuSetWindowModes(default: .automatic, workspaces: [:])
-        workspaceMenuSetTilingLayouts(default: .free, workspaces: layouts)
+        tellsLayouts()
         for number in 1 ... world.workspaces { _ = Workspace.get(byName: "\(number)") }
         for place in world.displays.indices.dropFirst() {
             let info = unsafe testMonitorInfos[place], all = (1 ... world.workspaces).filter { world.place(of: $0) == place }.map { Workspace.get(byName: "\($0)") }
@@ -286,6 +291,40 @@ final class MacRun {
         }
         judge = SwitchJudge(mac, engine, covered, lastCommand: lastCommand, visited: visited.map(String.init))
         fingers.hasHeard = { [judge] in judge!.hears($0, isOnRow: $1) }
+    }
+
+    /// What the host has set before the engine starts.
+    private func tellsLayouts() {
+        workspaceMenuSetWindowModes(default: .automatic, workspaces: Dictionary(uniqueKeysWithValues: loose.map { ($0, .onDemand) }))
+        workspaceMenuSetTilingLayouts(default: .free, workspaces: layouts)
+    }
+
+    /// As after an update. What the person has arranged must be there again.
+    private func restarts(_ isCrash: Bool, after time: Int) {
+        let saved = engine.save(), before = DeskPicture(mac), number = mac.windows.count, covered = judge.covered
+        if !isCrash {
+            mac.main.post("quit") { [engine] in engine.quit() }
+            mac.pass(2200.ms)
+        }
+        mac.programEnds()
+        engine.finish()
+        past.findings += judge.findings
+        past.times += judge.times
+        for app in mac.apps { app.isLeft() }
+        mac.main.starts()
+        mac.pass(time.ms)
+        engine = EngineOnMac(mac, engine.sabotage)
+        tellsLayouts()
+        engine.startsAgain(from: saved)
+        mac.pass(1000.ms)
+        settle()
+        fingers = FingersOnMac(mac)
+        judge = SwitchJudge(mac, engine, covered, lastCommand: mac.clock.now)
+        fingers.hasHeard = { [judge] in judge!.hears($0, isOnRow: $1) }
+        for change in DeskPicture(mac).changes(since: before, with: mac.windows.values.filter { $0.place == .desktop && !$0.app.isHidden && !$0.app.hasEnded && $0.id <= UInt32(number) }.map(\.id)) {
+            past.findings.append(Finding(question: .restart, at: mac.clock.now, what: change))
+            mac.trace.add("FOUND: \(past.findings.last!)")
+        }
     }
 
     private func press(_ raw: String) {
@@ -366,7 +405,7 @@ final class MacRun {
         "maximize": .shaped(.maximize), "scrolling": .scrolling,
     ]
 
-    private let fingers: FingersOnMac
+    private var fingers: FingersOnMac
     /// The fingers that are on the trackpad now, and where the pointer was when they began.
     private var touch: (path: FingerPath, pointer: CGPoint)?
 
@@ -606,6 +645,9 @@ final class MacRun {
                 judge.quits()
                 hasQuit = true
                 mac.main.post("quit") { [engine] in engine.quit() }
+            case .restart(let isCrash, let time):
+                if !TrayMenuModel.shared.isEnabled || mac.displays.isEmpty { break }
+                restarts(isCrash, after: time)
             case .movesItself(let number):
                 guard let window = window(number, living.filter { isInView($0) && isShown($0) }) else { break }
                 judge.moves(window.id)
@@ -728,7 +770,8 @@ final class MacRun {
         }
         judge.ends()
         engine.finish()
-        return Outcome(findings: judge.findings, times: judge.times, log: mac.trace.text)
+        past.times += judge.times
+        return Outcome(findings: past.findings + judge.findings, times: past.times, log: mac.trace.text)
     }
 }
 

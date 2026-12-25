@@ -43,6 +43,7 @@ enum Question: String, CaseIterable, Comparable {
     case beside = "a column is seen on the display beside its own"
     // The program itself
     case blocked = "the main thread stands still for more than 100 ms"
+    case restart = "something isn't as it was before the program started again"
 
     static func < (a: Question, b: Question) -> Bool { allCases.firstIndex(of: a)! < allCases.firstIndex(of: b)! }
 }
@@ -873,7 +874,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     private var piece: Piece?
     private var hardUntilRest = false
     /// Covered points of each workspace when it was last seen at rest.
-    private var covered: [String: Grid]
+    private(set) var covered: [String: Grid]
 
     /// Now, when everything is at rest: what the windows of the workspaces in view cover.
     @MainActor static func covered(on mac: FakeMac) -> [String: Grid] {

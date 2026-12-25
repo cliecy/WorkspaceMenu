@@ -12,6 +12,10 @@ import Testing
         #expect(slow.findings.isEmpty, "\(slow.findings)\n\(slow.log)")
         let fast = MacSequence(world: .perfect(displays: displays), steps: keys.flatMap { [.key($0), .wait(40)] } + [.wait(2000)]).run(isTraced: true)
         #expect(fast.findings.isEmpty, "\(fast.findings)\n\(fast.log)")
+        // It ends, or crashes, and starts again
+        let again: [MacStep] = [.key("workspace 2"), .wait(1500), .restart(isCrash: false, after: 500), .wait(1500), .key("workspace 3"), .wait(1500), .restart(isCrash: true, after: 500), .wait(1500), .key("workspace 1"), .wait(1500)]
+        let restarted = MacSequence(world: .perfect(displays: displays), steps: again).run(isTraced: true)
+        #expect(restarted.findings.isEmpty, "\(restarted.findings)\n\(restarted.log)")
     }
 
     @Test(arguments: Question.allCases) func findsItsFault(_ question: Question) {
@@ -158,6 +162,8 @@ private struct Fault {
             } }
             // Without a command the focus of the engine is another one, long after everything else
             case .model: Fault { ran { engine, _ in engine.mac.later(2500.ms) { engine.mac.main.post("fault") { _ = engine.window(2)?.focusWindow() } } } }
+            // Nothing of the file is left
+            case .restart: Fault(steps: [.restart(isCrash: false, after: 500), .wait(3000)]) { Sabotage(restores: { _ in nil }) }
             case .blocked: Fault { ran { engine, _ in engine.mac.later(1500.ms) { engine.mac.main.post("fault") { engine.mac.main.spend(150.ms) } } } }
         }
     }
