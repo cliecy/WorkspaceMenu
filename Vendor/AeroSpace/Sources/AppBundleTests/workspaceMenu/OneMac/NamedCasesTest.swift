@@ -126,6 +126,43 @@ import Testing
         }
     }
 
+    /// J1, seeds 10294 and 60159. The display shows a window in native fullscreen, and a key that names the display goes to that one
+    /// and not to the workspace behind it.
+    @Test(arguments: ["focus-monitor --wrap-around next", "focus-monitor --wrap-around prev", "focus-monitor main",
+                      "focus --boundaries all-monitors-outer-frame --boundaries-action wrap-around-all-monitors left"])
+    func j1AKeyToADisplayGoesToItsFullscreen(_ command: String) {
+        let windows = [w(0, 1), w(1, 1), w(2, 3)]
+        if !command.hasPrefix("focus --") {
+            on(world([usual, usual, usual], windows)) { run in
+                run.does("native; wait 2000; \(command); wait 2000")
+                #expect(run.mac.keyWindow?.id == 1 && run.window(1).isOnScreen)
+            }
+        }
+        // Whether `focus` goes to another display, the judge doesn't know
+        on(world([usual, usual, usual], windows, displays: two), allows: command.hasPrefix("focus --") ? [.shown] : []) { run in
+            run.does("native; wait 2000; focus-monitor right; wait 1000")
+            #expect(run.mac.keyWindow?.id == 3)
+            // From the second display there is only the one on the left, or for the last command the one to wrap around to
+            run.does("\(command.replacingOccurrences(of: " left", with: " right")); wait 2000")
+            #expect(run.mac.keyWindow?.id == 1 && run.window(1).isOnScreen)
+        }
+    }
+
+    /// J4, seed 60128. A tile is moved a little right after a switch, while it is still asked for its place. It goes back when they let go.
+    @Test(arguments: [5, 45, 100, 200, 400], [1, 15, 70]) func j4ATileInTheHandIsAskedAgainWhenItIsLetGo(_ pause: Int, _ cost: Int) {
+        for steps in ["drag -1 8 -3", "grab -1 8 -3; wait 700; letGo"] {
+            on(world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 1), w(2, 2)])) { run in
+                run.does("wait 1500")
+                let places = [1, 2].map { run.window($0).shown }
+                run.does("workspace 2; wait 1500; workspace 1; wait \(pause); \(steps); wait 3000")
+                for (id, place) in zip([1, 2] as [UInt32], places) {
+                    let frame = run.window(id).shown
+                    #expect(frame.size == place.size && abs(frame.minX - place.minX) <= 1 && abs(frame.minY - place.minY) <= 1, "\(steps): window \(id) at \(frame), not \(place)")
+                }
+            }
+        }
+    }
+
     @Test func f2AWorkspaceWaitsForItsAppThatHangs() {
         on(usualWorld) { run in
             run.does("hangs 2 2000; workspace 3; wait 4000")

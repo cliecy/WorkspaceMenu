@@ -143,6 +143,54 @@ struct LayoutConformTest {
         #expect(abs(weights[0] / (weights[0] + weights[1]) - 0.6) < 0.001, "\(weights)")
     }
 
+    /// J3, seed 20669. Centered main has two parts with two windows and three with more.
+    @Test(arguments: [nil, 1400] as [CGFloat?], [1, 2, 3, 4]) func aWindowThatComesAndGoesLeavesTheSharesAsTheyWere(_ resized: CGFloat?, _ more: Int) {
+        for recipe in [LayoutRecipe.centered(stacked: false), .main, .columns] {
+            setUpWorkspacesForTests()
+            let ws = Workspace.get(byName: name)
+            keep(recipe, ws)
+            func shares() -> [CGFloat] {
+                let weights = ws.rootTilingContainer.inhabitedChildren.map { $0.getWeight(.h) }
+                return weights.map { $0 / weights.reduce(0, +) }
+            }
+            for id in 1 ... 2 { TestWindow.new(id: OpaqueWindowId(UInt64(id)), parent: ws.rootTilingContainer) }
+            ws.conformToLayout()
+            if let resized {
+                ws.rootTilingContainer.children[0].setWeight(.h, resized)
+                ws.rootTilingContainer.children[1].setWeight(.h, 1920 - resized)
+                ws.conformToLayout()
+            }
+            let before = shares()
+            for _ in 1 ... 2 {
+                let others = (0 ..< more).map { TestWindow.new(id: OpaqueWindowId(UInt64(10 + $0)), parent: ws.rootTilingContainer) }
+                ws.conformToLayout()
+                let withAll = shares()
+                // What is left has shared the space of the one that is gone
+                for other in others {
+                    let isPart = other.parent === ws.rootTilingContainer
+                    other.unbindFromParent()
+                    if isPart { for child in ws.rootTilingContainer.children { child.setWeight(.h, child.getWeight(.h) + 100) } }
+                    ws.conformToLayout()
+                }
+                #expect(zip(before, shares()).allSatisfy { abs($0 - $1) < 0.001 }, "\(recipe) \(before) \(withAll) \(shares())")
+            }
+        }
+    }
+
+    /// Somebody made the main window wide while there were three, and there never were two. It stays wide.
+    @Test func aWidthThatSomebodyChoseIsKeptWithFewerParts() {
+        let ws = Workspace.get(byName: name)
+        keep(.columns, ws)
+        let windows = (1 ... 3).map { TestWindow.new(id: OpaqueWindowId(UInt64($0)), parent: ws.rootTilingContainer) }
+        ws.conformToLayout()
+        for (window, weight) in zip(windows, [1000, 460, 460]) { window.setWeight(.h, CGFloat(weight)) }
+        ws.conformToLayout()
+        windows[2].unbindFromParent()
+        ws.conformToLayout()
+        let weights = ws.rootTilingContainer.children.map { $0.getWeight(.h) }
+        #expect(weights.count == 2 && weights[0] / weights[1] > 1.4, "\(weights)")
+    }
+
     @Test func aRecreatedWorkspaceStartsAfresh() {
         let ws = Workspace.get(byName: "recreated")
         keep(.columns, ws)

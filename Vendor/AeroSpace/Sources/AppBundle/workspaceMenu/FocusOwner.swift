@@ -8,7 +8,10 @@ import os
 final class FocusOwner {
     static let shared = FocusOwner()
 
-    /// How long a command that picks a workspace waits to hear what is in front. It doesn't need to know.
+    /// How long a command that names its workspace waits to hear what is in front. It doesn't need to know, and most apps say it
+    /// within 3 ms. With a slow one every key would come that much later.
+    static let namedLimit: Duration = .milliseconds(5)
+    /// The same for the next workspace or the last one: that depends on where the user is.
     static let frontLimit: Duration = .milliseconds(20)
     /// The same for any other command, if the window in front is known. An app that hangs must not keep the user in it.
     static let sureLimit: Duration = .milliseconds(100)
@@ -752,7 +755,8 @@ final class FocusTurn {
         // The others needn't wait: they act on the tab that the engine knows, and the one in front takes over its place
         let isBehind = (closes || !picksFocus) && window.map { seen?.contains($0.windowId.rawId) == false } ?? false
         let hasOtherTab = isBehind && !closes && window.map { owner.isInFront($0) && owner.appInFront() == $0.app.pid && NativeTabs.shared.nextTabShows(after: $0) } == true
-        let limit: Duration? = picksWorkspace != nil ? FocusOwner.frontLimit
+        let limit: Duration? = picksWorkspace == .named ? FocusOwner.namedLimit
+            : picksWorkspace != nil ? FocusOwner.frontLimit
             : isSure && isBehind && closes ? .seconds(3)
             : isSure || hasOtherTab ? FocusOwner.sureLimit : nil
         deadline = limit.map { time + $0 }

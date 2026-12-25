@@ -11,7 +11,7 @@ struct FocusMonitorCommand: Command {
         switch args.target.val.resolve(surroundings, wrapAround: args.wrapAround) {
             case .success(let targetMonitor):
                 guard let direction = args.target.val.directionOrNil else {
-                    return .from(bool: targetMonitor.visibleWorkspace.focusWorkspace())
+                    return .from(bool: focusDisplay(targetMonitor))
                 }
                 let isFocused = focusLanding(surroundings.landing(on: targetMonitor, direction, wholeDisplay: true), on: targetMonitor)
                 DisplayPath.shared.crossed(direction, surroundings, to: targetMonitor, leaving: surroundings.window)
