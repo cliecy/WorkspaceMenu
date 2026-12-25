@@ -23,14 +23,19 @@ struct SwapCommand: Command {
                     let result = await handler("arrange", "move-\(direction.rawValue)", target.workspace.name)
                     return result.ok ? .succ : .fail(io.err(result.message))
                 }
-                switch currentWindow.closestParent(hasInhabitedChildrenInDirection: direction, withLayout: nil) {
-                    case let (parent, _, neighborIndex)?:
-                        targetWindow = parent.children[neighborIndex].findInhabitedLeafWindowRecursive(snappedTo: direction.opposite)
-                    case nil where args.wrapAround:
-                        targetWindow = target.workspace.findInhabitedLeafWindowRecursive(snappedTo: direction.opposite)
-                    case nil:
-                        return .fail
+                let surroundings = Surroundings(currentWindow, in: target.workspace)
+                let seen = surroundings.look(direction)
+                // WorkspaceMenu: at the edge of the workspace, with the window on the next display
+                if seen.window == nil, !args.wrapAround, let display = seen.display {
+                    let landing = surroundings.landing(on: display, direction) ?? display.visibleWorkspace.desktopMRU
+                    guard let landing, swapAcrossWorkspaces(currentWindow, landing) else { return .fail }
+                    if args.swapFocus { return .from(bool: landing.focusWindow()) }
+                    guard surroundings.hasFocus else { return .succ }
+                    let isFocused = currentWindow.focusWindow()
+                    DisplayPath.shared.crossed(direction, surroundings, to: display, leaving: nil)
+                    return .from(bool: isFocused)
                 }
+                targetWindow = seen.window ?? (args.wrapAround ? seen.wrappedWindow : nil)
             case .dfsNextPrev(let nextPrev):
                 let windows = target.workspace.rootTilingContainer.allInhabitedLeafWindowsRecursive
                 guard let currentIndex = windows.firstIndex(where: { $0 == target.windowOrNil }) else {

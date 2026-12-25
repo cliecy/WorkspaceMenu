@@ -12,7 +12,7 @@ struct JoinWithCommand: Command {
             return .fail(io.err(noWindowIsFocused))
         }
         if let workspace = currentWindow.scrollingWorkspace { return joinInStrip(currentWindow, direction, workspace, io) } // WorkspaceMenu
-        guard let (parent, _, neighborIndex) = currentWindow.closestParent(hasInhabitedChildrenInDirection: direction, withLayout: nil) else {
+        guard let (parent, neighborIndex) = Surroundings(currentWindow, in: target.workspace).look(direction).neighbour else {
             return .fail(io.err("No windows in the specified direction"))
         }
         // WorkspaceMenu: joining reshapes the tree by hand, so a workspace that kept a layout becomes a free tree.

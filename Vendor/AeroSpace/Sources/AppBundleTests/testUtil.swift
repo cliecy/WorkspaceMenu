@@ -73,6 +73,7 @@ func setUpWorkspacesForTests() {
     FocusOwner.shared.appInFront = { nil }
     FocusOwner.shared.windows = { $0(nil) }
     FocusOwner.shared.app = { _ in TestApp.shared }
+    DisplayPath.shared.reset()
     resetHoverForTests()
     check(Workspace.get(byName: "setUpWorkspacesForTests").focusWorkspace())
     Workspace.garbageCollectUnusedWorkspaces()

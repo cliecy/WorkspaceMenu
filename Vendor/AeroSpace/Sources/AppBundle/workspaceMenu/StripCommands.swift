@@ -130,10 +130,28 @@ extension StripPlacement {
     return Rect(place.stripFrame.intersection(screen.area)) // One without the focus may hang over the edge
 }
 
+/// The part of every window that is in view, as the strip has it now. Nil while the strip waits for the layout pass.
+@MainActor func shownInStrip(_ workspace: Workspace) -> [UInt64: Rect]? {
+    guard let kept = strips[workspace.name], !kept.isWaiting else { return nil }
+    let screen = workspace.stripScreen
+    return kept.strip.placements(on: screen).filter { !$0.isParked }
+        .reduce(into: [:]) { $0[$1.window] = Rect($1.stripFrame.intersection(screen.frame)) }
+}
+
+/// The windows that are completely in view. Nil while the strip waits for the layout pass.
+@MainActor func wholeInStrip(_ workspace: Workspace) -> Set<UInt64>? {
+    guard let kept = strips[workspace.name], !kept.isWaiting else { return nil }
+    let screen = workspace.stripScreen
+    return Set(kept.strip.placements(on: screen).filter {
+        !$0.isParked && $0.stripFrame.minX >= screen.area.minX - 1 && $0.stripFrame.maxX <= screen.area.maxX + 1
+    }.map(\.window))
+}
+
 // MARK: Commands
 
 /// `move`. Nil at the end of the strip, false if the window has no column now.
 @MainActor func moveInStrip(_ window: Window, _ direction: CardinalDirection, _ workspace: Workspace) -> Bool? {
+    DisplayPath.shared.keyPressed()
     var isHere = false
     let moved = workspace.editStrip { strip in
         isHere = strip.contains(window.windowId.rawId)
