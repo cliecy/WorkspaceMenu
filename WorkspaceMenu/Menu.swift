@@ -1261,7 +1261,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
         }
         if model.integrated, let engine = modes.engine {
             // Without a program that has to start first: a swipe or a shortcut shows its workspace that much sooner
-            commands.inside { Task { then(await engine.goToWorkspace(name)) } }
+            commands.inside { engine.switchWorkspace(["workspace", "--", name], then: then) }
         } else {
             commands.outside({ AeroSpace.run(cli, ["workspace", "--", name]) != nil }, then: then)
         }
@@ -1290,14 +1290,19 @@ final class MenuController: NSObject, NSApplicationDelegate {
     private func goBack() {
         nativeSpaces.cancel()
         changes += 1
-        command(["workspace-back-and-forth"]) { [weak self] result in
+        let then: @MainActor @Sendable (Bool) -> Void = { [weak self] switched in
             guard let self else { return }
             // Next and Previous start from the workspace this lands on, not from one they asked for before.
             self.cycle = WorkspaceCycle()
-            if result == nil {
+            if !switched {
                 self.feedback.post(tr("No workspace to go back to", "没有可以回去的工作区"), kind: .warning)
             }
             self.refresh()
+        }
+        if model.integrated, let engine = modes.engine {
+            commands.inside { engine.switchWorkspace(["workspace-back-and-forth"], then: then) }
+        } else {
+            command(["workspace-back-and-forth"]) { then($0 != nil) }
         }
     }
 

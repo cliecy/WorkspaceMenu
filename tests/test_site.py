@@ -66,6 +66,21 @@ class Site(unittest.TestCase):
         for page in self.pages:
             self.assertIn(command, page.path.read_text(encoding="utf-8"))
 
+    def test_every_way_to_try_what_is_new_is_there(self):
+        """The buttons beside the news and the scenes they play have the same names."""
+        script = (site / "main.js").read_text(encoding="utf-8")
+        scenes = set(re.findall(r"^  (\w+): (?:MOM|\{async play)", script.partition("const TRY = {")[2].partition("\n}\n")[0], re.M))
+        for page in self.pages:
+            self.assertEqual(set(re.findall(r'data-try="(\w+)"', page.path.read_text(encoding="utf-8"))), scenes)
+
+    def test_nothing_comes_from_elsewhere(self):
+        """No outside fonts, scripts or trackers, and no film before somebody presses play."""
+        for page in self.pages:
+            text = page.path.read_text(encoding="utf-8")
+            self.assertNotRegex(text, r'<(?:script|img|iframe|video|source)[^>]+src="(?:https?:)?//')
+            self.assertNotRegex(text, r"<(?:video|iframe)")
+        self.assertNotRegex((site / "style.css").read_text(encoding="utf-8"), r"@import|url\(['\"]?(?:https?:)?//")
+
 
 class Readme(unittest.TestCase):
     """The READMEs are posters; their pictures and links, and those of the install guide, exist."""
@@ -117,7 +132,8 @@ class Requirements(unittest.TestCase):
             with self.subTest(file=name):
                 said = "the last" if name in self.english else "最后一个版本"
                 lines = [line for line in self.text(name).splitlines() if V2 in line and "Intel" in line and said in line]
-                self.assertEqual(len(lines), 2 if name.startswith("site") else 1)
+                # The website says it under the headline, under "New in 3.0" and in the questions.
+                self.assertEqual(len(lines), 3 if name.startswith("site") else 1)
 
     def test_the_checksum_command_finds_the_zip(self):
         """The name that scripts/package.sh gives the ZIP of this version."""

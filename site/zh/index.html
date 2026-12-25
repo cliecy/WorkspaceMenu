@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <title>WorkspaceMenu：窗口，自己归位</title>
-<meta name="claude:search" content="免费开源的 Mac 窗口管理器。窗口一打开就进到自己的位置，每块屏幕的布局都不会散，菜单栏一眼看清东西在哪。">
-<meta name="description" content="免费开源的 Mac 窗口管理器。窗口一打开就进到自己的位置，每块屏幕的布局都不会散，菜单栏一眼看清东西在哪。">
+<meta name="claude:search" content="免费开源的 Mac 窗口管理器。窗口一打开就进到自己的位置，也可以排成一长条来回滚动。在网页里就能试。">
+<meta name="description" content="免费开源的 Mac 窗口管理器。窗口一打开就进到自己的位置，也可以排成一长条来回滚动。在网页里就能试。">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#080a22">
 <link rel="canonical" href="https://cliecy.github.io/WorkspaceMenu/zh/">
@@ -12,22 +12,26 @@
 <link rel="alternate" hreflang="zh-Hans" href="https://cliecy.github.io/WorkspaceMenu/zh/">
 <link rel="alternate" hreflang="x-default" href="https://cliecy.github.io/WorkspaceMenu/">
 <meta property="og:type" content="website">
-<meta property="og:title" content="WorkspaceMenu：窗口，自己归位">
-<meta property="og:description" content="免费开源的 Mac 窗口管理器。窗口一打开就进到自己的位置，每块屏幕的布局都不会散，菜单栏一眼看清东西在哪。">
+<meta property="og:title" content="WorkspaceMenu 3.0：窗口，自己归位">
+<meta property="og:description" content="免费开源的 Mac 窗口管理器。窗口一打开就进到自己的位置，也可以排成一长条来回滚动。在网页里就能试。">
 <meta property="og:url" content="https://cliecy.github.io/WorkspaceMenu/zh/">
 <meta property="og:image" content="https://cliecy.github.io/WorkspaceMenu/img/og-zh.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="WorkspaceMenu 3.0。窗口排成一长条，从屏幕的一边伸到另一边外面。">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="../img/favicon.png">
 <link rel="apple-touch-icon" href="../img/icon-180.png">
 <link rel="preload" href="../fonts/gabarito.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="../style.css">
+<script>document.documentElement.classList.add("js")</script>
 </head>
 <body>
 <a class="skip" href="#main">跳到正文</a>
 <header class="bar">
   <div class="wrap">
     <a class="brand" href="#main"><img src="../img/icon.webp" alt="" width="26" height="26">WorkspaceMenu</a>
-    <a class="hide" href="#try">试一下</a><a class="hide" href="#faq">常见问题</a><a class="hide" href="https://github.com/cliecy/WorkspaceMenu">GitHub</a>
+    <a class="hide" href="#try">试一下</a><a class="hide" href="#new">3.0 新功能</a><a class="hide" href="#faq">常见问题</a><a class="hide" href="https://github.com/cliecy/WorkspaceMenu">GitHub</a>
     <span class="sp"></span>
     <a href="../index.html" hreflang="en" lang="en">English</a>
     <a class="get" href="https://github.com/cliecy/WorkspaceMenu/releases?q=v3">下载</a>
@@ -38,27 +42,29 @@
 <section class="hero">
   <div class="sky"><svg class="plane" viewBox="0 0 48 40" aria-hidden="true"><path d="M3 15 45 3 27 37 20 24z" fill="#2b3bea"/><path d="M45 3 20 24l-2 14 7-7z" fill="#1a27d6"/></svg></div>
   <div class="wrap top">
+    <a class="tag30" href="#new"><b>3.0</b>窗口排成一长条，切换方式任你选</a>
     <h1>窗口，<br class="m">自己归位</h1>
     <div class="row"><p class="lead">打开一个 App，它直接落进自己的位置。关掉一个，其余的马上补上。你只管干活，每块屏幕一直整整齐齐。</p><div class="acts"><a class="btn" href="https://github.com/cliecy/WorkspaceMenu/releases?q=v3">下载 Mac 版</a><button class="brew" aria-label="复制 Homebrew 命令"><span>brew install --cask cliecy/tap/workspacemenu</span><b>复制</b></button></div></div>
     <p class="meta">免费开源。需要 macOS 15.4 及以上和 Apple 芯片。系统更旧或是 Intel Mac，请用<a href="https://github.com/cliecy/WorkspaceMenu/releases?q=v2">版本 2</a>，它是支持这些 Mac 的最后一个版本。</p>
   </div>
   <div class="wrap">
+    <noscript><img class="still0" src="../img/still-zh.webp" width="2208" height="1060" alt="为这个网页画的两块屏幕。横屏上，窗口排成一长条：正在用的那个完整露着，旁边的露出一部分。"></noscript>
     <div class="stage" id="stage" role="group" aria-label="两块屏幕上的 WorkspaceMenu 可操作模型">
       <div class="disp main">
         <div class="scr"><svg class="wallp" viewBox="0 0 160 100" preserveAspectRatio="none" aria-hidden="true"><path d="M0 0h160v160H0z" fill="#3b50f2"/><path d="M0 62 160 26v74H0z" fill="#0a62ff"/><path d="M58 100 160 48v52z" fill="#12e0d6"/><path d="M0 80l92 20H0z" fill="#0f18a6"/></svg>
-          <div class="mb"><b></b><span class="m">文件</span><span class="m">编辑</span><span class="m">显示</span><span class="m">窗口</span><span class="sp"></span><button class="strip" aria-label="打开 WorkspaceMenu 面板"></button><time></time></div>
+          <div class="mb"><b></b><span class="m" aria-hidden="true">文件</span><span class="m" aria-hidden="true">编辑</span><span class="m" aria-hidden="true">显示</span><span class="m" aria-hidden="true">窗口</span><span class="sp"></span><button class="strip" aria-haspopup="dialog" aria-expanded="false" aria-label="打开 WorkspaceMenu 面板"></button><time aria-hidden="true"></time></div>
           <div class="nums"></div><div class="wins"></div><div class="ghost"></div>
         </div>
         <div class="stand"></div>
       </div>
       <div class="disp up">
         <div class="scr"><svg class="wallp" viewBox="0 0 100 160" preserveAspectRatio="none" aria-hidden="true"><path d="M0 0h160v160H0z" fill="#3b50f2"/><path d="M0 58 100 96v64H0z" fill="#0a62ff"/><path d="M0 104l100-34v90H0z" fill="#12e0d6"/><path d="M0 128l100 14v18H0z" fill="#0f18a6"/></svg>
-          <div class="mb"><b></b><span class="sp"></span><button class="strip" aria-label="打开 WorkspaceMenu 面板"></button><time></time></div>
+          <div class="mb"><b></b><span class="sp"></span><button class="strip" aria-haspopup="dialog" aria-expanded="false" aria-label="打开 WorkspaceMenu 面板"></button><time aria-hidden="true"></time></div>
           <div class="nums"></div><div class="wins"></div><div class="ghost"></div>
         </div>
         <div class="stand"></div>
       </div>
-      <div class="panel" id="panel" hidden></div>
+      <div class="panel" id="panel" role="dialog" aria-label="WorkspaceMenu 面板" hidden></div>
       <svg class="flyer" id="flyer" viewBox="0 0 48 40" aria-hidden="true"><path d="M3 15 45 3 27 37 20 24z" fill="#fff"/><path d="M45 3 20 24l-2 14 7-7z" fill="#12e0d6"/></svg>
     </div>
   </div>
@@ -67,14 +73,27 @@
 <section class="desk" id="try">
   <div class="wrap">
     <div class="moms">
-      <button class="mom" aria-pressed="false"><b>一团乱，一下理好</b><span>打开「保持布局」，窗口各回各位。</span></button><button class="mom" aria-pressed="false"><b>东西在哪，抬头就知道</b><span>每块屏、每个工作区里有哪些 App，菜单栏都画着。</span></button><button class="mom" aria-pressed="false"><b>随便开，随便关</b><span>新窗口自己进位，关掉一个，其余补上。</span></button><button class="mom" aria-pressed="false"><b>一个键，换个摆法</b><span><kbd>⌥/</kbd> 换布局，<kbd>⌥\</kbd> 换方向。</span></button><button class="mom" aria-pressed="false"><b>整个搬去另一块屏</b><span>把工作区拖过去，横竖自动换好。</span></button>
+      <button class="mom" aria-pressed="false"><b>一团乱，一下理好</b><span>打开「保持布局」，窗口各回各位。</span></button><button class="mom" aria-pressed="false"><b>排成一长条</b><span>窗口不会越挤越窄，用到哪个就滚到哪个。</span></button><button class="mom" aria-pressed="false"><b>东西在哪，抬头就知道</b><span>每块屏、每个工作区里有哪些 App，菜单栏都画着。</span></button><button class="mom" aria-pressed="false"><b>随便开，随便关</b><span>新窗口自己进位，关掉一个，其余补上。</span></button><button class="mom" aria-pressed="false"><b>一个键，换个摆法</b><span><kbd>⌥/</kbd> 换布局，<kbd>⌥\</kbd> 换方向。</span></button><button class="mom" aria-pressed="false"><b>整个搬去另一块屏</b><span>把工作区拖过去，横竖自动换好。</span></button>
     </div>
     <div class="fly-it">
-      <div><h2>来，你开一下</h2><p class="lead">上面的桌面是活的。按这里的键，或者直接按你的键盘；把一个窗口拖到另一个上面，它们就换位置；点它菜单栏里的那一条，面板就打开。</p><p class="note">这个模型照着真实 App 的规则和默认快捷键做，里面的 App 都是虚构的。用自己的键盘时，每个键都要配合 <kbd>⌥</kbd>。</p></div>
-      <div class="keys" id="keys"><div class="kg" role="group" aria-label="按住，看全部快捷键"><span>按住，看全部快捷键</span><div><button class="key mod" data-k="Alt">⌥</button></div></div><div class="kg" role="group" aria-label="去某个工作区"><span>去某个工作区</span><div><button class="key" data-k="Digit1">1</button><button class="key" data-k="Digit2">2</button><button class="key" data-k="Digit3">3</button><button class="key" data-k="Digit4">4</button><button class="key" data-k="Digit5">5</button></div></div><div class="kg" role="group" aria-label="回刚才那个"><span>回刚才那个</span><div><button class="key" data-k="Tab">⇥</button></div></div><div class="kg" role="group" aria-label="换布局、换方向、最大化"><span>换布局、换方向、最大化</span><div><button class="key" data-k="Slash">/</button><button class="key" data-k="Backslash">\</button><button class="key" data-k="KeyF">F</button></div></div><div class="kg lg" role="group" aria-label="焦点左、下、上、右"><span>焦点左、下、上、右</span><div><button class="key" data-k="KeyH">H</button><button class="key" data-k="KeyJ">J</button><button class="key" data-k="KeyK">K</button><button class="key" data-k="KeyL">L</button></div></div><div class="kg" role="group" aria-label="调大小"><span>调大小</span><div><button class="key" data-k="Minus">−</button><button class="key" data-k="Equal">=</button></div></div><div class="kg" role="group" aria-label="仅限本页：开、关一个窗口"><span>仅限本页：开、关一个窗口</span><div><button class="key" data-k="KeyN">+</button><button class="key" data-k="KeyW">×</button></div></div></div>
+      <div><h2>来，你开一下</h2><p class="lead">上面的桌面是活的。按这里的键，或者直接按你的键盘；把一个窗口拖到另一个上面，它们就换位置；点它菜单栏里的那一条，面板就打开。排成一长条时，横着轻扫，或者按住 <kbd>⇧</kbd> 滚滚轮。</p><p class="note">用自己的键盘时，每个键都要配合 <kbd>⌥</kbd>。这个模型照着 App 的规则和初始快捷键做，只有几处是网页才有的：App 都是虚构的；每个窗口都会滑到位，方便你看清；焦点换了会亮一圈框。在 App 里，那一长条跟着三根手指走，要先在设置里打开。</p></div>
+      <div class="keys" id="keys"><div class="kg" role="group" aria-label="按住，看全部快捷键"><span>按住，看全部快捷键</span><div><button class="key mod" data-k="Alt" aria-label="Option：看快捷键" aria-expanded="false" aria-controls="sheet">⌥</button></div></div><div class="kg" role="group" aria-label="去某个工作区"><span>去某个工作区</span><div><button class="key" data-k="Digit1" aria-label="1：工作区 1">1</button><button class="key" data-k="Digit2" aria-label="2：工作区 2">2</button><button class="key" data-k="Digit3" aria-label="3：工作区 3">3</button><button class="key" data-k="Digit4" aria-label="4：工作区 4">4</button><button class="key" data-k="Digit5" aria-label="5：工作区 5">5</button></div></div><div class="kg" role="group" aria-label="回刚才那个"><span>回刚才那个</span><div><button class="key" data-k="Tab" aria-label="Tab：回刚才的工作区">⇥</button></div></div><div class="kg" role="group" aria-label="换布局、换方向、最大化"><span>换布局、换方向、最大化</span><div><button class="key" data-k="Slash" aria-label="斜杠：换布局">/</button><button class="key" data-k="Backslash" aria-label="反斜杠：换方向">\</button><button class="key" data-k="KeyF" aria-label="F：最大化">F</button></div></div><div class="kg" role="group" aria-label="焦点左、下、上、右，到边就去隔壁屏幕"><span>焦点左、下、上、右，到边就去隔壁屏幕</span><div><button class="key" data-k="KeyH" aria-label="H：焦点往左">H</button><button class="key" data-k="KeyJ" aria-label="J：焦点往下">J</button><button class="key" data-k="KeyK" aria-label="K：焦点往上">K</button><button class="key" data-k="KeyL" aria-label="L：焦点往右">L</button></div></div><div class="kg" role="group" aria-label="调大小"><span>调大小</span><div><button class="key" data-k="Minus" aria-label="减号：变小">−</button><button class="key" data-k="Equal" aria-label="等号：变大">=</button></div></div><div class="kg" role="group" aria-label="仅限本页：开、关一个窗口"><span>仅限本页：开、关一个窗口</span><div><button class="key" data-k="KeyN" aria-label="开一个窗口">+</button><button class="key" data-k="KeyW" aria-label="关掉这个窗口">×</button></div></div><fieldset class="kg seg" id="sw" aria-describedby="swnote"><legend>切换工作区时</legend><div><label><input type="radio" name="sw" value="slide"><span>滑动</span></label><label><input type="radio" name="sw" value="soft" checked><span>柔和</span></label><label><input type="radio" name="sw" value="instant"><span>无动画</span></label></div><p id="swnote"></p></fieldset><div class="kg hold"><span>按住并移动</span><div><button class="pad" id="mouse" aria-label="按住并移动：按住它，往左、下、上、右移。方向键也行。"><svg viewBox="0 0 120 120" aria-hidden="true"><path class="ar left" d="M14 60l10-9v18z"/><path class="ar right" d="M106 60 96 51v18z"/><path class="ar up" d="M60 10l9 10H51z"/><path class="ar down" d="M60 110l9-10H51z"/><g class="body"><rect class="shell" x="41" y="30" width="38" height="60" rx="19"/><path class="cut" d="M60 30v22M41 52h38"/><rect class="btn1" x="55.5" y="35" width="9" height="13" rx="4.5"/></g></svg></button><p>按住这只鼠标，再移动。往哪边移，焦点就去哪边；继续移，就一步一步接着走。你鼠标上多出来的按键，在上面的桌面里也能这样用。</p></div></div></div>
     </div>
     <p class="live" id="live" aria-live="polite"></p>
-    <div class="sheet" id="sheet" hidden><h4>⌥ 快捷键</h4><dl><dt>⌥1–⌥9</dt><dd>去工作区</dd><dt>⌥⇥</dt><dd>回到刚才的工作区</dd><dt>⌥⇧1–9</dt><dd>把窗口移过去</dd><dt>⌥H J K L</dt><dd>移动焦点</dd><dt>⌥⇧H J K L</dt><dd>移动窗口</dd><dt>⌥− ⌥=</dt><dd>调整大小</dd><dt>⌥F</dt><dd>最大化 / 还原</dd><dt>⌥/</dt><dd>下一个布局</dd><dt>⌥\</dt><dd>左右排 / 上下排</dd><dt>⌥T</dt><dd>浮动 / 放回布局</dd><dt>⌃⌥M</dt><dd>保持布局</dd><dt>⌃⌥Z</dt><dd>撤销</dd></dl></div>
+    <div class="sheet" id="sheet" role="group" aria-label="你的快捷键" data-mods="alt" hidden><h4>你的快捷键</h4><dl class="alt"><dt>⌥1–9</dt><dd>去工作区</dd><dt>⌥⇥</dt><dd>回到刚才的工作区</dd><dt>⌥H J K L</dt><dd>移动焦点</dd><dt>⌥− ⌥=</dt><dd>调整大小</dd><dt>⌥F</dt><dd>最大化 / 还原</dd><dt>⌥/</dt><dd>下一个布局</dd><dt>⌥\</dt><dd>左右排 / 上下排</dd><dt>⌥T</dt><dd>浮动 / 放回布局</dd></dl><dl class="shift"><dt>⌥⇧1–9</dt><dd>把窗口移过去</dd><dt>⌥⇧H J K L</dt><dd>移动窗口</dd></dl><dl class="ctrl"><dt>⌃⌥H L</dt><dd>在卷轴里叠到旁边那列</dd><dt>⌃⌥M</dt><dd>保持布局</dd><dt>⌃⌥\</dt><dd>立即排列</dd><dt>⌃⌥Z</dt><dd>撤销</dd></dl><p>还有<button data-mods="alt">⌥</button><button data-mods="shift">⌥⇧</button><button data-mods="ctrl">⌃⌥</button></p></div>
+  </div>
+</section>
+
+<section class="new" id="new">
+  <div class="wrap">
+    <div class="hd"><div><h2>3.0 有什么新的</h2><p class="lead">切换工作区的方式重写了，还多了一种布局。鼠标、触控板和键盘，也都多了几种走法。</p></div></div>
+    <figure class="film" id="film" aria-label="3.0 视频"><a href="../video/film-zh.mp4"><img src="../img/film-zh.webp" width="1280" height="720" loading="lazy" decoding="async" alt=""><span><b>看 3.0 视频</b><small>42 秒，有音乐</small></span></a><figcaption><b>视频里说的</b> 窗口自己归位，现在会滑动了。换工作区，随你选：滑动、柔和、无动画。中间不会露出桌面。新布局：卷轴。窗口再多，也不越挤越窄。三指一扫，整排跟着走，或者换个工作区。快捷键能做的，鼠标键都能做。按住一移，四个方向。往哪边按，就去哪块屏。重启、更新、崩溃之后，窗口都回原位。给每个窗口，一个落脚的地方。WorkspaceMenu 3.0，免费开源。</figcaption></figure>
+    <ul class="news"><li><h3>排成一长条</h3><p>新布局叫「卷轴」。新窗口开在当前窗口旁边，谁也不会变窄。正在用的那个始终完整露着，旁边的放得下多少就露多少。</p><button class="try" data-try="row">试试卷轴</button></li><li><h3>滑动、柔和、无动画</h3><p>切换工作区时怎么变，你来选。一开始是柔和，轻轻模糊一下。滑动会把窗口移出移进，需要「录屏」权限。无动画就是直接换。</p><button class="try" data-try="switch">三种都看看</button></li><li><h3>按住并移动</h3><p>快捷键能做的，鼠标按键都能做。按住一个键，鼠标往哪边移，焦点就去哪边的窗口；继续移，就一步一步接着走。</p><button class="try" data-try="mouse" aria-label="试一下：按住并移动">试一下</button></li><li><h3>方向键能走到隔壁屏幕</h3><p>到了边上再按一下，就去窗口正对着的那块屏幕；按反方向的键就回来。新安装就是这样；用自己的配置时，这些键要多加一个选项。</p><button class="try" data-try="displays">试试方向键</button></li><li><h3>三指、四指手势</h3><p>轻扫也好，轻点也好，每个手势都能指定一个操作。在卷轴布局里，窗口跟着手指走。默认关着，想用再打开。</p></li><li><h3>重启也不乱</h3><p>重启、更新或者崩溃之后，窗口都回到原来的工作区、位置和大小。显示器拔了再插回来，显示的还是原来那些。</p></li></ul>
+    <div class="needs">
+      <div><h3>需要什么样的 Mac</h3><p>macOS 15.4 及以上，Apple 芯片。系统更旧或是 Intel Mac，请用<a href="https://github.com/cliecy/WorkspaceMenu/releases?q=v2">版本 2</a>，它是支持这些 Mac 的最后一个版本，会一直留着。</p><a class="btn" href="https://github.com/cliecy/WorkspaceMenu/releases?q=v2">下载版本 2</a></div>
+      <div><h3>不想要动画？</h3><p>从版本 2 更新过来，一开始是柔和。想和以前一样直接切换，就到「设置 → 通用 → 切换工作区时」选无动画：工作区直接换，卷轴也直接到位。你的配置文件不会改动，鼠标按键保持不变，触控板手势默认关着。</p></div>
+    </div>
+    <p class="all30"><a href="https://github.com/cliecy/WorkspaceMenu/blob/main/CHANGELOG.md">全部改动</a></p>
   </div>
 </section>
 
@@ -84,7 +103,7 @@
     <p class="lead">哪个 App 在哪个工作区、哪块屏幕，菜单栏一直替你标着，不用点开任何东西。</p>
   </div>
   <div class="big" aria-hidden="true"><div class="wrap"><span class="w on">1<span class="icons"><span class="ico" style="--c:#0a62ff"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c5 5 5 13 0 18M12 3c-5 5-5 13 0 18"/></svg></span><span class="ico" style="--c:#3a3f8f"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m8 6-6 6 6 6M16 6l6 6-6 6"/></svg></span></span><small>+1</small></span><span class="w ">2<span class="icons"><span class="ico" style="--c:#14a5ff"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="m3 7 9 7 9-7"/></svg></span><span class="ico" style="--c:#e5304f"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg></span></span></span><span class="w ">3<span class="icons"><span class="ico" style="--c:#ff3b5c"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg></span></span></span><hr><span class="w out">4<span class="icons"><span class="ico" style="--c:#00a89f"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16v12H10l-5 4v-4H4z"/></svg></span><span class="ico" style="--c:#e0a800"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 6h14M5 12h14M5 18h8"/></svg></span></span></span><span class="w ">5<span class="icons"><span class="ico" style="--c:#0a62ff"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c5 5 5 13 0 18M12 3c-5 5-5 13 0 18"/></svg></span></span></span></div></div>
-  <ul class="wrap legend"><li><b>你在这里</b>实心的，就是正在用的工作区。</li><li><b>还有一个</b>图标最多三个，再多就写数字。</li><li class="no" aria-hidden="true"></li><li class="no" aria-hidden="true"></li><li><b>另一块屏上开着</b>描边的，正显示在那块屏幕上。</li><li class="no" aria-hidden="true"></li></ul>
+  <ul class="wrap legend"><li><b>你在这里</b>实心的，就是正在用的工作区。</li><li><b>还有一个</b>先画两个图标，再多就写数字。设置里可以改成一个、三个或不画。</li><li class="no" aria-hidden="true"></li><li class="no" aria-hidden="true"></li><li><b>另一块屏上开着</b>描边的，正显示在那块屏幕上。</li><li class="no" aria-hidden="true"></li></ul>
 </section>
 
 <section class="lab" id="lab">
@@ -131,7 +150,7 @@
   <div class="wrap">
     <h2>小地方，<br>也替你想好了</h2>
     <ul>
-      <li><div class="ex"><span><kbd>⌥</kbd> 按住半秒</span></div><h3>快捷键不用背</h3><p>在任何 App 里，你能用的快捷键全部列出来，松手就消失。</p></li><li><div class="ex"><span>以后 <mark>邮件</mark> 都在工作区 <mark>4</mark> 打开</span></div><h3>规则就是一句话</h3><p>让某个 App 固定去某个工作区，或者让小窗口一直浮着。</p></li><li><div class="ex"><span>后退键 <mark>上一个工作区</mark></span></div><h3>动动拇指就能切</h3><p>鼠标侧键、触控板上三指轻扫都直接能用，不用再装别的软件。默认都关着，想用再打开。</p></li><li><div class="ex"><span><code>gaps.inner.horizontal = <ins>12</ins>  # 刚刚好</code></span></div><h3>你的配置还是你的</h3><p>有 aerospace.toml 就按它来。App 只改你动过的那几行，注释原样保留。</p></li><li><div class="ex"><span>辅助功能 <mark>需要</mark> 数据收集 <mark>没有</mark></span></div><h3>只要一个权限，不收集数据</h3><p>移动窗口需要「辅助功能」。屏幕录制可选，只用来显示窗口画面和滑动切换工作区。</p></li><li><div class="ex"><span><code>aerospace arrange grid</code></span></div><h3>想写脚本也行</h3><p>App 自带命令行，AeroSpace 的命令都有，布局也能用命令换。</p></li>
+      <li><div class="ex"><span><kbd>⌥</kbd> 按住半秒</span></div><h3>快捷键不用背</h3><p>在任何 App 里，你能用的快捷键全部列出来，松手就消失。</p></li><li><div class="ex"><span>以后 <mark>邮件</mark> 都在工作区 <mark>4</mark> 打开</span></div><h3>规则就是一句话</h3><p>让某个 App 固定去某个工作区，或者让小窗口一直浮着。</p></li><li><div class="ex"><span>后退键 <mark>上一个工作区</mark></span></div><h3>动动拇指就能切</h3><p>鼠标侧键、触控板轻扫都直接能用，不用再装别的软件。默认都关着，想用再打开。</p></li><li><div class="ex"><span><code>gaps.inner.horizontal = <ins>12</ins>  # 刚刚好</code></span></div><h3>你的配置还是你的</h3><p>有 aerospace.toml 就按它来。App 只改你动过的那几行，注释原样保留。</p></li><li><div class="ex"><span>辅助功能 <mark>需要</mark> 数据收集 <mark>没有</mark></span></div><h3>只要一个权限，不收集数据</h3><p>移动窗口需要「辅助功能」。屏幕录制可选，只用来在面板里显示窗口画面，和滑动切换。</p></li><li><div class="ex"><span><code>aerospace arrange grid</code></span></div><h3>想写脚本也行</h3><p>App 自带命令行，AeroSpace 的命令都有，布局也能用命令换。</p></li>
     </ul>
   </div>
 </section>
@@ -139,7 +158,7 @@
 <section class="from">
   <div class="wrap">
     <h2>你现在<br>用的是什么？</h2>
-    <dl><div><dt>macOS 自带的桌面空间</dt><dd>从菜单栏看清每个 App 在哪，切换立刻到位，没有滑动动画。调度中心的桌面照旧，互不影响。</dd></div><div><dt>Rectangle 或 Moom</dt><dd>喜欢手动吸附的地方照样吸附，另一个工作区就让它自己保持布局。</dd></div><div><dt>AeroSpace</dt><dd>同一个引擎，已经内置。带上你的配置，再多一张工作区地图、不会散的布局和规则编辑器。</dd></div><div><dt>什么都没用</dt><dd>那你一直在手动拖窗口。现在可以不用了。</dd></div></dl>
+    <dl><div><dt>调度中心里的桌面</dt><dd>它们照旧，和工作区互不影响。工作区里有哪些 App，菜单栏都画着；怎么切换你来选：滑动、柔和或无动画。</dd></div><div><dt>手动吸附窗口</dt><dd>喜欢的地方照样吸附，另一个工作区就让它自己保持布局。</dd></div><div><dt>一份 aerospace.toml</dt><dd>直接带过来。内置的就是 AeroSpace 的引擎，你的按键和规则照样有效。</dd></div><div><dt>什么都没用</dt><dd>那你一直在手动拖窗口。现在可以不用了。</dd></div></dl>
   </div>
 </section>
 
@@ -153,7 +172,7 @@
 <section class="faq" id="faq">
   <div class="wrap">
     <h2>你可能想问</h2>
-    <div><details open><summary>真的免费吗？</summary><p>真的。MIT 许可证开源，不用注册，也没有付费版。</p></details><details><summary>为什么 macOS 会弹警告？</summary><p>App 用的是项目自己的证书，不是 Apple 开发者计划的证书，所以 Apple 没有检查过它。每个版本都附带 SHA-256 校验和，用 Homebrew 安装会自动核对，你也可以看源码或者自己编译。如果 macOS 说它已损坏或者是恶意软件，请停下来重新下载。</p></details><details><summary>一定要写配置文件吗？</summary><p>不用。这一页上的功能装好就能用，其余的在设置窗口里点。想用配置文件的话，也支持。</p></details><details><summary>我不想让窗口被平铺怎么办？</summary><p>把一个工作区或者所有工作区的「保持布局」关掉。窗口就留在你放的地方，想吸附到屏幕边缘也还可以。</p></details><details><summary>它能看到我的屏幕吗？</summary><p>不能，除非你让面板显示窗口画面，或选择滑动切换工作区。两者默认都关闭，都需要屏幕录制权限；画面只放在内存里，面板里的一关就清掉。App 平时只会联网到 GitHub 检查更新，每天最多一次，也可以关掉。</p></details><details><summary>我已经在用 AeroSpace，会弄乱我的配置吗？</summary><p>WorkspaceMenu 读的就是同一份 aerospace.toml。选内置平铺之前，先退出独立的 AeroSpace，再看一眼 after-startup-command，里面可能会运行脚本。</p></details><details><summary>怎么卸载？</summary><p>退出 App，移到废纸篓。如果你有 aerospace.toml，它会留在原处。</p></details></div>
+    <div><details open><summary>真的免费吗？</summary><p>真的。MIT 许可证开源，不用注册，也没有付费版。</p></details><details><summary>为什么 macOS 会弹警告？</summary><p>App 用的是项目自己的证书，不是 Apple 开发者计划的证书，所以 Apple 没有检查过它。每个版本都附带 SHA-256 校验和，用 Homebrew 安装会自动核对，你也可以看源码或者自己编译。如果 macOS 说它已损坏或者是恶意软件，请停下来重新下载。</p></details><details><summary>一定要写配置文件吗？</summary><p>不用。这一页上的功能大多装好就能用，其余的在设置窗口里点。想用配置文件的话，也支持。</p></details><details><summary>我不想让窗口被平铺怎么办？</summary><p>把一个工作区或者所有工作区的「保持布局」关掉。窗口就留在你放的地方，想吸附到屏幕边缘也还可以。</p></details><details><summary>它能看到我的屏幕吗？</summary><p>不能，除非你让面板显示窗口画面，或者选了滑动切换。两者默认都关闭，都需要屏幕录制权限；画面只放在内存里，面板里的一关就清掉。App 平时只会联网到 GitHub 检查更新，每天最多一次，也可以关掉。</p></details><details><summary>我已经在用 AeroSpace，会弄乱我的配置吗？</summary><p>WorkspaceMenu 读的就是同一份 aerospace.toml。选内置平铺之前，先退出独立的 AeroSpace，再看一眼 after-startup-command，里面可能会运行脚本。</p></details><details><summary>怎么卸载？</summary><p>退出 App，移到废纸篓。如果你有 aerospace.toml，它会留在原处。</p></details></div>
   </div>
 </section>
 </main>

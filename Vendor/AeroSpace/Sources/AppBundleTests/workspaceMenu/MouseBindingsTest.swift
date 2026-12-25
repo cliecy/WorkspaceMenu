@@ -57,13 +57,15 @@ struct MouseBindingsTest {
         let bench = try await makeBench()
         for (name, window) in [("2", "c"), ("2", "c"), ("1", "b")] {
             var hasSwitched: Bool?
-            Task { hasSwitched = await workspaceMenuGoToWorkspace(name) }
+            workspaceMenuSwitch(["workspace", "--", name]) { hasSwitched = $0 }
             try await bench.settle()
             #expect(hasSwitched == true && globalFocus.workspace.name == name && !bench[window].isInCorner)
         }
-        #expect(await workspaceMenuGoToWorkspace("") == false) // No name of a workspace
+        var answers: [Bool] = []
+        workspaceMenuSwitch(["workspace", "--", ""]) { answers.append($0) } // No name of a workspace
         TrayMenuModel.shared.isEnabled = false
-        #expect(await workspaceMenuGoToWorkspace("2") == false)
+        workspaceMenuSwitch(["workspace", "--", "2"]) { answers.append($0) }
+        #expect(answers == [false, false])
         TrayMenuModel.shared.isEnabled = true
         #expect(globalFocus.workspace.name == "1")
         try await bench.finish()

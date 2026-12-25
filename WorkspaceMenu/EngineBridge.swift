@@ -91,7 +91,7 @@ final class EmbeddedWindowEngine: WindowEngine {
     func hasBinding(_ chord: ConfigChord) -> Bool { workspaceMenuHasBinding(chord.keys, mode: chord.mode) }
     func runBinding(_ chord: ConfigChord) { workspaceMenuRunBinding(chord.keys, mode: chord.mode) }
     func runCommand(_ command: String) { workspaceMenuRunCommand(command) }
-    func goToWorkspace(_ name: String) async -> Bool { await workspaceMenuGoToWorkspace(name) }
+    func switchWorkspace(_ arguments: [String], then: @escaping @MainActor (Bool) -> Void) { workspaceMenuSwitch(arguments, then: then) }
     func pressesKeys(isCommand: Bool) { workspaceMenuPressesKeys(isCommand: isCommand) }
     func renewEscape() { workspaceMenuRenewEscape() }
     func fingersDown(at pointer: CGPoint) { workspaceMenuFingersDown(at: pointer) }

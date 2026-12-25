@@ -194,7 +194,7 @@ extension Workspace {
         // A window that arrived since the last pass carries a weight AeroSpace guessed, even where the structure
         // already matches; rebuilding gives it its slot's share.
         let arrived = windows.contains { !settledIds.contains($0.windowId) }
-        var kept = sameLayout ? knownShares[name] ?? KnownShares() : KnownShares()
+        let kept = sameLayout ? knownShares[name] ?? KnownShares() : KnownShares()
         let count = shape.topWeights.count
         // With another number of parts the weights in the tree are what a part that is gone has left to the others
         let hasOtherParts = kept.last != 0 && kept.last != count
@@ -202,6 +202,13 @@ extension Workspace {
             rebuild(root, shape, windows, keepingProportions: sameLayout && (!hasOtherParts || kept.areResized && kept.byCount[count] == nil),
                     otherwise: kept.byCount[count], settled: settledIds)
         }
+        noteShares(kept, shape)
+    }
+
+    /// `kept` with the shares in the tree. `shape`: the layout's own.
+    @MainActor private func noteShares(_ kept: KnownShares, _ shape: LayoutShape) {
+        var kept = kept
+        let count = shape.topWeights.count, root = rootTilingContainer
         // With one window there is nothing to share, and the layout begins again
         if count < 2 { knownShares[name] = nil; return }
         let weights = root.inhabitedChildren.map { Double($0.getWeight(root.orientation)) }
@@ -241,8 +248,13 @@ extension Workspace {
             }
             if let shape { rebuild(root, shape, tiled, keepingProportions: false, settled: []) }
             if let recipe {
-                conformedRecipes[name] = ConformedRecipe(recipe: recipe, portrait: isPortrait)
-                knownShares[name]?.last = 0 // The tree brings its own
+                let applied = ConformedRecipe(recipe: recipe, portrait: isPortrait)
+                // The tree brings its own. Windows of hidden apps may join it for a moment after a restart, and leave again
+                let kept = conformedRecipes[name] == applied ? knownShares[name] ?? KnownShares() : KnownShares()
+                conformedRecipes[name] = applied
+                knownShares[name] = kept
+                if let own = recipe.shape(tiled.count, portrait: isPortrait) { noteShares(kept, own) }
+                knownShares[name]?.last = 0
                 conformedWindows[name] = Set(tiled.map(\.windowId))
             } else {
                 root.autoRootOrientation = target.followsDisplay ? root.orientation : nil

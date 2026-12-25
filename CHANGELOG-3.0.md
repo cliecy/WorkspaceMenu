@@ -9,9 +9,11 @@ Notes for 3.0 collect here while it is built on the `next` branch, so that 2.x r
 - **WorkspaceMenu 3 needs macOS 15.4 or later and a Mac with Apple silicon.** On macOS 14 or on an Intel Mac, stay on 2.x.
 - **Switching workspaces is rebuilt.** The windows of the new workspace come first, the one you type in gets the keyboard, and only then do the old ones go. An app that answers slowly no longer holds up the others, and when you press several shortcuts quickly, the last one wins.
 - **Workspaces change under a soft blur, or slide.** Choose Slide, Soft or Instant under Settings → General → Switching workspaces. It is Soft until you choose. **To have it as before 3.0, without an animation, choose Instant.** Slide takes pictures of your windows, only in memory, so it needs Screen Recording and macOS shows its dot by the clock.
-- **Scrolling, a new layout.** Windows line up in one long row and scroll sideways instead of getting narrower. A new window opens as a column of its own beside the one you are in, and the row moves only as far as needed to show it. On an upright display it opens below the window you are in if that is alone in its column, so you see two at a time. With Soft, the row glides to another column. Your shortcuts work along the row, dragging an edge changes that column only, and the panel says how many windows are out of view. Beside another display, a window that doesn't fit completely still shows the part that does, if that is more than half of it (with "Displays have separate Spaces" on, the macOS default), and the row stops where it leaves no empty strip. Widths, stacks and position are kept through a restart. Choose it in the panel or in Settings → Layouts, with Keep layout on.
+- **Scrolling, a new layout.** Windows line up in one long row and scroll sideways instead of getting narrower. A new window opens as a column of its own beside the one you are in, and the row moves only as far as needed to show it. On an upright display it opens below the window you are in if that is alone in its column, so you see two at a time. With Soft, the row glides to another column. Your shortcuts work along the row, dragging an edge changes that column only, and the panel says how many windows are out of view. Beside another display, a window that doesn't fit completely still shows the part that does, if that is more than half of it (with "Displays have separate Spaces" on, the macOS default), and the row stops where it leaves no empty strip. Widths, stacks and position are kept through a restart. Where macOS can't draw the next column there, you see a picture of it if Screen Recording is allowed; click it to go there. Choose it in the panel or in Settings → Layouts, with Keep layout on.
 - **Mouse buttons can do everything a shortcut can.** Give a button any key of your `aerospace.toml`, any action of WorkspaceMenu, also those without a key, such as the layouts and everything the Scrolling layout can do, or any other keys such as ⌘C. Use every button your mouse has, also with ⌃, ⌥ or ⇧ held. With Hold and move, a button does four more things: hold it and move the mouse left, down, up or right, for example to focus the window there. Keep moving and focus, move, next or previous workspace and size go on step by step. Your current buttons stay as they are.
 - **Trackpad gestures.** Swipe or tap with three or four fingers, also with ⌃, ⌥ or ⇧ held, and give each gesture any action, any key of your `aerospace.toml` or any other keys. With Workspaces, three fingers left and right move the row in the Scrolling layout, which follows your fingers, and switch workspaces everywhere else. When you let go, the row stops where your arrow keys would leave it, and a short swipe goes one column on. Off until you choose it under Settings → Shortcuts → Trackpad.
+- Shortcuts, mouse buttons, gestures and commands from a terminal or a script run in the order in which they come, also right after each other and with a slow app in front.
+- Switching the workspace with a gesture or a mouse button starts sooner than with a command, and the scrolling row moves with every refresh of the display while your fingers are on it, also with a slow app in it. Let go, and the row goes on as fast as your fingers were.
 - **Shortcut names follow your keyboard.** With `[key-mapping]` in the config (Dvorak, Colemak or your own names), the shortcut panel, Settings, mouse buttons and trackpad gestures show and use the right keys (#85).
 - The starter config joins windows with ⌃⌥H/J/K/L; in the Scrolling layout, left and right stack a window onto the column beside it. Your own config isn't changed.
 - **Direction keys go to the display you expect.** With several displays, the key goes to the nearest display the window faces, and the opposite key right after goes back. With several windows there, the one beside yours that you used last gets the focus. `swap` can go to the next display too, with `--boundaries all-monitors-outer-frame`, and both places keep their sizes. In a new installation the direction keys go over all displays from the start; an existing config stays as it is.
@@ -39,7 +41,7 @@ Notes for 3.0 collect here while it is built on the `next` branch, so that 2.x r
 - `close --quit-if-last-window` no longer quits an app that still has other tabs or hidden windows.
 - After `close`, the window you used before gets the keyboard, also in apps that keep hidden windows.
 - When `close` makes a slow app ask "Save?", the question keeps the keyboard. As long as the app asks, a second `close` closes nothing.
-- `close` closes what you see in front: a popup or WorkspaceMenu's own settings, no longer the window behind them. If it can't be closed, nothing is.
+- `close` closes the window that is in front when you press the key: also a popup or WorkspaceMenu's own settings, and never the one behind it or one of another app. If that window can't be closed, or its app has kept you waiting for five seconds, nothing is.
 - When you close the last window of a workspace and go straight on with ⌘Tab, the app you choose stays in front. If macOS itself brings the next app, you stay where you are.
 - A tab that changes while a display or the workspace changes keeps its place in the layout.
 - Of an app that always keeps a part of its hidden windows in view, the least possible shows once that has been seen.
@@ -53,6 +55,8 @@ Notes for 3.0 collect here while it is built on the `next` branch, so that 2.x r
 - From a window in full screen, `workspace-back-and-forth` goes to the last desktop you used.
 - After a crash, at most the last second of your changes to the arrangement is lost. It was three.
 - A tile that you move a little and let go no longer jumps to another display, or changes places, when you click elsewhere right after that.
+- Drag the edge of a window and let go at once: it stays there, also when the app is slow.
+- With `focus-follows-mouse`, a floating window behind another one no longer comes to the front.
 - With `focus-follows-mouse`, a movement of the pointer no longer ends the full screen of a window, and `focus-monitor` gives the focus to the window you used last there, not to the one in the middle.
 - Windows hardly ever slide on their way into or out of view any more when an assistive program switches AXEnhancedUserInterface on in their app.
 - After a window comes out of the Dock, shortcuts act on it.
@@ -76,9 +80,11 @@ Notes for 3.0 collect here while it is built on the `next` branch, so that 2.x r
 - **WorkspaceMenu 3 需要 macOS 15.4 或更高版本，以及 Apple 芯片的 Mac。** 如果你用的是 macOS 14 或 Intel Mac，请继续用 2.x。
 - **切换工作区的方式重写了。** 先显示新工作区的窗口，并把键盘交给你要用的那个，之后才收起旧窗口。反应慢的应用不再拖慢其他窗口；连续快速按快捷键时，以最后一次为准。
 - **切换工作区时，窗口在柔和的模糊中更换，也可以滑动。** 在“设置 → 通用 → 切换工作区时”中选择滑动、柔和或无动画，没选时是柔和。**想和 3.0 以前一样没有动画，就选“无动画”。**滑动会给你的窗口拍画面，只留在内存里，所以需要“录屏”权限，macOS 会在时钟旁显示小圆点。
-- **新布局：卷轴。** 窗口排成一长条，横向滚动，不会越挤越窄。新窗口在当前窗口旁边单独成一列，只滚动刚好够露出它的距离。竖屏上，当前窗口独占一列时，新窗口就开在它下面，一次能看到两个。选择柔和时，整排窗口会平滑地移到另一列。平时的快捷键沿着长条起作用，拖动边缘只改变那一列，面板会写出还有几个窗口没露出来。旁边有另一台显示器时，放不下的窗口只要能露出一半以上，就会显示放得下的部分（需要开启 macOS 默认的“显示器具有单独的空间”），整排窗口也会停在不留空白的位置。重启后，列宽、叠放和位置都会保留。保持布局打开时，在面板或“设置 → 布局”里选择。
+- **新布局：卷轴。** 窗口排成一长条，横向滚动，不会越挤越窄。新窗口在当前窗口旁边单独成一列，只滚动刚好够露出它的距离。竖屏上，当前窗口独占一列时，新窗口就开在它下面，一次能看到两个。选择柔和时，整排窗口会平滑地移到另一列。平时的快捷键沿着长条起作用，拖动边缘只改变那一列，面板会写出还有几个窗口没露出来。旁边有另一台显示器时，放不下的窗口只要能露出一半以上，就会显示放得下的部分（需要开启 macOS 默认的“显示器具有单独的空间”），整排窗口也会停在不留空白的位置。macOS 画不出下一列时，如果允许了“录屏”，那里会显示它的画面，点一下就过去。重启后，列宽、叠放和位置都会保留。保持布局打开时，在面板或“设置 → 布局”里选择。
 - **快捷键能做的，鼠标按键都能做。** 可以给鼠标键指定 `aerospace.toml` 里的任意按键、WorkspaceMenu 的任意操作（没有快捷键的也行，例如各种布局和卷轴布局的全部功能），或 ⌘C 这样的其他按键。鼠标上的每个键都能用，也可以配合 ⌃、⌥ 或 ⇧。打开“按住并移动”，一个键就多出四个操作：按住它，把鼠标往左、下、上、右移，例如聚焦那边的窗口。继续移动，聚焦、移动、上一个或下一个工作区、调整大小会一步一步接着执行。你现在的按键设置保持不变。
 - **触控板手势。** 用三指或四指轻扫、轻点，也可以同时按住 ⌃、⌥ 或 ⇧；每个手势都能指定任意操作、`aerospace.toml` 里的任意按键，或其他任意按键。选“工作区”后，三指左右轻扫在卷轴布局里会移动整排窗口，窗口跟着手指走，松手后停在方向键能停的位置，轻轻一扫就前进一列；在其他布局里则切换工作区。默认关闭，在“设置 → 快捷键 → 触控板”里打开。
+- 快捷键、鼠标按键、手势，以及终端或脚本发来的命令，都按发出的先后顺序执行；间隔很短、前台应用反应很慢时也是如此。
+- 用手势或鼠标按键切换工作区时，开始得更快。手指滑动卷轴布局时，屏幕每刷新一次窗口就移动一次，反应慢的应用也不会拖住其他窗口；松手后，窗口接着手指的速度滑过去。
 - **快捷键的名字与你的键盘一致。** 配置里有 `[key-mapping]`（Dvorak、Colemak 或自定义名称）时，快捷键面板、设置、鼠标按键和触控板手势都显示并使用正确的按键（#85）。
 - 初始配置用 ⌃⌥H/J/K/L 合并窗口；在卷轴布局里，左右两个会把窗口叠到旁边那一列。你自己的配置不会改动。
 - **方向键会去你预想的那块显示器。** 有多块显示器时，方向键去窗口正对着的最近一块，紧接着按反方向的键就会回去。那边有多个窗口时，焦点落在旁边、你最近用过的那一个上。`swap` 加上 `--boundaries all-monitors-outer-frame` 也能与相邻显示器上的窗口交换，两边的大小都不变。新安装时方向键一开始就能跨显示器；已有的配置不会改动。
@@ -106,7 +112,7 @@ Notes for 3.0 collect here while it is built on the `next` branch, so that 2.x r
 - `close --quit-if-last-window` 不再退出还有其他标签页或隐藏窗口的应用。
 - 用 `close` 关闭窗口后，键盘会回到之前用的窗口，有隐藏窗口的应用也一样。
 - 用 `close` 关闭窗口时，如果反应慢的应用询问是否保存，键盘焦点会留在这个提示上；在你回答之前，再按一次 `close` 不会关闭任何窗口。
-- `close` 关闭的是你眼前最前面的窗口：弹出窗口或 WorkspaceMenu 自己的设置窗口，不再是它们后面的窗口。如果它关不掉，就什么也不关。
+- `close` 关闭的是你按键时最前面的窗口：也可以是弹出窗口或 WorkspaceMenu 自己的设置窗口，绝不会是它后面的窗口或别的应用的窗口。如果它关不掉，或者它的应用五秒都没有反应，就什么也不关。
 - 关闭工作区里的最后一个窗口后立刻用 ⌘Tab 切换，你选的应用会留在最前面；如果是 macOS 自己换上了下一个应用，你会留在原来的工作区。
 - 在显示器变化或切换工作区的同时换了标签页，新的标签页会留在布局里原来的位置。
 - 有些应用总会让隐藏的窗口露出一部分；发现这一点后，露出的部分会尽量少。
@@ -120,6 +126,8 @@ Notes for 3.0 collect here while it is built on the `next` branch, so that 2.x r
 - 在全屏窗口中使用 `workspace-back-and-forth`，会回到你上次使用的桌面。
 - 崩溃后，窗口排列最多丢失最后一秒的改动，以前是三秒。
 - 轻轻拖动窗口后松手、随即点击别处时，窗口不再跳到另一块显示器，也不再与旁边的窗口互换位置。
+- 拖动窗口边缘后立刻松手，边缘会停在松手的位置，应用反应慢时也一样。
+- 开启 `focus-follows-mouse` 时，被挡住的浮动窗口不会再自己跑到前面。
 - 开启 `focus-follows-mouse` 时，移动鼠标不再让全屏窗口退出全屏；`focus-monitor` 会聚焦你在那块显示器上最后使用的窗口，而不是中间的那个。
 - 辅助类程序在应用中打开 AXEnhancedUserInterface 时，窗口在显示或收起的途中几乎不会再滑动。
 - 窗口从程序坞回来后，快捷键会作用在它上面。
