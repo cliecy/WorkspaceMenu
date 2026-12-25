@@ -31,7 +31,7 @@ Notes for 3.0 collect here while it is built on the `next` branch, so that 2.x r
 - `close` on a window with tabs closes one tab and stays with the next one. A second press no longer closes the window beside it.
 - If you go to another app right after ⌘Q, you stay there.
 - A window that a slow app opens right after a switch keeps the keyboard.
-- Windows no longer slide in from the corner when an assistive program switches AXEnhancedUserInterface on while their app comes to the front.
+- Windows hardly ever slide on their way into or out of view any more when an assistive program switches AXEnhancedUserInterface on in their app.
 - After a window comes out of the Dock, shortcuts act on it.
 - A tile you drag right before Mission Control opens goes back to its place afterwards.
 - A window that you let go of while WorkspaceMenu is paused no longer stays in view on every workspace.
@@ -69,7 +69,7 @@ Notes for 3.0 collect here while it is built on the `next` branch, so that 2.x r
 - 对有标签页的窗口使用 `close` 时，只关闭一个标签页，焦点留在下一个标签页上；再按一次不会再关掉旁边的窗口。
 - 按下 ⌘Q 后立刻切到别的应用，焦点会留在那里。
 - 切换后，反应较慢的应用新开的窗口不会再丢掉键盘焦点。
-- 应用切到前台时，即使辅助类程序打开了 AXEnhancedUserInterface，窗口也不会再从屏幕角落滑进来。
+- 辅助类程序在应用中打开 AXEnhancedUserInterface 时，窗口在显示或收起的途中几乎不会再滑动。
 - 窗口从程序坞回来后，快捷键会作用在它上面。
 - 在打开调度中心前刚拖动过的平铺窗口，之后会回到自己的位置。
 - 暂停期间松开正在拖动的窗口后，它不会再出现在每个工作区里。
