@@ -234,7 +234,7 @@ final class FakeApp: @unchecked Sendable {
         if hasEnded { return }
         expected.append(mac.clock.now)
         backlog.append(Request(nextCost()) { [self] isAlive in
-            if isAlive { mac.later(pick(traits.comesAfter)) { [self] in mac.comesToFront(self) } }
+            if isAlive { mac.comesSoon(self) }
         })
         serve()
     }
@@ -290,8 +290,13 @@ final class FakeApp: @unchecked Sendable {
         (flag, flagOfOthers, othersSetFlagAt) = (value, value, mac.clock.now)
     }
 
+    /// It was asked to come to the front and hasn't yet. One that ignores that never does.
+    var isExpected: Bool { expected.contains { mac.clock.now - $0 < 1300.ms } }
+
+    fileprivate func hasCome() { if !expected.isEmpty { expected.removeFirst() } }
+
     fileprivate func isInFrontNow() {
-        if !expected.isEmpty { expected.removeFirst() }
+        hasCome()
         guard let delay = traits.flagInFront else { return }
         mac.later(pick(delay)) { [self] in othersSetFlag(true) }
     }
@@ -526,7 +531,15 @@ extension FakeMac {
             trace.add("\(app.name) ignores that it is to come to the front")
             return app.ignoredActivations -= 1
         }
-        later(app.pick(app.traits.comesAfter)) { [self] in comesToFront(app) }
+        comesSoon(app)
+    }
+
+    /// One that is in front already stays there, and nothing happens later. But if another one is on its way, nobody knows which
+    /// of the two macOS brings last.
+    fileprivate func comesSoon(_ app: FakeApp) {
+        let delay = app.pick(app.traits.comesAfter)
+        if front === app, keyWindow != nil, !apps.contains(where: { $0 !== app && $0.isExpected }) { return app.hasCome() }
+        later(delay) { [self] in comesToFront(app) }
     }
 
     /// The program's own invisible window takes the keyboard. It is on the desktop of this display.

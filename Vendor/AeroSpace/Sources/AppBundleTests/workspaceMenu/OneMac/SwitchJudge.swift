@@ -333,7 +333,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     /// Not if the program may still wait for this app, or can't have heard yet how things stand.
     func canSayWhoFollows(_ app: FakeApp) -> Bool {
         let now = mac.clock.now
-        guard acts.isEmpty, let isRight, !app.expected.contains(where: { now - $0 < 1300.ms }) else { return false }
+        guard acts.isEmpty, let isRight, !app.isExpected else { return false }
         return isRight ? now - max(key.since, wantedSince) > 300.ms + (mac.front?.need(3) ?? 0) : now - wantedSince < 300.ms
     }
 
