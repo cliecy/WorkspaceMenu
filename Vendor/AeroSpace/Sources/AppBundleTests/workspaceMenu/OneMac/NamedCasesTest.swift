@@ -713,6 +713,25 @@ import Testing
         }
     }
 
+    /// `on-focus-changed = ['move-mouse window-lazy-center']`: the pointer goes to where the window will be. It is told before the windows get
+    /// their places. Seeds 60021, 60051, 60052, 60134, 60136, 60194, 60249 and 60279.
+    @Test(arguments: [
+        "focus right; wait 900; focus left; wait 900; swap --swap-focus right", // The other one comes to where the pointer is
+        "focus right; wait 900; move --boundaries all-monitors-outer-frame right", // It goes to the other display
+        "workspace 3", // It keeps its own size, and doesn't fill its tile
+        "workspace 3; wait 900; workspace 4; wait 900; workspace 1; wait 900; move-node-to-workspace 3; wait 900; workspace 3", // Its tile has changed out of sight
+    ]) func aPointerThatFollowsGoesWhereTheWindowWillBe(_ steps: String) {
+        var fixed = usual
+        fixed.refusesSizes = true
+        var world = world([usual, usual, fixed], [w(0, 1), w(1, 1), w(2, 3)], displays: two)
+        world.habits.pointerFollows = .window
+        on(world) { run in
+            run.does("wait 900; \(steps); wait 2500")
+            let window = run.mac.keyWindow, hand = run.mac.hand.at
+            #expect(window?.shown.contains(hand) == true, "the pointer is at \(hand), and the window at \(window.map { "\($0.shown)" } ?? "none")")
+        }
+    }
+
     /// In one quick move to the other display, let go at once, and the app is slow to say where it is.
     @Test(arguments: [1, 15, 40, 70, 120]) func p1AQuickDragToTheOtherDisplayStays(_ cost: Int) {
         on(world([takes(cost.ms), usual, usual], [w(0, 1, free), w(1, 1), w(2, 3)], displays: two)) { run in
