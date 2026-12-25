@@ -298,6 +298,10 @@ final class AppModel: ObservableObject {
     var runCommand: ([String], @escaping (Data?) -> Void) -> Void = { _, done in done(nil) }
     /// Tells the engine.
     var switchStyleChanged: (SwitchStyle?) -> Void = { _ in }
+    var pointerStaysChanged: (Bool) -> Void = { _ in }
+    /// The configuration in use moves the pointer with the focus. Only then is there something to choose.
+    var pointerFollowsFocus: () -> Bool = { false }
+    var wallpaperClick: WallpaperClickSwitch = SystemWallpaperClick()
     /// The connected screens. Replaced in tests.
     var screens: () -> [ScreenSnapshot] = AppModel.systemScreens
 
@@ -1512,6 +1516,27 @@ final class AppModel: ObservableObject {
         objectWillChange.send()
         SwitchStyle.save(style, defaults)
         switchStyleChanged(style)
+    }
+
+    static let pointerStaysKey = "workspaceMenu.pointerStaysOnSwitch"
+    var pointerStaysOnSwitch: Bool { defaults.object(forKey: Self.pointerStaysKey) as? Bool ?? true }
+
+    func setPointerStaysOnSwitch(_ stays: Bool) {
+        guard pointerStaysOnSwitch != stays else { return }
+        objectWillChange.send()
+        defaults.set(stays, forKey: Self.pointerStaysKey)
+        pointerStaysChanged(stays)
+        feedback.post(L.settingNow(L.pointerStays, L.onOff(stays)), symbol: "cursorarrow", kind: .success,
+                      undo: { [weak self] in self?.setPointerStaysOnSwitch(!stays) })
+    }
+
+    /// A setting of macOS, and only the user changes it.
+    func setWallpaperClick(_ on: Bool) {
+        guard wallpaperClick.isOn != on else { return }
+        objectWillChange.send()
+        wallpaperClick.set(on)
+        feedback.post(L.settingNow(L.wallpaperClick, L.onOff(on)), symbol: "menubar.dock.rectangle", kind: .success,
+                      undo: { [weak self] in self?.setWallpaperClick(!on) })
     }
 
     private func applyLanguage(_ value: AppLanguage) {
