@@ -2,7 +2,9 @@
 
 [简体中文](install.zh-CN.md) · [README](../README.md) · [Getting Started](getting-started.md) · [User Manual](manual.md)
 
-WorkspaceMenu needs macOS 14 or later and runs on Apple silicon and Intel. AeroSpace is built in, so there is nothing else to install and no config file to write.
+WorkspaceMenu 3 needs macOS 15.4 or later and a Mac with Apple silicon. AeroSpace is built in, so there is nothing else to install and no config file to write.
+
+**On an older macOS, such as macOS 14, or on an Intel Mac, use version 2.** It is the last version for these Macs. Homebrew installs it there by itself; the ZIP is under [version 2 releases](https://github.com/cliecy/WorkspaceMenu/releases?q=v2).
 
 ## Homebrew
 
@@ -12,13 +14,15 @@ Homebrew verifies the download. To adopt an identical manual installation, use `
 
 ## ZIP
 
-1. Download `WorkspaceMenu-<version>-macOS-universal.zip` and its matching `.sha256` file from the [latest release](https://github.com/cliecy/WorkspaceMenu/releases/latest). Keep both in Downloads. The ZIP supports Apple silicon and Intel.
+1. Download `WorkspaceMenu-<version>-macOS15.4-arm64.zip` and its matching `.sha256` file from the newest [version 3 release](https://github.com/cliecy/WorkspaceMenu/releases?q=v3) that isn’t a test version (beta). Keep both in Downloads.
 2. In Terminal, verify the archive before unzipping it. Continue only if you see `OK`.
 
    ```sh
    cd "$HOME/Downloads"
-   shasum -a 256 -c WorkspaceMenu-*-macOS-universal.zip.sha256
+   shasum -a 256 -c WorkspaceMenu-*-arm64.zip.sha256
    ```
+
+   For version 2, download `WorkspaceMenu-<version>-macOS-universal.zip` from the newest [version 2 release](https://github.com/cliecy/WorkspaceMenu/releases?q=v2) and check `WorkspaceMenu-*-macOS-universal.zip.sha256` instead.
 
 3. Unzip the archive, drag the entire `WorkspaceMenu.app` into `/Applications` or `~/Applications`, and open it there. The command examples in these guides assume `~/Applications`.
 
@@ -40,7 +44,7 @@ Homebrew and the ZIP deliver the same self-signed app without Apple notarization
 
 ## From source
 
-Requires macOS 14+, Xcode with the macOS SDK, and [Swift 6.4.2](../.swift-version). Swift Package Manager fetches pinned dependencies on the first build.
+Requires macOS 15.4 or later on Apple silicon, Xcode with the macOS SDK, and [Swift 6.4.2](../.swift-version). Swift Package Manager fetches pinned dependencies on the first build.
 
 ```sh
 git clone https://github.com/cliecy/WorkspaceMenu.git

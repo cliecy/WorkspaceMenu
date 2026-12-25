@@ -1,12 +1,16 @@
 """The website's two languages stay in step, and everything a page points to exists."""
 from html.parser import HTMLParser
 from pathlib import Path
+import plistlib
 import re
 import unittest
+from fnmatch import fnmatch
 
 project = Path(__file__).resolve().parents[1]
 site = project / "site"
 REPO = "https://github.com/cliecy/WorkspaceMenu"
+# Not releases/latest: that mark stays on version 2, which runs on every Mac (AGENTS.md "Two lines").
+V2, V3 = REPO + "/releases?q=v2", REPO + "/releases?q=v3"
 HOME = "https://cliecy.github.io/WorkspaceMenu/"
 
 
@@ -51,7 +55,7 @@ class Site(unittest.TestCase):
                         path = site / target.removeprefix(HOME)
                         self.assertTrue((path / "index.html" if path.is_dir() else path).is_file())
                     elif target.startswith("http"):
-                        self.assertIn(target, (REPO, REPO + "/releases/latest"))
+                        self.assertIn(target, (REPO, V2, V3))
                     else:
                         path = page.path.parent / target
                         self.assertTrue((path / "index.html" if path.is_dir() else path).is_file())
@@ -83,6 +87,48 @@ class Readme(unittest.TestCase):
                   for name in ("README.md", "README.zh-CN.md")]
         self.assertGreater(len(shapes[0]), 10)
         self.assertEqual(*shapes)
+
+
+class Requirements(unittest.TestCase):
+    """What a Mac needs, as Info.plist has it, wherever somebody reads it before downloading. Whoever has an older
+    macOS or an Intel Mac is sent to version 2."""
+    minimum = plistlib.loads((project / "WorkspaceMenu/Info.plist").read_bytes())["LSMinimumSystemVersion"]
+    guides = ["docs/install", "docs/getting-started", "docs/manual"]
+    english = ["README.md", "site/index.html", *(g + ".md" for g in guides)]
+    chinese = ["README.zh-CN.md", "site/zh/index.html", *(g + ".zh-CN.md" for g in guides)]
+
+    def text(self, name):
+        return (project / name).read_text(encoding="utf-8")
+
+    def test_every_page_says_what_version_3_needs(self):
+        for name in self.english + self.chinese:
+            with self.subTest(file=name):
+                text = self.text(name)
+                chip = "Apple silicon" if name in self.english else "Apple 芯片"
+                near = [line for line in text.splitlines() if f"macOS {self.minimum}" in line and chip in line]
+                self.assertTrue(near)
+                # Any other version is an older macOS that needs version 2, never a minimum.
+                others = re.findall(r"macOS (\d+(?:\.\d+)?)(?:\+| or later| 或更高| 及以上)", text)
+                self.assertEqual(set(others), {self.minimum})
+                self.assertNotRegex(text, r"universal archive|通用版|Apple silicon and Intel|和 Intel 都能用")
+
+    def test_older_macs_are_sent_to_version_2(self):
+        for name in self.english + self.chinese:
+            with self.subTest(file=name):
+                said = "the last" if name in self.english else "最后一个版本"
+                lines = [line for line in self.text(name).splitlines() if V2 in line and "Intel" in line and said in line]
+                self.assertEqual(len(lines), 2 if name.startswith("site") else 1)
+
+    def test_the_checksum_command_finds_the_zip(self):
+        """The name that scripts/package.sh gives the ZIP of this version."""
+        name = re.search(r'^name="(.+)"$', self.text("scripts/package.sh"), re.M)[1]
+        name = name.replace("$version", "3.0.0").replace("$minimum", self.minimum)
+        for guide in ("docs/install.md", "docs/install.zh-CN.md"):
+            with self.subTest(file=guide):
+                text = self.text(guide)
+                command = re.search(r"shasum -a 256 -c (\S+)", text)[1]
+                self.assertTrue(fnmatch(name + ".sha256", command), command)
+                self.assertRegex(text, re.escape(name).replace(r"3\.0\.0", "<[^>]+>"))
 
 
 if __name__ == "__main__":

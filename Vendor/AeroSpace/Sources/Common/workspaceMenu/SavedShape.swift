@@ -1,8 +1,9 @@
 import CoreGraphics
 
 // WorkspaceMenu: putting a saved tiling tree and the one on screen together. A saved tree is a `LayoutShape` whose
-// slots are window numbers. The engine uses this when a window comes back after a restart, and also when it saves
-// while windows are still missing: the missing ones keep the places they will come back to.
+// slots are window numbers. The engine uses this when a window comes back after a restart, from native fullscreen, from
+// the Dock or with its hidden app, and also when it saves while windows are still missing: the missing ones keep the
+// places they will come back to.
 
 /// The outermost container of a tiling tree, which is there even with one window or none.
 public struct LayoutRoot: Equatable, Sendable {
@@ -14,12 +15,29 @@ public struct LayoutRoot: Equatable, Sendable {
         self.accordion = accordion
     }
 
-    func holding(_ first: LayoutShape, _ second: LayoutShape) -> LayoutShape {
-        accordion ? .accordion(vertical: vertical, [first, second]) : .tiles(vertical: vertical, equal: [first, second])
+    func holding(_ parts: [LayoutShapePart]) -> LayoutShape {
+        accordion ? .accordion(vertical: vertical, parts.map(\.shape)) : .tiles(vertical: vertical, weighted: parts)
     }
 }
 
 extension LayoutShape {
+    /// Its outermost container, and what is in that. Nil and empty for a single window.
+    public var root: LayoutRoot? {
+        switch self {
+            case .slot: nil
+            case .tiles(let vertical, _): LayoutRoot(vertical: vertical)
+            case .accordion(let vertical, _): LayoutRoot(vertical: vertical, accordion: true)
+        }
+    }
+
+    private var parts: [LayoutShapePart] {
+        switch self {
+            case .slot: []
+            case .tiles(_, let parts): parts
+            case .accordion(_, let children): children.map { LayoutShapePart(weight: 1, shape: $0) }
+        }
+    }
+
     /// The slots from left to right and top to bottom.
     public var slots: [Int] {
         switch self {
@@ -55,6 +73,16 @@ extension LayoutShape {
             case .accordion(let own, let children):
                 .accordion(vertical: vertical ?? own, children.map { $0.alternating(!(vertical ?? own)) })
         }
+    }
+
+    /// Whether both split the same windows the same way and in about the same sizes.
+    public func isAbout(_ other: LayoutShape) -> Bool {
+        func shares(_ parts: [LayoutShapePart]) -> [Double] {
+            let total = parts.reduce(0) { $0 + $1.weight }
+            return parts.map { $0.weight / total }
+        }
+        guard hasStructure(of: other) else { return false }
+        return zip(shares(parts), shares(other.parts)).allSatisfy { abs($0 - $1) < 0.00001 } && zip(parts, other.parts).allSatisfy { $0.shape.isAbout($1.shape) }
     }
 
     /// Whether both split the same windows the same way, whatever their sizes.
@@ -97,86 +125,134 @@ extension LayoutShape {
         }
     }
 
-    /// With `slot` beside the one it stands beside in `order`, sharing the space evenly. At the end if `order` doesn't
-    /// say.
+    /// With `slot` beside the one it stands beside in `order`, as large as the others there are on average. At the end if
+    /// `order` doesn't say.
     public func adding(_ slot: Int, by order: [Int], root: LayoutRoot) -> LayoutShape {
-        let neighbour = order.neighbour(of: slot, in: Set(slots))
-        switch (self, neighbour) {
-            case (.slot, .before?): return root.holding(.slot(slot), self)
-            case (.slot, _): return root.holding(self, .slot(slot))
-            case (_, .after(let other)?): return placing(slot, beside: other, after: true)
-            case (_, .before(let other)?): return placing(slot, beside: other, after: false)
-            case (.tiles(let vertical, let parts), nil):
-                return .tiles(vertical: vertical, parts + [LayoutShapePart(weight: parts.averageWeight, shape: .slot(slot))])
-            case (.accordion(let vertical, let children), nil): return .accordion(vertical: vertical, children + [.slot(slot)])
-        }
+        let neighbour = order.neighbour(of: slot, in: slots)
+        let place = neighbour.flatMap { container(of: .slot($0.element)) } ?? self
+        return replacing(place, by: (place.root ?? root).holding(place.members, and: slot, at: place.members.index(neighbour), weight: place.members.averageWeight))
     }
 
-    private func placing(_ slot: Int, beside other: Int, after: Bool) -> LayoutShape {
-        func isOther(_ shape: LayoutShape) -> Bool { shape == .slot(other) }
-        switch self {
-            case .slot: return self
-            case .tiles(let vertical, var parts):
-                if let index = parts.firstIndex(where: { isOther($0.shape) }) {
-                    parts.insert(LayoutShapePart(weight: parts.averageWeight, shape: .slot(slot)), at: after ? index + 1 : index)
-                    return .tiles(vertical: vertical, parts)
+    /// With `slot` back although the others are no longer as they are in `saved`. It goes to those it shared a container
+    /// with there, the innermost first: with as many of them in front of it as before, and as large against them. If they
+    /// share none of that kind any more, it gets one with them.
+    private func returning(_ slot: Int, from saved: LayoutShape, root: LayoutRoot, gone: Set<Int>) -> LayoutShape {
+        let there = Set(slots), known = there.intersection(saved.slots)
+        for home in saved.containers(of: slot) {
+            let neighbour = home.slots.neighbour(of: slot, in: slots)
+            if neighbour == nil, home != saved { continue }
+            var siblings = neighbour == nil ? there : known.intersection(home.slots)
+            var place = self // Everything is in the outermost one
+            if home != saved {
+                place = smallest(with: siblings)
+                if let neighbour, !known.isDisjoint(with: Set(place.slots).subtracting(siblings)) { // They were separated
+                    (place, siblings) = (.slot(neighbour.element), [neighbour.element])
                 }
-                return .tiles(vertical: vertical, parts.map { LayoutShapePart(weight: $0.weight, shape: $0.shape.placing(slot, beside: other, after: after)) })
-            case .accordion(let vertical, var children):
-                if let index = children.firstIndex(where: isOther) {
-                    children.insert(.slot(slot), at: after ? index + 1 : index)
-                    return .accordion(vertical: vertical, children)
-                }
-                return .accordion(vertical: vertical, children.map { $0.placing(slot, beside: other, after: after) })
+                if place.root != home.root, let outer = container(of: place), outer.root == home.root { place = outer }
+            }
+            let others = home.parts.filter { !$0.shape.slots.contains(slot) }, still = others.filter { !siblings.isDisjoint(with: $0.shape.slots) }
+            let own = home.parts.first { $0.shape.slots.contains(slot) }!.weight / (still.isEmpty ? others : still).total
+            let isWithin = place.root == home.root
+            let members = isWithin ? place.parts : [LayoutShapePart(weight: 1, shape: place)]
+            // If none of them is left, only its place among them says something
+            let index = neighbour.map(members.index) ?? min(members.count, saved.slots.prefix { $0 != slot }.count(where: gone.contains))
+            let size = members.filter { !siblings.isDisjoint(with: $0.shape.slots) }.total
+            return replacing(place, by: home.root!.holding(members, and: slot, at: index, weight: own * size))
         }
+        return (self.root ?? root).holding(members, and: slot, at: 0, weight: members.averageWeight) // It was alone
+    }
+
+    /// What `root` holds, or the only window.
+    private var members: [LayoutShapePart] { root == nil ? [LayoutShapePart(weight: 1, shape: self)] : parts }
+
+    private func replacing(_ part: LayoutShape, by new: LayoutShape) -> LayoutShape {
+        if self == part { return new }
+        return root?.holding(parts.map { LayoutShapePart(weight: $0.weight, shape: $0.shape.replacing(part, by: new)) }) ?? self
+    }
+
+    private func container(of part: LayoutShape) -> LayoutShape? {
+        parts.contains { $0.shape == part } ? self : parts.lazy.compactMap { $0.shape.container(of: part) }.first
+    }
+
+    /// The innermost first.
+    private func containers(of slot: Int) -> [LayoutShape] {
+        parts.first { $0.shape.slots.contains(slot) }.map { $0.shape.containers(of: slot) + [self] } ?? []
+    }
+
+    private func smallest(with slots: Set<Int>) -> LayoutShape {
+        parts.first { slots.isSubset(of: $0.shape.slots) }?.shape.smallest(with: slots) ?? self
     }
 
     /// The tree with the windows in `arriving` back in their places. `current` is the tree without them, `saved` the one
     /// they come from.
     ///
     /// While nobody has rearranged the windows that are there, the saved tree says where everything goes, and `current`
-    /// how large it is. After that the user's tree stays, and each window goes beside the one it stood beside. Windows
-    /// that are not in `saved` stay behind the window they follow now.
-    public static func bringing(_ arriving: Set<Int>, into current: LayoutShape?, from saved: LayoutShape, root: LayoutRoot) -> LayoutShape? {
-        let savedSlots = saved.slots
-        let known = Set(current?.slots ?? []).intersection(savedSlots)
-        // Compared as the engine turns containers when a window between them leaves
-        if let current, let there = current.only(known), let before = saved.only(known),
-           !there.alternating().hasStructure(of: before.alternating())
-        {
-            return savedSlots.filter(arriving.contains).reduce(current) { $0.adding($1, by: savedSlots, root: root) }
+    /// how large it is. Windows that are not in `saved` stay behind the window they follow now. After that the user's tree
+    /// stays, and each window goes to those it was with. `gone` are windows of `saved` that won't come any more.
+    public static func bringing(_ arriving: Set<Int>, into current: LayoutShape?, from saved: LayoutShape, root: LayoutRoot, gone: Set<Int> = []) -> LayoutShape? {
+        saved.slots.filter(arriving.contains).reduce(current) { current, slot in
+            guard let current else { return .slot(slot) }
+            let there = current.slots, known = Set(there).intersection(saved.slots)
+            func withNew(_ shape: LayoutShape) -> LayoutShape {
+                there.filter { !known.contains($0) }.reduce(shape) { $0.adding($1, by: there, root: saved.root ?? root) }
+            }
+            // Compared as the engine turns containers when a window between them leaves
+            if let before = saved.only(known), withNew(before).alternating().hasStructure(of: current.alternating()), let whole = saved.only(known.union([slot])) {
+                return withNew(whole).inProportions(of: current)
+            }
+            return current.returning(slot, from: saved, root: root, gone: gone)
         }
-        guard let whole = saved.only(known.union(arriving)) else { return current }
-        guard let current else { return whole }
-        let order = current.slots
-        return order.filter { !known.contains($0) }.reduce(whole.inProportions(of: current)) { $0.adding($1, by: order, root: root) }
+    }
+}
+
+extension LayoutRoot {
+    fileprivate func holding(_ parts: [LayoutShapePart], and slot: Int, at index: Int, weight: Double) -> LayoutShape {
+        var parts = parts
+        parts.insert(LayoutShapePart(weight: weight, shape: .slot(slot)), at: index)
+        return holding(parts)
     }
 }
 
 extension [LayoutShapePart] {
-    fileprivate var averageWeight: Double { isEmpty ? 1 : reduce(0) { $0 + $1.weight } / Double(count) }
+    fileprivate var total: Double { reduce(0) { $0 + $1.weight } }
+    fileprivate var averageWeight: Double { isEmpty ? 1 : total / Double(count) }
+
+    /// Where something goes that belongs beside this window.
+    fileprivate func index(_ neighbour: Neighbour<Int>?) -> Int {
+        guard let neighbour, let index = firstIndex(where: { $0.shape.slots.contains(neighbour.element) }) else { return count }
+        return if case .after = neighbour { index + 1 } else { index }
+    }
 }
 
-public enum Neighbour<Element: Equatable>: Equatable { case after(Element), before(Element) }
+public enum Neighbour<Element: Equatable>: Equatable {
+    case after(Element), before(Element)
+
+    var element: Element {
+        switch self {
+            case .after(let element), .before(let element): element
+        }
+    }
+}
 
 extension Array where Element: Hashable {
-    /// Where an element of this order belongs among the elements that are `there`: after the nearest one in front of
-    /// it, or before the nearest one behind it. Nil when this order doesn't say.
-    public func neighbour(of element: Element, in there: Set<Element>) -> Neighbour<Element>? {
+    /// Where an element of this order belongs among `others`, which may be in another order now: with as many of them in
+    /// front of it as here. Nil when this order knows none of them.
+    public func neighbour(of element: Element, in others: [Element]) -> Neighbour<Element>? {
         guard let index = firstIndex(of: element) else { return nil }
-        if let other = self[..<index].last(where: there.contains) { return .after(other) }
-        return self[(index + 1)...].first(where: there.contains).map(Neighbour.before)
+        let there = Set(others), before = self[..<index].count(where: there.contains)
+        let known = others.filter { $0 != element && contains($0) }
+        return before == 0 ? known.first.map(Neighbour.before) : .after(known[before - 1])
     }
 
     /// This list with those of `arriving` that are in `order` where they stand there. Elements that are not in `order`
-    /// stay behind the one they follow, and behind all others when they follow none.
-    public func bringing(_ arriving: Set<Element>, by order: [Element]) -> [Element] {
+    /// stay behind the one they follow. When none of the others is left, those that are `gone` count.
+    public func bringing(_ arriving: Set<Element>, by order: [Element], gone: Set<Element> = []) -> [Element] {
         var result = self
-        for element in order where arriving.contains(element) && !result.contains(element) {
-            switch order.neighbour(of: element, in: Set(result)) {
+        for (place, element) in order.enumerated() where arriving.contains(element) && !result.contains(element) {
+            switch order.neighbour(of: element, in: result) {
                 case .after(let other)?: result.insert(element, at: result.firstIndex(of: other)! + 1)
                 case .before(let other)?: result.insert(element, at: result.firstIndex(of: other)!)
-                case nil: result.insert(element, at: 0)
+                case nil: result.insert(element, at: Swift.min(result.count, order[..<place].count(where: gone.contains)))
             }
         }
         return result
@@ -212,32 +288,35 @@ extension LayoutRecipe {
 extension SavedWorkspace {
     /// This workspace as it will be with the windows in `arriving` back in the places they had in `before`: the engine
     /// uses it to bring windows back, and to save while windows are still missing.
-    /// - Parameter settled: this workspace's tree as far as its proportions are the user's or the layout's, and not just
-    ///   where windows happened to be put.
-    public func bringing(_ arriving: Set<UInt64>, from before: SavedWorkspace, portrait: Bool, settled: LayoutShape?) -> SavedWorkspace {
+    /// - Parameters:
+    ///   - settled: this workspace's tree as far as its proportions are the user's or the layout's, and not just where
+    ///     windows happened to be put.
+    ///   - gone: windows of `before` that won't come any more.
+    public func bringing(_ arriving: Set<UInt64>, from before: SavedWorkspace, portrait: Bool, settled: LayoutShape?, gone: Set<UInt64> = []) -> SavedWorkspace {
         var result = self
-        result.order = order.bringing(arriving, by: before.order)
-        result.recent = recent.bringing(arriving, by: before.recent)
+        // A free tree has its order in itself
+        let places = layout != nil && before.layout == nil ? (before.whole ?? before.tree)?.slots.map(UInt64.init) ?? [] : before.order
+        result.order = order.bringing(arriving, by: places, gone: gone)
+        result.recent = recent.bringing(arriving, by: before.recent, gone: gone)
         guard keeps else { return result }
-        if layout == nil, Set(tree?.slots ?? []).isDisjoint(with: before.tree?.slots ?? []) {
-            // The first ones back: the tree is still nobody's
+        let isSameLayout = before.layout == layout
+        func brought(into tree: LayoutShape?, from saved: LayoutShape) -> LayoutShape? {
+            let coming = Set(saved.slots).intersection(arriving.map(Int.init))
+            if let layout {
+                let tiled = coming.union(tree?.slots ?? [])
+                let windows = result.order.map(Int.init).filter(tiled.contains)
+                // A layout chosen since has its own proportions
+                if windows.count == tiled.count,
+                   let shape = layout.shape(of: windows, portrait: portrait, inProportionsOf: isSameLayout ? [saved, settled] : [settled]) { return shape }
+            }
+            return LayoutShape.bringing(coming, into: tree, from: saved, root: root, gone: Set(gone.map(Int.init)))
+        }
+        if let whole = before.whole ?? (whole == nil ? nil : before.tree) { result.whole = brought(into: self.whole ?? tree, from: whole) }
+        if let saved = before.tree { result.tree = brought(into: tree, from: saved) }
+        // The outermost container is the one it was, or there is one window at most: it doesn't say
+        if layout == nil, result.tree?.root == nil || result.tree?.root == before.tree?.root {
             (result.root, result.followsDisplay) = (before.root, before.followsDisplay)
         }
-        guard let saved = before.tree else { return result }
-
-        let coming = Set(saved.slots).intersection(arriving.map(Int.init))
-        if let layout {
-            let tiled = coming.union(tree?.slots ?? [])
-            let windows = result.order.map(Int.init).filter(tiled.contains)
-            // A layout chosen since has its own proportions
-            if windows.count == tiled.count,
-               let shape = layout.shape(of: windows, portrait: portrait, inProportionsOf: before.layout == layout ? [saved, settled] : [settled])
-            {
-                result.tree = shape
-                return result
-            }
-        }
-        result.tree = LayoutShape.bringing(coming, into: tree, from: saved, root: result.root)
         return result
     }
 
@@ -262,7 +341,7 @@ extension SavedArrangement {
         if missing.isEmpty { return self }
         var result = self
         result.windows += missing
-        for (name, windows) in Dictionary(grouping: missing.filter { !$0.minimized }, by: \.workspace).sorted(by: { $0.key < $1.key }) {
+        for (name, windows) in Dictionary(grouping: missing, by: \.workspace).sorted(by: { $0.key < $1.key }) {
             guard let old = before.workspaces.first(where: { $0.name == name }) else { continue }
             let display = displays.first { !$0.isAway && $0.workspaces.contains(name) }
             let index = workspaces.firstIndex { $0.name == name }

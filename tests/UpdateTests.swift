@@ -56,6 +56,7 @@ import Foundation
         ("Intel on the newest 2.x", mac(false, "26.0"), "2.2.0", both, nil, 3),
         ("arm 14 on the newest 2.x", mac(true, "14.0"), "2.2.0", both, nil, 3),
         ("arm on 3.0", mac(true, "15.4"), "3.0.0", both, nil, nil),
+        ("a build of 3.0 and every later 2.x", mac(true, "26.0"), "3.0.0", [old("2.1.3"), old("2.99.0")], nil, nil),
         ("a later 2.x does not hide 3.0", mac(true, "15.4"), "2.1.0", [old("2.3.0"), new("3.0.0")], "3.0.0", nil),
         ("a later 2.x reaches Intel", mac(false, "15.4"), "2.2.0", [old("2.3.0"), new("3.0.0")], "2.3.0", 3),
         ("3.0 as a pre-release", mac(true, "15.4"), "2.1.0", [new("3.0.0", preview: true), old("2.2.0")], "2.2.0", nil),

@@ -13,6 +13,7 @@ stage=$(mktemp -d "$PWD/build/stage.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
 version=$(plutil -extract CFBundleShortVersionString raw WorkspaceMenu/Info.plist)
 minimum=$(plutil -extract LSMinimumSystemVersion raw WorkspaceMenu/Info.plist)
+version=$(bash scripts/version.sh "$version")
 commit=$(git rev-parse HEAD 2>/dev/null || echo source-archive)
 printf '%s\n%s\n%.8s\n' "$version" "$commit" "$commit" > "$stage/build-info.txt"
 flags=(--configuration release --build-system native --triple "arm64-apple-macosx$minimum"
@@ -20,9 +21,9 @@ flags=(--configuration release --build-system native --triple "arm64-apple-macos
        -Xswiftc -file-prefix-map -Xswiftc "$PWD=."
        -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __aero_build -Xlinker "$stage/build-info.txt"
        -Xlinker -rpath -Xlinker @executable_path/../Frameworks)
-echo "Compiling WorkspaceMenu and aerospace for arm64, macOS $minimum or later"
+echo "Compiling WorkspaceMenu $version and aerospace for arm64, macOS $minimum or later"
 "$swift" build "${flags[@]}"
 bin=$("$swift" build "${flags[@]}" --show-bin-path)
 mkdir -p "$stage/out"
 cp "$bin/WorkspaceMenu" "$bin/aerospace" "$stage/out/"
-bash scripts/bundle.sh "$stage/out" "$swift"
+bash scripts/bundle.sh "$stage/out" "$swift" "$version"

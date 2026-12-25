@@ -264,15 +264,16 @@ final class NativeTabs {
         }
 
         // Forget what no longer applies.
-        background = background.filter { unshown.contains($0.key) && windows[$0.key]?.inNativeSpace == false }
+        let away = Set(Window.all.filter { $0.layoutReason != .standard }.map(\.windowId)) // They come back as what they were
+        background = background.filter { id, _ in windows[id].map { unshown.contains(id) && !$0.inNativeSpace } ?? away.contains(id) }
         fullscreenBackground = fullscreenBackground.filter { unshown.contains($0) && windows[$0]?.inNativeSpace == true }
         held = held.filter { shown.contains($0.key) }
         suspected = suspected.filter { unshown.contains($0.key) }
-        let liveGroups = Set(windows.keys.compactMap { groups[$0] })
+        known = Set(windows.keys).union(away)
+        let liveGroups = Set(known.compactMap { groups[$0] })
         groups = groups.filter { liveGroups.contains($0.value) }
 
         for id in background.keys { if let window = windows[id] { followGroup(window, windows) } }
-        known = Set(windows.keys)
         observing = true
         applyStatuses()
         publishNativeSpaceChanges()
@@ -427,6 +428,7 @@ final class NativeTabs {
         replaceSlot(old, by: new, workspace, order: before?.slotOrder, strip: before?.strip)
         replaceWindowFlags(old, by: new, workspace)
         replaceInWindowSet(old, by: new, workspace)
+        LeftPlaces.replace(old, by: new)
     }
 
     /// A background tab stays with its group, so it never keeps an empty workspace alive.
