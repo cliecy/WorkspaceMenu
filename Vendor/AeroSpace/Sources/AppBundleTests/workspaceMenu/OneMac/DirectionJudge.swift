@@ -98,6 +98,14 @@ final class DirectionJudge: @unchecked Sendable {
         if let display { displays[display] = count }
     }
 
+    /// They went on before they could see which of the two had the keys. Either can count as the one used last.
+    func usesEither(_ one: UInt32, _ other: UInt32) {
+        let times = [one, other].compactMap { windows[$0] }
+        guard let newest = times.max() else { return }
+        // Several keys in a row: any of those on the way
+        for (window, time) in windows where times.contains(time) { windows[window] = newest }
+    }
+
     /// Another tab is in front in the same place. For the person it is the window that it was.
     func changesTab(_ old: UInt32, _ new: UInt32) {
         windows[new] = windows[old] ?? windows[new]

@@ -204,6 +204,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         var arrived: UInt32?, home: UInt32?
         var went: [UInt32: String] = [:]
         var isOver: Bool { if case .command = what { result != nil } else { true } }
+        var isPick: Bool { if case .goes = what { true } else { false } }
     }
 
     /// What the person did, in order. What they did last counts, also if the body of an earlier command runs later.
@@ -410,7 +411,9 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         while let act = acts.first, act.isOver {
             acts.removeFirst()
             switch act.what {
-                case .command(let raw): ran(raw, act)
+                case .command(let raw):
+                    ran(raw, act)
+                    if acts.contains(where: \.isPick), let before = act.look?.window, let after = act.result?.window { directions.usesEither(before, after) }
                 case .goes(let window, let from):
                     guard let window, let home = homes[window] else {
                         // It has just opened, or was let go right after a key. Only the program can say where it is

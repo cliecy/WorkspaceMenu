@@ -25,8 +25,6 @@ enum OpenFaults {
         // Tiles
         "p2ATileIsLetGoAndTheNextClickIsOnTheOtherDisplay": "A tile is moved a little with the mouse and let go, and the next click is on the other display. If the app is slow the tile goes there",
         "p3ATileIsLetGoAndTheNextClickIsOnTheTileBesideIt": "The same with a click on the tile beside it. The two change places",
-        "r8TheProgramStartsBehindNativeFullscreen": "WorkspaceMenu starts while a window is in full screen. The first time back on that workspace one tile gets its place in three steps",
-        "s12NoPartOfTheRowStaysEmpty": "Beside another display a part of the scrolling row stays empty, although a column is out of view",
     ]
 
     private static let seeds: [UInt64: Comment] = [
