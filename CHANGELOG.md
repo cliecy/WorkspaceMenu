@@ -6,6 +6,8 @@
 
 ### Unreleased
 
+- **Typeless no longer shows up as a window of its own.** Its invisible status window was listed on a workspace, made an empty workspace look used and could take the focus when you closed the last window there.
+
 ### v2.1.2
 
 Coming from 1.3.8? 2.0 changes how windows are kept in order: read [what's new in 2.0.0 and what upgrading changes](https://github.com/cliecy/WorkspaceMenu/releases/tag/v2.0.0). All of it applies to 2.1.2.
@@ -176,6 +178,8 @@ Coming from 1.3.8? 2.0 changes how windows are kept in order: read [what's new i
 ## 简体中文
 
 ### 未发布
+
+- **Typeless 不再多出一个窗口。** 它有一个看不见的状态窗口，以前会列在某个工作区里，让空工作区看起来有内容，关掉那里最后一个窗口时还可能抢走焦点。
 
 ### v2.1.2
 
