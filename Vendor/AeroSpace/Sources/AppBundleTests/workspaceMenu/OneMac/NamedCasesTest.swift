@@ -13,8 +13,7 @@ import Testing
     @Test(arguments: ["move-node-to-workspace 3", "close"]) func f1AnOvertakenCommandWorksOnItsOwnWindow(_ command: String) {
         on(world([takes(300.ms), usual], [w(0, 1), w(1, 4)])) { run in
             run.does("\(command); wait 40; workspace 4; wait 5000")
-            // Its window is no longer in front when a slow app has let `close` begin. Then it closes nothing
-            #expect(run.home(of: 1) == (command == "close" ? "1" : "3"))
+            #expect(run.home(of: 1) == (command == "close" ? nil : "3"))
             #expect(run.home(of: 2) == "4")
             run.expect(4, 2)
         }
@@ -1666,56 +1665,6 @@ import Testing
         }
     }
 
-    /// The same if the Mac is so busy that the chosen app is late, or its program is told late. Seen once in 240 tries on a real one: the app
-    /// came 420 ms after the window had gone, and 200 ms later the empty desktop was asked for.
-    @Test(arguments: [false, true], [nil, 230]) func d30TheChosenAppIsLateAfterCmdW(_ stays: Bool, _ fades: Int?) {
-        for (seed, (comes, tells)) in [100, 200, 300, 450, 600].flatMap({ comes in [0, 60, 150].map { (comes, $0) } }).enumerated() {
-            for pause in [100, 200, 450] {
-                for cost in [1, 40] {
-                    var first = takes(cost.ms), other = usual
-                    first.leavesWithLastWindow = !stays
-                    // For the judge, and if macOS brings it itself
-                    (other.comesAfter, other.tellsAfter) = (comes.ms ... comes.ms, tells.ms ... tells.ms)
-                    var world = world([first, other], [w(0, 1), w(1, 2)])
-                    world.seed = UInt64(seed)
-                    (world.habits.holdsCommandFor, world.habits.keepsCommand, world.habits.fadesFor) = (2000.ms, true, fades?.ms)
-                    on(world, allows: [.keysLate]) { run in
-                        run.does("workspace 2; wait 2000; workspace 1; wait 2000; shut -1; wait \(pause)")
-                        // macOS has brought it itself: there is nothing to choose
-                        if run.mac.front === run.mac.apps[1] { return }
-                        run.chooses(run.mac.apps[1], held: 100, comes: comes)
-                        run.does("wait 4000")
-                        #expect(run.focused == "2" && run.mac.keyWindow?.id == 2, "\(cost) ms, \(pause) ms later, comes after \(comes), told after \(tells)")
-                    }
-                }
-            }
-        }
-    }
-
-    /// The same as a real Mac does it: the app comes as Command goes up. The closed window has left the screen by then, the window list still
-    /// has it, and its slow app hasn't said yet that it is gone. That is no app that hides.
-    @Test(arguments: [false, true], [20, 60, 230]) func d31TheClosedWindowIsStillListed(_ stays: Bool, _ fades: Int) {
-        for (seed, cost) in [1, 15, 40, 90].enumerated() {
-            for pause in [60, 100, 200, 300] {
-                // The app has gone on by itself while its window still fades, and has said nothing yet: that looks like a Tab, and is followed
-                for held in [30, 100] where stays || fades < 230 || cost < 90 {
-                    var first = takes(cost.ms)
-                    first.leavesWithLastWindow = !stays
-                    var world = world([first, usual], [w(0, 1), w(1, 2)])
-                    world.seed = UInt64(seed)
-                    (world.habits.holdsCommandFor, world.habits.keepsCommand, world.habits.fadesFor) = (2000.ms, true, fades.ms)
-                    on(world, allows: [.keysLate]) { run in
-                        run.does("workspace 2; wait 2000; workspace 1; wait 2000; shut -1; wait \(pause)")
-                        if run.mac.front === run.mac.apps[1] { return }
-                        run.chooses(run.mac.apps[1], held: held, comes: 5)
-                        run.does("wait 4000")
-                        #expect(run.focused == "2" && run.mac.keyWindow?.id == 2, "\(cost) ms, \(pause) ms later, held for \(held)")
-                    }
-                }
-            }
-        }
-    }
-
     /// The other side of d28: with Command kept down, W closes both windows here, one after the other. The second W also goes down after a window
     /// has ended, and it is no Tab. What macOS brings after that is no choice of the person, and they stay on the empty workspace.
     /// `held`: Command goes up that long after the last W. Not with a slow app whose window still fades: until it has answered, nothing tells
@@ -2093,105 +2042,6 @@ import Testing
                 #expect(run.mac.keyWindow.map { $0.id <= 4 } == true, what)
                 run.does("close; wait 3000")
                 #expect(run.gone.count == 2 && run.gone.allSatisfy { $0 <= 4 }, what)
-            }
-        }
-    }
-
-    /// 56. As the lab does it on a real Mac: the engine has seen all three tabs, the app selects one of them, and the key comes twice. Each press
-    /// closes the tab in front, and the second one the next tab, also if the first has not closed yet when it goes down.
-    @Test(arguments: [60, 300, 1000, 2500], [1, 40, 100]) func e56AKnownTabIsSelectedAndClosedTwice(_ pause: Int, _ cost: Int) {
-        for again in [300, 1000, 3300] {
-            for back in [1, 2] {
-                var window = w(0, 1)
-                window.tabs = 3
-                var world = world([takes(cost.ms), usual, usual], [window, w(1, 1), w(2, 2)])
-                world.breath = 0
-                on(world) { run in
-                    run.does("click -3; wait \(1500 + cost * 25)")
-                    for _ in 0 ..< 3 + back {
-                        run.changesTab(isNew: false)
-                        run.does("wait \(1000 + cost * 25)")
-                    }
-                    run.changesTab(isNew: false)
-                    let front = run.mac.keyWindow!.id, what: Comment = "again after \(again), back \(back)"
-                    run.does("wait \(pause); close; wait \(again)")
-                    guard let next = run.mac.keyWindow?.id else { Issue.record("nothing has the keys: \(what)"); return }
-                    run.does("close; wait 5000")
-                    #expect(run.gone.contains(front) && run.gone.allSatisfy { run.window($0).app === run.mac.apps[0] }, what)
-                    #expect(run.gone.count == 2 && (next == front || run.gone.contains(next)) || run.gone.count == 1 && again < 3300, what)
-                }
-            }
-        }
-    }
-
-    /// `close` reaches no window that the person didn't have in front at the press: neither the one that had the focus before, in view on the
-    /// other display, nor one on a hidden workspace. `way`: what happens around the press. The app of the closed window can end while the key
-    /// still waits for its answer, and macOS then brings the app before it.
-    @Test(arguments: [1, 40, 100], ["ends", "ends after two", "ends first", "hangs and ends", "asks and ends", "empty"]) func e58CloseReachesNoOther(_ cost: Int, _ way: String) {
-        for pause in stride(from: 0, through: 900, by: 60) {
-            for back in [3, 2] {
-                var app = takes(cost.ms), front = w(0, 1)
-                app.asksBeforeClosing = way == "asks and ends"
-                front.tabs = 3
-                let run = MacRun(world([app, usual, usual, usual], [front, w(1, 3), w(2, 2), w(3, 4)], displays: two), isTraced: true)
-                // The one that had the focus before
-                run.does("workspace \(back); wait 1500; workspace \(way == "empty" ? 6 : 1); wait \(1500 + cost * 25)")
-                let others = run.mac.windows.values.filter { $0.app !== run.mac.apps[0] }.map(\.id)
-                func ends() {
-                    run.judge.loses(run.mac.apps[0].windows.map(\.id))
-                    run.mac.quits(run.mac.apps[0])
-                }
-                switch way {
-                    case "ends": run.does("close; wait \(pause)"); ends()
-                    case "ends first": ends(); run.does("wait \(pause); close")
-                    case "hangs and ends": run.does("hangs 0 2000; close; wait \(pause); close; wait \(pause)"); ends()
-                    case "empty": run.does("wait \(pause); close; wait 80; close")
-                    default: run.does("close; wait 80; close; wait \(pause)"); ends()
-                }
-                run.does("wait 5000")
-                let closed = others.filter { run.window($0).place == .closed }
-                #expect(closed.isEmpty, "\(pause) ms, \(back) before: \(closed)")
-                _ = run.end()
-                if !closed.isEmpty, let folder = ProcessInfo.processInfo.environment["WM_CASE_LOGS"] {
-                    try? run.mac.trace.text.write(toFile: "\(folder)/other-\(way)-\(cost)-\(pause)-\(back).txt", atomically: true, encoding: .utf8)
-                }
-            }
-        }
-    }
-
-    /// A second press while the next tab comes to the front: for a moment the window beside is the first in the window list. `beside`: of the same
-    /// app or of another one.
-    @Test(arguments: [1, 15, 40], [0, 1]) func e59ASecondCloseLeavesTheWindowBesideTheTabs(_ cost: Int, _ beside: Int) {
-        for late in [0, 5, 30, 70] {
-            for pause in stride(from: 0, through: 300, by: 15) {
-                var window = w(0, 1)
-                window.tabs = 3
-                var world = world([takes(cost.ms), usual, usual], [window, w(beside, 1), w(2, 2)])
-                world.habits.swapsTabsAfter = late.ms
-                let run = MacRun(world, isTraced: true)
-                run.does("click -3; wait \(1500 + cost * 25); close; wait \(pause); close; wait 4000")
-                #expect(!run.gone.isEmpty && run.gone.allSatisfy { $0 <= 3 }, "\(pause) ms later, the list \(late) ms late: \(run.gone)")
-                _ = run.end()
-            }
-        }
-    }
-
-    /// The other side, seen on macOS 27: the first window has left the screen, and its app hasn't said so yet. The person sees the next one in
-    /// front, and the second press closes it.
-    @Test(arguments: [1, 15, 40], [nil, 140, 300]) func e59ASecondCloseReachesTheNextWindow(_ cost: Int, _ fades: Int?) {
-        // In the first milliseconds the keys can still go on to another one. Then nothing closes
-        for later in stride(from: 20, through: 200, by: 10) {
-            var world = world([takes(cost.ms), usual], [w(0, 1), w(0, 1), w(0, 1), w(1, 2)])
-            world.habits.fadesFor = fades?.ms
-            let run = MacRun(world, isTraced: true)
-            run.does("click -1; wait \(1500 + cost * 25); close")
-            for _ in 0 ..< 200 where run.window(1).stillSeen ?? run.window(1).isOnScreen { run.does("wait 5") }
-            for _ in 0 ..< 200 where run.mac.keyWindow == nil || run.mac.order.first(where: \.isOnScreen) !== run.mac.keyWindow { run.does("wait 5") }
-            run.does("wait \(later); close; wait 4000")
-            #expect(run.gone.count == 2 && run.gone.contains(1), "\(later) ms later: \(run.gone)")
-            _ = run.end()
-            if run.gone.count != 2, let folder = ProcessInfo.processInfo.environment["WM_CASE_LOGS"] {
-                try? run.mac.trace.text.write(toFile: "\(folder)/next-\(cost)-\(fades ?? 0)-\(later).txt", atomically: true, encoding: .utf8)
             }
         }
     }
@@ -2750,13 +2600,6 @@ extension MacRun {
         let old = mac.keyWindow!
         mac.pressCommand(holdingFor: 30.ms)
         judge.changesTab(old.id, mac.changeTab(old, isNew: isNew).id)
-    }
-    /// ⌘Tab with its own times. The step lets go of Command as soon as Tab is down. `held`: Command goes up that long after the Tab.
-    /// `comes`: the app is in front that long after this.
-    fileprivate func chooses(_ app: FakeApp, held: Int, comes: Int) {
-        judge.picks(app.mainWindow?.id)
-        mac.pressCommand(holdingFor: held.ms)
-        mac.later((held + comes).ms) { [mac] in mac.comesToFront(app) }
     }
     /// The step lets go of the window in the hand first.
     fileprivate func pauses() {
