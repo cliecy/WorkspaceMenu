@@ -952,6 +952,8 @@ protocol WindowEngine: AnyObject {
     func runBinding(_ chord: ConfigChord)
     /// Does what a key with this command would do.
     func runCommand(_ command: String)
+    /// Shows this workspace and gives it the focus. False if it didn't.
+    func goToWorkspace(_ name: String) async -> Bool
     /// A button is about to press keys, which the engine doesn't hear in time from macOS.
     func pressesKeys(isCommand: Bool)
     /// Takes Escape for the active key mode again, because a held button had it for a while.
@@ -981,6 +983,7 @@ extension WindowEngine {
     func hasBinding(_ chord: ConfigChord) -> Bool { false }
     func runBinding(_ chord: ConfigChord) {}
     func runCommand(_ command: String) {}
+    func goToWorkspace(_ name: String) async -> Bool { false }
     func pressesKeys(isCommand: Bool) {}
     func renewEscape() {}
     func panRow(_ phase: RowPan, translation: CGFloat, velocity: CGFloat, at pointer: CGPoint) -> RowPanAnswer { .noRow }

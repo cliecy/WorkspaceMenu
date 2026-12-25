@@ -15,16 +15,19 @@ public struct StripScreen: Equatable, Sendable {
     /// Whether macOS cuts a window off at the edge between two displays: it shows only on the one that has more than half
     /// of its width. So with "Displays have separate Spaces", measured on macOS 27.2.1. Otherwise it shows on both.
     public var clipsWindows: Bool
+    /// Whether the picture of a column stands where the column itself can't. Then the view needs no other place because of that.
+    public var showsPictures: Bool
     /// The inner gaps: between columns, and between the windows of a stack.
     public var columnGap: Double
     public var stackGap: Double
 
-    public init(frame: CGRect, visible: CGRect, area: CGRect, others: [CGRect], clipsWindows: Bool = false, columnGap: Double, stackGap: Double) {
+    public init(frame: CGRect, visible: CGRect, area: CGRect, others: [CGRect], clipsWindows: Bool = false, showsPictures: Bool = false, columnGap: Double, stackGap: Double) {
         self.frame = frame
         self.visible = visible
         self.area = area
         self.others = others
         self.clipsWindows = clipsWindows
+        self.showsPictures = showsPictures
         self.columnGap = columnGap
         self.stackGap = stackGap
     }
@@ -64,6 +67,7 @@ struct StripLimits: Equatable, Sendable {
     private var sharesLeft: Bool
     private var sharesRight: Bool
     private var clips: Bool
+    let showsPictures: Bool
 
     init(_ screen: StripScreen, minimumSizes: [UInt64: CGSize], narrow: [UInt64: Double] = [:], windows: [UInt64]) {
         area = screen.area.size
@@ -72,6 +76,7 @@ struct StripLimits: Equatable, Sendable {
         func range(_ rect: CGRect) -> ClosedRange<Double> { rect.minX - screen.area.minX ... rect.maxX - screen.area.minX }
         (display, visible) = (range(screen.frame), range(screen.visible))
         (sharesLeft, sharesRight, clips) = (screen.sharesLeftEdge, screen.sharesRightEdge, screen.clipsWindows)
+        showsPictures = screen.showsPictures
         self.minimumSizes = [:]
         self.narrow = [:]
         for window in windows { self.narrow[WindowID(rawValue: window)] = narrow[window] }
@@ -164,7 +169,7 @@ public struct StripPlacement: Equatable, Sendable {
 
 extension ColumnStrip {
     /// macOS moves a window back that shows less than this beyond a side edge. Measured on macOS 27.2.
-    static let leastShown: CGFloat = 40
+    public static let leastShown: CGFloat = 40
     /// A window with less than half of its width on its display belongs to the next one and shows only there. This much
     /// has to be here before it hangs over to another display. Measured on macOS 27.2.1: with 50.5 % over the edge it isn't drawn
     /// here, with 49.5 % it is, also when it gets wider in place.

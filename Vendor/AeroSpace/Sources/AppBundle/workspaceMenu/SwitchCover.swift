@@ -109,7 +109,8 @@ final class SwitchCover {
         } else if after.wish != before.wish || after.front != before.front {
             restack() // Another window of the same workspace comes to the front, and nothing else changes
         }
-        if after.wish != before.wish { noteWindows() }
+        // A row in the hand wishes at every refresh, and pictures taken then would be old at once. The wish after it isn't one of those
+        if after.wish != before.wish, !after.stages.contains(where: \.isPanned) { noteWindows() }
     }
 
     /// The pictures lie in the order of the windows below them.

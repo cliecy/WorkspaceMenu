@@ -84,6 +84,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         resetClosedWindowsCache()
         CloseHides.shared.reset()
 
+        makeRowDisplayLink = { [mac] in LinkOnMac(mac, $0, $1) }
         displaysClipWindows = { [mac] in mac.habits.hasSeparateSpaces ?? true }
 
         let clock = mac.clock, main = mac.main
@@ -174,6 +175,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         workspaceMenuMovePointer = movesPointer
         (config.onFocusChanged, config.onFocusedMonitorChanged, config.focusFollowsMouse.enabled) = (.empty, .empty, false)
         resetHoverForTests() // Before the sleepers wake: it looks again and again
+        makeRowDisplayLink = { _, _ in nil }
         mac.program = nil
         mac.watcher = nil
         RefreshOwner.shared.reset()

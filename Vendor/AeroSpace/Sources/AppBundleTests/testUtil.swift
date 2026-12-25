@@ -100,6 +100,7 @@ func setUpWorkspacesForTests() {
     displaysClipWindows = { true }
     unsafe mouseForTests = mouseAtRest
     picturesPerSecond = { _ in 60 }
+    makeRowDisplayLink = { _, _ in nil }
     resetPanForTests()
     RowGlides.shared.end()
     SwitchMotion.reducesMotion = { false }
@@ -109,6 +110,8 @@ func setUpWorkspacesForTests() {
     WindowPermission.shared = WindowPermission(refused: .shared)
     workspaceMenuShortcutRefused = nil
     RefreshOwner.shared.reset()
+    RowFill.shared.end()
+    RowFill.shared = RowFill(FakeRowPictures(isAllowed: false))
     SwitchDriver.shared = SwitchDriver(.none)
     nativeTabsServerForTests = nil
     NativeTabs.shared.reset()

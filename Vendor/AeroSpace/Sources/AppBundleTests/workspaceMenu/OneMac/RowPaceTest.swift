@@ -1,0 +1,55 @@
+import Common
+import CoreGraphics
+import Foundation
+import Testing
+@testable import AppBundle
+
+@MainActor
+@Suite(.serializedGlobally)
+struct RowPaceTest {
+    /// Four columns of half the display. The apps take this long for each answer.
+    private func pace(_ costs: [Double], perSecond rate: Int, _ track: FingerTrack) -> RowPace {
+        let apps = costs.map { FakeApp.Traits(cost: .steady($0.ms), showsAfter: 2.ms ... 2.ms, comesAfter: 15.ms ... 15.ms) }
+        var world = MacWorld(apps: apps.map { MacWorld.App(traits: $0) }, windows: costs.indices.map { MacWorld.Window(app: $0, workspace: 1) })
+        world.layouts = [1: .scrolling]
+        let run = MacRun(world)
+        picturesPerSecond = { _ in rate }
+        defer { _ = run.end() }
+        run.mac.pass(1500.ms)
+        return run.plays(track, perSecond: rate)
+    }
+
+    /// The numbers, for reading: WM_ROW_PACE=1, or 2 for every refresh.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["WM_ROW_PACE"] != nil)) func theNumbers() {
+        let isLong = ProcessInfo.processInfo.environment["WM_ROW_PACE"] == "2"
+        for (name, costs) in [("fast", [1, 1, 1, 1]), ("5 ms", [5, 5, 5, 5]), ("one of 15 ms", [1, 15, 1, 1]), ("one of 40 ms", [1, 40, 1, 1]), ("one of 100 ms", [1, 100, 1, 1])] as [(String, [Double])] {
+            for rate in [60, 120] {
+                for (way, track) in [("slow", FingerTrack.hand(-900, for: 900)), ("quick", .hand(-900, for: 300))] {
+                    let pace = pace(costs, perSecond: rate, track)
+                    print("PACE \(name.padding(toLength: 14, withPad: " ", startingAt: 0)) \(rate) Hz \(way.padding(toLength: 5, withPad: " ", startingAt: 0)): \(pace.held)")
+                    if isLong { print(pace.table) }
+                }
+            }
+        }
+    }
+
+    /// Apps that answer within a refresh: every refresh shows a step, and every step is the way of the fingers.
+    @Test(arguments: [60, 120], [900, 300]) func everyRefreshShowsAStep(_ rate: Int, _ time: Int) {
+        for seed in 1 ... 5 as ClosedRange<UInt64> {
+            let pace = pace([1, 1, 1, 1], perSecond: rate, .hand(-900, for: time, seed: seed)), held = pace.held
+            #expect(pace.astray == 0 && held.tremble.most <= 1, "\(held)\n\(pace.table)")
+        }
+    }
+
+    /// One slow app doesn't hold up the others.
+    @Test(arguments: [40.0, 100]) func theOthersDontWait(_ cost: Double) {
+        let pace = pace([1, 1, cost, 1], perSecond: 60, .hand(-900, for: 900)).only([1, 2, 4]), held = pace.held
+        #expect(pace.astray == 0 && held.due > 40, "\(held)\n\(pace.table)")
+    }
+
+    @Test func aTrackIsTheSameAfterItWasWritten() {
+        let track = FingerTrack.hand(-900, for: 400)
+        #expect(FingerTrack(track.text)?.text == track.text)
+        #expect(FingerTrack("5 1\n4 2") == nil && FingerTrack("") == nil && FingerTrack("1 nan") == nil)
+    }
+}

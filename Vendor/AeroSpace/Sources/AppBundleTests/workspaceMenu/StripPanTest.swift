@@ -133,6 +133,15 @@ struct StripPanTest {
         bench.session(command, picksFocus: true) { _ = workspaceMenuRunStripAction(.centerColumn, workspace: "1") }
     }
 
+    /// The glide begins with the speed of the hand, goes only towards the goal, and gets there.
+    @Test(arguments: [0.4, -0.4, 0.01], [0.0, 0.5, 2, 5.4, 9, -3]) func theGlideGoesOnAsFastAsTheHand(_ distance: Double, _ towards: Double) {
+        let speed = distance > 0 ? -towards : towards, glide = PanGlide(distance: distance, speed: speed), moment = 1e-6
+        let first = (glide.left(after: moment) - glide.left(after: 0)) / moment
+        #expect(abs(first - (towards < 0 ? 0 : speed)) < 0.01)
+        let all = (0 ... 100).map { glide.left(after: glide.time * Double($0) / 100) / distance }
+        #expect(all[0] == 1 && all[100] == 0 && zip(all, all.dropFirst()).allSatisfy { $0 >= $1 - 1e-12 } && glide.time <= PanGlide.time)
+    }
+
     // MARK: The four phases
 
     @Test(arguments: Screens.allCases, [true, false]) func theRowFollowsAndTheFocusChangesOnceAtTheEnd(_ screens: Screens, _ clips: Bool) async throws {
@@ -291,9 +300,60 @@ struct StripPanTest {
         try await bench.finish()
     }
 
+    /// Let go, the row goes on at once, and not only when the app in front has answered and the focus has changed.
+    @Test(arguments: [0, 60, 300]) func theRowGoesOnAtOnce(_ answer: Int) async throws {
+        let (bench, host) = try await bench(slides: true), before = strip
+        #expect(pan(.began))
+        await drag(bench, to: -400)
+        host.liftsAtOnce = false
+        for app in bench.apps { app.answers = .after(answer) }
+        let count = host.begun.count
+        #expect(pan(.ended, -400, -900))
+        #expect(abs(strip.offset - 0.5) < 1e-6)
+        await bench.pass(5)
+        #expect(host.begun.count == count + 1 && host.isCovered(1))
+        await bench.pass(answer * 3 + 50)
+        #expect(focused == "b" && host.isCovered(1))
+        host.liftsAtOnce = true
+        host.lift(1)
+        try await expectRest(bench, from: before)
+        #expect(focused == "b" && abs(strip.offset - 0.5) < 1e-6)
+        try await bench.finish()
+    }
+
+    /// No pictures are taken ahead of time while the row moves: they would be old at once. After it they are.
+    @Test func noPicturesAheadOfTimeInTheHand() async throws {
+        let (bench, host) = try await bench(slides: true)
+        await bench.pass(500)
+        host.noted = []
+        #expect(pan(.began))
+        await drag(bench, to: -400)
+        #expect(host.noted.isEmpty)
+        #expect(pan(.ended, -400))
+        await bench.pass(1500)
+        #expect(!host.noted.isEmpty)
+        try await bench.finish()
+    }
+
+    /// The display says nothing: it sleeps, or has gone. The row still comes to rest.
+    @Test func aDisplayWithoutRefreshes() async throws {
+        final class Silent: RowDisplayLink { var isPaused = true; func stop() {} }
+        let (bench, _) = try await bench(), before = strip
+        makeRowDisplayLink = { _, _ in Silent() }
+        defer { makeRowDisplayLink = { _, _ in nil } }
+        #expect(pan(.began) && pan(.changed, -300))
+        await bench.pass(250)
+        #expect(abs(strip.offset * unit - 300) <= 1)
+        #expect(pan(.ended, -400))
+        await bench.pass(600)
+        #expect(pannedDisplay() == nil)
+        try await expectRest(bench, from: before)
+        try await bench.finish()
+    }
+
     // MARK: Apps
 
-    /// The steps don't wait in a line for it, and nobody else has to wait for it for longer than the limit.
+    /// The steps don't wait in a line for it, and nobody else waits for it.
     @Test(arguments: [40, 250, 900]) func aSlowAppInTheRow(_ time: Int) async throws {
         let (bench, _) = try await bench(), before = strip
         bench["b"].app(bench).answers = .after(time)
@@ -302,7 +362,7 @@ struct StripPanTest {
             pan(.changed, CGFloat(-15 * step))
             await bench.pass(16)
             #expect(bench["b"].app(bench).openRequests <= 3, "\(step)")
-            #expect(abs(bench["a"].frame.minX + CGFloat(15 * step)) <= 15 * 9 || bench["a"].isInCorner, "\(step): \(bench["a"].frame)")
+            #expect(abs(bench["a"].frame.minX + CGFloat(15 * step)) <= 15 * 2 || bench["a"].isInCorner, "\(step): \(bench["a"].frame)")
         }
         #expect(pan(.ended, -900))
         await bench.pass(time * 4)

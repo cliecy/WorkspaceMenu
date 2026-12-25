@@ -21,7 +21,7 @@ Two files are ours and hold only pieces copied from Defi, each marked with the f
 - `Sources/DefiConfig/AnimationConfig.swift`: the spring's settings, the one thing Motion reads from Defi's configuration.
 - `Sources/DefiMacOS/WorkspaceMenu/Shim.swift`: the helpers that Motion and Capture call elsewhere in Defi (SkyLight loader, window list, overlay panel, ring style), and `windowProxyMotion`, which plans where each picture starts and ends.
 
-`Sources/DefiMacOS/WorkspaceMenu/Motion*.swift`, `SoftBlur.swift` beside them and `Tests/WorkspaceMenu` are written by us. `MotionHost` is the only door to the slides and `SoftBlur` to the blur: the engine sees nothing else of Defi.
+`Sources/DefiMacOS/WorkspaceMenu/Motion*.swift`, `SoftBlur.swift` and `RowPicture.swift` beside them and `Tests/WorkspaceMenu` are written by us. `MotionHost` is the only door to the slides and `SoftBlur` to the blur: the engine sees nothing else of Defi.
 
 The Defi targets are built with Defi's own settings (Swift 6 mode, macOS 15.4), without the strict memory safety and isolation flags of the engine.
 
