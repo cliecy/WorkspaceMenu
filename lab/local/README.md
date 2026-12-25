@@ -19,6 +19,7 @@ It uses the WorkspaceMenu that is running; it never installs or starts one. **It
 | `load` | `switch` again while 8 cores are busy | 90 s |
 | `energy` | processor time and memory of WorkspaceMenu and the window server, 20 s at rest and 20 s switching; the recorder looks only 4 times a second then | 45 s |
 | `life` | pause and resume, **quit and start WorkspaceMenu**: every window where it was | 60 s |
+| `strip` | five test apps on one test workspace with the scrolling layout, moved with the owner's own keys: walk, wider, narrower, move, stack and take out, open, close in the middle, away and back, away in the middle of a scroll, the app of a hidden column forward. After each step: the column with the focus is fully in view, no overlap, the same gaps, nothing hanging over an edge with another display or showing less than 40 pt, no wallpaper where a window should be. "Not measured" where a build has no such layout | 2 to 3 min |
 
 With two displays every row says which one it is about, each is judged by its own refresh rate, and the rows starting with D say what a switch did to the other display. A burst over both is right when the last workspace asked for is in front, and the other display shows the last one asked for there.
 
@@ -31,6 +32,7 @@ With two displays every row says which one it is about, each is judged by its ow
 - It never closes, moves or resizes a window that isn't its own. Its apps open on a workspace that is in front and empty.
 - It reads no window titles, only the names WorkspaceMenu gives its own overlays. Colours come from a stream with only the test apps, WorkspaceMenu and the wallpaper in it; 12 single points per display are read and the picture is dropped. While that runs, macOS shows its recording dot. Without the permission this check is "not measured", and no question comes up.
 - Option is never left down: it is let go at every end and stop, and by itself after 3 s.
+- `strip` changes a stored setting, the layout of one empty workspace. It only takes one that keeps Free tiling, because choosing that again gives back exactly the old entry; it does so at every end and stop, and compares the entry afterwards. If anything differs, a row fails and the text says what. Its keys are only sent while a test app is in front.
 - At the end, also after a stop, it ends the apps it started by their process ids and brings back the workspaces and the window from before. If WorkspaceMenu is paused or closed at that moment because of `life`, it is resumed or started first. After a person's touch it only switches back if a test workspace is still in front. The apps also end by themselves when the gate is gone.
 
 ## Reading the table
@@ -40,9 +42,9 @@ With two displays every row says which one it is about, each is judged by its ow
 - "a to b" is a range. Under load the recorder is sometimes held up, and what it sees next happened somewhere in that pause. A check fails only if even the lower end is over the limit, and is "not measured" if the limit lies inside the range. A switch is left out only if one pause hides all of it. 
 - "too few" or "(few)" passed, but with fewer switches than the check asks for. "not measured" is never a pass.
 - Expected places are what each workspace showed on its first visit, so a window that is already wrong then is only mentioned below the table.
-- **Bare desktop** is decided by the colours: a point shows the wallpaper's own colour, which is read once per display at the start. Other people's windows are not in the pictures, so over them the list of windows has to have no window at that point as well. What only the list suggests stands in the line "possible by the window list", which never fails. Recordings from before the wallpaper was in the pictures have black in its place.
+- **Bare desktop** is decided by the colours: two points side by side show exactly the wallpaper's own colours, which are read once per display at the start. Other people's windows are not in the pictures, so over them the list of windows has to have no window at that point as well. If the wallpaper cannot be brought into the pictures, or is black, the check is "not measured"; nothing stands in for it. What only the list suggests stands in the line "possible by the window list", which never fails.
 - **Covers**: a window of WorkspaceMenu over the display for longer than 4.5 s is not the cover of a switch but was left there; it fails with its name and layer. "WorkspaceMenu Motion" is always in the list, also with nothing drawn, so only the colours say when it is used, and not to the millisecond.
-- With a cover over the display, checks 1, 2 and 4 are judged as somebody in front of it sees them: what happens under the cover counts when it goes. Check 3 is then the time under the cover.
+- With a slide, check 4 is timed by the window list, so by what lies beneath the slide. With any other cover over the display, checks 1, 2 and 4 are judged as somebody in front of it sees them: what happens under the cover counts when it goes. Check 3 is then the time under the cover.
 - The test apps are plain AppKit apps. A pass on them says nothing certain about Slack, Chrome, QQ or WeChat; the rows about the owner's windows do.
 
 `test_judge.py` tests the judging, and the whole flow on a simulated Mac, without a window or a key.

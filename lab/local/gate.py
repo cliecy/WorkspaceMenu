@@ -1,5 +1,5 @@
 """The switching checks on a Mac in use. gate.sh starts this; README.md here says what it does and does not touch."""
-import json, os, pathlib, signal, subprocess, sys, threading, time, tomllib, traceback
+import json, os, pathlib, plistlib, signal, subprocess, sys, threading, time, tomllib, traceback
 
 here = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(here.parent))
@@ -10,7 +10,8 @@ BUILD, RESULTS, EVENTS = here / "build", here / "results", here / "build/events"
 TOOL = BUILD / "GateTool"
 IDLE = float(os.environ.get("GATE_IDLE", 30))  # Seconds without a key, click or scroll before it starts
 CODES = {"1": 18, "2": 19, "3": 20, "4": 21, "5": 23, "6": 22, "7": 26, "8": 28, "9": 25, "10": 29, "S": 1}
-PARTS = ["switch", "burst", "keys", "move", "load", "energy", "life"]
+PARTS = ["switch", "burst", "keys", "move", "load", "energy", "life", "strip"]
+KEYS = {**{k.lower(): v for k, v in CODES.items()}, "0": 29, "h": 4, "j": 38, "k": 40, "l": 37, "minus": 27, "equal": 24, "left": 123, "right": 124, "down": 125, "up": 126}
 # Colours are far apart and none is dark: black is where none of these apps is.
 APPS = {
     "plain": ({}, (60, 90, 230)),
@@ -138,7 +139,7 @@ class Gate:
         self.places = {}   # workspace: what it shows when all is well
         self.own_ws, self.owner_ws, self.where = [], [], {}
         self.shown, self.display_of, self.displays = {}, {}, []  # What each display shows now, and which one a workspace belongs to
-        self.blank = {}
+        self.blank, self.wallpaper, self.binding, self.scrolled = {}, [], {}, None
         self.eyes = self.paused = self.down = False
 
     # ---- the window manager
@@ -187,7 +188,7 @@ class Gate:
     def bound(self):
         """The workspaces that Option and a key really switches to, from the config file itself."""
         path = pathlib.Path(self.cli("config", "--config-path")).expanduser()
-        binding = tomllib.loads(path.read_text()).get("mode", {}).get("main", {}).get("binding", {})
+        self.binding = binding = tomllib.loads(path.read_text()).get("mode", {}).get("main", {}).get("binding", {})
         name = lambda ws: "0" if ws == "10" else ws.lower()
         return {ws for ws in CODES if binding.get(f"alt-{name(ws)}") in (f"workspace {ws}", [f"workspace {ws}"])}
 
@@ -297,6 +298,12 @@ class Gate:
             if not seen:
                 self.notes.append(f"Colours: no picture of display {d + 1} came, so check 1 is not measured there.")
                 continue
+            if not any(e["e"] == "eyes" and e["d"] == d and e.get("wallpaper") for e in t.events):
+                there = next((e["of"] for e in reversed(t.events) if e["e"] == "behind" and e["d"] == d), [])
+                self.notes.append(f"Colours: the wallpaper of display {d + 1} could not be brought into the pictures, so check 1 is not measured there. Windows at that depth: {', '.join(there) or 'none'}.")
+                self.blank[str(d)] = seen
+                continue
+            self.wallpaper.append(str(d))
             # Where the wallpaper looks like a test app the two cannot be told apart
             clear = [c if c and all(max(abs(x - y) for x, y in zip(c, k)) > 60 for _, k in APPS.values()) else None for c in seen]
             if None in clear:
@@ -403,6 +410,10 @@ class Gate:
                 self.cli("enable", "on", fail=False)
         except (Stop, OSError, subprocess.SubprocessError) as e:
             print(f"NOTE: WorkspaceMenu could not be brought back: {e}. Open it by hand.")
+        try:
+            self.unscroll()
+        except (Stop, OSError, subprocess.SubprocessError) as e:
+            print(f"NOTE: workspace {self.scrolled[0]} still scrolls: {e}. Before it was '{self.scrolled[1]}'.")
         # A person who is already somewhere else is left there.
         try:
             back = not person or self.current() in self.own_ws
@@ -928,13 +939,257 @@ class Gate:
         self.tally("8 Started again: every window on its workspace", [moved])
         self.tally("8 Started again: every window in its place", [places])
 
-    def run(self):
-        self.begin()
+    # ---- the scrolling layout
+
+    def saved(self):
+        """The window manager's own stored settings, only read."""
+        p = subprocess.run(["/usr/bin/defaults", "export", "local.cliecy.WorkspaceMenu", "-"], capture_output=True, timeout=10)
+        try:
+            return json.loads(plistlib.loads(p.stdout)["workspaceMenu.windowModes"])
+        except (KeyError, ValueError, plistlib.InvalidFileException):
+            return {}
+
+    def unscroll(self):
+        """The layout from before. 'arrange undo' does not take back a kept layout, so the old one is chosen again."""
+        if self.scrolled:
+            ws, old, before = self.scrolled
+            self.cli("arrange", "--workspace", ws, old)
+            self.scrolled = None
+            time.sleep(0.3)
+            now = self.saved().get("workspaces", {}).get(ws)
+            if now != before:
+                self.notes.append(f"The stored setting of workspace {ws} is not as before: {json.dumps(now)}, it was {json.dumps(before)}.")
+            self.rows.append(judge.count("S The owner's setting is as before", "0 wrong", int(now != before), 1, 1))
+
+    def chord(self, *words):
+        """Presses the owner's own key for a command, for example focus left. Whether there is one and it was sent."""
+        for name, command in self.binding.items():
+            parts = command.split() if isinstance(command, str) else []
+            *mods, last = name.split("-")
+            if parts[:1] == [words[0]] and parts[-1:] == [words[-1]] and "alt" in mods and set(mods) <= {"alt", "shift", "ctrl"} and last in KEYS:
+                tag = self.tool.tag()
+                self.tool.tell(f"chord {KEYS[last]} {'+'.join(mods)} {tag}")
+                end = clock() + 2
+                while clock() < end:
+                    for e in reversed(self.tool.events[-200:]):
+                        if e.get("tag") == tag:
+                            return e["e"] == "go"
+                    self.tool.sleep(0.002)
+                return False
+        note = f"No key for '{' '.join(words)}' was found, so the command was sent instead."
+        if note not in self.notes:
+            self.notes.append(note)
+        self.cli(*words, fail=False)
+        return True
+
+    def part_strip(self):
+        t, title = self.tool, "S Scrolling layout"
+        settings = self.saved()
+        kept = settings.get("workspaces", {})
+        # Choosing 'free' again gives back exactly this, and nothing else is as certain
+        exact = lambda v: v and v.get("freeTiling") is True and v.get("keepLayout") is True and not {"tiling", "ratios", "layoutStacked", "scrolling"} & set(v)
+        width = lambda ws: self.displays[self.display_of[ws]]["area"][2]
+        usable = sorted((ws for ws in self.own_ws if ws in self.places and exact(kept.get(ws))), key=width, reverse=True)
+        if not usable:
+            self.notes.append(f"{title}: no empty workspace has a stored layout that can be put back exactly (Keep layout with Free tiling).")
+            self.rows.append(judge.count(title, "0 wrong", 0, 0, 1))
+            return
+        ws = usable[0]
+        names = ["plain", "chat", "mate", "web", "slider"]
+        ids = {self.windows[n]: n for n in names}
+        old_places = {n: self.lab_ws(n) for n in self.windows}
+        self.cli("workspace", ws)
+        self.settle()
+        for n in names:
+            if old_places[n] != ws:
+                self.cli("move-node-to-workspace", "--window-id", self.windows[n], ws)
+        for n in self.where[ws]:
+            if n not in names:
+                self.cli("move-node-to-workspace", "--window-id", self.windows[n], next(w for w in self.own_ws if w != ws))
+        self.settle()
+        self.scrolled = ws, "free", kept[ws]
+        try:
+            self.cli("arrange", "--workspace", ws, "scrolling")
+        except Stop as e:
+            if "refused" not in str(e):
+                raise
+            self.scrolled = None
+            self.notes.append(f"{title}: this build has none ({e}).")
+            self.rows.append(judge.count(title, "0 wrong", 0, 0, 1))
+        else:
+            self.settle(0.6)
+            self.strip_steps(ws, ids)
+            self.unscroll()
+        # Everything back, for the parts after this one
+        for home in self.own_ws:
+            self.cli("workspace", home)
+            self.settle()
+            for n, at in old_places.items():
+                if at == home:
+                    self.cli("move-node-to-workspace", "--window-id", self.windows[n], home)
+        t.track(self.known)
+        self.settle()
+        for home in self.own_ws:
+            if home in self.places:
+                self.learn(home)
+        self.add_scene()
+
+    def strip_steps(self, ws, ids):
+        t = self.tool
+        d = self.display_of[ws]
+        display, others = self.displays[d], [o["screen"] for i, o in enumerate(self.displays) if i != d]
+        look = lambda: {w: list(t.rects[w]) for w in ids if w in t.rects}
+        shown = lambda: {w: r for w, r in look().items() if not self.hidden(r)}
+        wrong = lambda: judge.strip_faults(look(), t.top, ids, display, others, self.strip_gaps) + self.faults(ws, set(self.windows.values())) + self.wall_seen(d, shown())
+        rows = {}
+
+        def step(row, *extra, least=0.35):
+            """`extra`: more faults, or functions that are asked once everything is still and give one or None."""
+            self.settle(least)
+            rows.setdefault(row, []).append(wrong() + [x for x in (e() if callable(e) else e for e in extra) if x])
+
+        def there(name):  # Not `visit`, which waits for the places from before the windows were gathered here
+            self.cli("workspace", name)
+            self.settle()
+
+        def press(*words):
+            self.answers()
+            if not self.chord(*words):
+                self.notes.append(f"The key for '{' '.join(words)}' was not sent: another program was in front.")
+
+        def walk(way):
+            """The windows that get the focus on the way to that end."""
+            seen = [t.top]
+            for _ in range(len(ids) + 2):
+                press("focus", way)
+                self.settle(0.35)
+                if t.top not in ids:  # Over the end to the next display
+                    self.cli("focus", "--window-id", seen[-1])
+                    self.settle()
+                    break
+                if t.top == seen[-1]:
+                    break
+                seen.append(t.top)
+                rows.setdefault("each step of the walk", []).append(wrong())
+            return seen
+
+        def middle():
+            """Focus on a column with others on both sides."""
+            walk("left")
+            for _ in range(2):
+                press("focus", "right")
+                self.settle()
+
+        self.cli("focus", "--window-id", next(iter(ids)))
+        self.settle()
+        gaps = judge.strip_gaps(shown())
+        self.strip_gaps = (gaps[0][0] if gaps[0] else None, gaps[1][0] if gaps[1] else None)
+        step("laid out")
+        for _ in range(2):
+            walk("left")
+            passed = walk("right")
+            back = walk("left")
+            rows.setdefault("the walk passes every column, and back the same way", []).append(
+                ([] if set(passed) == set(ids) else [f"{len(set(passed))} of {len(ids)} windows had the focus"]) + ([] if back == passed[::-1] else ["another order on the way back"]))
+        for _ in range(3):
+            middle()
+            before = look()
+            size = lambda: t.rects[t.top][2]
+            was = size()
+            press("resize", "width", "+100")
+            step("wider", lambda: size() <= was and "the column did not get wider")
+            wide = size()
+            press("resize", "width", "-100")
+            step("narrower", lambda: size() >= wide and "the column did not get narrower", lambda: abs(size() - was) > 2 and f"{size()} wide, not {was} as before")
+            order = lambda: [w for w, _ in sorted(shown().items(), key=lambda x: x[1][0])]
+            start = order()
+            press("move", "right")
+            step("a column moved")
+            moved = order()
+            press("move", "left")
+            step("and moved back", moved == start and "nothing had moved", lambda: t.rects[t.top][2] != before[t.top][2] and "another width than before")
+            mine = t.top
+            press("join-with", "right")
+            stack = lambda: [w for w, r in shown().items() if w != mine and r[0] == t.rects[mine][0]]
+            step("stacked", lambda: len(stack()) != 1 and f"{len(stack()) + 1} windows in the column, not 2")
+            press("move", "left")
+            step("unstacked", lambda: stack() and "still in one column")
+        for _ in range(3):
+            middle()
+            known = dict(ids)
+            taken = self.start_app("extra", ws, must=False)
+            t.tell("own " + " ".join(map(str, self.pids.values())))
+            extra = self.windows["extra"]
+            ids[extra] = "extra"
+            t.track(self.known | {extra})
+            step("one opened", not taken and "not taken in 4 s")
+            if taken:
+                self.cli("focus", "--window-id", extra)
+                step("the new one has the focus", lambda: t.top != extra and "another window is in front")
+                self.cli("close", "--window-id", extra)
+            ids.pop(extra)
+            t.track(self.known)
+            step("one in the middle closed", lambda: set(look()) != set(known) and "another window is gone, too", least=0.6)
+            t.tell(f"end {self.pids['extra']}")
+            t.sleep(0.4)
+            self.windows.pop("extra")
+            if not self.is_ours(self.pids["extra"], "extra"):
+                self.pids.pop("extra")
+        # Another workspace of the same display, so that this one is hidden
+        away = next((o for o in [*self.own_ws, *self.owner_ws] if o != ws and o in self.places and self.display_of[o] == d), None)
+        gone = lambda: [f"{ids[w]} still visible" for w in shown()]
+        for _ in range(5 if away else 0):
+            middle()
+            before, front = look(), t.top
+            there(away)
+            left = gone()
+            there(ws)
+            step("away and back", *left, *[f"{ids[w]} at {r}, not {before[w]}" for w, r in look().items() if not analyse.near(r, before[w])], t.top != front and "another window has the focus")
+            walk("left")
+            press("focus", "right")
+            press("focus", "right")  # This one scrolls
+            t.sleep(0.04)
+            there(away)
+            left = gone() + ([] if self.current() == away else [f"workspace {self.current()} shown, not {away}"])
+            there(ws)
+            step("switched away in the middle of a scroll", *left)
+        for _ in range(3):
+            walk("left")
+            hidden = [w for w, r in look().items() if self.hidden(r)]
+            if not hidden:
+                rows.setdefault("the app of a hidden column comes forward", []).append(None)
+                continue
+            target = hidden[len(rows.get("the app of a hidden column comes forward", [])) % len(hidden)]
+            t.sleep(1)  # Later than what a switch still answers for
+            self.bring(ids[target])
+            step("the app of a hidden column comes forward", least=0.8)
+            rows["the app of a hidden column comes forward"][-1] += [] if t.top == target else [f"{ids[target]} is not in front"]
+        if not away:
+            rows["away and back"] = [None]
+        for row, tries in rows.items():
+            self.tally(f"S Scrolling: {row}", tries, len(tries))
+
+    def wall_seen(self, d, windows):
+        """Whether the wallpaper shows at two points side by side where the windows are by the list."""
+        seen = next((e["c"] for e in reversed(self.tool.events) if e["e"] == "seen" and e["d"] == d), None)
+        blank = self.blank.get(str(d))
+        if not seen or not blank or str(d) not in self.wallpaper:
+            return []
+        points = analyse.grid(self.displays[d]["area"])
+        open_ = {i for i, p in enumerate(points) if any(analyse.covers(r, p) for r in windows.values()) and judge.is_blank(seen[i], blank[i], 3)}
+        beside = judge.neighbours(points)
+        return ["wallpaper where a window should be"] if any(open_ & set(beside[i]) for i in open_) else []
+
+    def add_scene(self):
         scene = self.scene()
         scene["eyes"] = self.info["pictures"]
         scene["blank"] = self.blank
-        scene["wallpaper"] = any(e.get("wallpaper") for e in self.tool.events if e["e"] == "eyes")
+        scene["wallpaper"] = self.wallpaper
         self.scenes.append(scene)
+
+    def run(self):
+        self.begin()
+        self.add_scene()
         for part in self.parts:
             print(f"{part} …", flush=True)
             self.done.append(part)

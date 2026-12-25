@@ -190,8 +190,15 @@ def length(spans):
     return round(total * 1000, 1)
 
 
-def is_blank(color, blank):
-    return bool(color) and blank is not None and max(abs(x - y) for x, y in zip(color, blank)) <= 8
+def is_blank(color, blank, most=8):
+    return bool(color) and blank is not None and max(abs(x - y) for x, y in zip(color, blank)) <= most
+
+
+def neighbours(points):
+    """{point: those directly beside, above or below it}, by index."""
+    xs, ys = sorted({x for x, _ in points}), sorted({y for _, y in points})
+    at = {(xs.index(x), ys.index(y)): i for i, (x, y) in enumerate(points)}
+    return {i: [at[n] for n in ((a - 1, b), (a + 1, b), (a, b - 1), (a, b + 1)) if n in at] for (a, b), i in at.items()}
 
 
 def pictures(events, start, end):
@@ -200,23 +207,34 @@ def pictures(events, start, end):
     return [(max(a["t"], start), b, a["c"]) for a, b in zip(seen, [e["t"] for e in seen[1:]] + [end]) if b > start]
 
 
-def bare_by_colour(shown, surely, maybe, points, blank, frame, own, cover, start, end):
+def bare_by_colour(shown, surely, maybe, points, rest, wall, frame, own, cover, start, end):
     """(ms for sure, whether more is possible). What the pictures show decides about each moment in which the window list
     leaves room for a bare desktop:
     - something is drawn at that point in every picture of that moment: not bare
     - the empty desktop is drawn there, and the list has no window there for longer than one picture: bare
     - else: possible. The owner's windows are not in the pictures, so there the empty desktop alone proves nothing.
-    Between test apps the pictures alone are enough."""
+    Between test apps the pictures alone are enough.
+    `wall`: the wallpaper's colour at each point. It counts only where two points side by side show exactly that, so a
+    window that happens to have such a colour somewhere is not taken for it. `rest`: the points that belong to windows."""
+    beside = neighbours(points)
+    if not any(wall[i] and wall[j] for i in rest for j in beside[i] if j in rest):
+        return None, bool(maybe)
+
+    def empty(c):
+        some = {i for i in rest if is_blank(c[i], wall[i], 3)}
+        return {i for i in some if some & set(beside[i])}
+
+    shown = [(x, y, c, empty(c)) for x, y, c in shown]
     sure, possible = [], False
     index = {tuple(p): i for i, p in enumerate(points)}
     for a, b, point in maybe:
         i = index[tuple(point)]
         # What happens between two pictures is only seen in the next one
-        following = next((t for t, _, _ in shown if a < t <= a + frame + 0.002), None)
+        following = next((t for t, *_ in shown if a < t <= a + frame + 0.002), None)
         since = following if following is not None else a
         if since >= b:
             since = a if following is None else None
-        looks = [] if since is None else [(max(x, since), min(y, b)) for x, y, c in shown if y > since and x < b and is_blank(c[i], blank[i])]
+        looks = [] if since is None else [(max(x, since), min(y, b)) for x, y, _, bare in shown if y > since and x < b and i in bare]
         if not looks:
             continue
         certain = next(((x, y) for x, y, q in surely if q == point and x >= a and y <= b), (0, 0))
@@ -226,12 +244,12 @@ def bare_by_colour(shown, surely, maybe, points, blank, frame, own, cover, start
             possible = True
     if own and shown:
         lit = [i for i in range(len(points)) if own(shown[0][2][i]) and own(shown[-1][2][i])]
-        sure += [(x, y) for x, y, c in shown if any(is_blank(c[i], blank[i]) for i in lit)]
+        sure += [(x, y) for x, y, _, bare in shown if bare & set(lit)]
     # The cover itself shows an empty desktop: a gap between two pages is over in one picture. Only where neither page has a hole.
     for a, b, _ in cover:
         run = None
-        for x, y, c in shown + [(end, end, None)]:
-            empty = c and x >= a + frame and y <= b and sum(is_blank(k, blank[i]) for i, k in enumerate(c)) * 4 >= len(points)
+        for x, y, c, bare in shown + [(end, end, None, None)]:
+            empty = c and x >= a + frame and y <= b and len(bare) * 4 >= len(points)
             if empty and run is None:
                 run = x
             elif not empty and run is not None:
@@ -257,9 +275,11 @@ def switch(events, app_events, scene, w):
     if "covers" not in scene:
         scene["covers"] = [covers(on(everything, n), w["end"]) for n in range(len(scene["displays"]))]
     frame, shown_colours = 1 / display["hz"], []
-    blank = scene["blank"].get(str(d)) if "blank" in scene else [[0, 0, 0]] * len(scene["points"])  # Older recordings had no wallpaper in the pictures
-    if not blank:
-        scene["eyes"] = False
+    # What the pictures show where nothing is: the wallpaper, or black if it could not be brought into them. Then no
+    # colour can say that the desktop is bare, and nothing stands in for it.
+    blank = (scene.get("blank") or {}).get(str(d)) or [[0, 0, 0]] * len(scene["points"])
+    real = str(d) in (scene.get("wallpaper") or [])
+    wall = [c if real and c and max(c) > 8 else None for c in blank]
     cover = [(a, min(b, w["end"]), name) for a, b, name in scene["covers"][d] if b > w["start"] and a < w["end"] and not standing((a, b))]
     by_colour = False
     if scene.get("eyes"):
@@ -276,11 +296,13 @@ def switch(events, app_events, scene, w):
     r["measured"] = not changes or span(changes[-1])[0] > 0
     shown = [x["shown"] for x in raw["windows"].values() if x["shown"] is not None]
     r["first"] = between(span(min(shown))) if shown else None
-    arrived = [x for x in r["windows"].values() if x["shown"] is not None and x["placed"] is not None]
+    # A slide is drawn over the windows for much longer than they take. What the list says is the time beneath it.
+    timed = raw if by_colour else r
+    arrived = [x for x in timed["windows"].values() if x["shown"] is not None and x["placed"] is not None]
     # After a cover everything is seen at once, when it goes
     seen_first = span(min(x["shown"] for x in arrived)) if arrived else None
     r["together"] = between(span(max(x["placed"] for x in arrived)), seen_first) if len(arrived) > 1 else None  # One window is always together
-    r["old_after"] = between(span(r["old_gone"]), seen_first) if r["old_gone"] is not None and seen_first else None
+    r["old_after"] = between(span(timed["old_gone"]), seen_first) if timed["old_gone"] is not None and seen_first else None
     seen = events if shown_colours else lifted(events, cover)  # The colours know themselves what lay on top
     p_of = lambda t: w["go"] + span(round((t - w["go"]) * 1000, 1))[0] / 1000
     spans = bare_bounds(analyse.timeline(seen, scene["windows"]), w["start"], w["end"], scene["points"], p_of)
@@ -288,11 +310,11 @@ def switch(events, app_events, scene, w):
     r["bare_sure"], r["bare_maybe"] = None, bool(spans) and r["bare_span"][1] > frame * 1000
     if scene.get("eyes"):
         ends = [analyse.at(analyse.timeline(events, scene["windows"]), t) for t in (w["start"], w["end"])]
-        whole = len(analyse.resting(ends, scene["points"])) == len(scene["points"])
+        rest = {scene["points"].index(p) for p in analyse.resting(ends, scene["points"])}
         lab = lambda c: any(max(abs(x - y) for x, y in zip(c, k)) <= 40 for k in scene["colors"]) if c else False
         if shown_colours:
-            r["bare_sure"], r["bare_maybe"] = bare_by_colour(shown_colours, *(spans or ([], [])), scene["points"], blank, frame,
-                                                             lab if w.get("group", "own") != "owner" else None, cover if scene.get("wallpaper") and whole else [], w["start"], w["end"])
+            r["bare_sure"], r["bare_maybe"] = bare_by_colour(shown_colours, *(spans or ([], [])), scene["points"], rest, wall, frame,
+                                                             lab if w.get("group", "own") != "owner" else None, cover if len(rest) == len(scene["points"]) else [], w["start"], w["end"])
     r["slide_unsure"] = [role for role, x in r["windows"].items() if x["shown"] is not None and x["steps"] < 2 and x["shown"] - span(x["shown"])[0] > HIDES_A_SLIDE]
     # In front means this window, not just its app
     focus = scene["workspaces"][w["to"]]["focus"]
@@ -336,6 +358,55 @@ def why(w):
             out.append(text)
     out += w["other_end"]
     return f"{'-'.join(w['path'])} at {w['go']:.3f}: " + "; ".join(out)
+
+
+# ---- the scrolling layout
+
+def strip_columns(shown):
+    """[[(window, rect), ...]] from left to right, each from top to bottom."""
+    out = []
+    for w, r in sorted(shown.items(), key=lambda x: (x[1][0], x[1][1])):
+        if out and abs(out[-1][0][1][0] - r[0]) <= 2 and abs(out[-1][0][1][2] - r[2]) <= 2:
+            out[-1].append((w, r))
+        else:
+            out.append([(w, r)])
+    return out
+
+
+def strip_gaps(shown):
+    """(between columns, within stacks), a negative one is an overlap."""
+    columns = strip_columns(shown)
+    return ([b[0][1][0] - a[0][1][0] - a[0][1][2] for a, b in zip(columns, columns[1:])],
+            [q[1] - p[1] - p[3] for c in columns for (_, p), (_, q) in zip(c, c[1:])])
+
+
+def strip_faults(rects, top, names, display, others, gaps):
+    """What is wrong with a scrolling workspace that is shown and at rest. `gaps`: as they were at the start."""
+    out, screen, (ax, ay, aw, ah) = [], display["screen"], display["area"]
+    shown = {w: r for w, r in rects.items() if not analyse.parked(r, screen)}
+    out += [f"{names[w]} is gone" for w in names if w not in rects]
+    if top not in names:
+        out.append("another window has the focus")
+    elif top not in shown:
+        out.append(f"{names[top]} has the focus and is in a corner")
+    else:
+        x, y, w, h = rects[top]
+        if x < ax - 1 or y < ay - 1 or x + w > ax + aw + 1 or y + h > ay + ah + 1:
+            out.append(f"{names[top]} has the focus and is not fully in view: {list(rects[top])}")
+    for found, first, what in zip(strip_gaps(shown), gaps, ("columns", "windows of a stack")):
+        for gap in found:
+            if gap < 0:
+                out.append(f"{what} overlap by {-gap}")
+            elif first is not None and abs(gap - first) > 1:
+                out.append(f"a gap of {gap} between {what}, not {first}")
+    for w, (x, y, width, height) in shown.items():
+        for over, side, beyond in ((ax - x, "left", lambda o: o[0] < screen[0]), (x + width - ax - aw, "right", lambda o: o[0] + o[2] > screen[0] + screen[2])):
+            if over > 1:
+                if width - over < 40:
+                    out.append(f"{names[w]} shows only {width - over} pt at the {side} edge")
+                if any(beyond(o) and min(o[1] + o[3], screen[1] + screen[3]) > max(o[1], screen[1]) for o in others):
+                    out.append(f"{names[w]} hangs over the {side} edge, where another display is")
+    return out
 
 
 # ---- the table: [check, number, limit, verdict, group]

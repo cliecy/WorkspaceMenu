@@ -12,6 +12,9 @@ SCENE = {"displays": [{"screen": SCREEN, "area": AREA, "points": [(500, 400)], "
                         "2": {"windows": {B: [0, 30, 1000, 770]}, "tiled": [], "focus": B, "display": 0}}}
 # With pictures: the first app is red, the second blue
 SEEN = {**SCENE, "eyes": True, "windows": {A: {**SCENE["windows"][A], "color": [200, 0, 0]}, B: {**SCENE["windows"][B], "color": [0, 0, 200]}}}
+# Four points and a wallpaper that was seen in the pictures
+WALL = [[30, 90, 60], [31, 91, 61], [32, 92, 62], [33, 93, 63]]
+FOUR = {**SEEN, "displays": [{**SCENE["displays"][0], "points": [(200, 200), (700, 200), (200, 600), (700, 600)]}], "blank": {"0": WALL}, "wallpaper": ["0"]}
 # A second display to the right, with window 3 on workspace 3 in view and window 4 on workspace 4 hidden
 FAR, FAR_OUT = [1000, 30, 800, 570], [1799, 599, 800, 570]
 TWO = {**SCENE, "displays": [*SCENE["displays"], {"screen": [1000, 0, 800, 600], "area": [1000, 30, 800, 570], "points": [(1400, 300)], "hz": 120}],
@@ -85,7 +88,7 @@ class Judging(unittest.TestCase):
         self.assertGreater(judged(bad)["partly_bare"], 0)
         cover = [{"t": 10.01, "e": "cover", "d": 0, "on": True}, {"t": 10.3, "e": "cover", "d": 0, "on": False}, {"t": 10.1, "e": "seen", "d": 0, "c": [[90, 90, 90]]}]
         r = judged(bad + cover, SEEN)
-        self.assertEqual((r["bare_sure"], r["bare_maybe"], r["slides"], r["first"]), (0, False, 0, (52, 60)))
+        self.assertEqual((r["bare_sure"], r["slides"], r["first"]), (None, 0, (52, 60)))
         self.assertEqual(judged(bad + cover)["bare_span"], (0, 0))  # Without pictures the list alone says so
         self.assertEqual(r["cover"], {"longest": 290, "count": 1, "by_colour": False, "in_time": True, "drawn": True})
 
@@ -117,24 +120,49 @@ class Judging(unittest.TestCase):
         bare = recording([(0.02, A, OUT), (0.06, B, IN)]) + [{"t": 10.025, "e": "seen", "d": 0, "c": [[0, 0, 0]]}, {"t": 10.065, "e": "seen", "d": 0, "c": [[0, 0, 200]]}]
         r = judged(bare + [blur, rest], {**SEEN, "covers": [found]})
         self.assertIsNone(r["cover"])
-        self.assertGreater(r["bare_sure"], 0)
+        self.assertGreater(r["bare_span"][0], 0)
 
     def test_colours_decide_about_a_bare_desktop(self):
         gap = recording([(0.02, A, OUT), (0.1, B, IN)])
-        wall, scene = [30, 90, 60], {**SEEN, "blank": {"0": [[30, 90, 60]]}, "wallpaper": True}
-        picture = lambda t, c: {"t": 10 + t, "e": "seen", "d": 0, "c": [c]}
-        drawn = [picture(0.022, [120, 120, 120]), picture(0.105, [0, 0, 200])]
+        gap = [e for e in gap if e["e"] != "seen"]
+        picture = lambda t, c: {"t": 10 + t, "e": "seen", "d": 0, "c": c}
+        old, new, end = picture(-5, [[200, 0, 0]] * 4), [0, 0, 200], picture(0.105, [[0, 0, 200]] * 4)
+        see = lambda during, scene=FOUR, group="own": judged(gap + [old, picture(0.022, during), end], scene, group=group)
         for group in ("own", "owner"):
-            r = judged(gap + drawn, scene, group=group)  # The slide was drawn there all the time
+            r = see([[120, 120, 120]] * 4, group=group)  # The slide was drawn there all the time
             self.assertEqual((r["bare_sure"], r["bare_maybe"]), (0, False), group)
-            r = judged(gap + [picture(0.022, wall), picture(0.105, [0, 0, 200])], scene, group=group)
-            self.assertGreater(r["bare_sure"], 50, group)
-        # Without pictures of that display nothing is said for sure
-        r = judged(gap + drawn, {**SEEN, "blank": {}})
-        self.assertEqual((r["bare_sure"], r["bare_maybe"]), (None, True))
-        names = {"names": {}}
-        out = {x[0]: x for x in judge.switch_rows([{**r, **names}], "g", 1)}
+            self.assertGreater(see(WALL, group=group)["bare_sure"], 50, group)
+            # A slide that fades to black, a colour that is only near, and a single point are no wallpaper
+            for during in ([[1, 1, 1]] * 4, [[c + 6 for c in p] for p in WALL], [WALL[0], new, new, new], [WALL[0], new, new, WALL[3]]):
+                self.assertEqual(see(during, group=group)["bare_sure"], 0, (group, during))
+            self.assertGreater(see([WALL[0], WALL[1], new, new], group=group)["bare_sure"], 0, group)
+        # Without a real wallpaper nothing stands in for it
+        for scene in ({**FOUR, "wallpaper": []}, {**FOUR, "wallpaper": False}, {**FOUR, "blank": {}}, {**FOUR, "blank": {"0": [[0, 0, 0]] * 4}}):
+            r = see([[0, 0, 0]] * 4, scene)
+            self.assertEqual((r["bare_sure"], r["bare_maybe"]), (None, True))
+        out = {x[0]: x for x in judge.switch_rows([{**r, "names": {}}], "g", 1)}
         self.assertEqual((out["1 Bare desktop, g"][3], out["1 Bare desktop possible by the window list, g"][3]), ("not measured", "info"))
+
+    def test_with_a_slide_the_places_are_timed_beneath_it(self):
+        slide = [{"t": 10 + t, "e": "seen", "d": 0, "c": [c]} for t, c in ((0.01, [120, 120, 120]), (0.3, [0, 0, 200]))]
+        r = judged(recording(GOOD) + slide, SEEN)
+        self.assertTrue(r["cover"]["by_colour"])
+        self.assertEqual(r["old_after"], judged(recording(GOOD))["old_after"])
+
+    def test_faults_of_a_scrolling_workspace(self):
+        display, names = {"screen": SCREEN, "area": AREA}, {1: "a", 2: "b", 3: "c"}
+        corner = [999, 799, 490, 770]
+        good = {1: [0, 30, 495, 770], 2: [505, 30, 495, 770], 3: corner}
+        see = lambda rects, top=1, others=(): judge.strip_faults({**good, **rects}, top, names, display, others, (10, 10))
+        self.assertEqual(see({}), [])
+        self.assertEqual(see({2: [505, 30, 495, 380], 3: [505, 420, 495, 380]}), [])
+        for text, args in (("a has the focus and is not fully in view", ({1: [-100, 30, 595, 770]},)), ("c has the focus and is in a corner", ({}, 3)), ("overlap by 5", ({2: [490, 30, 510, 770]},)),
+                           ("a gap of 15", ({2: [510, 30, 490, 770]},)), ("shows only 20 pt", ({1: [0, 30, 480, 770], 2: [490, 30, 480, 770], 3: [980, 30, 480, 770]},)),
+                           ("where another display is", ({2: [505, 30, 700, 770]}, 1, [[1000, 0, 800, 600]])), ("b is gone", None), ("windows of a stack overlap", ({2: [505, 30, 495, 400], 3: [505, 420, 495, 380]},))):
+            found = judge.strip_faults({1: good[1], 3: corner}, 1, names, display, (), (10, 10)) if args is None else see(*args)
+            self.assertIn(text, "; ".join(found))
+        # A display below does not count, and over a free edge a column may hang
+        self.assertEqual(see({2: [505, 30, 700, 770]}, 1, [[190, 800, 1000, 700]]), [])
 
     def test_a_slide_that_only_the_colours_show(self):
         slide = [{"t": 10 + t, "e": "seen", "d": 0, "c": [c]} for t, c in ((0.02, [120, 120, 120]), (0.2, [0, 0, 200]))]
@@ -220,6 +248,7 @@ class FakeTool(gate.Tool):
     def show(self):
         m, moved, now = self.mac, {}, self.t()
         beside = {}
+        strip = m.strip_places()
         for w, v in m.windows.items():
             ws, pid, app = v
             x, y, width, height = m.displays[m.display(ws)]["screen"]
@@ -231,6 +260,8 @@ class FakeTool(gate.Tool):
                 r = [x + i * width // n, y, width // n, height]
             if w in m.free:
                 r = m.free[w] if r[1] == y else r
+            if m.shown[m.display(ws)] == ws and w in strip:
+                r = strip[w] or [x + 1 - width, y + height - 1, 400, height]
             if self.rects.get(w) != r:
                 moved[str(w)] = [pid, *r, 1]
                 self.rects[w], self.on[w] = r, 1
@@ -253,9 +284,11 @@ class FakeTool(gate.Tool):
         m = self.mac
         m.log.append(line)
         p = line.split("\t" if "\t" in line else " ")
-        tag = {"key": p[-1], "run": p[1] if len(p) > 1 else "", "probe": p[1] if len(p) > 1 else "", "click": p[-1], "tap": p[-1]}.get(p[0])
+        tag = {"key": p[-1], "run": p[1] if len(p) > 1 else "", "probe": p[1] if len(p) > 1 else "", "click": p[-1], "tap": p[-1], "chord": p[-1]}.get(p[0])
         if tag:
             self.events.append({"t": self.t(), "e": "go", "tag": tag})
+        if p[0] == "chord":
+            m.scroll_key(int(p[1]), p[2])
         if p[0] == "hold":
             m.held = p[1] == "on"
         if p[0] == "key":
@@ -276,7 +309,9 @@ class FakeTool(gate.Tool):
         if p[0] == "run" and p[2] == "/usr/bin/open":
             name = p[3].rsplit("Lab-")[1][:-4]
             if not m.stubborn or m.asked != "key":  # Late activations are the ones that come right after a key
-                m.go(next(v[0] for v in m.windows.values() if v[2] == name))
+                w, ws = next((w, v[0]) for w, v in m.windows.items() if v[2] == name)
+                m.go(ws)
+                m.focus[ws] = w
         elif p[0] in ("key", "run"):
             ws = next(k for k, v in gate.CODES.items() if v == int(p[1])) if p[0] == "key" else p[-1]
             m.switched += 1
@@ -337,12 +372,64 @@ class Mac:
     def __init__(self, displays=ONE, touched_at=0, stubborn=True, deaf=False, overlay="good"):
         self.displays, self.log, self.said, self.switched, self.touched_at, self.stubborn, self.deaf = displays, [], [], 0, touched_at, stubborn, deaf
         self.at, self.focus, self.free, self.paused, self.left, self.asked = "6", {}, {}, False, False, ""
+        self.scrolls, self.columns, self.sizes, self.view, self.broken, self.can_scroll = None, [], {}, 0, 0, True
+        self.settings = {"workspaces": {ws: {"freeTiling": True, "keepLayout": True, "layout": "rows"} for ws in ("5", "8", "10", "S")}}
         self.overlay, self.open, self.held, self.keys = overlay, False, False, []
         self.shown = ["6"] if len(displays) == 1 else ["1", "6"]
         self.windows = {100 + i: (ws, 900 + i, f"App{i}") for i, ws in enumerate(["1", "2", "3", "4", "9", "6"])}
 
     def display(self, ws):
         return 1 if len(self.displays) == 2 and ws in ("6", "7", "8", "9", "10") else 0
+
+    # A small scrolling layout: columns of windows on a strip, the one with the focus always in view
+    def strip_places(self):
+        ws = self.scrolls
+        if not ws:
+            return {}
+        here = [w for w, v in self.windows.items() if v[0] == ws]
+        columns = [[w for w in c if w in here] for c in self.columns]
+        new = [w for w in here if not any(w in c for c in columns)]
+        self.columns = columns = [c for c in columns if c]
+        focus = self.focus.get(ws) if self.focus.get(ws) in here else here[0]
+        at = next((i for i, c in enumerate(columns) if focus in c), -1)
+        columns[at + 1:at + 1] = [[w] for w in new]
+        x, y, width, height = self.displays[self.display(ws)]["area"]
+        at, left, places = next(i for i, c in enumerate(columns) if focus in c), 0, []
+        for c in columns:
+            size = max(self.sizes.get(w, width // 2 - 5) for w in c)
+            places.append((left, size))
+            left += size + 10
+        low, size = places[at]
+        self.view = min(max(self.view, low + size - width), low)
+        out = {}
+        for c, (left, size) in zip(columns, places):
+            r = [x + left - self.view, size]
+            seen = min(r[0] + size, x + width) - max(r[0], x)
+            if len(self.displays) == 2 and (r[0] + size > x + width if x == 0 else r[0] < x):
+                seen = 0  # The other display is there
+            for i, w in enumerate(c):
+                tall = (height - 10 * (len(c) - 1)) // len(c)
+                out[w] = [r[0] + self.broken * i, y + i * (tall + 10), size, tall] if seen >= 40 else None
+        return out
+
+    def scroll_key(self, code, mods):
+        way = {4: -1, 37: 1}.get(code)
+        here = [w for w, v in self.windows.items() if v[0] == self.at]
+        focus = self.focus[self.at] = self.focus.get(self.at) if self.focus.get(self.at) in here else here[0]
+        at = next(i for i, c in enumerate(self.columns) if focus in c)
+        if way is None:
+            self.sizes[focus] = self.sizes.get(focus, self.displays[self.display(self.at)]["area"][2] // 2 - 5) + (100 if code == 24 else -100)
+        elif mods == "alt" and 0 <= at + way < len(self.columns):
+            self.focus[self.at] = self.columns[at + way][0]
+        elif mods == "alt+shift" and len(self.columns[at]) > 1:
+            self.columns[at].remove(focus)
+            self.columns.insert(at + max(way, 0), [focus])
+        elif mods == "alt+shift":
+            self.columns[at], self.columns[at + way] = self.columns[at + way], self.columns[at]
+        elif mods == "alt+ctrl":
+            self.columns[at].remove(focus)
+            self.columns[at + way].append(focus)
+            self.columns = [c for c in self.columns if c]
 
     def go(self, ws):
         self.at = self.shown[self.display(ws)] = ws
@@ -360,6 +447,8 @@ class FakeGate(gate.Gate):
         ended.wait()
         self.wm = ended.pid
         self.command, self.home, self.home_window, self.keys = "/a path/aerospace", self.current(), "105", set(gate.CODES)
+        self.binding = {"alt-h": "focus --boundaries x left", "alt-l": "focus --boundaries x right", "alt-shift-h": "move left", "alt-shift-l": "move right",
+                        "alt-ctrl-l": "join-with right", "alt-minus": "resize width -100", "alt-equal": "resize width +100", "alt-1": "workspace 1"}
         self.read_displays()
         self.home_shown = dict(self.shown)
         used = {v[0] for v in self.mac.windows.values()}
@@ -385,6 +474,17 @@ class FakeGate(gate.Gate):
             return "\n".join(f"{w}|{ws}|{pid}|{app}" for w, (ws, pid, app) in m.windows.items())
         elif args[0] == "focus":
             m.focus[m.windows[window][0]] = window
+        elif args[0] == "arrange":
+            kept = m.settings["workspaces"][args[2]]
+            if args[3] == "scrolling":
+                if not m.can_scroll:
+                    raise gate.Stop("WorkspaceMenu refused 'arrange'")
+                m.scrolls, kept["scrolling"] = args[2], True
+            else:
+                m.scrolls = None
+                kept.pop("scrolling", None)
+        elif args[0] == "close":
+            del m.windows[window]
         elif args[0] == "enable":
             m.paused = args[1] == "off"
         elif args[0] == "layout":
@@ -416,6 +516,7 @@ class FakeGate(gate.Gate):
         return [e for e in self.mac.said if e["w"] == self.windows.get(name)]
 
     is_ours = lambda self, pid, name: False
+    saved = lambda self: gate.json.loads(gate.json.dumps(self.mac.settings))
 
 
 class Flow(unittest.TestCase):
@@ -467,6 +568,51 @@ class Flow(unittest.TestCase):
                 self.assertEqual(sum(w["kind"] == "focus" for w in g.switches if w["group"] != "way"), 12)
                 self.assertIn("windows moved | 0 of 12 | 0 | pass", said)
                 self.assertRegex(said, r"changes nothing on the other display \| 0 of \d+ \| 0 \| pass")
+
+    def test_the_scrolling_layout(self):
+        for displays in (PAIR, ONE):
+            mac = Mac(displays)
+            before = gate.json.dumps(mac.settings)
+            g, stopped, said = self.run_gate(mac, ["strip"])
+            self.assertIsNone(stopped)
+            self.assertNotIn("**FAIL**", said, said)
+            self.assertNotIn("No key for", said)
+            said += (g.out / "table-full.md").read_text()
+            for row in ("each step of the walk", "stacked", "unstacked", "one in the middle closed", "switched away in the middle of a scroll", "the app of a hidden column comes forward"):
+                self.assertRegex(said, rf"S Scrolling: {row} \| 0 of [1-9]\d* \| 0 wrong \| pass")
+            self.assertEqual((gate.json.dumps(mac.settings), mac.scrolls, mac.at), (before, None, "6"))
+
+    def test_a_scrolling_layout_with_a_fault_or_none_at_all(self):
+        mac = Mac()
+        mac.broken = 30  # The lower window of a stack stands to the side
+        _, _, said = self.run_gate(mac, ["strip"])
+        self.assertRegex(said, r"S Scrolling: stacked \| 3 of 3 \| 0 wrong \| \*\*FAIL")
+        mac = Mac()
+        mac.can_scroll = False
+        _, stopped, said = self.run_gate(mac, ["strip"])
+        self.assertIsNone(stopped)
+        self.assertIn("S Scrolling layout | – | 0 wrong | not measured", said)
+        mac = Mac()  # A setting that could not be put back exactly is not touched
+        for v in mac.settings["workspaces"].values():
+            v["ratios"] = [1]
+        _, _, said = self.run_gate(mac, ["strip"])
+        self.assertIn("no empty workspace has a stored layout", said)
+
+    def test_a_stop_brings_the_layout_back(self):
+        mac = Mac()
+        real = mac.scroll_key
+        def touched(*key):
+            real(*key)
+            self.tool.stopped = "somebody touched the Mac"
+        mac.scroll_key = touched
+        kept = FakeTool.__init__
+        def remember(tool, m):
+            kept(tool, m)
+            self.tool = tool
+        FakeTool.__init__ = remember
+        self.addCleanup(setattr, FakeTool, "__init__", kept)
+        _, stopped, _ = self.run_gate(mac, ["strip"])
+        self.assertEqual((stopped, mac.scrolls), ("somebody touched the Mac", None))
 
     def test_energy_is_only_reported(self):
         real, gate.Gate.part_energy = gate.Gate.part_energy, lambda g: real(g, 0.05)

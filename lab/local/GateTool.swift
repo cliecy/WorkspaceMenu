@@ -5,6 +5,7 @@
 //   gatetool burn <pid>    keeps one core busy until that process ends
 // Commands: "track <window> ..." the windows to look at, "wm <pid>" the window manager, "own <pid> ..." the lab's own apps (nothing else is ever ended or clicked),
 // "hold on|off" keeps Option down between keys (let go by itself after 3 s and at the end), "tap <tag>" presses Option alone twice,
+// "chord <code> <alt+shift+ctrl> <tag>" the same with other modifiers, only while an own app is in front,
 // "display x y w h" one line per display, "key <code> <tag>" Option and that key, "probe <tag>" the test key F20 while an own
 // app is in front, "probe <tag> empty" while no window should have the keys, "click <x> <y> <tag>" on an own window,
 // "rest on|off" looks only 4 times a second, "run <tag> <program> <arguments>", "end <pid>" asks an own app to quit, "leave" asks the window manager to quit,
@@ -97,8 +98,7 @@ func frontPid() -> pid_t? {
 struct Seen { let id: Int, pid: Int, layer: Int, alpha: Double, rect: CGRect, on: Bool, name: String }
 let restingOverlay = "WorkspaceMenu Motion"  // Always there, lets clicks through
 /// Front to back. Only the window manager's own windows get a name; nobody else's title is looked at.
-func list(_ options: CGWindowListOption) -> [Seen] {
-    let wm = Int(shared.wm)
+func list(_ options: CGWindowListOption, wm: Int = Int(shared.wm)) -> [Seen] {
     return (CGWindowListCopyWindowInfo([options, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []).compactMap { w in
         guard let id = w["kCGWindowNumber"] as? Int, let pid = w["kCGWindowOwnerPID"] as? Int, let b = w["kCGWindowBounds"] as? NSDictionary,
               let r = CGRect(dictionaryRepresentation: b) else { return nil }
@@ -171,13 +171,14 @@ func watchPlaces() {
 func watchOrder() {
     var top = -1, cover: Set<[Int]> = [], off: Set<Int> = [], above: Set<Int> = []
     regularly(0.008, "order") { t, p in
-        let shown = list(.optionOnScreenOnly), ids = Set(shown.filter { ordinary($0) && $0.alpha > 0 }.map(\.id))
+        let wm = Int(shared.wm)  // Once per look, or the first look has windows of it without their names
+        let shown = list(.optionOnScreenOnly, wm: wm), ids = Set(shown.filter { ordinary($0) && $0.alpha > 0 }.map(\.id))
         let away = shared.tracked.subtracting(ids)
         if away != off {
             emit(["t": t, "p": p, "e": "on", "w": Dictionary(uniqueKeysWithValues: away.symmetricDifference(off).map { (String($0), away.contains($0) ? 0 : 1) })])
             off = away
         }
-        let wm = Int(shared.wm), own = shown.filter { $0.pid == wm && $0.layer > 0 && $0.alpha > 0.05 }
+        let own = shown.filter { $0.pid == wm && $0.layer > 0 && $0.alpha > 0.05 }
         var now: Set<[Int]> = []
         for (d, display) in shared.displays.enumerated() {
             for w in own {
@@ -223,8 +224,14 @@ final class Eyes: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendabl
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
             let area = shared.displays[index], programs = shared.own.union([shared.wm])
             guard let display = content.displays.first(where: { $0.frame == area }) else { return emit(["t": now(), "e": "eyes", "d": index, "ok": false, "why": "no display"]) }
-            // The wallpaper has a program of its own. Not the Finder: its desktop shows file names.
-            let behind = content.applications.filter { $0.bundleIdentifier == "com.apple.wallpaper.agent" }
+            // The wallpaper is a window far below all others; which program has it depends on the macOS version. Not the
+            // Finder: its desktop shows file names. Other windows of the same program stay out.
+            let icons = Int(CGWindowLevelForKey(.desktopIconWindow))
+            let low = content.windows.filter { $0.windowLayer < icons && $0.frame.intersects(area) }
+            let owners = Set(low.compactMap { $0.owningApplication?.processID })
+            let behind = content.applications.filter { owners.contains($0.processID) && $0.bundleIdentifier != "com.apple.finder" && !programs.contains($0.processID) }
+            let others = content.windows.filter { w in w.windowLayer >= icons && behind.contains { $0.processID == w.owningApplication?.processID } }
+            emit(["t": now(), "e": "behind", "d": index, "of": Array(Set(low.map { "\($0.owningApplication?.bundleIdentifier ?? "no program") on layer \($0.windowLayer)" })).sorted(), "taken": behind.map(\.bundleIdentifier)])
             let apps = content.applications.filter { programs.contains($0.processID) } + behind
             let c = SCStreamConfiguration()
             c.width = display.width; c.height = display.height
@@ -233,7 +240,7 @@ final class Eyes: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendabl
             c.minimumFrameInterval = CMTime(value: 1, timescale: 120)
             c.showsCursor = false
             c.queueDepth = 6
-            let s = SCStream(filter: SCContentFilter(display: display, including: apps, exceptingWindows: []), configuration: c, delegate: self)
+            let s = SCStream(filter: SCContentFilter(display: display, including: apps, exceptingWindows: others), configuration: c, delegate: self)
             try s.addStreamOutput(self, type: .screen, sampleHandlerQueue: DispatchQueue(label: "eyes", qos: .userInteractive))
             guard lock.withLock({ () -> Bool in
                 guard wanted, self.turn == turn else { return false }
@@ -314,6 +321,17 @@ func hold(_ down: Bool, only: Int? = nil) {
         if down { DispatchQueue.global().asyncAfter(deadline: .now() + 3) { hold(false, only: this) } }  // Never left down on somebody's Mac
     }
 }
+let modifiers: [(name: String, code: CGKeyCode, flag: CGEventFlags)] = [("ctrl", 59, .maskControl), ("alt", 58, .maskAlternate), ("shift", 56, .maskShift)]
+func chord(_ code: CGKeyCode, _ names: [String]) {
+    handLock.withLock {
+        let used = modifiers.filter { names.contains($0.name) }
+        var flags: CGEventFlags = []
+        for m in used { flags.insert(m.flag); key(m.code, true, flags) }
+        key(code, true, flags)
+        key(code, false, flags)
+        for m in used.reversed() { flags.remove(m.flag); key(m.code, false, flags) }
+    }
+}
 func press(_ code: CGKeyCode, option: Bool) {
     handLock.withLock {
         let own = option && held == 0
@@ -367,6 +385,11 @@ func record(hands: Bool) {
                 guard shared.wm != 0, kill(shared.wm, 0) == 0 else { refuse(p[2], "the window manager is not running"); break }
                 emit(["t": now(), "e": "go", "tag": p[2]])
                 press(CGKeyCode(UInt16(p[1])!), option: true)
+            case "chord":
+                guard shared.wm != 0, kill(shared.wm, 0) == 0 else { refuse(p[3], "the window manager is not running"); break }
+                guard frontPid().map({ shared.own.contains($0) }) == true else { skip(p[3], "another program is in front"); break }
+                emit(["t": now(), "e": "go", "tag": p[3]])
+                chord(CGKeyCode(UInt16(p[1])!), p[2].split(separator: "+").map(String.init))
             case "hold":
                 guard p[1] == "off" || (shared.wm != 0 && kill(shared.wm, 0) == 0) else { refuse("hold", "the window manager is not running"); break }
                 hold(p[1] == "on")
