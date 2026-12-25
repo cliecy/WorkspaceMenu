@@ -196,6 +196,8 @@ final class RibbonProxyPresenter {
   static var dimFocusChangedAt: CFTimeInterval = 0
   /// Floating windows, which no native dim covers, so their cards stay lit too.
   static var floatingWindowIDs: Set<WindowID> = []
+  /// WorkspaceMenu: the windows from front to back, as they lie on the screen once the motion is over.
+  static var stacking: [WindowID] = []
   /// Each other monitor's selection, which the native dim leaves lit.
   static var otherMonitorSelections: Set<WindowID> = []
   /// Windows no native dim covers besides the focused one.
@@ -275,6 +277,8 @@ final class RibbonProxyPresenter {
   /// Outgoing windows of earlier motions not yet seen off screen: a quick next motion
   /// (a focus change right after a switch) must still wait for them before lifting.
   private var unsettledLeaving: Set<WindowID> = []
+  /// WorkspaceMenu: drawn sheets and the windows they ride.
+  private var riders: [WindowID: WindowID] = [:]
   /// Windows this motion takes out of view: their native borders stay hidden past landing.
   private var departingIDs: Set<WindowID> = []
   /// Windows whose cards end on screen, moved or drawn still: their native dims come back at landing.
@@ -450,10 +454,6 @@ final class RibbonProxyPresenter {
       still.attached = $0.attached
       return still
     }
-    // Stack like the screen: front-most windows on top, parked ones beneath.
-    let depth = Dictionary(onScreen.enumerated().map { ($0.element.id, Double(onScreen.count - $0.offset)) }) {
-      first, _ in first
-    }
 
     let previous = presenting ? windowLayers.mapValues { ($0.presentation() ?? $0).frame } : [:]
     let droppingID: WindowID? = if case .dropping(let id) = drag { id } else { nil }
@@ -535,17 +535,10 @@ final class RibbonProxyPresenter {
         window.pinned || window.floats || Self.floatingWindowIDs.contains(window.id)))
     }) { first, _ in first }
     let selectedColumnIDs = ribbonSelectedColumnWindowIDs(selected: selectedWindowID, windows: shown)
-    // The active column travels above the windows it crosses, as in Niri.
-    func zPosition(_ window: RibbonProxyWindow) -> CGFloat {
-      let selected = window.id == selectedWindowID, stacked = depth[window.id] ?? 0
-      if window.tucked { return -1 }
-      if window.pinned { return 150_000 }
-      if window.floats { return 120_000 + (selected ? 10_000 : stacked) }
-      if selected { return 100_000 }
-      if selectedColumnIDs.contains(window.id) { return 99_999 }
-      return stacked
-    }
-    let attachedOwners = owners.filter { attachedIDs.contains($0.key) }
+    // WorkspaceMenu: like the screen, whatever floats or is selected. Anything else shows windows that nobody sees
+    // once the overlay is gone.
+    riders = owners.filter { attachedIDs.contains($0.key) }
+    let stacked = ribbonProxyStackPositions(Self.stacking, riders: riders)
     hasResizedVisible = false
     // From a hold the screen is at rest too: the resize waits for the app's new pixels.
     let deferResize = (!presenting || isHolding) && !held && !holds && releasedPan == nil && isLayoutTransform
@@ -617,9 +610,7 @@ final class RibbonProxyPresenter {
       } else {
         standIns.remove(window.id)
       }
-      // A sheet stays just above the window it rides, wherever that one travels.
-      layer.zPosition = attachedOwners[window.id].flatMap { moving[$0] }.map { zPosition($0) + 0.5 }
-        ?? zPosition(window)
+      layer.zPosition = window.tucked ? -1 : window.pinned ? 150_000 : stacked[window.id] ?? 0
       // Mid-flight windows retarget at once: holding them still would stall their motion.
       let start = current == nil && carried == nil ? motionStart : now
       if deferResize {
@@ -1417,6 +1408,17 @@ final class RibbonProxyPresenter {
 
   func supersedeIfTargetsChanged(_ assignments: [FrameAssignment], generation submission: UInt64) {
     if isRetargeted(by: assignments, generation: submission) { cancel("superseded") }
+  }
+
+  /// WorkspaceMenu: `stacking` has changed while the pictures are up. Their motion goes on.
+  func restack() {
+    guard presenting else { return }
+    let stacked = ribbonProxyStackPositions(Self.stacking, riders: riders)
+    let moved = windowLayers.filter { id, layer in layer.zPosition != stacked[id] ?? 0 }
+    if moved.isEmpty { return }
+    CATransaction.begin(); CATransaction.setDisableActions(true)
+    for (id, layer) in moved { layer.zPosition = stacked[id] ?? 0 }
+    ribbonProxyCommit(#line)
   }
 
   /// A click interrupts the motion: the pictures fade over the windows already in place.
@@ -2231,6 +2233,14 @@ func ribbonProxyImageIsBlack(_ image: CGImage) -> Bool {
     }
   }
   return pixels.enumerated().allSatisfy { $0.offset % 4 == 3 || $0.element < 8 }
+}
+
+/// WorkspaceMenu: how high each picture lies. A sheet stays just above the window it rides, wherever that one travels.
+/// A window that the order doesn't know lies below all others.
+func ribbonProxyStackPositions(_ order: [WindowID], riders: [WindowID: WindowID] = [:]) -> [WindowID: CGFloat] {
+  var positions = Dictionary(order.enumerated().map { ($0.element, CGFloat(order.count - $0.offset)) }) { first, _ in first }
+  for (rider, owner) in riders { positions[rider] = (positions[owner] ?? 0) + 0.5 }
+  return positions
 }
 
 /// Front-to-back on-screen windows, for unmanaged stills and stacking order.

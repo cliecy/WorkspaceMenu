@@ -39,6 +39,7 @@ Every change to a listed file is in [patches](patches), applied in order.
 8. `08-pictures-leave-no-surfaces.patch`: a picture is copied without Core Image, which kept a surface for every one, and a capture pass scales pictures down before its end once they take twice the cap.
 9. `09-warm-again-after-a-pause.patch`: the loop that renews pictures goes on while nobody uses the Mac, and does nothing then. Defi ends it and wakes it from its event tap, which we did not take.
 10. `10-the-theme-change-at-once.patch`: a change between light and dark renews the pictures at once, also while another app is active.
+11. `11-pictures-in-the-order-of-the-windows.patch`: the pictures lie in the order of the window list, and follow it during a motion. Defi put floating windows and the selected column on top, so a slide showed windows that nobody saw before or after it.
 
 ## Tests left out
 

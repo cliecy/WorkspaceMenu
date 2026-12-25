@@ -247,6 +247,12 @@ struct FocusRequests {
     /// The window has the keyboard, as far as macOS has said.
     func isInFront(_ window: OpaqueWindowId) -> Bool { window == front?.window && !isBlank }
 
+    /// It has been asked for or will be, and that brings it on top of the others. False once it is there, or if macOS refuses.
+    func isToRaise(_ window: Target) -> Bool {
+        if let newest, newest.target == window, !isUnasked { return newest.state == .waiting || newest.state == .sent }
+        return !isInFront(window.window)
+    }
+
     /// A read that a command has overtaken names the window that was in front when its key was pressed.
     func isFromBefore(_ window: Target, read: Int) -> Bool { read < decidedAt && !isOnTheWay(window) }
 

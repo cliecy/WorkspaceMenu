@@ -48,6 +48,21 @@ struct FocusRequestsTest {
         #expect(requests.newest?.target == two && requests.newest?.state == .confirmed)
     }
 
+    /// The pictures of a slide show it on top before macOS does.
+    @Test func aWindowIsRaisedFromTheCommandUntilItIsThere() {
+        arrive(one, 0)
+        #expect(!requests.isToRaise(one) && requests.isToRaise(two))
+        requests.decided(by: requests.nextNumber())
+        #expect(requests.isToRaise(two), "Not asked yet")
+        _ = requests.asked(two, now: at(100))
+        #expect(requests.isToRaise(two))
+        _ = requests.send(requests.newest!.number, now: at(100))
+        #expect(requests.isToRaise(two))
+        _ = comes(2, 110)
+        _ = report(two, 110)
+        #expect(!requests.isToRaise(two))
+    }
+
     /// It is asked for and comes at once.
     private func arrive(_ target: FocusRequests.Target, _ time: Int) {
         _ = go(target, time)
@@ -1122,6 +1137,7 @@ private final class Rules {
     var onTheWay: [FocusRequests.Target] { rules.onTheWay }
     func tryAgain(_ apps: Set<Int32>?, now: ContinuousClock.Instant) -> [FocusRequests.Action]? { rules.tryAgain(apps, now: now) }
     func isInFront(_ window: OpaqueWindowId) -> Bool { rules.isInFront(window) }
+    func isToRaise(_ window: FocusRequests.Target) -> Bool { rules.isToRaise(window) }
     func nextNumber() -> Int { rules.nextNumber() }
     func isOverruled(_ command: Int) -> Bool { rules.isOverruled(command) }
     func decided(by command: Int) { rules.decided(by: command) }

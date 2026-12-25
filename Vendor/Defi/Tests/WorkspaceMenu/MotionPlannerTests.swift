@@ -116,8 +116,6 @@ struct MotionPlannerTests {
 
     @Test func onlyAPictureThatWouldSlideInCounts() {
         // 3 does not slide in, so its picture is no help.
-        let zoom = arriving(3, rightHalf, app: "us.zoom.xos")
-        #expect(planner(pictures: [3]).plan(switching([arriving(2), zoom]), in: scene(), running: nil).plain == MotionReason.noPictures)
         #expect(planner(pictures: [3]).plan(switching([arriving(2), arriving(3, rightHalf)]), in: scene(hide: [3]),
             running: nil).plain == MotionReason.noPictures)
     }
@@ -159,19 +157,44 @@ struct MotionPlannerTests {
     }
 
     @Test(arguments: ["com.apple.ScreenContinuity", "us.zoom.xos"])
-    func appsThatNeverLeaveDoNotSlide(_ app: String) throws {
-        let slide = try #require(planner().plan(
-            switching([leaving(1), leaving(2, rightHalf, app: app), arriving(3), arriving(4, rightHalf, app: app)]),
-            in: scene(), running: nil).slide)
-        #expect(slide.ids == [1, 3])
-        // Declared managed, so not a still either, and nothing waits for them.
-        #expect(slide.managed.isSuperset(of: [CGWindowID(2).motion, CGWindowID(4).motion]))
-        #expect(slide.nativeTargets.keys.map(\.rawValue).sorted() == [1, 3])
+    func appsThatNeverQuiteLeaveSlideButNotFromTheirCorner(_ app: String) throws {
+        let corner = rightHalf.offsetBy(dx: 780, dy: 900)
+        let plan = switching([leaving(1), leaving(2, rightHalf, app: app), arriving(3), arriving(4, rightHalf, app: app), leaving(5, corner, app: app)])
+        let slide = try #require(planner().plan(plan, in: scene(), running: nil).slide)
+        #expect(slide.ids == [1, 2, 3, 4])
+        // Declared managed, so not a still either.
+        #expect(slide.managed.contains(CGWindowID(5).motion))
+        // Without a picture they are left out.
+        #expect(planner(pictures: [1, 3]).plan(plan, in: scene(), running: nil).slide?.ids == [1, 3])
+        // On its way out already, it keeps its course.
+        let again = switching([leaving(2, corner, app: app), leaving(3), arriving(6)])
+        #expect(planner().plan(again, in: scene(), running: slide.run).slide?.ids == [2, 3, 6])
         // Within a layout they move like any other window.
         var window = moving(2, leftHalf, rightHalf)
         window.bundleId = app
         let layout = MotionPlan(display: 1, kind: .layout, windows: [window], focused: nil)
         #expect(planner().plan(layout, in: scene(), running: nil).slide?.ids == [2])
+    }
+
+    /// A window that is raised comes on top of its own layer, and never above a higher one.
+    @Test func theOrderIsTheListsWithTheRaisedWindowOnTop() throws {
+        func scene(_ raised: CGWindowID?) -> MotionScene {
+            let rows = [(9, 1), (4, 0), (5, 0), (6, 0), (7, -1), (8, -1)].map { MotionScene.Row(id: $0.0, pid: 1, layer: $0.1, frame: leftHalf) }
+            return MotionScene(onScreen: rows, managed: [], floating: [5], raised: raised)
+        }
+        #expect(scene(nil).order == [9, 4, 5, 6, 7, 8])
+        #expect(scene(6).order == [9, 6, 4, 5, 7, 8])
+        #expect(scene(8).order == [9, 4, 5, 6, 8, 7])
+        #expect(scene(9).order == [9, 4, 5, 6, 7, 8])
+        #expect(scene(3).order == [9, 3, 4, 5, 6, 7, 8], "The list doesn't have it yet")
+        #expect(try #require(planner().plan(switching([arriving(4)]), in: scene(6), running: nil).slide).order == scene(6).order)
+    }
+
+    /// Defi lifted floating windows and the selected column above all others.
+    @Test func thePicturesLieInTheOrderTheyAreGiven() {
+        let places = ribbonProxyStackPositions([3, 1, 2].map { CGWindowID($0).motion }, riders: [CGWindowID(8).motion: CGWindowID(1).motion])
+        #expect(places.sorted { $0.value > $1.value }.map(\.key.rawValue) == [3, 8, 1, 2])
+        #expect(places.values.allSatisfy { $0 > 0 }, "Above the wallpaper and what closes")
     }
 
     @Test func windowsToHideAtOnceAreManagedButNotDrawn() throws {

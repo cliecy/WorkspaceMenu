@@ -43,6 +43,8 @@ final class SwitchCover {
         var onScreen: [Row] = []
         /// Has the keys, or gets them with this switch.
         var focused: WindowId?
+        /// Comes on top of the others soon, and `onScreen` doesn't show that yet.
+        var raised: WindowId?
     }
 
     private let host: any MotionHosting
@@ -88,15 +90,28 @@ final class SwitchCover {
         for action in actions {
             switch action {
                 case .cover(let display, let number): asks.append((display, number))
-                case .land(let display): host.land(display)
+                case .land(let display):
+                    restack() // The windows are there. From here on only the pictures are still on their way
+                    host.land(display)
                 case .cancelCover(let display):
                     pictures[display] = nil
                     host.cancel("the engine", on: display, fading: false)
                 default: break
             }
         }
-        if !asks.isEmpty { ask(asks, before, after) }
+        if !asks.isEmpty {
+            ask(asks, before, after)
+        } else if after.wish != before.wish || after.front != before.front {
+            restack() // Another window of the same workspace comes to the front, and nothing else changes
+        }
         if after.wish != before.wish { noteWindows() }
+    }
+
+    /// The pictures lie in the order of the windows below them.
+    private func restack() {
+        guard pictures.keys.contains(where: host.isCovered) else { return }
+        let world = world()
+        if !world.onScreen.isEmpty { host.restack(scene(world)) }
     }
 
     /// The user takes hold of a window. No picture may hide what they do with it.
@@ -160,6 +175,8 @@ final class SwitchCover {
             let isInView = rows[id].map { Self.shows($0, on: stage.display.area) } ?? false
             // Under a cover the real windows are anywhere, and only the pictures count.
             let isThere = running == nil ? isInView : wasDrawn != nil
+            // Some apps keep a piece of a hidden window in view. That is not where it comes from.
+            let wasHidden = before.windows[id]?.wanted == .hidden || rows[id].map { window.restedAway?.at.isSame($0) ?? false } ?? false
 
             let role: MotionWindow.Role
             if window.isWanted, window.display == display {
@@ -168,6 +185,7 @@ final class SwitchCover {
                     case .arrives where old == scene.workspace && scroll == nil: .arrives
                     case .arrives, .moves, .still, .opens: .moves
                     case .leaves: .arrives
+                    case nil where wasHidden: .arrives
                     case nil: isInView && (isNew || running != nil) ? .opens : isThere ? .moves : .arrives
                 }
             } else if isThere, window.goal != nil {
@@ -191,7 +209,7 @@ final class SwitchCover {
         MotionScene(
             onScreen: world.onScreen.map { .init(id: $0.id, pid: $0.pid, layer: $0.layer, frame: $0.frame) },
             managed: Set(world.windows.keys), closed: Set(world.windows.filter(\.value.isClosed).keys),
-            floating: Set(world.windows.filter(\.value.isFree).keys),
+            floating: Set(world.windows.filter(\.value.isFree).keys), raised: world.raised,
         )
     }
 
