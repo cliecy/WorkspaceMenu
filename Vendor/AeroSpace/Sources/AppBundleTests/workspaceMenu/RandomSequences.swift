@@ -365,7 +365,9 @@ struct RandomSequencesTest {
     @Test(arguments: [
         134, 209, 626, 753, 1066, 1377, // A workspace was dropped while a pass waited
         163, 241, 438, 688, 735, 843, 890, 1398, 1432, // A display went while a pass waited
-        174,
+        174, 1106,
+        302, 482, 1010, 1535, // Hidden tiles that took smaller slots were taken for Mission Control
+        3148, // The ask of a tab was replaced by one of the tab before it
     ] as [UInt64])
     func theEngineOutlivesWhatEndedItOnce(seed: UInt64) async throws {
         let findings = try await RandomSequence(seed: seed).run().findings
