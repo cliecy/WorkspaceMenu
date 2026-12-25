@@ -25,8 +25,9 @@ protocol SwitchUnderTest: FakeMacProgram {
 /// that decides something about a switch is the real code. This is only the wire between the parts.
 ///
 /// Three packages are not here yet, and stand-ins do the least of their work, the same for both owners:
-/// - focus: a command first asks the app in front which of its windows has the keys, for 20 ms at most. Clicks and the
-///   Command key are kept until the next command, to tell a person from a late app.
+/// - focus: a command first asks the app in front which of its windows has the keys, and one for a workspace waits 20 ms at
+///   most. Whatever the user did last counts: an older command that runs late keeps its own focus. Clicks and the Command key
+///   tell a person from a late app.
 /// - refresh: its numbers, see `Refreshes` below. The focused workspace is always shown (R2).
 /// - native tabs: the tab that shows takes the place of the other one at once.
 @MainActor
@@ -336,8 +337,12 @@ final class NewSwitch: SwitchUnderTest, TreeKeeper {
 
     private final class Command: @unchecked Sendable {
         let raw: String, number: Int
+        /// Something newer has decided about the focus. This is what it was before.
+        var focus: LiveFocus?
         var isReady = false
         init(_ raw: String, _ number: Int) { (self.raw, self.number) = (raw, number) }
+        /// It doesn't matter to it what is in front.
+        var picksWorkspace: Bool { raw.hasPrefix("workspace") }
     }
 
     private var commands: [Command] = []
@@ -358,7 +363,7 @@ final class NewSwitch: SwitchUnderTest, TreeKeeper {
             command.isReady = true
             return await runCommands()
         }
-        // What it says about the time before the command. The command itself no longer needs it
+        // What it says about the time before the command. One for a workspace no longer needs it
         askFront(app)
         let ready: @Sendable () -> Void = { [weak self, mac] in
             mac.main.post("command") {
@@ -367,43 +372,64 @@ final class NewSwitch: SwitchUnderTest, TreeKeeper {
             }
         }
         app.thread.run {
-            _ = app.readMainWindow(limit: .milliseconds(20))
+            _ = app.readMainWindow(limit: command.picksWorkspace ? .milliseconds(20) : .seconds(1))
             ready()
         }
-        mac.clock.after(20.ms) { if !command.isReady { ready() } }
+        if command.picksWorkspace { mac.clock.after(20.ms) { if !command.isReady { ready() } } }
     }
 
     private func runCommands() async {
-        while let command = commands.first, command.isReady {
-            commands.removeFirst()
+        while toFollow == nil {
+            // In their order. Only one for a workspace doesn't wait for the others
+            guard let index = commands.firstIndex(where: { $0.isReady && ($0 === commands[0] || $0.picksWorkspace) }) else { return }
+            let command = commands.remove(at: index)
             guard isOn else { continue }
+            for other in commands[..<index] { other.focus = other.focus ?? globalFocus }
             await run(command)
         }
     }
 
     private func run(_ command: Command) async {
-        let before = globalFocus, isOverruled = act.map { $0.number > command.number } ?? false
+        let newer = globalFocus
+        if let focus = command.focus { _ = setFocus(to: focus.windowOrNil?.toLiveFocusOrNil() ?? focus.workspace.toLiveFocus()) }
         cutRefresh()
         willRun?(command.raw)
         await tree.run(command.raw)
-        // The user has gone elsewhere since. The command may still change windows, but not where they are
-        if isOverruled { _ = setFocus(to: before.windowOrNil?.toLiveFocusOrNil() ?? before.workspace.toLiveFocus()) }
         hasRun?(command.raw)
-        await makeWish(isCommand: !command.raw.hasPrefix("list-") && !isOverruled)
+        if command.focus != nil {
+            // The commands before the same click go on from here
+            for other in commands where other.focus != nil { other.focus = globalFocus }
+            _ = setFocus(to: newer.windowOrNil?.toLiveFocusOrNil() ?? newer.workspace.toLiveFocus())
+        }
+        await makeWish(isCommand: !command.raw.hasPrefix("list-") && command.focus == nil)
         cutRefresh()
         goOn()
     }
 
+    private var toFollow: UInt32?
+
     /// The user went to this window.
     private func follow(_ window: UInt32) {
         guard let known = tree.windows[window], known.isBound else { return refresh(mac.windows[window].map { [$0.app.pid] }) }
-        mac.main.post("follow") { [self] in
-            guard isOn, tree.windows[window] === known, known.focusWindow() else { return refresh() }
-            await refreshModel_nonCancellable()
-            await makeWish(isCommand: true)
-            cutRefresh()
-            goOn()
+        if toFollow == nil { mac.main.post("follow") { [self] in await follow() } }
+        toFollow = window
+    }
+
+    private func follow() async {
+        guard let window = toFollow.flatMap({ tree.windows[$0] }), window.isBound, isOn else {
+            toFollow = nil
+            refresh()
+            return await runCommands()
         }
+        toFollow = nil
+        // Commands from before that keep the focus they had
+        for command in commands where command.number < act?.number ?? 0 { command.focus = command.focus ?? globalFocus }
+        _ = window.focusWindow()
+        await refreshModel_nonCancellable()
+        await makeWish(isCommand: true)
+        cutRefresh()
+        goOn()
+        await runCommands()
     }
 
     func focuses(_ window: TreeWindow) { _ = window.focusWindow() }
@@ -490,9 +516,18 @@ final class NewSwitch: SwitchUnderTest, TreeKeeper {
             mac.main.post("windows") {
                 guard let self, round.number == number else { return }
                 self.asked[pid] = nil
-                if let answer { self.answers[pid] = answer; self.wantsPass = true }
+                if let answer { self.answers[pid] = answer; self.wantsPass = true } else { self.asksAgain(pid) }
                 self.goOn()
             }
+        }
+    }
+
+    /// An app that said nothing is asked again a second later.
+    private func asksAgain(_ pid: Int32) {
+        openTimers += 1
+        mac.clock.after(1000.ms) { [self] in
+            openTimers -= 1
+            mac.main.post("again") { [self] in refresh([pid]) }
         }
     }
 
@@ -521,6 +556,7 @@ final class NewSwitch: SwitchUnderTest, TreeKeeper {
             }
         }
         await refreshModel_nonCancellable()
+        if frontWindow == nil, let app = mac.front, answers.contains(where: { $0.key == app.pid }) { askFront(app) } // It said nothing the first time
         let isFocusGone = focused.map { tree.windows[$0]?.layoutReason != .standard } ?? false
         await makeWish(isCommand: false, hasLostFocus: isFocusGone)
         if !toAsk.isEmpty { goOn() }
@@ -744,6 +780,7 @@ final class NewSwitch: SwitchUnderTest, TreeKeeper {
         guard isOn else { return }
         TrayMenuModel.shared.isEnabled = false
         commands = []
+        toFollow = nil
         currentlyManipulatedWithMouseWindowId = nil
         tell(.pause)
     }
@@ -790,6 +827,7 @@ final class NewSwitch: SwitchUnderTest, TreeKeeper {
         for (pid, writer) in writers.sorted(by: { $0.key < $1.key }) where writer.owesFlag { open.append("app \(pid) has not got its flag back") }
         if raise != nil { open.append("a raise") }
         if toLook != nil { open.append("a look") }
+        if toFollow != nil { open.append("a window to follow") }
         if openTimers > 0 { open.append("a timer") }
         if isOn, wantsPass { open.append("a refresh") }
         for command in commands { open.append("command \(command.raw)") }

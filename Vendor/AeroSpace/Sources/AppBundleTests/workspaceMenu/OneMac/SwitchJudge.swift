@@ -99,14 +99,24 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     private var isJustResumed = false
     private var isPaused = false
 
-    private enum Act {
-        case command(String)
-        /// To this window. Nil: something that isn't managed.
-        case goes(UInt32?)
+    private struct Act {
+        enum What {
+            case command(String)
+            /// To this window. Nil: something that isn't managed.
+            case goes(UInt32?)
+            /// This window opened in front of them.
+            case opens(UInt32)
+        }
+
+        let what: What
+        let at: Micro
+        /// What had the focus right after the body of a command. Until then nobody knows what it does.
+        var result: (workspace: String, window: UInt32?)?
+        var isOver: Bool { if case .command = what { result != nil } else { true } }
     }
 
-    /// What the person did, in order. A command has its effect once its body has run, and what they did after it counts more.
-    private var acts: [(act: Act, at: Micro)] = []
+    /// What the person did, in order. What they did last counts, also if the body of an earlier command runs later.
+    private var acts: [Act] = []
     private var lastCommand: Micro = .min / 2
 
     /// Takes everything as it is.
@@ -149,7 +159,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     @MainActor func presses(_ raw: String) {
         if isPaused { return }
         begins(isPlain: true)
-        acts.append((.command(raw), mac.clock.now))
+        acts.append(Act(what: .command(raw), at: mac.clock.now))
         if raw.hasPrefix("list-") { return }
         lastCommand = mac.clock.now
         piece?.commands += 1
@@ -158,17 +168,36 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         if !isFocus || Workspace.all.contains(where: { $0.allLeafWindowsRecursive.contains(where: \.isFullscreen) }) { piece?.arranges += 1 }
     }
 
-    /// Which window has the focus, if the judge can't say it, is what the engine takes it to be.
+    /// If the judge can't say which window has the focus, it is the one that the engine takes it to be.
     @MainActor private func willRun(_ raw: String) {
-        guard keys == .open else { return }
+        guard keys == .open, case .command(raw)? = acts.first?.what else { return }
         if isRearranged || isJustResumed { current = globalFocus.workspace.name }
         if globalFocus.workspace.name == current { keys = globalFocus.windowOrNil.map { .window($0.number) } ?? .desktop }
     }
 
-    /// The body of a command has run. They run in the order in which the keys were pressed.
+    /// The body of a command has run.
     @MainActor private func hasRun(_ raw: String) {
-        guard let (act, time) = acts.first, case .command(raw) = act else { return }
-        acts.removeFirst()
+        guard let index = acts.firstIndex(where: { if case .command(raw) = $0.what { $0.result == nil } else { false } }) else { return }
+        acts[index].result = (globalFocus.workspace.name, globalFocus.windowOrNil?.number)
+        goOn()
+    }
+
+    @MainActor private func goOn() {
+        while let act = acts.first, act.isOver {
+            acts.removeFirst()
+            switch act.what {
+                case .command(let raw): ran(raw, act)
+                case .goes(let window):
+                    guard let window, let home = homes[window] else { wants(.open, since: act.at); continue }
+                    goes(to: home)
+                    wants(.window(window), since: act.at)
+                case .opens(let window): wants(.window(window), since: act.at)
+            }
+        }
+    }
+
+    @MainActor private func ran(_ raw: String, _ act: Act) {
+        guard let result = act.result else { return }
         let words = raw.split(separator: " ").map(String.init), window: UInt32? = if case .window(let id) = keys { id } else { nil }
         var keys = keys
         switch words[0] {
@@ -176,7 +205,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
                 goes(to: words[1])
                 keys = .some
             case "workspace-back-and-forth":
-                goes(to: previous ?? globalFocus.workspace.name)
+                goes(to: previous ?? result.workspace)
                 keys = .some
             case "move-node-to-workspace":
                 guard let window, let target = words.last else { break }
@@ -184,7 +213,10 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
                 piece?.moved.insert(window)
                 if words.contains("--focus-follows-window") { goes(to: target) } else if target != current { keys = .some }
             case "focus-monitor":
-                if let other = shown.first(where: { $0.value != current })?.value { goes(to: other); keys = .some }
+                // Which displays there are now, only the engine knows
+                guard let other = isRearranged ? result.workspace : shown.first(where: { $0.value != current })?.value else { break }
+                goes(to: other)
+                keys = .some
             case "focus": if keys != .desktop { keys = .some }
             case "close":
                 guard let window else { break }
@@ -193,36 +225,16 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
                 keys = .some
             default: break
         }
-        let focus = globalFocus
-        // They went elsewhere before it could run. Then it may still change windows, but not where they are
-        let isOverruled = acts.contains { if case .goes = $0.act { true } else { false } }
-        if isOverruled {
-            if keys == .some { keys = .open }
-            previous = nil
-        } else {
-            if focus.workspace.name != current { find(.shown, at: time, "after \(raw) the engine is on workspace \(focus.workspace.name), not \(current)") }
-            if keys == .some { keys = focus.workspace.name == current ? focus.windowOrNil.map { .window($0.number) } ?? .desktop : .open }
-        }
-        if acts.isEmpty { return wants(keys, since: time) }
-        self.keys = keys
-        goOn()
-    }
-
-    /// What the person did after a command waits until its body has run.
-    @MainActor private func goOn() {
-        while let (act, time) = acts.first, case .goes(let window) = act {
-            acts.removeFirst()
-            guard let window, let home = homes[window] else { wants(.open, since: time); continue }
-            goes(to: home)
-            wants(.window(window), since: time)
-        }
+        if keys == .some { keys = result.workspace == current ? result.window.map { .window($0) } ?? .desktop : .open }
+        wants(keys, since: act.at)
+        if acts.isEmpty, globalFocus.workspace.name != current { find(.shown, at: act.at, "after \(raw) the engine is on workspace \(globalFocus.workspace.name), not \(current)") }
     }
 
     /// The person clicks this window, or picks its app in the Dock or with Cmd-Tab. Nil: something that isn't managed.
     @MainActor func picks(_ window: UInt32?) {
         begins(isPlain: true)
         piece?.picks += 1
-        acts.append((.goes(window), mac.clock.now))
+        acts.append(Act(what: .goes(window), at: mac.clock.now))
         goOn()
     }
 
@@ -233,14 +245,23 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         if isShown || mac.clock.now - lastCommand >= 1000.ms { picks(window) } else { begins(isPlain: true) }
     }
 
+    /// The person clicks a window that should be gone by now. Right after a command it was only on its way out, and they
+    /// are somewhere else already.
+    @MainActor func clicksLate(_ window: UInt32) {
+        if mac.clock.now - lastCommand >= 1000.ms { return picks(window) }
+        begins(isPlain: true)
+        piece?.isClickedLate = true
+    }
+
     /// Around a second after a command, it is a matter of milliseconds whether an app that comes by itself is followed.
     var canSayWhoFollows: Bool { acts.isEmpty && !(800.ms ... 1300.ms).contains(mac.clock.now - lastCommand) }
 
     /// A window opens, or comes back from the Dock.
-    func opens(_ window: UInt32) {
+    @MainActor func opens(_ window: UInt32) {
         begins(isPlain: false)
         homes[window] = nil
-        wants(.window(window), since: mac.clock.now)
+        acts.append(Act(what: .opens(window), at: mac.clock.now))
+        goOn()
     }
 
     /// Windows close, or go to the Dock. The workspace stays.
@@ -253,12 +274,6 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     func hides(_ windows: [UInt32]) {
         begins(isPlain: false)
         if case .window(let window) = keys, windows.contains(window) { wants(.open, since: mac.clock.now) }
-    }
-
-    /// The person clicks a window that is on its way out. They are somewhere else already.
-    func clicksLate() {
-        begins(isPlain: true)
-        piece?.isClickedLate = true
     }
 
     /// An app hangs, or does something wrong.

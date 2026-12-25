@@ -216,8 +216,8 @@ final class MacRun {
                 await mac.pass(60.ms)
                 mac.tell("button") { $0.buttonUp() }
             case .clickLate(let number):
-                guard let window = window(number, living.filter { isInView($0) && !isShown($0) }) else { break }
-                judge.clicksLate()
+                guard judge.canSayWhoFollows, let window = window(number, living.filter { isInView($0) && !isShown($0) }) else { break }
+                judge.clicksLate(window.id)
                 press(on: window)
                 await mac.pass(60.ms)
                 mac.tell("button") { $0.buttonUp() }
@@ -309,7 +309,7 @@ final class MacRun {
                 judge.moves(window.id)
                 mac.put(window, at: window.own.offsetBy(dx: 40, dy: 20))
             case .comes(let number):
-                guard let app = app(number), !app.isHidden, app !== mac.front, judge.canSayWhoFollows else { break }
+                guard judge.canSayWhoFollows, let app = app(number), !app.isHidden, app !== mac.front else { break }
                 judge.comesByItself(app.mainWindow?.id)
                 mac.comesToFront(app)
             case .hangs(let number, let time):
