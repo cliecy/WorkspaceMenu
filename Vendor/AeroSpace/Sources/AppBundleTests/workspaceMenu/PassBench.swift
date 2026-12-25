@@ -302,6 +302,10 @@ final class BenchApp: AbstractApp, @unchecked Sendable {
     /// How long each single call of a frame write takes: reading, the size, the position. The window list shows what is
     /// in between, for example a window at its new place with its old size.
     @MainActor var callTakes = 0
+    /// For so long after a window has come to another display, its size is cut at the edge of the old one.
+    @MainActor var cutsFor = 0
+    /// Asked for a frame, it repeats the size it was asked for, whatever became of it.
+    @MainActor var claimsItsSize = false
     /// `AXEnhancedUserInterface`. While it is on, a window that is asked to move 5 points or more slides there.
     @MainActor var animates = false
     /// Another program, such as a screen reader, switches `animates` on when the app comes to the front.
@@ -515,6 +519,9 @@ final class BenchWindow: Window, CustomStringConvertible, @unchecked Sendable {
     /// It takes no smaller size.
     @MainActor var smallest = CGSize.zero
     @MainActor var refusesSizes = false
+    /// It still counts as being there.
+    @MainActor fileprivate var oldDisplay: (rect: CGRect, until: Int)?
+    @MainActor fileprivate var claimedSize: CGSize?
     /// It says yes and stays where it is.
     @MainActor var refusesPositions = false
     @MainActor fileprivate(set) var isClosed = false
@@ -658,7 +665,12 @@ struct BenchAx: WriterApp {
 
     func readFlag(limit: Duration) -> AppReply<Bool> { ask("animates?") { _ in .answer(app.animates) } }
     func setFlag(_ value: Bool, limit: Duration) -> AppReply<Void> { ask(value ? "on" : "off") { _ in app.animates = value; return .answer(()) } }
-    func readFrame(_ id: UInt32, limit: Duration) -> AppReply<CGRect> { ask("frame?", id) { .answer($0!.place.end.cgRect) } }
+    func readFrame(_ id: UInt32, limit: Duration) -> AppReply<CGRect> { ask("frame?", id) { .answer(CGRect(origin: $0!.place.end.cgRect.origin, size: app.claimsItsSize ? $0!.claimedSize ?? $0!.place.end.size : $0!.place.end.size)) } }
+
+    @MainActor private func display(of frame: CGRect) -> CGRect? {
+        func shared(_ display: CGRect) -> CGFloat { let part = display.intersection(frame); return part.isNull ? 0 : part.width * part.height }
+        return bench.displays.map(\.rect.cgRect).max { shared($0) < shared($1) }
+    }
     func raise(_ id: UInt32, limit: Duration) -> AppReply<Void> { .answer(()) } // `BenchMac.askFocus` plays that
 
     func setSize(_ id: UInt32, _ size: CGSize, limit: Duration) -> AppReply<Void> {
@@ -666,7 +678,12 @@ struct BenchAx: WriterApp {
             let window = window!
             if app.takesFailure() { log(.failed(window.label)); return .refused }
             let old = window.place.end
-            let took = window.refusesSizes ? old.size : CGSize(width: max(size.width, window.smallest.width), height: max(size.height, window.smallest.height))
+            window.claimedSize = size
+            var took = window.refusesSizes ? old.size : CGSize(width: max(size.width, window.smallest.width), height: max(size.height, window.smallest.height))
+            if let last = window.oldDisplay, bench.clock.now + app.isBusyFor < last.until {
+                if old.minX < last.rect.maxX { took.width = min(took.width, last.rect.maxX - old.minX) }
+                if old.minY < last.rect.maxY { took.height = min(took.height, last.rect.maxY - old.minY) }
+            }
             if abs(took.width - size.width) > 0.5 || abs(took.height - size.height) > 0.5 { log(.refused(window.label), "took \(benchText(nil, took))") }
             guard abs(took.width - old.width) > Self.noChange || abs(took.height - old.height) > Self.noChange else { return .answer(()) }
             _ = window.place.move(to: Rect(topLeftX: old.minX, topLeftY: old.minY, width: took.width, height: took.height), at: bench.clock.now + app.isBusyFor, slide: 0)
@@ -686,6 +703,8 @@ struct BenchAx: WriterApp {
             let distance = max(abs(old.minX - topLeft.x), abs(old.minY - topLeft.y))
             let isSlide = app.animates && distance >= 5
             if distance > Self.noChange {
+                let from = display(of: old.cgRect)
+                if app.cutsFor > 0, let from, from != display(of: CGRect(origin: topLeft.asCGPoint, size: old.size)) { window.oldDisplay = (from, bench.clock.now + app.isBusyFor + app.cutsFor) }
                 let end = window.place.move(to: Rect(topLeftX: topLeft.x, topLeftY: topLeft.y, width: old.width, height: old.height),
                                             at: bench.clock.now + app.isBusyFor, slide: isSlide ? Self.slide : 0)
                 if isSlide {

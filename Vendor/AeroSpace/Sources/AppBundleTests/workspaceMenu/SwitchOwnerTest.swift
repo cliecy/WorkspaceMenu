@@ -528,6 +528,143 @@ struct SwitchOwnerTest {
         #expect(world.count(.asked(new)) == 2)
     }
 
+    // MARK: - Sizes cut at the edge of the old display
+
+    private static let large = SwitchOwner.Display(id: 1, area: CGRect(x: 0, y: 0, width: 1920, height: 1080))
+    private static let builtIn = SwitchOwner.Display(id: 2, area: CGRect(x: 190, y: 1080, width: 1512, height: 982))
+    private static let tall = SwitchOwner.Display(id: 1, area: CGRect(x: 0, y: -1920, width: 1080, height: 1920))
+    private static let wide = SwitchOwner.Display(id: 2, area: CGRect(x: 0, y: 0, width: 1920, height: 1080))
+
+    /// Displays, and the workspaces a window goes from and to. As recorded on the owner's Mac the first way.
+    private static let ways: [(displays: [SwitchOwner.Display], from: String, to: String)] = [
+        ([large, builtIn], "3", "1"), ([large, builtIn], "1", "3"), ([tall, wide], "1", "3"), ([tall, wide], "3", "1"),
+    ]
+
+    /// One window stays on the target workspace, so that the new one gets the right part of it.
+    private func crossing(_ way: Int, cutFor time: Int, claims: Bool) -> (world: SwitchWorld, moves: UInt32) {
+        let (displays, from, to) = Self.ways[way]
+        let world = SwitchWorld(displays: displays)
+        world.window(on: to)
+        let moves = world.window(on: from)
+        world.window(on: from)
+        world.start(to)
+        world.start(from)
+        world.focusNext()
+        while world.focusedWindow != moves { world.focusNext() }
+        end(world)
+        (world.app(of: moves).cutsFor, world.app(of: moves).claimsItsSize) = (time, claims)
+        world.clearLog()
+        return (world, moves)
+    }
+
+    /// The app says that it has its size, or says which one it has. Either way the list decides, and nobody waits for the rest.
+    @Test(arguments: 0 ..< 4, [false, true]) func aCutSizeIsAskedForAgainAtTheFirstLook(way: Int, claims: Bool) {
+        let (world, moves) = crossing(way, cutFor: 12, claims: claims)
+        let start = world.now
+        world.moveWindow(to: Self.ways[way].to, follow: true)
+        end(world)
+        #expect(world.count(.asked(moves)) <= 2)
+        if way == 0 || way == 2 { #expect(world.count(.asked(moves)) == 2, "Else nothing was cut: \(world.text)") }
+        #expect(world.lastTime(.asked(moves))! < start + (claims ? SwitchOwner.Limit.late : 0) + 40, "\(world.text)")
+    }
+
+    /// As recorded in the gate: both sizes cut, the app says 741, and the list has the window at its new place that long
+    /// after the position. A look before that says nothing, and the size would still be cut.
+    @Test(arguments: [0, 2], [23, 31, 42, 78]) func aCutSizeIsMendedWhenTheWindowIsThere(way: Int, showsAfter: Int) {
+        let (world, moves) = crossing(way, cutFor: showsAfter, claims: false)
+        world.app(of: moves).showsAfter = showsAfter
+        let before = world.looks
+        world.moveWindow(to: Self.ways[way].to, follow: true)
+        while world.count(.moved(moves)) == 0 { world.pass(1) }
+        let moved = world.now
+        end(world)
+        #expect(world.count(.asked(moves)) == 2 && world.lastTime(.asked(moves))! <= moved + 2 * showsAfter, "\(world.text)")
+        #expect(world.looks - before <= 7, "\(world.looks - before) looks")
+    }
+
+    /// Cut that time too. After the rest it is asked for again as ever, and is right.
+    @Test(arguments: [false, true]) func aSizeThatIsCutTwiceIsMendedAtRest(claims: Bool) {
+        let (world, moves) = crossing(0, cutFor: 100, claims: claims)
+        world.moveWindow(to: "1", follow: true)
+        end(world)
+        #expect(world.count(.asked(moves)) == 3)
+    }
+
+    /// The app keeps its size: one ask more, and then it is remembered. The old window and the keys don't wait for that.
+    @Test(arguments: [false, true]) func aRefusedSizeIsAskedForOnlyOnceMore(claims: Bool) {
+        let world = SwitchWorld()
+        let old = world.window(on: "1"), wide = world.window(on: "2"), other = world.window(on: "2")
+        (world.app(of: wide).smallestWidth, world.app(of: wide).claimsItsSize) = (900, claims)
+        world.start("1")
+        world.switchTo("2")
+        let start = world.now
+        end(world)
+        #expect(world.count(.asked(wide)) == 3 && world.count(.asked(other)) == 1)
+        #expect(world.lastTime(.asked(wide))! < start + 500)
+        if !claims { #expect(world.time(.parked(old))! < start + 50, "\(world.text)") }
+        #expect(world.count(.askedFocus(wide)) == 1 && world.time(.askedFocus(wide)) == world.time(.moved(wide)))
+        world.switchTo("1")
+        world.settle()
+        world.clearLog()
+        world.switchTo("2")
+        end(world)
+        #expect(world.count(.asked(wide)) == 1)
+    }
+
+    /// The list still has the old size for a moment, as it does with every other window. That is no reason to ask again.
+    @Test(arguments: [false, true]) func aListThatIsLateCostsNothing(claims: Bool) {
+        let world = SwitchWorld()
+        world.window(on: "1")
+        let new = world.window(on: "2")
+        (world.app(of: new).sizeLag, world.app(of: new).claimsItsSize) = (30, claims)
+        world.start("1")
+        world.switchTo("2")
+        end(world)
+        #expect(world.count(.asked(new)) == 1)
+    }
+
+    /// As many as without any repeat. Nobody waits for this window, and the one look its late size gets is the one it had at rest.
+    @Test(arguments: [0, 30]) func aWindowThatIsRightCostsNoMoreLooks(lag: Int) {
+        let (world, moves) = crossing(0, cutFor: 0, claims: true)
+        world.app(of: moves).sizeLag = lag
+        let before = world.looks
+        world.moveWindow(to: "1", follow: true)
+        end(world)
+        #expect(world.count(.asked(moves)) == 1 && world.looks - before == (lag == 0 ? 2 : 1), "\(world.looks - before) looks")
+    }
+
+    /// Every repeat is refused, and every other ask answered.
+    @Test func anAppThatRefusesOnlyTheRepeatIsNotAskedForEver() {
+        let world = SwitchWorld()
+        world.window(on: "1")
+        let wide = world.window(on: "2"), app = world.app(of: wide)
+        (app.smallestWidth, app.claimsItsSize) = (1700, false)
+        world.start("1")
+        world.switchTo("2")
+        for _ in 0 ..< 5000 {
+            world.pass(1)
+            app.failures = world.state.windows[wide]?.ask?.hasRepeated == true ? 1 : 0
+        }
+        #expect(world.count(.failed(wide)) == 1 && world.count(.asked(wide)) == 3 && world.state.timer == nil, "\(world.text)")
+    }
+
+    /// The app hangs, or the next command comes, while the size is asked for again.
+    @Test(arguments: ["hangs", "back", "pause", "lock", "closes"]) func whatComesDuringTheRepeatCounts(_ event: String) {
+        let (world, moves) = crossing(0, cutFor: 12, claims: false)
+        world.moveWindow(to: "1", follow: true)
+        while world.count(.asked(moves)) < 2, world.now < 100_000 { world.pass(1) }
+        switch event {
+            case "hangs": world.app(of: moves).hangs = true; world.pass(2000); world.app(of: moves).hangs = false
+            case "back": world.moveWindow(to: "3", follow: true)
+            case "pause": world.pause(); world.pass(2000); world.resume()
+            case "lock": world.lock(); world.pass(2000); world.wake()
+            default: world.close(moves)
+        }
+        end(world)
+    }
+
+    // MARK: -
+
     /// A close or fullscreen command took the write back, and then the app refused it.
     @Test func aWriteThatWasWithdrawnIsMadeAgain() {
         let (world, _, new) = two()
