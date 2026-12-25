@@ -187,11 +187,11 @@ import Testing
     /// Cmd-W, Cmd-H and Cmd-Q. macOS goes on with an app from another workspace, and nobody has chosen that one. The engine hears only
     /// of Command, as with Cmd-Tab. `held`: it is let go before macOS has the next app in front, or after that.
     @Test(arguments: ["shut -1", "hide 0", "quits 0"], [30, 100, 200]) func f15CommandWithAnotherKeyIsNoCmdTab(_ step: String, _ held: Int) {
-        for (seed, cost) in [1, 10, 40, 100].enumerated() {
+        for (seed, cost) in [1, 10, 40, 100, 1, 10, 40, 100, 200, 200].enumerated() {
             var world = world([takes(cost.ms), usual, usual, usual], [w(0, 1), w(1, 2), w(2, 3), w(3, 4)])
             world.seed = UInt64(seed)
             (world.habits.holdsCommandFor, world.habits.tellsHiddenAfter) = (held.ms, 100.ms)
-            on(world, known: step == "shut -1" ? "35: Command is up when macOS brings the next app, and the end of the window isn't known yet" : nil) { run in
+            on(world) { run in
                 run.does("workspace 2; wait 1000; workspace 1; wait 2000; \(step); wait 3000")
                 run.expect(1, nil)
             }
@@ -201,15 +201,19 @@ import Testing
     /// A window goes, and its app has another one on another workspace. macOS shows that one at once, and nobody has chosen it, not with
     /// Cmd-` either. `told`: the app says only then that the first one is in the Dock. `held`: Cmd-M or Cmd-W, else the pointer. Seed 68.
     @Test(arguments: ["minimise -3", "shut -3"], [0, 330]) func f16TheOtherWindowOfAnAppIsNotFollowed(_ step: String, _ told: Int) {
-        for (seed, cost) in [1, 40].enumerated() {
+        for (seed, cost) in [1, 40, 100].enumerated() {
             for held in [nil, 30, 140] {
-                for pause in [300, 2500] {
+                for pause in cost == 100 ? [300, 2500] : [150, 300, 2500] { // Before that its app is still to raise it
                     var world = world([usual, takes(cost.ms), usual], [w(0, 1), w(1, 2), w(1, 4), w(2, 3)])
                     world.seed = UInt64(seed)
                     (world.habits.holdsCommandFor, world.habits.tellsMinimisedAfter) = (held?.ms, told.ms)
-                    on(world, known: "36: nobody knows yet that the first one has gone, and the other one counts as chosen") { run in
-                        run.does("workspace 4; wait \(pause); \(step); wait 4000")
+                    on(world) { run in
+                        run.does("workspace 4; wait \(pause); \(step)")
+                        let raises = run.raises(of: 3)
+                        run.does("wait 4000")
                         run.expect(4, nil)
+                        // On a real Mac that could bring it back from the Dock
+                        if pause == 2500 { #expect(run.raises(of: 3) == raises) }
                     }
                 }
             }
@@ -227,9 +231,44 @@ import Testing
                 var world = world([stays, usual, takes(cost.ms), usual], [w(0, 1), w(1, 2), w(2, 3), w(3, 4)])
                 world.seed = UInt64(seed)
                 world.habits.holdsCommandFor = 60.ms
-                on(world, known: "37: the desktop is asked for the keys after the person has chosen, and takes them back") { run in
+                on(world) { run in
                     run.does("workspace 2; wait 1000; workspace 1; wait 2000; shut -1; wait \(pause); \(choice); wait 3000")
                     run.expect(3, 3)
+                }
+            }
+        }
+    }
+
+    /// f15 and f16 with a window beside it, which gets the keys. `isSame`: the app of the one that goes has another window on workspace 2.
+    @Test(arguments: ["minimise -1", "shut -1"], [true, false]) func f16TheWindowBesideItGetsTheKeys(_ step: String, _ isSame: Bool) {
+        for (seed, cost) in [1, 40, 100, 1, 40, 100].enumerated() {
+            for held in [nil, 30, 140] {
+                var world = world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 1), w(isSame ? 0 : 2, 2)])
+                world.seed = UInt64(seed)
+                (world.habits.holdsCommandFor, world.habits.tellsMinimisedAfter) = (held?.ms, 330.ms)
+                on(world) { run in
+                    run.does("workspace 2; wait 1000; workspace 1; wait 1000; click -1; wait 2000; \(step); wait 4000")
+                    run.expect(1, 2)
+                    #expect(run.window(1).place == (step == "shut -1" ? .closed : .dock))
+                }
+            }
+        }
+    }
+
+    /// The other side of f15 and f16: a window goes, and then the person chooses an app with Cmd-Tab or in the Dock. `cost`: what an
+    /// answer of the first app takes, so that the engine can hear of the window later than of the choice. Most apps stay in front.
+    @Test(arguments: ["shut -1", "minimise -1"], ["tab 2", "dock 2"]) func f15AChoiceAfterThatIsFollowed(_ step: String, _ choice: String) {
+        for (cost, stays) in [(1, false), (40, false), (100, false), (1, true), (40, true), (100, true), (300, true)] {
+            for held in [nil, 60, 140] {
+                for pause in [90, 160, 300, 700, 2500] {
+                    var app = takes(cost.ms)
+                    app.leavesWithLastWindow = !stays
+                    var world = world([app, usual, usual, usual], [w(0, 1), w(1, 2), w(2, 3), w(3, 4)])
+                    (world.habits.holdsCommandFor, world.habits.tellsMinimisedAfter) = (held?.ms, 330.ms)
+                    on(world) { run in
+                        run.does("workspace 2; wait 1000; workspace 1; wait 2000; \(step); wait \(pause); \(choice); wait 3000")
+                        #expect(run.focused == "3" && run.mac.keyWindow?.id == 3, "\(cost) ms, stays: \(stays), held \(held ?? 0) ms, \(pause) ms later")
+                    }
                 }
             }
         }
@@ -954,7 +993,7 @@ import Testing
                 var world = world([first, usual, usual, usual], [w(0, 1), w(1, 2), w(2, 3), w(3, 4)])
                 world.seed = UInt64(seed)
                 world.habits.holdsCommandFor = 60.ms
-                on(world, known: step == "shut -1" && stays ? "37: the desktop takes the keys back from the app" : nil) { run in
+                on(world) { run in
                     run.does("workspace 2; wait 1000; workspace 1; wait 2000; \(step); wait \(pause); tab \(third); wait 3000")
                     run.expect(3, 3)
                 }
@@ -970,7 +1009,7 @@ import Testing
                 var world = world([usual, takes(cost.ms), usual], [w(0, 1), w(1, 2), w(1, 4), w(2, 3)])
                 world.seed = UInt64(seed)
                 (world.habits.holdsCommandFor, world.habits.tellsMinimisedAfter) = (held?.ms, 330.ms)
-                on(world, known: pause == 400 ? "36: the other window has been followed by then" : nil) { run in
+                on(world) { run in
                     run.does("workspace 4; wait 2500; minimise -3; wait \(pause); \(step); wait 4000")
                     if step == "workspace 1" { run.expect(1, 1) } else { run.expect(3, 4) }
                 }
@@ -1190,6 +1229,8 @@ extension MacRun {
     fileprivate func window(_ id: UInt32) -> FakeWindow { mac.windows[id]! }
     /// The workspace that it is on.
     fileprivate func home(of window: UInt32) -> String? { engine.window(window)?.nodeWorkspace?.name }
+    /// How often its app was asked to raise it.
+    fileprivate func raises(of window: UInt32) -> Int { mac.trace.text.split(separator: "\n").count { $0.hasSuffix("is asked: raise \(window)") } }
     fileprivate var focused: String { globalFocus.workspace.name }
     /// The workspaces in view, by display.
     fileprivate var shown: [String] { globalUnsortedMonitorInfos.sorted { $0.monitorAppKitNsScreenScreensId < $1.monitorAppKitNsScreenScreensId }.map { $0.visibleWorkspace.name } }
