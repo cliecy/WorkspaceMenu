@@ -42,7 +42,10 @@ struct MoveMouseCommand: Command {
 @MainActor private func moveMouse(_ io: CmdIo, _ point: Point) -> BinaryExitCode {
     // WorkspaceMenu: the host is told, and tests replace what moves the pointer
     workspaceMenuPointerMoved?(point.asCGPoint)
-    return workspaceMenuMovePointer(point.asCGPoint) ? .succ : .fail(io.err("Failed to move mouse"))
+    guard workspaceMenuMovePointer(point.asCGPoint) else { return .fail(io.err("Failed to move mouse")) }
+    // The window there was put there, as when the pointer stays and the windows move: the next small movement doesn't give it the focus
+    pointerIsOverSomethingNew(at: point)
+    return .succ
 }
 
 @MainActor
