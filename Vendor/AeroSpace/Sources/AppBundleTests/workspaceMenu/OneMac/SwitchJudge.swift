@@ -265,8 +265,9 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         piece?.commands += 1
         // Some layouts and a maximized window follow the focus
         let isFocus = raw.hasPrefix("workspace") || raw.hasPrefix("focus")
+        func isStack(_ tiles: TilingContainer) -> Bool { tiles.layout == .accordion && tiles.children.count > 2 || tiles.children.contains { ($0 as? TilingContainer).map(isStack) ?? false } }
         hasLastGone = raw.hasPrefix("workspace") || raw.hasPrefix("focus-monitor")
-        if !isFocus || Workspace.all.contains(where: { $0.isVisible && $0.scrolls || $0.allLeafWindowsRecursive.contains(where: \.isFullscreen) }) { piece?.arranges += 1 }
+        if !isFocus || Workspace.all.contains(where: { $0.isVisible && ($0.scrolls || isStack($0.rootTilingContainer)) || $0.allLeafWindowsRecursive.contains(where: \.isFullscreen) }) { piece?.arranges += 1 }
     }
 
     @MainActor private func willRun(_ raw: String) {
@@ -275,6 +276,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
               let workspace = Workspace.all.first(where: { $0.name == current }) else { return }
         let window: UInt32? = if case .window(let id) = keys { id } else { nil }
         let isKnown = index == 0 && !acts[0].isBlind && (window != nil || keys == .desktop) && !isRearranged && !isJustResumed && !isAnyonesGuess
+            && !mac.apps.contains { $0.isHidden && !$0.isKnownToBeHidden }
             && window.map { mac.windows[$0].map { $0.isOnScreen && $0.place == .desktop } ?? false } ?? true
         acts[index].look = directions.looks(raw, window, on: workspace, display, isKnown: isKnown)
     }
@@ -424,7 +426,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         var keys = keys
         switch words[0] {
             // Between two displays the judge can say itself where it goes
-            case _ where act.look?.command.mayCross == true && (act.look?.command.key != nil || mac.displays.count > 2):
+            case _ where act.look?.command.mayCross == true && (act.look?.command.key != nil || mac.displays.count > 2 || words[0] != "focus-monitor"):
                 crosses(act)
                 goes(to: result.workspace)
                 keys = .some
@@ -521,10 +523,12 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         }
         guard let arrived = act.arrived, arrived != look.display else { return }
         if look.command.name == "move-workspace-to-monitor" {
-            // Which one its display shows instead, only the program can say
+            // Which one its display shows instead, only the program can say. Free windows have the same place on the other one, if they fit
             covered[look.workspace] = nil
+            for (window, home) in homes where home == look.workspace { places[window] = nil }
             shown[look.display] = globalUnsortedMonitorInfos.first { UInt32($0.monitorAppKitNsScreenScreensId) == look.display }?.visibleWorkspace.name
-        } else if let known = shown[arrived], known != result.workspace, !isOtherDisplayOpen {
+            if let instead = shown[look.display] { piece?.workspaces.insert(instead) }
+        } else if let known = shown[arrived], known != result.workspace, !isOtherDisplayOpen, !isRearranged {
             find(.shown, at: act.at, "display \(arrived) shows \(result.workspace), not \(known)")
         }
     }
@@ -656,9 +660,13 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         piece?.isHard = true
     }
 
-    /// `byItself`: nobody has pressed or clicked anything for it.
-    func changesTab(_ old: UInt32, _ new: UInt32, byItself: Bool = false) {
-        begins(isPlain: false)
+    /// The app has not said that this tab shows now, and in the place of which. The program sees that at the next thing that happens.
+    private var unheard: [UInt32: UInt32] = [:]
+
+    /// `byItself`: nobody has pressed or clicked anything for it. `isHeard`: its app says so.
+    func changesTab(_ old: UInt32, _ new: UInt32, byItself: Bool = false, isHeard: Bool = true) {
+        begins(isPlain: false, isHeard: isHeard)
+        if !isHeard { unheard[new] = unheard.removeValue(forKey: old) ?? old }
         (lastSurprise, lastUpheaval) = (mac.clock.now, mac.clock.now)
         (tabs[new], tabs[old]) = (nil, new)
         if !byItself || chosen == old { chosen = new }
@@ -706,12 +714,20 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         goOn()
     }
 
+    /// Just before that.
     func displaysChange() {
         disturbs()
         lastUpheaval = mac.clock.now
+        if !isRearranged { steady = Set(mac.displays.map(\.id)) }
         isRearranged = true
         places = [:]
     }
+
+    /// And right after it.
+    func displaysHaveChanged() { steady.formIntersection(mac.displays.map(\.id)) }
+
+    /// The displays that were there all the time while others came or went, or changed their places.
+    private var steady: Set<UInt32> = []
 
     /// Anything else that windows may answer to. What the program knew of them may not be true any more.
     func disturbs() {
@@ -797,8 +813,9 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     }
     private var screenBefore: Screen?
 
-    private func begins(isPlain: Bool) {
+    private func begins(isPlain: Bool, isHeard: Bool = true) {
         let now = mac.clock.now
+        if isHeard { unheard = [:] }
         fingers.isMixed()
         if piece == nil {
             screenBefore = screen
@@ -841,6 +858,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     @MainActor private func rests() {
         endMoment()
         parked = Self.columnsOutOfView()
+        for window in besides.keys.sorted() { finds(beside: window) }
         learnColumns()
         judgeLanding()
         if let piece, piece.isPlain, !isPaused { judge(piece) }
@@ -885,7 +903,8 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
 
     struct Screen {
         struct Display { var grid: Grid; var isCovered: Bool }
-        struct Row { let window: UInt32; let frame: CGRect }
+        /// `isCut`: by macOS, right after it has come from another display. The program can only see that and ask again.
+        struct Row { let window: UInt32; let frame: CGRect; var isCut = false }
         var displays: [UInt32: Display] = [:]
         /// Front to back.
         var rows: [Row] = []
@@ -908,7 +927,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
 
     private static func look(at mac: FakeMac) -> Screen {
         var screen = Screen()
-        screen.rows = mac.order.filter(\.isOnScreen).map { Screen.Row(window: $0.id, frame: $0.shown) }
+        screen.rows = mac.order.filter(\.isOnScreen).map { Screen.Row(window: $0.id, frame: $0.shown, isCut: $0.claims != nil) }
         for display in mac.displays {
             var grid = Grid()
             let isCovered = mac.covers[display.id] != nil || mac.spaces[display.id] != nil || mac.isLocked || mac.isInMissionControl
@@ -965,7 +984,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         fingers.isOver()
         touched = display
         mustTake = isAtRest && !isPaused && display.map { mac.covers[$0] == nil && mac.spaces[$0] == nil && PanJudge.strip(on: $0) != nil } ?? false
-        begins(isPlain: false)
+        begins(isPlain: false, isHeard: false)
     }
 
     private var touched: UInt32?
@@ -1170,7 +1189,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         for (window, writes) in piece.writes.sorted(by: { $0.key < $1.key }) {
             // An app that insists on something else is asked for the place, the size, the size once more and the place again. The
             // first time it is asked three times
-            let isRefusing = asked[window]?.values.contains(where: \.isRefused) ?? false
+            let isRefusing = asked[window]?.values.contains(where: \.isRefused) ?? false || mac.windows[window]?.app.traits.refusesSizes ?? false
             let limit = 1 + (piece.commands + piece.picks) * (isRefusing ? 5 : 1) + (piece.insists.contains(window) ? 10 : 0)
             if writes.useless <= limit { continue }
             find(.writes, at: piece.since, "window \(window): \(writes.positions) positions and \(writes.sizes) sizes, \(writes.useless) of them for nothing", isExcused: piece.isHard)
@@ -1222,7 +1241,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
                 var track = old
                 if isInView, old.isInView, moment.from > old.since {
                     if row.frame.origin != old.frame.origin { track.origins += 1 }
-                    if row.frame.size != old.frame.size { track.sizes += 1 }
+                    if row.frame.size != old.frame.size, !row.isCut { track.sizes += 1 }
                 }
                 (track.isInView, track.frame, track.since) = (isInView, row.frame, moment.from)
                 tracks[row.window] = track
@@ -1352,13 +1371,18 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     /// The person can't have known what the program makes of it. But the workspace they are on stays shown, windows stay on their
     /// workspace, and nothing happens on another display that nobody has touched.
     @MainActor private func adopt() {
-        let before = current, homes = homes, shown = shown, isOtherDisplayOpen = isOtherDisplayOpen
+        let before = current, homes = homes, shown = shown, isOtherDisplayOpen = isOtherDisplayOpen, steady = isRearranged && !isJustResumed && !isAnyonesGuess && !isOtherDisplayOpen ? steady : []
         let mayBeAnywhere = isJustResumed || isAnyonesGuess, why = isRearranged ? ", after the displays changed" : "", areDisplaysOpen = isRearranged || mayBeAnywhere
         let isResumed = isJustResumed
         learn()
         if !isResumed { self.homes = homes }
         if !areDisplaysOpen { (self.shown, self.isOtherDisplayOpen) = (shown, isOtherDisplayOpen) }
         if current != before, !mayBeAnywhere { find(.shown, "workspace \(current) has the focus instead of \(before)\(why)") }
+        // A display keeps its workspace, unless it has to take in the one with the focus, or its own has gone back to where it came from
+        for display in steady.sorted() {
+            guard let was = shown[display], let now = self.shown[display], was != now, now != current, !self.shown.contains(where: { $0.value == was && !steady.contains($0.key) }) else { continue }
+            find(.shown, "display \(display) shows \(now) instead of \(was)\(why)")
+        }
     }
 
     private func isAway(_ window: FakeWindow) -> Bool { isAway(window.shown, window.id) }
@@ -1378,8 +1402,8 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     }
 
     @MainActor private func judgeWindows() {
-        let tree = Dictionary(Workspace.all.flatMap { workspace in workspace.allLeafWindowsRecursive.map { ($0.number, workspace) } }) { $1 }
-        let slots = slots()
+        var tree = Dictionary(Workspace.all.flatMap { workspace in workspace.allLeafWindowsRecursive.map { ($0.number, workspace) } }) { $1 }, slots = slots()
+        for (new, old) in unheard where tree[new] == nil { (tree[new], slots[new]) = (tree[old], slots.removeValue(forKey: old)) }
         for window in mac.windows.values.sorted(by: { $0.id < $1.id }) where window.isOnScreen && window.place == .desktop {
             guard let workspace = tree[window.id] else { find(.lost, "window \(window.id)"); continue }
             if let home = homes[window.id], home != workspace.name { find(.homes, "window \(window.id) is on \(workspace.name), not \(home)") }
@@ -1396,7 +1420,8 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
             let isNarrow = slot.map { window.shown.isAbout($0) && self.isAway($0, window.id) } ?? false
             if isAway, !isNarrow { find(.corner, window: window.id, " of workspace \(workspace.name) at \(Self.text(window.shown))"); continue }
             if let slot {
-                if !window.shown.isAbout(slot) { find(.place, window: window.id, " is at \(Self.text(window.shown)), not \(Self.text(slot))") }
+                // macOS may cut a size that its app insists on (`cutsSizesFor`), and then the window is right after all
+                if !window.shown.isAbout(slot), !window.shown.isAbout(slots[window.id]!) { find(.place, window: window.id, " is at \(Self.text(window.shown)), not \(Self.text(slot))") }
             } else {
                 if let place = places[window.id], !window.shown.isAbout(place) {
                     // Some apps always put a window a bit lower than they were asked to, or round its size. Once that can't be helped,

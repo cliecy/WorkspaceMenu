@@ -128,7 +128,7 @@ private struct Fault {
             }
             // The row goes with the fingers, and one of its windows stays where it is
             case .fingers: Fault(also: [.place, .strip], world: .scrolling, steps: [.point(0), .panAndHold(-400, ms: 400), .wait(300), .lift, .wait(3000)]) {
-                app { $0.moves = { app, id, point, go in id == 5 && app.isInView(point) ? .answer(()) : go(point) } }
+                app { $0.moves = { app, id, point, go in id == 2 && app.isInView(point) ? .answer(()) : go(point) } }
             }
             // A column of the first display comes to a place that is on the second one
             case .beside: Fault(also: [.place, .strip, .writes, .slides], world: .scrolling(displays: [.wide, .right]), steps: [.key("focus right"), .wait(1500), .key("focus right"), .wait(3000)]) {

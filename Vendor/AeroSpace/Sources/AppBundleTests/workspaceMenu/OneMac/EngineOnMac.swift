@@ -359,12 +359,13 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
     }
 
     /// `HotKey`: the keys go down, first Option and then the shortcut. While paused nobody listens to it. Commands that only read
-    /// come from scripts and over the socket (`runSocketCommand`).
-    func pressed(_ raw: String) {
+    /// come from scripts and over the socket (`runSocketCommand`). `byMouse`: `workspaceMenuRunBinding`, and no key goes down.
+    func pressed(_ raw: String) { pressed(raw, byMouse: false) }
+    func pressed(_ raw: String, byMouse: Bool) {
         guard TrayMenuModel.shared.isEnabled else { hasIgnored?(raw); return }
         let command = parseCommand(raw).cmdOrDie
         if command.flatten().allSatisfy(\.onlyReads) { return begins(raw) { [self] in await run(command, raw) } }
-        FocusOwner.shared.pressed(isCommand: false)
+        if !byMouse { FocusOwner.shared.pressed(isCommand: false) }
         begins(raw) { [self] in
             guard TrayMenuModel.shared.isEnabled else { hasIgnored?(raw); return } // Paused meanwhile: then there is no `activeMode`
             FocusOwner.shared.usedShortcut()

@@ -29,7 +29,7 @@ final class FakeWindow: @unchecked Sendable {
     /// The display that it left a moment ago, as far as macOS cuts its sizes there.
     fileprivate var left: (display: CGRect, until: Micro)?
     /// The size that its app believes it has, if that isn't true.
-    fileprivate var claims: CGSize?
+    fileprivate(set) var claims: CGSize?
     /// How many writes with an effect its app has handled.
     fileprivate(set) var positions = 0, sizes = 0
     /// When it last slid because another program had switched the flag on right after somebody had looked.

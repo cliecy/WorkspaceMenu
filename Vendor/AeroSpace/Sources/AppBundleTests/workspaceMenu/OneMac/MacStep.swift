@@ -433,7 +433,7 @@ final class MacRun {
                 // For macOS it is no shortcut of ours, but something that the person has done
                 mac.touches()
                 judge.presses(raw)
-                mac.main.post("mouse") { [engine] in engine.pressed(raw) }
+                mac.main.post("mouse") { [engine] in engine.pressed(raw, byMouse: true) }
             case .wait(let time):
                 // In parts, so that the judge sees every rest
                 for _ in 0 ..< time / 100 { mac.pass(100.ms); judge.looksAround() }
@@ -595,8 +595,9 @@ final class MacRun {
                 mac.quits(app)
             case .changesTab(let number):
                 guard let window = window(number, living.filter { !$0.app.isHung }) else { break }
+                let isHeard = window.app.mainWindow === window || number.isMultiple(of: 2) || mac.tabAfter(window) == nil
                 let new = mac.changeTab(window, isNew: number.isMultiple(of: 2))
-                judge.changesTab(window.id, new.id, byItself: true)
+                judge.changesTab(window.id, new.id, byItself: true, isHeard: isHeard)
             case .unplugs(let number):
                 guard mac.displays.count > 1 else { break }
                 changes(mac.displays.filter { $0.id != mac.displays[number % mac.displays.count].id })
@@ -621,10 +622,12 @@ final class MacRun {
                 guard mac.displays.count == 2 else { break }
                 judge.displaysChange()
                 mac.setDisplays([mac.displays[0]])
+                judge.displaysHaveChanged()
             case .plug:
                 guard mac.displays.count == 1, spare.count == 2 else { break }
                 judge.displaysChange()
                 mac.setDisplays([mac.displays[0], spare[1]])
+                judge.displaysHaveChanged()
             case .resolution:
                 guard let first = mac.displays.first else { break }
                 judge.displaysChange()
@@ -632,10 +635,12 @@ final class MacRun {
                 // The other one makes room
                 let others = mac.displays.dropFirst().map { isSmall && $0.frame.minX < wide.frame.maxX ? $0.moved(by: wide.frame.maxX - $0.frame.minX) : $0 }
                 mac.setDisplays([isSmall ? wide : FakeMac.Display(1, CGRect(x: 0, y: 0, width: 1512, height: 982))] + others)
+                judge.displaysHaveChanged()
             case .noDisplay(let time):
                 let before = mac.displays
                 judge.displaysChange()
                 mac.setDisplays([])
+                judge.displaysHaveChanged()
                 mac.pass(time.ms)
                 mac.setDisplays(before)
             case .unreadable(let time):
@@ -651,6 +656,7 @@ final class MacRun {
     private func changes(_ displays: [FakeMac.Display]) {
         judge.displaysChange()
         mac.setDisplays(FakeMac.Display.settled(displays))
+        judge.displaysHaveChanged()
     }
 
     struct Outcome {
