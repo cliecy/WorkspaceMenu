@@ -44,7 +44,12 @@ final class Heard { nonisolated(unsafe) static var rows: [String] = [] }
 let callback: CGEventTapCallBack = { _, type, event, _ in
   if let n = NSEvent(cgEvent: event), n.type == .gesture {
     let t = n.allTouches()
-    Heard.rows.append("\(t.count) touches" + (t.first.map { " type \($0.type.rawValue) phase \($0.phase.rawValue)" + ($0.type == .indirect ? " at \($0.normalizedPosition)" : "") } ?? ""))
+    var row = "\(t.count) touches"
+    if let one = t.first {
+      row += " type \(one.type.rawValue) phase \(one.phase.rawValue)"
+      if one.type == .indirect { row += " at \(one.normalizedPosition)" }
+    }
+    Heard.rows.append(row)
   }
   return Unmanaged.passUnretained(event)
 }
@@ -54,8 +59,9 @@ for (place, name) in [(CGEventTapLocation.cghidEventTap, "HID"), (.cgSessionEven
   for id in ids + [12345] {
     for (to, where_) in [(CGEventTapLocation.cghidEventTap, "HID"), (.cgSessionEventTap, "session")] {
       Heard.rows = []
-      for i in 0..<10 { event((0..<3).map { (0.3 + 0.1 * Double($0) + 0.02 * Double(i), 0.5) }, 7, down: true, id).post(tap: to); CFRunLoopRunInMode(.defaultMode, 0.016, false) }
-      event((0..<3).map { (0.5 + 0.1 * Double($0), 0.5) }, 7, down: false, id).post(tap: to)
+      func fingers(_ from: Double) -> [(Double, Double)] { [(from, 0.5), (from + 0.1, 0.5), (from + 0.2, 0.5)] }
+      for i in 0..<10 { event(fingers(0.3 + 0.02 * Double(i)), 7, down: true, id).post(tap: to); CFRunLoopRunInMode(.defaultMode, 0.016, false) }
+      event(fingers(0.5), 7, down: false, id).post(tap: to)
       CFRunLoopRunInMode(.defaultMode, 0.3, false)
       print("tap", name, "posted to", where_, id == 12345 ? "without a device" : "with a device", "heard", Heard.rows.count, Heard.rows.first ?? "", "...", Heard.rows.last ?? "")
     }

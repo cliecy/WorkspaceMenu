@@ -1,5 +1,5 @@
-// Virtual displays for a hosted Mac, by a private class of CoreGraphics: displays <width>x<height>@<x>,<y> ...
-// They exist as long as this program runs; it ends with its standard input. Prints one JSON line once they are arranged.
+// Virtual displays for a hosted Mac, by a private class of CoreGraphics: displays <width>x<height>@<right|left|above|below> ...
+// The side is that of the main display. They exist as long as this program runs; it ends with its standard input. Prints one JSON line once they are arranged.
 #import <AppKit/AppKit.h>
 @interface CGVirtualDisplayMode : NSObject
 - (instancetype)initWithWidth:(NSUInteger)width height:(NSUInteger)height refreshRate:(double)rate;
@@ -27,10 +27,17 @@ int main(int argc, char **argv) {
         [NSApplication sharedApplication];
         NSMutableArray *all = [NSMutableArray array];
         CGDisplayConfigRef change;
+        // On its own thread: whatever the run loop does, the displays go when the one who started this goes
+        [NSThread detachNewThreadWithBlock:^{ char c; while (read(0, &c, 1) > 0) {} _exit(0); }];
         int xs[8], ys[8];
+        CGRect main = CGDisplayBounds(CGMainDisplayID());
         for (int i = 1; i < argc && i <= 8; i++) {
             int w, h;
-            if (sscanf(argv[i], "%dx%d@%d,%d", &w, &h, &xs[i - 1], &ys[i - 1]) != 4) return 2;
+            char side[8];
+            if (sscanf(argv[i], "%dx%d@%7s", &w, &h, side) != 3) return 2;
+            NSString *where = @(side);
+            xs[i - 1] = [where isEqual:@"right"] ? main.size.width : [where isEqual:@"left"] ? -w : 0;
+            ys[i - 1] = [where isEqual:@"below"] ? main.size.height : [where isEqual:@"above"] ? -h : 0;
             CGVirtualDisplayDescriptor *d = [CGVirtualDisplayDescriptor new];
             d.queue = dispatch_get_main_queue();
             d.name = [NSString stringWithFormat:@"Lab %d", i + 1];
@@ -63,9 +70,6 @@ int main(int argc, char **argv) {
         NSData *line = [NSJSONSerialization dataWithJSONObject:@{@"arranged": @(e), @"displays": rows, @"screens": names, @"separateSpaces": @(NSScreen.screensHaveSeparateSpaces)} options:0 error:nil];
         printf("%s\n", [[NSString alloc] initWithData:line encoding:NSUTF8StringEncoding].UTF8String);
         fflush(stdout);
-        dispatch_source_t end = dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, 0, 0, dispatch_get_main_queue());
-        dispatch_source_set_event_handler(end, ^{ char c; if (read(0, &c, 1) <= 0) exit(0); });
-        dispatch_resume(end);
         [NSRunLoop.currentRunLoop run];
     }
 }
