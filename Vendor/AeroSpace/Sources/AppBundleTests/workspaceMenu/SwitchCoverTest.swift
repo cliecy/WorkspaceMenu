@@ -1,0 +1,799 @@
+@testable import AppBundle
+import CoreGraphics
+@testable import DefiMacOS
+import Foundation
+import Testing
+
+/// Stands in for the motion host. Its plans go through the real planner, so what would slide where is known.
+@MainActor
+final class FakeHost: MotionHosting {
+    enum Mood { case agrees, refuses, waits }
+    var mood = Mood.agrees
+    var enabled = true
+    var standstill: String?
+    let areas: [CGDirectDisplayID: CGRect]
+    /// Each call of `begin` with the displays it was for.
+    private(set) var begun: [[MotionPlan]] = []
+    private(set) var scenes: [MotionScene] = []
+    private(set) var outcomes: [CGDirectDisplayID: [MotionPlanner.Outcome]] = [:]
+    private(set) var runs: [CGDirectDisplayID: MotionPlanner.Run] = [:]
+    private(set) var landed: [CGDirectDisplayID] = []
+    private(set) var cancelled: [CGDirectDisplayID?] = []
+    private(set) var fullscreen: [Set<CGDirectDisplayID>] = []
+    var noted: [[MotionWindow]] = []
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+    var onStill: (@MainActor () -> Void)?
+    var onLifted: (@MainActor (CGDirectDisplayID) -> Void)?
+    var overlayWindows: Set<CGWindowID> { [] }
+    nonisolated(unsafe) var moves = false
+    nonisolated(unsafe) var covered: Set<CGDirectDisplayID> = []
+    nonisolated var isMoving: Bool { unsafe moves }
+    nonisolated func isCovered(_ display: CGDirectDisplayID) -> Bool { unsafe covered.contains(display) }
+
+    init(_ areas: [CGDirectDisplayID: CGRect]) { self.areas = areas }
+
+    var isAsked: Bool { !waiting.isEmpty }
+    func goOn() {
+        let all = waiting
+        waiting = []
+        for it in all { it.resume() }
+    }
+
+    func begin(_ plans: [MotionPlan], in scene: MotionScene, deadline _: ContinuousClock.Instant) async -> [CGDirectDisplayID: MotionAnswer] {
+        begun.append(plans)
+        scenes.append(scene)
+        if mood == .waits { await withCheckedContinuation { waiting.append($0) } }
+        var answers: [CGDirectDisplayID: MotionAnswer] = [:]
+        for plan in plans {
+            let planner = MotionPlanner(area: areas[plan.display]!, areas: Array(areas.values), ownPid: 99, ownBundleId: "own", hasPicture: { _ in true }, settled: { $1 })
+            let outcome: MotionPlanner.Outcome = mood == .refuses ? .plain("no") : planner.plan(plan, in: scene, running: isCovered(plan.display) ? runs[plan.display] : nil)
+            outcomes[plan.display, default: []].append(outcome)
+            switch outcome {
+                case .slide(let slide):
+                    runs[plan.display] = slide.run
+                    unsafe covered.insert(plan.display)
+                    answers[plan.display] = .covered
+                case .running: answers[plan.display] = .covered
+                case .plain(let reason):
+                    lift(plan.display)
+                    answers[plan.display] = .plain(reason)
+            }
+        }
+        return answers
+    }
+
+    func lift(_ display: CGDirectDisplayID) {
+        guard unsafe covered.remove(display) != nil else { return }
+        DispatchQueue.main.async { self.onLifted?(display) }
+    }
+
+    func cancel(_: String, on display: CGDirectDisplayID?, fading _: Bool) {
+        cancelled.append(display)
+        for display in display.map({ [$0] }) ?? Array(areas.keys) { lift(display) }
+    }
+
+    /// The pictures go as soon as the engine says so.
+    var liftsAtOnce = false
+    func land(_ display: CGDirectDisplayID) { landed.append(display); if liftsAtOnce { lift(display) } }
+    func noteWindows(_ windows: [MotionWindow]) { noted.append(windows) }
+    nonisolated func noteInput(click _: Bool) {}
+    func displaysChanged() {}
+    func setFullscreenDisplays(_ displays: Set<CGDirectDisplayID>) { fullscreen.append(displays) }
+    func health() -> MotionHealth { .init(state: "", covered: 0, plain: [:], watchdog: 0, missingCalls: [], pictureBytes: 0) }
+
+    /// The way of each window in the last motion on this display.
+    func ways(_ display: CGDirectDisplayID) -> [CGWindowID: (from: CGRect, to: CGRect)] {
+        guard case .slide(let slide)? = outcomes[display]?.last else { return [:] }
+        return Dictionary(uniqueKeysWithValues: slide.windows.map { (CGWindowID($0.id.rawValue), ($0.from.motionFrame, $0.to.motionFrame)) })
+    }
+}
+
+/// The real owner, the piece under test, and apps that do as they are told at once. Ten milliseconds pass with each look.
+@MainActor
+private final class SlidingMac {
+    static let one = SwitchOwner.Display(id: 1, area: CGRect(x: 0, y: 40, width: 1600, height: 960))
+    static let two = SwitchOwner.Display(id: 2, area: CGRect(x: 1600, y: 0, width: 900, height: 1600))
+    static let corner = CGPoint(x: -799, y: 999)
+
+    let host: FakeHost
+    let displays: [SwitchOwner.Display]
+    let blur = FakeBlur()
+    private(set) var motion: SwitchMotion!
+    private(set) var state: SwitchOwner.State
+    var world = SwitchCover.World()
+    var layout: [String: [SwitchOwner.WindowId: CGRect]] = [:]
+    var visible: [SwitchOwner.DisplayId: String] = [:]
+    var free: Set<SwitchOwner.WindowId> = []
+    var pinned: Set<SwitchOwner.WindowId> = []
+    var frames: [SwitchOwner.WindowId: CGRect] = [:]
+    var isListBroken = false
+    var isAppStuck = false
+    var layers: [SwitchOwner.WindowId: Int] = [:]
+    var isDragging = false
+    var outOfSight: Set<SwitchOwner.DisplayId> = []
+    private(set) var log: [String] = []
+    private var number = 0
+    private var queue: [SwitchOwner.Event] = []
+    private(set) var now = 10_000
+
+    init(_ displays: [SwitchOwner.Display] = [SlidingMac.one, SlidingMac.two]) {
+        self.displays = displays
+        host = FakeHost(Dictionary(uniqueKeysWithValues: displays.map { ($0.id, $0.area) }))
+        state = SwitchOwner.State(displays: displays, now: now)
+        motion = SwitchMotion(host: host, blur: blur, world: { [weak self] in self?.current ?? .init() }, isDragging: { [weak self] in self?.isDragging ?? false },
+                              tell: { [weak self] in self?.feed($0) })
+        for number in 1 ... 9 { world.workspaces.append("\(number)") }
+    }
+
+    var current: SwitchCover.World {
+        var world = world
+        for (id, frame) in frames.sorted(by: { $0.key < $1.key }) where !isListBroken && world.windows[id]?.isClosed != true {
+            world.onScreen.append(.init(id: id, pid: 1, layer: layers[id] ?? 0, frame: frame))
+        }
+        for id in free { world.windows[id]?.isFree = true }
+        return world
+    }
+
+    func add(_ id: SwitchOwner.WindowId, _ workspace: String, _ frame: CGRect) {
+        layout[workspace, default: [:]][id] = frame
+        world.windows[id] = .init(pid: 1, bundleId: "app", parking: Self.corner)
+        if frames[id] == nil { frames[id] = CGRect(origin: Self.corner, size: frame.size) }
+    }
+
+    /// One window over the whole display for each workspace from 1 to 9. Its number is ten times that.
+    func addNine() { for number in 1 ... 9 { add(UInt32(number) * 10, "\(number)", Self.one.area) } }
+
+    func feed(_ event: SwitchOwner.Event) {
+        if case .cover(let display, _, let isUp) = event { log.append("\(display) \(isUp ? "up" : "plain")") }
+        if case .lifted(let display) = event { log.append("\(display) lifted") }
+        let before = state
+        let (after, actions) = SwitchOwner.step(state, event, now: now)
+        state = after
+        motion.carryOut(actions, from: before, to: after)
+        for action in actions {
+            switch action {
+                case .ask(let id, let frame, _, let number):
+                    log.append("show \(id)")
+                    if isAppStuck { break }
+                    frames[id] = frame
+                    queue.append(.answered(number, .done))
+                case .park(let id, _, let number):
+                    log.append("hide \(id)")
+                    if isAppStuck { break }
+                    let old = frames[id]
+                    frames[id] = CGRect(origin: Self.corner, size: old?.size ?? .zero)
+                    queue.append(.answered(number, .parked(from: old)))
+                case .look: queue.append(.looked(frames.mapValues { $0 }))
+                case .cover(let display, _): log.append("\(display) cover?")
+                case .cancelCover(let display): log.append("\(display) cancel")
+                case .land(let display): log.append("\(display) land")
+                default: break
+            }
+        }
+    }
+
+    func wish(_ target: SwitchOwner.Focus? = nil) {
+        number += 1
+        var scenes: [SwitchOwner.DisplayId: SwitchOwner.Scene] = [:], hidden: [SwitchOwner.WindowId: SwitchOwner.AppId] = [:]
+        for windows in layout.values { for id in windows.keys { hidden[id] = 1 } }
+        for (display, workspace) in visible {
+            let windows = (layout[workspace] ?? [:]).sorted { $0.key < $1.key }
+            scenes[display] = .init(workspace: workspace, windows: windows.map { .init(window: $0.key, app: 1, place: free.contains($0.key) ? .ownPlace : .frame($0.value)) },
+                                    isOutOfSight: outOfSight.contains(display))
+            for id in windows.map(\.key) { hidden[id] = nil }
+        }
+        world.focused = if case .window(let id) = target { id } else { nil }
+        feed(.wish(.init(number: number, scenes: scenes, hidden: hidden, focus: target ?? .desktop, slides: motion.slides)))
+    }
+
+    func show(_ workspace: String, on display: SwitchOwner.DisplayId = 1) {
+        visible[display] = workspace
+        wish(layout[workspace]?.keys.min().map { .window($0) })
+    }
+
+    /// Runs whatever is due: answers, looks and the turns of the main thread between them.
+    func pass(_ milliseconds: Int) async {
+        let end = now + milliseconds
+        while now < end {
+            await turns()
+            for event in queue { queue.removeFirst(); feed(event) }
+            now += 10
+            if let timer = state.timer, timer <= now { feed(.timer) }
+        }
+        await turns()
+    }
+
+    func turns() async { for _ in 0 ..< 4 { await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } } } }
+
+    /// In view, at rest, without a cover or a blur and with an empty log.
+    func start(_ workspaces: [SwitchOwner.DisplayId: String]) async {
+        host.enabled = false
+        visible = workspaces
+        wish()
+        await pass(1000)
+        host.enabled = true
+        blur.log = []
+        forget()
+    }
+
+    func forget() { log = [] }
+    func index(_ entry: String) -> Int { log.firstIndex(of: entry) ?? Int.max }
+    func role(_ id: UInt32) -> MotionWindow.Role? { host.begun.last?.flatMap(\.windows).first { $0.id == id }?.role }
+}
+
+/// Only notes what is asked of it.
+@MainActor
+final class FakeBlur: SoftBlurring {
+    var log: [String] = []
+    var isPossible = true
+    /// Each display counts for itself, as in `SoftBlur`.
+    private var number: [CGDirectDisplayID: Int] = [:]
+    func prepare() { log.append("prepare") }
+    func dismantle() { log.append("dismantle") }
+    func press(_ display: CGDirectDisplayID) -> Int? {
+        guard isPossible else { return nil }
+        number[display, default: 0] += 1
+        log.append("press \(display)")
+        return number[display]
+    }
+    func lift(_ display: CGDirectDisplayID, _ press: Int) { log.append(press == number[display] ? "lift \(display)" : "lift \(display) too early") }
+    func liftAll() { log.append("lift all") }
+    var overlayWindows: Set<CGWindowID> { [] }
+}
+
+/// One after the other: the style is the app's.
+@MainActor @Suite(.serialized)
+struct SwitchCoverTest {
+    init() { SwitchMotion.style = nil }
+
+    private let left = CGRect(x: 0, y: 40, width: 800, height: 960), right = CGRect(x: 800, y: 40, width: 800, height: 960)
+    private let height = SlidingMac.one.area.height
+
+    private func nine(_ start: String) async -> SlidingMac {
+        let mac = SlidingMac()
+        mac.addNine()
+        await mac.start([1: start])
+        return mac
+    }
+
+    @Test func theCoverIsUpBeforeTheFirstRequest() async {
+        let mac = await nine("1")
+        mac.host.mood = .waits
+        mac.show("2")
+        await mac.pass(50)
+        #expect(mac.host.isAsked && mac.log == ["1 cover?"])
+        mac.host.goOn()
+        await mac.pass(400)
+        #expect(mac.log.prefix(2) == ["1 cover?", "1 up"])
+        #expect(mac.index("1 up") < mac.index("show 20") && mac.index("1 up") < mac.index("hide 10"))
+        #expect(mac.host.landed == [1])
+        #expect(mac.role(10) == .leaves && mac.role(20) == .arrives)
+    }
+
+    @Test(arguments: [("1", "2", CGFloat(-1)), ("2", "1", 1), ("9", "10", -1), ("10", "2", 1)])
+    func theOrderOfTheWorkspacesGivesTheDirection(_ old: String, _ new: String, _ way: CGFloat) async throws {
+        let mac = await nine(old)
+        mac.add(100, "10", SlidingMac.one.area)
+        await mac.start([1: old]) // 10 is not in the list, like an empty one that was left
+        mac.show(new)
+        await mac.pass(30)
+        let ways = mac.host.ways(1), old = UInt32(old)! * 10, new = UInt32(new)! * 10
+        #expect(try #require(ways[old]).to == SlidingMac.one.area.offsetBy(dx: 0, dy: way * height))
+        #expect(try #require(ways[new]).from == SlidingMac.one.area.offsetBy(dx: 0, dy: -way * height))
+    }
+
+    @Test func namesGoByTheListAndNotByTheAlphabet() async throws {
+        let mac = SlidingMac()
+        mac.world.workspaces = ["Web", "Code"]
+        mac.add(1, "Web", left)
+        mac.add(2, "Code", left)
+        await mac.start([1: "Web"])
+        mac.show("Code")
+        await mac.pass(30)
+        #expect(try #require(mac.host.ways(1)[2]).from.minY > 40)
+    }
+
+    @Test func aWindowOnBothWorkspacesStandsStill() async throws {
+        let mac = SlidingMac()
+        mac.add(1, "1", left)
+        mac.add(2, "2", left)
+        for workspace in ["1", "2"] { mac.add(3, workspace, right) }
+        await mac.start([1: "1"])
+        mac.show("2")
+        await mac.pass(30)
+        let way = try #require(mac.host.ways(1)[3])
+        #expect(way.from == right && way.to == right)
+        #expect(mac.role(1) == .leaves && mac.role(2) == .arrives && mac.role(3) == .moves)
+        // It never left, so nobody asked it for anything
+        #expect(!mac.log.contains("show 3") && !mac.log.contains("hide 3"))
+    }
+
+    /// The main window of the Claude app is on layer -1. From layer 2 on a window lies above the pictures and gets none.
+    @Test(arguments: [-20, -1, 1]) func aWindowBelowThePicturesSlidesWhateverItsLayer(_ layer: Int) async {
+        let mac = await nine("1")
+        mac.layers = [10: layer, 20: layer]
+        mac.show("2")
+        await mac.pass(30)
+        #expect(mac.role(10) == .leaves && mac.role(20) == .arrives)
+        #expect(Set(mac.host.ways(1).keys) == [10, 20])
+        mac.show("1")
+        await mac.pass(30)
+        #expect(mac.role(10) == .arrives && mac.role(20) == .leaves && Set(mac.host.ways(1).keys) == [10, 20])
+    }
+
+    @Test func aFreeWindowThatGoesAlongStandsStill() async throws {
+        let mac = SlidingMac()
+        mac.free = [3]
+        mac.add(1, "1", left)
+        mac.add(3, "1", right)
+        mac.add(2, "2", left)
+        mac.frames[3] = right
+        await mac.start([1: "1"])
+        #expect(mac.frames[3] == right)
+        // Taken along: in one step it is on the new workspace and that one is shown
+        mac.layout["1"]![3] = nil
+        mac.add(3, "2", right)
+        mac.show("2")
+        await mac.pass(30)
+        let way = try #require(mac.host.ways(1)[3])
+        #expect(way.from == right && way.to == right)
+        #expect(mac.host.scenes.last?.floating == [3])
+    }
+
+    // MARK: - Plain
+
+    @Test(arguments: ["refuses", "dragging", "broken list"])
+    func aPlainAnswerComesOnceAndThePlainOrderFollows(_ why: String) async {
+        let mac = await nine("1")
+        switch why {
+            case "refuses": mac.host.mood = .refuses
+            case "dragging": mac.isDragging = true
+            default: mac.isListBroken = true
+        }
+        mac.show("2")
+        await mac.pass(200)
+        #expect(mac.log.filter { $0.hasPrefix("1 ") } == ["1 cover?", "1 plain"])
+        #expect(mac.index("1 plain") < mac.index("show 20") && mac.index("show 20") < mac.index("hide 10"))
+        #expect(mac.host.begun.isEmpty == (why != "refuses"))
+    }
+
+    @Test func aHostThatHangsCostsTheOwnersLimitAndItsLateCoverGoes() async {
+        let mac = await nine("1")
+        mac.host.mood = .waits
+        mac.show("2")
+        await mac.pass(200)
+        #expect(mac.log.prefix(3) == ["1 cover?", "1 cancel", "show 20"])
+        #expect(mac.frames[20] == SlidingMac.one.area && mac.frames[10]?.origin == SlidingMac.corner)
+        mac.host.goOn()
+        await mac.pass(50)
+        #expect(mac.log.suffix(3) == ["1 up", "1 cancel", "1 lifted"])
+        #expect(!mac.host.isCovered(1))
+    }
+
+    @Test func nobodyAsksAHostThatCannot() async {
+        let mac = await nine("1")
+        mac.host.standstill = MotionReason.permission
+        mac.show("2")
+        await mac.pass(100)
+        #expect(!mac.log.contains("1 cover?") && mac.host.begun.isEmpty && mac.frames[20] == SlidingMac.one.area)
+    }
+
+    // MARK: - Keys during a slide
+
+    @Test func aBurstIsOneMotion() async throws {
+        let mac = await nine("4")
+        for workspace in ["3", "2", "1", "9"] {
+            mac.show(workspace)
+            await mac.pass(40)
+        }
+        await mac.pass(300)
+        #expect(mac.host.cancelled.isEmpty && !mac.log.contains("1 lifted") && !mac.log.contains("1 plain"))
+        #expect(mac.host.begun.count == 4)
+        // Every window that was ever drawn is still in the plan: none disappears in the middle
+        let last = try #require(mac.host.begun.last?.first)
+        #expect(Set(last.windows.map(\.id)) == [40, 30, 20, 10, 90])
+        #expect(last.kind == .workspace(travel: CGVector(dx: 0, dy: -1)))
+        let ways = mac.host.ways(1)
+        #expect(ways[90]?.to == SlidingMac.one.area)
+        for id: UInt32 in [40, 30, 20, 10] { #expect(ways[id]?.to.intersection(SlidingMac.one.area).height ?? 0 == 0) }
+        #expect(mac.host.landed.last == 1)
+        #expect(mac.frames.filter { $0.value == SlidingMac.one.area }.keys.sorted() == [90])
+    }
+
+    @Test func keysWhileTheHostIsAskedMakeOnlyOneMoreStart() async {
+        let mac = await nine("4")
+        mac.host.mood = .waits
+        for workspace in ["3", "2", "1", "9"] { mac.show(workspace); await mac.turns() }
+        #expect(mac.host.begun.count == 1)
+        mac.host.mood = .agrees
+        mac.host.goOn()
+        await mac.pass(200)
+        #expect(mac.host.begun.count == 2)
+        // From 3, where the pictures were going, down the list to 9
+        #expect(mac.role(40) == .leaves && mac.role(30) == .leaves && mac.role(90) == .arrives && mac.role(20) == nil)
+        #expect(mac.host.ways(1)[30]?.to.minY ?? 0 < 0)
+        #expect(mac.frames[90] == SlidingMac.one.area)
+    }
+
+    @Test func turningBackBringsTheSamePicturesBack() async throws {
+        let mac = await nine("1")
+        mac.show("2")
+        await mac.pass(40)
+        mac.show("1")
+        await mac.pass(40)
+        let ways = mac.host.ways(1)
+        #expect(mac.role(10) == .arrives && mac.role(20) == .leaves)
+        #expect(ways[10]?.to == SlidingMac.one.area)
+        // Out at the side it came from
+        #expect(try #require(ways[20]).to.minY >= SlidingMac.one.area.maxY)
+        #expect(mac.host.cancelled.isEmpty)
+    }
+
+    @Test func aWindowThatOpensDuringASlideDoesNotTurnTheOthers() async {
+        let mac = await nine("2")
+        mac.show("1")
+        await mac.pass(10) // Before the windows below are ready
+        mac.layout["1"]![10] = left
+        mac.add(11, "1", right)
+        mac.frames[11] = CGRect(x: 300, y: 300, width: 800, height: 960)
+        mac.wish(.window(11))
+        await mac.pass(40)
+        #expect(mac.host.begun.last?.first?.kind == .workspace(travel: CGVector(dx: 0, dy: 1)))
+        #expect(mac.role(10) == .arrives && mac.role(11) == .opens && mac.role(20) == .leaves)
+        #expect(mac.host.begun.last?.first?.focused == 11)
+    }
+
+    @Test func aWindowThatClosesDuringASlideIsGone() async {
+        let mac = await nine("1")
+        mac.show("2")
+        await mac.pass(40)
+        (mac.world.windows[10], mac.frames[10], mac.layout["1"]) = (nil, nil, nil)
+        mac.feed(.closed(10))
+        mac.show("3")
+        await mac.pass(40)
+        #expect(mac.role(10) == nil && mac.role(20) == .leaves && mac.role(30) == .arrives)
+        #expect(mac.host.scenes.last?.managed.contains(10) == false)
+    }
+
+    // MARK: - Two displays
+
+    private func pair() async -> SlidingMac {
+        let mac = SlidingMac()
+        for (id, workspace) in [(UInt32(1), "1"), (2, "2")] { mac.add(id, workspace, SlidingMac.one.area) }
+        for (id, workspace) in [(UInt32(6), "6"), (7, "7"), (8, "8")] { mac.add(id, workspace, SlidingMac.two.area) }
+        await mac.start([1: "1", 2: "7"])
+        return mac
+    }
+
+    @Test func twoDisplaysSlideIndependently() async throws {
+        let mac = await pair()
+        mac.show("2")
+        await mac.pass(40)
+        mac.show("6", on: 2)
+        await mac.pass(40)
+        #expect(mac.host.begun.map { $0.map(\.display) } == [[1], [2]])
+        #expect(try #require(mac.host.ways(1)[1]).to.minY < 0)
+        #expect(try #require(mac.host.ways(2)[7]).to.minY > 0)
+        // One ends, and the other goes on from where it is
+        mac.host.lift(1)
+        await mac.pass(20)
+        mac.show("8", on: 2)
+        await mac.pass(40)
+        #expect(!mac.host.isCovered(1) && mac.host.isCovered(2) && mac.host.cancelled.isEmpty)
+        #expect(Set(mac.host.begun.last!.first!.windows.map(\.id)) == [6, 7, 8])
+    }
+
+    @Test func twoDisplaysInOneCommandShareOneStart() async {
+        let mac = await pair()
+        mac.visible[2] = "8"
+        mac.show("2")
+        await mac.pass(40)
+        #expect(mac.host.begun.map { $0.map(\.display) } == [[1, 2]])
+        #expect(mac.log.count { $0.hasSuffix(" up") } == 2)
+    }
+
+    @Test func aWindowThatChangesTheDisplayLeavesOneAndArrivesOnTheOther() async {
+        let mac = await pair()
+        mac.layout["1"] = nil
+        mac.layout["2"] = nil
+        mac.add(1, "8", SlidingMac.two.area)
+        mac.add(2, "2", SlidingMac.one.area)
+        mac.visible = [1: "2", 2: "8"]
+        mac.wish(.window(2))
+        await mac.pass(40)
+        let plans = Dictionary(uniqueKeysWithValues: mac.host.begun.last!.map { ($0.display, $0.windows.first { $0.id == 1 }) })
+        #expect(plans[1]??.role == .leaves && plans[1]??.asked == SlidingMac.two.area)
+        #expect(plans[2]??.role == .arrives && plans[2]??.asked == SlidingMac.two.area)
+    }
+
+    // MARK: - Empty workspaces
+
+    @Test func anEmptyWorkspaceSlidesOutAndInAgain() async {
+        let mac = await nine("1")
+        mac.layout["2"] = nil
+        mac.world.windows[20] = nil
+        mac.frames[20] = nil
+        mac.feed(.closed(20))
+        mac.show("2")
+        await mac.pass(60)
+        #expect(mac.role(10) == .leaves && mac.host.begun.last?.first?.focused == nil)
+        #expect(mac.log.contains("1 up") && mac.host.landed == [1])
+        mac.host.lift(1)
+        await mac.pass(500)
+        mac.show("1")
+        await mac.pass(60)
+        #expect(mac.role(10) == .arrives && mac.host.begun.last?.first?.windows.count == 1)
+        #expect(mac.host.ways(1)[10]?.from.minY ?? 0 < 0)
+        #expect(mac.log.count { $0 == "1 up" } == 2)
+    }
+
+    @Test func fromEmptyToEmptyIsPlain() async {
+        let mac = SlidingMac()
+        await mac.start([1: "1"])
+        mac.add(90, "9", left) // The list of windows is never empty: something is parked
+        mac.show("2")
+        await mac.pass(60)
+        #expect(mac.log.filter { $0.hasPrefix("1 ") } == ["1 cover?", "1 plain"])
+    }
+
+    // MARK: - The end
+
+    @Test func theEndOfAnOlderCoverIsNotTheEndOfTheNewOne() async {
+        let mac = await nine("1")
+        mac.show("2")
+        await mac.pass(40)
+        // The old one goes and the next one comes before the main thread hears of the first
+        mac.host.lift(1)
+        unsafe mac.host.covered.insert(1)
+        await mac.turns()
+        #expect(!mac.log.contains("1 lifted") && mac.state.stages[0].cover != nil)
+        mac.host.lift(1)
+        await mac.turns()
+        #expect(mac.log.count { $0 == "1 lifted" } == 1 && mac.state.stages[0].cover == nil)
+    }
+
+    @Test func anAppThatNeverAnswersStillLetsTheCoverLand() async {
+        let mac = await nine("1")
+        mac.isAppStuck = true
+        mac.show("2")
+        await mac.pass(400)
+        #expect(mac.host.landed.isEmpty)
+        await mac.pass(150)
+        #expect(mac.host.landed == [1])
+    }
+
+    @Test func pauseLockAndDragTakeEveryCoverAway() async {
+        for event in ["pause", "lock", "drag"] {
+            let mac = await nine("1")
+            mac.show("2")
+            await mac.pass(30)
+            #expect(mac.host.isCovered(1))
+            switch event {
+                case "pause": mac.feed(.pause)
+                case "lock": mac.feed(.lock)
+                default: mac.motion.dragBegan()
+            }
+            #expect(!mac.host.isCovered(1))
+            await mac.pass(30)
+            #expect(mac.state.stages[0].cover == nil, "\(event)")
+        }
+    }
+
+    // MARK: - What the host is told
+
+    @Test func fullscreenDisplaysAreToldOnceEach() async {
+        let mac = await pair()
+        mac.outOfSight = [2]
+        mac.show("2")
+        await mac.pass(30)
+        mac.show("1")
+        await mac.pass(30)
+        mac.outOfSight = []
+        mac.wish()
+        #expect(mac.host.fullscreen == [[2], []])
+    }
+
+    @Test func theWindowsAreNotedOnceTheirPicturesStandStill() async {
+        let mac = await nine("1")
+        mac.world.windows[90]?.isClosed = true
+        let onItsWayToTheDock = SwitchCover.World.Row(id: 90, pid: 1, layer: 0, frame: SlidingMac.one.area)
+        let world = { var world = mac.current; world.onScreen.append(onItsWayToTheDock); return world }
+        let noted = SwitchCover(host: mac.host, world: world, isDragging: { false }, tell: { _ in }, sleep: { _ in await Task.yield() })
+        unsafe mac.host.moves = true
+        noted.noteWindows()
+        noted.noteWindows()
+        await mac.turns()
+        #expect(mac.host.noted.isEmpty)
+        unsafe mac.host.moves = false
+        await mac.turns()
+        #expect(mac.host.noted.count == 1)
+        #expect(mac.host.noted.first?.map(\.id) == [10, 20, 30, 40, 50, 60, 70, 80])
+    }
+
+    // MARK: - Any order
+
+    /// Keys on two displays, slow and refusing hosts, covers that end at any moment, pauses, locks and drags.
+    @Test(arguments: 1 ... 60)
+    func inAnyOrderEveryQuestionGetsOneAnswerAndNothingIsLeft(_ seed: UInt64) async {
+        let mac = await nine("1")
+        for number in 6 ... 9 { mac.add(UInt32(number) * 10, "\(number)", SlidingMac.two.area) }
+        mac.visible[2] = "6"
+        mac.wish()
+        await mac.pass(1000)
+        mac.forget()
+        mac.blur.log = []
+        var random = BenchRandom(seed: seed)
+        var steps: [String] = []
+        for _ in 0 ..< 25 {
+            let step = random.pick(["show", "show", "show", "show 2", "show 2", "wait", "go", "refuse", "lift", "pause", "lock", "drag", "standstill"])
+            steps.append(step)
+            switch step {
+                case "show": mac.show("\(random.number(1 ... 5))")
+                case "show 2": mac.show("\(random.number(6 ... 9))", on: 2)
+                case "wait": mac.host.mood = .waits
+                case "go": mac.host.mood = .agrees; mac.host.goOn()
+                case "refuse": mac.host.mood = .refuses; mac.host.goOn()
+                case "lift": mac.host.lift(CGDirectDisplayID(random.number(1 ... 2)))
+                case "pause": mac.feed(.pause); mac.feed(.resume); mac.wish()
+                case "lock": mac.feed(.lock); mac.feed(.wake); mac.wish()
+                case "drag": mac.motion.dragBegan(); mac.isDragging.toggle()
+                default: mac.host.standstill = mac.host.standstill == nil ? MotionReason.lowPower : nil
+            }
+            await mac.pass(random.pick([10, 40, 150]))
+        }
+        mac.host.mood = .agrees
+        mac.host.goOn()
+        mac.wish()
+        await mac.pass(1500)
+        for display: CGDirectDisplayID in [1, 2] {
+            // Defi ends every cover, at the latest after `land`
+            if mac.host.isCovered(display) { #expect(mac.host.landed.contains(display), "\(steps)") }
+            mac.host.lift(display)
+        }
+        await mac.pass(1500)
+        for display in [1, 2] {
+            #expect(mac.log.count { $0 == "\(display) cover?" } == mac.log.count { $0 == "\(display) up" || $0 == "\(display) plain" }, "\(steps)")
+        }
+        #expect(mac.state.stages.allSatisfy { $0.cover == nil } && !mac.host.isCovered(1) && !mac.host.isCovered(2), "\(steps)")
+        let shown = Set(mac.visible.values.flatMap { mac.layout[$0]!.keys })
+        for (id, frame) in mac.frames { #expect((frame.origin != SlidingMac.corner) == shown.contains(id), "\(id) \(steps)") }
+        // The newest press of each display was lifted, or all were
+        for display in [1, 2] {
+            let last = mac.blur.log.last { $0.hasSuffix(" \(display)") || $0 == "lift all" }
+            #expect(last == nil || last!.hasPrefix("lift"), "\(steps) \(mac.blur.log)")
+        }
+    }
+
+    // MARK: - The blur
+
+    private func soft(_ start: String) async -> SlidingMac {
+        SwitchMotion.style = .soft
+        let mac = await nine(start)
+        mac.host.enabled = false
+        return mac
+    }
+
+    @Test func theBlurLiesOnThePlainOrderAndChangesNothingInIt() async {
+        let mac = await soft("1"), off = await nine("1")
+        mac.show("2")
+        // Up with the command, and nothing has waited for it
+        #expect(mac.blur.log == ["press 1"] && mac.log == ["show 20"])
+        await mac.pass(200)
+        #expect(mac.blur.log == ["press 1", "lift 1"])
+        off.host.enabled = false
+        off.show("2")
+        await off.pass(200)
+        #expect(mac.log == off.log && !mac.log.contains("1 cover?") && mac.index("show 20") < mac.index("hide 10"))
+    }
+
+    @Test func theBlurStaysUntilTheNewWindowIsSeen() async {
+        let mac = await soft("1")
+        mac.isAppStuck = true
+        mac.show("2")
+        await mac.pass(300)
+        #expect(mac.blur.log == ["press 1"])
+    }
+
+    @Test func aSecondKeyKeepsTheBlurAndOnlyTheLastWorkspaceLiftsIt() async {
+        let mac = await soft("1")
+        for workspace in ["2", "3", "4"] { mac.show(workspace) }
+        await mac.pass(200)
+        #expect(mac.blur.log == ["press 1", "press 1", "press 1", "lift 1"])
+    }
+
+    @Test func theBlurComesOnlyWhereAWorkspaceChanges() async {
+        SwitchMotion.style = .soft
+        let mac = await pair()
+        mac.host.enabled = false
+        mac.show("8", on: 2)
+        await mac.pass(100)
+        #expect(mac.blur.log == ["press 2", "lift 2"])
+        // Another window on the same workspace is no change of it
+        mac.blur.log = []
+        mac.add(9, "8", SlidingMac.two.area)
+        mac.wish()
+        await mac.pass(100)
+        #expect(mac.blur.log.isEmpty)
+    }
+
+    @Test func onAnEmptyWorkspaceTheBlurWaitsForTheOldWindows() async {
+        let mac = await soft("1")
+        mac.layout["2"] = nil
+        mac.show("2")
+        #expect(mac.blur.log == ["press 1"])
+        await mac.pass(100)
+        #expect(mac.blur.log == ["press 1", "lift 1"] && mac.log.contains("hide 10"))
+        // And from there to another one there is nothing to blur
+        mac.layout["3"] = nil
+        mac.show("3")
+        await mac.pass(100)
+        #expect(mac.blur.log.count == 2)
+    }
+
+    @Test func withoutPicturesTheBlurTakesOver() async {
+        // Known before
+        let mac = await nine("1")
+        mac.host.standstill = MotionReason.reduceMotion
+        mac.show("2")
+        await mac.pass(200)
+        #expect(mac.blur.log == ["press 1", "lift 1"] && mac.host.begun.isEmpty)
+        // Said only when asked
+        let late = await nine("1")
+        late.host.mood = .refuses
+        late.show("2")
+        #expect(late.blur.log.isEmpty)
+        await late.pass(200)
+        #expect(late.blur.log == ["press 1", "lift 1"])
+        // And never on top of pictures
+        let slides = await nine("1")
+        slides.show("2")
+        await slides.pass(200)
+        #expect(slides.host.isCovered(1) && slides.blur.log.isEmpty)
+    }
+
+    @Test func offShowsNothing() async {
+        SwitchMotion.style = .off
+        let mac = await nine("1")
+        mac.host.enabled = false
+        mac.show("2")
+        await mac.pass(200)
+        #expect(mac.blur.log.isEmpty && mac.host.begun.isEmpty && mac.frames[20] == SlidingMac.one.area)
+    }
+
+    @Test func aChoiceTakesEffectAtOnce() {
+        let mac = SlidingMac()
+        #expect(mac.host.enabled && mac.motion.slides && mac.blur.log == ["dismantle"], "With pictures there is no blur window")
+        SwitchMotion.style = .soft
+        #expect(!mac.host.enabled && !mac.motion.slides && mac.blur.log.last == "prepare")
+        SwitchMotion.style = .off
+        #expect(!mac.host.enabled && mac.blur.log.last == "dismantle")
+        SwitchMotion.style = .slide
+        #expect(mac.host.enabled && mac.blur.log.last == "dismantle")
+    }
+
+    @Test func noBlurWhileDraggingOrBehindAFullscreenSpaceAndNoneIsLeft() async {
+        let mac = await soft("1")
+        mac.isDragging = true
+        mac.show("2")
+        mac.isDragging = false
+        mac.outOfSight = [1]
+        mac.show("3")
+        mac.outOfSight = []
+        #expect(mac.blur.log.isEmpty)
+        await mac.pass(200)
+        mac.show("4")
+        mac.feed(.pause)
+        #expect(mac.blur.log == ["press 1", "lift all"])
+        await mac.pass(200)
+        #expect(mac.blur.log == ["press 1", "lift all"])
+    }
+
+    /// "Reduce transparency", for example.
+    @Test func whereThereIsNoBlurTheSwitchIsPlain() async {
+        let mac = await soft("1")
+        mac.blur.isPossible = false
+        mac.show("2")
+        await mac.pass(200)
+        #expect(mac.blur.log.isEmpty && mac.frames[20] == SlidingMac.one.area)
+    }
+}

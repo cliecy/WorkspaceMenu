@@ -170,13 +170,11 @@ struct WindowPermissionTest {
             try await runLightSession(.hotkeyBinding, .forceRun) { _ = Workspace.get(byName: "other").focusWorkspace() }
         }
         #expect(globalFocus.workspace === before)
-        await runHeavyCompleteRefreshSession(.globalObserver("test"), assumeCancellable: true)
         #expect(front.questions == 0)
 
         WindowPermission.shared.ask = { true }
         await #expect(throws: CancellationError.self) { try await runLightSession(.hotkeyBinding, .forceRun) {} }
-        await runHeavyCompleteRefreshSession(.globalObserver("test"), assumeCancellable: true)
-        #expect(front.questions == 2)
+        #expect(front.questions == 1)
     }
 
     /// The panel opens to say that the permission is missing. A question by macOS would close it again.

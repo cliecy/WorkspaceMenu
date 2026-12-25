@@ -82,11 +82,8 @@ final class NativeTabs {
     /// Every workspace before this refresh changed it, and the one a closed window was on.
     private var snapshots: [String: TreeSnapshot] = [:]
     private var closed: [OpaqueWindowId: TreeSnapshot] = [:]
-    private var recheck: Task<Void, Never>?
 
     func reset() {
-        recheck?.cancel()
-        recheck = nil
         groups = [:]
         stopObserving()
     }
@@ -136,7 +133,7 @@ final class NativeTabs {
         return nativeTabsServerForTests ?? (isUnitTest ? nil : .live)
     }
 
-    /// Start of every model refresh, before commands run: `refresh()` made every window alive again. No query.
+    /// Start of every model refresh, before commands run: the answers of the apps made windows alive again. No query.
     func beforeModelChanges() {
         guard observing else { return }
         applyStatuses()
@@ -162,7 +159,7 @@ final class NativeTabs {
     private func managedWindows() -> [Window] {
         Workspace.all.flatMap(\.allLeafWindowsRecursive).filter {
             ($0.parent is TilingContainer || $0.parent is FloatingWindowsContainer || $0.inNativeSpace) &&
-                ($0.app as? MacApp)?.nsApp.isHidden != true
+                $0.lifeStatus != .dead && !$0.app.isHidden
         }
     }
 
@@ -267,33 +264,25 @@ final class NativeTabs {
         observing = true
         applyStatuses()
         publishNativeSpaceChanges()
-        if !held.isEmpty || !suspected.isEmpty { scheduleRecheck() }
+        if !held.isEmpty || !suspected.isEmpty {
+            RefreshOwner.shared.request(.layout, .globalObserver("nativeTabs"), .after(.milliseconds(Int(Self.settle * 1000) + 30)))
+        }
     }
 
     private func applyStatuses() {
         var changed: Set<Workspace> = []
         for id in Set(background.keys).union(held.keys) {
-            guard let window = Window.get(byId: id), !window.inNativeSpace else { continue }
+            guard let window = Window.get(byId: id), !window.inNativeSpace, window.lifeStatus != .dead else { continue }
             window.lifeStatus = .invisible
             if let workspace = window.nodeWorkspace { changed.insert(workspace) }
         }
         for workspace in changed { workspace.normalizeContainers() }
     }
 
-    /// Windows that were in the tree at the last snapshot and are gone from the engine: closed.
+    /// Windows that were in the tree at the last snapshot and that are gone from the engine, or count as closed.
     private func noteClosedWindows() {
         for snapshot in snapshots.values {
-            for id in snapshot.allIds where closed[id] == nil && Window.get(byId: id) == nil { closed[id] = snapshot }
-        }
-    }
-
-    private func scheduleRecheck() {
-        if isUnitTest { return }
-        recheck?.cancel()
-        recheck = Task { @MainActor in
-            do { try await Task.sleep(for: .milliseconds(Int(Self.settle * 1000) + 30)) } catch { return }
-            guard TrayMenuModel.shared.isEnabled else { return }
-            scheduleCancellableCompleteRefreshSession(.globalObserver("nativeTabs"))
+            for id in snapshot.allIds where closed[id] == nil && Window.get(byId: id)?.lifeStatus ?? .dead == .dead { closed[id] = snapshot }
         }
     }
 
@@ -352,6 +341,7 @@ final class NativeTabs {
         let previous = new.nodeWorkspace
         let weight = (parent as? TilingContainer).map { old.getWeight($0.orientation) } ?? WEIGHT_AUTO
         new.unbindFromParent()
+        bringToLife(parent)
         new.bind(to: parent, adaptiveWeight: weight, index: old.ownIndex(in: .all) ?? INDEX_BIND_LAST)
         new.lastFloatingSize = old.lastFloatingSize
         new.isFullscreen = old.isFullscreen
@@ -359,6 +349,7 @@ final class NativeTabs {
         new.layoutReason = old.layoutReason
         old.isFullscreen = false
         replaceInState(old.windowId, by: new.windowId, workspace.name)
+        SwitchDriver.shared.tabChanged(from: old.number, to: new.number)
         for window in recency.reversed() where window.nodeWorkspace === workspace { window.markAsMostRecentChild() }
         previous?.normalizeContainers() // The container the new tab left may be empty
         refocus(focused, old.windowId, new)
@@ -370,6 +361,7 @@ final class NativeTabs {
         let focused = globalFocus.windowOrNil
         let previous = new.nodeWorkspace
         replaceInState(old, by: new.windowId, workspace.name, order: snapshot.slotOrder)
+        SwitchDriver.shared.tabChanged(from: UInt32(truncatingIfNeeded: old.rawId), to: new.number)
         if place.fullscreen {
             if new.nodeWorkspace !== workspace { new.bind(to: workspace.macOsNativeFullscreenWindowsContainer, adaptiveWeight: WEIGHT_DOESNT_MATTER, index: INDEX_BIND_LAST) }
         } else if place.floating {
@@ -387,6 +379,7 @@ final class NativeTabs {
             {
                 // Other windows changed too. Go behind the window that was in front of the closed tab.
                 new.unbindFromParent()
+                bringToLife(parent)
                 new.bind(to: parent, adaptiveWeight: WEIGHT_AUTO, index: (before.ownIndex(in: .all) ?? 0) + 1)
             }
         }
@@ -395,8 +388,14 @@ final class NativeTabs {
         resetClosedWindowsCache()
     }
 
+    /// The tab that goes may have been the last one in there that wasn't closed yet.
+    private func bringToLife(_ node: TreeNode) {
+        for case let container as TilingContainer in node.parentsWithSelf { container.lifeStatus = .alive }
+    }
+
     private func refocus(_ focused: Window?, _ old: OpaqueWindowId, _ new: Window) {
-        if let focused, focused == new || focused.windowId == old { _ = new.focusWindow() }
+        FocusOwner.shared.replaced(old, by: new)
+        if let focused, focused.windowId == old || focused == new && FocusOwner.shared.requests.isSettled(on: new.windowId) { _ = new.focusWindow() }
     }
 
     private func replaceInState(_ old: OpaqueWindowId, by new: OpaqueWindowId, _ workspace: String, order: [OpaqueWindowId]? = nil) {

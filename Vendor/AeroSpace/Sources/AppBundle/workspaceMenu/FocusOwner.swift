@@ -1,0 +1,384 @@
+import AppKit
+import Common
+
+/// WorkspaceMenu: the only one that asks macOS for the focus and that follows what macOS says about it. `FocusRequests`
+/// decides, this carries it out.
+@MainActor
+final class FocusOwner {
+    static let shared = FocusOwner()
+
+    /// How long a command that picks a workspace waits to hear what is in front. It doesn't need to know.
+    static let frontLimit: Duration = .milliseconds(20)
+    /// How long a command waits for the body of the one before it, which can wait for an app itself.
+    static let bodyLimit: Duration = .milliseconds(500)
+    /// How long an app has to say whether its window is still there. One that hangs keeps its windows.
+    static let endLimit: Duration = .milliseconds(100)
+
+    private(set) var requests = FocusRequests()
+    fileprivate var lastTurn: FocusTurn?
+
+    // For tests
+    static let realRefresh: @MainActor () -> Void = { RefreshOwner.shared.request(.layout, .globalObserver("focus")) }
+    static let realWithdraw: @MainActor () -> Void = { MacApp.withdrawFocus() }
+    /// Asks macOS again where the focus is.
+    var refresh = realRefresh
+    var withdraw = realWithdraw
+    static let realActivate: @MainActor (Int32) -> Void = { NSRunningApplication(processIdentifier: $0)?.comeToFront() }
+    var activate = realActivate
+    /// macOS refuses `activate()` if the user has done nothing in the app that asks: after a command from the command line, a rule
+    /// or a callback, for example. It doesn't refuse this. Off the main thread, because our own app answers there.
+    static let realInsist: @MainActor (Int32) -> Void = { pid in
+        DispatchQueue.global(qos: .userInteractive).async {
+            AXUIElementSetAttributeValue(AXUIElementCreateApplication(pid), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+        }
+    }
+    var insist = realInsist
+
+    func reset() {
+        requests = FocusRequests()
+        lastTurn = nil
+        FocusTurn.bodies = []
+        refresh = Self.realRefresh
+        withdraw = Self.realWithdraw
+        activate = Self.realActivate
+        insist = Self.realInsist
+    }
+
+    // MARK: Asking
+
+    /// The next layout pass sends it, once the window has moved.
+    func ask(_ window: Window?, raises: Bool = false, waitsForFrame: Bool = true) {
+        perform(requests.asked(target(window), raises: raises, waitsForFrame: waitsForFrame, now: now))
+    }
+
+    /// For a window that no layout pass moves.
+    func askAtOnce(_ window: Window, raises: Bool) {
+        ask(window, raises: raises, waitsForFrame: false)
+        if let newest = requests.newest { perform(requests.send(newest.number, now: now)) }
+    }
+
+    /// The newest request goes out, if it hasn't yet.
+    func sendNow() {
+        if let request = requests.newest, request.state == .waiting { send(request.number) }
+    }
+
+    func send(_ number: Int) {
+        guard let request = requests.newest, request.number == number, request.state == .waiting, !requests.isUnasked else { return }
+        // The window may have closed or gone elsewhere since. What has the focus on its workspace now takes its place
+        let window = globalFocus.windowOrNil
+        if request.target != target(window) { ask(window, raises: request.raises, waitsForFrame: false) }
+        if let newest = requests.newest { perform(requests.send(newest.number, now: now)) }
+    }
+
+    /// At the end of a refresh, which may have changed the tree: a window closed or opened, or a click didn't take. The
+    /// newest request is always for the window that the model has.
+    func askIfUnasked() {
+        settleFocus()
+        let focus = currentFocus.live.windowOrNil
+        if !isAskedFor(focus) { ask(focus) }
+    }
+
+    // MARK: Hearing from macOS
+
+    func nextRead() -> Int { requests.nextNumber() }
+
+    /// The data should flow (from nativeFocused to focused).
+    func reported(_ window: Window?, read: Int) async {
+        if let last = requests.leaves(report(window), read: read, now: now), await hasEnded(last) {
+            _ = requests.ended(last, now: now)
+        }
+        // The user was in this window when the key was pressed, and the answer came too late for the command
+        if let window, let workspace = window.nodeWorkspace, workspace != currentFocus.live.workspace, requests.isFromBefore(target(window), read: read) {
+            window.markAsMostRecentChild()
+        }
+        perform(requests.reported(report(window), read: read, now: now))
+    }
+
+    private func report(_ window: Window?) -> FocusRequests.Report {
+        guard let window else {
+            if workspaceMenuDesktopHasKeyboard?() != true { return .nothing }
+            return .window(.desktop, isElsewhere: currentFocus.live.windowOrNil != nil)
+        }
+        if window.parent is MacosPopupWindowsContainer { return .popup(pid: window.app.pid) }
+        // A minimized window or one of a hidden app has no workspace to go to
+        guard let workspace = window.toLiveFocusOrNil()?.workspace else { return .nothing }
+        return .window(target(window), isElsewhere: workspace != currentFocus.live.workspace)
+    }
+
+    private func hasEnded(_ id: OpaqueWindowId) async -> Bool {
+        guard let window = Window.get(byId: id) else { return true }
+        let answered = Signal()
+        var hasEnded = false
+        let question = Task.startUnstructured { @MainActor in
+            hasEnded = await window.hasEnded()
+            answered.fire()
+        }
+        await answered.wait(until: now + Self.endLimit)
+        question.cancel()
+        return hasEnded
+    }
+
+    func cameToFront(pid: Int32) { perform(requests.cameToFront(pid: pid, now: now)) }
+
+    /// The window is no longer in the tree, and the focus is where it belongs without it.
+    func closed(_ window: Window, on workspace: Workspace) {
+        let hadKeyboard = requests.isInFront(window.windowId)
+        let focus = currentFocus.live
+        guard requests.ended(window.windowId, now: now), workspace == focus.workspace else { return }
+        // Guard against "Apple Reminders popup" bug: https://github.com/nikitabobko/AeroSpace/issues/201
+        if hadKeyboard, focus.windowOrNil?.app.pid == window.app.pid {
+            requests.leaveToMacOS()
+        } else {
+            // Force focus to fix macOS annoyance with focused apps without windows.
+            //   https://github.com/nikitabobko/AeroSpace/issues/65
+            ask(focus.windowOrNil)
+        }
+    }
+
+    /// Another tab shows in its place.
+    func replaced(_ old: OpaqueWindowId, by new: Window) { requests.replaced(old, by: target(new)) }
+
+    // MARK: The user
+
+    /// Nil is anything that isn't a window of ours, such as the Dock.
+    func clicked(_ window: Window?) {
+        if let window, window.nodeWorkspace?.isVisible != true, requests.isMisplaced(target(window), now: now) { return }
+        perform(requests.clicked(window.map(target), now: now))
+    }
+
+    func pressed(isCommand: Bool) { requests.pressed(isCommand: isCommand) }
+
+    /// Nothing was followed while the engine was paused. The user is where macOS says.
+    func resumed() { requests.resumed() }
+
+    func usedShortcut() { requests.usedShortcut() }
+
+    // MARK: Doing
+
+    private var now: ContinuousClock.Instant { EngineTime.current.now() }
+    private func target(_ window: Window?) -> FocusRequests.Target { window.map { .init(window: $0.windowId, pid: $0.app.pid) } ?? .desktop }
+    /// Nil is an empty workspace.
+    fileprivate func isAskedFor(_ focus: Window?) -> Bool { requests.isAskedFor(target(focus).window) }
+    fileprivate func isInFront(_ focus: Window?) -> Bool { requests.isInFront(target(focus).window) }
+
+    private func holdDesktop() {
+        guard !serverArgs.isReadOnly, workspaceMenuHoldDesktop?(globalFocus.workspace.workspaceMonitorInfo.monitorAppKitNsScreenScreensId) == true else { return }
+        activate(FocusRequests.Target.desktop.pid)
+        insist(FocusRequests.Target.desktop.pid) // There is no second try
+    }
+
+    private func perform(_ actions: [FocusRequests.Action]) {
+        for action in actions {
+            switch action {
+                case .withdraw: withdraw()
+                case .activate(let pid): activate(pid)
+                case .send(FocusRequests.Target.desktop.window, _): holdDesktop()
+                case .send(let id, let raise):
+                    guard let window = Window.get(byId: id) else { continue }
+                    window.nativeFocus(raise: raise)
+                    if requests.newest?.isRepeated == true, !serverArgs.isReadOnly { insist(window.app.pid) } // Perhaps macOS has refused the first
+                case .check(let number, let time):
+                    Task.startUnstructured { @MainActor in
+                        await EngineTime.current.sleep(time)
+                        if let actions = self.requests.due(number, now: self.now) { self.perform(actions) } else { self.refresh() }
+                    }
+                case .follow(let id): _ = Window.get(byId: id)?.focusWindow()
+            }
+        }
+    }
+
+    fileprivate func decided(by turn: FocusTurn) { requests.decided(by: turn.number) }
+}
+
+/// WorkspaceMenu: one command or other session that may change the focus, from when it started. Bodies start in the order of
+/// the keys. They can still overlap, because some of them wait for apps, and are not made to wait for each other. Instead
+/// a command only decides about the focus as long as no newer one has (`setFocus`). After that it goes on with the focus
+/// as it last saw it, so that it doesn't act on a window of the newer command.
+@MainActor
+final class FocusTurn {
+    @TaskLocal static var current: FocusTurn?
+    /// Asking what is in front, for the bench.
+    @TaskLocal static var isReading = false
+    /// The number of the session or refresh that this runs in. What follows from a command isn't newer than the command.
+    @TaskLocal static var cause: Int?
+
+    let number: Int
+    private let read: Int
+    private let deadline: ContinuousClock.Instant?
+    private var previous: FocusTurn?
+    private let begun = Signal()
+    private let done = Signal()
+    fileprivate static var bodies: Set<ObjectIdentifier> = []
+    static var isAnyInBody: Bool { !bodies.isEmpty }
+    private(set) var isInBody = false
+    /// It ended before its body ran.
+    private var isOver = false
+    /// It goes to a workspace, whatever is in front.
+    private let picksWorkspace: Bool
+    /// It says where the focus goes, also if the model has it there already.
+    private let picksFocus: Bool
+    private var before: Window?
+    fileprivate(set) var focus: FrozenFocus
+
+    init(picksWorkspace: Bool, picksFocus: Bool) {
+        let owner = FocusOwner.shared
+        self.picksWorkspace = picksWorkspace
+        self.picksFocus = picksFocus
+        read = owner.nextRead()
+        number = Self.cause ?? read
+        deadline = picksWorkspace ? EngineTime.current.now() + FocusOwner.frontLimit : nil
+        previous = owner.lastTurn
+        focus = currentFocus
+        owner.lastTurn = self
+    }
+
+    private init(following cause: Int) {
+        picksWorkspace = false
+        picksFocus = false
+        read = cause
+        number = cause
+        deadline = nil
+        focus = currentFocus
+    }
+
+    /// Callbacks and rules that run in a session or refresh, outside the command itself.
+    static func followUp<T>(_ body: @MainActor () async -> T) async -> T {
+        if current?.isInBody == true { return await body() }
+        let turn = FocusTurn(following: cause ?? FocusOwner.shared.nextRead())
+        return await turn.inBody(body)
+    }
+
+    var isOverruled: Bool { FocusOwner.shared.requests.isOverruled(number) }
+
+    /// The command in whose body this runs, if it no longer decides.
+    static var overruled: FocusTurn? {
+        guard let current, current.isInBody, current.isOverruled else { return nil }
+        return current
+    }
+
+    /// `setFocus` in this command's body.
+    static func decide(_ focus: FrozenFocus) -> Bool {
+        guard let current, current.isInBody else { return true }
+        let decides = !current.isOverruled
+        current.focus = focus
+        if decides { FocusOwner.shared.decided(by: current) }
+        return decides
+    }
+
+    /// Tells the owner what is in front. A command that picks a workspace doesn't wait for an app that doesn't answer.
+    func readFront() async throws {
+        if picksWorkspace {
+            let answered = Signal()
+            Task.startUnstructured { @MainActor in
+                defer { answered.fire() }
+                do { await self.heard(try await self.focusedWindow()) } catch {} // The next refresh asks again
+            }
+            await answered.wait(until: deadline)
+            try checkCancellation(.cancellable)
+        } else {
+            await heard(try await focusedWindow())
+        }
+        while let last = previous {
+            await last.begun.wait(until: deadline)
+            // The others go on from where the one before has left the focus and the windows
+            if !picksWorkspace { await last.done.wait(until: EngineTime.current.now() + FocusOwner.bodyLimit) }
+            previous = last.isOver ? last.previous : nil // It never ran: then the one before it counts
+        }
+        before = globalFocus.windowOrNil
+    }
+
+    private func focusedWindow() async throws -> Window? {
+        try await Self.$isReading.withValue(true) {
+            let window = try await getNativeFocusedWindow(.cancellable)
+            if let window { try await debugWindowsIfRecording(window, .cancellable) }
+            return window
+        }
+    }
+
+    private func heard(_ window: Window?) async {
+        let owner = FocusOwner.shared
+        // Overruled while it asked: the user pressed the key with this window in front
+        if let focus = window?.toLiveFocusOrNil(), let window, isOverruled, !isInBody, owner.requests.isNews(.init(window: window.windowId, pid: window.app.pid)) {
+            self.focus = focus.frozen
+        }
+        await owner.reported(window, read: read)
+    }
+
+    /// Runs the command. One that picks a workspace also decides when it finds that workspace already in front.
+    func run<T>(_ body: @MainActor () async throws -> T) async rethrows -> T {
+        if !isOverruled { focus = currentFocus }
+        begun.fire()
+        previous = nil
+        defer {
+            if picksWorkspace { FocusOwner.shared.decided(by: self) }
+            settleFocus()
+            done.fire()
+        }
+        return try await inBody(body)
+    }
+
+    private func inBody<T>(_ body: @MainActor () async throws -> T) async rethrows -> T {
+        isInBody = true
+        Self.bodies.insert(ObjectIdentifier(self))
+        defer {
+            isInBody = false
+            Self.bodies.remove(ObjectIdentifier(self))
+        }
+        return try await Self.$current.withValue(self) { try await body() }
+    }
+
+    /// The body is done. The model has its focus, and macOS gets to know.
+    func ask(_ intent: SwitchIntent) {
+        let owner = FocusOwner.shared
+        let focus = globalFocus.windowOrNil
+        if isOverruled {
+            // It can still have moved the focused window away. A click is newer than that
+            if !owner.isAskedFor(currentFocus.live.windowOrNil) { owner.ask(currentFocus.live.windowOrNil) }
+            return
+        }
+        let leavesNativeSpace = intent.desktop != nil && before?.inNativeSpace == true
+        let entersNativeSpace = intent.fullscreen != nil && intent.fullscreen == focus?.windowId
+        // Also without a change in the model, macOS can be elsewhere
+        let isElsewhere = (picksWorkspace || picksFocus) && !owner.isInFront(focus)
+        guard before != focus || entersNativeSpace || isElsewhere || !owner.isAskedFor(focus) else { return }
+        // From a native fullscreen Space macOS switches the Space first. Nothing slides in sight there.
+        owner.ask(focus, raises: focus != nil && (leavesNativeSpace || entersNativeSpace), waitsForFrame: before?.inNativeSpace != true)
+    }
+
+    /// Nobody has to wait for it any more.
+    func end() {
+        if begun.isFired { return }
+        isOver = true
+        begun.fire()
+        done.fire()
+    }
+}
+
+/// Something that happens once.
+@MainActor
+final class Signal {
+    private(set) var isFired = false
+    private var waiters: [Int: CheckedContinuation<Void, Never>] = [:]
+    private var lastId = 0
+
+    func fire() {
+        isFired = true
+        let woken = waiters.values
+        waiters = [:]
+        for waiter in woken { waiter.resume() }
+    }
+
+    func wait(until deadline: ContinuousClock.Instant?) async {
+        if isFired { return }
+        lastId += 1
+        let id = lastId
+        let timer = deadline.map { deadline in
+            Task.startUnstructured { @MainActor in
+                await EngineTime.current.sleep(deadline)
+                self.waiters.removeValue(forKey: id)?.resume()
+            }
+        }
+        await withCheckedContinuation { waiters[id] = $0 }
+        timer?.cancel()
+    }
+}

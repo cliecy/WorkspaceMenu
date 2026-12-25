@@ -67,6 +67,8 @@ final class Workspace: TreeNode, NonLeafTreeNodeObject, Hashable, Comparable {
         for name in config.persistentWorkspaces {
             _ = get(byName: name) // Make sure that all persistent workspaces are "cached"
         }
+        // WorkspaceMenu: a command that waits for an app still holds its workspaces. It refreshes when it is done
+        if FocusTurn.isAnyInBody { return }
         let focus = globalFocus
         let garbage = workspaceNameToWorkspace.values.filter { workspace in
             !config.persistentWorkspaces.contains(workspace.name) &&

@@ -24,21 +24,10 @@ import Foundation
 
         startUnixSocketServer()
         GlobalObserver.initObserver()
-        Workspace.garbageCollectUnusedWorkspaces() // init workspaces
-        for monitor in Monitor.all {
-            _ = monitor.getWorkspacesContainerOrCreate().children.filterIsInstance(of: Workspace.self)
-                .min()?
-                .focusWorkspace()
-        }
-        await runHeavyCompleteRefreshSession(
-            .startup,
-            // It's important for the first initialization to be non cancellable
-            // to make sure that isStartup propagates to all places
-            assumeCancellable: false,
-            layoutWorkspaces: false,
-        )
+        showFirstWorkspaces()
+        await RefreshOwner.shared.start(.live)
         try await runLightSession(.startup, .forceRun) {
-            smartLayoutAtStartup()
+            try await layoutAtStartup()
             _ = await config.afterStartupCommand.run(.defaultEnv, .emptyStdin)
         }
         workspaceMenuEngineReady = true // WorkspaceMenu: host sessions may start now
@@ -55,6 +44,24 @@ import Foundation
         \(result.stdout)
         """
     check(result.isOk, msg)
+}
+
+/// WorkspaceMenu: the ones from before a restart, if they are known.
+@MainActor
+func showFirstWorkspaces() {
+    Workspace.garbageCollectUnusedWorkspaces() // init workspaces
+    for monitor in Monitor.all {
+        _ = monitor.getWorkspacesContainerOrCreate().children.filterIsInstance(of: Workspace.self)
+            .min()?
+            .focusWorkspace()
+    }
+    SavedPlaces.shared.showWorkspaces()
+}
+
+/// WorkspaceMenu: a workspace that has its layout from before a restart keeps it.
+@MainActor
+func layoutAtStartup() async throws {
+    if try await !SavedPlaces.shared.start() { smartLayoutAtStartup() }
 }
 
 @MainActor

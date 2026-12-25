@@ -19,9 +19,6 @@ struct RefusedAppsTest {
         // These are answers: the window is gone, the app doesn't have it
         #expect(AxResult<Int>(.invalidUIElement).asResOrTimeout == .succ(nil))
         #expect(AxResult<Int>(.attributeUnsupported).asResOrTimeout == .succ(nil))
-        // `FrameWriter` owes an app its animations until the app has taken them back. Electron does, and says this
-        #expect(AXError.success.isAnswer && AXError.notImplemented.isAnswer)
-        #expect(!AXError.apiDisabled.isAnswer && !AXError.cannotComplete.isAnswer)
     }
 
     @Test func refusalIsNotedForTheAppThatWasAsked() {

@@ -893,6 +893,10 @@ protocol WindowEngine: AnyObject {
     func maximizedWindows() async -> [String: MaximizedWindow]
     /// What `list-workspaces` or `list-windows` prints, without running a layout pass as the command line does.
     func list(_ arguments: [String]) async -> Data?
+    /// Returns when the windows are where `setFrames` sent them, or where they insist on staying.
+    func atRest() async
+    /// Some are still on their way.
+    var isMovingWindows: Bool { get }
     /// The host applied an app rule that floats this open window: it floats by rule from now on.
     func noteRuleFloated(_ id: UInt64)
     /// Whether macOS lets the engine move windows now. No session runs while it doesn't. Asking then also makes the
@@ -905,6 +909,8 @@ protocol WindowEngine: AnyObject {
 extension WindowEngine {
     func handFloatedWindows() -> Set<UInt64> { [] }
     func noteRuleFloated(_ id: UInt64) {}
+    func atRest() async {}
+    var isMovingWindows: Bool { false }
     func maximizedWindows() async -> [String: MaximizedWindow] { [:] }
     func list(_ arguments: [String]) async -> Data? { nil }
     func canMoveWindows() -> Bool { true }
@@ -1655,9 +1661,14 @@ final class WindowModeController {
             push(.frames(before, layout: previous, stacked: previousStacked, follows: previousFollows), workspace)
         }
         engine?.setFrames(frames, workspace: workspace)
-        // Reads queue behind the frame changes on each app's accessibility thread, so this sees the result.
-        let result = await engine?.workspace(workspace).map { Dictionary(uniqueKeysWithValues: $0.windows.map { ($0.id, $0.frame) }) }
-        arranged[workspace] = Arrangement(key: key, targets: frames, result: result ?? frames)
+        arranged[workspace] = Arrangement(key: key, targets: frames, result: frames)
+        // What the apps made of it is known only when the windows are at rest
+        Task { [weak self] in
+            await self?.engine?.atRest()
+            guard let self, let now = await self.engine?.workspace(workspace), let last = self.arranged[workspace], last.key == key else { return }
+            let result = Dictionary(uniqueKeysWithValues: now.windows.map { ($0.id, $0.frame) })
+            if Set(result.keys) == key.windows { self.arranged[workspace]?.result = result }
+        }
         return Outcome(ok: true, message: spec.title, symbol: spec.symbol)
     }
 

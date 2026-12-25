@@ -412,16 +412,20 @@ extension AXUIElement: AxUiElementMock {
     }
 }
 
+extension AXError {
+    /// AXUIElementSetMessagingTimeout docs: "If the timeout is exceeded, kAXErrorCannotComplete is returned"
+    /// WorkspaceMenu: without the permission, no app was asked at all. That says nothing about its windows either.
+    var isNoAnswer: Bool { self == .cannotComplete || self == .apiDisabled }
+}
+
 enum AxResult<T> {
     case succ(T)
     case fail
     case timeout
 
     init(_ error: AXError) {
-        // AXUIElementSetMessagingTimeout docs: "If the timeout is exceeded, kAXErrorCannotComplete is returned"
-        // WorkspaceMenu: a request that macOS refuses says as little about the app (workspaceMenu/RefusedApps.swift)
-        if error == .apiDisabled { RefusedApps.shared.refused() }
-        self = error.isAnswer ? .fail : .timeout
+        if error == .apiDisabled { RefusedApps.shared.refused() } // WorkspaceMenu
+        self = error.isNoAnswer ? .timeout : .fail
     }
 
     var valueOrNil: T? {

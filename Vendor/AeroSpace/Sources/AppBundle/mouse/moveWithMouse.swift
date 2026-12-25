@@ -10,13 +10,13 @@ func movedObs(_: AXObserver, ax: AXUIElement, notif: CFString, _: UnsafeMutableR
     let pid = axTaskLocalAppThreadToken.orDie().pid
     Task.startUnstructured { @MainActor in
         guard let token: RunSessionGuard = .isServerEnabled else { return }
-        guard let nativeWindowId,
-              let window = Window.get(byNativeId: nativeWindowId, pid: pid),
-              try await isManipulatedWithMouse(window)
-        else {
-            scheduleCancellableCompleteRefreshSession(.ax(notif))
+        let window = nativeWindowId.flatMap { Window.get(byNativeId: $0, pid: pid) }
+        // WorkspaceMenu: a late notice of a frame we asked for is no drag, also while a file is dragged
+        guard let window, !RefreshOwner.shared.isOurs(window), try await isManipulatedWithMouse(window) else {
+            RefreshOwner.shared.moved(window, of: pid, .ax(notif))
             return
         }
+        SwitchDriver.shared.drags() // WorkspaceMenu
         moveWithMouseTask?.cancel()
         moveWithMouseTask = Task.startUnstructured {
             try checkCancellation(.cancellable)

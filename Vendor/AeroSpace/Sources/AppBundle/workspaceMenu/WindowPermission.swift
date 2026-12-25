@@ -16,7 +16,7 @@ final class WindowPermission {
     /// The apps we have registered with.
     var registered: @MainActor () -> Set<pid_t> = { Set(MacApp.allAppsMap.keys) }
     var isPaused: @MainActor () -> Bool = { !TrayMenuModel.shared.isEnabled }
-    var refresh: @MainActor (_ event: RefreshSessionEvent) -> Void = { scheduleCancellableCompleteRefreshSession($0) }
+    var refresh: @MainActor (_ event: RefreshSessionEvent) -> Void = { RefreshOwner.shared.request(.everything, $0) }
     var onChange: @MainActor () -> Void = { workspaceMenuAccessChanged?() }
     private var isMissing = false
 

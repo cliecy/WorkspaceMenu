@@ -108,11 +108,6 @@ final class RefusedApps: Sendable {
     }
 }
 
-extension AXError {
-    /// Whether the app has dealt with the request at all: it wasn't too slow, and macOS didn't refuse.
-    var isAnswer: Bool { self != .cannotComplete && self != .apiDisabled }
-}
-
 extension AxResult<Bool> {
     /// Nil if the app didn't answer. An app without the attribute says no.
     var answer: Bool? {
