@@ -1124,6 +1124,27 @@ import Testing
         }
     }
 
+    /// "Click wallpaper to reveal desktop", which every Mac does since macOS 14: a click beside the windows, or on an empty workspace of the other
+    /// display, moves them all aside. The next key works as if they stood where they belong, and nothing that is aside counts as moved there.
+    @Test(arguments: [1, 15, 40, 100], [0, 1]) func w10TheDesktopIsRevealed(_ cost: Int, _ clicked: Int) {
+        let keys = ["workspace 2", "focus right", "move right", "workspace 4", "mouse workspace 2", "layout floating tiling", "resize width +100",
+                    "move-node-to-workspace 2", "focus-monitor right", "workspace 1", "dock 1", "wallpaper \(clicked)", "click -2", "open 1"]
+        for key in keys {
+            for pause in [60, 500, 2000] {
+                for covers in [FakeMac.Covers.none, .works] {
+                    var world = world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 1), w(2, 2), w(0, 2), w(2, 1, free)], displays: two)
+                    (world.gap, world.habits.revealsDesktop, world.habits.covers) = (12, true, covers)
+                    on(world) { run in
+                        run.does("click -1; wait \(1500 + cost * 25); wallpaper \(clicked); wait \(pause)")
+                        if clicked == 0 || pause > 100 { #expect(run.mac.isDesktopRevealed) }
+                        run.does("\(key); wait 3000; workspace 2; wait 2500; workspace 1; wait 2500")
+                        #expect(run.gone.isEmpty)
+                    }
+                }
+            }
+        }
+    }
+
     /// 18 in the judge's second list: it goes to the Dock, closes, or its app takes it off the screen while everything is small.
     @Test(arguments: ["minimise -2", "shut -2", "hide 1", "minimise -1"]) func j18TheEngineRestsAfterMissionControl(_ step: String) {
         on(world([usual, usual, usual], [w(0, 1), w(1, 1), w(2, 1)])) { run in

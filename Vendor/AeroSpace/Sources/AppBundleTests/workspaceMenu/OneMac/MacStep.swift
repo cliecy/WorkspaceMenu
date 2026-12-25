@@ -624,6 +624,7 @@ final class MacRun {
                 mac.comesToFront(nil)
                 mac.pass(80.ms)
                 letGo()
+                mac.revealsOrReturns()
             case .pan(let x, let time, let rest):
                 pans(by: x, in: time)
                 mac.pass(rest.ms)
@@ -961,6 +962,7 @@ final class MacRun {
 
     /// Every app answers again, and nothing else happens. Or it is judged now, at rest or not.
     func end(now: Bool = false) -> Outcome {
+        mac.endsReveal()
         if !now {
             releases()
             lifts()

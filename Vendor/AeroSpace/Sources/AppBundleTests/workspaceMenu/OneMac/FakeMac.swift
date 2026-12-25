@@ -152,6 +152,9 @@ final class FakeMac: @unchecked Sendable {
         /// A program draws a frame around each window, as people with tiles like to have it. It is no app, and its windows lie right above the
         /// others.
         var drawsFrames = false
+        /// "Click wallpaper to reveal desktop", as every Mac has it since macOS 14: a click on the wallpaper moves all windows aside, until an app
+        /// comes to the front or somebody clicks the wallpaper once more.
+        var revealsDesktop = false
         var coversAfter = 8.ms ... 16.ms
     }
 
@@ -504,8 +507,45 @@ final class FakeMac: @unchecked Sendable {
         }
     }
 
-    var isInMissionControl: Bool { missionControl != nil }
+    var isInMissionControl: Bool { missionControl != nil || reveal != nil }
     private(set) var missionControlEndedAt: Micro?
+
+    /// Every window slides to the nearest side of its display, as large as it is, and a strip of it stays in view. Its app goes on naming the place
+    /// that it gave the window. Not recorded on a real Mac: whether the window list says where the windows are seen, as in Mission Control, or where
+    /// they were. Here it says where they are seen, which is the harder one for the engine.
+    private var reveal: (beganAt: Micro, endedAt: Micro?)?
+    static let revealTime = 350.ms
+
+    var isDesktopRevealed: Bool { reveal != nil && reveal?.endedAt == nil }
+
+    /// Somebody has clicked the wallpaper.
+    func revealsOrReturns() {
+        guard habits.revealsDesktop else { return }
+        if isDesktopRevealed { return endsReveal() }
+        reveal = (clock.now, nil)
+        trace.add("the desktop is revealed")
+        watcher?.screenChanged()
+    }
+
+    func endsReveal() {
+        guard isDesktopRevealed, let since = reveal else { return }
+        reveal = (since.beganAt, clock.now)
+        trace.add("the windows come back from the sides")
+        later(Self.revealTime) { [self] in
+            guard reveal?.endedAt != nil else { return }
+            reveal = nil
+            missionControlEndedAt = clock.now
+            watcher?.screenChanged()
+        }
+    }
+
+    /// How far it is from its place now.
+    private func way(_ window: FakeWindow) -> CGFloat {
+        guard let reveal, window.place == .desktop, !isOutOfSight(window.own), let screen = displays.first(where: { $0.id == display(of: window) })?.frame else { return 0 }
+        let whole = window.shown.midX < screen.midX ? screen.minX + 12 - window.shown.maxX : screen.maxX - 12 - window.shown.minX
+        let part = min(1, CGFloat(clock.now - (reveal.endedAt ?? reveal.beganAt)) / CGFloat(Self.revealTime))
+        return (whole * (reveal.endedAt == nil ? part : 1 - part)).rounded()
+    }
 
     private var scale: CGFloat {
         guard let missionControl else { return 1 }
@@ -515,7 +555,7 @@ final class FakeMac: @unchecked Sendable {
 
     private func drawn(_ window: FakeWindow) -> CGRect {
         let scale = scale
-        if scale == 1 { return window.shown.offsetBy(dx: -aside(window), dy: 0) }
+        if scale == 1 { return window.shown.offsetBy(dx: way(window) - aside(window), dy: 0) }
         // Each goes to a place of its own in the middle, and is there when it is as small as it gets
         let part = min(1, (1 - scale) / (1 - 344 / 1446)), index = CGFloat(window.id % 9)
         let place = CGPoint(x: 80 + 380 * (index.truncatingRemainder(dividingBy: 3)), y: 110 + 240 * (index / 3).rounded(.down))

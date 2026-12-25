@@ -628,6 +628,7 @@ extension FakeMac {
         let before = (front, keyWindow?.id)
         front = app
         isProgramInFront = app == nil && isProgram
+        if app != nil { endsReveal() }
         if let app {
             if app.isHidden { shows(app) }
             if let window { app.becomes(window) } else if app.mainWindow == nil { app.becomes(app.windows.first(where: \.isOnScreen)) }
