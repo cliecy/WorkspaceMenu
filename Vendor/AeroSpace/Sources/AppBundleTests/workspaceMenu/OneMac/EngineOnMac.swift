@@ -539,25 +539,34 @@ final class EngineApp: AbstractApp, @unchecked Sendable {
         return .has(Dictionary(uniqueKeysWithValues: ids(read.there).map { ($0, .alive) }), missing: ids(inTree.subtracting(read.there).subtracting(read.unread)), unread: ids(read.unread))
     }
 
-    /// `MacWindow.getOrRegister` and `unbindAndGetBindingDataForNewWindow`
+    /// `MacWindow.getOrRegister`
     @MainActor fileprivate func register(_ id: UInt32) async throws -> Window? {
-        if let window = engine.window(id) { return window }
+        if let window = engine.window(id) {
+            if window.isNewSince != nil { try await RefreshOwner.shared.settle(window) }
+            return window
+        }
         let rect = try await frame(of: id, .cancellable)
-        let workspace = globalFocus.workspace.name
-        await EngineTime.current.sleep(EngineTime.current.now() + .milliseconds(1)) // `getWindowLevel`, beside the main thread
-        try checkCancellation(.cancellable)
-        let kind = try await fake.thread.ask(.cancellable) { [self] _ in ask(id, calls: 5) }
-        guard case .succ = kind else { return nil }
         if let window = engine.window(id) { return window }
-        let window = add(id, on: Workspace.get(byName: workspace), size: rect?.size, isFree: false)
-        SwitchDriver.shared.appears(id, at: rect)
-        if try await !restoreClosedWindowsCacheIfNeeded(newlyDetectedWindow: window) { await runOnWindowDetected(ifConventional: window) }
+        let window = EngineWindow(id, self, rect?.size)
+        window.bind(to: macosPopupWindowsContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
+        try await RefreshOwner.shared.appeared(window, at: rect)
         return window
     }
 
-    /// On a workspace that keeps no layout a window floats. Others are tiled behind the most recent window.
-    @discardableResult
-    @MainActor fileprivate func add(_ id: UInt32, on workspace: Workspace, size: CGSize?, isFree: Bool) -> EngineWindow {
+    /// `MacApp.getAxUiElementWindowType`. All windows are ordinary ones here.
+    @MainActor fileprivate func kind(of id: UInt32, _ cm: CancellationMode) async throws -> ResOrTimeout<AxUiElementWindowType>? {
+        try await fake.thread.ask(cm) { [self] _ in
+            guard known.contains(id) else { return nil }
+            return switch ask(id, calls: 5) {
+                case .succ: .succ(.window)
+                case .timeout: .timeout
+                case .fail: nil
+            }
+        }
+    }
+
+    /// Without asking its app. On a workspace that keeps no layout a window floats. Others are tiled behind the most recent window.
+    @MainActor fileprivate func add(_ id: UInt32, on workspace: Workspace, size: CGSize?, isFree: Bool) {
         let window = EngineWindow(id, self, size)
         if isFree || workspace.floatsByMode {
             window.bindAsFloatingWindow(to: workspace)
@@ -567,7 +576,6 @@ final class EngineApp: AbstractApp, @unchecked Sendable {
             window.bind(to: place?.parent ?? workspace.rootTilingContainer, adaptiveWeight: WEIGHT_AUTO, index: place.map { $0.index + 1 } ?? INDEX_BIND_LAST)
             recordNewWindowOrigin(window.windowId, .tiling)
         }
-        return window
     }
 
     /// The engine knew this window before the run began.
@@ -645,6 +653,7 @@ final class EngineWindow: Window, @unchecked Sendable {
     @MainActor override func getAxSize(_ cm: CancellationMode) async throws -> CGSize? { try await getAxRect(cm)?.size }
     override func getTitle(_ cm: CancellationMode) async throws -> String { "" }
     @MainActor override func getMacosWindowNativeState(_ cm: CancellationMode) async throws -> MacosWindowNativeState { try await engineApp.state(of: number, cm) }
+    @MainActor override func getWindowType(_ cm: CancellationMode) async throws -> ResOrTimeout<AxUiElementWindowType>? { try await engineApp.kind(of: number, cm) }
 
     @MainActor override func hasEnded() async -> Bool {
         if engineApp.fake.isKnownToHaveEnded || engineApp.isHidden { return true }
