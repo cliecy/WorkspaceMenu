@@ -326,7 +326,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         wants(.open, since: mac.clock.now)
     }
 
-    /// The last thing it does may take a second.
+    /// The last thing it does may take two seconds.
     func quits() {
         begins(isPlain: false)
         acts = []
@@ -766,7 +766,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         rests()
         let longest = longest ?? mac.main.longest
         if longest.time > 100.ms { find(.blocked, at: longest.at, "\(longest.time / 1000) ms, \(longest.what)") }
-        if mac.main.longest.time > 1160.ms { find(.blocked, at: mac.main.longest.at, "\(mac.main.longest.time / 1000) ms, \(mac.main.longest.what)") }
+        if mac.main.longest.time > 2160.ms { find(.blocked, at: mac.main.longest.at, "\(mac.main.longest.time / 1000) ms, \(mac.main.longest.what)") }
     }
 
     private static func text(_ frame: CGRect) -> String { FakeMac.text(frame) }

@@ -41,6 +41,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
 
     init(_ mac: FakeMac, gaps: Gaps = .zero, _ sabotage: Sabotage = Sabotage()) {
         (self.mac, self.sabotage) = (mac, sabotage)
+        motion = mac.habits.covers == .none ? nil : MotionOnMac(mac)
         mac.main.takesTasks()
         setUpWorkspacesForTests()
         TrayMenuModel.shared.isEnabled = true
@@ -95,6 +96,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         if !hasQuit { SwitchDriver.shared.askForQuit([:]) } // Whoever waits for it goes on
         isOver = true
         for sleeper in Array(sleepers.values) { sleeper.wake() }
+        motion?.finish()
         for app in mac.apps { app.thread.finish() }
         mac.main.endsEverything()
         mac.main.leavesTasks()
@@ -191,7 +193,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
 
     /// `SwitchDriver.Outside.live`
     private var outside: SwitchDriver.Outside {
-        SwitchDriver.Outside(
+        var outside = SwitchDriver.Outside(
             list: mac.list,
             writer: { ($0.app as? EngineApp)?.writer },
             writers: { [unowned self] in apps.sorted { $0.key < $1.key }.map(\.value.writer) },
@@ -199,7 +201,12 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
                 Task.startUnstructured { @MainActor in answer(try? await (window.app as? EngineApp)?.frame(of: window.number, .nonCancellable)?.size) }
             },
         )
+        if let motion { outside.motion = { $0.makeMotion(host: motion, blur: NoBlur()) } }
+        return outside
     }
+
+    /// Pictures between two workspaces. Nil: the user has switched them off.
+    private let motion: MotionOnMac?
 
     // MARK: The front
 
@@ -319,14 +326,20 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         if !frames.isEmpty {
             RefreshOwner.shared.stop()
             SwitchDriver.shared.askForQuit(frames)
-            nonisolated(unsafe) var open = apps.count // Only one thread of the fake Mac runs at a time
-            for app in apps.values.sorted(by: { $0.pid < $1.pid }) { app.writer.finish(within: .seconds(2)) { open -= 1 } }
-            mac.main.block(atMost: 2100.ms) { open == 0 }
+            let open = Open(apps.count)
+            for app in apps.values.sorted(by: { $0.pid < $1.pid }) { app.writer.finish(within: .seconds(2)) { open.count -= 1 } }
+            mac.main.block(atMost: 2100.ms) { open.count == 0 }
         }
         hasQuit = true
         mac.program = nil
         mac.main.stops()
         for app in mac.apps { app.thread.finish() }
+    }
+
+    /// Only one thread of the fake Mac runs at a time.
+    private final class Open: @unchecked Sendable {
+        var count: Int
+        init(_ count: Int) { self.count = count }
     }
 
     /// `WindowPlaces.quitFrames`, which is in the host. For a window without a place of its own: the middle of its display.

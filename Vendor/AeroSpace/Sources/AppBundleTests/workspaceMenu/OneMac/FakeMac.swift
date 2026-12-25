@@ -358,7 +358,7 @@ final class FakeMac: @unchecked Sendable {
     private func row(_ window: FakeWindow) -> [String: Any] {
         let frame = drawn(window), isOnScreen = window.isOnScreen
         if let known = window.row, known.frame == frame, known.isOnScreen == isOnScreen { return known.row }
-        var row = Self.row(window.id, window.app.pid, layer: 0, frame, window.app.name ?? "")
+        var row = Self.row(window.id, window.app.pid, layer: 0, frame, window.app.name)
         if !isOnScreen { row[kCGWindowIsOnscreen as String] = nil }
         window.row = (frame, isOnScreen, row)
         return row
@@ -385,29 +385,37 @@ final class FakeMac: @unchecked Sendable {
         let since: Micro
         /// Its pictures stand still from then on.
         var stillAt: Micro
+        /// Of the question that it is the answer to.
+        var number: Int
     }
 
     /// Displays that show pictures instead of windows.
     private(set) var covers: [UInt32: Cover] = [:]
     static let coverSlide = 300.ms
 
-    enum CoverAnswer { case up, plain }
+    private var lastCover = 0
 
     /// `answer` comes once for every request, unless the host hangs.
-    func cover(_ display: UInt32, _ answer: @escaping @MainActor (CoverAnswer) -> Void) {
+    func cover(_ asked: Set<UInt32>, _ answer: @escaping @MainActor (_ isUp: Bool) -> Void) {
         guard habits.covers != .neverAnswers else { return }
+        lastCover += 1
+        let number = lastCover
         later(pick(habits.coversAfter)) { [self] in
-            let isUp = habits.covers == .works && displays.contains { $0.id == display }
-            if isUp {
-                covers[display] = Cover(since: covers[display]?.since ?? clock.now, stillAt: clock.now + Self.coverSlide)
-                watcher?.screenChanged()
+            let isUp = habits.covers == .works && !isLocked
+            for display in asked where isUp && displays.contains(where: { $0.id == display }) {
+                covers[display] = Cover(since: covers[display]?.since ?? clock.now, stillAt: clock.now + Self.coverSlide, number: number)
+                trace.add("pictures cover display \(display)")
             }
-            main.post("cover") { answer(isUp ? .up : .plain) }
+            if isUp { watcher?.screenChanged() }
+            main.post("cover") { answer(isUp) }
         }
     }
 
-    func uncover(_ display: UInt32) {
-        guard covers.removeValue(forKey: display) != nil else { return }
+    @discardableResult
+    func uncover(_ display: UInt32) -> Bool {
+        guard covers.removeValue(forKey: display) != nil else { return false }
+        trace.add("the pictures over display \(display) go")
         watcher?.screenChanged()
+        return true
     }
 }

@@ -91,6 +91,12 @@ extension MacWorld {
         habits.pullsAfterWaking = random.pick([0, 0, 50, 100])
         habits.readsList = random.pick([500 ... 1.ms, 1.ms ... 3.ms, 4.ms ... 9.ms])
         habits.thinks = 300 ... 2.ms
+        // Every fourth Mac slides pictures. The dice are others, so that the same seed is the same Mac otherwise
+        if seed % 4 == 0 {
+            var random = BenchRandom(seed: ~seed)
+            habits.covers = random.pick([.works, .works, .works, .works, .saysPlain, .neverAnswers])
+            habits.coversAfter = random.pick([1.ms ... 4.ms, 8.ms ... 12.ms, 40.ms ... 150.ms])
+        }
         // Some apps do as they are told, some don't
         let apps = (0 ..< 5).map { _ in App(traits: .random(&random), flag: random.number(0 ... 1) == 1) }
         let layouts: [LayoutRecipe?] = (1 ... 4).map { _ in random.pick([nil, .followScreen, .evenSplit, .grid(stacked: nil), .centered(stacked: nil)]) }

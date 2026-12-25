@@ -23,6 +23,7 @@ import Testing
 }
 
 /// One fault, and what else a person would see because of it.
+@MainActor
 private struct Fault {
     var also: Set<Question> = []
     var world = MacWorld.perfect()
@@ -68,7 +69,7 @@ private struct Fault {
                 return go(point)
             } } }
             case .cover: Fault(world: .perfect(covers: .works), steps: [.key("workspace 2"), .wait(6000), .key("workspace 1"), .wait(1000)]) { ran { engine, command in
-                if command == "workspace 2" { engine.mac.cover(1) { _ in } }
+                if command == "workspace 2" { engine.mac.cover([1]) { _ in } }
             } }
             // Two windows of a workspace in view, and the keys stay where they were
             case .keysWrong: Fault(also: [.model], steps: [.key("focus right"), .wait(3000)]) { fronts { _ in nil } }
@@ -133,7 +134,7 @@ private struct Fault {
 private struct FaultyApp: WriterApp, @unchecked Sendable {
     let fake: FakeApp
     var mac: FakeMac { fake.mac }
-    var moves: (FaultyApp, UInt32, Point, (Point) -> AppReply<Void>) -> AppReply<Void> = { $3($2) }
+    var moves: (FaultyApp, UInt32, Point, @escaping (Point) -> AppReply<Void>) -> AppReply<Void> = { $3($2) }
     var flag: (FaultyApp, Bool, () -> AppReply<Void>) -> AppReply<Void> = { $2() }
     var isFlagOn: ((FaultyApp) -> Bool)?
 

@@ -208,7 +208,7 @@ final class FakeMain: @unchecked Sendable {
         isBusy = true
         switch job {
             case .closure(_, let body): body()
-            case .task(let body): body.runSynchronously(on: Self.executor.asUnownedSerialExecutor())
+            case .task(let body): unsafe body.runSynchronously(on: Self.executor.asUnownedSerialExecutor())
         }
         afterJob?()
         spend(least)
@@ -237,18 +237,18 @@ final class FakeMain: @unchecked Sendable {
     private final class Executor: SerialExecutor {
         nonisolated(unsafe) var main: FakeMain?
 
-        func asUnownedSerialExecutor() -> UnownedSerialExecutor { UnownedSerialExecutor(ordinary: self) }
+        func asUnownedSerialExecutor() -> UnownedSerialExecutor { unsafe UnownedSerialExecutor(ordinary: self) }
         func checkIsolated() { precondition(pthread_main_np() != 0) }
 
         func enqueue(_ job: consuming ExecutorJob) { take(UnownedJob(job)) }
         func take(_ job: UnownedJob) {
-            if let main { return main.jobs.append(.task(job)) }
+            if let main = unsafe main { return main.jobs.append(.task(job)) }
             // Something of a run that is over
-            DispatchQueue.main.async { job.runSynchronously(on: self.asUnownedSerialExecutor()) }
+            DispatchQueue.main.async { unsafe job.runSynchronously(on: self.asUnownedSerialExecutor()) }
         }
 
         /// Other suites go on beside this one, on other threads.
-        var isAsked: Bool { main != nil && (pthread_main_np() != 0 || FakeThread.isCurrent) }
+        var isAsked: Bool { unsafe main != nil && (pthread_main_np() != 0 || FakeThread.isCurrent) }
     }
 
     private static let executor = Executor()
@@ -261,32 +261,32 @@ final class FakeMain: @unchecked Sendable {
     private typealias Enqueue = @convention(thin) (UnownedJob, RealEnqueue) -> Void
 
     private static func hook<T>(_ name: String, _ body: T?) {
-        guard let symbol = dlsym(dlopen(nil, RTLD_LAZY), name) else { dieT("The Swift runtime has no \(name) any more") }
+        guard let symbol = unsafe dlsym(dlopen(nil, RTLD_LAZY), name) else { die("The Swift runtime has no \(name) any more") }
         unsafe symbol.assumingMemoryBound(to: T?.self).pointee = body
     }
 
     /// From now on the main actor is here. Nothing may wait with `await` for a task in between, so a run is one plain function.
     @MainActor func takesTasks() {
-        precondition(Self.executor.main == nil, "One run at a time")
-        Self.executor.main = self
-        let getMain: GetMain = { real in FakeMain.executor.isAsked ? FakeMain.executor.asUnownedSerialExecutor() : real() }
+        unsafe precondition(Self.executor.main == nil, "One run at a time")
+        unsafe Self.executor.main = self
+        let getMain: GetMain = { real in unsafe FakeMain.executor.isAsked ? FakeMain.executor.asUnownedSerialExecutor() : real() }
         let isMain: IsMain = { it, real in
             // Its object, then its protocol table
             unsafe unsafeBitCast(it, to: (UInt, UInt).self).0 == UInt(bitPattern: Unmanaged.passUnretained(FakeMain.executor).toOpaque()) || real(it)
         }
         // What belongs to no actor runs here too
         let enqueue: Enqueue = { job, real in if FakeMain.executor.isAsked { FakeMain.executor.take(job) } else { real(job) } }
-        Self.hook("swift_task_getMainExecutor_hook", getMain)
-        Self.hook("swift_task_isMainExecutor_hook", isMain)
-        Self.hook("swift_task_enqueueGlobal_hook", enqueue)
+        unsafe Self.hook("swift_task_getMainExecutor_hook", getMain)
+        unsafe Self.hook("swift_task_isMainExecutor_hook", isMain)
+        unsafe Self.hook("swift_task_enqueueGlobal_hook", enqueue)
     }
 
     /// The real one again.
     @MainActor func leavesTasks() {
-        Self.hook("swift_task_getMainExecutor_hook", nil as GetMain?)
-        Self.hook("swift_task_isMainExecutor_hook", nil as IsMain?)
-        Self.hook("swift_task_enqueueGlobal_hook", nil as Enqueue?)
-        Self.executor.main = nil
+        unsafe Self.hook("swift_task_getMainExecutor_hook", nil as GetMain?)
+        unsafe Self.hook("swift_task_isMainExecutor_hook", nil as IsMain?)
+        unsafe Self.hook("swift_task_enqueueGlobal_hook", nil as Enqueue?)
+        unsafe Self.executor.main = nil
     }
 }
 
