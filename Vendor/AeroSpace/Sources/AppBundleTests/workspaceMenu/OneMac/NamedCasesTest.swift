@@ -2324,6 +2324,30 @@ import Testing
         }
     }
 
+    /// A window that isn't its app's main one shows another of its tabs, as when a script picks it. Its app says nothing about that. The next thing
+    /// that happens on this Mac tells the engine, also if it has to do with another app. Seed 60156.
+    @Test(arguments: ["tab 2", "click -4", "focus right", "workspace 2; wait 1000; workspace 1"]) func j56ATabThatChangesUnheard(_ next: String) {
+        var world = world([usual, usual, usual], [w(0, 1), w(0, 1), w(1, 1), w(2, 1), w(1, 2)])
+        world.windows[0].tabs = 2
+        on(world) { run in
+            run.does("click -3; wait 1500")
+            // The second one is in front at the start
+            run.judge.changesTab(2, run.mac.changeTab(run.window(2), isNew: false).id, byItself: true, isHeard: false)
+            run.does("wait 1500; \(next); wait 3000")
+            #expect(run.window(1).place == .desktop && run.home(of: 1) == "1")
+        }
+    }
+
+    /// Somebody moves a tile a little, and clicks a window on the other display as soon as it is let go. By the time its app has answered, the button is down
+    /// again, elsewhere. The tile stays on its display. Seed 60289.
+    @Test(arguments: [1, 15, 40, 70, 120], [0, 30, 100]) func p2ATileIsLetGoAndTheNextClickIsOnTheOtherDisplay(_ cost: Int, _ pause: Int) {
+        on(world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 1), w(2, 3)], displays: two)) { run in
+            run.does("click -1; wait 1500; drag -1 7 2; wait \(pause); click -3; wait 3000")
+            #expect(run.home(of: 1) == "1")
+            run.expect(3, 3)
+        }
+    }
+
     // MARK: Worlds
 
     /// Quick to answer, and like most apps not at once on the screen or in front.
