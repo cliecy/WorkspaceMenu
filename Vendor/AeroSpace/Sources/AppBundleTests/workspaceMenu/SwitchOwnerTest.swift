@@ -604,6 +604,21 @@ struct SwitchOwnerTest {
         #expect(world.count(.asked(moves)) == 3)
     }
 
+    /// There and back at once. It was seen away meanwhile, so the other one goes without waiting. For a window that macOS shows later
+    /// see `o4` in `NamedCasesTest`.
+    @Test(arguments: [40, 70, 150]) func aQuickWayBackCostsNoWaiting(pause: Int) {
+        let world = SwitchWorld()
+        let first = world.window(on: "1"), second = world.window(on: "2")
+        world.start("1")
+        world.switchTo("2")
+        world.pass(pause)
+        #expect(world.count(.parked(first)) == 1)
+        let start = world.now
+        world.switchTo("1")
+        end(world)
+        #expect(world.lastTime(.parked(second))! < start + 50, "\(world.text)")
+    }
+
     /// The app keeps its size: one ask more, and then it is remembered. The old window and the keys don't wait for that. If it says
     /// that it has the size, it may only be slow to draw, and the first of the two repeats isn't made.
     @Test(arguments: [false, true]) func aRefusedSizeIsAskedForOnlyOnceMore(claims: Bool) {
