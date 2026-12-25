@@ -179,6 +179,8 @@ final class FakeMain: @unchecked Sendable {
     /// The process has ended. Nothing runs here any more.
     private(set) var isOver = false
     private var isEnding = false
+    /// All jobs so far.
+    private(set) var count = 0
 
     init(_ clock: MacClock) { self.clock = clock }
 
@@ -206,6 +208,7 @@ final class FakeMain: @unchecked Sendable {
 
     @MainActor func runNext() {
         let job = jobs.removeFirst(), start = clock.now
+        count += 1
         isBusy = true
         switch job {
             case .closure(_, let body): body()

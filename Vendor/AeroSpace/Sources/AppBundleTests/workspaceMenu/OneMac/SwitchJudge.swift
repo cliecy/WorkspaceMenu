@@ -28,6 +28,7 @@ enum Question: String, CaseIterable, Comparable {
     case order = "a tile has another place among the others than before"
     case flag = "an app has not got its flag back"
     case waiting = "something still waits"
+    case busy = "the engine goes on working although nothing happens"
     case model = "the engine's focus is not the window with the keys"
     // The program itself
     case blocked = "the main thread stands still for more than 100 ms"
@@ -1001,6 +1002,9 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         takenAt = nil
         hadKeys = isRight ?? false
     }
+
+    /// So many jobs ran on the main thread in ten seconds, long after everything had come to rest.
+    func wasQuiet(_ jobs: Int) { if jobs > 2 { find(.busy, "\(jobs) jobs in ten seconds") } }
 
     /// At the end of a run, long after the last step.
     @MainActor func ends() {

@@ -96,6 +96,11 @@ private struct Fault {
                 $0.isFlagOn = { app in true }
             } }
             case .waiting: Fault { ran { engine, _ in engine.mac.later(100_000.ms) {} } }
+            // It looks again and again
+            case .busy: Fault { ran { engine, _ in
+                @MainActor func looks() { engine.mac.clock.after(500.ms) { engine.mac.main.post("fault") { looks() } } }
+                looks()
+            } }
             // Without a command the focus of the engine is another one, long after everything else
             case .model: Fault { ran { engine, _ in engine.mac.later(2500.ms) { engine.mac.main.post("fault") { _ = engine.window(2)?.focusWindow() } } } }
             case .blocked: Fault { ran { engine, _ in engine.mac.later(1500.ms) { engine.mac.main.post("fault") { engine.mac.main.spend(150.ms) } } } }

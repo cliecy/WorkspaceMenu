@@ -477,6 +477,12 @@ final class MacRun {
             for _ in 0 ..< 50 { mac.pass(100.ms); judge.looksAround() }
             // An app that takes long for everything is still at it, and one that refuses is asked again for up to 51 s
             for _ in 0 ..< 700 where !judge.isAtRest { mac.pass(100.ms) }
+            if judge.isAtRest, !hasQuit {
+                mac.pass(3000.ms) // Some things are put off for a while
+                let before = mac.main.count
+                mac.pass(10_000.ms)
+                judge.wasQuiet(mac.main.count - before)
+            }
         }
         judge.ends()
         engine.finish()
