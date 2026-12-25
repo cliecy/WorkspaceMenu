@@ -104,6 +104,8 @@ struct FocusRequests {
         var hasPopup = false
         /// A click brought it. An earlier request for it can still come.
         var isClicked = false
+        /// Control or Option went down before it came, as for a launcher. That chooses no window.
+        var isByLauncherKey = false
 
         var target: Target? { window.map { Target(window: $0, pid: pid) } }
     }
@@ -291,6 +293,17 @@ struct FocusRequests {
         }
     }
 
+    /// A window of the app in front that was above everything has closed, and the app didn't say in time that it had the keyboard.
+    /// As after `Report.popup`, macOS picks the next window. Not if the user went to the app itself.
+    mutating func overlayClosed(pid: Int32) {
+        guard front?.pid == pid else { return }
+        front?.hasPopup = true
+        if front?.isByLauncherKey == true, case .app(pid) = choice {
+            choice = nil
+            newest?.state = .confirmed
+        }
+    }
+
     /// The app that the user has chosen says which window it has. Another app may have come and gone since, and answered
     /// first.
     private func isAnswer(_ report: Report, _ read: Int) -> Bool {
@@ -473,6 +486,7 @@ struct FocusRequests {
             if case .key(isCommand: true) = choice, isDebt { commandSince = now } else { commandSince = nil }
             decidedBy = nextNumber()
             decidedAt = decidedBy
+            if case .key(isCommand: false) = choice { front?.isByLauncherKey = true }
             choice = .app(pid)
             newest = Request(target: nil, number: nextNumber(), state: .sent, app: pid)
             return [.withdraw]
@@ -627,6 +641,7 @@ struct FocusRequests {
 
     /// The keys belong to a shortcut of ours.
     mutating func usedShortcut() {
+        commandSince = nil
         if case .key = choice { choice = nil }
     }
 }
