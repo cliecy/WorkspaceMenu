@@ -87,20 +87,28 @@ protocol WriterThread: Sendable {
 /// frame is read after every size, and never after a position alone.
 ///
 /// **The flag.** While `AXEnhancedUserInterface` is on, AppKit answers a change of position with a slide of a quarter of
-/// a second. Assistive programs switch it on whenever they like, mostly when an app comes to the front. So it is read
-/// before every position and size, and switched off if it is on. It is only ever switched off after the app has said that
-/// it was on, or while it keeps coming back (`expectsFlag`), and that debt is noted first and always given back. What is left is another program that switches it on
-/// between the last read and the write, and an app whose flag went on unheard and that doesn't answer.
+/// a second, and nothing ends that slide: a position sent meanwhile is overridden by it. Assistive programs switch the flag
+/// on whenever they like, mostly 5 to 80 ms after an app came to the front, and that is when we move its windows.
+/// An app handles requests in the order they came. So what counts is what can get in between our "off" and our position,
+/// and that is everything sent while we wait for an answer. An app that comes to the front can take 100 ms for one.
+/// Therefore an app that had its flag on isn't waited for: "off" goes out, and `quickAnswer` later at most the position
+/// is in the queue behind it. Only an app whose flag was off, or not heard of, has to answer first: it is only ever switched
+/// off after the app has said that it was on. That debt is noted first and always given back. What is left is another
+/// program whose "on" is sent in those few milliseconds, or right behind the first question to an app that never had it.
 final class AppWriter: Sendable {
     /// How long after the last write the flag is given back.
     static let holdsFlag: Duration = .milliseconds(250)
-    /// An answer is slow if it took longer than this and more than twice as long as the app's answer before. Then other
-    /// requests were waiting in the app, maybe one that switches the flag on. An app that is always slow isn't asked again.
+    /// An answer is slow if it took longer than this and more than twice as long as the quickest of the app's last answers.
+    /// Then other requests were waiting in the app, maybe one that switches the flag on. An app that is always slow isn't
+    /// asked again. The last answer alone doesn't tell: an app that comes to the front is slow several times in a row.
     static let slowAnswer: Duration = .milliseconds(2)
+    static let lastAnswers = 3
+    /// "Off" waits for its answer only this long, and so does the question before it if the app had its flag on. An
+    /// unanswered request stays in the app's queue. The shorter, the less can get in between "off" and the position.
+    static let quickAnswer: Duration = .milliseconds(5)
     static let extraChecks = 4
     static let patience: Duration = .milliseconds(100)
-    /// While another program keeps switching the flag on, nobody asks for it: "off" goes out right before each request.
-    /// After this long the app is asked again, because that program may have ended.
+    /// For this long after the app has said that its flag is on, it isn't asked again before it is switched off.
     static let expectsFlag: Duration = .seconds(10)
     /// After working this long without a break, the thread's other jobs get a turn, but never before a raise or before
     /// the first position of a window: the keys and the switch would wait for all of a refresh's questions.
@@ -166,15 +174,15 @@ final class AppWriter: Sendable {
         /// error, or too late, and switch it off all the same.
         var owesFlag = false
         var giveBackAt: ContinuousClock.Instant?
-        /// It came back on right after our "off". Until then it is taken to be on.
+        /// The app has said that it is on. Until then it is taken to be on whenever it isn't off because of us.
         var isOnUntil: ContinuousClock.Instant?
         /// The earliest timer that hasn't run yet.
         var timerAt: ContinuousClock.Instant?
         var failedGiveBacks = 0
         var refusedGiveBacks = 0
         var silentUntil: ContinuousClock.Instant?
-        /// How long the app took for its last answer.
-        var lastAnswer: Duration?
+        /// How long the app took for its last answers.
+        var answers: [Duration] = []
 
         /// News in the order they happened. Whoever adds some passes on all that is there.
         var news: [WriteNews] = []
@@ -589,7 +597,7 @@ final class AppWriter: Sendable {
                 if limit >= Self.answerLimit { state.silentUntil = now + Self.trustsSilence }
             } else {
                 state.silentUntil = nil
-                state.lastAnswer = now - start
+                state.answers = Array((state.answers + [now - start]).suffix(Self.lastAnswers))
             }
         }
         return reply
@@ -598,21 +606,28 @@ final class AppWriter: Sendable {
     // MARK: - The flag
 
     /// Asks for the flag unless the app is silent just now.
-    private func hearFlag() -> AppReply<Bool> {
+    private func hearFlag(within limit: Duration? = nil) -> AppReply<Bool> {
         let start = thread.now
         if state.withLock({ $0.isSilent(start) }) { return .silent }
-        let reply = request { app.readFlag(limit: $0) }
+        let reply = request(within: limit) { app.readFlag(limit: $0) }
         if case .answer(let isOn) = reply {
-            // "Off" may be our own doing
-            state.withLock { if isOn { $0.heard = .on } else if !$0.owesFlag { $0.heard = .off } }
+            let now = thread.now
+            state.withLock { state in
+                if isOn {
+                    state.heard = .on
+                    state.isOnUntil = now + Self.expectsFlag
+                } else if !state.owesFlag { // Else it may be our own doing
+                    state.heard = .off
+                    state.isOnUntil = nil
+                }
+            }
         }
         return reply
     }
 
-    /// False if there is nothing to write any more.
+    /// The write has to follow at once, without another request in between. False if there is nothing to write any more.
     private func switchFlagOff(while isNeeded: (State) -> Bool) -> Bool {
         func mayGoOn() -> Bool { state.withLock { $0.finishBy == nil && !$0.isClosed && isNeeded($0) } }
-        var wasOn = false
         for _ in 0 ... Self.extraChecks {
             guard mayGoOn() else { return false }
             if isAssisted() {
@@ -620,49 +635,38 @@ final class AppWriter: Sendable {
                 return mayGoOn()
             }
             let start = thread.now
-            if state.withLock({ $0.isOnUntil.map { start < $0 } ?? false }) {
-                _ = sendOff()
-                return mayGoOn()
+            let (isExpected, wasOn, usual) = state.withLock { state in
+                (state.owesFlag || state.isOnUntil.map { start < $0 } ?? false, state.heard == .on, state.answers.min())
             }
-            let lastAnswer = state.withLock { $0.lastAnswer }
-            let reply = hearFlag()
-            let took = thread.now - start
-            switch reply {
+            if isExpected { break }
+            switch hearFlag(within: wasOn ? Self.quickAnswer : nil) {
                 case .answer(false):
-                    if took <= Self.slowAnswer || lastAnswer.map({ took <= $0 * 2 }) == true { return mayGoOn() }
-                case .answer(true):
-                    guard mayGoOn() else { return false }
-                    guard let off = sendOff() else { return mayGoOn() }
-                    if case .silent = off { return mayGoOn() }
-                    // Whoever did that will do it again, and each more question only gives it the time to
-                    if wasOn {
-                        let now = thread.now
-                        state.withLock { $0.isOnUntil = now + Self.expectsFlag }
-                        return mayGoOn()
-                    }
-                    wasOn = true
+                    let took = thread.now - start
+                    if took <= Self.slowAnswer || usual.map({ took <= $0 * 2 }) == true { return mayGoOn() }
+                    continue
+                case .answer(true): break
                 case .refused, .silent, .gone:
                     // Unknown. Switched off only if it was on when the app last said so: nobody could give back a flag
                     // that we don't know of.
-                    if state.withLock({ $0.heard == .on }) && mayGoOn() { _ = sendOff() }
-                    return mayGoOn()
+                    if !wasOn { return mayGoOn() }
             }
+            break
         }
+        guard mayGoOn() else { return false }
+        // Also after too many slow answers in a row, but only if it is on as far as we know
+        if state.withLock({ $0.owesFlag || $0.heard == .on }) { sendOff() }
         return mayGoOn()
     }
 
-    /// Nil if VoiceOver or Switch Control has started in the meantime.
-    private func sendOff() -> AppReply<Void>? {
-        if isAssisted() {
-            giveBack()
-            return nil
-        }
+    /// Not if VoiceOver or Switch Control has started in the meantime.
+    private func sendOff() {
+        if isAssisted() { return giveBack() }
         let now = thread.now
         state.withLock { state in
             state.owesFlag = true
             state.giveBackAt = now + Self.holdsFlag
         }
-        return request { app.setFlag(false, limit: $0) }
+        _ = request(within: Self.quickAnswer) { app.setFlag(false, limit: $0) }
     }
 
     private func noteWrite() {

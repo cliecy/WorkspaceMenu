@@ -60,9 +60,13 @@ private struct World {
 struct AppWriterTest {
     // MARK: - The order of requests
 
-    @Test func thePositionIsTheFourthRequestWithTheFlagAndTheSecondWithout() {
+    @Test func thePositionIsTheSecondRequest() {
         let on = World(flag: true), off = World(flag: false)
-        #expect(on.requests { on.writer.ask(1, home) } == ["on?", "off", "on?", "position1"])
+        #expect(on.requests { on.writer.ask(1, home) } == ["off", "position1"])
+        // When it hasn't said for a while that its flag is on, it is asked first
+        on.clock.pass(AppWriter.expectsFlag)
+        #expect(on.requests { on.writer.ask(1, corner) } == ["on?", "off", "position1"])
+        #expect(on.requests { on.writer.ask(1, half) } == ["off", "position1", "off", "size1", "frame1?"])
         #expect(off.requests { off.writer.ask(1, home) } == ["on?", "position1"])
         #expect(off.requests { off.writer.ask(1, corner, wantsFrameBefore: true) } == ["frame1?", "on?", "position1"])
         #expect(off.requests { off.writer.ask(1, half) } == ["on?", "position1", "on?", "size1", "frame1?"])
@@ -95,20 +99,20 @@ struct AppWriterTest {
     }
 
     /// The frame that is wanted when the position goes out counts, not the one from when the app was asked for its flag.
-    @Test(arguments: 0 ..< 4) func theNewestFrameIsSentWheneverItComes(_ index: Int) {
+    @Test(arguments: 0 ..< 2) func theNewestFrameIsSentWheneverItComes(_ index: Int) {
         let world = World(flag: true)
         world.app.onRequest = { [app = world.app, writer = world.writer] _ in
             if app.requests.count == index { writer.ask(1, otherHalf) }
         }
         let sent = world.changes { world.writer.ask(1, home) }
-        #expect(sent.filter { $0 == "position1" }.count == (index == 3 ? 2 : 1), "\(sent)")
+        #expect(sent.filter { $0 == "position1" }.count == (index == 1 ? 2 : 1), "\(sent)")
         #expect(world.app.frames[1] == rect(otherHalf) && world.app.slides == 0)
     }
 
     @Test func aPositionThatOnlyFitsTheNewSizeIsSentAgain() {
         let world = World(flag: true)
         world.app.onRequest = { [app = world.app] in if $0 == "size1" { app.move(1, to: parked.offsetBy(dx: -1508, dy: -950)) } }
-        #expect(world.changes { world.writer.ask(1, half) } == ["off", "position1", "size1", "position1"])
+        #expect(world.changes { world.writer.ask(1, half) } == ["off", "position1", "off", "size1", "off", "position1"])
         #expect(world.app.frames[1] == rect(half))
     }
 
@@ -121,15 +125,15 @@ struct AppWriterTest {
             first = world.writer.ask(1, half)
             #expect(world.writer.ask(1, half) == first)
         }
-        #expect(changes == ["off", "position1", "size1"])
+        #expect(changes == ["off", "position1", "off", "size1"])
         #expect(world.news.of(first) == [.placed, .ended(.taken(frame: rect(half)))])
         world.app.move(1, to: parked)
         var second = 0
-        #expect(world.changes { second = world.writer.ask(1, half) } == ["position1", "size1"] && second != first)
+        #expect(world.changes { second = world.writer.ask(1, half) } == ["off", "position1", "off", "size1"] && second != first)
         // Pulled out of the corner by macOS
         _ = world.changes { world.writer.ask(1, corner) }
         world.app.move(1, to: rect(half))
-        #expect(world.changes { world.writer.ask(1, corner) } == ["position1"])
+        #expect(world.changes { world.writer.ask(1, corner) } == ["off", "position1"])
         #expect(world.app.frames[1]?.origin == parked.origin)
     }
 
@@ -167,28 +171,28 @@ struct AppWriterTest {
         var number = 0
         let start = world.clock.now
         #expect(world.requests { number = world.writer.ask(1, Self.slot) } ==
-            ["on?", "off", "on?", "position1", "on?", "size1", "frame1?", "on?", "size1", "frame1?"])
+            ["off", "position1", "off", "size1", "frame1?", "off", "size1", "frame1?"])
         #expect(world.news.of(number) == [.placed, .ended(.taken(frame: rect(Self.slot)))])
-        #expect(world.app.handled.last.map { $0.at - start } == .milliseconds(10)) // No waiting in between
+        #expect(world.app.handled.last.map { $0.at - start } == .milliseconds(8)) // No waiting in between
         // At home on that display a new size needs no second request
         let left = WantedFrame(topLeft: Point(x: 3, y: 33), size: CGSize(width: 800, height: 1043))
-        #expect(world.changes { world.writer.ask(1, left) } == ["position1", "size1"])
+        #expect(world.changes { world.writer.ask(1, left) } == ["off", "position1", "off", "size1"])
     }
 
     /// Still cut the second time: no third request, and the answer says what it really is. The next one gets it right.
     @Test func aSizeIsNeverSentMoreThanTwice() {
         let world = twoDisplays(from: CGRect(x: 1701, y: 2030, width: 752, height: 942), cutFor: .milliseconds(30))
         var number = 0
-        #expect(world.changes { number = world.writer.ask(1, Self.slot) } == ["off", "position1", "size1", "size1"])
+        #expect(world.changes { number = world.writer.ask(1, Self.slot) } == ["off", "position1", "off", "size1", "off", "size1"])
         #expect(world.news.ends(number) == [.taken(frame: CGRect(x: 961, y: 33, width: 741, height: 1043))])
-        #expect(world.changes { number = world.writer.ask(1, Self.slot) } == ["position1", "size1"])
+        #expect(world.changes { number = world.writer.ask(1, Self.slot) } == ["off", "position1", "off", "size1"])
         #expect(world.news.ends(number) == [.taken(frame: rect(Self.slot))])
     }
 
     /// A switch on one display, sizes unchanged: nobody asks for a size, and nothing is read.
     @Test func anUnchangedSizeCostsNoRequest() {
         let world = twoDisplays(from: CGRect(x: 1919, y: 1048, width: 955, height: 1043), cutFor: .milliseconds(3))
-        #expect(world.requests { world.writer.ask(1, WantedFrame(topLeft: Self.slot.topLeft, size: nil)) } == ["on?", "off", "on?", "position1"])
+        #expect(world.requests { world.writer.ask(1, WantedFrame(topLeft: Self.slot.topLeft, size: nil)) } == ["off", "position1"])
     }
 
     /// The second request waits for the other windows' first ones, and a newer frame takes its place.
@@ -199,7 +203,7 @@ struct AppWriterTest {
             world.writer.ask(1, Self.slot)
             world.writer.ask(2, Self.slot)
         }
-        #expect(sent == ["off", "position1", "position2", "size1", "size2", "size1"] || sent == ["off", "position1", "position2", "size1", "size2", "size1", "size2"])
+        #expect([["position1", "position2", "size1", "size2", "size1"], ["position1", "position2", "size1", "size2", "size1", "size2"]].contains(sent.filter { $0 != "off" }))
         #expect(world.app.frames[1] == rect(Self.slot) && world.app.frames[2] == rect(Self.slot))
 
         let other = twoDisplays(from: old, cutFor: .milliseconds(3)), newer = Box(0)
@@ -471,30 +475,29 @@ struct AppWriterTest {
     @Test func aProgramThatKeepsSwitchingItOnCannotHoldUpTheWindow() {
         let world = World(flag: true)
         world.app.onRequest = { [app = world.app] _ in app.switchFlagOn() }
-        #expect(world.requests { world.writer.ask(1, home) } == ["on?", "off", "on?", "off", "position1"])
-        // For a while it is known
+        #expect(world.requests { world.writer.ask(1, home) } == ["off", "position1"])
         #expect(world.requests { world.writer.ask(1, half) }.prefix(4) == ["off", "position1", "off", "size1"])
-        // The program has ended, and the app is asked again
+        // The program has ended and has switched it off for good. After a while the app is asked, and left alone
         world.app.onRequest = { _ in }
         world.clock.pass(AppWriter.expectsFlag)
-        #expect(world.requests { world.writer.ask(1, home) } == ["on?", "off", "on?", "position1"])
+        world.app.switchFlagOff()
+        #expect(world.requests { world.writer.ask(1, home) } == ["on?", "position1"])
         world.clock.pass(.seconds(1))
-        #expect(world.app.flag && !world.writer.owesFlag)
+        #expect(!world.app.flag && !world.writer.owesFlag)
     }
 
-    /// As in the judge's seeds 310 and 365: it comes back 30 ms after each "off", and each call takes 70 ms. The questions
-    /// cost 700 ms before every position, and it slid all the same.
+    /// As in the judge's seeds 310 and 365: another program asks for it 30 ms after each "off", and each call takes 70 ms.
     @Test func aFlagThatComesBackCostsASlowAppLittle() {
         let world = World(flag: true, takes: .milliseconds(70))
-        world.app.onRequest = { [app = world.app, clock = world.clock] in if $0 == "off" { clock.after(.milliseconds(100)) { app.switchFlagOn() } } }
+        world.app.onRequest = { [app = world.app, clock = world.clock] in if $0 == "off" { clock.after(.milliseconds(30)) { app.askForFlagOn() } } }
         let start = world.clock.now
         world.writer.ask(1, home)
         world.clock.pass(.seconds(1))
-        #expect(world.time("position1", since: start)! <= .milliseconds(350))
+        #expect(world.time("position1", since: start)! <= .milliseconds(140))
         let second = world.clock.now
         world.writer.ask(2, home)
         world.clock.pass(.seconds(2))
-        #expect(world.time("position2", since: second)! <= .milliseconds(140))
+        #expect(world.time("position2", since: second)! <= .milliseconds(140) && world.app.slides == 0)
         #expect(!world.writer.owesFlag && world.app.flag)
     }
 
@@ -514,6 +517,59 @@ struct AppWriterTest {
         #expect(!app.requests.contains { $0.name == "off" } && app.flag && !writer.owesFlag)
     }
 
+    /// Tries every moment, in steps of a millisecond, at which another program's "on" can come. Returns those after which
+    /// the window slid.
+    private func slidingMoments(_ range: Range<Int>, _ prepare: (World) -> Void) -> [Int] {
+        range.filter { moment in
+            let world = World(flag: true, takes: .milliseconds(3))
+            world.clock.after(.milliseconds(moment)) { [app = world.app] in app.askForFlagOn() }
+            prepare(world)
+            world.clock.pass(.seconds(2))
+            #expect(world.app.frames[1] == rect(home) && world.app.flag && !world.writer.owesFlag, "\(moment)")
+            #expect(world.app.positions.allSatisfy { !$0.wasKnownToSlide }, "\(moment)")
+            return world.app.slides > 0
+        }
+    }
+
+    /// Recorded on a real Mac, 13 times in 39 recordings: the app comes to the front while its window is on its way, and
+    /// answers nothing for 200 and then for 110 ms. The other program's "on" waited behind our question, and our position
+    /// behind that.
+    @Test(arguments: [0, 4], [0, 4, 40]) func aFlagThatComesBackWhileTheAppComesToTheFrontMakesNothingSlide(_ begin: Int, _ pause: Int) {
+        let moments = slidingMoments(0 ..< 400) { world in
+            world.clock.after(.milliseconds(begin)) { [app = world.app] in app.hang(for: .milliseconds(200)) }
+            world.clock.after(.milliseconds(200 + pause)) { [app = world.app] in app.hang(for: .milliseconds(110)) }
+            world.writer.ask(1, home)
+        }
+        #expect(moments.count <= 5, "\(moments)")
+    }
+
+    /// The same between two asks, the second at any time after the first: while we hold the flag, while we give it back, and
+    /// while the app is too busy to take it back.
+    @Test(arguments: [20, 200, 254, 256, 258, 262, 300, 380]) func aFlagThatComesBackBetweenTwoAsksMakesNothingSlide(_ second: Int) {
+        let moments = slidingMoments(20 ..< 600) { world in
+            world.writer.ask(1, corner)
+            world.clock.after(.milliseconds(250)) { [app = world.app] in app.hang(for: .milliseconds(100)) }
+            world.clock.after(.milliseconds(second)) { [app = world.app, writer = world.writer] in
+                writer.ask(1, home)
+                app.hang(for: .milliseconds(100))
+            }
+        }
+        #expect(moments.count <= 5, "\(moments)")
+    }
+
+    /// An app whose flag was off so far is slow twice in a row: the first time is no reason to believe the second answer.
+    @Test func aSlowAnswerAfterASlowAnswerIsCheckedToo() {
+        let world = World(flag: false, takes: .milliseconds(3))
+        world.app.hang(for: .milliseconds(200))
+        world.writer.raise(1)
+        world.clock.after(.milliseconds(202)) { [app = world.app] in app.hang(for: .milliseconds(110)) }
+        world.clock.after(.milliseconds(250)) { [app = world.app] in app.askForFlagOn() }
+        world.clock.pass(.milliseconds(10)) // The raise is under way
+        world.writer.ask(1, home)
+        world.clock.pass(.seconds(2))
+        #expect(world.app.slides == 0 && world.app.frames[1] == rect(home) && world.app.flag && !world.writer.owesFlag)
+    }
+
     @Test func oneAnswerMuchSlowerThanTheLastIsCheckedOnceMore() {
         let world = World(flag: false)
         var isSlow = true
@@ -530,7 +586,7 @@ struct AppWriterTest {
             let start = world.clock.now
             world.writer.ask(1, home)
             world.clock.pass(.seconds(1))
-            #expect(world.time("position1", since: start) == .milliseconds(milliseconds * (flag ? 4 : 2)))
+            #expect(world.time("position1", since: start) == .milliseconds(milliseconds * 2))
         }
     }
 
@@ -708,6 +764,7 @@ struct AppWriterTest {
             let app = FakeWriterApp(clock, flag: random.chance(70), windows: windows(3))
             let isAssisted = Box(false)
             let writer = AppWriter(app: app, thread: clock, isAssisted: { isAssisted.value }, news: { news.all.append($0) })
+            var moved: [UInt32: Int] = [:] // The request that was open when somebody else moved the window
             var numbers: Set<Int> = [], last: [UInt32: (number: Int, wanted: WantedFrame)] = [:], finishes = 0, isClosed = false
             let finished = Box(0)
             let faults = random.chance(50) ? 0 : random.next(40), switches = random.next(30)
@@ -738,7 +795,7 @@ struct AppWriterTest {
                         case ..<85: isClosed = true; writer.close()
                         case ..<87: app.hang(for: .milliseconds(random.next(3000)))
                         case ..<88: isAssisted.value = true; app.switchFlagOn()
-                        default: last[window] = nil; app.move(window, to: parked.offsetBy(dx: CGFloat(random.next(500)), dy: 0))
+                        default: moved[window] = last[window]?.number; last[window] = nil; app.move(window, to: parked.offsetBy(dx: CGFloat(random.next(500)), dy: 0))
                     }
                 }
             }
@@ -760,6 +817,7 @@ struct AppWriterTest {
             }, "placed after the end")
             for (window, last) in last {
                 guard case .taken(let told)? = news.ends(last.number).first, let frame = app.frames[window] else { continue }
+                if told == nil, moved[window] == last.number { continue } // Joined after that, and the app didn't say where it is
                 check(frame.origin == last.wanted.topLeft?.asCGPoint && (told == nil || told == frame), "not where it was taken")
                 check(app.screen[window] == frame, "never got there on the screen")
             }

@@ -128,6 +128,13 @@ final class FakeWriterApp: WriterApp, @unchecked Sendable {
         flag = true
         hasFlagEverBeenOn = true
     }
+    /// As it really happens: the other program's request waits in the app's queue behind those that came before it.
+    func askForFlagOn() {
+        if isDead { return }
+        busyUntil = max(clock.now, busyUntil) + takes("others")
+        clock.at(busyUntil) { if !self.isDead { self.switchFlagOn() } }
+    }
+    func switchFlagOff() { flag = false }
     func activate() {
         if let delay = flagAfterActivation() { clock.after(delay) { self.switchFlagOn() } }
     }
