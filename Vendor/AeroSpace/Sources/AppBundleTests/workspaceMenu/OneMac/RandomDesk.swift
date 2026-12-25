@@ -365,7 +365,11 @@ extension MacSequence {
                 case ..<54:
                     // They do something in it, or go on and come back to it later
                     steps += [.dialog, pause(), random.pick([.close(front), .close(front), .key("close"), .click(random.number(0 ... 11)), .key("workspace \(workspace())")]), pause()]
-                case ..<61: steps += [.pick(app: random.number(0 ... 4), isDock: random.number(0 ... 2) == 0), pause()]
+                case ..<60: steps += [.pick(app: random.number(0 ... 4), isDock: random.number(0 ... 2) == 0), pause()]
+                // There and back
+                case 60:
+                    let one = random.number(0 ... 4), other = random.number(0 ... 4)
+                    for app in [one, other, one].prefix(random.number(2 ... 3)) { steps += [.pick(app: app, isDock: false), .wait(random.pick([300, 600, 1200]))] }
                 case ..<64: steps += [.cycle, pause()]
                 case ..<70: if !rows.isEmpty { steps += fingers(world, &random) + [pause()] }
                 case ..<74: steps += [.key("move --boundaries all-monitors-outer-frame \(side())"), pause()]
@@ -376,14 +380,16 @@ extension MacSequence {
                     // From the Dock or by its name. Some wait for it, others go on
                     let busy = random.pick([150, 300, 600, 1200])
                     steps += [.launch(app: random.number(0 ... 4), ms: busy, shows: max(20, busy + random.pick([-100, -20, 30, 300, 900]))), pause()]
-                case ..<86: steps += [random.pick([.key("close"), .key("close"), .close(front)]), pause()]
+                case ..<85: steps += [random.pick([.key("close"), .key("close"), .close(front)]), pause()]
+                // They clear up
+                case 85: for _ in 0 ..< random.number(2 ... 3) { steps += [random.pick([.key("close"), .key("close"), .close(front)]), .wait(random.pick([300, 500, 900, 1500]))] }
                 // One goes, and with a launcher they open another one
                 case 86: steps += [random.pick([.key("close"), .close(front)]), .wait(random.pick([400, 700])), .open(app: random.number(0 ... 4)), pause()]
                 case ..<90: steps += [.tab(random.pick([front, MacStep.next])), pause()]
                 case 90: steps += [.changesTab(random.number(0 ... 11)), pause()]
                 case 91: steps += [random.pick([.minimise(front), .hide(app: front)]), pause()]
                 case 92: steps += [random.pick([.restore(random.number(0 ... 11)), .unhide(app: random.number(0 ... 4))]), pause()]
-                case 93: steps += [.drag(random.number(0 ... 11), x: random.pick([-300, 60, 400]), y: random.pick([-60, 0, 120])), pause()]
+                case 93: steps += [.drag(random.number(0 ... 11), x: random.pick([-1500, -300, 60, 400, 1500]), y: random.pick([-60, 0, 120])), pause()]
                 case 94: steps += [.edge(random.number(0 ... 11), x: random.number(-6 ... 6) * 50 + 25, y: 0), pause()]
                 case 95:
                     steps += [.fullscreen, .wait(random.pick([1500, 3000]))]
