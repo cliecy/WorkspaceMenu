@@ -763,6 +763,12 @@ final class FocusTurn {
     /// Runs the command. One that picks a workspace also decides when it finds that workspace already in front.
     func run<T>(_ body: @MainActor () async throws -> T) async rethrows -> T {
         if !isOverruled { focus = currentFocus } else if let handedOn { focus = handedOn }
+        // Another tab has taken its place while a slow app was asked. The user means the window, not the tab behind
+        if let id = focus.windowId, NativeTabs.shared.isBackgroundTab(id), let shown = Window.get(byId: NativeTabs.shared.showing(id)), shown.windowId != id,
+           let live = shown.toLiveFocusOrNil()
+        {
+            focus = live.frozen
+        }
         begun.fire()
         previous = nil
         defer {
