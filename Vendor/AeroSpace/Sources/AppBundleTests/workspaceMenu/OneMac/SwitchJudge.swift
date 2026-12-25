@@ -307,15 +307,16 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
                 goes(to: result.workspace)
                 keys = .some
             case "workspace":
+                // A window that had just opened comes along, or stays behind
+                let isNewOne = openedAt.values.contains { $0 <= act.at && act.at - $0 < 300.ms }
                 // Already there, in the window they chose last. From native fullscreen it goes back to the desktop
                 if words[1] == current, keys != .open, window.map({ mac.windows[$0]?.place != .fullscreen }) ?? true {
                     // It overtakes the command before it, and that one may have been about to choose another window there
-                    if isEarly { keys = .open }
+                    if isEarly || isNewOne { keys = .open }
                     break
                 }
                 goes(to: words[1])
-                // A window that had just opened comes along, or stays behind
-                keys = openedAt.values.contains { $0 <= act.at && act.at - $0 < 300.ms } ? .open : .some
+                keys = isNewOne ? .open : .some
                 if act.isBlind {
                     // Whether the app before that has brought its workspace along on another display, only the program can say
                     for info in globalUnsortedMonitorInfos where UInt32(info.monitorAppKitNsScreenScreensId) != display[current] {
@@ -342,7 +343,11 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
                 if words.contains("--focus-follows-window") { goes(to: target) } else if target != current { keys = .some }
             case "focus-monitor":
                 // Which displays there are now, only the engine knows
-                guard let other = isRearranged ? result.workspace : shown.first(where: { $0.value != current })?.value else { break }
+                guard let other = isRearranged ? result.workspace : shown.first(where: { $0.value != current })?.value else {
+                    // With one display it is like the key for its workspace
+                    if window.flatMap({ mac.windows[$0] })?.place == .fullscreen { keys = .some }
+                    break
+                }
                 goes(to: other)
                 keys = .some
             case "focus": if keys != .desktop { keys = .some }
@@ -529,7 +534,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
 
     @MainActor private func drops(_ window: UInt32, on display: UInt32) {
         guard let now = shown[display] else { return }
-        acts.append(Act(what: .drops(window, on: acts.isEmpty ? now : nil), at: mac.clock.now))
+        acts.append(Act(what: .drops(window, on: acts.isEmpty && !isRearranged ? now : nil), at: mac.clock.now))
         goOn()
     }
 
@@ -754,6 +759,14 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         screenSince = now
     }
 
+    /// Windows that the program has sent out of view. A free one comes back with all of it on the display.
+    private var sentAway: Set<UInt32> = []
+
+    @MainActor private func inFull(_ place: CGRect, on workspace: Workspace) -> CGPoint {
+        guard let display = mac.displays.first(where: { $0.id == Self.display(of: workspace) }) else { return place.origin }
+        return CGPoint(x: max(display.frame.minX, min(place.minX, display.frame.maxX - place.width)), y: max(display.area.minY, min(place.minY, display.frame.maxY - place.height)))
+    }
+
     func wrote(_ window: FakeWindow, _ write: FakeMac.Write) {
         guard piece != nil else { return }
         if held?.window == window.id { held!.isContested = true }
@@ -765,6 +778,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
                 count.positions += 1
                 let taken = window.app.place(position, window.own.size)
                 if taken == window.own.origin { count.useless += 1 }
+                if isAway(CGRect(origin: taken, size: window.own.size), window.id) { sentAway.insert(window.id) }
                 isRefused = taken != position
                 if ask.origin != position { ask = Asked(origin: position) }
             case .size(let size):
@@ -1092,12 +1106,13 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
                 if let place = places[window.id], !window.shown.isAbout(place) {
                     // Some apps always put a window a bit lower than they were asked to, or round its size. Once that can't be helped,
                     // but it must not add up
-                    let made = window.app.outcome(of: place, for: window)
-                    if [place.origin, made.origin].contains(where: { window.shown.isAbout(CGRect(origin: $0, size: place.size)) || window.shown.isAbout(CGRect(origin: $0, size: made.size)) }) { continue }
+                    let made = window.app.outcome(of: place, for: window), whole = sentAway.contains(window.id) ? inFull(place, on: workspace) : place.origin
+                    if [place.origin, made.origin, whole].contains(where: { window.shown.isAbout(CGRect(origin: $0, size: place.size)) || window.shown.isAbout(CGRect(origin: $0, size: made.size)) }) { continue }
                     find(.place, "free window \(window.id) is at \(Self.text(window.shown)), not \(Self.text(place))")
                 }
                 places[window.id] = window.shown
             }
+            sentAway.remove(window.id)
         }
         for (id, slot) in slots.sorted(by: { $0.key < $1.key }) {
             let isThere = mac.windows[id].map { $0.place == .desktop && !$0.app.isHidden } ?? false

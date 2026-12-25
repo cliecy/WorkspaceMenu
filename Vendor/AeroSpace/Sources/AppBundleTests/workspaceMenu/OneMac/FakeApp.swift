@@ -324,7 +324,8 @@ final class FakeApp: @unchecked Sendable {
     }
 
     func place(_ asked: CGPoint, _ size: CGSize) -> CGPoint {
-        guard mac.isOutOfSight(CGRect(origin: asked, size: size)) else { return mac.keptInSight(CGPoint(x: asked.x + traits.shift.x, y: asked.y + traits.shift.y), size) }
+        // Without any display there is no corner either
+        guard !mac.displays.isEmpty, mac.isOutOfSight(CGRect(origin: asked, size: size)) else { return mac.keptInSight(CGPoint(x: asked.x + traits.shift.x, y: asked.y + traits.shift.y), size) }
         var place = CGPoint(x: asked.x, y: asked.y - traits.lift)
         if let sliver = traits.sliver, let area = mac.displays.first(where: { $0.area.insetBy(dx: -2, dy: -2).intersects(CGRect(origin: asked, size: size)) })?.area {
             place.x = asked.x > area.midX ? area.maxX - sliver.width : area.minX + sliver.width - size.width
@@ -479,13 +480,13 @@ extension FakeMac {
             if start == clock.now { show(frame) } else { clock.at(start) { show(frame) } }
             return
         }
-        clock.at(start) { [self] in
-            let from = window.shown
-            for step in 1 ... Self.slideSteps {
-                clock.after(Self.slide * step / Self.slideSteps) {
-                    // Only its place. A size that was asked for later may be there already
-                    show(CGRect(origin: from.moved(to: frame, by: CGFloat(step) / CGFloat(Self.slideSteps)).origin, size: window.shown.size))
-                }
+        var from = window.shown
+        clock.at(start) { from = window.shown }
+        // All steps now: what is asked for later arrives later, also if that is at the same time as the last step
+        for step in 1 ... Self.slideSteps {
+            clock.at(start + Self.slide * step / Self.slideSteps) {
+                // Only its place. A size that was asked for later may be there already
+                show(CGRect(origin: from.moved(to: frame, by: CGFloat(step) / CGFloat(Self.slideSteps)).origin, size: window.shown.size))
             }
         }
     }

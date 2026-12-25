@@ -66,12 +66,16 @@ import Testing
         }
     }
 
-    /// Away and back so quickly that the window of a slow app never left. The answer about the first click comes after the second one,
-    /// and nobody has read that the app from the Dock was in front during the keys. Seed 382.
-    @Test(arguments: [10, 60, 150]) func f2AClickInTheDockRightAfterAnotherClick(_ pause: Int) {
-        on(world([usual, usual, takes(38.ms), takes(15.ms)], one), known: "28: the late answer about the first click takes the second one with it") { run in
-            run.does("workspace 3; wait 1500; workspace 4; wait 30; workspace 1; wait 30; workspace 3; wait 30; click -3; wait \(pause); dock 3; wait 2000")
-            run.expect(4, 4)
+    /// An app that isn't in front 50 ms after it was asked is asked once more, and it does both. The person has gone on by then.
+    /// Seeds 231 and 177.
+    @Test(arguments: ["focus right", "click -1", "workspace 2"]) func f2AnAppThatIsAskedTwiceComesTwice(_ step: String) {
+        on(world([usual, comes(100.ms), usual], [w(0, 1), w(1, 1), w(2, 1), w(0, 2)]), known: step == "workspace 2" ? nil : "29: nobody expects the second time") { run in
+            run.does("focus right; wait 70; \(step); wait 2000")
+            switch step {
+                case "focus right": run.expect(1, 3)
+                case "click -1": run.expect(1, 1)
+                default: run.expect(2, 4)
+            }
         }
     }
 
@@ -217,6 +221,30 @@ import Testing
             run.does("native; wait 1500; workspace 2; wait 2000")
             run.expect(2, nil)
             #expect(run.mac.isProgramInFront)
+        }
+    }
+
+    /// While the Space is in front nobody sees the desktop, so what is left on it can go at once.
+    @Test(arguments: [0, 450]) func f8FromNativeFullscreenToAnotherWorkspace(_ slide: Int) {
+        var world = world([usual, usual, usual], [w(0, 1), w(1, 1, free), w(2, 2)])
+        world.habits.slidesSpacesFor = slide.ms
+        on(world) { run in
+            run.does("native; wait 1500; workspace 2; wait 250")
+            #expect(run.mac.isOutOfSight(run.window(2).own))
+            run.does("wait 2000")
+            run.expect(2, 3)
+        }
+    }
+
+    /// The free window has said yes and was still seen in the corner when the desktop went aside. Seed 112.
+    @Test func o8NativeFullscreenBeforeAWindowHasArrived() {
+        var world = world([usual, usual, shows(250.ms)], [w(0, 1), w(2, 2, free), w(1, 2)])
+        world.habits.slidesSpacesFor = 450.ms
+        on(world, known: "30: a window that was asked into view still counts as parked, and isn't asked away") { run in
+            run.does("workspace 2; wait 1500; workspace 1; wait 1500; workspace 2; wait 60; native; wait 1500; workspace 1; wait 300")
+            #expect(run.mac.isOutOfSight(run.window(2).own))
+            run.does("wait 2000")
+            run.expect(1, 1)
         }
     }
 
@@ -641,7 +669,7 @@ import Testing
 
     /// "Do you want to save?" The other tile takes the room at once and gives it back. Who has the keys, F4 asks.
     @Test(arguments: ["wait 2000", "wait 30; workspace 3; wait 2000"]) func r6AnAppThatDoesntCloseItsWindow(_ steps: String) {
-        on(world([asks, usual, usual], [w(0, 1), w(1, 1), w(2, 3)]), allows: [.slides, .sizes, .keysWrong, .keysTaken], known: "17: the window comes back without its size") { run in
+        on(world([asks, usual, usual], [w(0, 1), w(1, 1), w(2, 3)]), allows: [.slides, .sizes, .keysWrong, .keysTaken]) { run in
             let before = run.frames
             run.does("close; \(steps)")
             #expect(run.home(of: 1) == "1")
@@ -870,6 +898,29 @@ import Testing
             run.does("workspace 2; wait 3000")
             #expect(run.home(of: 4) == "1")
         }
+    }
+
+    // MARK: Found by the random runs
+
+    struct Found: Sendable, CustomTestStringConvertible {
+        let seed: UInt64, steps: String, known: Comment?
+        init(_ seed: UInt64, _ steps: String, known: Comment? = nil) { (self.seed, self.steps, self.known) = (seed, steps, known) }
+        var testDescription: String { "\(seed): \(steps)" }
+    }
+
+    /// Matters of a few milliseconds that nobody builds by hand: the random Mac of this seed, and the shortest sequence that was red
+    /// on it. The judge says all there is to say.
+    @Test(arguments: [
+        Found(382, "move-node-to-workspace 1; move-node-to-workspace 2; workspace 4; workspace 2; tab 3; hide 1; wait 1500; workspace 3; wait 40; workspace 2; wait 40; workspace 2; wait 40; workspace 4; drag 7 60 0; wait 60; dock 2",
+              known: "28: the late answer about a click takes the next click in the Dock with it"),
+        Found(219, "move-node-to-workspace 1; wait 250; workspace 4; workspace 1; wait 600; focus right; focus right; focus left; wait 120; wait 40; mission 200; move-node-to-workspace --focus-follows-window 2",
+              known: "29: an app that was asked twice comes twice, and the next key moves its window"),
+        Found(361, "changeTab 9; changeTab 0; move-node-to-workspace 4; workspace 2; workspace 4; minimise 8; workspace 3; workspace 4; restore 4; wait 1500; workspace 1; wait 60; workspace 4; changeTab 11",
+              known: "31: a tab that was sent into the corner in the background and is picked again counts as another window, and the one before it keeps its tile"),
+    ]) func foundByChance(_ found: Found) {
+        var sequence = MacSequence(seed: found.seed)
+        sequence.steps = found.steps.split(separator: ";").map { MacStep($0.trimmingCharacters(in: .whitespaces)) }
+        withKnownIssue(found.known, isIntermittent: true) { #expect(sequence.run().faults.isEmpty) } when: { found.known != nil }
     }
 
     // MARK: Worlds
