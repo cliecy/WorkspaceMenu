@@ -112,8 +112,11 @@ extension MacStep {
 extension MacWorld {
     static func random(_ random: inout BenchRandom, seed: UInt64) -> MacWorld {
         let docks: [BenchDisplay.Dock] = [.bottom, .bottom, .left, .right, .none]
-        var displays = [FakeMac.Display(1, CGRect(x: 0, y: 0, width: 1920, height: 1080), dock: random.pick(docks))]
+        let dock = random.pick(docks)
+        var displays = [FakeMac.Display(1, CGRect(x: 0, y: 0, width: 1920, height: 1080), dock: dock)]
         if random.number(0 ... 3) > 0 { displays.append(.right) }
+        // The first thousand seeds are quoted in reports, so they keep their displays
+        if seed > 1000, seed % 2 == 0, displays.count == 2 { displays = [FakeMac.Display(1, FakeMac.Display.desk[0].frame, menuBar: 33, dock: dock), FakeMac.Display.desk[1]] }
         var habits = FakeMac.Habits()
         habits.tellsDisplaysAfter = 0 ... 40.ms
         habits.repeatsAfter = 40.ms ... 250.ms

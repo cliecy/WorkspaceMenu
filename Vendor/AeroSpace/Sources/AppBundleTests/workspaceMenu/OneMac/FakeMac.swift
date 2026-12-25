@@ -67,8 +67,16 @@ final class FakeMac: @unchecked Sendable {
                           width: frame.width - (dock == .left || dock == .right ? side : 0), height: frame.height - menuBar - (dock == .bottom ? side : 0))
         }
 
+        func moved(by dx: CGFloat) -> Display {
+            var display = self
+            (display.frame, display.area) = (frame.offsetBy(dx: dx, dy: 0), area.offsetBy(dx: dx, dy: 0))
+            return display
+        }
+
         static let wide = Display(1, CGRect(x: 0, y: 0, width: 1920, height: 1080))
         static let right = Display(2, CGRect(x: 1920, y: 0, width: 1600, height: 900))
+        /// A notebook, and beside it a display that stands upright and ends above the lower corner of the first one.
+        static let desk = [Display(1, CGRect(x: 0, y: 0, width: 1512, height: 982), menuBar: 33), Display(2, CGRect(x: 1512, y: -1080, width: 1080, height: 1920), menuBar: 30)]
     }
 
     /// The limits of everything that differs from one Mac to the next.

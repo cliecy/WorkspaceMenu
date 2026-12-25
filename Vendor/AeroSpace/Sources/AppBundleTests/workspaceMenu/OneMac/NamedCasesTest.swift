@@ -66,11 +66,11 @@ import Testing
         }
     }
 
-    /// The answer about the first click comes after the second one, and nobody has read yet that the app from the Dock was in front
-    /// during the keys before. Seed 382.
+    /// Away and back so quickly that the window of a slow app never left. The answer about the first click comes after the second one,
+    /// and nobody has read that the app from the Dock was in front during the keys. Seed 382.
     @Test(arguments: [10, 60, 150]) func f2AClickInTheDockRightAfterAnotherClick(_ pause: Int) {
         on(world([usual, usual, takes(38.ms), takes(15.ms)], one), known: "28: the late answer about the first click takes the second one with it") { run in
-            run.does("workspace 4; wait 40; workspace 1; wait 40; workspace 3; wait 40; click -3; wait \(pause); dock 3; wait 2000")
+            run.does("workspace 3; wait 1500; workspace 4; wait 30; workspace 1; wait 30; workspace 3; wait 30; click -3; wait \(pause); dock 3; wait 2000")
             run.expect(4, 4)
         }
     }
@@ -239,11 +239,14 @@ import Testing
         }
     }
 
-    /// `slide`: how long the desktop slides aside. On the way the window list has windows in view that wait in a corner.
+    /// `slide`: how long the desktop slides aside. On the way, windows that wait in a corner look as if they were in view: macOS leaves
+    /// their title bar on the screen.
     @Test(arguments: ["wait 1000", "wait 20"], [0, 450]) func o1NativeFullscreenChangesNoPlace(_ pause: String, _ slide: Int) {
-        var world = world([usual, usual, usual, usual], [w(0, 1, free), w(1, 2), w(2, 3), w(3, 4)])
+        var app = usual
+        app.lift = 32
+        var world = world([app, app, app, app], [w(0, 1, free), w(1, 2), w(2, 3), w(3, 4)])
         world.habits.slidesSpacesFor = slide.ms
-        on(world, known: slide > 0 ? "29: the windows in their corner are all asked again" : nil) { run in
+        on(world) { run in
             run.does("workspace 2; wait 1000; workspace 1; \(pause); native; wait 1500; workspace 2; wait 1500; workspace 1; wait 1000")
             run.does("tab 0; wait 1000; leave; wait 1500")
             #expect(run.window(1).shown == free)
@@ -861,7 +864,7 @@ import Testing
 
     /// 24, seeds 69 and 187. The tab that goes has the new size by now, and the one that comes still has the old one.
     @Test(arguments: [1, 40, 100]) func j24ATabChangesWhileItsWindowGetsAnotherSize(_ cost: Int) {
-        on(world([usual, takes(cost.ms), usual], [w(0, 1), w(1, 1), w(2, 2)]), known: "24: the new tab is taken for a new window") { run in
+        on(world([usual, takes(cost.ms), usual], [w(0, 1), w(1, 1), w(2, 2)])) { run in
             run.does("focus left; wait 1000; move-node-to-workspace 3; wait 5; changeTab -2; wait 4000")
             #expect(run.window(4).shown.width > 1900)
             run.does("workspace 2; wait 3000")

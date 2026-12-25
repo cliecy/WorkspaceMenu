@@ -355,7 +355,7 @@ final class FakeApp: @unchecked Sendable {
     func readPlace(_ id: UInt32, limit: Duration) -> AppReply<(place: FakeWindow.Place, frame: CGRect)> {
         ask(limit, "about \(id)?") { [self] in
             guard let window = window(id) else { return .gone }
-            return fails() ? .refused : .answer((window.place, window.own))
+            return fails() ? .refused : .answer((window.place == .dock && !window.isKnownInDock ? .desktop : window.place, window.own))
         }
     }
 

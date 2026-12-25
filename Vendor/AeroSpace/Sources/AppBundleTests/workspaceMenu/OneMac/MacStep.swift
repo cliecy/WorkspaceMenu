@@ -448,7 +448,9 @@ final class MacRun {
                 guard let first = mac.displays.first else { break }
                 judge.displaysChange()
                 let isSmall = first.frame.width < 1700, wide = FakeMac.Display.wide
-                mac.setDisplays([isSmall ? wide : FakeMac.Display(1, CGRect(x: 0, y: 0, width: 1512, height: 982))] + mac.displays.dropFirst())
+                // The other one makes room
+                let others = mac.displays.dropFirst().map { isSmall && $0.frame.minX < wide.frame.maxX ? $0.moved(by: wide.frame.maxX - $0.frame.minX) : $0 }
+                mac.setDisplays([isSmall ? wide : FakeMac.Display(1, CGRect(x: 0, y: 0, width: 1512, height: 982))] + others)
             case .noDisplay(let time):
                 let before = mac.displays
                 judge.displaysChange()

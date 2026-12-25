@@ -22,7 +22,7 @@ import Testing
         let editor = app(.spiky(300, 20.ms, oneIn: 50)) { $0.flagInFront = 5.ms ... 80.ms }
         var habits = FakeMac.Habits()
         (habits.programComesAfter, habits.readsList, habits.thinks) = (1.ms ... 15.ms, 1.ms ... 3.ms, 300 ... 2.ms)
-        return MacWorld(seed: seed, displays: seed % 2 == 0 ? [.wide, .right] : [.wide], habits: habits, apps: [plain, browser, chat, terminal, editor],
+        return MacWorld(seed: seed, displays: [FakeMac.Display.desk, [.wide, .right], [.wide]][Int(seed % 3)], habits: habits, apps: [plain, browser, chat, terminal, editor],
                         windows: (0 ..< 9).map { MacWorld.Window(app: $0 % 5, workspace: $0 % 4 + 1) })
     }
 
@@ -79,7 +79,7 @@ import Testing
     @Test(arguments: ["lock 4000", "resolution", "unplug", "unplug; wait 1500; plug", "noDisplay 500"]) func twoSecondsLater(_ change: String) {
         for seed in 1 ... 10 as ClosedRange<UInt64> {
             var world = Self.measured(seed)
-            world.displays = [.wide, .right]
+            world.displays = seed % 2 == 0 ? FakeMac.Display.desk : [.wide, .right]
             (world.habits.tellsDisplaysAfter, world.habits.repeatsAfter, world.habits.pullsAfterWaking) = (0 ... 40.ms, 40.ms ... 250.ms, 50)
             let run = MacRun(world)
             run.does("workspace \(seed % 4 + 1); wait 1500; \(change); wait 2000")
