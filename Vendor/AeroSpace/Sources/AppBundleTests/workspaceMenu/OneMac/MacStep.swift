@@ -30,6 +30,8 @@ enum MacStep: Equatable, CustomStringConvertible {
     case wallpaper(Int)
     /// In the settings: so many points between the windows.
     case gaps(Int)
+    /// In our panel: the card of this window is dragged onto a workspace.
+    case card(Int, to: Int)
     /// Cmd-Tab, a click in the Dock, or something in a menu that opens the app. With Option held the Dock also hides the app in front.
     case pick(app: Int, isDock: Bool, isMenu: Bool = false, hidesOther: Bool = false)
     /// ⌘`: the next window of the app in front, also one that waits in its corner.
@@ -108,6 +110,7 @@ enum MacStep: Equatable, CustomStringConvertible {
             case "clickLate": .clickLate(number(0))
             case "wallpaper": .wallpaper(number(0))
             case "gaps": .gaps(number(0))
+            case "card": .card(number(0), to: number(1))
             case "tab": .pick(app: number(0), isDock: false)
             case "cycle": .cycle
             case "dock": .pick(app: number(0), isDock: true)
@@ -187,6 +190,7 @@ enum MacStep: Equatable, CustomStringConvertible {
             case .hoverPicture(let number): "the pointer goes to picture \(number) beside the row"
             case .wallpaper(let display): "click the wallpaper of display \(display)"
             case .gaps(let points): "in the settings: \(points) points between the windows"
+            case .card(let window, let workspace): "in the panel: the card of window \(window) goes onto workspace \(workspace)"
             case .cycle: "Cmd-` to the next window of the app"
             case .edge(let window, let x, let y): "drag the edge of window \(window) by \(x),\(y)"
             case .pan(let x, let time, let rest): "fingers go \(x) points in \(time) ms, rest \(rest) ms and are lifted"
@@ -646,6 +650,12 @@ final class MacRun {
                 mac.touches()
                 judge.arranges(name)
                 mac.main.post("panel") { [engine, layouts, loose] in engine.arranges(layouts, loose: loose) }
+            case .card(let number, let workspace):
+                // They have opened the panel for that, so nothing is on its way by then
+                guard TrayMenuModel.shared.isEnabled, judge.canSayWhoIsClicked, !judge.isBringing, let window = window(number, living.filter { !$0.app.isHung && !$0.isDialog && isShown($0) }) else { break }
+                mac.touches()
+                judge.sendsCard(window.id, to: "\(workspace)")
+                engine.hearsFromCommandLine("move-node-to-workspace --window-id \(window.id) \(workspace)")
             case .gaps(let points):
                 if !TrayMenuModel.shared.isEnabled { break }
                 mac.touches()

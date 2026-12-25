@@ -1222,6 +1222,23 @@ import Testing
         }
     }
 
+    /// In the panel somebody drags the card of a window onto another workspace. It goes there, and they stay where they are: the keys stay in their
+    /// window, or go to the next one if it was that. The last one leaves an empty workspace.
+    @Test(arguments: [1, 40, 120], [2, 3]) func b3ACardIsDraggedOntoAWorkspace(_ cost: Int, _ target: Int) {
+        for (first, second) in [(1, 2), (2, 1)] {
+            on(world([takes(cost.ms), takes(cost.ms), usual], [w(0, 1), w(1, 1), w(2, 2), w(2, 3)], displays: two)) { run in
+                let rest = "wait \(1500 + cost * 15)"
+                run.does("click -1; wait 2000; card -\(first) \(target); \(rest)")
+                run.expect(1, UInt32(second == 1 ? 1 : 2))
+                #expect(run.home(of: UInt32(first)) == "\(target)")
+                run.does("workspace \(target); \(rest); workspace 1; \(rest); card -\(second) \(target); \(rest)")
+                run.expect(1, nil)
+                #expect(run.home(of: UInt32(second)) == "\(target)")
+                run.does("workspace \(target); \(rest); workspace 1; \(rest)")
+            }
+        }
+    }
+
     /// 18 in the judge's second list: it goes to the Dock, closes, or its app takes it off the screen while everything is small.
     @Test(arguments: ["minimise -2", "shut -2", "hide 1", "minimise -1"]) func j18TheEngineRestsAfterMissionControl(_ step: String) {
         on(world([usual, usual, usual], [w(0, 1), w(1, 1), w(2, 1)])) { run in

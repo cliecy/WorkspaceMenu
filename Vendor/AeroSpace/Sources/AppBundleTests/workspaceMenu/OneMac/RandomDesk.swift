@@ -404,7 +404,9 @@ extension MacSequence {
                 case 95:
                     steps += [.fullscreen, .wait(random.pick([1500, 3000]))]
                     steps += [random.pick([.leaveFullscreen, .key("workspace \(workspace())"), .key("focus-monitor \(side())"), .pick(app: random.number(0 ... 4), isDock: false)]), pause()]
-                case 96: steps += [.panel(random.pick(["loose", "keep", "free", "main", "even", "grid", "centered", "scrolling", "scrolling"])), pause()]
+                case 96:
+                    let isCard = random.number(0 ... 1) == 0
+                    steps += [isCard ? .card(random.number(0 ... 11), to: random.number(1 ... world.workspaces)) : .panel(random.pick(["loose", "keep", "free", "main", "even", "grid", "centered", "scrolling", "scrolling"])), pause()]
                 case 97: steps += [random.pick([.lock(3000), .sleeps(display: random.number(0 ... 2), ms: 3000), .missionControl(1500), .wallpaper(random.number(0 ... 2)), .restart(isCrash: false, after: 1500)]), .wait(2000)]
                 case 98: if world.displays.count > 1 { steps += [random.number(0 ... 1) == 0 ? .dockGoes(random.number(0 ... 2)) : displays(&random), .wait(2500)] }
                 default: steps += [random.pick([.comes(app: random.number(0 ... 4)), .movesItself(random.number(0 ... 11)), .quits(app: front)]), pause()]

@@ -813,6 +813,24 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         shapes.touches(workspace)
     }
 
+    /// In our panel they drag the card of this window onto a workspace. It goes there, and they stay where they are. If it had the keys, the program
+    /// says which window has them next, but the workspace is the same.
+    @MainActor func sendsCard(_ window: UInt32, to workspace: String) {
+        begins(isPlain: false)
+        piece?.arranges += 1
+        if homes[window] == workspace { return }
+        directions.touches(window)
+        shapes.touches(homes[window])
+        shapes.touches(workspace)
+        forgetsOrder(of: window)
+        leavesHole(window)
+        parked.remove(window)
+        if homes[window].flatMap({ display[$0] }) != Workspace.all.first(where: { $0.name == workspace }).map(Self.display) { places[window] = nil }
+        homes[window] = workspace
+        piece?.moved.insert(window)
+        if keys == .window(window) { wants(.open, since: mac.clock.now) }
+    }
+
     /// A setting that moves the windows of every workspace: the gaps between them.
     func changesSettings() {
         begins(isPlain: false)
