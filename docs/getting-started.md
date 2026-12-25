@@ -299,7 +299,7 @@ Prefer to keep running standalone AeroSpace? WorkspaceMenu works alongside it au
 | `⌘F` | Search workspaces, apps, and settings |
 | `⌘0` | Go to **All displays** |
 | `⌘,` | Go to **Settings → General** |
-| `⌘/` | Open **Quick guide & live shortcut cheatsheet** |
+| `⌘/` | Open **Quick guide & shortcuts** |
 | `⌥⌘I` | Show or hide the **Inspector** |
 | `⌘R` | Reload config |
 | `⌘Z` | Undo last action |

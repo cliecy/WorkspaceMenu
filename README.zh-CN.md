@@ -10,7 +10,7 @@
 
 <p align="center"><a href="https://cliecy.github.io/WorkspaceMenu/zh/"><img src="docs/images/look-zh.png" width="100%" alt="抬眼一看，全都在。菜单栏画着每个工作区和里面的 App。"></a></p>
 
-<p align="center"><a href="https://cliecy.github.io/WorkspaceMenu/zh/"><img src="docs/images/shapes-zh.gif" width="100%" alt="选个形状，它就不散。窗口开开关关，五种布局随时重新拼好。"></a></p>
+<p align="center"><a href="https://cliecy.github.io/WorkspaceMenu/zh/"><img src="docs/images/shapes-zh.gif" width="100%" alt="选个形状，它就不散。窗口开开关关，六种布局随时重新拼好。"></a></p>
 
 <p align="center"><a href="https://cliecy.github.io/WorkspaceMenu/zh/"><img src="docs/images/unplug-zh.gif" width="100%" alt="线一拔，接着干活。拔掉显示器，工作区搬到笔记本上，插回去又回家。"></a></p>
 
