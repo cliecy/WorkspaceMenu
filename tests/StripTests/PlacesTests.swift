@@ -356,6 +356,21 @@ extension ColumnStrip {
         check(s.moveEdge(.down, of: 1, by: 0.1) && close(heights(), before))
     }
 
+    /// Seed 764459014, sequence 1017: 2 was made a bit higher, and 3 paid for it.
+    @Test func anEdgeThatCannotMoveLeavesTheWholeStackAlone() {
+        var s = strip(1, 2, 3, focused: 2)
+        s.join(.left); s.focus(3); s.join(.left)
+        let high = screen(CGRect(x: 0, y: 0, width: 1080, height: 1920)) // Where 5 % are more than the 60 points that a window needs
+        func heights() -> [Double] { s.placements(on: high).map { Double($0.frame.height) } }
+        check(s.stacks == [[1, 2, 3]])
+        s.moveEdge(.down, of: 2, by: -1) // As low as it gets
+        let height = heights()[0]
+        s.fit(on: high, minimumSizes: [1: CGSize(width: 100, height: height + 200)]) // What 1 needs comes from the others
+        let before = heights(), strip = s
+        check(before[1] < 0.05 * high.area.height && before[2] > before[1])
+        check(!s.moveEdge(.up, of: 2, by: 0.3) && s == strip && close(heights(), before))
+    }
+
     @Test func aCommandForAnotherWindowLeavesTheFocusWhereItIs() {
         var s = strip(1, 2, 3, 4, 5, focused: 4)
         let frame = s.placements(on: screen()).first { $0.window == 4 }!.frame

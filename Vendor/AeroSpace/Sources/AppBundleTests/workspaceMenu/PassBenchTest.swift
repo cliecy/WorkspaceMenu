@@ -161,7 +161,7 @@ struct PassBenchTest {
     /// The pictures are up before any window moves, both ways are known, and they go only when the new windows are there.
     @Test func aSwitchSlidesAndThePicturesGoWhenTheWindowsAreThere() async throws {
         let host = FakeHost([1: CGRect(x: 0, y: 25, width: 1920, height: 1055)]), blur = FakeBlur()
-        SwitchMotion.style = nil
+        SwitchMotion.style = .slide
         let bench = try await PassBench(motion: { $0.makeMotion(host: host, blur: blur) })
         host.liftsAtOnce = true
         let old = bench.window("old", on: "1"), new = bench.window("new", on: "2")
@@ -187,7 +187,7 @@ struct PassBenchTest {
 
     @Test func quittingTakesThePicturesAwayFirst() async throws {
         let host = FakeHost([1: CGRect(x: 0, y: 25, width: 1920, height: 1055)])
-        SwitchMotion.style = nil
+        SwitchMotion.style = .slide
         let bench = try await PassBench(motion: { $0.makeMotion(host: host, blur: FakeBlur()) })
         let old = bench.window("old", on: "1"), new = bench.window("new", on: "2")
         try await bench.show("1")

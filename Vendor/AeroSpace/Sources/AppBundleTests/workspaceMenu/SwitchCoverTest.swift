@@ -76,7 +76,6 @@ final class FakeHost: MotionHosting {
     var liftsAtOnce = false
     func land(_ display: CGDirectDisplayID) { landed.append(display); if liftsAtOnce { lift(display) } }
     func noteWindows(_ windows: [MotionWindow]) { noted.append(windows) }
-    nonisolated func noteInput(click _: Bool) {}
     func displaysChanged() {}
     func setFullscreenDisplays(_ displays: Set<CGDirectDisplayID>) { fullscreen.append(displays) }
     func health() -> MotionHealth { .init(state: "", covered: 0, plain: [:], watchdog: 0, missingCalls: [], pictureBytes: 0) }
@@ -222,11 +221,12 @@ private final class SlidingMac {
 
     /// In view, at rest, without a cover or a blur and with an empty log.
     func start(_ workspaces: [SwitchOwner.DisplayId: String]) async {
+        let wasEnabled = host.enabled
         host.enabled = false
         visible = workspaces
         wish()
         await pass(1000)
-        host.enabled = true
+        host.enabled = wasEnabled
         blur.log = []
         forget()
     }
@@ -259,7 +259,7 @@ final class FakeBlur: SoftBlurring {
 /// One after the other, also with other suites: the style is the app's.
 @MainActor @Suite(.serializedGlobally)
 struct SwitchCoverTest {
-    init() { SwitchMotion.style = nil }
+    init() { SwitchMotion.style = .slide }
 
     private let left = CGRect(x: 0, y: 40, width: 800, height: 960), right = CGRect(x: 800, y: 40, width: 800, height: 960)
     private let height = SlidingMac.one.area.height
@@ -863,6 +863,16 @@ struct SwitchCoverTest {
         mac.show("2")
         await mac.pass(200)
         #expect(mac.blur.log.isEmpty && mac.host.begun.isEmpty && mac.frames[20] == SlidingMac.one.area)
+    }
+
+    /// Also with the permission, which may be there for the pictures in the panel.
+    @Test func beforeAnybodyChoosesNoPictureIsTaken() async {
+        SwitchMotion.style = nil
+        let mac = await nine("1")
+        #expect(!mac.host.enabled && mac.host.noted.isEmpty && mac.blur.log == [])
+        mac.show("2")
+        await mac.pass(200)
+        #expect(mac.host.begun.isEmpty && mac.blur.log == ["press 1", "lift 1"])
     }
 
     @Test func aChoiceTakesEffectAtOnce() {

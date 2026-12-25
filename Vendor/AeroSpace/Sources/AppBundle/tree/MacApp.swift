@@ -546,7 +546,8 @@ func getAxRect(window: AXUIElement) -> Rect? {
 
 extension NSRunningApplication {
     /// WorkspaceMenu
-    func comeToFront() {
+    @MainActor func comeToFront() {
+        defer { FocusOwner.shared.activated(processIdentifier) }
         if #available(macOS 14, *) {
             activate()
         } else {
