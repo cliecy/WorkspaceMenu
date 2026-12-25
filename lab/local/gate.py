@@ -166,6 +166,7 @@ class Gate:
         self.shown, self.display_of, self.displays = {}, {}, []  # What each display shows now, and which one a workspace belongs to
         self.blank, self.wallpaper, self.binding, self.scrolled = {}, [], {}, None
         self.eyes = self.paused = self.down = False
+        self.number, self.keyless, self.ruled = {}, [], set()  # Number of a display for the window manager; test workspaces without a key; those with a rule
 
     # ---- the window manager
 
@@ -190,7 +191,7 @@ class Gate:
     def read_displays(self):
         """Which workspace belongs to which display. The window manager counts displays its own way, so names decide."""
         names = [d["name"] for d in self.displays]
-        number = {}
+        self.number = number = {}
         for line in self.cli("list-monitors", "--format", "%{monitor-id}|%{monitor-appkit-nsscreen-screens-id}|%{monitor-name}").splitlines():
             monitor, index, name = line.split("|", 2)
             number[monitor] = names.index(name) if names.count(name) == 1 else int(index) - 1
@@ -205,6 +206,29 @@ class Gate:
     def current(self):
         return self.cli("list-workspaces", "--focused")
 
+    def stand(self, ws):
+        """There, and on the display it belongs to. A workspace without a rule that is empty and hidden does not exist
+        any more: the engine makes it anew, on the main display."""
+        self.cli("workspace", ws)
+        if ws in self.keys:
+            return
+        for _ in range(2):
+            now, monitor = (self.cli("list-workspaces", "--focused", "--format", "%{workspace}|%{monitor-id}") + "|").split("|")[:2]
+            if now != ws:
+                raise Stop(f"workspace {ws} did not come to the front")
+            if self.number.get(monitor) == self.display_of[ws]:
+                return
+            self.cli("move-workspace-to-monitor", "--workspace", ws, next(m for m, d in self.number.items() if d == self.display_of[ws]))
+            own = self.display_of[ws]
+            time.sleep(0.2)
+            self.read_displays()  # The other display shows something else now, too
+            self.display_of[ws] = own
+        raise Stop(f"workspace {ws} did not stay on display {self.display_of[ws] + 1}")
+
+    def send(self, ws, tag):
+        """The owner's key for that workspace, or the command where it has none."""
+        self.tool.tell(f"key {CODES[ws]} {tag}" if ws in self.keys else "\t".join(["run", tag, self.command, "workspace", ws]))
+
     def listed(self):
         """{window: (workspace, pid, app)} as the window manager sees it. No titles."""
         rows = [r.split("|", 3) for r in self.cli("list-windows", "--all", "--format", "%{window-id}|%{workspace}|%{app-pid}|%{app-name}").splitlines()]
@@ -213,7 +237,9 @@ class Gate:
     def bound(self):
         """The workspaces that Option and a key really switches to, from the config file itself."""
         path = pathlib.Path(self.cli("config", "--config-path")).expanduser()
-        self.binding = binding = tomllib.loads(path.read_text()).get("mode", {}).get("main", {}).get("binding", {})
+        config = tomllib.loads(path.read_text())
+        self.ruled = set(config.get("workspace-to-monitor-force-assignment", {}))
+        self.binding = binding = config.get("mode", {}).get("main", {}).get("binding", {})
         name = lambda ws: "0" if ws == "10" else ws.lower()
         return {ws for ws in CODES if binding.get(f"alt-{name(ws)}") in (f"workspace {ws}", [f"workspace {ws}"])}
 
@@ -247,7 +273,7 @@ class Gate:
         before = self.listed()
         used = {ws for ws, _, _ in before.values()}
         free = [ws for ws in ("5", "8", "10", "S", "7", "6", "4", "3", "2", "1", "9") if ws in self.display_of and ws not in used and ws in self.keys and ws != self.home]
-        self.own_ws = self.choose(free)
+        self.own_ws = self.choose(self.more(free, used))
         if len(self.own_ws) < 2:
             raise Stop(f"only {len(self.own_ws)} workspaces with a shortcut are empty; 2 are needed, better 4")
         self.owner_ws = sorted(used, key=lambda w: (len(w), w))
@@ -263,6 +289,20 @@ class Gate:
             if clock() > end:
                 raise Stop("the recorder did not start")
         self.start_apps()
+
+    def more(self, free, used):
+        """A display whose workspaces with a key are all in use gets some without one, from 11 on."""
+        for d in range(len(self.displays) if len(self.displays) > 1 else 0):
+            missing = 2 - sum(self.display_of[ws] == d for ws in free)
+            names = [str(n) for n in range(11, 30) if str(n) not in used and str(n) not in self.display_of and str(n) not in self.ruled]
+            for ws in names[:max(missing, 0)]:
+                self.display_of[ws] = d
+                free = [*free, ws]
+                self.keyless.append(ws)
+        if self.keyless:
+            self.notes.append(f"Workspaces {', '.join(self.keyless)} have no key: the gate switches to them with the command, and their times include the start of that program. "
+                              "Rows 'by command' are only about them.")
+        return free
 
     def choose(self, free):
         """At most 4 empty workspaces, two on each display where there are two."""
@@ -314,12 +354,12 @@ class Gate:
         windows are not in the pictures, so an empty workspace is only the first choice."""
         t, self.blank = self.tool, {}
         for d in range(len(self.displays)):
-            here = [ws for ws in self.display_of if self.display_of[ws] == d and ws not in self.own_ws and ws in CODES]
+            here = [ws for ws in self.display_of if self.display_of[ws] == d and ws not in self.own_ws and (ws in CODES or ws == self.home_shown.get(d))]
             ws = next((ws for ws in here if ws not in self.owner_ws), next(iter(here), None))
             if not ws:
                 self.notes.append(f"Colours: display {d + 1} has no workspace without a test app, so its wallpaper is not known and check 1 is not measured there.")
                 continue
-            self.cli("workspace", ws)
+            self.stand(ws)
             t.quiet(clock(), 0.6, 0.4, 3)
             if t.over:
                 self.notes.append(f"Colours: {self.covers()} did not go away, so check 1 is not measured on display {d + 1}.")
@@ -344,7 +384,7 @@ class Gate:
     def start_app(self, name, ws, every=0.3, must=True):
         """Whether the window manager took the window. It is asked `every` so many seconds."""
         # New windows go to the workspace in front, so an empty one has to be there first: nobody else's window may move.
-        self.cli("workspace", ws)
+        self.stand(ws)
         self.tool.quiet(clock(), 0.1, 0.08, 1)
         there = [a for w, (at, pid, a) in self.listed().items() if at == ws and pid not in self.pids.values()]
         if self.current() != ws or there:
@@ -478,8 +518,11 @@ class Gate:
         try:
             if back and self.home:
                 for d, ws in self.home_shown.items():
-                    if ws != self.home and self.shown.get(d) != ws:
-                        self.cli("workspace", ws, fail=False)
+                    if ws != self.home and (self.shown.get(d) != ws or self.keyless):
+                        try:
+                            self.stand(ws)
+                        except Stop as e:
+                            print(f"NOTE: display {d + 1} does not show workspace {ws} as before: {e}")
                 self.cli("workspace", self.home, fail=False)
                 if self.home_window:
                     self.cli("focus", "--window-id", self.home_window, fail=False)
@@ -512,13 +555,18 @@ class Gate:
         if held:  # Option stays down from before the first key until after the last
             t.tell("hold on")
             t.sleep(0.06)
+        if how == "key" and path[-1] not in self.keys:
+            more["keyless"] = True
         due = clock()
         for ws in path:
             while clock() < due:
                 time.sleep(0.001)
             due += gap
             tags.append(t.tag())
-            t.tell(f"key {CODES[ws]} {tags[-1]}" if how == "key" else "\t".join(["run", tags[-1], self.command, "workspace", ws]))
+            if how == "key":
+                self.send(ws, tags[-1])
+            else:
+                t.tell("\t".join(["run", tags[-1], self.command, "workspace", ws]))
         if held:
             t.sleep(0.04)
             t.tell("hold off")
@@ -586,10 +634,12 @@ class Gate:
                 self.go([ws], "key" if ws in ours else "cli", part, "own" if ws in ours else "owner")
 
     def part_burst(self, count=50, held=30):
-        ours = [ws for ws in self.own_ws if ws in self.places]
+        ours = sorted((ws for ws in self.own_ws if ws in self.places), key=lambda ws: ws in self.keyless)
         # Two of the same display where there are two, so both have to change
         a, b = next(((x, y) for x in ours for y in ours if x != y and self.display_of[x] == self.display_of[y]), ours[:2])
-        c = next((ws for ws in ours if ws not in (a, b)), a)
+        c = next((ws for ws in ours if ws not in (a, b) and self.display_of[ws] != self.display_of[a]), next((ws for ws in ours if ws not in (a, b)), a))
+        d = next((ws for ws in ours if ws not in (a, b, c) and self.display_of[ws] == self.display_of[c]), None)
+        by = lambda path: f" ({', '.join(dict.fromkeys(ws for ws in path if ws in self.keyless))} by command)" if set(path) & set(self.keyless) else ""
         usable = lambda path: all(ws in self.keys and ws in self.places for ws in path)
         sorts = []
         if usable("43219"):
@@ -599,8 +649,13 @@ class Gate:
         if usable("123"):
             sorts += [("1-2-3, 60 ms", list("123"), 0.06, 5), ("1-2-1, 60 ms", list("121"), 0.06, 5)]
         rest = count - sum(s[3] for s in sorts)
-        sorts += [("own a-b-c, 60 ms", [a, b, c], 0.06, rest // 3), ("own a-b-a, 60 ms", [a, b, a], 0.06, rest // 3),
+        sorts += [(f"own a-b-c, 60 ms{by([c])}", [a, b, c], 0.06, rest // 3), ("own a-b-a, 60 ms", [a, b, a], 0.06, rest // 3),
                   ("own back and forth, 90 ms", [a, b, a, b], 0.09, rest - 2 * (rest // 3))]
+        if d and self.display_of[c] != self.display_of[a]:
+            # A command takes its time to start, so a key has to come a little later to be the last word
+            gap = 0.15 if by([c, d]) else 0.06
+            for name, path in (("from display to display and back", [a, c, b]), ("on the second display, there and back", [c, d, c]), ("both displays, twice", [a, c, b, d])):
+                sorts.append((f"{name}, {gap * 1000:.0f} ms{by(path)}", path, gap, 8))
         # The same with Option held down all the time. Letting go of it between the keys can open what listens to Option twice.
         some = [("4-3-2-1-9, 40 ms", list("43219"), 0.04, 10)] if usable("43219") else []
         some += [("1-2-3, 60 ms", list("123"), 0.06, 5), ("1-2-1, 60 ms", list("121"), 0.06, 5)] if usable("123") else []
@@ -704,12 +759,12 @@ class Gate:
         """The test key every 15 ms while a switch runs: who gets it, and from when on. F20 types nothing anywhere."""
         t, ours = self.tool, [ws for ws in self.own_ws if ws in self.places]
         self.visit(ours[0])
-        firsts, wrong = [], Tries()
-        for i in range(1, 21):
+        firsts, slower, wrong = [], [], Tries()
+        for i in range(1, 41 if self.keyless else 21):
             ws = ours[i % len(ours)]
             self.answers()
             tag, last = t.tag(), None
-            t.tell(f"key {CODES[ws]} {tag}")
+            self.send(ws, tag)
             self.shows(ws)
             go = t.when("go", tag)["t"]
             for n in range(28):
@@ -720,17 +775,21 @@ class Gate:
             t.sleep(0.25)
             focus = self.places[ws]["focus"]
             got = sorted((e["t"], e["w"]) for name in self.pids for e in self.read(name) if e["e"] == "typed" and e["v"] == "probe" and e["t"] > go)
-            firsts.append(next((round((at - go) * 1000, 1) for at, w in got if w == focus), None))
+            (slower if ws in self.keyless else firsts).append(next((round((at - go) * 1000, 1) for at, w in got if w == focus), None))
             unsent = any(e["e"] == "unsent" and e["tag"] == last for e in t.events[-200:])
             wrong.append(["another app was in front 0.4 s after the switch"] if unsent else [] if got and got[-1][1] == focus else
                          ["nobody got the last key"] if not got or got[-1][0] < go + 0.35 else ["another window got the last key"])
         self.rows.append(judge.times("5 First key that reaches the new window", firsts, 60, 100, 20))
+        if slower:
+            self.rows.append(judge.times("5 First key that reaches the new window, by command", slower, 60, 100, 20))
         self.tally("5 A key 0.4 s after a switch reaches the new window", wrong, 20)
         # An empty workspace: the last test app moves out for a moment
-        slider, there = self.windows["slider"], self.lab_ws("slider")
-        base = next(ws for ws in ours if ws != there)
-        beside = [n for n in self.where[there] if n != "slider"]
-        for n in ["slider", *beside]:
+        there = self.lab_ws("slider")
+        if there in self.keyless:  # It would end as soon as it is empty and hidden
+            there = next((ws for ws in reversed(ours) if ws not in self.keyless), there)
+            self.notes.append(f"5 On an empty workspace nobody gets the key: tried on display {self.display_of[there] + 1} only. An empty workspace without a rule does not outlive a switch.")
+        base = next((ws for ws in ours if ws != there and self.display_of[ws] == self.display_of[there]), next(ws for ws in ours if ws != there))
+        for n in self.where[there]:
             self.cli("move-node-to-workspace", "--window-id", self.windows[n], base)
         tries, others = Tries(), {x["pid"] for ws in self.owner_ws if ws in self.places for x in self.places[ws]["windows"].values()}
         for _ in range(5):
@@ -745,9 +804,10 @@ class Gate:
             got = [name for name in self.pids for e in self.read(name) if e["e"] == "typed" and e["t"] >= go]
             tries.append([f"{got[0]} on {'the other display' if self.lab_ws(got[0]) in self.shown.values() else 'a hidden workspace'} got the key"] if got else ["an app with only hidden windows was in front"] if t.front in others else [])
         self.tally("5 On an empty workspace nobody gets the key", tries, 5)
-        for n in [*beside, "slider"]:
+        for n in self.where[there]:
             self.cli("move-node-to-workspace", "--window-id", self.windows[n], there)
         self.cli("workspace", there)
+        self.cli("focus", "--window-id", self.places[there]["focus"])
         self.settle()
 
     def part_move(self):
@@ -839,7 +899,7 @@ class Gate:
             self.visit(c)
             self.answers()
             tag = t.tag()
-            t.tell(f"key {CODES[a]} {tag}")
+            self.send(a, tag)
             self.shows(a)
             t.when("go", tag)
             t.sleep(0.3)
@@ -906,7 +966,7 @@ class Gate:
                 if busy:
                     i += 1
                     self.shows(ours[i % len(ours)])
-                    t.tell(f"key {CODES[ours[i % len(ours)]]} {t.tag()}")
+                    self.send(ours[i % len(ours)], t.tag())
                 t.sleep(0.5)
             after, took = self.usage(), clock() - start
             for program in after:
@@ -931,11 +991,17 @@ class Gate:
                 return
         raise Stop("WorkspaceMenu did not answer 40 s after its start")
 
-    def part_daily(self, tries=5):
+    def part_daily(self):
+        self.a_day("chat", "mate", "slider", f", display {self.display_of[self.lab_ws('chat')] + 1}" if len(self.displays) > 1 else "")
+        c, a = self.lab_ws("web"), self.lab_ws("plain")
+        if len(self.own_ws) == 4 and self.display_of[c] == self.display_of[a] != self.display_of[self.lab_ws("chat")]:
+            self.a_day("web", "narrow", "plain", f", display {self.display_of[c] + 1}")
+
+    def a_day(self, one, two, single, where, tries=5):
         """What a day brings besides switching, all with the test apps. Letters are real keys with Command, so they only
-        go to a test app in front; the rest the apps do by themselves when told (`say`)."""
+        go to a test app in front; the rest the apps do by themselves when told (`say`). `one` and `two` share a workspace, `single` has one of the same display."""
         t, w = self.tool, self.windows
-        c, a = self.lab_ws("chat"), self.lab_ws("slider")
+        c, a = self.lab_ws(one), self.lab_ws(single)
         b = next(ws for ws in self.own_ws if ws not in (a, c)) if len(self.own_ws) > 2 else c
         H, W, M, TAB = 4, 13, 46, 48
         name = lambda pid: next((n for n, p in self.pids.items() if p == pid), "another app")
@@ -986,7 +1052,7 @@ class Gate:
         def visit(ws):
             if not cleared:
                 return self.visit(ws)
-            self.cli("workspace", ws)  # Its windows are elsewhere, so nothing there can be waited for
+            self.stand(ws)  # Its windows are elsewhere, so nothing there can be waited for
             self.settle()
 
         def focus(ws, app):
@@ -1013,69 +1079,69 @@ class Gate:
         # 1 One of two is hidden, and comes back with Command and Tab
         hidden, back = Tries(), Tries()
         for _ in range(tries):
-            focus(c, "chat")
+            focus(c, one)
             if not press(H):
                 hidden.append(None)
                 continue
             t.sleep(1)
-            hidden.append(shown(c) + to("mate"))
+            hidden.append(shown(c) + to(two))
             pressed = press(TAB)
             t.sleep(1.2)
-            came = t.front == self.pids["chat"]
+            came = t.front == self.pids[one]
             if pressed and not came:
                 self.notes.append(f"daily: Command and Tab chose {name(t.front)}, not the app that was hidden.")
-            back.append(shown(c) + self.faults(c) + to("chat") if pressed and came else None)
+            back.append(shown(c) + self.faults(c) + to(one) if pressed and came else None)
             if not came:
-                self.bring("chat")
+                self.bring(one)
                 t.sleep(1)
-        self.tally("14 Cmd-H of one of two: the other gets the keys, the workspace stays", hidden, tries)
-        self.tally("14 Back with Cmd-Tab: in its own place, with the keys", back, tries)
+        self.tally(f"14 Cmd-H of one of two: the other gets the keys, the workspace stays{where}", hidden, tries)
+        self.tally(f"14 Back with Cmd-Tab: in its own place, with the keys{where}", back, tries)
 
         # 7 Minimised with the key, back as from the Dock
         mini = Tries()
         for _ in range(tries):
-            focus(c, "chat")
+            focus(c, one)
             since = clock()
-            if not press(M) or not heard("chat", "mini", since, "on"):
+            if not press(M) or not heard(one, "mini", since, "on"):
                 mini.append(None)
                 continue
             t.sleep(1)
             stayed = shown(c)
-            since = say("chat", "restore")
-            self.bring("chat")
-            returned = heard("chat", "mini", since, "off")
+            since = say(one, "restore")
+            self.bring(one)
+            returned = heard(one, "mini", since, "off")
             t.sleep(1.2)
-            mini.append(stayed + (self.faults(c) + to("chat") if returned else ["it did not come back"]))
-        self.tally("14 Minimised with Cmd-M and back: its own place", mini, tries)
+            mini.append(stayed + (self.faults(c) + to(one) if returned else ["it did not come back"]))
+        self.tally(f"14 Minimised with Cmd-M and back: its own place{where}", mini, tries)
 
         # 6 Native fullscreen
         full = Tries()
         for _ in range(tries):
-            focus(c, "chat")
-            since = say("chat", "fullscreen")
-            if not heard("chat", "full", since, "on"):
+            focus(c, one)
+            since = say(one, "fullscreen")
+            if not heard(one, "full", since, "on"):
                 full.append(None)
                 continue
             t.sleep(1.5)
-            since = say("chat", "fullscreen")
-            left = heard("chat", "full", since, "off")
+            since = say(one, "fullscreen")
+            left = heard(one, "full", since, "off")
             t.sleep(2)
             full.append((shown(c) + self.faults(c)) if left else ["it did not leave fullscreen"])
-        self.tally("14 Native fullscreen and back: every window at its old place, the same order", full, tries)
+        self.tally(f"14 Native fullscreen and back: every window at its old place, the same order{where}", full, tries)
 
         # 8 Something attached to a window
         for word, title in (("sheet", "A sheet"), ("picker", "A file picker")):
             stays = Tries()
             for _ in range(tries):
-                focus(c, "mate")
-                since = say("mate", word)
-                sheet = heard("mate", "sheet", since)
+                focus(c, two)
+                since = say(two, word)
+                sheet = heard(two, "sheet", since)
                 if not sheet or sheet is True:
                     stays.append(None)
                     continue
                 t.track(self.known | {sheet})
                 t.sleep(1)
-                before, parent = t.rects.get(sheet), t.rects[w["mate"]]
+                before, parent = t.rects.get(sheet), t.rects[w[two]]
                 out = [] if before else [f"{title.lower()} is not on the screen"]
                 self.go([a], "key", "", "way")
                 t.sleep(0.8)
@@ -1087,14 +1153,14 @@ class Gate:
                 if before and not now:
                     out.append("it is gone")
                 elif before:
-                    moved = [q - p for q, p in zip(t.rects[w["mate"]], parent)]
+                    moved = [q - p for q, p in zip(t.rects[w[two]], parent)]
                     if not analyse.near(now, [before[0] + moved[0], before[1] + moved[1], *before[2:]]):
                         out.append(f"at {list(now)}, before {list(before)}")
                 stays.append(out + shown(c) + self.faults(c))
-                say("mate", "unsheet")
+                say(two, "unsheet")
                 t.sleep(0.6)
                 t.track(self.known)
-            self.tally(f"14 {title} over a window stays with it over a switch away and back, no size changes", stays, tries)
+            self.tally(f"14 {title} over a window stays with it over a switch away and back, no size changes{where}", stays, tries)
 
         # 4 An app ends by itself while it is in front
         ended = Tries()
@@ -1104,16 +1170,16 @@ class Gate:
             t.sleep(1.2)
             ended.append(shown(a) + self.faults(a) + to(*self.where[a]))
             away()
-        self.tally("14 The app in front quits by itself: the workspace stays, the neighbour gets the keys", ended, tries)
+        self.tally(f"14 The app in front quits by itself: the workspace stays, the neighbour gets the keys{where}", ended, tries)
 
         # 10 A window that comes and goes three times in a second
         flash = Tries()
         for _ in range(tries):
-            focus(a, "slider")
-            say("slider", "flash")
+            focus(a, single)
+            say(single, "flash")
             t.sleep(3)
             flash.append(shown(a) + self.faults(a))
-        self.tally("14 A window opens and closes three times in a second: the others at their places", flash, tries)
+        self.tally(f"14 A window opens and closes three times in a second: the others at their places{where}", flash, tries)
 
         # 5 A window opens where nobody looks
         late = Tries()
@@ -1121,7 +1187,7 @@ class Gate:
         for _ in range(tries):
             focus(a, "extra")
             since, tag = clock(), t.tag()
-            t.tell(f"key {CODES[c]} {tag}")
+            self.send(c, tag)
             self.shows(c)
             t.when("go", tag)
             t.sleep(0.1)
@@ -1131,7 +1197,7 @@ class Gate:
             late.append(shown(c) if opened else None)
             say("extra", "close")
             t.sleep(0.6)
-        self.tally("14 A window opens on a hidden workspace 0.1 s after a key: the workspace of the key stays", late, tries)
+        self.tally(f"14 A window opens on a hidden workspace 0.1 s after a key: the workspace of the key stays{where}", late, tries)
 
         # 9 One app, two windows, two workspaces
         focus(a, "extra")
@@ -1154,7 +1220,7 @@ class Gate:
                 got = keys()
                 right.append(shown(ws) + ([] if t.top == window else ["another window is on top"])
                              + ([] if got and got[0][1] == window else [f"{got[0][0] if got else 'nobody'}{' on the other workspace' if got and got[0][0] == 'extra' else ''} got the key"]))
-        self.tally("14 One app with a window on each of two workspaces: the right one in front, with the keys", right, tries * 2)
+        self.tally(f"14 One app with a window on each of two workspaces: the right one in front, with the keys{where}", right, tries * 2)
         say("extra", "close")
         t.sleep(0.6)
         away()
@@ -1175,12 +1241,12 @@ class Gate:
             alone.append(shown(a) + to())
             self.bring("extra")
             t.sleep(1)
-        self.tally("14 Cmd-H of the only app: the workspace stays, nobody gets the key", alone, tries)
+        self.tally(f"14 Cmd-H of the only app: the workspace stays, nobody gets the key{where}", alone, tries)
         away()
         for tab, found in ((False, closed), (True, chosen)):
             for _ in range(tries):
                 extra(a)
-                focus(c, "chat")  # The app before this one, so Command and Tab choose it
+                focus(c, one)  # The app before this one, so Command and Tab choose it
                 focus(a, "extra")
                 pressed = press(*([W, TAB] if tab else [W]))
                 t.sleep(1.5)
@@ -1198,14 +1264,14 @@ class Gate:
                     found.append(shown(at) + to(app))
                 visit(a)
                 away()
-        self.tally("14 Cmd-W of the last window: the workspace stays, nobody gets the key", closed, tries)
-        self.tally("14 Cmd-W and Tab with Command held: the chosen app is followed", chosen, tries)
+        self.tally(f"14 Cmd-W of the last window: the workspace stays, nobody gets the key{where}", closed, tries)
+        self.tally(f"14 Cmd-W and Tab with Command held: the chosen app is followed{where}", chosen, tries)
         for n in self.where[a]:
             self.cli("move-node-to-workspace", "--window-id", w[n], a)
         cleared.clear()
         self.visit(a)
         self.settle()
-        self.tally("14 Afterwards every window is where it was", [self.faults(a)], 1)
+        self.tally(f"14 Afterwards every window is where it was{where}", [self.faults(a)], 1)
 
     def part_kill(self):
         """The window manager is killed and started again: twice 5 s after a switch, once 1.5 s and once 30 ms after one.
@@ -1223,7 +1289,7 @@ class Gate:
             t.sleep(1)
             if hurry:
                 tag = t.tag()
-                t.tell(f"key {CODES[at]} {tag}")
+                self.send(at, tag)
                 self.shows(at)
                 t.when("go", tag)
                 t.sleep(0.03)
@@ -1373,6 +1439,8 @@ class Gate:
             self.rows.append(judge.count(title, "0 wrong", 0, 0, 1))
             return
         ws = usable[0]
+        if self.keyless:
+            self.notes.append(f"{title}: tried on display {self.display_of[ws] + 1} only. {', '.join(self.keyless)} have no stored layout, and the app cannot be told to forget a new one.")
         names = ["plain", "chat", "mate", "web", "slider"]
         ids = {self.windows[n]: n for n in names}
         old_places = {n: self.lab_ws(n) for n in self.windows}
@@ -1400,7 +1468,7 @@ class Gate:
             self.unscroll()
         # Everything back, for the parts after this one
         for home in self.own_ws:
-            self.cli("workspace", home)
+            self.stand(home)
             self.settle()
             for n, at in old_places.items():
                 if at == home:

@@ -489,7 +489,7 @@ class Mac:
     """`stubborn`: an app that comes forward right after a key does not change the workspace, as it should be."""
 
     def __init__(self, displays=ONE, touched_at=0, stubborn=True, deaf=False, overlay="good", style="slide"):
-        self.style, self.crosses = style, False
+        self.style, self.crosses, self.placed = style, False, {}
         self.asleep, self.sheets, self.stretch, self.last, self.full, self.follows = set(), {}, 0, None, False, False
         self.displays, self.log, self.said, self.switched, self.touched_at, self.stubborn, self.deaf = displays, [], [], 0, touched_at, stubborn, deaf
         self.at, self.focus, self.free, self.paused, self.left, self.asked = "6", {}, {}, False, False, ""
@@ -500,6 +500,8 @@ class Mac:
         self.windows = {100 + i: (ws, 900 + i, f"App{i}") for i, ws in enumerate(["1", "2", "3", "4", "9", "6"])}
 
     def display(self, ws):
+        if ws.isdigit() and int(ws) > 10:  # No rule: a new one comes up on the main display
+            return self.placed.setdefault(ws, 0)
         return 1 if len(self.displays) == 2 and ws in ("6", "7", "8", "9", "10") else 0
 
     # A small scrolling layout: columns of windows on a strip, the one with the focus always in view
@@ -560,6 +562,13 @@ class Mac:
 
     def go(self, ws):
         self.at = self.shown[self.display(ws)] = ws
+        used = {v[0] for v in self.windows.values()} | set(self.shown)
+        self.placed = {w: d for w, d in self.placed.items() if w in used}  # Empty and hidden: gone
+
+    def carry(self, ws, d):
+        old = self.placed[ws]
+        self.placed[ws], self.shown[d] = d, ws
+        self.shown[old] = "1"
 
 
 class FakeGate(gate.Gate):
@@ -573,14 +582,14 @@ class FakeGate(gate.Gate):
         ended = gate.subprocess.Popen(["/usr/bin/true"])
         ended.wait()
         self.wm = ended.pid
-        self.command, self.home, self.home_window, self.keys = "/a path/aerospace", self.current(), "105", set(gate.CODES)
+        self.command, self.home, self.home_window, self.keys = "/a path/aerospace", self.current(), "105" if self.mac.at == "6" else "100", set(gate.CODES)
         how = "all-monitors-outer-frame" if self.mac.crosses else "workspace"
         self.binding = {"alt-h": f"focus --boundaries {how} left", "alt-l": f"focus --boundaries {how} right", "alt-shift-h": "move left", "alt-shift-l": "move right",
                         "alt-ctrl-l": "join-with right", "alt-minus": "resize width -100", "alt-equal": "resize width +100", "alt-1": "workspace 1"}
         self.read_displays()
         self.home_shown = dict(self.shown)
         used = {v[0] for v in self.mac.windows.values()}
-        self.own_ws = self.choose([ws for ws in ("5", "8", "10", "S") if ws not in used])
+        self.own_ws = self.choose(self.more([ws for ws in ("5", "8", "10", "S") if ws not in used], used))
         self.owner_ws = sorted(used)
         self.out.mkdir(parents=True)
         self.tool = FakeTool(self.mac)
@@ -595,9 +604,13 @@ class FakeGate(gate.Gate):
         elif args[0] == "list-monitors":
             return "\n".join(f"{i + 1}|{i + 1}|{d['name']}" for i, d in enumerate(m.displays))
         elif args[0] == "list-workspaces" and "--all" in args:
-            return "\n".join(f"{ws}|{m.display(ws) + 1}|{'true' if ws in m.shown else 'false'}" for ws in gate.CODES)
+            return "\n".join(f"{ws}|{m.display(ws) + 1}|{'true' if ws in m.shown else 'false'}" for ws in [*gate.CODES, *m.placed])
+        elif args[0] == "list-workspaces" and "--format" in args:
+            return f"{m.at}|{m.display(m.at) + 1}"
         elif args[0] == "list-workspaces":
             return m.at
+        elif args[0] == "move-workspace-to-monitor":
+            m.carry(args[2], int(args[3]) - 1)
         elif args[0] == "list-windows":
             return "\n".join(f"{w}|{ws}|{pid}|{app}" for w, (ws, pid, app) in m.windows.items())
         elif args[0] == "focus" and (fail or window in m.windows):
@@ -628,7 +641,7 @@ class FakeGate(gate.Gate):
         return ""
 
     def start_app(self, name, ws, every=0.3, must=True):
-        self.cli("workspace", ws)
+        self.stand(ws)
         n = 200 + len(self.mac.said) + len(self.pids)
         while n in self.mac.windows:
             n += 1
@@ -682,12 +695,43 @@ class Flow(unittest.TestCase):
                 self.assertEqual(bool(g.tool.blurs), style == "soft")
                 self.assertNotIn("**FAIL**", said, said)
 
+    def keyless(self, parts, empty=False):
+        """Every workspace with a key is in use on the second display, where 11 is shown."""
+        mac = Mac(PAIR)
+        mac.windows.update({107: ("8", 907, "App7"), 108: ("10", 908, "App8"), 109: ("7", 909, "App9")})
+        if not empty:
+            mac.windows[110] = ("11", 910, "App10")
+        mac.placed, mac.shown, mac.at = {"11": 1}, ["1", "11"], "1"
+        g, stopped, said = self.run_gate(mac, parts)
+        self.assertIsNone(stopped)
+        self.assertEqual({ws: g.display_of[ws] for ws in g.own_ws}, {"5": 0, "S": 0, "12": 1, "13": 1})
+        self.assertNotIn("**FAIL**", said, said)
+        self.assertEqual((mac.shown, mac.at, mac.placed["11"]), (["1", "11"], "1", 1))
+        return g, (g.out / "table-full.md").read_text()
+
+    def test_a_display_without_a_free_key_switch(self):
+        g, text = self.keyless(["switch", "burst"])
+        self.assertIn("own windows, display 2, by command", text)
+        self.assertNotIn("own windows, display 1, by command", text)
+        self.assertIn("from display to display and back, 150 ms (12 by command) | 0 of 8", text)
+
+    def test_a_display_without_a_free_key_move(self):
+        g, text = self.keyless(["keys", "move", "life"], empty=True)
+        self.assertIn("First key that reaches the new window, by command", text)
+
+    def test_a_display_without_a_free_key_strip(self):
+        self.keyless(["strip"])
+
+    def test_a_display_without_a_free_key_daily(self):
+        g, text = self.keyless(["daily"], empty=True)
+        self.assertEqual({d: sum(r[0].endswith(f"display {d}") for r in g.rows) for d in (1, 2)}, {1: 14, 2: 14})
+
     def test_a_day(self):
         for displays in (ONE, PAIR):
             g, stopped, said = self.run_gate(Mac(displays), ["daily"])
             self.assertIsNone(stopped)
             rows = {r[0]: r for r in g.rows}
-            self.assertEqual(len(rows), 14)
+            self.assertEqual(len(rows), 14 * len(displays))
             self.assertEqual({n: r[1] for n, r in rows.items() if r[3] not in ("pass", "too few")}, {}, said)
 
     def test_a_day_with_faults(self):
@@ -743,17 +787,18 @@ class Flow(unittest.TestCase):
         for displays, shown in ((PAIR, ["1", "6"]), (ONE, ["6"])):
             mac = Mac(displays)
             g, stopped, said = self.run_gate(mac, ["switch", "burst", "keys", "move", "life"])
+            both = 24 if len(displays) == 2 else 0  # Bursts from display to display
             self.assertIsNone(stopped)
             self.assertEqual((mac.at, mac.shown), ("6", shown))
             real = [w for w in g.switches if w["kind"] == "switch"]
             self.assertEqual(sum(w["group"] == "own" for w in real), 64)
             self.assertGreaterEqual(sum(w["group"] == "owner" for w in real), 42)
-            self.assertEqual(sum(w["group"] == "burst" for w in g.switches), 80)
+            self.assertEqual(sum(w["group"] == "burst" for w in g.switches), 80 + both)
             self.assertEqual(sum(bool(w.get("held")) for w in g.switches), 30)
             self.assertFalse(mac.held or mac.open)
             self.assertIn("4-3-2-1-9, 40 ms, Option held | 0 of 10 | 0 wrong | pass", (g.out / "table-full.md").read_text())
             said += (g.out / "table-full.md").read_text()
-            self.assertIn("6 Last key wins, all | 0 of 50 | 0 wrong | pass", said)
+            self.assertIn(f"6 Last key wins, all | 0 of {50 + both} | 0 wrong | pass", said)
             self.assertNotIn("**FAIL**", said, said)
             self.assertNotIn("Wrong at the end", said)
             self.assertIn("6 Last key wins, all, Option held | 0 of 30 | 0 wrong | pass", said)

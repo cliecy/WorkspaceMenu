@@ -516,9 +516,11 @@ def rows(raw):
         for group, title, need in (("own", "own windows", 60), ("owner", "the owner's windows", 40)):
             for d, display in enumerate(displays):
                 some = [w for w in real if w["group"] == group and w["display"] == d]
-                out += switch_rows(some, title + more + (f", display {d + 1}" if several else ""), need // len(displays), display["hz"])
+                out += switch_rows(some, title + more + (f", display {d + 1}" if several else "") + (", by command" if any(w.get("keyless") for w in some) else ""), need // len(displays), display["hz"])
         a = {"group": "both displays" + more if several else "own windows" + more}
-        out.append(times(f"5 Keyboard at the new window, own windows{more}", [w["keys_late"] for w in real if w["group"] == "own"], 60, 100, 60, **a))
+        out.append(times(f"5 Keyboard at the new window, own windows{more}", [w["keys_late"] for w in real if w["group"] == "own" and not w.get("keyless")], 60, 100, 30 if any(w.get("keyless") for w in real) else 60, **a))
+        if any(w.get("keyless") for w in real):
+            out.append(times(f"5 Keyboard at the new window, own windows{more}, by command", [w["keys_late"] for w in real if w.get("keyless")], 60, 100, 30, **a))
         if several:
             out.append(count(f"D A switch changes nothing on the other display{more}", "0", sum(bool(w["other"]) for w in real), len(real), 60, **a))
             jumps = [w for w in by(part) if w["kind"] == "focus"]
