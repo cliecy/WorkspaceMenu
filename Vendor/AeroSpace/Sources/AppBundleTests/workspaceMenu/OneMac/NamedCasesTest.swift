@@ -719,6 +719,19 @@ import Testing
         }
     }
 
+    /// The same columns are in view at the same places, and the same one has the keys.
+    @Test(arguments: ["workspace 2; wait 1500; workspace 1", "workspace 2; wait 40; workspace 3; wait 40; workspace 1", "lock 4000", "resolution; wait 1500; resolution"]) func s7ComesBackAsItWas(_ steps: String) {
+        on(row) { run in
+            run.does("focus right; wait 1500; resize width +100; wait 1500; focus right; wait 1500; focus left; wait 1500")
+            func columns() -> [UInt32: CGRect] { run.frames.filter { (1 ... 5).contains($0.key) && !run.mac.isOutOfSight($0.value) } }
+            let before = columns()
+            #expect(before.count == 2)
+            run.does("\(steps); wait 2500")
+            #expect(columns() == before)
+            run.expect(1, 2)
+        }
+    }
+
     // MARK: Worlds
 
     /// Quick to answer, and like most apps not at once on the screen or in front.
