@@ -50,7 +50,7 @@ func runRefreshPass(
 func runLightSession<T>(
     _ event: RefreshSessionEvent,
     _: RunSessionGuard,
-    picksWorkspace: Bool = false, // WorkspaceMenu: see FocusTurn
+    picksWorkspace: WorkspacePick? = nil, // WorkspaceMenu: see FocusTurn
     picksFocus: Bool = false,
     body: @MainActor () async throws -> T,
 ) async throws -> T {
@@ -59,7 +59,7 @@ func runLightSession<T>(
     if !WindowPermission.shared.mayRun(event) { throw WindowPermissionMissing() } // WorkspaceMenu
     if !event.isFocusFollowsMouse { RefreshOwner.shared.commandBegan() } // Give priority to runSession
     defer { if !event.isFocusFollowsMouse { RefreshOwner.shared.commandEnded(event) } }
-    if !event.isFocusFollowsMouse { cancelFocusFollowsMouse() } // WorkspaceMenu: it is older
+    cancelFocusFollowsMouse(event) // WorkspaceMenu: it is older
     return try await $refreshSessionEvent.withValue(event) {
         let turn = FocusTurn(picksWorkspace: picksWorkspace, picksFocus: picksFocus || event.isFocusFollowsMouse)
         defer { turn.end() }

@@ -10,10 +10,12 @@ protocol AbstractApp: AnyObject, Hashable, AeroAny {
     var bundlePath: String? { get }
     /// WorkspaceMenu: with Cmd-H, for example
     @MainActor var isHidden: Bool { get }
+    @MainActor var hasQuit: Bool { get }
 }
 
 extension AbstractApp {
     @MainActor var isHidden: Bool { false }
+    @MainActor var hasQuit: Bool { false }
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         if lhs.pid == rhs.pid {

@@ -20,61 +20,81 @@ import Common
     // Interestingly, this callback seems to not fire when the mouse is down which is good,
     // because this is how I want it to work for windows/tabs/files dragging
     focusFollowsMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { @MainActor event in
-        let location = event.locationInWindow.asMyPoint.withYAxisFlipped
-        focusFollowsTask?.cancel()
-        guard let token: RunSessionGuard = .isServerEnabled else { return }
-        if !WindowPermission.shared.mayRun() { return } // WorkspaceMenu: the task asks every app the mouse passes
-        let number = FocusOwner.shared.nextRead() // WorkspaceMenu: a key pressed while this looks for the window is newer
-        focusFollowsTask = Task.startUnstructured { @MainActor in
-            try checkCancellation(.cancellable)
-            // Ignores macOS menubar dropdown, but, unfortunately, it doesn't ignore non-native menu-like fake windows.
-            // todo: It would be cool to somehow reuse isWindowHeuristic logic here
-            if await isAxWindowUnderMouse(location) == false { return }
-            try checkCancellation(.cancellable)
-            let workspace = location.monitorApproximation.visibleWorkspace
-            var window: Window? = nil
-            for child in workspace.floatingWindowsContainer._mruChildren {
+        mouseMoved(to: event.locationInWindow.asMyPoint.withYAxisFlipped, isOverWindow: isAxWindowUnderMouse)
+    }
+}
+
+@MainActor func mouseMoved(to location: Point, isOverWindow: @escaping @Sendable (Point) async -> Bool?) {
+    focusFollowsTask?.cancel()
+    guard let token: RunSessionGuard = .isServerEnabled else { return }
+    if !WindowPermission.shared.mayRun() { return } // WorkspaceMenu: the task asks every app the mouse passes
+    let number = FocusOwner.shared.nextRead() // WorkspaceMenu: a key pressed while this looks for the window is newer
+    focusFollowsTask = Task.startUnstructured { @MainActor in
+        try checkCancellation(.cancellable)
+        // Ignores macOS menubar dropdown, but, unfortunately, it doesn't ignore non-native menu-like fake windows.
+        // todo: It would be cool to somehow reuse isWindowHeuristic logic here
+        if await isOverWindow(location) == false { return }
+        try checkCancellation(.cancellable)
+        let window = try await windowUnderMouse(location)
+        // WorkspaceMenu
+        if let point = hover.commandAt { hover.putThere(try await windowUnderMouse(point)?.windowId) }
+        guard let window else { return hover.left() }
+        guard hover.isNew(window.windowId) else { return }
+        try await FocusTurn.$cause.withValue(number) {
+            try await runLightSession(.focusFollowsMouse, token) {
                 try checkCancellation(.cancellable)
-                guard let child = child as? Window else { continue }
-                guard let rect = try await child.getAxRect(.cancellable) else { continue }
-                if rect.contains(location) {
-                    window = child
-                    break
-                }
-            }
-            if window == nil {
-                window = location.findWindowRecursively(in: workspace.rootTilingContainer, virtual: false, fullscreenCoversAll: true)
-            }
-            if let window, hover.isNew(window.windowId) { // WorkspaceMenu
-                try await FocusTurn.$cause.withValue(number) {
-                    try await runLightSession(.focusFollowsMouse, token) {
-                        try checkCancellation(.cancellable)
-                        if window.nodeWorkspace?.isVisible == true { _ = window.focusWindow() }
-                    }
-                }
+                guard window.nodeWorkspace?.isVisible == true else { return }
+                _ = window.focusWindow()
+                hover.entered(window.windowId)
             }
         }
     }
 }
 
+@MainActor private func windowUnderMouse(_ location: Point) async throws -> Window? {
+    let workspace = location.monitorApproximation.visibleWorkspace
+    for child in workspace.floatingWindowsContainer._mruChildren {
+        try checkCancellation(.cancellable)
+        guard let child = child as? Window else { continue }
+        guard let rect = try await child.getAxRect(.cancellable) else { continue }
+        if rect.contains(location) { return child }
+    }
+    try checkCancellation(.cancellable)
+    return location.findWindowRecursively(in: workspace.rootTilingContainer, virtual: false, fullscreenCoversAll: true)
+}
+
 /// WorkspaceMenu: a window gets the focus when the pointer comes to it. What a command has put under the pointer doesn't
 /// get it by the next small movement.
 struct Hover {
+    /// The window that the pointer is in, once it has the focus, or if a command has put it there.
     private var last: OpaqueWindowId?
-    private var isAfterCommand = false
+    /// Where the pointer was when a command ran. Which window is there now shows only once it is done.
+    private(set) var commandAt: Point?
 
-    mutating func isNew(_ window: OpaqueWindowId) -> Bool {
-        defer { last = window; isAfterCommand = false }
-        return !isAfterCommand && window != last
-    }
-    mutating func commandRan() { isAfterCommand = true }
+    func isNew(_ window: OpaqueWindowId) -> Bool { window != last }
+    /// Only now: as long as the pointer moves on, each movement cancels the one before.
+    mutating func entered(_ window: OpaqueWindowId) { last = window }
+    mutating func left() { last = nil }
+    mutating func commandRan(at point: Point) { commandAt = point }
+    mutating func putThere(_ window: OpaqueWindowId?) { last = window; commandAt = nil }
 }
 @MainActor private var hover = Hover()
 
-/// WorkspaceMenu: a command or a click is newer.
-@MainActor func cancelFocusFollowsMouse() {
+/// WorkspaceMenu: a command is newer. Sessions that no key or click has started, and commands that only list something, are not.
+@MainActor func cancelFocusFollowsMouse(_ event: RefreshSessionEvent, pointer: Point = mouseLocation) {
+    switch event {
+        case .hotkeyBinding, .menuBarButton, .globalObserverLeftMouseUp: break
+        case .socketServer(is ListWindowsCmdArgs), .socketServer(is ListWorkspacesCmdArgs), .socketServer(is ListMonitorsCmdArgs): return
+        case .socketServer: break
+        default: return
+    }
     focusFollowsTask?.cancel()
-    hover.commandRan()
+    hover.commandRan(at: pointer)
+}
+
+@MainActor func resetHoverForTests() {
+    focusFollowsTask?.cancel()
+    hover = Hover()
 }
 
 @concurrent

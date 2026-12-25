@@ -34,7 +34,7 @@ final class NoSession {
 func runCommandSession<T>(
     _ event: RefreshSessionEvent,
     _ token: RunSessionGuard,
-    picksWorkspace: Bool = false,
+    picksWorkspace: WorkspacePick? = nil,
     picksFocus: Bool = false,
     body: @MainActor () async throws -> T,
 ) async throws -> T {
