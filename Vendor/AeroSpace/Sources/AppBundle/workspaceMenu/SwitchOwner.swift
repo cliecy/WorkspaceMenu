@@ -225,6 +225,8 @@ enum SwitchOwner {
         var isAdrift = false
         /// Asked for a size, and not seen since. Until then the seen size may be an old one.
         var isSizeOpen = false
+        /// It was asked away before anyone knew where it was, and this is the number of that ask. Its answer says so.
+        var firstPark: Int?
         /// The list had it nowhere on screen while nothing was on its way: it is on another Space, or its app has taken it
         /// off the screen. It gets its place, but nobody waits to see it there.
         var isOffScreen = false
@@ -462,6 +464,11 @@ private struct Step {
     }
 
     private mutating func take(_ answer: Owner.Answer, _ number: Int) {
+        // Also if the ask is over, because the window went away meanwhile: nothing else says where it was
+        if let id = state.windows.first(where: { $0.value.firstPark == number })?.key {
+            if case .parked(let from?) = answer, state.windows[id]!.home == nil, !isHidden(from) { state.windows[id]!.home = home(from) }
+            state.windows[id]!.firstPark = nil
+        }
         guard let id = state.windows.first(where: { $0.value.ask?.number == number })?.key else {
             needsLook = true // Too late, but the window may have moved
             return
@@ -504,12 +511,14 @@ private struct Step {
     }
 
     /// Everything is unknown, and macOS may have moved it: every window goes back to its place. The last wish was made for
-    /// another Mac, so nothing happens before the next one.
+    /// another Mac, so nothing happens before the next one. Paused, only windows that aren't out yet go anywhere: the others
+    /// are the user's, who may have moved them.
     private mutating func startOver() {
         for id in state.windows.keys {
             var window = state.windows[id]!
-            if !state.isPaused { window.wanted = .nothing }
-            window.isFromHome = window.isFromHome || window.home != nil
+            let isOut = state.isPaused && window.ask == nil && !window.isFromHome
+            if !state.isPaused || isOut { window.wanted = .nothing }
+            window.isFromHome = window.isFromHome || window.home != nil && !isOut
             window.ask = window.ask.map { Owner.Ask(number: $0.number, goal: nil, isOnItsWay: true) }
             (window.seen, window.settled, window.reachedAt, window.isOffScreen) = (nil, nil, nil, false)
             window.forgetTries()
@@ -884,6 +893,7 @@ private struct Step {
                 let isHome = window.home.flatMap { home in window.seen.map { $0.isAt(home.frame) && $0.hasSize(of: home.frame) } } ?? true
                 isOnItsWay = window.isFromHome || window.ask != nil || !isHome
                 window.isFromHome = true
+                if window.home == nil { window.firstPark = state.lastNumber }
                 actions.append(.park(id, on: window.display, number: state.lastNumber))
         }
         window.ask = Owner.Ask(number: state.lastNumber, goal: goal, isOnItsWay: isOnItsWay)

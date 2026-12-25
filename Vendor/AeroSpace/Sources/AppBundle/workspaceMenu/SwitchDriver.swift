@@ -182,9 +182,6 @@ final class SwitchDriver {
         takeDisplays()
         if state.isPaused {
             tell(.resume)
-            if hasUntoldDisplays { tell(.displays(displays.map(\.known))) }
-            if hasUntoldWake { tell(.wake) }
-            (hasUntoldDisplays, hasUntoldWake) = (false, false)
             look() // The user may have moved anything
         }
         if isCommand, state.isLocked { tell(.wake) } // Somebody pressed a key
@@ -426,8 +423,8 @@ final class SwitchDriver {
             return later { $0.tell(.answered(number, .failed)) }
         }
         outside.note(window, wanted)
-        // The home of a tile is its place in the layout
-        let key = writer.ask(id, wanted, isFocused: currentFocus.live.windowOrNil === window, wantsFrameBefore: isParking && window.isFloating)
+        // The home of a tile is its place in the layout. A window of a hidden app is in neither tree, and may be a free one
+        let key = writer.ask(id, wanted, isFocused: currentFocus.live.windowOrNil === window, wantsFrameBefore: isParking && !(window.parent is TilingContainer))
         let pid = window.app.pid, same = requests[pid]?[key]
         requests[pid, default: [:]][key] = Request(window: id, number: number, isPlaced: same?.isPlaced ?? false)
         // It joined the one that is open, which may be half done
@@ -600,15 +597,11 @@ final class SwitchDriver {
         formerDisplays = Array((formerDisplays + displays.filter { old in !new.contains { $0.known == old.known } }).suffix(20))
         displays = new
         mismatches = 0
-        if state.isPaused { hasUntoldDisplays = true } else { tell(.displays(new.map(\.known))) }
+        tell(.displays(new.map(\.known)))
     }
 
-    /// While paused every window is the user's, and the owner would put them back to where they were before. It hears of
-    /// all this when the engine goes on.
-    private var hasUntoldDisplays = false, hasUntoldWake = false
-
-    func locked() { if !state.isPaused { tell(.lock) } }
-    func woke() { if state.isPaused { hasUntoldWake = true } else { tell(.wake) } }
+    func locked() { tell(.lock) }
+    func woke() { tell(.wake) }
 
     /// `frames` go before what the owner wants. Needs no answer on the main thread, and never takes longer than `timeout`.
     func quit(_ frames: [UInt32: CGRect], timeout: Duration) {
