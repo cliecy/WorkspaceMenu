@@ -372,14 +372,13 @@ struct RefreshOwnerTest {
         try await bench.finish()
     }
 
-    /// A shortcut moves a free window or a tile, and its tab changes at any moment after that. The next shortcut can come before
-    /// the app has said that there is a new one.
+    /// A shortcut moves a free window or a tile, and its tab changes at any moment after that, also before the app has said what is
+    /// in front. The next shortcut can come before it has said that there is a new one.
     @Test(arguments: BenchTabs.allCases, [
         ["floating", "layout tiling"], ["floating", "layout tiling", "workspace 2"], ["floating", "workspace 2"], ["floating", "workspace 2", "workspace 1"],
         ["tiling", "layout floating"], ["tiling", "move left", "workspace 2"], ["tiling", "workspace 2"], ["tiling", "workspace 2", "workspace 1"],
     ])
     func aTabThatChangesWhileItsWindowMovesTakesItsPlace(tabs: BenchTabs, commands: [String]) async throws {
-        var start: [String: String] = [:]
         /// How it ends, on workspace 1 and with the name of the first tab.
         func play(answersAfter: Int, changeAfter delay: Int?) async throws -> [String: String] {
             let bench = try await makeBench([("a", "1"), ("tab", "1"), ("b", "2")])
@@ -390,7 +389,6 @@ struct RefreshOwnerTest {
             try await bench.settle()
             if tab.isFloating { tab.movesItself(to: Point(x: 300, y: 200)) }
             try await bench.settle()
-            start = view(bench)
             tab.benchApp.answers = .after(answersAfter)
             bench.command(commands[1])
             if let delay {
@@ -415,11 +413,45 @@ struct RefreshOwnerTest {
             #expect(end.keys.sorted() == ["a", "tab"])
             for delay in delays {
                 let view = try await play(answersAfter: answersAfter, changeAfter: delay)
-                // Until its app has said what is in front, no command changes a window. Then it is the new tab's, which gets the place of the old
-                // one. The window is known to have the keyboard, so the command waits for its app no longer than `sureLimit`
-                let isTooEarly = delay < answersAfter && .milliseconds(answersAfter) < FocusOwner.sureLimit && !commands[1].hasPrefix("workspace")
-                #expect(view == (isTooEarly ? start : end), "\(delay) ms, answers after \(answersAfter) ms")
+                #expect(view == end, "\(delay) ms, answers after \(answersAfter) ms")
             }
+        }
+    }
+
+    /// Another tab, and a shortcut before a pass has seen that the two are one window. It acts on that window, and not only until
+    /// the next pass. The app is quick enough to say what the tab is before the shortcut runs, or it isn't.
+    @Test(arguments: [(false, 10), (true, 10), (false, 40), (true, 40)], ["move-node-to-workspace 2", "layout floating", "move left", "fullscreen on"])
+    func aShortcutRightAfterATabChangeCounts(tab: (isKnown: Bool, answersAfter: Int), command: String) async throws {
+        /// How it ends on both workspaces.
+        func play(after delay: Int?) async throws -> [[String: String]] {
+            let bench = try await makeBench([("a", "1"), ("old", "1"), ("b", "2")])
+            let old = bench.windows[1]
+            bench.click(old)
+            try await bench.settle()
+            if tab.isKnown {
+                let new = bench.selectTab("new", insteadOf: old)
+                try await bench.settle()
+                bench.selectTab("old", insteadOf: new)
+                try await bench.settle()
+            }
+            old.benchApp.answers = .after(tab.answersAfter)
+            bench.selectTab("new", insteadOf: old)
+            if let delay { await bench.pass(delay) } else { try await bench.settle() }
+            bench.command(command)
+            try await bench.settle()
+            var ends: [[String: String]] = []
+            for name in ["1", "2"] {
+                try await bench.show(name)
+                ends.append(view(bench))
+            }
+            try await bench.finish()
+            return ends
+        }
+        let end = try await play(after: nil)
+        #expect(end.map { $0["new"] != nil } == (command.hasSuffix("2") ? [false, true] : [true, false]))
+        for delay in [0, 1, 2, 3, 4, 6, 8, 12].map({ $0 * tab.answersAfter / 2 }) {
+            let ends = try await play(after: delay)
+            #expect(ends == end, "\(delay) ms")
         }
     }
 
