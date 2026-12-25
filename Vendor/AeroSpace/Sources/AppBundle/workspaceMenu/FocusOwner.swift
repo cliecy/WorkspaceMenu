@@ -55,6 +55,7 @@ final class FocusOwner {
         followedFrom = nil
         sent = nil
         known = nil
+        overlays = nil
         FocusTurn.bodies = []
         refresh = Self.realRefresh
         withdraw = Self.realWithdraw
@@ -88,9 +89,15 @@ final class FocusOwner {
 
     /// The user picked it in our panel, outside of any command.
     func choose(_ window: Window) {
+        let before = currentFocus
         requests.decided(by: requests.nextNumber())
         _ = window.focusWindow()
+        userLeft(before)
         askAtOnce(window, raises: true)
+    }
+
+    private func userLeft(_ before: FrozenFocus) {
+        if currentFocus.workspaceName != before.workspaceName { SavedPlaces.shared.userWentElsewhere() }
     }
 
     /// The newest request goes out, if it hasn't yet.
@@ -126,6 +133,10 @@ final class FocusOwner {
 
     /// The data should flow (from nativeFocused to focused).
     func reported(_ window: Window?, read: Int) async {
+        if let window, let overlays, overlays.pid == window.app.pid, overlays.ids.contains(where: { !SwitchDriver.shared.isOnScreen($0) }) {
+            self.overlays = nil
+            requests.overlayClosed(pid: window.app.pid)
+        }
         if window?.isNewSince != nil { return } // Nobody knows yet whether it is a popup. The answer comes with its place
         if let last = requests.leaves(report(window), read: read, now: now), await hasEnded(last.window) {
             // One that hides as soon as another one is chosen has not made macOS choose that one
@@ -148,7 +159,8 @@ final class FocusOwner {
         if window.parent is MacosPopupWindowsContainer { return .popup(pid: window.app.pid) }
         // A minimized window or one of a hidden app has no workspace to go to
         guard let workspace = window.toLiveFocusOrNil()?.workspace else { return .nothing }
-        return .window(target(window), isElsewhere: workspace != currentFocus.live.workspace, isNew: known?.contains(window.number) == false)
+        return .window(target(window), isElsewhere: workspace != currentFocus.live.workspace, isNew: known?.contains(window.number) == false,
+                       hasSpace: window.inNativeSpace)
     }
 
     private func hasEnded(_ id: OpaqueWindowId) async -> Bool {
@@ -182,7 +194,17 @@ final class FocusOwner {
     func cameToFront(pid: Int32) {
         let isLeftHidden = requests.appInFront.map { $0 != pid && app($0)?.isHidden == true } ?? false
         perform(requests.cameToFront(pid: pid, isLeftHidden: isLeftHidden, now: now))
+        overlays = pid == FocusRequests.Target.desktop.pid ? nil : (pid, SwitchDriver.shared.overlays(of: pid))
+        Task.startUnstructured { @MainActor in // It can show a moment after its app has come
+            await EngineTime.current.sleep(self.now + Self.overlayLimit)
+            if self.overlays?.pid == pid { self.overlays?.ids.formUnion(SwitchDriver.shared.overlays(of: pid)) }
+        }
     }
+
+    /// The app that came to the front last, with its windows above everything. When one of them is gone by the time the app says
+    /// which window it has, macOS has picked that one: a launcher that closed before its slow app answered.
+    private var overlays: (pid: Int32, ids: Set<UInt32>)?
+    private static let overlayLimit: Duration = .milliseconds(50)
 
     /// The user has hidden the app of the focused window. Asking for it would show it again. The next window here has the
     /// focus now. A command that names a hidden window still gets it: that request is on its way.
@@ -288,8 +310,10 @@ final class FocusOwner {
                         if let actions = self.requests.due(number, now: self.now) { self.perform(actions) } else { self.refresh() }
                     }
                 case .follow(let id):
-                    followedFrom = currentFocus
+                    let before = currentFocus
+                    followedFrom = before
                     _ = Window.get(byId: id)?.focusWindow()
+                    if requests.isUsersChoice { userLeft(before) }
             }
         }
     }

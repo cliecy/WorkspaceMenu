@@ -89,6 +89,7 @@ final class EngineSession {
     var windowsChanged: @MainActor () -> Void = {}
     private var started = false
     private var lockWatcher: ScreenLockWatcher?
+    private var logoutWatcher: LogoutWatcher?
     private var observer: NSKeyValueObservation?
 
     static var externalRunning: Bool {
@@ -175,6 +176,7 @@ final class EngineSession {
             places.engine = embedded
             places.locked = { ScreenLock.isLocked }
             lockWatcher = ScreenLockWatcher { [weak places] locked in places?.screenLockChanged(locked) }
+            logoutWatcher = LogoutWatcher { [weak places] goesOn in places?.logout(goesOn) }
             places.begin()
             workspaceMenuArrangementNoted = { [weak places] in places?.note() }
             workspaceMenuHandlingClick = { [weak self] in self?.handlingMenuClick() == true }

@@ -57,6 +57,8 @@ final class RefreshOwner {
     private var watch: Task<Void, Never>?
     private var alarm: (due: ContinuousClock.Instant, task: Task<Void, Never>)?
     private var doubts = WindowDoubts()
+    /// Apps that were asked for their windows and didn't say, or not everything. They may have more.
+    private(set) var unanswered: Set<pid_t> = []
     /// Workspaces as they were before a window in them counted as closed.
     private var before: [String: TreeSnapshot] = [:]
 
@@ -102,6 +104,7 @@ final class RefreshOwner {
         for (pid, windows) in zip(apps, answers ?? []) where windows != .silent {
             work.answers[pid] = .init(asked: asked, hasNews: false, windows: windows)
         }
+        unanswered = Set(apps)
         _ = await runRefreshPass(work, from: source, .startup, layoutWorkspaces: false)
         self.source = source
     }
@@ -122,6 +125,7 @@ final class RefreshOwner {
         isOurs = Self.realIsOurs
         requests = RefreshRequests()
         doubts = WindowDoubts()
+        unanswered = []
         before = [:]
     }
 
@@ -245,6 +249,7 @@ final class RefreshOwner {
         }
         for window in newWindows where isReady(window) { unsettled.unread.insert(window.app.pid) } // Its app didn't say what it is
         watchNewWindows()
+        unanswered = unanswered.subtracting(work.answers.keys).union(unsettled.unread)
         return unsettled
     }
 

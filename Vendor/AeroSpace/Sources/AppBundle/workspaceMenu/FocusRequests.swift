@@ -11,13 +11,14 @@ import Foundation
 /// - A command that started before the one that made the last decision no longer decides (`isOverruled`).
 /// - A read that was asked for before the last decision can't change it (`reported`).
 ///
-/// The one rule for a window that comes to the front: only the late answer to an earlier request is undone. Then the model
-/// stays, and the newest window is sent for once more. Everything else is followed, because the user can have done it in a
-/// way that nobody told us about. In order:
+/// The one rule for a window that comes to the front: what the user can have done is followed, and the rest is undone. Then
+/// the model stays, and the newest window is sent for once more. In order:
 /// 1. The user has chosen it since the last command: a click, the Dock, Cmd-Tab. It is followed at once.
 /// 2. Its app was asked for earlier and hadn't come yet. It is late.
 /// 3. The newest request is still on its way, and nobody has asked for this window. It is taken for late too.
-/// 4. Anything else is followed.
+/// 4. Within a second of the last command nobody has pressed a key or clicked, and it would change the workspace. The app came
+///    by itself. Not if the window has just opened or has a Space of its own: a swipe says nothing.
+/// 5. Anything else is followed.
 ///
 /// Before all that comes what macOS picks by itself, because the window with the keyboard has just ended (`End`). That
 /// isn't followed to another workspace.
@@ -63,12 +64,13 @@ struct FocusRequests {
     /// What has the keyboard, as the focused window of the app in front.
     enum Report: Equatable {
         /// `isElsewhere`: it is on another workspace than the focus. `isNew`: it wasn't there yet at the newest request.
-        case window(Target, isElsewhere: Bool, isNew: Bool = false)
+        /// `hasSpace`: it is in native fullscreen.
+        case window(Target, isElsewhere: Bool, isNew: Bool = false, hasSpace: Bool = false)
         /// A popup, a sheet or the like. It says that its app is in front, and nothing else.
         case popup(pid: Int32)
         case nothing
 
-        var window: Target? { if case .window(let window, _, _) = self { window } else { nil } }
+        var window: Target? { if case .window(let window, _, _, _) = self { window } else { nil } }
     }
 
     enum Action: Equatable {
@@ -104,6 +106,8 @@ struct FocusRequests {
         var hasPopup = false
         /// A click brought it. An earlier request for it can still come.
         var isClicked = false
+        /// Control or Option went down before it came, as for a launcher. That chooses no window.
+        var isByLauncherKey = false
 
         var target: Target? { window.map { Target(window: $0, pid: pid) } }
     }
@@ -127,6 +131,8 @@ struct FocusRequests {
     }
 
     private(set) var newest: Request?
+    /// The last window that was followed came to the front because the user did something, as far as anybody can tell.
+    private(set) var isUsersChoice = false
     /// When a command last asked for the focus. Nil once macOS or the user has chosen and nothing is on its way any more.
     private(set) var askedAt: ContinuousClock.Instant?
     private var front: Front?
@@ -251,12 +257,12 @@ struct FocusRequests {
         switch report {
             // Our window got the keyboard only because another one of ours has closed, our settings for example. The user
             // doesn't see it, so the window of the model has to be asked for, unless it was and hasn't come
-            case .window(.desktop, isElsewhere: true, _) where newest?.target != .desktop && !onTheWay.contains(.desktop):
+            case .window(.desktop, isElsewhere: true, _, _) where newest?.target != .desktop && !onTheWay.contains(.desktop):
                 let isNew = read > decidedAt
                 let actions = heardNothing(read, now)
                 if isNew, newest.map({ $0.state == .confirmed }) ?? true { decidedAt = nextNumber() }
                 return actions
-            case .window(let window, let isElsewhere, let isNew):
+            case .window(let window, let isElsewhere, let isNew, let hasSpace):
                 if let front, read < front.number, front.pid != window.pid { // Another app has come since
                     guard newest?.app == window.pid, read > decidedAt else { return [] }
                     let followed = follow(window, read)
@@ -269,7 +275,7 @@ struct FocusRequests {
                     put(window, read, now, isEcho: true)
                     return []
                 }
-                return found(window, isElsewhere, isNew, read, now)
+                return found(window, isElsewhere, isNew, hasSpace, read, now)
             case .popup(let pid):
                 if front?.pid == pid { front?.hasPopup = true }
                 guard let newest, newest.state == .sent, !newest.isClick else { return [] }
@@ -289,10 +295,21 @@ struct FocusRequests {
         }
     }
 
+    /// A window of the app in front that was above everything has closed, and the app didn't say in time that it had the keyboard.
+    /// As after `Report.popup`, macOS picks the next window. Not if the user went to the app itself.
+    mutating func overlayClosed(pid: Int32) {
+        guard front?.pid == pid else { return }
+        front?.hasPopup = true
+        if front?.isByLauncherKey == true, case .app(pid) = choice {
+            choice = nil
+            newest?.state = .confirmed
+        }
+    }
+
     /// The app that the user has chosen says which window it has. Another app may have come and gone since, and answered
     /// first.
     private func isAnswer(_ report: Report, _ read: Int) -> Bool {
-        if case .window(let window, _, _) = report { newest?.app == window.pid && read > decidedAt } else { false }
+        if case .window(let window, _, _, _) = report { newest?.app == window.pid && read > decidedAt } else { false }
     }
 
     private mutating func heardNothing(_ read: Int, _ now: ContinuousClock.Instant) -> [Action] {
@@ -308,7 +325,7 @@ struct FocusRequests {
         blankSince = nil
     }
 
-    private mutating func found(_ window: Target, _ isElsewhere: Bool, _ isNew: Bool, _ read: Int, _ now: ContinuousClock.Instant) -> [Action] {
+    private mutating func found(_ window: Target, _ isElsewhere: Bool, _ isNew: Bool, _ hasSpace: Bool, _ read: Int, _ now: ContinuousClock.Instant) -> [Action] {
         // When its app came, if that was heard before the read
         let time = front.flatMap { $0.pid == window.pid && $0.window == nil ? $0.time : nil } ?? now
         let isAfterPopup = front.map { $0.pid == window.pid && $0.hasPopup } ?? false
@@ -344,6 +361,7 @@ struct FocusRequests {
         // The app is there, its window isn't yet. One that opened here since is no answer: the user has gone on
         if newest.state != .confirmed, newest.target?.pid == window.pid, !isNew || isElsewhere { return missed(now) }
         if isElsewhere, newest.state == .waiting || newest.state == .sent { return echo(now) }
+        if isElsewhere, !isNew, !hasSpace, newest.state == .confirmed, newest.target != nil, isRecent(time) { return echo(now) }
         let actions = follow(window, read, isChosen: false)
         unexplained = (window.window, newest)
         return actions
@@ -366,7 +384,7 @@ struct FocusRequests {
     private var isClickOpen: Bool { if case .any = choice { true } else { false } }
 
     /// The user has done something since that can bring an app to the front.
-    private var isChoiceOpen: Bool {
+    var isChoiceOpen: Bool {
         switch choice {
             case .key, .any: true
             case .app, nil: false
@@ -385,13 +403,14 @@ struct FocusRequests {
     }
 
     /// Within a second of the last command. An app that was asked for before it can still be late.
-    private func isRecent(_ time: ContinuousClock.Instant) -> Bool { askedAt.map { time <= $0 + Self.lateness } ?? false }
+    func isRecent(_ time: ContinuousClock.Instant) -> Bool { askedAt.map { time <= $0 + Self.lateness } ?? false }
 
     /// `isChosen`: by the user. A window that came by itself takes nothing from a command whose key was pressed before that and
     /// that still waits: the key is the last thing that the user did.
     private mutating func follow(_ window: Target, _ read: Int, isChosen: Bool = true) -> [Action] {
         // The user chose the app earlier than it said which window it has
         if isChosen, newest?.app != window.pid { decidedBy = max(decidedBy, read) }
+        isUsersChoice = isChosen
         decidedAt = nextNumber()
         choice = nil
         end = nil
@@ -495,6 +514,7 @@ struct FocusRequests {
             if case .key(isCommand: true) = choice, isDebt { commandSince = now } else { commandSince = nil }
             decidedBy = nextNumber()
             decidedAt = decidedBy
+            if case .key(isCommand: false) = choice { front?.isByLauncherKey = true }
             choice = .app(pid)
             newest = Request(target: nil, number: nextNumber(), state: .sent, app: pid)
             return [.withdraw]
@@ -533,7 +553,7 @@ struct FocusRequests {
     }
 
     private func isFollowed(_ report: Report, _ read: Int, _ now: ContinuousClock.Instant) -> Bool {
-        guard case .window(let window, isElsewhere: true, _) = report else { return false }
+        guard case .window(let window, isElsewhere: true, _, _) = report else { return false }
         var copy = self
         return copy.reported(report, read: read, now: now).contains(.follow(window.window))
     }
@@ -649,6 +669,7 @@ struct FocusRequests {
 
     /// The keys belong to a shortcut of ours.
     mutating func usedShortcut() {
+        commandSince = nil
         if case .key = choice { choice = nil }
     }
 }
