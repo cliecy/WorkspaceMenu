@@ -146,7 +146,7 @@ WorkspaceMenu 将内置 AeroSpace 平铺引擎、原生 macOS 菜单栏工作区
 | `join-with`、`split` | — | 把工作区切到**自由平铺**（可撤销） |
 | `macos-native-fullscreen`（需自行绑定） | macOS 原生全屏 | macOS 原生全屏空间 |
 
-初始配置里的 `focus` 和 `move` 到了边缘会去相邻的显示器。在你自己的配置里，这是选项 `--boundaries all-monitors-outer-frame`，例如 `focus --boundaries all-monitors-outer-frame left`；`swap` 也有这个选项，两边的大小都不变。十秒内按反方向的键就会回去。
+初始配置里的 `focus` 和 `move` 到了边缘会去相邻的显示器。在你自己的配置里，这是选项 `--boundaries all-monitors-outer-frame`，例如 `focus --boundaries all-monitors-outer-frame left`；`swap` 也有这个选项，两边的大小都不变。十秒内按反方向的键就会回去。保持布局关闭时，`move` 先在本屏的槽位之间移动，然后越过边缘；你自己浮动的窗口会直接过去。窗口从它越过的那一侧进入，放得下就保持大小；按反方向的键会把它放回原处，除非你中途移动过它。
 
 > **为什么 `⌥F` 在哪里都顺手不打架：** 在浮动窗口上（保持布局关，或你自己设为浮动的窗口），`fullscreen` 会在铺满屏幕前记住窗口原来的精确位置与尺寸（默认保留外边距，加 `--no-outer-gaps` 可贴满屏幕）。再按一次 `⌥F` 立即还原；如果你在最大化后手动把窗口拖走或改了大小，下次按 `⌥F` 会从新位置重新最大化，而不是跳回很久前的旧位置。
 >

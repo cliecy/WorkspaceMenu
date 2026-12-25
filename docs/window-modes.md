@@ -22,7 +22,7 @@ The workspace tiles with AeroSpace's tiling tree, and the engine keeps the tree 
 - **New windows** take their slot straight away, without appearing somewhere else first. In **Main and stack** and **Main on top** they join the end of the stack; the main window stays.
 - **Closing a window** lets the others fill the gap, and the shape stays.
 - **Resizing** a window (`⌥-` / `⌥=` or dragging its edge) moves its neighbours. The proportions you set, such as a wider main window, are kept when windows open or close. `balance-sizes` evens them out again.
-- **Moving.** `⌥⇧H/J/K/L` and dragging a window onto another swap windows between slots; the shape doesn't change.
+- **Moving.** `⌥⇧H/J/K/L` and dragging a window onto another swap windows between slots; the shape doesn't change. At the edge, `move --boundaries all-monitors-outer-frame …` goes on to the next display, with Keep layout on or off.
 - **Apps that move their own window**, for example to restore a saved position, are pulled back into their slot.
 - `arrange promote` makes the focused window the main one. It has no default shortcut; record one in **Settings → Shortcuts**.
 - `join-with` and `split` change the tree by hand, so in a shaped layout they switch the workspace to **Free tiling** and say so, with **Undo**.
@@ -240,7 +240,7 @@ These come from how AeroSpace works and cannot be bypassed reliably:
 - **新窗口**直接出现在自己的槽位，不会先出现在别处再跳过去。在**主窗口与堆叠**和**主窗口在上**中，新窗口加到堆叠末尾，主窗口不变。
 - **关闭窗口**后其余窗口补位，形状不变。
 - **调整大小**（`⌥-` / `⌥=` 或拖动窗口边缘）时邻居跟着变。你调好的比例（例如更宽的主窗口）在开关窗口后保持不变。`balance-sizes` 重新均分。
-- **移动：** `⌥⇧H/J/K/L` 或把窗口拖到另一个窗口上，会在槽位之间交换窗口，形状不变。
+- **移动：** `⌥⇧H/J/K/L` 或把窗口拖到另一个窗口上，会在槽位之间交换窗口，形状不变。到了边缘，`move --boundaries all-monitors-outer-frame …` 会继续去相邻的显示器，保持布局开着或关着都一样。
 - **App 自己挪动窗口**（例如恢复上次的位置）时，会被拉回槽位。
 - `arrange promote` 把当前窗口设为主窗口。它没有默认快捷键，可以在**设置 → 快捷键**中录制。
 - `join-with` 和 `split` 会手动改树，所以在有形状的布局里执行时，会把工作区切到**自由平铺**并给出提示，可**撤销**。

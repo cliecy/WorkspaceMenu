@@ -46,6 +46,9 @@ struct MoveCommand: Command {
                     return moveOut(tilingWindow: currentWindow, direction: direction, io, args, env)
                 }
             case .floatingWindowsContainer: // floating window
+                if args.boundaries == .allMonitorsOuterFrame, let workspace = currentWindow.nodeWorkspace {
+                    return await moveFloating(currentWindow, in: workspace, args, io) // WorkspaceMenu
+                }
                 if let workspace = currentWindow.nodeWorkspace, workspace.windowMode == .onDemand,
                    let handler = workspaceMenuActionHandler
                 {
