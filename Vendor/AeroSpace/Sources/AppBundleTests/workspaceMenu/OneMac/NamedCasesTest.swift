@@ -2386,6 +2386,31 @@ import Testing
         }
     }
 
+    /// Cmd-Tab to an app that runs and has no window: the Finder often, or one whose last window has closed. Nothing moves and nobody has the keys. The
+    /// next key works, `close` closes nothing that they aren't in, and a window that this app opens then comes here.
+    @Test(arguments: [1, 40, 120]) func d33AnAppWithoutAWindow(_ cost: Int) {
+        var stays = takes(cost.ms)
+        stays.leavesWithLastWindow = false
+        for key in ["workspace 2", "workspace 1", "focus left", "focus right", "open 2", "close", "click -1", "tab 0", "dock 0"] {
+            for pause in [30, 300, 1500] {
+                on(world([takes(cost.ms), usual, stays], [w(0, 1), w(1, 1), w(0, 2), w(2, 3)])) { run in
+                    run.does("workspace 3; wait 1500; shut -4; wait \(1500 + cost * 10); workspace 1; wait \(1500 + cost * 10); tabEmpty 2; wait \(pause)")
+                    #expect(run.mac.keyWindow == nil)
+                    run.does("\(key); wait \(3000 + cost * 10)")
+                    #expect(run.gone == [4], "\(key), \(pause) ms later: \(run.gone)")
+                    switch key {
+                        case "workspace 2": run.expect(2, 3)
+                        case "workspace 1": run.expect(1, nil, isAnyWindow: true)
+                        case "open 2": run.expect(1, 5)
+                        case "click -1", "tab 0", "dock 0": run.expect(1, 1)
+                        default: #expect(run.focused == "1")
+                    }
+                    run.does("workspace 2; wait 1500; workspace 1; wait 1500")
+                }
+            }
+        }
+    }
+
     /// `close-all-windows-but-current`, right after the person has gone to another window of this workspace. That one stays, or nothing closes. Never
     /// the one that they are in.
     @Test(arguments: [1, 15, 40, 120], ["dock 1", "tab 1", "click -2"]) func e63CloseAllButTheOneInFront(_ cost: Int, _ goes: String) {

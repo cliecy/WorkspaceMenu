@@ -374,7 +374,10 @@ extension MacSequence {
                 case ..<54:
                     // They do something in it, or go on and come back to it later
                     steps += [.dialog, pause(), random.pick([.close(front), .close(front), .key("close"), .click(random.number(0 ... 11)), .key("workspace \(workspace())")]), pause()]
-                case ..<60: steps += [.pick(app: random.number(0 ... 4), isDock: random.number(0 ... 2) == 0), pause()]
+                case ..<60:
+                    // Some apps stay without a window
+                    let app = random.number(0 ... 4)
+                    steps += [.pick(app: app, isDock: random.number(0 ... 2) == 0), .pickEmpty(app: app), pause()]
                 // There and back
                 case 60:
                     let one = random.number(0 ... 4), other = random.number(0 ... 4)

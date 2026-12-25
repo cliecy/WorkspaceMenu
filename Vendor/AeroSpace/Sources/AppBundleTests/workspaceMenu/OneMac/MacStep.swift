@@ -34,6 +34,8 @@ enum MacStep: Equatable, CustomStringConvertible {
     case card(Int, to: Int)
     /// Cmd-Tab, a click in the Dock, or something in a menu that opens the app. With Option held the Dock also hides the app in front.
     case pick(app: Int, isDock: Bool, isMenu: Bool = false, hidesOther: Bool = false)
+    /// Cmd-Tab to an app that has no window: the Finder often, or one whose last window has closed. It is in front, and nobody has the keys.
+    case pickEmpty(app: Int)
     /// ⌘`: the next window of the app in front, also one that waits in its corner.
     case cycle
     case drag(Int, x: Int, y: Int)
@@ -110,6 +112,7 @@ enum MacStep: Equatable, CustomStringConvertible {
             case "clickLate": .clickLate(number(0))
             case "wallpaper": .wallpaper(number(0))
             case "gaps": .gaps(number(0))
+            case "tabEmpty": .pickEmpty(app: number(0))
             case "card": .card(number(0), to: number(1))
             case "tab": .pick(app: number(0), isDock: false)
             case "cycle": .cycle
@@ -190,6 +193,7 @@ enum MacStep: Equatable, CustomStringConvertible {
             case .hoverPicture(let number): "the pointer goes to picture \(number) beside the row"
             case .wallpaper(let display): "click the wallpaper of display \(display)"
             case .gaps(let points): "in the settings: \(points) points between the windows"
+            case .pickEmpty(let app): "Cmd-Tab to app \(app), which has no window"
             case .card(let window, let workspace): "in the panel: the card of window \(window) goes onto workspace \(workspace)"
             case .cycle: "Cmd-` to the next window of the app"
             case .edge(let window, let x, let y): "drag the edge of window \(window) by \(x),\(y)"
@@ -703,6 +707,12 @@ final class MacRun {
                     judge.hides(other)
                     mac.hide(other)
                 }
+            case .pickEmpty(let number):
+                guard let app = app(number), !app.isHidden, app !== mac.front, app.windows.allSatisfy({ $0.place == .closed }) else { break }
+                judge.leaves()
+                mac.pressCommand(holdingFor: 0)
+                mac.pass(mac.pick(5.ms ... 30.ms))
+                mac.comesToFront(app)
             case .cycle:
                 guard let app = mac.front, !app.isHidden, !app.isHung, let now = mac.keyWindow else { break }
                 let all = app.windows.filter { $0.place == .desktop && $0.isOnScreen }.sorted { $0.id < $1.id }
