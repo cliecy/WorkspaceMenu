@@ -1149,14 +1149,18 @@ class Gate:
 
         def press(*codes, held=100):
             """`held`: how long Command stays down after the last key, in ms."""
+            return sent("command " + ",".join(map(str, codes)) + " {} " + str(held))
+
+        def sent(line):
+            """Whether the recorder did it. `line`: with {} where the tag goes."""
             tag = t.tag()
-            t.tell(f"command {','.join(map(str, codes))} {tag} {held}")
-            end = clock() + 3
+            t.tell(line.format(tag))
+            end = clock() + 5
             while clock() < end:
                 for e in reversed(t.events[-200:]):
                     if e.get("tag") == tag:
                         if e["e"] == "unsent":
-                            self.notes.append(f"daily: a key was not pressed, {e['why']}.")
+                            self.notes.append(f"daily: a key or click was left out, {e['why']}.")
                         return e["e"] == "go"
                 t.sleep(0.005)
             return False
@@ -1254,16 +1258,23 @@ class Gate:
 
         # 1 One of two is hidden, and comes back with Command and Tab, or at once if the owner has set that
         hidden, back = Tries(), Tries()
-        for _ in range(tries):
-            mend("Cmd-H of one of two")
-            if not press(H):
+        for n in range(tries + 1):
+            by_menu = n == tries  # Once more with the mouse: a click counts as a person's choice, too
+            how = "through its menu: " if by_menu else ""
+            told = lambda bad: [how + "; ".join(bad)] if bad else []
+            mend("Hide in the menu of one of two" if by_menu else "Cmd-H of one of two")
+            if not (sent("menu {}") if by_menu else press(H)):
                 hidden.append(None)
                 continue
             t.sleep(1)
             if self.unhides:
-                hidden.append(shown(c) + self.faults(c) + to(one))
+                hidden.append(told(shown(c) + self.faults(c) + to(one)))
                 continue
-            hidden.append(shown(c) + to(two))
+            hidden.append(told(shown(c) + to(two)))
+            if by_menu:
+                self.bring(one)
+                t.sleep(1)
+                continue
             pressed = press(TAB)
             t.sleep(1.2)
             came = t.front == self.pids[one]

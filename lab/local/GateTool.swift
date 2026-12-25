@@ -10,6 +10,7 @@
 // app is in front, "probe <tag> empty" while no window should have the keys, "click <x> <y> <tag>" on an own window,
 // "command <code>,<code> ... <tag> <ms>" those keys with Command held down until so long after the last one (100), only while an own app is in front, "say <app> <word>" tells a test
 // app to do something with its windows (LabApp.swift),
+// "menu <tag>" hides the own app in front with two clicks: on its name in the menu bar and on Hide,
 // "rest on|off" looks only 4 times a second, "run <tag> <program> <arguments>", "end <pid>" asks an own app to quit, "leave" asks the window manager to quit,
 // "assist <pid>" plays the second program that switches AXEnhancedUserInterface on after every activation,
 // "points <display> x,y ..." where colours are read, counted from its corner, "quit".
@@ -410,6 +411,48 @@ func click(_ p: CGPoint, _ tag: String) {
         post(CGEvent(mouseEventSource: CGEventSource(stateID: .hidSystemState), mouseType: type, mouseCursorPosition: p, mouseButton: .left))
     }
 }
+/// Hides the app in front as a person does with the mouse. Every click only goes where macOS says that app's own menu is.
+func hideByMenu(_ tag: String) {
+    guard let pid = frontPid(), shared.own.contains(pid) else { return skip(tag, "another program is in front") }
+    let app = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(app, 1)
+    func read(_ e: AXUIElement, _ name: String) -> CFTypeRef? {
+        var value: CFTypeRef?
+        return AXUIElementCopyAttributeValue(e, name as CFString, &value) == .success ? value : nil
+    }
+    func children(_ e: AXUIElement) -> [AXUIElement] { read(e, "AXChildren") as? [AXUIElement] ?? [] }
+    /// The middle of it, if what lies there belongs to this app.
+    func middle(_ e: AXUIElement) -> CGPoint? {
+        var origin = CGPoint.zero, size = CGSize.zero, there: AXUIElement?, owner: pid_t = 0
+        guard let p = read(e, "AXPosition"), let s = read(e, "AXSize"), AXValueGetValue(p as! AXValue, .cgPoint, &origin), AXValueGetValue(s as! AXValue, .cgSize, &size),
+              size.width > 0, size.height > 0 else { return nil }
+        let point = CGPoint(x: origin.x + size.width / 2, y: origin.y + size.height / 2)
+        guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &there) == .success, let there,
+              AXUIElementGetPid(there, &owner) == .success, owner == pid, frontPid() == pid else { return nil }
+        return point
+    }
+    func click(_ p: CGPoint) {
+        for type in [CGEventType.leftMouseDown, .leftMouseUp] {
+            post(CGEvent(mouseEventSource: CGEventSource(stateID: .hidSystemState), mouseType: type, mouseCursorPosition: p, mouseButton: .left))
+        }
+    }
+    // The first one is the Apple menu
+    guard let bar = read(app, "AXMenuBar"), let title = children(bar as! AXUIElement).dropFirst().first, let name = middle(title) else { return skip(tag, "its name in the menu bar was not found") }
+    handLock.withLock {
+        click(name)
+        for _ in 0..<20 {
+            usleep(50_000)
+            let item = children(title).first.map(children)?.first { read($0, "AXMenuItemCmdChar") as? String == "H" }
+            if let item, let hide = middle(item) {
+                usleep(200_000)
+                emit(["t": now(), "e": "go", "tag": tag])
+                return click(hide)
+            }
+        }
+        if frontPid() == pid { key(53, true, []); key(53, false, []) }  // Escape closes the menu again
+        skip(tag, "Hide was not found in its menu")
+    }
+}
 func setFlag(_ pid: pid_t) {
     let app = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(app, 1)
@@ -454,6 +497,7 @@ func record(hands: Bool) {
                 guard frontPid().map({ shared.own.contains($0) }) == true else { skip(p[2], "another program is in front"); break }
                 emit(["t": now(), "e": "go", "tag": p[2]])
                 command(p[1].split(separator: ",").map { CGKeyCode(UInt16($0)!) }, held: p.count > 3 ? min(1000, Int(p[3])!) : 100)
+            case "menu": hideByMenu(p[1])
             case "say":
                 DistributedNotificationCenter.default().postNotificationName(.init("lab.gate.\(p[1])"), object: p[2], userInfo: nil, deliverImmediately: true)
             case "stack":  // The tracked windows on screen, front to back

@@ -406,6 +406,12 @@ class FakeTool(gate.Tool):
             m.said.append({"t": self.t(), "e": "typed", "w": self.top, "v": "probe"})
         if p[0] == "click":
             m.focus[m.at] = next(w for w, r in self.rects.items() if m.windows[w][0] == m.at and analyse_covers(r, (float(p[1]), float(p[2]))))
+        if p[0] == "menu":
+            m.menus += 1
+            if m.no_menu:
+                self.events.append({"t": self.t(), "e": "unsent", "tag": p[1], "why": "Hide was not found in its menu"})
+            else:
+                p = ["command", "4", p[1], "100"]
         if p[0] == "command":
             self.events.append({"t": self.t(), "e": "go", "tag": p[2]})
             m.helds.append(int(p[3]))
@@ -467,6 +473,7 @@ class FakeTool(gate.Tool):
             name = p[3].rsplit("Lab-")[1][:-4]
             if not m.stubborn or m.asked != "key":  # Late activations are the ones that come right after a key
                 w, ws = next((w, v[0]) for w, v in m.windows.items() if v[2] == name)
+                m.asleep.discard(w)  # An app that is opened again is no longer hidden
                 m.go(ws)
                 m.focus[ws] = w
         elif p[0] in ("key", "run"):
@@ -573,6 +580,7 @@ class Mac:
     """`stubborn`: an app that comes forward right after a key does not change the workspace, as it should be."""
 
     def __init__(self, displays=ONE, touched_at=0, stubborn=True, deaf=False, overlay="good", style="slide"):
+        self.menus, self.no_menu = 0, False
         self.hung, self.kept, self.clings = 0, set(), False  # Windows that are closed but still known to macOS; `clings`: Cmd-W does nothing
         self.throws, self.strays, self.helds = False, None, []  # `throws`: a window that goes takes the person to the app's other one; `strays`: what the first Cmd-H shows on display 1
         self.unhides, self.paint, self.order = False, None, []  # `paint`: pictures come, "right", "floats on top" or "floats missing"
@@ -827,10 +835,10 @@ class Flow(unittest.TestCase):
         mac.placed, mac.shown, mac.at, mac.unhides = {"11": 1}, ["1", "11"], "1", "swapped"
         g, stopped, said = self.run_gate(mac, ["daily2"])
         self.assertIsNone(stopped)
-        self.assertEqual({r[0]: r[1] for r in g.rows if r[3] == "FAIL"}, {"14 Cmd-H of one of two (unhide is on): back at once in its own place, with the keys, display 2": "5 of 5"}, said)
+        self.assertEqual({r[0]: r[1] for r in g.rows if r[3] == "FAIL"}, {"14 Cmd-H of one of two (unhide is on): back at once in its own place, with the keys, display 2": "6 of 6"}, said)
         self.assertTrue(all(r[0].endswith("display 2") for r in g.rows))
         told = [n for n in g.notes if "put in order again" in n]
-        self.assertEqual(len(told), 2, told)  # Once in its own row, once before the next
+        self.assertEqual(len(told), 3, told)  # Once for the keys, once for the menu, once before the next row
         self.assertIn("because of: chat at", told[0])
         self.assertEqual({g.lab_ws(n): mac.placed.get(g.lab_ws(n)) for n in ("chat", "slider")}, {"12": 1, "13": 1})
 
@@ -848,7 +856,7 @@ class Flow(unittest.TestCase):
         g, stopped, said = self.run_gate(mac, ["daily"])
         self.assertIsNone(stopped)
         self.assertEqual({r[0]: r[1] for r in g.rows if r[3] not in ("pass", "too few")}, {}, said)
-        self.assertEqual(sorted(r[1] for r in g.rows if "unhide is on" in r[0]), ["0 of 5", "0 of 5"])
+        self.assertEqual(sorted(r[1] for r in g.rows if "unhide is on" in r[0]), ["0 of 5", "0 of 6"])
         self.assertFalse([r for r in g.rows if "Back with Cmd-Tab" in r[0]])
 
     def test_a_hidden_app_in_the_wrong_place(self):
@@ -857,7 +865,7 @@ class Flow(unittest.TestCase):
         mac.unhides = "swapped"
         g, stopped, said = self.run_gate(mac, ["daily"])
         self.assertIsNone(stopped)
-        self.assertEqual({r[0]: r[1] for r in g.rows if r[3] == "FAIL"}, {"14 Cmd-H of one of two (unhide is on): back at once in its own place, with the keys": "5 of 5"}, said)
+        self.assertEqual({r[0]: r[1] for r in g.rows if r[3] == "FAIL"}, {"14 Cmd-H of one of two (unhide is on): back at once in its own place, with the keys": "6 of 6"}, said)
 
     def test_a_window_that_goes_takes_nobody_along(self):
         m, w = (f"14 Cmd-{k} while the app has a window elsewhere: the workspace stays, nothing else is seen, the keys stay there" if k == "M" else
@@ -884,13 +892,23 @@ class Flow(unittest.TestCase):
         self.assertIn("extra got the key", told[0])
         self.assertIn("the workspace empty", told[-1])
 
+    def test_hiding_through_the_menu(self):
+        """Once per day, and without a menu the row stands on the keys alone."""
+        for no_menu, number in ((False, "0 of 6"), (True, "0 of 5")):
+            mac = Mac()
+            mac.no_menu = no_menu
+            g, stopped, said = self.run_gate(mac, ["daily"])
+            row, = [r for r in g.rows if r[0].startswith("14 Cmd-H of one of two: the other gets")]
+            self.assertEqual((mac.menus, row[1], row[3]), (1, number, "pass"), said)
+            self.assertEqual(no_menu, any("Hide was not found in its menu" in n for n in g.notes))
+
     def test_what_a_fault_leaves_on_the_other_display(self):
         """It stands in its own row and note, and the rows after it start with the workspace that was there."""
         mac = Mac(PAIR)
         mac.unhides, mac.strays = True, "3"
         g, stopped, said = self.run_gate(mac, ["daily2"])
         self.assertIsNone(stopped)
-        self.assertEqual({r[0]: r[1] for r in g.rows if r[3] == "FAIL"}, {"14 Cmd-H of one of two (unhide is on): back at once in its own place, with the keys, display 2": "1 of 5"}, said)
+        self.assertEqual({r[0]: r[1] for r in g.rows if r[3] == "FAIL"}, {"14 Cmd-H of one of two (unhide is on): back at once in its own place, with the keys, display 2": "1 of 6"}, said)
         told = [n for n in g.notes if "showed workspace 3" in n]
         self.assertEqual(len(told), 1, g.notes)
         self.assertIn("since 'Cmd-H of one of two'", told[0])
