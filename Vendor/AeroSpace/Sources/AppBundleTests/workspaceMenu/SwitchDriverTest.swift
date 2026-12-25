@@ -67,6 +67,21 @@ struct SwitchDriverTest {
 
     // MARK: Free windows stay
 
+    /// Its middle is on the first display, and the tall one beside it shows more of it.
+    @Test func aFreeWindowOverTheEdgeComesBackThere() async throws {
+        let bench = try await PassBench([BenchDisplay(1, "Main", 1512, 982), BenchDisplay(2, "Upright", x: 1512, y: -458, 1080, 1920)])
+        let window = free(bench, x: 1040, 500, 900, 700)
+        try await bench.onePass(); try await bench.settle(); await bench.pass(2000)
+        bench.click(window)
+        for _ in 0 ..< 2 {
+            bench.command("workspace 3"); try await bench.settle(); await bench.pass(2000)
+            bench.command("workspace 1"); try await bench.settle(); await bench.pass(2000)
+            // All of it on its own display, as every window that comes back, and so in that corner
+            #expect(window.frame.cgRect == CGRect(x: 612, y: 282, width: 900, height: 700))
+        }
+        try await bench.finish()
+    }
+
     /// Its centre is on the first display, and most of what shows of it is on the second.
     @Test func aFreeWindowAcrossTwoDisplaysStays() async throws {
         let left = BenchDisplay(1, "Left", x: 0, y: 0, 1512, 982), right = BenchDisplay(2, "Right", x: 1512, y: -458, 2560, 1440)
