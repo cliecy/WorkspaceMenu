@@ -1,24 +1,8 @@
 import Common
 
-/// WorkspaceMenu: only these windows. Nothing is new about the others.
+/// WorkspaceMenu: only these windows. Nothing is new about the others. Popups are `RefreshOwner`'s.
 @MainActor func normalizeLayoutReason(of windows: [Window]) async throws {
-    let (popups, others) = (windows.filter { $0.parent is MacosPopupWindowsContainer }, windows.filter { !($0.parent is MacosPopupWindowsContainer) })
-    try await _normalizeLayoutReason(windows: others)
-    try await validateStillPopups(popups)
-}
-
-@MainActor private func validateStillPopups(_ popups: [Window]) async throws {
-    for popup in popups.filterIsInstance(of: MacWindow.self) {
-        let windowLevel = try await popup.getWindowLevel(.cancellable)
-        if try await popup.isWindowHeuristic(windowLevel, .cancellable) == .succ(true) {
-            if case .succ = try await popup.relayoutWindow(on: globalFocus.workspace, .cancellable) {
-                await runOnWindowDetected(ifConventional: popup)
-            }
-        }
-    }
-}
-
-@MainActor private func _normalizeLayoutReason(windows: [Window]) async throws {
+    let windows = windows.filter { !($0.parent is MacosPopupWindowsContainer) }
     let cm = CancellationMode.cancellable
     let states = try await windows.mapConcurrentlyOnMain(cm) { try await $0.getMacosWindowNativeState(cm) }
     for (window, state) in zip(windows, states) where window.isBound && window.lifeStatus != .dead {
