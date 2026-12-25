@@ -273,6 +273,20 @@ struct FocusRequestsTest {
     }
 
     /// The user has started a program, or has swiped to a Space. No key and no click says so.
+    /// A command waits for the app in front, and Cmd-Tab or a click in the Dock comes before it decides (s9).
+    @Test(arguments: ["Command", "a click"]) func whatTheUserPicksWhileACommandWaitsIsFollowed(_ how: String) {
+        arrive(nine, 0)
+        let command = requests.nextNumber()
+        if how == "a click" { _ = requests.clicked(nil, now: at(90)) } else { requests.pressed(isCommand: true) }
+        requests.decided(by: command)
+        _ = requests.asked(one, now: at(100))
+        _ = requests.send(requests.newest!.number, now: at(100))
+        let actions = comes(2, 130) + report(two, 131)
+        #expect(follows(actions) == 2)
+        _ = comes(1, 170) // Late
+        #expect(follows(report(one, 171)) == nil && requests.newest?.target == two)
+    }
+
     /// The app of the clicked window is slow, and the Dock was clicked since. An earlier key had asked for that app too (judge 28).
     @Test(arguments: [true, false]) func aClickInTheDockIsNewerThanTheAnswerToTheClickBefore(isRead: Bool) {
         _ = go(nine, 0)
