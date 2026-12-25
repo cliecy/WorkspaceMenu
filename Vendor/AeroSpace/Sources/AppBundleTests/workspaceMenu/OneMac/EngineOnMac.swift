@@ -649,10 +649,9 @@ final class EngineApp: AbstractApp, @unchecked Sendable {
                 inTree: inTree,
                 answers: { id in
                     try job.checkCancellation()
-                    writer.letPass()
                     return switch ask(id) { case .succ: .succ(id); case .fail: .fail; case .timeout: .timeout }
                 },
-                add: { id, _ in try job.checkCancellation(); writer.letPass(); return listen(to: id) },
+                add: { id, _ in try job.checkCancellation(); return listen(to: id) },
             )
             known = Set(reading.there.keys).union(reading.missing.keys.filter(inTree.contains))
             return (Set(reading.there.keys), reading.unread)

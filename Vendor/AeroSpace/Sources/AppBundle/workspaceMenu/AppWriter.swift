@@ -79,7 +79,7 @@ protocol WriterThread: Sendable {
 /// switch, on one thread (the main one), and return at once. What becomes of a request comes back through `news`.
 ///
 /// **Order in one app:** positions of all windows, the focused one first; then the raise; then sizes. A newer frame takes
-/// the place of the old one in the queue, and the newest is what gets sent. What nobody sees (`Waiting`) comes after all of it. While new frames keep coming, a raise or a
+/// the place of the old one in the queue, and the newest is what gets sent. While new frames keep coming, a raise or a
 /// size waits for `patience` at most, but always for the positions that were there before it.
 ///
 /// **A size that wasn't taken** is sent once more, right away if nothing else waits. A window that has just moved to another
@@ -125,13 +125,8 @@ final class AppWriter: Sendable {
     static let shortLimit: Duration = .milliseconds(100)
     static let refusedGiveBacks = 6
 
-    /// What of a frame nobody waits for, because the window is hidden. It is sent when the app has nothing else to do, and gives way
-    /// to anything else after each request.
-    enum Waiting { case nothing, size, all }
-
     private struct Write {
         var number: Int
-        var canWait: Waiting
         var wanted: WantedFrame
         var isFocused: Bool
         var wantsBefore: Bool
@@ -148,13 +143,6 @@ final class AppWriter: Sendable {
         var hasRepeatedSize = false
         /// One of its requests has failed, and another is still to be sent.
         var hasFailed = false
-        /// Everything is sent, and the app is still to be asked what became of it.
-        var needsCheck = false
-        /// Where the app has left it although it was asked twice for its place. That is the app's choice, and it isn't asked again.
-        var insistsOn: CGPoint?
-
-        var urgentPlace: Bool { needsTopLeft && canWait != .all }
-        var urgentSize: Bool { needsSize && canWait == .nothing }
     }
 
     private struct Raise {
@@ -165,7 +153,7 @@ final class AppWriter: Sendable {
     }
 
     private enum Errand {
-        case place(UInt32), raise(Raise), resize(UInt32), check(UInt32)
+        case place(UInt32), raise(Raise), resize(UInt32)
     }
 
     /// What the app itself said about its flag, apart from our own "off". An app that was never asked is not one whose
@@ -220,19 +208,7 @@ final class AppWriter: Sendable {
         /// Nothing waits that someone sees or types into. A window that was placed in this turn is in a stream, as when it
         /// is dragged, and could go on for ever.
         func mayPause(_ placed: Set<UInt32>) -> Bool {
-            raise == nil && !writes.contains { $0.value.urgentPlace && !placed.contains($0.key) }
-        }
-
-        var hasUrgent: Bool { raise != nil || writes.contains { $0.value.urgentPlace || $0.value.urgentSize } }
-
-        /// What someone waits for: a place that isn't in `placed`, or the raise.
-        func nextInView(_ now: ContinuousClock.Instant, _ placed: Set<UInt32>) -> Errand? {
-            guard raise != nil || writes.contains(where: { $0.value.urgentPlace && !placed.contains($0.key) }) else { return nil }
-            return switch next(now) {
-                case .place(let window) where placed.contains(window): nil
-                case .resize, .check: nil
-                case let errand: errand
-            }
+            raise == nil && !writes.contains { $0.value.needsTopLeft && !placed.contains($0.key) }
         }
 
         func next(_ now: ContinuousClock.Instant) -> Errand? {
@@ -240,22 +216,18 @@ final class AppWriter: Sendable {
             func first(_ writes: [UInt32: Write]) -> UInt32? {
                 writes.min { ($0.value.isFocused ? 0 : 1, $0.value.turn) < ($1.value.isFocused ? 0 : 1, $1.value.turn) }?.key
             }
-            let places = writes.filter { $0.value.urgentPlace }
+            let places = writes.filter { $0.value.needsTopLeft }
             /// It has waited long enough, and every position that was there before it has gone out.
             func isOverdue(_ since: ContinuousClock.Instant, _ turn: Int) -> Bool {
                 now - since >= AppWriter.patience && !places.values.contains { $0.turn < turn }
             }
             if let raise, isOverdue(raise.since, raise.turn) { return .raise(raise) }
-            let sizes = writes.filter { $0.value.urgentSize }
+            let sizes = writes.filter { $0.value.needsSize }
             let overdue = sizes.filter { _, write in write.sizeSince.map { isOverdue($0, write.turn) } ?? false }
             if let (window, _) = overdue.min(by: { $0.value.turn < $1.value.turn }) { return .resize(window) }
             if let window = first(places.filter { $0.key != lastPlaced }) ?? places.first?.key { return .place(window) }
             if let raise { return .raise(raise) }
-            if let window = first(sizes) { return .resize(window) }
-            // One after the other, and each as a whole
-            return writes.filter { $0.value.needsCheck || $0.value.needsTopLeft || $0.value.needsSize }.min { ($0.value.needsCheck ? 0 : 1, $0.value.number) < ($1.value.needsCheck ? 0 : 1, $1.value.number) }.map {
-                $0.value.needsCheck ? .check($0.key) : $0.value.needsTopLeft ? .place($0.key) : .resize($0.key)
-            }
+            return first(sizes).map { .resize($0) }
         }
 
         /// Removes a write. The jobs that waited for it are returned.
@@ -327,12 +299,11 @@ final class AppWriter: Sendable {
     /// is right before it moves, and the end tells it. Nil there if the app didn't answer, or if this joined a request
     /// whose position was already on its way.
     @discardableResult
-    func ask(_ window: UInt32, _ wanted: WantedFrame, isFocused: Bool = false, wantsFrameBefore: Bool = false, canWait: Waiting = .nothing) -> Int {
+    func ask(_ window: UInt32, _ wanted: WantedFrame, isFocused: Bool = false, wantsFrameBefore: Bool = false) -> Int {
         let now = thread.now
         let (number, jobs, startsWork) = state.withLock { state -> (Int, [@Sendable () -> Void], Bool) in
             if let old = state.writes[window], old.wanted == wanted {
                 state.writes[window]?.isFocused = isFocused
-                state.writes[window]?.canWait = canWait
                 if wantsFrameBefore { state.writes[window]?.wantsBefore = true }
                 return (old.number, [], false)
             }
@@ -347,7 +318,7 @@ final class AppWriter: Sendable {
             // The frame from before belongs to the new write only if nothing was sent since
             let hasStillBefore = old.map { $0.needsTopLeft && $0.hasReadBefore } ?? false
             state.writes[window] = Write(
-                number: number, canWait: canWait, wanted: wanted, isFocused: isFocused, wantsBefore: wantsFrameBefore,
+                number: number, wanted: wanted, isFocused: isFocused, wantsBefore: wantsFrameBefore,
                 needsTopLeft: wanted.topLeft != nil, needsSize: wanted.size != nil,
                 turn: old?.turn ?? state.nextTurn(),
                 sizeSince: wanted.size == nil ? nil : old?.sizeSince ?? (wanted.topLeft == nil ? now : nil),
@@ -478,46 +449,14 @@ final class AppWriter: Sendable {
                 if next == nil { state.isWorking = false }
                 return next
             }
-            guard let errand else { return setTimer() }
-            if case .place(let window) = errand { placed.insert(window) }
-            carryOut(errand)
-        }
-    }
-
-    private func carryOut(_ errand: Errand) {
-        switch errand {
-            case .place(let window): place(window)
-            case .raise(let raise): self.raise(raise)
-            case .resize(let window): resize(window)
-            case .check(let window):
-                let number = state.withLock { state in
-                    state.writes[window]?.needsCheck = false
-                    return state.writes[window]?.number
-                }
-                if let number { conclude(window, number) }
-        }
-    }
-
-    /// For a job on the app's thread that has many questions, between two of them: what someone waits for goes first. Each window
-    /// once, or a window that is dragged would never let the job go on.
-    func letPass() {
-        var placed: Set<UInt32> = []
-        while true {
-            let now = thread.now
-            guard let errand = state.withLock({ $0.isWorking ? $0.nextInView(now, placed) : nil }) else { return }
-            if case .place(let window) = errand { placed.insert(window) }
-            carryOut(errand)
-        }
-    }
-
-    /// Something else has come for the app, and nobody waits for this window. `body` marks what is left of it.
-    private func givesWay(_ window: UInt32, _ number: Int, _ body: (inout Write) -> Void) -> Bool {
-        state.withLock { state in
-            guard var write = state.writes[window], write.number == number, write.canWait != .nothing, state.hasUrgent else { return false }
-            write.canWait = .all
-            body(&write)
-            state.writes[window] = write
-            return true
+            switch errand {
+                case nil: return setTimer()
+                case .place(let window):
+                    placed.insert(window)
+                    place(window)
+                case .raise(let raise): self.raise(raise)
+                case .resize(let window): resize(window)
+            }
         }
     }
 
@@ -564,7 +503,7 @@ final class AppWriter: Sendable {
         let reply = request { app.setSize(window, size, limit: $0) }
         noteWrite()
         switch reply {
-            case .answer: if !givesWay(window, number, { $0.needsCheck = true }) { conclude(window, number) }
+            case .answer: conclude(window, number)
             case .refused: conclude(window, number, hasRefused: true)
             case .silent: wasNotAnswered(window, number)
             case .gone: end(window, nil, .gone)
@@ -604,14 +543,7 @@ final class AppWriter: Sendable {
                 case .refused, .silent: return end(window, number, hasRefused ? .failed : .taken(frame: nil))
                 case .answer(let frame):
                     guard let topLeft = wanted.topLeft, !frame.origin.isAbout(topLeft) else { return conclude(frame) }
-                    if let insistsOn = write.insistsOn, frame.origin.isAbout(Point(x: insistsOn.x, y: insistsOn.y)) { return conclude(frame) }
-                    if isSecond {
-                        if write.hasFailed { return end(window, number, .failed) }
-                        // It has answered every question, so it can also refuse its size. Asking again would change nothing
-                        state.withLock { if $0.writes[window]?.number == number { $0.writes[window]?.insistsOn = frame.origin } }
-                        return conclude(frame)
-                    }
-                    if !hasRefused, givesWay(window, number, { $0.needsTopLeft = true }) { return }
+                    if isSecond { return hasRefused ? end(window, number, .failed) : conclude(frame) }
                     // With its old size the window may not have fitted there
                     guard switchFlagOff(while: { $0.writes[window]?.number == number }) else {
                         // Replaced, closed, or finishing: then it is still to be done

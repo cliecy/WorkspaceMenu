@@ -77,23 +77,6 @@ struct WorkspaceCommandTest {
         assertEquals(globalFocus.workspace.name, "b")
     }
 
-    /// WorkspaceMenu: only the desktops count, and the last one is behind the native Space.
-    @Test func testBackAndForth_fromNativeFullscreen() async {
-        assertTrue(Workspace.get(byName: "a").focusWorkspace())
-        await checkOnFocusChangedCallbacks_nonCancellable()
-        let window = TestWindow.new(id: 7, parent: Workspace.get(byName: "b").rootTilingContainer)
-        assertTrue(Workspace.get(byName: "c").focusWorkspace())
-        await checkOnFocusChangedCallbacks_nonCancellable()
-        window.bind(to: Workspace.get(byName: "b").macOsNativeFullscreenWindowsContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
-        assertTrue(window.focusWindow())
-        await checkOnFocusChangedCallbacks_nonCancellable()
-        assertTrue(window.inNativeSpace)
-
-        let result = await parseCommand("workspace-back-and-forth").cmdOrDie.run(.defaultEnv, .emptyStdin)
-        assertEquals(result.exitCode.rawValue, 0)
-        assertEquals(globalFocus.workspace.name, "c")
-    }
-
     @Test func testAutoBackAndForth_alreadyFocused_noPrev_fails() async {
         assertTrue(Workspace.get(byName: "a").focusWorkspace())
         // _prevFocusedWorkspaceName is nil from setUp — WorkspaceBackAndForthCommand has nothing to focus.

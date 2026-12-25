@@ -608,7 +608,7 @@ final class SwitchWorld {
     func letGo(at name: String? = nil, on display: DisplayId = 1) {
         guard !hasQuit, takesCommands else { return }
         note(.command("fingers off \(display), \(name ?? "home")"))
-        changedAt[display] = now
+        if held.contains(display) { changedAt[display] = now }
         if let name { go(to: name) }
         wish(isCommand: name != nil, released: display)
         if name != nil { noteAsked() }

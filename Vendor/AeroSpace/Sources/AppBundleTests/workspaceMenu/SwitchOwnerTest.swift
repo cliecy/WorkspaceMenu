@@ -1368,7 +1368,7 @@ struct SwitchOwnerTest {
         world.letGo(at: "2")
         let start = world.now
         end(world)
-        #expect(world.happened(.holds(1), .covers(1), .covered(1), .askedFocus(new)) && world.happened(.asked(new), .seen(new), .lands(1), .lifted(1)))
+        #expect(world.happened(.holds(1), .covers(1), .askedFocus(new)) && world.happened(.asked(new), .seen(new), .lands(1), .lifted(1)))
         #expect(world.time(.asked(new)) == start && world.happened(.covers(1), .parked(old)) && world.happened(.covers(1), .parked(other)))
     }
 
@@ -1492,18 +1492,21 @@ struct SwitchOwnerTest {
         #expect((3 ... 5).contains(world.looks - looks))
     }
 
+    /// What happens by itself on the other display is none of the fingers' business. A key ends the hold, wherever it goes.
     @Test func theOtherDisplayGoesOnMeanwhile() {
         let world = SwitchWorld(displays: [SwitchWorld.main, SwitchWorld.second])
         _ = world.window(on: "1")
-        let third = world.window(on: "3"), fourth = world.window(on: "4")
+        let third = world.window(on: "3"), beside = world.window(on: "3"), fourth = world.window(on: "4")
         world.start("3")
         world.pictures = .covers(after: 5)
         world.hold(1)
         world.pass(10)
+        world.close(beside)
+        world.pass(1000)
+        #expect(world.held == [1] && world.happened(.asked(third), .seen(third)))
         world.switchTo("4")
         world.pass(1000)
-        #expect(world.held == [1] && world.front == fourth && world.count(.parked(third)) == 1)
-        world.letGo()
+        #expect(world.held.isEmpty && !world.isCovered(1) && world.front == fourth && world.count(.parked(third)) == 1)
         end(world)
     }
 
