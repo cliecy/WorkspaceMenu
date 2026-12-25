@@ -162,11 +162,13 @@ private enum FocusCallback { @TaskLocal static var isRunning = false }
 /// WorkspaceMenu identifies its own clicks. A shortcut or explicit command still owns its pointer policy.
 @MainActor public var workspaceMenuHandlingClick: (@MainActor () -> Bool)?
 
+/// While a window is in the user's hand, and when they let go of it, the pointer stays there too.
 @MainActor func automaticFocusEnv(_ event: RefreshSessionEvent?) -> CmdEnv {
     switch event {
-        case .globalObserver, .globalObserverLeftMouseUp, .ax, .menuBarButton, .resetManipulatedWithMouse,
+        case .resetManipulatedWithMouse: return CmdEnv(keepMenuPointer: true)
+        case .globalObserver, .globalObserverLeftMouseUp, .ax, .menuBarButton,
              .socketServer(is ListWindowsCmdArgs), .socketServer(is ListWorkspacesCmdArgs), .socketServer(is ListMonitorsCmdArgs):
-            return CmdEnv(keepMenuPointer: workspaceMenuHandlingClick?() == true)
+            return CmdEnv(keepMenuPointer: workspaceMenuHandlingClick?() == true || currentlyManipulatedWithMouseWindowId != nil)
         default: return .defaultEnv
     }
 }

@@ -71,6 +71,19 @@ struct MenuPointerTest {
         #expect(globalFocus.workspace.name == "after")
     }
 
+    @Test func thePointerStaysOnTheWindowInTheHand() {
+        setUpWorkspacesForTests()
+        let saved = workspaceMenuHandlingClick
+        defer { (workspaceMenuHandlingClick, currentlyManipulatedWithMouseWindowId) = (saved, nil) }
+        workspaceMenuHandlingClick = { false }
+        #expect(!automaticFocusEnv(.ax("moved")).keepMenuPointer)
+        currentlyManipulatedWithMouseWindowId = OpaqueWindowId(1)
+        #expect(automaticFocusEnv(.ax("moved")).keepMenuPointer)
+        #expect(!automaticFocusEnv(.hotkeyBinding).keepMenuPointer)
+        currentlyManipulatedWithMouseWindowId = nil
+        #expect(automaticFocusEnv(.resetManipulatedWithMouse).keepMenuPointer) // It has just been dropped
+    }
+
     @Test func automaticCallbacksOnly() async throws {
         setUpWorkspacesForTests()
         let saved = workspaceMenuHandlingClick
