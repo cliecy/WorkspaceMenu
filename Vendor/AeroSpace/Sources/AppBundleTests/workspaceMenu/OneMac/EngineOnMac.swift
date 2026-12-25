@@ -264,7 +264,10 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
     }
 
     /// `NSRunningApplication.comeToFront`
-    private func activate(_ app: FakeApp) { sabotage.activate(self, app) { [mac] in mac.activate(app) } }
+    private func activate(_ app: FakeApp) {
+        sabotage.activate(self, app) { [mac] in mac.activate(app) }
+        FocusOwner.shared.activated(app.pid)
+    }
 
     // MARK: What macOS tells
 
