@@ -7,7 +7,7 @@
 // look is a still: copy build/posters/look-<lang>.png.
 // The website's own pictures come from here too: og (what a shared link shows, site/img/og*.png) and still (what the page shows
 // without JavaScript, site/img/still*.webp, made with cwebp -q 82). They also need NOTO's neighbour @fontsource/jetbrains-mono:
-// MONO=<folder>/package/files. Both fonts are under the SIL Open Font License. site/img/film*.webp are the covers of the film.
+// MONO=<folder>/package/files. Both fonts are under the SIL Open Font License. site/video/ and site/img/film*.webp are the 3.0 film and its covers.
 const {chromium}=require('playwright');const fs=require('fs');const [,,scene,lang]=process.argv;const K=8,FPS=20;
 const zh=lang=='zh';const N=(process.env.NOTO||'.')+'/noto-sans-sc-chinese-simplified-',OUT='build/posters';
 const css={

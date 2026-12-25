@@ -1115,10 +1115,10 @@ new ResizeObserver(() => { els.forEach(el => el.classList.add('quick')); draw();
 const clock = () => $$('.mb time').forEach(t => t.textContent = new Date().toLocaleTimeString(zh ? 'zh-CN' : 'en-US', {hour: 'numeric', minute: '2-digit'}))
 clock(); setInterval(clock, 1000)
 
-// ---- The film: loads only when somebody presses play. Its link in the page is empty until there is a file ----
-$('#film a')?.addEventListener('click', e => {
+// ---- The film: loads only when somebody presses play. Without JavaScript its link opens the file ----
+$('#film a').addEventListener('click', e => {
   const a = e.currentTarget
-  if (!a.hasAttribute('href')) return
+  if (e.metaKey || e.ctrlKey || e.shiftKey) return
   e.preventDefault(); stopTour()
   const v = document.createElement('video')
   Object.assign(v, {src: a.href, poster: $('img', a).src, controls: true, autoplay: true, playsInline: true})

@@ -394,13 +394,14 @@ kbd{font:600 .92em/1 var(--text);background:var(--tint);color:var(--fg);border-r
 /* New in 3.0 */
 .new{background:var(--night);color:#fff;padding-block:clamp(64px,8vw,120px)}
 .new .lead{color:#c3c8f3}
-.film{margin-top:clamp(30px,4vw,54px)}
-.film a{position:relative;display:block;border-radius:18px;overflow:hidden;color:#fff;text-decoration:none}
+.film{margin-top:clamp(30px,4vw,54px);display:grid;gap:18px 40px}
+.film a{display:grid;gap:18px;color:#fff;text-decoration:none;border-radius:18px}
 .film img,.film video{display:block;width:100%;height:auto;aspect-ratio:16/9;border-radius:18px;background:#080a22}
-.film span{display:none}
-.film a[href] span{position:absolute;left:clamp(12px,2vw,26px);bottom:clamp(12px,2vw,26px);display:flex;align-items:center;gap:12px;min-height:56px;padding:0 24px 0 20px;border-radius:14px;background:#fff;color:var(--ink);font-weight:650;font-size:18px}
-.film a[href] span:before{content:"";border-style:solid;border-width:9px 0 9px 15px;border-color:transparent transparent transparent currentColor}
-.film a[href]:hover span{background:var(--cyan)}
+.film span{justify-self:start;display:flex;align-items:center;gap:12px;min-height:56px;padding:0 24px 0 20px;border-radius:14px;background:#fff;color:var(--ink);font-size:18px}
+.film span b{font-weight:650}.film small{font-size:15px;color:#565b80}
+.film span:before{content:"";border-style:solid;border-width:9px 0 9px 15px;border-color:transparent transparent transparent currentColor}
+.film a:hover span{background:var(--cyan)}.film a:hover small{color:var(--ink)}
+.film figcaption{color:#b9bfee;font-size:15px;line-height:1.6;max-width:62em}.film figcaption b{display:block;color:#fff}
 .news{display:grid;grid-template-columns:repeat(3,1fr);gap:clamp(32px,3.8vw,54px) clamp(24px,3.4vw,52px);margin-top:clamp(36px,4.6vw,64px)}
 .news li{display:flex;flex-direction:column;align-items:flex-start}
 .news p{color:#c3c8f3;margin-top:7px}
@@ -420,6 +421,6 @@ html:not(.js) .brew{padding-right:18px;user-select:text;-webkit-user-select:text
 @media(max-width:1000px){.news{grid-template-columns:1fr 1fr}.needs{grid-template-columns:1fr}.hold p{max-width:none}}
 @media(max-width:700px){
   .news{grid-template-columns:1fr}.tag30{font-size:14px}
-  .film a[href] span{min-height:46px;font-size:16px;padding:0 16px 0 14px}
+  .film span{min-height:52px;font-size:17px;padding:0 18px 0 16px}
   .keys .kg{max-width:100%}.key{min-width:44px}.sheet dl{gap:6px 8px}.sheet{padding:14px;font-size:12px}.sheet dt{font-size:11px;padding:4px 5px}
 }
