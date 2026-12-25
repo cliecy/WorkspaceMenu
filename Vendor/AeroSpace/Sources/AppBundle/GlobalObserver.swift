@@ -39,6 +39,10 @@ enum GlobalObserver {
         }
     }
 
+    /// WorkspaceMenu: tests have their own
+    @MainActor static var apps: () -> [any AbstractApp] = realApps
+    @MainActor static let realApps: () -> [any AbstractApp] = { Array(MacApp.allAppsMap.values) }
+
     private static func onHideApp(_ notification: Notification) {
         let notifName = notification.name.rawValue
         let hiddenPid = (notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.processIdentifier
@@ -47,23 +51,24 @@ enum GlobalObserver {
             // WorkspaceMenu: an app that hides itself when `close` presses its close button stays hidden
             // (workspaceMenu/CloseHides.swift). Unhiding it would undo the close.
             let answersClose = hiddenPid.map { CloseHides.shared.hidAfterClose(pid: $0) } ?? false
+            if TrayMenuModel.shared.isEnabled, let hiddenPid { FocusOwner.shared.hid(hiddenPid) } // WorkspaceMenu
             try await runLightSession(.globalObserver(notifName), token) {
                 if config.automaticallyUnhideMacosHiddenApps {
-                    let unhidable = MacApp.allAppsMap.values.filter {
-                        !CloseHides.shared.keepsHidden(pid: $0.pid, isHidden: $0.nsApp.isHidden)
+                    let unhidable = apps().filter {
+                        !CloseHides.shared.keepsHidden(pid: $0.pid, isHidden: $0.isHidden)
                     }
                     if !answersClose,
-                       let w = prevFocus?.windowOrNil,
-                       w.macAppUnsafe.nsApp.isHidden,
+                       // WorkspaceMenu: not if the user has gone on since
+                       let w = FocusOwner.shared.lostToHiding,
                        // "Hide others" (cmd-alt-h) -> don't force focus
                        // "Hide app" (cmd-h) -> force focus
-                       unhidable.count(where: { $0.nsApp.isHidden }) == 1
+                       unhidable.count(where: { $0.isHidden }) == 1
                     {
                         // Force focus. The session asks macOS for it
                         _ = w.focusWindow()
                     }
                     for app in unhidable {
-                        app.nsApp.unhide()
+                        app.unhide()
                     }
                 }
             }

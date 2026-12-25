@@ -64,6 +64,7 @@ final class FocusOwner {
         requests = FocusRequests()
         lastTurn = nil
         followedFrom = nil
+        unsure = nil
         sent = nil
         known = nil
         overlays = nil
@@ -154,20 +155,68 @@ final class FocusOwner {
             requests.overlayClosed(pid: window.app.pid)
         }
         if window?.isNewSince != nil { return } // Nobody knows yet whether it is a popup. The answer comes with its place
+        let left = requests.leftOnScreen(report(window), read: read, now: now)
+        if let left, await leavesScreen(left.window, within: requests.isByShortcut ? Self.sightLimit : .zero) { requests.leftHasGone(left.pid) }
         if let pid = requests.leftOffScreen(report(window)) {
             if await hides(pid) { requests.leftIsHidden(pid, now: now) } else { requests.leftIsNotHidden(pid) }
         }
         if let last = requests.leaves(report(window), read: read, now: now), await hasEnded(last.window) {
-            // One that hides as soon as another one is chosen has not made macOS choose that one
-            let isAppGone = hasQuit(last.pid) || app(last.pid)?.isHidden == true && requests.newest?.app != window?.app.pid
-            _ = requests.ended(last, isAppGone: isAppGone, inFront: appInFront(), now: now)
+            // On no Space, and nobody has said why: it can also have gone with ⌘H since the question above
+            if requests.isByItself, last.pid != window?.app.pid, Window.get(byId: last.window).map(isInDock) == true, await hides(last.pid) { requests.leftHasGone(last.pid) }
+            if requests.leftOffScreen(report(window)) == last.pid {
+                requests.leftIsHidden(last.pid, now: now)
+            } else {
+                // One that hides as soon as another one is chosen has not made macOS choose that one
+                let isAppGone = hasQuit(last.pid) || app(last.pid)?.isHidden == true && requests.newest?.app != window?.app.pid
+                _ = requests.ended(last, isAppGone: isAppGone, inFront: appInFront(), now: now)
+            }
         }
         if let pid = requests.waitsForQuit(report(window), read: read, now: now), await quits(pid) { requests.quit(pid: pid) }
         // The user was in this window when the key was pressed, and the answer came too late for the command
         if let window, let workspace = window.nodeWorkspace, workspace != currentFocus.live.workspace, requests.isFromBefore(target(window), read: read) {
             window.markAsMostRecentChild()
         }
+        let before = currentFocus, shown = window?.nodeWorkspace?.workspaceMonitorInfo.visibleWorkspace.name
         perform(requests.reported(report(window), read: read, now: now))
+        if let left, let shown, currentFocus.workspaceName != before.workspaceName, let number = requests.newest?.number { unsure = Unsure(pid: left.pid, from: before, shown: shown, number: number, time: now) }
+    }
+
+    /// The last window that was followed to another workspace although nobody has chosen it, as far as anybody can tell.
+    private struct Unsure {
+        /// The app that was in front until then.
+        let pid: Int32
+        let from: FrozenFocus
+        /// The workspace that was in view where the followed one is now.
+        let shown: String
+        /// The request that stands for it.
+        let number: Int
+        let time: ContinuousClock.Instant
+    }
+    private var unsure: Unsure?
+    private static let sightLimit: Duration = .milliseconds(50), regret: Duration = .milliseconds(500)
+
+    private func leavesScreen(_ id: OpaqueWindowId, within limit: Duration) async -> Bool {
+        guard let window = Window.get(byId: id), !window.inNativeSpace else { return false }
+        return await becomes(within: limit) { SwitchDriver.shared.isOffScreen(window.number) }
+    }
+
+    /// The window of a hidden app that would have the focus if nobody had hidden it.
+    var lostToHiding: Window? {
+        if requests.isGoingOn { return nil }
+        let window = globalFocus.windowOrNil, isHidden = window?.app.isHidden == true
+        return isHidden ? window : requests.isPickedForUser ? prevFocus?.windowOrNil?.takeIf { $0.app.isHidden } : nil
+    }
+
+    /// macOS says only now that this app is hidden, and what came after it has been followed. Nobody has chosen that, so all displays
+    /// show again what they did.
+    func hid(_ pid: Int32) {
+        guard let unsure, unsure.pid == pid else { return }
+        self.unsure = nil
+        guard requests.newest?.number == unsure.number, !requests.isUnasked, now < unsure.time + Self.regret, now - keys().sinceKey < unsure.time else { return }
+        let followed = currentFocus.live.workspace, monitor = followed.workspaceMonitorInfo
+        _ = setFocus(to: unsure.from.live)
+        if followed.isVisible, unsure.shown != followed.name { _ = monitor.setVisibleWorkspace(Workspace.get(byName: unsure.shown)) }
+        requests.leftWasHidden(pid, now: now)
     }
 
     private func report(_ window: Window?) -> FocusRequests.Report {
@@ -229,7 +278,7 @@ final class FocusOwner {
     /// In a task of its own: a command cancels the refresh that asks this, and then no sleep in it waits any more. A fixed number
     /// of rounds ends whatever the clock does.
     private func becomes(within limit: Duration, _ isTrue: @escaping @MainActor () -> Bool) async -> Bool {
-        if isTrue() { return true }
+        if isTrue() || limit == .zero { return isTrue() }
         let known = Signal(), pause: Duration = .milliseconds(10)
         Task.startUnstructured { @MainActor in
             for _ in 0 ..< Int(limit / pause) where !isTrue() { await EngineTime.current.sleep(self.now + pause) }

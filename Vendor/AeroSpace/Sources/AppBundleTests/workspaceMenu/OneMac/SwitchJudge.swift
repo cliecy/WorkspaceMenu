@@ -481,7 +481,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     /// The person hides this app. One that is on its way to the front already comes all the same. And right after a command the
     /// program asks once more for an app that isn't in front, because macOS says only later that it is hidden.
     func hides(_ app: FakeApp) {
-        if acts.isEmpty, !app.isExpected, ranAt.map({ mac.clock.now - $0 > 300.ms }) ?? true { hidden[app.pid] = mac.clock.now }
+        if !mac.habits.unhidesApps, acts.isEmpty, !app.isExpected, ranAt.map({ mac.clock.now - $0 > 300.ms }) ?? true { hidden[app.pid] = mac.clock.now }
         hides(app.windows.map(\.id))
     }
 

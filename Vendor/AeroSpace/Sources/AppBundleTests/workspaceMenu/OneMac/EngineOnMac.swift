@@ -57,6 +57,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         config.enableNormalizationFlattenContainers = true
         config.enableNormalizationOppositeOrientationForNestedContainers = true
         config.defaultRootContainerOrientation = .auto
+        config.automaticallyUnhideMacosHiddenApps = mac.habits.unhidesApps
         config.onFocusChanged = .empty
         config.onFocusedMonitorChanged = .empty
         config.onWindowDetected = []
@@ -96,6 +97,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
             mac.clock.after(mac.main.least == 0 ? 0 : mac.pick(1.ms ... 5.ms)) { mac.main.post("all windows") { tell(numbers) } }
         }
         SwitchDriver.shared = SwitchDriver(outside)
+        GlobalObserver.apps = { [unowned self] in Array(apps.values) }
         GlobalObserver.observe(app: appCenter, workspace: workspaceCenter)
         mac.program = self
         if mac.trace.isOn { traces() }
@@ -125,6 +127,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         appForTests = nil
         nativeTabsServerForTests = nil
         WindowPermission.shared = WindowPermission(refused: .shared)
+        GlobalObserver.apps = GlobalObserver.realApps
         workspaceMenuHoldDesktop = nil
         workspaceMenuDesktopHasKeyboard = nil
         currentlyManipulatedWithMouseWindowId = nil
@@ -485,6 +488,7 @@ final class EngineApp: AbstractApp, @unchecked Sendable {
     var bundlePath: String? { nil }
     @MainActor var isHidden: Bool { fake.isKnownToBeHidden }
     @MainActor var hasQuit: Bool { fake.isKnownToHaveEnded }
+    @MainActor func unhide() { engine.mac.unhideInPlace(fake) }
 
     @MainActor fileprivate init(_ fake: FakeApp, _ engine: EngineOnMac) {
         (self.fake, self.engine) = (fake, engine)
