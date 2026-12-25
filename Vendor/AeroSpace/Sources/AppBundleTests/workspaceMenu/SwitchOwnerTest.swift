@@ -1347,6 +1347,177 @@ struct SwitchOwnerTest {
         }
     }
 
+    // MARK: - Held by the fingers
+
+    /// Workspace 1 with two windows, and fingers that have the pictures of it.
+    private func held(_ pictures: SwitchWorld.Pictures = .covers(after: 5)) -> (world: SwitchWorld, old: UInt32, other: UInt32, new: UInt32) {
+        let world = SwitchWorld()
+        let old = world.window(on: "1"), other = world.window(on: "1"), new = world.window(on: "2")
+        world.start("1")
+        world.pictures = pictures
+        world.hold()
+        world.pass(10)
+        return (world, old, other, new)
+    }
+
+    @Test func nothingMovesUntilTheFingersLetGo() {
+        let (world, old, other, new) = held()
+        world.pass(3000)
+        #expect(world.held == [1] && world.isCovered(1))
+        #expect(world.count(.asked(new)) == 0 && world.count(.parked(old)) == 0 && world.count(.lands(1)) == 0)
+        world.letGo(at: "2")
+        let start = world.now
+        end(world)
+        #expect(world.happened(.holds(1), .covers(1), .covered(1), .askedFocus(new)) && world.happened(.asked(new), .seen(new), .lands(1), .lifted(1)))
+        #expect(world.time(.asked(new)) == start && world.happened(.covers(1), .parked(old)) && world.happened(.covers(1), .parked(other)))
+    }
+
+    /// The scene is the one from before, and still the pictures have to come home and go.
+    @Test func goingHomeEndsItToo() {
+        let (world, old, other, new) = held()
+        world.letGo()
+        end(world)
+        #expect(world.happened(.holds(1), .covers(1), .lands(1), .lifted(1)))
+        #expect([old, other, new].allSatisfy { world.count(.asked($0)) == 0 && world.count(.parked($0)) == 0 })
+    }
+
+    @Test func theFingersAreBackWhileThePicturesAreStillOnTheirWay() {
+        for time in 0 ... 400 {
+            let (world, _, _, new) = held()
+            world.app(of: new).delay = 40
+            world.letGo(at: "2")
+            world.pass(time)
+            world.hold()
+            world.pass(500)
+            world.letGo(at: "1")
+            end(world, "after \(time) ms")
+        }
+    }
+
+    @Test func letGoBeforeThePicturesAreUp() {
+        for name in ["2", nil] {
+            for time in [1, 20, 49] {
+                for passed in [0, 10] {
+                    let world = SwitchWorld()
+                    let old = world.window(on: "1"), new = world.window(on: "2")
+                    world.start("1")
+                    world.pictures = .covers(after: time)
+                    world.hold()
+                    world.pass(min(passed, time - 1))
+                    world.letGo(at: name)
+                    #expect(world.count(.parked(old)) == 0 && world.count(.asked(new)) == 0)
+                    end(world, "\(name ?? "home"), \(time) ms")
+                    #expect(!world.isCovered(1) && world.happened(.holds(1), .covers(1), .lifted(1)))
+                }
+            }
+        }
+    }
+
+    /// The fingers move the windows themselves then.
+    @Test func aHoldThatIsRefusedOrNotAnswered() {
+        for pictures in [SwitchWorld.Pictures.plain, .hang, .covers(after: 300)] {
+            let (world, _, _, _) = held(pictures)
+            world.pass(SwitchOwner.Limit.holdAnswer)
+            #expect(world.held.isEmpty && !world.state.stages[0].isHeld)
+            world.pass(400)
+            #expect(!world.isCovered(1) && world.count(.lands(1)) == 0)
+            world.pictures = .covers(after: 5)
+            world.switchTo("2")
+            end(world)
+            #expect(world.count(.covers(1)) == 1, "A key still gets pictures")
+        }
+    }
+
+    /// Nobody answers at the release. The pictures stand anywhere, so they stay until the windows are there.
+    @Test func noAnswerWhenTheyLetGo() {
+        let (world, old, _, new) = held()
+        world.pictures = .hang
+        world.app(of: new).delay = 200
+        world.letGo(at: "2")
+        end(world)
+        #expect(world.count(.cancels(1)) == 0 && world.happened(.seen(new), .lands(1), .lifted(1)) && world.count(.parked(old)) == 1)
+    }
+
+    /// Whatever ends it, it ends, and everything is right after that. `goesHome`: by the pictures, not at once.
+    @Test func everyWayOutOfAHold() {
+        let ways: [(name: String, goesHome: Bool, run: (SwitchWorld, UInt32) -> Void)] = [
+            ("click", true, { $0.click($1) }),
+            ("switch", true, { world, _ in world.switchTo("2") }),
+            ("focus next", true, { world, _ in world.focusNext() }),
+            ("swap", true, { world, _ in world.swap() }),
+            ("move", true, { world, _ in world.moveWindow(to: "2", follow: false) }),
+            ("Cmd-Tab", true, { $0.bringsToFront($1, isKnown: true) }),
+            ("another app", true, { $0.bringsToFront($1, isKnown: false) }),
+            ("open", true, { world, _ in _ = world.open(on: "1", app: world.newApp()) }),
+            ("close", true, { $0.close($1) }),
+            ("minimise", true, { $0.leave($1) }),
+            ("lost", true, { world, _ in world.feed(.release(nil)) }),
+            ("silence", true, { world, _ in world.pass(SwitchOwner.Limit.hold) }),
+            ("the pictures give up", false, { world, _ in world.losesCover(1) }),
+            ("another Space", false, { world, _ in world.feed(.spaceChanged) }),
+            ("Mission Control", false, { world, _ in world.isScaled = true; world.pass(20); world.isScaled = false }),
+            ("lock", false, { world, _ in world.lock(); world.pass(50); world.wake() }),
+            ("sleep", false, { world, _ in world.wake() }),
+            ("pause", false, { world, _ in world.pause() }),
+            ("quit", false, { world, _ in world.quit() }),
+            ("displays", false, { world, _ in world.setDisplays([SwitchWorld.second]) }),
+        ]
+        for way in ways {
+            for isUp in [true, false] {
+                let world = SwitchWorld()
+                _ = world.window(on: "1")
+                let other = world.window(on: "1")
+                _ = world.window(on: "2")
+                world.start("1")
+                world.pictures = .covers(after: 40)
+                world.hold()
+                world.pass(isUp ? 100 : 10)
+                way.run(world, other)
+                world.pass(20)
+                #expect(world.held.isEmpty || !isUp, "\(way.name)")
+                #expect(!world.state.stages.contains { $0.isHeld } || !isUp && ["lost", "the pictures give up"].contains(way.name), "\(way.name), up: \(isUp)")
+                if isUp { #expect((world.count(.covers(1)) > 0) == way.goesHome, "\(way.name)") }
+                if world.state.stages.contains(where: \.isHeld) { world.letGo() }
+                end(world, "\(way.name), up: \(isUp)")
+            }
+        }
+    }
+
+    /// macOS tells nobody that Mission Control comes up.
+    @Test func missionControlIsNoticedWhileNothingMoves() {
+        let (world, _, _, _) = held()
+        world.pass(1000)
+        let looks = world.looks
+        world.pass(1000)
+        #expect((3 ... 5).contains(world.looks - looks))
+    }
+
+    @Test func theOtherDisplayGoesOnMeanwhile() {
+        let world = SwitchWorld(displays: [SwitchWorld.main, SwitchWorld.second])
+        _ = world.window(on: "1")
+        let third = world.window(on: "3"), fourth = world.window(on: "4")
+        world.start("3")
+        world.pictures = .covers(after: 5)
+        world.hold(1)
+        world.pass(10)
+        world.switchTo("4")
+        world.pass(1000)
+        #expect(world.held == [1] && world.front == fourth && world.count(.parked(third)) == 1)
+        world.letGo()
+        end(world)
+    }
+
+    /// The fingers begin, stay, let go and are lost anywhere between the commands of `randomSequences`.
+    @Test func randomSequencesWithSwipes() {
+        if let seed = ProcessInfo.processInfo.environment["WM_SWIPE_SEED"].flatMap(UInt64.init) {
+            let short = SwitchSequence(seed: seed, swipes: true).shortened { !$0.isEmpty }, world = short.run()
+            return print("Shortest: \(short.steps)\n\(world.text)\n\(world.check().joined(separator: "\n"))")
+        }
+        let failures = SwitchSequence.failures(1 ... 10000, swipes: true)
+        print("Random sequences with swipes: \(failures.count) went wrong")
+        for (seed, faults) in failures.sorted(by: { $0.key < $1.key }).prefix(20) { Issue.record("Seed \(seed): \(faults.joined(separator: "; "))") }
+    }
+
     // MARK: - Everything at once
 
     /// Check 8. To look at one: `WM_SWITCH_SEED=17 swift test --scratch-path build/swiftpm-test --filter randomSequences`

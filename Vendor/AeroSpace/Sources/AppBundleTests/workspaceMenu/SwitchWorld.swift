@@ -22,7 +22,7 @@ final class SwitchWorld {
     enum Entry: Equatable {
         case command(String), wish(Int)
         // The owner
-        case asked(WindowId), parked(WindowId), askedFocus(WindowId?), covers(DisplayId), lands(DisplayId), cancels(DisplayId), refresh
+        case asked(WindowId), parked(WindowId), askedFocus(WindowId?), covers(DisplayId), holds(DisplayId), lands(DisplayId), cancels(DisplayId), refresh
         // Apps and macOS
         case moved(WindowId), took(WindowId), failed(WindowId), front(WindowId?), pulled(WindowId)
         /// First list with the window at its place after it was asked for.
@@ -349,15 +349,18 @@ final class SwitchWorld {
     /// Displays whose first cover has not answered.
     private var awaited: [DisplayId: Int] = [:]
     func isCovered(_ display: DisplayId) -> Bool { covers[display] != nil }
+    /// The fingers have the pictures there, or wait for them.
+    private(set) var held: Set<DisplayId> = []
     private(set) var longestCover = 0
 
-    private func cover(_ display: DisplayId, _ number: Int) {
-        note(.covers(display))
+    private func cover(_ display: DisplayId, _ number: Int, isHold: Bool = false) {
+        note(isHold ? .holds(display) : .covers(display))
+        if isHold { held.insert(display) } else if held.remove(display) != nil { covers[display]?.since = now }
         if covers[display] == nil { awaited[display] = number }
         func answer(_ isUp: Bool) {
             if hasQuit { return }
             if awaited[display] == number { awaited[display] = nil }
-            if isUp { covers[display] = (number, covers[display]?.since ?? now) } else { covers[display] = nil }
+            if isUp { covers[display] = (number, covers[display]?.since ?? now) } else { covers[display] = nil; held.remove(display) }
             note(isUp ? .covered(display) : .plain(display))
             feed(.cover(display, number: number, isUp: isUp))
         }
@@ -369,7 +372,8 @@ final class SwitchWorld {
     }
 
     private func uncover(_ display: DisplayId) {
-        guard let cover = covers.removeValue(forKey: display) else { return }
+        let isHeld = held.remove(display) != nil
+        guard let cover = covers.removeValue(forKey: display), !isHeld else { return }
         longestCover = max(longestCover, now - max(cover.since, changedAt[display, default: 0]))
     }
 
@@ -409,6 +413,7 @@ final class SwitchWorld {
     private func perform(_ action: Owner.Action) {
         switch action {
             case .cover(let display, let number): cover(display, number)
+            case .hold(let display, let number): cover(display, number, isHold: true)
             case .land(let display):
                 note(.lands(display))
                 guard let cover = covers[display] else { break }
@@ -421,11 +426,13 @@ final class SwitchWorld {
                 uncover(display)
             case .ask(let id, let frame, let sizing, let number):
                 note(.asked(id))
+                if held.contains(displayOf(id)) { fault("window \(id) is asked for a place while the fingers hold it") }
                 if isHiding(frame) { fault("window \(id) is sent out of view") }
                 send(id, (number, frame, sizing, displayOf(id)))
                 windows[id]?.target = frame
             case .park(let id, let display, let number):
                 note(.parked(id))
+                if held.contains(display) { fault("window \(id) is parked while the fingers hold the display") }
                 checkPark(id)
                 send(id, (number, nil, false, display))
                 windows[id]?.target = nil
@@ -508,6 +515,7 @@ final class SwitchWorld {
     private func checkFocus(_ id: WindowId) {
         let display = displayOf(id)
         if awaited[display] != nil { fault("focus before the cover") }
+        if held.contains(display) { fault("focus while the fingers hold the display") }
         if isBlind || state.isBlind || covers[display] != nil || strayed.contains(id) || now >= focusAskedAt + Owner.Limit.focus { return }
         if let frame = frames(on: display).first(where: { $0.0 == id })?.1, !isNear(windows[id]!.to, frame) { fault("focus before \(id) has moved") }
     }
@@ -589,7 +597,24 @@ final class SwitchWorld {
         return focused[workspace].flatMap { present.contains($0) ? $0 : nil } ?? present.first
     }
 
-    private func wish(isCommand: Bool) {
+    /// Fingers begin to swipe. Or they are still there.
+    func hold(_ display: DisplayId = 1) {
+        guard !hasQuit else { return }
+        note(.command("fingers on \(display)"))
+        feed(.hold(display, isScroll: false))
+    }
+
+    /// They let go: at another workspace, or at the one they came from (nil).
+    func letGo(at name: String? = nil, on display: DisplayId = 1) {
+        guard !hasQuit, takesCommands else { return }
+        note(.command("fingers off \(display), \(name ?? "home")"))
+        changedAt[display] = now
+        if let name { go(to: name) }
+        wish(isCommand: name != nil, released: display)
+        if name != nil { noteAsked() }
+    }
+
+    private func wish(isCommand: Bool, released: DisplayId? = nil) {
         guard !hasQuit else { return }
         wishes += 1
         focused[workspace] = focusedWindow
@@ -604,7 +629,7 @@ final class SwitchWorld {
         }
         note(.wish(wishes))
         let canSlide = if case .none = pictures { false } else { true }
-        feed(.wish(Owner.Wish(number: wishes, scenes: scenes, hidden: hidden, focus: isCommand ? window.map { .window($0) } ?? .desktop : nil, slides: canSlide)))
+        feed(.wish(Owner.Wish(number: wishes, scenes: scenes, hidden: hidden, focus: isCommand ? window.map { .window($0) } ?? .desktop : nil, slides: canSlide, isCommand: isCommand && released == nil, released: released)))
     }
 
     private var openedInFront: WindowId?

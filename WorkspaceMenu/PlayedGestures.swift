@@ -47,7 +47,7 @@ final class PlayedGestures: GestureListening {
 
     /// Three fingers side by side.
     static func fingers(at x: CGFloat, isNew: Bool) -> [TrackpadSwipe.Finger] {
-        (0 ..< 3).map { TrackpadSwipe.Finger(id: $0, x: 0.35 + 0.15 * CGFloat($0) + x, y: 0.4, isNew: isNew) }
+        (0 ..< 3).map { (index: Int) in TrackpadSwipe.Finger(id: AnyHashable(index), x: 0.35 + 0.15 * CGFloat(index) + x, y: 0.4, isNew: isNew) }
     }
 
     private static func written(_ file: URL) -> Date? {
