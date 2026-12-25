@@ -147,7 +147,7 @@ final class SavedPlaces {
     // MARK: Waiting
 
     var isWaiting: Bool { saved != nil }
-    /// The saved windows that are not back and still can come.
+    /// Windows that are not back and still can come. A strip keeps their columns.
     var missing: [SavedWindow] { Array(waiting.values) }
 
     /// From now on every window that opens is a new one.
