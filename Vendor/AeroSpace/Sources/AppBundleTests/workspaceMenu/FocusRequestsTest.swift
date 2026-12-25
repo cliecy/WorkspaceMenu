@@ -910,12 +910,12 @@ struct FocusRequestsTest {
         requests.pressed(isCommand: true)
         #expect(ends(nine, 5000))
         requests.leaveToMacOS()
-        _ = comes(2, 5050)
+        _ = comes(2, 5150)
         let read = requests.nextNumber(), report = FocusRequests.Report.window(two, isElsewhere: true)
-        #expect(requests.waitsForQuit(report, read: read, now: at(5051)) == 9)
+        #expect(requests.waitsForQuit(report, read: read, now: at(5151)) == 9)
         requests.quit(pid: 9)
-        #expect(requests.waitsForQuit(report, read: read, now: at(5060)) == nil)
-        #expect(requests.reported(report, read: read, now: at(5060)) == [] && requests.isUnasked)
+        #expect(requests.waitsForQuit(report, read: read, now: at(5160)) == nil)
+        #expect(requests.reported(report, read: read, now: at(5160)) == [] && requests.isUnasked)
     }
 
     @Test func onTheSameWorkspaceItIsFollowed() {
@@ -994,6 +994,28 @@ struct FocusRequestsTest {
         _ = comes(2, 5000)
         let read = requests.nextNumber()
         #expect(!ends(nine, 5001, inFront: 2))
+        #expect(follows(requests.reported(.window(two, isElsewhere: true), read: read, now: at(5002))) == 2)
+    }
+
+    /// Its app hands over to the next one with its last window. The engine may hear of that one first.
+    @Test(arguments: [true, false]) func whatComesWithAClosedWindowIsNotFollowed(isFirst: Bool) {
+        arrive(nine, 0)
+        requests.pressed(isCommand: true)
+        requests.typedWithCommand(now: at(5000))
+        if !isFirst { #expect(ends(nine, 5010)); requests.leaveToMacOS() }
+        _ = comes(2, 5020)
+        let read = requests.nextNumber()
+        if isFirst { _ = ends(nine, 5021, inFront: 2) }
+        #expect(follows(requests.reported(.window(two, isElsewhere: true), read: read, now: at(5022))) == nil)
+    }
+
+    /// The same as with Command and Tab: the window closes because the user has left it.
+    @Test(arguments: ["a launcher's key", "the Dock"]) func aWindowThatClosesWhenItLosesTheFrontHoldsNoOtherChoiceBack(_ how: String) {
+        arrive(nine, 0)
+        if how == "the Dock" { _ = requests.clicked(nil, now: at(4990)) } else { requests.pressed(isCommand: false) }
+        _ = comes(2, 5000)
+        let read = requests.nextNumber()
+        _ = ends(nine, 5001, inFront: 2)
         #expect(follows(requests.reported(.window(two, isElsewhere: true), read: read, now: at(5002))) == 2)
     }
 

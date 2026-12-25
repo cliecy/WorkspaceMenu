@@ -968,6 +968,8 @@ struct FocusBenchTest {
     /// Some apps hand over to the next one with their last window, and don't quit. Its window is on another workspace.
     @Test(arguments: [5, 80]) func anAppThatHandsOverWithItsLastWindowChangesNoWorkspace(_ gap: Int) async throws {
         let bench = try await bench(["2", "1"])
+        bench.refresh()
+        try await bench.settle()
         FocusOwner.shared.pressed(isCommand: true)
         FocusOwner.shared.typedWithCommand()
         bench.close(bench.windows[1])

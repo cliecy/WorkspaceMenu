@@ -342,6 +342,7 @@ struct FocusRequests {
     private mutating func found(_ window: Target, _ isElsewhere: Bool, _ isNew: Bool, _ hasSpace: Bool, _ read: Int, _ now: ContinuousClock.Instant) -> [Action] {
         // When its app came, if that was heard before the read
         let time = front.flatMap { $0.pid == window.pid && $0.window == nil ? $0.time : nil } ?? now
+        let isByLauncherKey = front?.pid == window.pid && front?.isByLauncherKey == true
         let isAfterPopup = front.map { $0.pid == window.pid && $0.hasPopup } ?? false
         let isNews = isNews(window) || isBlank && isChosen(window, isDebt: false)
         if let newest, newest.target == window {
@@ -359,7 +360,7 @@ struct FocusRequests {
             return missed(now)
         }
         put(window, read, now)
-        if isPickedByMacOS(window, time) || isAfterPopup && !isChosen(window, isDebt: true) {
+        if isPickedByMacOS(window, time, isByLauncherKey) || isAfterPopup && !isChosen(window, isDebt: true) {
             if !isElsewhere {
                 // The model has gone on to a window of another app, and that was asked for. What the app of the closed one shows
                 // meanwhile is no news
@@ -389,12 +390,19 @@ struct FocusRequests {
         return actions
     }
 
-    /// Some apps hand over to the next one when their last window has closed, and stay. Nobody presses Tab as soon as that.
+    /// Some apps hand over to the next one when their last window has closed, and stay. Nobody presses a key as soon as that.
     private static let handOver: Duration = .milliseconds(100)
 
-    /// `time`: when its app came.
-    private func isPickedByMacOS(_ window: Target, _ time: ContinuousClock.Instant) -> Bool {
-        recentEnd(time).map { $0.isAppGone || $0.pid == window.pid || !isClickOpen && time <= $0.time + Self.handOver } ?? false
+    /// `time`: when its app came. `isByLauncherKey`: after a key other than Command.
+    private func isPickedByMacOS(_ window: Target, _ time: ContinuousClock.Instant, _ isByLauncherKey: Bool) -> Bool {
+        guard let end = recentEnd(time) else { return false }
+        if end.isAppGone || end.pid == window.pid { return true }
+        if isClickOpen || time > end.time + Self.handOver { return false }
+        guard case .app(window.pid) = choice else { return true }
+        // Chosen with a click or with Command and Tab
+        if !isByLauncherKey { return false }
+        // The next app can come before anybody hears that the window has closed. Then the key was ⌘W, and no launcher's
+        return time >= end.time || typedAt.map { $0 <= time && time <= $0 + Self.handOver * 2 } ?? false
     }
 
     private func recentEnd(_ now: ContinuousClock.Instant) -> End? { end.flatMap { now < $0.time + Self.lateness ? $0 : nil } }
