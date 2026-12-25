@@ -30,6 +30,8 @@ struct Sabotage {
     var hasRun: @MainActor (_ engine: EngineOnMac, _ command: String) -> Void = { _, _ in }
     /// What an app calls its window.
     var kind: @MainActor (_ window: UInt32) -> AxUiElementWindowType = { _ in .window }
+    /// What macOS says when it is asked whether a window is on any Space.
+    var isOnASpace: @MainActor (_ window: FakeWindow, _ truth: Bool) -> Bool = { $1 }
 }
 
 /// The engine's state is global, so there is one of these at a time, from `init` to `finish`. In between nothing may wait with
@@ -76,6 +78,9 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         mac.moveHand(isDown: false)
         appForTests = FrontOnMac(self)
         nativeTabsServerForTests = tabs
+        WindowPermission.shared.ask = { [mac] in mac.isPermitted }
+        WindowPermission.shared.askApps = { [mac] in mac.isPermitted }
+        WindowPermission.shared.registered = { [unowned self] in Set(apps.keys) }
         workspaceMenuHoldDesktop = { [unowned self] in heldDisplay = UInt32($0); return true }
         workspaceMenuDesktopHasKeyboard = { [mac] in mac.toldFront == myPid }
         FocusOwner.shared.activate = { [unowned self] in activate(pid: $0) }
@@ -116,6 +121,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         TrayMenuModel.shared.isEnabled = true
         appForTests = nil
         nativeTabsServerForTests = nil
+        WindowPermission.shared = WindowPermission(refused: .shared)
         workspaceMenuHoldDesktop = nil
         workspaceMenuDesktopHasKeyboard = nil
         currentlyManipulatedWithMouseWindowId = nil
@@ -191,9 +197,9 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
     /// `NativeTabsServer.live`. It is asked once in each pass, so the pass takes its time here.
     private var tabs: NativeTabsServer {
         NativeTabsServer(
-            shown: { [mac] in
+            shown: { [mac, sabotage] in
                 mac.main.spend(mac.pick(mac.habits.thinks))
-                return Set(mac.windows.values.filter { ($0.place == .desktop || $0.place == .fullscreen) && !$0.app.isHidden }.map { UInt64($0.id) })
+                return Set(mac.windows.values.filter { sabotage.isOnASpace($0, ($0.place == .desktop || $0.place == .fullscreen) && !$0.app.isHidden) }.map { UInt64($0.id) })
             },
             frames: { [mac] ids in
                 Dictionary(uniqueKeysWithValues: ids.compactMap { id in mac.windows[UInt32(id.rawId)].flatMap { $0.place == .closed ? nil : (id, $0.shown) } })
@@ -326,7 +332,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         begins(raw) { [self] in
             guard TrayMenuModel.shared.isEnabled else { return } // Paused meanwhile: then there is no `activeMode`
             FocusOwner.shared.usedShortcut()
-            try await runLightSession(.hotkeyBinding, .forceRun, picksWorkspace: command.picksWorkspace, picksFocus: command.picksFocus) { await run(command, raw) }
+            try await runCommandSession(.hotkeyBinding, .forceRun, picksWorkspace: command.picksWorkspace, picksFocus: command.picksFocus) { await run(command, raw) }
         }
     }
 
