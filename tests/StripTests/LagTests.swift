@@ -49,7 +49,7 @@ import Testing
     @Test func windowsStandWhereTheyWereSeen() {
         let area = CGRect(x: 0, y: 0, width: 1000, height: 800)
         let on = StripScreen(frame: area, visible: area, area: area, others: [], columnGap: 0, stackGap: 0)
-        var random = SeededGenerator(state: 7), checked = 0
+        var random = SeededGenerator(state: 7), checked = 0, wrong: [String] = []
         for _ in 0 ..< 400 {
             var strip = row([1, 2, 3, 4, 5], focused: .random(in: 1 ... 5, using: &random)), lag = StripLag(), next: UInt64 = 6
             strip.fit(on: on, minimumSizes: [:])
@@ -67,11 +67,11 @@ import Testing
                 lag = strip.lag(behind: last, lag)
                 for place in strip.placements(on: on, lag) where lag.shifts[place.window] != nil {
                     checked += 1
-                    #expect(abs(place.stripFrame.minX - seen[place.window]!) < 1e-3, "\(place)")
+                    if abs(place.stripFrame.minX - seen[place.window]!) > 1e-3 { wrong.append("\(place)") }
                 }
                 lag = lag.scaled(.random(in: 0 ... 1, using: &random), points: 1000)
             }
         }
-        #expect(checked > 1000)
+        #expect(checked > 1000 && wrong.isEmpty, "\(wrong.first ?? "")")
     }
 }

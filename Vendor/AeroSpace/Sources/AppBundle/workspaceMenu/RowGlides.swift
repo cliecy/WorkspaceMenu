@@ -16,14 +16,14 @@ final class RowGlides {
     private struct Drawn {
         let workspace: String
         let screen: StripScreen
-        let strip: ColumnStrip
-        let lag: StripLag
+        var strip: ColumnStrip
+        var lag: StripLag
     }
 
     private struct Glide {
         let number: Int
         let workspace: String
-        let from: StripLag
+        var from: StripLag
         let since: ContinuousClock.Instant
     }
 
@@ -49,6 +49,15 @@ final class RowGlides {
     func take(_ display: CGDirectDisplayID) -> Double? {
         glides[display] = nil
         return drawn[display]?.lag.row
+    }
+
+    /// A native tab takes over the place of another one of its window.
+    func rename(_ old: UInt64, _ new: UInt64) {
+        for id in drawn.keys where drawn[id]!.strip.contains(old) {
+            drawn[id]!.strip.replace(old, by: new)
+            drawn[id]!.lag.rename(old, new)
+            glides[id]?.from.rename(old, new)
+        }
     }
 
     /// Once in every layout, after the strips have changed and before the frames are worked out.

@@ -11,15 +11,19 @@ struct StripPan: Equatable, Sendable {
     var from: Double
     /// Where the view goes back to if nothing comes of it, and the window that has the focus there.
     var home: Double
-    let homeWindow: UInt64?
+    var homeWindow: UInt64?
+    /// Where the fingers have the view, and where it is shown: the same unless that would leave the screen empty (`filledOffset`).
+    var held: Double
     var offset: Double
+    /// Between which views it doesn't give way, when that was last looked at.
+    var range: ClosedRange<Double>?
     var goal: Goal?
     /// Where the columns of the two windows began.
     var homeEdge, edge: Double?
 
     /// Let go: where the view is going.
     struct Goal: Equatable, Sendable {
-        let window: UInt64
+        var window: UInt64
         var offset: Double
     }
 
@@ -27,7 +31,7 @@ struct StripPan: Equatable, Sendable {
         let shift = new.flatMap { new in edge.map { new - $0 } } ?? 0
         home += newHome.flatMap { new in homeEdge.map { new - $0 } } ?? shift
         from += shift
-        offset += shift
+        held += shift
         goal?.offset += shift
         (homeEdge, edge) = (newHome, new)
     }
@@ -48,8 +52,8 @@ extension ColumnStrip {
         if isEmpty { return pan = nil }
         let offset = seen.flatMap { $0.isFinite ? $0 : nil } ?? offset
         let home = pan?.goal?.offset ?? pan?.home ?? offset, window = pan == nil ? focusedWindow : panWindow
-        pan = StripPan(from: offset, home: home, homeWindow: window, offset: offset)
-        pan!.from = pulled(offset)
+        pan = StripPan(from: offset, home: home, homeWindow: window, held: offset, offset: offset)
+        pan!.from = pulled(offset, panRange)
         workspace.scrollOffset = offset
         settle()
     }
@@ -58,15 +62,15 @@ extension ColumnStrip {
     /// the speed.
     public func offset(pannedBy share: Double) -> Double? {
         guard let pan, share.isFinite else { return nil }
-        let (first, last) = panRange, offset = pan.from + share
+        let range = panRange, (first, last) = (range.lowerBound, range.upperBound), offset = pan.from + share
         return offset < first ? first - (first - offset) / 3 : offset > last ? last + (offset - last) / 3 : offset
     }
 
-    /// False if the view is not in the hand.
+    /// False if the view is not in the hand. It may be shown a little beside `offset` (`filledOffset`).
     @discardableResult
     public mutating func movePan(to offset: Double) -> Bool {
         guard pan != nil, offset.isFinite else { return false }
-        pan!.offset = offset
+        pan!.held = offset
         settle()
         return true
     }
@@ -107,10 +111,19 @@ extension ColumnStrip {
         pan!.edge = leftEdge(of: window)
     }
 
+    mutating func renamePan(_ ids: [UInt64: UInt64]) {
+        if let window = pan?.homeWindow, let new = ids[window] { pan!.homeWindow = new }
+        if let window = pan?.goal?.window, let new = ids[window] { pan!.goal!.window = new }
+    }
+
     /// Whatever has just changed about the columns: the view stays in the hand.
     mutating func followPan() {
         guard var pan else { return }
+        let share = pan.range.map { pulled(pan.held, $0) - pan.from }
         pan.follow(home: pan.homeWindow.flatMap(leftEdge), (pan.goal?.window ?? pan.homeWindow).flatMap(leftEdge))
+        self.pan = pan // For the range
+        if let old = pan.range, old != panRange, let share { pan.from = pulled(pan.held, panRange) - share } // Its ends are elsewhere, but what is seen stays
+        (pan.range, pan.offset) = (panRange, filledOffset(pan.held, home: pan.home))
         (self.pan, workspace.scrollOffset, workspace.targetScrollOffset) = (pan, pan.offset, pan.offset)
     }
 
@@ -170,14 +183,53 @@ extension ColumnStrip {
     }
 
     /// The opposite of `offset(pannedBy:)`, to take hold of a view that is beyond the end.
-    private func pulled(_ offset: Double) -> Double {
-        let (first, last) = panRange
+    private func pulled(_ offset: Double, _ range: ClosedRange<Double>) -> Double {
+        let (first, last) = (range.lowerBound, range.upperBound)
         return offset < first ? first - (first - offset) * 3 : offset > last ? last + (offset - last) * 3 : offset
     }
 
-    private var panRange: (first: Double, last: Double) {
+    private var panRange: ClosedRange<Double> {
         let home = pan?.home ?? offset, end = panEdges.last?.right ?? 0
-        return end <= 1 + 1e-9 ? (home, home) : (min(0, home), max(end - 1, home))
+        return end <= 1 + 1e-9 ? home ... home : min(0, home) ... max(end - 1, home)
+    }
+
+    /// Beside another display a column goes all at once where too little of it would be here, or all that is over the edge. For a
+    /// wide one that leaves the screen empty until the next one has come all the way. So the view stands still where half of the
+    /// screen shows something, and halfway between two such places it goes from one to the other.
+    /// `home`: a row that fills less than that anyway doesn't have to fill more.
+    func filledOffset(_ offset: Double, home: Double) -> Double {
+        guard let limits, limits.sharesEdge else { return offset }
+        let edges = panEdges, least = min(shares(edges, at: home, limits).reduce(0, +), 0.5) - 1e-6
+        func isFilled(_ offset: Double) -> Bool { shares(edges, at: offset, limits).reduce(0, +) >= least }
+        if isFilled(offset) { return offset }
+        let ends = ([home] + edges.map(\.left) + edges.map { $0.right - 1 }).filter(isFilled)
+        /// The first such place on this side.
+        func next(_ way: Double) -> Double? {
+            let end = ends.filter { ($0 - offset) * way > 0 }.min { abs($0 - offset) < abs($1 - offset) }
+            guard let end else { return nil }
+            let step = 1.0 / 256
+            var empty = offset, filled = end
+            while (end - empty) * way > step {
+                if isFilled(empty + step * way) { filled = empty + step * way; break }
+                empty += step * way
+            }
+            for _ in 0 ..< 20 {
+                let middle = (empty + filled) / 2
+                if isFilled(middle) { filled = middle } else { empty = middle }
+            }
+            return filled
+        }
+        let (before, after) = (next(-1), next(1))
+        guard let before, let after else { return before ?? after ?? offset }
+        return offset - before < after - offset ? before : after
+    }
+
+    /// How much of the screen each column fills with the view there, zero for a parked one.
+    func shares(_ edges: [(left: Double, right: Double)], at offset: Double, _ limits: StripLimits) -> [Double] {
+        edges.map { edge -> Double in
+            let left = edge.left - offset, right = edge.right - offset
+            return limits.isParked(from: left, to: right) ? 0 : max(min(right, 1) - max(left, 0), 0)
+        }
     }
 
     private var panEdges: [(left: Double, right: Double)] {

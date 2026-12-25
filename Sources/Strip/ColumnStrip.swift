@@ -278,6 +278,7 @@ public struct ColumnStrip: Equatable, Sendable {
             } else if newIsHere {
                 strip.putBack(new)
             }
+            strip.renamePan([old: new]) // Also if the old one has left meanwhile
             strip.select(focused == old ? new : focused)
             // Both are the same window, which was only gone for a moment.
             if let before, before.ownWidthAlone, strip.workspace.columns.count == 1 { strip.ownWidthAlone = true }
@@ -661,6 +662,7 @@ extension ColumnStrip {
                 Dictionary(heights.map { (new($0), $1) }, uniquingKeysWith: { first, _ in first })
             }
         }
+        renamePan(ids)
     }
 
     /// Puts a window that is not in the strip where `places` has it. The focused column stays where it shows.
@@ -904,13 +906,7 @@ extension ColumnStrip {
         let focused = edges[shown.focusedColumn]
         if holdsView { return min(max(shown.scrollOffset, focused.right - 1), focused.left) }
         if end <= 1 + 1e-9 { return nil }
-        /// How much of each column is in view, zero for a parked one.
-        func parts(_ offset: Double) -> [Double] {
-            edges.map { edge -> Double in
-                let left = edge.left - offset, right = edge.right - offset
-                return limits.isParked(from: left, to: right) ? 0 : max(min(right, 1) - max(left, 0), 0)
-            }
-        }
+        func parts(_ offset: Double) -> [Double] { shares(edges, at: offset, limits) }
         func isFull(_ parts: [Double]) -> Bool { 1 - parts.reduce(0, +) <= Self.mostEmpty + 1e-6 }
         let now = parts(offset)
         if isFull(now) { return nil }
