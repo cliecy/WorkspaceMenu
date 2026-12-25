@@ -38,6 +38,12 @@ struct FrozenWorkspace: Sendable {
     closedWindowsCache = FrozenWorld(workspaces: allWs.map(FrozenWorkspace.init), windowIds: allWindowIds)
 }
 
+/// WorkspaceMenu: `SavedPlaces` takes those out that have closed. If one of them opens again, it is new.
+@MainActor var windowsThatMayComeBack: Set<OpaqueWindowId> {
+    get { closedWindowsCache.windowIds }
+    set { closedWindowsCache.windowIds = newValue }
+}
+
 @MainActor func isInClosedWindowsCache(_ windowId: OpaqueWindowId) -> Bool {
     closedWindowsCache.windowIds.contains(windowId)
 }
@@ -72,6 +78,7 @@ struct FrozenWorkspace: Sendable {
 
 /// Whatever a popup was when the others closed, now it has no place in a workspace.
 @MainActor private func getWindow(_ id: OpaqueWindowId) -> Window? {
+    if !isInClosedWindowsCache(id) { return nil }
     let window = isUnitTest ? windowsForTests[id] : MacWindow.get(byId: id)
     return window?.parent is MacosPopupWindowsContainer ? nil : window
 }

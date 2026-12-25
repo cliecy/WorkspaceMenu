@@ -282,8 +282,10 @@ final class FocusOwner {
                         if let actions = self.requests.due(number, now: self.now) { self.perform(actions) } else { self.refresh() }
                     }
                 case .follow(let id):
+                    let workspace = globalFocus.workspace
                     followedFrom = currentFocus
                     _ = Window.get(byId: id)?.focusWindow()
+                    if requests.isUsersChoice, globalFocus.workspace != workspace { SavedPlaces.shared.userWentElsewhere() }
             }
         }
     }

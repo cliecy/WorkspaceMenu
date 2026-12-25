@@ -112,7 +112,7 @@ extension EmbeddedWindowEngine: WindowPlacesEngine {
     func placements() -> [WindowPlacement] { workspaceMenuWindowPlacements() }
     func arrangement() -> SavedArrangement { workspaceMenuArrangement() }
     func restore(_ saved: SavedArrangement?, sameSession: Bool) { workspaceMenuRestore(saved, sameSession: sameSession) }
-    func missingWindows() -> [SavedWindow]? { workspaceMenuMissingWindows() }
+    var isWaiting: Bool { workspaceMenuIsWaiting() }
     func stopWaiting() { workspaceMenuStopWaiting() }
 
     func restoreForQuit(_ frames: [UInt64: CGRect], timeout: TimeInterval) -> Int {
