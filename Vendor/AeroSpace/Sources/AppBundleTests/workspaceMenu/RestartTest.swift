@@ -967,6 +967,30 @@ struct RestartTest {
         try await bench.finish()
     }
 
+    /// It was there before the user went, but its app is slow, and the engine doesn't know yet which one it is.
+    @Test(arguments: [false, true]) func aWindowThatOpenedJustBeforeStillGoesHome(_ hasAnother: Bool) async throws {
+        let settings = keep(.free)
+        let bench = try await PassBench()
+        settings()
+        for (label, app, name, title) in [("mail", "mail", "1", "Inbox"), ("draft", "mail", "3", "Draft"), ("note", "mail", "4", "Note"), ("web", "web", "2", "Web")] {
+            bench.window(label, on: name, app: app).title = title
+        }
+        for name in ["1", "3", "4", "2"] { try await bench.show(name) }
+        try await bench.reboot(settings)
+        bench.refreshesFollow = true
+        if hasAnother { bench.open("mail", app: "mail", title: "Inbox"); try await bench.settle() }
+        await bench.pass(2000)
+        let draft = bench.open("draft", app: "mail", title: "Draft")
+        draft.titleTakes = 300
+        await bench.pass(100)
+        #expect(draft.nodeWorkspace?.name == "2" && globalFocus.workspace.name == "2")
+        bench.command("workspace 8"); try await bench.settle()
+        await bench.pass(1000)
+        #expect(draft.nodeWorkspace?.name == "3" && globalFocus.workspace.name == "8", "\(bench.log.text)")
+        #expect(!hasAnother || bench["mail"].nodeWorkspace?.name == "1")
+        try await bench.finish()
+    }
+
     /// An app that comes to the front by itself doesn't say anything about the user.
     @Test func anAppThatComesForwardDoesNotCount() async throws {
         let settings = keep(.free)

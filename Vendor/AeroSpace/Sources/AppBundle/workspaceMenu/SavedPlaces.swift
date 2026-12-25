@@ -158,12 +158,13 @@ final class SavedPlaces {
     }
 
     /// The user has changed the workspace in front, and what opens from now on may be theirs. Only an app that was already
-    /// starting, and has no window yet, wasn't opened there.
+    /// starting, and has no window yet or one that nobody has compared yet, wasn't opened there.
     func userWentElsewhere() {
         guard saved != nil, !isUserElsewhere, let server else { return }
         isUserElsewhere = true
-        let now = server.now(), withWindow = Set(windowsInTree.compactMap(\.app.rawAppBundleId))
-        for app in startingApps() where appSince[app] == nil { appSince[app] = now }
+        let now = server.now(), justCame = Set(newWindows().compactMap(\.app.rawAppBundleId))
+        let withWindow = Set(windowsInTree.compactMap(\.app.rawAppBundleId)).subtracting(justCame)
+        for app in startingApps().union(justCame) where appSince[app] == nil { appSince[app] = now }
         giveUp { $0.pid == 0 && $0.bundleId.map(withWindow.contains) != false }
     }
 
