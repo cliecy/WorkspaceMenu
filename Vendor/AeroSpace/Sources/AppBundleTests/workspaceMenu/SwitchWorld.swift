@@ -99,6 +99,14 @@ final class SwitchWorld {
         var sizeLag = 0
         /// Every place it is asked for ends up this far to the right.
         var shift: CGFloat = 0
+        /// The same for its height. A list of 12 pt is still the place it was asked for.
+        var drop: CGFloat = 0
+        /// Its sizes are whole character cells of this width.
+        var cell: CGFloat = 0
+        /// So many sizes it answers with an error, after it has taken the place. Parked, the error is the same.
+        var sizeErrors = 0
+        /// macOS keeps this much more of its parked windows in view.
+        var sliver: CGFloat = 0
         /// For this long after it has come to another display, its size is cut at the edge of the old one.
         var cutsFor = 0
         /// The list has it at the old place for so long after it has come to another display, and nobody tells of it then.
@@ -228,10 +236,16 @@ final class SwitchWorld {
                     let isRefused = ask.frame == nil && app.refusesParking
                     strayed.remove(id)
                     let left = displays.max { shared($0, id) < shared($1, id) }?.area
-                    if !isRefused { move(id, CGRect(origin: ask.frame.map { CGPoint(x: $0.minX + app.shift, y: $0.minY) } ?? corner(size, ask.display, app), size: size), slide: app.slide) }
+                    if !isRefused { move(id, CGRect(origin: ask.frame.map { CGPoint(x: $0.minX + app.shift, y: $0.minY + app.drop) } ?? corner(size, ask.display, app), size: size), slide: app.slide) }
                     if let left, left != displays.max(by: { shared($0, id) < shared($1, id) })?.area { (windows[id]!.old, windows[id]!.shown) = ((left, now + app.cutsFor), (before, now + app.showsAfter)) }
                     note(.moved(id))
                     feed(.answered(ask.number, .moved))
+                    if app.sizeErrors > 0 {
+                        app.sizeErrors -= 1
+                        note(.failed(id))
+                        feed(.answered(ask.number, .failed))
+                        return finish()
+                    }
                     guard ask.sizing, let frame = ask.frame else {
                         note(.took(id))
                         feed(.answered(ask.number, ask.frame == nil ? .parked(from: before) : .done))
@@ -244,6 +258,7 @@ final class SwitchWorld {
                             feed(.answered(ask.number, .done))
                         } else if windows[id] != nil {
                             var size = CGSize(width: max(frame.width, app.smallestWidth), height: frame.height)
+                            if app.cell > 0 { size.width = (size.width / app.cell).rounded(.down) * app.cell }
                             if let old = windows[id]!.old, now < old.until {
                                 let origin = windows[id]!.to.origin
                                 if origin.x < old.display.maxX { size.width = min(size.width, old.display.maxX - origin.x) }
@@ -269,7 +284,7 @@ final class SwitchWorld {
     private func corner(_ size: CGSize, _ display: DisplayId, _ app: App) -> CGPoint {
         let area = (displays.first { $0.id == display } ?? displays[0]).area
         let isLeft = displays.contains { $0.area.minX >= area.maxX } // The neighbour is on the right
-        return CGPoint(x: isLeft ? area.minX + 1 - size.width : area.maxX - 1, y: area.maxY - app.parkedHeight)
+        return CGPoint(x: isLeft ? area.minX + 1 + app.sliver - size.width : area.maxX - 1 - app.sliver, y: area.maxY - app.parkedHeight)
     }
 
     private var newestFocus = 0
