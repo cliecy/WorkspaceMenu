@@ -164,17 +164,25 @@ var hotkeyAt: Double?, onHotkey: (() -> Void)?
     onActive = nil
     window.orderOut(nil)
     pass(50)
-    // The user has had our settings open and typed there, and has gone to the other app since
-    var hadKeys = true
-    if trial.isParked { settings.orderOut(nil) } else {
-        for _ in 0 ..< 5 {
-            settings.makeKeyAndOrderFront(nil)
-            _ = causedByUser(3)
-            pass(300) { NSApp.isActive && settings.isKeyWindow }
-            if settings.isKeyWindow { break }
-        }
-        hadKeys = settings.isKeyWindow
-        pass(100)
+    // The user has had our settings open and typed there, and has gone to the other app since. "Brought": later our app came to
+    // the front with all its windows while the invisible one was to have the keys, and the settings went behind the other app
+    for _ in 0 ..< 5 {
+        settings.makeKeyAndOrderFront(nil)
+        _ = causedByUser(3)
+        pass(300) { NSApp.isActive && settings.isKeyWindow }
+        if settings.isKeyWindow { break }
+    }
+    let hadKeys = settings.isKeyWindow
+    pass(50)
+    if trial.isParked {
+        target.activate()
+        AXUIElementSetAttributeValue(element, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+        pass(300) { !NSApp.isActive }
+        settings.orderBack(nil)
+        window.orderBack(nil)
+        window.makeKey()
+        _ = causedByUser(2)
+        pass(150)
     }
     for _ in 0 ..< 5 where NSWorkspace.shared.frontmostApplication != target || NSApp.isActive {
         target.activate()
@@ -185,10 +193,10 @@ var hotkeyAt: Double?, onHotkey: (() -> Void)?
     var list: CFTypeRef?
     AXUIElementCopyAttributeValue(element, kAXWindowsAttribute as CFString, &list)
     if let first = (list as? [AXUIElement])?.first {
-        let screen = NSScreen.screens[0].frame
-        var place = trial.isParked ? CGPoint(x: screen.width - 1, y: screen.height - 1) : CGPoint(x: 200, y: 200)
+        var place = CGPoint(x: 200, y: 200)
         AXUIElementSetAttributeValue(first, kAXPositionAttribute as CFString, AXValueCreate(.cgPoint, &place)!)
     }
+    if trial.isParked { settings.orderBack(nil) }
     window.orderBack(nil) // As in the app, long before the request
     pass(200)
     // Our own app gets a shortcut, and only then
@@ -198,6 +206,9 @@ var hotkeyAt: Double?, onHotkey: (() -> Void)?
     pass(200)
     ask(CGKeyCode(kVK_ANSI_L)) // The user types in the other app. macOS then takes every request of ours for an old one
     pass(150)
+    AXUIElementPerformAction((list as? [AXUIElement])?.first ?? element, kAXRaiseAction as CFString)
+    pass(50)
+    let wasOnTop = settingsAreOnTop(target.processIdentifier), keyBefore = settings.isKeyWindow
     (Anchor.typed, axError, hotkeyAt) = ([], "-", nil)
     let before = targetTyped().count
     var asked = nowMs()
@@ -229,7 +240,7 @@ var hotkeyAt: Double?, onHotkey: (() -> Void)?
     let isVisible = window.occlusionState.contains(.visible)
     let onScreen = (CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]])?.contains { $0[kCGWindowNumber as String] as? Int == window.windowNumber } == true
     let start = started == target ? "" : " STARTED WITH \(started?.localizedName ?? "nobody")"
-    return "\(ms(isFront))\t\(ms(isActive))\t\(ms(isKey))\t\(who(kVK_ANSI_J))\t\(who(kVK_ANSI_K))\t\(isVisible ? "visible" : "occluded")\t\(onScreen ? "listed" : "unlisted")\t\(axError)\tlost \(lost)\(start)\(settings.isVisible ? "\(hadKeys ? "" : " NEVER HAD KEYS"), settings \(settingsAreOnTop(target.processIdentifier) ? "ON TOP" : "behind")\(settings.isKeyWindow ? " WITH THE KEYS" : "")" : "")"
+    return "\(ms(isFront))\t\(ms(isActive))\t\(ms(isKey))\t\(who(kVK_ANSI_J))\t\(who(kVK_ANSI_K))\t\(isVisible ? "visible" : "occluded")\t\(onScreen ? "listed" : "unlisted")\t\(axError)\tlost \(lost)\(start)\(settings.isVisible ? "\(hadKeys ? "" : " NEVER HAD KEYS"), settings before \(wasOnTop ? "on top" : "behind")\(keyBefore ? " as key window" : ""), now \(settingsAreOnTop(target.processIdentifier) ? "ON TOP" : "behind")\(settings.isKeyWindow ? " WITH THE KEYS" : "")" : "")"
 }
 
 @MainActor func runProbe() {
@@ -250,17 +261,16 @@ var hotkeyAt: Double?, onHotkey: (() -> Void)?
         return write("# no target", to: "result.tsv")
     }
     var trials: [Trial] = []
-    for ask in 4 ..< asks.count {
-        trials.append(Trial(window: "tiny", ask: ask, isByHotkey: false, isParked: true))
-        trials.append(Trial(window: "tiny", ask: ask, isByHotkey: false, isParked: false))
+    for name in ["by user, front only", "ordered front, by user, front only"] {
+        for isBrought in [true, false] { trials.append(Trial(window: "tiny", ask: asks.firstIndex { $0.name == name }!, isByHotkey: false, isParked: isBrought)) }
     }
-    trials.append(Trial(window: "tiny", ask: 0, isByHotkey: true, isParked: false))
+    trials.append(Trial(window: "tiny", ask: 0, isByHotkey: true, isParked: true))
     let anchors = Dictionary(uniqueKeysWithValues: kinds.map { ($0, makeAnchor($0)) })
     write("window\task\ttrigger\ttarget\tfront ms\tactive ms\tkey ms\tkey at 150\tkey at 900\twindow is\tin the list\terror", to: "result.tsv")
-    for _ in 0 ..< 8 {
+    for _ in 0 ..< 12 {
         for trial in trials.shuffled() {
             let result = play(trial, anchors[trial.window]!, target)
-            write("\(trial.window)\t\(asks[trial.ask].name)\t\(trial.isByHotkey ? "hotkey" : "none")\t\(trial.isParked ? "parked" : "in view, settings open")\t\(result)", to: "result.tsv")
+            write("\(trial.window)\t\(asks[trial.ask].name)\t\(trial.isByHotkey ? "hotkey" : "none")\t\(trial.isParked ? "settings brought" : "settings used")\t\(result)", to: "result.tsv")
         }
     }
     write("# done", to: "result.tsv")
