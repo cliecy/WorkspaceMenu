@@ -139,18 +139,15 @@ extension Workspace {
             strips[name]?.isWaiting = true
             return
         }
-        // Only the user decides which workspace of a display was used last
-        keepingRecency {
-            switch tilingLayout(of: name) {
-                case .free:
-                    forgetConformState(name)
-                    strips[name]?.isCurrent = false
-                case .shaped(let recipe): conform(to: recipe)
-                case .scrolling:
-                    let order = slotOrders[name]
-                    forgetConformState(name)
-                    conformToStrip(order: order)
-            }
+        switch tilingLayout(of: name) {
+            case .free:
+                forgetConformState(name)
+                strips[name]?.isCurrent = false
+            case .shaped(let recipe): conform(to: recipe)
+            case .scrolling:
+                let order = slotOrders[name]
+                forgetConformState(name)
+                conformToStrip(order: order)
         }
     }
 

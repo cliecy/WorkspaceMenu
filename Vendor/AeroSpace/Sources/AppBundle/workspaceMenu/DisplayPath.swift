@@ -16,17 +16,19 @@ import Common
     }
 
     private var entries: [Entry] = []
+    /// The windows that changed places inside a workspace, for the key back
+    private var swaps: [(direction: CardinalDirection, window: OpaqueWindowId, other: OpaqueWindowId)] = []
     private var arrangement: [CGRect] = []
     private var lastKey: ContinuousClock.Instant?
     /// The one used last comes last
     private var used: [CGPoint] = []
 
-    func reset() { (entries, arrangement, lastKey, used) = ([], [], nil, []) }
+    func reset() { (entries, swaps, arrangement, lastKey, used) = ([], [], [], nil, []) }
 
     /// A direction key. After ten seconds without one, or with other displays, the way back is forgotten.
     func keyPressed() {
         let now = EngineTime.current.now(), displays = globalSortedMonitorInfos.map(\.rect.cgRect)
-        if displays != arrangement || lastKey.map({ now - $0 >= .seconds(10) }) ?? true { entries = [] }
+        if displays != arrangement || lastKey.map({ now - $0 >= .seconds(10) }) ?? true { (entries, swaps) = ([], []) }
         (arrangement, lastKey) = (displays, now)
     }
 
@@ -52,8 +54,23 @@ import Common
         use(display)
     }
 
+    /// The window that this one changed places with last, if the key leads back.
+    func swappedWith(_ window: Window, _ direction: CardinalDirection) -> OpaqueWindowId? {
+        swaps.last.flatMap { $0.window == window.windowId && $0.direction == direction.opposite ? $0.other : nil }
+    }
+
+    func swapped(_ window: Window, _ other: Window, _ direction: CardinalDirection) {
+        if swappedWith(window, direction) == other.windowId { swaps.removeLast(); return }
+        swaps.append((direction, window.windowId, other.windowId))
+        if swaps.count > 100 { swaps.removeFirst() }
+    }
+
     /// Another native tab has come to the front.
     func replace(_ old: OpaqueWindowId, by new: OpaqueWindowId) {
+        for index in swaps.indices {
+            if swaps[index].window == old { swaps[index].window = new }
+            if swaps[index].other == old { swaps[index].other = new }
+        }
         for index in entries.indices {
             if entries[index].leftWindow == old { entries[index].leftWindow = new }
             if entries[index].reachedWindow == old { entries[index].reachedWindow = new }

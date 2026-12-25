@@ -144,10 +144,14 @@ extension Window {
     }
 
     @MainActor private func relayoutWindow(_ data: BindingData) {
+        if data.parent is TilingContainer { lastPlaced = ({ [weak self] in self }, Window.uses) }
         bind(to: data.parent, adaptiveWeight: data.adaptiveWeight, index: data.index)
         recordNewWindowOrigin(windowId, data.origin)
     }
 }
+
+/// WorkspaceMenu: windows that are tiled again one after the other stand in that order, until another one is used.
+@MainActor private var lastPlaced: (window: () -> Window?, uses: Int)?
 
 // The function is private because it's unsafe. It leaves the window in unbound state
 @MainActor
@@ -166,7 +170,9 @@ private func unbindAndGetBindingDataForNewWindow(_ windowType: AxUiElementWindow
 @MainActor
 private func unbindAndGetBindingDataForNewTilingWindow(_ workspace: Workspace, window: Window?) -> BindingData {
     window?.unbindFromParent() // It's important to unbind to get correct data from below
-    if let (tilingParent, index) = workspace.mostRecentWindowRecursive?.nearestAliveTilingParent() {
+    let placed = lastPlaced.flatMap { $0.uses == Window.uses ? $0.window() : nil }
+    let neighbour = placed?.nodeWorkspace === workspace ? placed : workspace.mostRecentWindowRecursive
+    if let (tilingParent, index) = neighbour?.nearestAliveTilingParent() {
         return BindingData(parent: tilingParent, adaptiveWeight: WEIGHT_AUTO, index: index + 1)
     } else {
         return BindingData(

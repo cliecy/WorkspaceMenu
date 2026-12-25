@@ -133,14 +133,6 @@ open class TreeNode: Equatable, AeroAny {
         return order.map { ($0, $0.lastUse) }.enumerated().sorted { ($0.element.1, $1.offset) > ($1.element.1, $0.offset) }.map(\.element.0)
     }
 
-    /// WorkspaceMenu: rearranges what is inside without counting as a use of this node.
-    func keepingRecency(_ body: () -> Void) {
-        guard let parent = _parent else { return body() }
-        let order = Array(parent._mruChildren)
-        body()
-        for node in order.reversed() where node._parent === parent { parent._mruChildren.pushOrRaise(node) }
-    }
-
     var mostRecentChild: TreeNode? { childrenByUse.first ?? children.last }
 
     var mostRecentInhabitedChild: TreeNode? {

@@ -77,7 +77,7 @@ final class DirectionWorld {
     private(set) var ids: [String: OpaqueWindowId] = [:]
     private let start = ContinuousClock.now
     var seconds = 0.0
-    let displays: [(name: String, corner: CGPoint)]
+    private(set) var displays: [(name: String, corner: CGPoint)]
 
     /// The first display is the main one. `order` is that of macOS' list.
     init(_ rects: [CGRect], _ contents: [DirectionContent], order: [Int]? = nil, stacks: Orientation = .v) {
@@ -107,6 +107,13 @@ final class DirectionWorld {
         _ = first.focusWorkspace()
         EngineTime.current = .real
         setUpWorkspacesForTests()
+    }
+
+    /// From now on macOS has these. `heard`: the tree knows it already.
+    func replug(_ rects: [(name: String, rect: CGRect)], heard: Bool = true) {
+        displays = rects.map { ($0.name, $0.rect.origin) }
+        unsafe testMonitorInfos = rects.enumerated().map { makeTestMonitorInfo(id: $0 + 1, name: $1.name, rect: Rect($1.rect)) }
+        if heard { rearrangeMonitorsForTests() }
     }
 
     func workspace(_ index: Int) -> Workspace {

@@ -268,7 +268,7 @@ struct DirectionCommandsTest {
         // D lies to the left of both A and E, mostly beside E
         let world = DirectionWorld([Self.left, Self.right, CGRect(x: -1920, y: -1000, width: 1920, height: 1080), CGRect(x: 0, y: -1080, width: 1920, height: 1080)], ["a", "b", "d", "e"])
         world.focus("a")
-        let old = FocusTurn(picksWorkspace: nil, picksFocus: true), new = FocusTurn(picksWorkspace: nil, picksFocus: true)
+        let old = FocusTurn(picksWorkspace: nil, picksFocus: true, closes: false), new = FocusTurn(picksWorkspace: nil, picksFocus: true, closes: false)
         await old.run {
             await new.run { _ = await world.run("focus \(Self.over) left") }
             await world.run("focus-monitor right")

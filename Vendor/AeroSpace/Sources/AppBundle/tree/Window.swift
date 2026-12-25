@@ -25,7 +25,7 @@ open class Window: TreeNode, Hashable {
         usedAt = Self.nextUse()
     }
 
-    @MainActor private static var uses = 0
+    @MainActor private(set) static var uses = 0
     @MainActor static func nextUse() -> Int {
         uses += 1
         return uses
