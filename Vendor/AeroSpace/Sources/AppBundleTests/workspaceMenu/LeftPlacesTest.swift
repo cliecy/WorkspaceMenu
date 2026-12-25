@@ -37,6 +37,23 @@ struct LeftPlacesTest {
         return bench
     }
 
+    /// As the keys do it: the next window has the focus then.
+    private func leave(_ bench: PassBench, _ window: BenchWindow, _ way: BenchWindow.Away) async throws {
+        switch way {
+            case .nativeFullscreen: return try await bench.away(window, way)
+            case .minimized: bench.minimize(window)
+            case .hiddenApp: bench.hide(window.benchApp)
+        }
+        try await bench.onePass()
+    }
+
+    /// From the Dock or with its app it comes to the front.
+    private func comeBack(_ bench: PassBench, _ window: BenchWindow) async throws {
+        window.nativeState = .normal
+        bench.mac.bringToFrontForTests(window)
+        try await bench.onePass()
+    }
+
     // MARK: Nothing else changes
 
     /// As seen on the Mac: the one on the left was on the right afterwards.
@@ -47,10 +64,10 @@ struct LeftPlacesTest {
         bench.command("resize width +200"); try await bench.settle()
         let before = frames(bench)
         for label in ["plain", "slider", "plain"] {
-            try await bench.away(bench[label], way)
+            try await leave(bench, bench[label], way)
             let other = bench[label == "plain" ? "slider" : "plain"]
             #expect(other.frame.width == 1920 && !(bench[label].parent is TilingContainer))
-            try await bench.away(bench[label], nil)
+            try await comeBack(bench, bench[label])
             expectSame(frames(bench), before)
         }
         try await bench.finish()
@@ -70,18 +87,18 @@ struct LeftPlacesTest {
             let before = frames(bench), focused = globalFocus.windowOrNil as! BenchWindow
             /// A scrolling workspace shows the column with the focus.
             func focusAsBefore() async throws {
-                if globalFocus.windowOrNil != focused { bench.click(focused); try await bench.onePass() }
+                bench.command("focus --window-id \(focused.windowId.rawId)"); try await bench.settle()
             }
             for i in 1 ... 5 {
-                try await bench.away(bench["w\(i)"], way)
-                try await bench.away(bench["w\(i)"], nil)
+                try await leave(bench, bench["w\(i)"], way)
+                try await comeBack(bench, bench["w\(i)"])
                 try await focusAsBefore()
                 expectSame(frames(bench), before, "w\(i)")
             }
             // Two at once, back in either order
             for (first, second) in [(1, 4), (4, 1), (2, 3), (5, 4)] {
-                for i in [first, second] { try await bench.away(bench["w\(i)"], way) }
-                for i in [first, second] { try await bench.away(bench["w\(i)"], nil) }
+                for i in [first, second] { try await leave(bench, bench["w\(i)"], way) }
+                for i in [first, second] { try await comeBack(bench, bench["w\(i)"]) }
                 try await focusAsBefore()
                 expectSame(frames(bench), before, "w\(first) and w\(second)")
             }
@@ -103,10 +120,9 @@ struct LeftPlacesTest {
             if isMaximized { bench.command("fullscreen"); try await bench.settle() }
             let before = frames(bench)
             #expect((before["a2"]?.width == 1920) == isMaximized)
-            bench.hide(bench["a1"].benchApp); try await bench.onePass()
+            try await leave(bench, bench["a2"], .hiddenApp)
             #expect(Set(order("1")) == ["b", "c"])
-            bench.hide(bench["a1"].benchApp, false); try await bench.onePass()
-            bench.click(bench["a2"]); try await bench.onePass() // macOS brings the app to the front
+            try await comeBack(bench, bench["a2"])
             expectSame(frames(bench), before, isMaximized ? "maximized" : nil)
             #expect(bench["a4"].nodeWorkspace?.name == "2")
         }
@@ -122,10 +138,9 @@ struct LeftPlacesTest {
         bench.command("fullscreen"); try await bench.settle()
         let before = frames(bench)
         #expect(before["b"]?.width == 1920)
-        try await bench.away(bench["b"], way)
+        try await leave(bench, bench["b"], way)
         #expect(globalFocus.windowOrNil != bench["b"] && bench["a"].frame.width + bench["c"].frame.width == 1920)
-        try await bench.away(bench["b"], nil)
-        bench.click(bench["b"]); try await bench.onePass()
+        try await comeBack(bench, bench["b"])
         expectSame(frames(bench), before)
         try await bench.finish()
     }

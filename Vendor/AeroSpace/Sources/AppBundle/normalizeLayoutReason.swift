@@ -35,12 +35,6 @@ import Darwin
                 }
         }
     }
-    // No app has to be asked for these. They go before the next layout: there another window has the focus, and they would no
-    // longer be maximized
-    for window in Window.all where window.layoutReason == .standard && window.lifeStatus != .dead && window.isOfHiddenApp {
-        guard let workspace = window.nodeWorkspace else { continue }
-        LeftPlaces.leave(window, from: workspace, to: workspace.macOsNativeHiddenAppsWindowsContainer)
-    }
     return unread
 }
 

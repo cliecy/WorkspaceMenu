@@ -31,6 +31,16 @@ enum LeftPlaces {
         remember(whole, workspace)
     }
 
+    /// Right before each layout, also a command's: another window has the focus by now, and a maximized one of these would no
+    /// longer be maximized. No app has to be asked for it.
+    static func leaveHiddenApps() {
+        for workspace in Workspace.all {
+            for window in workspace.allLeafWindowsRecursive where window.layoutReason == .standard && window.lifeStatus != .dead && window.isOfHiddenApp {
+                leave(window, from: workspace, to: workspace.macOsNativeHiddenAppsWindowsContainer)
+            }
+        }
+    }
+
     /// `layOut` puts the window into the layout, and returns whether it has.
     static func comeBack(_ window: Window, to workspace: Workspace, _ layOut: () async throws -> Bool) async throws {
         let id = window.windowId.rawId, place = place(workspace)
