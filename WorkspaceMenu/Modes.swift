@@ -963,7 +963,6 @@ protocol WindowEngine: AnyObject {
     func panRow(_ phase: RowPan, translation: CGFloat, velocity: CGFloat, at pointer: CGPoint, time: TimeInterval) -> RowPanAnswer
     /// They have come down there and may be about to move the row.
     func fingersDown(at pointer: CGPoint)
-    func panRow(_ phase: RowPan, translation: CGFloat, velocity: CGFloat, at pointer: CGPoint) -> RowPanAnswer
     /// Why a swipe over a row came to nothing, for the switch log of test builds.
     func noteSwipe(_ text: String)
     /// Returns when the windows are where `setFrames` sent them, or where they insist on staying.
@@ -994,7 +993,6 @@ extension WindowEngine {
     func renewEscape() {}
     func panRow(_ phase: RowPan, translation: CGFloat, velocity: CGFloat, at pointer: CGPoint, time: TimeInterval) -> RowPanAnswer { .noRow }
     func fingersDown(at pointer: CGPoint) {}
-    func panRow(_ phase: RowPan, translation: CGFloat, velocity: CGFloat, at pointer: CGPoint) -> RowPanAnswer { .noRow }
     func noteSwipe(_ text: String) {}
     var isMovingWindows: Bool { false }
     func maximizedWindows() async -> [String: MaximizedWindow] { [:] }
