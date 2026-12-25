@@ -859,6 +859,13 @@ import Testing
         }
     }
 
+    /// The command still waits for its app when the program ends. The run has to come to its end too. Seed 3380.
+    @Test(arguments: [10, 100], [0, 40]) func theProgramEndsRightAfterAClose(_ cost: Int, _ pause: Int) {
+        on(world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 1), w(2, 2)])) { run in
+            run.does("wait 600; close; wait \(pause); quit; wait 500")
+        }
+    }
+
     // MARK: What a day brings besides switching. The lab tries the same on a real Mac
 
     /// Wrong in 5 of 5 on a real Mac. The next app is in front before macOS says that the first one is hidden. The engine still had

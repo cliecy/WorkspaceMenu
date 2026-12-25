@@ -160,7 +160,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
 
     /// `Task.sleep`, a little late as always.
     private func sleep(until time: Micro) async {
-        if isOver { return }
+        if isOver { return mac.clock.skip(to: time) } // Whoever waits for this time in a loop has to get there
         let sleeper = Sleeper(), id = ObjectIdentifier(sleeper)
         sleepers[id] = sleeper
         sleeper.event = mac.clock.at(time + (mac.main.least == 0 ? 0 : mac.pick(0 ... 1.ms))) { sleeper.wake() }
