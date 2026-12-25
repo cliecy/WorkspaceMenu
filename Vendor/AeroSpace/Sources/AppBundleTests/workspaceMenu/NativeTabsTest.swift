@@ -323,6 +323,20 @@ final class NativeTabsTest {
         assertEquals(Set(tiled(ws)), [1, 3, 4])
     }
 
+    /// Its app was late with a request for the tab in the background, and moves it when it is in front again.
+    @Test(arguments: [false, true]) func aTabThatIsSelectedAgainTakesThePlaceWhereverItIs(kept: Bool) async throws {
+        let ws = try await start(kept: kept)
+        frames[4] = frames[2]
+        try await go([1, 4, 3], focus: 4)
+        for corner in [1919, 1500] as [CGFloat] {
+            frames[2] = CGRect(x: corner, y: 1079, width: 400, height: 1000)
+            try await go([1, 2, 3], focus: 2)
+            assertPlaces(ws, [1, 2, 3])
+            try await go([1, 4, 3], focus: 4)
+            assertPlaces(ws, [1, 4, 3])
+        }
+    }
+
     @Test func twoGroupsOfOneAppSwitchingAtOnceKeepTheirPlaces() async throws {
         let ws = try await start(kept: true)
         frames[4] = frames[2]
