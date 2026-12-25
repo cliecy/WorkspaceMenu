@@ -50,7 +50,7 @@ One list serves both states, inside AeroSpace's gaps, and it is the same in the 
 - Commands that name a direction (`arrange columns`, `arrange main-top`, `layout h_tiles`, `layout vertical` and the like) fix that direction, as before. Toggles (the direction button, `arrange flip`, `layout horizontal vertical`) follow the rule above.
 - **More** opens in place under the six, with *Maximize all*, *Cascade*, your custom layouts and **Custom…**, which opens **Settings → Layouts**. When a workspace uses one of them, it shows in More's place, so you see it without opening More.
 - **Free tiling** is stock AeroSpace: the tree splits wherever windows open, and `join-with`, `split` and `default-root-container-layout` behave as configured. It needs Keep layout on, so it is dimmed while Keep layout is off. **Settings → Window behaviour → Free tiling options** sets the shape and direction of new Free tiling workspaces.
-- **Scrolling** lines the windows up in one long row. New windows open as a new column next to the focused one, half the screen wide on a landscape display and the full width on a portrait one, and nothing gets narrower because of them. The row moves sideways only as far as needed to show the window with the focus. A line in the panel says how many windows are out of view on the left and right. It needs Keep layout on, and has no direction to change. See [Scrolling workspaces](#scrolling-workspaces).
+- **Scrolling** lines the windows up in one long row. New windows open as a new column next to the focused one, half the screen wide on a landscape display. On a portrait one a column takes the full width, and a new window opens below the focused one if that is alone in its column, so you see two at a time. Nothing gets narrower because of a new window. The row moves sideways only as far as needed to show the window with the focus. A line in the panel says how many windows are out of view on the left and right. It needs Keep layout on, and has no direction to change. See [Scrolling workspaces](#scrolling-workspaces).
 - **Cascade** and custom layouts that can't be cut into tiles can only be arranged once. While Keep layout is on they are dimmed; **Settings → Layouts** marks each custom layout **Can be kept** or **This layout can only be arranged once**.
 - **Main and stack**, **Main on top** and **Centered main** put the focused window in the main slot when arranging once.
 - Dialogs and windows you left out of layouts are never moved.
@@ -268,7 +268,7 @@ These come from how AeroSpace works and cannot be bypassed reliably:
 - 指明方向的命令（`arrange columns`、`arrange main-top`、`layout h_tiles`、`layout vertical` 等）照旧固定那个方向。切换类的操作（方向按钮、`arrange flip`、`layout horizontal vertical`）遵循上面的规则。
 - **更多**在六种布局下方原地展开，里面是全部最大化、层叠、你的自定义布局和**自定义…**（打开**设置 → 布局**）。工作区用着其中一个时，它会显示在“更多”的位置上，不用展开也能看到。
 - **自由平铺**就是原版 AeroSpace：窗口在哪里打开就在哪里分割，`join-with`、`split` 和 `default-root-container-layout` 按配置工作。它需要打开保持布局，关时显示为灰色。**设置 → 窗口行为 → 自由平铺选项**设置新的自由平铺工作区的形状和方向。
-- **卷轴**把窗口排成一长条。新窗口在当前窗口旁边单独成一列，横屏上占半个屏幕宽，竖屏上占满宽度，其他窗口不会因此变窄。只在需要露出当前窗口时才横向滚动，而且只滚动刚好够的距离。面板里有一行写着左边和右边还有几个窗口没露出来。它需要打开保持布局，也没有方向可改。用法见[卷轴工作区](#卷轴工作区)。
+- **卷轴**把窗口排成一长条。新窗口在当前窗口旁边单独成一列，横屏上占半个屏幕宽。竖屏上一列占满宽度，当前窗口独占一列时，新窗口就开在它下面，一次能看到两个。其他窗口不会因为新窗口变窄。只在需要露出当前窗口时才横向滚动，而且只滚动刚好够的距离。面板里有一行写着左边和右边还有几个窗口没露出来。它需要打开保持布局，也没有方向可改。用法见[卷轴工作区](#卷轴工作区)。
 - **层叠**和不能切分成平铺的自定义布局只能排一次。保持布局开时它们显示为灰色；**设置 → 布局**为每个自定义布局标出**可以保持**或**这个布局只能排一次**。
 - 排一次时，“主窗口与堆叠”“主窗口在上”和“居中主窗口”会把当前窗口放在主位置。
 - 对话框和不参与布局的窗口不会被移动。

@@ -83,7 +83,8 @@ struct StripModel {
         }.max()!
     }
 
-    var newWidth: Double { screen.frame.height > screen.frame.width ? 1 : 0.5 }
+    var isPortrait: Bool { screen.frame.height > screen.frame.width }
+    var newWidth: Double { isPortrait ? 1 : 0.5 }
 
     /// The shares of the screen that `shown` take.
     var widths: [Double] {
@@ -118,7 +119,7 @@ struct StripModel {
         let place = index(of: anchor, in: all), stays = { (column: Column) in column.windows.last { live.contains($0) } }
         let left = place.flatMap { all[...$0].reversed().lazy.compactMap(stays).first }
         let right = place.flatMap { all[($0 + 1)...].lazy.compactMap(stays).first }
-        let back = away.intersection(live)
+        let back = away.intersection(live), anchorMates = place.map { all[$0].windows } ?? []
 
         // One after the other leaves the same as all at once, but for the focus
         let gone = known.subtracting(live).subtracting(floating), leaving = here.intersection(floating)
@@ -128,7 +129,24 @@ struct StripModel {
         if !certainFocus, focused.map(live.contains) != true { focused = nil }
         let isCertain = comeBack(back)
         if !isCertain { all.append(contentsOf: back.map { Column(windows: [$0]) }); tidy() }
-        let new = next.filter { !known.contains($0) }
+        var new = next.filter { !known.contains($0) }
+        // Whether the focused one is alone in its column is open while the place of one that is away is
+        let isBelowOpen = isPortrait && !new.isEmpty && !unplaced.isEmpty
+        if isPortrait { // Upright: one goes below a window that is alone, the rest in pairs
+            var below = place.flatMap { _ in anchorMates.first(where: here.contains) }
+            var column: [Column] = []
+            for window in new {
+                if let it = column.last, it.windows.count == 1, fits(it.windows + [window]) { column[column.count - 1].windows.append(window); column[column.count - 1].focused = nil }
+                else if column.isEmpty, let mate = below, let index = index(of: mate, in: all), all[index].windows == [mate], fits([mate, window]) {
+                    all[index].windows.append(window); here.insert(window); below = nil; unplaced = away
+                } else { column.append(Column(windows: [window], focused: window)); below = nil }
+            }
+            let at = left.flatMap { index(of: $0, in: all) }.map { $0 + 1 } ?? right.flatMap { index(of: $0, in: all) } ?? all.count
+            all.insert(contentsOf: column, at: at)
+            here.formUnion(new); if !new.isEmpty { unplaced = away }
+            tidy()
+            new = []
+        }
         if let left { add(new, after: left) }
         else if let right, let first = index(of: right, in: all) {
             all.insert(contentsOf: new.map { Column(windows: [$0], focused: $0) }, at: first)
@@ -137,7 +155,7 @@ struct StripModel {
         } else { add(new, after: nil) }
         forgetFocus(of: back)
         focus(window)
-        return isCertain
+        return isCertain && !isBelowOpen
     }
 
     /// Edits the columns that are here. Those of windows that are away stay beside what was left of them.
@@ -172,6 +190,22 @@ struct StripModel {
         guard let window, here.contains(window) else { return }
         focused = window
         remember()
+    }
+
+    /// Whether these can stand over each other, as far as their smallest sizes are known.
+    func fits(_ windows: [UInt64]) -> Bool { lowest(windows).reduce(0, +) <= screen.area.height + 0.001 }
+
+    /// One window that opens or is brought along. On an upright display it goes below the focused one if that is alone and it has no width of its own.
+    /// False when the rules leave open where.
+    mutating func open(_ window: UInt64, width: Double?) -> Bool {
+        let isCertain = !isPortrait || width != nil || unplaced.isEmpty
+        if isPortrait, width == nil, let focused, let index = index(of: focused, in: all),
+           all[index].windows == [focused], fits([focused, window]) {
+            all[index].windows.append(window)
+            here.insert(window); away.remove(window); unplaced = away
+            tidy()
+        } else { add([window], width: width, after: focused) }
+        return isCertain
     }
 
     mutating func add(_ windows: [UInt64], width: Double? = nil, after: UInt64?) {

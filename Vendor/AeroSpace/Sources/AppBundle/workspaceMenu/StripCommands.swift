@@ -306,11 +306,11 @@ private func scrolledIn(_ frame: CGRect, _ area: CGRect) -> CGRect {
 }
 
 /// After it. From the display to the left it enters at the left end, so the opposite key takes it straight back;
-/// up, down or without a direction it goes beside the focused column, like a new window. The mouse drops it beside `target`.
+/// up, down or without a direction it goes where a new window would. The mouse drops it beside `target`.
 @MainActor func enterStrip(_ window: Window, width: Double?, moving direction: CardinalDirection?, beside target: Window? = nil, before: Bool = false) {
     guard window.lifeStatus.isInhabited, let workspace = window.scrollingWorkspace, var strip = strips[workspace.name]?.strip else { return }
     if let target { strip.focus(target.windowId.rawId) }
-    strip.add(window.windowId.rawId, width: width, portrait: workspace.isPortrait)
+    strip.add(window.windowId.rawId, width: width, portrait: workspace.isPortrait, alone: target != nil || direction?.orientation == .h)
     if before { strip.moveColumn(.left) }
     if let direction, direction.orientation == .h {
         while strip.moveColumn(direction == .right ? .left : .right) {}

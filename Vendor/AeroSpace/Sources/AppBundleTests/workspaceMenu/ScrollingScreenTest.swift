@@ -40,6 +40,29 @@ struct ScrollingScreenTest {
 
     private func inSight(_ bench: PassBench) -> [String] { bench.windows.filter { !$0.isInCorner }.map(\.label) }
 
+    /// Two are seen over each other, the third one starts the next column. One that comes with a direction stands at that end.
+    @Test func onAnUprightDisplayTwoWindowsAreSeenOverEachOther() async throws {
+        let bench = try await PassBench(.wideAndTall)
+        bench.refreshesFollow = true
+        let name = bench.displays[1].visibleWorkspace.name
+        scroll(["1", name])
+        bench.window("x", on: "1")
+        try await bench.settle()
+        for (label, stacks, seen) in [("a", [1], ["a"]), ("b", [2], ["a", "b"]), ("c", [2, 1], ["c"]), ("d", [2, 2], ["c", "d"])] {
+            bench.window(label, on: name).focusWindow()
+            bench.command("workspace \(name)")
+            try await bench.settle()
+            #expect(strips[name]!.strip.columns.map(\.windows.count) == stacks, "\(label)")
+            #expect(inSight(bench).filter { $0 != "x" } == seen && faults(bench, name) == [], "\(label): \(faults(bench, name))")
+        }
+        #expect(abs(bench["c"].frame.height - bench["d"].frame.height) <= 1 && bench["c"].frame.maxY <= bench["d"].frame.minY + 1)
+        bench["x"].focusWindow()
+        bench.command("move-node-to-monitor --focus-follows-window right")
+        try await bench.settle()
+        #expect(strips[name]!.strip.columns.map(\.windows).first == [bench["x"].windowId.rawId] && inSight(bench) == ["x"] && faults(bench, name) == [])
+        try await bench.finish()
+    }
+
     @Test func theFocusedColumnIsAlwaysOnScreen() async throws {
         let bench = try await bench()
         for command in ["focus left", "focus left", "focus left", "focus right", "focus right", "focus right"] {
