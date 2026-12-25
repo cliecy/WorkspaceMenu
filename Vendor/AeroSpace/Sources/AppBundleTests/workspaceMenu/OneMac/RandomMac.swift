@@ -112,8 +112,11 @@ extension MacStep {
 extension MacWorld {
     static func random(_ random: inout BenchRandom, seed: UInt64) -> MacWorld {
         let docks: [BenchDisplay.Dock] = [.bottom, .bottom, .left, .right, .none]
-        var displays = [FakeMac.Display(1, CGRect(x: 0, y: 0, width: 1920, height: 1080), dock: random.pick(docks))]
+        let dock = random.pick(docks)
+        var displays = [FakeMac.Display(1, CGRect(x: 0, y: 0, width: 1920, height: 1080), dock: dock)]
         if random.number(0 ... 3) > 0 { displays.append(.right) }
+        // The first thousand seeds are quoted in reports, so they keep their displays
+        if seed > 1000, seed % 2 == 0, displays.count == 2 { displays = [FakeMac.Display(1, FakeMac.Display.desk[0].frame, menuBar: 33, dock: dock), FakeMac.Display.desk[1]] }
         var habits = FakeMac.Habits()
         habits.tellsDisplaysAfter = 0 ... 40.ms
         habits.repeatsAfter = 40.ms ... 250.ms
@@ -131,6 +134,9 @@ extension MacWorld {
         if seed % 5 == 0 { habits.losesProgramFor = seed % 10 == 0 ? 200.ms : 50.ms }
         // Most tell late that an app is hidden
         habits.tellsHiddenAfter = [0, 40.ms, 150.ms][Int(seed % 7 + 2) / 3]
+        // Two of three slide their desktops, and most say late that a window is in the Dock
+        habits.slidesSpacesFor = [0, 450.ms, 600.ms][Int(seed / 3 % 3)]
+        habits.tellsMinimisedAfter = [0, 330.ms, 330.ms, 200.ms][Int(seed / 4 % 4)]
         // Some apps do as they are told, some don't
         var apps = (0 ..< 5).map { _ in App(traits: .random(&random), flag: random.number(0 ... 1) == 1) }
         // What came later has dice of its own, too

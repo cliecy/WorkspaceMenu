@@ -6,7 +6,7 @@ import Testing
 /// A judge that has never found anything proves nothing. On a perfect Mac it has nothing to say, and for each of its questions
 /// there is one fault, put into one part, that it has to find.
 @Suite(.serializedGlobally) @MainActor struct JudgeProofTest {
-    @Test(arguments: [[FakeMac.Display.wide], [.wide, .right]]) func aPerfectMacHasNoFindings(_ displays: [FakeMac.Display]) {
+    @Test(arguments: [[FakeMac.Display.wide], [.wide, .right], FakeMac.Display.desk]) func aPerfectMacHasNoFindings(_ displays: [FakeMac.Display]) {
         let keys = ["workspace 2", "workspace 3", "workspace 4", "workspace-back-and-forth", "workspace 1", "focus right", "move-node-to-workspace 2", "workspace 2", "workspace 1"]
         let slow = MacSequence(world: .perfect(displays: displays), steps: keys.flatMap { [.key($0), .wait(1500)] }).run(isTraced: true)
         #expect(slow.findings.isEmpty, "\(slow.findings)\n\(slow.log)")

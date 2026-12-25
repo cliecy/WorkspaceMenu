@@ -34,6 +34,9 @@ final class FakeWindow: @unchecked Sendable {
     fileprivate(set) var positions = 0, sizes = 0
     /// When it last slid because another program had switched the flag on right after somebody had looked.
     fileprivate(set) var surprisedAt: Micro?
+    /// Its app says from then on that it is in the Dock.
+    fileprivate var dockToldAt: Micro = 0
+    var isKnownInDock: Bool { place == .dock && app.mac.clock.now >= dockToldAt }
     /// Its line in the window list, as long as nothing about it changes.
     var row: (frame: CGRect, isOnScreen: Bool, row: [String: Any])?
 
@@ -321,7 +324,8 @@ final class FakeApp: @unchecked Sendable {
     }
 
     func place(_ asked: CGPoint, _ size: CGSize) -> CGPoint {
-        guard mac.isOutOfSight(CGRect(origin: asked, size: size)) else { return mac.keptInSight(CGPoint(x: asked.x + traits.shift.x, y: asked.y + traits.shift.y), size) }
+        // Without any display there is no corner either
+        guard !mac.displays.isEmpty, mac.isOutOfSight(CGRect(origin: asked, size: size)) else { return mac.keptInSight(CGPoint(x: asked.x + traits.shift.x, y: asked.y + traits.shift.y), size) }
         var place = CGPoint(x: asked.x, y: asked.y - traits.lift)
         if let sliver = traits.sliver, let area = mac.displays.first(where: { $0.area.insetBy(dx: -2, dy: -2).intersects(CGRect(origin: asked, size: size)) })?.area {
             place.x = asked.x > area.midX ? area.maxX - sliver.width : area.minX + sliver.width - size.width
@@ -352,7 +356,7 @@ final class FakeApp: @unchecked Sendable {
     func readPlace(_ id: UInt32, limit: Duration) -> AppReply<(place: FakeWindow.Place, frame: CGRect)> {
         ask(limit, "about \(id)?") { [self] in
             guard let window = window(id) else { return .gone }
-            return fails() ? .refused : .answer((window.place, window.own))
+            return fails() ? .refused : .answer((window.place == .dock && !window.isKnownInDock ? .desktop : window.place, window.own))
         }
     }
 
@@ -476,13 +480,13 @@ extension FakeMac {
             if start == clock.now { show(frame) } else { clock.at(start) { show(frame) } }
             return
         }
-        clock.at(start) { [self] in
-            let from = window.shown
-            for step in 1 ... Self.slideSteps {
-                clock.after(Self.slide * step / Self.slideSteps) {
-                    // Only its place. A size that was asked for later may be there already
-                    show(CGRect(origin: from.moved(to: frame, by: CGFloat(step) / CGFloat(Self.slideSteps)).origin, size: window.shown.size))
-                }
+        var from = window.shown
+        clock.at(start) { from = window.shown }
+        // All steps now: what is asked for later arrives later, also if that is at the same time as the last step
+        for step in 1 ... Self.slideSteps {
+            clock.at(start + Self.slide * step / Self.slideSteps) {
+                // Only its place. A size that was asked for later may be there already
+                show(CGRect(origin: from.moved(to: frame, by: CGFloat(step) / CGFloat(Self.slideSteps)).origin, size: window.shown.size))
             }
         }
     }
@@ -606,7 +610,7 @@ extension FakeMac {
     }
 
     private func tellSpaces() {
-        later(pick(1.ms ... 30.ms)) { [self] in tell("another Space") { $0.workspace(NSWorkspace.activeSpaceDidChangeNotification, nil) } }
+        later(pick(1.ms ... 30.ms) + habits.slidesSpacesFor) { [self] in tell("another Space") { $0.workspace(NSWorkspace.activeSpaceDidChangeNotification, nil) } }
     }
 
     // MARK: Windows come and go
@@ -684,7 +688,10 @@ extension FakeMac {
             tellSpaces()
         } else {
             window.place = place
-            window.app.says(kAXWindowMiniaturizedNotification, about: window)
+            window.dockToldAt = clock.now + habits.tellsMinimisedAfter
+            if window.isKnownInDock { window.app.says(kAXWindowMiniaturizedNotification, about: window) } else {
+                later(habits.tellsMinimisedAfter) { if window.isKnownInDock { window.app.says(kAXWindowMiniaturizedNotification, about: window) } }
+            }
             leaves(window)
         }
     }
