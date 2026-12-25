@@ -12,6 +12,10 @@ public struct StripLag: Equatable, Sendable {
     public init() {}
     public var isEmpty: Bool { shifts.isEmpty }
 
+    public mutating func rename(_ old: UInt64, _ new: UInt64) {
+        if let shift = shifts.removeValue(forKey: old) { shifts[new] = shift }
+    }
+
     /// In whole points, of which a screen has so many, or the gaps would tremble.
     public func scaled(_ factor: Double, points: Double) -> StripLag {
         var lag = StripLag()

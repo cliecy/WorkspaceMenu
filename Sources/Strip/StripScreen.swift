@@ -88,6 +88,8 @@ struct StripLimits: Equatable, Sendable {
     /// Whether there is an edge that columns hang over only while enough of them is here.
     var cutsColumns: Bool { clips && (sharesLeft || sharesRight) }
 
+    var sharesEdge: Bool { sharesLeft || sharesRight }
+
     /// Whether a column that stands from here to there, seen from the left end of `area`, is parked. See `placements(on:)`.
     func isParked(minX: Double, maxX: Double) -> Bool {
         let tolerance = 0.01
@@ -177,7 +179,10 @@ extension ColumnStrip {
         let visible = screen.visible
 
         var shown = strip.shownWorkspace
-        (shown.scrollOffset, shown.targetScrollOffset) = (shown.scrollOffset - shift, shown.targetScrollOffset - shift)
+        if shift != 0 {
+            let offset = strip.filledOffset(shown.scrollOffset - shift, home: shown.scrollOffset)
+            (shown.scrollOffset, shown.targetScrollOffset) = (offset, offset)
+        }
         let assignments = computeLayout(workspace: shown, viewport: Rect(screen.area), windows: windows, settings: settings)
         return assignments.map { assignment in
             let frame = CGRect(assignment.frame)
