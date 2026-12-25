@@ -79,13 +79,16 @@ extension Workspace {
         return nodeMonitorInfo.orDie() // todo
     }
 
-    @MainActor var forceAssignedMonitorInfo: MonitorInfo? {
-        guard let monitorDescriptions = config.workspaceToMonitorForceAssignment[name] else { return nil }
-        let sortedMonitors = globalSortedMonitorInfos
-        return monitorDescriptions.lazy
-            .compactMap { $0.resolveMonitorInfo(sortedMonitors: sortedMonitors) }
-            .first
-    }
+    @MainActor var forceAssignedMonitorInfo: MonitorInfo? { AppBundle::forceAssignedMonitorInfo(ofWorkspace: name) }
+}
+
+/// Also for a workspace that doesn't exist yet
+@MainActor func forceAssignedMonitorInfo(ofWorkspace name: String) -> MonitorInfo? {
+    guard let monitorDescriptions = config.workspaceToMonitorForceAssignment[name] else { return nil }
+    let sortedMonitors = globalSortedMonitorInfos
+    return monitorDescriptions.lazy
+        .compactMap { $0.resolveMonitorInfo(sortedMonitors: sortedMonitors) }
+        .first
 }
 
 extension MonitorInfo {
