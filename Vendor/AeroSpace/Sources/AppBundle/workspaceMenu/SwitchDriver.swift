@@ -72,7 +72,10 @@ final class SwitchDriver {
             for action in actions { carryOut(action) }
         }
         if !owesFocus { endFocusWaits() }
-        if !isMoving { endRestWaits() }
+        if !isMoving {
+            sizeHiddenTiles()
+            endRestWaits()
+        }
     }
 
     private func carryOut(_ action: SwitchOwner.Action) {
@@ -83,8 +86,8 @@ final class SwitchDriver {
                 guard let corner = corners[id] else { return later { $0.tell(.answered(number, .failed)) } }
                 sentAway.insert(id)
                 // A tile takes the size of its slot where nobody sees it, and comes back in one step
-                let seen = state.windows[id]?.seen?.size
-                let size = slots[id].flatMap { slot in seen.map { abs($0.width - slot.width) > 1 || abs($0.height - slot.height) > 1 } ?? true ? slot : nil }
+                let size = missingSize(id)
+                if let size { sizedFor[id] = size }
                 write(id, WantedFrame(topLeft: corner, size: size), number, isParking: true)
             case .focus: sendFocus()
             case .dropFocus: break // `FocusOwner` has taken it back when it was asked for something else
@@ -108,6 +111,26 @@ final class SwitchDriver {
     /// In the order asked for, after what runs now.
     private func later(_ body: @escaping @MainActor (SwitchDriver) -> Void) {
         DispatchQueue.main.async { MainActor.assumeIsolated { body(self) } }
+    }
+
+    /// The size that a hidden tile was last asked for.
+    private var sizedFor: [UInt32: CGSize] = [:]
+
+    private func missingSize(_ id: UInt32) -> CGSize? {
+        guard let slot = slots[id] else { return nil }
+        if let seen = state.windows[id]?.seen?.size, abs(seen.width - slot.width) <= 1, abs(seen.height - slot.height) <= 1 { return nil }
+        return slot
+    }
+
+    /// The slot of a window that already waits in its corner has changed, or it has waited there since before the engine
+    /// started. Nobody waits for that, so it comes after everything else, and only once for each size: the app may refuse.
+    private func sizeHiddenTiles() {
+        if state.isPaused || state.isLocked || state.hasQuit { return }
+        for (id, window) in state.windows.sorted(by: { $0.key < $1.key }) where window.goal == .hidden && window.ask == nil && window.seen != nil {
+            guard let corner = corners[id], let size = missingSize(id), sizedFor[id] != size else { continue }
+            sizedFor[id] = size
+            write(id, WantedFrame(topLeft: corner, size: size), 0, isParking: false)
+        }
     }
 
     // MARK: - Wishes
@@ -288,7 +311,7 @@ final class SwitchDriver {
         windows = Dictionary(Window.all.map { ($0.number, $0) }) { $1 }
         for id in state.windows.keys.sorted() where windows[id] == nil { tell(.closed(id)) }
         for id in Set(asks.keys).union(told.keys).union(corners.keys).union(away).union(sentAway) where windows[id] == nil {
-            (asks[id], told[id], corners[id], slots[id], answeredAt[id]) = (nil, nil, nil, nil, nil)
+            (asks[id], told[id], corners[id], slots[id], answeredAt[id], sizedFor[id]) = (nil, nil, nil, nil, nil, nil)
             away.remove(id)
             sentAway.remove(id)
         }
@@ -544,6 +567,7 @@ final class SwitchDriver {
     func tabChanged(from old: UInt32, to new: UInt32) {
         (asks[new], told[new], corners[new], slots[new]) = (asks[old], told[old], corners[old], slots[old])
         (asks[old], told[old], corners[old], slots[old]) = (nil, nil, nil, nil)
+        (sizedFor[old], sizedFor[new]) = (nil, nil)
         away.remove(new)
         if sentAway.remove(old) != nil { sentAway.insert(new) } else { sentAway.remove(new) }
         if state.windows[old] != nil { tell(.tab(from: old, to: new)) }

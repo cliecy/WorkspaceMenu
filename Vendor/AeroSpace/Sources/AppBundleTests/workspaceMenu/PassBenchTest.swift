@@ -131,6 +131,31 @@ struct PassBenchTest {
         try await bench.finish()
     }
 
+    // MARK: Hidden tiles
+
+    /// They come back in one step, however long ago their slots changed.
+    @Test func hiddenTilesTakeTheSizeOfTheirSlotInTheirCorner() async throws {
+        let bench = try await PassBench()
+        for (name, workspace) in [("here", "1"), ("a", "2"), ("b", "2"), ("stubborn", "3"), ("c", "3")] { bench.window(name, on: workspace) }
+        let (a, b, stubborn) = (bench.windows[1], bench.windows[2], bench.windows[3])
+        stubborn.refusesSizes = true
+        for window in [a, b, stubborn] { window.movesItself(to: Point(x: 1919, y: 1079)) } // As after a start
+        bench.refreshesFollow = true
+        try await bench.show("1")
+        #expect([a, b].allSatisfy { $0.isInCorner && $0.frame.width == 960 && $0.frame.height == 1054 })
+        bench.command("move-node-to-workspace 2")
+        try await bench.settle()
+        #expect([a, b].allSatisfy { $0.isInCorner && $0.frame.width == 640 })
+        bench.log.clear()
+        bench.refresh()
+        try await bench.settle()
+        #expect(!bench.log.has(.hide("stubborn")) && !bench.log.has(.hide("a"))) // Once for each size
+        bench.command("workspace 2")
+        try await bench.settle()
+        #expect(!bench.log.has(.sized("a")) && a.frame.width == 640 && !a.isInCorner)
+        try await bench.finish()
+    }
+
     // MARK: Pictures
 
     /// The pictures are up before any window moves, both ways are known, and they go only when the new windows are there.
