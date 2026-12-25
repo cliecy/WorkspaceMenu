@@ -256,16 +256,22 @@ struct SwitchDriverTest {
         try await bench.onePass()
         bench.app("a").answers = .after(60)
         bench.server.reads = []
+        /// Each command looks once by itself whether a window has gone to the Dock (`FocusOwner.looksIntoDock`).
+        var commands: [Int] = []
         for number in 1 ... 8 {
+            commands.append(bench.clock.now)
             bench.command("workspace \(number % 2 + 1)")
             await bench.pass(4)
             currentlyManipulatedWithMouseWindowId = number % 2 == 0 ? bench["b"].windowId : nil
+            commands.append(bench.clock.now)
             bench.command("workspace \(number % 2 + 1)")
             await bench.pass(5)
         }
         currentlyManipulatedWithMouseWindowId = nil
-        let atOnce = Dictionary(grouping: bench.server.reads, by: { $0 }).values.map(\.count).max() ?? 0
-        #expect(atOnce == 1, "\(bench.server.reads)")
+        var looks = bench.server.reads
+        for time in commands { if let index = looks.firstIndex(of: time) { looks.remove(at: index) } }
+        let atOnce = Dictionary(grouping: looks, by: { $0 }).values.map(\.count).max() ?? 0
+        #expect(atOnce == 1, "\(bench.server.reads), commands at \(commands)")
         bench.app("a").answers = .after(0)
         try await bench.settle()
         try await bench.finish()

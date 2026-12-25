@@ -77,6 +77,7 @@ final class FocusOwner {
         docked = nil
         untoldInDock = [:]
         onScreen = []
+        lookedIntoDockAt = nil
         FocusTurn.bodies = []
         refresh = Self.realRefresh
         withdraw = Self.realWithdraw
@@ -314,9 +315,12 @@ final class FocusOwner {
     private var untoldInDock: [OpaqueWindowId: ContinuousClock.Instant?] = [:]
     /// Those that were on screen at the last look, also in a corner.
     private var onScreen: Set<OpaqueWindowId> = []
+    private var lookedIntoDockAt: ContinuousClock.Instant?
 
     /// At each command and each pass, so before the user is on another workspace. One that was never on screen is only slow to show.
     fileprivate func looksIntoDock() {
+        if let last = lookedIntoDockAt, now < last + .milliseconds(5) { return } // Several commands and their answers can come at once
+        lookedIntoDockAt = now
         let tabs = NativeTabs.shared
         let windows = Window.all.filter { $0.layoutReason == .standard && !$0.inNativeSpace && $0.lifeStatus != .dead && !tabs.isBackgroundTab($0.windowId) }
         guard !windows.isEmpty, let shown = SwitchDriver.shared.onScreen(of: windows.map(\.number)) else { return }
@@ -339,7 +343,7 @@ final class FocusOwner {
     /// once a slow app has said that it is no longer there. Until then it has no workspace, and a command would work on the window before.
     fileprivate func comesOutOfDock(_ window: Window) async {
         let wasThere = untoldInDock.removeValue(forKey: window.windowId).map(isFetched) ?? false, workspace = currentFocus.live.workspace
-        guard !window.app.isHidden, SwitchDriver.shared.isOnScreen(window.number) else { return }
+        guard wasThere || window.parent is MacosMinimizedWindowsContainer, !window.app.isHidden, SwitchDriver.shared.isOnScreen(window.number) else { return }
         if wasThere, window.layoutReason == .standard, !window.inNativeSpace, let old = window.nodeWorkspace, old != workspace {
             LeftPlaces.leave(window, from: old, to: macosMinimizedWindowsContainer) // Nobody has said that it went there
         }
