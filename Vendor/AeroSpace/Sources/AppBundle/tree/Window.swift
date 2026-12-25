@@ -71,6 +71,9 @@ open class Window: TreeNode, Hashable {
     @MainActor func nativeFocus() { die("Not implemented") }
     @MainActor func nativeFocus(raise: Bool) { nativeFocus() } // WorkspaceMenu
     @MainActor func hasEnded() async -> Bool { false } // WorkspaceMenu: closed, minimized or hidden
+    /// WorkspaceMenu: for `close --quit-if-last-window`. Its app names one window.
+    @MainActor func isListedAlone() async -> Bool { die("Not implemented") }
+    @MainActor func quitApp() -> Bool { die("Not implemented") } // WorkspaceMenu
     @MainActor func getAxRect(_ cm: CancellationMode) async throws -> Rect? { die("Not implemented") }
     @MainActor func getCenter(_ cm: CancellationMode) async throws -> Point? { try await getAxRect(cm)?.center }
 

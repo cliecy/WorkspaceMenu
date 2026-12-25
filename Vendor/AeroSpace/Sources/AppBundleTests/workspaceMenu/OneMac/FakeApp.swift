@@ -100,6 +100,8 @@ final class FakeApp: @unchecked Sendable {
         /// This long after a window has come from another display, macOS cuts its size where that display ends. The app says that
         /// it has the size it was asked for (BASE/w10-w.md: 955 asked, 741 on the screen).
         var cutsSizesFor: Micro = 0
+        /// Nobody has ever seen this one, not even the person: a panel for later, for example. Only the window list has it.
+        var hasHiddenWindow = false
         /// "Do you want to save?": its windows stay when somebody presses their close button.
         var asksBeforeClosing = false
     }
@@ -281,11 +283,12 @@ final class FakeApp: @unchecked Sendable {
         for say in unsaid { say() }
     }
 
-    /// The main window of the app, as the app has it.
-    fileprivate func becomes(_ window: FakeWindow?) {
+    /// The main window of the app, as the app has it. When another tab comes to the front, real apps say only that the main window has
+    /// changed (AppKit, Finder and Terminal on macOS 26 and 27).
+    fileprivate func becomes(_ window: FakeWindow?, isOtherTab: Bool = false) {
         if mainWindow === window { return }
         mainWindow = window
-        if let window { says(kAXFocusedWindowChangedNotification, about: window) }
+        if let window { says(isOtherTab ? kAXMainWindowChangedNotification : kAXFocusedWindowChangedNotification, about: window) }
     }
 
     fileprivate func ends() {
@@ -662,8 +665,19 @@ extension FakeMac {
         }
         leavesSpaces(window)
         window.place = .closed
+        fades(window)
         window.app.says(kAXUIElementDestroyedNotification, about: window)
         leaves(window)
+    }
+
+    private func fades(_ window: FakeWindow) {
+        guard let time = habits.fadesFor else { return }
+        window.stillSeen = true
+        later(time) { [self] in
+            if window.stillSeen == nil { return }
+            window.stillSeen = false
+            watcher?.screenChanged()
+        }
     }
 
     /// macOS slides back to the desktop.
@@ -688,6 +702,7 @@ extension FakeMac {
         if app.hasEnded { return }
         for tab in windows.values where tab.app === app && tab.place == .behindTab { tab.place = .closed }
         for window in app.windows { close(window) }
+        for window in windows.values where window.app === app { window.stillSeen = nil } // Nothing fades then
         app.ends()
         later(pick(1.ms ... 10.ms)) { [self] in
             main.post("ended") { [self] in
@@ -811,7 +826,7 @@ extension FakeMac {
         if old.own != old.shown { move(new, to: old.own, after: max(0, old.settles - clock.now), slides: false) }
         order.removeAll { $0 === new }
         order[order.firstIndex { $0 === old }!] = new
-        if old.app.mainWindow === old { old.app.becomes(new) }
+        if old.app.mainWindow === old { old.app.becomes(new, isOtherTab: old.place != .closed) }
         watcher?.screenChanged()
         watcher?.keysChanged()
     }

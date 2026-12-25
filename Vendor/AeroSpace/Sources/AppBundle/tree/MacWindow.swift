@@ -97,6 +97,10 @@ final class MacWindow: Window {
         return (try? await macApp.hasEnded(windowId, .cancellable)) ?? false
     }
 
+    /// WorkspaceMenu
+    @MainActor override func isListedAlone() async -> Bool { (try? await macApp.getAxWindowsCount(.nonCancellable)) == 1 }
+    @MainActor override func quitApp() -> Bool { macApp.nsApp.terminate() } // WorkspaceMenu
+
     @MainActor override func nativeFocus(raise: Bool) {
         macApp.nativeFocus(windowId, forceRaise: raise || inNativeSpace)
     }

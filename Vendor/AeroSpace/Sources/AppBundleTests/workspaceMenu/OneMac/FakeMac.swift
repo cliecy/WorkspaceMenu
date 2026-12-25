@@ -106,6 +106,9 @@ final class FakeMac: @unchecked Sendable {
         /// Once a tab has closed, its app says so at once, and the window list has it for this much longer instead of the next one. On real
         /// Macs it is 5 to 70 ms.
         var swapsTabsAfter: Micro = 0
+        /// A closed window that is no tab fades. Its app no longer has it, the window list has it on the screen for this much longer, and
+        /// then off the screen until the app quits. On the hosted Macs about 230 ms.
+        var fadesFor: Micro?
         /// The window list has a new window this much later than its app says that it has the keyboard. Nobody has measured that.
         var listsNewAfter: Micro = 0
         /// The setting `automatically-unhide-macos-hidden-apps`.

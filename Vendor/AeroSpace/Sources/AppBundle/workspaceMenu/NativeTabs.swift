@@ -104,6 +104,7 @@ final class NativeTabs {
 
     func reset() {
         groups = [:]
+        ended = []
         stopObserving()
     }
 
@@ -152,9 +153,11 @@ final class NativeTabs {
 
     /// On any Space. If not, another tab is in front of it, also one that no pass has seen yet. True if nobody knows.
     func isShown(_ id: OpaqueWindowId) -> Bool {
-        guard let shown = server?.shown(), !shown.isEmpty else { return true }
-        return shown.contains(id.rawId)
+        shownNow?.contains(id.rawId) ?? true
     }
+
+    /// The windows on any Space. Nil if nobody knows.
+    var shownNow: Set<UInt64>? { server?.shown().flatMap { $0.isEmpty ? nil : $0 } }
 
     /// Another tab may show once this one has closed: one that waits behind it, or a window of its app that shows nowhere and that nobody
     /// knows. It can have been there since before the engine started.
@@ -166,9 +169,22 @@ final class NativeTabs {
         }
     }
 
+    /// Its app has no other window or tab, as far as anybody can tell. If macOS doesn't say, there may be one.
+    func isOnlyWindow(_ window: Window) -> Bool {
+        let pid = window.app.pid
+        if Window.all.contains(where: { $0 !== window && $0.app.pid == pid && $0.lifeStatus != .dead && !($0.parent is MacosPopupWindowsContainer) }) { return false }
+        guard let server else { return true }
+        guard let shown = server.shown(), !shown.isEmpty else { return false }
+        return !server.windows(pid).contains { id, other in id != window.windowId && !other.isOnScreen && isNoWindowYet(id) && !isHelper(other.frame) }
+    }
+
+    /// Its app no longer has it. Many apps keep it all the same, and then the window server has it out of sight until they quit.
+    func hasClosed(_ id: OpaqueWindowId) { ended.insert(id) }
+    private var ended: Set<OpaqueWindowId> = []
+
     /// Nobody knows it, or not as a window of its own.
     private func isNoWindowYet(_ id: OpaqueWindowId) -> Bool {
-        guard let window = Window.get(byId: id) else { return true }
+        guard let window = Window.get(byId: id) else { return !ended.contains(id) }
         return window.isNewSince != nil || isLeftOut(id) || fullscreenBackground.contains(id) || window.nodeWorkspace != nil && isUnseen(id)
     }
 

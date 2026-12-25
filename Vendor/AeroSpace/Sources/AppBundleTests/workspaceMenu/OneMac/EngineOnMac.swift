@@ -219,7 +219,10 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
             },
             now: { [mac] in TimeInterval(mac.clock.now) / 1_000_000 },
             windows: { [mac] pid in
-                Dictionary(uniqueKeysWithValues: mac.windows.values.filter { $0.app.pid == pid && ($0.place != .closed || $0.stillSeen != nil) }.map { (OpaqueWindowId(UInt64($0.id)), ($0.shown, $0.stillSeen ?? $0.isOnScreen)) })
+                var windows = Dictionary(uniqueKeysWithValues: mac.windows.values.filter { $0.app.pid == pid && ($0.place != .closed || $0.stillSeen != nil) }
+                    .map { (OpaqueWindowId(UInt64($0.id)), (frame: $0.shown, isOnScreen: $0.stillSeen ?? $0.isOnScreen)) })
+                if mac.apps.contains(where: { $0.pid == pid && $0.traits.hasHiddenWindow }) { windows[OpaqueWindowId(9_000_000 + UInt64(pid))] = (CGRect(x: 10, y: 10, width: 600, height: 400), false) }
+                return windows
             },
         )
     }
@@ -654,6 +657,13 @@ final class EngineApp: AbstractApp, @unchecked Sendable {
         }
     }
 
+    /// `MacApp.getAxWindowsCount`
+    @MainActor fileprivate func windowsCount() async -> Int? {
+        try? await fake.thread.ask(.nonCancellable) { [self] _ in
+            if case .answer(let ids) = fake.readWindows(limit: Self.limit) { ids.count } else { nil }
+        }
+    }
+
     /// `MacApp.hasEnded`
     @MainActor fileprivate func hasEnded(_ id: UInt32, _ cm: CancellationMode) async throws -> Bool {
         try await fake.thread.ask(cm) { [self] _ in
@@ -674,11 +684,12 @@ final class EngineApp: AbstractApp, @unchecked Sendable {
 
     // MARK: What it says
 
-    /// `refreshObs`, `movedObs` and `resizedObs`. Accessibility calls them on the app's thread. Only the first two notices are the
-    /// app's, for the others the engine listens to the window.
+    /// `refreshObs`, `movedObs` and `resizedObs`. Accessibility calls them on the app's thread. Some notices are the app's, for the others
+    /// the engine listens to the window.
     private func heard(_ notice: String, about id: UInt32) {
         fake.thread.hears { [self, pid] in
-            let isAboutApp = notice == kAXWindowCreatedNotification || notice == kAXFocusedWindowChangedNotification
+            let isAboutApp = [kAXWindowCreatedNotification, kAXFocusedWindowChangedNotification, kAXMainWindowChangedNotification].contains(notice)
+            if isAboutApp, !MacApp.notices.contains(notice) { return }
             if !isAboutApp, !known.contains(id) { return }
             guard notice == kAXMovedNotification || notice == kAXResizedNotification else {
                 Task.startUnstructured { @MainActor in RefreshOwner.shared.request(.app(pid), .ax(notice)) }
@@ -716,6 +727,13 @@ final class EngineWindow: Window, @unchecked Sendable {
     @MainActor override func hasEnded() async -> Bool {
         if engineApp.fake.isKnownToHaveEnded || engineApp.isHidden { return true }
         return (try? await engineApp.hasEnded(number, .cancellable)) ?? false
+    }
+
+    @MainActor override func isListedAlone() async -> Bool { await engineApp.windowsCount() == 1 }
+    @MainActor override func quitApp() -> Bool {
+        engineApp.engine.closes?(number)
+        engineApp.engine.mac.quits(engineApp.fake)
+        return true
     }
 
     @MainActor override func closeAxWindow() {

@@ -193,6 +193,69 @@ import Testing
         }
     }
 
+    /// The same in an app with a window that nobody has ever seen. It could be a tab, so the closed window keeps its place until it is gone. No
+    /// tab shows, and the keys go to the window used before, which isn't the one that macOS has for this app.
+    @Test(arguments: [1, 40], [nil, 230]) func f55AfterCloseInAnAppWithAHiddenWindow(_ cost: Int, _ fades: Int?) {
+        for isSameApp in [true, false] {
+            var app = takes(cost.ms)
+            app.hasHiddenWindow = true
+            var world = world([app, usual], [w(0, 1), w(isSameApp ? 0 : 1, 1), w(0, 1)])
+            world.habits.fadesFor = fades?.ms
+            on(world) { run in
+                run.does("click -1; wait 1500; click -2; wait 1500; click -3; wait \(1500 + cost * 25); close; wait 3000")
+                run.expect(1, 2)
+            }
+        }
+    }
+
+    /// And the person does something else right after that `close`. It is newer than anything the app or the closed window still does.
+    @Test(arguments: ["click -1", "tab 2", "workspace 3"], [nil, 230]) func f55SomethingElseAfterThatClose(_ step: String, _ fades: Int?) {
+        for cost in [1, 40] {
+            for pause in [40, 80, 130, 200, 300, 450] {
+                var app = takes(cost.ms)
+                app.hasHiddenWindow = true
+                var world = world([app, usual, usual], [w(0, 1), w(1, 1), w(0, 1), w(2, 2), w(1, 3)])
+                (world.habits.fadesFor, world.habits.holdsCommandFor) = (fades?.ms, 60.ms)
+                on(world) { run in
+                    run.does("click -1; wait 1500; click -2; wait 1500; click -3; wait \(1500 + cost * 25); close; wait \(pause); \(step); wait 3000")
+                    switch step {
+                        case "click -1": run.expect(1, 1)
+                        case "tab 2": run.expect(2, 4)
+                        default: run.expect(3, 5)
+                    }
+                }
+            }
+        }
+    }
+
+    /// The app quits with its last window, and only with that. `before`: what it still has, and Accessibility names none of these: a tab behind,
+    /// a window in native fullscreen, or one that nobody has ever seen.
+    @Test(arguments: ["changeTab front", "native", "hidden"], [1, 40]) func e54NoAppQuitsThatHasMore(_ before: String, _ cost: Int) {
+        for fades in [nil, 230] {
+            var app = takes(cost.ms)
+            app.hasHiddenWindow = before == "hidden"
+            var world = world([app, usual, usual], [w(0, 1), w(1, 1), w(2, 2)] + (before == "native" ? [w(0, 1)] : []))
+            world.habits.fadesFor = fades?.ms
+            on(world) { run in
+                run.does("click -1; wait \(1500 + cost * 25)")
+                if before == "native" { run.does("click -4; wait 1500; native; wait 2500; click 1; wait 1500") } else if before != "hidden" { run.does("\(before); wait 1500") }
+                run.does("click -1; wait 1500; close --quit-if-last-window; wait 3000")
+                #expect(!run.mac.apps[0].hasEnded, "\(before)")
+            }
+        }
+    }
+
+    /// The other side: it had another window, and that one has closed. The window list keeps it, out of sight.
+    @Test(arguments: [nil, 230], [1, 40]) func e54TheAppQuitsWithItsLastWindow(_ fades: Int?, _ cost: Int) {
+        var world = world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 1), w(2, 2), w(0, 1)])
+        world.habits.fadesFor = fades?.ms
+        on(world) { run in
+            run.does("click -1; wait \(1500 + cost * 25); shut -4; wait 2500; click -1; wait 1500; close --quit-if-last-window; wait 3000")
+            #expect(run.mac.apps[0].hasEnded)
+            run.expect(1, 2)
+        }
+    }
+
     /// "Do you want to save?" The person has to answer that.
     @Test func f4AWindowThatAsksBeforeItClosesKeepsTheKeys() {
         on(world([asks, usual, usual], [w(0, 1), w(1, 1), w(2, 3)]), allows: [.slides, .sizes]) { run in
@@ -1711,6 +1774,39 @@ import Testing
         }
     }
 
+    /// 56. The window had its tabs before the engine started, so the engine knows only the one in front. The app goes to another one, as with
+    /// Ctrl-Tab. The first `close` closes the tab in front, and nothing else.
+    @Test(arguments: [60, 300, 1000, 2500], [1, 15, 40, 100]) func e56AnUnknownTabComesToTheFrontAndCloses(_ pause: Int, _ cost: Int) {
+        for beside in [0, 1] {
+            var window = w(0, 1)
+            window.tabs = 4
+            var world = world([takes(cost.ms), usual, usual], [window, w(beside, 1), w(2, 2)])
+            world.breath = 0
+            on(world) { run in
+                run.does("click -4; wait \(1500 + cost * 25)")
+                let front = run.mac.changeTab(run.mac.keyWindow!, isNew: false).id
+                run.does("wait \(pause); close; wait 3000")
+                let what: Comment = "beside app \(beside)"
+                #expect(front < 4 && run.gone == [front], what)
+                #expect(run.mac.keyWindow.map { $0.id <= 4 } == true, what)
+                run.does("close; wait 3000")
+                #expect(run.gone.count == 2 && run.gone.allSatisfy { $0 <= 4 }, what)
+            }
+        }
+    }
+
+    /// 56. The engine hears at once that another tab has come to the front, also of one that it has never seen.
+    @Test(arguments: [1, 40]) func e56AnUnknownTabHasTheFocusAtOnce(_ cost: Int) {
+        var window = w(0, 1)
+        window.tabs = 4
+        on(world([takes(cost.ms), usual], [window, w(1, 1)])) { run in
+            run.does("click -4; wait \(1500 + cost * 25)")
+            let front = run.mac.changeTab(run.mac.keyWindow!, isNew: false).id
+            run.does("wait \(200 + cost * 10)")
+            #expect(globalFocus.windowOrNil?.windowId.rawId == UInt64(front))
+        }
+    }
+
     /// 47, seeds 10657, 10937 and 10680. The front tab is in the Dock or in native fullscreen, and the tab behind it is no window
     /// to go to. When nothing else is left on the workspace, the empty desktop keeps the keys. Else a hidden window gets them.
     @Test(arguments: ["minimise front", "native; wait 1500; workspace 1"], ["shut front", "hide front", "quits front"]) func j47TheTabBehindIsNoWindow(_ away: String, _ step: String) {
@@ -1847,6 +1943,7 @@ extension MacRun {
         judge.pauses()
         mac.main.post("pause") { [engine] in engine.enable(false) }
     }
+    fileprivate var gone: [UInt32] { mac.windows.values.filter { $0.place == .closed }.map(\.id).sorted() }
     fileprivate func listsNoTabs() {
         let windows = nativeTabsServerForTests!.windows
         nativeTabsServerForTests?.windows = { windows($0).filter(\.value.isOnScreen) }
