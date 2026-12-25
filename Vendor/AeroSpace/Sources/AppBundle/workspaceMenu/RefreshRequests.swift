@@ -19,6 +19,9 @@ import Foundation
 /// Commands can also come one after another for ever: a key held down, or a script. So what they put off has a latest
 /// moment. From then on no command holds it up or cuts it until a pass has ended.
 ///
+/// macOS says in several steps that displays have come or gone, and can leave one out for a moment. Nothing starts until the last
+/// step, and a pass that runs is cut: what the display showed would go to another one. Commands go on.
+///
 /// This only decides. What has to be done comes back as actions, which `RefreshOwner` carries out, and the time comes in. It
 /// knows nothing about the tree.
 struct RefreshRequests {
@@ -122,6 +125,8 @@ struct RefreshRequests {
     private var newsBy: Instant?
     private var scanBy: Instant?
     private(set) var isOverdue = false
+    /// Displays have come or gone, and there may be more to come.
+    private(set) var isBetweenDisplays = false
 
     // MARK: Requests
 
@@ -192,12 +197,14 @@ struct RefreshRequests {
 
     // MARK: What starts now
 
-    /// Call it after everything that happens, and at `due`.
-    mutating func next(now: Instant, allApps: () -> Set<pid_t>) -> [Action] {
+    /// Call it after everything that happens, and at `due`. `haveDisplaysMoved`: they aren't where the tree has them.
+    mutating func next(now: Instant, haveDisplaysMoved: () -> Bool = { false }, allApps: () -> Set<pid_t>) -> [Action] {
         for (subject, time) in later where time <= now {
             later[subject] = nil
             add(subject, now)
         }
+        isBetweenDisplays = later[.displays] != nil && haveDisplaysMoved()
+        if isBetweenDisplays { return [] }
         // First, so that it asks an app for the focus before that app reads its windows. The same goes for the pass below
         let looks = wantsLook ? [Action.look] : []
         wantsLook = false
@@ -242,6 +249,7 @@ struct RefreshRequests {
     /// When `next` has something to do again, if nothing happens before.
     var due: Instant? {
         var times = Array(later.values)
+        if isBetweenDisplays { return times.min() }
         if let heldUntil, !isOverdue { return (times + [heldUntil, newsBy, scanBy].compactMap { $0 }).min() }
         if let heldUntil { times.append(heldUntil) }
         if isOverdue, let scanBy { times.append(scanBy) }

@@ -149,7 +149,11 @@ final class RefreshOwner {
 
     private func step() {
         guard let source, TrayMenuModel.shared.isEnabled else { return endLook() }
-        let actions = requests.next(now: now, allApps: source.apps)
+        let actions = requests.next(now: now, haveDisplaysMoved: { haveMonitorsMoved }, allApps: source.apps)
+        if requests.isBetweenDisplays {
+            endLook()
+            pass?.cancel()
+        }
         let isAway = actions.contains { if case .ask = $0 { true } else { false } } && source.isAway()
         for action in actions {
             switch action {

@@ -126,6 +126,31 @@ struct RefreshRequestsTest {
         #expect(world.asks.count == 5 && world.passes.count == 1)
     }
 
+    /// What runs is cut, and nothing is lost. A display that is back is no change, and a command goes by the ones that are there.
+    @Test(arguments: [nil, 150, 1000] as [Int?], [false, true]) func nothingStartsBeforeTheLastStepOfADisplayChange(isBackAfter: Int?, hasCommand: Bool) {
+        var world = PretendMac(apps: 3)
+        world.isStrict = true
+        world.passTime = 50
+        world.request(.app(1))
+        world.wait(10)
+        #expect(world.pass?.isCut == false)
+        world.changeDisplays(for: isBackAfter)
+        #expect(world.pass?.isCut == true)
+        world.wait(60)
+        let (asks, passes) = (world.asks.count, world.passes.count)
+        world.open(in: 2)
+        world.request(.look)
+        world.wait(60)
+        #expect(world.asks.count == asks && world.passes.count == passes && world.looks.isEmpty)
+        if hasCommand {
+            world.command(10)
+            #expect(world.looks == [world.now])
+        }
+        world.settle()
+        world.checkRequests()
+        #expect(world.isTreeRight && world.problems.isEmpty, "\(world.problems) \(world.log)")
+    }
+
     @Test func movesAreCollectedFromTheFirstOn() {
         var world = PretendMac(apps: 5)
         for id in 0 ..< 50 { // It never stops, and is seen to all the same
@@ -415,7 +440,7 @@ struct RefreshRequestsTest {
                 case 8: world.request(.look)
                 case 9: world.request(.layout, random.pick([.now, .after(.milliseconds(280))]))
                 case 10: world.request(.everything)
-                case 11: world.request(.displays, .afterQuiet(.milliseconds(300)))
+                case 11: world.changeDisplays(for: random.pick([nil, 0, 150, 600]))
                 case 12:
                     world.request(.everything)
                     world.request(.everything, .afterQuiet(.milliseconds(400)))
@@ -456,7 +481,12 @@ private struct PretendMac {
         var isCut = false, isDone = false
         var came: RefreshRequests.Unsettled?
     }
-    struct Made { let subject: RefreshRequests.Subject; let at: Int; let from: Int }
+    struct Made {
+        let subject: RefreshRequests.Subject
+        let at: Int, from: Int
+        /// It came while displays changed.
+        let waits: Bool
+    }
 
     /// As long as an app that hangs keeps an Accessibility call waiting.
     static let timeout = 1000
@@ -466,6 +496,10 @@ private struct PretendMac {
     var passTime = 0
     /// Checks every step.
     var isStrict = false
+    /// Which displays there are, and which ones the tree has.
+    private var displays = 0, treeDisplays = 0
+    private var displaysAreBackAt: Int?
+    private var displaysSettleAt = 0
     private(set) var now = 0
     private(set) var questions: [Question] = []
     private(set) var pass: Pass?
@@ -509,7 +543,7 @@ private struct PretendMac {
         if isPaused { return }
         note("request \(subject) \(when)")
         let from = if case .afterQuiet(let time) = when { now + Int(time / .milliseconds(1)) } else { now }
-        made.append(Made(subject: subject, at: now, from: from))
+        made.append(Made(subject: subject, at: now, from: from, waits: displays != treeDisplays && now < displaysSettleAt))
         requests.request(subject, when, now: instant)
         step()
     }
@@ -539,6 +573,18 @@ private struct PretendMac {
         request(random.pick([.app(pid), .again(pid), .everything]))
     }
 
+    /// They are back after this time. Nil: they stay so.
+    mutating func changeDisplays(for time: Int?) {
+        displays += 1
+        displaysAreBackAt = time.map { now + $0 }
+        reportDisplays()
+    }
+
+    private mutating func reportDisplays() {
+        displaysSettleAt = now + 300
+        request(.displays, .afterQuiet(.milliseconds(300)))
+    }
+
     mutating func hang(_ pid: pid_t, for time: Int?) {
         apps[pid]?.hangsUntil = time.map { now + $0 } ?? .max
         note("\(pid) hangs")
@@ -560,6 +606,7 @@ private struct PretendMac {
 
     mutating func command(_ time: Int, closing pid: pid_t? = nil, closesAfter: Int? = 0) {
         note("command")
+        treeDisplays = displays
         if requests.commandBegan(now: instant) { cut() }
         commands.append(now + time)
         lastCommand = (now, lastCommand?.ended ?? 0)
@@ -576,6 +623,10 @@ private struct PretendMac {
 
     private mutating func cut() {
         questions = []
+        cutPass()
+    }
+
+    private mutating func cutPass() {
         guard var pass, !pass.isCut else { return }
         pass.isCut = true
         // It stops soon, but not at once. It can also be through with everything and only not have said so yet
@@ -598,15 +649,19 @@ private struct PretendMac {
     private mutating func run(until end: Int) {
         while true {
             let due = isPaused ? nil : requests.due.map(self.time)
-            let next = (questions.map(\.ends) + commands + closing.map { $0.at } + [pass?.ends, due].compactMap(\.self)).min()
+            let next = (questions.map(\.ends) + commands + closing.map { $0.at } + [pass?.ends, due, displaysAreBackAt].compactMap(\.self)).min()
             guard let next, next <= end else { break }
             now = max(now, next)
-            if let index = closing.firstIndex(where: { $0.at <= now }) {
+            if let time = displaysAreBackAt, time <= now {
+                (displays, displaysAreBackAt) = (displays - 1, nil)
+                reportDisplays()
+            } else if let index = closing.firstIndex(where: { $0.at <= now }) {
                 let (id, pid, _) = closing.remove(at: index)
                 if apps[pid]?.windows.remove(id) != nil { note("\(id) has closed"); request(.app(pid)) }
             } else if let index = commands.firstIndex(where: { $0 <= now }) {
                 commands.remove(at: index)
                 note("command ends")
+                treeDisplays = displays
                 if requests.commandEnded(now: instant) { cut() }
                 lastCommand = (lastCommand?.began ?? now, now)
             } else if let index = questions.firstIndex(where: { $0.ends <= now }) {
@@ -630,7 +685,10 @@ private struct PretendMac {
     private mutating func step() {
         if isPaused { return }
         let apps = apps, tree = tree
-        let actions = requests.next(now: instant) { Set(apps.filter { !$0.value.hasQuit }.keys).union(tree.values) }
+        let haveMoved = displays != treeDisplays
+        let actions = requests.next(now: instant, haveDisplaysMoved: { haveMoved }) { Set(apps.filter { !$0.value.hasQuit }.keys).union(tree.values) }
+        if requests.isBetweenDisplays { cutPass() }
+        if haveMoved, now < displaysSettleAt, !actions.isEmpty { problems.append("\(now): \(actions) while displays change") }
         for action in actions {
             if action == .look {
                 note("look")
@@ -646,6 +704,7 @@ private struct PretendMac {
                 case .pass(let work):
                     note("pass \(work.answers.keys.sorted()) \(work.windows.keys.sorted())")
                     if pass != nil { problems.append("\(now): two passes at a time") }
+                    treeDisplays = displays
                     pass = Pass(work: work, at: now, ends: now + passTime)
                     passes.append(pass!)
                 case .look: break
@@ -737,7 +796,7 @@ private struct PretendMac {
                 case .window(let id, of: let pid):
                     done.contains { $0.at >= one.from && $0.work.windows[id] != nil } || isAsked(pid, since: one.from)
                 case .layout: done.contains { $0.at >= one.from }
-                case .look: looks.contains(one.at)
+                case .look: looks.contains { one.waits ? $0 >= one.at : $0 == one.at }
                 case .displays, .everything:
                     done.contains { $0.at >= one.from } && apps.allSatisfy { $1.hasQuit || isAsked($0, since: one.from) }
                         && (one.subject == .everything || looks.contains { $0 >= one.from })
