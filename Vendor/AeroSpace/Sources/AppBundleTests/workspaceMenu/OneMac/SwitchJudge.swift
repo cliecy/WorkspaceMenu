@@ -889,6 +889,8 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         /// These windows were asked for something new, and their app made something else of it.
         var insists: Set<UInt32> = []
         var isHard = false
+        /// The fingers have a row, or it is still on its way to where it comes to rest without them.
+        var hasRowInHand = false
         var isClickedLate = false
         /// An app that was picked may take this long until it is in front and macOS says so. Before that the program knows nothing.
         var heardAfter: Micro = 0
@@ -918,6 +920,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         if piece == nil {
             screenBefore = screen
             piece = Piece(since: now, isPlain: isPlain, lastAct: now)
+            piece!.hasRowInHand = fingers.row != nil
             piece!.workspaces.formUnion(shown.values)
             screenSince = now
         }
@@ -1108,7 +1111,11 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     }
 
     private func finds(beside window: UInt32) {
-        guard let seen = besides.removeValue(forKey: window), mac.clock.now - seen.since > 2.ms, let own = columns[window] else { return }
+        guard let seen = besides.removeValue(forKey: window), let own = columns[window] else { return }
+        // It comes with the size that it had, and the new one right after that
+        let fake = mac.windows[window], app = fake?.app
+        let limit = fake?.shown.size != seen.frame.size ? Limit.slack + (app.map { $0.need(4) + $0.traits.draws + $0.traits.showsAfter.upperBound + $0.traits.resizesAfter.upperBound } ?? 0) : 2.ms
+        if mac.clock.now - seen.since <= limit { return }
         find(.beside, at: seen.since, "window \(window) of display \(own) on display \(seen.display) at \(Self.text(seen.frame)), \((mac.clock.now - seen.since) / 1000) ms", isExcused: piece?.isHard ?? false)
     }
 
@@ -1407,7 +1414,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
             }
         }
         for (window, track) in tracks.sorted(by: { $0.key < $1.key }) {
-            if track.origins > piece.arranges, !(rowsGlide && columns[window] != nil) { find(.slides, at: piece.since, "window \(window) at \(track.origins + 1) places", isExcused: piece.isHard || isHopeless(window, piece)) }
+            if track.origins > piece.arranges, !((rowsGlide || piece.hasRowInHand) && columns[window] != nil) { find(.slides, at: piece.since, "window \(window) at \(track.origins + 1) places", isExcused: piece.isHard || isHopeless(window, piece)) }
             // If its slot changed while it was out of view, the place comes first, and the size right after it
             let hasNewSlot = !track.before.isInView && track.before.size != track.frame.size
             if track.sizes > piece.arranges + (hasNewSlot ? 1 : 0) { find(.sizes, at: piece.since, "window \(window) with \(track.sizes + 1) sizes", isExcused: piece.isHard) }
@@ -1423,7 +1430,8 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     private func judgeGlides(_ piece: Piece) {
         guard rowsGlide, piece.workspaces.isSubset(of: Set(shown.values)) else { return }
         for (window, _) in columns.sorted(by: { $0.key < $1.key }) where !piece.moved.contains(window) && !piece.insists.contains(window) {
-            guard let fake = mac.windows[window], fake.app.traits.flagAgainAfter == nil, fake.app.traits.flagInFront == nil, !isHopeless(window, piece) else { continue }
+            // One that leaves goes to its corner before it is there
+            guard let fake = mac.windows[window], fake.app.traits.flagAgainAfter == nil, fake.app.traits.flagInFront == nil, !isHopeless(window, piece), !isAway(fake) else { continue }
             // What it was asked for before the last key can still be on its way
             let begin = piece.lastAct + (piece.commands + piece.picks > 1 ? need(window) + Limit.slack : 0)
             var way: [(at: Micro, x: CGFloat)] = []
