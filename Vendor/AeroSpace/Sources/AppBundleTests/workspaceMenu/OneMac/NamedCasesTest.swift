@@ -1785,6 +1785,23 @@ import Testing
         }
     }
 
+    /// 48, seed 20573. The last window of an app closes, the app stays in front, and it opens another one, as with a welcome window. The app
+    /// says that it has the keyboard, and the window list has it a little later: between two looks, for example. It gets its place all the same.
+    @Test(arguments: [1, 40]) func j48AWindowIsListedBetweenTwoLooks(_ cost: Int) {
+        for late in stride(from: 250, to: 30.ms, by: 250) {
+            var app = takes(cost.ms)
+            (app.opensAfter, app.leavesWithLastWindow) = (20.ms ... 20.ms, false)
+            var world = world([app, usual], [w(0, 1), w(1, 2)])
+            (world.habits.readsList, world.habits.listsNewAfter) = (1.ms ... 1.ms, late)
+            on(world, known: "48: nobody looks any more for a new window that shows between two looks") { run in
+                run.does("click -1; wait 1500; close; wait 700; open 0; wait \(300 + cost * 25)")
+                #expect(run.home(of: 3) == "1", "In the list after \(late) µs")
+                run.does("wait 3000")
+                #expect(run.home(of: 3) == "1", "In the list after \(late) µs")
+            }
+        }
+    }
+
     // MARK: Found by the random runs
 
     struct Found: Sendable, CustomTestStringConvertible {
