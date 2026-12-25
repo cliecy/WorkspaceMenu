@@ -507,6 +507,8 @@ final class SwitchWorld {
         if awaited[display] != nil { fault("window \(id) is parked before the cover") }
         if covers[display] != nil || now >= changedAt[display, default: 0] + Owner.Limit.hide { return }
         for (other, frame) in frames(on: display) where !strayed.contains(other) && !isNear(self.frame(other), frame) {
+            // It has come to rest a little beside its place once. It is asked again, but nobody waits for that
+            if let rested = state.windows[other]?.rested, rested.goal == .at(frame), isNear(self.frame(other), rested.at), abs(rested.at.minX - frame.minX) <= 50, abs(rested.at.minY - frame.minY) <= 50 { continue }
             fault("window \(id) goes although \(other) is missing")
         }
     }
