@@ -298,8 +298,12 @@ func randomCommandSequencesKeepEveryRule(batch: Int) throws {
                     if model.here.contains(any) { break }
                     if model.away.contains(any) { model.close([any]) }
                     let isFirst = model.here.isEmpty
-                    model.add([any], width: width, after: model.focused)
+                    let isCertain = model.open(any, width: width)
                     if focus || isFirst { model.focus(any) }
+                    if !isCertain {
+                        open += 1
+                        model.adopt(strip)
+                    }
                 case 4:
                     let next = Bool.random(using: &random) ? model.here.sorted().randomElement(using: &random) : nil
                     log.append("remove \(any) for \(next as Any)")
@@ -421,7 +425,12 @@ func randomCommandSequencesKeepEveryRule(batch: Int) throws {
                     for index in model.all.indices { model.all[index].focused = nil }
                     model.focus(tab)
                     // Unless the others of its stack kept it there, it is not centred any more
-                    if model.view != .free, isSeen || model.view == .centered(tab) && old.shown.contains(where: { $0.windows == [any] }) { model.view = .held }
+                    // On an upright display it opened right below the mate the closed one has left alone, so it never stood elsewhere
+                    let mates = old.all.first { $0.windows.contains(any) }?.windows.filter { $0 != any } ?? []
+                    let isBack = isPortrait && mates.count == 1 && old.here.contains(mates[0]) && old.shown.contains { $0.windows.contains(mates[0]) && $0.windows.contains(any) }
+                        && old.fits([mates[0], tab])
+                    if isSeen, isBack, case .centered = old.view, old.index(of: old.focused, in: old.shown) == old.index(of: any, in: old.shown) { model.view = .centered(tab) }
+                    else if model.view != .free, isSeen || model.view == .centered(tab) && old.shown.contains(where: { $0.windows == [any] }) { model.view = .held }
                     start = .some(nil)
                 case 6:
                     log.append("focus \(any)"); strip.focus(any); model.focus(any); heightsStay = true; disturbs = false

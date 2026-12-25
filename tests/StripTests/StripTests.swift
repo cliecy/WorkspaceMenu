@@ -241,6 +241,61 @@ func screen(_ frame: CGRect = laptop, others: [CGRect] = [], dock: CGFloat = 0, 
         check(s.focusedWindow == 2 && s.offset == offset)
     }
 
+    @Test func onAnUprightDisplayANewWindowGoesBelowOneThatIsAlone() {
+        for passes in [false, true] {
+            var s = strip(1, 2, focused: 1, portrait: true)
+            func open(_ window: UInt64) {
+                if passes { s.sync(windows: s.order + [window], focused: window, portrait: true) } else { s.add(window, portrait: true) }
+            }
+            open(3)
+            check(s.stacks == [[1, 3], [2]] && s.focusedWindow == 3)
+            open(4) // No third one
+            check(s.stacks == [[1, 3], [4], [2]] && s.focusedWindow == 4)
+            open(5)
+            check(s.stacks == [[1, 3], [4, 5], [2]] && s.focusedWindow == 5)
+            check(s.shares == [1, 1, 1])
+        }
+    }
+
+    @Test func onAnUprightDisplaySeveralNewWindowsStandInPairs() {
+        var s = strip(1, portrait: true)
+        s.sync(windows: [1, 2, 3, 4, 5], focused: 1, portrait: true)
+        check(s.stacks == [[1, 2], [3, 4], [5]] && s.focusedWindow == 1 && s.offset == 0)
+        var empty = ColumnStrip()
+        empty.sync(windows: [1, 2, 3], focused: 3, portrait: true)
+        check(empty.stacks == [[1, 2], [3]] && empty.focusedWindow == 3)
+    }
+
+    @Test func onAnUprightDisplayANewWindowKeepsItsOwnColumnWhereItHasTo() {
+        // It brings a width, somebody says where it goes, or the one that was focused has left with its column
+        var s = strip(1, 2, focused: 1, portrait: true)
+        s.add(3, width: 0.5, portrait: true)
+        check(s.stacks == [[1], [3], [2]])
+        s.focus(1)
+        s.add(4, portrait: true, alone: true)
+        check(s.stacks == [[1], [4], [3], [2]])
+        s.sync(windows: [1, 3, 2, 5], focused: 5, portrait: true)
+        check(s.stacks == [[1], [5], [3], [2]])
+        // Of a stack one stays, and that is where the person was
+        s = strip(1, 2, portrait: true)
+        s.sync(windows: [1, 2, 3], focused: 3, portrait: true)
+        s.sync(windows: [1, 2, 4], focused: 4, portrait: true)
+        check(s.stacks == [[1, 4], [2]])
+        // The other one of a pair only floats, and its place is kept
+        s = strip(1, portrait: true)
+        s.add(2, portrait: true)
+        s.sync(windows: [1, 3], away: [2], focused: 3, portrait: true)
+        s.sync(windows: [1, 2, 3], focused: 3, portrait: true)
+        check(s.stacks == [[1, 2], [3]])
+        // Too tall for one column
+        let frame = CGRect(x: 0, y: 0, width: 1080, height: 1920)
+        let on = StripScreen(frame: frame, visible: frame, area: frame, others: [], clipsWindows: true, columnGap: 0, stackGap: 0)
+        s = strip(1, 2, portrait: true)
+        s.fit(on: on, minimumSizes: [1: CGSize(width: 300, height: 1900)])
+        s.add(3, portrait: true)
+        check(s.stacks == [[1], [3], [2]])
+    }
+
     @Test func aWindowIsNeverAddedTwice() {
         var s = strip(1, 2)
         let before = s

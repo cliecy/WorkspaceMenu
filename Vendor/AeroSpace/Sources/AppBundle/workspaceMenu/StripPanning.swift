@@ -34,9 +34,9 @@ public enum StripPanAnswer: Sendable {
     let display: CGDirectDisplayID
     let frame: Duration
     /// Had the focus when it began, or was about to get it.
-    let focused: UInt64
+    var focused: UInt64
     /// Had it when this one began. The end of the pan before may still be about to move the focus.
-    let former: UInt64?
+    var former: UInt64?
     var target: UInt64?
     /// The pictures of the scroll before still slide there. The row goes on from where they are seen, and they stay until its
     /// windows are there too.
@@ -95,9 +95,17 @@ private enum PanLimit {
 
 @MainActor private func drop() { pan = nil }
 
+/// A native tab takes over the place of another one of its window.
+@MainActor func renameInPan(_ old: UInt64, _ new: UInt64) {
+    if pan?.focused == old { pan!.focused = new }
+    if pan?.former == old { pan!.former = new }
+    if pan?.target == old { pan!.target = new }
+}
+
 /// A pause, the lock screen or the end of the app: the row is where it was before, or where it was going, without another step.
 /// Whoever calls this lays out.
 @MainActor func interruptPan() {
+    RowGlides.shared.end()
     guard let last = pan else { return }
     drop()
     guard var strip = strips[last.workspace]?.strip, strip.isPanned else { return }
@@ -146,7 +154,7 @@ public func workspaceMenuStripPan(_ phase: StripPanPhase, translation: CGFloat, 
     // The last one may still be on its way. The new one goes on from there, and from the window that was to get the focus
     if pan?.workspace != workspace.name || !kept.strip.isPanned { letGo() }
     guard var strip = strips[workspace.name]?.strip, !strip.isEmpty else { return .busy }
-    strip.beginPan()
+    strip.beginPan(at: RowGlides.shared.take(display).map { strip.offset - $0 })
     guard let focused = strip.panWindow else { return .busy }
     strips[workspace.name]?.strip = strip
     lastPan += 1
@@ -281,9 +289,10 @@ public func workspaceMenuStripPan(_ phase: StripPanPhase, translation: CGFloat, 
     }
     guard let wanted else { return letGo() }
     let offset = isOver ? wanted : (wanted * unit).rounded() / unit // Whole points, or the gaps would tremble
-    if abs(offset - strip.offset) * unit >= 0.5 {
-        strip.movePan(to: offset)
-        strips[now.workspace]?.strip = strip
+    let before = strip.offset
+    strip.movePan(to: offset)
+    strips[now.workspace]?.strip = strip
+    if abs(strip.offset - before) * unit >= 0.5 {
         pan!.steppedAt = time
         SwitchDriver.shared.wish(isCommand: false)
     }

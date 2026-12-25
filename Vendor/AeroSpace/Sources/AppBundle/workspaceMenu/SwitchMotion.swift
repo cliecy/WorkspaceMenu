@@ -1,4 +1,4 @@
-import CoreGraphics
+import AppKit
 import DefiMacOS
 
 /// WorkspaceMenu: how a change of the workspace looks, and with pictures also a scrolling one that scrolls. Nil, as long
@@ -45,6 +45,12 @@ final class SwitchMotion {
 
     /// Pictures may cover a display that changes its workspace.
     var slides: Bool { cover.canSlide }
+
+    /// The windows of a row that scrolls move there themselves: with the soft style, and with `slide` as long as there are no pictures.
+    var glides: Bool { Self.style != .off && !slides && !Self.reducesMotion() }
+
+    /// The user has asked macOS for less motion.
+    static var reducesMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
     var overlayWindows: Set<CGWindowID> { host.overlayWindows.union(blurring.overlayWindows) }
 

@@ -148,7 +148,8 @@ public struct ColumnStrip: Equatable, Sendable {
     /// Brings the strip in line with the windows the workspace has now, and with the window that has focus.
     ///
     /// Windows that are gone leave. New ones become columns to the right of the column that was focused, or where
-    /// that was if it left, in the given order. The view moves once, after all of it. It also shows new windows without
+    /// that was if it left, in the given order. On an upright display every second one goes below the one before instead
+    /// (`takesOneBelow`). The view moves once, after all of it. It also shows new windows without
     /// the focus, as many as fit beside the focused column: mostly the focus is still on its way to them.
     ///
     /// `away` are windows that belong to the workspace but take no room in the strip now: floating, in native
@@ -179,7 +180,16 @@ public struct ColumnStrip: Equatable, Sendable {
             }
             var index = strip.indexForNew(after: lastFocus, in: before)
             let new = windows.filter { !known.contains($0) }
+            // The column a new window would go below: that of the focused one, then that of the new one before it
+            var column = lastFocus.flatMap { before.position(of: $0)?.column }.flatMap { place in
+                before[place].slots.compactMap { strip.location(of: $0.key)?.column }.first
+            }
             for window in windows where known.insert(window).inserted {
+                if let column, strip.takesOneBelow(column, window) {
+                    strip.workspace.columns[column].windows.append(WindowID(rawValue: window))
+                    continue
+                }
+                column = index
                 strip.workspace.columns.insert(Column(window: WindowID(rawValue: window), width: .ofNewColumn), at: index)
                 if index <= strip.workspace.focusedColumn, strip.workspace.columns.count > 1 { strip.workspace.focusedColumn += 1 }
                 index += 1
@@ -190,15 +200,21 @@ public struct ColumnStrip: Equatable, Sendable {
         }
     }
 
-    /// Adds a window as a column to the right of the focused one. No other column changes its width.
-    /// `width` is for a window that brings its own, as from another scrolling workspace.
+    /// Adds a window as a column to the right of the focused one. No other column changes its width. On an upright display it
+    /// goes below the focused one if that is alone in its column, unless `alone`.
+    /// `width` is for a window that brings its own, as from another scrolling workspace. It gets its own column too.
     @discardableResult
-    public mutating func add(_ window: UInt64, width: Double? = nil, portrait: Bool, focus: Bool = true) -> Bool {
+    public mutating func add(_ window: UInt64, width: Double? = nil, portrait: Bool, focus: Bool = true, alone: Bool = false) -> Bool {
         guard !contains(window) else { return false }
         return change { strip in
             strip.turn(portrait)
             strip.places = strip.places?.filter { $0 != window }
             let width = Self.validWidth(width).map { ColumnWidth.fraction($0) }
+            if !alone, width == nil, !strip.isEmpty, strip.takesOneBelow(strip.workspace.focusedColumn, window) {
+                strip.workspace.columns[strip.workspace.focusedColumn].windows.append(WindowID(rawValue: window))
+                if focus { strip.select(window) }
+                return
+            }
             insertNewWindow(WindowID(rawValue: window), width: width ?? .ofNewColumn, into: &strip.workspace,
                             settings: Self.rules, focusInsertedWindow: focus)
         }
@@ -262,6 +278,7 @@ public struct ColumnStrip: Equatable, Sendable {
             } else if newIsHere {
                 strip.putBack(new)
             }
+            strip.renamePan([old: new]) // Also if the old one has left meanwhile
             strip.select(focused == old ? new : focused)
             // Both are the same window, which was only gone for a moment.
             if let before, before.ownWidthAlone, strip.workspace.columns.count == 1 { strip.ownWidthAlone = true }
@@ -645,6 +662,7 @@ extension ColumnStrip {
                 Dictionary(heights.map { (new($0), $1) }, uniquingKeysWith: { first, _ in first })
             }
         }
+        renamePan(ids)
     }
 
     /// Puts a window that is not in the strip where `places` has it. The focused column stays where it shows.
@@ -716,6 +734,17 @@ extension ColumnStrip {
         for column in old[...place].reversed() { if let index = index(column) { return index + 1 } }
         for column in old[(place + 1)...] { if let index = index(column) { return index } }
         return workspace.columns.count
+    }
+
+    /// Whether a new window goes below the one of this column: on an upright display, where a column is as wide as the display
+    /// and two of them over each other are seen at once. Not below a stack, also if the other one of it is only away, and not if the
+    /// two are known to be too tall.
+    private func takesOneBelow(_ column: Int, _ window: UInt64) -> Bool {
+        let windows = workspace.columns[column].windows
+        guard portrait, windows.count == 1 else { return false }
+        if let places, let place = places.position(of: windows[0].rawValue)?.column, places[place].slots.count > 1 { return false }
+        guard let limits else { return true }
+        return stackFit(windows + [WindowID(rawValue: window)], windowsByID: limits.windows, viewport: limits.viewport, settings: limits.settings) == .fits
     }
 
     /// Notes the shape of the display.
@@ -868,7 +897,7 @@ extension ColumnStrip {
     /// the screen empty, the view goes where the columns on the other side fill it. If they can't either, the focused
     /// column stands in the middle, unless that would take something from another one in view. Nil if all is well.
     private func offsetWithLessEmpty(_ shown: Workspace, near offset: Double) -> Double? {
-        guard let limits, limits.cutsColumns, shown.columns.count > 1 else { return nil }
+        guard let limits, limits.sharesEdge, shown.columns.count > 1 else { return nil }
         var end = 0.0
         let edges = shown.columns.map { column in
             defer { end += column.width.share(portrait: portrait) }
@@ -877,13 +906,7 @@ extension ColumnStrip {
         let focused = edges[shown.focusedColumn]
         if holdsView { return min(max(shown.scrollOffset, focused.right - 1), focused.left) }
         if end <= 1 + 1e-9 { return nil }
-        /// How much of each column is in view, zero for a parked one.
-        func parts(_ offset: Double) -> [Double] {
-            edges.map { edge -> Double in
-                let left = edge.left - offset, right = edge.right - offset
-                return limits.isParked(from: left, to: right) ? 0 : max(min(right, 1) - max(left, 0), 0)
-            }
-        }
+        func parts(_ offset: Double) -> [Double] { shares(edges, at: offset, limits) }
         func isFull(_ parts: [Double]) -> Bool { 1 - parts.reduce(0, +) <= Self.mostEmpty + 1e-6 }
         let now = parts(offset)
         if isFull(now) { return nil }

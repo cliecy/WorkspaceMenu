@@ -40,6 +40,29 @@ struct ScrollingScreenTest {
 
     private func inSight(_ bench: PassBench) -> [String] { bench.windows.filter { !$0.isInCorner }.map(\.label) }
 
+    /// Two are seen over each other, the third one starts the next column. One that comes with a direction stands at that end.
+    @Test func onAnUprightDisplayTwoWindowsAreSeenOverEachOther() async throws {
+        let bench = try await PassBench(.wideAndTall)
+        bench.refreshesFollow = true
+        let name = bench.displays[1].visibleWorkspace.name
+        scroll(["1", name])
+        bench.window("x", on: "1")
+        try await bench.settle()
+        for (label, stacks, seen) in [("a", [1], ["a"]), ("b", [2], ["a", "b"]), ("c", [2, 1], ["c"]), ("d", [2, 2], ["c", "d"])] {
+            bench.window(label, on: name).focusWindow()
+            bench.command("workspace \(name)")
+            try await bench.settle()
+            #expect(strips[name]!.strip.columns.map(\.windows.count) == stacks, "\(label)")
+            #expect(inSight(bench).filter { $0 != "x" } == seen && faults(bench, name) == [], "\(label): \(faults(bench, name))")
+        }
+        #expect(abs(bench["c"].frame.height - bench["d"].frame.height) <= 1 && bench["c"].frame.maxY <= bench["d"].frame.minY + 1)
+        bench["x"].focusWindow()
+        bench.command("move-node-to-monitor --focus-follows-window right")
+        try await bench.settle()
+        #expect(strips[name]!.strip.columns.map(\.windows).first == [bench["x"].windowId.rawId] && inSight(bench) == ["x"] && faults(bench, name) == [])
+        try await bench.finish()
+    }
+
     @Test func theFocusedColumnIsAlwaysOnScreen() async throws {
         let bench = try await bench()
         for command in ["focus left", "focus left", "focus left", "focus right", "focus right", "focus right"] {
@@ -191,6 +214,140 @@ struct ScrollingScreenTest {
 
     /// macOS says that a window has the focus only after the engine has it in the row, or before. It is never asked to the corner,
     /// nothing waits for pictures, and the row makes room for it at once.
+    // MARK: The soft style: the windows themselves glide
+
+    private func soft(_ displays: [BenchDisplay] = .one, _ style: WorkspaceMenuSwitchStyle? = nil, windows: [String] = ["a", "b", "c", "d"]) async throws -> PassBench {
+        let host = FakeHost(Dictionary(uniqueKeysWithValues: displays.map { (CGDirectDisplayID($0.monitorAppKitNsScreenScreensId), $0.visibleRect.cgRect) }))
+        host.liftsAtOnce = true
+        SwitchMotion.style = style
+        let bench = try await PassBench(displays, motion: { $0.makeMotion(host: host, blur: FakeBlur()) })
+        bench.refreshesFollow = true
+        scroll(["1", "11"])
+        for label in windows { bench.window(label, on: "1") }
+        try await bench.onePass()
+        await bench.pass(3000) // Not right after the displays have changed
+        return bench
+    }
+
+    /// Left ends of a window from now until nothing moves any more, each once.
+    private func way(_ bench: PassBench, _ label: String) async throws -> [CGFloat] {
+        var way: [CGFloat] = [bench[label].frame.minX]
+        await bench.pass(400) { let x = bench[label].frame.minX; if x != way.last { way.append(x) } }
+        try await bench.settle()
+        #expect(faults(bench) == [] && RowGlides.shared.displays.isEmpty)
+        return way
+    }
+
+    /// Never a step back, and none that is half of the way.
+    private func isSmooth(_ way: [CGFloat], from: CGFloat, to: CGFloat) -> Bool {
+        let steps = zip(way, way.dropFirst()).map { $1 - $0 }
+        return way.count >= 6 && way.first == from && abs(way.last! - to) <= 1 && steps.allSatisfy { ($0 > 0) == (to > from) && abs($0) < abs(to - from) / 2 }
+    }
+
+    @Test(arguments: [nil, .soft, .off, .slide] as [WorkspaceMenuSwitchStyle?]) func theRowGlidesToTheNextColumn(_ style: WorkspaceMenuSwitchStyle?) async throws {
+        for isReduced in [false, true] {
+            let bench = try await soft(.one, style) // c and d are in view
+            SwitchMotion.reducesMotion = { isReduced }
+            for (key, label, from, to) in [("focus left", "c", 0, 0), ("focus left", "c", 0, 960)] as [(String, String, CGFloat, CGFloat)] {
+                bench.command(key)
+                let way = try await way(bench, label)
+                if style == .off || style == .slide || isReduced { #expect(way.count <= 2, "\(way)") } else { #expect(from == to ? way.count == 1 : isSmooth(way, from: from, to: to), "\(way)") }
+            }
+            try await bench.finish()
+        }
+    }
+
+    @Test func aNewWindowIsAtItsPlaceWhileTheOthersGlide() async throws {
+        let bench = try await soft(windows: ["a", "b"])
+        bench.window("c", on: "1").focusWindow()
+        bench.command("workspace 1")
+        var ways: [String: [CGFloat]] = [:]
+        await bench.pass(400) { for label in ["b", "c"] { let x = bench[label].frame.minX; if ways[label]?.last != x { ways[label, default: []].append(x) } } }
+        try await bench.settle()
+        #expect(isSmooth(ways["b"]!, from: 960, to: 0), "\(ways)")
+        #expect(ways["c"]!.count <= 2 && ways["c"]!.last == 960, "\(ways)")
+        #expect(faults(bench) == [])
+        try await bench.finish()
+    }
+
+    @Test func whenTheLastOneClosesTheRowGlidesBack() async throws {
+        let bench = try await soft(windows: ["a", "b", "c"])
+        bench.close(bench["c"])
+        let way = try await way(bench, "b")
+        #expect(isSmooth(way, from: 0, to: 960), "\(way)")
+        try await bench.finish()
+    }
+
+    /// Each key goes on from where the row is seen, and the focus is there at once.
+    @Test func manyKeysMakeOneWay() async throws {
+        let bench = try await soft(windows: ["a", "b", "c", "d", "e", "f"])
+        for label in ["e", "d", "c", "b", "a"] {
+            bench.command("focus left")
+            var last = bench["e"].isInCorner ? nil : bench["e"].frame.minX
+            await bench.pass(60) {
+                let now = bench["e"].isInCorner ? nil : bench["e"].frame.minX
+                if let now, let last { #expect(now >= last && now - last < 500) }
+                last = now ?? last
+            }
+            #expect((globalFocus.windowOrNil as? BenchWindow)?.label == label)
+        }
+        try await bench.settle()
+        #expect(faults(bench) == [] && !bench["a"].isInCorner)
+        try await bench.finish()
+    }
+
+    @Test(arguments: ["pause", "lock", "switch", "quit", "drag", "swipe"]) func theGlideIsCutShort(_ by: String) async throws {
+        let bench = try await soft()
+        bench.command("focus left"); try await bench.settle()
+        bench.command("focus left")
+        await bench.pass(60)
+        #expect(!RowGlides.shared.displays.isEmpty)
+        let seen = bench["c"].frame.minX
+        switch by {
+            case "pause": bench.pause()
+            case "lock": SwitchDriver.shared.locked()
+            case "switch": bench.command("workspace 2")
+            case "drag": currentlyManipulatedWithMouseWindowId = bench["b"].windowId; SwitchDriver.shared.wish(isCommand: false)
+            case "quit": SwitchDriver.shared.askForQuit([:])
+            default:
+                #expect(workspaceMenuStripPan(.began, translation: 0, velocity: 0, at: CGPoint(x: 900, y: 500)) == .taken)
+                await bench.pass(200)
+                #expect(abs(bench["c"].frame.minX - seen) <= 80, "\(seen), then \(bench["c"].frame.minX)") // Two steps may have been on their way
+                workspaceMenuStripPan(.cancelled, translation: 0, velocity: 0, at: .zero)
+        }
+        await bench.pass(30)
+        #expect(RowGlides.shared.displays.isEmpty)
+        if by == "drag" { currentlyManipulatedWithMouseWindowId = nil; SwitchDriver.shared.wish(isCommand: false) }
+        if by == "lock" { SwitchDriver.shared.woke() }
+        try await bench.settle()
+        if by == "switch" || by == "quit" || by == "pause" { try await bench.finish(); return }
+        #expect(faults(bench) == [])
+        try await bench.finish()
+    }
+
+    /// With the neighbour on either side, and with separate Spaces or without, nothing of the row is ever drawn over there.
+    @Test(arguments: [true, false]) func aGlideStaysOnItsDisplay(_ clips: Bool) async throws {
+        for displays in [[BenchDisplay].sideBySide, .wideAndTall, [.wide, BenchDisplay(2, "Left", x: -1600, y: 0, 1600, 900)]] {
+            let bench = try await soft(displays, windows: ["a", "b", "c", "d", "e"])
+            displaysClipWindows = { clips }
+            try await bench.onePass(); await bench.pass(400)
+            let other = displays[1].rect.cgRect
+            for key in ["focus left", "focus left", "focus left", "focus left", "focus right", "focus right", "focus right", "focus right"] {
+                bench.command(key)
+                await bench.pass(400) {
+                    for window in bench.windows {
+                        let frame = window.frame.cgRect, part = frame.intersection(other)
+                        if part.isNull || part.width <= 2 || part.height <= 2 || clips && part.width < frame.width / 2 { continue }
+                        Issue.record("\(key): \(window) at \(frame) on \(other)")
+                    }
+                }
+                try await bench.settle()
+                #expect(faults(bench) == [])
+            }
+            try await bench.finish()
+        }
+    }
+
     @Test(arguments: ["first", "soon", "late", "never"], [false, true])
     func aWindowThatOpensGoesStraightToItsPlace(_ focus: String, _ isFull: Bool) async throws {
         let (bench, host) = try await sliding()
@@ -444,6 +601,42 @@ struct ScrollingScreenTest {
         try await bench.finish()
     }
 
+    /// Without separate Spaces a window over the edge would show on both displays. So a column is here with all of it or not at all,
+    /// whatever happens, and one that leaves more than a third of the display empty stands in the middle.
+    @Test(arguments: [nil, .slide, .off] as [WorkspaceMenuSwitchStyle?], [0, 1, 2]) func withoutSeparateSpacesNothingIsOverTheEdge(_ style: WorkspaceMenuSwitchStyle?, _ kind: Int) async throws {
+        let displays = [[BenchDisplay].sideBySide, .wideAndTall, [.wide, BenchDisplay(2, "Left", x: -1600, y: 0, 1600, 900)]][kind]
+        let bench = try await soft(displays, style, windows: ["a", "b", "c", "d", "e"])
+        displaysClipWindows = { false }
+        try await bench.onePass(); await bench.pass(400)
+        let other = displays[1].rect.cgRect
+        func over() -> [String] {
+            bench.windows.filter { !$0.isClosed && $0.nodeWorkspace?.name == "1" }.compactMap { window in
+                let part = window.frame.cgRect.intersection(other)
+                return part.isNull || part.width <= 2 || part.height <= 2 ? nil : "\(window) at \(window.frame)"
+            }
+        }
+        for command in ["focus left", "resize width +200", "focus left", "move left", "resize width -200", "join-with right", "focus right", "fullscreen", "focus left", "focus left",
+                        "fullscreen", "focus right", "workspace 2", "workspace 1", "swap right", "balance-sizes", "focus right", "focus right", "layout floating", "layout tiling"] {
+            bench.command(command)
+            await bench.pass(500) { #expect(over() == [], "\(command)") }
+            try await bench.settle()
+            #expect(faults(bench) == [], "\(command)")
+            #expect(workspaceMenuWindowsAside()["1"].map { $0.left + $0.right } == bench.windows.count { $0.isInCorner && $0.nodeWorkspace?.name == "1" }, "\(command)")
+        }
+        bench.pause(); try await bench.settle()
+        #expect(over() == [] && bench.windows.allSatisfy { !$0.isInCorner })
+        bench.resume(); try await bench.settle()
+        #expect(over() == [] && faults(bench) == [])
+        // A narrower one that is alone in view. With the other display on the left the next one may hang over the right edge
+        for label in ["c", "d", "e"] { bench.close(bench[label]) }
+        try await bench.settle()
+        bench["b"].smallest = CGSize(width: 1500, height: 0); bench["a"].focusWindow()
+        for command in ["balance-sizes", "focus left", "focus right", "resize width +50", "focus left", "resize width +50", "resize width +50"] { bench.command(command); try await bench.settle() }
+        let shown = bench.windows.filter { !$0.isClosed && !$0.isInCorner }
+        #expect(kind == 2 || shown.count == 1 && abs(shown[0].frame.cgRect.midX - displays[0].rect.cgRect.midX) <= 1, "\(shown.map(\.frame))")
+        try await bench.finish()
+    }
+
     @Test func aClickOnThePartInViewScrollsTheRestIn() async throws {
         let (bench, _) = try await cut()
         #expect(bench["b"].frame.maxX > 1921 && globalFocus.windowOrNil == bench["a"])
@@ -622,6 +815,7 @@ struct ScrollingScreenTest {
         for sequence in 0 ..< UInt64(60) where only == nil || only == sequence {
             var random = BenchRandom(seed: seed &+ sequence)
             let bench = try await bench(random.pick([.one, .sideBySide, .wideAndTall, .portrait]))
+            if random.number(0 ... 2) == 0 { displaysClipWindows = { false } }
             var next = 0, log: [String] = []
             func act(_ what: String, _ body: () async throws -> Void) async throws { log.append(what); try await body() }
             for step in 0 ..< 25 {

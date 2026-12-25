@@ -89,6 +89,8 @@ private struct ConformedRecipe: Equatable {
 @MainActor func replaceSlot(_ old: OpaqueWindowId, by new: OpaqueWindowId, _ name: String, order before: [OpaqueWindowId]?,
                             strip: ColumnStrip?) {
     strips[name]?.strip.replace(old.rawId, by: new.rawId, before: strip)
+    renameInPan(old.rawId, new.rawId)
+    RowGlides.shared.rename(old.rawId, new.rawId)
     if var order = slotOrders[name] {
         order.removeAll { $0 == new }
         if let index = order.firstIndex(of: old) {
