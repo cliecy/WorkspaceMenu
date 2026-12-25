@@ -351,7 +351,14 @@ struct FocusRequests {
         }
         put(window, read, now)
         if isPickedByMacOS(window, now) || isAfterPopup && !isChosen(window, isDebt: true) {
-            guard isElsewhere else { return follow(window, read, isChosen: false) }
+            if !isElsewhere {
+                // The model has gone on to a window of another app, and that was asked for. What the app of the closed one shows
+                // meanwhile is no news
+                if let end, let newest, let target = newest.target, target.pid != end.pid, target.pid != window.pid, newest.state != .missed {
+                    return newest.state == .confirmed ? echo(now) : missed(now)
+                }
+                return follow(window, read, isChosen: false)
+            }
             end = nil
             choice = nil
             decidedAt = nextNumber() // What is left on the workspace has to be asked for
@@ -377,6 +384,11 @@ struct FocusRequests {
     }
 
     private func recentEnd(_ now: ContinuousClock.Instant) -> End? { end.flatMap { now < $0.time + Self.lateness ? $0 : nil } }
+
+    /// The app has been asked to come once more, by another way. Both can bring it, and between them the user may go on.
+    mutating func insisted(pid: Int32) {
+        onTheWay.append(onTheWay.last { $0.pid == pid } ?? .anyWindow(ofApp: pid))
+    }
 
     /// One that was sent for twice can also come twice.
     private mutating func hasCome(_ window: Target) {

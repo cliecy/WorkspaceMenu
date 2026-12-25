@@ -692,6 +692,26 @@ struct FocusBenchTest {
         try await bench.finish()
     }
 
+    /// It was asked twice, so it comes twice (judge 29).
+    @Test(arguments: [55, 80, 110]) func anAppThatIsAskedTwiceIsLateTwice(_ pause: Int) async throws {
+        let bench = try await bench(["2", "1"])
+        let first = bench.windows[1], beside = bench.window("beside", on: "1") // On one workspace: only a request tells them apart
+        #expect(first.focusWindow())
+        bench.refresh()
+        try await bench.settle()
+        await bench.pass(1500)
+        bench.app("beside").comesToFrontAfter = 120
+        bench.app("w1").comesToFrontAfter = 30 // The first time, the late app has said which window it has before this one is back
+        bench.command("focus right")
+        await bench.pass(pause)
+        #expect(globalFocus.windowOrNil === beside)
+        bench.command("focus left")
+        try await bench.settle()
+        #expect(bench.log.count(.focused("beside")) == 2, "\(bench.log.text)")
+        #expect(globalFocus.windowOrNil === first && bench.mac.front === first, "\(bench.log.text)")
+        try await bench.finish()
+    }
+
     @Test(arguments: ["closes", "quits", "moves away"])
     func noWindowHasTheKeyboardAfterTheLastOneHasGone(_ how: String) async throws {
         let bench = try await bench(["2", "1"])

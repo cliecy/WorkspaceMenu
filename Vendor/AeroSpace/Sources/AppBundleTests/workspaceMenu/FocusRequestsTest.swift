@@ -31,6 +31,21 @@ struct FocusRequestsTest {
         requests.ended(window, isAppGone: isAppGone, inFront: inFront ?? (isAppGone ? nil : window.pid), now: at(time))
     }
 
+    /// Judge 29. The second time it comes is no choice of the user either.
+    @Test func anAppThatWasAskedTwiceIsLateTwice() {
+        arrive(two, 0)
+        _ = go(one, 2000)
+        requests.insisted(pid: 1)
+        _ = go(two, 2080)
+        for time in [2120, 2170] {
+            _ = comes(1, time)
+            #expect(follows(report(one, time, here: true)) == nil && requests.newest?.target == two)
+            _ = comes(2, time + 10)
+            _ = report(two, time + 10, here: true)
+        }
+        #expect(requests.newest?.target == two && requests.newest?.state == .confirmed)
+    }
+
     /// It is asked for and comes at once.
     private func arrive(_ target: FocusRequests.Target, _ time: Int) {
         _ = go(target, time)
@@ -862,6 +877,24 @@ struct FocusRequestsTest {
         #expect(follows(report(two, 5010, here: true)) == 2)
     }
 
+    /// Another app has been asked for since, and the app of the closed window shows its next one first (judge 22).
+    @Test(arguments: [true, false]) func whatMacOSShowsOnTheWayToTheNextWindowIsNoNews(hasCome: Bool) {
+        let closed = Self.target(5, pid: 7), other = Self.target(6, pid: 7)
+        arrive(closed, 0)
+        #expect(ends(closed, 5000))
+        _ = requests.asked(two, now: at(5001))
+        _ = requests.send(requests.newest!.number, now: at(5001))
+        if hasCome { _ = comes(2, 5002); _ = report(two, 5003, here: true); _ = comes(7, 5004) }
+        let actions = report(other, 5010, here: true)
+        #expect(follows(actions) == nil && requests.newest?.target == two && sends(actions) == (hasCome ? [2] : []))
+        _ = comes(2, 5200)
+        #expect(report(two, 5201, here: true) == [] && requests.newest?.state == .confirmed)
+        // A click there counts
+        _ = requests.clicked(other, now: at(5300))
+        _ = comes(7, 5310)
+        #expect(requests.newest?.target == other)
+    }
+
     @Test func aClosedWindowThatDidNotHaveTheKeyboardOwesNothing() {
         arrive(nine, 0)
         #expect(!ends(two, 5000))
@@ -1018,6 +1051,7 @@ private final class Rules {
         rules.ended(window, isAppGone: isAppGone, inFront: inFront, now: now)
     }
     func leaveToMacOS() { rules.leaveToMacOS() }
+    func insisted(pid: Int32) { rules.insisted(pid: pid) }
     func cameToFront(pid: Int32, isLeftHidden: Bool = false, now: ContinuousClock.Instant) -> [FocusRequests.Action] {
         rules.cameToFront(pid: pid, isLeftHidden: isLeftHidden, now: now)
     }

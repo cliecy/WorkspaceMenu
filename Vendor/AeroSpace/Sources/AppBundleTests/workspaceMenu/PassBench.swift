@@ -853,9 +853,15 @@ final class BenchMac {
         if !isAsked { bench.clock.after(100) { if !isAsked, !job.isCancelled { isAsked = true; activate(nil) } } }
     }
 
-    /// As `FocusOwner.realInsist`: macOS doesn't refuse this.
+    /// As `FocusOwner.realInsist`: macOS doesn't refuse this. An app that is only slow comes for both requests, if another one has
+    /// come between them.
     fileprivate func insist(pid: Int32) {
-        guard refusesActivation else { return } // It has come already
+        guard refusesActivation else {
+            guard let app = bench.apps.first(where: { $0.pid == pid }) else { return }
+            return bench.clock.after(app.comesToFrontAfter) { [self] in
+                if frontPid != pid, let window = app.focusedWindow { bringToFront(window) }
+            }
+        }
         refusesActivation = false
         defer { refusesActivation = true }
         if pid != myPid, let app = bench.apps.first(where: { $0.pid == pid }), let window = app.focusedWindow {
