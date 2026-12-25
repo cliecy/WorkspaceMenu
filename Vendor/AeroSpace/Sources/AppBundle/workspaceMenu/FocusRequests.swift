@@ -431,7 +431,8 @@ struct FocusRequests {
         if isChosen, newest?.app != window.pid { decidedBy = max(decidedBy, read) }
         isUsersChoice = isChosen
         decidedAt = nextNumber()
-        choice = nil
+        // A click in the Dock since the one that this answers is newer
+        if !(isClickOpen && newest?.isClick == true && newest?.target == window) { choice = nil }
         end = nil
         unexplained = nil
         if onTheWay.isEmpty { askedAt = nil }

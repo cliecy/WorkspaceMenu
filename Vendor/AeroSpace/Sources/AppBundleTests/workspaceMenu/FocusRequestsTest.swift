@@ -243,6 +243,20 @@ struct FocusRequestsTest {
     }
 
     /// The user has started a program, or has swiped to a Space. No key and no click says so.
+    /// The app of the clicked window is slow, and the Dock was clicked since. An earlier key had asked for that app too (judge 28).
+    @Test(arguments: [true, false]) func aClickInTheDockIsNewerThanTheAnswerToTheClickBefore(isRead: Bool) {
+        _ = go(nine, 0)
+        _ = go(one, 40)
+        _ = comes(1, 60)
+        _ = report(one, 61, here: true)
+        _ = requests.clicked(two, now: at(100))
+        _ = requests.clicked(nil, now: at(160))
+        #expect(follows(comes(2, 170)) == 2)
+        if isRead { _ = report(two, 175, here: true) }
+        let actions = comes(9, 200) + report(nine, 215)
+        #expect(follows(actions) == 9 && sends(actions).isEmpty)
+    }
+
     /// A link in the window that has just got the focus opens in an app on another workspace (focus-4).
     @Test(arguments: [true, false]) func whatAClickInTheFocusedWindowOpensIsFollowed(isClicked: Bool) {
         _ = go(two, 0)
