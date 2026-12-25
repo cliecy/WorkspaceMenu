@@ -9,6 +9,7 @@ Notes for 3.0 collect here while it is built on the `next` branch, so that 2.x r
 - **WorkspaceMenu 3 needs macOS 15.4 or later and a Mac with Apple silicon.** On macOS 14 or on an Intel Mac, stay on 2.x.
 - **Switching workspaces is rebuilt.** The windows of the new workspace come first, the one you type in gets the keyboard, and only then do the old ones go. An app that answers slowly no longer holds up the others, and when you press several shortcuts quickly, the last one wins.
 - **Workspaces slide when you switch**, or change under a soft blur. Choose Slide, Soft or Off under Settings → General → Switching workspaces. Sliding needs Screen Recording; without it the switch is soft.
+- **Scrolling, a new layout.** Windows line up in one long row and scroll sideways instead of getting narrower. A new window opens as a column of its own beside the one you are in, and the row moves only as far as needed to show it. Your shortcuts work along the row, dragging an edge changes that column only, and the panel says how many windows are out of view. Widths, stacks and position are kept through a restart. Choose it in the panel or in Settings → Layouts, with Keep layout on.
 - **After a restart, an update or a crash everything is as it was.** Windows are back in their workspaces in the same order, with the same splits and sizes, every display shows the workspace it showed, and the focused window has the focus. Nothing resizes when you first go to a workspace. Windows you closed stay closed, and a new window opens on the workspace you are on. After the Mac restarts, windows go to their places as their apps open them, for three minutes or until you go to another workspace.
 - **A display that comes back gets its workspaces back.** Unplug a display and plug it in again, and it shows what it showed before. Workspaces you moved meanwhile stay where you put them.
 - **Windows come back even if WorkspaceMenu doesn't.** If it crashed and no longer starts, `open -n -a WorkspaceMenu --args --bring-windows-back` in Terminal brings back the windows it had hidden. Settings → Health offers the same when the tiling engine isn't running.
@@ -17,9 +18,11 @@ Notes for 3.0 collect here while it is built on the `next` branch, so that 2.x r
 - Floating windows stay where you put them when the Dock appears or moves, when they lie across two displays, and when you move them while WorkspaceMenu is paused.
 - Tiled windows no longer get narrower or lower than 100 points while there is room for it.
 - **macOS 27.3: WorkspaceMenu says when it is allowed for chosen apps only.** Tiling needs every app's windows, so it doesn't start, and you see what to change.
-- **Losing the permission no longer upsets your layout.** If macOS stops letting WorkspaceMenu move windows while it runs, tiling stops and goes on where it was once you allow it again. Before, switching seemed to work while no window moved.
-- **Apps that macOS keeps from WorkspaceMenu keep their place in the layout.** Settings → Health names them, and offers a restart when that helps, for example after an update replaced the app while it was running.
+- **Losing the permission no longer upsets your layout.** If macOS stops letting WorkspaceMenu move windows while it runs, tiling stops and goes on where it was once you allow it again. Meanwhile shortcuts say why they do nothing, and no key stays dead because a binding mode was on. Before, switching seemed to work while no window moved.
+- **A restart is offered where only a restart helps:** when the app was replaced while it was running, and when macOS still says no some seconds after you allowed it.
+- **Apps that macOS keeps from WorkspaceMenu keep their place in the layout.** Settings → Health names them.
 - A window in full screen or in the Dock no longer jumps into the layout when its app is slow to answer or the screen is locked.
+- Long messages at the bottom of the screen are no longer cut off, and they stay for six seconds.
 - Settings and messages name the permission as your macOS does: Accessibility, Device Control and Data Access (27.0 to 27.2) or System & App Protection Override (from 27.3).
 
 ## 简体中文
@@ -29,6 +32,7 @@ Notes for 3.0 collect here while it is built on the `next` branch, so that 2.x r
 - **WorkspaceMenu 3 需要 macOS 15.4 或更高版本，以及 Apple 芯片的 Mac。** 如果你用的是 macOS 14 或 Intel Mac，请继续用 2.x。
 - **切换工作区的方式重写了。** 先显示新工作区的窗口，并把键盘交给你要用的那个，之后才收起旧窗口。反应慢的应用不再拖慢其他窗口；连续快速按快捷键时，以最后一次为准。
 - **切换工作区时，窗口会滑动**，或在柔和的模糊中更换。在“设置 → 通用 → 切换工作区时”中选择滑动、柔和或关闭。滑动需要“录屏”权限，没有时改为柔和。
+- **新布局：卷轴。** 窗口排成一长条，横向滚动，不会越挤越窄。新窗口在当前窗口旁边单独成一列，只滚动刚好够露出它的距离。平时的快捷键沿着长条起作用，拖动边缘只改变那一列，面板会写出还有几个窗口没露出来。重启后，列宽、叠放和位置都会保留。保持布局打开时，在面板或“设置 → 布局”里选择。
 - **重启、更新或崩溃之后，一切照旧。** 窗口回到原来的工作区，顺序、分割和大小都不变；每块显示器还是显示原来的工作区；焦点也在原来的窗口上。第一次切到某个工作区时，窗口不会再变大小。关掉的窗口不会再回来，新窗口总是开在你所在的工作区。电脑重启后，各个应用的窗口一打开就回到原来的位置，直到三分钟后，或你切换到别的工作区为止。
 - **接回来的显示器会拿回自己的工作区。** 拔掉显示器再接上，它显示的还是原来的内容。这期间你移动过的工作区留在你放的地方。
 - **WorkspaceMenu 打不开时，窗口也能找回。** 如果它崩溃后无法启动，在“终端”里运行 `open -n -a WorkspaceMenu --args --bring-windows-back`，就能找回它藏起来的窗口。平铺引擎没有运行时，“设置 → 状态检查”里也有同样的按钮。
@@ -37,7 +41,9 @@ Notes for 3.0 collect here while it is built on the `next` branch, so that 2.x r
 - Dock 出现或移动时，浮动窗口留在你放的地方；横跨两块显示器的窗口，以及在 WorkspaceMenu 暂停期间移动过的窗口也一样。
 - 只要空间够，平铺窗口的宽和高不会再小于 100 点。
 - **macOS 27.3：只允许了部分应用时会说清楚。** 平铺需要控制所有应用的窗口，所以不会启动，WorkspaceMenu 会告诉你要改什么。
-- **权限被收回时不再打乱布局。** 运行中如果 macOS 不再允许 WorkspaceMenu 移动窗口，平铺会停下，重新授权后从原来的样子继续。以前看起来还能切换，窗口其实没有动。
-- **macOS 不让控制的应用会保留在布局里的位置。** “设置 → 状态检查”会列出它们，重新启动有用时会给出按钮，例如更新在运行中替换了应用。
+- **权限被收回时不再打乱布局。** 运行中如果 macOS 不再允许 WorkspaceMenu 移动窗口，平铺会停下，重新授权后从原来的样子继续。这期间按快捷键会说明原因，也不会因为停在某个按键模式里而让按键失灵。以前看起来还能切换，窗口其实没有动。
+- **只有重新启动才有用时，会直接给出按钮：** 应用在运行时被替换，或者授权几秒后 macOS 仍然不放行。
+- **macOS 不让控制的应用会保留在布局里的位置。** “设置 → 状态检查”会列出它们。
 - 应用响应慢或屏幕锁定时，全屏的窗口或收进程序坞的窗口不会再被排进布局。
+- 屏幕底部较长的提示不再被截断，并会停留六秒。
 - 设置和提示按你的 macOS 版本称呼这项权限：辅助功能、设备控制和数据访问（27.0 到 27.2）或系统与App保护覆盖（27.3 起）。

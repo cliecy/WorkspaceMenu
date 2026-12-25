@@ -1,4 +1,5 @@
 import Common
+import CoreGraphics
 import Foundation
 
 /// WorkspaceMenu: decides which apps are asked for their windows, and when a pass brings the tree up to date.
@@ -18,6 +19,9 @@ import Foundation
 ///
 /// Commands can also come one after another for ever: a key held down, or a script. So what they put off has a latest
 /// moment. From then on no command holds it up or cuts it until a pass has ended.
+///
+/// macOS says in several steps that displays have come or gone, and can leave one out for a moment. Nothing starts until the last
+/// step, and a pass that runs is cut: what the display showed would go to another one. Commands go on.
 ///
 /// This only decides. What has to be done comes back as actions, which `RefreshOwner` carries out, and the time comes in. It
 /// knows nothing about the tree.
@@ -122,6 +126,8 @@ struct RefreshRequests {
     private var newsBy: Instant?
     private var scanBy: Instant?
     private(set) var isOverdue = false
+    /// Displays have come or gone, and there may be more to come.
+    private(set) var isBetweenDisplays = false
 
     // MARK: Requests
 
@@ -192,12 +198,14 @@ struct RefreshRequests {
 
     // MARK: What starts now
 
-    /// Call it after everything that happens, and at `due`.
-    mutating func next(now: Instant, allApps: () -> Set<pid_t>) -> [Action] {
+    /// Call it after everything that happens, and at `due`. `haveDisplaysMoved`: they aren't where the tree has them.
+    mutating func next(now: Instant, haveDisplaysMoved: () -> Bool = { false }, allApps: () -> Set<pid_t>) -> [Action] {
         for (subject, time) in later where time <= now {
             later[subject] = nil
             add(subject, now)
         }
+        isBetweenDisplays = later[.displays] != nil && haveDisplaysMoved()
+        if isBetweenDisplays { return [] }
         // First, so that it asks an app for the focus before that app reads its windows. The same goes for the pass below
         let looks = wantsLook ? [Action.look] : []
         wantsLook = false
@@ -242,6 +250,7 @@ struct RefreshRequests {
     /// When `next` has something to do again, if nothing happens before.
     var due: Instant? {
         var times = Array(later.values)
+        if isBetweenDisplays { return times.min() }
         if let heldUntil, !isOverdue { return (times + [heldUntil, newsBy, scanBy].compactMap { $0 }).min() }
         if let heldUntil { times.append(heldUntil) }
         if isOverdue, let scanBy { times.append(scanBy) }
@@ -296,6 +305,8 @@ enum AppWindows: Equatable, Sendable {
     case silent
     case quit
 
+    var namesNone: Bool { if case .has([:], _, _) = self { true } else { false } }
+
     /// Not if the window came into the tree only after the app was asked. If it has closed since, the app has to be asked again
     /// to say so.
     func isAbout(_ id: OpaqueWindowId) -> Bool {
@@ -310,7 +321,8 @@ enum AppWindows: Equatable, Sendable {
 struct WindowReading<Element> {
     private(set) var there: [UInt32: Element] = [:]
     private(set) var missing: [UInt32: Element] = [:]
-    /// The app lists them but doesn't answer for them, or it isn't the time to ask.
+    /// The app lists them but doesn't answer for them, or it isn't the time to ask. kCGNullWindowID if it doesn't even say which
+    /// window it is.
     private(set) var unread: Set<UInt32> = []
 
     /// `known` are the windows it had so far, and `listed` those in its list now. The list leaves out windows on another
@@ -329,7 +341,7 @@ struct WindowReading<Element> {
             }
         }
         for (id, window) in listed where there[id] == nil {
-            switch try add(id, window) {
+            switch try id == kCGNullWindowID ? .timeout : add(id, window) {
                 case .succ(let window?): there[id] = window
                 case .succ(nil) where !inTree.contains(id): continue
                 case .succ(nil), .timeout: unread.insert(id)
@@ -371,15 +383,16 @@ struct WindowDoubts {
         doubts[id] = Doubt(thereFrom: now + Self.closeTime, isOut: true)
     }
 
+    /// It has left the tree.
+    mutating func removed(_ id: OpaqueWindowId) { doubts[id] = nil }
+
     /// A window goes when it is missing at two looks in a row. If its app had news, it counts as closed from the first one
     /// on: the windows next to it take its space without waiting. If the app was only asked with the others, nothing
     /// happens until then.
     mutating func find(_ id: OpaqueWindowId, in answer: RefreshRequests.Answer, now: ContinuousClock.Instant) -> Finding {
         switch answer.windows {
             case .silent: return .unknown
-            case .quit:
-                doubts[id] = nil
-                return .gone
+            case .quit: return .gone
             case .has(let windows, _, _) where windows[id] != nil:
                 if let doubt = doubts[id], answer.asked < doubt.thereFrom {
                     doubts[id]?.goneFrom = nil
@@ -390,10 +403,7 @@ struct WindowDoubts {
             case .has(_, let missing, _):
                 guard missing.contains(id) else { return .unknown }
                 var doubt = doubts[id] ?? Doubt(thereFrom: answer.asked, isOut: false)
-                if let goneFrom = doubt.goneFrom, answer.asked >= goneFrom {
-                    doubts[id] = nil
-                    return .gone
-                }
+                if let goneFrom = doubt.goneFrom, answer.asked >= goneFrom { return .gone }
                 doubt.goneFrom = doubt.goneFrom ?? now + RefreshRequests.secondLook
                 doubt.isOut = doubt.isOut || answer.hasNews
                 doubts[id] = doubt

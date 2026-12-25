@@ -1,0 +1,113 @@
+@testable import AppBundle
+import AppKit
+import Common
+import Testing
+
+/// Random sequences on the engine. `make test` runs a few, and none of them may turn a question red. To look for faults in more:
+///
+///     SWIFT_DETERMINISTIC_HASHING=1 WM_HUNT_COUNT=2000 WM_HUNT_OUT=/tmp/hunt.tsv swift test --scratch-path build/swiftpm-test --filter SwitchHuntTest
+///
+/// WM_HUNT_FIRST is the first seed, and WM_HUNT_OUT a file for one line per finding. While it runs, the file next to it that ends
+/// in `.seed` has the seed that is on, in case one ends the program.
+///
+///     SWIFT_DETERMINISTIC_HASHING=1 WM_HUNT_LOOK="shown:2,26;corner:80;17" WM_HUNT_DIR=/tmp/looks swift test …
+///
+/// writes the shortest sequences that still turn a question red to a file each, with everything that happened. Without a question
+/// it is all that were found.
+///
+///     WM_HUNT_PLAY="6: workspace 3; wait 40; workspace 1" WM_HUNT_DIR=/tmp/looks swift test …
+///
+/// plays this on the Mac of that seed and writes `play.txt`. See `MacStep.init`.
+///
+/// With WM_HUNT_PACE=150 the person leaves at least that many milliseconds between two things they do, in all of these.
+@MainActor
+@Suite(.serializedGlobally)
+struct SwitchHuntTest {
+    private static func setting(_ name: String) -> String? { ProcessInfo.processInfo.environment[name] }
+
+    private static func sequence(_ seed: UInt64) -> MacSequence {
+        var sequence = MacSequence(seed: seed)
+        if let pace = setting("WM_HUNT_PACE").flatMap({ Int($0) }) { sequence.world.breath = pace.ms }
+        return sequence
+    }
+
+    @Test func randomSequences() throws {
+        if let looks = Self.setting("WM_HUNT_LOOK") {
+            for look in looks.split(separator: ";") { try self.look(String(look)) }
+            return
+        }
+        if let play = Self.setting("WM_HUNT_PLAY") { return try self.play(play) }
+        guard let count = Self.setting("WM_HUNT_COUNT").flatMap({ Int($0) }) else { return Self.judgeSome() }
+        let first = Self.setting("WM_HUNT_FIRST").flatMap { UInt64($0) } ?? 1
+        let out = Self.setting("WM_HUNT_OUT")
+        var lines: [String] = [], times = SwitchTimes(), runs: [Question: (red: Int, excused: Int, seeds: [UInt64])] = [:]
+        let began = ContinuousClock.now
+        for seed in first ..< first + UInt64(count) {
+            if let out { try "\(seed)\n".write(toFile: out + ".seed", atomically: false, encoding: .utf8) }
+            let outcome = Self.sequence(seed).run()
+            times += outcome.times
+            for finding in outcome.findings { lines.append("\(seed)\t\(finding.isExcused ? "hangs" : "red")\t\(finding.question)\t\(finding.at / 1000)\t\(finding.what)") }
+            for question in Set(outcome.findings.map(\.question)) {
+                let isRed = outcome.findings.contains { $0.question == question && !$0.isExcused }
+                var known = runs[question] ?? (0, 0, [])
+                if isRed { known.red += 1; known.seeds.append(seed) } else { known.excused += 1 }
+                runs[question] = known
+            }
+        }
+        print("\n\(count) sequences from \(first) in \(ContinuousClock.now - began)")
+        for question in Question.allCases {
+            let known = runs[question] ?? (0, 0, [])
+            print("  \(question.rawValue): \(known.red) runs\(known.excused > 0 ? ", \(known.excused) more where an app hangs" : "")\(known.seeds.isEmpty ? "" : "; seeds \(known.seeds.prefix(12).map(String.init).joined(separator: " "))")")
+        }
+        print(times.text)
+        if let out { try lines.joined(separator: "\n").write(toFile: out, atomically: true, encoding: .utf8) }
+    }
+
+    /// Faults that are known and not fixed yet, by seed.
+    private static let known: [UInt64: Comment] = [:]
+
+    private static func judgeSome() {
+        for seed in 1 ... 60 as ClosedRange<UInt64> {
+            let found = MacSequence(seed: seed).run().faults
+            withKnownIssue(known[seed], isIntermittent: true) { #expect(found.isEmpty, "Seed \(seed). To see it: WM_HUNT_LOOK=\(seed)") } when: { known[seed] != nil }
+        }
+    }
+
+    private func play(_ text: String) throws {
+        let parts = text.split(separator: ":", maxSplits: 1).map(String.init)
+        var sequence = Self.sequence(UInt64(parts[0]) ?? 1)
+        sequence.steps = parts[1].split(separator: ";").map { MacStep($0.trimmingCharacters(in: .whitespaces)) }
+        let outcome = sequence.run(isTraced: true)
+        try "\(sequence.steps)\n\(sequence.world)\n\(outcome.findings.map(\.description).joined(separator: "\n"))\n\(outcome.log)".write(toFile: (Self.setting("WM_HUNT_DIR") ?? NSTemporaryDirectory()) + "/play.txt", atomically: true, encoding: .utf8)
+    }
+
+    /// "shown:2,26": which question, and which seeds. Only the seeds have to be there.
+    private func look(_ what: String) throws {
+        let parts = what.split(separator: ":").map(String.init), seeds = parts.last!.split(separator: ",").compactMap { UInt64($0) }
+        let question = Question.allCases.first { parts.count > 1 && "\($0)" == parts[0] }
+        for seed in seeds {
+            let sequence = Self.sequence(seed), outcome = sequence.run()
+            var text = "Seed \(seed): \(sequence.steps)\n" + outcome.findings.map(\.description).joined(separator: "\n")
+            var seen: Set<Question> = []
+            for finding in outcome.findings where (question == nil || question == finding.question) && seen.insert(finding.question).inserted {
+                let short = sequence.shortened(keeping: finding.question, isExcused: finding.isExcused)
+                let outcome = short.run(isTraced: true)
+                text += "\n\nShortest for \"\(finding.question.rawValue)\": \(short.steps)\n\(short.world)\n" + outcome.findings.map(\.description).joined(separator: "\n") + "\n\(outcome.log)"
+            }
+            try text.write(toFile: (Self.setting("WM_HUNT_DIR") ?? NSTemporaryDirectory()) + "/\(question.map { "\($0)" } ?? "all")-\(seed).txt", atomically: true, encoding: .utf8)
+        }
+    }
+}
+
+extension SwitchTimes {
+    var text: String {
+        func part(_ name: String, _ times: [Micro]) -> String {
+            if times.isEmpty { return "  \(name): -" }
+            let sorted = times.sorted()
+            func at(_ share: Double) -> Int { sorted[min(sorted.count - 1, Int(Double(sorted.count) * share))] / 1000 }
+            return "  \(name): median \(at(0.5)), p95 \(at(0.95)), most \(sorted.last! / 1000) ms (\(times.count))"
+        }
+        return [part("first new window", firstNew), part("last new after the first", lastNew), part("old gone after the first new", oldGone),
+                part("all new there and nothing old over them", whole), part("keys", keys), part("keys lost again", taken), "  bare: \(bare / 1000) ms in all"].joined(separator: "\n")
+    }
+}

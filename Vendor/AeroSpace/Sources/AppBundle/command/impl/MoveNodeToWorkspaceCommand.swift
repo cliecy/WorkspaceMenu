@@ -29,7 +29,7 @@ struct MoveNodeToWorkspaceCommand: Command {
 }
 
 @MainActor
-func moveWindowToWorkspace(_ window: Window, _ targetWorkspace: Workspace, _ io: CmdIo, focusFollowsWindow: Bool, failIfNoop: Bool, index: Int = INDEX_BIND_LAST) -> BinaryExitCode {
+func moveWindowToWorkspace(_ window: Window, _ targetWorkspace: Workspace, _ io: CmdIo, focusFollowsWindow: Bool, failIfNoop: Bool, index: Int = INDEX_BIND_LAST, moving direction: CardinalDirection? = nil) -> BinaryExitCode {
     if window.nodeWorkspace == targetWorkspace {
         return switch failIfNoop {
             case true: .fail
@@ -40,6 +40,8 @@ func moveWindowToWorkspace(_ window: Window, _ targetWorkspace: Workspace, _ io:
     let targetContainer: NonLeafTreeNodeObject = window.isFloating
         ? targetWorkspace.floatingWindowsContainer
         : targetWorkspace.rootTilingContainer
+    let width = prepareStrip(of: targetWorkspace, for: window) // WorkspaceMenu
     window.bind(to: targetContainer, adaptiveWeight: WEIGHT_AUTO, index: index)
+    enterStrip(window, width: width, moving: direction) // WorkspaceMenu
     return .from(bool: focusFollowsWindow ? window.focusWindow() : true)
 }

@@ -8,21 +8,24 @@ func movedObs(_: AXObserver, ax: AXUIElement, notif: CFString, _: UnsafeMutableR
     let nativeWindowId = ax.containingNativeWindowId().valueOrNil
     let notif = notif as String
     let pid = axTaskLocalAppThreadToken.orDie().pid
-    Task.startUnstructured { @MainActor in
-        guard let token: RunSessionGuard = .isServerEnabled else { return }
-        let window = nativeWindowId.flatMap { Window.get(byNativeId: $0, pid: pid) }
-        // WorkspaceMenu: a late notice of a frame we asked for is no drag, also while a file is dragged
-        guard let window, !RefreshOwner.shared.isOurs(window), try await isManipulatedWithMouse(window) else {
-            RefreshOwner.shared.moved(window, of: pid, .ax(notif))
-            return
-        }
-        SwitchDriver.shared.drags() // WorkspaceMenu
-        moveWithMouseTask?.cancel()
-        moveWithMouseTask = Task.startUnstructured {
-            try checkCancellation(.cancellable)
-            try await runLightSession(.ax(notif), token) {
-                try await moveWithMouse(window)
-            }
+    Task.startUnstructured { @MainActor in try await windowMoved(nativeWindowId.flatMap { Window.get(byNativeId: $0, pid: pid) }, of: pid, notif) }
+}
+
+/// WorkspaceMenu: without the Accessibility part, so that tests can tell the engine the same
+@MainActor
+func windowMoved(_ window: Window?, of pid: pid_t, _ notif: String) async throws {
+    guard let token: RunSessionGuard = .isServerEnabled else { return }
+    // WorkspaceMenu: a late notice of a frame we asked for is no drag, also while a file is dragged
+    guard let window, !RefreshOwner.shared.isOurs(window), try await isManipulatedWithMouse(window) else {
+        RefreshOwner.shared.moved(window, of: pid, .ax(notif))
+        return
+    }
+    SwitchDriver.shared.drags()
+    moveWithMouseTask?.cancel()
+    moveWithMouseTask = Task.startUnstructured {
+        try checkCancellation(.cancellable)
+        try await runLightSession(.ax(notif), token) {
+            try await moveWithMouse(window)
         }
     }
 }
@@ -63,6 +66,7 @@ private func moveTilingWindow(_ window: Window) {
             .findWindowRecursively(in: targetWorkspace.rootTilingContainer, virtual: false, fullscreenCoversAll: false)?
             .takeIf { $0 != window }
         if targetWorkspace != window.nodeWorkspace { // Move window to a different monitor
+            let width = prepareStrip(of: targetWorkspace, for: window) // WorkspaceMenu
             let parent: TilingContainer
             let index: Int
             if let swapTarget,
@@ -78,6 +82,10 @@ private func moveTilingWindow(_ window: Window) {
                 index = 0
             }
             window.bind(to: parent, adaptiveWeight: WEIGHT_AUTO, index: index)
+            if targetWorkspace.scrolls { // WorkspaceMenu
+                let isBefore = swapTarget?.lastAppliedLayoutPhysicalRect.map { mouseLocation.x < $0.center.x } ?? false
+                enterStrip(window, width: width, moving: nil, beside: swapTarget, before: isBefore)
+            }
         } else if let swapTarget {
             swapWindows(mruDominant: window, swapTarget)
         }
@@ -92,6 +100,9 @@ func swapWindows(mruDominant window1: Window, _ window2: Window) {
     let binding2 = window2.unbindFromParent()
     let binding1 = window1.unbindFromParent()
 
+    // WorkspaceMenu: a container left with one window and a tab in the background is marked to be flattened, and takes
+    // windows all the same
+    for parent in [binding1.parent, binding2.parent] { (parent as? TilingContainer)?.lifeStatus = .alive }
     window2.bind(to: binding1.parent, adaptiveWeight: binding1.adaptiveWeight, index: binding1.index)
     window1.bind(to: binding2.parent, adaptiveWeight: binding2.adaptiveWeight, index: binding2.index)
 }

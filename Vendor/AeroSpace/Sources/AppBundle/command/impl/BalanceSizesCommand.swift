@@ -12,6 +12,10 @@ struct BalanceSizesCommand: Command {
             let result = await handler("arrange", "apply", target.workspace.name)
             return result.ok ? .succ : .fail(io.err(result.message))
         }
+        if target.workspace.scrolls { // WorkspaceMenu
+            balanceStrip(target.workspace)
+            return .succ
+        }
         // WorkspaceMenu: a workspace that keeps a layout gets the layout's own proportions back at the next pass.
         if target.workspace.keptRecipe != nil {
             forgetConformedProportions(target.workspace.name)

@@ -11,6 +11,7 @@ struct JoinWithCommand: Command {
         guard let currentWindow = target.windowOrNil else {
             return .fail(io.err(noWindowIsFocused))
         }
+        if let workspace = currentWindow.scrollingWorkspace { return joinInStrip(currentWindow, direction, workspace, io) } // WorkspaceMenu
         guard let (parent, _, neighborIndex) = currentWindow.closestParent(hasInhabitedChildrenInDirection: direction, withLayout: nil) else {
             return .fail(io.err("No windows in the specified direction"))
         }

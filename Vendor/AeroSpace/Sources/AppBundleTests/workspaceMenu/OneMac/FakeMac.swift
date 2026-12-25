@@ -1,0 +1,436 @@
+import AppKit
+import Common
+import Foundation
+@testable import AppBundle
+
+/// What macOS tells the program under test. Everything arrives on the main thread, a little after it happened. What an app says
+/// goes to `FakeApp.listener`.
+@MainActor
+protocol FakeMacProgram: AnyObject {
+    /// A shortcut of ours.
+    func pressed(_ command: String)
+    /// Command went down without a shortcut of ours, as for Cmd-Tab.
+    func pressedCommandKey()
+    /// The left button. `window`: what lies on top at the pointer.
+    func buttonDown(on window: UInt32?)
+    func buttonUp()
+    /// What `NSWorkspace` says, about this app if it is about one.
+    func workspace(_ notice: Notification.Name, _ app: Int32?)
+    /// `FakeMac.toldDisplays` is new, or macOS says it once more.
+    func displaysChanged()
+    func locked()
+    /// The program's own invisible window has the keyboard: the empty desktop.
+    func desktopGotKeyboard()
+}
+
+/// Hears of everything on the fake Mac at the moment it happens. Must not change anything.
+protocol FakeMacWatcher: AnyObject {
+    /// Some window, the order of windows, a cover or a display is not as before.
+    func screenChanged()
+    /// Another window has the keyboard.
+    func keysChanged()
+    func wrote(_ window: FakeWindow, _ write: FakeMac.Write)
+}
+
+/// What happened in one run, to read afterwards.
+final class MacTrace: @unchecked Sendable {
+    var isOn = false
+    private var lines: [String] = []
+    fileprivate unowned let clock: MacClock
+
+    fileprivate init(_ clock: MacClock) { self.clock = clock }
+
+    func add(_ line: @autoclosure () -> String) {
+        if isOn { lines.append("\(clock.now / 1000).\(clock.now / 100 % 10) ms  \(line())") }
+    }
+
+    var text: String { lines.joined(separator: "\n") }
+}
+
+/// A pretend Mac: displays, apps, windows, what is in front, the window list, covers, and other programs. It knows nothing
+/// of the program under test. What people and other programs do to it is in `MacStep`.
+final class FakeMac: @unchecked Sendable {
+    enum Write { case position(CGPoint), size(CGSize) }
+
+    struct Display: Equatable {
+        let id: UInt32
+        /// From the top left, as the window list counts.
+        var frame: CGRect
+        /// Without the menu bar and the Dock.
+        var area: CGRect
+
+        init(_ id: UInt32, _ frame: CGRect, menuBar: CGFloat = 25, dock: BenchDisplay.Dock = .none) {
+            self.id = id
+            self.frame = frame
+            let side: CGFloat = 80
+            area = CGRect(x: frame.minX + (dock == .left ? side : 0), y: frame.minY + menuBar,
+                          width: frame.width - (dock == .left || dock == .right ? side : 0), height: frame.height - menuBar - (dock == .bottom ? side : 0))
+        }
+
+        static let wide = Display(1, CGRect(x: 0, y: 0, width: 1920, height: 1080))
+        static let right = Display(2, CGRect(x: 1920, y: 0, width: 1600, height: 900))
+    }
+
+    /// The limits of everything that differs from one Mac to the next.
+    struct Habits {
+        /// From a display change until the engine's list of displays has it.
+        var tellsDisplaysAfter = 0 ... 0
+        /// It says so in several steps, and also that the Mac has woken up. The last one comes this much later.
+        var repeatsAfter = 0 ... 0
+        /// A window that waits in a corner is brought back into sight after waking, this often out of a hundred.
+        var pullsAfterWaking = 0
+        /// To read all windows on the main thread. Only some of them takes a third of that.
+        var readsList: ClosedRange<Micro> = 0 ... 0
+        /// How long the engine works on the main thread for one plan.
+        var thinks: ClosedRange<Micro> = 0 ... 0
+        /// The program's own invisible window takes the keyboard this long after it was told to.
+        var programComesAfter = 0 ... 0
+        var covers = Covers.none
+        var coversAfter = 8.ms ... 16.ms
+    }
+
+    enum Covers { case none, works, saysPlain, neverAnswers }
+
+    let clock = MacClock()
+    let trace: MacTrace
+    let main: FakeMain
+    var habits = Habits()
+    private(set) var displays: [Display]
+    /// What the engine's own list of displays says. It can be a little behind.
+    private(set) var toldDisplays: [Display]
+    var apps: [FakeApp] = []
+    var windows: [UInt32: FakeWindow] = [:]
+    /// Front to back, also those that wait in a corner.
+    var order: [FakeWindow] = []
+    var front: FakeApp?
+    /// The program's own invisible window has the keyboard. Otherwise, with no app in front, it is the Finder.
+    var isProgramInFront = false
+    /// The process that is in front as far as the program has heard. It hears in the order in which things happened.
+    var toldFront = FakeMac.finder
+    var frontToTell = FakeMac.finder
+    var frontToldAt: Micro = 0
+    static let finder: Int32 = 500
+    /// Windows in native fullscreen whose Space is in front of the desktop, by display.
+    var spaces: [UInt32: FakeWindow] = [:]
+    private(set) var isLocked = false
+    /// The left button and the pointer.
+    private(set) var hand = (isDown: false, at: CGPoint.zero)
+    /// Hears of it at once, as anybody who asks for the state of the mouse.
+    var handMoves: ((_ isDown: Bool, _ at: CGPoint) -> Void)?
+    weak var program: (any FakeMacProgram)?
+    weak var watcher: (any FakeMacWatcher)?
+    private var random: BenchRandom
+    private var lastWindow: UInt32 = 0
+
+    init(_ displays: [Display], seed: UInt64) {
+        (self.displays, toldDisplays) = (displays, displays)
+        main = FakeMain(clock)
+        trace = MacTrace(clock)
+        random = BenchRandom(seed: seed)
+    }
+
+    func pick(_ range: ClosedRange<Micro>) -> Micro { range.lowerBound == range.upperBound ? range.lowerBound : random.number(range) }
+    /// An app draws its own numbers, so that one more request to it changes nothing for the others.
+    func makeRandom() -> BenchRandom { BenchRandom(seed: random.next()) }
+
+    func nextWindow() -> UInt32 {
+        lastWindow += 1
+        return lastWindow
+    }
+
+    func app(_ pid: Int32) -> FakeApp? { apps.first { $0.pid == pid } }
+
+    func tell(_ what: String, _ news: @escaping @MainActor (any FakeMacProgram) -> Void) {
+        main.post(what) { [weak self] in if let program = self?.program { news(program) } }
+    }
+
+    func moveHand(to point: CGPoint? = nil, isDown: Bool) {
+        hand = (isDown, point ?? hand.at)
+        handMoves?(hand.isDown, hand.at)
+    }
+
+    /// What macOS, the apps and the person are about to do or say. The Mac isn't at rest before.
+    private(set) var underWay = 0
+
+    func later(_ delay: Micro, _ body: @escaping () -> Void) {
+        underWay += 1
+        clock.after(delay) { [self] in
+            underWay -= 1
+            body()
+        }
+    }
+
+    // MARK: Time
+
+    /// Lets everything happen that is due until then.
+    @MainActor func run(until end: Micro) {
+        var isOver = false, jobs = 0, last = clock.now
+        clock.at(end) { isOver = true }
+        while !isOver {
+            if main.wantsTurn, !isRestless {
+                main.runNext()
+                jobs = clock.now == last ? jobs + 1 : 0
+                last = clock.now
+                // One job asks for the next, for ever
+                if jobs > 20000 { isRestless = true }
+            } else {
+                clock.fire()
+            }
+        }
+    }
+
+    /// The main thread had so much to do that time stood still. Nothing runs there any more.
+    private(set) var isRestless = false
+
+    @MainActor func pass(_ time: Micro) { run(until: clock.now + time) }
+
+    // MARK: What is where
+
+    /// At most two points of it are in the usable part of any display. Beside a Dock at the side there can be more.
+    func isOutOfSight(_ frame: CGRect) -> Bool {
+        displays.allSatisfy { display in
+            let part = display.area.intersection(frame)
+            return part.isNull || min(part.width, part.height) <= 2
+        }
+    }
+
+    /// macOS leaves at least 40 points of a window in view that hangs over a side edge.
+    func keptInSight(_ place: CGPoint, _ size: CGSize) -> CGPoint {
+        let frame = CGRect(origin: place, size: size)
+        func shown(_ display: Display) -> CGRect { display.frame.intersection(frame) }
+        guard let display = displays.max(by: { shown($0).width < shown($1).width }), !shown(display).isNull, shown(display).width < min(40, size.width) else { return place }
+        return CGPoint(x: frame.midX > display.frame.midX ? display.frame.maxX - 40 : display.frame.minX + 40 - size.width, y: place.y)
+    }
+
+    /// The display that has most of it, or is next to it.
+    func display(of window: FakeWindow) -> UInt32 {
+        let center = CGPoint(x: window.own.midX, y: window.own.midY)
+        func distance(_ display: Display) -> CGFloat {
+            let part = display.frame.intersection(window.own)
+            if !part.isNull, part.width * part.height > 0 { return -part.width * part.height }
+            return max(display.frame.minX - center.x, center.x - display.frame.maxX, 0) + max(display.frame.minY - center.y, center.y - display.frame.maxY, 0)
+        }
+        return displays.min { distance($0) < distance($1) }?.id ?? 0
+    }
+
+    /// The window on top at this point, as a click finds it.
+    func window(at point: CGPoint) -> FakeWindow? { order.first { $0.isOnScreen && $0.shown.contains(point) } }
+
+    /// A point where this window can be clicked: one that no other window covers.
+    func openPoint(of window: FakeWindow) -> CGPoint? {
+        guard window.isOnScreen else { return nil }
+        for (x, y) in [(0.5, 0.5), (0.5, 0.02), (0.1, 0.1), (0.9, 0.1), (0.1, 0.9), (0.9, 0.9)] as [(CGFloat, CGFloat)] {
+            let point = CGPoint(x: window.shown.minX + window.shown.width * x, y: window.shown.minY + window.shown.height * y)
+            if displays.contains(where: { $0.area.contains(point) }), self.window(at: point) === window { return point }
+        }
+        return nil
+    }
+
+    // MARK: Displays
+
+    /// Displays come, go or change. macOS moves the windows of one that went, each a little later and with the size that it
+    /// has by then. An empty list means that it lists none for the moment: nothing moves.
+    func setDisplays(_ new: [Display]) {
+        func bring(_ window: FakeWindow, to place: CGPoint, after delay: Micro) {
+            later(delay) { [self] in put(window, at: CGRect(origin: place, size: window.own.size)) }
+        }
+        let old = displays
+        displays = new
+        if !new.isEmpty {
+            for window in order where window.place != .closed {
+                guard let home = old.first(where: { $0.frame.contains(CGPoint(x: window.own.minX, y: window.own.minY)) }) else { continue }
+                if let same = new.first(where: { $0.id == home.id }) {
+                    if same.frame.origin == home.frame.origin, same.frame.size == home.frame.size { continue }
+                    // It keeps its place on its display. If the display became smaller it is pushed back into view
+                    var frame = window.own.offsetBy(dx: same.frame.minX - home.frame.minX, dy: same.frame.minY - home.frame.minY)
+                    if !same.frame.contains(frame.origin) { frame.origin = CGPoint(x: same.area.maxX - min(frame.width, same.area.width), y: same.area.minY + 40) }
+                    bring(window, to: frame.origin, after: same.frame.size == home.frame.size ? 0 : pick(0 ... 300.ms))
+                } else {
+                    let first = new[0].area
+                    let place = CGPoint(x: max(first.minX, min(first.minX + window.own.minX - home.frame.minX, first.maxX - window.own.width)),
+                                        y: max(first.minY, min(first.minY + window.own.minY - home.frame.minY, first.maxY - 40)))
+                    bring(window, to: place, after: pick(0 ... 300.ms))
+                }
+            }
+        }
+        for id in covers.keys where !new.contains(where: { $0.id == id }) { covers[id] = nil }
+        watcher?.screenChanged()
+        later(pick(habits.tellsDisplaysAfter)) { [self] in
+            main.post("displays") { [self] in
+                toldDisplays = displays
+                program?.displaysChanged()
+            }
+            repeats("displays") { $0.displaysChanged() }
+        }
+    }
+
+    private func repeats(_ what: String, _ news: @escaping @MainActor (any FakeMacProgram) -> Void) {
+        if habits.repeatsAfter.upperBound == 0 { return }
+        for _ in 0 ..< pick(1 ... 2) { later(pick(habits.repeatsAfter)) { [self] in tell(what, news) } }
+    }
+
+    // MARK: Lock and sleep
+
+    func lock() {
+        if isLocked { return }
+        isLocked = true
+        watcher?.screenChanged()
+        tell("locked") { $0.locked() }
+    }
+
+    /// Some windows that waited in a corner are brought into sight, some of them only later.
+    func wake() {
+        guard isLocked else { return }
+        isLocked = false
+        for window in order where window.isOnScreen && isOutOfSight(window.own) && pick(1 ... 100) <= habits.pullsAfterWaking {
+            later(pick(0 ... 1500.ms)) { [self] in pullBack(window) }
+        }
+        watcher?.screenChanged()
+        later(pick(1.ms ... 30.ms)) { [self] in
+            tell("woke") { $0.workspace(NSWorkspace.didWakeNotification, nil) }
+            repeats("woke") { $0.workspace(NSWorkspace.screensDidWakeNotification, nil) }
+        }
+    }
+
+    func pullBack(_ window: FakeWindow) {
+        guard window.isOnScreen, isOutOfSight(window.own), let area = displays.first?.area else { return }
+        put(window, at: CGRect(origin: CGPoint(x: max(area.minX, area.maxX - window.own.width - 60), y: area.minY + 60), size: window.own.size))
+    }
+
+    // MARK: Mission Control
+
+    /// How large windows are drawn, over the milliseconds since it began: run5-qq.txt, 02:09:53, the window of Muse.
+    private static let shrinks: [(at: Double, by: CGFloat)] = zip(
+        [0, 25, 43, 61, 78, 99, 117, 135, 161, 187, 209, 228, 251, 268, 288, 310, 327, 344, 410, 467],
+        [1346, 1103, 941, 770, 662, 578, 514, 467, 418, 381, 369, 359, 355, 351, 349, 347, 346, 345, 344, 344],
+    ).map { ($0, CGFloat($1) / 1446) }
+    /// And while they grow back: 02:09:56, QQ and WeChat. The first part was not recorded and is the beginning backwards.
+    private static let grows: [(at: Double, by: CGFloat)] = zip(
+        [0, 60, 110, 150, 185, 215, 245, 270, 290, 310, 327, 344, 364, 384, 403, 444, 460, 479],
+        [344, 369, 418, 514, 662, 941, 1103, 1346, 1435, 1438, 1440, 1441, 1443, 1444, 1445, 1446.5, 1446.5, 1446],
+    ).map { ($0, CGFloat($1) / 1446) }
+
+    private var missionControl: (beganAt: Micro, endedAt: Micro?)?
+
+    func beginsMissionControl() {
+        if missionControl?.endedAt == nil, missionControl != nil { return }
+        missionControl = (clock.now, nil)
+        watcher?.screenChanged()
+    }
+
+    func endsMissionControl() {
+        guard let since = missionControl, since.endedAt == nil else { return }
+        missionControl = (since.beganAt, clock.now)
+        later(Self.grows.last!.at.ms + 1) { [self] in
+            guard missionControl?.endedAt != nil else { return }
+            missionControl = nil
+            watcher?.screenChanged()
+        }
+    }
+
+    var isInMissionControl: Bool { missionControl != nil }
+
+    private var scale: CGFloat {
+        guard let missionControl else { return 1 }
+        let (steps, time) = missionControl.endedAt.map { (Self.grows, clock.now - $0) } ?? (Self.shrinks, clock.now - missionControl.beganAt)
+        return steps.last { $0.at.ms <= time }?.by ?? 1
+    }
+
+    private func drawn(_ window: FakeWindow) -> CGRect {
+        let scale = scale
+        if scale == 1 { return window.shown }
+        // Each goes to a place of its own in the middle, and is there when it is as small as it gets
+        let part = min(1, (1 - scale) / (1 - 344 / 1446)), index = CGFloat(window.id % 9)
+        let place = CGPoint(x: 80 + 380 * (index.truncatingRemainder(dividingBy: 3)), y: 110 + 240 * (index / 3).rounded(.down))
+        return CGRect(x: (window.shown.minX + (place.x - window.shown.minX) * part).rounded(), y: (window.shown.minY + (place.y - window.shown.minY) * part).rounded(),
+                      width: (window.shown.width * scale).rounded(), height: (window.shown.height * scale).rounded())
+    }
+
+    // MARK: The window list
+
+    var isListReadable = true
+    /// The program may use Accessibility. If not, every app gives the same error at once, and it says nothing about the app.
+    var isPermitted = true
+
+    /// As `CGWindowListCopyWindowInfo` gives it: whole points, and no mark at all for a window that isn't on screen. It
+    /// takes its time on the main thread, and shows how things were in the middle of that.
+    @MainActor var list: WindowListSource {
+        func read(share: Int = 1, _ rows: @escaping () -> [[String: Any]]) -> [[String: Any]]? {
+            let time = pick(habits.readsList) / share
+            if time > 0 { main.spend(time / 2) }
+            let rows = isListReadable ? rows() : nil
+            if time > 0 { main.spend(time - time / 2) }
+            return rows
+        }
+        return WindowListSource(
+            onScreen: { [self] in read { [self] in barRows + order.filter(\.isOnScreen).map(row) } },
+            only: { [self] ids in read(share: 3) { [self] in ids.compactMap { windows[$0] }.filter { $0.place != .closed }.map(row) } },
+            displays: { [self] in displays.map(\.frame) },
+            now: { [self] in clock.instant },
+        )
+    }
+
+    private func row(_ window: FakeWindow) -> [String: Any] {
+        let frame = drawn(window), isOnScreen = window.isOnScreen
+        if let known = window.row, known.frame == frame, known.isOnScreen == isOnScreen { return known.row }
+        var row = Self.row(window.id, window.app.pid, layer: 0, frame, window.app.name)
+        if !isOnScreen { row[kCGWindowIsOnscreen as String] = nil }
+        window.row = (frame, isOnScreen, row)
+        return row
+    }
+
+    private static func row(_ id: UInt32, _ pid: Int32, layer: Int, _ frame: CGRect, _ owner: String) -> [String: Any] {
+        [
+            kCGWindowNumber as String: Int(id), kCGWindowOwnerPID as String: Int(pid), kCGWindowLayer as String: layer,
+            kCGWindowBounds as String: frame.integral.dictionaryRepresentation, kCGWindowOwnerName as String: owner, kCGWindowIsOnscreen as String: true,
+        ]
+    }
+
+    /// The menu bar is always there. In Mission Control the strip of Spaces lies along the top.
+    private var barRows: [[String: Any]] {
+        displays.map { Self.row(900_000 + $0.id, 88, layer: 24, CGRect(x: $0.frame.minX, y: $0.frame.minY, width: $0.frame.width, height: 25), "Window Server") }
+            + (missionControl == nil ? [] : displays.map {
+                Self.row(910_000 + $0.id, 89, layer: 18, CGRect(x: $0.frame.minX, y: $0.frame.minY, width: $0.frame.width, height: 120), "WindowManager")
+            })
+    }
+
+    // MARK: Covers
+
+    struct Cover {
+        let since: Micro
+        /// Its pictures stand still from then on.
+        var stillAt: Micro
+        /// Of the question that it is the answer to.
+        var number: Int
+    }
+
+    /// Displays that show pictures instead of windows.
+    private(set) var covers: [UInt32: Cover] = [:]
+    static let coverSlide = 300.ms
+
+    private var lastCover = 0
+
+    /// `answer` comes once for every request, unless the host hangs.
+    func cover(_ asked: Set<UInt32>, _ answer: @escaping @MainActor (_ isUp: Bool) -> Void) {
+        guard habits.covers != .neverAnswers else { return }
+        lastCover += 1
+        let number = lastCover
+        later(pick(habits.coversAfter)) { [self] in
+            let isUp = habits.covers == .works && !isLocked
+            for display in asked where isUp && displays.contains(where: { $0.id == display }) {
+                covers[display] = Cover(since: covers[display]?.since ?? clock.now, stillAt: clock.now + Self.coverSlide, number: number)
+                trace.add("pictures cover display \(display)")
+            }
+            if isUp { watcher?.screenChanged() }
+            main.post("cover") { answer(isUp) }
+        }
+    }
+
+    @discardableResult
+    func uncover(_ display: UInt32) -> Bool {
+        guard covers.removeValue(forKey: display) != nil else { return false }
+        trace.add("the pictures over display \(display) go")
+        watcher?.screenChanged()
+        return true
+    }
+}

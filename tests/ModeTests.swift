@@ -19,6 +19,13 @@ final class FakeEngine: WindowEngine {
         promotions += 1
         return true
     }
+    var scrolling: Set<String> = []
+    var stripActions: [StripAction] = []
+    func scrolls(_ workspace: String) -> Bool { scrolling.contains(workspace) }
+    func runStripAction(_ action: StripAction, workspace: String) -> Bool {
+        stripActions.append(action)
+        return true
+    }
     var focused = "1"
     var spaces: [String: EngineWorkspace] = [:]
     var applied: [[UInt64: CGRect]] = []

@@ -688,7 +688,9 @@ enum BindingText {
     /// The commands WorkspaceMenu adds to the command-line tool, with what they do.
     static func terminalCommands(unified: Bool) -> [(command: String, title: String)] {
         guard unified else { return terminalCommands }
-        return [("window-mode keep-layout", ModeAction.keepLayout(nil).title),
+        let scrolling = LayoutFamily.scrolling.title
+        let commands: [(command: String, title: String)] = [
+                ("window-mode keep-layout", ModeAction.keepLayout(nil).title),
                 ("window-mode keep-layout-on", ModeAction.keepLayout(true).title),
                 ("window-mode keep-layout-off", ModeAction.keepLayout(false).title),
                 ("window-mode keep-layout-all-toggle", ModeAction.allKeepLayout(nil).title),
@@ -702,9 +704,11 @@ enum BindingText {
                 ("arrange flip", ModeAction.flipOrientation.title),
                 ("arrange promote", ModeAction.promote.title),
                 ("arrange free", L.freeTiling),
+                ("arrange scrolling", LayoutFamily.scrolling.title),
                 ("arrange all:<layout-id>", ModeAction.allLayout("").title),
                 ("arrange <layout-id>", tr("Use that layout: kept with Keep layout on, arranged once with it off",
                                            "使用该布局：保持布局开时一直保持，关时排一次"))]
+        return commands + StripAction.allCases.map { (command: "arrange \($0.rawValue)", title: "\(scrolling): \($0.title)") }
     }
 
     static var terminalCommands: [(command: String, title: String)] {

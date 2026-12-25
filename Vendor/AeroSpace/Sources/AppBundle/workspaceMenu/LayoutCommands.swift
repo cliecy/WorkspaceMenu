@@ -37,6 +37,11 @@ extension Workspace {
 /// Swaps two windows' slots when they are in the same workspace that keeps a layout. `swapWindows` calls it,
 /// so the swap command and dropping a window on another one keep the slot order in step with the tree.
 @MainActor func swapSlots(_ first: Window, _ second: Window) {
+    if let workspace = first.scrollingWorkspace, workspace === second.nodeWorkspace {
+        workspace.conformToLayout()
+        strips[workspace.name]?.strip.swap(first.windowId.rawId, second.windowId.rawId) // The caller swaps them in the tree
+        return
+    }
     guard let workspace = first.nodeWorkspace, workspace === second.nodeWorkspace,
           workspace.keptRecipe != nil, var order = slotOrders[workspace.name],
           let i = order.firstIndex(of: first.windowId), let j = order.firstIndex(of: second.windowId)
@@ -47,7 +52,9 @@ extension Workspace {
 
 /// `move <direction>` in a workspace that keeps a layout: swap with the nearest window in that direction.
 /// Returns nil when there is none, so the command can fall back to its usual boundary handling.
+/// In a scrolling workspace the strip knows what moving means.
 @MainActor func moveBySwappingSlots(_ window: Window, _ direction: CardinalDirection) -> Bool? {
+    if let workspace = window.scrollingWorkspace { return moveInStrip(window, direction, workspace) }
     guard let (parent, _, neighborIndex) = window.closestParent(hasInhabitedChildrenInDirection: direction, withLayout: nil),
           let target = parent.children[neighborIndex].findInhabitedLeafWindowRecursive(snappedTo: direction.opposite)
     else { return nil }
@@ -107,6 +114,10 @@ extension Workspace {
 /// The first slot order of a workspace whose floating windows are about to tile: each window goes to the slot
 /// nearest to where it floats. Positions are fractions of the workspace, top-left origin.
 @MainActor func seedSlotOrderFromFloating(_ workspace: Workspace, _ positions: [(id: OpaqueWindowId, x: CGFloat, y: CGFloat)]) {
+    if tilingLayout(of: workspace.name) == .scrolling, strips[workspace.name] == nil {
+        slotOrders[workspace.name] = positions.sorted { ($0.x, $0.y) < ($1.x, $1.y) }.map(\.id) // Columns from left to right
+        return
+    }
     guard let recipe = workspace.keptRecipe, slotOrders[workspace.name] == nil, positions.count > 1,
           let order = recipe.order(of: positions, portrait: workspace.isPortrait) else { return }
     slotOrders[workspace.name] = order

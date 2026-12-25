@@ -97,6 +97,24 @@ private func testModeActions() async {
         checkHost(!result.ok && engine.promotions == 0, "Promote needs Keep layout")
         result = await modes.handle(command: "arrange", action: "promote", workspace: "3")
         checkHost(result.ok && engine.promotions == 1, "Promote asks the engine")
+
+        // Scrolling workspaces
+        var announced: [WindowModeController.Outcome] = []
+        modes.announce = { announced.append($0) }
+        for action in StripAction.allCases {
+            checkHost(ModeAction.parse(command: "arrange", action: action.rawValue) == .strip(action), "arrange \(action.rawValue)")
+            checkHost(LayoutSpec.reserved.contains(action.rawValue), "\(action.rawValue) can't be a custom layout id")
+            checkHost(!ModeAction.bindable.contains(.strip(action)), "\(action.rawValue) isn't offered before scrolling is")
+        }
+        result = await modes.handle(command: "arrange", action: "width-next", workspace: "3")
+        checkHost(!result.ok && engine.stripActions.isEmpty && announced.count == 1, "Elsewhere it says why not")
+        engine.scrolling = ["3"]
+        result = await modes.handle(command: "arrange", action: "width-next", workspace: "3")
+        checkHost(result.ok && engine.stripActions == [.nextWidth] && announced.count == 1, "width-next goes to the engine, without a message")
+        result = await modes.handle(command: "arrange", action: "promote", workspace: "3")
+        checkHost(!result.ok && engine.promotions == 1 && announced.count == 2, "No main window in a scrolling workspace")
+        result = await modes.handle(command: "arrange", action: "flip", workspace: "3")
+        checkHost(!result.ok && announced.count == 3, "No direction in a scrolling workspace")
     }
 }
 
@@ -117,7 +135,7 @@ private func testLayoutActions() async {
         // Next and Previous walk the list the panel shows: the families (Free tiling first), then the keepable
         // layouts under More.
         let ids = modes.keepableLayoutIds
-        checkHost(ids.prefix(5) == LayoutFamily.allCases.map(\.id)[...] && ids.contains("maximize") && !ids.contains("cascade")
+        checkHost(ids.prefix(6) == LayoutFamily.allCases.map(\.id)[...] && ids.contains("maximize") && !ids.contains("cascade")
                   && !ids.contains("columns"), "Keepable layouts: \(ids)")
         result = await modes.handle(command: "arrange", action: "next", workspace: "3")
         checkHost(result.ok && modes.settings.unifiedLayout(for: "3") == ids[1], "Next after free goes to Main window")

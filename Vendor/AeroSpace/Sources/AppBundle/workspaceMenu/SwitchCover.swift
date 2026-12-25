@@ -65,6 +65,9 @@ final class SwitchCover {
     private struct Pictures {
         var workspace: String
         var goesUp: Bool
+        /// `Scene.strip` they go to.
+        var strip: [WindowId: CGRect]?
+        var isScroll = false
         var roles: [WindowId: MotionWindow.Role]
     }
     private var pictures: [DisplayId: Pictures] = [:]
@@ -142,6 +145,12 @@ final class SwitchCover {
         guard let old = (running?.workspace ?? before.stages.first { $0.display.id == display }?.scene?.workspace) else { return nil }
         // The same workspace again: a window opened or closed on it meanwhile. The rest goes on its way.
         let goesUp = old == scene.workspace ? running?.goesUp ?? true : isEarlier(old, than: scene.workspace, world.workspaces)
+        /// The same workspace, further along its strip. Zero: something else changes there while the pictures slide.
+        let scroll: CGFloat? = if old == scene.workspace, let strip = running.map(\.strip) ?? before.stages.first(where: { $0.display.id == display })?.scene?.strip {
+            scene.scroll(since: strip) ?? (running?.isScroll == true ? 0 : nil)
+        } else {
+            nil
+        }
         let rows = Dictionary(world.onScreen.map { ($0.id, $0.frame) }, uniquingKeysWith: { first, _ in first })
 
         var windows: [MotionWindow] = []
@@ -156,7 +165,7 @@ final class SwitchCover {
             if window.isWanted, window.display == display {
                 let isNew = before.windows[id].map { $0.wanted == .nothing } ?? true
                 role = switch wasDrawn {
-                    case .arrives where old == scene.workspace: .arrives
+                    case .arrives where old == scene.workspace && scroll == nil: .arrives
                     case .arrives, .moves, .still, .opens: .moves
                     case .leaves: .arrives
                     case nil: isInView && (isNew || running != nil) ? .opens : isThere ? .moves : .arrives
@@ -172,9 +181,9 @@ final class SwitchCover {
             let asked = frame(window.goal) ?? (role == .leaves ? CGRect(origin: parked, size: now.size) : now)
             windows.append(MotionWindow(id: id, pid: known.pid, bundleId: known.bundleId, now: now, asked: asked, role: role))
         }
-        pictures[display] = Pictures(workspace: scene.workspace, goesUp: goesUp,
+        pictures[display] = Pictures(workspace: scene.workspace, goesUp: goesUp, strip: scene.strip, isScroll: scroll != nil,
                                      roles: Dictionary(uniqueKeysWithValues: windows.map { ($0.id, $0.role) }))
-        return MotionPlan(display: display, kind: .workspace(travel: CGVector(dx: 0, dy: goesUp ? -1 : 1)), windows: windows,
+        return MotionPlan(display: display, kind: scroll.map { .strip(travel: CGVector(dx: $0, dy: 0)) } ?? .workspace(travel: CGVector(dx: 0, dy: goesUp ? -1 : 1)), windows: windows,
                           focused: world.focused.flatMap { id in windows.contains { $0.id == id && $0.role != .leaves } ? id : nil })
     }
 
