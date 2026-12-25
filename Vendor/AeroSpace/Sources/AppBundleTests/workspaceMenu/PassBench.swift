@@ -555,6 +555,8 @@ final class BenchWindow: Window, CustomStringConvertible, @unchecked Sendable {
     @MainActor var isElsewhere = false
     /// It stays although its close button is pressed.
     @MainActor var refusesToClose = false
+    /// Its app only takes it off the screen when `close` closes it: `PassBench.close`.
+    @MainActor var isKept = false
     /// The engine has pressed its close button and can't ask it for anything before it finds it in the list of its app again.
     @MainActor fileprivate var hasNoElement = false
     @MainActor var nativeState = MacosWindowNativeState.normal
@@ -634,7 +636,7 @@ final class BenchWindow: Window, CustomStringConvertible, @unchecked Sendable {
             RefreshOwner.shared.closing(self)
             benchApp.send(RunLoopJob(.cancellable)) { [self] _ in
                 hasNoElement = true
-                if !refusesToClose { bench.close(self) }
+                if !refusesToClose { bench.close(self, keeps: isKept) }
             }
         }
     }

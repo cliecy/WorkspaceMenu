@@ -728,6 +728,32 @@ struct RefreshOwnerTest {
         try await bench.finish()
     }
 
+    /// Many apps only hide the window that `close` closes, and show the same one again. It opens where the user is then, its
+    /// rules run, and no display goes back to what it showed.
+    @Test func aWindowClosedByCommandIsNewWhenItOpensAgain() async throws {
+        let bench = try await PassBench(.sideBySide)
+        for (label, name) in [("a", "1"), ("chat", "1"), ("b", "2"), ("c", "3"), ("d", "5")] { bench.window(label, on: name) }
+        #expect(bench.displays[1].setVisibleWorkspace(Workspace.get(byName: "5")) && bench.displays[1].setVisibleWorkspace(Workspace.get(byName: "2")))
+        bench.refreshesFollow = true
+        try await bench.show("1")
+        func shown() -> [String] { globalSortedMonitorInfos.map(\.visibleWorkspace.name) }
+        #expect(shown() == ["1", "2"])
+        let chat = bench["chat"]
+        chat.isKept = true
+        bench.click(chat)
+        try await bench.settle()
+        bench.command("close")
+        try await bench.settle()
+        #expect(chat.isClosed && !chat.isBound)
+        try await bench.show("5"); try await bench.show("3")
+        #expect(shown() == ["3", "5"])
+        config.onWindowDetected = [WindowDetectedCallback(rawRun: parseCommand("layout floating").cmdOrDie)]
+        _ = bench.reopen(chat)
+        try await bench.settle()
+        #expect(shown() == ["3", "5"] && bench["chat"].nodeWorkspace?.name == "3" && bench["chat"].isFloating, "\(bench.log.text)")
+        try await bench.finish()
+    }
+
     // MARK: Windows that can't be read yet
 
     /// Its first read takes too long, or the mouse button is down, and nothing else happens afterwards.
