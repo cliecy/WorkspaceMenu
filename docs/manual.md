@@ -48,7 +48,7 @@ WorkspaceMenu combines an embedded AeroSpace tiling engine, a native macOS menu 
 | Automatic Stage Manager cooperation | Yes | No |
 | Collect native fullscreen windows on a desktop | Yes | No |
 | GitHub update checks | Yes | Yes |
-| Accessibility permission for WorkspaceMenu | Required | Required only for built-in mouse buttons and for showing shortcuts while holding `⌥` |
+| Accessibility permission for WorkspaceMenu | Required | Required only for built-in mouse buttons, trackpad gestures and showing shortcuts while holding `⌥` |
 
 If AeroSpace is already running when WorkspaceMenu launches, WorkspaceMenu attaches to it for that launch. Starting standalone AeroSpace while built-in tiling is active causes WorkspaceMenu to quit. Switch engines anytime under **Settings → General → Tiling engine** and click **Relaunch now**.
 
@@ -344,18 +344,20 @@ Without a comment, the name says what the command opens ("Open Ghostty: yazi"), 
 
 ### Built-in mouse buttons (zero external tools)
 
-Mouse switching is **off on a new install**. Upgrades keep your setting. Under **Settings → Shortcuts → Mouse buttons**, choose **Switch workspaces** for Back and Forward or **Forward only** to keep Back in your browser. Grant Accessibility to WorkspaceMenu, even with a separate AeroSpace app. No Karabiner or helper script is required.
+Mouse switching is **off on a new install**. Upgrades keep your setting. Under **Settings → Shortcuts → Mouse buttons**, choose **Workspaces** for Back and Forward or **Forward only** to keep Back in your browser. Grant Accessibility to WorkspaceMenu, even with a separate AeroSpace app. No Karabiner or helper script is required.
 
 To set a button yourself, click what it does now. The list that opens has everything a shortcut can do, with a search:
 
-- **Every key of your `aerospace.toml`**, in all modes, under the name it has everywhere in WorkspaceMenu. The button presses that shortcut: it does what the key does, on the focused window. Change the key in your config and the button follows. Remove the key and the row says so, and the click goes to the app.
+- **Every key of your `aerospace.toml`**, in all modes, under the name it has everywhere in WorkspaceMenu. The button presses that shortcut: it does what the key does, on the focused window. Change the key in your config and the button follows. Remove the key and the row says so, and the click goes to the app. A `[key-mapping]` in the config (Dvorak, Colemak or your own names) counts here as it does for the keyboard.
 - **Every action of WorkspaceMenu**, also those without a shortcut.
 - **Previous and next workspace** on the pointer's display, **Show shortcuts while held**, and the normal click.
-- **Any other keys**, such as `⌘C` or `⌃↑`: click **Record keys…** and press them. The app in front gets them as if you had typed them.
+- **Any other keys**, such as `⌘C` or `⌃↑`: click **Record keys…** and press them. The app in front gets them as if you had typed them. If they are, or later become, one of your own shortcuts, that shortcut runs, and the row says so.
 
 **Add a button…** takes any other button of your mouse, and any button with `⌃`, `⌥` or `⇧` held. Press the one you want over the Settings window. The left and right buttons can't be used. A button without its own row for a modifier does the same with and without it. With `⌘` held, every button does its normal click.
 
-**Hold and move** gives a button four more actions: hold it and move the mouse left, down, up or right. They start as focus left, down, up and right, if your config has keys for them, and each can be changed. The action runs as soon as the direction is clear; keep going the same way and it runs again. The pointer stays where it is. A click without moving still does the click's action. Press `Esc` or another mouse button to stop without doing anything.
+**Hold and move** gives a button four more actions: hold it and move the mouse left, down, up or right. They start as focus left, down, up and right, if your config has keys for them, and each can be changed. The action runs as soon as the direction is clear; keep going the same way and it runs again. The pointer stays where it is. A click without moving still does the click's action. Press `Esc` or another mouse button to stop without doing anything. Locking the screen, sleep, a pause or a display change stops it too.
+
+The list also works from the keyboard: type to search, `↑` and `↓` to move, `Return` to choose, `Esc` to close it.
 
 Previous and next workspace go through the occupied numbered desktop workspaces on the pointer’s display, including after upgrading. With fewer than two such workspaces, or while paused or offline, clicks pass through to the app. The middle button keeps its normal click unless you give it an action.
 
@@ -365,9 +367,9 @@ An older version keeps the buttons and actions it knows; everything else is a no
 
 Gestures are **off** until you choose something under **Settings → Shortcuts → Trackpad**. **Workspaces** uses three fingers left and right: in the Scrolling layout the row follows your fingers, and everywhere else you go to the next or previous workspace on the pointer's display.
 
-**Add a gesture…** takes a swipe left, right, up or down, or a tap, with three or four fingers, also with `⌃`, `⌥` or `⇧` held. Make the gesture and it gets a row. Each row has the same list as the mouse buttons. One swipe does its action once, until you lift your fingers. With `⌘` held, while paused, or while the panel is open, gestures do nothing.
+**Add a gesture…** takes a swipe left, right, up or down, or a tap, with three or four fingers, also with `⌃`, `⌥` or `⇧` held. Make the gesture and it gets a row. Each row has the same list as the mouse buttons. One swipe does its action once, until you lift your fingers. A thumb or palm that rests on the trackpad doesn't count, and scrolling or pinching with two fingers never triggers anything, even if a third one joins. With `⌘` held, while paused, or while the panel is open, gestures do nothing.
 
-WorkspaceMenu only listens, so macOS does its own action for the same gesture too. The card names the gestures this concerns and opens the trackpad settings, where you can turn off the one from macOS. Gestures need Accessibility for WorkspaceMenu.
+WorkspaceMenu only listens, so macOS does its own action for the same gesture too. The row of such a gesture says so, and a button opens the trackpad settings of macOS, where you can turn it off there. Gestures need Accessibility for WorkspaceMenu.
 
 ### Inside WorkspaceMenu (Panel & Main Window)
 
@@ -553,4 +555,4 @@ For a bug report, choose **Settings → Health → Copy diagnostic report**. It 
 | **Stage Manager didn't turn back on after turning Keep layout off for one workspace** | Stage Manager is macOS-wide and only returns when *no visible desktop workspace across all displays* keeps its layout (or when tiling is paused). Check **Settings → General → Stage Manager compatibility** to see which visible desktop workspace is keeping it off. |
 | **I need the former three window behaviours back** | For this release only, run `defaults write local.cliecy.WorkspaceMenu workspaceMenu.unifiedMode -bool false` and relaunch WorkspaceMenu to bring back Manual, Arrange by layout and Auto-tile. Run `defaults delete local.cliecy.WorkspaceMenu workspaceMenu.unifiedMode` and relaunch to return to Keep layout. |
 | **Two config files conflict** | WorkspaceMenu found both `~/.aerospace.toml` and `~/.config/aerospace/aerospace.toml`. Open **Settings → Health → Config file**, click **Show in Finder**, and keep only one file. |
-| **Mouse side buttons don't switch workspaces** | Make sure the pointer’s display has at least two eligible targets. Open **Settings → Shortcuts → Mouse buttons** and confirm it is set to **Switch workspaces**, **Forward only** or a **Custom** choice with Previous or Next workspace, Accessibility permission is granted, and tiling is not paused. (Note: if another remapping tool already remapped your mouse side buttons to keyboard keys before macOS sees them, WorkspaceMenu simply honours whatever keys arrive.) |
+| **Mouse side buttons don't switch workspaces** | Make sure the pointer’s display has at least two eligible targets. Open **Settings → Shortcuts → Mouse buttons** and confirm it is set to **Workspaces**, **Forward only** or a **Custom** choice with Previous or Next workspace, Accessibility permission is granted, and tiling is not paused. (Note: if another remapping tool already remapped your mouse side buttons to keyboard keys before macOS sees them, WorkspaceMenu simply honours whatever keys arrive.) |

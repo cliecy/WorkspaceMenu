@@ -10,9 +10,13 @@ struct TrackpadCard: View {
     /// Those that macOS uses too.
     @State private var shared: [TrackpadGesture] = []
     @State private var escape: Any?
+    @FocusState private var focused: TrackpadGesture?
+    private let used: ([TrackpadGesture]) -> [TrackpadGesture]
 
-    init(model: AppModel, open: TrackpadGesture? = nil) {
+    /// `used`: those of these gestures that macOS uses too.
+    init(model: AppModel, open: TrackpadGesture? = nil, used: @escaping ([TrackpadGesture]) -> [TrackpadGesture] = TrackpadSettings.used) {
         self.model = model
+        self.used = used
         _open = State(initialValue: open)
     }
 
@@ -40,13 +44,8 @@ struct TrackpadCard: View {
                     ForEach(gestures, id: \.self) { row($0, bindings[$0], names, gestures.contains { !$0.isUsual }, catalogue) }
                 }
                 if !shared.isEmpty {
-                    HStack(spacing: DS.Space.s) {
-                        Text(tr("macOS uses this swipe too: ", "macOS 也在用这个手势：") + shared.map(\.title).joined(separator: tr(", ", "、")))
-                            .dsCaption().fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: DS.Space.s)
-                        DSButton(tr("Trackpad settings…", "触控板设置…")) {
-                            if let pane = TrackpadSettings.pane { model.perform(.openURL(pane)) }
-                        }
+                    DSButton(tr("Trackpad settings of macOS…", "macOS 触控板设置…")) {
+                        if let pane = TrackpadSettings.pane { model.perform(.openURL(pane)) }
                     }
                 }
                 if bindings.hasActions && !model.axTrusted {
@@ -76,6 +75,7 @@ struct TrackpadCard: View {
                              label: MouseButtonsCard.label(action, place, catalogue, isLoading: model.config.state == .loading), isOpen: open == gesture) {
                     withDSAnimation(DS.Motion.reveal) { open = open == gesture ? nil : gesture }
                 }
+                .focused($focused, equals: gesture)
                 if hasAdded {
                     // Also in the rows that can't be removed, so that they stay in line
                     DSIconButton(symbol: "xmark.circle", help: tr("Remove \(gesture.title)", "移除\(gesture.title)")) {
@@ -85,19 +85,26 @@ struct TrackpadCard: View {
                     .opacity(gesture.isUsual ? 0 : 1).disabled(gesture.isUsual).accessibilityHidden(gesture.isUsual)
                 }
             }
+            ForEach(notes(gesture, action, catalogue), id: \.self) { ActionNote(text: $0).padding(.leading, names + DS.Space.s) }
             if open == gesture {
                 MouseActionList(model: model, place: place, current: action, catalogue: catalogue) { action in
                     if let action { model.setGesture(gesture, action) }
                     open = nil
+                    focused = gesture
                 }
                 .id(gesture)
             }
         }
     }
 
+    /// What else happens with it.
+    private func notes(_ gesture: TrackpadGesture, _ action: MouseButtonAction, _ catalogue: ShortcutCatalogue) -> [String] {
+        [shared.contains(gesture) ? tr("macOS uses this gesture too", "macOS 也在用这个手势") : nil, catalogue.note(action)].compactMap { $0 }
+    }
+
     private func look() {
         let bindings = model.trackpadBindings
-        shared = TrackpadSettings.used(bindings.gestures.filter { bindings[$0] != .passThrough })
+        shared = used(bindings.gestures.filter { bindings[$0] != .passThrough })
     }
 
     private func startCapture() {

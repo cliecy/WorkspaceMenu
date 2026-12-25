@@ -1,12 +1,16 @@
 import CoreGraphics
 import Foundation
 
-/// Finds swipes and taps in the fingers on the trackpad. Pure: fingers in, what they mean out. Lengths are in widths of the
+/// Finds swipes and taps in the fingers on one trackpad. Pure: fingers in, what they mean out. Lengths are in widths of the
 /// trackpad, `y` grows upwards. Nothing is kept once the fingers are lifted.
+///
+/// When in doubt it is no swipe: everything here also goes to the app and to macOS, which scroll, click and pinch with it.
 struct TrackpadSwipe {
     struct Finger {
         let id: AnyHashable
         let x: CGFloat, y: CGFloat
+        /// It has just come down, also if another one had this id before.
+        var isNew = false
     }
 
     enum Event: Equatable {
@@ -22,71 +26,168 @@ struct TrackpadSwipe {
     }
 
     /// A fourth finger may be this much later than the third.
-    private static let gathering: TimeInterval = 0.06
-    private static let tapTime: TimeInterval = 0.25
+    static let gathering: TimeInterval = 0.06
+    static let tapTime: TimeInterval = 0.25
     /// A tap may shake this much.
-    private static let shake: CGFloat = 0.015
-    private static let clear: CGFloat = 0.02
+    static let shake: CGFloat = 0.015
+    /// So far the fingers go before there is a direction.
+    static let clear: CGFloat = 0.02
     /// Without a clear direction by then it is something else.
-    private static let unclear: CGFloat = 0.15
-    private static let far: CGFloat = 0.08
-    private static let fast: (distance: CGFloat, speed: CGFloat) = (0.04, 1)
+    static let unclear: CGFloat = 0.15
+    static let far: CGFloat = 0.08
+    /// So far is enough at this speed, in widths per second.
+    static let fast: (distance: CGFloat, speed: CGFloat) = (0.04, 1)
+    /// A finger that has moved, this long before the third one comes, scrolls.
+    static let scrolling: TimeInterval = 0.1
+    /// A finger that lies still this long before another one comes is a thumb or a palm that rests.
+    static let resting: TimeInterval = 0.5
 
-    /// When the first finger, and the third, came.
-    private var down: TimeInterval?
-    private var third: TimeInterval?
-    /// Where each finger came down, and those that count for a swipe.
-    private var start: [AnyHashable: CGPoint] = [:]
+    private struct Touch {
+        /// Where and when it came down.
+        let start: CGPoint
+        let since: TimeInterval
+        /// Where it was when the third finger came.
+        var base: CGPoint
+        var now: CGPoint
+        var farthest: CGFloat = 0
+        var rests = false
+    }
+
+    private var touches: [AnyHashable: Touch] = [:]
+
+    /// The fingers that swipe, from the third one on.
     private var members: Set<AnyHashable> = []
-    private var farthest: CGFloat = 0
+    private var third: TimeInterval?
     private var direction: MouseDirection?
     private var origin: CGFloat = 0
     private var hasCounted = false
-    /// Nothing more until all fingers are lifted.
-    private var isOver = false
     private var samples: [(time: TimeInterval, x: CGFloat)] = []
+    /// Fingers that are done, or did something else. As long as one of them is down, nothing begins.
+    private var spent: Set<AnyHashable> = []
 
-    /// All fingers that are on the trackpad now.
+    /// The fingers of what may be a tap.
+    private struct Tap {
+        var down: Set<AnyHashable> = []
+        var since: TimeInterval = 0
+        var count = 0
+        var isNone = false
+    }
+    private var tap = Tap()
+
+    /// A swipe is under way: the direction is clear and the fingers are still down.
+    var isSwiping: Bool { direction != nil }
+    var isEmpty: Bool { touches.isEmpty }
+
+    /// Nothing more until these fingers are lifted.
+    mutating func giveUp() {
+        spent = Set(touches.filter { !$0.value.rests }.keys)
+        tap.isNone = true
+        forget()
+    }
+
+    private mutating func forget() {
+        members = []
+        third = nil
+        direction = nil
+        origin = 0
+        hasCounted = false
+        samples = []
+    }
+
+    /// All fingers that are on this trackpad now.
     mutating func update(_ fingers: [Finger], at time: TimeInterval) -> [Event] {
-        guard !fingers.isEmpty else { return lifted(time) }
-        // The lift got lost, and these are other fingers
-        if !start.isEmpty, !fingers.contains(where: { start[$0.id] != nil }) {
-            let isOpen = direction != nil && !isOver
+        var events: [Event] = []
+        if fingers.contains(where: { $0.isNew && touches[$0.id] != nil }) {
+            // A lift got lost, and nobody knows what happened meanwhile
+            if isSwiping { events.append(.cancelled) }
             self = TrackpadSwipe()
-            return (isOpen ? [.cancelled] : []) + update(fingers, at: time)
         }
-        if down == nil { down = time }
-        for finger in fingers {
-            guard let from = start[finger.id] else {
-                start[finger.id] = CGPoint(x: finger.x, y: finger.y)
-                if start.count == 3 { third = time }
-                if direction == nil, third.map({ time - $0 <= Self.gathering }) ?? true { members.insert(finger.id) }
-                continue
-            }
-            farthest = max(farthest, hypot(finger.x - from.x, finger.y - from.y))
+        let down = Set(fingers.map(\.id))
+        let lifted = touches.keys.filter { !down.contains($0) }
+        if !lifted.isEmpty { events += lift(lifted, at: time) }
+        for finger in fingers { move(finger) }
+        for finger in fingers where touches[finger.id] == nil { add(finger, at: time) }
+        return events + swipe(at: time)
+    }
+
+    // MARK: Fingers come and go
+
+    private mutating func move(_ finger: Finger) {
+        guard var touch = touches[finger.id] else { return }
+        touch.now = CGPoint(x: finger.x, y: finger.y)
+        touch.farthest = max(touch.farthest, hypot(touch.now.x - touch.start.x, touch.now.y - touch.start.y))
+        if tap.down.contains(finger.id), touch.farthest > Self.shake { tap.isNone = true }
+        touches[finger.id] = touch
+    }
+
+    private mutating func add(_ finger: Finger, at time: TimeInterval) {
+        // Those that have been down for too long belong to no tap. If they all have, a new one can begin beside them.
+        for id in tap.down where time - (touches[id]?.since ?? time) > Self.tapTime {
+            tap.down.remove(id)
+            tap.isNone = true
         }
-        guard !isOver else { return [] }
-        if fingers.count > 4 {
-            isOver = true
-            return direction == nil ? [] : [.cancelled]
+        if tap.down.isEmpty { tap = Tap(since: time) }
+        tap.down.insert(finger.id)
+        tap.count += 1
+
+        for (id, touch) in touches where touch.farthest <= Self.shake && time - touch.since >= Self.resting && !members.contains(id) {
+            touches[id]?.rests = true
         }
-        let moves = fingers.compactMap { finger -> CGVector? in
-            guard members.contains(finger.id), let from = start[finger.id] else { return nil }
-            return CGVector(dx: finger.x - from.x, dy: finger.y - from.y)
+        let place = CGPoint(x: finger.x, y: finger.y)
+        touches[finger.id] = Touch(start: place, since: time, base: place, now: place)
+        if !spent.isEmpty { spent.insert(finger.id) }
+        guard spent.isEmpty, direction == nil else { return }
+        if let third {
+            // Later ones don't count, but they do no harm either
+            if time - third <= Self.gathering { members.insert(finger.id) }
+            return
         }
-        guard moves.count == members.count, !moves.isEmpty else {
-            // One is up: the end of a swipe, or the middle of a tap
-            guard direction != nil else { return [] }
-            isOver = true
-            return [end(time)]
+        let active = touches.filter { !$0.value.rests }
+        guard active.count >= 3 else { return }
+        if active.contains(where: { $0.value.farthest > Self.clear && time - $0.value.since > Self.scrolling }) { return giveUp() }
+        third = time
+        members = Set(active.keys)
+        for id in members { if let now = touches[id]?.now { touches[id]?.base = now } }
+    }
+
+    private mutating func lift(_ ids: [AnyHashable], at time: TimeInterval) -> [Event] {
+        var events: [Event] = []
+        let wasSwiping = isSwiping
+        if ids.contains(where: members.contains) {
+            if isSwiping { events.append(.ended((samples.last?.x ?? origin) - origin, velocity: velocity(time))) }
+            // Those that rest may stay
+            spent = members
+            forget()
         }
-        let x = moves.reduce(0) { $0 + $1.dx } / CGFloat(moves.count), y = moves.reduce(0) { $0 + $1.dy } / CGFloat(moves.count)
+        for id in ids {
+            touches[id] = nil
+            spent.remove(id)
+            if wasSwiping { tap.isNone = true }
+            guard tap.down.remove(id) != nil, tap.down.isEmpty else { continue }
+            if !tap.isNone, (3...4).contains(tap.count), time - tap.since <= Self.tapTime { events.append(.tap(fingers: tap.count)) }
+            tap = Tap()
+        }
+        return events
+    }
+
+    // MARK: The swipe
+
+    private mutating func swipe(at time: TimeInterval) -> [Event] {
+        guard let third, !members.isEmpty else { return [] }
+        let moves = members.compactMap { touches[$0].map { CGVector(dx: $0.now.x - $0.base.x, dy: $0.now.y - $0.base.y) } }
+        guard moves.count == members.count else { return [] }
+        let count = CGFloat(moves.count)
+        let x = moves.reduce(0) { $0 + $1.dx } / count, y = moves.reduce(0) { $0 + $1.dy } / count
 
         var events: [Event] = []
         if direction == nil {
-            guard (3...4).contains(members.count), let third, time - third > Self.gathering else { return [] }
+            guard time - third > Self.gathering else { return [] }
+            guard members.count <= 4 else {
+                giveUp()
+                return []
+            }
             guard let found = Self.direction(x, y, moves) else {
-                if hypot(x, y) > Self.unclear { isOver = true }
+                if moves.contains(where: { hypot($0.dx, $0.dy) > Self.unclear }) { giveUp() }
                 return []
             }
             direction = found
@@ -98,26 +199,12 @@ struct TrackpadSwipe {
         samples.removeAll { time - $0.time > 0.1 }
         events.append(.moved(x - origin, velocity: velocity(time)))
         let along = Self.along(x, y, direction)
-        if !hasCounted {
-            let speed = time - (third ?? time)
-            let isFast = along >= Self.fast.distance && speed > 0 && along / speed >= Self.fast.speed
-            if along >= Self.far || isFast {
-                hasCounted = true
-                events.append(.counted(fingers: members.count, direction))
-            }
+        if !hasCounted, along >= Self.far || along >= Self.fast.distance && along >= Self.fast.speed * CGFloat(time - third) {
+            hasCounted = true
+            events.append(.counted(fingers: members.count, direction))
         }
         return events
     }
-
-    private mutating func lifted(_ time: TimeInterval) -> [Event] {
-        defer { self = TrackpadSwipe() }
-        guard !isOver, let down else { return [] }
-        if direction != nil { return [end(time)] }
-        guard time - down <= Self.tapTime, (3...4).contains(start.count), farthest <= Self.shake else { return [] }
-        return [.tap(fingers: start.count)]
-    }
-
-    private func end(_ time: TimeInterval) -> Event { .ended((samples.last?.x ?? origin) - origin, velocity: velocity(time)) }
 
     /// Of the last tenth of a second. Fingers that rested before they were lifted have none.
     private func velocity(_ time: TimeInterval) -> CGFloat {
@@ -125,12 +212,12 @@ struct TrackpadSwipe {
         return (last.x - first.x) / CGFloat(last.time - first.time)
     }
 
-    /// The larger way clearly ahead, and all fingers with it: a pinch or a resting thumb is no swipe.
+    /// The larger way clearly ahead, and every finger goes along: in a pinch they don't.
     private static func direction(_ x: CGFloat, _ y: CGFloat, _ moves: [CGVector]) -> MouseDirection? {
         guard max(abs(x), abs(y)) >= clear, max(abs(x), abs(y)) >= min(abs(x), abs(y)) * 1.5 else { return nil }
         let direction: MouseDirection = abs(x) > abs(y) ? (x < 0 ? .left : .right) : (y < 0 ? .down : .up)
         let whole = along(x, y, direction)
-        return moves.allSatisfy { along($0.dx, $0.dy, direction) >= whole * 0.25 } ? direction : nil
+        return moves.allSatisfy { along($0.dx, $0.dy, direction) >= whole * 0.4 } ? direction : nil
     }
 
     private static func along(_ x: CGFloat, _ y: CGFloat, _ direction: MouseDirection) -> CGFloat {

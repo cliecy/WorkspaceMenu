@@ -544,6 +544,7 @@ do {
                 try await testReviewFixes()
                 try await testUsabilityFixes()
                 try await testConfigReadOffMain()
+                try await testKeyMapping()
             } catch {
                 fail("Unexpected test error: \(error)")
             }
@@ -554,6 +555,9 @@ do {
             testHoldShortcuts()
             testCommandNames()
             await testMouseGestures()
+            testTrackpadSwipes()
+            await testTrackpadGestures()
+            testTrackpadSettings()
             testMainWindow()
             await testSnapAndFixes()
             await testWindowPlaces()

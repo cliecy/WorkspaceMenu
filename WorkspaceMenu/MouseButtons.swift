@@ -155,6 +155,13 @@ final class PointerHolder: PointerHolding {
     private var isWaiting = false
     private let source = CGEventSource(stateID: .combinedSessionState)
     private var usual: CFTimeInterval?
+    /// Replaced in tests, which must not move the pointer.
+    var warp: @MainActor (CGPoint) -> Void = { _ = CGWarpMouseCursorPosition($0) }
+    var isOnDisplay: @MainActor (CGPoint) -> Bool = { point in
+        var count: UInt32 = 0
+        return CGGetDisplaysWithPoint(point, 0, nil, &count) == .success && count > 0
+    }
+    var pause: CFTimeInterval? { source?.localEventsSuppressionInterval }
 
     /// macOS ignores the mouse for this long after the pointer was put somewhere. With 0 it would run off between two events,
     /// and with the usual quarter of a second it would stick after the release.
@@ -174,7 +181,7 @@ final class PointerHolder: PointerHolding {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.isWaiting = false
-                if let point = self.point { CGWarpMouseCursorPosition(point) }
+                if let point = self.point { self.warp(point) }
             }
         }
     }
@@ -183,7 +190,8 @@ final class PointerHolder: PointerHolding {
         guard let point else { return }
         self.point = nil
         source?.localEventsSuppressionInterval = 0
-        CGWarpMouseCursorPosition(point)
+        // With its display gone, the pointer is where macOS has put it
+        if isOnDisplay(point) { warp(point) }
         if let usual { source?.localEventsSuppressionInterval = usual }
         usual = nil
     }
@@ -300,6 +308,9 @@ final class MouseButtonsController {
         CGMouseButton(rawValue: UInt32(number)).map { CGEventSource.buttonState(.hidSystemState, button: $0) } ?? false
     }
     var now: @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+
+    /// Tells of display changes. Tests have their own, because every view of the app listens to the usual one.
+    var displays = NotificationCenter.default
 
     private(set) var bindings: MouseButtonBindings = .workspaces
     private(set) var canIntercept = false
@@ -458,6 +469,8 @@ final class MouseButtonsController {
                 (workspace, NSWorkspace.willSleepNotification), (workspace, NSWorkspace.screensDidSleepNotification),
                 (workspace, NSWorkspace.sessionDidResignActiveNotification),
                 (DistributedNotificationCenter.default(), .init("com.apple.screenIsLocked")),
+                // The place the pointer is held at may be gone
+                (displays, NSApplication.didChangeScreenParametersNotification),
             ]
             observers = ends.map { center, name in
                 (center, center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in

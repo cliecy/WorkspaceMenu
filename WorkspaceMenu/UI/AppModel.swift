@@ -1335,7 +1335,7 @@ final class AppModel: ObservableObject {
         hotkeys.reserved = { [weak self] in
             MainActor.assumeIsolated { self?.config.config.bindings.keys.compactMap(Shortcut.init(aerospace:)) ?? [] }
         }
-        config.$config.map(\.bindings).removeDuplicates().dropFirst().sink { [weak self] _ in
+        config.$config.map(\.boundKeys).removeDuplicates().dropFirst().sink { [weak self] _ in
             MainActor.assumeIsolated { self?.hotkeys.refresh() }
         }.store(in: &observers)
     }

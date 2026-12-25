@@ -86,7 +86,7 @@ struct TrackpadBindings: Equatable, Codable, Sendable {
     private init() {}
 
     init(from decoder: Decoder) throws {
-        stored = try decoder.singleValueContainer().decode([String: String].self)
+        stored = try decoder.singleValueContainer().decode(StoredStrings.self).values
         for gesture in TrackpadGesture.usual where stored[gesture.rawValue] == MouseButtonAction.passThrough.rawValue {
             stored[gesture.rawValue] = nil
         }
