@@ -142,7 +142,7 @@ private func testCycle(_ spaces: [Workspace]) {
 // The Strip as the app builds it from parsed workspaces: one group per display, short names and the chosen icon count.
 @MainActor
 private func testStrip(_ spaces: [Workspace]) {
-    let suite = "MainTests.strip.\(UUID().uuidString)"
+    let suite = testSuite("MainTests.strip")
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     let model = AppModel(config: ConfigService(), health: HealthModel(), feedback: FeedbackCenter(), defaults: defaults)
@@ -256,7 +256,7 @@ private func testAppModel(_ spaces: [Workspace]) {
         check(EngineMode.resolve(preference: preference, externalRunning: false) == preference,
               "Honor a saved choice on the next launch")
     }
-    let suite = "MainTests.model.\(UUID().uuidString)"
+    let suite = testSuite("MainTests.model")
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     let model = AppModel(config: ConfigService(), health: HealthModel(), feedback: FeedbackCenter(), defaults: defaults)
@@ -294,7 +294,7 @@ private func testModelEdits() async throws {
     defer { try? files.removeItem(at: home) }
     let template = home.appendingPathComponent("default-config.toml")
     try Data("# defaults\n".utf8).write(to: template)
-    let suite = "MainTests.edits.\(UUID().uuidString)"
+    let suite = testSuite("MainTests.edits")
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
 

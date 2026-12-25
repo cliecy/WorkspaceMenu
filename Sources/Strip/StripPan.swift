@@ -242,19 +242,14 @@ extension ColumnStrip {
     }
 
     /// How much of the screen each column fills with the view there, zero for a parked one.
-    func shares(_ edges: [(left: Double, right: Double)], at offset: Double, _ limits: StripLimits) -> [Double] {
+    func shares(_ edges: [Edges], at offset: Double, _ limits: StripLimits) -> [Double] {
         edges.map { edge -> Double in
             let left = edge.left - offset, right = edge.right - offset
-            return limits.isParked(from: left, to: right) ? 0 : max(min(right, 1) - max(left, 0), 0)
+            if limits.isParked(from: left, to: right) { return 0 }
+            if !edge.narrow.isEmpty, edge.narrow.allSatisfy({ limits.isParked(from: left, width: $0) }) { return 0 }
+            return max(min(right, 1) - max(left, 0), 0)
         }
     }
 
-    private var panEdges: [(left: Double, right: Double)] {
-        var end = 0.0
-        return shownWorkspace.columns.map { column in
-            let left = end
-            end += column.width.share(portrait: portrait)
-            return (left, end)
-        }
-    }
+    private var panEdges: [Edges] { edges(of: shownWorkspace) }
 }

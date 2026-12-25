@@ -52,6 +52,8 @@ public struct StripScreen: Equatable, Sendable {
 struct StripLimits: Equatable, Sendable {
     /// As given, also when larger than this screen: another one may have the room.
     var minimumSizes: [WindowID: CGSize]
+    /// How wide windows are that don't fill their column.
+    var narrow: [WindowID: Double]
     /// What the layouts fill, and the gaps: all that matters of the screen here.
     private var area: CGSize
     private var columnGap: Double
@@ -63,7 +65,7 @@ struct StripLimits: Equatable, Sendable {
     private var sharesRight: Bool
     private var clips: Bool
 
-    init(_ screen: StripScreen, minimumSizes: [UInt64: CGSize], windows: [UInt64]) {
+    init(_ screen: StripScreen, minimumSizes: [UInt64: CGSize], narrow: [UInt64: Double] = [:], windows: [UInt64]) {
         area = screen.area.size
         columnGap = screen.columnGap
         stackGap = screen.stackGap
@@ -71,6 +73,8 @@ struct StripLimits: Equatable, Sendable {
         (display, visible) = (range(screen.frame), range(screen.visible))
         (sharesLeft, sharesRight, clips) = (screen.sharesLeftEdge, screen.sharesRightEdge, screen.clipsWindows)
         self.minimumSizes = [:]
+        self.narrow = [:]
+        for window in windows { self.narrow[WindowID(rawValue: window)] = narrow[window] }
         for window in windows {
             guard let size = minimumSizes[window] else { continue }
             let known = CGSize(width: size.width > 0 ? size.width : 0, height: size.height > 0 ? size.height : 0)
@@ -82,6 +86,7 @@ struct StripLimits: Equatable, Sendable {
         let windows = Set(windows)
         var limits = self
         limits.minimumSizes = minimumSizes.filter { windows.contains($0.key) }
+        limits.narrow = narrow.filter { windows.contains($0.key) }
         return limits
     }
 
@@ -101,6 +106,23 @@ struct StripLimits: Equatable, Sendable {
     func isParked(from left: Double, to right: Double) -> Bool {
         let unit = area.width + columnGap
         return isParked(minX: left * unit, maxX: right * unit - columnGap)
+    }
+
+    func isParked(from left: Double, width: Double) -> Bool {
+        let minX = left * (area.width + columnGap)
+        return isParked(minX: minX, maxX: minX + width)
+    }
+
+    /// One point as a share of the screen.
+    var point: Double { 1 / max(area.width + columnGap, 1) }
+
+    /// The offsets with which only just enough of a column is in view, at the right and at the left.
+    func lastOffsets(from left: Double, to right: Double) -> [Double] {
+        let unit = area.width + columnGap, width = (right - left) * unit - columnGap
+        let spare = 0.1, seen = ColumnStrip.leastShown + spare, here = width * ColumnStrip.leastShareHere + spare
+        let minX = min(visible.upperBound - seen, sharesRight ? display.upperBound - here : .infinity)
+        let maxX = max(visible.lowerBound + seen, sharesLeft ? display.lowerBound + here : -.infinity)
+        return [left - minX / unit, left + (width - maxX) / unit]
     }
 
     /// The narrowest column this window fits in, gaps included.
@@ -144,8 +166,9 @@ extension ColumnStrip {
     /// macOS moves a window back that shows less than this beyond a side edge. Measured on macOS 27.2.
     static let leastShown: CGFloat = 40
     /// A window with less than half of its width on its display belongs to the next one and shows only there. This much
-    /// has to be here before it hangs over to another display, so that a few points more or less don't make it jump.
-    static let leastShareHere = 0.55
+    /// has to be here before it hangs over to another display. Measured on macOS 27.2.1: with 50.5 % over the edge it isn't drawn
+    /// here, with 49.5 % it is, also when it gets wider in place.
+    static let leastShareHere = 0.51
 
     /// Where every window goes, in the order of `order`. The same strip and screen always give the same frames.
     ///
@@ -156,11 +179,10 @@ extension ColumnStrip {
     /// Smallest sizes the strip was told with `fit` count here too, also on another screen.
     ///
     /// `lag`: windows that are drawn beside their places while the row scrolls. The same rules decide what is parked then.
-    /// `narrow`: how wide windows are that don't fill their column. macOS goes by that at the edge to another display.
-    public func placements(on screen: StripScreen, _ lag: StripLag, narrow: [UInt64: Double] = [:]) -> [StripPlacement] {
-        var all = placements(on: screen, shift: 0, narrow)
+    public func placements(on screen: StripScreen, _ lag: StripLag) -> [StripPlacement] {
+        var all = placements(on: screen, shift: 0)
         for shift in Set(lag.shifts.values).sorted() {
-            let shifted = placements(on: screen, shift: shift, narrow)
+            let shifted = placements(on: screen, shift: shift)
             for index in all.indices where lag.shifts[all[index].window] == shift { all[index] = shifted[index] }
         }
         return all
@@ -168,10 +190,11 @@ extension ColumnStrip {
 
     public func placements(on screen: StripScreen) -> [StripPlacement] { placements(on: screen, shift: 0) }
 
-    private func placements(on screen: StripScreen, shift: Double, _ narrow: [UInt64: Double] = [:]) -> [StripPlacement] {
+    private func placements(on screen: StripScreen, shift: Double) -> [StripPlacement] {
         var strip = self
+        let narrow = Dictionary(uniqueKeysWithValues: (limits?.narrow ?? [:]).map { ($0.key.rawValue, $0.value) })
         strip.fit(on: screen, minimumSizes: Dictionary(
-            uniqueKeysWithValues: (limits?.minimumSizes ?? [:]).map { ($0.key.rawValue, $0.value) }), holdsView: holdsView)
+            uniqueKeysWithValues: (limits?.minimumSizes ?? [:]).map { ($0.key.rawValue, $0.value) }), narrow: narrow, holdsView: holdsView)
         let settings = Self.settings(columnGap: screen.columnGap, stackGap: screen.stackGap)
         let windows = Array(strip.limits!.windows.values) // `fit` has set them
         let others = screen.others.map(Rect.init)

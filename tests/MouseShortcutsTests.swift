@@ -375,7 +375,7 @@ private func testPointerMovement() {
 
 @MainActor
 private func testMouseModel() {
-    let suite = "WorkspaceMenuMouseTests.\(UUID().uuidString)"
+    let suite = testSuite("WorkspaceMenuMouseTests")
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     func model() -> AppModel {
@@ -438,7 +438,7 @@ private func testPresetsKeepCustom() {
     check(AppModel.changed(TrackpadBindings.workspaces, stored: gestures, isOff: false) { $0[up] = .lastWorkspace } == after, "The trackpad, a preset")
 
     // Through the model, with Undo
-    let suite = "WorkspaceMenuPresetTests.\(UUID().uuidString)", defaults = UserDefaults(suiteName: suite)!
+    let suite = testSuite("WorkspaceMenuPresetTests"), defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     let feedback = FeedbackCenter()
     feedback.surface = { .panel }
@@ -475,7 +475,7 @@ private func testMouseUpdate() {
     let all = ["pass", "previous", "next", "last-workspace", "hold-shortcuts", "key:panel"] + ModeAction.bindable.map { "key:\($0.key)" }
     let custom = all.map { ["back": $0, "forward": "next", "middle": "pass"] } + all.map { ["back": "pass", "forward": "last-workspace", "middle": $0] }
     for (mode, values) in [("workspaces", nil), ("forwardOnly", nil), ("off", nil), (nil, nil)] + custom.map({ ("custom", $0 as [String: String]?) }) as [(String?, [String: String]?)] {
-        let suite = "WorkspaceMenuMouseTests.\(UUID().uuidString)"
+        let suite = testSuite("WorkspaceMenuMouseTests")
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let data = values.map { try! JSONEncoder().encode($0) }
