@@ -5,7 +5,7 @@ import Testing
 
 /// A window that comes back from native fullscreen, from the Dock or with its hidden app goes back to its own place.
 @MainActor
-@Suite(.serialized)
+@Suite(.serializedGlobally)
 struct LeftPlacesTest {
     nonisolated static let ways: [BenchWindow.Away] = [.nativeFullscreen, .minimized, .hiddenApp]
 
@@ -67,16 +67,22 @@ struct LeftPlacesTest {
                 bench.command("focus left"); try await bench.settle()
             }
             for command in ["resize width +90", "resize height -60"] { bench.command(command); try await bench.settle() }
-            let before = frames(bench)
+            let before = frames(bench), focused = globalFocus.windowOrNil as! BenchWindow
+            /// A scrolling workspace shows the column with the focus.
+            func focusAsBefore() async throws {
+                if globalFocus.windowOrNil != focused { bench.click(focused); try await bench.onePass() }
+            }
             for i in 1 ... 5 {
                 try await bench.away(bench["w\(i)"], way)
                 try await bench.away(bench["w\(i)"], nil)
+                try await focusAsBefore()
                 expectSame(frames(bench), before, "w\(i)")
             }
             // Two at once, back in either order
             for (first, second) in [(1, 4), (4, 1), (2, 3), (5, 4)] {
                 for i in [first, second] { try await bench.away(bench["w\(i)"], way) }
                 for i in [first, second] { try await bench.away(bench["w\(i)"], nil) }
+                try await focusAsBefore()
                 expectSame(frames(bench), before, "w\(first) and w\(second)")
             }
             try await bench.finish()
@@ -93,15 +99,34 @@ struct LeftPlacesTest {
         bench.click(bench["a2"]); try await bench.onePass()
         bench.command("resize width +150"); try await bench.settle()
         for isMaximized in [false, true] {
+            #expect(globalFocus.windowOrNil == bench["a2"])
             if isMaximized { bench.command("fullscreen"); try await bench.settle() }
             let before = frames(bench)
             #expect((before["a2"]?.width == 1920) == isMaximized)
             bench.hide(bench["a1"].benchApp); try await bench.onePass()
             #expect(Set(order("1")) == ["b", "c"])
             bench.hide(bench["a1"].benchApp, false); try await bench.onePass()
+            bench.click(bench["a2"]); try await bench.onePass() // macOS brings the app to the front
             expectSame(frames(bench), before, isMaximized ? "maximized" : nil)
             #expect(bench["a4"].nodeWorkspace?.name == "2")
         }
+        try await bench.finish()
+    }
+
+    /// Another window has the focus as soon as it is gone. The rest of its workspace must not see that first.
+    @Test(arguments: [WorkspaceMenuTilingLayout.free, .shaped(.main)], [BenchWindow.Away.minimized, .hiddenApp])
+    func aMaximizedWindowStaysMaximized(_ layout: WorkspaceMenuTilingLayout, _ way: BenchWindow.Away) async throws {
+        let bench = try await three()
+        tiles(layout); try await bench.onePass()
+        bench.click(bench["b"]); try await bench.onePass()
+        bench.command("fullscreen"); try await bench.settle()
+        let before = frames(bench)
+        #expect(before["b"]?.width == 1920)
+        try await bench.away(bench["b"], way)
+        #expect(globalFocus.windowOrNil != bench["b"] && bench["a"].frame.width + bench["c"].frame.width == 1920)
+        try await bench.away(bench["b"], nil)
+        bench.click(bench["b"]); try await bench.onePass()
+        expectSame(frames(bench), before)
         try await bench.finish()
     }
 

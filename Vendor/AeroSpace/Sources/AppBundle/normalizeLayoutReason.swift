@@ -15,12 +15,6 @@ import Darwin
         // If its app doesn't say, it is as before. On a locked screen no app does
         let isMacosFullscreen = state.map { $0 == .nativeFullscreen } ?? window.inNativeSpace
         let isMacosMinimized = state.map { $0 == .nativeMinimized } ?? (window.parent is MacosMinimizedWindowsContainer)
-        let isAppHidden = window.app.isHidden
-        // WorkspaceMenu: an app that hid itself on `close` stays hidden even with automatic unhide on
-        // (workspaceMenu/CloseHides.swift).
-        let keptHiddenByClose = CloseHides.shared.keepsHidden(pid: window.app.pid, isHidden: isAppHidden)
-        let isMacosWindowOfHiddenApp = !isMacosFullscreen && !isMacosMinimized && isAppHidden &&
-            (!config.automaticallyUnhideMacosHiddenApps || keptHiddenByClose)
         switch window.layoutReason {
             case .standard:
                 switch true {
@@ -28,8 +22,6 @@ import Darwin
                         window.enterNativeSpace(on: workspace)
                     case isMacosMinimized:
                         LeftPlaces.leave(window, from: workspace, to: macosMinimizedWindowsContainer)
-                    case isMacosWindowOfHiddenApp:
-                        LeftPlaces.leave(window, from: workspace, to: workspace.macOsNativeHiddenAppsWindowsContainer)
                     // The app has made it so small. One in a stack of others can get that small from us, but then we asked for it
                     case SwitchDriver.shared.hasShrunk(window):
                         window.bind(to: macosPopupWindowsContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
@@ -38,12 +30,26 @@ import Darwin
             case .macos(let prevParentKind):
                 if isMacosFullscreen && !window.inNativeSpace {
                     window.enterNativeSpace(on: workspace)
-                } else if !isMacosFullscreen && !isMacosMinimized && !isMacosWindowOfHiddenApp {
+                } else if !isMacosFullscreen && !isMacosMinimized && !window.isOfHiddenApp {
                     try await exitMacOsNativeUnconventionalState(window: window, prevParentKind: prevParentKind, workspace: workspace, .cancellable)
                 }
         }
     }
+    // No app has to be asked for these. They go before the next layout: there another window has the focus, and they would no
+    // longer be maximized
+    for window in Window.all where window.layoutReason == .standard && window.lifeStatus != .dead && window.isOfHiddenApp {
+        guard let workspace = window.nodeWorkspace else { continue }
+        LeftPlaces.leave(window, from: workspace, to: workspace.macOsNativeHiddenAppsWindowsContainer)
+    }
     return unread
+}
+
+extension Window {
+    /// WorkspaceMenu: an app that hid itself on `close` stays hidden even with automatic unhide on (workspaceMenu/CloseHides.swift).
+    @MainActor var isOfHiddenApp: Bool {
+        let isKept = CloseHides.shared.keepsHidden(pid: app.pid, isHidden: app.isHidden)
+        return app.isHidden && (!config.automaticallyUnhideMacosHiddenApps || isKept)
+    }
 }
 
 @MainActor func exitMacOsNativeUnconventionalState(
