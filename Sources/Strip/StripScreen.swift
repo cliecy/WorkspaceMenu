@@ -85,9 +85,7 @@ struct StripLimits: Equatable, Sendable {
         return limits
     }
 
-    /// Whether there is an edge that columns hang over only while enough of them is here.
-    var cutsColumns: Bool { clips && (sharesLeft || sharesRight) }
-
+    /// Whether there is an edge that columns hang over only while enough of them is here, or not at all.
     var sharesEdge: Bool { sharesLeft || sharesRight }
 
     /// Whether a column that stands from here to there, seen from the left end of `area`, is parked. See `placements(on:)`.

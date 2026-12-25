@@ -408,11 +408,11 @@ struct StripModel {
     /// How often the view did not stay where the least movement puts it.
     var fuller = 0
 
-    /// Beside another display that cuts windows off, a column with too little on this one is parked. Another place for
+    /// Beside another display a column with too little on this one is parked, or without separate Spaces any that is not all here. Another place for
     /// the view, if more than a third of the screen would stay empty because of that.
     private func fuller(than offset: Double) -> Double? {
         let widths = widths
-        guard screen.clipsWindows, screen.sharesLeftEdge || screen.sharesRightEdge, widths.count > 1, widths.reduce(0, +) > 1 + 1e-9 else { return nil }
+        guard screen.sharesLeftEdge || screen.sharesRightEdge, widths.count > 1, widths.reduce(0, +) > 1 + 1e-9 else { return nil }
         let unit = screen.area.width + screen.columnGap
         /// The points of each column that are to be seen, half a gap at each side included.
         func seen(_ offset: Double) -> [Double] {
@@ -422,7 +422,7 @@ struct StripModel {
                 let window = CGRect(x: screen.area.minX + x, y: screen.area.minY, width: width * unit - screen.columnGap, height: 10)
                 let part = window.intersection(screen.visible)
                 let isCut = screen.sharesLeftEdge && window.minX < screen.visible.minX - 0.01 || screen.sharesRightEdge && window.maxX > screen.visible.maxX + 0.01
-                if part.isNull || part.width < 40 || isCut && window.intersection(screen.frame).width < 0.55 * window.width { return 0 }
+                if part.isNull || part.width < 40 || isCut && (!screen.clipsWindows || window.intersection(screen.frame).width < 0.55 * window.width) { return 0 }
                 return max(0, min(x + width * unit, unit) - max(x, 0))
             }
         }
