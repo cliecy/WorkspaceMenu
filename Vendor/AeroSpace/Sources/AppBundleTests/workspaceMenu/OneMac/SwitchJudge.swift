@@ -235,11 +235,11 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         if globalFocus.workspace.name == current { (keys, wantedSince, hadKeys, takenAt) = (keys(of: globalFocus.windowOrNil?.number), mac.clock.now, false, nil) }
     }
 
-    private var lastRun: Micro?
+    private var ranAt: Micro?
 
     /// The body of a command has run.
     @MainActor private func hasRun(_ raw: String) {
-        lastRun = mac.clock.now
+        ranAt = mac.clock.now
         guard let index = acts.firstIndex(where: { if case .command(raw) = $0.what { $0.result == nil } else { false } }) else { return }
         acts[index].result = (globalFocus.workspace.name, globalFocus.windowOrNil?.number, mac.clock.now)
         if raw.hasPrefix("move-node-to-workspace"), let target = Workspace.all.first(where: { $0.name == raw.split(separator: " ").last.map(String.init) }) {
@@ -467,7 +467,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     /// The person hides this app. One that is on its way to the front already comes all the same. And right after a command the
     /// program asks once more for an app that isn't in front, because macOS says only later that it is hidden.
     func hides(_ app: FakeApp) {
-        if acts.isEmpty, !app.isExpected, lastRun.map({ mac.clock.now - $0 > 300.ms }) ?? true { hidden[app.pid] = mac.clock.now }
+        if acts.isEmpty, !app.isExpected, ranAt.map({ mac.clock.now - $0 > 300.ms }) ?? true { hidden[app.pid] = mac.clock.now }
         hides(app.windows.map(\.id))
     }
 

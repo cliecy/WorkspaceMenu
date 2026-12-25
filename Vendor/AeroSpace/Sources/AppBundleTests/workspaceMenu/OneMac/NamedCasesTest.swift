@@ -963,9 +963,9 @@ import Testing
     }
 
     /// 32, seed 22. The key comes before the engine has learnt that the window it moves is a tab of the one before it.
-    @Test(arguments: [1, 40, 70]) func j32ATabThatWasMovedStaysThere(_ cost: Int) {
+    @Test(arguments: [1, 40, 70], [100, 200, 300, 400, 600]) func j32ATabThatWasMovedStaysThere(_ cost: Int, _ pause: Int) {
         on(world([takes(cost.ms), usual], [w(0, 1), w(1, 2)])) { run in
-            run.does("changeTab -1; wait 600; move-node-to-workspace 2; wait 4000")
+            run.does("changeTab -1; wait \(pause); move-node-to-workspace 2; wait 4000")
             #expect(run.home(of: 3) == "2")
         }
     }
