@@ -12,6 +12,16 @@ import Testing
         #expect(slow.findings.isEmpty, "\(slow.findings)\n\(slow.log)")
         let fast = MacSequence(world: .perfect(displays: displays), steps: keys.flatMap { [.key($0), .wait(40)] } + [.wait(2000)]).run(isTraced: true)
         #expect(fast.findings.isEmpty, "\(fast.findings)\n\(fast.log)")
+        // The pointer follows the focus to another display, or to another window
+        for what in [FakeMac.PointerFollows.display, .window] {
+            let around: [MacStep] = ["focus-monitor right", "focus-monitor left", "workspace 2", "focus right", "focus left", "move-node-to-monitor --focus-follows-window right", "workspace 1", "workspace 3"].flatMap { [.key($0), .wait(1500)] }
+            let followed = MacSequence(world: .following(what), steps: around).run(isTraced: true)
+            #expect(followed.findings.isEmpty, "\(what): \(followed.findings)\n\(followed.log)")
+        }
+        // It ends, or crashes, and starts again
+        let again: [MacStep] = [.key("workspace 2"), .wait(1500), .restart(isCrash: false, after: 500), .wait(1500), .key("workspace 3"), .wait(1500), .restart(isCrash: true, after: 500), .wait(1500), .key("workspace 1"), .wait(1500)]
+        let restarted = MacSequence(world: .perfect(displays: displays), steps: again).run(isTraced: true)
+        #expect(restarted.findings.isEmpty, "\(restarted.findings)\n\(restarted.log)")
     }
 
     @Test(arguments: Question.allCases) func findsItsFault(_ question: Question) {
@@ -34,6 +44,27 @@ import Testing
         let good = MacSequence(world: .perfect(), steps: steps).run(isTraced: true), bad = MacSequence(world: .perfect(), steps: steps).run(sabotage, isTraced: true)
         #expect(good.findings.isEmpty, "\(good.findings)\n\(good.log)")
         #expect(bad.findings.contains { $0.question == .keysWrong }, "\(bad.findings)\n\(bad.log)")
+    }
+
+    /// A window as wide as its display, and another display beside it. As soon as the fingers have the row it goes to its corner.
+    @Test func findsARowThatLeavesItsDisplayEmpty() {
+        var world = MacWorld.perfect(displays: [.wide, .right], windows: [.init(app: 0, workspace: 1), .init(app: 1, workspace: 3)])
+        world.layouts = [1: .scrolling]
+        world.habits.hasSeparateSpaces = true
+        for isBroken in [false, true] {
+            var isGone = false
+            let run = MacRun(world, Fault.app { $0.moves = { _, id, point, go in id == 1 && isGone ? .answer(()) : go(point) } }, isTraced: true)
+            run.does("resize width +2000; wait 1500; point 0; panHold -300 400")
+            if isBroken, let window = run.mac.windows[1] {
+                run.mac.put(window, at: CGRect(origin: CGPoint(x: 1919, y: 1079), size: window.own.size))
+                isGone = true
+            }
+            run.does("wait 900")
+            isGone = false
+            run.does("lift; wait 3000")
+            let outcome = run.end()
+            #expect(outcome.findings.contains { $0.question == .fingers } == isBroken && (isBroken || outcome.findings.isEmpty), "\(outcome.findings)\n\(outcome.log)")
+        }
     }
 
     /// Some apps always put a window a bit lower than they were asked to. That can't be helped, but it must not add up.
@@ -104,9 +135,16 @@ private struct Fault {
             case .homes: Fault { ran { engine, _ in
                 engine.window(3)?.bind(to: Workspace.get(byName: "4").rootTilingContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
             } }
+            // Beside it there are two windows, one above the other, and another one than the rule says gets the focus
+            case .direction: Fault(world: .stacked, steps: [.key("focus --boundaries all-monitors-outer-frame right"), .wait(3000)]) { ran { engine, _ in _ = engine.window(3)?.focusWindow() } }
             // Window 6 has the keys, and `close` goes to the one beside it
             case .closes: Fault(steps: [.key("workspace 2"), .wait(1500), .key("close"), .wait(3000)]) { Sabotage(closes: { _, _ in 2 }) }
             case .closesNone: Fault(steps: [.key("workspace 2"), .wait(3000), .key("close"), .wait(3000)]) { Sabotage(closes: { _, _ in 0 }) }
+            // App 0 has another window on workspace 2, and quits all the same
+            case .quits: Fault(world: .perfect(windows: [0, 1, 0, 1].enumerated().map { .init(app: $1, workspace: $0 / 2 + 1) }), steps: [.key("close --quit-if-last-window"), .wait(3000)]) {
+                Sabotage(ends: { _, _ in true })
+            }
+            case .quitsNot: Fault(steps: [.key("workspace 2"), .wait(3000), .key("close --quit-if-last-window"), .wait(3000)]) { Sabotage(ends: { _, _ in false }) }
             case .lost: Fault {
                 var sabotage = ran { engine, _ in engine.window(3)?.bind(to: macosPopupWindowsContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST) }
                 sabotage.kind = { $0 == 3 ? .popup : .window }
@@ -124,8 +162,28 @@ private struct Fault {
             case .strip: Fault(also: [.place, .writes, .oldOverNew, .slides], world: .scrolling, steps: [.key("focus right"), .wait(1500), .key("focus right"), .wait(3000)]) {
                 app { $0.moves = { app, id, point, go in go(id == 2 && app.isInView(point) ? Point(x: point.x + 300, y: point.y) : point) } }
             }
+            // The row goes with the fingers, and one of its windows stays where it is
+            case .fingers: Fault(also: [.place, .strip], world: .scrolling, steps: [.point(0), .panAndHold(-400, ms: 400), .wait(300), .lift, .wait(3000)]) {
+                app { $0.moves = { app, id, point, go in id == 2 && app.isInView(point) ? .answer(()) : go(point) } }
+            }
+            // A column of the first display comes to a place that is on the second one
+            case .beside: Fault(also: [.place, .strip, .writes, .slides], world: .scrolling(displays: [.wide, .right]), steps: [.key("focus right"), .wait(1500), .key("focus right"), .wait(3000)]) {
+                app { $0.moves = { app, id, point, go in go(id == 3 && app.isInView(point) ? Point(x: 2100, y: point.y) : point) } }
+            }
+            // On its way one of them goes back again and again
+            case .glides: Fault(also: [.strip, .writes], world: .scrolling(displays: [.wide], glides: true), steps: [.key("focus right"), .wait(1500), .key("focus right"), .wait(1500), .key("focus right"), .wait(3000)]) {
+                var count = 0
+                return app { $0.moves = { app, id, point, go in
+                    count += id == 3 && app.isInView(point) ? 1 : 0
+                    return go(id == 3 && count % 4 == 3 ? Point(x: point.x + 90, y: point.y) : point)
+                } }
+            }
             // Its two tiles have changed places
             case .order: Fault { ran { engine, _ in if let a = engine.window(2), let b = engine.window(6) { swapWindows(mruDominant: a, b) } } }
+            // Behind the back of the person one of their tiles gets wider while its workspace is hidden
+            case .stays: Fault(steps: [.key("workspace 2"), .wait(1500), .key("workspace 1"), .wait(3000)]) { ran { engine, command in
+                if command == "workspace 2", let window = engine.window(1) { window.setWeight(.h, window.getWeight(.h) + 300) }
+            } }
             // "Yes, it is on again"
             case .flag: Fault(world: .perfect(flag: true)) { app {
                 $0.flag = { app, value, go in value ? .answer(()) : go() }
@@ -139,6 +197,10 @@ private struct Fault {
             } }
             // Without a command the focus of the engine is another one, long after everything else
             case .model: Fault { ran { engine, _ in engine.mac.later(2500.ms) { engine.mac.main.post("fault") { _ = engine.window(2)?.focusWindow() } } } }
+            // Nothing of the file is left
+            // The focus goes to the display on the right, and the pointer stays
+            case .pointer: Fault(world: .following(.display), steps: [.key("focus-monitor right"), .wait(3000)]) { Sabotage(pointer: { _ in nil }) }
+            case .restart: Fault(steps: [.restart(isCrash: false, after: 500), .wait(3000)]) { Sabotage(restores: { _ in nil }) }
             case .blocked: Fault { ran { engine, _ in engine.mac.later(1500.ms) { engine.mac.main.post("fault") { engine.mac.main.spend(150.ms) } } } }
         }
     }
@@ -202,10 +264,26 @@ struct FaultyApp: WriterApp, @unchecked Sendable {
 }
 
 extension MacWorld {
+    /// Window 1 is in the upper half of the first display, and beside it are 2 and 3, one above the other.
+    fileprivate static var stacked: MacWorld {
+        var world = MacWorld.perfect(displays: [.wide, FakeMac.Display(2, CGRect(x: 1920, y: 0, width: 1080, height: 1920))], windows: [1, 3, 3, 1].enumerated().map { Window(app: $0, workspace: $1) })
+        world.layouts = [1: .shaped(.evenSplit), 3: .shaped(.evenSplit)]
+        return world
+    }
+
     /// Four windows on workspace 1, two of them in view.
-    fileprivate static var scrolling: MacWorld {
-        var world = MacWorld.perfect(displays: [.wide], windows: (0 ..< 4).map { Window(app: $0, workspace: 1) })
+    fileprivate static var scrolling: MacWorld { .scrolling(displays: [.wide]) }
+    fileprivate static func scrolling(displays: [FakeMac.Display], glides: Bool = false) -> MacWorld {
+        var world = MacWorld.perfect(displays: displays, windows: (0 ..< 4).map { Window(app: $0, workspace: 1) })
+        world.habits.glides = glides
         world.layouts = [1: .scrolling]
+        return world
+    }
+
+    /// Two displays, and the pointer follows the focus.
+    fileprivate static func following(_ what: FakeMac.PointerFollows) -> MacWorld {
+        var world = MacWorld.perfect(displays: [.wide, .right])
+        world.habits.pointerFollows = what
         return world
     }
 

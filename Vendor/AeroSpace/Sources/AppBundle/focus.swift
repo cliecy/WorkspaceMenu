@@ -158,7 +158,7 @@ extension Workspace {
 /// WorkspaceMenu: what the callbacks and events have told last. A callback can wait for a slow app, and what other
 /// commands change in the meantime is told after it. What it changes itself isn't.
 @MainActor private var toldFocus: FrozenFocus = _focus
-private enum FocusCallback { @TaskLocal static var isRunning = false }
+enum FocusCallback { @TaskLocal static var isRunning = false }
 
 /// WorkspaceMenu identifies its own clicks. A shortcut or explicit command still owns its pointer policy.
 @MainActor public var workspaceMenuHandlingClick: (@MainActor () -> Bool)?

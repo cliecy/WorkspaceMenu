@@ -12,6 +12,13 @@ enum MacStep: Equatable, CustomStringConvertible {
 
     /// A shortcut of ours.
     case key(String)
+    /// A mouse button that stands for the shortcut: held, or moved in some direction. The app in front hears nothing of it.
+    case mouse(String)
+    /// The pointer goes to this display.
+    case point(Int)
+    /// Three fingers go so many points to the right on the trackpad, or to the left, in so many milliseconds. They rest for a while before
+    /// they are lifted, or stay down.
+    case pan(Int, ms: Int, rest: Int), panAndHold(Int, ms: Int), lift
     case wait(Int)
     // The person
     case click(Int), clickLate(Int)
@@ -29,14 +36,23 @@ enum MacStep: Equatable, CustomStringConvertible {
     /// Locked, or asleep, for this long.
     case lock(Int)
     case pause, resume, quit
+    /// The program ends, or crashes, and starts again so many milliseconds later.
+    case restart(isCrash: Bool, after: Int)
     // Apps
     case movesItself(Int)
     /// A link, a script: it comes to the front and nobody asked.
     case comes(app: Int)
     case hangs(app: Int, Int), fails(app: Int, Int), ignores(app: Int), flag(app: Int)
     case quits(app: Int)
+    /// In our panel the person changes how the workspace that they are on is laid out: "loose" and "keep" for Keep layout off and on, or the
+    /// name of a layout.
+    case panel(String)
+    /// Another tab shows, also in the background or on a workspace that is hidden, and nobody has asked for it.
+    case changesTab(Int)
     // Displays
     case unplug, plug, resolution, noDisplay(Int)
+    /// For more than two: this one goes or comes, all of them get another arrangement, or one gets another size.
+    case unplugs(Int), plugs(Int), arranges(Int), resizes(Int)
     /// The window list can't be read for this long.
     case unreadable(Int)
 
@@ -48,11 +64,14 @@ enum MacStep: Equatable, CustomStringConvertible {
         }
     }
 
+    /// Our shortcut for it, also with `--quit-if-last-window`.
+    var isClose: Bool { if case .key(let raw) = self { SwitchJudge.isClose(raw) } else { false } }
+
     /// The rest happens by itself, and at any time.
     var isOfPerson: Bool {
         switch self {
             case .quits(app: Self.front): true // With ⌘Q
-            case .wait, .movesItself, .comes, .hangs, .fails, .ignores, .flag, .quits, .unplug, .plug, .resolution, .noDisplay, .unreadable: false
+            case .wait, .movesItself, .comes, .hangs, .fails, .ignores, .flag, .quits, .changesTab, .unplug, .plug, .resolution, .noDisplay, .unplugs, .plugs, .arranges, .resizes, .unreadable: false
             default: true
         }
     }
@@ -86,6 +105,7 @@ enum MacStep: Equatable, CustomStringConvertible {
             case "pause": .pause
             case "resume": .resume
             case "quit": .quit
+            case "restart", "crash": .restart(isCrash: words[0] == "crash", after: number(0))
             case "moves": .movesItself(number(0))
             case "comes": .comes(app: number(0))
             case "hangs": .hangs(app: number(0), number(1))
@@ -93,6 +113,17 @@ enum MacStep: Equatable, CustomStringConvertible {
             case "ignores": .ignores(app: number(0))
             case "flag": .flag(app: number(0))
             case "quits": .quits(app: number(0))
+            case "mouse": .mouse(words.dropFirst().joined(separator: " "))
+            case "point": .point(number(0))
+            case "pan": .pan(number(0), ms: number(1), rest: number(2))
+            case "panHold": .panAndHold(number(0), ms: number(1))
+            case "lift": .lift
+            case "panel": .panel(words.dropFirst().joined(separator: " "))
+            case "tabItself": .changesTab(number(0))
+            case "unplugs": .unplugs(number(0))
+            case "plugs": .plugs(number(0))
+            case "arranges": .arranges(number(0))
+            case "resizes": .resizes(number(0))
             case "unplug": .unplug
             case "plug": .plug
             case "resolution": .resolution
@@ -111,6 +142,17 @@ enum MacStep: Equatable, CustomStringConvertible {
             case .tab(Self.front): "a new tab in the window in front"
             case .tab(Self.next): "the next tab in the window in front"
             case .key(let raw): raw
+            case .mouse(let raw): "mouse \(raw)"
+            case .point(let display): "the pointer goes to display \(display)"
+            case .pan(let x, let time, let rest): "fingers go \(x) points in \(time) ms, rest \(rest) ms and are lifted"
+            case .panAndHold(let x, let time): "fingers go \(x) points in \(time) ms and stay down"
+            case .lift: "the fingers are lifted"
+            case .panel(let choice): "in the panel: \(choice)"
+            case .changesTab(let window): "window \(window) shows another tab by itself"
+            case .unplugs(let display): "display \(display) goes"
+            case .plugs(let display): "display \(display) comes"
+            case .arranges(let number): "the displays are arranged anew (\(number))"
+            case .resizes(let display): "display \(display) gets another size"
             case .wait(let time): "wait \(time) ms"
             case .click(let window): "click window \(window)"
             case .clickLate(let window): "click window \(window) that is on its way out"
@@ -132,6 +174,7 @@ enum MacStep: Equatable, CustomStringConvertible {
             case .pause: "pause"
             case .resume: "resume"
             case .quit: "quit"
+            case .restart(let isCrash, let time): "the program \(isCrash ? "crashes" : "ends") and starts again after \(time) ms"
             case .movesItself(let window): "window \(window) moves itself"
             case .comes(let app): "app \(app) comes forward by itself"
             case .hangs(let app, let time): "app \(app) hangs for \(time) ms"
@@ -171,6 +214,11 @@ struct MacWorld {
     var windows: [Window]
     /// By workspace. The others keep the windows as they come.
     var layouts: [Int: WorkspaceMenuTilingLayout] = [:]
+    /// The display of each workspace, as a place in `displays`. Each display shows its first one.
+    var places: [Int]?
+
+    var workspaces: Int { places?.count ?? 4 }
+    func place(of workspace: Int) -> Int { places?[workspace - 1] ?? (displays.count > 1 && workspace > 2 ? 1 : 0) }
     /// What the smallest job on the main thread takes.
     var least: Micro = 50
     /// Between two things that the person does.
@@ -189,8 +237,13 @@ struct MacWorld {
 @MainActor
 final class MacRun {
     let mac: FakeMac
-    let engine: EngineOnMac
+    private(set) var engine: EngineOnMac
     private(set) var judge: SwitchJudge!
+    /// Of the judges before the last restart.
+    private var past: (findings: [Finding], times: SwitchTimes) = ([], SwitchTimes())
+    /// Windows behind a native fullscreen Space when the program started again. Until the person is back there no app says anything about
+    /// them, and then they have to be on these workspaces.
+    private var awaited: [UInt32: String] = [:]
     /// The program has ended.
     private(set) var hasQuit = false
     private let spare: [FakeMac.Display]
@@ -200,6 +253,7 @@ final class MacRun {
 
     init(_ world: MacWorld, _ sabotage: Sabotage = Sabotage(), isTraced: Bool = false) {
         mac = FakeMac(world.displays, seed: world.seed)
+        fingers = FingersOnMac(mac)
         mac.habits = world.habits
         mac.main.least = world.least
         mac.trace.isOn = isTraced
@@ -207,15 +261,16 @@ final class MacRun {
         breath = world.breath
         engine = EngineOnMac(mac, sabotage)
         for (index, app) in world.apps.enumerated() { engine.takes(mac.makeApp("app\(index)", app.traits, flag: app.flag)) }
-        workspaceMenuSetTilingLayouts(default: .free, workspaces: Dictionary(uniqueKeysWithValues: world.layouts.map { ("\($0)", $1) }))
-        for number in 1 ... 4 { _ = Workspace.get(byName: "\(number)") }
-        if world.displays.count > 1 {
-            let second = unsafe testMonitorInfos[1]
-            for name in ["3", "4"] { _ = second.bindWorkspace(Workspace.get(byName: name)) }
-            _ = second.setVisibleWorkspace(Workspace.get(byName: "3"))
+        layouts = Dictionary(uniqueKeysWithValues: world.layouts.map { ("\($0)", $1) })
+        tellsLayouts()
+        for number in 1 ... world.workspaces { _ = Workspace.get(byName: "\(number)") }
+        for place in world.displays.indices.dropFirst() {
+            let info = unsafe testMonitorInfos[place], all = (1 ... world.workspaces).filter { world.place(of: $0) == place }.map { Workspace.get(byName: "\($0)") }
+            for workspace in all { _ = info.bindWorkspace(workspace) }
+            if let first = all.first { _ = info.setVisibleWorkspace(first) }
         }
         for (index, window) in world.windows.enumerated() {
-            let area = world.displays[world.displays.count > 1 && window.workspace > 2 ? 1 : 0].area
+            let area = world.displays[world.place(of: window.workspace)].area
             let frame = window.frame ?? CGRect(x: area.minX + 40 * CGFloat(index + 1), y: area.minY + 30 * CGFloat(index + 1), width: 640, height: 480)
             var tab = mac.makeWindow(mac.apps[window.app], frame)
             for _ in 1 ..< window.tabs { tab = mac.changeTab(tab, isNew: true) }
@@ -230,13 +285,64 @@ final class MacRun {
         settle()
         // Everybody knows the size of every window by now
         var covered: [String: SwitchJudge.Grid] = [:], lastCommand: Micro = 0
-        for number in [2, 3, 4, 1] {
+        let visited = Array(2 ... world.workspaces) + [1]
+        for number in visited {
             lastCommand = mac.clock.now
             press("workspace \(number)")
             settle()
             covered.merge(SwitchJudge.covered(on: mac)) { $1 }
         }
-        judge = SwitchJudge(mac, engine, covered, lastCommand: lastCommand)
+        judge = SwitchJudge(mac, engine, covered, lastCommand: lastCommand, visited: visited.map(String.init))
+        fingers.hasHeard = { [judge] in judge!.hears($0, isOnRow: $1) }
+    }
+
+    /// What the host has set before the engine starts.
+    private func tellsLayouts() {
+        workspaceMenuSetWindowModes(default: .automatic, workspaces: Dictionary(uniqueKeysWithValues: loose.map { ($0, .onDemand) }))
+        workspaceMenuSetTilingLayouts(default: .free, workspaces: layouts)
+    }
+
+    /// As after an update. What the person has arranged must be there again.
+    private func restarts(_ isCrash: Bool, after time: Int) {
+        let saved = engine.save(), before = DeskPicture(mac), number = mac.windows.count, covered = judge.covered
+        if !isCrash {
+            judge.quits()
+            mac.main.post("quit") { [engine] in engine.quit() }
+            mac.pass(2200.ms)
+            judge.looksAround()
+        }
+        mac.programEnds()
+        engine.finish()
+        past.findings += judge.findings
+        past.times += judge.times
+        for app in mac.apps { app.isLeft() }
+        mac.main.starts()
+        mac.pass(time.ms)
+        engine = EngineOnMac(mac, engine.sabotage)
+        tellsLayouts()
+        engine.startsAgain(from: saved)
+        mac.pass(1000.ms)
+        settle()
+        fingers = FingersOnMac(mac)
+        judge = SwitchJudge(mac, engine, covered, lastCommand: mac.clock.now)
+        fingers.hasHeard = { [judge] in judge!.hears($0, isOnRow: $1) }
+        let known = mac.windows.values.filter { $0.isOnDesktop && !$0.app.isHidden && !$0.app.hasEnded && $0.id <= UInt32(number) }
+        for change in DeskPicture(mac).changes(since: before, with: known.filter(\.isOnScreen).map(\.id)) { finds(change) }
+        for window in known where !window.isOnScreen { awaited[window.id] = before.home(of: window.id) }
+    }
+
+    private func finds(_ change: String) {
+        past.findings.append(Finding(question: .restart, at: mac.clock.now, what: change))
+        mac.trace.add("FOUND: \(past.findings.last!)")
+    }
+
+    private func looksForAwaited() {
+        for (window, home) in awaited.sorted(by: { $0.key < $1.key }) {
+            guard mac.windows[window]?.isOnDesktop == true else { awaited[window] = nil; continue }
+            guard let new = engine.window(window)?.nodeWorkspace?.name else { continue }
+            awaited[window] = nil
+            if new != home { finds("window \(window) was on workspace \(home) behind a window in native fullscreen, and is on \(new) now that somebody sees it again") }
+        }
     }
 
     private func press(_ raw: String) {
@@ -287,12 +393,14 @@ final class MacRun {
         judge.picks(window.id)
         judge.grabs(window.id)
         press(on: window)
-        let start = window.shown, hand = mac.hand.at
+        let start = window.shown.origin, hand = mac.hand.at
         for step in 1 ... 5 {
             mac.pass(10.ms)
             if window.place != .desktop { break }
-            mac.moveHand(to: CGPoint(x: hand.x + CGFloat(x * step / 5), y: hand.y + CGFloat(y * step / 5)), isDown: true)
-            mac.put(window, at: start.offsetBy(dx: CGFloat(x * step / 5), dy: CGFloat(y * step / 5)))
+            let point = mac.onDisplays(CGPoint(x: hand.x + CGFloat(x * step / 5), y: hand.y + CGFloat(y * step / 5)))
+            mac.moveHand(to: point, isDown: true)
+            // Meanwhile its app can still give it another size
+            mac.put(window, at: CGRect(origin: CGPoint(x: start.x + point.x - hand.x, y: start.y + point.y - hand.y), size: window.own.size))
         }
     }
 
@@ -308,6 +416,46 @@ final class MacRun {
     private func letGo() {
         mac.moveHand(isDown: false)
         mac.tell("button") { $0.buttonUp() }
+    }
+
+    /// What the host keeps for each workspace, and those with Keep layout off.
+    private var layouts: [String: WorkspaceMenuTilingLayout] = [:], loose: Set<String> = []
+    private static let choices: [String: WorkspaceMenuTilingLayout] = [
+        "free": .free, "main": .shaped(.followScreen), "even": .shaped(.evenSplit), "grid": .shaped(.grid(stacked: nil)), "centered": .shaped(.centered(stacked: nil)),
+        "maximize": .shaped(.maximize), "scrolling": .scrolling,
+    ]
+
+    private var fingers: FingersOnMac
+    /// The fingers that are on the trackpad now, and where the pointer was when they began.
+    private var touch: (path: FingerPath, pointer: CGPoint)?
+
+    /// The trackpad says where they are about a hundred times a second.
+    private func pans(by x: Int, in time: Int) {
+        if touch == nil {
+            touch = (FingerPath(), mac.hand.at)
+            judge.touches(mac.displays.first { $0.frame.contains(mac.hand.at) }?.id)
+            says(.began)
+        }
+        let start = touch!.path.x, steps = max(1, time / 10)
+        for step in 1 ... steps {
+            mac.pass(10.ms)
+            touch!.path.goes(to: start + CGFloat(x * step / steps), at: mac.clock.now)
+            judge.fingersMove(to: touch!.path.x)
+            says(.moved)
+        }
+    }
+
+    private func lifts() {
+        guard let path = touch?.path else { return }
+        judge.lifts(x: path.x, speed: path.speed(at: mac.clock.now))
+        says(.lifted)
+        touch = nil
+    }
+
+    private func says(_ what: FingersOnMac.Touch) {
+        guard let touch else { return }
+        let x = touch.path.x, speed = touch.path.speed(at: mac.clock.now), pointer = touch.pointer
+        mac.main.post("fingers") { [fingers] in fingers.hear(what, x: x, speed: speed, at: pointer) }
     }
 
     /// When the person did something last. Nobody is faster than 30 ms, not even with both hands.
@@ -330,6 +478,14 @@ final class MacRun {
 
     func play(_ step: MacStep) {
         if held != nil, step.isOfPerson, step != .letGo { if case .key = step {} else { play(.letGo) } }
+        // With the other hand they can only press keys
+        if touch != nil, step.isOfPerson {
+            switch step {
+                case .key, .pan, .panAndHold, .lift: break
+                default: play(.lift)
+            }
+        }
+        looksForAwaited()
         mac.trace.add("-- \(step)")
         defer { if case .wait = step {} else { judge.lastStep = mac.clock.now } }
         if hasQuit {
@@ -341,7 +497,7 @@ final class MacRun {
             mac.pass(max(0, lastAct + breath - mac.clock.now))
             if !mac.habits.keepsCommand || !step.isWithCommand { mac.letGoOfCommand() }
             lastAct = mac.clock.now
-            if case .close = step {} else { judge.acts(isClose: step == .key("close")) }
+            if case .close = step {} else { judge.acts(isClose: step.isClose) }
         }
         switch step {
             case .key(let raw):
@@ -349,6 +505,32 @@ final class MacRun {
                 mac.pressedShortcut()
                 judge.presses(raw)
                 mac.main.post("key") { [engine] in engine.pressed(raw) }
+            case .point(let number):
+                if mac.displays.isEmpty { break }
+                let area = mac.displays[number % mac.displays.count].area
+                mac.moveHand(to: CGPoint(x: area.midX, y: area.midY), isDown: false)
+            case .pan(let x, let time, let rest):
+                pans(by: x, in: time)
+                mac.pass(rest.ms)
+                lifts()
+            case .panAndHold(let x, let time): pans(by: x, in: time)
+            case .lift: lifts()
+            case .panel(let choice):
+                if !TrayMenuModel.shared.isEnabled { break }
+                let name = judge.workspace
+                switch choice {
+                    case "loose": loose.insert(name)
+                    case "keep": loose.remove(name)
+                    default: layouts[name] = Self.choices[choice]
+                }
+                mac.touches()
+                judge.arranges(name)
+                mac.main.post("panel") { [engine, layouts, loose] in engine.arranges(layouts, loose: loose) }
+            case .mouse(let raw):
+                // For macOS it is no shortcut of ours, but something that the person has done
+                mac.touches()
+                judge.presses(raw)
+                mac.main.post("mouse") { [engine] in engine.pressed(raw, byMouse: true) }
             case .wait(let time):
                 // In parts, so that the judge sees every rest
                 for _ in 0 ..< time / 100 { mac.pass(100.ms); judge.looksAround() }
@@ -411,7 +593,7 @@ final class MacRun {
             case .minimise(let number):
                 guard let window = window(number, living.filter(isInView)), living.count > 3 || number < 0 else { break }
                 if window === mac.keyWindow { asks(window.app, in: window) }
-                judge.loses([window.id])
+                judge.loses([window.id], isForAWhile: true)
                 mac.take(window, to: .dock)
             case .restore(let number):
                 guard let window = window(number, mac.windows.values.filter { $0.place == .dock && !$0.app.isHidden }.sorted { $0.id < $1.id }) else { break }
@@ -484,6 +666,9 @@ final class MacRun {
                 judge.quits()
                 hasQuit = true
                 mac.main.post("quit") { [engine] in engine.quit() }
+            case .restart(let isCrash, let time):
+                if !TrayMenuModel.shared.isEnabled || mac.displays.isEmpty { break }
+                restarts(isCrash, after: time)
             case .movesItself(let number):
                 guard let window = window(number, living.filter { isInView($0) && isShown($0) }) else { break }
                 judge.moves(window.id)
@@ -508,14 +693,41 @@ final class MacRun {
                 if number == MacStep.front || mac.clock.now >= lastAct + breath { asks(app) }
                 judge.loses(app.windows.map(\.id))
                 mac.quits(app)
+            case .changesTab(let number):
+                guard let window = window(number, living.filter { !$0.app.isHung }) else { break }
+                let isHeard = window.app.mainWindow === window || number.isMultiple(of: 2) || mac.tabAfter(window) == nil
+                let new = mac.changeTab(window, isNew: number.isMultiple(of: 2))
+                judge.changesTab(window.id, new.id, byItself: true, isHeard: isHeard)
+            case .unplugs(let number):
+                guard mac.displays.count > 1 else { break }
+                changes(mac.displays.filter { $0.id != mac.displays[number % mac.displays.count].id })
+            case .plugs(let number):
+                let away = spare.filter { display in !mac.displays.contains { $0.id == display.id } }
+                guard !away.isEmpty else { break }
+                // Each comes to the place that it had
+                let back = away[number % away.count].id
+                changes(spare.compactMap { display in display.id == back ? display : mac.displays.first { $0.id == display.id } })
+            case .arranges(let number):
+                // Mirrored, turned, or both
+                changes(mac.displays.map { display in
+                    let frame = display.frame, x = number % 2 == 0 ? -frame.maxX : frame.minX, y = number % 3 == 0 ? frame.minY : -frame.maxY
+                    return display.with(CGRect(x: x, y: y, width: frame.width, height: frame.height))
+                })
+            case .resizes(let number):
+                guard !mac.displays.isEmpty else { break }
+                let one = mac.displays[number % mac.displays.count], sizes = [CGSize(width: 1512, height: 982), CGSize(width: 1920, height: 1080), CGSize(width: 2560, height: 1440), CGSize(width: 1080, height: 1920)]
+                let next = sizes[(sizes.firstIndex(of: one.frame.size).map { $0 + 1 } ?? 0) % sizes.count]
+                changes(mac.displays.map { $0.id == one.id ? $0.with(CGRect(origin: $0.frame.origin, size: next)) : $0 })
             case .unplug:
                 guard mac.displays.count == 2 else { break }
                 judge.displaysChange()
                 mac.setDisplays([mac.displays[0]])
+                judge.displaysHaveChanged()
             case .plug:
                 guard mac.displays.count == 1, spare.count == 2 else { break }
                 judge.displaysChange()
                 mac.setDisplays([mac.displays[0], spare[1]])
+                judge.displaysHaveChanged()
             case .resolution:
                 guard let first = mac.displays.first else { break }
                 judge.displaysChange()
@@ -523,10 +735,12 @@ final class MacRun {
                 // The other one makes room
                 let others = mac.displays.dropFirst().map { isSmall && $0.frame.minX < wide.frame.maxX ? $0.moved(by: wide.frame.maxX - $0.frame.minX) : $0 }
                 mac.setDisplays([isSmall ? wide : FakeMac.Display(1, CGRect(x: 0, y: 0, width: 1512, height: 982))] + others)
+                judge.displaysHaveChanged()
             case .noDisplay(let time):
                 let before = mac.displays
                 judge.displaysChange()
                 mac.setDisplays([])
+                judge.displaysHaveChanged()
                 mac.pass(time.ms)
                 mac.setDisplays(before)
             case .unreadable(let time):
@@ -536,6 +750,13 @@ final class MacRun {
         if step.isOfPerson { lastAct = mac.clock.now }
         mac.pass(1.ms)
         judge.looksAround()
+    }
+
+    /// macOS puts them so that they touch and none lies over another one.
+    private func changes(_ displays: [FakeMac.Display]) {
+        judge.displaysChange()
+        mac.setDisplays(FakeMac.Display.settled(displays))
+        judge.displaysHaveChanged()
     }
 
     struct Outcome {
@@ -550,6 +771,7 @@ final class MacRun {
     func end(now: Bool = false) -> Outcome {
         if !now {
             releases()
+            lifts()
             for app in mac.apps {
                 app.failures = 0
                 app.ignoredActivations = 0
@@ -567,9 +789,11 @@ final class MacRun {
                 judge.wasQuiet(mac.main.count - before)
             }
         }
+        looksForAwaited()
         judge.ends()
         engine.finish()
-        return Outcome(findings: judge.findings, times: judge.times, log: mac.trace.text)
+        past.times += judge.times
+        return Outcome(findings: past.findings + judge.findings, times: past.times, log: mac.trace.text)
     }
 }
 

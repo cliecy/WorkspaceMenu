@@ -58,10 +58,13 @@ private func windowSubjectRectOrReportError(_ target: LiveFocus, _ io: CmdIo) as
     return rect
 }
 
-/// Never a parked place: `getAxRect` knows where the window will be, and so does the strip of a scrolling workspace.
+/// WorkspaceMenu: where the window is going to be, and of that the part in view. `on-focus-changed` runs before the pass that works
+/// out the places, so what the last pass noted can be the place of another window by now, or on another display.
 @MainActor
 func mouseTargetRect(_ window: Window) async -> Rect? {
-    if let place = placeInStrip(window) { return place }
+    let driver = SwitchDriver.shared
+    if let place = placeInStrip(window, size: { driver.sizeTaken(by: window, of: $0) }) { return place }
+    if let place = driver.placeToBe(of: window) { return place }
     if !window.isFloating, let tile = window.lastAppliedLayoutPhysicalRect { return tile }
-    return try? await window.getAxRect(.nonCancellable)
+    return try? await window.getAxRect(.nonCancellable) // Never a parked place, see there
 }

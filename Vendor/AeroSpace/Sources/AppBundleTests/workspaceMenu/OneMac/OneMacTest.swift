@@ -59,6 +59,21 @@ import Testing
         #expect(outcome.findings.isEmpty, "\(outcome.findings)\n\(outcome.log)")
     }
 
+    /// Nothing is left over from the run before. Else a seed is red here and green there, and nobody finds out why.
+    @Test(arguments: [(10_133, 400), (20_007, 30), (30_004, 30)] as [(UInt64, Int)]) func aRunIsTheSameAfterOtherRuns(_ seed: UInt64, _ pace: Int) {
+        func lines(_ seed: UInt64) -> [Substring] {
+            var sequence = MacSequence(seed: seed)
+            sequence.world.breath = pace.ms
+            (sequence.world.habits.holdsCommandFor, sequence.world.habits.keepsCommand) = (2000.ms, true)
+            return sequence.run(isTraced: true).log.split(separator: "\n")
+        }
+        _ = lines(1)
+        let before = lines(seed)
+        for other in [10_131, 20_004, 30_011] as [UInt64] { _ = lines(other) }
+        let after = lines(seed), first = zip(before, after).enumerated().first { $1.0 != $1.1 }
+        #expect(first == nil && before.count == after.count, "line \(first?.offset ?? 0) of \(before.count) and \(after.count):\n\(before[max(0, (first?.offset ?? 0) - 12)...].prefix(18).joined(separator: "\n"))\n--- after others:\n\(after[max(0, (first?.offset ?? 0) - 12)...].prefix(18).joined(separator: "\n"))")
+    }
+
     /// The engine's `close` reaches the window while the person still presses the keys for its next tab.
     @Test(arguments: [nil, 100.ms]) func aWindowGoesBeforeItsTabChanges(_ holding: Micro?) {
         var world = MacWorld.perfect()
