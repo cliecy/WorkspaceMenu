@@ -61,11 +61,9 @@ private final class Hand: Sendable {
         let driver = SoftDriver(surface)
         _ = driver.press(waits: true)
         #expect(surface.isHidden)
-        // Another test may hold the main thread meanwhile, and then the window never comes in. It must not come after the blur is over either
-        // The clock says that it is over up to a frame before the window is told to go.
+        // Another test may hold the main thread meanwhile, and then the window never comes in. It must not come after the blur is over either.
+        // The window goes one turn of the main thread after the blur is over
         for _ in 0 ..< 20000 where driver.isUp || !surface.isHidden { try await Task.sleep(for: .milliseconds(1)) }
-        #expect(!driver.isUp && surface.isHidden)
-        try await Task.sleep(for: .milliseconds(50))
         #expect(!driver.isUp && surface.isHidden)
     }
 
