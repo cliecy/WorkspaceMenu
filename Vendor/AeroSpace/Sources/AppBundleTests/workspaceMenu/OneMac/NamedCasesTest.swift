@@ -674,9 +674,9 @@ import Testing
         }
     }
 
-    /// Its app takes that long to do it, or macOS that long to show it.
+    /// Its app takes that long to do it, or macOS that long to show it. Then it is still seen at its place when the person is back, but it has yet to go.
     @Test(arguments: [30, 70, 130, 200], [false, true]) func o4BackAndForthWhileAWindowIsOnItsWayOut(_ latency: Int, isSeenLate: Bool) {
-        on(world([isSeenLate ? shows(latency.ms) : takes(latency.ms), usual, usual, usual], one), known: isSeenLate ? "20: gone for some milliseconds" : nil) { run in
+        on(world([isSeenLate ? shows(latency.ms) : takes(latency.ms), usual, usual, usual], one)) { run in
             run.does("workspace 2; wait 35; workspace 1; wait 2000")
             run.expect(1, 1)
         }
