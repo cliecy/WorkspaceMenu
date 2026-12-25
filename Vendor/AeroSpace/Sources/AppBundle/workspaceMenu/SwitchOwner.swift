@@ -119,10 +119,9 @@ enum SwitchOwner {
         case took(CGRect)
         /// The end of `park`, with the frame the app itself named right before.
         case parked(from: CGRect?)
-        /// Refused or withdrawn: nothing is on its way any more, and there is no newer ask.
+        /// Refused or withdrawn: nothing is on its way any more, and there is no newer ask. Or its app doesn't have the window
+        /// now. That is no end either: after `close` it can refuse to close it, and has it again a moment later.
         case failed
-        /// The app doesn't know the window any more. A refresh finds out what became of it.
-        case gone
     }
 
     enum Event {
@@ -535,10 +534,6 @@ private struct Step {
                 window.refusals += 1
                 window.retryAt = now + Limit.refused << (window.refusals - 1)
                 return state.windows[id] = window
-            case .gone:
-                state.windows[id]!.ask = nil
-                state.windows[id]!.refusals = Limit.refusals
-                return
         }
         // The place alone is no end: the size may still be refused
         if answer != .moved { (state.windows[id]!.refusals, state.windows[id]!.retryAt) = (0, nil) }

@@ -486,6 +486,25 @@ struct RefreshOwnerTest {
         try await bench.finish()
     }
 
+    /// One shortcut for `close` and another workspace. The app asks whether to save, so the window has to go out of sight with
+    /// the others, although nobody could ask it at first.
+    @Test func aWindowThatDoesNotCloseHidesWithItsWorkspace() async throws {
+        let bench = try await makeBench([("a", "1"), ("b", "1"), ("c", "2")])
+        let b = bench.windows[1]
+        bench.click(b)
+        try await bench.settle()
+        let tiles = view(bench)
+        b.refusesToClose = true
+        bench.command("close")
+        bench.command("workspace 2")
+        await bench.pass(1000)
+        #expect(b.isInCorner && b.nodeWorkspace?.name == "1" && b.lifeStatus == .alive && view(bench).keys.sorted() == ["c"])
+        bench.command("workspace 1")
+        try await bench.settle()
+        #expect(view(bench) == tiles)
+        try await bench.finish()
+    }
+
     /// The same, but the user waits for it.
     @Test func aWindowThatDoesNotCloseGetsItsSpaceBack() async throws {
         let bench = try await makeBench([("a", "1"), ("b", "1"), ("c", "1")])

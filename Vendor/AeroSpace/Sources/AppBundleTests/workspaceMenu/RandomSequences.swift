@@ -234,6 +234,8 @@ struct RandomSequence {
         // Every app answers again. Nothing else happens.
         for app in bench.apps { app.failures = 0; app.answers = .after(0) }
         await bench.pass(5000)
+        // Paused, nobody finds out that a window has closed, and it is asked to come back for 25 seconds
+        if !TrayMenuModel.shared.isEnabled, !bench.waiting.isEmpty { await bench.pass(25_000) }
         // Give what waits for the real clock its time too
         for _ in 0 ..< 500 where !bench.waiting.isEmpty { try await Task.sleep(for: .milliseconds(1)); await bench.pass(1) }
         var findings = Self.check(bench)

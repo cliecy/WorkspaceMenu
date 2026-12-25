@@ -451,8 +451,7 @@ final class SwitchDriver {
                 switch end {
                     case .taken where state.windows[request.window]?.ask?.goal == .hidden: tell(.answered(request.number, .parked(from: before)))
                     case .taken(let frame): tell(.answered(request.number, frame.map { .took($0) } ?? .done))
-                    case .failed, .withdrawn: tell(.answered(request.number, .failed))
-                    case .gone: tell(.answered(request.number, .gone))
+                    case .failed, .withdrawn, .gone: tell(.answered(request.number, .failed))
                     // The newer one has an end of its own. But if this was the old tab, the ask belongs to the new one now
                     case .replaced: if state.windows.values.contains(where: { $0.ask?.number == request.number }) { tell(.answered(request.number, .failed)) }
                 }

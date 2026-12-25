@@ -438,6 +438,7 @@ final class BenchApp: AbstractApp, @unchecked Sendable {
             let windows = windowsNow
             guard case .has(let has, let missing, let unread) = windows else { return windows }
             for window in bench.windows where missing.contains(window.windowId) && window.isLeftOut > 0 { window.isLeftOut -= 1 }
+            for window in bench.windows where has[window.windowId] != nil { window.hasNoElement = false }
             return .has(has, missing: missing.intersection(known), unread: unread)
         }
     }
@@ -554,6 +555,8 @@ final class BenchWindow: Window, CustomStringConvertible, @unchecked Sendable {
     @MainActor var isElsewhere = false
     /// It stays although its close button is pressed.
     @MainActor var refusesToClose = false
+    /// The engine has pressed its close button and can't ask it for anything before it finds it in the list of its app again.
+    @MainActor fileprivate var hasNoElement = false
     @MainActor var nativeState = MacosWindowNativeState.normal
     /// Where macOS keeps it when it is on no desktop.
     enum Away { case nativeFullscreen, minimized, hiddenApp }
@@ -615,7 +618,7 @@ final class BenchWindow: Window, CustomStringConvertible, @unchecked Sendable {
     override func getTitle(_ cm: CancellationMode) async throws -> String { await title }
     /// As `MacApp.getMacosWindowNativeState`: an app that doesn't name the window doesn't say this either.
     @MainActor override func getMacosWindowNativeState(_ cm: CancellationMode) async throws -> MacosWindowNativeState? {
-        isClosed || isLocked || isLeftOut > 0 ? nil : nativeState
+        isClosed || isLocked || isLeftOut > 0 || hasNoElement ? nil : nativeState
     }
 
     /// As `MacApp.getAxUiElementWindowType`.
@@ -629,7 +632,10 @@ final class BenchWindow: Window, CustomStringConvertible, @unchecked Sendable {
     override func closeAxWindow() {
         MainActor.assumeIsolated {
             RefreshOwner.shared.closing(self)
-            benchApp.send(RunLoopJob(.cancellable)) { [self] _ in if !refusesToClose { bench.close(self) } }
+            benchApp.send(RunLoopJob(.cancellable)) { [self] _ in
+                hasNoElement = true
+                if !refusesToClose { bench.close(self) }
+            }
         }
     }
 
@@ -660,7 +666,7 @@ struct BenchAx: WriterApp {
     private func ask<T: Sendable>(_ call: String, _ id: UInt32? = nil, _ body: @MainActor (BenchWindow?) -> AppReply<T>) -> AppReply<T> {
         MainActor.assumeIsolated {
             let window = id.flatMap { id in bench.windows.first { $0.number == id } }
-            if id != nil, window?.isClosed != false { return .gone }
+            if id != nil, window?.isClosed != false || window?.hasNoElement == true { return .gone }
             app.handle(call)
             return body(window)
         }
