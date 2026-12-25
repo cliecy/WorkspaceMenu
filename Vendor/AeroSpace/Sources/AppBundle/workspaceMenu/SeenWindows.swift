@@ -186,6 +186,9 @@ final class WindowSight {
         return WindowGlance(layer: window.layer, isOnScreen: row[kCGWindowIsOnscreen as String] as? Bool == true)
     }
 
+    /// The window server doesn't know it any more. False also if the window server says nothing.
+    func isGone(_ id: UInt32) -> Bool { source.only([id])?.isEmpty == true }
+
     /// The windows of this app that are above everything now. Empty if the list can't be read.
     func overlays(of pid: Int32) -> Set<UInt32> {
         let windows = (source.onScreen() ?? []).compactMap(SeenWindow.init(row:))

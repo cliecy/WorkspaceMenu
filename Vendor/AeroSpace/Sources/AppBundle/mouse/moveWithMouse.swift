@@ -50,7 +50,9 @@ private func moveFloatingWindow(_ window: Window) async throws {
     guard let parent = window.parent else { return }
     if isLeftMouseButtonDown { currentlyManipulatedWithMouseWindowId = window.windowId } // WorkspaceMenu: nobody else moves it now
     if targetWorkspace != parent {
+        let hasFocus = globalFocus.windowOrNil == window
         window.bindAsFloatingWindow(to: targetWorkspace)
+        if hasFocus { _ = window.focusWindow() } // WorkspaceMenu: the keys stay with the window in the hand
     }
 }
 
@@ -66,6 +68,7 @@ private func moveTilingWindow(_ window: Window) {
             .findWindowRecursively(in: targetWorkspace.rootTilingContainer, virtual: false, fullscreenCoversAll: false)?
             .takeIf { $0 != window }
         if targetWorkspace != window.nodeWorkspace { // Move window to a different monitor
+            let hasFocus = globalFocus.windowOrNil == window
             let width = prepareStrip(of: targetWorkspace, for: window) // WorkspaceMenu
             let parent: TilingContainer
             let index: Int
@@ -86,6 +89,7 @@ private func moveTilingWindow(_ window: Window) {
                 let isBefore = swapTarget?.lastAppliedLayoutPhysicalRect.map { mouseLocation.x < $0.center.x } ?? false
                 enterStrip(window, width: width, moving: nil, beside: swapTarget, before: isBefore)
             }
+            if hasFocus { _ = window.focusWindow() } // WorkspaceMenu: the keys stay with the window in the hand
         } else if let swapTarget {
             swapWindows(mruDominant: window, swapTarget)
         }
