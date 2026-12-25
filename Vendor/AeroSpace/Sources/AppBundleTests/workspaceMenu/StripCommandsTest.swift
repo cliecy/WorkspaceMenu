@@ -205,6 +205,20 @@ final class StripCommandsTest {
 
     // MARK: Sizes
 
+    /// Two windows that are too tall for one column stand side by side. Asking one for less height must not make a stack of
+    /// them again until it answers.
+    @Test func askingForLessHeightDoesNotStackWhatIsTooTall() async {
+        let ws = workspace([[1, 2], [3]], focused: 2)
+        smallestSizes = [1: CGSize(width: 100, height: 700), 2: CGSize(width: 100, height: 700)]
+        defer { smallestSizes = [:] }
+        ws.conformToLayout()
+        assertEquals(stacks(ws), [[1], [2], [3]])
+        await run("resize height -100")
+        await run("balance-sizes")
+        assertEquals(stacks(ws), [[1], [2], [3]])
+        assertEquals(smallestSizes[2]?.height, 700)
+    }
+
     /// The mouse reports the window again and again while it is dragged, a bit further each time.
     @Test func draggingAnEdgeChangesOneColumn() async {
         let ws = workspace([[1], [2], [3], [4]], focused: 2), screen = ws.stripScreen

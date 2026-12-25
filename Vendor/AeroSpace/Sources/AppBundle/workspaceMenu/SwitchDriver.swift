@@ -337,6 +337,7 @@ final class SwitchDriver {
         let known = Set(windows.values.map(\.windowId.rawId))
         smallestSizes = smallestSizes.filter { known.contains($0.key) }
         answeredAt = answeredAt.filter { windows[$0.key] != nil }
+        retried = retried.filter { windows[$0] != nil }
         let unseen = windows.filter { id, window in state.windows[id]?.seen == nil && window.nodeWorkspace != nil && !window.inNativeSpace }
         if !state.hasLooked || !unseen.isEmpty { look(also: Set(unseen.keys)) }
     }
@@ -474,7 +475,20 @@ final class SwitchDriver {
         guard let answer, let slot = slotSize(id) else { return }
         let isWider = answer.width > slot.width + Self.width, isHigher = answer.height > slot.height + Self.height
         refusals[id] = isWider || isHigher ? CGSize(width: isWider ? answer.width : 0, height: isHigher ? answer.height : 0) : nil
-        if refusals[id] != nil { lookAfterEcho() }
+        if refusals[id] != nil { lookAfterEcho() } else { retried.remove(id) }
+    }
+
+    /// Windows the user wants smaller although they refused before.
+    private var retried: Set<UInt32> = []
+
+    /// The next wish may ask for sizes these have refused before. `says`: once they refuse again, the user hears why the
+    /// columns are as they were.
+    func askAnew(_ ids: [UInt64], says: Bool) {
+        let numbers = Set(windows.filter { ids.contains($0.value.windowId.rawId) }.keys)
+        if numbers.isEmpty { return }
+        for id in numbers { sizedFor[id] = nil }
+        if says { retried.formUnion(numbers) }
+        tell(.askAnew(numbers))
     }
 
     /// The size a tile was asked for. Some apps snap to whole lines, so a small difference says nothing.
@@ -499,6 +513,7 @@ final class SwitchDriver {
             if smallest == .zero || smallest == smallestSizes[window.windowId.rawId] { continue }
             smallestSizes[window.windowId.rawId] = smallest
             hasLearned = hasLearned || window.scrollingWorkspace != nil
+            if retried.remove(id) != nil, window.scrollingWorkspace != nil { workspaceMenuStripRefused?(.smallest) }
         }
         // It takes a smaller one after all
         for (id, window) in windows {

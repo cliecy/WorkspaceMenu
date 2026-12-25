@@ -255,6 +255,54 @@ struct ScrollingScreenTest {
         try await bench.finish()
     }
 
+    /// How small a window gets can depend on what it shows. Whoever asks for less is not refused because of what it took once.
+    @Test func aSmallestSizeIsTriedAgainWhenTheUserAsksForLess() async throws {
+        var refused: [WorkspaceMenuStripRefusal] = []
+        workspaceMenuStripRefused = { refused.append($0) }
+        defer { workspaceMenuStripRefused = nil }
+        for command in ["resize width -50", "resize width 850", "balance-sizes"] {
+            let bench = try await bench(windows: ["a", "b", "c"])
+            let b = bench["b"], id = b.windowId.rawId
+            b.smallest = CGSize(width: 1100, height: 0)
+            for command in ["balance-sizes", "focus left", "resize width -50"] { bench.command(command); try await bench.settle() }
+            #expect(places(bench)[id]?.stripFrame.width == 1100)
+            refused = []
+
+            // It still doesn't: the column is as it was, and the user hears why
+            bench.command(command)
+            try await bench.settle()
+            #expect(places(bench)[id]?.stripFrame.width == 1100 && faults(bench) == [], "\(command)")
+            assertEquals(refused, command == "balance-sizes" ? [] : [.smallest])
+            refused = []
+
+            // Its sidebar is closed now
+            b.smallest = .zero
+            bench.command(command)
+            try await bench.settle()
+            let width = try #require(places(bench)[id]?.stripFrame.width)
+            #expect(abs(width - ["resize width -50": 1050, "resize width 850": 850][command, default: 960]) <= 1, "\(command): \(width)")
+            #expect(faults(bench) == [] && refused == [], "\(command): \(faults(bench)) \(refused)")
+            try await bench.finish()
+        }
+    }
+
+    /// The same for the height in a stack
+    @Test func aSmallestHeightIsTriedAgainToo() async throws {
+        let bench = try await bench(windows: ["a", "b", "c"])
+        let c = bench["c"], id = c.windowId.rawId
+        bench.command("join-with left")
+        try await bench.settle()
+        c.smallest = CGSize(width: 0, height: 500)
+        bench.command("resize height -200")
+        try await bench.settle()
+        #expect(places(bench)[id]?.stripFrame.height == 500 && smallestSizes[id]?.height == 500)
+        c.smallest = .zero
+        bench.command("resize height -100")
+        try await bench.settle()
+        #expect(abs((places(bench)[id]?.stripFrame.height ?? 0) - 400) <= 1 && faults(bench) == [])
+        try await bench.finish()
+    }
+
     /// An app that answers late still has its old size for a while. That is no smallest size.
     @Test func aLateAppHasNoSmallestSize() async throws {
         let bench = try await bench()
