@@ -79,6 +79,17 @@ import Testing
         }
     }
 
+    /// A window that is narrower than its column is on the left of it, so it leaves over the left edge first.
+    @Test func aNarrowWindowGoesByItsOwnWidth() {
+        let on = screen([Self.left])
+        var s = strip(3, on: on)
+        s.beginPan()
+        s.movePan(to: 0.2) // 60 % of the first column is here
+        func isParked(_ widths: [UInt64: Double]) -> Bool { s.placements(on: on, StripLag(), narrow: widths)[0].isParked }
+        #expect(!isParked([:]) && !isParked([1: 700]) && isParked([1: 500]) && !isParked([2: 300]))
+        #expect(s.placements(on: screen(), StripLag(), narrow: [1: 500]).allSatisfy { !$0.isParked || $0.window == 3 }) // No other display
+    }
+
     /// Beyond the last column the row gives way. A window that comes or goes there changes how far, but not what is seen.
     @Test func aWindowComesWhileTheRowIsHeldBeyondItsEnd() {
         let on = screen()

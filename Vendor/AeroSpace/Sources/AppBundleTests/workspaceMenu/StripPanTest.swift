@@ -683,6 +683,29 @@ struct StripPanTest {
         }
     }
 
+    /// A window that keeps its 640 points in a column of 960 leaves the display before its column does. J's 30216.
+    @Test(arguments: [Screens.right, .left]) func aWindowNarrowerThanItsColumn(_ screens: Screens) async throws {
+        let (bench, _) = try await bench(screens, ["a"], focus: "a")
+        for label in ["b", "c", "d"] {
+            let window = bench.window(label, on: "1", at: Rect(topLeftX: 100, topLeftY: 100, width: 640, height: 700))
+            window.refusesSizes = label != "c"
+        }
+        try await bench.onePass(); await bench.pass(1000)
+        while focused != "a" { bench.command("focus left"); try await bench.settle() }
+        #expect(bench["b"].frame.width == 640)
+        for end in [-1380, 1200, -300, 500] as [CGFloat] {
+            #expect(pan(.began))
+            for step in 1 ... 40 {
+                pan(.changed, end * CGFloat(step) / 40)
+                await bench.pass(16) { #expect(trespassers(bench) == [], "\(end)") }
+            }
+            #expect(pan(.ended, end))
+            await bench.pass(800) { #expect(trespassers(bench) == [], "\(end), after it") }
+            try await bench.settle()
+        }
+        try await bench.finish()
+    }
+
     // MARK: Rows of other kinds
 
     @Test(arguments: Screens.allCases, [true, false]) func oneColumn(_ screens: Screens, _ clips: Bool) async throws {

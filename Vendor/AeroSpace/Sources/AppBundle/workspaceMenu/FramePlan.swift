@@ -100,6 +100,8 @@ struct FramePlan {
         var saved: Home?
         /// The newest one. For a free window it goes before everything else.
         var ask: Ask?
+        /// How much further in than asked its app keeps a window that is sent to a corner. Zero as long as nobody has seen that.
+        var keptIn = CGSize.zero
     }
 
     /// By the tab in front. When another tab of the group comes to the front, the whole entry is handed over to it before
@@ -495,7 +497,7 @@ struct FramePlan {
             // While paused nobody has told the strip what came and went
             var columns = kept
             columns.sync(windows: live.map(\.windowId.rawId), focused: nil, portrait: context.screen.isPortrait)
-            let places = Dictionary(uniqueKeysWithValues: columns.placements(on: context.screen, context.lag).map { ($0.window, $0) })
+            let places = Dictionary(uniqueKeysWithValues: columns.placements(on: context.screen, context.lag, narrow: narrowWidths).map { ($0.window, $0) })
             note(root, context.area, context.area)
             leftAlone += windows.filter { !$0.lifeStatus.isInhabited }.map { LeftAlone(window: $0, reason: .takesNoSpace) }
             var stands: [UInt32: CGRect] = [:]
@@ -647,7 +649,8 @@ struct FramePlan {
     /// furthest right has one, unless its Dock is there. If there is none at all, today's place.
     ///
     /// macOS and some apps keep a sliver of a window in sight, and nobody knows of it before. So of the two corners of a
-    /// display the one counts where such a window, that much further in, isn't on another display either.
+    /// display the one counts where such a window, that much further in, isn't on another display either. Once it has been seen
+    /// how much of it stays (`Known.keptIn`), the window goes where the least of that is in view, also beside another display.
     private func parkingPlace(_ window: Window, _ slot: Rect?, _ corners: [ParkingCorner]) -> (display: CGDirectDisplayID, topLeft: Point) {
         let own = corners[0].display, size = parkingSize(window, slot, on: own)
         // Zoom will jump off if you do one pixel offset https://github.com/nikitabobko/AeroSpace/issues/527
@@ -667,7 +670,15 @@ struct FramePlan {
             let further = topLeft(corner) + Point(x: corner.corner == .bottomLeftCorner ? Self.sliver : -Self.sliver, y: -Self.sliver)
             return displays.allSatisfy { $0.id == corner.display.id || Self.shownLength(Rect(further, size), on: $0.rect) <= 1 + Self.tolerance }
         }
-        let first = corners.first(where: isOutOfSight) ?? corners[0]
+        let keptIn = known[window.windowId]?.keptIn ?? .zero
+        /// What would be in view there, on whichever display.
+        func areaInSight(_ corner: ParkingCorner) -> CGFloat {
+            let frame = Rect(topLeft(corner) + Point(x: corner.corner == .bottomLeftCorner ? keptIn.width : -keptIn.width, y: -keptIn.height), size).cgRect
+            return displays.map { $0.rect.cgRect.intersection(frame) }.filter { !$0.isNull }.map { $0.width * $0.height }.reduce(0, +)
+        }
+        let hiding = corners.filter(isOutOfSight)
+        if keptIn != .zero, let least = hiding.map(areaInSight).min(), let place = hiding.first(where: { areaInSight($0) <= least + 1 }) { return (place.display.id, topLeft(place)) }
+        let first = hiding.first ?? corners[0]
         let place = corners.first { $0.display.id == first.display.id && isOutOfSight($0) && staysOnItsDisplay($0) } ?? first
         return (place.display.id, topLeft(place))
     }

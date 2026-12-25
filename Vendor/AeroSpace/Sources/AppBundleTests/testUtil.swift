@@ -93,6 +93,7 @@ func setUpWorkspacesForTests() {
     resetWorkspaceMonitorShapesForTests()
     resetTilingLayoutsForTests()
     smallestSizes = [:]
+    narrowWidths = [:]
     displaysClipWindows = { true }
     picturesPerSecond = { _ in 60 }
     resetPanForTests()

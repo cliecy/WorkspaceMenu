@@ -397,6 +397,7 @@ final class SwitchDriver {
         }
         let known = Set(windows.values.map(\.windowId.rawId))
         smallestSizes = smallestSizes.filter { known.contains($0.key) }
+        narrowWidths = narrowWidths.filter { known.contains($0.key) }
         answeredAt = answeredAt.filter { windows[$0.key] != nil }
         retried = retried.filter { windows[$0] != nil }
         places = places.filter { windows[$0.key] != nil }
@@ -417,6 +418,7 @@ final class SwitchDriver {
 
     private func knowledge() -> FramePlan.Knowledge {
         endAsks()
+        noteKeptIn()
         var knowledge: FramePlan.Knowledge = [:]
         for (id, window) in windows {
             var known = FramePlan.Known()
@@ -428,9 +430,23 @@ final class SwitchDriver {
             }
             known.seen = known.seen ?? told[id]
             known.ask = asks[id]
+            known.keptIn = keptIn[window.app.pid] ?? .zero
             knowledge[window.windowId] = known
         }
         return knowledge
+    }
+
+    /// How much further in than asked an app keeps its windows that wait in a corner, by its pid. The most that was ever seen.
+    private var keptIn: [Int32: CGSize] = [:]
+
+    private func noteKeptIn() {
+        for (id, window) in state.windows where window.goal == .hidden && window.ask == nil {
+            guard let corner = corners[id], let seen = window.seen, let pid = windows[id]?.app.pid else { continue }
+            let (x, y) = (abs(seen.minX - corner.x), corner.y - seen.minY)
+            // Further away it is no sliver any more: somebody has moved it, or it is on its way
+            guard max(x, y) > 2, x <= SwitchOwner.Limit.sliver, 0 ... SwitchOwner.Limit.sliver ~= y else { continue }
+            keptIn[pid] = CGSize(width: max(keptIn[pid]?.width ?? 0, x), height: max(keptIn[pid]?.height ?? 0, y))
+        }
     }
 
     // MARK: Focus
@@ -590,6 +606,14 @@ final class SwitchDriver {
             guard let smallest = smallestSizes[window.windowId.rawId], let seen = state.windows[id]?.seen?.size else { continue }
             let new = CGSize(width: seen.width < smallest.width - 1 ? 0 : smallest.width, height: seen.height < smallest.height - 1 ? 0 : smallest.height)
             if new != smallest { smallestSizes[window.windowId.rawId] = new == .zero ? nil : new }
+        }
+        // Over the edge to another display it counts how wide a window is, not its column
+        for (id, window) in windows {
+            guard let it = state.windows[id], it.ask == nil, case .at(let frame) = it.goal, let seen = it.seen, answeredAt[id].map({ now - $0 >= Self.echo }) ?? true else { continue }
+            let width = window.scrollingWorkspace != nil && seen.width < frame.width - Self.width ? Double(seen.width) : nil
+            if width == narrowWidths[window.windowId.rawId] { continue }
+            narrowWidths[window.windowId.rawId] = width
+            hasLearned = true
         }
         if hasLearned { RefreshOwner.shared.request(.layout, .globalObserver("smallest size")) }
     }
