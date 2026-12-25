@@ -94,6 +94,8 @@ func setUpWorkspacesForTests() {
     resetTilingLayoutsForTests()
     smallestSizes = [:]
     displaysClipWindows = { true }
+    picturesPerSecond = { _ in 60 }
+    resetPanForTests()
     resetWorkspaceWindowSetsForTests()
     resetFloatingOriginsForTests()
     RefusedApps.shared.reset()

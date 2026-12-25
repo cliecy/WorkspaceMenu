@@ -393,7 +393,7 @@ enum NewWindowOrigin {
     hotkey: Bool = false,
     _ body: @MainActor () async -> T,
 ) async -> T? {
-    guard workspaceMenuEngineReady, let token: RunSessionGuard = .isServerEnabled else { return nil }
+    guard workspaceMenuEngineReady || isUnitTest, let token: RunSessionGuard = .isServerEnabled else { return nil }
     return try? await runLightSession(hotkey ? .hotkeyBinding : .menuBarButton, token) { await body() }
 }
 

@@ -838,11 +838,7 @@ extension ColumnStrip {
         if workspace.columns.isEmpty { workspace.scrollOffset = 0 }
         carryPlacesOver()
         if workspace.columns.isEmpty { pan = nil }
-        if let pan {
-            workspace.scrollOffset = pan.offset
-            workspace.targetScrollOffset = pan.offset
-            return
-        }
+        if pan != nil { return followPan() }
         var shown = shownWorkspace
         // A single column is always in the middle, wherever the view was held before.
         if shown.columns.count < 2 { shown.scrollFocus = nil }
