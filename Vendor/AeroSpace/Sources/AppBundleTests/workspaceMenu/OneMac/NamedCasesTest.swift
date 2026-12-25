@@ -1934,6 +1934,34 @@ import Testing
         }
     }
 
+    /// J's seeds 30165, 30186 and 30276. The same while the displays are arranged anew or change their size: macOS moves the windows, and the
+    /// new tab never stood where anybody saw the old one.
+    @Test(arguments: ["moves", "shrinks", "goes"], [1, 40, 100]) func e57TheTabChangesWhileTheDisplaysChange(_ how: String, _ cost: Int) {
+        for pause in [-300, -40, -1, 0, 1, 40, 300] {
+            for isBeside in [false, true] {
+                let run = MacRun(world([takes(cost.ms), usual], [w(0, 3), w(1, 3), w(1, 1)] + (isBeside ? [w(0, 3), w(0, 4)] : []), displays: two), isTraced: true)
+                run.does("wait \(1500 + cost * 40)")
+                func change() {
+                    run.judge.displaysChange()
+                    let first = FakeMac.Display.wide, second = FakeMac.Display.right
+                    run.mac.setDisplays(how == "goes" ? [first] : [first, how == "moves" ? second.moved(by: -first.frame.width - second.frame.width)
+                            : .init(2, CGRect(x: second.frame.minX, y: second.frame.minY, width: 1280, height: 800))])
+                }
+                var new: UInt32 = 0
+                func tab() { new = run.mac.changeTab(run.window(1), isNew: true).id }
+                if pause < 0 { change() } else { tab() }
+                if pause != 0 { run.does("wait \(abs(pause))") }
+                if pause < 0 { tab() } else { change() }
+                run.does("wait \(4000 + cost * 80)")
+                #expect(run.home(of: new) == "3" && run.engine.window(1)?.lifeStatus == .invisible, "pause \(pause), beside \(isBeside): on \(run.home(of: new) ?? "none")")
+                _ = run.end()
+                if let folder = ProcessInfo.processInfo.environment["WM_CASE_LOGS"] {
+                    try? run.mac.trace.text.write(toFile: "\(folder)/displays-\(how)-\(cost)-\(pause)-\(isBeside).txt", atomically: true, encoding: .utf8)
+                }
+            }
+        }
+    }
+
     /// 56, seed 22. A key right after a tab change, and the app needs long to say which tab it has now. What the person means is the window,
     /// whichever of its tabs the engine knows by then.
     @Test(arguments: [1, 40, 70, 100], [true, false]) func e56AKeyAfterATabChangeWorksOnTheWindow(_ cost: Int, _ isNew: Bool) {
