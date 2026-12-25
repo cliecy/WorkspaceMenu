@@ -100,6 +100,10 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     /// A key was pressed at the same moment as something else happened.
     private var isAnyonesGuess = false
     private var isPaused = false
+    /// The tab that shows now in the place of this one.
+    private var tabs: [UInt32: UInt32] = [:]
+    /// Closed or in the Dock, and the program may not know it yet.
+    private var gone: Set<UInt32> = []
 
     private struct Act {
         enum What {
@@ -177,7 +181,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     @MainActor private func willRun(_ raw: String) {
         guard keys == .open, case .command(raw)? = acts.first?.what else { return }
         if isRearranged || isJustResumed { current = globalFocus.workspace.name }
-        if globalFocus.workspace.name == current { keys = globalFocus.windowOrNil.map { .window($0.number) } ?? .desktop }
+        if globalFocus.workspace.name == current { keys = keys(of: globalFocus.windowOrNil?.number) }
     }
 
     /// The body of a command has run.
@@ -185,6 +189,14 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         guard let index = acts.firstIndex(where: { if case .command(raw) = $0.what { $0.result == nil } else { false } }) else { return }
         acts[index].result = (globalFocus.workspace.name, globalFocus.windowOrNil?.number)
         goOn()
+    }
+
+    /// The program may have a window in mind that another tab has replaced, or that is gone. Then another one gets the keys, and
+    /// only the program can say which.
+    private func keys(of window: UInt32?) -> Keys {
+        guard var window else { return .desktop }
+        while let tab = tabs[window] { window = tab }
+        return gone.contains(window) ? .open : .window(window)
     }
 
     @MainActor private func goOn() {
@@ -235,7 +247,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
                 keys = .some
             default: break
         }
-        if keys == .some { keys = result.workspace == current ? result.window.map { .window($0) } ?? .desktop : .open }
+        if keys == .some { keys = result.workspace == current ? self.keys(of: result.window) : .open }
         wants(keys, since: act.at)
         // Not `globalFocus`: an old command that a newer one has overtaken still sees the focus it began with
         let shown = currentFocus.live.workspace.name
@@ -272,12 +284,14 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     @MainActor func opens(_ window: UInt32) {
         begins(isPlain: false)
         homes[window] = nil
+        gone.remove(window)
         acts.append(Act(what: .opens(window), at: mac.clock.now))
         goOn()
     }
 
     /// Windows close, or go to the Dock. The workspace stays.
     func loses(_ windows: [UInt32]) {
+        gone.formUnion(windows)
         hides(windows)
         for window in windows { homes[window] = nil }
     }
@@ -296,6 +310,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
 
     func changesTab(_ old: UInt32, _ new: UInt32) {
         begins(isPlain: false)
+        tabs[old] = new
         homes[new] = homes.removeValue(forKey: old)
         places[new] = places.removeValue(forKey: old)
         if keys == .window(old) { wants(.window(new), since: mac.clock.now) }
@@ -677,7 +692,8 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
             }
             if let pair, there.count == new.count {
                 over += moment.to - moment.from
-                if over > worst.time { worst = (over, Limit.over + need(pair.old), pair.old, pair.new) }
+                // An app that makes something else of what it is asked may cost the full wait, once
+                if over > worst.time { worst = (over, (piece.insists.isEmpty ? Limit.over : Limit.old + Limit.slack) + need(pair.old), pair.old, pair.new) }
             } else {
                 over = 0
             }

@@ -364,7 +364,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         if !SwitchDriver.shared.isAtRest { open.append("the switch: \(SwitchDriver.shared.waiting)") }
         if !RefreshOwner.shared.isAtRest { open.append("a refresh") }
         if TrayMenuModel.shared.isEnabled, let request = FocusOwner.shared.requests.newest, request.state == .waiting || request.state == .sent { open.append("the focus") }
-        for app in apps.values.sorted(by: { $0.pid < $1.pid }) where app.writer.owesFlag { open.append("\(app.fake.name) has not got its flag back") }
+        for app in apps.values.sorted(by: { $0.pid < $1.pid }) where app.writer.owesFlag && !app.fake.hasEnded { open.append("\(app.fake.name) has not got its flag back") }
         if mac.isRestless { open.append("the main thread, which never comes to an end") }
         return open
     }
