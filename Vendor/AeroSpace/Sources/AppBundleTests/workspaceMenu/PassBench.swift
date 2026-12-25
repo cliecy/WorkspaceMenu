@@ -1097,6 +1097,7 @@ final class PassBench {
         self.motion = motion
         self.gaps = gaps
         log = BenchLog(clock)
+        Self.bringPoolToMain(true)
         setUpEngine()
         GlobalObserver.observe(app: appCenter, workspace: workspaceCenter)
     }
@@ -1616,6 +1617,16 @@ final class PassBench {
     private(set) var isRestless = false
     private var turns = 0, turnsAt = 0
 
+    /// `Task.yield` goes through the thread pool of Swift. On a busy Mac it sometimes comes back before work that was ready
+    /// earlier: a chain of 8 steps took 5 turns as a rule and up to 189 (3 of 1000 times more than 16), and then `quiet` ended in the
+    /// middle of it. While a bench runs, the pool's work goes to the main thread too, and everything has one order.
+    private static func bringPoolToMain(_ isOn: Bool) {
+        typealias Original = @convention(thin) (UnownedJob) -> Void
+        typealias Hook = @convention(thin) (UnownedJob, Original) -> Void
+        let hook = unsafe dlsym(dlopen(nil, RTLD_LAZY), "swift_task_enqueueGlobal_hook") ?? dieT("This Swift runtime has no hook for the thread pool")
+        unsafe hook.assumingMemoryBound(to: Hook?.self).pointee = isOn ? { job, _ in unsafe MainActor.shared.enqueue(job) } : nil
+    }
+
     /// Lets every task run until all of them wait for something. No time passes.
     func quiet() async {
         var calm = 0, last = clock.activity
@@ -1716,6 +1727,7 @@ final class PassBench {
         SwitchDriver.shared = SwitchDriver(.none)
         NativeTabs.shared.reset()
         forgetTrees()
+        Self.bringPoolToMain(false)
         #expect(MacApp.allAppsMap.isEmpty && MacWindow.allWindowsMap.isEmpty, "The bench reached the real Mac")
     }
 }
