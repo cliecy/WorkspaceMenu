@@ -110,8 +110,9 @@ public struct RowPicture: Equatable, Sendable {
     private var shown: RowPicture?
 
     init(press: @escaping () -> Void, move: @escaping (CGPoint) -> Void) {
-        // No screenshot, no shared screen and no picture of our own has it
-        panel = makeOverlayPanel(level: Self.level, ignoresMouseEvents: false, sharingType: .none, collectionBehavior: [.ignoresCycle, .stationary])
+        // Screenshots and shared screens show it like the window that it stands for. Our own pictures are of single windows
+        // or of the desktop, whose windows lie far below this level (`ribbonProxyIsDesktop`), so none of them has it.
+        panel = makeOverlayPanel(level: Self.level, ignoresMouseEvents: false, sharingType: .readOnly, collectionBehavior: [.ignoresCycle, .stationary])
         panel.title = "WorkspaceMenu Row"
         panel.setAccessibilityElement(false)
         panel.setAccessibilityHidden(true)
@@ -127,6 +128,7 @@ public struct RowPicture: Equatable, Sendable {
 
     var number: Int { panel.windowNumber }
     var frame: CGRect { panel.frame }
+    var sharingType: NSWindow.SharingType { panel.sharingType }
     var pictureFrame: CGRect { picture.frame }
 
     var image: CGImage? {

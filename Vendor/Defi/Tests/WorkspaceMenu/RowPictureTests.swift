@@ -1,4 +1,4 @@
-import CoreGraphics
+import AppKit
 import Testing
 
 @testable import DefiMacOS
@@ -33,5 +33,10 @@ import Testing
 
     @Test func outOfViewNothingIsLeft() {
         #expect(RowPicture(window: 1, frame: CGRect(x: 2000, y: 28, width: 956, height: 1049), area: area).part.isEmpty)
+    }
+
+    @Test func screenshotsHaveItAndThePictureOfTheWallpaperDoesNot() {
+        #expect(RowPanel(press: {}, move: { _ in }).sharingType == .readOnly)
+        #expect(!ribbonProxyIsDesktop(layer: RowPanel.level.rawValue))
     }
 }
