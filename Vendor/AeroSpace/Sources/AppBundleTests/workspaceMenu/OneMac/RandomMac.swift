@@ -217,6 +217,7 @@ extension MacWorld {
         if seed <= MacSequence.closers { return MacWorld(seed: seed, displays: displays, habits: habits, apps: apps, windows: windows, layouts: kept) }
         var tabs = BenchRandom(seed: ~(seed &* 86_028_121))
         for index in windows.indices { windows[index].tabs = tabs.pick([1, 1, 1, 2, 3, 4]) }
+        habits.swapsTabsAfter = tabs.pick([0, 5.ms, 30.ms, 70.ms])
         return MacWorld(seed: seed, displays: displays, habits: habits, apps: apps, windows: windows, layouts: kept)
     }
 }
