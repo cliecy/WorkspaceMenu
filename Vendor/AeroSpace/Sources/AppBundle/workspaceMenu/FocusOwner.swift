@@ -1161,10 +1161,18 @@ final class FocusTurn {
         let entersNativeSpace = intent.fullscreen != nil && intent.fullscreen == focus?.windowId
         // Also without a change in the model, macOS can be elsewhere
         let isElsewhere = (picksWorkspace != nil || picksFocus) && !owner.isInFront(focus)
-        guard before != focus || entersNativeSpace || isElsewhere || !owner.isAskedFor(focus) else { return }
+        let isBehindSpace = focus.map(isBehindNativeSpace) ?? false
+        guard before != focus || entersNativeSpace || isBehindSpace || isElsewhere || !owner.isAskedFor(focus) else { return }
         // From a native fullscreen Space macOS switches the Space first. Nothing slides in sight there.
-        owner.ask(focus, raises: focus != nil && (leavesNativeSpace || entersNativeSpace), waitsForFrame: before?.inNativeSpace != true)
+        owner.ask(focus, raises: focus != nil && (leavesNativeSpace || entersNativeSpace || isBehindSpace), waitsForFrame: before?.inNativeSpace != true)
         if picksWorkspace != nil || picksFocus || hasDecided { owner.requestOfCommand = owner.requests.newest?.number }
+    }
+
+    /// It has gone to a display where an app in native fullscreen is in front of the desktop. That it had the keyboard before isn't enough: macOS
+    /// brings the desktop back once the window is raised there.
+    private func isBehindNativeSpace(_ window: Window) -> Bool {
+        guard !window.inNativeSpace, let workspace = window.nodeWorkspace, workspace.isVisible else { return false }
+        return SwitchDriver.shared.windowInFullscreenSpace(on: workspace.workspaceMonitorInfo) != nil
     }
 
     /// Nobody has to wait for it any more.
