@@ -1652,6 +1652,28 @@ import Testing
         }
     }
 
+    /// 47, seeds 10657, 10937 and 10680. The front tab is in the Dock or in native fullscreen, and the tab behind it is no window
+    /// to go to. When nothing else is left on the workspace, the empty desktop keeps the keys. Else a hidden window gets them.
+    @Test(arguments: ["minimise front", "native; wait 1500; workspace 1"], ["shut front", "hide front", "quits front"]) func j47TheTabBehindIsNoWindow(_ away: String, _ step: String) {
+        for cost in [1, 40] {
+            // App 0 has another window on workspace 2
+            on(world([takes(cost.ms), usual, usual, usual], [w(0, 1), w(1, 1), w(0, 2), w(2, 3), w(3, 4)]), known: "47: a tab whose front tab is away counts as a window") { run in
+                run.does("click -1; wait 1500; changeTab front; wait \(1500 + cost * 25); \(away); wait 1500; click -2; wait 500; \(step); wait 3000")
+                #expect(run.mac.isProgramInFront && run.focused == "1")
+                run.does("workspace 2; wait 1500; workspace 1; wait 1500")
+                #expect(run.mac.isProgramInFront && run.focused == "1")
+            }
+        }
+    }
+
+    /// 47, seed 10195. Its app was hidden and is back. The tab behind takes no space.
+    @Test(arguments: [1, 40], [true, false]) func j47TabsComeBackFromHiding(_ cost: Int, _ isAlone: Bool) {
+        on(world([takes(cost.ms), usual, usual], [w(0, 1), w(isAlone ? 1 : 0, isAlone ? 2 : 1), w(2, 3)]), known: "47: a tab whose front tab is away counts as a window") { run in
+            run.does("click -1; wait 1500; changeTab front; wait \(1500 + cost * 25); hide front; wait 1500; unhide 0; wait 3000")
+            #expect(run.window(4).shown.width > (isAlone ? 1900 : 900))
+        }
+    }
+
     // MARK: Found by the random runs
 
     struct Found: Sendable, CustomTestStringConvertible {

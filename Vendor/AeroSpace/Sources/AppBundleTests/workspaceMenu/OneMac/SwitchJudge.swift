@@ -21,6 +21,7 @@ enum Question: String, CaseIterable, Comparable {
     case shown = "another workspace is shown than the one asked for"
     case unhidden = "an app that the person has hidden shows again by itself"
     case homes = "a window is on another workspace than the person put it"
+    case closes = "another window is told to close than the one that the person had in front"
     case lost = "a window is on no workspace"
     case corner = "a window of a visible workspace is out of sight"
     case inView = "a window of a hidden workspace is in view"
@@ -68,12 +69,14 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         (self.mac, self.program, self.covered, self.lastCommand) = (mac, program, covered, lastCommand)
         screen = Self.look(at: mac)
         key = (mac.keyWindow?.id, mac.clock.now)
+        fronts = [key]
         learn()
         previous = prevFocusedWorkspace?.name
         mac.watcher = self
         program.willRun = { [unowned self] in willRun($0) }
         program.hasRun = { [unowned self] in hasRun($0) }
         program.hasIgnored = { [unowned self] in hasIgnored($0) }
+        program.closes = { [unowned self] in if mac.windows[$0]?.place != .closed { closing.append($0) } }
         rests()
     }
 
@@ -146,6 +149,9 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         var result: (workspace: String, window: UInt32?, at: Micro)?
         /// The windows that it has sent to another workspace, as the tree says.
         var sent: [UInt32] = []
+        /// The window that had the keys on the screen when the key was pressed, and those that this command has told to close.
+        var seen: UInt32?
+        var closed: [UInt32] = []
         var isOver: Bool { if case .command = what { result != nil } else { true } }
     }
 
@@ -223,7 +229,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         overtakesPick()
         let need = raw.hasPrefix("workspace") ? 0 : (acts.last { !$0.isOver }?.need ?? 0) + (mac.front.map(need) ?? 0)
         let isBlind = mac.frontToTell != mac.toldFront || mac.clock.now - lastSurprise < 300.ms || lastPick > lastCommand && (isRight == false || !isPickInView)
-        acts.append(Act(what: .command(raw), at: mac.clock.now, isBlind: isBlind, need: need))
+        acts.append(Act(what: .command(raw), at: mac.clock.now, isBlind: isBlind, need: need, seen: mac.keyWindow?.id))
         if raw.hasPrefix("list-") { return }
         // Until macOS says that an app is hidden, the program takes its windows for there, and may ask for one
         for app in mac.apps where app.isHidden && !app.isKnownToBeHidden { hidden[app.pid] = nil }
@@ -244,12 +250,19 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     }
 
     private var ranAt: Micro?
+    /// Told to close by the command that runs.
+    private var closing: [UInt32] = []
+    /// The tabs that show once those have gone.
+    private var nextTabs: (tabs: Set<UInt32>, since: Micro) = ([], .min / 2)
 
     /// The body of a command has run.
     @MainActor private func hasRun(_ raw: String) {
         ranAt = mac.clock.now
-        guard let index = acts.firstIndex(where: { if case .command(raw) = $0.what { $0.result == nil } else { false } }) else { return }
+        let open = acts.indices.filter { if case .command(raw) = acts[$0].what { acts[$0].result == nil } else { false } }
+        // The second `close` runs before the first one if the app of that one is slow
+        guard let index = open.first(where: { acts[$0].seen.map { closing.contains($0) || closing.contains(tab(of: $0)) } ?? false }) ?? open.first else { return }
         acts[index].result = (globalFocus.workspace.name, globalFocus.windowOrNil?.number, mac.clock.now)
+        (acts[index].closed, closing) = (closing, [])
         if raw.hasPrefix("move-node-to-workspace"), let target = Workspace.all.first(where: { $0.name == raw.split(separator: " ").last.map(String.init) }) {
             acts[index].sent = target.allLeafWindowsRecursive.map { tab(of: $0.number) }.filter { homes[$0] != target.name }
         }
@@ -312,8 +325,21 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         }
     }
 
+    /// The one that has the keys on the screen when they press, or the one that their keys before that lead to. It may well close none.
+    private func judgeClosing(_ act: Act) {
+        var meant = Set([act.seen, act.seen.map(tab)].compactMap { $0 })
+        if case .window(let window) = keys { meant.insert(window) }
+        // Two presses for two tabs
+        if act.at < nextTabs.since + 1000.ms { meant.formUnion(nextTabs.tabs) }
+        nextTabs = (Set(act.closed.compactMap { mac.windows[$0].flatMap(mac.tabAfter)?.id }), act.at)
+        for window in act.closed where !meant.contains(window) {
+            find(.closes, at: act.at, "window \(window), which \(whenInFront(window, act.at)), is told to close, and the person had \(act.seen.map { "window \($0)" } ?? "none") in front (keys: \(keys))")
+        }
+    }
+
     @MainActor private func ran(_ raw: String, _ act: Act) {
         guard let result = act.result else { return }
+        if raw == "close" { judgeClosing(act) }
         let isEarly = act.at < lastRun
         if !raw.hasPrefix("workspace ") { lastRun = result.at }
         if act.isBlind, !raw.hasPrefix("workspace ") {
@@ -851,7 +877,15 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     /// What the command has to ask before, and for macOS to slide away from a window in native fullscreen.
     private var needBefore: Micro = 0
     /// Which window has the keys, and since when.
-    private var key: (window: UInt32?, since: Micro) = (nil, 0)
+    private var key: (window: UInt32?, since: Micro) = (nil, 0) { didSet { fronts.append(key) } }
+    private var fronts: [(window: UInt32?, since: Micro)] = []
+
+    /// When this window had the keys, as seen from a press.
+    private func whenInFront(_ window: UInt32, _ press: Micro) -> String {
+        if let after = fronts.first(where: { $0.window == window && $0.since > press }) { return "came to the front \((after.since - press) / 1000) ms after the press" }
+        guard let index = fronts.lastIndex(where: { $0.window == window }) else { return "never had the keys" }
+        return "was in front until \((press - (index + 1 < fronts.count ? fronts[index + 1].since : press)) / 1000) ms before the press"
+    }
     /// The right window has had the keys since the person asked.
     private var hadKeys = false
     private var takenAt: Micro?
@@ -1063,7 +1097,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
 
     @MainActor private func judgeOrder() {
         for workspace in Workspace.all {
-            let tree = workspace.rootTilingContainer.allLeafWindowsRecursive.map(\.number)
+            let tree = workspace.rootTilingContainer.allLeafWindowsRecursive.map(\.number).filter { mac.windows[$0]?.place != .behindTab }
             // In a kept layout with three windows the first one can be in the middle
             let tiles = workspace.keptRecipe == nil ? tree : workspaceMenuSlotOrder(workspace.name).map { UInt32($0) }.filter(tree.contains)
             let known = isOrderOpen ? [] : order[workspace.name] ?? []
