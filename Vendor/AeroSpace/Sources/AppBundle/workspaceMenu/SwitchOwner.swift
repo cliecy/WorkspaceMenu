@@ -7,6 +7,9 @@ import CoreGraphics
 /// something happens. The order of a switch is: show, focus once the app has answered, hide once the new windows are seen.
 /// Under a cover (pictures) all three go out together.
 ///
+/// The fingers can hold a cover (`Event.hold`). Until they let go only the pictures move: no window on that display is asked for
+/// anything, so whatever ends the hold, everything is still where it was.
+///
 /// Three rules carry everything else:
 /// - Each window has at most one goal, and at most one open ask for it. A new wish changes goals, never a queue.
 /// - An answer only says that an app is done. Where a window is, only the window list says.
@@ -62,6 +65,12 @@ enum SwitchOwner {
         /// The cover gets 12 ms, and 100 more in case it hangs.
         static let coverAnswer = 112
         static let pauseAfterHungCover = 30000
+        /// The same for a cover that the fingers want to hold. After that they move the windows themselves.
+        static let holdAnswer = 50
+        /// For so long nobody has said that the fingers are still there. Both the trackpad (10 s) and the pictures (10.5 s) give up before.
+        static let hold = 11000
+        /// Only a look tells that Mission Control has come up beneath the pictures, and nothing else asks for one while they are held.
+        static let holdLook = 250
         /// No slides for this long after waking or a display change.
         static let calm = 2000
     }
@@ -129,6 +138,8 @@ enum SwitchOwner {
         var panned: Set<DisplayId> = []
         /// The user did it, and it isn't only that something was heard.
         var isCommand = false
+        /// The fingers have let go on this display, and this is where it goes. Also if that is where it was.
+        var released: DisplayId?
     }
 
     // MARK: - Events and actions
@@ -164,6 +175,14 @@ enum SwitchOwner {
         case timer
         case cover(DisplayId, number: Int, isUp: Bool)
         case lifted(DisplayId)
+        /// Fingers move what this display shows. Once more every few seconds while they are there. `isScroll`: along its row, and
+        /// not to another workspace.
+        case hold(DisplayId, isScroll: Bool)
+        /// They have let go or are lost, and nothing changes. Nil: on whichever display it is. If something changes,
+        /// `Wish.released` says so instead.
+        case release(DisplayId?)
+        /// macOS shows another Space, and the pictures are of the one before.
+        case spaceChanged
         case displays([Display])
         case lock
         /// Awake or unlocked.
@@ -183,6 +202,8 @@ enum SwitchOwner {
     enum Action: Equatable {
         /// Pictures over this display, from what it shows to the current wish. Answered by `Event.cover`.
         case cover(DisplayId, number: Int)
+        /// Pictures of what this display shows, for the fingers to move. Answered by `Event.cover`.
+        case hold(DisplayId, number: Int)
         /// Everything under the cover is in place. It goes when its slide is over.
         case land(DisplayId)
         case cancelCover(DisplayId)
@@ -321,7 +342,11 @@ enum SwitchOwner {
     }
 
     struct Cover {
-        enum Phase { case asked, up, changing, landing }
+        enum Phase {
+            case asked, up, changing, landing
+            /// For the fingers: asked, and up.
+            case holding, held
+        }
         var phase = Phase.asked
         var number: Int
         var askedAt: Time
@@ -329,6 +354,9 @@ enum SwitchOwner {
         var version: Int
         /// The workspace stays the same.
         var isScroll = false
+        /// The fingers have left the pictures anywhere, and no answer since says that they are on their way from there. Taken away now,
+        /// everything would jump.
+        var isAnywhere = false
     }
 
     struct Stage {
@@ -345,6 +373,8 @@ enum SwitchOwner {
         /// One that lands may be gone before the next window has moved, so it hides nothing any more.
         var phase: Cover.Phase? { cover?.phase == .landing ? nil : cover?.phase }
         var isOutOfSight: Bool { scene?.isOutOfSight ?? false }
+        /// The fingers have it, or are about to.
+        var isHeld: Bool { phase == .holding || phase == .held }
     }
 
     struct Echo {
@@ -394,6 +424,11 @@ enum SwitchOwner {
         init(displays: [Display], now: Time) { stages = displays.map { Stage(display: $0, since: now) } }
     }
 
+    /// It has to be hidden, and is. One that still waits for its turn is not.
+    static func isAway(_ id: WindowId, _ state: State) -> Bool {
+        state.windows[id].map { $0.goal == .hidden && $0.seen != nil && Step(state: state, now: 0).isReached($0) } ?? false
+    }
+
     static func step(_ state: State, _ event: Event, now: Time) -> (State, [Action]) {
         var step = Step(state: state, now: now)
         guard !state.hasQuit else { return (state, []) }
@@ -428,6 +463,7 @@ private struct Step {
             case .looked(let frames): look(frames)
             case .front(let window): front(window)
             case .chosen(let window):
+                release(nil)
                 if let window, state.windows[window] != nil { state.front = window; follow(window) } else { state.chosenUntil = now + Limit.echo }
             case .timer: state.timer = nil
             case .cover(let display, let number, let isUp): cover(display, number, isUp)
@@ -435,8 +471,12 @@ private struct Step {
                 guard let index = stage(display), let cover = state.stages[index].cover else { break }
                 switch cover.phase {
                     case .asked, .changing: state.stages[index].cover!.phase = .asked // The one before
-                    case .up, .landing: state.stages[index].cover = nil
+                    case .holding: break // The same
+                    case .up, .landing, .held: state.stages[index].cover = nil
                 }
+            case .hold(let display, let isScroll): hold(display, isScroll)
+            case .release(let display): release(display)
+            case .spaceChanged: cancelCovers { $0.isHeld }
             case .displays(let displays):
                 cancelCovers()
                 state.stages = displays.map { display in
@@ -553,8 +593,16 @@ private struct Step {
             for id in new where wish.hidden[id] != nil && (!known.contains(id) || !wish.isCommand) && !(state.windows[id]!.seen.map(isHidden) ?? false) {
                 state.windows[id]!.opensUntil = now + Limit.opens
             }
+            // Pictures would hide the fullscreen Space
+            if stage.isHeld, scene.isOutOfSight {
+                stage.cover = nil
+                state.stages[index].cover = nil
+                actions.append(.cancelCover(stage.display.id))
+            }
             guard scene.isOther(than: stage.scene) else {
                 state.stages[index].scene?.strip = scene.strip
+                // A command ends it as well, although only the keys go to another window
+                if wish.released == stage.display.id || wish.isCommand { release(stage.display.id) }
                 continue
             }
             // There is no picture of a window that was just born, and one that comes from elsewhere has no way on this strip.
@@ -568,7 +616,7 @@ private struct Step {
                 stage.since = now
                 stage.isFresh = false
             }
-            if hasNew, let cover = stage.cover, cover.isScroll {
+            if hasNew, let cover = stage.cover, cover.isScroll, !stage.isHeld, !cover.isAnywhere {
                 stage.cover = nil
                 actions.append(.cancelCover(stage.display.id))
             }
@@ -577,6 +625,7 @@ private struct Step {
                     askCover(&stage, .asked, isScroll: isScroll)
                 }
                 case .up: askCover(&stage, .changing, isScroll: stage.cover!.isScroll)
+                case .holding, .held: letGo(&stage)
                 case .asked, .changing: break // Again when it has answered
             }
             state.stages[index] = stage
@@ -741,6 +790,7 @@ private struct Step {
             if !isEither, !isLate(window), let index = state.echoes.firstIndex(where: { $0.from == echo || $0.from == .anyApp }) { state.echoes.remove(at: index) }
             if let focus = state.focus { state.focus = Owner.OwedFocus(target: focus.target, since: focus.since) }
         } else if let window {
+            release(nil)
             follow(window)
         }
     }
@@ -767,7 +817,7 @@ private struct Step {
 
     private mutating func askCover(_ stage: inout Owner.Stage, _ phase: Owner.Cover.Phase, isScroll: Bool) {
         state.lastNumber += 1
-        stage.cover = Owner.Cover(phase: phase, number: state.lastNumber, askedAt: now, version: stage.version, isScroll: isScroll)
+        stage.cover = Owner.Cover(phase: phase, number: state.lastNumber, askedAt: now, version: stage.version, isScroll: isScroll, isAnywhere: stage.phase == .held || stage.cover?.isAnywhere ?? false)
         actions.append(.cover(stage.display.id, number: state.lastNumber))
     }
 
@@ -777,7 +827,11 @@ private struct Step {
             return
         }
         guard cover.number == number else { return }
-        if !isUp {
+        state.stages[index].cover!.isAnywhere = false
+        if cover.phase == .holding {
+            state.stages[index].cover = isUp ? cover : nil
+            state.stages[index].cover?.phase = .held
+        } else if !isUp {
             state.stages[index].cover = nil
         } else if cover.version < state.stages[index].version {
             var stage = state.stages[index]
@@ -788,8 +842,40 @@ private struct Step {
         }
     }
 
-    private mutating func cancelCovers() {
-        for index in state.stages.indices where state.stages[index].cover != nil {
+    /// Not over a change that is still on its way to its first picture: that one was asked for by a key.
+    private mutating func hold(_ display: Owner.DisplayId, _ isScroll: Bool) {
+        guard let index = stage(display), !state.isLocked, !state.isPaused else { return }
+        var stage = state.stages[index]
+        if stage.isHeld {
+            if stage.phase == .held { state.stages[index].cover!.askedAt = now }
+            return
+        }
+        guard stage.phase == nil || stage.phase == .up, stage.scene != nil, !stage.isOutOfSight, now >= state.noCoverUntil else { return }
+        state.lastNumber += 1
+        stage.cover = Owner.Cover(phase: .holding, number: state.lastNumber, askedAt: now, version: stage.version, isScroll: isScroll)
+        state.stages[index] = stage
+        actions.append(.hold(display, number: state.lastNumber))
+    }
+
+    private mutating func release(_ display: Owner.DisplayId?) {
+        for index in state.stages.indices where state.stages[index].isHeld && display.map({ $0 == state.stages[index].display.id }) ?? true {
+            var stage = state.stages[index]
+            stage.version += 1
+            letGo(&stage)
+            state.stages[index] = stage
+        }
+    }
+
+    /// The pictures go to the current scene, also if that is the one they came from: they are anywhere now. The windows have as much
+    /// time for their places as after a key.
+    private mutating func letGo(_ stage: inout Owner.Stage) {
+        (stage.since, stage.isFresh) = (now, false)
+        // Not up yet: as soon as they are, they are asked for again
+        if stage.phase == .holding { (stage.cover!.phase, stage.cover!.askedAt) = (.asked, now) } else { askCover(&stage, .changing, isScroll: stage.cover!.isScroll) }
+    }
+
+    private mutating func cancelCovers(_ which: (Owner.Stage) -> Bool = { _ in true }) {
+        for index in state.stages.indices where state.stages[index].cover != nil && which(state.stages[index]) {
             state.stages[index].cover = nil
             actions.append(.cancelCover(state.stages[index].display.id))
         }
@@ -917,7 +1003,7 @@ private struct Step {
     }
 
     /// At its goal, or at what it made of it.
-    private func isReached(_ window: Owner.Window) -> Bool {
+    fileprivate func isReached(_ window: Owner.Window) -> Bool {
         guard let goal = window.goal else { return true }
         if let settled = window.settled, settled.goal == goal, let seen = window.seen, seen.isSame(settled.at) { return true }
         switch goal {
@@ -1007,8 +1093,17 @@ private struct Step {
     private mutating func endCovers() {
         for index in state.stages.indices {
             guard let cover = state.stages[index].cover else { continue }
-            guard cover.phase == .asked || cover.phase == .changing, now >= cover.askedAt + Limit.coverAnswer else { continue }
-            state.noCoverUntil = now + Limit.pauseAfterHungCover
+            let limit: Owner.Time? = switch cover.phase {
+                case .asked, .changing: Limit.coverAnswer
+                case .holding: Limit.holdAnswer
+                case .held: Limit.hold
+                case .up, .landing: nil
+            }
+            guard let limit, now >= cover.askedAt + limit else { continue }
+            if cover.phase == .held { release(state.stages[index].display.id); continue } // Lost, and it goes home
+            if cover.phase == .asked || cover.phase == .changing { state.noCoverUntil = now + Limit.pauseAfterHungCover }
+            // The windows get to their places beneath it, and then it goes
+            if cover.isAnywhere { state.stages[index].cover!.phase = .up; continue }
             state.stages[index].cover = nil
             actions.append(.cancelCover(state.stages[index].display.id))
         }
@@ -1031,7 +1126,7 @@ private struct Step {
         guard let index = stage(window.display) else { return true }
         let stage = state.stages[index]
         if stage.isOutOfSight { return true }
-        if stage.phase == .asked { return false }
+        if stage.phase == .asked || stage.isHeld { return false }
         if window.goal != .hidden { return true }
         if isOpening(window) { return false }
         if stage.isPanned { return true } // The others move on, and it would lie over them
@@ -1092,7 +1187,7 @@ private struct Step {
     private func canSend(_ focus: Owner.OwedFocus) -> Bool {
         guard case .window(let id) = focus.target, let window = state.windows[id] else { return true }
         let stage = stage(window.display).map { state.stages[$0] }
-        if stage?.phase == .asked { return false }
+        if stage?.phase == .asked || stage?.isHeld ?? false { return false }
         return stage?.phase != nil || stage?.isOutOfSight ?? false || window.ask?.hasMoved ?? (window.goal != nil && hasArrived(window)) || now >= focus.since + Limit.focus
     }
 
@@ -1112,7 +1207,7 @@ private struct Step {
         guard let index = stage(window.display), !state.stages[index].isOutOfSight else { return false }
         switch state.stages[index].phase {
             case .up, .changing: return !(window.goal == .hidden ? isReached(window) || isOpening(window) : hasArrived(window)) // As `land`
-            case .asked: return false
+            case .asked, .holding, .held: return false
             case nil, .landing: return !hasArrived(window) && hasOldWindows(window.display) && now < state.stages[index].since + Limit.hide
         }
     }
@@ -1137,7 +1232,8 @@ private struct Step {
 
     /// Often while something waits to see a window, else once when it must be at rest.
     private var nextLook: Owner.Time? {
-        state.windows.values.compactMap { window in
+        let held = state.stages.contains { $0.phase == .held } ? state.lastLook + Limit.holdLook : nil
+        return ([held] + state.windows.values.map { window in
             guard let doneAt = window.ask?.doneAt else { return nil }
             guard isAwaited(window) else {
                 // Its size seems wrong. If it was only late, this look takes the place of the one at rest
@@ -1159,7 +1255,7 @@ private struct Step {
             // It is there, and only has to stay
             if case .at(let frame) = window.goal, let seen = window.seen, seen.isAt(frame), now < window.stillSince + Limit.still { return window.stillSince + Limit.still }
             return state.lastLook + Limit.look
-        }.min()
+        }).compactMap { $0 }.min()
     }
 
     /// How long the list may show another size than the app says it has. macOS cuts one only at the edge of a display that the window
@@ -1183,6 +1279,8 @@ private struct Step {
         for stage in state.stages {
             switch stage.phase {
                 case .asked, .changing: times.append(stage.cover!.askedAt + Limit.coverAnswer)
+                case .holding: times.append(stage.cover!.askedAt + Limit.holdAnswer)
+                case .held: times.append(stage.cover!.askedAt + Limit.hold)
                 case .up: times.append(stage.since + Limit.hide)
                 case nil, .landing: if hasOldWindows(stage.display.id) { times.append(stage.since + Limit.hide) }
             }

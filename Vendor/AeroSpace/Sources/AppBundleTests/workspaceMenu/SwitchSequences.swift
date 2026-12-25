@@ -13,15 +13,23 @@ struct SwitchSequence {
         case drags(Int, Int), pulled(Int), movesItself(Int), missionControl, blind
         case arranges(Int, Int), activatesItself(Int)
         case pause, resume, lock, wake, unplug, plug, losesCover, quit
+        case holds(UInt32), letsGo(String?, UInt32), isLost, space
     }
 
     let seed: UInt64
     var steps: [Step] = []
 
-    init(seed: UInt64, length: Int = 24) {
+    /// `swipes`: in between, fingers take what a display shows, and whatever comes next happens under them.
+    init(seed: UInt64, length: Int = 24, swipes: Bool = false) {
         self.seed = seed
         var random = BenchRandom(seed: seed)
-        while steps.count < length { steps.append(Self.step(&random)) }
+        while steps.count < length {
+            if swipes, random.number(0 ... 2) == 0 {
+                let display = UInt32(random.number(1 ... 2))
+                steps.append(random.pick([.holds(display), .holds(display), .letsGo(nil, display), .letsGo("\(random.number(1 ... 4))", display), .isLost, .space]))
+            }
+            steps.append(Self.step(&random))
+        }
         if random.number(0 ... 4) == 0 { steps.append(.quit) }
     }
 
@@ -130,6 +138,10 @@ struct SwitchSequence {
             case .plug: world.setDisplays([SwitchWorld.main, SwitchWorld.second])
             case .losesCover: world.losesCover(1)
             case .quit: world.quit()
+            case .holds(let display): if world.displays.contains(where: { $0.id == display }) { world.hold(display) }
+            case .letsGo(let name, let display): if name.map({ world.display(of: $0) == display }) ?? world.displays.contains(where: { $0.id == display }) { world.letGo(at: name, on: display) }
+            case .space: if !world.hasQuit { world.feed(.spaceChanged) }
+            case .isLost: if !world.hasQuit { world.feed(.release(nil)) }
         }
     }
 
@@ -150,13 +162,13 @@ struct SwitchSequence {
 
     /// Plays these seeds on threads of its own with two cores to spare: other tests measure time.
     /// Returns what went wrong, by seed.
-    static func failures(_ seeds: ClosedRange<UInt64>, length: Int = 24) -> [UInt64: [String]] {
+    static func failures(_ seeds: ClosedRange<UInt64>, length: Int = 24, swipes: Bool = false) -> [UInt64: [String]] {
         let found = Found(), done = DispatchSemaphore(value: 0)
         let count = max(1, ProcessInfo.processInfo.activeProcessorCount - 2)
         for index in 0 ..< count {
             let thread = Thread {
                 for seed in stride(from: seeds.lowerBound + UInt64(index), through: seeds.upperBound, by: count) {
-                    let faults = SwitchSequence(seed: seed, length: length).run().check()
+                    let faults = SwitchSequence(seed: seed, length: length, swipes: swipes).run().check()
                     if !faults.isEmpty { found.add(seed, faults) }
                 }
                 done.signal()
