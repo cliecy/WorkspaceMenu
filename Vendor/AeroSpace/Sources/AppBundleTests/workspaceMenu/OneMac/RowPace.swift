@@ -101,6 +101,14 @@ struct RowPace {
         return sum
     }
 
+    /// The refreshes at which a window isn't where the fingers were a refresh before, to a point. A step can't be seen sooner than that:
+    /// it is asked for right after one refresh and shown by the next. The first two points of the way may be missing, while the row is taken.
+    var astray: Int {
+        zip(refreshes, refreshes.dropFirst()).count { last, now in
+            last.isHeld && now.isHeld && abs(last.fingers) >= 2 && !now.windows.values.allSatisfy { abs($0 - last.fingers) <= 1 }
+        }
+    }
+
     /// Every refresh, for reading.
     var table: String {
         refreshes.map { now in

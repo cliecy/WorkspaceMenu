@@ -37,14 +37,14 @@ struct RowPaceTest {
     @Test(arguments: [60, 120], [900, 300]) func everyRefreshShowsAStep(_ rate: Int, _ time: Int) {
         for seed in 1 ... 5 as ClosedRange<UInt64> {
             let pace = pace([1, 1, 1, 1], perSecond: rate, .hand(-900, for: time, seed: seed)), held = pace.held
-            #expect(held.missed == 0 && held.tremble.most <= 1, "\(held)\n\(pace.table)")
+            #expect(pace.astray == 0 && held.tremble.most <= 1, "\(held)\n\(pace.table)")
         }
     }
 
     /// One slow app doesn't hold up the others.
     @Test(arguments: [40.0, 100]) func theOthersDontWait(_ cost: Double) {
-        let pace = pace([1, 1, cost, 1], perSecond: 60, .hand(-900, for: 900)), held = pace.only([1, 2, 4]).held
-        #expect(held.missed == 0, "\(held)\n\(pace.table)")
+        let pace = pace([1, 1, cost, 1], perSecond: 60, .hand(-900, for: 900)).only([1, 2, 4]), held = pace.held
+        #expect(pace.astray == 0 && held.due > 40, "\(held)\n\(pace.table)")
     }
 
     @Test func aTrackIsTheSameAfterItWasWritten() {

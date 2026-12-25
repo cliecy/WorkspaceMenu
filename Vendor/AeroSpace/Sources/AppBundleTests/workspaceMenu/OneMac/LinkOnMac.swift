@@ -31,11 +31,11 @@ extension FakeMac {
         mac.clock.at(mac.nextRefresh(perSecond: picturesPerSecond(display))) { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, self.number == number else { return }
-                if mac.displays.contains(where: { $0.id == self.display }) {
-                    let time = mac.clock.instant
-                    mac.main.post("refresh") { [weak self] in if self?.number == number { self?.told(time) } }
+                if self.mac.displays.contains(where: { $0.id == self.display }) {
+                    let time = self.mac.clock.instant
+                    self.mac.main.post("refresh") { [weak self] in if self?.number == number { self?.told(time) } }
                 }
-                waits()
+                self.waits()
             }
         }
     }
