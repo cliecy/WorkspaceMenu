@@ -106,6 +106,8 @@ struct FocusRequests {
     }
 
     private(set) var newest: Request?
+    /// The last window that was followed came to the front because the user did something, as far as anybody can tell.
+    private(set) var isUsersChoice = false
     /// When a command last asked for the focus. Nil once macOS or the user has chosen and nothing is on its way any more.
     private(set) var askedAt: ContinuousClock.Instant?
     private var front: Front?
@@ -321,6 +323,7 @@ struct FocusRequests {
     private mutating func follow(_ window: Target, _ read: Int) -> [Action] {
         // The user chose the app earlier than it said which window it has
         if newest?.app != window.pid { decidedBy = max(decidedBy, read) }
+        isUsersChoice = newest?.isClick == true || newest?.app == window.pid || isChosen(window, isDebt: false)
         decidedAt = nextNumber()
         choice = nil
         endedAt = nil
