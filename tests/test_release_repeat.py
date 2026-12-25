@@ -258,7 +258,7 @@ class Repeat(unittest.TestCase):
         with ThreadPoolExecutor(4) as pool:
             list(pool.map(check, calls))
 
-    def fail(self, call):
+    def failed(self, call):
         hub = Hub(self)
         hub.fail_once(call)
         self.assertEqual(hub.release_job(hub.check()[0]), "Tag, upload and publish", call)
@@ -266,7 +266,7 @@ class Repeat(unittest.TestCase):
 
     def test_the_next_push_and_run_workflow_go_on(self):
         def check(call):
-            hub = self.fail(call)
+            hub = self.failed(call)
             by_hand = hub.check(by_hand=True)
             hub.push("Docs")
             found, code, text = hub.check()
@@ -295,7 +295,7 @@ class Repeat(unittest.TestCase):
     @unittest.skipUnless(shutil.which("plutil"), "release.sh needs macOS")
     def test_release_sh_goes_on_after_the_workflow(self):
         def check(call):
-            hub = self.fail(call)
+            hub = self.failed(call)
             done = hub.release_sh()
             self.assertEqual(done.returncode, 0, (call, done.stdout + done.stderr))
             self.assert_out(hub, call)
