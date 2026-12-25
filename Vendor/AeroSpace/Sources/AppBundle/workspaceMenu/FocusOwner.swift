@@ -31,13 +31,16 @@ final class FocusOwner {
     static let realActivate: @MainActor (Int32) -> Void = { NSRunningApplication(processIdentifier: $0)?.comeToFront() }
     var activate = realActivate
     /// macOS refuses `activate()` if the user has done nothing in the app that asks: after a command from the command line, a rule
-    /// or a callback, for example. It doesn't refuse this. Off the main thread, because our own app answers there.
+    /// or a callback, for example. It doesn't refuse this. Our own app comes with `comeForward`.
     static let realInsist: @MainActor (Int32) -> Void = { pid in
         DispatchQueue.global(qos: .userInteractive).async {
             AXUIElementSetAttributeValue(AXUIElementCreateApplication(pid), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
         }
     }
     var insist = realInsist
+    /// Brings our own app to the front. True if it was asked for a moment ago and hasn't come.
+    static let realComeForward: @MainActor (Bool) -> Void = { OwnFront.come(isRepeated: $0) }
+    var comeForward = realComeForward
     static let realAppInFront: @MainActor () -> Int32? = { NSWorkspace.shared.frontmostApplication?.processIdentifier }
     var appInFront = realAppInFront
     static let realApp: @MainActor (Int32) -> (any AbstractApp)? = { MacApp.allAppsMap[$0] }
@@ -77,6 +80,7 @@ final class FocusOwner {
         withdraw = Self.realWithdraw
         activate = Self.realActivate
         insist = Self.realInsist
+        comeForward = Self.realComeForward
         appInFront = Self.realAppInFront
         app = Self.realApp
         windows = Self.realWindows
@@ -480,10 +484,9 @@ final class FocusOwner {
     func isToRaise(_ window: Window) -> Bool { requests.isToRaise(target(window)) }
     fileprivate func isInFront(_ focus: Window?) -> Bool { requests.isInFront(target(focus).window) }
 
-    private func holdDesktop() {
+    private func holdDesktop(isRepeated: Bool) {
         guard !serverArgs.isReadOnly, workspaceMenuHoldDesktop?(globalFocus.workspace.workspaceMonitorInfo.monitorAppKitNsScreenScreensId) == true else { return }
-        activate(FocusRequests.Target.desktop.pid)
-        insist(FocusRequests.Target.desktop.pid)
+        comeForward(isRepeated)
     }
 
     /// macOS can still put a window of a hidden workspace in front when the empty desktop has the keys already or is no longer asked for,
@@ -500,7 +503,7 @@ final class FocusOwner {
                 if front != self.requests.appInFront {
                     self.refresh() // Nobody has said that it came. It has to say which window it has
                 } else if let last = self.requests.windowInFront, Window.get(byId: last.window)?.nodeWorkspace?.isVisible == false {
-                    self.holdDesktop()
+                    self.holdDesktop(isRepeated: waits.count < FocusRequests.desktopPatience.count)
                 } else {
                     continue
                 }
@@ -518,7 +521,7 @@ final class FocusOwner {
     /// `NSRunningApplication.comeToFront` has asked for it, after the raise if there is one. Until the app is there, the keys go to
     /// a window that can be hidden, so nobody waits for the second try of the request.
     func activated(_ pid: Int32) {
-        if pid == FocusRequests.Target.desktop.pid { return } // `holdDesktop` insists at once
+        if pid == FocusRequests.Target.desktop.pid { return } // See `OwnFront`
         activation += 1
         let number = activation
         Task.startUnstructured { @MainActor in
@@ -555,7 +558,7 @@ final class FocusOwner {
                 case .activate(let pid): activate(pid)
                 case .send where !WindowPermission.shared.mayAsk: break // The app would be asked to raise the window
                 case .send(FocusRequests.Target.desktop.window, _):
-                    holdDesktop()
+                    holdDesktop(isRepeated: requests.newest?.desktopTries ?? 0 > 0)
                     watchDesktop()
                 case .send(let id, let raise):
                     // Raising it could bring it back from the Dock. Its app says soon that it is there, and then the next one is asked for

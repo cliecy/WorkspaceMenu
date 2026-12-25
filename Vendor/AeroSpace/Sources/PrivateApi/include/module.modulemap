@@ -1,4 +1,5 @@
 module PrivateApi {
   header "private.h"
+  header "front.h"
   export *
 }

@@ -328,6 +328,7 @@ final class MacRun {
         switch step {
             case .key(let raw):
                 if let time = mac.habits.holdsCommandForShortcuts { mac.pressCommand(holdingFor: time) } else { mac.pressKey() }
+                mac.pressedShortcut()
                 judge.presses(raw)
                 mac.main.post("key") { [engine] in engine.pressed(raw) }
             case .wait(let time):
