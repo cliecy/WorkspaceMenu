@@ -1103,7 +1103,9 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
             guard let fake = mac.windows[window], fake.isOnScreen, fake.place == .desktop, !travellers.contains(window), !isRearranged, !isPaused, longest == nil, held?.window != window, piece?.moved.contains(window) != true,
                   // macOS cuts it off at the edge as long as most of it is here
                   mac.habits.hasSeparateSpaces == false || mac.display(with: fake.shown) != own,
-                  let other = mac.displays(showing: fake.shown).first(where: { $0.id != own && min($0.area.intersection(fake.shown).width, $0.area.intersection(fake.shown).height) > 10 }),
+                  // Some apps put their windows lower than they were asked to, and nobody can keep them from that
+                  case let seen = fake.shown.offsetBy(dx: -fake.app.traits.shift.x, dy: -fake.app.traits.shift.y),
+                  let other = mac.displays(showing: seen).first(where: { $0.id != own && min($0.area.intersection(seen).width, $0.area.intersection(seen).height) > 10 }),
                   !(screen.displays[other.id]?.isCovered ?? false)
             else { finds(beside: window); continue }
             if besides[window] == nil { besides[window] = (mac.clock.now, other.id, fake.shown) }

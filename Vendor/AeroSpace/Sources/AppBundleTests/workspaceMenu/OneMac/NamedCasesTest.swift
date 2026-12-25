@@ -2228,9 +2228,12 @@ import Testing
         }
     }
 
-    /// A swipe, and at once Cmd-Tab. The row chooses its column a moment later, but that isn't what they did last. Seed 60229.
-    @Test(arguments: [0, 20, 40, 80, 120, 200, 300]) func s9AnotherAppRightAfterASwipe(_ pause: Int) {
-        var world = world([usual, usual, usual, usual, usual, usual], [w(0, 1), w(1, 1), w(2, 1), w(3, 1), w(4, 1), w(5, 2)])
+    /// A swipe, and at once Cmd-Tab. The row chooses its column a moment later, and the app takes a moment to come. But Cmd-Tab is what they did
+    /// last. Seed 60229.
+    @Test(arguments: [0, 20, 40, 80, 120, 200, 300], [5, 60, 100]) func s9AnotherAppRightAfterASwipe(_ pause: Int, _ comes: Int) {
+        var late = usual
+        late.comesAfter = comes.ms ... comes.ms
+        var world = world([usual, usual, usual, usual, usual, late], [w(0, 1), w(1, 1), w(2, 1), w(3, 1), w(4, 1), w(5, 2)])
         world.layouts = [1: .scrolling]
         on(world) { run in
             run.does("wait 1500; pan -700 110 0; wait \(pause); tab 5; wait 3000")
@@ -2272,12 +2275,15 @@ import Testing
 
     /// `close` closes a tab. Its app is slow, and by the time it says anything the person is on the other display. The next tab is where the closed one
     /// was. Seed 60158.
-    @Test(arguments: [15, 40, 70], [60, 300, 600]) func j54TheNextTabStaysWhereTheClosedOneWas(_ cost: Int, _ pause: Int) {
-        var world = world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 1), w(2, 3)], displays: two)
+    @Test(arguments: [15, 40, 70, 100], [60, 300, 600]) func j54TheNextTabStaysWhereTheClosedOneWas(_ cost: Int, _ pause: Int) {
+        // The app has a window on both displays, and there the next one takes the keys back to it
+        var world = world([takes(cost.ms), usual, usual, usual], [w(0, 1), w(1, 1), w(0, 3), w(2, 3), w(3, 3)], displays: two)
         world.windows[0].tabs = 2
         on(world) { run in
-            run.does("wait 1500; workspace 2; wait 1500; workspace 1; wait 5; close; wait \(pause); click -4; wait 600; layout floating tiling; wait 3000")
-            for window in run.mac.windows.values where window.app === run.mac.apps[0] && window.place == .desktop { #expect(run.home(of: window.id) == "1", "window \(window.id)") }
+            run.does("wait 1500; workspace 3; wait 1500; workspace 1; wait 5; close; wait \(pause); click -5; wait 600; layout floating tiling; wait 1500; close; wait 5000")
+            for window in run.mac.windows.values where window.app === run.mac.apps[0] && window.place == .desktop {
+                #expect(run.home(of: window.id) == (window.id == 4 ? "3" : "1"), "window \(window.id)")
+            }
         }
     }
 

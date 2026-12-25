@@ -11,7 +11,9 @@ struct RestingRow {
     let isAway: Set<UInt32>
 
     @MainActor init?(on display: UInt32) {
-        guard let monitor = globalUnsortedMonitorInfos.first(where: { $0.displayID == display }), let strip = scrollingStrip(of: monitor.visibleWorkspace.name) else { return nil }
+        // The engine remembers the row of a workspace that keeps no layout any more
+        guard let monitor = globalUnsortedMonitorInfos.first(where: { $0.displayID == display }), monitor.visibleWorkspace.scrolls,
+              let strip = scrollingStrip(of: monitor.visibleWorkspace.name) else { return nil }
         let places = strip.placements(on: StripScreen(monitor, all: globalUnsortedMonitorInfos.map(\.rect)))
         if places.isEmpty { return nil }
         workspace = monitor.visibleWorkspace
