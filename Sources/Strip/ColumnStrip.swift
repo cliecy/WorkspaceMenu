@@ -46,6 +46,8 @@ public struct ColumnStrip: Equatable, Sendable {
     var ownWidthAlone = false
     /// The mouse has an edge: the view doesn't look for a better place until it lets go. Only as of the last `fit`.
     var holdsView = false
+    /// The fingers on the trackpad have the view (StripPan.swift). Not saved.
+    var pan: StripPan?
     /// Whether the display is higher than wide, which decides the width of columns that have none of their own.
     var portrait = false
 
@@ -835,6 +837,12 @@ extension ColumnStrip {
         if workspace.columns.count != 1 { ownWidthAlone = false }
         if workspace.columns.isEmpty { workspace.scrollOffset = 0 }
         carryPlacesOver()
+        if workspace.columns.isEmpty { pan = nil }
+        if let pan {
+            workspace.scrollOffset = pan.offset
+            workspace.targetScrollOffset = pan.offset
+            return
+        }
         var shown = shownWorkspace
         // A single column is always in the middle, wherever the view was held before.
         if shown.columns.count < 2 { shown.scrollFocus = nil }
