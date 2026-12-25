@@ -213,7 +213,7 @@ import Testing
                         run.does("wait 4000")
                         run.expect(4, nil)
                         // On a real Mac that could bring it back from the Dock
-                        if pause == 2500 { #expect(run.raises(of: 3) == raises) }
+                        if pause == 2500, step == "minimise -3" { #expect(run.raises(of: 3) == raises) }
                     }
                 }
             }
@@ -958,31 +958,37 @@ import Testing
 
     /// Wrong in 5 of 5 on a real Mac. The next app is in front before macOS says that the first one is hidden. The engine still had
     /// its window, asked for its focus, and so the app showed again. More than a second after a command it went to the workspace of
-    /// the next app.
+    /// the next app. There a program hid it. With the pointer it is "Hide" in the menu bar.
     @Test(arguments: [0, 40, 100, 200], [600, 3000]) func d1AHiddenAppStaysHidden(_ told: Int, _ pause: Int) {
-        var world = world([usual, usual, usual], [w(0, 1), w(1, 1), w(2, 2)])
-        world.habits.tellsHiddenAfter = told.ms
-        on(world) { run in
-            let slots = run.frames
-            run.does("workspace 2; wait 600; workspace 1; wait \(pause); hide 0; wait 3000")
-            #expect(run.mac.apps[0].isHidden)
-            run.expect(1, 2)
-            run.does("unhide 0; wait 2000")
-            run.expect(1, 1)
-            #expect(run.frames == slots)
+        for isDoneByProgram in [true, false] {
+            var world = world([usual, usual, usual], [w(0, 1), w(1, 1), w(2, 2)])
+            (world.habits.tellsHiddenAfter, world.habits.isDoneByProgram) = (told.ms, isDoneByProgram)
+            on(world, known: isDoneByProgram ? nil : hiddenWithPointer) { run in
+                let slots = run.frames
+                run.does("workspace 2; wait 600; workspace 1; wait \(pause); hide 0; wait 3000")
+                #expect(run.mac.apps[0].isHidden)
+                run.expect(1, 2)
+                run.does("unhide 0; wait 2000")
+                run.expect(1, 1)
+                #expect(run.frames == slots)
+            }
         }
     }
 
+    private var hiddenWithPointer: Comment { "39: \"Hide\" in the menu bar takes the display to the workspace of the next app" }
+
     /// Nobody has the keys then.
     @Test(arguments: [0, 40, 100, 200], [600, 3000]) func d2TheOnlyAppOfAWorkspaceStaysHidden(_ told: Int, _ pause: Int) {
-        var world = world([usual, usual, usual], [w(0, 1), w(1, 2), w(2, 3)])
-        world.habits.tellsHiddenAfter = told.ms
-        on(world) { run in
-            run.does("workspace 2; wait 600; workspace 1; wait \(pause); hide 0; wait 3000")
-            #expect(run.mac.apps[0].isHidden)
-            run.expect(1, nil)
-            run.does("unhide 0; wait 2000")
-            run.expect(1, 1)
+        for isDoneByProgram in [true, false] {
+            var world = world([usual, usual, usual], [w(0, 1), w(1, 2), w(2, 3)])
+            (world.habits.tellsHiddenAfter, world.habits.isDoneByProgram) = (told.ms, isDoneByProgram)
+            on(world, known: isDoneByProgram ? nil : hiddenWithPointer) { run in
+                run.does("workspace 2; wait 600; workspace 1; wait \(pause); hide 0; wait 3000")
+                #expect(run.mac.apps[0].isHidden)
+                run.expect(1, nil)
+                run.does("unhide 0; wait 2000")
+                run.expect(1, 1)
+            }
         }
     }
 
@@ -991,21 +997,21 @@ import Testing
     @Test(arguments: ["hide 0", "minimise -1", "shut -1", "quits 0"], [false, true]) func d7NoDisplayShowsTheWorkspaceOfTheNextApp(_ step: String, unhides: Bool) {
         for (seed, told) in [0, 40, 100, 200, 250].enumerated() {
             if told > 0, step != "hide 0" { break } // Only about apps that hide
-            for (seen, held) in [(0, nil), (0, 100), (15, nil), (15, 100), (30, nil), (30, 100), (60, nil), (60, 100)] as [(Int, Int?)] {
+            for (seen, hand) in [0, 15, 30, 60].flatMap({ seen in ["Command", "pointer", "program"].map { (seen, $0) } }) {
                 for hasNeighbour in [true, false] {
                     // Workspace 1 is empty in the end, on the display of the notebook, and 2 was used last there
                     var world = world([usual, usual, usual], [w(0, 3), w(hasNeighbour ? 1 : 0, hasNeighbour ? 3 : 4), w(2, 2)], displays: FakeMac.Display.desk)
                     world.seed = UInt64(seed + 1)
                     (world.habits.tellsHiddenAfter, world.habits.hidesWindowsAfter, world.habits.unhidesApps) = (told.ms, seen.ms, unhides)
-                    world.habits.holdsCommandFor = held?.ms
-                    on(world) { run in
+                    (world.habits.holdsCommandFor, world.habits.isDoneByProgram) = (hand == "Command" ? 100.ms : nil, hand == "program")
+                    on(world, known: step == "hide 0" && hand == "pointer" ? hiddenWithPointer : nil) { run in
                         run.does("workspace 3; wait 600; workspace 2; wait 1500; workspace 1; wait 600; workspace 3; wait 600; click -1; wait 2000")
                         #expect(run.shown == ["1", "3"])
                         let before = run.positions[3]
                         run.does("\(step); wait 3000")
                         // Its workspace isn't shown for a moment either
-                        if held != nil, seen < 50 { #expect(run.positions[3] == before) }
-                        #expect(run.shown == ["1", "3"], "\(told) \(seen) \(String(describing: held)) \(hasNeighbour)")
+                        if hand == "Command", seen < 50 { #expect(run.positions[3] == before) }
+                        #expect(run.shown == ["1", "3"], "\(told) \(seen) \(hand) \(hasNeighbour)")
                         #expect(run.focused == "3")
                         if unhides, step == "hide 0" { run.expect(3, 1) }
                     }
@@ -1028,6 +1034,108 @@ import Testing
                     #expect(run.shown == ["1", "4"], "\(pause) \(told) \(seen)")
                     run.expect(4, 4)
                 }
+            }
+        }
+    }
+
+    /// Its windows are still on the screen when macOS has the next app in front. For the switch before, that one was asked to come
+    /// twice, and it came once. So it looks like the late answer to that, and the hidden app is asked to come back.
+    @Test(arguments: [0, 15, 30], [15, 60, 120]) func d9AnAppHiddenSoonAfterASwitchStaysHidden(_ seen: Int, _ later: Int) {
+        for (seed, pause) in [300, 600, 900].enumerated() {
+            for held in [nil, 60, 100] as [Int?] {
+                var world = world([usual, comes(later.ms), usual], [w(0, 1), w(1, 2), w(2, 1)])
+                (world.seed, world.habits.hidesWindowsAfter, world.habits.tellsHiddenAfter, world.habits.holdsCommandFor) = (UInt64(seed + 1), seen.ms, 40.ms, held?.ms)
+                on(world, known: held == nil ? hiddenWithPointer : nil) { run in
+                    run.does("workspace 2; wait 800; workspace 1; wait \(pause); hide front; wait 3000")
+                    #expect(run.mac.apps[0].isHidden)
+                    run.expect(1, 3)
+                }
+            }
+        }
+    }
+
+    /// Command is up again before anybody hears that the next app is in front. After Cmd-Tab it would be the same.
+    @Test(arguments: [nil, 20, 40, 60], [0, 40, 80]) func d10CommandIsUpBeforeTheNextAppIsHeard(_ held: Int?, _ heard: Int) {
+        for (seed, told) in [0, 40, 100, 200].enumerated() {
+            for seen in [0, 15, 30] {
+                var late = usual
+                late.tellsAfter = heard.ms ... heard.ms
+                var world = world([usual, late, usual], [w(0, 1), w(1, 2), w(2, 1)])
+                (world.seed, world.habits.hidesWindowsAfter, world.habits.tellsHiddenAfter, world.habits.holdsCommandFor) = (UInt64(seed + 1), seen.ms, told.ms, held?.ms)
+                on(world, known: held == nil ? hiddenWithPointer : nil) { run in
+                    run.does("workspace 2; wait 1500; workspace 1; wait 2000; hide front; wait 3000")
+                    #expect(run.mac.apps[0].isHidden)
+                    run.expect(1, 3)
+                }
+            }
+        }
+    }
+
+    /// Something in a menu opens another app, "Show in Finder" for example. That one is chosen. `later`: it takes its time.
+    @Test(arguments: [1, 40, 200], [1, 40]) func d12AnAppThatAMenuOpensIsFollowed(_ later: Int, _ cost: Int) {
+        for pause in [300, 2500] {
+            var next = takes(cost.ms)
+            next.comesAfter = later.ms ... later.ms
+            on(world([usual, next, usual], [w(0, 1), w(1, 2), w(2, 1)])) { run in
+                run.does("workspace 2; wait 600; workspace 1; wait \(pause); menu 1; wait 3000")
+                run.expect(2, 2)
+            }
+        }
+    }
+
+    /// The other side of d1. With Option held a click in the Dock hides the app in front, too, but the one that comes has been chosen.
+    @Test(arguments: [0, 40, 100, 200], [0, 15, 30]) func d15AClickInTheDockWithOptionIsFollowed(_ told: Int, _ seen: Int) {
+        for pause in [300, 2500] {
+            var world = world([usual, usual, usual], [w(0, 1), w(1, 2), w(2, 1)])
+            (world.habits.tellsHiddenAfter, world.habits.hidesWindowsAfter) = (told.ms, seen.ms)
+            on(world) { run in
+                run.does("workspace 2; wait 600; workspace 1; wait \(pause); dockOption 1; wait 3000")
+                #expect(run.mac.apps[0].isHidden)
+                run.expect(2, 2)
+            }
+        }
+    }
+
+    /// Somebody goes to an app and on to another one before the first has come. After Cmd-H macOS brings the first one, and that is
+    /// not the late answer to the request. `cost`: what a call takes in it. Seeds 10012, 10025 and 10309 at 400 ms.
+    @Test(arguments: [15, 40, 100, 200], ["click -3", "workspace 3"]) func d13AnAppHidesWhileAnotherIsStillToCome(_ cost: Int, _ next: String) {
+        for (seed, pause) in [40, 100, 200, 300, 400].enumerated() {
+            for (rest, seen, held) in [(100, 0, 60), (200, 15, 100), (300, 30, 60), (400, 15, 100), (600, 30, 100)] {
+                var world = world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 2), w(2, 3)], displays: two)
+                (world.seed, world.habits.hidesWindowsAfter, world.habits.tellsHiddenAfter, world.habits.holdsCommandFor) = (UInt64(seed + 1), seen.ms, 40.ms, held.ms)
+                on(world, known: "41: the app that Cmd-H brings is taken for the late one, and the hidden one shows again") { run in
+                    run.does("workspace 3; wait 600; workspace 2; wait 1500; workspace 1; wait \(pause); \(next); wait \(rest); hide 2; wait 3000")
+                    #expect(run.mac.apps[2].isHidden, "\(pause), \(rest)")
+                }
+            }
+        }
+    }
+
+    /// The other side of d13. Command is held and a key has gone down with it, but that was our shortcut, and it hides nothing. The app
+    /// from before comes late, and the keys go back at once.
+    @Test(arguments: [100, 200, 300]) func d14ALateAppMeetsAShortcutWithCommand(_ later: Int) {
+        var world = world([comes(later.ms), usual, usual], [w(0, 1), w(1, 2), w(2, 3)])
+        world.habits.holdsCommandForShortcuts = 500.ms
+        on(world) { run in
+            run.does("workspace 3; wait 2000; workspace 1; wait 30; workspace 2; wait 3000")
+            run.expect(2, 2)
+            let came = run.time(of: "in front: app0, window 1") ?? 0, again = run.time(of: "focus: window 2 sent") ?? 0
+            #expect(came > 2000 && came ..< came + 20 ~= again, "\(came), \(again)")
+        }
+    }
+
+    /// Its last window closes, and it hands over to the app that was in front before, on the other display. That is heard so late that
+    /// Command is up again and a tenth of a second has passed, as with Cmd-Tab.
+    @Test(arguments: [0, 40, 80, 150], [nil, 60, 100, 160]) func d11TheNextAppIsHeardLateAfterCmdW(_ heard: Int, _ held: Int?) {
+        for seed in 1 ... 6 as ClosedRange<UInt64> {
+            var late = usual
+            late.tellsAfter = heard.ms ... heard.ms
+            var world = world([late, usual, usual], [w(0, 1), w(1, 3), w(2, 3)], displays: two)
+            (world.seed, world.habits.holdsCommandFor) = (seed, held?.ms)
+            on(world, known: heard == 80 && held != nil ? "40: the next app is heard more than 100 ms after the window has gone" : nil) { run in
+                run.does("workspace 3; wait 600; click -1; wait 600; click -2; wait 2000; shut front; wait 3000")
+                #expect(run.shown == ["1", "3"])
+                run.expect(3, 3)
             }
         }
     }
@@ -1313,6 +1421,8 @@ extension MacRun {
     fileprivate func window(_ id: UInt32) -> FakeWindow { mac.windows[id]! }
     /// The workspace that it is on.
     fileprivate func home(of window: UInt32) -> String? { engine.window(window)?.nodeWorkspace?.name }
+    /// When the log said this last, in ms.
+    fileprivate func time(of end: String) -> Double? { mac.trace.text.split(separator: "\n").last { $0.hasSuffix(end) }.flatMap { Double($0.prefix { $0 != " " }) } }
     /// How often its app was asked to raise it.
     fileprivate func raises(of window: UInt32) -> Int { mac.trace.text.split(separator: "\n").count { $0.hasSuffix("is asked: raise \(window)") } }
     fileprivate var focused: String { globalFocus.workspace.name }

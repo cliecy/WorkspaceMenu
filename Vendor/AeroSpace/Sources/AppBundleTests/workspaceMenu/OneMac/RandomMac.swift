@@ -23,7 +23,7 @@ extension MacSequence {
             let grab = MacStep.grab(more.number(0 ... 11), x: more.pick([-300, 60, 400]), y: more.pick([-60, 0, 120]))
             steps.insert(contentsOf: [grab, .key("workspace \(more.number(1 ... 4))"), .wait(more.pick([5, 60, 250, 1500])), .letGo, .wait(600)], at: more.number(0 ... steps.count))
         }
-        for piece in Self.scrolling(world, seed) { steps.insert(contentsOf: piece, at: more.number(0 ... steps.count)) }
+        for piece in Self.scrolling(world, seed) + Self.leaving(seed) { steps.insert(contentsOf: piece, at: more.number(0 ... steps.count)) }
         // Then a look at every workspace, a pause, or the end. Some faults only show there
         switch random.number(0 ... 9) {
             case ..<3: steps += [.wait(1500)] + (1 ... 4).flatMap { [.key("workspace \($0)"), .wait(1500)] }
@@ -35,6 +35,27 @@ extension MacSequence {
 }
 
 extension MacSequence {
+    /// People hide, close, minimise and quit what is in front, and go on. The seeds up to 10,000 are quoted in reports, so they
+    /// stay as they are.
+    private static func leaving(_ seed: UInt64) -> [[MacStep]] {
+        if seed <= 10_000 { return [] }
+        var random = BenchRandom(seed: ~(seed &* 32_452_843))
+        return (0 ..< 5).map { _ in
+            func goes() -> [MacStep] {
+                switch random.number(0 ... 4) {
+                    case 0: []
+                    case 1: [.click(random.number(0 ... 11))]
+                    case 2: [.pick(app: random.number(0 ... 4), isDock: random.number(0 ... 1) == 1)]
+                    default: [.key("workspace \(random.number(1 ... 4))")]
+                }
+            }
+            let there = goes() + [.wait(random.pick([60, 250, 600, 1500]))]
+            let leaves: MacStep = random.pick([.hide(app: MacStep.front), .hide(app: MacStep.front), .close(MacStep.front), .minimise(MacStep.front), .quits(app: MacStep.front)])
+            let back: [MacStep] = random.pick([[], [.unhide(app: 0)], [.restore(0)]])
+            return there + [leaves, .wait(random.pick([5, 60, 250, 1500]))] + goes() + back + [.wait(random.pick([40, 600]))]
+        }
+    }
+
     /// What people do in a scrolling workspace, if this Mac has one.
     private static func scrolling(_ world: MacWorld, _ seed: UInt64) -> [[MacStep]] {
         guard let number = world.layouts.first(where: { $0.value == .scrolling })?.key else { return [] }
@@ -134,6 +155,8 @@ extension MacWorld {
         if seed % 5 == 0 { habits.losesProgramFor = seed % 10 == 0 ? 200.ms : 50.ms }
         // Most tell late that an app is hidden
         habits.tellsHiddenAfter = [0, 40.ms, 150.ms][Int(seed % 7 + 2) / 3]
+        // On two of three its windows go a little later than the app hides
+        habits.hidesWindowsAfter = [0, 15.ms, 30.ms][Int(seed / 7 % 3)]
         // Three of four close, hide and quit with Command and a key
         habits.holdsCommandFor = seed % 4 == 3 ? nil : (60 + Int(seed / 2 % 4) * 40).ms
         // Two of three slide their desktops, and most say late that a window is in the Dock

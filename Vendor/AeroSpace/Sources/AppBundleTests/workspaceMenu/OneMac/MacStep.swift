@@ -5,13 +5,16 @@ import Common
 /// One thing that the person, an app or macOS does. Windows and apps are numbers that count round, so a sequence still makes
 /// sense when steps are taken out of it. A window's number below zero is its own: -3 is window 3, if it can be meant.
 enum MacStep: Equatable, CustomStringConvertible {
+    /// As a number: the window or app that is in front by then. "front" in words.
+    static let front = -1000
+
     /// A shortcut of ours.
     case key(String)
     case wait(Int)
     // The person
     case click(Int), clickLate(Int)
-    /// Cmd-Tab, or a click in the Dock.
-    case pick(app: Int, isDock: Bool)
+    /// Cmd-Tab, a click in the Dock, or something in a menu that opens the app. With Option held the Dock also hides the app in front.
+    case pick(app: Int, isDock: Bool, isMenu: Bool = false, hidesOther: Bool = false)
     case drag(Int, x: Int, y: Int)
     /// The same, but they keep it in their hand and go on with shortcuts. Anything else lets it go first.
     case grab(Int, x: Int, y: Int), letGo
@@ -38,6 +41,7 @@ enum MacStep: Equatable, CustomStringConvertible {
     /// The rest happens by itself, and at any time.
     var isOfPerson: Bool {
         switch self {
+            case .quits(app: Self.front): true // With ⌘Q
             case .wait, .movesItself, .comes, .hangs, .fails, .ignores, .flag, .quits, .unplug, .plug, .resolution, .noDisplay, .unreadable: false
             default: true
         }
@@ -45,7 +49,7 @@ enum MacStep: Equatable, CustomStringConvertible {
 
     /// "workspace 2", "wait 40", "hangs 1 400": the name of the step and its numbers, or a command. To try something by hand.
     init(_ text: String) {
-        let words = text.split(separator: " ").map(String.init), numbers = words.dropFirst().compactMap { Int($0) }
+        let words = text.split(separator: " ").map(String.init), numbers = words.dropFirst().compactMap { $0 == "front" ? Self.front : Int($0) }
         func number(_ index: Int) -> Int { numbers.indices.contains(index) ? numbers[index] : 0 }
         self = switch words[0] {
             case "wait": .wait(number(0))
@@ -53,6 +57,8 @@ enum MacStep: Equatable, CustomStringConvertible {
             case "clickLate": .clickLate(number(0))
             case "tab": .pick(app: number(0), isDock: false)
             case "dock": .pick(app: number(0), isDock: true)
+            case "dockOption": .pick(app: number(0), isDock: true, hidesOther: true)
+            case "menu": .pick(app: number(0), isDock: false, isMenu: true)
             case "drag": .drag(number(0), x: number(1), y: number(2))
             case "grab": .grab(number(0), x: number(1), y: number(2))
             case "letGo": .letGo
@@ -88,11 +94,15 @@ enum MacStep: Equatable, CustomStringConvertible {
 
     var description: String {
         switch self {
+            case .close(Self.front): "the window in front closes"
+            case .minimise(Self.front): "the window in front goes to the Dock"
+            case .hide(app: Self.front): "hide the app in front"
+            case .quits(app: Self.front): "the app in front quits"
             case .key(let raw): raw
             case .wait(let time): "wait \(time) ms"
             case .click(let window): "click window \(window)"
             case .clickLate(let window): "click window \(window) that is on its way out"
-            case .pick(let app, let isDock): "\(isDock ? "Dock" : "Cmd-Tab") to app \(app)"
+            case .pick(let app, let isDock, let isMenu, let hides): "\(isDock ? "Dock" : isMenu ? "something in a menu" : "Cmd-Tab") to app \(app)\(hides ? " with Option" : "")"
             case .drag(let window, let x, let y): "drag window \(window) by \(x),\(y)"
             case .grab(let window, let x, let y): "drag window \(window) by \(x),\(y) and hold it"
             case .letGo: "let go"
@@ -233,10 +243,12 @@ final class MacRun {
     private var living: [FakeWindow] { mac.windows.values.filter { $0.place == .desktop && !$0.app.isHidden }.sorted { $0.id < $1.id } }
 
     private func window(_ number: Int, _ windows: [FakeWindow]) -> FakeWindow? {
+        if number == MacStep.front { return windows.first { $0 === mac.keyWindow } }
         if number < 0 { return windows.first { $0.id == UInt32(-number) } }
         return windows.isEmpty ? nil : windows[number % windows.count]
     }
     private func app(_ number: Int) -> FakeApp? {
+        if number == MacStep.front { return mac.front }
         let apps = mac.apps.filter { !$0.hasEnded }
         return apps.isEmpty ? nil : apps[number % apps.count]
     }
@@ -286,9 +298,15 @@ final class MacRun {
     private var lastAct: Micro = .min / 2
     private let breath: Micro
 
-    /// Cmd-W, Cmd-H and the like, which only the app in front hears.
-    private func pressesCommand(_ app: FakeApp) {
-        if let time = mac.habits.holdsCommandFor, app === mac.front { mac.pressCommand(holdingFor: time) }
+    /// Cmd-W, Cmd-H and the like, which only the app in front hears. Somebody with the pointer clicks for it: on something in
+    /// `window`, such as its red button, or in the menu bar.
+    private func asks(_ app: FakeApp, in window: FakeWindow? = nil) {
+        guard app === mac.front, !mac.habits.isDoneByProgram else { return }
+        if let time = mac.habits.holdsCommandFor { return mac.pressCommand(holdingFor: time) }
+        mac.moveHand(to: window.flatMap(mac.openPoint), isDown: true)
+        mac.tell("person") { [id = window?.id] in $0.buttonDown(on: id) }
+        mac.pass(60.ms)
+        letGo()
     }
 
     /// Steps in words, as `MacStep.init` reads them.
@@ -309,8 +327,8 @@ final class MacRun {
         }
         switch step {
             case .key(let raw):
+                if let time = mac.habits.holdsCommandForShortcuts { mac.pressCommand(holdingFor: time) } else { mac.pressKey() }
                 judge.presses(raw)
-                mac.pressKey()
                 mac.main.post("key") { [engine] in engine.pressed(raw) }
             case .wait(let time):
                 // In parts, so that the judge sees every rest
@@ -328,11 +346,12 @@ final class MacRun {
                 press(on: window)
                 mac.pass(60.ms)
                 letGo()
-            case .pick(let number, let isDock):
+            case .pick(let number, let isDock, let isMenu, let hidesOther):
                 // Also to a window in native fullscreen whose Space isn't in front
                 guard let app = app(number), !app.isHidden, app !== mac.front, let window = app.mainWindow, window.isOnScreen || window.place == .fullscreen else { break }
+                let other = mac.front
                 judge.picks(window.id)
-                if isDock {
+                if isDock || isMenu {
                     mac.moveHand(isDown: true)
                     mac.tell("person") { $0.buttonDown(on: nil) }
                 } else {
@@ -340,8 +359,14 @@ final class MacRun {
                     mac.pressCommand(holdingFor: 0)
                 }
                 mac.pass(mac.pick(5.ms ... 30.ms))
-                if isDock { letGo() }
+                if isDock || isMenu { letGo() }
+                // Our program may have raised another window of it just now. Then it comes with that one
+                if let now = app.mainWindow, now !== window { judge.picks(now.id) }
                 mac.comesToFront(app)
+                if hidesOther, let other {
+                    judge.hides(other)
+                    mac.hide(other)
+                }
             case .drag(let number, let x, let y):
                 guard let window = window(number, living.filter { isInView($0) && isShown($0) }) else { break }
                 grabs(window, x, y)
@@ -354,38 +379,43 @@ final class MacRun {
                 guard let app = app(number), !app.isHidden, !app.isHung, mac.windows.values.count(where: { $0.place != .closed }) < 14 else { break }
                 let area = mac.displays.first?.area ?? .zero
                 let isRace = judge.isBringing
-                pressesCommand(app)
+                asks(app)
                 judge.opens(mac.open(app, CGRect(x: area.minX + 100, y: area.minY + 80, width: 700, height: 500)).id, isRace: isRace)
             case .close(let number):
                 guard let window = window(number, living), living.count > 3 || number < 0 else { break }
                 let next = mac.tabAfter(window)
-                if window === mac.keyWindow { pressesCommand(window.app) }
+                if window === mac.keyWindow { asks(window.app, in: window) }
                 if next == nil { judge.loses([window.id]) }
                 mac.close(window)
                 if let next { judge.changesTab(window.id, next.id) }
             case .minimise(let number):
                 guard let window = window(number, living.filter(isInView)), living.count > 3 || number < 0 else { break }
-                if window === mac.keyWindow { pressesCommand(window.app) }
+                if window === mac.keyWindow { asks(window.app, in: window) }
                 judge.loses([window.id])
                 mac.take(window, to: .dock)
             case .restore(let number):
                 guard let window = window(number, mac.windows.values.filter { $0.place == .dock && !$0.app.isHidden }.sorted { $0.id < $1.id }) else { break }
                 judge.opens(window.id, isRace: judge.isBringing)
+                // With a click in the Dock
+                mac.moveHand(isDown: true)
+                mac.tell("person") { $0.buttonDown(on: nil) }
+                mac.pass(mac.pick(5.ms ... 30.ms))
+                letGo()
                 mac.bringBack(window)
             case .fullscreen:
                 guard let window = mac.keyWindow, window.place == .desktop, isInView(window), isShown(window) else { break }
-                pressesCommand(window.app)
+                asks(window.app, in: window)
                 judge.disturbs()
                 mac.take(window, to: .fullscreen)
             case .leaveFullscreen:
                 guard let window = mac.keyWindow, window.place == .fullscreen else { break }
-                pressesCommand(window.app)
+                asks(window.app)
                 judge.picks(window.id)
                 judge.moves(window.id)
                 mac.bringBack(window)
             case .hide(let number):
                 guard let app = app(number), !app.isHidden, mac.apps.count(where: { !$0.isHidden && !$0.hasEnded }) > 2 else { break }
-                pressesCommand(app)
+                asks(app)
                 judge.hides(app)
                 mac.hide(app)
             case .unhide(let number):
@@ -393,8 +423,7 @@ final class MacRun {
                 guard !hidden.isEmpty else { break }
                 let app = hidden[number % hidden.count]
                 judge.disturbs()
-                judge.wants(app)
-                judge.picks(app.mainWindow?.id)
+                judge.wants(back: app)
                 mac.pressCommand(holdingFor: 0)
                 mac.pass(mac.pick(5.ms ... 30.ms))
                 mac.unhide(app)
@@ -408,7 +437,7 @@ final class MacRun {
                     letGo()
                     if window.place != .desktop { break }
                 } else {
-                    pressesCommand(window.app)
+                    asks(window.app, in: window)
                 }
                 let new = mac.changeTab(window, isNew: number.isMultiple(of: 2))
                 judge.changesTab(window.id, new.id)
@@ -456,7 +485,7 @@ final class MacRun {
             case .quits(let number):
                 guard let app = app(number), mac.apps.count(where: { !$0.hasEnded }) > 3 else { break }
                 // Otherwise it ends by itself
-                if mac.clock.now >= lastAct + breath { pressesCommand(app) }
+                if number == MacStep.front || mac.clock.now >= lastAct + breath { asks(app) }
                 judge.loses(app.windows.map(\.id))
                 mac.quits(app)
             case .unplug:
