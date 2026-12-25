@@ -31,9 +31,8 @@ struct MoveCommand: Command {
                     }
                     return hitWorkspaceBoundaries(currentWindow, workspace, io, args, direction, env)
                 }
-                guard let indexOfCurrent = currentWindow.ownIndex(in: .all) else { return .fail(io.err(bugPrompt())) }
-                if parent.orientation == direction.orientation,
-                   let siblingIndex = parent.inhabitedSiblingIndex(of: indexOfCurrent, in: direction)
+                if let (neighbourParent, siblingIndex) = Surroundings(currentWindow, in: target.workspace).look(direction).neighbour,
+                   neighbourParent === parent
                 {
                     switch parent.children[siblingIndex].tilingTreeNodeCasesOrDie().resolvedThroughMustBeFlattenedRecursive() {
                         case .tilingContainer(let topLevelSiblingTargetContainer):
@@ -80,11 +79,12 @@ struct MoveCommand: Command {
                     return .succ
             }
         case .allMonitorsOuterFrame:
-            guard let (monitors, index) = window.nodeMonitorInfo?.findRelativeMonitor(inDirection: direction) else {
+            let seen = Surroundings(window, in: workspace).look(direction)
+            guard seen.wrappedDisplay != nil else {
                 return .fail(io.err("Should never happen. Can't find the current monitor"))
             }
 
-            if monitors.indices.contains(index) {
+            if seen.display != nil {
                 let moveNodeToMonitorArgs = MoveNodeToMonitorCmdArgs(target: .direction(direction))
                     .with(\.windowId, window.windowId)
                     .with(\.focusFollowsWindow, globalFocus.windowOrNil == window)

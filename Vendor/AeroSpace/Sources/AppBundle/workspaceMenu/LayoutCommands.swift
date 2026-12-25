@@ -55,9 +55,7 @@ extension Workspace {
 /// In a scrolling workspace the strip knows what moving means.
 @MainActor func moveBySwappingSlots(_ window: Window, _ direction: CardinalDirection) -> Bool? {
     if let workspace = window.scrollingWorkspace { return moveInStrip(window, direction, workspace) }
-    guard let (parent, _, neighborIndex) = window.closestParent(hasInhabitedChildrenInDirection: direction, withLayout: nil),
-          let target = parent.children[neighborIndex].findInhabitedLeafWindowRecursive(snappedTo: direction.opposite)
-    else { return nil }
+    guard let workspace = window.nodeWorkspace, let target = Surroundings(window, in: workspace).look(direction).window else { return nil }
     swapWindows(mruDominant: window, target)
     return true
 }

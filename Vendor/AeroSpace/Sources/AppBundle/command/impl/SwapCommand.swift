@@ -23,14 +23,8 @@ struct SwapCommand: Command {
                     let result = await handler("arrange", "move-\(direction.rawValue)", target.workspace.name)
                     return result.ok ? .succ : .fail(io.err(result.message))
                 }
-                switch currentWindow.closestParent(hasInhabitedChildrenInDirection: direction, withLayout: nil) {
-                    case let (parent, _, neighborIndex)?:
-                        targetWindow = parent.children[neighborIndex].findInhabitedLeafWindowRecursive(snappedTo: direction.opposite)
-                    case nil where args.wrapAround:
-                        targetWindow = target.workspace.findInhabitedLeafWindowRecursive(snappedTo: direction.opposite)
-                    case nil:
-                        return .fail
-                }
+                let seen = Surroundings(currentWindow, in: target.workspace).look(direction)
+                targetWindow = seen.window ?? (args.wrapAround ? seen.wrappedWindow : nil)
             case .dfsNextPrev(let nextPrev):
                 let windows = target.workspace.rootTilingContainer.allInhabitedLeafWindowsRecursive
                 guard let currentIndex = windows.firstIndex(where: { $0 == target.windowOrNil }) else {
