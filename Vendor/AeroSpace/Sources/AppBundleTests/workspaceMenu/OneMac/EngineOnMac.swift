@@ -678,12 +678,13 @@ final class EngineApp: AbstractApp, @unchecked Sendable {
         }
     }
 
-    /// Without asking its app. On a workspace that keeps no layout a window floats. Others are tiled behind the most recent window.
+    /// Without asking its app. On a workspace that keeps no layout a window floats, and so does one that its app shows as a dialog. Others are tiled
+    /// behind the most recent window.
     @MainActor fileprivate func add(_ id: UInt32, on workspace: Workspace, size: CGSize?, isFree: Bool) {
         let window = EngineWindow(id, self, size)
         if isFree || workspace.floatsByMode {
             window.bindAsFloatingWindow(to: workspace)
-            recordNewWindowOrigin(window.windowId, isFree ? nil : .modeFloat)
+            recordNewWindowOrigin(window.windowId, isFree ? .dialog : .modeFloat)
         } else {
             let place = workspace.mostRecentWindowRecursive?.nearestAliveTilingParent()
             window.bind(to: place?.parent ?? workspace.rootTilingContainer, adaptiveWeight: WEIGHT_AUTO, index: place.map { $0.index + 1 } ?? INDEX_BIND_LAST)
