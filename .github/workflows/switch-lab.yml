@@ -138,6 +138,12 @@ jobs:
           app() { echo "$1=/tmp/lab/builds/$1/WorkspaceMenu.app"; }
           other=()
           if [[ -n $REFERENCE && $REFERENCE != "$CANDIDATE" ]]; then other=(--reference "$(app "$REFERENCE")"); fi
+          mkdir -p out
+          # Requests for the front that macOS dropped, and which processes were WorkspaceMenu
+          expired='eventMessage CONTAINS "Rejecting expired request"'
+          /usr/bin/log stream --level debug --style compact --predicate "$expired" > out/expired-stream.txt 2>&1 &
+          (while sleep 1; do pgrep -x WorkspaceMenu | sed "s/^/$(date +%T) /"; done > out/wm-pids.txt) &
+          trap 'kill $(jobs -p) 2>/dev/null || true; /usr/bin/log show --last 60m --info --debug --predicate "$expired" > out/expired.txt 2>&1 || true' EXIT
           python3 -B lab/hosted.py --candidate "$(app "$CANDIDATE")" ${other[@]+"${other[@]}"} --out out
       - if: always()
         run: |

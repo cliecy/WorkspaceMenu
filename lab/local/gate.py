@@ -53,6 +53,11 @@ def build():
     print(f"Built in {BUILD}")
 
 
+def gate_name(pid):
+    """The program of a process, for a note about who came to the front."""
+    return subprocess.run(["ps", "-p", str(pid or 0), "-o", "comm="], capture_output=True, text=True).stdout.strip() or "unknown"
+
+
 class Tool:
     """The recorder. Everything that waits goes through here, so a person's touch stops the run at once."""
 
@@ -675,8 +680,14 @@ class Gate:
         self.settle()
         x, y, width, height = self.places[host]["windows"][w[tile]]["rect"]
         dx, dy = max(30, width * 0.08), max(30, height * 0.08)
-        t.tell(f"say extra place:{x + dx:.0f},{y + dy:.0f},{width - 2 * dx:.0f},{height - 2 * dy:.0f}")
-        t.sleep(0.5)
+        want = [x + dx, y + dy, width - 2 * dx, height - 2 * dy]
+        for again in range(3):
+            t.tell("say extra place:" + ",".join(f"{v:.0f}" for v in want))
+            t.sleep(0.5 + again)
+            now = t.rects.get(w["extra"])
+            if now and analyse.near(now, want):
+                break
+            self.notes.append(f"15 The free window moved itself behind the tile{where} and is at {now and list(now)} instead, try {again + 1} of 3.")
         self.wait_pictured("extra")
         colours = {n: APPS[n][1] for n in w}
         points = analyse.grid(self.displays[d]["area"])
@@ -1132,7 +1143,10 @@ class Gate:
         c, a = self.lab_ws(one), self.lab_ws(single)
         b = next(ws for ws in self.own_ws if ws not in (a, c)) if len(self.own_ws) > 2 else c
         H, W, M, TAB = 4, 13, 46, 48
-        name = lambda pid: next((n for n, p in self.pids.items() if p == pid), "another app")
+        def name(pid):
+            known = next((n for n, p in self.pids.items() if p == pid), None)
+            return known or "another app (" + pathlib.Path(gate_name(pid)).name + ")"
+
         beside, doing = {d: ws for d, ws in self.shown.items() if d != self.display_of[c]}, [""]
 
         def strangers():
