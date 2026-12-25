@@ -475,6 +475,16 @@ final class MacRun {
         letGo()
     }
 
+    /// An app that isn't in front opens a window when somebody has typed its name, or clicked it in the Dock.
+    private func calls() {
+        if mac.habits.isDoneByProgram { return }
+        if mac.habits.holdsCommandFor != nil { return mac.pressKey() }
+        mac.moveHand(isDown: true)
+        mac.tell("person") { $0.buttonDown(on: nil, isMenu: false) }
+        mac.pass(60.ms)
+        letGo()
+    }
+
     /// Steps in words, as `MacStep.init` reads them.
     func does(_ steps: String) { for step in steps.split(separator: ";") { play(MacStep(step.trimmingCharacters(in: .whitespaces))) } }
 
@@ -582,7 +592,7 @@ final class MacRun {
                 guard let app = app(number), !app.isHidden, !app.isHung, mac.windows.values.count(where: { $0.place != .closed }) < 14 else { break }
                 let area = mac.displays.first?.area ?? .zero
                 let isRace = judge.isBringing
-                asks(app)
+                if app === mac.front { asks(app) } else { calls() }
                 judge.opens(mac.open(app, CGRect(x: area.minX + 100, y: area.minY + 80, width: 700, height: 500)).id, isRace: isRace)
             case .close(let number):
                 guard let window = window(number, living), living.count > 3 || number < 0 else { break }
