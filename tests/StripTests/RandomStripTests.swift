@@ -44,14 +44,18 @@ func problem(_ strip: ColumnStrip, windows: Set<UInt64>, away: Set<UInt64> = [],
         if placement.isParked {
             if frame.size != placement.stripFrame.size { return "\(window) changed size to park" }
             let shown = frame.intersection(screen.frame)
-            if !shown.isNull, shown.width > 1 + tolerance { return "\(window) is parked but shows \(shown)" }
+            // Between two displays there is no corner. The engine has its own place for such a window
+            let isBetween = screen.sharesLeftEdge && screen.sharesRightEdge && shown.height <= 32 + tolerance
+            if !shown.isNull, shown.width > 1 + tolerance, !isBetween { return "\(window) is parked but shows \(shown)" }
             if column.windows.contains(focused) { return "the focused column is parked" }
         } else {
             if frame != placement.stripFrame { return "\(window) is not at its place in the strip" }
             if column.windows.contains(focused), !visible.contains(frame) { return "focused \(window) out of view at \(frame)" }
         }
-        // Neither resting nor parked does a window reach another display.
-        if let other = screen.others.first(where: { $0.insetBy(dx: tolerance, dy: tolerance).intersects(frame) }) {
+        // Neither resting nor parked does a window reach another display, unless macOS cuts it off there. Then it has to
+        // belong to this one, with something to spare.
+        let isOurs = screen.clipsWindows && !placement.isParked && frame.intersection(screen.frame).width >= 0.55 * frame.width - tolerance
+        if !isOurs, let other = screen.others.first(where: { $0.insetBy(dx: tolerance, dy: tolerance).intersects(frame) }) {
             return "\(window) at \(frame) reaches the display at \(other)"
         }
     }
@@ -140,6 +144,7 @@ private let arrangements: [(name: String, others: @Sendable (CGRect) -> [CGRect]
     ("alone", { _ in [] }),
     ("left", { [CGRect(x: -1920, y: 0, width: 1920, height: $0.height)] }),
     ("right", { [CGRect(x: $0.maxX, y: 0, width: 1920, height: $0.height)] }),
+    ("between two", { [CGRect(x: -1920, y: 0, width: 1920, height: $0.height), CGRect(x: $0.maxX, y: 0, width: 1512, height: $0.height)] }),
     ("left, part of the edge", { _ in [CGRect(x: -1080, y: -1200, width: 1080, height: 1920)] }),
     ("right, part of the edge", { [CGRect(x: $0.maxX, y: $0.maxY - 300, width: 1080, height: 1920)] }),
     ("above", { _ in [CGRect(x: -300, y: -1440, width: 3440, height: 1440)] }),
@@ -214,11 +219,12 @@ private let displays = [landscape, portrait, CGRect(x: 0, y: 0, width: 1280, hei
 /// STRIP_SEED=<number> repeats a run; sequence n of a run uses the seed plus n.
 @Test(arguments: 0 ..< 4)
 func randomCommandSequencesKeepEveryRule(batch: Int) throws {
-    var most = 0, parked = 0, hanging = 0, split = 0, open = 0, returned = 0
+    var most = 0, parked = 0, hanging = 0, cut = 0, fuller = 0, split = 0, open = 0, returned = 0
     for sequence in batch * 750 ..< (batch + 1) * 750 {
         var random = SeededGenerator(state: seed &+ UInt64(sequence))
         let arrangement = arrangements[sequence % arrangements.count]
-        func display(_ frame: CGRect) -> StripScreen { StripTests.screen(frame, others: arrangement.others(frame)) }
+        let clips = sequence / arrangements.count % 4 != 3
+        func display(_ frame: CGRect) -> StripScreen { StripTests.screen(frame, others: arrangement.others(frame), clips: clips) }
         var screen = display(displays[(sequence / arrangements.count) % 3])
         var strip = ColumnStrip()
         // In half of the sequences some windows have a smallest size.
@@ -556,6 +562,8 @@ func randomCommandSequencesKeepEveryRule(batch: Int) throws {
         if strip.placements(on: screen) != placements { fail("placements differ for the same input"); return }
         parked += placements.count { $0.isParked }
         hanging += placements.count { !$0.isParked && !screen.frame.contains($0.frame) }
+        fuller += model.fuller
+        cut += placements.count { place in !place.isParked && screen.others.contains { $0.insetBy(dx: 1, dy: 1).intersects(place.frame) } }
         let isPortrait = screen.frame.height > screen.frame.width
         var saved = strip
         saved.limits = nil // Not saved; the view may then settle differently until the next pass
@@ -569,8 +577,8 @@ func randomCommandSequencesKeepEveryRule(batch: Int) throws {
         if let problem = restartProblem(saved, using: &random) { fail("after a restart: \(problem)"); return }
     }
     // The sequences did reach the interesting cases.
-    print("StripTests: \(parked) parked, \(hanging) hanging, \(split) split, \(open) open, \(returned) returned")
-    #expect(most >= 10 && parked > 1000 && hanging > 100 && split > 100 && returned > 50, "\(most) \(parked) \(hanging) \(split) \(returned)")
+    print("StripTests: \(parked) parked, \(hanging) hanging, \(cut) cut, \(fuller) fuller, \(split) split, \(open) open, \(returned) returned")
+    #expect(most >= 10 && parked > 1000 && hanging > 100 && cut > 5 && fuller > 50 && split > 100 && returned > 50, "\(most) \(parked) \(hanging) \(cut) \(fuller) \(split) \(returned)")
 }
 
 /// 60 windows on one strip: every rule holds, and what it costs. The times are printed, not judged.

@@ -337,6 +337,7 @@ final class SwitchDriver {
     private func world() -> SwitchCover.World {
         var world = SwitchCover.World()
         world.workspaces = Workspace.all.map(\.name)
+        world.clipsWindows = displaysClipWindows()
         for (id, window) in windows where !window.inNativeSpace && !(window.parent is MacosPopupWindowsContainer) {
             let isClosed = window.parent is MacosMinimizedWindowsContainer || window.parent is MacosHiddenAppsWindowsContainer
             world.windows[id] = .init(pid: window.app.pid, bundleId: window.app.rawAppBundleId ?? "", isFree: window.isFloating, isClosed: isClosed, parking: corners[id]?.asCGPoint)

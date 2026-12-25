@@ -82,7 +82,7 @@ extension Workspace {
                 strip.act(on: window.windowId.rawId) { $0.toggleFullWidth(portrait: isPortrait) }
             }
         }
-        strip.fit(on: stripScreen, minimumSizes: smallestSizes)
+        strip.fit(on: stripScreen, minimumSizes: smallestSizes, holdsView: isEdgeHeld(in: strip))
         strips[name] = KeptStrip(strip: strip)
 
         guard let shape = strip.shape else { return }

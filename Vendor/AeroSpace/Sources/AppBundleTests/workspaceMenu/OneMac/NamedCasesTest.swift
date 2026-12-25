@@ -1501,6 +1501,31 @@ import Testing
         }
     }
 
+    /// The owner's row: the one in the middle takes more than half of the display. Of the next one shows what fits, and it
+    /// stays a window of this display, also when somebody clicks what shows of it.
+    @Test(arguments: [1500, 40]) func s8AWideColumnBesideAnotherDisplay(_ pause: Int) {
+        var wide = usual
+        wide.smallest = CGSize(width: 1100, height: 300)
+        var world = world([usual, wide, usual], [w(0, 1), w(1, 1), w(2, 1), w(0, 2)])
+        world.layouts = [1: .scrolling]
+        world.displays = two
+        on(world) { run in
+            @MainActor func inView() -> Set<UInt32> { Set(run.frames.filter { $0.key <= 3 && !run.mac.isOutOfSight($0.value) }.keys) }
+            for step in ["focus right", "focus right", "focus left", "focus left"] { run.does("\(step); wait \(pause)") }
+            run.does("wait 1500")
+            run.expect(1, 1)
+            #expect(inView() == [1, 2] && run.window(2).shown.maxX > run.mac.displays[0].frame.maxX + 50)
+            run.does("click -2; wait 1500")
+            run.expect(1, 2)
+            #expect(inView() == [1, 2] && run.window(1).shown.minX < run.mac.displays[0].frame.minX - 50)
+            run.does("focus right; wait 1500; click -2; wait 1500")
+            run.expect(1, 2)
+            #expect(inView() == [2, 3])
+            run.does("workspace 2; wait \(pause); workspace 1; wait 1500")
+            #expect(inView() == [2, 3])
+        }
+    }
+
     /// The same columns are in view at the same places, and the same one has the keys.
     @Test(arguments: ["workspace 2; wait 1500; workspace 1", "workspace 2; wait 40; workspace 3; wait 40; workspace 1", "lock 4000", "resolution; wait 1500; resolution"]) func s7ComesBackAsItWas(_ steps: String) {
         on(row) { run in

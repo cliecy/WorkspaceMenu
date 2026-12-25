@@ -24,9 +24,179 @@ private func close(_ a: [Double], _ b: [Double]) -> Bool { a.count == b.count &&
 private let laptop = CGRect(x: 0, y: 0, width: 1440, height: 900)
 
 /// A screen with a menu bar of 25 points, outer gaps of 8 and inner gaps of 10.
-func screen(_ frame: CGRect = laptop, others: [CGRect] = [], dock: CGFloat = 0) -> StripScreen {
+func screen(_ frame: CGRect = laptop, others: [CGRect] = [], dock: CGFloat = 0, clips: Bool = false) -> StripScreen {
     let visible = CGRect(x: frame.minX + dock, y: frame.minY + 25, width: frame.width - dock, height: frame.height - 25)
-    return StripScreen(frame: frame, visible: visible, area: visible.insetBy(dx: 8, dy: 8), others: others, columnGap: 10, stackGap: 10)
+    return StripScreen(frame: frame, visible: visible, area: visible.insetBy(dx: 8, dy: 8), others: others, clipsWindows: clips, columnGap: 10, stackGap: 10)
+}
+
+/// Chrome, QQ, which gets no narrower than 820, and WeChat, on a screen 1506 points wide inside its gaps.
+@Suite struct ColumnsCutOffAtTheEdgeToAnotherDisplay {
+    private static let frame = CGRect(x: 0, y: 0, width: 1512, height: 982)
+    private static let left = CGRect(x: -1920, y: 0, width: 1920, height: 900), right = CGRect(x: 1512, y: 0, width: 1920, height: 900)
+    private static let limits: [UInt64: CGSize] = [2: CGSize(width: 820, height: 0)]
+
+    private func screen(_ others: [CGRect], clips: Bool = true) -> StripScreen {
+        let visible = CGRect(x: 0, y: 33, width: 1512, height: 949)
+        return StripScreen(frame: Self.frame, visible: visible, area: visible.insetBy(dx: 3, dy: 3), others: others, clipsWindows: clips, columnGap: 2, stackGap: 2)
+    }
+
+    /// How much of each window shows, zero for a parked one.
+    private func shown(_ s: ColumnStrip, _ screen: StripScreen) -> [Int] {
+        s.placements(on: screen).map { $0.isParked ? 0 : Int($0.frame.intersection(screen.frame).width.rounded()) }
+    }
+
+    private func parked(_ s: ColumnStrip, _ screen: StripScreen) -> [Bool] { s.placements(on: screen).map(\.isParked) }
+
+    private func fine(_ s: ColumnStrip, windows: Set<UInt64>, limits: [UInt64: CGSize] = [:], on screen: StripScreen, at location: SourceLocation = #_sourceLocation) {
+        let problem = problem(s, windows: windows, limits: limits, on: screen)
+        #expect(problem == nil, "\(problem ?? "")", sourceLocation: location)
+    }
+
+    @Test(arguments: [[], [right], [left], [left, right]]) func thereAndBack(_ others: [CGRect]) {
+        let on = screen(others)
+        var s = strip(1, 2, 3)
+        s.fit(on: on, minimumSizes: Self.limits)
+        var seen = [shown(s, on)]
+        for direction in [StripDirection.right, .right, .left, .left] {
+            s.focus(direction)
+            fine(s, windows: [1, 2, 3], limits: Self.limits, on: on)
+            seen.append(shown(s, on))
+        }
+        // The one with the focus is whole, and the next one shows all that fits, also over the edge to the other display
+        #expect(seen == [[752, 755, 0], [687, 820, 0], [0, 755, 752], [0, 820, 687], [752, 755, 0]])
+    }
+
+    @Test func whereWindowsShowOnBothDisplaysNoneHangsOver() {
+        let on = screen([Self.left, Self.right], clips: false)
+        var s = strip(1, 2, 3)
+        s.fit(on: on, minimumSizes: Self.limits)
+        #expect(shown(s, on) == [752, 0, 0])
+        s.focus(.right)
+        #expect(shown(s, on) == [0, 820, 0])
+    }
+
+    @Test func withLessThanAPartToSpareItIsParked() {
+        let on = screen([Self.right])
+        func isParked(_ share: Double) -> Bool {
+            // The second is 1000 wide and begins so that this share of it is left of the display's edge
+            var s = strip(1, 2)
+            let first = 1512 - 3 - 1000 * share - 2
+            s.fit(on: on, minimumSizes: [1: CGSize(width: first, height: 0), 2: CGSize(width: 1000, height: 0)])
+            s.resize(by: -0.3)
+            return parked(s, on)[1]
+        }
+        check(!isParked(0.56) && isParked(0.54) && isParked(0.5) && isParked(0.3))
+    }
+
+    @Test func aColumnAloneInViewGoesToTheMiddle() {
+        // 1 has 800 points. Beside it are 704 of the 1400 that 2 has: half, so 2 is parked
+        let on = screen([Self.right])
+        var s = strip(1, 2)
+        s.fit(on: on, minimumSizes: [1: CGSize(width: 800, height: 0), 2: CGSize(width: 1400, height: 0)])
+        check(parked(s, on) == [false, true])
+        check(abs(s.placements(on: on)[0].frame.midX - 756) < 0.01)
+        // And back from there
+        s.focus(.right)
+        fine(s, windows: [1, 2], on: on)
+        s.focus(.left)
+        check(abs(s.placements(on: on)[0].frame.midX - 756) < 0.01)
+        // At a free edge it stays, and the next one hangs over
+        s.fit(on: screen([]), minimumSizes: [1: CGSize(width: 800, height: 0), 2: CGSize(width: 1400, height: 0)])
+        check(!parked(s, screen([]))[1])
+    }
+
+    @Test func theColumnAtTheOtherSideFillsTheScreenFirst() {
+        // Coming from the right, 2 stands at the left with 3 parked beside it. 1 can fill what is empty
+        let on = screen([Self.left, Self.right])
+        let limits: [UInt64: CGSize] = [2: CGSize(width: 800, height: 0), 3: CGSize(width: 1400, height: 0)]
+        var s = strip(1, 2, 3, focused: 3)
+        s.fit(on: on, minimumSizes: limits)
+        s.focus(.left)
+        fine(s, windows: [1, 2, 3], limits: limits, on: on)
+        #expect(shown(s, on) == [707, 800, 0])
+    }
+
+    @Test func aViewTheUserCenteredStays() {
+        let on = screen([Self.left, Self.right])
+        var s = strip(1, 2, 3)
+        s.fit(on: on, minimumSizes: Self.limits)
+        s.focus(.right); s.center()
+        check(abs(s.placements(on: on)[1].frame.midX - 756) < 0.01)
+        check(parked(s, on) == [true, false, true]) // 344 of their 752 points would be here
+        s.focus(.right)
+        #expect(shown(s, on) == [0, 755, 752])
+    }
+
+    /// The mouse makes the second one wider until too little of the third would be here. Nothing jumps until it lets go.
+    @Test func theViewStaysWhileTheMouseHasAnEdge() {
+        let on = screen([Self.right])
+        var s = strip(1, 2, 3, focused: 1)
+        s.fit(on: on, minimumSizes: [2: CGSize(width: 1400, height: 0)])
+        s.moveEdge(.right, of: 1, by: -0.1) // 1 has 0.4, and 2 is parked beside it only once 1 is wide enough
+        s.fit(on: on, minimumSizes: [2: CGSize(width: 1400, height: 0)], holdsView: true)
+        let left = s.placements(on: on)[0].frame.minX
+        for _ in 0 ..< 10 {
+            s.moveEdge(.right, of: 1, by: 0.02)
+            s.fit(on: on, minimumSizes: [2: CGSize(width: 1400, height: 0)], holdsView: true)
+            #expect(abs(s.placements(on: on)[0].frame.minX - left) < 0.01)
+        }
+        #expect(parked(s, on) == [false, true, true])
+        s.fit(on: on, minimumSizes: [2: CGSize(width: 1400, height: 0)])
+        #expect(abs(s.placements(on: on)[0].frame.midX - 756) < 0.01)
+        // From the middle it doesn't jump back when the mouse takes the edge again
+        s.fit(on: on, minimumSizes: [2: CGSize(width: 1400, height: 0)], holdsView: true)
+        #expect(abs(s.placements(on: on)[0].frame.midX - 756) < 0.01)
+    }
+
+    @Test func aSmallestSizeLearntLateKeepsTheFocusedOneInPlace() {
+        let on = screen([Self.right])
+        var s = strip(1, 2, 3)
+        s.fit(on: on, minimumSizes: [:])
+        #expect(shown(s, on) == [752, 752, 0])
+        let before = s.placements(on: on)[0].frame
+        s.fit(on: on, minimumSizes: Self.limits)
+        check(s.placements(on: on)[0].frame == before && shown(s, on) == [752, 755, 0])
+        let settled = s
+        s.fit(on: on, minimumSizes: Self.limits)
+        check(s == settled)
+    }
+
+    @Test func aWideOneLeavesAndComesBack() {
+        let on = screen([Self.left, Self.right])
+        var s = strip(1, 2, 3, focused: 2)
+        s.fit(on: on, minimumSizes: Self.limits)
+        s.sync(windows: [1, 3], away: [2], focused: 1, portrait: false)
+        #expect(shown(s, on) == [752, 752])
+        s.sync(windows: [1, 2, 3], focused: 2, portrait: false)
+        s.fit(on: on, minimumSizes: Self.limits)
+        #expect(shown(s, on)[1] == 820 && s.stacks == [[1], [2], [3]])
+        fine(s, windows: [1, 2, 3], limits: Self.limits, on: on)
+        s.remove(2)
+        #expect(shown(s, on) == [752, 752])
+    }
+
+    @Test func wideOnesBesideEachOtherAndAlone() {
+        let on = screen([Self.left, Self.right]), limits: [UInt64: CGSize] = [1: CGSize(width: 820, height: 0), 2: CGSize(width: 900, height: 0)]
+        var s = strip(1, 2)
+        s.fit(on: on, minimumSizes: limits)
+        #expect(shown(s, on) == [820, 687])
+        s.focus(.right)
+        #expect(shown(s, on) == [607, 900])
+        s.remove(1)
+        #expect(shown(s, on) == [1506])
+    }
+
+    @Test func uprightDisplay() {
+        // New columns take all of its width, so the neighbours are parked. Narrow ones hang over
+        let frame = CGRect(x: 0, y: 0, width: 1080, height: 1920)
+        let on = StripScreen(frame: frame, visible: frame, area: frame, others: [CGRect(x: 1080, y: 0, width: 1512, height: 982)], clipsWindows: true, columnGap: 0, stackGap: 0)
+        var s = strip(1, 2, portrait: true)
+        s.fit(on: on, minimumSizes: [:])
+        check(parked(s, on) == [false, true])
+        s.resize(by: -0.55); s.focus(.right); s.resize(by: -0.4); s.focus(.left)
+        #expect(shown(s, on) == [486, 594])
+        fine(s, windows: [1, 2], on: on)
+    }
 }
 
 @Suite struct WindowsComingAndGoing {
