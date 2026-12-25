@@ -523,9 +523,14 @@ final class MouseButtonsController {
             return { $0.onConfig(chord) }
         case .press(let shortcut):
             return { $0.onPress(shortcut) }
-        case .passThrough, .holdShortcuts:
+        case .passThrough, .holdShortcuts, .followRow, .scrollRow:
             return nil
         }
+    }
+
+    /// Runs an action for a trackpad gesture, as a button would.
+    func run(_ action: MouseButtonAction, at location: CGPoint) {
+        if let body = resolve(action, at: location) { later(body) }
     }
 
     private func show(_ button: MouseButton) {
@@ -596,7 +601,7 @@ final class MouseButtonsController {
     private func hasDirections(_ trigger: MouseTrigger) -> Bool {
         MouseDirection.allCases.contains { direction in
             switch bindings[MouseSlot(trigger, direction)] {
-            case .passThrough, .holdShortcuts: return false
+            case .passThrough, .holdShortcuts, .followRow, .scrollRow: return false
             case .config(let chord): return canRun(chord)
             default: return true
             }

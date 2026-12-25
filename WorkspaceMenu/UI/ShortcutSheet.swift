@@ -17,7 +17,7 @@ enum HoldShortcutsText {
 /// The shortcuts that work right now, grouped by what the user wants to do.
 struct ShortcutSheet: Equatable {
     enum Kind: Int, CaseIterable {
-        case workspaces, windows, layout, other, mouse
+        case workspaces, windows, layout, other, mouse, trackpad
 
         var title: String {
             switch self {
@@ -26,6 +26,7 @@ struct ShortcutSheet: Equatable {
             case .layout: return tr("Layout", "布局")
             case .other: return tr("Other", "其他")
             case .mouse: return tr("Mouse buttons", "鼠标按键")
+            case .trackpad: return tr("Trackpad", "触控板")
             }
         }
     }
@@ -59,7 +60,8 @@ struct ShortcutSheet: Equatable {
 
     /// `mode` is the engine's binding mode. Outside main, all its keys are listed whatever is held, because they are what the
     /// keyboard does until the mode ends. `held` nil lists everything.
-    init(_ catalogue: ShortcutCatalogue, mouse: MouseButtonBindings, mode: String = "main", held: NSEvent.ModifierFlags?) {
+    init(_ catalogue: ShortcutCatalogue, mouse: MouseButtonBindings, trackpad: TrackpadBindings = .off, mode: String = "main",
+         held: NSEvent.ModifierFlags?) {
         let held = held.map { $0.intersection(HoldHint.modifiers) }
         let config = catalogue.config(mode)
         let own = catalogue.entries.filter { $0.mode == nil && !$0.key.isEmpty }
@@ -73,6 +75,8 @@ struct ShortcutSheet: Equatable {
         }
         let buttons = mouse.rows(catalogue).map { Row(keys: [$0.keys], title: $0.title) }
         if !buttons.isEmpty { groups.append(Group(kind: .mouse, rows: buttons)) }
+        let gestures = trackpad.rows(catalogue).map { Row(keys: [$0.keys], title: $0.title) }
+        if !gestures.isEmpty { groups.append(Group(kind: .trackpad, rows: gestures)) }
         self.groups = groups
 
         var further: [UInt: Int] = [:]
@@ -415,7 +419,7 @@ struct SheetFit: Equatable {
         // Leave out the least used rows until the rest fits; the mouse buttons stay, they are few.
         var room = limit.height - top
         while let columns = pack(room), width(columns) > limit.width || columns.isEmpty,
-              let last = sections.lastIndex(where: { $0.kind != .mouse }) {
+              let last = sections.lastIndex(where: { $0.kind != .mouse && $0.kind != .trackpad }) {
             hidden += sections[last].rows.removeLast().count
             if sections[last].rows.isEmpty { sections.remove(at: last) }
             room = limit.height - top - metrics.footer

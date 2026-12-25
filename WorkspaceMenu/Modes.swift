@@ -945,6 +945,8 @@ protocol WindowEngine: AnyObject {
     /// Whether the configuration in use has these keys, and doing exactly what they do.
     func hasBinding(_ chord: ConfigChord) -> Bool
     func runBinding(_ chord: ConfigChord)
+    /// Moves the scrolling row under the pointer with the fingers. False if there is none.
+    func panRow(_ phase: RowPan, translation: CGFloat, velocity: CGFloat, at pointer: CGPoint) -> Bool
     /// Returns when the windows are where `setFrames` sent them, or where they insist on staying.
     func atRest() async
     /// Some are still on their way.
@@ -967,6 +969,7 @@ extension WindowEngine {
     func atRest() async {}
     func hasBinding(_ chord: ConfigChord) -> Bool { false }
     func runBinding(_ chord: ConfigChord) {}
+    func panRow(_ phase: RowPan, translation: CGFloat, velocity: CGFloat, at pointer: CGPoint) -> Bool { false }
     var isMovingWindows: Bool { false }
     func maximizedWindows() async -> [String: MaximizedWindow] { [:] }
     func list(_ arguments: [String]) async -> Data? { nil }

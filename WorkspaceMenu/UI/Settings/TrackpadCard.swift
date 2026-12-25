@@ -1,0 +1,127 @@
+import AppKit
+import Carbon.HIToolbox
+import SwiftUI
+
+/// Settings › Shortcuts › Trackpad: a row for every gesture, with the same list of actions as the mouse buttons.
+struct TrackpadCard: View {
+    @ObservedObject var model: AppModel
+    /// The gesture whose list is open.
+    @State private var open: TrackpadGesture?
+    /// Those that macOS uses too.
+    @State private var shared: [TrackpadGesture] = []
+    @State private var escape: Any?
+
+    init(model: AppModel, open: TrackpadGesture? = nil) {
+        self.model = model
+        _open = State(initialValue: open)
+    }
+
+    var body: some View {
+        let catalogue = model.catalogue
+        let bindings = model.trackpadBindings
+        let gestures = bindings.gestures
+        let names = MouseButtonsCard.width(gestures.map(\.title))
+        DSCard(header: ShortcutSheet.Kind.trackpad.title, badge: .app) {
+            if model.axTrusted {
+                DSButton(model.recordingGesture ? L.cancel : tr("Add a gesture…", "添加手势…")) { model.recordingGesture ? endCapture() : startCapture() }
+            }
+        } content: {
+            VStack(alignment: .leading, spacing: DS.Space.m) {
+                DSSegmented(
+                    selection: Binding(get: { model.trackpadMode }, set: { open = nil; model.setTrackpadMode($0) }),
+                    options: TrackpadMode.allCases.map { ($0, $0.title, $0.symbol) }
+                )
+                if model.recordingGesture {
+                    Text(tr("Swipe or tap with three or four fingers, with ⌃, ⌥ or ⇧ held if you like.",
+                            "请用三指或四指轻扫或轻点，也可以同时按住 ⌃、⌥ 或 ⇧。"))
+                        .dsBody().fixedSize(horizontal: false, vertical: true)
+                }
+                VStack(alignment: .leading, spacing: DS.Space.s) {
+                    ForEach(gestures, id: \.self) { row($0, bindings[$0], names, gestures.contains { !$0.isUsual }, catalogue) }
+                }
+                if !shared.isEmpty {
+                    HStack(spacing: DS.Space.s) {
+                        Text(tr("macOS uses this swipe too: ", "macOS 也在用这个手势：") + shared.map(\.title).joined(separator: tr(", ", "、")))
+                            .dsCaption().fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: DS.Space.s)
+                        DSButton(tr("Trackpad settings…", "触控板设置…")) {
+                            if let pane = TrackpadSettings.pane { model.perform(.openURL(pane)) }
+                        }
+                    }
+                }
+                if bindings.hasActions && !model.axTrusted {
+                    DSBanner(status: .warn,
+                             title: model.accessProblem == .notAllowed
+                                 ? tr("Allow \(L.permission) so WorkspaceMenu can recognize trackpad gestures.",
+                                      "请先授予\(L.permission)权限，WorkspaceMenu 才能识别触控板手势。")
+                                 : L.accessSentence(model.accessProblem),
+                             primary: (model.accessFix.title, { model.perform(model.accessFix.action) }))
+                }
+            }
+        }
+        .onAppear(perform: look)
+        .onChange(of: model.trackpadBindings) { _, _ in look() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in look() }
+        .onDisappear(perform: endCapture)
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in endCapture() }
+    }
+
+    @ViewBuilder
+    private func row(_ gesture: TrackpadGesture, _ action: MouseButtonAction, _ names: CGFloat, _ hasAdded: Bool, _ catalogue: ShortcutCatalogue) -> some View {
+        let place = ActionPlace.trackpad(gesture)
+        VStack(alignment: .leading, spacing: DS.Space.xs) {
+            HStack(spacing: DS.Space.s) {
+                Text(gesture.title).dsBody().lineLimit(1).frame(width: names, alignment: .leading)
+                ActionButton(name: gesture.title, isNothing: action == .passThrough,
+                             label: MouseButtonsCard.label(action, place, catalogue, isLoading: model.config.state == .loading), isOpen: open == gesture) {
+                    withDSAnimation(DS.Motion.reveal) { open = open == gesture ? nil : gesture }
+                }
+                if hasAdded {
+                    // Also in the rows that can't be removed, so that they stay in line
+                    DSIconButton(symbol: "xmark.circle", help: tr("Remove \(gesture.title)", "移除\(gesture.title)")) {
+                        if open == gesture { open = nil }
+                        model.removeGesture(gesture)
+                    }
+                    .opacity(gesture.isUsual ? 0 : 1).disabled(gesture.isUsual).accessibilityHidden(gesture.isUsual)
+                }
+            }
+            if open == gesture {
+                MouseActionList(model: model, place: place, current: action, catalogue: catalogue) { action in
+                    if let action { model.setGesture(gesture, action) }
+                    open = nil
+                }
+                .id(gesture)
+            }
+        }
+    }
+
+    private func look() {
+        let bindings = model.trackpadBindings
+        shared = TrackpadSettings.used(bindings.gestures.filter { bindings[$0] != .passThrough })
+    }
+
+    private func startCapture() {
+        open = nil
+        model.gestureMade = { gesture in
+            endCapture()
+            model.addGesture(gesture)
+            open = gesture
+        }
+        model.recordingGesture = true
+        // Only in WorkspaceMenu's own window, and only Escape
+        escape = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard event.keyCode == UInt16(kVK_Escape) else { return event }
+            MainActor.assumeIsolated { endCapture() }
+            return nil
+        }
+    }
+
+    private func endCapture() {
+        if let escape { NSEvent.removeMonitor(escape) }
+        escape = nil
+        if model.recordingGesture {
+            model.recordingGesture = false
+            model.gestureMade = { _ in }
+        }
+    }
+}

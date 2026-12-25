@@ -87,6 +87,15 @@ final class EmbeddedWindowEngine: WindowEngine {
 
     func hasBinding(_ chord: ConfigChord) -> Bool { workspaceMenuHasBinding(chord.keys, mode: chord.mode) }
     func runBinding(_ chord: ConfigChord) { workspaceMenuRunBinding(chord.keys, mode: chord.mode) }
+    func panRow(_ phase: RowPan, translation: CGFloat, velocity: CGFloat, at pointer: CGPoint) -> Bool {
+        let phase: StripPanPhase = switch phase {
+        case .began: .began
+        case .changed: .changed
+        case .ended: .ended
+        case .cancelled: .cancelled
+        }
+        return workspaceMenuStripPan(phase, translation: translation, velocity: velocity, at: pointer)
+    }
     static func pointerMoved(_ handler: @escaping @MainActor (CGPoint) -> Void) { workspaceMenuPointerMoved = handler }
 
     func noteRuleFloated(_ id: UInt64) { workspaceMenuNoteRuleFloated(id) }

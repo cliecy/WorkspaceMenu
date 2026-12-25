@@ -43,7 +43,7 @@ struct ShortcutsPage: View, SettingsPageInfo {
     static var symbol: String { Page.shortcuts.symbol }
     static var searchKeywords: [String] {
         ["fullscreen", "全屏", "shortcut", "hotkey", "key", "keyboard", "binding", "record",
-         "mouse", "side button", "middle button", "中键", "侧键", "快捷键", "按键", "键盘", "绑定", "录制", "鼠标",
+         "trackpad", "gesture", "swipe", "触控板", "手势", "mouse", "side button", "middle button", "中键", "侧键", "快捷键", "按键", "键盘", "绑定", "录制", "鼠标",
          "侧键", "workspace", "工作区", "hold", "modifier", "forgot", "按住", "修饰键", "忘记"]
     }
 
@@ -94,6 +94,7 @@ struct ShortcutsPage: View, SettingsPageInfo {
                          primary: (L.switchEllipsis, { model.perform(.showWindow(.general)) }))
             }
             MouseButtonsCard(model: model)
+            TrackpadCard(model: model)
             DSCard(header: "WorkspaceMenu") {
                 row(tr("Open the panel", "打开面板"), key: "panel")
             }

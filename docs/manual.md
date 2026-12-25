@@ -361,6 +361,14 @@ Previous and next workspace go through the occupied numbered desktop workspaces 
 
 An older version keeps the buttons and actions it knows; everything else is a normal click there.
 
+### Trackpad gestures
+
+Gestures are **off** until you choose something under **Settings → Shortcuts → Trackpad**. **Workspaces** uses three fingers left and right: in the Scrolling layout the row follows your fingers, and everywhere else you go to the next or previous workspace on the pointer's display.
+
+**Add a gesture…** takes a swipe left, right, up or down, or a tap, with three or four fingers, also with `⌃`, `⌥` or `⇧` held. Make the gesture and it gets a row. Each row has the same list as the mouse buttons. One swipe does its action once, until you lift your fingers. With `⌘` held, while paused, or while the panel is open, gestures do nothing.
+
+WorkspaceMenu only listens, so macOS does its own action for the same gesture too. The card names the gestures this concerns and opens the trackpad settings, where you can turn off the one from macOS. Gestures need Accessibility for WorkspaceMenu.
+
 ### Inside WorkspaceMenu (Panel & Main Window)
 
 | Shortcut | Where | Action |

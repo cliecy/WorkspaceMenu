@@ -305,6 +305,9 @@ final class HoldShortcutsController {
         if !canRun { perform(hint.reset()) }
     }
 
+    /// The shortcuts are on the screen.
+    var isShowing: Bool { hint.phase == .showing }
+
     func stop() {
         sync(canRun: false)
     }

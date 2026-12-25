@@ -97,16 +97,18 @@ struct MouseButtonsCard: View {
     }
 
     /// The width of the longest button name.
-    private static func names(_ bindings: MouseButtonBindings) -> CGFloat {
+    private static func names(_ bindings: MouseButtonBindings) -> CGFloat { width(bindings.triggers.map(\.title)) }
+
+    static func width(_ names: [String]) -> CGFloat {
         let font = NSFont.systemFont(ofSize: 13)
-        return ceil(bindings.triggers.map { ($0.title as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0) + DS.Space.s
+        return ceil(names.map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0) + DS.Space.s
     }
 
     /// The open list, if it belongs to this button: right below the row it was opened from.
     @ViewBuilder
     private func list(_ trigger: MouseTrigger, _ bindings: MouseButtonBindings, _ catalogue: ShortcutCatalogue) -> some View {
         if let open, open.trigger == trigger {
-            MouseActionList(model: model, slot: open, current: bindings[open], catalogue: catalogue) { action in
+            MouseActionList(model: model, place: .mouse(open), current: bindings[open], catalogue: catalogue) { action in
                 if let action { model.setMouse(open, action) }
                 self.open = nil
             }
@@ -116,36 +118,22 @@ struct MouseButtonsCard: View {
 
     /// What it does now, with its keys. A press opens the list below.
     private func choiceButton(_ slot: MouseSlot, _ bindings: MouseButtonBindings, _ catalogue: ShortcutCatalogue) -> some View {
-        let action = bindings[slot]
-        let label = Self.label(action, slot, catalogue, isLoading: model.config.state == .loading)
-        let isOpen = open == slot
-        return Button {
-            withDSAnimation(DS.Motion.reveal) { open = isOpen ? nil : slot }
-        } label: {
-            HStack(spacing: DS.Space.s) {
-                if label.isGone { Image(systemName: "exclamationmark.triangle").font(.system(size: 10)).foregroundStyle(DS.warn) }
-                Text(label.title).font(DS.Font.body).foregroundStyle(action == .passThrough ? DS.textMuted : DS.text)
-                    .lineLimit(1).truncationMode(.tail)
-                Spacer(minLength: DS.Space.xs)
-                if let keys = label.keys { KeyHint(keys).fixedSize() }
-                Image(systemName: isOpen ? "chevron.up" : "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(DS.textMuted)
-            }
-            .padding(.horizontal, DS.Space.m)
-            .frame(maxWidth: .infinity).frame(height: DS.Height.button)
-            .background(RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous).fill(DS.card))
-            .dsHairline(radius: DS.Radius.control, color: isOpen ? DS.textMuted : DS.input)
-            .contentShape(Rectangle())
+        ActionButton(name: slot.direction.map { "\(slot.trigger.title), \($0.title)" } ?? slot.title, isNothing: bindings[slot] == .passThrough,
+                     label: Self.label(bindings[slot], slot, catalogue, isLoading: model.config.state == .loading), isOpen: open == slot) {
+            withDSAnimation(DS.Motion.reveal) { open = open == slot ? nil : slot }
         }
-        .buttonStyle(.plain)
-        .help([label.title, label.keys].compactMap { $0 }.joined(separator: "  "))
-        .accessibilityLabel(L.settingNow(slot.direction.map { "\(slot.trigger.title), \($0.title)" } ?? slot.title, label.title))
     }
 
     /// The name and the keys on a row. Keys that are gone from the config say so.
     static func label(_ action: MouseButtonAction, _ slot: MouseSlot, _ catalogue: ShortcutCatalogue, isLoading: Bool = false)
         -> (title: String, keys: String?, isGone: Bool) {
+        label(action, .mouse(slot), catalogue, isLoading: isLoading)
+    }
+
+    static func label(_ action: MouseButtonAction, _ place: ActionPlace, _ catalogue: ShortcutCatalogue, isLoading: Bool)
+        -> (title: String, keys: String?, isGone: Bool) {
         guard case .config(let chord) = action, catalogue.entry(action) == nil else {
-            return (action == .passThrough ? action.title(for: slot) : catalogue.title(action) ?? "", catalogue.keys(action), false)
+            return (action == .passThrough ? place.title(action) : catalogue.title(action) ?? "", catalogue.keys(action), false)
         }
         return isLoading ? (chord.display, nil, false) : (ShortcutCatalogue.gone(chord), nil, true)
     }
@@ -166,6 +154,37 @@ struct MouseButtonsCard: View {
     private func endCapture() {
         capture.stop()
         if model.recordingMouse { model.recordingMouse = false }
+    }
+}
+
+/// What a button or a gesture does now, with its keys. Opens the list.
+struct ActionButton: View {
+    /// Of the button or the gesture.
+    let name: String
+    let isNothing: Bool
+    let label: (title: String, keys: String?, isGone: Bool)
+    let isOpen: Bool
+    let press: () -> Void
+
+    var body: some View {
+        Button(action: press) {
+            HStack(spacing: DS.Space.s) {
+                if label.isGone { Image(systemName: "exclamationmark.triangle").font(.system(size: 10)).foregroundStyle(DS.warn) }
+                Text(label.title).font(DS.Font.body).foregroundStyle(isNothing ? DS.textMuted : DS.text)
+                    .lineLimit(1).truncationMode(.tail)
+                Spacer(minLength: DS.Space.xs)
+                if let keys = label.keys { KeyHint(keys).fixedSize() }
+                Image(systemName: isOpen ? "chevron.up" : "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(DS.textMuted)
+            }
+            .padding(.horizontal, DS.Space.m)
+            .frame(maxWidth: .infinity).frame(height: DS.Height.button)
+            .background(RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous).fill(DS.card))
+            .dsHairline(radius: DS.Radius.control, color: isOpen ? DS.textMuted : DS.input)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help([label.title, label.keys].compactMap { $0 }.joined(separator: "  "))
+        .accessibilityLabel(L.settingNow(name, label.title))
     }
 }
 
@@ -209,7 +228,7 @@ final class MouseCapture: ObservableObject {
 /// Everything a button can do, in the groups of the catalogue, with a search and a way to record other keys.
 struct MouseActionList: View {
     @ObservedObject var model: AppModel
-    let slot: MouseSlot
+    let place: ActionPlace
     let current: MouseButtonAction
     let catalogue: ShortcutCatalogue
     /// Nil closes the list as it was.
@@ -221,7 +240,7 @@ struct MouseActionList: View {
     private static let rowHeight: CGFloat = 26
 
     var body: some View {
-        let groups = catalogue.choices(for: slot, current: current, search: search)
+        let groups = catalogue.choices(for: place, current: current, search: search)
         let height = groups.reduce(CGFloat(0)) { $0 + Self.rowHeight * CGFloat($1.choices.count + 1) }
         VStack(alignment: .leading, spacing: DS.Space.s) {
             HStack(spacing: DS.Space.s) {
