@@ -92,6 +92,7 @@ final class SwitchDriver {
             case .park(let id, _, let number):
                 guard let corner = corners[id] else { return later { $0.tell(.answered(number, .failed)) } }
                 sentAway.insert(id)
+                parkedAt[id] = corner
                 // A tile takes the size of its slot where nobody sees it, and comes back in one step
                 let size = missingSize(id)
                 if let size { sizedFor[id] = size }
@@ -138,8 +139,13 @@ final class SwitchDriver {
     private func sizeHiddenTiles() {
         if state.isPaused || state.isLocked || state.hasQuit { return }
         for (id, window) in state.windows.sorted(by: { $0.key < $1.key }) where window.ask == nil && window.opensUntil == nil && SwitchOwner.isAway(id, state) {
-            guard let corner = corners[id], let size = missingSize(id), sizedFor[id] != size else { continue }
-            sizedFor[id] = size
+            guard let corner = corners[id] else { continue }
+            let size = missingSize(id).flatMap { sizedFor[id] == $0 ? nil : $0 }
+            // Its app keeps a part of it in view, and in this corner that is less
+            let isBetter = keptIn[window.app] != nil && (parkedAt[id] ?? firstCorners[id]).map { abs($0.x - corner.x) > 2 || abs($0.y - corner.y) > 2 } ?? false
+            if size == nil, !isBetter { continue }
+            if let size { sizedFor[id] = size }
+            parkedAt[id] = corner
             write(id, WantedFrame(topLeft: corner, size: size), 0, isParking: false, canWait: .all)
         }
     }
@@ -150,6 +156,9 @@ final class SwitchDriver {
     private var windows: [UInt32: Window] = [:]
     /// Where the plan hides each window. The owner only says that it has to go.
     private var corners: [UInt32: Point] = [:]
+    /// The corner it was last asked to go to, and the first one that a plan had for it: a window may wait there already.
+    private var parkedAt: [UInt32: Point] = [:]
+    private var firstCorners: [UInt32: Point] = [:]
     /// The size of its slot, if it is a tile.
     private var slots: [UInt32: CGSize] = [:]
     /// Where a tile would be if its workspace were shown. Its home if it becomes free before anybody has seen it there.
@@ -235,6 +244,7 @@ final class SwitchDriver {
         for hidden in plan.hidden {
             away.remove(hidden.window.number)
             corners[hidden.window.number] = hidden.topLeft
+            if firstCorners[hidden.window.number] == nil { firstCorners[hidden.window.number] = hidden.topLeft }
             // A free window that was asked for a size while it is hidden takes it there too
             slots[hidden.window.number] = hidden.size ?? asks[hidden.window.number]?.size
             if let slot = hidden.slot, let display = hidden.window.nodeMonitorInfo { slotHomes[hidden.window.number] = FramePlan.Home(slot, on: display.rect) }
@@ -468,7 +478,7 @@ final class SwitchDriver {
         for id in state.windows.keys.sorted() where windows[id] == nil { tell(.closed(id)) }
         for id in Set(asks.keys).union(told.keys).union(corners.keys).union(away).union(sentAway) where windows[id] == nil {
             (asks[id], told[id], corners[id], slots[id], sizedFor[id], askNumbers[id], carriedOut[id]) = (nil, nil, nil, nil, nil, nil, nil)
-            slotHomes[id] = nil
+            (slotHomes[id], parkedAt[id], firstCorners[id]) = (nil, nil, nil)
             away.remove(id)
             sentAway.remove(id)
         }
@@ -516,14 +526,19 @@ final class SwitchDriver {
     /// How much further in than asked an app keeps its windows that wait in a corner, by its pid. The most that was ever seen.
     private var keptIn: [Int32: CGSize] = [:]
 
-    private func noteKeptIn() {
+    /// True if it is news.
+    @discardableResult
+    private func noteKeptIn() -> Bool {
+        let before = keptIn
+        defer { keptIn = keptIn.filter { it in windows.values.contains { $0.app.pid == it.key } } }
         for (id, window) in state.windows where window.goal == .hidden && window.ask == nil {
-            guard let corner = corners[id], let seen = window.seen, let pid = windows[id]?.app.pid else { continue }
+            guard let corner = parkedAt[id] ?? firstCorners[id] ?? corners[id], let seen = window.seen, let pid = windows[id]?.app.pid else { continue }
             let (x, y) = (abs(seen.minX - corner.x), corner.y - seen.minY)
             // Further away it is no sliver any more: somebody has moved it, or it is on its way
             guard max(x, y) > 2, x <= SwitchOwner.Limit.sliver, 0 ... SwitchOwner.Limit.sliver ~= y else { continue }
             keptIn[pid] = CGSize(width: max(keptIn[pid]?.width ?? 0, x), height: max(keptIn[pid]?.height ?? 0, y))
         }
+        return keptIn != before
     }
 
     /// Where a window comes to rest once the next wish is carried out, as far as it is in view, without asking its app. If its
@@ -856,6 +871,8 @@ final class SwitchDriver {
         }
         tell(.looked(frames))
         learnSmallestSizes()
+        // Its windows that wait already may have a better corner
+        if noteKeptIn(), !state.isPaused { RefreshOwner.shared.request(.layout, .globalObserver("kept in view")) }
         endAsks()
         let usable = displays.map { Rect($0.area) }
         for id in sentAway {
@@ -962,6 +979,8 @@ final class SwitchDriver {
         (asks[new], told[new], corners[new], slots[new]) = (asks[old], told[old], corners[old], slots[old])
         (asks[old], told[old], corners[old], slots[old]) = (nil, nil, nil, nil)
         slotHomes[new] = slotHomes.removeValue(forKey: old)
+        parkedAt[new] = parkedAt.removeValue(forKey: old)
+        firstCorners[new] = firstCorners.removeValue(forKey: old)
         (places[old], places[new]) = (nil, places[old])
         (sizedFor[old], sizedFor[new]) = (nil, nil)
         refusals[old] = nil

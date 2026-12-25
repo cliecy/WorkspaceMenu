@@ -201,6 +201,8 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         var row = 0
         /// Nothing had happened for so long that the program must know what is in front.
         var isCalm = false
+        /// They had clicked the wallpaper before that, and the Finder had the keys.
+        var isOnWallpaper = false
         /// This command has told these to close.
         var closed: [UInt32] = []
         /// How things were right before a command with a direction. Then the display that has the focus, the one of the window that had it,
@@ -292,6 +294,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         if !Self.isClose(raw) { chosen = nil }
         acts.append(Act(what: .command(raw), at: mac.clock.now, isBlind: isBlind, need: need, seen: mac.keyWindow?.id, chosen: chosen, isSeenAway: mac.keyWindow.map(isAway) ?? false, row: row, isCalm: !isBlind && mac.clock.now - lastStep > 1500.ms + 10 * need))
         if raw.hasPrefix("list-") { return }
+        acts[acts.count - 1].isOnWallpaper = isOnWallpaper
         isOnWallpaper = false
         // Until macOS says that an app is hidden, the program takes its windows for there, and may ask for one
         for app in mac.apps where app.isHidden && !app.isKnownToBeHidden { hidden[app.pid] = nil }
@@ -496,11 +499,16 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
                 if answers.contains(where: { $0.display != look.display }) { times.counts[.crossed, default: 0] += 1 }
             }
         }
-        if let look = act.look, let arrived = act.arrived, let wrong = directions.ran(look, display: arrived, window: result.window, home: act.home) {
+        // Before its body ran they had already gone to another window by themselves
+        let isOvertaken = acts.contains { $0.isPick && $0.at <= result.at }
+        if let look = act.look, let arrived = act.arrived, let wrong = directions.ran(look, display: arrived, window: result.window, home: act.home), !isOvertaken {
             find(.direction, at: act.at, "`\(raw)` \(wrong)", isExcused: piece?.isHard ?? false)
         }
         let isEarly = act.at < lastRun
         if !raw.hasPrefix("workspace ") { lastRun = result.at }
+        // It chooses no window and moves none to another workspace. The Finder may keep the keys
+        let mayStayThere = act.isOnWallpaper && !raw.hasPrefix("workspace") && !raw.hasPrefix("focus") && act.sent.isEmpty && act.went.isEmpty
+        if mayStayThere, acts.isEmpty { isOnWallpaper = true }
         if act.isBlind, !raw.hasPrefix("workspace ") {
             // It is about the window in front, and nobody can say which one the program took for that. The person sees what it did
             (isRearranged, isAnyonesGuess, isOrderOpen) = (true, true, true)
@@ -605,6 +613,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         // An earlier command may have sent it away since then
         let isStale = result.window.map { homes[$0] != current } ?? false
         if keys == .some { keys = result.workspace == current && !isStale ? self.keys(of: result.window) : .open }
+        if mayStayThere { keys = .open }
         // The program may not know yet that a window there is back, for example of an app that was hidden
         if keys == .desktop, homes.contains(where: { $1 == current && mac.windows[$0]?.isOnScreen == true }) { keys = .open }
         wants(keys, since: act.at, need: act.need)
@@ -662,8 +671,11 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
 
     /// ⌘`. The app has another window in front, and nobody has clicked it: until the app says so, and answers which one it is, the program can't know.
     @MainActor func cycles(to window: UInt32) {
+        let isRace = mac.clock.now - lastCommand < 120.ms
         picks(window)
         guard let app = mac.windows[window]?.app else { return }
+        // The app may just as well have got to what our key asked for only now
+        if isRace { isAnyonesGuess = true; wants(.open, since: mac.clock.now) }
         heardAt = mac.clock.now + 10.ms + app.traits.comesAfter.upperBound + app.traits.tellsAfter.upperBound + app.need(3)
     }
 
