@@ -56,6 +56,8 @@ final class SwitchDriver {
     private var time: Int { Int(((now - start) / .milliseconds(1)).rounded(.up)) }
     private var untold: [SwitchOwner.Event] = []
     private var isTelling = false
+    /// For tests: hears of every step.
+    static var trace: ((SwitchOwner.Event, [SwitchOwner.Action]) -> Void)?
     private var timer: Task<Void, Never>?
 
     private func tell(_ event: SwitchOwner.Event) {
@@ -68,6 +70,7 @@ final class SwitchDriver {
             let (before, (state, actions)) = (self.state, SwitchOwner.step(state, event, now: time))
             self.state = state
             SwitchLog.shared?.note(event, actions, state, time) { [self] in windows[$0]?.app.name }
+            Self.trace?(event, actions)
             motion?.carryOut(actions, from: before, to: state)
             for action in actions { carryOut(action) }
         }
@@ -110,7 +113,7 @@ final class SwitchDriver {
 
     /// In the order asked for, after what runs now.
     private func later(_ body: @escaping @MainActor (SwitchDriver) -> Void) {
-        DispatchQueue.main.async { MainActor.assumeIsolated { body(self) } }
+        unsafe EngineTime.soon { body(self) }
     }
 
     /// The size that a hidden tile was last asked for.
@@ -437,7 +440,7 @@ final class SwitchDriver {
 
     /// From any thread, in the order things happened.
     nonisolated static func hear(_ news: WriteNews, from pid: pid_t) {
-        DispatchQueue.main.async { MainActor.assumeIsolated { shared.heard(news, pid) } }
+        unsafe EngineTime.soon { shared.heard(news, pid) }
     }
 
     private func heard(_ news: WriteNews, _ pid: pid_t) {
