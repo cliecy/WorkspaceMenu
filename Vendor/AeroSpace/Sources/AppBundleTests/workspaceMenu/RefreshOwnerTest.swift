@@ -411,8 +411,9 @@ struct RefreshOwnerTest {
             #expect(end.keys.sorted() == ["a", "tab"])
             for delay in delays {
                 let view = try await play(answersAfter: answersAfter, changeAfter: delay)
-                // Until its app has said what is in front, no command changes a window. Then it is the new tab's, which gets the place of the old one
-                let isTooEarly = delay < answersAfter && !commands[1].hasPrefix("workspace")
+                // Until its app has said what is in front, no command changes a window. Then it is the new tab's, which gets the place of the old
+                // one. The window is known to have the keyboard, so the command waits for its app no longer than `sureLimit`
+                let isTooEarly = delay < answersAfter && .milliseconds(answersAfter) < FocusOwner.sureLimit && !commands[1].hasPrefix("workspace")
                 #expect(view == (isTooEarly ? start : end), "\(delay) ms, answers after \(answersAfter) ms")
             }
         }

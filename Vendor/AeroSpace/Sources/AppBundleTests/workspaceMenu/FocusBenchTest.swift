@@ -622,13 +622,17 @@ struct FocusBenchTest {
         let two = bench.windows[0], beside = bench.window("beside", on: "2")
         #expect(two.focusWindow())
         try await bench.show("2")
+        let pointer = middle(beside)
         try await bench.show("1")
         bench.refresh()
         try await bench.settle()
         await bench.pass(1500)
-        let pointer = middle(beside)
+        #expect(beside.isInCorner)
         unsafe mouseForTests = (false, pointer)
         defer { unsafe mouseForTests = nil }
+        mouseMoved(to: pointer) { _ in true } // Over the window that is there now
+        try await bench.settle()
+        #expect(globalFocus.workspace.name == "1")
         bench.chooseApp(of: two)
         try await bench.settle()
         #expect(globalFocus.windowOrNil === two)
@@ -942,13 +946,20 @@ struct FocusBenchTest {
     /// It was asked twice, so it comes twice (judge 29).
     @Test(arguments: [55, 80, 110]) func anAppThatIsAskedTwiceIsLateTwice(_ pause: Int) async throws {
         let bench = try await bench(["2", "1"])
-        bench.app("w2").comesToFrontAfter = 120
-        bench.command("workspace 2")
-        await bench.pass(pause)
-        bench.command("workspace 1")
+        let first = bench.windows[1], beside = bench.window("beside", on: "1") // On one workspace: only a request tells them apart
+        #expect(first.focusWindow())
+        bench.refresh()
         try await bench.settle()
-        #expect(bench.log.count(.focused("w2")) == 2, "\(bench.log.text)")
-        expectEnd("1", bench, "back after \(pause) ms")
+        await bench.pass(1500)
+        bench.app("beside").comesToFrontAfter = 120
+        bench.app("w1").comesToFrontAfter = 30 // The first time, the late app has said which window it has before this one is back
+        bench.command("focus right")
+        await bench.pass(pause)
+        #expect(globalFocus.windowOrNil === beside)
+        bench.command("focus left")
+        try await bench.settle()
+        #expect(bench.log.count(.focused("beside")) == 2, "\(bench.log.text)")
+        #expect(globalFocus.windowOrNil === first && bench.mac.front === first, "\(bench.log.text)")
         try await bench.finish()
     }
 

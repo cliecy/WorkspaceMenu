@@ -39,9 +39,9 @@ struct FocusRequestsTest {
         _ = go(two, 2080)
         for time in [2120, 2170] {
             _ = comes(1, time)
-            #expect(!report(one, time).contains(.follow(one.window)) && requests.newest?.target == two)
+            #expect(follows(report(one, time, here: true)) == nil && requests.newest?.target == two)
             _ = comes(2, time + 10)
-            _ = report(two, time + 10)
+            _ = report(two, time + 10, here: true)
         }
         #expect(requests.newest?.target == two && requests.newest?.state == .confirmed)
     }
