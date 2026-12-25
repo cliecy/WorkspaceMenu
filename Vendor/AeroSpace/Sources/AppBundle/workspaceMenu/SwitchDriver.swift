@@ -74,6 +74,7 @@ final class SwitchDriver {
                 write(id, WantedFrame(topLeft: Point(x: frame.minX, y: frame.minY), size: sizing ? frame.size : nil), number, isParking: false)
             case .park(let id, _, let number):
                 guard let corner = corners[id] else { return later { $0.tell(.answered(number, .failed)) } }
+                sentAway.insert(id)
                 write(id, WantedFrame(topLeft: corner), number, isParking: true)
             case .focus: sendFocus()
             case .dropFocus: break // `FocusOwner` has taken it back when it was asked for something else
@@ -111,6 +112,8 @@ final class SwitchDriver {
     private var told: [UInt32: Rect] = [:]
     /// Minimized, in native fullscreen, or hidden with their app. The owner has heard of it.
     private var away: Set<UInt32> = []
+    /// Asked away, and not seen at rest in sight since.
+    private var sentAway: Set<UInt32> = []
     private var beforeFocus: (@MainActor () -> Void)?
     /// A wish follows at once, so nobody has to ask for one.
     private var isWishing = false
@@ -122,7 +125,7 @@ final class SwitchDriver {
         if let beforeFocus { self.beforeFocus = beforeFocus }
         isWishDue = false
         guard TrayMenuModel.shared.isEnabled else {
-            if !state.isPaused { tell(.pause) }
+            if !state.isPaused { pause() }
             return sendFocus()
         }
         if state.hasQuit { return }
@@ -140,17 +143,19 @@ final class SwitchDriver {
         conformWorkspaceLayouts()
         takeTree()
 
-        let known = knowledge(), plan = FramePlan.make(known, paused: false)
+        let known = knowledge(), plan = FramePlan.make(known, held: currentlyManipulatedWithMouseWindowId, paused: false)
         plan.store()
         self.plan = plan
-        for shown in plan.displays.flatMap(\.windows) {
-            let id = shown.window.number
-            away.remove(id)
-            switch shown.source {
-                // A free window is made fullscreen only once
-                case .fullscreen where shown.window.isFloating: asks[id] = FramePlan.Ask(topLeft: shown.topLeft, size: shown.size)
-                case .fullscreen, .slot: asks[id] = nil
-                default: break
+        for display in plan.displays {
+            for shown in display.windows {
+                let id = shown.window.number
+                away.remove(id)
+                switch shown.source {
+                    // A free window is made fullscreen only once
+                    case .fullscreen where shown.window.isFloating: asks[id] = FramePlan.Ask(topLeft: shown.topLeft, size: shown.size, display: display.rect)
+                    case .fullscreen, .slot: asks[id] = nil
+                    default: break
+                }
             }
         }
         for window in plan.displays.flatMap(\.stays) { away.remove(window.window.number) }
@@ -173,11 +178,27 @@ final class SwitchDriver {
         if let request, !request.waitsForFrame { sendFocus() }
     }
 
+    /// Every window comes out to where its workspace would show it, and then the engine lets go.
+    private func pause() {
+        if !globalUnsortedMonitorInfos.isEmpty, !state.isLocked {
+            FramePlan.prepareDisplays()
+            takeDisplays()
+            takeTree()
+            let known = knowledge(), plan = FramePlan.make(known, held: currentlyManipulatedWithMouseWindowId, paused: true)
+            plan.store()
+            tell(.wish(translated(plan, known, hasFocus: false)))
+        }
+        tell(.pause)
+    }
+
     /// Where a command or the host wants a window. The wish that carries it out comes at the end of the command, or at once.
     func wants(_ window: Window, _ topLeft: Point?, _ size: CGSize?) {
         let id = window.number
         var ask = asks[id] ?? FramePlan.Ask()
-        ask.topLeft = topLeft ?? ask.topLeft
+        if let topLeft {
+            ask.topLeft = topLeft
+            ask.display = window.nodeMonitorInfo?.rect
+        }
         ask.size = size ?? ask.size
         asks[id] = ask
         if FocusTurn.isAnyInBody || isWishDue { return }
@@ -188,18 +209,22 @@ final class SwitchDriver {
     private func translated(_ plan: FramePlan, _ known: FramePlan.Knowledge, hasFocus: Bool) -> SwitchOwner.Wish {
         let covered = displaysBehindFullscreen()
         var scenes: [UInt32: SwitchOwner.Scene] = [:]
+        let main = plan.displays.first?.id
         for display in plan.displays {
             guard let workspace = display.workspace else { continue }
             let placed = display.windows.map { shown in
                 let it = known[shown.window.windowId]
                 let size = shown.size ?? it?.seen?.size ?? it?.home?.size ?? shown.window.lastFloatingSize
-                // Otherwise the owner knows best where it was
-                let isPlaced = shown.source != .home && shown.source != .ownPlace
-                let place = size.flatMap { isPlaced ? SwitchOwner.Place.frame(CGRect(origin: shown.topLeft.asCGPoint, size: $0)) : nil }
+                let place = size.map { SwitchOwner.Place.frame(CGRect(origin: shown.topLeft.asCGPoint, size: $0)) }
                 return SwitchOwner.Shown(window: shown.window.number, app: shown.window.app.pid, place: place ?? .ownPlace)
             }
             let staying = display.stays.map { SwitchOwner.Shown(window: $0.window.number, app: $0.window.app.pid, place: .ownPlace) }
-            scenes[display.id] = SwitchOwner.Scene(workspace: workspace.name, windows: placed + staying, isOutOfSight: covered.contains(display.id))
+            let out: [SwitchOwner.Shown] = display.id != main ? [] : plan.broughtOut.map { out in
+                let size = out.size ?? known[out.window.windowId]?.seen?.size ?? out.window.lastFloatingSize
+                let place = size.map { SwitchOwner.Place.frame(CGRect(origin: out.topLeft.asCGPoint, size: $0)) }
+                return SwitchOwner.Shown(window: out.window.number, app: out.window.app.pid, place: place ?? .ownPlace)
+            }
+            scenes[display.id] = SwitchOwner.Scene(workspace: workspace.name, windows: placed + staying + out, isOutOfSight: covered.contains(display.id))
         }
         return SwitchOwner.Wish(
             number: state.wish + 1, scenes: scenes, hidden: Dictionary(plan.hidden.map { ($0.window.number, $0.window.app.pid) }) { $1 },
@@ -211,9 +236,10 @@ final class SwitchDriver {
     private func takeTree() {
         windows = Dictionary(Window.all.map { ($0.number, $0) }) { $1 }
         for id in state.windows.keys.sorted() where windows[id] == nil { tell(.closed(id)) }
-        for id in Set(asks.keys).union(told.keys).union(corners.keys).union(away) where windows[id] == nil {
+        for id in Set(asks.keys).union(told.keys).union(corners.keys).union(away).union(sentAway) where windows[id] == nil {
             (asks[id], told[id], corners[id], answeredAt[id]) = (nil, nil, nil, nil)
             away.remove(id)
+            sentAway.remove(id)
         }
         let unseen = windows.filter { id, window in state.windows[id]?.seen == nil && window.nodeWorkspace != nil && !window.inNativeSpace }
         if !state.hasLooked || !unseen.isEmpty { look(also: Set(unseen.keys)) }
@@ -229,8 +255,9 @@ final class SwitchDriver {
         for (id, window) in windows {
             var known = FramePlan.Known()
             if let it = state.windows[id] {
-                known.sight = it.isFromHome || it.goal == .hidden ? .returns : away.contains(id) ? .appears : .stays
+                known.sight = sentAway.contains(id) || it.goal == .hidden ? .returns : it.isFromHome || away.contains(id) ? .appears : .stays
                 known.seen = it.seen.map { Rect($0) }
+                if it.ask != nil, case .at(let frame) = it.goal { known.seen = Rect(frame) } // Else a slide would send it to a new place
                 known.home = home(of: it)
             }
             known.seen = known.seen ?? told[id]
@@ -351,6 +378,11 @@ final class SwitchDriver {
             }
         }
         tell(.looked(frames))
+        let usable = displays.map { Rect($0.area) }
+        for id in sentAway {
+            guard let window = state.windows[id], window.ask == nil, window.goal != .hidden, let seen = window.seen else { continue }
+            if !FramePlan.isHidden(Rect(seen), on: usable) { sentAway.remove(id) }
+        }
     }
 
     /// A native fullscreen window that is on screen has a Space of its own in front of the workspace.
@@ -419,6 +451,7 @@ final class SwitchDriver {
         (asks[new], told[new], corners[new]) = (asks[old], told[old], corners[old])
         (asks[old], told[old], corners[old]) = (nil, nil, nil)
         away.remove(new)
+        if sentAway.remove(old) != nil { sentAway.insert(new) } else { sentAway.remove(new) }
         if state.windows[old] != nil { tell(.tab(from: old, to: new)) }
     }
 

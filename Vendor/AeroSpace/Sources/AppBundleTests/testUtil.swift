@@ -155,7 +155,7 @@ func layOut(_ workspace: Workspace) async throws {
     for window in Workspace.all.flatMap(\.allLeafWindowsRecursive) {
         known[window.windowId] = FramePlan.Known(seen: try await window.getAxRect(.nonCancellable))
     }
-    let plan = FramePlan.make(known, paused: false)
+    let plan = FramePlan.make(known, held: nil, paused: false)
     check(plan.store())
     for shown in plan.displays.flatMap(\.windows) where shown.workspace === workspace { shown.window.setAxFrame(shown.topLeft, shown.size) }
 }
