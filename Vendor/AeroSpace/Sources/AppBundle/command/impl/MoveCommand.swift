@@ -11,6 +11,7 @@ struct MoveCommand: Command {
         guard let currentWindow = target.windowOrNil else {
             return .fail(io.err(noWindowIsFocused))
         }
+        if currentWindow.isTabBehind { return .fail(io.err(currentWindow.isTabBehindMessage)) } // WorkspaceMenu
         if await shouldFailBecauseFullscreen_nonCancellable(
             window: currentWindow,
             failIfFullscreen: args.failIfFullscreen,

@@ -670,3 +670,10 @@ struct TreeSnapshot {
         }
     }
 }
+
+extension Window {
+    /// Behind another tab, or on another Space: it has no place among the tiles that a command could change, and a container
+    /// that holds only such windows takes nothing in.
+    @MainActor var isTabBehind: Bool { parent is TilingContainer && !lifeStatus.isInhabited }
+    var isTabBehindMessage: String { "Window \(windowId) isn't in view, so it has no place in the layout. It may be a tab behind another one" }
+}

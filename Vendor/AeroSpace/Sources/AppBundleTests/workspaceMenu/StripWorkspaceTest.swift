@@ -316,6 +316,25 @@ struct StripWorkspaceTest {
 
     // MARK: Random
 
+    /// A command can name a tab that is behind another one, and right after a change of the tab it may still have the focus. Then `join-with` and
+    /// `move` stopped a debug build and `split` the app. Seed 270918746.
+    @Test(arguments: ["join-with left", "join-with right", "move left", "split vertical", "split opposite"]) func aTabBehindAnotherOneHasNoPlaceToChange(_ command: String) async throws {
+        setUpWorkspacesForTests()
+        config.enableNormalizationFlattenContainers = false
+        let root = Workspace.get(byName: "a").rootTilingContainer
+        TestWindow.new(id: 1, parent: root)
+        let stack = TilingContainer.newVTiles(parent: root, adaptiveWeight: 1)
+        let tab = TestWindow.new(id: 2, parent: stack)
+        tab.lifeStatus = .invisible
+        TestWindow.new(id: 3, parent: root)
+        Workspace.get(byName: "a").normalizeContainers()
+        #expect(tab.focusWindow())
+        let before = root.layoutDescription
+        let result = await parseCommand(command).cmdOrDie.run(.defaultEnv, .emptyStdin)
+        #expect(result.exitCode.rawValue != 0 && result.stderr.joined().contains("tab behind"))
+        #expect(root.layoutDescription == before)
+    }
+
     /// 500 workspaces with 20 changes each: windows come and go, float, go to fullscreen, become background tabs and
     /// change workspace, commands bend the tree, the strip is edited and the layout changes. After every pass the tree
     /// and the strip hold the same windows in the same order, and a second pass changes nothing.
@@ -379,8 +398,6 @@ struct StripWorkspaceTest {
                         log.append(raw)
                         // As every session does first
                         for name in names where layouts[name] != .scrolling { Workspace.get(byName: name).normalizeContainers() }
-                        // A tab in the background never has the focus. When it does, stock `split` stops the app, and `move` a debug build
-                        if raw.hasPrefix("split") || " \(raw)".contains(" move "), currentFocus.live.windowOrNil?.lifeStatus.isInhabited == false { continue }
                         await parseCommand(raw).cmdOrDie.run(.defaultEnv, .emptyStdin)
                         layouts = layouts.reduce(into: layouts) { $0[$1.key] = tilingLayout(of: $1.key) }
                         ranCommands += 1
