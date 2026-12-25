@@ -692,7 +692,7 @@ struct SwitchOwnerTest {
                 (world.app(of: free).shift, world.app(of: free).drop, world.app(of: free).cell) = (shift, drop, 9)
                 world.start("1")
                 let home = world.frame(free)
-                for _ in 0 ..< 8 { world.switchTo("2"); world.pass(pause); world.switchTo("1"); world.pass(pause) }
+                for _ in 0 ..< 8 { world.switchTo("2"); world.pass(pause); world.switchTo("1"); world.pass(pause); world.switchTo("1"); world.pass(50) } // The plan is told where it is seen
                 #expect(world.settle())
                 let frame = world.frame(free)
                 #expect(frame.minX - home.minX == shift && frame.minY - home.minY == drop, "\(shift), \(drop), after \(pause) ms: \(frame) for \(home)")
@@ -706,6 +706,21 @@ struct SwitchOwnerTest {
                 #expect(world.frame(free).minY == frame.minY - 8 + drop)
             }
         }
+    }
+
+    /// Waking forgets what is on its way, but not that it landed beside its place (seed 163).
+    @Test func aFreeWindowDoesNotCreepAtEachWake() {
+        let world = SwitchWorld()
+        let free = world.window(on: "1", free: true)
+        world.window(on: "2")
+        world.app(of: free).drop = 30
+        world.start("1")
+        let home = world.frame(free)
+        for _ in 0 ..< 3 {
+            world.switchTo("2"); world.settle(); world.switchTo("1"); world.settle()
+            world.wake(); world.settle()
+        }
+        #expect(world.frame(free).minY == home.minY + 30, "\(world.text)")
     }
 
     /// Point 7, seeds 8, 189, 388 and 454: commands came before three tries in a row, so it never learned.

@@ -207,7 +207,7 @@ enum SwitchOwner {
         let goal: Goal
         let at: CGRect
         /// It is the goal, or the same place twice. Then it is what the app makes of this goal.
-        let isSure: Bool
+        var isSure: Bool
     }
 
     struct Home: Equatable {
@@ -265,6 +265,12 @@ enum SwitchOwner {
             let last = goal == .hidden ? restedAway : rested
             let rest = Rest(goal: goal, at: frame, isSure: isRight || last.map { $0.goal == goal && $0.at.isSame(frame) } ?? false)
             if goal == .hidden { restedAway = rest } else { rested = rest }
+        }
+
+        /// What it was asked for when it came to rest here.
+        func asked(for frame: CGRect) -> CGRect? {
+            guard let rested, rested.at.isSame(frame), case .at(let asked) = rested.goal else { return nil }
+            return asked
         }
 
         mutating func forgetTries() { (tries, refusals, retryAt) = (0, 0, nil) }
@@ -460,7 +466,9 @@ private struct Step {
                 state.windows[shown.window, default: Owner.Window(app: shown.app, display: stage.display.id)].wanted = .shown(shown.place)
                 state.windows[shown.window]!.display = stage.display.id
                 if case .stays(let frame) = shown.place {
-                    state.windows[shown.window]!.moveHome(Owner.Home(frame: frame, display: stage.display), now)
+                    // The plan only knows where it is seen, and that may be what its app made of its place
+                    let window = state.windows[shown.window]!
+                    state.windows[shown.window]!.moveHome(Owner.Home(frame: window.asked(for: frame) ?? frame, display: stage.display), now)
                     state.windows[shown.window]!.isFromHome = false
                     // It was seen before the owner knew it
                     if state.windows[shown.window]!.seen == nil { state.windows[shown.window]!.seen = frame }
@@ -514,9 +522,9 @@ private struct Step {
             case .parked(let from):
                 state.windows[id]!.ask!.hasMoved = true
                 state.windows[id]!.ask!.doneAt = now
-                // Newer than any list: it may have been dragged right before. Where it came to rest after our last ask is no
-                // news: an app that always ends up a little beside its place would creep with each visit
-                if let from, !state.windows[id]!.ask!.isOnItsWay, !isHidden(from), !(state.windows[id]!.rested?.at.isSame(from) ?? false) { state.windows[id]!.home = home(from) }
+                // Newer than any list: it may have been dragged right before. An app that always ends up a little beside
+                // its place says that one, and with it the window would creep at each visit
+                if let from, !state.windows[id]!.ask!.isOnItsWay, !isHidden(from) { state.windows[id]!.home = home(state.windows[id]!.asked(for: from) ?? from) }
             case .failed:
                 var window = state.windows[id]!
                 // It takes its place each time and refuses the rest. Where it is seen decides, as after any other answer
@@ -555,7 +563,10 @@ private struct Step {
             if !state.isPaused || isOut { window.wanted = .nothing }
             window.isFromHome = window.isFromHome || window.home != nil && !isOut
             window.ask = window.ask.map { Owner.Ask(number: $0.number, goal: nil, isOnItsWay: true) }
-            (window.seen, window.rested, window.restedAway, window.reachedAt, window.isOffScreen) = (nil, nil, nil, nil, false)
+            (window.seen, window.reachedAt, window.isOffScreen) = (nil, nil, false)
+            // It may make something else of its goals now. But if it is still there, that is not its own place
+            window.rested?.isSure = false
+            window.restedAway = nil
             window.forgetTries()
             window.isAdrift = false
             state.windows[id] = window
@@ -770,8 +781,7 @@ private struct Step {
             if !window.isFromHome {
                 let hasMoved = before.map { !$0.isSame(inView) } ?? true
                 // Nobody asked it to go there, so it is the user's or the app's choice
-                let isKnown = [window.rested?.at, window.home?.frame].contains { $0.map(inView.isSame) ?? false }
-                if hasMoved, !isKnown, let home = home(inView) { window.moveHome(home, now) }
+                if hasMoved, !(window.home?.frame.isSame(inView) ?? false), let home = home(window.asked(for: inView) ?? inView) { window.moveHome(home, now) }
                 window.goal = goal(window)
                 if window.goal != nil, window.goal != .hidden, !isReached(window), before != nil, hasMoved {
                     window.isAdrift = true
