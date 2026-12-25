@@ -877,26 +877,27 @@ final class BenchMac {
     fileprivate func activate(pid: Int32) {
         FocusOwner.shared.activated(pid)
         if refusesActivation { return }
-        if pid == myPid {
-            bench.log.add(.askFocus("desktop"))
-            if ignoresDesktop > 0 { ignoresDesktop -= 1; return }
-            bench.clock.after(desktopComesAfter) { [self] in
-                let isNew = !isDesktop
-                front = nil
-                isDesktop = true
-                frontPid = myPid
-                bench.log.add(.focused("desktop"))
-                if isNew, TrayMenuModel.shared.isEnabled { FocusOwner.shared.cameToFront(pid: myPid) }
-                if isNew {
-                    RefreshOwner.shared.request(.look, .globalObserver("didActivateApplication"))
-                    RefreshOwner.shared.request(.again(myPid), .globalObserver("didActivateApplication"))
-                }
-            }
-            return
-        }
         guard let app = bench.apps.first(where: { $0.pid == pid }), let window = app.focusedWindow else { return }
         bench.log.add(.askFocus(window.label), "its app")
         bench.clock.after(app.comesToFrontAfter) { [self] in bringToFront(window) }
+    }
+
+    /// As `OwnFront.come`: macOS doesn't refuse this either.
+    fileprivate func activateDesktop() {
+        bench.log.add(.askFocus("desktop"))
+        if ignoresDesktop > 0 { ignoresDesktop -= 1; return }
+        bench.clock.after(desktopComesAfter) { [self] in
+            let isNew = !isDesktop
+            front = nil
+            isDesktop = true
+            frontPid = myPid
+            bench.log.add(.focused("desktop"))
+            if isNew, TrayMenuModel.shared.isEnabled { FocusOwner.shared.cameToFront(pid: myPid) }
+            if isNew {
+                RefreshOwner.shared.request(.look, .globalObserver("didActivateApplication"))
+                RefreshOwner.shared.request(.again(myPid), .globalObserver("didActivateApplication"))
+            }
+        }
     }
 
     /// A panel or our settings open: no window that the engine knows has the keyboard.
@@ -994,7 +995,7 @@ final class BenchMac {
     fileprivate func removeOverlay(_ window: BenchWindow) {
         let hadKeyboard = front === window
         remove(window, quits: hadKeyboard && !window.cameOverDesktop)
-        if hadKeyboard, front == nil { activate(pid: myPid) }
+        if hadKeyboard, front == nil { activateDesktop() }
     }
 }
 
@@ -1261,6 +1262,7 @@ final class PassBench {
         EngineTime.current = clock.engineTime
         FocusOwner.shared.activate = { [weak self] pid in self?.mac.activate(pid: pid) }
         FocusOwner.shared.insist = { [weak self] pid in self?.mac.insist(pid: pid) }
+        FocusOwner.shared.comeForward = { [weak self] _ in self?.mac.activateDesktop() }
         FocusOwner.shared.windows = { [weak self] tell in tell(self.map { Set($0.windows.filter { !$0.isClosed }.map(\.number)) }) }
         FocusOwner.shared.appInFront = { [weak self] in self?.mac.frontPid }
         FocusOwner.shared.app = { [weak self] pid in self?.apps.first { $0.pid == pid } }

@@ -88,6 +88,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         workspaceMenuDesktopHasKeyboard = { [mac] in mac.toldFront == myPid }
         FocusOwner.shared.activate = { [unowned self] in activate(pid: $0) }
         FocusOwner.shared.insist = { [unowned self] in insist(pid: $0) }
+        FocusOwner.shared.comeForward = { [unowned self] in comeForward(isRepeated: $0) }
         FocusOwner.shared.withdraw = { [unowned self] in raising = nil }
         FocusOwner.shared.appInFront = { [mac] in mac.toldFront }
         FocusOwner.shared.app = { [unowned self] in apps[$0] }
@@ -261,19 +262,26 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
     }
 
     private func activate(pid: Int32) {
-        if pid != myPid { return apps[pid].map { activate($0.fake) } ?? () }
-        let display = heldDisplay
-        sabotage.activate(self, nil) { [mac] in mac.activateProgram(on: display) }
+        if let app = apps[pid] { activate(app.fake) }
     }
 
-    /// `FocusOwner.realInsist`: from another thread, so our own app gets it with the next turn of its main one.
+    /// `FocusOwner.realInsist`
     private func insist(pid: Int32) {
-        if pid != myPid {
-            guard let app = apps[pid]?.fake else { return }
-            return sabotage.activate(self, app) { app.comesForward() }
-        }
+        guard let app = apps[pid]?.fake else { return }
+        sabotage.activate(self, app) { app.comesForward() }
+    }
+
+    /// `OwnFront.come`
+    private func comeForward(isRepeated: Bool) {
         let display = heldDisplay
-        sabotage.activate(self, nil) { [mac] in mac.main.post("comes forward") { mac.activateProgram(on: display) } }
+        sabotage.activate(self, nil) { [mac] in
+            if mac.habits.takesUserRequests {
+                mac.activateProgram(on: display, asUser: true)
+                if !isRepeated { return }
+            }
+            mac.activateProgram(on: display, asUser: false)
+            mac.main.post("comes forward") { mac.activateProgram(on: display, asUser: false) }
+        }
     }
 
     /// `NSRunningApplication.comeToFront`
@@ -347,6 +355,14 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
             guard TrayMenuModel.shared.isEnabled else { hasIgnored?(raw); return } // Paused meanwhile: then there is no `activeMode`
             FocusOwner.shared.usedShortcut()
             try await runCommandSession(.hotkeyBinding, .forceRun, picksWorkspace: command.picksWorkspace, picksFocus: command.picksFocus) { await run(command, raw) }
+        }
+    }
+
+    /// `runSocketCommand`, for one that does something. No key of ours goes down.
+    func hearsFromCommandLine(_ raw: String) {
+        let command = parseCommand(raw).cmdOrDie
+        begins(raw) { [self] in
+            try await runCommandSession(.socketServer(command.flatten()[0].args), .forceRun, picksWorkspace: command.picksWorkspace, picksFocus: command.picksFocus) { await run(command, raw) }
         }
     }
 

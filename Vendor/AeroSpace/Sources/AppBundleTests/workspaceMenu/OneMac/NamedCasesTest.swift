@@ -305,6 +305,34 @@ import Testing
         }
     }
 
+    /// The person presses ⌘M or clicks in another app, and macOS takes the last shortcut of ours for the time of a usual request:
+    /// it drops every one, however often it comes. As if a click had asked, it takes the first. Seen on a real Mac (x19, 27.2.1).
+    @Test(arguments: ["minimise -1", "shut -1", "hide 0", "quits 0"], [false, true]) func f5AnExpiredRequestBringsNobody(_ step: String, _ asUser: Bool) {
+        var world = world([usual, usual, usual, usual], [w(0, 1), w(0, 3), w(1, 2), w(2, 4)])
+        (world.habits.takesUserRequests, world.habits.holdsCommandFor) = (asUser, 30.ms)
+        on(world, allows: asUser ? [] : [.keysWrong, .keysHidden, .keysLate, .model]) { run in
+            run.does("workspace 3; wait 1000; workspace 1; wait 2500; \(step); wait 1500")
+            #expect(run.mac.isProgramInFront == asUser)
+            if asUser { #expect(run.focused == "1") }
+            run.does("workspace 2; wait 1000; workspace 5; wait 500")
+            #expect(run.mac.isProgramInFront) // Our own shortcut is the last key, so this one is never old
+        }
+    }
+
+    /// The same from the command line, with a click in an app as the last thing that the person did.
+    @Test(arguments: [false, true]) func f5AnExpiredRequestFromTheCommandLineBringsNobody(_ asUser: Bool) {
+        var world = world([usual, usual], [w(0, 1), w(1, 3)])
+        world.habits.takesUserRequests = asUser
+        on(world, allows: asUser ? [] : [.keysWrong, .keysHidden, .keysLate, .model]) { run in
+            run.does("workspace 1; wait 1500; click 0; wait 1500")
+            run.judge.presses("workspace 2")
+            run.engine.hearsFromCommandLine("workspace 2")
+            run.does("wait 1500")
+            #expect(run.mac.isProgramInFront == asUser)
+            if asUser { run.expect(2, nil) }
+        }
+    }
+
     /// The only window of the workspace goes, and its app has another one on a hidden workspace. macOS gives that one the keys. Seen on a
     /// real Mac: they stayed there. `lost`: macOS loses the requests for the desktop for that long. `again`: its app takes the keys once more, and
     /// nobody is told if that is less than nothing.

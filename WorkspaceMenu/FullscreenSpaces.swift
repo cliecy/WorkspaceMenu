@@ -169,8 +169,12 @@ final class DesktopWindow: NSWindow {
         guard screens.indices.contains(screen - 1), let id = display(screens[screen - 1]),
               let window = windows[id], window.screen.flatMap(display) == id else { failed(); return }
         active = window
-        NSApp.activate()
         window.makeKeyAndOrderFront(nil)
+        #if INTEGRATED
+        OwnFront.come()
+        #else
+        NSApp.activate()
+        #endif
         pending = Task { @MainActor [weak self] in
             defer {
                 if !Task.isCancelled {
