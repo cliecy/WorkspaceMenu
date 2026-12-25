@@ -22,30 +22,19 @@ final class MacWindow: Window {
     @MainActor
     @discardableResult
     static func getOrRegister(windowId: OpaqueWindowId, macApp: MacApp) async throws -> MacWindow? {
-        if let existing = allWindowsMap[windowId] { return existing }
+        if let existing = allWindowsMap[windowId] {
+            if existing.isNewSince != nil { try await RefreshOwner.shared.settle(existing) } // WorkspaceMenu
+            return existing
+        }
         let rect = try await macApp.getAxRect(windowId, .cancellable)
-        let data = try await unbindAndGetBindingDataForNewWindow(
-            windowId,
-            macApp,
-            isStartup
-                ? (rect?.center.monitorApproximation ?? mainMonitorInfo).visibleWorkspace
-                : globalFocus.workspace,
-            window: nil,
-            .cancellable,
-        )
-        guard let data = data.valueOrNilIfTimeout else { return nil }
 
         // atomic synchronous section
         if let existing = allWindowsMap[windowId] { return existing }
-        let window = MacWindow(windowId, macApp, lastFloatingSize: rect?.size, parent: data.parent, adaptiveWeight: data.adaptiveWeight, index: data.index)
+        let window = MacWindow(windowId, macApp, lastFloatingSize: rect?.size, parent: macosPopupWindowsContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
         allWindowsMap[windowId] = window
-        recordNewWindowOrigin(windowId, data.origin)
-        SwitchDriver.shared.appears(window.number, at: rect) // WorkspaceMenu
 
+        try await RefreshOwner.shared.appeared(window, at: rect) // WorkspaceMenu: gives it its place, or leaves it among the popups
         try await debugWindowsIfRecording(window, .cancellable)
-        if try await !restoreClosedWindowsCacheIfNeeded(newlyDetectedWindow: window) {
-            await runOnWindowDetected(ifConventional: window)
-        }
         return window
     }
 
@@ -73,8 +62,11 @@ final class MacWindow: Window {
         try await macApp.dumpWindowAxInfo(windowId: windowId, cm)
     }
 
-    @MainActor func getWindowLevel(_ cm: CancellationMode) async throws -> MacOsWindowLevel? {
-        try await macApp.getWindowLevel(windowId, cm)
+    /// WorkspaceMenu: as it is now. An app can change it at any time.
+    @MainActor var windowLevel: MacOsWindowLevel? { SwitchDriver.shared.glance(at: self).map { .new(windowLevel: $0.layer) } }
+
+    @MainActor override func getWindowType(_ cm: CancellationMode) async throws -> ResOrTimeout<AxUiElementWindowType>? {
+        try await macApp.getAxUiElementWindowType(windowId, windowLevel, cm)
     }
 
     func setNativeMinimized(_ value: Bool) {
@@ -130,31 +122,37 @@ extension Window {
             floatKeepingGeometry(self, in: workspace, byMode: true)
             return .succ(())
         }
-        let data: ResOrTimeout<BindingData> = forceTile
-            ? .succ(unbindAndGetBindingDataForNewTilingWindow(workspace, window: self))
-            : try await unbindAndGetBindingDataForNewWindow(self.asMacWindow().windowId, self.asMacWindow().macApp, workspace, window: self, cm)
-        guard let data = data.valueOrNilIfTimeout else { return .timeout }
+        if forceTile {
+            relayoutWindow(unbindAndGetBindingDataForNewTilingWindow(workspace, window: self))
+        } else {
+            guard case .succ(let type) = try await getWindowType(cm) ?? .succ(.window) else { return .timeout }
+            // WorkspaceMenu: an empty workspace that the user left while the app took its time doesn't exist any more
+            relayoutWindow(as: type, on: Workspace.get(byName: workspace.name))
+        }
+        return .succ(())
+    }
+
+    /// WorkspaceMenu: without asking its app.
+    @MainActor func relayoutWindow(as type: AxUiElementWindowType, on workspace: Workspace) {
+        relayoutWindow(unbindAndGetBindingDataForNewWindow(type, workspace, window: self))
+    }
+
+    @MainActor private func relayoutWindow(_ data: BindingData) {
         bind(to: data.parent, adaptiveWeight: data.adaptiveWeight, index: data.index)
         recordNewWindowOrigin(windowId, data.origin)
-        return .succ(())
     }
 }
 
 // The function is private because it's unsafe. It leaves the window in unbound state
 @MainActor
-private func unbindAndGetBindingDataForNewWindow(_ windowId: OpaqueWindowId, _ macApp: MacApp, _ workspace: Workspace, window: Window?, _ cm: CancellationMode) async throws -> ResOrTimeout<BindingData> {
-    let windowLevel = try await macApp.getWindowLevel(windowId, cm)
-    return try await macApp.getAxUiElementWindowType(windowId, windowLevel, cm).map { windowType in
-        // WorkspaceMenu: an empty workspace that the user left while the app took its time doesn't exist any more
-        let workspace = Workspace.get(byName: workspace.name)
-        return switch windowType {
-            case .popup: BindingData(parent: macosPopupWindowsContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
-            case .dialog: BindingData(parent: workspace.floatingWindowsContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST, origin: .dialog)
-            // WorkspaceMenu: a window placed in an on-demand or native workspace floats from the start.
-            case .window where workspace.floatsByMode:
-                BindingData(parent: workspace.floatingWindowsContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST, origin: .modeFloat)
-            case .window: unbindAndGetBindingDataForNewTilingWindow(workspace, window: window)
-        }
+private func unbindAndGetBindingDataForNewWindow(_ windowType: AxUiElementWindowType, _ workspace: Workspace, window: Window?) -> BindingData {
+    switch windowType {
+        case .popup: BindingData(parent: macosPopupWindowsContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
+        case .dialog: BindingData(parent: workspace.floatingWindowsContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST, origin: .dialog)
+        // WorkspaceMenu: a window placed in an on-demand or native workspace floats from the start.
+        case .window where workspace.floatsByMode:
+            BindingData(parent: workspace.floatingWindowsContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST, origin: .modeFloat)
+        case .window: unbindAndGetBindingDataForNewTilingWindow(workspace, window: window)
     }
 }
 

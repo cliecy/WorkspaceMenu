@@ -30,6 +30,10 @@ func checkAxDumpsRecursive(_ dir: URL) throws {
             AxUiElementWindowType(rawValue: rawJson["Aero.AxUiElementWindowType"] as? String ?? dieT()),
             additionalMsg: "\(file.path()):0:0: AxUiElementWindowType doesn't match",
         )
+        // WorkspaceMenu: a window above everything is a popup, whatever its app says. That is what all of these are already
+        if case .unknown(let layer)? = windowLevel, WindowGlance(layer: layer, isOnScreen: true).isAboveAll {
+            assertEquals(rawJson["Aero.AxUiElementWindowType"] as? String, "popup", additionalMsg: "\(file.path()):0:0: on layer \(layer)")
+        }
         assertEquals(
             json.isDialogHeuristic(appBundleId, windowLevel).valueOrNilIfTimeout,
             rawJson["Aero.AxUiElementWindowType_isDialogHeuristic"] as? Bool ?? dieT(),

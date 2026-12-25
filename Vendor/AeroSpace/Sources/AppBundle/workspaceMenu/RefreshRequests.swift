@@ -275,9 +275,8 @@ struct RefreshRequests {
             windows.merge(work.windows) { new, _ in new }
             return wantPass(now)
         }
-        for (pid, answer) in work.answers {
-            if unsettled.unread.contains(pid) { failed(pid, hasNews: answer.hasNews, now) } else { failures[pid] = nil }
-        }
+        for pid in work.answers.keys where !unsettled.unread.contains(pid) { failures[pid] = nil }
+        for pid in unsettled.unread { failed(pid, hasNews: work.answers[pid]?.hasNews == true, now) }
         for pid in unsettled.inDoubt { request(.again(pid), .after(Self.secondLook), now: now) }
     }
 

@@ -9,6 +9,8 @@ open class Window: TreeNode, Hashable {
     var noOuterGapsInFullscreen: Bool = false
     var layoutReason: LayoutReason = .standard
     var lifeStatus: WindowLifeStatus = .alive
+    /// WorkspaceMenu: since when it waits among the popups for somebody to see what it is. Nil once that is known (`RefreshOwner.settle`).
+    var isNewSince: ContinuousClock.Instant?
 
     @MainActor
     init(id: OpaqueWindowId, _ app: any AbstractApp, lastFloatingSize: CGSize?, parent: NonLeafTreeNodeObject, adaptiveWeight: CGFloat, index: Int) {
@@ -48,6 +50,9 @@ open class Window: TreeNode, Hashable {
         if try await isMacosMinimized(cm) { return .nativeMinimized }
         return .normal
     }
+
+    /// WorkspaceMenu: what its app says it is. Nil if the app doesn't have it any more.
+    @MainActor func getWindowType(_ cm: CancellationMode) async throws -> ResOrTimeout<AxUiElementWindowType>? { die("Not implemented") }
 
     var inNativeSpace: Bool { parent is MacosFullscreenWindowsContainer }
 
