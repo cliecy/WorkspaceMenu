@@ -2352,9 +2352,9 @@ import Testing
     @Test(arguments: [1, 15, 40, 70, 120, 250], [0, 30, 100, 200, 350]) func p3ATileIsLetGoAndTheNextClickIsOnTheTileBesideIt(_ cost: Int, _ pause: Int) {
         on(world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 1), w(2, 2)])) { run in
             run.does("click -1; wait 1500")
-            let (left, right) = (run.window(1).frame, run.window(2).frame)
+            let (left, right) = (run.window(1).shown, run.window(2).shown)
             run.does("drag -1 7 2; wait \(pause); click -2; wait 3000")
-            #expect(run.window(1).frame == left && run.window(2).frame == right)
+            #expect(run.window(1).shown == left && run.window(2).shown == right)
             run.expect(1, 2)
         }
     }
