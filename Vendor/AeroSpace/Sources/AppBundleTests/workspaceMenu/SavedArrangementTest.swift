@@ -36,7 +36,7 @@ struct SavedArrangementTest {
             ]), recent: [12, 11],
             scroll: SavedScroll(columns: [.init(windows: [11, 15], focused: 1, width: 0.5, widthBefore: 0.6, heights: [0.3, 0.7])], focusedColumn: 0, offset: 0.25, view: "centered")))
         workspaces.append(SavedWorkspace(name: "窗口 | \"2\"", keeps: false))
-        return SavedArrangement(boot: 1_790_000_000.25, saved: Date(timeIntervalSince1970: 1_800_000_000), salt: .max, focus: SavedFocus(workspace: "1", window: 11),
+        return SavedArrangement(boot: 1_790_000_000.25, session: "A1B2/100022", saved: Date(timeIntervalSince1970: 1_800_000_000), salt: .max, focus: SavedFocus(workspace: "1", window: 11),
                                 displays: [SavedDisplay(uuid: "37D8832A-2D66-02CA-B9F7-8F30A301B230", name: "Wide", frame: CGRect(x: 0, y: 0, width: 1920, height: 1080), shows: "1", workspaces: ["1", "r0"]),
                                            SavedDisplay(name: "", frame: CGRect(x: 1920, y: -367, width: 1080, height: 1920), shows: "2")],
                                 workspaces: workspaces, windows: windows)
