@@ -117,6 +117,8 @@ struct FocusRequests {
         var isClicked = false
         /// Control or Option went down before it came, as for a launcher. That chooses no window.
         var isByLauncherKey = false
+        /// Command was held, and a key had gone down with it: ⌘W, for example, and no ⌘Tab.
+        var isByShortcut = false
         /// The app that was in front, if its window had left the screen already when this one came. See `leftIsHidden`.
         var left: Int32?
 
@@ -153,8 +155,8 @@ struct FocusRequests {
     private var choice: Choice?
     /// The user has clicked since the last command, also in the window that has the focus: on a link, for example.
     private var hasClicked = false
-    /// When a shortcut of the app in front was last typed. ⌘` picks another window of it.
-    private var typedAt: ContinuousClock.Instant?
+    /// When Command last went down or up. ⌘` picks another window of the app in front.
+    private var commandAt: ContinuousClock.Instant?
     /// Since when an app may still be the one chosen with Command: the app that came first was also on its way by itself.
     private var commandSince: ContinuousClock.Instant?
     private var end: End?
@@ -345,6 +347,7 @@ struct FocusRequests {
         // When its app came, if that was heard before the read
         let time = front.flatMap { $0.pid == window.pid && $0.window == nil ? $0.time : nil } ?? now
         let isByLauncherKey = front?.pid == window.pid && front?.isByLauncherKey == true
+        let isByShortcut = front?.pid == window.pid && front?.isByShortcut == true
         let isAfterPopup = front.map { $0.pid == window.pid && $0.hasPopup } ?? false
         let isNews = isNews(window) || isBlank && isChosen(window, isDebt: false)
         if let newest, newest.target == window {
@@ -357,12 +360,14 @@ struct FocusRequests {
             blankSince = nil
             if front?.window == nil { hasCome(window) }
             front?.window = window.window
+            // It had gone and is back, after a lock for example. macOS was to say what is in front, and that is still this one
+            if let newest, newest.isLeft, !newest.isOnEmptyWorkspace, !newest.isClosing, !isElsewhere { return follow(window, read, isChosen: false) }
             // It was taken for granted
             if let newest, newest.target != nil, newest.state == .confirmed { return echo(now) }
             return missed(now)
         }
         put(window, read, now)
-        if isPickedByMacOS(window, time, isByLauncherKey) || isAfterPopup && !isChosen(window, isDebt: true) {
+        if isPickedByMacOS(window, time, isByLauncherKey, isByShortcut) || isAfterPopup && !isChosen(window, isDebt: true) {
             if !isElsewhere {
                 // The model has gone on to a window of another app, and that was asked for. What the app of the closed one shows
                 // meanwhile is no news
@@ -396,7 +401,7 @@ struct FocusRequests {
     private static let handOver: Duration = .milliseconds(100)
 
     /// `time`: when its app came. `isByLauncherKey`: after a key other than Command.
-    private func isPickedByMacOS(_ window: Target, _ time: ContinuousClock.Instant, _ isByLauncherKey: Bool) -> Bool {
+    private func isPickedByMacOS(_ window: Target, _ time: ContinuousClock.Instant, _ isByLauncherKey: Bool, _ isByShortcut: Bool) -> Bool {
         guard let end = recentEnd(time) else { return false }
         if end.isAppGone || end.pid == window.pid { return true }
         if isClickOpen || time > end.time + Self.handOver { return false }
@@ -404,7 +409,7 @@ struct FocusRequests {
         // Chosen with a click or with Command and Tab
         if !isByLauncherKey { return false }
         // The next app can come before anybody hears that the window has closed. Then the key was ⌘W, and no launcher's
-        return time >= end.time || typedAt.map { $0 <= time && time <= $0 + Self.handOver * 2 } ?? false
+        return time >= end.time || isByShortcut
     }
 
     private func recentEnd(_ now: ContinuousClock.Instant) -> End? { end.flatMap { now < $0.time + Self.lateness ? $0 : nil } }
@@ -539,7 +544,14 @@ struct FocusRequests {
     /// was in front before is hidden by now.
     ///
     /// `isLeftOffScreen`: macOS doesn't say so yet, but its window has gone from the screen.
-    mutating func cameToFront(pid: Int32, isLeftHidden: Bool = false, isLeftOffScreen: Bool = false, now: ContinuousClock.Instant) -> [Action] {
+    ///
+    /// `isByShortcut`: Command is still held, and a key has gone down with it. macOS changes the app for ⌘Tab only when Command is
+    /// let go, so this was a shortcut of the app in front. The app can still open something with it.
+    mutating func cameToFront(pid: Int32, isLeftHidden: Bool = false, isLeftOffScreen: Bool = false, isByShortcut: Bool = false, now: ContinuousClock.Instant) -> [Action] {
+        if isByShortcut {
+            commandSince = nil
+            if case .key = choice { choice = .key(isCommand: false) }
+        }
         if front?.pid == pid, !isBlank || !isChosen(.anyWindow(ofApp: pid), isDebt: true) {
             blankSince = nil // Back from the desktop or a panel
             return []
@@ -553,6 +565,7 @@ struct FocusRequests {
         let left = isLeftOffScreen && !isLeftHidden && !isClickOpen ? front?.pid : nil
         front = Front(pid: pid, before: lastFront, number: nextNumber(), time: now)
         front?.left = left
+        front?.isByShortcut = isByShortcut
         blankSince = nil
         if let newest, newest.app == pid, !isChoiceOpen { return [] }
         if let newest, let target = newest.target, target.pid == pid, newest.state == .sent || newest.state == .missed {
@@ -690,9 +703,11 @@ struct FocusRequests {
     }
 
     /// This window has the keyboard, and nothing speaks for another one. So a command needn't wait for its app to say it again.
-    func isSure(of window: OpaqueWindowId, now: ContinuousClock.Instant) -> Bool {
+    ///
+    /// Not while Command is held or was until a moment ago: ⌘` picks another window of the app, and nobody hears of that.
+    func isSure(of window: OpaqueWindowId, isCommandDown: Bool, now: ContinuousClock.Instant) -> Bool {
         isInFront(window) && !isUnasked && newest?.state == .confirmed && isSettled(on: window)
-            && !(typedAt.map { now < $0 + Self.lateness } ?? false)
+            && !isCommandDown && !(commandAt.map { now < $0 + Self.lateness } ?? false)
     }
 
     /// The focus of the model is asked for, or needn't be.
@@ -750,13 +765,8 @@ struct FocusRequests {
         }
     }
 
-    /// Another key went down with Command: a shortcut of the app in front. macOS keeps Tab for itself, so this is none. The app
-    /// can still open something with it.
-    mutating func typedWithCommand(now: ContinuousClock.Instant) {
-        commandSince = nil
-        typedAt = now
-        if case .key = choice { choice = .key(isCommand: false) }
-    }
+    /// Command went down or up.
+    mutating func commandChanged(at time: ContinuousClock.Instant) { commandAt = time }
 
     /// The keys belong to a shortcut of ours.
     mutating func usedShortcut() {

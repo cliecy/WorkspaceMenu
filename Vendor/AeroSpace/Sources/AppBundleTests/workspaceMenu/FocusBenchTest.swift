@@ -759,8 +759,7 @@ struct FocusBenchTest {
         try await bench.settle()
         await bench.pass(1500)
         bench.app("w1").answers = .after(180)
-        FocusOwner.shared.pressed(isCommand: true)
-        FocusOwner.shared.typedWithCommand()
+        bench.pressCommand()
         bench.mac.bringToFrontForTests(second)
         FocusOwner.shared.usedShortcut()
         bench.command("move-node-to-workspace 5")
@@ -930,6 +929,28 @@ struct FocusBenchTest {
         try await bench.finish()
     }
 
+    /// ⌘V right after a switch, while an app from before still comes (focus-3). With ⌘Tab macOS brings the app when Command is let go.
+    @Test(arguments: ["held", "let go", "Command and Tab"]) func aLateAppAfterAShortcutOfTheAppInFront(_ how: String) async throws {
+        let bench = try await bench(["2", "1"])
+        bench.app("w2").comesToFrontAfter = 120
+        bench.command("workspace 2")
+        await bench.pass(40)
+        bench.command("workspace 1")
+        await bench.pass(30)
+        bench.pressCommand(held: how == "held" ? 200 : 30)
+        if how == "Command and Tab" {
+            await bench.pass(200) // The late one has come and gone
+            bench.pressCommand(held: 30)
+            await bench.pass(31)
+            bench.mac.bringToFrontForTests(bench.windows[0])
+        }
+        try await bench.settle()
+        let end = how == "Command and Tab" ? "2" : "1"
+        // Command is up when the late app comes, as after ⌘Tab, and macOS doesn't say which key it was
+        withKnownIssue("⌘V that is over before the late app comes looks like ⌘Tab") { expectEnd(end, bench, how) } when: { how == "let go" }
+        try await bench.finish()
+    }
+
     /// It must not come after the user has gone on.
     @Test(arguments: [5, 30, 49]) func nobodyInsistsOnAnAppThatWasLeftAgain(_ pause: Int) async throws {
         let bench = try await bench(["2", "1"])
@@ -981,8 +1002,7 @@ struct FocusBenchTest {
         let bench = try await bench(["2", "1"])
         bench.refresh()
         try await bench.settle()
-        FocusOwner.shared.pressed(isCommand: true)
-        FocusOwner.shared.typedWithCommand()
+        bench.pressCommand()
         bench.close(bench.windows[1])
         await bench.pass(gap)
         bench.mac.bringToFrontForTests(bench.windows[0])

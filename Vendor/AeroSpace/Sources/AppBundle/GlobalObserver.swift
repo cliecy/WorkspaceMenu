@@ -109,19 +109,11 @@ enum GlobalObserver {
             }
         }
         NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { event in
-            MainActor.assumeIsolated { modifiersChanged(to: event.modifierFlags) }
+            MainActor.assumeIsolated { modifiersChanged(to: event.modifierFlags, at: event.timestamp) }
         }
         // On an empty workspace our own app has the keyboard, and the monitor above hears nothing
         NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { event in
-            MainActor.assumeIsolated { modifiersChanged(to: event.modifierFlags) }
-            return event
-        }
-        // ⌘V is no ⌘Tab. macOS takes ⌘Tab before anybody hears of it. Which key it is matters to nobody here
-        NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { event in
-            MainActor.assumeIsolated { typed(with: event.modifierFlags) }
-        }
-        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            MainActor.assumeIsolated { typed(with: event.modifierFlags) }
+            MainActor.assumeIsolated { modifiersChanged(to: event.modifierFlags, at: event.timestamp) }
             return event
         }
 
@@ -158,15 +150,15 @@ enum GlobalObserver {
 /// Where the left button went down last.
 @MainActor private var pressedDesktop = false
 @MainActor private var modifiers: NSEvent.ModifierFlags = []
-@MainActor private func modifiersChanged(to flags: NSEvent.ModifierFlags) {
+@MainActor private func modifiersChanged(to flags: NSEvent.ModifierFlags, at time: TimeInterval) {
     let pressed = flags.subtracting(modifiers).intersection([.command, .control, .option])
+    let isCommandChanged = flags.contains(.command) != modifiers.contains(.command)
     modifiers = flags
+    if isCommandChanged, TrayMenuModel.shared.isEnabled {
+        FocusOwner.shared.commandChanged(isDown: flags.contains(.command), ago: .seconds(max(0, ProcessInfo.processInfo.systemUptime - time)))
+    }
     if pressed.isEmpty || !TrayMenuModel.shared.isEnabled { return }
     FocusOwner.shared.pressed(isCommand: pressed.contains(.command))
-}
-
-@MainActor private func typed(with flags: NSEvent.ModifierFlags) {
-    if flags.contains(.command), TrayMenuModel.shared.isEnabled { FocusOwner.shared.typedWithCommand() }
 }
 
 /// No window at all, or one behind all normal windows: the wallpaper and the icons on it.

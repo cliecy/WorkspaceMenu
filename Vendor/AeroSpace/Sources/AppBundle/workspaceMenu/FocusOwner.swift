@@ -52,6 +52,13 @@ final class FocusOwner {
         }
     }
     var windows = realWindows
+    /// Whether Command is held, and how long ago the last key went down. Nobody listens to the keys for this: macOS is asked when an
+    /// app comes to the front, and doesn't say which key it was. It counts ⌘Tab too.
+    static let realKeys: @MainActor () -> (isCommandDown: Bool, sinceKey: Duration) = {
+        (CGEventSource.flagsState(.combinedSessionState).contains(.maskCommand),
+         .seconds(min(3600, CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown))))
+    }
+    var keys = realKeys
 
     func reset() {
         requests = FocusRequests()
@@ -70,6 +77,8 @@ final class FocusOwner {
         appInFront = Self.realAppInFront
         app = Self.realApp
         windows = Self.realWindows
+        keys = Self.realKeys
+        commandDownAt = nil
     }
 
     // MARK: Asking
@@ -212,7 +221,7 @@ final class FocusOwner {
         let isLeftHidden = requests.appInFront.map { $0 != pid && app($0)?.isHidden == true } ?? false
         let left = requests.windowInFront.flatMap { $0.pid == pid || $0 == .desktop ? nil : Window.get(byId: $0.window) }
         let isLeftOffScreen = left.map { !$0.inNativeSpace && SwitchDriver.shared.isOffScreen($0.number) } ?? false
-        perform(requests.cameToFront(pid: pid, isLeftHidden: isLeftHidden, isLeftOffScreen: isLeftOffScreen, now: now))
+        perform(requests.cameToFront(pid: pid, isLeftHidden: isLeftHidden, isLeftOffScreen: isLeftOffScreen, isByShortcut: isShortcutHeld, now: now))
         if pid == FocusRequests.Target.desktop.pid { watchPointerOnDesktop() }
         overlays = pid == FocusRequests.Target.desktop.pid ? nil : (pid, SwitchDriver.shared.overlays(of: pid))
         Task.startUnstructured { @MainActor in // It can show a moment after its app has come
@@ -322,7 +331,21 @@ final class FocusOwner {
     }
 
     func pressed(isCommand: Bool) { requests.pressed(isCommand: isCommand) }
-    func typedWithCommand() { requests.typedWithCommand(now: now) }
+
+    /// Since when Command is held, as far as anybody has heard.
+    private var commandDownAt: ContinuousClock.Instant?
+    /// `ago`: the event can have waited for this thread.
+    func commandChanged(isDown: Bool, ago: Duration = .zero) {
+        commandDownAt = isDown ? now - ago : nil
+        requests.commandChanged(at: now - ago)
+    }
+
+    /// See `FocusRequests.cameToFront`.
+    private var isShortcutHeld: Bool {
+        guard let commandDownAt else { return false }
+        let (isCommandDown, sinceKey) = keys()
+        return isCommandDown && now - sinceKey >= commandDownAt
+    }
 
     /// Nothing was followed while the engine was paused. The user is where macOS says.
     func resumed() { requests.resumed() }
@@ -335,7 +358,7 @@ final class FocusOwner {
     private func target(_ window: Window?) -> FocusRequests.Target { window.map { .init(window: $0.windowId, pid: $0.app.pid) } ?? .desktop }
     /// Nil is an empty workspace.
     fileprivate func isAskedFor(_ focus: Window?) -> Bool { requests.isAskedFor(target(focus).window) }
-    fileprivate func isSure(of focus: Window?) -> Bool { requests.isSure(of: target(focus).window, now: now) }
+    fileprivate func isSure(of focus: Window?) -> Bool { requests.isSure(of: target(focus).window, isCommandDown: keys().isCommandDown, now: now) }
     fileprivate func isInFront(_ focus: Window?) -> Bool { requests.isInFront(target(focus).window) }
 
     private func holdDesktop() {

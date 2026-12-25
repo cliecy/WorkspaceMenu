@@ -1263,6 +1263,10 @@ final class PassBench {
         FocusOwner.shared.windows = { [weak self] tell in tell(self.map { Set($0.windows.filter { !$0.isClosed }.map(\.number)) }) }
         FocusOwner.shared.appInFront = { [weak self] in self?.mac.frontPid }
         FocusOwner.shared.app = { [weak self] pid in self?.apps.first { $0.pid == pid } }
+        FocusOwner.shared.keys = { [weak self] in
+            guard let self else { return (false, .seconds(3600)) }
+            return (isCommandDown, .milliseconds(typedAt.map { clock.now - $0 } ?? 3_600_000))
+        }
         FocusOwner.shared.withdraw = { [weak self] in self?.mac.withdrawFocus() }
         SwitchDriver.shared = SwitchDriver(outside)
         nameDisplays()
@@ -1692,11 +1696,26 @@ final class PassBench {
     /// The app is quit, with all its windows. The next one with this name is another process.
     func end(_ app: BenchApp) { quit(app) }
 
+    private var isCommandDown = false
+    /// When the last key went down. macOS says so when it is asked, and nobody hears of it.
+    private var typedAt: Int?
+
+    /// Command goes down, and another key with it. Command is let go after `held` ms.
+    func pressCommand(typing: Bool = true, held: Int = 60) {
+        isCommandDown = true
+        FocusOwner.shared.commandChanged(isDown: true)
+        FocusOwner.shared.pressed(isCommand: true)
+        if typing { typedAt = clock.now }
+        clock.after(held) { [self] in
+            isCommandDown = false
+            FocusOwner.shared.commandChanged(isDown: false)
+        }
+    }
+
     /// Cmd-H as the keys: Command goes down first, and is what the engine hears of it.
     func pressCmdH(saysSoAfter delay: Int = 0) {
         guard let app = mac.front?.benchApp else { return }
-        FocusOwner.shared.pressed(isCommand: true)
-        FocusOwner.shared.typedWithCommand()
+        pressCommand()
         hide(app, saysSoAfter: delay)
     }
 
