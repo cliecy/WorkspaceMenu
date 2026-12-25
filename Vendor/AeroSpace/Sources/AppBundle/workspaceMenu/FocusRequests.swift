@@ -46,8 +46,6 @@ struct FocusRequests {
         /// The user brought this app to the front, with Cmd-Tab for example. The model follows once the app has said
         /// which window it has. There is no target until then.
         fileprivate(set) var app: Int32?
-        /// When a command last asked for it. Nil if macOS or the user chose it.
-        fileprivate(set) var askedAt: ContinuousClock.Instant?
         /// It was sent once more because it hadn't come.
         fileprivate(set) var isRepeated = false
         /// How often it was sent again because an app that nobody had asked for came on top.
@@ -108,6 +106,8 @@ struct FocusRequests {
     }
 
     private(set) var newest: Request?
+    /// When a command last asked for the focus. Nil once macOS or the user has chosen and nothing is on its way any more.
+    private(set) var askedAt: ContinuousClock.Instant?
     private var front: Front?
     /// Nothing of ours has the keyboard, for example the desktop or a panel. `front` is what had it before.
     private var isBlank = false
@@ -152,19 +152,20 @@ struct FocusRequests {
         if !isRecent(now) { onTheWay = [] } // They don't come any more
         if let newest, newest.target == target, !raises, newest.state == .waiting || newest.state == .sent && !newest.isClick {
             self.newest?.number = number
-            self.newest?.askedAt = now
+            askedAt = now
             return []
         }
         // An app that still has another window to raise doesn't say when it does
         let isThere = !raises && isInFront(target.window) && !onTheWay.contains { $0 != target && $0.pid == target.pid }
-        newest = Request(target: target, number: number, state: isThere ? .confirmed : .waiting, raises: raises, waitsForFrame: waitsForFrame, askedAt: now)
+        newest = Request(target: target, number: number, state: isThere ? .confirmed : .waiting, raises: raises, waitsForFrame: waitsForFrame)
+        askedAt = now
         return [.withdraw]
     }
 
     /// The window can have the focus now. Does nothing if the request is no longer the newest, or was sent.
     mutating func send(_ number: Int, now: ContinuousClock.Instant) -> [Action] {
         guard let newest, newest.number == number, newest.state == .waiting else { return [] }
-        self.newest?.askedAt = now
+        askedAt = now
         return sendNewest(now)
     }
 
@@ -279,7 +280,7 @@ struct FocusRequests {
         let isDebt = isOnTheWay(window) && isRecent(time)
         if newest?.app == window.pid || isChosen(window, isDebt: isDebt) { return follow(window, read) }
         hasCome(window)
-        if isDebt { return echo(now, isDebt: true) }
+        if isDebt, newest != nil { return echo(now, isDebt: true) }
         if isUnasked { return echo(now) }
         guard let newest else { return follow(window, read) }
         if newest.state != .confirmed, newest.target?.pid == window.pid { return missed(now) } // The app is there, its window isn't yet
@@ -306,7 +307,8 @@ struct FocusRequests {
     private func isChosen(_ window: Target, isDebt: Bool) -> Bool {
         if isDebt, window.pid == Target.desktop.pid { return false } // Nobody can choose the empty desktop
         return switch choice {
-            case .app(let pid): pid == window.pid
+            // A click means one window. Another one of the app that was asked for earlier is still late
+            case .app(let pid): pid == window.pid && (!isDebt || newest?.app == pid || newest?.target == window || window == .anyWindow(ofApp: pid))
             case .any: true
             case .key(let isCommand): isCommand || !isDebt
             case nil: false
@@ -314,16 +316,16 @@ struct FocusRequests {
     }
 
     /// Within a second of the last command. What macOS or the user chose can be left at any time.
-    private func isRecent(_ time: ContinuousClock.Instant) -> Bool { newest?.askedAt.map { time <= $0 + Self.lateness } ?? false }
+    private func isRecent(_ time: ContinuousClock.Instant) -> Bool { askedAt.map { time <= $0 + Self.lateness } ?? false }
 
     private mutating func follow(_ window: Target, _ read: Int) -> [Action] {
-        let askedAt = newest?.askedAt // Apps on the way are still late
         // The user chose the app earlier than it said which window it has
         if newest?.app != window.pid { decidedBy = max(decidedBy, read) }
         decidedAt = nextNumber()
         choice = nil
         endedAt = nil
-        newest = Request(target: window, number: nextNumber(), state: .confirmed, askedAt: onTheWay.isEmpty ? nil : askedAt)
+        if onTheWay.isEmpty { askedAt = nil }
+        newest = Request(target: window, number: nextNumber(), state: .confirmed)
         return [.withdraw, .follow(window.window)]
     }
 
@@ -387,10 +389,10 @@ struct FocusRequests {
             decidedBy = nextNumber()
             decidedAt = decidedBy
             choice = .app(pid)
-            newest = Request(target: nil, number: nextNumber(), state: .sent, app: pid, askedAt: newest?.askedAt)
+            newest = Request(target: nil, number: nextNumber(), state: .sent, app: pid)
             return [.withdraw]
         }
-        guard isDebt, endedAt == nil else { return [] }
+        guard isDebt, endedAt == nil, newest != nil else { return [] }
         return echo(now, isDebt: true)
     }
 
@@ -430,6 +432,7 @@ struct FocusRequests {
 
     /// The window with the keyboard closed, and its app picks the next one by itself.
     mutating func leaveToMacOS() {
+        askedAt = nil
         newest = Request(target: nil, number: nextNumber(), state: .confirmed, isLeft: true)
     }
 
@@ -445,12 +448,14 @@ struct FocusRequests {
         return newest.target?.window == focus
     }
 
-    /// After a pause, what macOS says next is followed.
+    /// After a pause, what macOS says next is followed. An app that was asked for before it can still be late.
     mutating func resumed() {
         var fresh = FocusRequests()
         fresh.count = count
         fresh.lastRead = lastRead
         fresh.decidedBy = decidedBy
+        fresh.askedAt = askedAt
+        fresh.onTheWay = onTheWay
         self = fresh
     }
 
@@ -464,7 +469,7 @@ struct FocusRequests {
         decidedBy = nextNumber() // Also over a command that still waits, if the window has the focus already
         if !isUnasked, newest?.target == window { return [] }
         decidedAt = decidedBy
-        newest = Request(target: window, number: nextNumber(), state: .sent, isClick: true, askedAt: newest?.askedAt)
+        newest = Request(target: window, number: nextNumber(), state: .sent, isClick: true)
         return [.withdraw, check(at: now + Self.patience)]
     }
 

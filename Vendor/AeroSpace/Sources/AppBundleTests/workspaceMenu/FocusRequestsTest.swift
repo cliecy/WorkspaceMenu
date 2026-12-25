@@ -309,6 +309,32 @@ struct FocusRequestsTest {
         #expect(report(nine, 141, here: true) == [] && requests.newest?.state == .confirmed)
     }
 
+    @Test func aClickWinsOverALateWindowOfTheSameApp() {
+        let left = Self.target(1, pid: 5), right = Self.target(2, pid: 5)
+        arrive(right, 0)
+        _ = go(left, 100)
+        _ = go(right, 110)
+        _ = requests.clicked(right, now: at(120))
+        #expect(sends(report(left, 130, here: true)) == [2] && requests.newest?.target == right)
+
+        // One that nobody has asked for is what the click has opened
+        arrive(right, 3000)
+        _ = requests.clicked(right, now: at(3100))
+        #expect(follows(report(Self.target(3, pid: 5), 3110)) == 3)
+    }
+
+    @Test func aLateAppIsStillLateAfterAPause() {
+        arrive(one, 0)
+        _ = go(two, 100)
+        requests.resumed()
+        #expect(follows(report(one, 110)) == 1) // Where macOS is, whatever was asked for
+        #expect(sends(comes(2, 120)) == [1])
+
+        _ = go(two, 2000)
+        requests.resumed()
+        #expect(comes(2, 2010) == [] && follows(report(two, 2011)) == 2) // The first after the pause is followed
+    }
+
     @Test func aChosenAppWithoutAWindowIsNotLostToALateApp() {
         arrive(one, 0)
         _ = go(two, 100)

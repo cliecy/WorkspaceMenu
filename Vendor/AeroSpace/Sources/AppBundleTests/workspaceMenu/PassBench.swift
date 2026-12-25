@@ -810,7 +810,6 @@ final class PassBench {
     /// Where the user wants to be. Without a workspace it is the window, wherever a command that was under way has put it.
     private(set) var wish: (workspace: String?, window: BenchWindow?)? { didSet { wishes += 1 } }
     private var wishes = 0
-    private var resumedAt: ContinuousClock.Instant?
     private var toRegister: [BenchWindow] = []
     private var toForget: [BenchWindow] = []
 
@@ -844,7 +843,6 @@ final class PassBench {
         nativeTabsServerForTests = server.forNativeTabs
         EngineTime.current = clock.engineTime
         FocusOwner.shared.refresh = { [weak self] in if self?.refreshesFollow == true { self?.refresh("to check the focus") } }
-        FocusOwner.shared.trace = { [weak self] in self?.log.add(.init(what: "TRACE", who: $0)) } // TRACE
         FocusOwner.shared.activate = { [weak self] pid in self?.mac.activate(pid: pid) }
         FocusOwner.shared.withdraw = { [weak self] in self?.mac.withdrawFocus() }
     }
@@ -981,7 +979,8 @@ final class PassBench {
             // The others depend on where the focus was. Their result counts unless the user has asked for more since.
             if number == wishes, wish == nil {
                 // One that left the focus alone while the app chosen before it hasn't said which window it has
-                wish = FocusOwner.shared.requests.newest?.app != nil ? before : (globalFocus.workspace.name, globalFocus.windowOrNil as? BenchWindow)
+                let requests = FocusOwner.shared.requests
+                wish = requests.newest?.app != nil && !requests.isUnasked ? before : (globalFocus.workspace.name, globalFocus.windowOrNil as? BenchWindow)
                 wishes = number
             }
         }
@@ -1025,8 +1024,7 @@ final class PassBench {
             guard !TrayMenuModel.shared.isEnabled else { return }
             TrayMenuModel.shared.isEnabled = true
             FocusOwner.shared.resumed()
-            self.resumedAt = EngineTime.current.now()
-            self.wish = nil
+            self.wish = nil // Also what the user has chosen since the key
             for window in Workspace.all.flatMap(\.allLeafWindowsRecursive) where window.isFloating {
                 window.lastFloatingSize = (try? await window.getAxSize(.nonCancellable)) ?? window.lastFloatingSize
             }
@@ -1078,7 +1076,6 @@ final class PassBench {
         let requests = FocusOwner.shared.requests
         if let newest = requests.newest, newest.state == .sent, newest.target?.pid == window.app.pid { wish = nil }
         if requests.onTheWay.contains(where: { $0.pid == window.app.pid }) { wish = nil }
-        if let resumedAt, EngineTime.current.now() < resumedAt + .seconds(1) { wish = nil } // What was asked for before the pause is forgotten
         if !toForget.isEmpty { wish = nil } // The engine hears of the closed window only later: as after Cmd-W, see `close`
         FocusOwner.shared.pressed(isCommand: true)
         mac.bringToFront(window)
@@ -1091,7 +1088,7 @@ final class PassBench {
         if FocusOwner.shared.requests.onTheWay.contains(where: { $0.pid == window.app.pid }) { return }
         log.add(.chosen(window.label), "by itself")
         // Right after a command that is no reason to leave the workspace. Later it is
-        if let asked = FocusOwner.shared.requests.newest?.askedAt, EngineTime.current.now() < asked + .milliseconds(900), window.nodeWorkspace != globalFocus.workspace {} else { wish = nil }
+        if let asked = FocusOwner.shared.requests.askedAt, EngineTime.current.now() < asked + .milliseconds(900), window.nodeWorkspace != globalFocus.workspace {} else { wish = nil }
         mac.bringToFront(window)
     }
 
