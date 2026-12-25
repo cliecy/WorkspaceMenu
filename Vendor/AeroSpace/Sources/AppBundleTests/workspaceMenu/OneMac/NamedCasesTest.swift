@@ -22,8 +22,8 @@ import Testing
     @Test func f1CloseAfterAClickClosesTheClickedWindow() {
         on(world([takes(300.ms), usual], [w(0, 1), w(0, 1), w(1, 2)])) { run in
             run.does("click -2; wait 100; close; wait 6000")
-            #expect(run.home(of: 1) == "1")
-            #expect(run.home(of: 2) == nil)
+            #expect(run.window(1).place == .desktop)
+            #expect(run.window(2).place == .closed)
         }
     }
 
@@ -66,11 +66,16 @@ import Testing
         }
     }
 
-    /// The rule of w9-f2.md: only the late answer to an earlier request is undone.
-    @Test(arguments: [500, 1500]) func f2AnAppThatNobodyAskedForIsFollowed(_ later: Int) {
+    /// Within a second of the key the person has done nothing that could have brought it.
+    @Test(arguments: [500, 1500]) func f2AnAppThatNobodyAskedForIsFollowedLater(_ later: Int) {
         on(usualWorld) { run in
             run.does("click -1; wait 400; workspace 3; wait \(later); comes 3; wait 1500")
-            run.expect(4, 4)
+            run.expect(later < 1000 ? 3 : 4, later < 1000 ? 3 : 4)
+        }
+        // Its window is in view on the other display
+        on(world([usual, usual, usual, usual], one, displays: two)) { run in
+            run.does("click -1; wait 400; workspace 2; wait \(later); comes 2; wait 1500")
+            run.expect(later < 1000 ? 2 : 3, later < 1000 ? 2 : 3)
         }
     }
 
@@ -143,7 +148,7 @@ import Testing
     /// The person types in something that isn't ours, such as a password dialog.
     @Test func f4AWindowThatDidntHaveTheKeysCloses() {
         on(world([usual, usual], [w(0, 1), w(1, 1), w(1, 2)])) { run in
-            run.judge.picks(nil)
+            run.judge.leaves()
             run.mac.comesToFront(nil)
             run.does("wait 500; shut -2; wait 1500")
             #expect(run.mac.front == nil && !run.mac.isProgramInFront)
@@ -160,7 +165,7 @@ import Testing
 
     @Test func f6TheKeyForTheWorkspaceInFrontBringsItsWindow() {
         on(usualWorld) { run in
-            run.judge.picks(nil)
+            run.judge.leaves()
             run.mac.comesToFront(nil)
             run.does("wait 500; list-workspaces --focused; wait 1000")
             #expect(run.mac.front == nil)
@@ -274,8 +279,9 @@ import Testing
         }
     }
 
-    @Test(arguments: [30, 70, 130, 200]) func o4BackAndForthWhileAWindowIsOnItsWayOut(_ latency: Int) {
-        on(world([shows(latency.ms), usual, usual, usual], one)) { run in
+    /// Its app takes that long to do it, or macOS that long to show it.
+    @Test(arguments: [30, 70, 130, 200], [false, true]) func o4BackAndForthWhileAWindowIsOnItsWayOut(_ latency: Int, isSeenLate: Bool) {
+        on(world([isSeenLate ? shows(latency.ms) : takes(latency.ms), usual, usual, usual], one)) { run in
             run.does("workspace 2; wait 35; workspace 1; wait 2000")
             run.expect(1, 1)
         }
@@ -284,7 +290,10 @@ import Testing
     @Test func o5ATileGoesBackAndAFreeWindowStays() {
         on(world([usual, usual], [w(0, 1), w(1, 1, free)])) { run in
             let slot = run.window(1).shown
-            run.does("wait 1000; moves 0; moves 1; wait 1500")
+            run.does("wait 1000; moves -1")
+            run.judge.moves(2)
+            run.mac.put(run.window(2), at: free.offsetBy(dx: 40, dy: 20))
+            run.does("wait 1500")
             #expect(run.window(1).shown == slot)
             #expect(run.window(2).shown == free.offsetBy(dx: 40, dy: 20))
             #expect(run.window(2).positions == run.before[2]!.positions)
@@ -306,9 +315,9 @@ import Testing
         }
     }
 
-    /// It moves itself away after every request.
+    /// It moves itself away after every request, and in the end it stays where it wants to be.
     @Test func o6AWindowThatDoesntWantToStay() {
-        on(world([usual, usual], [w(0, 1), w(1, 2)])) { run in
+        on(world([usual, usual], [w(0, 1), w(1, 2)]), allows: [.place]) { run in
             let window = run.window(2)
             var written = window.positions
             run.does("workspace 2")
@@ -547,9 +556,10 @@ import Testing
     /// The permission is taken away for a while.
     @Test func r4EveryAppRefusesForTenSeconds() {
         on(world([usual, usual, usual, usual], [w(0, 1, free), w(1, 2), w(2, 3), w(3, 4)])) { run in
-            for app in run.mac.apps { run.judge.isDisturbedBy(app); app.failures = .max }
+            run.judge.isDisturbedBy(nil)
+            run.mac.isPermitted = false
             run.does("wait 5000; workspace 2; wait 5000")
-            for app in run.mac.apps { app.failures = 0 }
+            run.mac.isPermitted = true
             run.does("wait 3000; workspace 1; wait 1500")
             #expect((1 ... 4).map { run.home(of: UInt32($0)) } == ["1", "2", "3", "4"])
             #expect(run.window(1).shown == free)
@@ -578,12 +588,12 @@ import Testing
     }
 
     /// "Do you want to save?"
-    @Test func r6AnAppThatDoesntCloseItsWindow() {
+    @Test(arguments: ["wait 2000", "wait 30; workspace 3; wait 2000"]) func r6AnAppThatDoesntCloseItsWindow(_ steps: String) {
         var careful = usual
         careful.asksBeforeClosing = true
         on(world([careful, usual, usual], [w(0, 1), w(1, 1), w(2, 3)])) { run in
             let before = run.frames
-            run.does("close; wait 30; workspace 3; wait 2000")
+            run.does("close; \(steps)")
             #expect(run.home(of: 1) == "1")
             run.does("workspace 1; wait 1500")
             #expect(run.frames[1] == before[1] && run.frames[2] == before[2])
@@ -703,8 +713,8 @@ import Testing
         on(row) { run in
             run.does("tab 4; wait 1500")
             run.expect(1, 5)
-            run.does("tab 1; wait 1500")
-            run.expect(1, 2)
+            run.does("tab 2; wait 1500")
+            run.expect(1, 3)
         }
     }
 
@@ -753,11 +763,11 @@ import Testing
     }
 
     /// Nothing that the judge finds is all right, unless an app hangs and nobody could do better.
-    private func on(_ world: MacWorld, _ sabotage: Sabotage = Sabotage(), test: String = #function, at place: SourceLocation = #_sourceLocation, _ body: (MacRun) -> Void) {
+    private func on(_ world: MacWorld, _ sabotage: Sabotage = Sabotage(), allows: Set<Question> = [], test: String = #function, at place: SourceLocation = #_sourceLocation, _ body: (MacRun) -> Void) {
         let run = MacRun(world, sabotage, isTraced: true)
         run.remember()
         body(run)
-        let outcome = run.end(), findings = outcome.findings.filter { !$0.isExcused }
+        let outcome = run.end(), findings = outcome.faults.filter { !allows.contains($0.question) }
         #expect(findings.isEmpty, "\(findings)", sourceLocation: place)
         if let folder = ProcessInfo.processInfo.environment["WM_CASE_LOGS"] {
             try? "\(findings.map(\.description).joined(separator: "\n"))\n\(outcome.log)".write(toFile: "\(folder)/\(test.prefix { $0 != "(" }).txt", atomically: true, encoding: .utf8)

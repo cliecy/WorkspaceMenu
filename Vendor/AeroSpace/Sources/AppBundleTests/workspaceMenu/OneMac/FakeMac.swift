@@ -349,6 +349,8 @@ final class FakeMac: @unchecked Sendable {
     // MARK: The window list
 
     var isListReadable = true
+    /// The program may use Accessibility. If not, every app gives the same error at once, and it says nothing about the app.
+    var isPermitted = true
 
     /// As `CGWindowListCopyWindowInfo` gives it: whole points, and no mark at all for a window that isn't on screen. It
     /// takes its time on the main thread, and shows how things were in the middle of that.

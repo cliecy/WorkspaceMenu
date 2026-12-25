@@ -292,7 +292,11 @@ final class MacRun {
     func play(_ step: MacStep) {
         if held != nil, step.isOfPerson, step != .letGo { if case .key = step {} else { play(.letGo) } }
         mac.trace.add("-- \(step)")
-        if hasQuit { return }
+        if hasQuit {
+            // Its last requests are still on their way
+            if case .wait(let time) = step { mac.pass(time.ms) }
+            return
+        }
         if step.isOfPerson {
             mac.pass(max(0, lastAct + breath - mac.clock.now))
             lastAct = mac.clock.now
@@ -460,6 +464,8 @@ final class MacRun {
 
     struct Outcome {
         var findings: [Finding]
+        /// Those that could have been helped.
+        var faults: [Finding] { findings.filter { !$0.isExcused } }
         var times: SwitchTimes
         var log: String
     }
@@ -473,6 +479,7 @@ final class MacRun {
                 app.ignoredActivations = 0
                 app.wakesUp()
             }
+            mac.isPermitted = true
             mac.isListReadable = true
             for _ in 0 ..< 50 { mac.pass(100.ms); judge.looksAround() }
             // An app that takes long for everything is still at it, and one that refuses is asked again for up to 51 s

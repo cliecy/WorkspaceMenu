@@ -68,7 +68,7 @@ struct SwitchHuntTest {
 
     private static func judgeSome() {
         for seed in 1 ... 60 as ClosedRange<UInt64> {
-            let found = MacSequence(seed: seed).run().findings.filter { !$0.isExcused }
+            let found = MacSequence(seed: seed).run().faults
             withKnownIssue(known[seed], isIntermittent: true) { #expect(found.isEmpty, "Seed \(seed). To see it: WM_HUNT_LOOK=\(seed)") } when: { known[seed] != nil }
         }
     }

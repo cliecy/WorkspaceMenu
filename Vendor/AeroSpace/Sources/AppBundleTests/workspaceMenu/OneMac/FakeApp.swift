@@ -331,7 +331,7 @@ final class FakeApp: @unchecked Sendable {
     private func window(_ id: UInt32) -> FakeWindow? { mac.windows[id].flatMap { $0.place == .closed ? nil : $0 } }
 
     private func fails() -> Bool {
-        if mac.isLocked { return true }
+        if mac.isLocked || !mac.isPermitted { return true }
         guard failures > 0 else { return false }
         failures -= 1
         return true

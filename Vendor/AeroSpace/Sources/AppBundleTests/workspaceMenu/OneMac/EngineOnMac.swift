@@ -490,7 +490,7 @@ final class EngineApp: AbstractApp, @unchecked Sendable {
             switch fake.readPlace(id, limit: Self.limit) {
                 case .answer(let value): last = .succ(value)
                 case .silent: return .timeout
-                case .refused, .gone: return .fail
+                case .refused, .gone: return fake.mac.isPermitted ? .fail : .timeout
             }
         }
         return last
@@ -531,7 +531,7 @@ final class EngineApp: AbstractApp, @unchecked Sendable {
             switch fake.readWindows(limit: Self.limit) {
                 case .answer(let ids): listed = ids
                 case .silent: return nil
-                case .refused, .gone: break
+                case .refused, .gone: if !fake.mac.isPermitted { return nil }
             }
             let reading = try WindowReading(
                 known: Dictionary(uniqueKeysWithValues: known.map { ($0, $0) }),

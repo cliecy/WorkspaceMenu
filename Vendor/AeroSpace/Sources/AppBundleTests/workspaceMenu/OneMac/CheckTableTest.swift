@@ -37,7 +37,7 @@ import Testing
             }
             let sequence = MacSequence(world: Self.measured(seed), steps: steps), outcome = sequence.run()
             // No bare desktop, no slides, one write for each window, the right window with the keys, and nothing old in view
-            #expect(outcome.findings.isEmpty, "Mac \(seed): \(steps)")
+            #expect(outcome.faults.isEmpty, "Mac \(seed): \(steps)")
             times += outcome.times
         }
         func limit(_ name: String, _ all: [Micro], median: Micro? = nil, _ p95: Micro) {
@@ -59,7 +59,7 @@ import Testing
     @Test(arguments: [[4, 3, 2, 1, 4], [1, 2, 3], [1, 2, 1], [2, 3], [3, 1, 3]], [40, 60, 120]) func bursts(_ keys: [Int], _ pause: Int) {
         for seed in 1 ... 4 as ClosedRange<UInt64> {
             let steps = keys.flatMap { [MacStep.key("workspace \($0)"), .wait(pause)] } + [.wait(1500)]
-            #expect(MacSequence(world: Self.measured(seed), steps: steps).run().findings.isEmpty, "Mac \(seed)")
+            #expect(MacSequence(world: Self.measured(seed), steps: steps).run().faults.isEmpty, "Mac \(seed)")
         }
     }
 
@@ -69,9 +69,9 @@ import Testing
             var world = Self.measured(seed)
             for index in world.apps.indices { world.apps[index].traits.tellsAfter = late.ms ... late.ms }
             let switches = [MacStep.key("workspace 2"), .wait(60), .key("workspace 3"), .wait(1500)]
-            #expect(MacSequence(world: world, steps: switches + [.key("workspace 1"), .wait(2500)]).run().findings.isEmpty, "Mac \(seed)")
-            #expect(MacSequence(world: world, steps: switches + [.pick(app: Int(seed) % 5, isDock: false), .wait(2500)]).run().findings.isEmpty, "Mac \(seed), Cmd-Tab")
-            #expect(MacSequence(world: world, steps: switches + [.click(Int(seed)), .wait(2500)]).run().findings.isEmpty, "Mac \(seed), a click")
+            #expect(MacSequence(world: world, steps: switches + [.key("workspace 1"), .wait(2500)]).run().faults.isEmpty, "Mac \(seed)")
+            #expect(MacSequence(world: world, steps: switches + [.pick(app: Int(seed) % 5, isDock: false), .wait(2500)]).run().faults.isEmpty, "Mac \(seed), Cmd-Tab")
+            #expect(MacSequence(world: world, steps: switches + [.click(Int(seed)), .wait(2500)]).run().faults.isEmpty, "Mac \(seed), a click")
         }
     }
 
@@ -84,7 +84,7 @@ import Testing
             let run = MacRun(world)
             run.does("workspace \(seed % 4 + 1); wait 1500; \(change); wait 2000")
             // An app may still be about to get its flag back
-            let findings = run.end(now: true).findings.filter { ![.waiting, .flag].contains($0.question) }
+            let findings = run.end(now: true).faults.filter { ![.waiting, .flag].contains($0.question) }
             #expect(findings.isEmpty, "Mac \(seed)")
         }
     }
@@ -107,7 +107,7 @@ import Testing
                 #expect(slides.count == 1, "Mac \(seed), workspace \(name)")
                 #expect(run.mac.covers.isEmpty, "Mac \(seed), workspace \(name)")
             }
-            #expect(run.end().findings.isEmpty, "Mac \(seed)")
+            #expect(run.end().faults.isEmpty, "Mac \(seed)")
         }
     }
 }
