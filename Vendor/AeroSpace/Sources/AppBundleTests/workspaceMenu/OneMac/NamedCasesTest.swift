@@ -69,7 +69,7 @@ import Testing
     /// An app that isn't in front 50 ms after it was asked is asked once more, and it does both. The person has gone on by then.
     /// Seeds 231 and 177.
     @Test(arguments: ["focus right", "click -1", "workspace 2"]) func f2AnAppThatIsAskedTwiceComesTwice(_ step: String) {
-        on(world([usual, comes(100.ms), usual], [w(0, 1), w(1, 1), w(2, 1), w(0, 2)]), known: step == "workspace 2" ? nil : "29: nobody expects the second time") { run in
+        on(world([usual, comes(100.ms), usual], [w(0, 1), w(1, 1), w(2, 1), w(0, 2)])) { run in
             run.does("focus right; wait 70; \(step); wait 2000")
             switch step {
                 case "focus right": run.expect(1, 3)
@@ -160,7 +160,7 @@ import Testing
 
     /// Seeds 174 and 189: the window before it belongs to another app, and macOS shows the other window of the same app first.
     @Test(arguments: [15, 100, 200]) func f4AfterCloseTheWindowBeforeItKeepsTheKeys(_ later: Int) {
-        on(world([usual, comes(later.ms)], [w(0, 1), w(1, 1), w(0, 1)]), known: later < 200 ? nil : "22: the next window of the closed one's app is taken for the person's choice") { run in
+        on(world([usual, comes(later.ms)], [w(0, 1), w(1, 1), w(0, 1)])) { run in
             run.does("click -2; wait 1500; click -3; wait 1500; close; wait 3000")
             run.expect(1, 2)
         }
@@ -287,6 +287,17 @@ import Testing
         on(world([sticky, usual], [w(0, 1, free), w(1, 2)])) { run in
             for _ in 0 ..< 3 { run.does("workspace 2; wait 1000; workspace 1; wait 1000") }
             #expect(run.window(1).shown == free)
+        }
+    }
+
+    /// The notebook has its Dock at the bottom, and the display beside it reaches down to just below that. The window hangs over
+    /// there. In the other corner nothing would. Seed 1078.
+    @Test func o1AnAppThatStaysInSightBesideAnUprightDisplay() {
+        var sticky = usual
+        sticky.sliver = CGSize(width: 18, height: 76)
+        let desk = [FakeMac.Display(1, FakeMac.Display.desk[0].frame, menuBar: 33, dock: .bottom), FakeMac.Display.desk[1]]
+        on(world([sticky, usual], [w(0, 1), w(1, 2)], displays: desk), known: "33: a strip of it is on the other display") { run in
+            run.does("workspace 2; wait 2000; workspace 1; wait 1500")
         }
     }
 
@@ -735,7 +746,7 @@ import Testing
     @Test(arguments: [0, 40, 100, 200], [600, 3000]) func d1AHiddenAppStaysHidden(_ told: Int, _ pause: Int) {
         var world = world([usual, usual, usual], [w(0, 1), w(1, 1), w(2, 2)])
         world.habits.tellsHiddenAfter = told.ms
-        on(world, known: told > 0 ? "25: the engine asks for the hidden window again, or follows the next app" : "26: the two tiles have changed places") { run in
+        on(world, known: told > 0 ? "25: the engine asks for the hidden window again, or follows the next app" : nil) { run in
             let slots = run.frames
             run.does("workspace 2; wait 600; workspace 1; wait \(pause); hide 0; wait 3000")
             #expect(run.mac.apps[0].isHidden)
@@ -921,8 +932,7 @@ import Testing
     @Test(arguments: [
         Found(382, "move-node-to-workspace 1; move-node-to-workspace 2; workspace 4; workspace 2; tab 3; hide 1; wait 1500; workspace 3; wait 40; workspace 2; wait 40; workspace 2; wait 40; workspace 4; drag 7 60 0; wait 60; dock 2",
               known: "28: the late answer about a click takes the next click in the Dock with it"),
-        Found(219, "move-node-to-workspace 1; wait 250; workspace 4; workspace 1; wait 600; focus right; focus right; focus left; wait 120; wait 40; mission 200; move-node-to-workspace --focus-follows-window 2",
-              known: "29: an app that was asked twice comes twice, and the next key moves its window"),
+        Found(219, "move-node-to-workspace 1; wait 250; workspace 4; workspace 1; wait 600; focus right; focus right; focus left; wait 120; wait 40; mission 200; move-node-to-workspace --focus-follows-window 2"),
         Found(361, "changeTab 9; changeTab 0; move-node-to-workspace 4; workspace 2; workspace 4; minimise 8; workspace 3; workspace 4; restore 4; wait 1500; workspace 1; wait 60; workspace 4; changeTab 11",
               known: "31: a tab that was sent into the corner in the background and is picked again counts as another window, and the one before it keeps its tile"),
     ]) func foundByChance(_ found: Found) {

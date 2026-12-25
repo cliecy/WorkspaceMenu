@@ -216,6 +216,8 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         let isBlind = mac.frontToTell != mac.toldFront || mac.clock.now - lastSurprise < 300.ms || lastPick > lastCommand && (isRight == false || !isPickInView)
         acts.append(Act(what: .command(raw), at: mac.clock.now, isBlind: isBlind, need: need))
         if raw.hasPrefix("list-") { return }
+        // Until macOS says that an app is hidden, the program takes its windows for there, and may ask for one
+        for app in mac.apps where app.isHidden && !app.isKnownToBeHidden { hidden[app.pid] = nil }
         lastCommand = mac.clock.now
         piece?.waits = need
         piece?.commands += 1
