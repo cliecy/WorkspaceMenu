@@ -49,6 +49,10 @@ struct ScreenSnapshot: Equatable {
     let name: String
     let frame: CGRect
     let builtIn: Bool
+    /// The most a status item can get in this menu bar: what is right of the notch. Without a notch this is a guess, the right half:
+    /// it can get more while the app in front has few menus. The other status items take some of it as well.
+    var menuBarRoom: CGFloat { besideNotch ?? frame.width / 2 }
+    var besideNotch: CGFloat?
 }
 
 // MARK: - Pinning [R3]
@@ -301,6 +305,10 @@ final class AppModel: ObservableObject {
     var runCommand: ([String], @escaping (Data?) -> Void) -> Void = { _, done in done(nil) }
     /// Tells the engine.
     var switchStyleChanged: (SwitchStyle?) -> Void = { _ in }
+    var pointerStaysChanged: (Bool) -> Void = { _ in }
+    /// The configuration in use moves the pointer with the focus. Only then is there something to choose.
+    var pointerFollowsFocus: () -> Bool = { false }
+    var wallpaperClick: WallpaperClickSwitch = SystemWallpaperClick()
     /// The connected screens. Replaced in tests.
     var screens: () -> [ScreenSnapshot] = AppModel.systemScreens
 
@@ -350,11 +358,21 @@ final class AppModel: ObservableObject {
         NSScreen.screens.enumerated().map { index, screen in
             let number = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
             return ScreenSnapshot(number: number, index: index, name: screen.localizedName, frame: screen.frame,
-                                  builtIn: number != 0 && CGDisplayIsBuiltin(number) != 0)
+                                  builtIn: number != 0 && CGDisplayIsBuiltin(number) != 0,
+                                  besideNotch: screen.auxiliaryTopRightArea?.width)
         }
     }
 
     // MARK: Derived state
+
+    /// Why the strip can't be seen on some display, or not always, in words, or nil. It only says so: the strip never gets narrower by itself.
+    func stripTooWide(_ width: CGFloat) -> String? {
+        let small = screens().filter { $0.menuBarRoom < width }
+        if small.isEmpty { return nil }
+        return L.stripTooWide(Int(width.rounded(.up)), room: Int(small.compactMap(\.besideNotch).min() ?? 0),
+                              besideNotch: small.filter { $0.besideNotch != nil }.map(\.name), elsewhere: small.filter { $0.besideNotch == nil }.map(\.name))
+    }
+    var stripTooWide: String? { stripTooWide(MenuBarStrip(content: MenuBarStrip.content(self), appearance: NSAppearance.currentDrawing(), icons: icons).width) }
 
     var connected: Bool { connection == .online }
     var integrated: Bool { engine == .integrated }
@@ -1533,6 +1551,27 @@ final class AppModel: ObservableObject {
         objectWillChange.send()
         SwitchStyle.save(style, defaults)
         switchStyleChanged(style)
+    }
+
+    static let pointerStaysKey = "workspaceMenu.pointerStaysOnSwitch"
+    var pointerStaysOnSwitch: Bool { defaults.object(forKey: Self.pointerStaysKey) as? Bool ?? true }
+
+    func setPointerStaysOnSwitch(_ stays: Bool) {
+        guard pointerStaysOnSwitch != stays else { return }
+        objectWillChange.send()
+        defaults.set(stays, forKey: Self.pointerStaysKey)
+        pointerStaysChanged(stays)
+        feedback.post(L.settingNow(L.pointerStays, L.onOff(stays)), symbol: "cursorarrow", kind: .success,
+                      undo: { [weak self] in self?.setPointerStaysOnSwitch(!stays) })
+    }
+
+    /// A setting of macOS, and only the user changes it.
+    func setWallpaperClick(_ on: Bool) {
+        guard wallpaperClick.isOn != on else { return }
+        objectWillChange.send()
+        wallpaperClick.set(on)
+        feedback.post(L.settingNow(L.wallpaperClick, L.onOff(on)), symbol: "menubar.dock.rectangle", kind: .success,
+                      undo: { [weak self] in self?.setWallpaperClick(!on) })
     }
 
     private func applyLanguage(_ value: AppLanguage) {

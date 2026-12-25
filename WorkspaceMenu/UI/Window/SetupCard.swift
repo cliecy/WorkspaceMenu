@@ -145,6 +145,11 @@ struct SetupCard: View {
                                 "有第二个工作区后，就可以练习切换。")).dsCaption()
                     }
                 }
+                if model.wallpaperClick.isOn {
+                    DSToggleRow(title: L.wallpaperClick, caption: L.wallpaperClickCaption,
+                                isOn: Binding(get: { model.wallpaperClick.isOn }, set: model.setWallpaperClick))
+                        .frame(maxWidth: 420)
+                }
                 DSDivider()
                 if !progress.complete {
                     Text(tr("You can resume setup from Quick guide → Open setup guide.",

@@ -350,7 +350,7 @@ To set a button yourself, click what it does now. The list that opens has everyt
 
 - **Every key of your `aerospace.toml`**, in all modes, under the name it has everywhere in WorkspaceMenu. The button presses that shortcut: it does what the key does, on the focused window. Change the key in your config and the button follows. Remove the key and the row says so, and the click goes to the app. A `[key-mapping]` in the config (Dvorak, Colemak or your own names) counts here as it does for the keyboard.
 - **Everything else WorkspaceMenu can do**, also without a key in your config: focus, move, join, make wider or narrower, promote, every layout, and the **Scrolling layout** group (scroll the row left and right, stack a window onto the column beside it, take it out again).
-- **Previous and next workspace** on the pointer's display, **Show shortcuts while held**, and the normal click.
+- **Previous and next workspace** on the pointer's display, **Last used workspace** (on any display, like `⌥Tab`; a normal click until you have switched once), **Show shortcuts while held**, and the normal click.
 - **Any other keys**, such as `⌘C` or `⌃↑`: click **Record keys…** and press them. The app in front gets them as if you had typed them. If they are, or later become, one of your own shortcuts, that shortcut runs, and the row says so. Shortcuts with the 🌐 key can't be passed on.
 
 **Add a button…** takes any other button of your mouse, and any button with `⌃`, `⌥` or `⇧` held. Press the one you want over the Settings window. The left and right buttons can't be used. A button without its own row for a modifier does the same with and without it. With `⌘` held, every button does its normal click.
@@ -410,6 +410,14 @@ Workspace 1:  EV3895 (Home)  →  DELL U2723QE (Office)  →  Main display
   - Dragging a workspace with multiple displays or an unplugged first choice asks **Add as a fallback**, **Make `<display>` the first choice**, or **Only `<display>`** — so plugging in at the office never wipes your home monitor pin.
 - **Visual badges:** `📌` = pinned to its current first-choice display · `↳` = temporarily resting on a fallback because its preferred display is unplugged.
 - **Identical monitor models:** macOS numbers identical monitors `Model (1)` and `Model (2)`, which can swap on replug. Add the sibling monitor (and **Main display**) as fallbacks in **Try in order**.
+
+### Direction keys and several displays
+
+With `focus` and `move`, a direction key goes to the next display once there is no window left on that side. The shortcuts of a new install do this. In your own `aerospace.toml` it takes the option `--boundaries all-monitors-outer-frame`, for example `alt-l = 'focus --boundaries all-monitors-outer-frame right'`.
+
+- The key goes to the **nearest display that the focused window faces**, so with one display above two others, the window you are in decides which one it is. If the window faces none, the key takes a display beside yours or at its corner.
+- The **opposite key goes back** to the display and the window you came from. This holds until you focus something else, or press no direction key for ten seconds.
+- There you land in the window that faces the one you left; if several do, in the one used last. A maximized or floating window that lies on top comes first.
 
 ### The Free Bottom Corner rule (preventing window peeking)
 
