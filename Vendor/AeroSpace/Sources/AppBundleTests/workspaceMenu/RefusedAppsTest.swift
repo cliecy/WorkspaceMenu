@@ -160,6 +160,22 @@ struct RefusedAppsTest {
         #expect(round() == [.app, .window(1), .window(2)])
     }
 
+    /// An app that was too late to say whether it tells of its tabs is asked again after its next answer, until it has said so.
+    @Test func theNoticeAboutTabsIsAskedForAgain() {
+        var lapsed = LapsedRegistrations(), asked = 0
+        lapsed.addTabs()
+        lapsed.addTabs()
+        for isLate in [true, true, false] {
+            let isMore = lapsed.renewNext { item in
+                #expect(item == .tabs)
+                asked += 1
+                return isLate ? .timeout : .succ(())
+            }
+            #expect(!isMore && lapsed.isEmpty == !isLate)
+        }
+        #expect(asked == 3)
+    }
+
     // MARK: - News
 
     @Test func changeIsToldOncePerApp() async {

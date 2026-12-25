@@ -230,22 +230,29 @@ import Testing
 
     /// The app quits with its last window, and only with that. `before`: what it still has, and Accessibility names none of these: a tab behind,
     /// a window in native fullscreen, or one that nobody has ever seen.
-    @Test(arguments: ["changeTab front", "native", "hidden"], [1, 40]) func e54NoAppQuitsThatHasMore(_ before: String, _ cost: Int) {
+    @Test(arguments: ["changeTab front", "native", "old tabs", "minimise -4"], [1, 40]) func e54NoAppQuitsThatHasMore(_ before: String, _ cost: Int) {
         for fades in [nil, 230] {
-            var app = takes(cost.ms)
-            app.hasHiddenWindow = before == "hidden"
-            var world = world([app, usual, usual], [w(0, 1), w(1, 1), w(2, 2)] + (before == "native" ? [w(0, 1)] : []))
+            var window = w(0, 1)
+            if before == "old tabs" { window.tabs = 3 }
+            var world = world([takes(cost.ms), usual, usual], [window, w(1, 1), w(2, 2)] + (before == "native" || before == "minimise -4" ? [w(0, 1)] : []))
             world.habits.fadesFor = fades?.ms
             on(world) { run in
-                run.does("click -1; wait \(1500 + cost * 25)")
-                if before == "native" { run.does("click -4; wait 1500; native; wait 2500; click 1; wait 1500") } else if before != "hidden" { run.does("\(before); wait 1500") }
-                run.does("click -1; wait 1500; close --quit-if-last-window; wait 3000")
+                run.does("click -\(before == "old tabs" ? 3 : 1); wait \(1500 + cost * 25)")
+                if before == "native" { run.does("click -4; wait 1500; native; wait 2500; click 1; wait 1500") } else if before != "old tabs" { run.does("\(before); wait 1500") }
+                run.does("click -\(before == "old tabs" ? 3 : 1); wait 1500; close --quit-if-last-window; wait 3000")
                 #expect(!run.mac.apps[0].hasEnded, "\(before)")
             }
         }
     }
-
-    /// The other side: it had another window, and that one has closed. The window list keeps it, out of sight.
+    /// tabs-2: many apps keep a window that they have closed or never shown. Nobody can go back to that one.
+    @Test(arguments: [1, 40]) func e54TheAppQuitsWithAWindowThatItOnlyKeeps(_ cost: Int) {
+        var app = takes(cost.ms)
+        app.hasHiddenWindow = true
+        on(world([app, usual, usual], [w(0, 1), w(1, 1), w(2, 2)])) { run in
+            run.does("click -1; wait \(1500 + cost * 25); close --quit-if-last-window; wait 3000")
+            #expect(run.mac.apps[0].hasEnded)
+        }
+    }
     @Test(arguments: [nil, 230], [1, 40]) func e54TheAppQuitsWithItsLastWindow(_ fades: Int?, _ cost: Int) {
         var world = world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 1), w(2, 2), w(0, 1)])
         world.habits.fadesFor = fades?.ms
@@ -1835,6 +1842,69 @@ import Testing
                 run.does("close; wait 3000")
                 #expect(run.gone.count == 2 && run.gone.allSatisfy { $0 <= 4 }, what)
             }
+        }
+    }
+
+    /// tabs-3. The app is slow and asks "Save?", and the person presses the key again while its window is still in front. Nothing else closes.
+    @Test(arguments: [1, 15, 40, 60, 100], [true, false]) func e56ASecondCloseWhileTheAppAsks(_ cost: Int, _ isSameApp: Bool) {
+        for pause in stride(from: 100, through: 2500, by: 150) {
+            var app = takes(cost.ms)
+            app.asksBeforeClosing = true
+            let run = MacRun(world([app, usual], [w(0, 1), w(isSameApp ? 0 : 1, 1), w(1, 2)]), isTraced: true)
+            run.does("click -1; wait \(1500 + cost * 25)")
+            run.mac.apps[1].traits.asksBeforeClosing = false
+            run.does("close; wait \(pause); close; wait 3000")
+            #expect(run.gone.isEmpty && run.mac.keyWindow?.id == 1, "pause \(pause): keys \(run.mac.keyWindow?.id ?? 0)")
+            _ = run.end()
+            if let folder = ProcessInfo.processInfo.environment["WM_CASE_LOGS"] {
+                try? run.mac.trace.text.write(toFile: "\(folder)/asks-\(cost)-\(isSameApp)-\(pause).txt", atomically: true, encoding: .utf8)
+            }
+        }
+    }
+
+    /// tabs-4. "Save?" is a window of its own, in an app that also keeps a hidden one. It gets the focus.
+    @Test(arguments: [1, 15, 40, 80], [true, false]) func e56TheQuestionIsAWindow(_ cost: Int, _ hasHidden: Bool) {
+        for pause in [0, 10, 20, 35, 50, 75, 100, 150, 200, 300, 450, 600, 900, 1300] {
+            var app = takes(cost.ms)
+            (app.asksBeforeClosing, app.hasHiddenWindow) = (true, hasHidden)
+            let run = MacRun(world([app, usual], [w(0, 1), w(1, 1), w(1, 2)]), isTraced: true)
+            run.does("click -1; wait \(1500 + cost * 25); close; wait \(pause); open 0; wait \(2000 + cost * 25)")
+            #expect(globalFocus.windowOrNil?.windowId == 4 && run.mac.keyWindow?.id == 4, "pause \(pause): keys \(run.mac.keyWindow?.id ?? 0)")
+            _ = run.end()
+            if let folder = ProcessInfo.processInfo.environment["WM_CASE_LOGS"] {
+                try? run.mac.trace.text.write(toFile: "\(folder)/question-\(cost)-\(hasHidden)-\(pause).txt", atomically: true, encoding: .utf8)
+            }
+        }
+    }
+
+    /// tabs-5. The person says "Cancel", and later they close the same window with Cmd-W. Nobody goes to the workspace of the app that macOS brings.
+    @Test(arguments: [30, 80, 150], [1, 40]) func e56CmdWAfterACloseThatWasRefused(_ held: Int, _ cost: Int) {
+        var app = takes(cost.ms)
+        (app.asksBeforeClosing, app.hasHiddenWindow, app.leavesWithLastWindow) = (true, true, true)
+        var world = world([app, usual], [w(0, 1), w(1, 2)])
+        world.habits.holdsCommandFor = held.ms
+        on(world) { run in
+            run.does("workspace 2; wait 1500; workspace 1; wait 1500; close; wait \(3000 + cost * 25)")
+            run.mac.apps[0].traits.asksBeforeClosing = false
+            run.does("shut front; wait 3000")
+            #expect(run.gone == [1] && run.focused == "1")
+        }
+    }
+
+    /// tabs-7. `close` is one of several commands on a key.
+    @Test(arguments: [1, 40, 100], [60, 1000]) func e56AKeyWithCloseAndFocusAfterATabChange(_ cost: Int, _ pause: Int) {
+        var window = w(0, 1)
+        window.tabs = 4
+        let run = MacRun(world([takes(cost.ms), usual], [window, w(1, 1), w(1, 2)]), isTraced: true)
+        run.does("click -4; wait \(1500 + cost * 25)")
+        let front = run.mac.changeTab(run.mac.keyWindow!, isNew: false).id
+        run.does("wait \(pause)")
+        run.mac.main.post("key") { run.engine.pressed("close && focus right") }
+        run.does("wait 3000")
+        #expect(run.gone == [front])
+        _ = run.end()
+        if let folder = ProcessInfo.processInfo.environment["WM_CASE_LOGS"] {
+            try? run.mac.trace.text.write(toFile: "\(folder)/key-\(cost)-\(pause).txt", atomically: true, encoding: .utf8)
         }
     }
 

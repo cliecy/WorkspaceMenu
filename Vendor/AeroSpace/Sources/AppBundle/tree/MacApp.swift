@@ -77,12 +77,14 @@ final class MacApp: AbstractApp {
                 let job = RunLoopJob(.cancellable)
                 // WorkspaceMenu: a question comes first, because it notes a refusal. What we can't register for doesn't say why
                 let answers = if case .timeout = axApp.getIndividual(Ax.roleAttr) { false } else { true }
-                let subscriptions = answers ? (try? subscribe(nsApp, axApp, job))?.valueOrNilIfTimeout ?? [] : []
+                var isTabNoticeMissing = false
+                let subscriptions = answers ? (try? subscribe(nsApp, axApp, job, isTabNoticeMissing: &isTabNoticeMissing))?.valueOrNilIfTimeout ?? [] : []
                 let isGood = !subscriptions.isEmpty
                 let app = isGood ? MacApp(nsApp, axApp, subscriptions, Thread.current) : nil
 
                 let appAxSubscriptionsThreadGuarded = app?.appAxSubscriptions
                 let lapsedThreadGuarded = app?.renewal.lapsed
+                if isTabNoticeMissing { lapsedThreadGuarded?.threadGuarded.addTabs() }
                 let windowsThreadGuarded = app?.windows
                 let axAppThreadGuarded = app?.axApp
 
@@ -113,13 +115,18 @@ final class MacApp: AbstractApp {
     /// main window has changed (AppKit, Finder and Terminal on macOS 26 and 27).
     static let notices = [kAXWindowCreatedNotification, kAXFocusedWindowChangedNotification, kAXMainWindowChangedNotification]
 
-    fileprivate static func subscribe(_ nsApp: NSRunningApplication, _ axApp: AXUIElement, _ job: RunLoopJob) throws -> ResOrTimeout<[AxSubscription]> {
+    /// `isTabNoticeMissing`: the app was too late to say whether it tells of its tabs. `Renewal` asks it again.
+    fileprivate static func subscribe(_ nsApp: NSRunningApplication, _ axApp: AXUIElement, _ job: RunLoopJob, isTabNoticeMissing: inout Bool) throws -> ResOrTimeout<[AxSubscription]> {
         let handlers: HandlerToNotifKeyMapping = unsafe [
             (refreshObs, notices.filter { $0 != kAXMainWindowChangedNotification || experimentalNativeTabs }),
         ]
         let needed = try unsafe AxSubscription.bulkSubscribe(nsApp, axApp, job, handlers)
         if experimentalNativeTabs { return needed }
-        return try withExtra(needed) { try unsafe AxSubscription.bulkSubscribe(nsApp, axApp, job, [(refreshObs, [kAXMainWindowChangedNotification])]) }
+        return try withExtra(needed) {
+            let extra = try subscribeToTabs(nsApp, axApp, job)
+            if case .timeout = extra { isTabNoticeMissing = true }
+            return extra
+        }
     }
 
     /// WorkspaceMenu: asked for on its own, because one refusal or late answer takes back everything that was asked for together. An app
@@ -130,6 +137,11 @@ final class MacApp: AbstractApp {
             case .succ(let more): .succ(all + more)
             case .timeout: needed
         }
+    }
+
+    /// Empty if the app refuses.
+    fileprivate static func subscribeToTabs(_ nsApp: NSRunningApplication, _ axApp: AXUIElement, _ job: RunLoopJob) throws -> ResOrTimeout<[AxSubscription]> {
+        try unsafe AxSubscription.bulkSubscribe(nsApp, axApp, job, [(refreshObs, [kAXMainWindowChangedNotification])])
     }
 
     func nativeWindowId(of windowId: OpaqueWindowId) -> UInt32? { experimentalNativeTabs ? windowIdMapping.forward[windowId] : UInt32.init(windowId.rawId) }
@@ -222,6 +234,13 @@ final class MacApp: AbstractApp {
     func getAxWindowsCount(_ cm: CancellationMode) async throws -> Int? {
         try await thread?.runInLoop(cm) { [axApp] job in
             axApp.threadGuarded.getIndividual(Ax.windowsAttr).valueOrNil?.count
+        }
+    }
+
+    /// WorkspaceMenu: the native tabs of a window. Zero without a tab bar. Accessibility leaves out the windows of the tabs behind.
+    func getTabsCount(_ windowId: OpaqueWindowId, _ cm: CancellationMode) async throws -> Int? {
+        try await withWindow(windowId, cm) { window, _ in
+            (window.getIndividual(Ax.childrenAttr).valueOrNil ?? []).reduce(0) { max($0, $1.getIndividual(Ax.tabsAttr).valueOrNil ?? 0) }
         }
     }
 
@@ -451,16 +470,24 @@ private struct Renewal: Sendable {
         if RefusedApps.shared.takeLapsed(nsApp.processIdentifier) { lapsed.threadGuarded.add(windows: windows.threadGuarded.keys) }
         if lapsed.threadGuarded.isEmpty { return }
         Thread.current.runInLoopAsync(job: RunLoopJob(.nonCancellable)) { job in
+            var isTabsToAsk = false
             let isMore = lapsed.threadGuarded.renewNext { item in
                 switch item {
                     case .app:
-                        guard case .succ(let new)? = try? MacApp.subscribe(nsApp, axApp.threadGuarded, job) else { return .timeout }
+                        var isTabNoticeMissing = false
+                        guard case .succ(let new)? = try? MacApp.subscribe(nsApp, axApp.threadGuarded, job, isTabNoticeMissing: &isTabNoticeMissing) else { return .timeout }
                         if !new.isEmpty { subscriptions.threadGuarded = new }
+                        if isTabNoticeMissing { isTabsToAsk = true }
+                        return .succ(())
+                    case .tabs:
+                        guard case .succ(let new)? = try? MacApp.subscribeToTabs(nsApp, axApp.threadGuarded, job) else { return .timeout }
+                        subscriptions.threadGuarded += new
                         return .succ(())
                     // Nothing to do for one that has closed meanwhile
                     case .window(let id): return windows.threadGuarded[id]?.subscribeAnew(nsApp, job) ?? .succ(())
                 }
             }
+            if isTabsToAsk { lapsed.threadGuarded.addTabs() }
             if isMore { goOn() }
         }
     }

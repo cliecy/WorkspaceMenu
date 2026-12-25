@@ -814,6 +814,9 @@ extension FakeMac {
         return new
     }
 
+    /// What the window's tab bar has.
+    func tabsCount(_ id: UInt32) -> Int { windows[id].map { window in windows.values.count { $0.group == window.group && $0.place != .closed } } ?? 0 }
+
     /// The tab that shows once this one is closed.
     func tabAfter(_ window: FakeWindow) -> FakeWindow? {
         let others = windows.values.filter { $0 !== window && $0.group == window.group && $0.place != .closed }
