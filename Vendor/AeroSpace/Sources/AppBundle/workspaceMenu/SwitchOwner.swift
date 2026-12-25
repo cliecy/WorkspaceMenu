@@ -1158,7 +1158,7 @@ extension CGRect {
     // Apps round, and some keep a distance from the menu bar
     fileprivate func isAt(_ other: CGRect, _ x: CGFloat = 3, _ y: CGFloat = 12) -> Bool { abs(minX - other.minX) <= x && abs(minY - other.minY) <= y }
     fileprivate func hasSize(of other: CGRect) -> Bool { abs(width - other.width) <= 3 && abs(height - other.height) <= 12 }
-    fileprivate func isSame(_ other: CGRect) -> Bool {
+    func isSame(_ other: CGRect) -> Bool {
         abs(minX - other.minX) <= 1 && abs(minY - other.minY) <= 1 && abs(width - other.width) <= 1 && abs(height - other.height) <= 1
     }
 }

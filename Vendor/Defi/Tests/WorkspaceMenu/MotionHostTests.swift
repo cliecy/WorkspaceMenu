@@ -21,6 +21,7 @@ final class FakeStage: MotionStage {
         var closed: [CGDirectDisplayID: Set<CGWindowID>] = [:]
         var lastRows: [MotionScene.Row] = []
         var cancelled: [String] = []
+        var order: [CGWindowID] = []
         var obstacle: String?
         var obstacleReads = 0
         var running: [Bool] = []
@@ -52,11 +53,13 @@ final class FakeStage: MotionStage {
             $0.listed[display] = rows.map(\.id)
             $0.closed[display] = closed
             $0.lastRows = rows
+            $0.order = slide.order
             // Like Defi, a refusal takes the running motion away.
             if $0.refuses[display] == nil { $0.covering.insert(display); $0.moving = true } else { $0.covering.remove(display) }
         }
         return state.value.refuses[display]
     }
+    @NavigationActor func restack(_ order: [CGWindowID]) { state.change { $0.order = order } }
     @NavigationActor func cancel(_ reason: String, on display: CGDirectDisplayID, fading: Bool) {
         state.change {
             $0.covering.remove(display)
@@ -122,6 +125,20 @@ private func fakePlanner(_ area: CGRect) -> MotionPlanner { planner(area) }
         #expect(host.isMoving)
         #expect(host.health().covered == 1)
         #expect(host.health().state == "ready")
+    }
+
+    @Test func thePicturesFollowTheOrderAlsoWithoutANewMotion() async {
+        func scene(_ ids: CGWindowID..., raised: CGWindowID? = nil) -> MotionScene {
+            MotionScene(onScreen: ids.map { .init(id: $0, pid: 1, layer: 0, frame: leftHalf) }, managed: [], raised: raised)
+        }
+        let plan = switching([leaving(1), arriving(2), arriving(3)])
+        _ = await host.begin([plan], in: scene(1, 2, 3), deadline: clock.now + .milliseconds(12))
+        #expect(stage.state.value.order == [1, 2, 3])
+        _ = await host.begin([plan], in: scene(1, 2, 3, raised: 3), deadline: clock.now + .milliseconds(12))
+        #expect(stage.state.value.begun.count == 1 && stage.state.value.order == [3, 1, 2])
+        host.restack(scene(2, 3, 1))
+        await settle()
+        #expect(stage.state.value.begun.count == 1 && stage.state.value.order == [2, 3, 1])
     }
 
     @Test func eachDisplayGetsItsOwnAnswer() async {

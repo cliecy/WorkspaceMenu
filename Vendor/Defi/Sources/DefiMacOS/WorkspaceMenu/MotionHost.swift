@@ -229,6 +229,11 @@ final class MotionStart: Sendable {
         NavigationActor.enqueue { runner.land(display, clock) }
     }
 
+    public func restack(_ scene: MotionScene) {
+        let stage = stage
+        NavigationActor.enqueue { stage.restack(scene.order) }
+    }
+
     public nonisolated var isMoving: Bool { stage.isMoving }
     public nonisolated func isCovered(_ display: CGDirectDisplayID) -> Bool { stage.isCovering(display) }
 
@@ -453,6 +458,7 @@ final class MotionRunner: Sendable {
 
         switch planner.plan(plan, in: scene, running: running) {
         case .running:
+            stage.restack(scene.order)
             return .covered
         case .plain(let reason):
             return answerPlain(reason)

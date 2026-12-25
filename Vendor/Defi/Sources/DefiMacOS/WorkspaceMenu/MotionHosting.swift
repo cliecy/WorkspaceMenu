@@ -19,6 +19,9 @@ import CoreGraphics
     /// as its own pictures stand still, even if Defi goes on waiting for a window. A new `begin` takes this back.
     func land(_ display: CGDirectDisplayID)
 
+    /// The order of the windows has changed, or is about to. The pictures that are up follow it at once.
+    func restack(_ scene: MotionScene)
+
     /// Tells which windows exist, on every workspace, so that their pictures and icons are ready. Cheap; call it after each layout.
     func noteWindows(_ windows: [MotionWindow])
 
@@ -134,16 +137,27 @@ public struct MotionScene: Sendable {
     /// Minimized, or of a hidden app: they get no closing animation.
     public var closed: Set<CGWindowID>
     public var floating: Set<CGWindowID>
+    /// Comes to the front with this change, and `onScreen` doesn't show that yet.
+    public var raised: CGWindowID?
 
     public init(
         onScreen: [Row], managed: Set<CGWindowID>, hideAtOnce: Set<CGWindowID> = [],
-        closed: Set<CGWindowID> = [], floating: Set<CGWindowID> = []
+        closed: Set<CGWindowID> = [], floating: Set<CGWindowID> = [], raised: CGWindowID? = nil
     ) {
         self.onScreen = onScreen
         self.managed = managed
         self.hideAtOnce = hideAtOnce
         self.closed = closed
         self.floating = floating
+        self.raised = raised
+    }
+
+    /// Front to back, as the windows will lie once everything is done. A window that is raised stays in its layer.
+    var order: [CGWindowID] {
+        guard let raised else { return onScreen.map(\.id) }
+        let layer = onScreen.first { $0.id == raised }?.layer ?? 0
+        let others = onScreen.filter { $0.id != raised }
+        return others.filter { $0.layer > layer }.map(\.id) + [raised] + others.filter { $0.layer <= layer }.map(\.id)
     }
 }
 

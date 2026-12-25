@@ -54,6 +54,7 @@ final class MotionOnMac: MotionHosting {
     func displaysChanged() { cancel("displays changed", on: nil, fading: false) }
     func setFullscreenDisplays(_ displays: Set<CGDirectDisplayID>) { for display in displays { lift(display) } }
     func noteWindows(_: [MotionWindow]) {}
+    func restack(_: MotionScene) {}
     func health() -> MotionHealth { .init(state: "", covered: 0, plain: [:], watchdog: 0, missingCalls: [], pictureBytes: 0) }
 
     /// The run is over. Whoever waits goes on.

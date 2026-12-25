@@ -18,6 +18,8 @@ protocol MotionStage: AnyObject, Sendable {
     /// Nil when the cover is up, otherwise why not.
     @NavigationActor func begin(_ slide: MotionPlanner.Slide, rows: [MotionScene.Row], floating: Set<CGWindowID>,
         closed: Set<CGWindowID>, on display: CGDirectDisplayID) -> String?
+    /// Puts the pictures that are up on every display in this order, front to back.
+    @NavigationActor func restack(_ order: [CGWindowID])
     @NavigationActor func cancel(_ reason: String, on display: CGDirectDisplayID, fading: Bool)
     @NavigationActor var lastRows: [MotionScene.Row] { get }
 
@@ -125,6 +127,7 @@ final class DefiStage: MotionStage {
         else { return MotionReason.display }
         RibbonProxyStore.shared.onScreen = rows.map { ($0.id.motion, $0.pid, $0.layer, $0.frame.motion) }
         RibbonProxyPresenter.floatingWindowIDs = Set(floating.map(\.motion))
+        RibbonProxyPresenter.stacking = slide.order.map(\.motion)
         submissions += 1
         let presenter = RibbonProxyPresenter.on(display)
         let covered = presenter.begin(
@@ -141,6 +144,11 @@ final class DefiStage: MotionStage {
             covered pictures=\(ages.count) missing=\(ages.missing) expired=\(ages.expired) oldest=\(ages.oldest)s
             """)
         return nil
+    }
+
+    @NavigationActor func restack(_ order: [CGWindowID]) {
+        RibbonProxyPresenter.stacking = order.map(\.motion)
+        for presenter in RibbonProxyPresenter.all { presenter.restack() }
     }
 
     @NavigationActor func cancel(_ reason: String, on display: CGDirectDisplayID, fading: Bool) {
