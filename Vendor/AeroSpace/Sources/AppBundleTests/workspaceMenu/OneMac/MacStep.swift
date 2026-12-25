@@ -40,6 +40,14 @@ enum MacStep: Equatable, CustomStringConvertible {
     /// The window list can't be read for this long.
     case unreadable(Int)
 
+    /// Cmd-Tab, Cmd-W, Cmd-H and the like.
+    var isWithCommand: Bool {
+        switch self {
+            case .pick(_, isDock: false, isMenu: false, _), .close, .minimise, .hide, .quits: true
+            default: false
+        }
+    }
+
     /// The rest happens by itself, and at any time.
     var isOfPerson: Bool {
         switch self {
@@ -331,7 +339,7 @@ final class MacRun {
         }
         if step.isOfPerson {
             mac.pass(max(0, lastAct + breath - mac.clock.now))
-            mac.letGoOfCommand()
+            if !mac.habits.keepsCommand || !step.isWithCommand { mac.letGoOfCommand() }
             lastAct = mac.clock.now
             if case .close = step {} else { judge.acts(isClose: step == .key("close")) }
         }
