@@ -354,6 +354,26 @@ struct StripPanTest {
         try await bench.finish()
     }
 
+    /// It was left of what is in view. The windows that are seen stay where they are.
+    @Test(arguments: [true, false]) func aWindowOutOfViewCloses(_ isHeld: Bool) async throws {
+        let (bench, _) = try await bench()
+        #expect(pan(.began))
+        await drag(bench, to: -1500)
+        let seen = bench["c"].frame.minX
+        #expect(bench["a"].isInCorner && !bench["c"].isInCorner)
+        if !isHeld { #expect(pan(.ended, -1500)) }
+        bench.close(bench["a"])
+        var last = seen
+        await bench.pass(400) {
+            let now = bench["c"].frame.minX
+            #expect(isHeld ? abs(now - seen) <= 1 : abs(now - last) < 400, "\(last), then \(now)")
+            last = now
+        }
+        if isHeld { pan(.ended, -1500) }
+        try await expectRest(bench)
+        try await bench.finish()
+    }
+
     @Test func theLastWindowCloses() async throws {
         let (bench, _) = try await bench(.one, ["a"])
         #expect(pan(.began))
@@ -607,15 +627,19 @@ struct StripPanTest {
             try await bench.settle()
         }
         #expect(focused == "b")
+        bench.command("focus left"); try await bench.settle()
+        mouseMoved(to: pointer) { _ in true }; try await bench.settle()
+        #expect(focused == "a") // The swipe goes on to b, and c comes below the pointer
         #expect(pan(.began))
         await drag(bench, to: -100)
         #expect(pan(.ended, -100, -900))
-        for step in 1 ... 5 {
-            mouseMoved(to: Point(x: pointer.x + CGFloat(step), y: pointer.y)) { _ in true }
+        let after = try #require(bench.windows.first { $0.windowId.rawId == strip.panWindow }?.label)
+        for step in 1 ... 12 {
+            mouseMoved(to: Point(x: pointer.x + CGFloat(step) / 2, y: pointer.y)) { _ in true }
             await bench.pass(16)
         }
         try await expectRest(bench)
-        let after = focused
+        #expect(focused == after && after == "b")
         mouseMoved(to: Point(x: pointer.x + 9, y: pointer.y)) { _ in true }
         try await bench.settle()
         #expect(focused == after)

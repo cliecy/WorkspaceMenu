@@ -63,7 +63,7 @@ extension ColumnStrip {
     }
 
     /// Where the column of each window begins, from the left end of the first one.
-    private var leftEnds: [UInt64: Double] {
+    var leftEnds: [UInt64: Double] {
         var ends: [UInt64: Double] = [:], end = 0.0
         for column in shownWorkspace.columns {
             for window in column.windows { ends[window.rawValue] = end }

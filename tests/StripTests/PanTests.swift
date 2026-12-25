@@ -97,11 +97,12 @@ import Testing
             var s = strip(3, on: on)
             s.beginPan()
             s.movePan(to: s.offset(pannedBy: share)!)
-            let seen = s.offset
+            func place() -> CGFloat { s.placements(on: on).first { $0.window == (share < 0 ? 1 : 3) }!.stripFrame.minX }
+            let seen = place()
             for windows in [[1, 2, 3, 4], [1, 2, 3], [1, 2, 3, 4, 5]] as [[UInt64]] {
                 s.sync(windows: windows, focused: 1, portrait: false)
                 s.movePan(to: s.offset(pannedBy: share)!) // The next picture, with the fingers where they were
-                #expect(abs(s.offset - seen) < 1e-9, "\(share), \(windows): \(seen), then \(s.offset)")
+                #expect(abs(place() - seen) < 1e-6, "\(share), \(windows): \(seen), then \(place())")
             }
             s.returnPan(); s.endPan()
             #expect(s.offset == 0)
