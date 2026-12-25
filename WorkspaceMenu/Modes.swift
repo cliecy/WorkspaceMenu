@@ -83,14 +83,17 @@ struct WorkspacePreference: Codable, Equatable, Sendable {
     /// Unified window mode: true when an Even split follows the display (`LayoutFamily.evenSplit`). `layout` then
     /// holds Columns or Rows, which versions without this key read instead.
     var followsDisplay: Bool? = nil
+    /// Unified window mode: true when the workspace scrolls. `layout` and `freeTiling` then hold what it had before,
+    /// which versions without this key read instead.
+    var scrolling: Bool? = nil
 
     var isEmpty: Bool {
         mode == nil && layout == nil && tiling == nil && autoSnap == nil && layoutStacked == nil
-            && keepLayout == nil && freeTiling == nil && ratios == nil && followsDisplay == nil
+            && keepLayout == nil && freeTiling == nil && ratios == nil && followsDisplay == nil && scrolling == nil
     }
 
     enum CodingKeys: String, CodingKey {
-        case mode, layout, tiling, autoSnap, layoutStacked, keepLayout, freeTiling, ratios, followsDisplay
+        case mode, layout, tiling, autoSnap, layoutStacked, keepLayout, freeTiling, ratios, followsDisplay, scrolling
     }
 }
 
@@ -118,6 +121,7 @@ struct WindowModeSettings: Codable, Equatable, Sendable {
     /// (`newWorkspaceChoice` reads both).
     var newWorkspaceLayout: String? = nil
     var newWorkspaceFollowsDisplay: Bool? = nil
+    var newWorkspaceScrolls: Bool? = nil
     /// Unified window mode: what "Restore previous" puts back, taken by the first of consecutive "all" actions.
     var restorePoint: RestorePoint? = nil
 
@@ -128,12 +132,14 @@ struct WindowModeSettings: Codable, Equatable, Sendable {
     static let unifiedVersion = 3
     /// The `layout` value a unified mode workspace uses for a free tiling tree. Never stored in `layout`.
     static let freeLayout = "free"
+    /// The same for a scrolling workspace.
+    static let scrollingLayout = "scrolling"
     /// The factory default layout before `LayoutSpec.followScreen`
     static let legacyFactoryLayout = "columns"
 
     private enum CodingKeys: String, CodingKey {
         case defaultMode, defaultLayout, workspaces, dragSnap, autoSnap, version, defaultKeepLayout, defaultFreeTiling
-        case newWorkspaceKeepLayout, newWorkspaceLayout, newWorkspaceFollowsDisplay, restorePoint
+        case newWorkspaceKeepLayout, newWorkspaceLayout, newWorkspaceFollowsDisplay, newWorkspaceScrolls, restorePoint
     }
 
     func encode(to encoder: Encoder) throws {
@@ -148,6 +154,7 @@ struct WindowModeSettings: Codable, Equatable, Sendable {
         try values.encodeIfPresent(newWorkspaceKeepLayout, forKey: .newWorkspaceKeepLayout)
         try values.encodeIfPresent(newWorkspaceLayout, forKey: .newWorkspaceLayout)
         try values.encodeIfPresent(newWorkspaceFollowsDisplay, forKey: .newWorkspaceFollowsDisplay)
+        try values.encodeIfPresent(newWorkspaceScrolls, forKey: .newWorkspaceScrolls)
         try values.encodeIfPresent(restorePoint, forKey: .restorePoint)
         let unified = defaultKeepLayout != nil || newWorkspaceKeepLayout != nil
         try values.encode(unified ? Self.unifiedVersion : Self.version, forKey: .version)
@@ -175,6 +182,7 @@ struct WindowModeSettings: Codable, Equatable, Sendable {
         newWorkspaceKeepLayout = try? values.decodeIfPresent(Bool.self, forKey: .newWorkspaceKeepLayout)
         newWorkspaceLayout = try? values.decodeIfPresent(String.self, forKey: .newWorkspaceLayout)
         newWorkspaceFollowsDisplay = try? values.decodeIfPresent(Bool.self, forKey: .newWorkspaceFollowsDisplay)
+        newWorkspaceScrolls = try? values.decodeIfPresent(Bool.self, forKey: .newWorkspaceScrolls)
         restorePoint = try? values.decodeIfPresent(RestorePoint.self, forKey: .restorePoint)
         let stored = (try? values.decodeIfPresent([String: LenientPreference].self, forKey: .workspaces)) ?? [:]
         workspaces = stored.compactMapValues { $0.value.isEmpty ? nil : $0.value }
@@ -196,7 +204,8 @@ struct WindowModeSettings: Codable, Equatable, Sendable {
                 ratios: (try? values.decodeIfPresent([Double].self, forKey: .ratios))?.flatMap { ratios in
                     ratios.allSatisfy { $0.isFinite && $0 > 0 } && !ratios.isEmpty ? ratios : nil
                 },
-                followsDisplay: try? values.decodeIfPresent(Bool.self, forKey: .followsDisplay))
+                followsDisplay: try? values.decodeIfPresent(Bool.self, forKey: .followsDisplay),
+                scrolling: try? values.decodeIfPresent(Bool.self, forKey: .scrolling))
         }
     }
 
@@ -339,7 +348,8 @@ struct LayoutSpec: Codable, Equatable, Sendable {
     static let reserved: Set<String> = Set(
         builtIn.map(\.id) + tiling + ["next", "prev", "previous", "undo", "apply",
                                       "move-left", "move-right", "move-up", "move-down", followScreen, "flip",
-                                      "promote", WindowModeSettings.freeLayout, LayoutFamily.evenSplit]
+                                      "promote", WindowModeSettings.freeLayout, LayoutFamily.evenSplit,
+                                      WindowModeSettings.scrollingLayout]
             + StripAction.allCases.map(\.rawValue))
 
     /// Root container layouts that automatic tiling cycles through.

@@ -135,7 +135,7 @@ private func testLayoutActions() async {
         // Next and Previous walk the list the panel shows: the families (Free tiling first), then the keepable
         // layouts under More.
         let ids = modes.keepableLayoutIds
-        checkHost(ids.prefix(5) == LayoutFamily.allCases.map(\.id)[...] && ids.contains("maximize") && !ids.contains("cascade")
+        checkHost(ids.prefix(6) == LayoutFamily.allCases.map(\.id)[...] && ids.contains("maximize") && !ids.contains("cascade")
                   && !ids.contains("columns"), "Keepable layouts: \(ids)")
         result = await modes.handle(command: "arrange", action: "next", workspace: "3")
         checkHost(result.ok && modes.settings.unifiedLayout(for: "3") == ids[1], "Next after free goes to Main window")

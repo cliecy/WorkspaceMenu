@@ -22,7 +22,7 @@ enum LayoutDirectionState: Equatable {
 enum KeptLayout: Equatable, Sendable {
     case free
     case shaped(LayoutRecipe)
-    /// Columns on a strip wider than the display. No setting names it yet.
+    /// Columns on a strip wider than the display.
     case scrolling
 }
 
@@ -98,12 +98,12 @@ extension WindowModeController {
         if settings.keepLayout(for: workspace) {
             return keptLayout(for: workspace) == .free ? WindowModeSettings.freeLayout : id
         }
-        if id != WindowModeSettings.freeLayout, LayoutFamily.virtualIds.contains(id) || layout(id) != nil { return id }
+        if LayoutFamily.of(id)?.needsKeepLayout != true, LayoutFamily.virtualIds.contains(id) || layout(id) != nil { return id }
         if let own = settings.workspaces[workspace]?.layout, layout(own) != nil {
             return WindowModeSettings.choiceId(own, follows: settings.workspaces[workspace]?.followsDisplay)
         }
         let fallback = settings.newWorkspaceChoice
-        return fallback != WindowModeSettings.freeLayout && (LayoutFamily.virtualIds.contains(fallback) || layout(fallback) != nil)
+        return LayoutFamily.of(fallback)?.needsKeepLayout != true && (LayoutFamily.virtualIds.contains(fallback) || layout(fallback) != nil)
             ? fallback : LayoutSpec.followScreen
     }
 
@@ -126,6 +126,7 @@ extension WindowModeController {
     func keptLayout(for workspace: String) -> KeptLayout {
         let id = settings.unifiedLayout(for: workspace)
         if id == WindowModeSettings.freeLayout { return .free }
+        if id == WindowModeSettings.scrollingLayout { return .scrolling }
         if id == LayoutSpec.followScreen { return .shaped(.followScreen) }
         if id == LayoutFamily.evenSplit { return .shaped(.evenSplit) }
         guard let recipe = layout(id)?.keptRecipe(stacked: settings.workspaces[workspace]?.layoutStacked) else { return .free }
@@ -185,7 +186,7 @@ extension WindowModeController {
     }
 
     func keptLayoutTitle(_ id: String) -> String {
-        if id == WindowModeSettings.freeLayout || id == LayoutSpec.followScreen || id == LayoutFamily.evenSplit {
+        if LayoutFamily.virtualIds.contains(id) {
             return LayoutFamily.of(id)?.title ?? id
         }
         return layout(id)?.title ?? id
@@ -203,14 +204,15 @@ extension WindowModeController {
         case WindowModeSettings.freeLayout: return "square.grid.2x2"
         case LayoutSpec.followScreen: return "rectangle.leadinghalf.inset.filled"
         case LayoutFamily.evenSplit: return "rectangle.split.3x1"
+        case WindowModeSettings.scrollingLayout: return "arrow.left.and.right.square"
         default: return layout(id)?.symbol ?? "rectangle.3.group"
         }
     }
 
-    /// The list as Next and Previous layout step through it, the order the Panel shows: the five families, then
+    /// The list as Next and Previous layout step through it, the order the Panel shows: the six families, then
     /// the layouts under More. With Keep layout on, those it can keep; with it off, those Arrange can use.
     func cycleIds(keep: Bool) -> [String] {
-        let families = LayoutFamily.allCases.filter { keep || $0 != .free }.map(\.id)
+        let families = LayoutFamily.allCases.filter { keep || !$0.needsKeepLayout }.map(\.id)
         let more = LayoutFamily.moreIds(keep ? layouts.filter(\.canBeKept) : layouts)
         return families + more
     }
@@ -230,8 +232,8 @@ extension WindowModeController {
 
     /// Arranges a workspace that doesn't keep its layout once, with a choice from the list, and stores the choice.
     func arrangeChoice(_ choice: LayoutChoice, workspace: String) async -> Outcome {
-        guard choice.id != WindowModeSettings.freeLayout else {
-            return Outcome(ok: false, message: L.freeTilingNeedsKeepLayout, symbol: "square.grid.2x2")
+        if let family = choice.family, family.needsKeepLayout {
+            return Outcome(ok: false, message: L.needsKeepLayout(family), symbol: choiceSymbol(choice.id))
         }
         let bounds = await readWorkspace(workspace)?.bounds
         guard let spec = spec(for: choice, bounds: bounds) else {
@@ -272,13 +274,13 @@ extension WindowModeController {
         let message = switch reason {
         case "joins-sideways": tr("Windows join to the left or right here", "这里只能向左或向右叠放窗口")
         case "too-tall": tr("These windows don't fit on top of each other", "这些窗口叠在一起放不下")
-        case "no-direction": tr("Scrolling always runs side by side", "滚动排列总是左右排")
+        case "no-direction": tr("Scrolling always runs side by side", "卷轴总是左右排")
         case "only-stacks-have-heights": tr("Only stacked windows can change height", "只有上下叠放的窗口能改高度")
         case "smallest": tr("The window doesn't get smaller", "窗口不能再小了")
         case "largest": tr("The window doesn't get larger", "窗口不能再大了")
         default: tr("Not available", "不可用")
         }
-        return Outcome(ok: false, message: message, symbol: "rectangle.split.3x1")
+        return Outcome(ok: false, message: message, symbol: "arrow.left.and.right.square")
     }
 
     /// Mode and layout actions with the unified mode on. Nil when the action works as before (arranging once in
@@ -291,7 +293,7 @@ extension WindowModeController {
         case .cycleMode, .toggleAutomaticOnDemand: return setKeepLayout(nil, for: workspace)
         case .strip(let action):
             guard engine?.scrolls(workspace) == true else {
-                return Outcome(ok: false, message: tr("Only in a scrolling workspace", "只能在滚动排列的工作区里用"), symbol: action.symbol)
+                return Outcome(ok: false, message: tr("Only in a scrolling workspace", "只能在用卷轴的工作区里用"), symbol: action.symbol)
             }
             // What it did shows in the workspace itself.
             return engine?.runStripAction(action, workspace: workspace) == true
@@ -299,7 +301,7 @@ extension WindowModeController {
                 : Outcome(ok: false, message: tr("No windows here", "这里没有窗口"), symbol: action.symbol)
         case .promote:
             if engine?.scrolls(workspace) == true {
-                return Outcome(ok: false, message: tr("A scrolling workspace has no main window", "滚动排列没有主窗口"), symbol: "arrow.up.left")
+                return Outcome(ok: false, message: tr("A scrolling workspace has no main window", "卷轴没有主窗口"), symbol: "arrow.up.left")
             }
             guard keep else { return Outcome(ok: false, message: tr("Turn on Keep layout first", "请先打开保持布局"), symbol: "lock") }
             return engine?.promoteFocusedWindow() == true

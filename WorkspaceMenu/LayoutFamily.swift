@@ -5,7 +5,7 @@ import Common
 
 // MARK: - The layouts people choose from
 
-// Everywhere a layout is chosen (the panel, Settings, the main window, setup) shows the same list: five families,
+// Everywhere a layout is chosen (the panel, Settings, the main window, setup) shows the same list: six families,
 // then More. A family with two directions has one entry; its direction follows the display (side by side on
 // landscape, stacked on portrait) until the user turns it with ⇆, and turning it back to the display's own
 // direction follows the display again. More holds the layouts without a family: Maximize all, Cascade and custom
@@ -17,16 +17,17 @@ import Common
 //   Even split    columns or rows with `followsDisplay` (follows) · columns · rows (fixed)
 //   Grid          grid with no `layoutStacked` (follows) · grid with one (fixed)
 //   Centered main centered, like Grid
+//   Scrolling     its own key `scrolling`, next to the layout chosen before it, which older versions then use
 // `even-split` names the following Even split in commands and in memory (`LayoutFamily.evenSplit`); in settings it
 // is Columns or Rows plus `followsDisplay`, so 1.3.8 and older keep a Columns or Rows layout.
 
 enum LayoutFamily: String, CaseIterable, Sendable {
-    case free, main, even, grid, centered
+    case free, main, even, grid, centered, scrolling
 
     /// The id of an Even split that follows the display.
     static let evenSplit = "even-split"
     /// Ids that name a choice without being a layout of their own.
-    static let virtualIds: Set<String> = [WindowModeSettings.freeLayout, LayoutSpec.followScreen, evenSplit]
+    static let virtualIds: Set<String> = [WindowModeSettings.freeLayout, LayoutSpec.followScreen, evenSplit, WindowModeSettings.scrollingLayout]
 
     /// The family a layout id belongs to, nil for the layouts under More.
     static func of(_ id: String) -> LayoutFamily? {
@@ -36,6 +37,7 @@ enum LayoutFamily: String, CaseIterable, Sendable {
         case evenSplit, "columns", "rows": return .even
         case "grid": return .grid
         case "centered": return .centered
+        case WindowModeSettings.scrollingLayout: return .scrolling
         default: return nil
         }
     }
@@ -48,6 +50,7 @@ enum LayoutFamily: String, CaseIterable, Sendable {
         case .even: return Self.evenSplit
         case .grid: return "grid"
         case .centered: return "centered"
+        case .scrolling: return WindowModeSettings.scrollingLayout
         }
     }
 
@@ -56,13 +59,16 @@ enum LayoutFamily: String, CaseIterable, Sendable {
         switch self {
         case .main: return ("main-left", "main-top")
         case .even: return ("columns", "rows")
-        case .free, .grid, .centered: return nil
+        case .free, .grid, .centered, .scrolling: return nil
         }
     }
 
-    var hasDirection: Bool { self != .free }
+    var hasDirection: Bool { self != .free && self != .scrolling }
 
-    /// One line, short enough for six in a row of the narrowest Panel.
+    /// Whether only the engine can hold it, so that it can't be arranged once.
+    var needsKeepLayout: Bool { self == .free || self == .scrolling }
+
+    /// One line, short enough for seven in a row of the narrowest Panel.
     var title: String {
         switch self {
         case .free: return tr("Free tiling", "自由平铺")
@@ -71,6 +77,7 @@ enum LayoutFamily: String, CaseIterable, Sendable {
         case .grid: return tr("Grid", "网格")
         // "Centered main" is too wide for the narrowest Panel's cells; the help says it in full.
         case .centered: return tr("Centered", "居中主窗口")
+        case .scrolling: return tr("Scrolling", "卷轴")
         }
     }
 
@@ -83,6 +90,9 @@ enum LayoutFamily: String, CaseIterable, Sendable {
         case .even: return tr("Every window the same size, side by side or stacked", "每个窗口一样大，左右并排或上下排列")
         case .grid: return tr("Windows in rows and columns", "窗口排成行和列")
         case .centered: return tr("Centered main: the main window in the middle, the others on both sides", "居中主窗口：主窗口居中，其余窗口在两边")
+        case .scrolling:
+            return tr("Windows line up in one long row and scroll sideways instead of getting narrower",
+                      "窗口排成一长条，横向滚动，不会越挤越窄")
         }
     }
 

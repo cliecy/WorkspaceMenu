@@ -295,6 +295,8 @@ struct StripWorkspaceTest {
                     case 11, 12, 17...:
                         let raw = random.pick(commands)
                         log.append(raw)
+                        // As every session does first
+                        for name in names where layouts[name] != .scrolling { Workspace.get(byName: name).normalizeContainers() }
                         await parseCommand(raw).cmdOrDie.run(.defaultEnv, .emptyStdin)
                         layouts = layouts.reduce(into: layouts) { $0[$1.key] = tilingLayout(of: $1.key) }
                         ranCommands += 1

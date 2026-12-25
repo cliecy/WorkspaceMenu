@@ -20,6 +20,9 @@ extension L {
     static var freeTilingNeedsKeepLayout: String {
         tr("Free tiling needs Keep layout. Turn it on to tile freely.", "自由平铺需要打开保持布局。")
     }
+    static func needsKeepLayout(_ family: LayoutFamily) -> String {
+        family == .scrolling ? tr("Scrolling needs Keep layout. Turn it on first.", "卷轴需要打开保持布局。") : freeTilingNeedsKeepLayout
+    }
     static var onlyArrangedOnce: String { tr("This layout can only be arranged once", "这个布局只能排一次") }
 
     /// "Side by side (follows the screen)", "Stacked (fixed)".
@@ -174,8 +177,8 @@ extension AppModel {
             return perform(.windowMode(.applyLayout(id), workspace: workspace))
         }
         let keep = keepLayout(workspace)
-        guard keep || id != WindowModeSettings.freeLayout else {
-            feedback.post(L.freeTilingNeedsKeepLayout, symbol: "square.grid.2x2", kind: .warning)
+        if !keep, let family = LayoutFamily.of(id), family.needsKeepLayout {
+            feedback.post(L.needsKeepLayout(family), symbol: modes.choiceSymbol(id), kind: .warning)
             return
         }
         // Only stored: kept the next time the workspace runs, or used by Arrange.
@@ -228,7 +231,7 @@ enum LayoutCell: Equatable {
     case custom
 }
 
-/// The list everywhere a layout is chosen (the panel, the Inspector, Settings › Layouts): the five families and
+/// The list everywhere a layout is chosen (the panel, the Inspector, Settings › Layouts): the six families and
 /// More in one row, and under it, once More is opened, Maximize all, Cascade, custom layouts and Custom…. A layout
 /// under More that is in use shows in More's place while it is closed, so it is visible without opening it. Every
 /// row fills the width; a short row under More spreads its cells, the size of those above, evenly over it.
@@ -241,7 +244,7 @@ struct LayoutChoices: View {
     /// Where More's state lives, such as the Panel's, which closes it with the Panel; nil keeps it here.
     var moreOpen: Binding<Bool>? = nil
 
-    static let perRow = 6
+    static let perRow = 7
     @State private var ownMoreOpen = false
     private var opened: Binding<Bool> { moreOpen ?? $ownMoreOpen }
 
@@ -251,7 +254,7 @@ struct LayoutChoices: View {
         -> (row: [LayoutCell], more: [LayoutCell]) {
         let family = shown.flatMap(LayoutFamily.of)
         let row = LayoutFamily.allCases.map { item in
-            LayoutCell.family(item, chosen: family == item, dimmed: item == .free && !keep)
+            LayoutCell.family(item, chosen: family == item, dimmed: item.needsKeepLayout && !keep)
         } + [.more(inUse: family == nil && !open ? shown : nil, open: open)]
         let moreCells = open ? more.map { id in
             LayoutCell.layout(id, chosen: shown == id, dimmed: keep && !keepable.contains(id))
@@ -283,7 +286,7 @@ struct LayoutChoices: View {
     private func cell(_ cell: LayoutCell) -> some View {
         switch cell {
         case .family(let family, let chosen, let dimmed):
-            let reason = dimmed ? L.freeTilingNeedsKeepLayout : nil
+            let reason = dimmed ? L.needsKeepLayout(family) : nil
             LayoutThumb(kind: drawing(family), chosen: chosen, dimmed: dimmed, reason: reason, title: family.title,
                         elastic: true, onHover: { onHover?($0 ? (reason ?? help(family)) : nil) }) {
                 choose(family)
@@ -319,6 +322,7 @@ struct LayoutChoices: View {
         let stacked = choice.family == family ? (choice.isStacked(portrait: portrait) ?? portrait) : portrait
         switch family {
         case .free: return .free
+        case .scrolling: return .scrolling
         case .main, .even:
             return modes.layout(family.id(stacked: stacked)).map { .spec($0) } ?? .free
         case .grid, .centered:
