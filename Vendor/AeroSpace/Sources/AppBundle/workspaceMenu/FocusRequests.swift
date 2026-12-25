@@ -327,6 +327,11 @@ struct FocusRequests {
             case .window(let window, let isElsewhere, let isNew, let hasSpace):
                 if let front, read < front.number, front.pid != window.pid { // Another app has come since
                     guard newest?.app == window.pid, read > decidedAt else { return [] }
+                    if recentEnd(now)?.isAppGone == true { // macOS has picked it. What is left on the workspace has to be asked for
+                        choice = nil
+                        decidedAt = nextNumber()
+                        return []
+                    }
                     let followed = follow(window, read)
                     newest?.state = .sent // `echo` has asked its app to come back
                     return followed + [check(at: now + Self.patience)]
@@ -775,6 +780,13 @@ struct FocusRequests {
     func leaves(_ report: Report, read: Int, now: ContinuousClock.Instant) -> Target? {
         guard recentEnd(now) == nil, let last = lastKeyboard, last.window != report.window?.window, last != .desktop, isFollowed(report, read, now) else { return nil }
         return last
+    }
+
+    /// The app that was in front between that window and the app of `report`.
+    func appBetween(_ last: Target, _ report: Report) -> Int32? {
+        guard case .window(let window, _, _, _) = report, let front, window.pid != last.pid else { return nil }
+        let before = front.pid == window.pid ? front.from : front.pid
+        return before == last.pid ? nil : before
     }
 
     /// The app of the window that has just ended, if it matters for `report` whether it has quit. It often closes its
