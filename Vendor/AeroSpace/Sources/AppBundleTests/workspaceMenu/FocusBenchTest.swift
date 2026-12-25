@@ -516,6 +516,20 @@ struct FocusBenchTest {
         try await bench.finish()
     }
 
+    /// The app is busy with the questions of the refresh, and says too late that its window has closed (judge 16).
+    @Test(arguments: [1, 40, 70, 100, 300]) func theOtherWindowOfASlowAppIsNotFollowed(_ takes: Int) async throws {
+        let bench = try await PassBench()
+        let three = bench.window("three", on: "3", app: "a"), seven = bench.window("seven", on: "7", app: "a")
+        try await bench.show("3"); try await bench.show("7")
+        await bench.pass(1500)
+        bench.refreshesFollow = true
+        bench.app("a").answers = .after(takes)
+        bench.close(seven)
+        try await bench.settle()
+        #expect(globalFocus.workspace.name == "7" && bench.mac.isDesktop && three.isInCorner, "\(bench.log.text)")
+        try await bench.finish()
+    }
+
     // MARK: - Slow and doubtful apps
 
     @Test func aHeldAppComesToTheFrontWithoutItsWindow() async throws {

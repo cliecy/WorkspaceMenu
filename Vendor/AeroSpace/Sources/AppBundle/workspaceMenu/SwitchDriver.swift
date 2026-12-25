@@ -695,6 +695,7 @@ final class SwitchDriver {
 
     /// See `FocusOwner.cameToFront`.
     func overlays(of pid: Int32) -> Set<UInt32> { sight.overlays(of: pid) }
+    func isGone(_ id: UInt32) -> Bool { sight.isGone(id) }
     func isOnScreen(_ id: UInt32) -> Bool { sight.glance(at: id)?.isOnScreen == true }
 
     /// A new window, before anybody has seen it on screen.

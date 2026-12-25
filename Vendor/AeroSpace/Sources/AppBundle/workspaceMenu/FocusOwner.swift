@@ -167,7 +167,8 @@ final class FocusOwner {
     }
 
     private func hasEnded(_ id: OpaqueWindowId) async -> Bool {
-        guard let window = Window.get(byId: id) else { return true }
+        // The window server knows at once. The app can be busy with other questions, and then its answer comes too late
+        guard let window = Window.get(byId: id), !SwitchDriver.shared.isGone(window.number) else { return true }
         let answered = Signal()
         var hasEnded = false
         let question = Task.startUnstructured { @MainActor in
@@ -176,7 +177,7 @@ final class FocusOwner {
         }
         await answered.wait(until: now + Self.endLimit)
         question.cancel()
-        return hasEnded
+        return hasEnded || SwitchDriver.shared.isGone(window.number)
     }
 
     private func hasQuit(_ pid: Int32) -> Bool { app(pid)?.hasQuit ?? true }
