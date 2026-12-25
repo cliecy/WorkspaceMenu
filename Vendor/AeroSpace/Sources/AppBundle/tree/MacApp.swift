@@ -109,9 +109,13 @@ final class MacApp: AbstractApp {
         return allAppsMap[pid]
     }
 
+    /// WorkspaceMenu: what the engine wants to hear from an app about itself. When another tab comes to the front, apps say only that their
+    /// main window has changed (AppKit, Finder and Terminal on macOS 26 and 27).
+    static let notices = [kAXWindowCreatedNotification, kAXFocusedWindowChangedNotification, kAXMainWindowChangedNotification]
+
     fileprivate static func subscribe(_ nsApp: NSRunningApplication, _ axApp: AXUIElement, _ job: RunLoopJob) throws -> ResOrTimeout<[AxSubscription]> {
         let handlers: HandlerToNotifKeyMapping = unsafe [
-            (refreshObs, [kAXWindowCreatedNotification, kAXFocusedWindowChangedNotification] + (experimentalNativeTabs ? [kAXMainWindowChangedNotification] : [])),
+            (refreshObs, notices),
         ]
         return try unsafe AxSubscription.bulkSubscribe(nsApp, axApp, job, handlers)
     }

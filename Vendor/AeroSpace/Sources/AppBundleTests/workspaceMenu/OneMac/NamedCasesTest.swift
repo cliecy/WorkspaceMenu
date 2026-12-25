@@ -1774,6 +1774,39 @@ import Testing
         }
     }
 
+    /// 56. The window had its tabs before the engine started, so the engine knows only the one in front. The app goes to another one, as with
+    /// Ctrl-Tab. The first `close` closes the tab in front, and nothing else.
+    @Test(arguments: [60, 300, 1000, 2500], [1, 15, 40, 100]) func e56AnUnknownTabComesToTheFrontAndCloses(_ pause: Int, _ cost: Int) {
+        for beside in [0, 1] {
+            var window = w(0, 1)
+            window.tabs = 4
+            var world = world([takes(cost.ms), usual, usual], [window, w(beside, 1), w(2, 2)])
+            world.breath = 0
+            on(world) { run in
+                run.does("click -4; wait \(1500 + cost * 25)")
+                let front = run.mac.changeTab(run.mac.keyWindow!, isNew: false).id
+                run.does("wait \(pause); close; wait 3000")
+                let what: Comment = "beside app \(beside)"
+                #expect(front < 4 && run.gone == [front], what)
+                #expect(run.mac.keyWindow.map { $0.id <= 4 } == true, what)
+                run.does("close; wait 3000")
+                #expect(run.gone.count == 2 && run.gone.allSatisfy { $0 <= 4 }, what)
+            }
+        }
+    }
+
+    /// 56. The engine hears at once that another tab has come to the front, also of one that it has never seen.
+    @Test(arguments: [1, 40]) func e56AnUnknownTabHasTheFocusAtOnce(_ cost: Int) {
+        var window = w(0, 1)
+        window.tabs = 4
+        on(world([takes(cost.ms), usual], [window, w(1, 1)])) { run in
+            run.does("click -4; wait \(1500 + cost * 25)")
+            let front = run.mac.changeTab(run.mac.keyWindow!, isNew: false).id
+            run.does("wait \(200 + cost * 10)")
+            #expect(globalFocus.windowOrNil?.windowId.rawId == UInt64(front))
+        }
+    }
+
     /// 47, seeds 10657, 10937 and 10680. The front tab is in the Dock or in native fullscreen, and the tab behind it is no window
     /// to go to. When nothing else is left on the workspace, the empty desktop keeps the keys. Else a hidden window gets them.
     @Test(arguments: ["minimise front", "native; wait 1500; workspace 1"], ["shut front", "hide front", "quits front"]) func j47TheTabBehindIsNoWindow(_ away: String, _ step: String) {
@@ -1910,6 +1943,7 @@ extension MacRun {
         judge.pauses()
         mac.main.post("pause") { [engine] in engine.enable(false) }
     }
+    fileprivate var gone: [UInt32] { mac.windows.values.filter { $0.place == .closed }.map(\.id).sorted() }
     fileprivate func listsNoTabs() {
         let windows = nativeTabsServerForTests!.windows
         nativeTabsServerForTests?.windows = { windows($0).filter(\.value.isOnScreen) }

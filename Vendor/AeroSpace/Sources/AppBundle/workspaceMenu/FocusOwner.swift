@@ -645,6 +645,8 @@ final class FocusTurn {
     private let isInARow: Bool
     /// Where that one has left the focus.
     private var handedOn: FrozenFocus?
+    /// The windows that were to be seen when the key was pressed, also those that the engine doesn't know. Nil: nobody has looked.
+    private let seen: Set<UInt64>?
 
     init(picksWorkspace: WorkspacePick?, picksFocus: Bool) {
         let owner = FocusOwner.shared
@@ -654,8 +656,12 @@ final class FocusTurn {
         number = Self.cause ?? read
         time = EngineTime.current.now()
         focus = currentFocus
+        let seen = picksWorkspace == nil && !picksFocus ? NativeTabs.shared.shownNow : nil
+        self.seen = seen
         let isSure = owner.isSure(of: focus.live.windowOrNil)
-        deadline = picksWorkspace != nil ? time + FocusOwner.frontLimit : isSure ? time + FocusOwner.sureLimit : nil
+        // Another tab can be in front of the window that the engine knows. Then only the app can say which one, and a slow one gets longer
+        let isBehind = focus.live.windowOrNil.map { seen?.contains($0.windowId.rawId) == false } ?? false
+        deadline = picksWorkspace != nil ? time + FocusOwner.frontLimit : isSure ? time + (isBehind ? .seconds(1) : FocusOwner.sureLimit) : nil
         previous = owner.lastTurn
         atKey = owner.requests
         isInARow = previous?.done.isFired == false
@@ -671,6 +677,7 @@ final class FocusTurn {
         deadline = nil
         atKey = FocusOwner.shared.requests
         isInARow = false
+        seen = nil
         focus = currentFocus
     }
 
@@ -684,10 +691,11 @@ final class FocusTurn {
     var isOverruled: Bool { FocusOwner.shared.requests.isOverruled(number) }
 
     /// The user can have meant this window with their key: it was there before that, and the app in front has named no other one that waits
-    /// for its place in the tree.
+    /// for its place in the tree. The engine can hear of a window only through this command, for example of a tab that was open before the
+    /// engine started. So what counts is what macOS showed.
     func wasThere(_ window: Window) -> Bool {
         if let front, front != window, front.isNewSince != nil { return false }
-        return window.knownSince.map { $0 <= time } ?? true
+        return window.knownSince.map { $0 <= time } ?? true || seen?.contains(window.windowId.rawId) == true
     }
 
     /// The command in whose body this runs, if it no longer decides.

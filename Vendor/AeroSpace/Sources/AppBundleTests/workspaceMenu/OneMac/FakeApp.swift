@@ -283,11 +283,12 @@ final class FakeApp: @unchecked Sendable {
         for say in unsaid { say() }
     }
 
-    /// The main window of the app, as the app has it.
-    fileprivate func becomes(_ window: FakeWindow?) {
+    /// The main window of the app, as the app has it. When another tab comes to the front, real apps say only that the main window has
+    /// changed (AppKit, Finder and Terminal on macOS 26 and 27).
+    fileprivate func becomes(_ window: FakeWindow?, isOtherTab: Bool = false) {
         if mainWindow === window { return }
         mainWindow = window
-        if let window { says(kAXFocusedWindowChangedNotification, about: window) }
+        if let window { says(isOtherTab ? kAXMainWindowChangedNotification : kAXFocusedWindowChangedNotification, about: window) }
     }
 
     fileprivate func ends() {
@@ -664,8 +665,19 @@ extension FakeMac {
         }
         leavesSpaces(window)
         window.place = .closed
+        fades(window)
         window.app.says(kAXUIElementDestroyedNotification, about: window)
         leaves(window)
+    }
+
+    private func fades(_ window: FakeWindow) {
+        guard let time = habits.fadesFor else { return }
+        window.stillSeen = true
+        later(time) { [self] in
+            if window.stillSeen == nil { return }
+            window.stillSeen = false
+            watcher?.screenChanged()
+        }
     }
 
     /// macOS slides back to the desktop.
@@ -814,7 +826,7 @@ extension FakeMac {
         if old.own != old.shown { move(new, to: old.own, after: max(0, old.settles - clock.now), slides: false) }
         order.removeAll { $0 === new }
         order[order.firstIndex { $0 === old }!] = new
-        if old.app.mainWindow === old { old.app.becomes(new) }
+        if old.app.mainWindow === old { old.app.becomes(new, isOtherTab: old.place != .closed) }
         watcher?.screenChanged()
         watcher?.keysChanged()
     }

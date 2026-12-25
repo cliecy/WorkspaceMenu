@@ -684,11 +684,12 @@ final class EngineApp: AbstractApp, @unchecked Sendable {
 
     // MARK: What it says
 
-    /// `refreshObs`, `movedObs` and `resizedObs`. Accessibility calls them on the app's thread. Only the first two notices are the
-    /// app's, for the others the engine listens to the window.
+    /// `refreshObs`, `movedObs` and `resizedObs`. Accessibility calls them on the app's thread. Some notices are the app's, for the others
+    /// the engine listens to the window.
     private func heard(_ notice: String, about id: UInt32) {
         fake.thread.hears { [self, pid] in
-            let isAboutApp = notice == kAXWindowCreatedNotification || notice == kAXFocusedWindowChangedNotification
+            let isAboutApp = [kAXWindowCreatedNotification, kAXFocusedWindowChangedNotification, kAXMainWindowChangedNotification].contains(notice)
+            if isAboutApp, !MacApp.notices.contains(notice) { return }
             if !isAboutApp, !known.contains(id) { return }
             guard notice == kAXMovedNotification || notice == kAXResizedNotification else {
                 Task.startUnstructured { @MainActor in RefreshOwner.shared.request(.app(pid), .ax(notice)) }

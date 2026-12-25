@@ -153,9 +153,11 @@ final class NativeTabs {
 
     /// On any Space. If not, another tab is in front of it, also one that no pass has seen yet. True if nobody knows.
     func isShown(_ id: OpaqueWindowId) -> Bool {
-        guard let shown = server?.shown(), !shown.isEmpty else { return true }
-        return shown.contains(id.rawId)
+        shownNow?.contains(id.rawId) ?? true
     }
+
+    /// The windows on any Space. Nil if nobody knows.
+    var shownNow: Set<UInt64>? { server?.shown().flatMap { $0.isEmpty ? nil : $0 } }
 
     /// Another tab may show once this one has closed: one that waits behind it, or a window of its app that shows nowhere and that nobody
     /// knows. It can have been there since before the engine started.
