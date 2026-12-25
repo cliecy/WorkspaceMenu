@@ -1157,6 +1157,22 @@ import Testing
         }
     }
 
+    /// Somebody quits an app and goes on to another one right away. The app that macOS brings instead is slow and hasn't said yet which
+    /// window it has. So the closed window is still the last one that had the keyboard when the chosen app reports. Its end counts once
+    /// more, as if it was now, and the choice is taken for the pick of macOS. Seed 10148 at 400 ms.
+    @Test(arguments: [40, 70, 100], [150, 200, 300, 400]) func d17AnotherAppRightAfterCmdQ(_ cost: Int, _ pause: Int) {
+        for seed in 1 ... 8 {
+            var world = world([takes(cost.ms), usual, usual, takes(cost.ms)], [w(0, 2), w(1, 2), w(2, 1), w(3, 3), w(1, 4)])
+            (world.seed, world.habits.holdsCommandFor) = (UInt64(seed), seed % 3 == 0 ? nil : 100.ms)
+            on(world, known: "43: Cmd-Tab right after Cmd-Q is taken back while the next app hasn't said which window it has") { run in
+                run.does("workspace 1; wait 1500; workspace 2; wait 1000; click -2; wait 2000")
+                #expect(run.mac.front === run.mac.apps[1])
+                run.does("quits 1; wait \(pause); tab 1; wait 3000") // That is app 2, the one that has quit doesn't count
+                run.expect(1, 3)
+            }
+        }
+    }
+
     /// Its last window closes, and it hands over to the app that was in front before, on the other display. That is heard so late that
     /// Command is up again and a tenth of a second has passed, as with Cmd-Tab.
     @Test(arguments: [0, 40, 80, 150], [nil, 60, 100, 160]) func d11TheNextAppIsHeardLateAfterCmdW(_ heard: Int, _ held: Int?) {
