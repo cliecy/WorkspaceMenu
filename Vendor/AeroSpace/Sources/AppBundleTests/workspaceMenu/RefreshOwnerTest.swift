@@ -592,12 +592,15 @@ struct RefreshOwnerTest {
         try await bench.finish()
     }
 
-    /// It closes while the engine still finds out what it is. An answer from before that must not bring it in.
-    @Test func aWindowThatIsGoneAgainGetsNoPlace() async throws {
-        for moment in 0 ... 60 {
+    /// It closes while the engine still finds out what it is. An answer from before that must not bring it in, and neither must
+    /// the end of the time in which it could have shown up.
+    @Test(arguments: [(0, 0, 0 ... 60), (0, 10, 0 ... 110), (5000, 0, 200 ... 420)])
+    func aWindowThatIsGoneAgainGetsNoPlace(showsAfter: Int, answersTravel: Int, moments: ClosedRange<Int>) async throws {
+        for moment in moments where showsAfter == 0 || moment % 10 == 0 {
             let bench = try await makeBench([("a", "1"), ("b", "1")])
             bench.app("a").answers = .after(12)
-            let new = bench.open("new", app: "a")
+            bench.app("a").answersTravel = answersTravel
+            let new = bench.open("new", app: "a", showsAfter: showsAfter)
             await bench.pass(moment)
             let hadPlace = new.nodeWorkspace != nil
             bench.close(new)
@@ -621,6 +624,25 @@ struct RefreshOwnerTest {
         try await bench.unlock(["a", "b", "c"])
         #expect(bench["b"].parent is MacosPopupWindowsContainer && !bench.log.has(.joined("b")))
         #expect(bench["a"].frame.width == 960 && bench["c"].frame.minX == 960)
+        try await bench.finish()
+    }
+
+    /// Overlays and menus close all the time. That is no moment to remember the others: until the screen is locked, the user goes
+    /// on to other windows.
+    @Test func aPopupThatClosesIsNoReasonToRememberTheOthers() async throws {
+        let bench = try await makeBench([("a", "1"), ("b", "1"), ("c", "2")])
+        bench.click(bench["a"])
+        try await bench.settle()
+        let overlay = bench.openOverlay("overlay", app: "claude")
+        await bench.pass(100)
+        bench.closeOverlay(overlay)
+        try await bench.settle()
+        bench.click(bench["b"])
+        try await bench.settle()
+        try await bench.show("2")
+        try await bench.lock()
+        try await bench.unlock(["a", "b", "c"])
+        #expect(Workspace.get(byName: "1").mostRecentWindowRecursive === bench["b"])
         try await bench.finish()
     }
 

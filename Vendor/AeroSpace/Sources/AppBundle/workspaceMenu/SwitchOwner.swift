@@ -41,8 +41,6 @@ enum SwitchOwner {
         static let refusals = 10
         /// A window that stayed at its goal for this long may be asked that often again.
         static let stable = 2000
-        /// Windows that are all reported small for this long really are.
-        static let scaled = 30000
         /// If the list can't be read for this long after an answer, the answer has to do.
         static let blind = 2000
         /// For this long after our last request, an app we asked for may still come to the front late.
@@ -306,7 +304,6 @@ enum SwitchOwner {
         /// No list yet since the start, waking or a display change.
         var hasLooked = false
         var isBlind = false
-        var scaledSince: Time?
         var lastLook = 0
         var noCoverUntil = 0
         var timer: Time?
@@ -664,23 +661,10 @@ private struct Step {
         }
     }
 
-    /// Mission Control reports every window smaller, also those in the corner. Such a list says nothing.
-    private func isScaled(_ frames: [Owner.WindowId: CGRect?]) -> Bool {
-        let shrunk = state.windows.filter { id, window in
-            guard !window.isSizeOpen, let old = window.seen, let new = frames[id] ?? nil, old.width > 0, old.height > 0 else { return false }
-            let ratio = new.width / old.width
-            return ratio < 0.95 && abs(ratio - new.height / old.height) < 0.03
-        }
-        return shrunk.count > 1 || shrunk.contains { id, window in isHidden(window.seen!) && !isHidden(frames[id]!!) }
-    }
-
     private mutating func look(_ frames: [Owner.WindowId: CGRect?]?) {
         state.lastLook = now
-        if let frames, isScaled(frames) {
-            state.scaledSince = state.scaledSince ?? now
-            if now < state.scaledSince! + Limit.scaled { return cancelCovers() }
-        }
-        state.scaledSince = nil
+        // No picture may hide Mission Control, and without a list nobody knows when the windows beneath are there
+        if frames == nil { cancelCovers() }
         state.hasLooked = true
         state.isBlind = frames == nil
         setGoals()

@@ -247,6 +247,8 @@ final class BenchApp: AbstractApp, @unchecked Sendable {
     fileprivate unowned let bench: PassBench
 
     @MainActor var answers: Answers = .after(0) { didSet { handleNext() } }
+    /// How long an answer takes to reach the engine. What it says can be over by then.
+    @MainActor var answersTravel = 0
     /// This many requests from now on fail: frames are not taken and reads return nothing.
     @MainActor var failures = 0
     /// macOS refuses every request to it. The engine notes that where it wanted to know something.
@@ -421,7 +423,11 @@ final class BenchApp: AbstractApp, @unchecked Sendable {
                     isOver = true
                     continuation.resume(with: result)
                 }
-                send(job, forgotten: { end(.failure(CancellationError())) }) { [self] job in end(job.isCancelled ? .failure(CancellationError()) : .success(reply(orElse: silence, answer))) }
+                send(job, forgotten: { end(.failure(CancellationError())) }) { [self] job in
+                    if job.isCancelled { return end(.failure(CancellationError())) }
+                    let said = reply(orElse: silence, answer)
+                    if answersTravel == 0 { end(.success(said)) } else { bench.clock.after(answersTravel) { end(.success(said)) } }
+                }
                 if !isOver {
                     bench.clock.after(1000, isLimit: true) {
                         if isOver || job.isCancelled { return }
@@ -843,6 +849,8 @@ private final class BenchFront: AbstractApp {
 /// Where windows are, as the window server lists them: not where they were asked to go, and possibly a little late.
 @MainActor
 final class BenchWindowServer {
+    /// When the list of windows was read.
+    var reads: [Int] = []
     struct Row: Equatable { let id: UInt64; let pid: Int32; let layer: Int; let frame: CGRect }
 
     private unowned let bench: PassBench
@@ -887,8 +895,14 @@ final class BenchWindowServer {
             !window.isBackgroundTab && !window.isElsewhere && !window.benchApp.isHidden && window.nativeState != .nativeMinimized && !window.isClosed && bench.clock.now >= window.showsAt
         }
         return WindowListSource(
-            onScreen: { [bench] in rows(bench.mac.order.filter(isOnScreen)) },
-            only: { [bench] ids in rows(bench.windows.filter { ids.contains($0.number) && (!$0.isClosed || $0.isOrderedOut) }) },
+            onScreen: { [bench, unowned self] in
+                reads.append(bench.clock.now)
+                return rows(bench.mac.order.filter(isOnScreen))
+            },
+            only: { [bench, unowned self] ids in
+                reads.append(bench.clock.now)
+                return rows(bench.windows.filter { ids.contains($0.number) && (!$0.isClosed || $0.isOrderedOut) })
+            },
             displays: { [bench, unowned self] in displays ?? bench.displays.map(\.rect.cgRect) },
             now: { EngineTime.current.now() },
         )
