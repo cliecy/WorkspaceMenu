@@ -35,6 +35,19 @@ public enum WorkspaceMenuTilingLayout: Equatable, Sendable {
 /// moved in, or tiled again after floating), so its weight is AeroSpace's guess, not the user's.
 @MainActor private var conformedWindows: [String: Set<OpaqueWindowId>] = [:]
 
+/// How each shaped workspace shares its length among the parts at the top level, by the number of parts, since it has the layout.
+/// Centered main has two parts with two windows and three with more: a third window that opens and closes leaves the
+/// two as they were.
+@MainActor private var knownShares: [String: KnownShares] = [:]
+
+private struct KnownShares {
+    /// The number of parts after the last pass
+    var last = 0
+    var byCount: [Int: [Double]] = [:]
+    /// Somebody has changed them since the layout was chosen.
+    var areResized = false
+}
+
 private struct ConformedRecipe: Equatable {
     let recipe: LayoutRecipe
     let portrait: Bool
@@ -63,6 +76,7 @@ private struct ConformedRecipe: Equatable {
 /// Makes the next layout pass use the layout's own proportions again, as `balance-sizes` asks.
 @MainActor func forgetConformedProportions(_ name: String) {
     conformedRecipes.removeValue(forKey: name)
+    knownShares.removeValue(forKey: name)
 }
 
 @MainActor func tilingLayout(of workspace: String) -> WorkspaceMenuTilingLayout {
@@ -75,6 +89,7 @@ private struct ConformedRecipe: Equatable {
     slotOrders = [:]
     strips = [:]
     conformedRecipes = [:]
+    knownShares = [:]
     conformedWindows = [:]
 }
 
@@ -82,6 +97,7 @@ private struct ConformedRecipe: Equatable {
 @MainActor private func forgetConformState(_ name: String) {
     slotOrders.removeValue(forKey: name)
     conformedRecipes.removeValue(forKey: name)
+    knownShares.removeValue(forKey: name)
     conformedWindows.removeValue(forKey: name)
 }
 
@@ -176,8 +192,23 @@ extension Workspace {
         // A window that arrived since the last pass carries a weight AeroSpace guessed, even where the structure
         // already matches; rebuilding gives it its slot's share.
         let arrived = windows.contains { !settledIds.contains($0.windowId) }
-        if sameLayout && !arrived && root.matches(shape, windows) { return }
-        rebuild(root, shape, windows, keepingProportions: sameLayout, settled: settledIds)
+        var kept = sameLayout ? knownShares[name] ?? KnownShares() : KnownShares()
+        let count = shape.topWeights.count
+        // With another number of parts the weights in the tree are what a part that is gone has left to the others
+        let hasOtherParts = kept.last != 0 && kept.last != count
+        if !sameLayout || arrived || hasOtherParts || !root.matches(shape, windows) {
+            rebuild(root, shape, windows, keepingProportions: sameLayout && (!hasOtherParts || kept.areResized && kept.byCount[count] == nil),
+                    otherwise: kept.byCount[count], settled: settledIds)
+        }
+        // With one window there is nothing to share, and the layout begins again
+        if count < 2 { knownShares[name] = nil; return }
+        let weights = root.inhabitedChildren.map { Double($0.getWeight(root.orientation)) }
+        guard weights.count == count, weights.allSatisfy({ $0 > 0 }) else { return }
+        let shares = weights.map { $0 / weights.reduce(0, +) }, own = shape.topWeights.map { $0 / shape.topWeights.reduce(0, +) }
+        kept.areResized = zip(shares, own).contains { abs($0 - $1) > 0.005 }
+        kept.byCount[count] = shares
+        kept.last = count
+        knownShares[name] = kept
     }
 
     @MainActor var isPortrait: Bool { nodeMonitorInfo?.autoRootOrientation == .v }
@@ -209,6 +240,7 @@ extension Workspace {
             if let shape { rebuild(root, shape, tiled, keepingProportions: false, settled: []) }
             if let recipe {
                 conformedRecipes[name] = ConformedRecipe(recipe: recipe, portrait: isPortrait)
+                knownShares[name]?.last = 0 // The tree brings its own
                 conformedWindows[name] = Set(tiled.map(\.windowId))
             } else {
                 root.autoRootOrientation = target.followsDisplay ? root.orientation : nil
@@ -236,9 +268,10 @@ extension Workspace {
     }
 
     /// Rebuilds the tiling tree in the given shape. Windows that are not alive (closed, on another macOS Space)
-    /// stay in the root so they can come back; they take no space. Focus history is kept.
+    /// stay in the root so they can come back; they take no space. Focus history is kept. `known`: the shares of the parts if
+    /// the tree's are not kept, else the shape's own.
     @MainActor func rebuild(_ root: TilingContainer, _ shape: LayoutShape, _ windows: [Window],
-                            keepingProportions: Bool = false, settled settledIds: Set<OpaqueWindowId> = []) {
+                            keepingProportions: Bool = false, otherwise known: [Double]? = nil, settled settledIds: Set<OpaqueWindowId> = []) {
         // Keep the user's proportions at the top level when it keeps its direction and number of parts, so a
         // widened main window stays wide as windows come and go. Only children whose settled windows all belong to
         // the part they map to count: a window that arrived this pass (new, moved in, tiled again after
@@ -250,7 +283,7 @@ extension Workspace {
             Set(child.allLeafWindowsRecursive.filter { $0.lifeStatus.isInhabited && settledIds.contains($0.windowId) }.map(\.windowId))
         }
         let settled = root.inhabitedChildren.filter { !settledWindows($0).isEmpty }
-        let keptShares: [CGFloat]? = switch shape {
+        let treeShares: [CGFloat]? = switch shape {
             case .tiles(let vertical, let parts)
                 where keepingProportions && root.layout == .tiles && root.orientation == (vertical ? .v : .h)
                 && settled.count == parts.count
@@ -260,6 +293,7 @@ extension Workspace {
                 settled.map { $0.getWeight(root.orientation) }
             default: nil
         }
+        let keptShares = treeShares ?? known?.map { CGFloat($0) }
         let liveIds = Set(windows.map(\.windowId))
         let resting = root.allLeafWindowsRecursive.filter { !liveIds.contains($0.windowId) }
         for window in root.allLeafWindowsRecursive { window.unbindFromParent() }
@@ -274,7 +308,7 @@ extension Workspace {
             case .tiles(let vertical, var parts):
                 root.layout = .tiles
                 root.changeOrientation(vertical ? .v : .h)
-                if let keptShares, keptShares.allSatisfy({ $0 > 0 }) {
+                if let keptShares, keptShares.count == parts.count, keptShares.allSatisfy({ $0 > 0 }) {
                     for i in parts.indices { parts[i].weight = Double(keptShares[i]) }
                 }
                 build(parts, vertical: vertical, in: root, size: size, windows)
@@ -288,6 +322,9 @@ extension Workspace {
 }
 
 extension LayoutShape {
+    /// What the parts at the top level share its length by. Empty if they don't lie side by side.
+    fileprivate var topWeights: [Double] { if case .tiles(_, let parts) = self { parts.map(\.weight) } else { [] } }
+
     /// Binds this shape's windows (and containers) as the last child of `parent`.
     @MainActor fileprivate func bind(into parent: TilingContainer, weight: CGFloat, size: CGSize, _ windows: [Window]) {
         switch self {
