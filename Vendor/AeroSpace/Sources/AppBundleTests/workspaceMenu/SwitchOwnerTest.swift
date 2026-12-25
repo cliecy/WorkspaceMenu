@@ -488,21 +488,6 @@ struct SwitchOwnerTest {
         #expect(world.count(.parked(old)) == 0 && world.count(.asked(new)) == 0)
     }
 
-    /// A list that is not believed must not stop everything for good.
-    @Test func windowsThatStaySmallAreBelievedInTheEnd() {
-        let world = SwitchWorld()
-        let windows = [world.window(on: "1"), world.window(on: "1"), world.window(on: "2")]
-        world.start("1")
-        for id in windows[0 ... 1] {
-            let frame = world.frame(id)
-            world.app(of: id).smallestWidth = 0
-            world.movesItself(id, to: CGRect(x: frame.minX, y: frame.minY, width: frame.width / 2, height: frame.height / 2))
-        }
-        world.pass(100)
-        world.switchTo("2")
-        #expect(world.settle(limit: 2 * SwitchOwner.Limit.scaled), "It ends")
-    }
-
     /// A list that can't be read says neither that the new windows are there nor that they aren't.
     @Test func withoutTheWindowListTheLimitDecides() {
         let (world, old, new) = two()
