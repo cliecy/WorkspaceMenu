@@ -194,9 +194,14 @@ jobs:
         if: needs.plan.outputs.features == 'true'
         env:
           CANDIDATE: ${{ needs.plan.outputs.candidate }}
+          REFERENCE: ${{ needs.plan.outputs.reference }}
           ARGS: ${{ needs.plan.outputs.features_args }}
         run: |
           read -ra some <<<"$ARGS"
+          if [[ -n $REFERENCE ]]; then
+              some+=(--also)
+              for name in $REFERENCE; do some+=("$name=/tmp/lab/builds/$name/WorkspaceMenu.app"); done
+          fi
           python3 -B lab/features.py --candidate "$CANDIDATE=/tmp/lab/builds/$CANDIDATE/WorkspaceMenu.app" ${some[@]+"${some[@]}"} --out out
       # First start, the update from a released version (the ZIP people have) and a crash
       - name: Starts

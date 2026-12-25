@@ -1,7 +1,7 @@
 """What nobody can try without a hand at the Mac: mouse buttons, direction keys over two and three displays, closing right after a
 change of tab, and a scrolling row beside another display. Only on a hosted Mac.
 
-features.py --candidate <label>=<app bundle> [--parts mouse directions close edge] [--tries 10] --out <folder>"""
+features.py --candidate <label>=<app bundle> [--also <label>=<app bundle> ...] [--parts mouse directions close edge] [--styles slide off] [--tries 10] --out <folder>"""
 import argparse, json, os, pathlib, plistlib, shutil, subprocess, sys, threading, time, traceback
 
 here = pathlib.Path(__file__).resolve().parent
@@ -290,9 +290,9 @@ class Lab:
     def tab(self):
         """The last window of a workspace closes, and Tab with Command still down chooses the app before it, on another workspace."""
         last, before = self.app("a", 1), self.app("b", 2)
-        for between, held in ((100, 100), (60, 60), (250, 100)):
+        for between, held in ((100, 100), (200, 100), (300, 100), (450, 100), (600, 100)):
             tries = []
-            for _ in range(self.tries * 2):
+            for _ in range(self.tries):
                 self.cli("focus", "--window-id", before.ids[1])
                 time.sleep(0.5)
                 ids = last.look()["windows"]
@@ -509,20 +509,34 @@ def write(out, name, title, rows):
 def main():
     a = argparse.ArgumentParser()
     a.add_argument("--candidate", required=True)
+    a.add_argument("--also", nargs="+", default=[], help="Builds to compare it with")
     a.add_argument("--parts", nargs="+", default=PARTS)
     a.add_argument("--tries", type=int, default=10)
-    a.add_argument("--style", default="slide")
+    a.add_argument("--styles", nargs="+", default=["slide"])
     a.add_argument("--out", type=pathlib.Path, required=True)
     a = a.parse_args()
     m = WorkspaceMenu()  # Refuses to run on any other Mac
     out = a.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
     compile_all()
-    label, build = a.candidate.split("=", 1)
-    lab = None
+    runs = [(*x.split("=", 1), style) for style in a.styles for x in (*a.also, a.candidate)]
+    bad = [one(m, a, label, build, style, out if len(runs) == 1 else out / f"{label}-{style}") for label, build, style in runs]
+    if len(runs) > 1:
+        (out / "features.md").write_text("\n".join((out / f"{label}-{style}/features.md").read_text() for label, _, style in runs))
+    sys.exit(any(bad))
+
+
+def one(m, a, label, build, style, out):
+    """Whether anything was wrong"""
+    print(f"\n#### {label}, {style}", flush=True)
+    out.mkdir(parents=True, exist_ok=True)
+    logs = home / "Library/Logs/WorkspaceMenu"
+    shutil.rmtree(logs, ignore_errors=True)
+    lab, rows = None, []
     try:
-        prepare(m, build, a.style)
+        prepare(m, build, style)
         lab = Lab(m, a.tries, out)
+        rows = lab.rows
         for part in a.parts:
             print(f"\n== {part}", flush=True)
             try:
@@ -531,17 +545,19 @@ def main():
                 traceback.print_exc()
                 lab.row(part, [(f"the part itself failed: {e}", None)])
             lab.clear()
+    except Exception as e:
+        traceback.print_exc()
+        rows = rows + [{"row": "the run itself", "tries": 1, "wrong": [str(e)], "median": None, "longest": None}]
     finally:
-        rows = lab.rows if lab else []
         if lab:
             lab.away()
             (out / "hands.json").write_text(json.dumps(lab.hands.events))
-        logs = home / "Library/Logs/WorkspaceMenu"
+            lab.hands.stop()
         if logs.exists():
             shutil.copytree(logs, out / "log", dirs_exist_ok=True)
-        write(out, "features", f"Mouse, directions, close and shared edges: {label}", rows)
+        write(out, "features", f"Mouse, directions, close and shared edges: {label}, {style}", rows)
         m.stop()
-    sys.exit(any(r["wrong"] for r in rows))
+    return any(r["wrong"] for r in rows)
 
 
 if __name__ == "__main__":
