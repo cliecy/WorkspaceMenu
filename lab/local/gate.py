@@ -43,7 +43,7 @@ class Tool:
     def __init__(self):
         self.events, self.rects, self.on, self.owners, self.changed, self.stopped = [], {}, {}, {}, 0, None
         self.armed, self.count, self.front, self.top = True, 0, None, None
-        self.tracked, self.lock = set(), threading.Lock()
+        self.tracked, self.lock, self.over = set(), threading.Lock(), {}
         start = lambda mode: subprocess.Popen([str(TOOL), mode], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, start_new_session=True)
         self.process, self.second = start("record"), start("order")
         for process in (self.process, self.second):
@@ -70,9 +70,16 @@ class Tool:
                 self.rects.pop(w, None)
             for w, v in e["w"].items():
                 self.rects[int(w)] = v[1:5]
-        elif kind in ("front", "top", "cover"):
+        elif kind == "front":
+            self.changed, self.front = e["t"], e["pid"]
+        elif kind == "top":
+            self.changed, self.top = e["t"], e["w"]
+        elif kind == "cover":  # Its `w` is the cover itself, never the window on top
             self.changed = e["t"]
-            self.front, self.top = e.get("pid", self.front), e.get("w", self.top)
+            if not e["on"]:
+                self.over.pop((e["d"], e["w"]), None)
+            elif e.get("name") and e["name"] != judge.AT_REST:
+                self.over[e["d"], e["w"]] = e["name"]
         elif kind in ("person", "locked", "wm gone", "refused") and not self.stopped:
             self.stopped = {"person": "somebody touched the Mac", "locked": "the screen is locked", "wm gone": "WorkspaceMenu ended",
                             "refused": f"an input was refused: {e.get('why')}"}[kind]
@@ -122,10 +129,10 @@ class Tool:
         raise Stop(f"the recorder never said {kind} for step {tag}")
 
     def quiet(self, start, least, still, most=4.0, arrived=lambda: True):
-        """Until `arrived` and nothing has moved for `still` seconds, at least `least` and at most `most` after `start`."""
+        """Until `arrived`, no blur is up and nothing has moved for `still` seconds, at least `least` and at most `most` after `start`."""
         while clock() - start < most:
             self.check()
-            if clock() - start > least and clock() - max(self.changed, start) > still and arrived():
+            if clock() - start > least and clock() - max(self.changed, start) > still and not self.over and arrived():
                 break
             time.sleep(0.005)
         return clock()
@@ -295,7 +302,10 @@ class Gate:
                 self.notes.append(f"Colours: display {d + 1} has no workspace without a test app, so its wallpaper is not known and check 1 is not measured there.")
                 continue
             self.cli("workspace", ws)
-            t.quiet(clock(), 0.6, 0.4, 2)
+            t.quiet(clock(), 0.6, 0.4, 3)
+            if t.over:
+                self.notes.append(f"Colours: {self.covers()} did not go away, so check 1 is not measured on display {d + 1}.")
+                continue
             seen = next((e["c"] for e in reversed(t.events) if e["e"] == "seen" and e["d"] == d), None)
             if not seen:
                 self.notes.append(f"Colours: no picture of display {d + 1} came, so check 1 is not measured there.")
@@ -349,14 +359,33 @@ class Gate:
         log = EVENTS / f"{name}.jsonl"
         return [json.loads(l) for l in log.read_text().split("\n")[:-1]] if log.exists() else []
 
+    def covers(self):
+        return " and ".join(f"'{name}' on display {d + 1}" for (d, _), name in sorted(self.tool.over.items()))
+
+    def there(self, w, ws):
+        """The window is on the screen, at its place and not in a corner."""
+        t, r = self.tool, self.tool.rects.get(w)
+        return bool(r and t.on.get(w, 1) and min(r[2], r[3]) >= 20 and not analyse.parked(r, self.displays[self.display_of[ws]]["screen"]))
+
+    def unsettled(self, ws, shown, top, front):
+        """What was there instead. Test apps by name, others only as numbers."""
+        t, names, pids = self.tool, {w: n for n, w in self.windows.items()}, {pid: n for n, pid in self.pids.items()}
+        name = lambda w: names.get(w, f"window {w}")
+        lost = [f"{name(self.windows[n])} is at {t.rects.get(self.windows[n], 'no known place')}{'' if t.on.get(self.windows[n], 1) else ', not on the screen'}"
+                for n in self.where[ws] if self.windows[n] not in shown]
+        return (f"the test windows on workspace {ws} did not settle: shown {', '.join(map(name, shown)) or 'none'} (expected {', '.join(self.where[ws])}), "
+                f"on top {name(top)} (expected {self.where[ws][0]}), in front {pids.get(front, f'process {front}')}, "
+                f"cover {self.covers() or 'none'}{''.join('; ' + l for l in lost)}")
+
     def learn(self, ws):
         """Goes there once and remembers what it shows. Every later visit has to look the same."""
         t = self.tool
         self.cli("workspace", ws)
         t.quiet(clock(), 0.5, 0.25, 3)
         if ws in self.own_ws:
-            self.cli("focus", "--window-id", self.windows[self.where[ws][0]])
-            t.quiet(clock(), 0.15, 0.12, 2)
+            own = [self.windows[n] for n in self.where[ws]]
+            self.cli("focus", "--window-id", own[0])
+            t.quiet(clock(), 0.15, 0.12, 3, lambda: t.top == own[0] and all(self.there(w, ws) for w in own))
         if self.current() != ws:
             raise Stop(f"workspace {ws} did not stay in front")
         screen, shown = self.displays[self.display_of[ws]]["screen"], {}
@@ -368,8 +397,8 @@ class Gate:
                 else:
                     shown[w] = {"rect": r, "pid": pid, "app": app}
         front, top = t.front, t.top
-        if ws in self.own_ws and (len(shown) != len(self.where[ws]) or top != self.windows[self.where[ws][0]]):
-            raise Stop(f"the test windows on workspace {ws} did not settle")
+        if ws in self.own_ws and (len(shown) != len(self.where[ws]) or top != own[0] or t.over):
+            raise Stop(self.unsettled(ws, shown, top, front))
         if top not in shown:
             self.notes.append(f"Workspace {ws} is left out: none of its windows was in front at the first visit.")
             return
@@ -1198,7 +1227,7 @@ class Gate:
             getattr(self, f"part_{part}")()
 
     def finish(self, stopped):
-        if not self.scenes:
+        if not self.tool:
             return
         raw = {"label": self.label, "parts": self.done, "stopped": stopped, "info": self.info, "scenes": self.scenes, "events": sorted(self.tool.events, key=lambda e: e["t"]),
                "apps": sorted((e for name in self.pids for e in self.read(name)), key=lambda e: e["t"]), "switches": self.switches, "rows": self.rows, "notes": self.notes}
@@ -1209,6 +1238,8 @@ class Gate:
 def report(folder):
     """Judges a raw.json (again), and puts the last run of another label beside it."""
     raw = json.loads((folder / "raw.json").read_text())
+    if not raw["scenes"]:
+        return print(f"Stopped before the first check: {raw['stopped']}. What the recorder saw: {folder}/raw.json")
     for s in raw["scenes"]:  # JSON has no numbers as keys
         for w in s["windows"].values():
             w["color"] = APPS[w["role"]][1] if w["role"] in APPS else None

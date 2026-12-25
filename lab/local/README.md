@@ -27,6 +27,7 @@ With two displays every row says which one it is about, each is judged by its ow
 
 - It does not start when the screen is locked, somebody touched the Mac in the last 30 s (`GATE_IDLE`), WorkspaceMenu is paused, or fewer than 2 workspaces with a shortcut are empty.
 - It stops at a key, click or scroll that no program made, when the screen locks, and when WorkspaceMenu ends or needs more than 4 s for an answer. Moving the pointer alone does not stop it, because WorkspaceMenu moves the pointer itself.
+- Every wait lasts until no blur of the soft style is up. If one stays, or the test windows don't come up right at the first visit, it stops and says what it saw: the windows shown, the one on top, the app in front and the cover. `raw.json` is there after such a stop too.
 - It checks that WorkspaceMenu runs before every shortcut, and that it answers before every burst.
 - No Cmd-Tab is pressed, because it could bring up any app: `move` brings a test app forward through the system instead, as a click in the Dock does.
 - It never closes, moves or resizes a window that isn't its own. Its apps open on a workspace that is in front and empty.

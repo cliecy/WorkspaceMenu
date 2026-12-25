@@ -1,5 +1,5 @@
 """Tests for judge.py and the flow of gate.py on a simulated Mac: no window, no key, no program is started."""
-import io, contextlib, pathlib, sys, tempfile, threading, unittest
+import io, contextlib, json, pathlib, sys, tempfile, threading, unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import gate, judge
@@ -235,7 +235,11 @@ class FakeTool(gate.Tool):
 
     def __init__(self, mac):
         self.events, self.rects, self.on, self.owners, self.changed, self.stopped = [], {}, {}, {}, 0, None
-        self.armed, self.count, self.mac, self.pid, self.front, self.top = True, 0, mac, 0, None, None
+        self.armed, self.count, self.mac, self.pid, self.front, self.top, self.over = True, 0, mac, 0, None, None, {}
+        self.seen, self.blurs = list(mac.shown), 0
+        if mac.style == "slide":
+            for d in range(len(mac.displays)):
+                self.take({"t": self.t(), "e": "cover", "d": d, "w": 7000 + d, "on": True, "name": "WorkspaceMenu Motion", "layer": 2})
         self.process = self.second = self
         self.stdin = self
         self.show()
@@ -275,13 +279,27 @@ class FakeTool(gate.Tool):
         self.events.append({"t": now, "e": "win", "w": moved, "gone": gone})
         here = [w for w, v in m.windows.items() if v[0] == m.at]
         top = m.focus.get(m.at) if m.focus.get(m.at) in here else next(iter(here), None)
+        if m.style in ("soft", "stuck") and self.seen != m.shown:
+            for d in [d for d in range(len(m.shown)) if self.seen[d] != m.shown[d]]:
+                self.blur(d)
+        self.seen = list(m.shown)
         if top and top != self.top:
-            self.top, self.front = top, m.windows[top][1]
-            self.events += [{"t": now, "e": "front", "pid": self.front}, {"t": now, "e": "top", "w": top}]
+            self.take({"t": now, "e": "front", "pid": m.windows[top][1]})
+            self.take({"t": now, "e": "top", "w": top})
             m.said.append({"t": now, "e": "key", "w": top, "v": ""})
         if not here:
             self.top = self.front = None
         self.changed = now
+
+    def blur(self, d):
+        """The soft style: a window over the display that goes away by itself, long after the new windows are there."""
+        self.blurs += 1
+        cover = {"e": "cover", "d": d, "w": 8000 + self.blurs}
+        self.take({"t": self.t(), **cover, "on": True, "name": "WorkspaceMenu Blur", "layer": 2})
+        if self.mac.style == "soft":
+            timer = threading.Timer(0.03, lambda: self.take({"t": self.t(), **cover, "on": False}))
+            timer.daemon = True
+            timer.start()
 
     def tell(self, line):
         self.check()
@@ -378,7 +396,8 @@ esac; done
 class Mac:
     """`stubborn`: an app that comes forward right after a key does not change the workspace, as it should be."""
 
-    def __init__(self, displays=ONE, touched_at=0, stubborn=True, deaf=False, overlay="good"):
+    def __init__(self, displays=ONE, touched_at=0, stubborn=True, deaf=False, overlay="good", style="slide"):
+        self.style = style
         self.displays, self.log, self.said, self.switched, self.touched_at, self.stubborn, self.deaf = displays, [], [], 0, touched_at, stubborn, deaf
         self.at, self.focus, self.free, self.paused, self.left, self.asked = "6", {}, {}, False, False, ""
         self.scrolls, self.columns, self.sizes, self.view, self.broken, self.can_scroll = None, [], {}, 0, 0, True
@@ -551,6 +570,34 @@ class Flow(unittest.TestCase):
                     gate.signal.signal(s, handler)
             g.finish(stopped)
         return g, stopped, said.getvalue()
+
+    def test_every_switch_style_settles(self):
+        for style in ("slide", "soft", "off"):
+            with self.subTest(style):
+                g, stopped, said = self.run_gate(Mac(PAIR, style=style), ["switch", "move"])
+                self.assertIsNone(stopped)
+                self.assertEqual({ws: g.places[ws]["focus"] for ws in g.own_ws}, {ws: g.windows[g.where[ws][0]] for ws in g.own_ws})
+                self.assertEqual(bool(g.tool.blurs), style == "soft")
+                self.assertNotIn("**FAIL**", said, said)
+
+    def test_a_cover_is_never_the_window_on_top(self):
+        t = FakeTool(Mac(PAIR, style="off"))
+        top = t.top
+        t.take({"t": 1, "e": "cover", "d": 1, "w": 8001, "on": True, "name": "WorkspaceMenu Blur", "layer": 2})
+        self.assertEqual((t.top, t.over), (top, {(1, 8001): "WorkspaceMenu Blur"}))
+        t.take({"t": 2, "e": "cover", "d": 1, "w": 8001, "on": False})
+        t.take({"t": 3, "e": "cover", "d": 1, "w": 7001, "on": True, "name": "WorkspaceMenu Motion", "layer": 2})
+        self.assertEqual((t.top, t.over, t.changed), (top, {}, 3))
+
+    def test_a_blur_that_stays_stops_the_run_and_leaves_the_events(self):
+        g, stopped, said = self.run_gate(Mac(PAIR, style="stuck"))
+        ws = g.own_ws[0]
+        first = g.where[ws][0]
+        self.assertIn(f"workspace {ws} did not settle: shown {', '.join(g.where[ws])} (expected {', '.join(g.where[ws])}), on top {first} (expected {first}), in front {first}, cover 'WorkspaceMenu Blur' on display", stopped)
+        raw = json.loads((g.out / "raw.json").read_text())
+        self.assertEqual((raw["stopped"], raw["scenes"]), (stopped, []))
+        self.assertTrue(any(e["e"] == "cover" for e in raw["events"]))
+        self.assertIn("raw.json", said)
 
     def test_a_whole_run(self):
         for displays, shown in ((PAIR, ["1", "6"]), (ONE, ["6"])):
