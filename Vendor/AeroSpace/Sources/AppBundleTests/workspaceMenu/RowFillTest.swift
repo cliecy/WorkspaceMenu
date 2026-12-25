@@ -181,6 +181,57 @@ struct RowFillTest {
         #expect(pictures.takes.count == count)
     }
 
+    /// A tile gets the size of its column in the corner, after its picture is up. The picture is as wide as the window, never stretched.
+    @Test(arguments: [1100, 1300]) func aPictureIsAsWideAsItsWindow(_ width: Int) async throws {
+        let (bench, pictures) = try await bench()
+        let window = bench["b"]
+        #expect(pictures.up.map(\.window) == [window.number])
+        bench.command("resize --window-id \(window.windowId.rawId) width \(width)")
+        await bench.pass(1500)
+        #expect(focused == "a" && window.isInCorner && abs(window.frame.width - CGFloat(width)) <= 1)
+        #expect(pictures.up.first { $0.window == window.number }.map { abs($0.frame.width - window.frame.width) <= 1 } ?? false, "\(pictures.up) \(window.frame)")
+        #expect(empty(bench, pictures) <= 2 && areInPlace(bench, pictures))
+        try await bench.finish()
+    }
+
+    /// Above a film in native fullscreen there is no picture, also if the row changes behind it. With the desktop it is back.
+    @Test func nothingLiesOverANativeFullscreen() async throws {
+        let (bench, pictures) = try await bench()
+        #expect(pictures.up.count == 1)
+        try await bench.away(bench["a"], .nativeFullscreen)
+        for command in ["", "focus right", "focus left"] {
+            if !command.isEmpty { bench.command(command) }
+            await bench.pass(1500)
+            #expect(pictures.up == [] && pictures.pictures == [], "\(command)")
+        }
+        try await bench.away(bench["a"], nil)
+        while focused != "a" { bench.command("focus left"); try await bench.settle() }
+        await bench.pass(1000)
+        #expect(empty(bench, pictures) <= 2 && areInPlace(bench, pictures), "\(pictures.up)")
+        try await bench.finish()
+    }
+
+    /// macOS gave no picture for a while. The row does without, stands still meanwhile, and has it again later.
+    @Test func aPictureThatFailedIsTriedAgainLater() async throws {
+        let (bench, pictures) = try await bench(protected: true)
+        let place = bench["a"].frame.cgRect
+        for _ in 1 ... 3 {
+            await bench.pass(30000) { #expect(bench["a"].frame.cgRect == place) }
+            try await bench.onePass()
+            await bench.pass(1000) { #expect(bench["a"].frame.cgRect == place && pictures.up == []) }
+        }
+        #expect(pictures.takes.count <= 20, "\(pictures.takes.count)")
+        pictures.protected = []
+        await bench.pass(61000)
+        try await bench.onePass()
+        await bench.pass(2000)
+        #expect(pictures.up.map(\.window) == [bench["b"].number])
+        // It moves only with the person
+        for command in ["focus right", "focus left"] { bench.command(command); await bench.pass(1000) }
+        #expect(focused == "a" && empty(bench, pictures) <= 2, "\(pictures.up)")
+        try await bench.finish()
+    }
+
     @Test func freshTwiceASecond() async throws {
         let (bench, pictures) = try await bench()
         let count = pictures.takes.count

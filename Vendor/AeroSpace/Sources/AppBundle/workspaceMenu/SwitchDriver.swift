@@ -223,7 +223,7 @@ final class SwitchDriver {
         let known = knowledge(), plan = FramePlan.make(known, held: held, paused: false)
         plan.store()
         self.plan = plan
-        RowFill.shared.follow(plan, state)
+        RowFill.shared.follow(plan, state, behind: displaysBehindFullscreen())
         for display in plan.displays {
             for shown in display.windows {
                 let id = shown.window.number
