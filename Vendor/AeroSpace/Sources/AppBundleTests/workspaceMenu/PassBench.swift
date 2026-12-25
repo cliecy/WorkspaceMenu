@@ -612,7 +612,13 @@ final class BenchWindow: Window, CustomStringConvertible, @unchecked Sendable {
     }
 
     @MainActor override func getAxSize(_ cm: CancellationMode) async throws -> CGSize? { try await getAxRect(cm)?.size }
-    override func getTitle(_ cm: CancellationMode) async throws -> String { await title }
+    /// How long its app takes to say the title. Rules can ask for it.
+    @MainActor var titleTakes = 0
+    override func getTitle(_ cm: CancellationMode) async throws -> String { await titleInTime() }
+    @MainActor private func titleInTime() async -> String {
+        if titleTakes > 0 { await EngineTime.current.sleep(EngineTime.current.now() + .milliseconds(titleTakes)) }
+        return title
+    }
     @MainActor override func getMacosWindowNativeState(_ cm: CancellationMode) async throws -> MacosWindowNativeState { nativeState }
 
     /// As `MacApp.getAxUiElementWindowType`.
