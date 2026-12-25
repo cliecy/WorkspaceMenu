@@ -277,6 +277,7 @@ final class EngineSession {
 @main
 enum WorkspaceMenuEntry {
     @MainActor static func main() {
+        workspaceMenuIsTheApp()
         let arguments = CommandLine.arguments
         if arguments.dropFirst().first == "--check-config" {
             guard arguments.count == 3 else {

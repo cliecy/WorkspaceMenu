@@ -137,9 +137,9 @@ final class MacApp: AbstractApp {
         let needed = try unsafe AxSubscription.bulkSubscribe(nsApp, axApp, job, handlers)
         if experimentalNativeTabs { return needed }
         return try withExtra(needed) {
-            let more = try subscribeToTabs(nsApp, axApp, job)
-            if case .timeout = more { isTabNoticeMissing = true }
-            return more
+            let extra = try subscribeToTabs(nsApp, axApp, job)
+            if case .timeout = extra { isTabNoticeMissing = true }
+            return extra
         }
     }
 

@@ -331,7 +331,7 @@ enum Ax {
 let kAXAeroSynthetic = "Aero.synthetic"
 
 private func castToAxUiElementMock(_ a: AnyObject) -> AxUiElementMock {
-    if isUnitTest {
+    if isUnitTest, CFGetTypeID(a) != AXUIElementGetTypeID() { // WorkspaceMenu: a real one is never a mock
         if let str = a as? String, let commaIndex = str.firstIndex(of: ",") {
             let windowId = UInt32.init(String(str.prefix(upTo: commaIndex)).removePrefix("AXUIElement(windowId_native="))
             if let windowId {

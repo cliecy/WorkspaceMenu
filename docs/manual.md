@@ -241,7 +241,7 @@ You can create custom layouts three ways under **Settings → Layouts**:
 
 1. **Save current arrangement…** — Arrange windows by hand on a workspace with Keep layout off, then capture their exact proportions in one click (WorkspaceMenu's own windows are automatically excluded).
 2. **New column layout** — Type colon-separated ratios like `1:2:1` or `2:3` (1–12 positive numbers) with live thumbnail preview.
-3. **Edit `layouts.json` directly** — Expand **More options → Open layouts.json**; edits reload live while the Layouts page is open.
+3. **Edit `layouts.json` directly** — Expand **More options → Edit layouts file…**; edits reload live while the Layouts page is open.
 
 ### JSON format & rules
 
@@ -385,7 +385,7 @@ Gestures need Accessibility for WorkspaceMenu. If macOS doesn't let it notice th
 | `⌘F` | Main window | Focus sidebar search (matches EN + ZH synonyms) |
 | `⌘0` | Main window | Jump to **All displays** |
 | `⌘,` | Panel & Main window | Open **Settings → General** |
-| `⌘/` | Main window | Open **Quick guide & live shortcut cheatsheet** |
+| `⌘/` | Main window | Open **Quick guide & shortcuts** |
 | `⌥⌘I` | Main window | Toggle right-hand **Inspector** |
 | `⌘R` | Main window | Reload `aerospace.toml` |
 | `⌘Z` | Panel & Main window | Undo last setting or layout change |
