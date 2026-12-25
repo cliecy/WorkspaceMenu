@@ -61,6 +61,8 @@ final class FakeClock: WriterThread, @unchecked Sendable {
 /// - It handles one request after the other. One that gets no answer in time is carried out later all the same.
 /// - It answers before its window has moved on the screen (`lag`).
 /// - `AXEnhancedUserInterface` counts at the moment it handles a position, and other programs switch it on whenever they like.
+/// - After a window has come to another display, it still counts as being on the old one for a while (`staysOnOldDisplay`).
+///   A size it gets then is cut at the right and lower edge of that one.
 /// - After it has quit, every request gets an error at once.
 final class FakeWriterApp: WriterApp, @unchecked Sendable {
     enum Fault: CaseIterable { case refused, refusedButDone, lost }
@@ -85,6 +87,8 @@ final class FakeWriterApp: WriterApp, @unchecked Sendable {
     /// Runs when a request is sent, before the app gets it.
     var onRequest: (String) -> Void = { _ in }
     var smallestSize = CGSize.zero
+    var displays = [CGRect(x: 0, y: 0, width: 1512, height: 982)]
+    var staysOnOldDisplay = Duration.zero
     /// How long after coming to the front another program switches the flag on.
     var flagAfterActivation: () -> Duration? = { nil }
 
@@ -97,6 +101,7 @@ final class FakeWriterApp: WriterApp, @unchecked Sendable {
     private(set) var front: UInt32?
     private(set) var isDead = false
     private(set) var busyUntil: ContinuousClock.Instant
+    private var oldDisplay: [UInt32: (frame: CGRect, until: ContinuousClock.Instant)] = [:]
     private var screenAt: [UInt32: ContinuousClock.Instant] = [:]
 
     // What happened
@@ -145,6 +150,15 @@ final class FakeWriterApp: WriterApp, @unchecked Sendable {
         positions = []
     }
 
+    /// Where most of it is. A parked window is on the display in whose corner it is.
+    private func display(of frame: CGRect) -> CGRect? {
+        func area(_ display: CGRect) -> CGFloat {
+            let part = display.intersection(frame)
+            return part.isNull ? 0 : part.width * part.height
+        }
+        return displays.max { area($0) < area($1) }.flatMap { area($0) > 0 ? $0 : nil }
+    }
+
     private func show(_ window: UInt32, slides: Bool = false) {
         let at = max(clock.now + lag() + (slides ? .milliseconds(250) : .zero), screenAt[window] ?? clock.now)
         screenAt[window] = at
@@ -172,12 +186,20 @@ final class FakeWriterApp: WriterApp, @unchecked Sendable {
             let old = self.frames[window]!.origin
             let slides = self.flag && max(abs(old.x - topLeft.x), abs(old.y - topLeft.y)) >= 5
             self.positions.append(Position(at: self.clock.now, window: window, topLeft: topLeft.asCGPoint, slides: slides, wasKnownToSlide: isKnownOn))
+            let from = self.display(of: self.frames[window]!)
             self.frames[window]!.origin = topLeft.asCGPoint
+            if let from, from != self.display(of: self.frames[window]!) { self.oldDisplay[window] = (from, self.clock.now + self.staysOnOldDisplay) }
             self.show(window, slides: slides)
         }
     }
     func setSize(_ window: UInt32, _ size: CGSize, limit: Duration) -> AppReply<Void> {
         handle("size\(window)", window, limit) {
+            var size = size
+            if let old = self.oldDisplay[window], self.clock.now < old.until {
+                let origin = self.frames[window]!.origin
+                if origin.x < old.frame.maxX { size.width = min(size.width, old.frame.maxX - origin.x) }
+                if origin.y < old.frame.maxY { size.height = min(size.height, old.frame.maxY - origin.y) }
+            }
             self.frames[window]!.size = CGSize(width: max(size.width, self.smallestSize.width), height: max(size.height, self.smallestSize.height))
             self.show(window)
         }

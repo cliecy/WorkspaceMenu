@@ -12,7 +12,8 @@ struct WantedFrame: Equatable, Sendable {
 /// WorkspaceMenu: what a request ends in. Every number that `AppWriter.ask` or `raise` returns ends exactly once.
 enum WriteEnd: Equatable, Sendable {
     /// The app has answered. Never that the window is on screen there: `WindowSight` knows that. After a size, `frame`
-    /// is what the app said right afterwards. That can be a size of its own, or the old one if the app is late.
+    /// is what the app said right afterwards. If that is another size than the wanted one, it was asked for twice: it is a
+    /// size of its own, or the old one if the app is late.
     case taken(frame: CGRect?)
     /// The app didn't answer in time, or answered with an error. It may still do it later.
     case failed
@@ -81,6 +82,10 @@ protocol WriterThread: Sendable {
 /// the place of the old one in the queue, and the newest is what gets sent. While new frames keep coming, a raise or a
 /// size waits for `patience` at most, but always for the positions that were there before it.
 ///
+/// **A size that wasn't taken** is sent once more, right away if nothing else waits. A window that has just moved to another
+/// display still counts as being on the old one for some milliseconds, and its new size is cut at the edge of that. The
+/// frame is read after every size, and never after a position alone.
+///
 /// **The flag.** While `AXEnhancedUserInterface` is on, AppKit answers a change of position with a slide of a quarter of
 /// a second. Assistive programs switch it on whenever they like, mostly when an app comes to the front. So it is read
 /// before every position and size, and switched off if it is on. It is only ever switched off after the app has said that
@@ -118,6 +123,8 @@ final class AppWriter: Sendable {
         var sizeSince: ContinuousClock.Instant?
         var hasReadBefore = false
         var before: CGRect?
+        /// The app took another size, and it is asked for the second and last time.
+        var hasRepeatedSize = false
         /// One of its requests has failed, and another is still to be sent.
         var hasFailed = false
     }
@@ -324,11 +331,12 @@ final class AppWriter: Sendable {
     }
 
     /// For quitting, right after the last frames were asked for. Call it for **every** app, also one without a frame: it
-    /// may still owe its flag. On the app's thread it sends the open positions without looking at the flag, since a slide
-    /// does no harm any more, then gives the flag back, then sends sizes while there is time. Each request waits only for
-    /// its share of the time left, so that all are in the app's queue before the end even if the app answers none. Then
-    /// `done` runs on the app's thread. Nothing here needs the main thread. A request that is under way when this is
-    /// called can take up to `answerLimit`, so `limit` should be longer.
+    /// may still owe its flag. On the app's thread it sends the open positions without looking at the flag, since a
+    /// slide does no harm any more, then gives the flag back, then sends sizes while there is time, and mends what
+    /// didn't come out right. Each request waits only for its share of the time left, so that all are in the app's queue
+    /// before the end even if the app answers none. Then `done` runs on the app's thread. Nothing here needs the main
+    /// thread. A request that is under way when this is called can take up to `answerLimit`, so `limit` should be
+    /// longer.
     func finish(within limit: Duration, _ done: @escaping @Sendable () -> Void = {}) {
         let end = thread.now + limit
         let isClosed = state.withLock { state in
@@ -467,15 +475,31 @@ final class AppWriter: Sendable {
         guard let wanted = state.withLock({ state in
             state.writes[window].flatMap { $0.number == number && !$0.needsTopLeft ? $0.wanted : nil }
         }) else { return }
+        /// The app has said where it is now. Its size gets a second chance.
+        func conclude(_ frame: CGRect) {
+            let now = thread.now
+            let isRepeated = state.withLock { state in
+                guard let write = state.writes[window], write.number == number, !write.hasRepeatedSize,
+                      let size = write.wanted.size, !frame.size.isAbout(size) else { return false }
+                state.writes[window]?.hasRepeatedSize = true
+                state.writes[window]?.needsSize = true
+                state.writes[window]?.sizeSince = now
+                return true
+            }
+            if !isRepeated { end(window, number, .taken(frame: frame)) }
+        }
         for isSecond in [false, true] {
             switch request({ app.readFrame(window, limit: $0) }) {
                 case .gone: return end(window, nil, .gone)
                 case .refused, .silent: return end(window, number, hasRefused ? .failed : .taken(frame: nil))
                 case .answer(let frame):
-                    guard let topLeft = wanted.topLeft, !frame.origin.isAbout(topLeft) else { return end(window, number, .taken(frame: frame)) }
-                    if isSecond { return end(window, number, hasRefused ? .failed : .taken(frame: frame)) }
+                    guard let topLeft = wanted.topLeft, !frame.origin.isAbout(topLeft) else { return conclude(frame) }
+                    if isSecond { return hasRefused ? end(window, number, .failed) : conclude(frame) }
                     // With its old size the window may not have fitted there
-                    guard switchFlagOff(while: { $0.writes[window]?.number == number }) else { return end(window, number, .taken(frame: frame)) }
+                    guard switchFlagOff(while: { $0.writes[window]?.number == number }) else {
+                        // Replaced, closed, or finishing: then it is still to be done
+                        return state.withLock { if $0.writes[window]?.number == number { $0.writes[window]?.needsTopLeft = true } }
+                    }
                     let reply = request { app.setTopLeft(window, topLeft, limit: $0) }
                     noteWrite()
                     if case .silent = reply { return end(window, number, .failed) }
@@ -692,12 +716,24 @@ final class AppWriter: Sendable {
             note(window, number, request(within: share(left)) { app.setTopLeft(window, topLeft, limit: $0) })
         }
         for _ in 0 ..< 2 where owesFlag { giveBack(within: share(1 + count().sizes)) }
+        var sent: [(window: UInt32, wanted: WantedFrame, size: CGSize)] = []
         while let window = next({ $0.needsSize }) {
             let left = count().sizes
             guard let (number, size) = takeSize(window, isFinishing: true) else { continue }
             if thread.now >= end { note(window, number, AppReply<Void>.silent) } else {
-                note(window, number, request(within: share(left)) { app.setSize(window, size, limit: $0) })
+                let reply = request(within: share(left)) { app.setSize(window, size, limit: $0) }
+                if case .answer = reply, let wanted = state.withLock({ $0.writes[window]?.wanted }) { sent.append((window, wanted, size)) }
+                note(window, number, reply)
             }
+        }
+        // With the time that is left: which of them were cut, or didn't fit with their old size?
+        for (index, (window, wanted, size)) in sent.enumerated() where thread.now < end {
+            let left = (sent.count - index) * 3
+            guard case .answer(let frame) = request(within: share(left), { app.readFrame(window, limit: $0) }) else { break }
+            if let topLeft = wanted.topLeft, !frame.origin.isAbout(topLeft), thread.now < end {
+                _ = request(within: share(left)) { app.setTopLeft(window, topLeft, limit: $0) }
+            }
+            if !frame.size.isAbout(size), thread.now < end { _ = request(within: share(left)) { app.setSize(window, size, limit: $0) } }
         }
         // If the process lives on after all, so does the writer
         let startsWork = state.withLock { state in
@@ -711,6 +747,11 @@ final class AppWriter: Sendable {
 
 extension CGPoint {
     fileprivate func isAbout(_ other: Point) -> Bool { abs(x - other.x) < 1 && abs(y - other.y) < 1 }
+}
+
+extension CGSize {
+    /// As close as `CGRect.isInPlace` demands. Some apps snap to whole lines.
+    fileprivate func isAbout(_ other: CGSize) -> Bool { abs(width - other.width) <= 3 && abs(height - other.height) <= 12 }
 }
 
 /// WorkspaceMenu: whether VoiceOver or Switch Control runs, kept up to date so that every thread can ask at any time.
