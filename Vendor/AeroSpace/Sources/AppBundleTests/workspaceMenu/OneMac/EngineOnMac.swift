@@ -83,6 +83,10 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         FocusOwner.shared.withdraw = { [unowned self] in raising = nil }
         FocusOwner.shared.appInFront = { [mac] in mac.toldFront }
         FocusOwner.shared.app = { [unowned self] in apps[$0] }
+        FocusOwner.shared.windows = { [mac] tell in
+            let numbers = mac.isListReadable ? Set(mac.windows.values.filter { $0.place != .closed }.map(\.id)) : nil
+            mac.clock.after(mac.main.least == 0 ? 0 : mac.pick(1.ms ... 5.ms)) { mac.main.post("all windows") { tell(numbers) } }
+        }
         SwitchDriver.shared = SwitchDriver(outside)
         GlobalObserver.observe(app: appCenter, workspace: workspaceCenter)
         mac.program = self

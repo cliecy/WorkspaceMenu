@@ -22,6 +22,14 @@ final class FakeWindow: @unchecked Sendable {
     fileprivate var unsaid: Set<String> = []
     /// Where it was before native fullscreen.
     fileprivate var frameBefore: CGRect?
+    /// Tabs of one window have the same number here. Each tab is a window of its own, and one of them shows.
+    fileprivate var group: UInt32
+    /// Its app lists it already, and the screen doesn't have it yet.
+    fileprivate var isOpening = false
+    /// The display that it left a moment ago, as far as macOS cuts its sizes there.
+    fileprivate var left: (display: CGRect, until: Micro)?
+    /// The size that its app believes it has, if that isn't true.
+    fileprivate var claims: CGSize?
     /// How many writes with an effect its app has handled.
     fileprivate(set) var positions = 0, sizes = 0
     /// When it last slid because another program had switched the flag on right after somebody had looked.
@@ -29,10 +37,10 @@ final class FakeWindow: @unchecked Sendable {
     /// Its line in the window list, as long as nothing about it changes.
     var row: (frame: CGRect, isOnScreen: Bool, row: [String: Any])?
 
-    fileprivate init(_ id: UInt32, _ app: FakeApp, _ frame: CGRect) { (self.id, self.app, own, shown) = (id, app, frame, frame) }
+    fileprivate init(_ id: UInt32, _ app: FakeApp, _ frame: CGRect) { (self.id, self.app, own, shown, group) = (id, app, frame, frame, id) }
 
     /// Also one that waits in a corner. The desktop doesn't show while a native fullscreen Space is in front of it.
-    var isOnScreen: Bool { isOnShownSpace && !app.isHidden }
+    var isOnScreen: Bool { isOnShownSpace && !app.isHidden && !isOpening }
 
     fileprivate var isOnShownSpace: Bool {
         switch place {
@@ -80,8 +88,13 @@ final class FakeApp: @unchecked Sendable {
         var flagAgainAfter: Micro?
         /// It answers with an error and does it all the same, as Electron with the flag.
         var errsOnFlag = false
-        /// It hands the front to the next app once its last window has closed.
+        /// It hands the front to the next app once its last window has closed. Most stay in front without one.
         var leavesWithLastWindow = true
+        /// From listing a new window until it is on the screen and has the keyboard.
+        var opensAfter = 0 ... 0
+        /// This long after a window has come from another display, macOS cuts its size where that display ends. The app says that
+        /// it has the size it was asked for (BASE/w10-w.md: 955 asked, 741 on the screen).
+        var cutsSizesFor: Micro = 0
         /// "Do you want to save?": its windows stay when somebody presses their close button.
         var asksBeforeClosing = false
     }
@@ -365,7 +378,7 @@ extension FakeApp: WriterApp {
     func readFrame(_ id: UInt32, limit: Duration) -> AppReply<CGRect> {
         ask(limit, "frame of \(id)?") { [self] in
             guard let window = window(id) else { return .gone }
-            return fails() ? .refused : .answer(window.own)
+            return fails() ? .refused : .answer(CGRect(origin: window.own.origin, size: window.claims ?? window.own.size))
         }
     }
 
@@ -379,7 +392,9 @@ extension FakeApp: WriterApp {
             mac.watcher?.wrote(window, .position(topLeft.asCGPoint))
             if distance == 0 { return .answer(()) }
             if flag, distance >= 5, othersSetFlagAt >= flagKnown.at, requests - flagKnown.requests <= 1 { window.surprisedAt = mac.clock.now }
+            let before = mac.display(of: window)
             mac.move(window, to: CGRect(origin: target, size: window.own.size), after: pick(traits.showsAfter), slides: flag && distance >= 5)
+            if traits.cutsSizesFor > 0, mac.display(of: window) != before, let left = mac.displays.first(where: { $0.id == before })?.frame { window.left = (left, mac.clock.now + traits.cutsSizesFor) }
             return .answer(())
         }
     }
@@ -388,7 +403,14 @@ extension FakeApp: WriterApp {
         ask(limit, "\(id) to \(Int(size.width))x\(Int(size.height))") { [self] in
             guard let window = window(id) else { return .gone }
             if fails() || traits.refusesSizes { return .refused }
-            let new = self.size(size)
+            var new = self.size(size)
+            window.claims = nil
+            if let left = window.left, mac.clock.now < left.until {
+                let whole = new
+                if window.own.minX < left.display.maxX { new.width = min(new.width, left.display.maxX - window.own.minX) }
+                if window.own.minY < left.display.maxY { new.height = min(new.height, left.display.maxY - window.own.minY) }
+                if new != whole { window.claims = whole }
+            }
             window.sizes += 1
             mac.watcher?.wrote(window, .size(size))
             if new == window.own.size { return .answer(()) }
@@ -571,15 +593,27 @@ extension FakeMac {
 
     /// A new window in front, as after Cmd-N or a click in the Dock.
     func open(_ app: FakeApp, _ frame: CGRect) -> FakeWindow {
-        let window = makeWindow(app, frame)
-        watcher?.screenChanged()
+        let window = makeWindow(app, frame), delay = app.pick(app.traits.opensAfter)
+        window.isOpening = true
         app.says(kAXWindowCreatedNotification, about: window)
-        comesToFront(app, window)
+        func show() {
+            window.isOpening = false
+            if window.place != .desktop || app.hasEnded { return }
+            watcher?.screenChanged()
+            comesToFront(app, window)
+        }
+        if delay == 0 { show() } else { later(delay, show) }
         return window
     }
 
     func close(_ window: FakeWindow) {
         guard window.place != .closed else { return }
+        if window.place == .desktop, let next = tabAfter(window) {
+            next.place = .desktop
+            window.place = .closed
+            shows(next, insteadOf: window)
+            return window.app.says(kAXUIElementDestroyedNotification, about: window)
+        }
         leavesSpaces(window)
         window.place = .closed
         window.app.says(kAXUIElementDestroyedNotification, about: window)
@@ -606,6 +640,7 @@ extension FakeMac {
     /// All its windows go at once, and macOS shows another app.
     func quits(_ app: FakeApp) {
         if app.hasEnded { return }
+        for tab in windows.values where tab.app === app && tab.place == .behindTab { tab.place = .closed }
         for window in app.windows { close(window) }
         app.ends()
         later(pick(1.ms ... 10.ms)) { [self] in
@@ -663,18 +698,31 @@ extension FakeMac {
         later(pick(1.ms ... 5.ms)) { [self] in tell("unhidden") { $0.workspace(NSWorkspace.didUnhideApplicationNotification, app.pid) } }
     }
 
-    /// Another tab of the group shows in the same place. It has a number of its own.
-    func changeTab(_ old: FakeWindow) -> FakeWindow {
-        let new = makeWindow(old.app, old.shown)
-        // What is on its way for the window arrives for the tab that shows
+    /// Another tab shows in the same place: the last one that was there before, or a new one.
+    func changeTab(_ old: FakeWindow, isNew: Bool) -> FakeWindow {
+        let known = isNew ? nil : tabAfter(old), new = known ?? makeWindow(old.app, old.shown)
+        (new.place, new.group, old.place) = (.desktop, old.group, .behindTab)
+        shows(new, insteadOf: old)
+        if known == nil { old.app.says(kAXWindowCreatedNotification, about: new) }
+        return new
+    }
+
+    /// The tab that shows once this one is closed.
+    func tabAfter(_ window: FakeWindow) -> FakeWindow? {
+        let others = windows.values.filter { $0 !== window && $0.group == window.group && $0.place != .closed }
+        return others.first { $0.place != .behindTab } ?? others.max { $0.id < $1.id }
+    }
+
+    /// The window of the tabs is one thing on the screen. What is on its way for it arrives for the tab that shows.
+    private func shows(_ new: FakeWindow, insteadOf old: FakeWindow) {
+        new.motion += 1
+        (new.own, new.shown, new.settles) = (old.shown, old.shown, 0)
         if old.own != old.shown { move(new, to: old.own, after: max(0, old.settles - clock.now), slides: false) }
         order.removeAll { $0 === new }
         order[order.firstIndex { $0 === old }!] = new
-        old.place = .behindTab
-        old.app.says(kAXWindowCreatedNotification, about: new)
         if old.app.mainWindow === old { old.app.becomes(new) }
         watcher?.screenChanged()
-        return new
+        watcher?.keysChanged()
     }
 
     private func leaves(_ window: FakeWindow) {
@@ -687,7 +735,8 @@ extension FakeMac {
             if app.mainWindow == nil { app.becomes(app.windows.first(where: \.isOnScreen)) }
             guard hadKeys, front === app else { return }
             if app.mainWindow != nil { return comesToFront(app) }
-            if app.hasEnded || app.traits.leavesWithLastWindow { picksNext(after: app) }
+            // With its last window in the Dock it stays in front
+            if app.hasEnded || window.place == .closed && app.traits.leavesWithLastWindow { picksNext(after: app) }
         }
     }
 

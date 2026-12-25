@@ -164,6 +164,9 @@ final class MacRun {
     /// The program has ended.
     private(set) var hasQuit = false
     private let spare: [FakeMac.Display]
+    /// What the windows had been asked for when the first step began.
+    private(set) var before: [UInt32: (positions: Int, sizes: Int)] = [:]
+    func remember() { before = mac.windows.mapValues { ($0.positions, $0.sizes) } }
 
     init(_ world: MacWorld, _ sabotage: Sabotage = Sabotage(), isTraced: Bool = false) {
         mac = FakeMac(world.displays, seed: world.seed)
@@ -282,8 +285,9 @@ final class MacRun {
                 mac.pass(60.ms)
                 letGo()
             case .pick(let number, let isDock):
-                guard let app = app(number), !app.isHidden, app !== mac.front, app.mainWindow?.isOnScreen == true else { break }
-                judge.picks(app.mainWindow?.id)
+                // Also to a window in native fullscreen whose Space isn't in front
+                guard let app = app(number), !app.isHidden, app !== mac.front, let window = app.mainWindow, window.isOnScreen || window.place == .fullscreen else { break }
+                judge.picks(window.id)
                 if isDock { mac.moveHand(isDown: true) }
                 mac.tell("person") { if isDock { $0.buttonDown(on: nil) } else { $0.pressedCommandKey() } }
                 mac.pass(mac.pick(5.ms ... 30.ms))
@@ -312,11 +316,13 @@ final class MacRun {
                 let area = mac.displays.first?.area ?? .zero
                 judge.opens(mac.open(app, CGRect(x: area.minX + 100, y: area.minY + 80, width: 700, height: 500)).id)
             case .close(let number):
-                guard let window = window(number, living), living.count > 3 else { break }
-                judge.loses([window.id])
+                guard let window = window(number, living), living.count > 3 || number < 0 else { break }
+                let next = mac.tabAfter(window)
+                if next == nil { judge.loses([window.id]) }
                 mac.close(window)
+                if let next { judge.changesTab(window.id, next.id) }
             case .minimise(let number):
-                guard let window = window(number, living.filter(isInView)), living.count > 3 else { break }
+                guard let window = window(number, living.filter(isInView)), living.count > 3 || number < 0 else { break }
                 judge.loses([window.id])
                 mac.take(window, to: .dock)
             case .restore(let number):
@@ -347,7 +353,15 @@ final class MacRun {
                 mac.unhide(app)
             case .tab(let number):
                 guard let window = window(number, living.filter { isInView($0) && isShown($0) }) else { break }
-                let new = mac.changeTab(window)
+                if window !== mac.keyWindow {
+                    // A click on the tab
+                    judge.picks(window.id)
+                    press(on: window)
+                    mac.pass(60.ms)
+                    letGo()
+                    if window.place != .desktop { break }
+                }
+                let new = mac.changeTab(window, isNew: number.isMultiple(of: 2))
                 judge.changesTab(window.id, new.id)
             case .missionControl(let time):
                 judge.disturbs()

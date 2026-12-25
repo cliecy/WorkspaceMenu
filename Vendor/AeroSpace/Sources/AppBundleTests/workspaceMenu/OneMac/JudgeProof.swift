@@ -127,7 +127,7 @@ private struct Fault {
 }
 
 /// Between a writer and its app. What isn't changed goes on to the app.
-private struct FaultyApp: WriterApp, @unchecked Sendable {
+struct FaultyApp: WriterApp, @unchecked Sendable {
     let fake: FakeApp
     var mac: FakeMac { fake.mac }
     var moves: (FaultyApp, UInt32, Point, @escaping (Point) -> AppReply<Void>) -> AppReply<Void> = { $3($2) }

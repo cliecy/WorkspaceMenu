@@ -98,7 +98,10 @@ extension MacWorld {
             habits.coversAfter = random.pick([1.ms ... 4.ms, 8.ms ... 12.ms, 40.ms ... 150.ms])
         }
         // Some apps do as they are told, some don't
-        let apps = (0 ..< 5).map { _ in App(traits: .random(&random), flag: random.number(0 ... 1) == 1) }
+        var apps = (0 ..< 5).map { _ in App(traits: .random(&random), flag: random.number(0 ... 1) == 1) }
+        // What came later has dice of its own, too
+        var more = BenchRandom(seed: ~(seed &* 7919))
+        for index in apps.indices { apps[index].traits.addRandom(&more) }
         let layouts: [LayoutRecipe?] = (1 ... 4).map { _ in random.pick([nil, .followScreen, .evenSplit, .grid(stacked: nil), .centered(stacked: nil)]) }
         // Two windows on each workspace. Apps 0 to 2 have windows on several
         var windows = (0 ..< 8).map { Window(app: $0 % 5, workspace: $0 % 4 + 1) }
@@ -128,4 +131,15 @@ extension FakeApp.Traits {
         traits.errsOnFlag = random.number(0 ... 4) == 0
         return traits
     }
+
+    fileprivate mutating func addRandom(_ random: inout BenchRandom) {
+        leavesWithLastWindow = random.number(0 ... 2) == 0
+        asksBeforeClosing = random.number(0 ... 9) == 0
+        opensAfter = random.pick([0 ... 0, 0 ... 0, 0 ... 20.ms, 10.ms ... 60.ms])
+        let cuts = random.pick([0, 0, 30.ms, 80.ms])
+        if Self.cutsSizes { cutsSizesFor = cuts }
+    }
+
+    /// The owner that asks once more for a size that was cut is still on its way (claude/3.0-cut-size).
+    private static let cutsSizes = false
 }

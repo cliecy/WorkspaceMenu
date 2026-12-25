@@ -117,6 +117,8 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
             case goes(UInt32?, from: String?)
             /// This window opened in front of them.
             case opens(UInt32)
+            /// They let it go on a display that showed this workspace.
+            case drops(UInt32, on: String)
         }
 
         let what: What
@@ -232,6 +234,10 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
                 case .opens(let window):
                     if act.isBlind { isAnyonesGuess = true }
                     wants(act.isBlind ? .open : .window(window), since: act.at)
+                case .drops(let window, let workspace):
+                    if homes[window] == workspace { continue }
+                    homes[window] = workspace
+                    goes(to: workspace)
             }
         }
     }
@@ -249,8 +255,12 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         let words = raw.split(separator: " ").map(String.init), window: UInt32? = if case .window(let id) = keys { id } else { nil }
         var keys = keys
         switch words[0] {
+            case "workspace" where ["next", "prev"].contains(words[1]):
+                goes(to: result.workspace)
+                keys = .some
             case "workspace":
-                if words[1] == current, keys != .open { break } // Already there, in the window they chose last
+                // Already there, in the window they chose last. From native fullscreen it goes back to the desktop
+                if words[1] == current, keys != .open, window.map({ mac.windows[$0]?.place != .fullscreen }) ?? true { break }
                 goes(to: words[1])
                 keys = .some
                 if act.isBlind {
@@ -276,9 +286,10 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
                 keys = .some
             case "focus": if keys != .desktop { keys = .some }
             case "close":
-                guard let window, mac.windows[window]?.app.traits.asksBeforeClosing != true else { break }
-                homes[window] = nil
+                guard let window, let fake = mac.windows[window], !fake.app.traits.asksBeforeClosing else { break }
                 piece?.isPlain = false
+                if let next = mac.tabAfter(fake) { return changesTab(window, next.id) }
+                homes[window] = nil
                 keys = .some
             case "resize", "fullscreen", "layout", "move": if let window { places[window] = nil }
             default: break
@@ -362,7 +373,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
 
     func changesTab(_ old: UInt32, _ new: UInt32) {
         begins(isPlain: false)
-        tabs[old] = new
+        (tabs[new], tabs[old]) = (nil, new)
         homes[new] = homes.removeValue(forKey: old)
         places[new] = places.removeValue(forKey: old)
         if keys == .window(old) { wants(.window(new), since: mac.clock.now) }
@@ -375,11 +386,12 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         piece?.moved.insert(window)
     }
 
-    /// A free window was let go on this display. It belongs to the workspace there.
+    /// They let it go on this display. It belongs to the workspace there.
     @MainActor func drops(_ window: UInt32, on display: UInt32) {
-        guard let workspace = shown[display], homes[window] != workspace else { return }
-        homes[window] = workspace
-        goes(to: workspace)
+        // While a command is still busy, only the program can say what the display shows
+        let now = acts.isEmpty ? shown[display] : globalUnsortedMonitorInfos.first { UInt32($0.monitorAppKitNsScreenScreensId) == display }?.visibleWorkspace.name
+        if let now { acts.append(Act(what: .drops(window, on: now), at: mac.clock.now)) }
+        goOn()
     }
 
     func displaysChange() {
@@ -635,7 +647,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     /// What the app may take to come to the front: its window is raised behind everything else it was asked for.
     private var needForKeys: Micro {
         guard case .window(let window) = keys, let app = mac.windows[window]?.app else { return needBefore }
-        return needBefore + app.need(2 + 2 * app.windows.count) + app.traits.draws * app.windows.count + app.traits.comesAfter.upperBound
+        return needBefore + app.need(2 + 2 * app.windows.count) + app.traits.draws * app.windows.count + app.traits.comesAfter.upperBound + app.traits.opensAfter.upperBound
     }
 
     private func late(until now: Micro) {
@@ -843,6 +855,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         for window in mac.windows.values.sorted(by: { $0.id < $1.id }) where window.isOnScreen && window.place == .desktop {
             guard let workspace = tree[window.id] else { find(.lost, "window \(window.id)"); continue }
             if let home = homes[window.id], home != workspace.name { find(.homes, "window \(window.id) is on \(workspace.name), not \(home)") }
+            if homes[window.id] == nil, workspace.name == current, keys == .desktop { keys = .open } // It came later, and now the workspace has a window
             homes[window.id] = workspace.name
             let isAway = isAway(window)
             guard workspace.isVisible else {
