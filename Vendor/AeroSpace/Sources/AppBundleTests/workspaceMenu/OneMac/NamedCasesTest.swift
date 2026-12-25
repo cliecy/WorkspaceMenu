@@ -82,7 +82,7 @@ import Testing
     /// An app that is slow to come is asked twice, and comes once. That is no reason to take the keys from a window that it opens later.
     @Test(arguments: [30, 60, 120], [300, 600, 900]) func f18AWindowThatOpensKeepsTheKeys(_ later: Int, _ pause: Int) {
         for last in [1, 3] {
-            on(world([usual, comes(later.ms), usual, usual], [w(0, 1), w(2, 2), w(1, 3), w(3, 4)]), known: "38: the second request still counts as on its way") { run in
+            on(world([usual, comes(later.ms), usual, usual], [w(0, 1), w(2, 2), w(1, 3), w(3, 4)])) { run in
                 run.does("workspace 3; wait 800; workspace 4; wait 800; workspace \(last); wait \(pause); open 1; wait 3000")
                 run.expect(last, 5)
             }
