@@ -57,10 +57,10 @@ The PR checks know these rules by the base branch. A pull request that passes ge
 
 ### Check whether upstream moved
 
-The last reviewed upstream point is `1bca9751bc9ba24da7b7e068231ef4a54f89965f` (main, 2026-12-15). The latest upstream release at that point was `v0.22.2-Beta`, which is `fe2dc612e3`. When you review further, update this SHA here.
+The last reviewed upstream point is `fa7f7c087344477ddf13810760977c7b93fccb6b` (main, 2026-12-24). The latest upstream release at that point was `v0.23.0-Beta`, which is the same commit. When you review further, update this SHA here.
 
 ```sh
-gh api repos/nikitabobko/AeroSpace/compare/1bca9751bc9ba24da7b7e068231ef4a54f89965f...main \
+gh api repos/nikitabobko/AeroSpace/compare/fa7f7c087344477ddf13810760977c7b93fccb6b...main \
   --jq '.ahead_by, (.commits[] | .sha[0:10] + " " + (.commit.message | split("\n")[0]))'
 gh release list -R nikitabobko/AeroSpace --limit 3 --json tagName,publishedAt
 gh pr view 2411 -R nikitabobko/AeroSpace --json state,mergedAt   # our base carries this PR's two commits
@@ -80,13 +80,16 @@ Sort the new commits into bug fixes, macOS accessibility changes, features, refa
 
 ### Known pending work
 
-v0.22.2-Beta (`fe2dc612`, "Adopt to macOS 27.3 ax changes") changes how the engine checks the Accessibility permission on macOS 27.3. It passes `kAXTrustedCheckOptionTargetBundleIdentifier = kAXTrustedCheckTargetAllApplications`, and it shows its own prompt because 27.3 no longer shows one. Taking only the engine part fixes half the problem.
+The full sync to v0.23.0-Beta happens on the 3.0 line, once #118, #119, #120, #124 and #128 are merged into it. 2.x only takes single fixes; [UPSTREAM.md](Vendor/AeroSpace/UPSTREAM.md) lists them.
 
-- Done ahead of the sync: the host checks through `WorkspaceMenu/Permission.swift` with the same option and guides the user with a panel whose icon they drag into the app picker, and the engine's check already carries the option (see UPSTREAM.md).
-- Still to decide at the sync: drop upstream's own NSAlert prompt and menu text, because the host's guide covers it. If it is kept, it must say WorkspaceMenu, not `aeroSpaceAppName`, and must not compete with the host's onboarding.
-- In the trial merge, the only conflicts were `initAppBundle.swift` and `util/accessibility.swift`. Keep our removal of the `tccutil reset`.
+A trial merge had conflicts in ten files: `command/CmdEnv.swift`, `command/impl/WorkspaceCommand.swift`, `config/startAtLogin.swift`, `initAppBundle.swift`, `server.swift`, `tree/MacApp.swift`, `tree/MacWindow.swift`, `tree/Workspace.swift`, `util/accessibility.swift` and `util/appBundleUtil.swift`.
 
-Do this together with the next sync, either before the owner installs macOS 27.3 or when upstream has more changes worth taking, whichever comes first.
+These need work by hand, and git marks no conflict for the first three:
+
+- `initTerminationHandler` gets upstream's `willTerminate` observer and its SIGTERM and SIGINT handling. Remove both: the host restores the windows when it quits.
+- `workspaceMenu/FrameWriter.swift` and `WindowModeEnforceTest.swift` still use `.succ` and `.fail`, which upstream replaced with `.res`.
+- Leave out `tree/persisted/persistedWorld.swift`, its test and the calls to it.
+- Keep our removal of `tccutil reset`, and leave out upstream's own alert for macOS 27.3: the host's guide (`WorkspaceMenu/Permission.swift`) covers it.
 
 ### Talking to upstream
 
