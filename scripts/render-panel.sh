@@ -40,11 +40,13 @@ export AEROSPACE_CLI=/nonexistent/aerospace
 # compile <source tree> <binary>
 compile() {
     local tree=$1 binary=$2
-    # Older checkouts can't mark a maximized window; there the scenario shows the panel without the line.
-    local hint=""
-    [ ! -f "$tree/WorkspaceMenu/MaximizedHint.swift" ] || hint="-DMAXIMIZED_HINT"
+    # Older checkouts can't mark a maximized window, or count windows out of view; there the scenario shows the panel
+    # without the line.
+    local hints=()
+    [ ! -f "$tree/WorkspaceMenu/MaximizedHint.swift" ] || hints+=("-DMAXIMIZED_HINT")
+    ! grep -qs "struct WindowsAside" "$tree"/WorkspaceMenu/*.swift || hints+=("-DWINDOWS_ASIDE")
     # Common/workspaceMenu is shared with the engine and has no engine dependencies. Older checkouts have less of it, or none.
-    (cd "$tree" && xcrun swiftc -D TESTING ${hint:+"$hint"} -suppress-warnings -module-cache-path "$modules" \
+    (cd "$tree" && xcrun swiftc -D TESTING ${hints[@]+"${hints[@]}"} -suppress-warnings -module-cache-path "$modules" \
         $(find WorkspaceMenu Vendor/AeroSpace/Sources/Common/workspaceMenu -name '*.swift' 2>/dev/null) "$harness" -o "$binary")
 }
 

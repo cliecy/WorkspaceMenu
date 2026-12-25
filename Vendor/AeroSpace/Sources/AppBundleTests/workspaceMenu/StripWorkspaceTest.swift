@@ -130,7 +130,89 @@ struct StripWorkspaceTest {
         assertEquals(strip(ws), before)
     }
 
+    /// An app is slow, and its window comes while the user types elsewhere: the tree has it as its most recent window
+    @Test func aWindowThatOpensInTheBackgroundDoesNotTakeTheFocus() {
+        let ws = workspace(3)
+        #expect(window(1).focusWindow())
+        ws.conformToLayout()
+        open(8, ws).markAsMostRecentChild()
+        ws.conformToLayout()
+        assertEquals(currentFocus.live.windowOrNil?.windowId, 1)
+        assertEquals(strip(ws).focusedWindow, 1)
+        assertEquals(stacks(ws), [[1], [8], [2], [3]])
+    }
+
+    /// Cmd+H and back: both windows of the app are tiled again one after the other, the focused one first
+    @Test func anAppThatWasHiddenGetsItsColumnsAndTheFocusBack() {
+        let ws = workspace(3)
+        #expect(window(1).focusWindow())
+        ws.conformToLayout()
+        edit(ws) { $0.resize(by: 0.2) }
+        let before = strip(ws)
+        for id in [1, 2] { window(id).bind(to: ws.macOsNativeHiddenAppsWindowsContainer, adaptiveWeight: WEIGHT_DOESNT_MATTER, index: INDEX_BIND_LAST) }
+        ws.conformToLayout()
+        assertEquals(stacks(ws), [[3]])
+        #expect(window(1).focusWindow())
+        for id in [1, 2] { window(id).bind(to: ws.rootTilingContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST) }
+        ws.conformToLayout()
+        assertEquals(strip(ws).columns, before.columns)
+        assertEquals(strip(ws).focusedWindow, 1)
+    }
+
+    @Test func aMinimizedWindowKeepsColumnWidthAndStack() {
+        for id in 1 ... 4 {
+            setUpWorkspacesForTests()
+            config.enableNormalizationFlattenContainers = true
+            let ws = workspace(4, focused: 3)
+            edit(ws) { $0.join(.left); $0.resizeHeight(by: 0.1); $0.resize(by: 0.2) }
+            window(id).markAsMostRecentChild()
+            ws.conformToLayout()
+            let before = strip(ws).columns
+            window(id).bind(to: macosMinimizedWindowsContainer, adaptiveWeight: 1, index: INDEX_BIND_LAST)
+            ws.conformToLayout()
+            #expect(!strip(ws).contains(UInt64(id)) && strip(ws).away == [UInt64(id)])
+            Window.get(byId: OpaqueWindowId(UInt64(id)))?.bind(to: ws.rootTilingContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
+            macosMinimizedWindowsContainer.children.first?.bind(to: ws.rootTilingContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
+            ws.conformToLayout()
+            assertEquals(strip(ws).columns, before)
+        }
+    }
+
+    /// A pass over a hidden workspace, also one that rebuilds its tree, is no use of it
+    @Test func aPassDoesNotChangeWhichWorkspaceWasUsedLast() {
+        let hidden = workspace(3), used = Workspace.get(byName: name + "2")
+        workspaceMenuSetTilingLayouts(default: .free, workspaces: [hidden.name: .scrolling, used.name: .scrolling])
+        TestWindow.new(id: 7, parent: used.rootTilingContainer)
+        for (last, other) in [(used, hidden), (hidden, used)] {
+            last.markAsMostRecentChild()
+            conformWorkspaceLayouts()
+            #expect(last.parent === other.parent && last.parent?.mostRecentChild === last)
+            open(20 + other.rootTilingContainer.allLeafWindowsRecursive.count, other)
+            last.markAsMostRecentChild()
+            edit(other) { $0.join(.left) }
+            conformWorkspaceLayouts()
+            #expect(last.parent?.mostRecentChild === last)
+        }
+    }
+
     // MARK: Other layouts and back
+
+    /// The place counts that the floating window had in the layout before, not the one in the strip of long ago
+    @Test func aFloatingWindowComesBackWhereTheLastLayoutHadIt() {
+        let ws = workspace(4)
+        window(2).bindAsFloatingWindow(to: ws)
+        ws.conformToLayout()
+        set(.shaped(.columns), ws)
+        ws.conformToLayout()
+        swapWindows(mruDominant: window(1), window(4))
+        ws.conformToLayout()
+        assertEquals(workspaceMenuSlotOrder(ws.name), [4, 2, 3, 1])
+        set(.scrolling, ws)
+        ws.conformToLayout()
+        window(2).bind(to: ws.rootTilingContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
+        ws.conformToLayout()
+        assertEquals(stacks(ws), [[4], [2], [3], [1]])
+    }
 
     @Test func theNextLayoutStartsFromTheOrderOfTheStripAndBackKeepsWidthsAndStacks() {
         let ws = workspace(4, focused: 3)
