@@ -202,13 +202,18 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         previous = nil
     }
 
+    /// What the person picked last can be seen. They may have done that in the Dock, and before the program shows its workspace
+    /// they can't know which window it is.
+    private var picked: UInt32?
+    private var isPickInView: Bool { picked.flatMap { mac.windows[$0] }.map { $0.place != .desktop || !isAway($0) } ?? true }
+
     /// A key of ours goes down.
     @MainActor func presses(_ raw: String) {
         if isPaused || !mac.isPermitted { return } // Without the permission the program refuses it
         begins(isPlain: true)
         overtakesPick()
         let need = raw.hasPrefix("workspace") ? 0 : (acts.last { !$0.isOver }?.need ?? 0) + (mac.front.map(need) ?? 0)
-        let isBlind = mac.frontToTell != mac.toldFront || mac.clock.now - lastSurprise < 300.ms || lastPick > lastCommand && isRight == false
+        let isBlind = mac.frontToTell != mac.toldFront || mac.clock.now - lastSurprise < 300.ms || lastPick > lastCommand && (isRight == false || !isPickInView)
         acts.append(Act(what: .command(raw), at: mac.clock.now, isBlind: isBlind, need: need))
         if raw.hasPrefix("list-") { return }
         lastCommand = mac.clock.now
@@ -325,6 +330,8 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
                 guard let window, let target = words.last else {
                     isOrderOpen = true
                     forgetsHomes(of: act.sent)
+                    // Whichever window it is, the person goes with it
+                    if keys != .desktop, words.contains("--focus-follows-window") { goes(to: result.workspace); keys = .open }
                     break
                 }
                 forgetsOrder(of: window)
@@ -341,8 +348,8 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
             case "focus": if keys != .desktop { keys = .some }
             case "close":
                 guard let window, let fake = mac.windows[window] else { break }
-                // It has a question first. Whether that needs the keys, nobody can say
-                if fake.app.traits.asksBeforeClosing { keys = .open; break }
+                // It has a question first, and the person has to answer that
+                if fake.app.traits.asksBeforeClosing { break }
                 piece?.isPlain = false
                 if let next = mac.tabAfter(fake) { return changesTab(window, next.id) }
                 homes[window] = nil
@@ -376,6 +383,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         if Workspace.all.contains(where: { $0.isVisible && $0.scrolls }) { piece?.arranges += 1 }
         if case .goes(let window?, _) = what, let app = mac.windows[window]?.app { piece!.heardAfter = max(piece!.heardAfter, app.traits.comesAfter.upperBound + app.traits.tellsAfter.upperBound) }
         lastPick = mac.clock.now
+        picked = if case .goes(let window, _) = what { window } else { nil }
         acts.append(Act(what: what, at: mac.clock.now))
         goOn()
     }
