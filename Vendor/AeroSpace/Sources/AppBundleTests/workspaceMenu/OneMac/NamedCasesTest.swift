@@ -1650,10 +1650,8 @@ import Testing
                         run.does("click -\(ours.last!); wait \(1500 + cost * 25); close; wait \(pause); close; wait 4000")
                         let left = ours.filter { run.window($0).place != .closed }, gone = others.filter { run.window($0).place == .closed }
                         let what = "\(areOld ? "old" : "known") tabs, \(cost) ms, beside app \(beside), asks: \(asks). Left \(left), keys \(run.mac.keyWindow?.id ?? 0)"
-                        withKnownIssue("46: `close` on a window with tabs", isIntermittent: true) {
-                            #expect(gone.isEmpty, "\(what)")
-                            #expect(left.isEmpty || left.contains(run.mac.keyWindow?.id ?? 0), "\(what)")
-                        }
+                        #expect(gone.isEmpty, "\(what)")
+                        #expect(left.isEmpty || left.contains(run.mac.keyWindow?.id ?? 0), "\(what)")
                         _ = run.end()
                         if let folder = ProcessInfo.processInfo.environment["WM_CASE_LOGS"] {
                             try? run.mac.trace.text.write(toFile: "\(folder)/two-\(tabs)-\(pause)-\(what).txt", atomically: true, encoding: .utf8)
@@ -1679,10 +1677,8 @@ import Testing
             run.does("wait \(pause); close; wait 4000")
             let gone = run.mac.windows.values.filter { $0.place == .closed }.map(\.id).sorted()
             let what = "\(cost) ms, \(front) was in front. Gone \(gone), keys \(run.mac.keyWindow?.id ?? 0)"
-            withKnownIssue("46: `close` on a window with tabs", isIntermittent: true) {
-                #expect(gone.isEmpty || gone == [front], "\(what)")
-                #expect(run.mac.keyWindow?.app === run.mac.apps[0], "\(what)")
-            }
+            #expect(gone.isEmpty || gone == [front], "\(what)")
+            #expect(run.mac.keyWindow?.app === run.mac.apps[0], "\(what)")
             _ = run.end()
             if let folder = ProcessInfo.processInfo.environment["WM_CASE_LOGS"] {
                 try? run.mac.trace.text.write(toFile: "\(folder)/after-\(pause)-\(isNew ? "new" : "known")-\(what).txt", atomically: true, encoding: .utf8)
