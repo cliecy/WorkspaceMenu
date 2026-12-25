@@ -30,5 +30,6 @@ for _ in $(seq 1 1200); do
     pgrep -x Probe >/dev/null || { sleep 2; pgrep -x Probe >/dev/null || break; }
     sleep 1
 done
+cp ~/Library/Logs/DiagnosticReports/Probe* /tmp/front/ 2>/dev/null || true
 screencapture -x /tmp/front/end.png || true
 python3 -B table.py /tmp/front/result.tsv | tee /tmp/front/table.md

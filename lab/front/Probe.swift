@@ -112,19 +112,12 @@ let asks: [(name: String, does: (Anchor) -> Void)] = [
     ("ignoring", { $0.makeKey(); NSApp.activate(ignoringOtherApps: true) }),
     ("key-order", { $0.makeKeyAndOrderFront(nil); me.activate(); axFront() }),
     ("regardless", { $0.orderFrontRegardless(); $0.makeKey(); me.activate(); axFront() }),
-    ("ax-raise", { window in
+    ("ax-main", { window in
+        // On the main thread: macOS carries out a request to our own app on the thread that asks
         window.makeKey()
+        window.makeMain()
         me.activate()
-        DispatchQueue.global(qos: .userInteractive).async {
-            let app = AXUIElementCreateApplication(getpid())
-            var list: CFTypeRef?
-            AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &list)
-            for element in list as? [AXUIElement] ?? [] {
-                AXUIElementPerformAction(element, kAXRaiseAction as CFString)
-                AXUIElementSetAttributeValue(element, kAXMainAttribute as CFString, kCFBooleanTrue)
-            }
-            AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
-        }
+        axFront(async: false)
     }),
     ("server", { $0.makeKey(); axError = windowServerFront(UInt32($0.windowNumber), isKey: false) }),
     ("server-key", { $0.makeKey(); axError = windowServerFront(UInt32($0.windowNumber), isKey: true) }),
@@ -132,9 +125,9 @@ let asks: [(name: String, does: (Anchor) -> Void)] = [
 
 struct Trial { let window: String, ask: Int, isByHotkey: Bool, isParked: Bool }
 
-func post(_ key: CGKeyCode, _ flags: CGEventFlags = []) {
-    for isDown in [true, false] {
-        let event = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: isDown)
+func post(_ key: CGKeyCode, _ flags: CGEventFlags = [], downs: [Bool] = [true, false]) {
+    for isDown in downs {
+        let event = CGEvent(keyboardEventSource: CGEventSource(stateID: .hidSystemState), virtualKey: key, keyDown: isDown)
         event?.flags = flags
         event?.post(tap: .cghidEventTap)
     }
@@ -174,7 +167,9 @@ var hotkeyAt: Double?, onHotkey: (() -> Void)?
     var asked = nowMs()
     if trial.isByHotkey {
         onHotkey = { asked = nowMs(); asks[trial.ask].does(window) }
-        post(CGKeyCode(kVK_F13), [.maskCommand, .maskControl])
+        post(CGKeyCode(kVK_Option), .maskAlternate, downs: [true])
+        post(CGKeyCode(kVK_ANSI_9), .maskAlternate)
+        post(CGKeyCode(kVK_Option), downs: [false])
         pass(500) { hotkeyAt != nil }
         onHotkey = nil
         if hotkeyAt == nil { return "the hotkey was not heard" }
@@ -212,8 +207,8 @@ var hotkeyAt: Double?, onHotkey: (() -> Void)?
     }
     var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed)), hotkey: EventHotKeyRef?
     InstallEventHandler(GetApplicationEventTarget(), handler, 1, &spec, nil, nil)
-    RegisterEventHotKey(UInt32(kVK_F13), UInt32(cmdKey | controlKey), EventHotKeyID(signature: 1, id: 1), GetApplicationEventTarget(), 0, &hotkey)
-    write("# trusted \(AXIsProcessTrusted()), \(ProcessInfo.processInfo.operatingSystemVersionString), \(NSScreen.screens.map(\.frame)), calls \(setFront != nil) \(postRecord != nil) \(processForPid != nil)", to: "result.tsv")
+    let registered = RegisterEventHotKey(UInt32(kVK_ANSI_9), UInt32(optionKey), EventHotKeyID(signature: 1, id: 1), GetApplicationEventTarget(), 0, &hotkey)
+    write("# hotkey \(registered), trusted \(AXIsProcessTrusted()), \(ProcessInfo.processInfo.operatingSystemVersionString), \(NSScreen.screens.map(\.frame)), calls \(setFront != nil) \(postRecord != nil) \(processForPid != nil)", to: "result.tsv")
     guard let target = NSRunningApplication.runningApplications(withBundleIdentifier: "com.workspacemenu.lab.front.target").first else {
         return write("# no target", to: "result.tsv")
     }
