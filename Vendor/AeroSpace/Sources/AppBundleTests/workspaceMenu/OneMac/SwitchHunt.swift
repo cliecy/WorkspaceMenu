@@ -14,6 +14,10 @@ import Testing
 ///
 /// writes the shortest sequences that still turn a question red to a file each, with everything that happened. Without a question
 /// it is all that were found.
+///
+///     WM_HUNT_PLAY="6: workspace 3; wait 40; workspace 1" WM_HUNT_DIR=/tmp/looks swift test …
+///
+/// plays this on the Mac of that seed and writes `play.txt`. See `MacStep.init`.
 @MainActor
 @Suite(.serializedGlobally)
 struct SwitchHuntTest {
@@ -24,6 +28,7 @@ struct SwitchHuntTest {
             for look in looks.split(separator: ";") { try self.look(String(look)) }
             return
         }
+        if let play = Self.setting("WM_HUNT_PLAY") { return try self.play(play) }
         let count = Self.setting("WM_HUNT_COUNT").flatMap { Int($0) } ?? 20, first = Self.setting("WM_HUNT_FIRST").flatMap { UInt64($0) } ?? 1
         let out = Self.setting("WM_HUNT_OUT")
         var lines: [String] = [], times = SwitchTimes(), runs: [Question: (red: Int, excused: Int, seeds: [UInt64])] = [:]
@@ -47,6 +52,14 @@ struct SwitchHuntTest {
         }
         print(times.text)
         if let out { try lines.joined(separator: "\n").write(toFile: out, atomically: true, encoding: .utf8) }
+    }
+
+    private func play(_ text: String) throws {
+        let parts = text.split(separator: ":", maxSplits: 1).map(String.init)
+        var sequence = MacSequence(seed: UInt64(parts[0]) ?? 1)
+        sequence.steps = parts[1].split(separator: ";").map { MacStep($0.trimmingCharacters(in: .whitespaces)) }
+        let outcome = sequence.run(isTraced: true)
+        try "\(sequence.steps)\n\(sequence.world)\n\(outcome.findings.map(\.description).joined(separator: "\n"))\n\(outcome.log)".write(toFile: (Self.setting("WM_HUNT_DIR") ?? NSTemporaryDirectory()) + "/play.txt", atomically: true, encoding: .utf8)
     }
 
     /// "shown:2,26": which question, and which seeds. Only the seeds have to be there.

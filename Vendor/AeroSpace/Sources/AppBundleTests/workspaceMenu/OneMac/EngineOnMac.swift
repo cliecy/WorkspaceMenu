@@ -395,8 +395,14 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
     // MARK: For the log of one run
 
     private func traces() {
+        var seen = ""
         SwitchDriver.trace = { [mac] event, actions in
-            mac.trace.add("  \(event.short)")
+            let text = event.short, isLook = if case .looked = event { true } else { false }
+            // It looks a hundred times a second, and mostly nothing has changed
+            let actions = actions.filter { action in switch action { case .look, .wake: false; default: true } }
+            if case .timer = event, actions.isEmpty { return }
+            if !isLook || text != seen || !actions.isEmpty { mac.trace.add("  \(text)") }
+            if isLook { seen = text }
             for action in actions { mac.trace.add("    → \(action.short)") }
         }
         mac.main.afterJob = { [mac] in

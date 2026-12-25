@@ -33,6 +33,55 @@ enum MacStep: Equatable, CustomStringConvertible {
     /// The window list can't be read for this long.
     case unreadable(Int)
 
+    /// The rest happens by itself, and at any time.
+    var isOfPerson: Bool {
+        switch self {
+            case .wait, .movesItself, .comes, .hangs, .fails, .ignores, .flag, .quits, .unplug, .plug, .resolution, .noDisplay, .unreadable: false
+            default: true
+        }
+    }
+
+    /// "workspace 2", "wait 40", "hangs 1 400": the name of the step and its numbers, or a command. To try something by hand.
+    init(_ text: String) {
+        let words = text.split(separator: " ").map(String.init), numbers = words.dropFirst().compactMap { Int($0) }
+        func number(_ index: Int) -> Int { numbers.indices.contains(index) ? numbers[index] : 0 }
+        self = switch words[0] {
+            case "wait": .wait(number(0))
+            case "click": .click(number(0))
+            case "clickLate": .clickLate(number(0))
+            case "tab": .pick(app: number(0), isDock: false)
+            case "dock": .pick(app: number(0), isDock: true)
+            case "drag": .drag(number(0), x: number(1), y: number(2))
+            case "open": .open(app: number(0))
+            case "shut": .close(number(0))
+            case "minimise": .minimise(number(0))
+            case "restore": .restore(number(0))
+            case "native": .fullscreen
+            case "leave": .leaveFullscreen
+            case "hide": .hide(app: number(0))
+            case "unhide": .unhide(app: number(0))
+            case "changeTab": .tab(number(0))
+            case "mission": .missionControl(number(0))
+            case "lock": .lock(number(0))
+            case "pause": .pause
+            case "resume": .resume
+            case "quit": .quit
+            case "moves": .movesItself(number(0))
+            case "comes": .comes(app: number(0))
+            case "hangs": .hangs(app: number(0), number(1))
+            case "fails": .fails(app: number(0), number(1))
+            case "ignores": .ignores(app: number(0))
+            case "flag": .flag(app: number(0))
+            case "quits": .quits(app: number(0))
+            case "unplug": .unplug
+            case "plug": .plug
+            case "resolution": .resolution
+            case "noDisplay": .noDisplay(number(0))
+            case "unreadable": .unreadable(number(0))
+            default: .key(text)
+        }
+    }
+
     var description: String {
         switch self {
             case .key(let raw): raw
@@ -191,8 +240,16 @@ final class MacRun {
         mac.tell("button") { $0.buttonUp() }
     }
 
+    /// When the person did something last. Nobody is faster than this, not even with both hands.
+    private var lastAct: Micro = .min / 2
+    private static let breath = 30.ms
+
     func play(_ step: MacStep) {
         if hasQuit { return }
+        if step.isOfPerson {
+            mac.pass(max(0, lastAct + Self.breath - mac.clock.now))
+            lastAct = mac.clock.now
+        }
         switch step {
             case .key(let raw):
                 judge.presses(raw)
@@ -346,6 +403,7 @@ final class MacRun {
                 mac.isListReadable = false
                 mac.clock.after(time.ms) { [mac] in mac.isListReadable = true }
         }
+        if step.isOfPerson { lastAct = mac.clock.now }
         mac.pass(1.ms)
         judge.looksAround()
     }
