@@ -1,5 +1,6 @@
 import AppKit
 import Common
+import DefiMacOS
 import Foundation
 @testable import AppBundle
 
@@ -44,6 +45,10 @@ struct Sabotage {
     var pointer: (CGPoint) -> CGPoint? = { $0 }
     /// What macOS says when it is asked whether a window is on any Space.
     var isOnASpace: @MainActor (_ window: FakeWindow, _ truth: Bool) -> Bool = { $1 }
+    /// What the engine wants to have up beside a scrolling row, and what was up before.
+    var pictures: @MainActor (_ new: [RowPicture], _ before: [RowPicture]) -> [RowPicture] = { new, _ in new }
+    /// Whether the program believes that it may take pictures, and whether macOS gives a new one when it is asked for this many of them.
+    var mayTakePictures: @MainActor (_ truth: Bool) -> Bool = { $0 }, takesPicture: @MainActor (_ number: Int) -> Bool = { _ in true }
 }
 
 /// The engine's state is global, so there is one of these at a time, from `init` to `finish`. In between nothing may wait with
@@ -60,6 +65,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
     init(_ mac: FakeMac, gaps: Gaps = .zero, _ sabotage: Sabotage = Sabotage()) {
         (self.mac, self.sabotage) = (mac, sabotage)
         motion = mac.habits.covers == .none && !mac.habits.glides ? nil : MotionOnMac(mac)
+        pictures = PicturesOnMac(mac, sabotage)
         mac.main.takesTasks()
         setUpWorkspacesForTests()
         TrayMenuModel.shared.isEnabled = true
@@ -85,6 +91,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         CloseHides.shared.reset()
 
         makeRowDisplayLink = { [mac] in LinkOnMac(mac, $0, $1) }
+        RowFill.shared = RowFill(pictures)
         displaysClipWindows = { [mac] in mac.habits.hasSeparateSpaces ?? true }
 
         let clock = mac.clock, main = mac.main
@@ -163,6 +170,8 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
     private func handMoves(_ isDown: Bool, _ at: CGPoint) {
         let before = unsafe mouseForTests, point = Point(x: at.x, y: at.y)
         unsafe mouseForTests = (isDown, point)
+        // A picture beside the row is a window of ours. It hears what no monitor does
+        if !isDown, before?.isLeftButtonDown == false, before?.location != point, mac.rowView(at: at) != nil { return mac.main.post("pointer") { [pictures] in pictures.onMove?(at) } }
         if !mac.habits.focusFollowsPointer || isDown || before?.isLeftButtonDown != false || before?.location == point || mac.toldFront == myPid { return }
         mac.main.post("pointer") { mouseMoved(to: point, isOverWindow: PointerLookup.shared.isOverWindow) }
     }
@@ -174,6 +183,9 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
     func finish() {
         workspaceMenuMovePointer = movesPointer
         makeRowDisplayLink = { _, _ in nil }
+        RowFill.shared.end()
+        RowFill.shared = RowFill(FakeRowPictures(isAllowed: false))
+        pictures.finish()
         (config.onFocusChanged, config.onFocusedMonitorChanged, config.focusFollowsMouse.enabled) = (.empty, .empty, false)
         resetHoverForTests() // Before the sleepers wake: it looks again and again
         mac.program = nil
@@ -306,6 +318,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
 
     /// Pictures between two workspaces. Nil: the user has switched them off.
     let motion: MotionOnMac?
+    let pictures: PicturesOnMac
 
     // MARK: The front
 

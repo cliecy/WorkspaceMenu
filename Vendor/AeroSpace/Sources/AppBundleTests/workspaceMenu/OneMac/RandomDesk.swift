@@ -282,10 +282,27 @@ extension MacSequence {
         return sequence
     }
 
+    /// The seeds above this scroll on desks with several displays beside each other, and the program may take pictures of the windows that macOS
+    /// doesn't show there. People click them, and the pointer rests on them.
+    static let pictureDesks: UInt64 = 100_000
+
+    private static func pictureDesk(_ number: UInt64) -> MacSequence {
+        var sequence = rowDesk(8000 + number), random = BenchRandom(seed: ~(number &* 15_485_867))
+        sequence.world.habits.allowsPictures = true
+        sequence.world.habits.focusFollowsPointer = number % 4 == 1
+        if number % 7 == 3 { sequence.world.apps[1].traits.refusesPictures = true }
+        sequence.steps = sequence.steps.flatMap { step -> [MacStep] in
+            guard case .wait = step, random.number(0 ... 4) == 0 else { return [step] }
+            return [step, random.number(0 ... 3) > 0 ? .clickPicture(random.number(0 ... 3)) : .hoverPicture(random.number(0 ... 3)), .wait(random.pick([5, 40, 300, 1500]))]
+        }
+        return sequence
+    }
+
     /// `swap` goes to the next display only if the key says so, as `move` and `focus` do.
     private static let swapsOverDisplays = parseCommand("swap --boundaries all-monitors-outer-frame left").cmdOrNil != nil
 
     static func desk(_ seed: UInt64) -> MacSequence {
+        if seed > pictureDesks { return pictureDesk(seed - pictureDesks) }
         if seed > handDesks { return handDesk(seed - handDesks) }
         if seed > pointerDesks { return pointerDesk(seed - pointerDesks) }
         if seed > rowDesks { return rowDesk(seed - rowDesks) }

@@ -88,6 +88,8 @@ final class FakeApp: @unchecked Sendable {
         /// Sizes are whole numbers of these, as in a terminal.
         var cell: CGSize?
         var refusesSizes = false
+        /// macOS gives no picture of its windows.
+        var refusesPictures = false
         /// It puts a window this far from where it was asked to, for example out from under the menu bar.
         var shift = CGPoint.zero
         /// Another program switches the flag on this long after the app came to the front.

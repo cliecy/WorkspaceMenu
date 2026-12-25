@@ -43,6 +43,7 @@ enum Question: String, CaseIterable, Comparable {
     case beside = "a column is seen on the display beside its own"
     case empty = "a part of a scrolling row is empty, although a column is out of view"
     case glides = "a scrolling row doesn't glide to its new place"
+    case picture = "a picture beside a scrolling row is up where it must not be, or shows something that isn't so"
     // The program itself
     case blocked = "the main thread stands still for more than 100 ms"
     case restart = "something isn't as it was before the program started again"
@@ -285,10 +286,11 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         begins(isPlain: true)
         overtakesPick()
         let need = raw.hasPrefix("workspace") ? 0 : (acts.last { !$0.isOver }?.need ?? 0) + (mac.front.map(need) ?? 0)
-        let isBlind = mac.frontToTell != mac.toldFront || mac.clock.now - lastSurprise < 300.ms || lastPick > lastCommand && (isRight == false || !isPickInView)
+        let isBlind = mac.frontToTell != mac.toldFront || mac.clock.now - lastSurprise < 300.ms || mac.clock.now < heardAt || lastPick > lastCommand && (isRight == false || !isPickInView)
         if !Self.isClose(raw) { chosen = nil }
         acts.append(Act(what: .command(raw), at: mac.clock.now, isBlind: isBlind, need: need, seen: mac.keyWindow?.id, chosen: chosen, isSeenAway: mac.keyWindow.map(isAway) ?? false, row: row, isCalm: !isBlind && mac.clock.now - lastStep > 1500.ms + 10 * need))
         if raw.hasPrefix("list-") { return }
+        isOnWallpaper = false
         // Until macOS says that an app is hidden, the program takes its windows for there, and may ask for one
         for app in mac.apps where app.isHidden && !app.isKnownToBeHidden { hidden[app.pid] = nil }
         lastCommand = mac.clock.now
@@ -578,6 +580,8 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
                 homes[window] = nil
                 keys = .some
             case "layout", "move", "join-with":
+                // In a kept layout with a place for each window it changes places with another one
+                if words[0] == "move", Workspace.get(byName: current).keptRecipe != nil { isOrderOpen = true }
                 guard let window else { isOrderOpen = true; break }
                 places[window] = nil
                 forgetsOrder(of: window)
@@ -651,19 +655,33 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     /// The person clicks this window, or picks its app in the Dock or with Cmd-Tab. Nil: the app has none.
     @MainActor func picks(_ window: UInt32?) { picks(.goes(window, from: window.flatMap { homes[$0] })) }
 
+    /// ⌘`. The app has another window in front, and nobody has clicked it: until the app says so, and answers which one it is, the program can't know.
+    @MainActor func cycles(to window: UInt32) {
+        picks(window)
+        guard let app = mac.windows[window]?.app else { return }
+        heardAt = mac.clock.now + 10.ms + app.traits.comesAfter.upperBound + app.traits.tellsAfter.upperBound + app.need(3)
+    }
+
+    private var heardAt: Micro = 0
+
     /// The person goes to something that isn't managed.
     @MainActor func leaves() { picks(.leaves) }
 
     /// They click the wallpaper of this display. On another one they go to what it shows, on their own to the Finder.
     @MainActor func clicksWallpaper(of display: UInt32) {
         if !acts.isEmpty || isRearranged { (isAnyonesGuess, isOtherDisplayOpen) = (true, true) }
+        defer { isOnWallpaper = true }
         guard !isPaused, let name = shown[display], name != current || isAnyonesGuess else { return leaves() }
         picks(.visits(name))
     }
 
+    /// The last thing they chose. If it was on the display that has the focus, the Finder keeps the keys.
+    private var isOnWallpaper = false
+
     @MainActor private func picks(_ what: Act.What) {
         begins(isPlain: true)
         overtakesPick()
+        isOnWallpaper = false
         piece?.picks += 1
         if followsFocus { piece?.arranges += 1 }
         // It has to come, to say so, and to answer which window it has
@@ -958,6 +976,8 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         var isHard = false
         /// The fingers have a row, or it is still on its way to where it comes to rest without them.
         var hasRowInHand = false
+        /// In a row that scrolls and was in view.
+        var columns: Set<UInt32> = []
         var isClickedLate = false
         /// An app that was picked may take this long until it is in front and macOS says so. Before that the program knows nothing.
         var heardAfter: Micro = 0
@@ -988,6 +1008,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
             screenBefore = screen
             piece = Piece(since: now, isPlain: isPlain, lastAct: now)
             piece!.hasRowInHand = fingers.row != nil
+            piece!.columns = Set(columns.keys)
             piece!.workspaces.formUnion(shown.values)
             screenSince = now
         }
@@ -1061,7 +1082,14 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         guard mac.habits.focusFollowsPointer, !isPaused, mac.isPermitted, !mac.isLocked, !mac.isInMissionControl else { return 0 }
         if isPutThere { entered = mac.window(at: mac.hand.at)?.id }
         isPutThere = false
-        guard let window = mac.window(at: point) else { return 100.ms }
+        guard let window = mac.window(at: point) else {
+            // A picture beside the row, once the pointer rests there
+            guard let view = mac.rowView(at: point), view.window != entered.map(tab), let app = mac.windows[view.window]?.app else { return 100.ms }
+            entered = view.window
+            picks(view.window)
+            needBefore += 220.ms + app.need(2) + (mac.front?.need(3) ?? 0)
+            return 520.ms + app.need(2) + (mac.front?.need(3) ?? 0)
+        }
         // It asks the app whose window is there, every free window in front of it for its frame, and the app in front
         let free = Workspace.all.filter(\.isVisible).flatMap(\.floatingWindows).compactMap { mac.windows[$0.number]?.app.need(2) }.reduce(0, +)
         let need = 60.ms + window.app.need(2) + free + (mac.front?.need(3) ?? 0)
@@ -1166,7 +1194,62 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         screen = Self.look(at: mac)
         judgeHidden()
         judgeColumns()
+        judgePictures()
         fingers.looks(need, isAway: isAway)
+    }
+
+    // MARK: - Pictures beside a row
+
+    /// What isn't as promised, since when, and how long it may be so.
+    private var wrongPictures: [String: (since: Micro, limit: Micro)] = [:]
+
+    /// At any moment: only with the permission, on the display of the row and nowhere else, only while the row is on the screen, and not beside the window
+    /// itself, once that is there.
+    private func judgePictures() {
+        var wrong: [String: Micro] = [:]
+        for view in mac.rowViews.values.sorted(by: { $0.window < $1.window }) {
+            let name = "that of window \(view.window)", on = mac.displays.filter { $0.frame.intersects(view.part) }, fake = mac.windows[view.window]
+            if !mac.habits.allowsPictures { wrong["\(name), and nobody has allowed it to take pictures"] = 0 }
+            // The program hears a bit later that displays have changed
+            if on.count != 1 || !on[0].frame.contains(view.part) { wrong["\(name) lies on \(on.count == 1 ? "no display with all of it" : "\(on.count) displays")"] = isRearranged ? 1000.ms : 0 }
+            if isPaused || mac.isLocked { wrong["\(name), and the program is \(isPaused ? "paused" : "behind the lock screen")"] = 100.ms }
+            // Until the program has heard that the window is gone, or has planned the switch
+            guard let fake, fake.isOnScreen, fake.place == .desktop else { wrong["\(name), which isn't on the desktop any more"] = 2000.ms; continue }
+            let own = columns[view.window]
+            if own == nil || !isRearranged && !on.contains(where: { $0.id == own }) { wrong["\(name), and \(own == nil ? "no row in view has it" : "its row is on another display")"] = 150.ms + (isRearranged ? 1000.ms : 0) }
+            // It stays below the window until that has been seen there
+            if !isAway(fake), abs(fake.shown.minX - view.frame.minX) > 40 || abs(fake.shown.minY - view.frame.minY) > 60, !on.contains(where: { screen.displays[$0.id]?.isCovered == true }) {
+                wrong["\(name), and the window itself is in view at another place"] = 250.ms + 2 * need(view.window)
+            }
+        }
+        let now = mac.clock.now
+        for (what, (since, limit)) in wrongPictures where wrong[what] == nil { if now - since > limit { find(.picture, at: since, "\(what), for \((now - since) / 1000) ms") } }
+        wrongPictures = wrong.reduce(into: [:]) { all, new in all[new.key] = (wrongPictures[new.key]?.since ?? now, new.value) }
+        for (what, limit) in wrong where limit == 0 { find(.picture, at: now, what); wrongPictures[what] = nil }
+    }
+
+    /// Everything is at rest: each picture stands exactly where the row has its window, in its size, and is fresh. And the window isn't there itself.
+    @MainActor private func judgePicturesAtRest() {
+        let now = mac.clock.now
+        for (what, (since, limit)) in wrongPictures.sorted(by: { $0.key < $1.key }) where now - since > limit {
+            find(.picture, at: since, "\(what), for \((now - since) / 1000) ms, and it is still up")
+            wrongPictures[what] = (now, limit)
+        }
+        let rows = mac.displays.compactMap { RestingRow(on: $0.id) }
+        for view in mac.rowViews.values.sorted(by: { $0.window < $1.window }) {
+            guard let row = rows.first(where: { $0.frames[view.window] != nil }), let fake = mac.windows[view.window], fingers.row?.end != nil || fingers.row == nil else { continue }
+            let frame = row.frames[view.window]!, name = "that of window \(view.window)"
+            if !isAway(fake) { find(.picture, "\(name) is up at \(Self.text(view.part)), and the window itself is there at \(Self.text(fake.shown))") }
+            if abs(view.frame.minX - frame.minX) > 2 || abs(view.frame.minY - frame.minY) > 2 { find(.picture, "\(name) stands at \(Self.text(view.frame)), and the row has it at \(Self.text(frame))") }
+            if abs(view.frame.width - fake.own.width) > 2 || abs(view.frame.height - fake.own.height) > 2 { find(.picture, "\(name) is \(Self.text(view.frame)), and the window is \(Int(fake.own.width))x\(Int(fake.own.height))") }
+            if abs(view.size.width - fake.own.width) > 2 || abs(view.size.height - fake.own.height) > 2 { find(.picture, "\(name) shows it \(Int(view.size.width))x\(Int(view.size.height)), and it is \(Int(fake.own.width))x\(Int(fake.own.height))") }
+            if now - view.takenAt > 1000.ms { find(.picture, "\(name) is \((now - view.takenAt) / 1000) ms old") }
+        }
+    }
+
+    /// The program may fill a strip of this row that no window can fill.
+    @MainActor private func hasPictures(for workspace: Workspace) -> Bool {
+        mac.habits.allowsPictures && SwitchMotion.style != .off && !workspace.rootTilingContainer.allLeafWindowsRecursive.contains { mac.windows[$0.number]?.app.traits.refusesPictures ?? true }
     }
 
     // MARK: - Fingers on a row
@@ -1184,6 +1267,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         columns = FramePlan.make([:], held: nil, paused: false).displays.reduce(into: [:]) { columns, display in
             for window in (display.strip ?? [:]).keys { columns[window] = display.id }
         }
+        piece?.columns.formUnion(columns.keys)
         travellers = travellers.filter { columns[$0] == old[$0] }
         for (window, own) in columns where old[window] != own {
             if let fake = mac.windows[window], fake.isOnScreen, !isAway(fake), mac.display(with: fake.shown) != own { travellers.insert(window) }
@@ -1519,7 +1603,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
             }
         }
         for (window, track) in tracks.sorted(by: { $0.key < $1.key }) {
-            if track.origins > piece.arranges, !((rowsGlide || piece.hasRowInHand) && columns[window] != nil) { find(.slides, at: piece.since, "window \(window) at \(track.origins + 1) places", isExcused: piece.isHard || isHopeless(window, piece)) }
+            if track.origins > piece.arranges, !((rowsGlide || piece.hasRowInHand) && piece.columns.contains(window)) { find(.slides, at: piece.since, "window \(window) at \(track.origins + 1) places", isExcused: piece.isHard || isHopeless(window, piece)) }
             // If its slot changed while it was out of view, the place comes first, and the size right after it
             let hasNewSlot = !track.before.isInView && track.before.size != track.frame.size
             if track.sizes > piece.arranges + (hasNewSlot ? 1 : 0) { find(.sizes, at: piece.since, "window \(window) with \(track.sizes + 1) sizes", isExcused: piece.isHard) }
@@ -1675,6 +1759,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         if isRearranged || keys == .open { adopt() }
         judgeWindows()
         judgeStrips()
+        judgePicturesAtRest()
         judgeOrder()
         judgeShapes()
         judgeFocus()
@@ -1690,6 +1775,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         learn()
         if !isResumed { self.homes = homes }
         if !areDisplaysOpen { (self.shown, self.isOtherDisplayOpen) = (shown, isOtherDisplayOpen) }
+        if isOnWallpaper, mac.keyWindow == nil { keys = .other }
         if current != before, !mayBeAnywhere { find(.shown, "workspace \(current) has the focus instead of \(before)\(why)") }
         // A display keeps its workspace, unless it has to take in the one with the focus, or its own has gone back to where it came from
         for display in steady.sorted() {
@@ -1811,8 +1897,8 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
             times.counts[.rows, default: 0] += 1
             guard let hole = row.empty.max(by: { $0.upperBound - $0.lowerBound < $1.upperBound - $1.lowerBound }) else { continue }
             let text = "\(Int(hole.upperBound - hole.lowerBound)) points of workspace \(workspace.name) from \(Int(hole.lowerBound)) on, with window \(focused.id) in focus"
-            // Else only a picture of the next column can help
-            if let way = row.way { find(.empty, "\(text). \(Int(abs(way))) points to the \(way < 0 ? "left" : "right") the row would fill them") } else {
+            // A picture of the next column can help in any case, and without one the row has to stand elsewhere
+            if hasPictures(for: workspace) { find(.empty, "\(text), and no picture is there") } else if let way = row.way { find(.empty, "\(text). \(Int(abs(way))) points to the \(way < 0 ? "left" : "right") the row would fill them") } else {
                 times.counts[.pictures, default: 0] += 1
                 mac.trace.add("  only a picture fills \(text)")
             }
@@ -1855,7 +1941,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     /// Each pan looks once more after ten seconds whether its end got lost.
     func wasQuiet(_ jobs: Int) {
         // On an empty workspace nothing else tells it where the pointer goes, so it reads that twenty times a second
-        let looks = mac.habits.focusFollowsPointer && mac.isProgramInFront ? 200 : 0
+        let looks = (mac.habits.focusFollowsPointer && mac.isProgramInFront ? 200 : 0) + mac.rowViews.count * 100 // And takes each picture anew twice a second
         if jobs > 2 + looks + pans.filter({ mac.clock.now - $0 < 25_000.ms }).count { find(.busy, "\(jobs) jobs in ten seconds") }
     }
 
