@@ -107,6 +107,7 @@ final class EmbeddedWindowEngine: WindowEngine {
         case .noRow: .noRow
         }
     }
+    func noteSwipe(_ text: String) { workspaceMenuNoteSwipe(text) }
     static func pointerMoved(_ handler: @escaping @MainActor (CGPoint) -> Void) { workspaceMenuPointerMoved = handler }
 
     func noteRuleFloated(_ id: UInt64) { workspaceMenuNoteRuleFloated(id) }

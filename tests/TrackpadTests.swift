@@ -481,6 +481,7 @@ private final class Pad {
     var velocities: [CGFloat] = []
     var done: [String] = [], row: [String] = [], recorded: [String] = []
     var translations: [CGFloat] = []
+    var notes: [String] = []
     var bindings = TrackpadBindings.workspaces
 
     init() {
@@ -506,6 +507,7 @@ private final class Pad {
             if isBusy { return .busy }
             return hasRow ? rowIsTaken && phase == .changed ? .busy : .taken : .noRow
         }
+        controller.note = { [unowned self] in notes.append($0) }
         controller.isBlocked = { [unowned self] in isBlocked }
         controller.isShowingShortcuts = { [unowned self] in isShowing }
         controller.onRecord = { [unowned self] in recorded.append($0.rawValue) }
@@ -691,6 +693,7 @@ func testTrackpadGestures() async {
     pad.play(right)
     pad.play(tap)
     expect([], "Blocked")
+    check(pad.notes == ["not begun: the panel is open, or the screen is locked"], "The log says why, and once for each swipe sideways: \(pad.notes)")
     pad.isBlocked = false
     pad.isShowing = true
     pad.play(up4)
@@ -788,6 +791,7 @@ func testTrackpadGestures() async {
         pad.play(left)
         pad.play(tap)
         expect([], "Dragging, \(name)")
+        check(pad.notes.last == "not begun: the left button is down", "\(pad.notes)")
         pad.isDragging = false
         pad.play(left, at: 0.12) { pad.isDragging = true }
         check(pad.result().allSatisfy { $0 != "next" && $0 != "ended" }, "The button goes down a moment later, \(name)")

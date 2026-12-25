@@ -39,8 +39,11 @@ import Common
                     case .awaited(let place): asks(at: place)
                     case .held(let place, let start): if workspaceMenuStripPan(.changed, translation: x - start, velocity: speed, at: place) != .taken { row = .lost }
                 }
-            case .lifted: return hasHeard?(touch, letsGo(.ended, speed: speed)) ?? ()
-            case .cancelled: return hasHeard?(touch, letsGo(.cancelled)) ?? ()
+            case .lifted, .cancelled:
+                // Not as an argument of `hasHeard`: it would happen only if somebody listens
+                let wasOnRow = touch == .lifted ? letsGo(.ended, speed: speed) : letsGo(.cancelled)
+                hasHeard?(touch, wasOnRow)
+                return
         }
         hasHeard?(touch, isHeld)
     }

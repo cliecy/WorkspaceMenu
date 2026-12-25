@@ -121,15 +121,17 @@ struct RowPace {
 extension MacRun {
     /// Plays the track on the row of the display with the pointer. All its columns are as wide as the first, and the row stands at its beginning.
     func plays(_ track: FingerTrack, perSecond rate: Int) -> RowPace {
-        let own = FingersOnMac(mac), start = mac.clock.now, pointer = mac.hand.at, display = mac.displays.first { $0.frame.contains(pointer) }!
+        let own = fingers, start = mac.clock.now, pointer = mac.hand.at, display = mac.displays.first { $0.frame.contains(pointer) }!
         let screen = Workspace.get(byName: "1").stripScreen, strip = strips["1"]!.strip
         let places = Dictionary(uniqueKeysWithValues: strip.placements(on: screen).map { (UInt32($0.window), $0.stripFrame.minX) })
         var pace = RowPace(frame: 1_000_000 / rate), path = FingerPath(), isHeld = true
         for point in track.points {
-            mac.clock.at(start + point.at) { [mac] in
+            mac.clock.at(start + point.at) { [mac, judge] in
                 MainActor.assumeIsolated {
                     path.goes(to: point.x, at: mac.clock.now)
                     let speed = path.speed(at: mac.clock.now), isFirst = point.at == track.points[0].at, isLast = point.at == track.points.last!.at
+                    if isFirst { judge!.touches(display.id) } else { judge!.fingersMove(to: point.x) }
+                    if isLast { judge!.lifts(x: point.x, speed: speed) }
                     mac.main.post("fingers") {
                         if isFirst { own.hear(.began, x: point.x, speed: 0, at: pointer) } else { own.hear(.moved, x: point.x, speed: speed, at: pointer) }
                         if isLast { own.hear(.lifted, x: point.x, speed: speed, at: pointer) }
