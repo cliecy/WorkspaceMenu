@@ -38,6 +38,10 @@ public enum StripPanAnswer: Sendable {
     /// Had it when this one began. The end of the pan before may still be about to move the focus.
     let former: UInt64?
     var target: UInt64?
+    /// The pictures of the scroll before still slide there. The row goes on from where they are seen, and they stay until its
+    /// windows are there too.
+    var pictures = Pictures.none
+    enum Pictures { case none, asked, up(until: ContinuousClock.Instant) }
     var stage = Stage.held
     /// In screens, positive towards the end of the row.
     var share = 0.0
@@ -55,6 +59,8 @@ public enum StripPanAnswer: Sendable {
 private enum PanLimit {
     /// Apps get this long to answer a step.
     static let answer: Duration = .milliseconds(100)
+    /// Its windows get this long to be below the pictures.
+    static let cover: Duration = .milliseconds(250)
     static let glide: Duration = .milliseconds(220)
     /// The end of a gesture can get lost.
     static let silence: Duration = .seconds(10)
@@ -71,6 +77,11 @@ private enum PanLimit {
 
 /// The display whose row is in the hand or on its way after that. Its windows are written one step after the other.
 @MainActor func pannedDisplay() -> CGDirectDisplayID? { pan?.display }
+
+/// The same once no pictures hide its windows. Until then the steps are ordinary scrolls, and the pictures bend to them.
+@MainActor func bareDisplay() -> CGDirectDisplayID? {
+    if let pan, case .none = pan.pictures { pan.display } else { nil }
+}
 
 /// Whether the view of this strip still belongs to the fingers. Not once somebody has changed the focus or the workspace.
 @MainActor func keepsPan(_ strip: ColumnStrip, _ workspace: Workspace) -> Bool {
@@ -142,6 +153,7 @@ public func workspaceMenuStripPan(_ phase: StripPanPhase, translation: CGFloat, 
     let now = EngineTime.current.now(), number = lastPan
     pan = RowPan(number: number, workspace: workspace.name, display: display, frame: .seconds(1) / max(picturesPerSecond(display), 30),
                  focused: focused, former: strip.focusedWindow, heardAt: now, steppedAt: now - .seconds(1))
+    if driver.hasRowPictures(display) { takeOver(number) }
     Task.startUnstructured { @MainActor in
         while let it = pan, it.number == number, case .held = it.stage {
             if EngineTime.current.now() >= it.heardAt + PanLimit.silence { return end(at: it.share, towards: 0) }
@@ -150,6 +162,24 @@ public func workspaceMenuStripPan(_ phase: StripPanPhase, translation: CGFloat, 
         }
     }
     return .taken
+}
+
+/// Takes the row out of the hands of the pictures.
+@MainActor private func takeOver(_ number: Int) {
+    guard let display = pan?.display else { return }
+    pan!.pictures = .asked
+    Task.startUnstructured { @MainActor in
+        let shift = await SwitchDriver.shared.pictureShift(on: display)
+        guard let now = pan, now.number == number else { return }
+        guard case .held = now.stage, var strip = strips[now.workspace]?.strip, strip.isPanned, let shift,
+              let unit = Workspace.all.first(where: { $0.name == now.workspace }).flatMap(unit)
+        else { return pan!.pictures = .none }
+        strip.beginPan(at: strip.offset - shift / unit)
+        strips[now.workspace]?.strip = strip
+        pan!.pictures = .up(until: EngineTime.current.now() + PanLimit.cover)
+        SwitchDriver.shared.wish(isCommand: false)
+        scheduleStep()
+    }
 }
 
 // MARK: Letting go
@@ -229,6 +259,13 @@ public func workspaceMenuStripPan(_ phase: StripPanPhase, translation: CGFloat, 
     let time = EngineTime.current.now()
     // Nothing waits in a line: the next step goes to where the row is to be by then
     if FocusTurn.isAnyInBody || SwitchDriver.shared.isPlacing(on: now.display) && time < now.steppedAt + PanLimit.answer { return waitForNext() }
+    switch now.pictures {
+        case .none: break
+        case .asked: return waitForNext()
+        case .up(let until):
+            if case .held = now.stage, SwitchDriver.shared.isRowCovered(now.display), time < until { return waitForNext() }
+            pan!.pictures = .none
+    }
     guard let workspace = Workspace.all.first(where: { $0.name == now.workspace }), workspace.scrolls, var strip = strips[now.workspace]?.strip, strip.isPanned,
           let unit = unit(of: workspace)
     else { return letGo() }

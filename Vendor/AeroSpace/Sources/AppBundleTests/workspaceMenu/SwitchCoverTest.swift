@@ -67,6 +67,9 @@ final class FakeHost: MotionHosting {
         return answers
     }
 
+    var shift: CGFloat = 0
+    func shift(on display: CGDirectDisplayID) async -> CGFloat? { isCovered(display) ? shift : nil }
+
     func lift(_ display: CGDirectDisplayID) {
         guard unsafe covered.remove(display) != nil else { return }
         DispatchQueue.main.async { self.onLifted?(display) }

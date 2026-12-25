@@ -256,6 +256,41 @@ struct StripPanTest {
         try await bench.finish()
     }
 
+    /// The pictures of the scroll before are half way. The row goes on from where it is seen, and they go only when its windows are
+    /// there as well: nothing jumps to the end first.
+    @Test(arguments: [0, 20], [true, false]) func aSwipeWhileThePicturesStillSlide(_ answer: Int, _ isHeld: Bool) async throws {
+        let (bench, host) = try await bench(slides: true), before = strip
+        host.liftsAtOnce = false
+        for _ in 0 ..< 2 { bench.command("focus right"); await bench.pass(30) }
+        #expect(host.isCovered(1) && focused == "c" && abs(strip.offset - 0.5) < 1e-6)
+        for app in bench.apps { app.answers = .after(answer) }
+        host.shift = 480 // A quarter of a screen before the end
+        #expect(pan(.began))
+        var lifted: CGFloat?
+        if isHeld {
+            await bench.pass(300) { if lifted == nil, !host.isCovered(1) { lifted = bench["b"].frame.minX } }
+            #expect(lifted.map { abs($0 - 480) <= 1 } == true, "\(lifted as Any)")
+            #expect(abs(strip.offset - 0.25) * unit <= 1 && faults(bench) == [])
+            await drag(bench, to: 200)
+            #expect(abs(strip.offset * unit - 280) <= 1 && faults(bench) == [])
+            #expect(pan(.cancelled))
+            host.liftsAtOnce = true
+            host.lift(1)
+            try await expectRest(bench, from: before)
+            #expect(focused == "c" && abs(strip.offset - 0.5) < 1e-6)
+        } else {
+            await bench.pass(30)
+            #expect(pan(.ended, -60, -900))
+            await bench.pass(30)
+            #expect(host.isCovered(1)) // They bend to the new place
+            host.liftsAtOnce = true
+            host.lift(1)
+            try await expectRest(bench, from: before)
+            #expect(focused == "d" && abs(strip.offset - 1) < 1e-6)
+        }
+        try await bench.finish()
+    }
+
     // MARK: Apps
 
     /// The steps don't wait in a line for it, and nobody else has to wait for it for longer than the limit.
@@ -510,17 +545,20 @@ struct StripPanTest {
 
     /// The swipe has its window, but the app in front doesn't say yet which of its windows has the focus. A second touch that
     /// comes to nothing meanwhile takes nothing back.
-    @Test(arguments: [false, true], [100, 600]) func aSecondTouchBeforeTheFocusIsThere(_ slides: Bool, _ pause: Int) async throws {
+    @Test(arguments: [false, true], [100, 400]) func aSecondTouchBeforeTheFocusIsThere(_ slides: Bool, _ pause: Int) async throws {
         let (bench, _) = try await bench(slides: slides), before = strip
-        bench.session("something slow") { await EngineTime.current.sleep(EngineTime.current.now() + .milliseconds(900)) }
-        await bench.pass(10)
+        bench["a"].benchApp.answers = .held
+        bench.pressCommand(held: 1200) // The user could just be on the way to another app, so what it says counts
         #expect(pan(.began) && pan(.ended, -70, -800))
         await bench.pass(pause)
         #expect(focused == "a")
         #expect(pan(.began))
         await bench.pass(30)
         #expect(pan(.cancelled))
-        await bench.pass(1500)
+        await bench.pass(500)
+        #expect(focused == "a")
+        bench["a"].benchApp.answers = .after(0)
+        await bench.pass(1000)
         try await expectRest(bench, from: before)
         #expect(focused == "b" && abs(strip.offset - 0.5) < 1e-6, "\(focused ?? "") at \(strip.offset)")
         try await bench.finish()

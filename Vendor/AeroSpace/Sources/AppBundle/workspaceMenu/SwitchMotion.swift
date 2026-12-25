@@ -53,6 +53,9 @@ final class SwitchMotion {
         if Self.style != .off { blur.follow(from: before, to: after) }
     }
 
+    /// How far right of their places the pictures of a row that scrolls are drawn right now.
+    func shift(on display: CGDirectDisplayID) async -> CGFloat? { await host.shift(on: display) }
+
     func dragBegan() {
         cover.dragBegan()
         blur.end()

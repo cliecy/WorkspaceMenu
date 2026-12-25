@@ -302,7 +302,7 @@ final class SwitchDriver {
         return SwitchOwner.Wish(
             number: state.wish + 1, scenes: scenes, hidden: Dictionary(plan.hidden.map { ($0.window.number, $0.window.app.pid) }) { $1 },
             focus: hasFocus ? currentFocus.live.windowOrNil.map { .window($0.number) } ?? .desktop : nil, slides: motion?.slides ?? false,
-            panned: pannedDisplay(),
+            panned: bareDisplay(),
             isCommand: isCommand,
         )
     }
@@ -318,6 +318,15 @@ final class SwitchDriver {
 
     /// Pictures would slide if a row scrolled now.
     var slidesPictures: Bool { motion?.slides ?? false }
+
+    /// The pictures of a row that scrolls are up there and hide its windows. False once the windows are in place below them.
+    func isRowCovered(_ display: UInt32) -> Bool {
+        guard let cover = state.stages.first(where: { $0.display.id == display })?.cover else { return false }
+        return cover.isScroll && cover.phase != .landing
+    }
+    /// The same until the last picture is gone.
+    func hasRowPictures(_ display: UInt32) -> Bool { state.stages.first { $0.display.id == display }?.cover?.isScroll ?? false }
+    func pictureShift(on display: UInt32) async -> CGFloat? { await motion?.shift(on: display) }
 
     /// Nothing else is going on there that a row in the hand would disturb.
     func mayPan(_ display: UInt32) -> Bool {
