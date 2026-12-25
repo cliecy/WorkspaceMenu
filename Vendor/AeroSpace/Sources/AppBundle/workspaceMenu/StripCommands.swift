@@ -242,7 +242,7 @@ private func scrolledIn(_ frame: CGRect, _ area: CGRect) -> CGRect {
     }
     if sizes == smallestSizes { return false }
     var next = strip
-    next.fit(on: screen, minimumSizes: sizes, holdsView: isEdgeHeld(in: next))
+    next.fit(on: screen, minimumSizes: sizes, narrow: narrowWidths, holdsView: isEdgeHeld(in: next))
     if next.columns.count < strip.columns.count { return false }
     (smallestSizes, strip) = (sizes, next)
     return true

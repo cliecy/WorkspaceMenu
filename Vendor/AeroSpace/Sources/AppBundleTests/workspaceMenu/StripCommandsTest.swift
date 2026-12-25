@@ -224,6 +224,8 @@ final class StripCommandsTest {
         let ws = workspace([[1], [2], [3], [4]], focused: 2), screen = ws.stripScreen
         func frame(_ id: Int) -> CGRect { strip(ws).placements(on: screen).first { $0.window == UInt64(id) }!.stripFrame }
         let start = [1, 2, 3].map(frame)
+        currentlyManipulatedWithMouseWindowId = window(2).windowId
+        defer { currentlyManipulatedWithMouseWindowId = nil }
         var held = frame(2)
         for _ in 0 ..< 20 { // The right edge, inwards
             held.size.width -= 13

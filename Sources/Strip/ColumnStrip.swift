@@ -251,6 +251,9 @@ public struct ColumnStrip: Equatable, Sendable {
             known.minimumSizes = Dictionary(uniqueKeysWithValues: known.minimumSizes.compactMap { old, size in
                 ids[old.rawValue].map { (WindowID(rawValue: $0), size) }
             })
+            known.narrow = Dictionary(uniqueKeysWithValues: known.narrow.compactMap { old, width in
+                ids[old.rawValue].map { (WindowID(rawValue: $0), width) }
+            })
             limits = known
         }
         self.places = places
@@ -294,14 +297,16 @@ public struct ColumnStrip: Equatable, Sendable {
     /// again where there is room. Only an edit of one of them makes that lasting. A limit larger than the screen counts
     /// as the whole screen.
     ///
+    /// `narrow`: how wide windows are that don't fill their column. macOS goes by that at the edge to another display.
+    ///
     /// `holdsView`: the mouse has an edge of a window. The columns don't move away beneath it, and if much of the screen is
     /// empty, that is put right once it lets go.
     @discardableResult
-    public mutating func fit(on screen: StripScreen, minimumSizes: [UInt64: CGSize], holdsView: Bool = false) -> Bool {
+    public mutating func fit(on screen: StripScreen, minimumSizes: [UInt64: CGSize], narrow: [UInt64: Double] = [:], holdsView: Bool = false) -> Bool {
         change { strip in
             strip.holdsView = holdsView
             strip.keepingFocusInPlace {
-                $0.limits = StripLimits(screen, minimumSizes: minimumSizes, windows: $0.order)
+                $0.limits = StripLimits(screen, minimumSizes: minimumSizes, narrow: narrow, windows: $0.order)
                 $0.portrait = screen.isPortrait
             }
         }
@@ -473,9 +478,13 @@ public struct ColumnStrip: Equatable, Sendable {
     @discardableResult
     public mutating func moveEdge(_ edge: StripDirection, of window: UInt64, by share: Double) -> Bool {
         guard share.isFinite, contains(window) else { return false }
-        return edge.isHorizontal
+        let before = holdsView
+        holdsView = true // The next `fit` knows whether the mouse still has it
+        let hasMoved = edge.isHorizontal
             ? adjustWidth(of: window, from: edge, by: share)
             : changeHeight(of: window, by: share, from: edge)
+        if !hasMoved { holdsView = before }
+        return hasMoved
     }
 
     /// Every column as wide as a new one, and the windows of every stack equally high. Stacks stay together.
@@ -890,44 +899,47 @@ extension ColumnStrip {
         }
     }
 
-    /// Where the next column is parked, so much of the screen may stay empty.
-    private static let mostEmpty = 1.0 / 3
-
-    /// Beside another display a column of which too little would be here is parked. If that leaves more than a third of
-    /// the screen empty, the view goes where the columns on the other side fill it. If they can't either, the focused
-    /// column stands in the middle, unless that would take something from another one in view. Nil if all is well.
+    /// At rest no part of the screen stays empty as long as a column isn't completely in view. Beside another display, and where only a
+    /// sliver of it would be seen, a column is parked. Then the view goes where the columns fill the most, as near as possible,
+    /// and always with all of the focused one. If no other can be seen at all, that one stands in the middle. Nil if all is well.
     private func offsetWithLessEmpty(_ shown: Workspace, near offset: Double) -> Double? {
-        guard let limits, limits.sharesEdge, shown.columns.count > 1 else { return nil }
-        var end = 0.0
-        let edges = shown.columns.map { column in
-            defer { end += column.width.share(portrait: portrait) }
-            return (left: end, right: end + column.width.share(portrait: portrait))
-        }
-        let focused = edges[shown.focusedColumn]
-        if holdsView { return min(max(shown.scrollOffset, focused.right - 1), focused.left) }
+        guard let limits, shown.columns.count > 1 else { return nil }
+        let edges = edges(of: shown), focused = edges[shown.focusedColumn], end = edges.last!.right
+        if holdsView { return limits.sharesEdge ? min(max(shown.scrollOffset, focused.right - 1), focused.left) : nil }
         if end <= 1 + 1e-9 { return nil }
-        func parts(_ offset: Double) -> [Double] { shares(edges, at: offset, limits) }
-        func isFull(_ parts: [Double]) -> Bool { 1 - parts.reduce(0, +) <= Self.mostEmpty + 1e-6 }
-        let now = parts(offset)
-        if isFull(now) { return nil }
-        let first = max(focused.right - 1, 0), last = min(focused.left, max(end - 1, 0))
-        var best: (offset: Double, filled: Double)?
-        let ways = ([first, last] + edges.map(\.left) + edges.map { $0.right - 1 }).sorted()
-        for way in ways where first <= way && way <= last {
-            let filled = parts(way)
-            guard isFull(filled) else { continue }
-            let sum = filled.reduce(0, +)
-            if let best {
-                // The fullest, of equally full ones the nearest, and of two at the same distance the left one
-                if sum < best.filled - 1e-6 { continue }
-                if sum < best.filled + 1e-6, abs(way - offset) >= abs(best.offset - offset) - 1e-7 { continue }
-            }
-            best = (way, sum)
+        func filled(_ offset: Double) -> Double { shares(edges, at: offset, limits).reduce(0, +) }
+        let first = max(focused.right - 1, 0), last = max(min(focused.left, end - 1), first)
+        // How much is filled changes its slope or jumps only at these
+        var ways = [offset, first, last]
+        for edge in edges { ways += [edge.left, edge.right - 1] + limits.lastOffsets(from: edge.left, to: edge.right) }
+        ways = ways.filter { first - 1e-9 <= $0 && $0 <= last + 1e-9 }
+        let fills = ways.map(filled), most = fills.max() ?? 0
+        if most <= focused.right - focused.left + limits.point { return (focused.left + focused.right) / 2 - 0.5 }
+        var best: Double?
+        for (way, fill) in zip(ways, fills) where fill >= most - limits.point {
+            guard let old = best else { best = way; continue }
+            // The nearest, and of two at the same distance the left one
+            let (new, now) = (abs(way - offset), abs(old - offset))
+            if new < now - 1e-7 || new < now + 1e-7 && way < old { best = way }
         }
-        if let best { return best.offset }
-        let middle = (focused.left + focused.right) / 2 - 0.5
-        let then = parts(middle)
-        return now.indices.allSatisfy { then[$0] >= now[$0] - 1e-6 } ? middle : nil
+        return best
+    }
+
+    /// Where a column stands in the row, in shares of the screen.
+    struct Edges {
+        let left, right: Double
+        /// The widths of its windows that don't fill it, if all of them are like that.
+        let narrow: [Double]
+    }
+
+    func edges(of shown: Workspace) -> [Edges] {
+        var end = 0.0
+        return shown.columns.map { column in
+            let left = end
+            end += column.width.share(portrait: portrait)
+            let narrow = column.windows.compactMap { limits?.narrow[$0] }
+            return Edges(left: left, right: end, narrow: narrow.count == column.windows.count ? narrow : [])
+        }
     }
 
     /// Brings `places` in line with the strip after a change.

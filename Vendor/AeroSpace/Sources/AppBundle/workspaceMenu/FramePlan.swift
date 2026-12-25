@@ -497,7 +497,7 @@ struct FramePlan {
             // While paused nobody has told the strip what came and went
             var columns = kept
             columns.sync(windows: live.map(\.windowId.rawId), focused: nil, portrait: context.screen.isPortrait)
-            let places = Dictionary(uniqueKeysWithValues: columns.placements(on: context.screen, context.lag, narrow: narrowWidths).map { ($0.window, $0) })
+            let places = Dictionary(uniqueKeysWithValues: columns.placements(on: context.screen, context.lag).map { ($0.window, $0) })
             note(root, context.area, context.area)
             leftAlone += windows.filter { !$0.lifeStatus.isInhabited }.map { LeftAlone(window: $0, reason: .takesNoSpace) }
             var stands: [UInt32: CGRect] = [:]
