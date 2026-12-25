@@ -143,6 +143,9 @@ final class FocusOwner {
             requests.overlayClosed(pid: window.app.pid)
         }
         if window?.isNewSince != nil { return } // Nobody knows yet whether it is a popup. The answer comes with its place
+        if let pid = requests.leftOffScreen(report(window)) {
+            if await hides(pid) { requests.leftIsHidden(pid, now: now) } else { requests.leftIsNotHidden(pid) }
+        }
         if let last = requests.leaves(report(window), read: read, now: now), await hasEnded(last.window) {
             // One that hides as soon as another one is chosen has not made macOS choose that one
             let isAppGone = hasQuit(last.pid) || app(last.pid)?.isHidden == true && requests.newest?.app != window?.app.pid
@@ -184,22 +187,31 @@ final class FocusOwner {
 
     private func hasQuit(_ pid: Int32) -> Bool { app(pid)?.hasQuit ?? true }
 
-    /// Its windows close a moment before it is gone. In a task of its own: a command cancels the refresh that asks this, and
-    /// then no sleep in it waits any more. A fixed number of rounds ends whatever the clock does.
-    private func quits(_ pid: Int32) async -> Bool {
-        if hasQuit(pid) { return true }
-        let known = Signal()
+    /// Its windows close a moment before it is gone.
+    private func quits(_ pid: Int32) async -> Bool { await becomes(within: Self.endLimit) { self.hasQuit(pid) } }
+
+    /// The same with ⌘H. An app that is hidden and says so later than this is taken for one that is not.
+    private func hides(_ pid: Int32) async -> Bool { await becomes(within: Self.hideLimit) { self.app(pid)?.isHidden == true } }
+    static let hideLimit: Duration = .milliseconds(300)
+
+    /// In a task of its own: a command cancels the refresh that asks this, and then no sleep in it waits any more. A fixed number
+    /// of rounds ends whatever the clock does.
+    private func becomes(within limit: Duration, _ isTrue: @escaping @MainActor () -> Bool) async -> Bool {
+        if isTrue() { return true }
+        let known = Signal(), pause: Duration = .milliseconds(10)
         Task.startUnstructured { @MainActor in
-            for _ in 0 ..< 10 where !self.hasQuit(pid) { await EngineTime.current.sleep(self.now + Self.endLimit / 10) }
+            for _ in 0 ..< Int(limit / pause) where !isTrue() { await EngineTime.current.sleep(self.now + pause) }
             known.fire()
         }
         await known.wait(until: nil)
-        return hasQuit(pid)
+        return isTrue()
     }
 
     func cameToFront(pid: Int32) {
         let isLeftHidden = requests.appInFront.map { $0 != pid && app($0)?.isHidden == true } ?? false
-        perform(requests.cameToFront(pid: pid, isLeftHidden: isLeftHidden, now: now))
+        let left = requests.windowInFront.flatMap { $0.pid == pid || $0 == .desktop ? nil : Window.get(byId: $0.window) }
+        let isLeftOffScreen = left.map { !$0.inNativeSpace && SwitchDriver.shared.isOffScreen($0.number) } ?? false
+        perform(requests.cameToFront(pid: pid, isLeftHidden: isLeftHidden, isLeftOffScreen: isLeftOffScreen, now: now))
         if pid == FocusRequests.Target.desktop.pid { watchPointerOnDesktop() }
         overlays = pid == FocusRequests.Target.desktop.pid ? nil : (pid, SwitchDriver.shared.overlays(of: pid))
         Task.startUnstructured { @MainActor in // It can show a moment after its app has come

@@ -408,6 +408,69 @@ struct FocusBenchTest {
         }
     }
 
+    /// On a real Mac the windows are gone first, macOS brings the next app, and says only then that this one is hidden. Soon after a
+    /// command the engine asked for the hidden window again, and later it followed the next app to its workspace.
+    @Test(arguments: [40, 100, 200], [600, 3000]) func cmdHHidesTheAppAlsoIfMacOSSaysSoLater(_ delay: Int, _ pause: Int) async throws {
+        for isAlone in [true, false] {
+            let bench = try await bench(["7", "3"])
+            config.automaticallyUnhideMacosHiddenApps = false
+            if !isAlone { bench.window("beside", on: "3") }
+            bench.command("workspace 7")
+            try await bench.settle()
+            bench.command("workspace 3")
+            await bench.pass(pause)
+            let app = bench.mac.front!.benchApp, hidden = bench.mac.front!
+            bench.mac.bringLastForTests(bench.windows[0]) // The next app is the one on 7
+            bench.log.clear()
+            bench.pressCmdH(saysSoAfter: delay)
+            try await bench.settle()
+            #expect(app.isHidden && !bench.log.has(.askFocus(hidden.label)) && globalFocus.workspace.name == "3", "\(bench.log.text)")
+            #expect(bench.mac.isDesktop == isAlone && (isAlone || bench.mac.front?.nodeWorkspace?.name == "3"), "\(bench.log.text)")
+            #expect(!bench.log.has(.hide(hidden.label)))
+            try await bench.finish()
+        }
+    }
+
+    /// `automatically-unhide-macos-hidden-apps`: ⌘H is undone. The window comes back to its place with the keys, and the others stay
+    /// where they are.
+    @Test(arguments: [0, 100, 200], [600, 3000]) func cmdHIsUndoneWithoutMovingAnything(_ delay: Int, _ pause: Int) async throws {
+        let bench = try await bench(["7", "3"])
+        config.automaticallyUnhideMacosHiddenApps = true
+        bench.window("beside", on: "3")
+        let hidden = bench.windows[1]
+        bench.click(hidden)
+        try await bench.settle()
+        bench.command("workspace 7")
+        try await bench.settle()
+        bench.command("workspace 3")
+        await bench.pass(pause)
+        #expect(bench.mac.front === hidden, "\(bench.log.text)")
+        bench.mac.bringLastForTests(bench.windows[0])
+        let places = bench.windows.map(\.frame.cgRect)
+        bench.log.clear()
+        bench.pressCmdH(saysSoAfter: delay)
+        await bench.pass(delay)
+        // As `GlobalObserver.onHideApp`
+        bench.session("hidden", .globalObserver("didHideApplication")) { _ = hidden.focusWindow() }
+        bench.hide(hidden.benchApp, false)
+        try await bench.settle()
+        #expect(bench.windows.map(\.frame.cgRect) == places, "\(bench.log.text)")
+        #expect(bench.mac.front === hidden && globalFocus.windowOrNil === hidden, "\(bench.log.text)")
+        #expect(bench.windows.allSatisfy { !bench.log.has(.moved($0.label)) }, "\(bench.log.text)")
+        try await bench.finish()
+    }
+
+    /// The window left the screen for another reason, and the user has chosen the next app.
+    @Test func anAppChosenOnAnotherDesktopIsFollowed() async throws {
+        let bench = try await bench(["7", "3"])
+        await bench.pass(3000)
+        bench.windows[1].isElsewhere = true
+        bench.chooseApp(of: bench.windows[0])
+        try await bench.settle()
+        expectEnd("7", bench, "another desktop")
+        try await bench.finish()
+    }
+
     /// Hidden from outside while the user is elsewhere: nobody loses the keyboard.
     @Test func anAppThatHidesBehindAPanelTakesNoKeys() async throws {
         let bench = try await bench(["7", "3"])

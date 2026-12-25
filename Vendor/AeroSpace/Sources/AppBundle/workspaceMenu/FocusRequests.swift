@@ -113,6 +113,8 @@ struct FocusRequests {
         var isClicked = false
         /// Control or Option went down before it came, as for a launcher. That chooses no window.
         var isByLauncherKey = false
+        /// The app that was in front, if its window had left the screen already when this one came. See `leftIsHidden`.
+        var left: Int32?
 
         var target: Target? { window.map { Target(window: $0, pid: pid) } }
     }
@@ -511,7 +513,9 @@ struct FocusRequests {
 
     /// macOS says that an app came to the front. Unlike a read, this doesn't wait for the app. `isLeftHidden`: the app that
     /// was in front before is hidden by now.
-    mutating func cameToFront(pid: Int32, isLeftHidden: Bool = false, now: ContinuousClock.Instant) -> [Action] {
+    ///
+    /// `isLeftOffScreen`: macOS doesn't say so yet, but its window has gone from the screen.
+    mutating func cameToFront(pid: Int32, isLeftHidden: Bool = false, isLeftOffScreen: Bool = false, now: ContinuousClock.Instant) -> [Action] {
         if front?.pid == pid, !isBlank || !isChosen(.anyWindow(ofApp: pid), isDebt: true) {
             blankSince = nil // Back from the desktop or a panel
             return []
@@ -522,7 +526,9 @@ struct FocusRequests {
             choice = nil
             if newest?.target?.pid == left { newest?.state = .confirmed } // It was there, and nobody waits for it any more
         }
+        let left = isLeftOffScreen && !isLeftHidden && !isClickOpen ? front?.pid : nil
         front = Front(pid: pid, before: lastFront, number: nextNumber(), time: now)
+        front?.left = left
         blankSince = nil
         if let newest, newest.app == pid, !isChoiceOpen { return [] }
         if let newest, let target = newest.target, target.pid == pid, newest.state == .sent || newest.state == .missed {
@@ -541,9 +547,32 @@ struct FocusRequests {
             newest = Request(target: nil, number: nextNumber(), state: .sent, app: pid)
             return [.withdraw]
         }
-        guard isDebt, recentEnd(now) == nil, newest != nil else { return [] }
+        // What it is about shows with the read. Asking for the window that has gone would show a hidden app again
+        guard isDebt, recentEnd(now) == nil, newest != nil, left == nil || newest?.target?.pid != left else { return [] }
         return echo(now, isDebt: true)
     }
+
+    /// The app whose window had left the screen before the one of this report came, as long as nobody knows why.
+    func leftOffScreen(_ report: Report) -> Int32? {
+        guard case .window(let window, _, _, _) = report, let front, front.pid == window.pid else { return nil }
+        return front.left
+    }
+
+    /// It is hidden: that was ⌘H. macOS says so up to 0.2 s after the windows have gone, and has brought the next app by then.
+    /// Nobody has chosen that one.
+    mutating func leftIsHidden(_ pid: Int32, now: ContinuousClock.Instant) {
+        guard front?.left == pid else { return }
+        front?.left = nil
+        end = End(pid: pid, time: now, isAppGone: true)
+        choice = nil
+        if newest?.target?.pid == pid || newest?.app == front?.pid { newest?.state = .confirmed }
+    }
+
+    /// Its window went for another reason: another desktop of Mission Control, for example.
+    mutating func leftIsNotHidden(_ pid: Int32) { if front?.left == pid { front?.left = nil } }
+
+    /// The window in front, as macOS said last.
+    var windowInFront: Target? { front?.target }
 
     /// The time from `Action.check` has come. Nil if macOS has to be asked where the focus is.
     mutating func due(_ check: Int, now: ContinuousClock.Instant) -> [Action]? {
