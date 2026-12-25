@@ -1130,6 +1130,7 @@ final class PassBench {
         EngineTime.current = clock.engineTime
         FocusOwner.shared.activate = { [weak self] pid in self?.mac.activate(pid: pid) }
         FocusOwner.shared.insist = { [weak self] pid in self?.mac.insist(pid: pid) }
+        FocusOwner.shared.windows = { [weak self] tell in tell(self.map { Set($0.windows.filter { !$0.isClosed }.map(\.number)) }) }
         FocusOwner.shared.appInFront = { [weak self] in self?.mac.frontPid }
         FocusOwner.shared.app = { [weak self] pid in self?.apps.first { $0.pid == pid } }
         FocusOwner.shared.withdraw = { [weak self] in self?.mac.withdrawFocus() }
@@ -1209,7 +1210,7 @@ final class PassBench {
     // MARK: What the engine does
 
     @discardableResult
-    func session(_ what: String, _ event: RefreshSessionEvent = .hotkeyBinding, picksWorkspace: Bool = false, picksFocus: Bool = false,
+    func session(_ what: String, _ event: RefreshSessionEvent = .hotkeyBinding, picksWorkspace: WorkspacePick? = nil, picksFocus: Bool = false,
                  _ body: @escaping @MainActor () async throws -> Void) -> BenchSession {
         start(what) { try await runLightSession(event, .forceRun, picksWorkspace: picksWorkspace, picksFocus: picksFocus, body: body) }
     }

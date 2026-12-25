@@ -50,7 +50,7 @@ func runRefreshPass(
 func runLightSession<T>(
     _ event: RefreshSessionEvent,
     _: RunSessionGuard,
-    picksWorkspace: Bool = false, // WorkspaceMenu: see FocusTurn
+    picksWorkspace: WorkspacePick? = nil, // WorkspaceMenu: see FocusTurn
     picksFocus: Bool = false,
     body: @MainActor () async throws -> T,
 ) async throws -> T {
