@@ -618,6 +618,13 @@ enum L {
         count == 1 ? tr("1 window is back in the layout", "已把 1 个窗口放回布局")
             : tr("\(count) windows are back in the layout", "已把 \(count) 个窗口放回布局")
     }
+    /// Windows of a scrolling workspace that are out of view.
+    static func windowsAside(_ aside: WindowsAside) -> String {
+        func more(_ count: Int) -> String { count == 1 ? "1 more window" : "\(count) more windows" }
+        if aside.right == 0 { return tr("\(more(aside.left)) on the left", "左边还有 \(aside.left) 个窗口") }
+        if aside.left == 0 { return tr("\(more(aside.right)) on the right", "右边还有 \(aside.right) 个窗口") }
+        return tr("\(more(aside.left)) on the left, \(aside.right) on the right", "左边还有 \(aside.left) 个窗口，右边还有 \(aside.right) 个")
+    }
     // A maximized window (`fullscreen`) that covers the others
     static func windowMaximized(_ app: String) -> String { tr("\(app) is maximized", "\(app) 已最大化") }
     static func maximizedCovers(_ app: String, _ count: Int) -> String {

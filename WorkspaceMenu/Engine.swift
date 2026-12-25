@@ -166,6 +166,9 @@ final class EngineSession {
             workspaceMenuTilingLayoutChosen = { [weak modes] workspace, layout in
                 modes?.engineChose(EmbeddedWindowEngine.convert(layout), for: workspace)
             }
+            workspaceMenuStripRefused = { [weak modes] reason in
+                modes?.announce(WindowModeController.stripRefusal(reason.rawValue))
+            }
             workspaceMenuWorkspaceShapeChanged = { [weak modes] workspace in
                 modes?.displayShapeChanged(workspace)
             }
@@ -222,6 +225,7 @@ final class EngineSession {
             workspaceMenuActionHandler = nil
             workspaceMenuOnDemandWindowAdded = nil
             workspaceMenuTilingLayoutChosen = nil
+            workspaceMenuStripRefused = nil
             workspaceMenuWindowFloatingChanged = nil
             workspaceMenuWindowMaximizedChanged = nil
             workspaceMenuWorkspaceWindowsChanged = nil

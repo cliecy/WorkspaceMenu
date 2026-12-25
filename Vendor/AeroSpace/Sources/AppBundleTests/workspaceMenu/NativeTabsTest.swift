@@ -1,6 +1,7 @@
 @testable import AppBundle
 import AppKit
 import Common
+import Strip
 import Testing
 
 // WorkspaceMenu: a native macOS tab group counts as one window (workspaceMenu/NativeTabs.swift).
@@ -162,6 +163,70 @@ final class NativeTabsTest {
         frames[4] = frames[2] // The window server may still know the closed tab
         try await go([1, 4, 3], focus: 4, after: 0.2)
         assertPlaces(ws, [1, 4, 3])
+    }
+
+    // MARK: In a scrolling workspace
+
+    /// [1] [2 3], with sizes of their own.
+    private func startScrolling() async throws -> Workspace {
+        config.enableNormalizationFlattenContainers = true
+        let ws = try await start(kept: false)
+        workspaceMenuSetTilingLayouts(default: .free, workspaces: [ws.name: .scrolling])
+        try await go([1, 2, 3], focus: 2)
+        strips[ws.name]!.strip.focus(3)
+        strips[ws.name]!.strip.join(.left)
+        strips[ws.name]!.strip.resizeHeight(by: 0.1)
+        strips[ws.name]!.strip.resize(by: 0.2)
+        try await go([1, 2, 3], focus: 2)
+        return ws
+    }
+
+    private func assertStrip(_ ws: Workspace, _ expected: ColumnStrip, tab: OpaqueWindowId, sourceLocation: SourceLocation = #_sourceLocation) {
+        var strip = strips[ws.name]!.strip
+        #expect(strip.away.isEmpty, sourceLocation: sourceLocation)
+        strip.renumber { $0 == tab.rawId ? 2 : $0 }
+        assertEquals(strip.columns, expected.columns, sourceLocation: sourceLocation)
+        assertEquals(tiled(ws), [1, tab, 3], sourceLocation: sourceLocation)
+    }
+
+    @Test func tabsKeepTheirPlaceInAStrip() async throws {
+        let ws = try await startScrolling()
+        let before = strips[ws.name]!.strip
+        frames[4] = frames[2]
+        for _ in 0 ..< 2 {
+            try await go([1, 4, 3], focus: 4)
+            assertStrip(ws, before, tab: 4)
+            try await go([1, 2, 3], focus: 2)
+            assertStrip(ws, before, tab: 2)
+        }
+        frames[2] = nil
+        frames[4] = window(2)!.lastAppliedLayoutPhysicalRect!.cgRect
+        try await go([1, 4, 3], closed: [2], focus: 4)
+        assertStrip(ws, before, tab: 4)
+    }
+
+    @Test func theNextTabComesBackToThePlaceInAStripAfterCloseCommand() async throws {
+        let ws = try await startScrolling()
+        let before = strips[ws.name]!.strip
+        await refreshModel_nonCancellable()
+        window(2)!.unbindFromParent()
+        await refreshModel_nonCancellable()
+        shown = [1, 3]
+        try await layout()
+        assertEquals(strips[ws.name]!.strip.order, [1, 3])
+        frames[4] = frames[2]
+        try await go([1, 4, 3], focus: 4, after: 0.2)
+        assertStrip(ws, before, tab: 4)
+    }
+
+    @Test func theNewTabSeenBeforeTheOldOneLeavesDrawsNoColumnInAStrip() async throws {
+        let ws = try await startScrolling()
+        let before = strips[ws.name]!.strip
+        frames[4] = frames[2]
+        try await go([1, 2, 4, 3], focus: 4)
+        assertEquals(strips[ws.name]!.strip.order, [1, 2, 3])
+        try await go([1, 4, 3], focus: 4)
+        assertStrip(ws, before, tab: 4)
     }
 
     // MARK: Tabs that arrive slightly apart

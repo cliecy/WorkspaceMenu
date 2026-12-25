@@ -88,6 +88,18 @@ enum SwitchOwner {
         var windows: [Shown]
         /// A native fullscreen Space is in front of it, so nobody sees the order and the window list doesn't have it.
         var isOutOfSight = false
+        /// Where each window of a scrolling workspace stands on its strip, in and out of view. Nil for other workspaces.
+        var strip: [WindowId: CGRect]?
+
+        /// How far the strip has moved sideways since `old`: what most of its windows have in common. The others were moved
+        /// on the strip. Nil if it hasn't scrolled.
+        func scroll(since old: [WindowId: CGRect]?) -> CGFloat? {
+            guard let strip, let old else { return nil }
+            var counts: [CGFloat: Int] = [:]
+            for (id, frame) in strip { if let before = old[id] { counts[(frame.minX - before.minX).rounded(), default: 0] += 1 } }
+            let most = counts.max { ($0.value, -abs($0.key), $0.key) < ($1.value, -abs($1.key), $1.key) }
+            return most.flatMap { abs($0.key) > 1 ? $0.key : nil }
+        }
     }
 
     enum Focus: Equatable {
@@ -104,7 +116,7 @@ enum SwitchOwner {
         var hidden: [WindowId: AppId]
         /// Nil if nobody asked for anything, as in a refresh. That also leaves the limits as they are.
         var focus: Focus?
-        /// Pictures may cover a display that changes its workspace.
+        /// Pictures may cover a display that changes its workspace or scrolls.
         var slides = false
     }
 
@@ -277,6 +289,8 @@ enum SwitchOwner {
         var askedAt: Time
         /// `Stage.version` it was asked for.
         var version: Int
+        /// The workspace stays the same.
+        var isScroll = false
     }
 
     struct Stage {
@@ -468,15 +482,19 @@ private struct Step {
             }
             guard scene.isOther(than: stage.scene) else { continue }
             let isSwitch = stage.scene.map { $0.workspace != scene.workspace } ?? false
+            let isScroll = !isSwitch && scene.scroll(since: stage.scene?.strip) != nil
+            if isSwitch { stage.cover?.isScroll = false }
             stage.scene = scene
             stage.version += 1
-            if isCommand || isSwitch {
+            if isCommand || isSwitch || isScroll {
                 stage.since = now
                 stage.isFresh = false
             }
             switch stage.phase {
-                case nil, .landing: if isSwitch, wish.slides, !scene.isOutOfSight, !state.isLocked, now >= state.noCoverUntil { askCover(&stage, .asked) }
-                case .up: askCover(&stage, .changing)
+                case nil, .landing: if isSwitch || isScroll, wish.slides, !scene.isOutOfSight, !state.isLocked, now >= state.noCoverUntil {
+                    askCover(&stage, .asked, isScroll: isScroll)
+                }
+                case .up: askCover(&stage, .changing, isScroll: stage.cover!.isScroll)
                 case .asked, .changing: break // Again when it has answered
             }
             state.stages[index] = stage
@@ -654,9 +672,9 @@ private struct Step {
 
     private func stage(_ display: Owner.DisplayId) -> Int? { state.stages.firstIndex { $0.display.id == display } }
 
-    private mutating func askCover(_ stage: inout Owner.Stage, _ phase: Owner.Cover.Phase) {
+    private mutating func askCover(_ stage: inout Owner.Stage, _ phase: Owner.Cover.Phase, isScroll: Bool) {
         state.lastNumber += 1
-        stage.cover = Owner.Cover(phase: phase, number: state.lastNumber, askedAt: now, version: stage.version)
+        stage.cover = Owner.Cover(phase: phase, number: state.lastNumber, askedAt: now, version: stage.version, isScroll: isScroll)
         actions.append(.cover(stage.display.id, number: state.lastNumber))
     }
 
@@ -670,7 +688,7 @@ private struct Step {
             state.stages[index].cover = nil
         } else if cover.version < state.stages[index].version {
             var stage = state.stages[index]
-            askCover(&stage, .changing)
+            askCover(&stage, .changing, isScroll: cover.isScroll)
             state.stages[index] = stage
         } else {
             state.stages[index].cover!.phase = .up

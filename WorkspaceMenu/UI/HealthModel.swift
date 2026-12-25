@@ -319,7 +319,7 @@ final class HealthModel: ObservableObject {
             let stored = settings.workspaces.values.compactMap(\.keepLayout)
             let free = settings.newWorkspaceLayout == WindowModeSettings.freeLayout
             lines.append("Keep layout: \(stored.filter { $0 }.count) on, \(stored.filter { !$0 }.count) off"
-                         + " | new workspaces: \(keep ? "on" : "off")\(free ? ", free tiling" : "")"
+                         + " | new workspaces: \(keep ? "on" : "off")\(settings.newWorkspaceChoice == WindowModeSettings.scrollingLayout ? ", scrolling" : free ? ", free tiling" : "")"
                          + " | restore available: \(settings.canRestore)")
         }
         for (index, frame) in displays.enumerated() {
