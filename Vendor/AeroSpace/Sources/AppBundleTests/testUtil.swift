@@ -90,6 +90,7 @@ func setUpWorkspacesForTests() {
     nativeTabsServerForTests = nil
     NativeTabs.shared.reset()
     SavedPlaces.resetForTests()
+    LeftPlaces.resetForTests()
     workspaceMenuArrangementNoted = nil
 }
 

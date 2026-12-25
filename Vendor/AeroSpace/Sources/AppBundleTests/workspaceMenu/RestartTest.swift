@@ -66,11 +66,13 @@ struct RestartTest {
     /// Sizes may differ by what rounding in the file makes.
     private func expectSame(_ now: SavedArrangement, _ before: SavedArrangement, _ comment: Comment? = nil, sourceLocation: SourceLocation = #_sourceLocation) {
         func trees(_ arrangement: SavedArrangement) -> [String: LayoutShape] {
-            Dictionary(uniqueKeysWithValues: arrangement.workspaces.compactMap { workspace in workspace.tree.map { (workspace.name, $0) } })
+            Dictionary(uniqueKeysWithValues: arrangement.workspaces.flatMap { workspace in
+                [(workspace.name, workspace.tree), ("\(workspace.name) with all", workspace.whole)].compactMap { name, tree in tree.map { (name, $0) } }
+            })
         }
         func rest(_ arrangement: SavedArrangement) -> SavedArrangement {
             var rest = arrangement.lasting
-            for index in rest.workspaces.indices { rest.workspaces[index].tree = nil }
+            for index in rest.workspaces.indices { (rest.workspaces[index].tree, rest.workspaces[index].whole) = (nil, nil) }
             rest.workspaces.sort { $0.name < $1.name }
             rest.windows.sort { $0.id < $1.id }
             return rest
@@ -1195,30 +1197,11 @@ private final class LeftWindow: WriterApp, @unchecked Sendable { // One thread a
 
 extension LayoutShape {
     /// Every window has some width and height.
-    fileprivate var leavesRoom: Bool {
+    var leavesRoom: Bool {
         switch self {
             case .slot: true
             case .tiles(_, let parts): parts.allSatisfy { $0.weight > 0 && $0.shape.leavesRoom }
             case .accordion(_, let children): children.allSatisfy(\.leavesRoom)
-        }
-    }
-
-    /// The same tree with the same shares, to a hundredth of a point on a display. A hidden workspace has the lengths of
-    /// the display it was last seen on.
-    func isAbout(_ other: LayoutShape) -> Bool {
-        func shares(_ parts: [LayoutShapePart]) -> [Double] {
-            let total = parts.reduce(0) { $0 + $1.weight }
-            return parts.map { $0.weight / total }
-        }
-        return switch (self, other) {
-            case (.slot(let a), .slot(let b)): a == b
-            case (.tiles(let ownDirection, let own), .tiles(let direction, let parts)):
-                ownDirection == direction && own.count == parts.count
-                    && zip(shares(own), shares(parts)).allSatisfy { abs($0 - $1) < 0.00001 }
-                    && zip(own, parts).allSatisfy { $0.shape.isAbout($1.shape) }
-            case (.accordion(let ownDirection, let own), .accordion(let direction, let children)):
-                ownDirection == direction && own.count == children.count && zip(own, children).allSatisfy { $0.isAbout($1) }
-            default: false
         }
     }
 }

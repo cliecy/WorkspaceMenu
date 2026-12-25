@@ -97,7 +97,7 @@ public struct SavedDisplay: Equatable, Sendable {
         if shows == workspace { shows = workspaces.first ?? "" }
     }
 
-    var isPortrait: Bool { frame.height > frame.width }
+    public var isPortrait: Bool { frame.height > frame.width }
 }
 
 /// One window. The first six fields are those of versions before 3.0.
@@ -120,7 +120,7 @@ public struct SavedWindow: Equatable, Sendable {
     public var overGaps: Bool
     /// Where a floating window was before it was maximized.
     public var before: CGRect?
-    /// In the Dock. It comes back on the workspace in front then, and `workspace` only says which one that was.
+    /// In the Dock. It comes back on the workspace in front then, and `workspace` says where it was before.
     public var minimized: Bool
 
     public init(id: UInt64, pid: Int32, bundleId: String? = nil, workspace: String, frame: CGRect? = nil, floating: Bool = false,
@@ -154,7 +154,10 @@ public struct SavedWorkspace: Equatable, Sendable {
     public var followsDisplay: Bool
     /// The tiled windows with their shares of the space. Slots are window numbers.
     public var tree: LayoutShape?
-    /// The order of the windows of a kept layout, with those that are away for now (floated, in native fullscreen).
+    /// The tree with those in their places that are away for now: in native fullscreen, in the Dock or hidden with their
+    /// app. Nil when there are none.
+    public var whole: LayoutShape?
+    /// The order of the windows of a kept layout, also of those that are away or float for now.
     public var order: [UInt64]
     /// Its windows, the one used last first.
     public var recent: [UInt64]
@@ -162,13 +165,14 @@ public struct SavedWorkspace: Equatable, Sendable {
     public var scroll: SavedScroll?
 
     public init(name: String, keeps: Bool = true, layout: LayoutRecipe? = nil, root: LayoutRoot = LayoutRoot(), followsDisplay: Bool = false,
-                tree: LayoutShape? = nil, order: [UInt64] = [], recent: [UInt64] = [], scroll: SavedScroll? = nil) {
+                tree: LayoutShape? = nil, whole: LayoutShape? = nil, order: [UInt64] = [], recent: [UInt64] = [], scroll: SavedScroll? = nil) {
         self.name = name
         self.keeps = keeps
         self.layout = layout
         self.root = root
         self.followsDisplay = followsDisplay
         self.tree = tree
+        self.whole = whole
         self.order = order
         self.recent = recent
         self.scroll = scroll
@@ -403,7 +407,7 @@ extension SavedWindow: Codable {
 }
 
 extension SavedWorkspace: Codable {
-    private enum CodingKeys: CodingKey { case name, keeps, layout, root, follows, tree, order, recent, scroll }
+    private enum CodingKeys: CodingKey { case name, keeps, layout, root, follows, tree, whole, order, recent, scroll }
 
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -415,6 +419,7 @@ extension SavedWorkspace: Codable {
         root = (values.lenient(.root) as String?).flatMap(LayoutRoot.init) ?? LayoutRoot()
         followsDisplay = values.lenient(.follows) ?? false
         tree = (values.lenient(.tree) as SavedNode?)?.shape.withoutRepeats
+        whole = (values.lenient(.whole) as SavedNode?)?.shape.withoutRepeats
         order = values.numbers(.order)
         recent = values.numbers(.recent)
         scroll = values.lenient(.scroll)
@@ -430,6 +435,7 @@ extension SavedWorkspace: Codable {
             if followsDisplay { try values.encode(true, forKey: .follows) }
         }
         try values.encodeIfPresent(tree.map(SavedNode.init), forKey: .tree)
+        try values.encodeIfPresent(whole.map(SavedNode.init), forKey: .whole)
         if !order.isEmpty { try values.encode(order, forKey: .order) }
         if !recent.isEmpty { try values.encode(recent, forKey: .recent) }
         try values.encodeIfPresent(scroll, forKey: .scroll)
@@ -529,7 +535,7 @@ private struct SavedNode: Codable {
 
     func encode(to encoder: any Encoder) throws {
         var values = encoder.container(keyedBy: CodingKeys.self)
-        try values.encodeIfPresent(size.map { ($0 * 1e4).rounded() / 1e4 }, forKey: .size)
+        try values.encodeIfPresent(size.map { ($0 * 1e7).rounded() / 1e7 }, forKey: .size)
         switch shape {
             case .slot(let window): try values.encode(window, forKey: .window)
             case .tiles(let vertical, let parts):

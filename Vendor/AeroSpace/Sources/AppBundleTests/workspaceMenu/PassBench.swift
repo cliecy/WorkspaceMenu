@@ -1277,6 +1277,7 @@ final class PassBench {
     private func forgetTrees() {
         for node in Workspace.all.flatMap(\.children) + macosMinimizedWindowsContainer.children { node.unbindFromParent() }
         windowsForTests = [:]
+        LeftPlaces.resetForTests()
     }
 
     // MARK: What happens to the Mac

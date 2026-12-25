@@ -2,7 +2,7 @@ import Common
 
 /// WorkspaceMenu: only these windows. Nothing is new about the others. Popups are `RefreshOwner`'s.
 @MainActor func normalizeLayoutReason(of windows: [Window]) async throws {
-    let windows = windows.filter { !($0.parent is MacosPopupWindowsContainer) }
+    let windows = LeftPlaces.inOrder(windows.filter { !($0.parent is MacosPopupWindowsContainer) })
     let cm = CancellationMode.cancellable
     let states = try await windows.mapConcurrentlyOnMain(cm) { try await $0.getMacosWindowNativeState(cm) }
     for (window, state) in zip(windows, states) where window.isBound && window.lifeStatus != .dead {
@@ -18,16 +18,13 @@ import Common
             (!config.automaticallyUnhideMacosHiddenApps || keptHiddenByClose)
         switch window.layoutReason {
             case .standard:
-                guard let parent = window.windowParentCases else { continue }
                 switch true {
                     case isMacosFullscreen:
                         window.enterNativeSpace(on: workspace)
                     case isMacosMinimized:
-                        window.layoutReason = .macos(prevParentKind: parent.kind)
-                        window.bind(to: macosMinimizedWindowsContainer, adaptiveWeight: 1, index: INDEX_BIND_LAST)
+                        LeftPlaces.leave(window, from: workspace, to: macosMinimizedWindowsContainer)
                     case isMacosWindowOfHiddenApp:
-                        window.layoutReason = .macos(prevParentKind: parent.kind)
-                        window.bind(to: workspace.macOsNativeHiddenAppsWindowsContainer, adaptiveWeight: WEIGHT_DOESNT_MATTER, index: INDEX_BIND_LAST)
+                        LeftPlaces.leave(window, from: workspace, to: workspace.macOsNativeHiddenAppsWindowsContainer)
                     // The app has made it so small. One in a stack of others can get that small from us, but then we asked for it
                     case SwitchDriver.shared.hasShrunk(window):
                         window.bind(to: macosPopupWindowsContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
@@ -49,16 +46,18 @@ import Common
     workspace: Workspace,
     _ cm: CancellationMode,
 ) async throws {
-    var relayoutResult: ResOrTimeout<Void> = .succ(())
-    switch prevParentKind {
-        case .floatingWindowsContainer:
-            window.bindAsFloatingWindow(to: workspace)
-        case .tilingContainer:
-            relayoutResult = try await window.relayoutWindow(on: workspace, cm, forceTile: true)
-        case .macosPopupWindowsContainer: // Since the window was minimized/fullscreened it was mistakenly detected as popup. Relayout the window
-            relayoutResult = try await window.relayoutWindow(on: workspace, cm)
-        case .macosMinimizedWindowsContainer, .macosFullscreenWindowsContainer, .macosHiddenAppsWindowsContainer: // wtf case, should never be possible. But If encounter it, let's just re-layout window
-            relayoutResult = try await window.relayoutWindow(on: workspace, cm)
+    try await LeftPlaces.comeBack(window, to: workspace) { // WorkspaceMenu
+        var relayoutResult: ResOrTimeout<Void> = .succ(())
+        switch prevParentKind {
+            case .floatingWindowsContainer:
+                window.bindAsFloatingWindow(to: workspace)
+            case .tilingContainer:
+                relayoutResult = try await window.relayoutWindow(on: workspace, cm, forceTile: true)
+            case .macosPopupWindowsContainer: // Since the window was minimized/fullscreened it was mistakenly detected as popup. Relayout the window
+                relayoutResult = try await window.relayoutWindow(on: workspace, cm)
+            case .macosMinimizedWindowsContainer, .macosFullscreenWindowsContainer, .macosHiddenAppsWindowsContainer: // wtf case, should never be possible. But If encounter it, let's just re-layout window
+                relayoutResult = try await window.relayoutWindow(on: workspace, cm)
+        }
+        return if case .succ = relayoutResult { true } else { false } // Not if a command cut it short
     }
-    if case .succ = relayoutResult { window.layoutReason = .standard } // WorkspaceMenu: not if a command cut it short
 }

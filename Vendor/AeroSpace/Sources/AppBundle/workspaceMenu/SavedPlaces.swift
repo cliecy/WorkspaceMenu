@@ -345,13 +345,16 @@ final class SavedPlaces {
         found = found.filter { byId[$0.id] != nil }
         let recognised = SavedArrangement.recognise(found, among: Array(waiting.values), shown: waiting.isEmpty ? nil : server.shown(),
                                                     screens: screens, isRunning: { [isRunning] in $0.pid != 0 && isRunning($0.pid) })
-        saved = saved?.renumbered(Dictionary(recognised.map { ($0.value.id, $0.key) }, uniquingKeysWith: { first, _ in first }))
+        let numbers = Dictionary(recognised.map { ($0.value.id, $0.key) }, uniquingKeysWith: { first, _ in first })
+        saved = saved?.renumbered(numbers)
+        LeftPlaces.renumber(numbers)
         var back: [Back] = []
         for (id, place) in recognised.sorted(by: { $0.key < $1.key }) {
             let window = byId[id]!, isSame = place.pid == window.app.pid || place.id == id
             waiting[place.id] = nil
             if !isSame, !isSameSession, let app = window.app.rawAppBundleId, appSince[app] == nil { appSince[app] = now }
-            if let first = firstSeen[window.windowId], first != window.nodeWorkspace?.name { continue } // The user moved it
+            // The user moved it. Into the Dock it only went before it was looked at
+            if let first = firstSeen[window.windowId], let now = window.nodeWorkspace?.name, first != now { continue }
             back.append(Back(window: window, saved: place, frame: frames[window.windowId], isSame: isSame))
         }
         place(back)
@@ -406,6 +409,10 @@ final class SavedPlaces {
             if let name, WorkspaceName.parse(name).isSuccess { place(windows.filter { !($0.window.parent is MacosMinimizedWindowsContainer) }, in: name, of: arriving) }
         }
         for workspace in from { workspace.normalizeContainers() }
+        for name in Set(back.map(\.saved.workspace)) {
+            guard let place = saved?.workspaces.first(where: { $0.name == name }), let workspace = Workspace.existing(name) else { continue }
+            LeftPlaces.restore(place, in: workspace, arriving: arriving, portrait: saved?.displays.first { $0.workspaces.contains(name) }?.isPortrait)
+        }
         resetClosedWindowsCache() // It would put windows back where they were found
         guard let focused, back.contains(where: { $0.window === focused }) else { return }
         if focused.nodeWorkspace?.isVisible == true {
@@ -420,14 +427,18 @@ final class SavedPlaces {
         if back.isEmpty { return }
         let workspace = workspace(name)
         let ids = Set(back.map(\.window.windowId.rawId))
-        let now = SavedWorkspace(workspace, without: arriving), settled = workspace.settledShape
+        let now = SavedWorkspace(workspace, without: arriving), settled = workspace.settledShape?.only(Set(now.tree?.slots ?? []))
         for item in back { bind(item, to: workspace) }
         workspace.take(now.bringing(ids, from: places(back, in: workspace), portrait: workspace.isPortrait, settled: settled))
     }
 
     /// What was saved about the workspace. Versions before 3.0 saved only where its windows were.
     private func places(_ back: [Back], in workspace: Workspace) -> SavedWorkspace {
-        let known = isOld ? nil : saved?.workspaces.first { $0.name == workspace.name }
+        var known = isOld ? nil : saved?.workspaces.first { $0.name == workspace.name }
+        // One was away then and isn't now
+        if let whole = known?.whole, back.contains(where: { item in
+            item.window.parent is TilingContainer && known?.tree?.slots.contains(Int(item.window.windowId.rawId)) != true && whole.slots.contains(Int(item.window.windowId.rawId))
+        }) { known?.tree = whole }
         if let known, known.tree != nil || !back.contains(where: { $0.window.parent is TilingContainer }) { return known }
         let root = workspace.rootTilingContainer, area = workspace.workspaceMonitorInfo.visibleRectPaddedByOuterGaps.cgRect
         let tiled = back.filter { $0.window.parent is TilingContainer }.map { item in
@@ -549,7 +560,7 @@ final class SavedPlaces {
         result.windows = zip(windows, workspaceMenuPlacements(of: windows)).compactMap { window, placement in
             SavedWindow(window, placement, frames[window.windowId].flatMap { WindowPlaces.isStuck($0, screens: screens) ? nil : $0 })
         }
-        result.workspaces = workspaces.filter { !$0.isEffectivelyEmpty }.map { SavedWorkspace($0, without: unplaced) }
+        result.workspaces = workspaces.map { LeftPlaces.saved($0, without: unplaced) }.filter { !$0.recent.isEmpty }
         result.displays = displays.map(\.saved)
         guard let saved else { return result }
         return result.keeping(Array(waiting.values), from: saved)
@@ -583,7 +594,7 @@ extension SavedWindow {
     /// Nil for windows that belong to no workspace and won't.
     @MainActor fileprivate init?(_ window: Window, _ placement: WindowPlacement, _ frame: CGRect?) {
         let isMinimized = placement.state == .minimized
-        guard let workspace = placement.workspace ?? (isMinimized ? globalFocus.workspace.name : nil), !workspace.isEmpty else { return nil }
+        guard let workspace = placement.workspace ?? (isMinimized ? LeftPlaces.workspace(of: window.windowId) ?? globalFocus.workspace.name : nil), !workspace.isEmpty else { return nil }
         let id = window.windowId
         let area = ScreenArea(frame: placement.monitorFrame ?? mainMonitorInfo.rect.cgRect, visible: placement.monitorVisibleFrame ?? mainMonitorInfo.visibleRect.cgRect)
         let isKnown = placement.hiddenInCorner || SavedPlaces.shared.home(of: window) != nil

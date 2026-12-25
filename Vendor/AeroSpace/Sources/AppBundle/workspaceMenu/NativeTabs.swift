@@ -260,7 +260,7 @@ final class NativeTabs {
         groups = groups.filter { liveGroups.contains($0.value) }
 
         for id in background.keys { if let window = windows[id] { followGroup(window, windows) } }
-        known = Set(windows.keys)
+        known = Set(windows.keys).union(Window.all.filter { $0.layoutReason != .standard }.map(\.windowId)) // What comes back is not new
         observing = true
         applyStatuses()
         publishNativeSpaceChanges()
@@ -402,6 +402,7 @@ final class NativeTabs {
         replaceSlot(old, by: new, workspace, order: order)
         replaceWindowFlags(old, by: new, workspace)
         replaceInWindowSet(old, by: new, workspace)
+        LeftPlaces.replace(old, by: new)
     }
 
     /// A background tab stays with its group, so it never keeps an empty workspace alive.
