@@ -2738,6 +2738,23 @@ import Testing
         }
     }
 
+    /// An update. The window in front belongs to an app that always opens on another workspace, but they have put it here. The rule is for new windows:
+    /// each display shows what it showed, and the same window has the keys. Seeds 110193, 110271 and 110279.
+    @Test(arguments: ["restart 1500", "crash 1500"], [1, 40], [1, 2]) func r9ARuleForTheAppInFront(_ start: String, _ cost: Int, _ count: Int) {
+        for target in ["2", "3", "6"] { // On the other display, hidden or empty
+            var world = world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 1), w(1, 2), w(2, 3), w(0, 3)], displays: count == 2 ? two : [.wide])
+            world.habits.sends["app0"] = target
+            on(world) { run in
+                run.does("click -1; wait \(1500 + cost * 20)")
+                let before = (1 ... 5).map { run.home(of: UInt32($0)) }, shown = Workspace.all.filter(\.isVisible).map(\.name).sorted()
+                run.does("\(start); wait \(3000 + cost * 40)")
+                run.expect(1, 1)
+                #expect((1 ... 5).map { run.home(of: UInt32($0)) } == before, "The rule sends to \(target)")
+                #expect(Workspace.all.filter(\.isVisible).map(\.name).sorted() == shown, "The rule sends to \(target)")
+            }
+        }
+    }
+
     /// What has the keys goes to a display that shows a window in native fullscreen. They want to see it there, so the desktop has to come to the
     /// front. The window had the keys before, and that isn't enough. Seeds 60043 and 60080.
     @Test(arguments: ["move-workspace-to-monitor --wrap-around next", "move-node-to-monitor --focus-follows-window --wrap-around next", "move --boundaries all-monitors-outer-frame right"], [0, 450])

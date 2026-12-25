@@ -17,6 +17,8 @@ enum OpenFaults {
         "j55ATabIsKnownLateWhileSomethingCloses": "An app that takes 0.1 s for each answer has a new tab, the person goes to another workspace and closes a window that asks first. The keyboard goes back to the app with the tab",
         "k1TheNextWindowOfTheSameApp": "⌘` to a window on another workspace, in an app that takes 0.12 s for each answer. Its workspace comes only after 1.5 s",
         "v3TheyGoOnBeforeItComes": "An app is started, and 0.03 s later they go to another workspace. Its window comes to them, and after 0.1 s the keyboard goes back to the one before",
+        // After a restart
+        "r9ARuleForTheAppInFront": "An update, and the window in front belongs to an app with the rule that it always opens on another workspace. That workspace is in view, and the window is hidden on its own",
         // New windows
         "v8ADialogWaitsOnItsWorkspace": "An app that takes 0.04 s or more for each answer opens a dialog, and they go to another workspace before it has answered. The dialog comes along",
         "v9ANewWindowStaysWhereItCameUp": "The same with a new window",
@@ -31,7 +33,6 @@ enum OpenFaults {
 
     private static let seeds: [UInt64: Comment] = [
         43: "A command 30 ms after Command and Tab, and overtaken 30 ms later, works on the window that was in front before",
-        30_033: "A window that its app keeps in sight in the corner is not asked to go once more. Half a second long a part of a hidden workspace shows",
         50_011: "An app is unhidden while its window is behind a full screen. Nothing has the keyboard",
         60_011: "While a scrolling row glides, an app that rounds its sizes is asked for every step twice, and nothing moves",
     ]
