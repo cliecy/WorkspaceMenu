@@ -379,8 +379,8 @@ final class MacRun {
     private func isShown(_ window: FakeWindow) -> Bool { engine.window(window.id)?.nodeWorkspace?.isVisible ?? false }
 
     /// The left button goes down on this window, and its app comes to the front with it.
-    private func press(on window: FakeWindow) {
-        mac.moveHand(to: mac.openPoint(of: window), isDown: true)
+    private func press(on window: FakeWindow, at point: CGPoint? = nil) {
+        mac.moveHand(to: point ?? mac.openPoint(of: window), isDown: true)
         mac.tell("button") { $0.buttonDown(on: window.id, isMenu: false) }
         mac.comesToFront(window.app, window)
     }
@@ -388,16 +388,18 @@ final class MacRun {
     /// The window in the hand.
     private var held: FakeWindow?
 
+    /// A hand needs an eighth of a second for a few points, and half a second from one display to the next.
     private func grabs(_ window: FakeWindow, _ x: Int, _ y: Int) {
+        guard let handle = mac.openHandle(of: window) else { return }
         held = window
         judge.picks(window.id)
         judge.grabs(window.id)
-        press(on: window)
-        let start = window.shown.origin, hand = mac.hand.at
-        for step in 1 ... 5 {
-            mac.pass(10.ms)
+        press(on: window, at: handle)
+        let start = window.shown.origin, hand = mac.hand.at, steps = 8 + (abs(x) + abs(y)) / 80
+        for step in 1 ... steps {
+            mac.pass(16.ms)
             if window.place != .desktop { break }
-            let point = mac.onDisplays(CGPoint(x: hand.x + CGFloat(x * step / 5), y: hand.y + CGFloat(y * step / 5)))
+            let point = mac.onDisplays(CGPoint(x: hand.x + CGFloat(x * step / steps), y: hand.y + CGFloat(y * step / steps)))
             mac.moveHand(to: point, isDown: true)
             // Meanwhile its app can still give it another size
             mac.put(window, at: CGRect(origin: CGPoint(x: start.x + point.x - hand.x, y: start.y + point.y - hand.y), size: window.own.size))

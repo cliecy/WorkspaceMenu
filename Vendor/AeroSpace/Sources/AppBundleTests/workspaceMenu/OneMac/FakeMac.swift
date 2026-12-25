@@ -344,12 +344,18 @@ final class FakeMac: @unchecked Sendable {
 
     /// A point where this window can be clicked: one that no other window covers.
     func openPoint(of window: FakeWindow) -> CGPoint? {
-        guard window.isOnScreen else { return nil }
-        for (x, y) in [(0.5, 0.5), (0.5, 0.02), (0.1, 0.1), (0.9, 0.1), (0.1, 0.9), (0.9, 0.9)] as [(CGFloat, CGFloat)] {
-            let point = CGPoint(x: window.shown.minX + window.shown.width * x, y: window.shown.minY + window.shown.height * y)
-            if displays.contains(where: { $0.area.contains(point) }), self.window(at: point) === window { return point }
-        }
-        return nil
+        openPoint(of: window, ([(0.5, 0.5), (0.5, 0.02), (0.1, 0.1), (0.9, 0.1), (0.1, 0.9), (0.9, 0.9)] as [(CGFloat, CGFloat)]).map { x, y in
+            CGPoint(x: window.shown.minX + window.shown.width * x, y: window.shown.minY + window.shown.height * y)
+        })
+    }
+
+    /// Where the hand can take it to move it: its title bar.
+    func openHandle(of window: FakeWindow) -> CGPoint? {
+        openPoint(of: window, ([0.5, 0.3, 0.7, 0.15, 0.85] as [CGFloat]).map { CGPoint(x: window.shown.minX + window.shown.width * $0, y: window.shown.minY + 10) })
+    }
+
+    private func openPoint(of window: FakeWindow, _ points: [CGPoint]) -> CGPoint? {
+        window.isOnScreen ? points.first { point in displays.contains { $0.area.contains(point) } && self.window(at: point) === window } : nil
     }
 
     // MARK: Displays
@@ -381,6 +387,8 @@ final class FakeMac: @unchecked Sendable {
             }
         }
         for id in covers.keys where !new.contains(where: { $0.id == id }) { covers[id] = nil }
+        // The Space of a window in native fullscreen goes to a display that is left, but not to the front there
+        if !new.isEmpty { for id in spaces.keys where !new.contains(where: { $0.id == id }) { spaces[id] = nil } }
         watcher?.screenChanged()
         later(pick(habits.tellsDisplaysAfter)) { [self] in
             main.post("displays") { [self] in

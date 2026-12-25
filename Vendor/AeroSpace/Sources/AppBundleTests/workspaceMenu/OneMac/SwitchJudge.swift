@@ -305,9 +305,11 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
               let workspace = Workspace.all.first(where: { $0.name == current }) else { return }
         let window: UInt32? = if case .window(let id) = keys { id } else { nil }
         // One that has opened, and its app hasn't said anything about it yet
-        let tree = Set(Workspace.all.flatMap(\.allLeafWindowsRecursive).map { tab(of: $0.number) })
-        let isKnown = index == 0 && !acts[0].isBlind && (window != nil || keys == .desktop && mac.keyWindow == nil) && !isRearranged
-            && !openedAt.keys.contains { mac.windows[$0]?.isOnDesktop == true && !tree.contains(tab(of: $0)) } && !isJustResumed && !isAnyonesGuess
+        let trees = inTrees(), known = Set(trees.map(\.window))
+        // A new one can be there already, and nobody has seen it get the keys yet
+        let isEmpty = keys == .desktop && mac.keyWindow == nil && !trees.contains { $0.workspace === workspace }
+        let isKnown = index == 0 && !acts[0].isBlind && (window != nil || isEmpty) && !isRearranged
+            && !openedAt.keys.contains { mac.windows[$0]?.isOnDesktop == true && !known.contains(tab(of: $0)) } && !isJustResumed && !isAnyonesGuess
             && !mac.apps.contains { $0.isHidden && !$0.isKnownToBeHidden } && mac.clock.now - lastLoss > 1000.ms
             && window.map { mac.windows[$0].map { $0.isOnScreen && ($0.place == .desktop || mac.spaces[display] === $0) } ?? false } ?? true
         acts[index].look = directions.looks(raw, window, on: workspace, display, isKnown: isKnown)
@@ -336,6 +338,15 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         if let window { closedInRow[row, default: []].append(window) } else if !isClose { row += 1 }
     }
 
+    /// The windows in the trees, each as the tab that shows now. The one before that can be there too, and doesn't count.
+    @MainActor private func inTrees() -> [(window: UInt32, workspace: Workspace)] {
+        let all = Workspace.all.flatMap { workspace in workspace.allLeafWindowsRecursive.map { ($0.number, workspace) } }, numbers = Set(all.map(\.0))
+        return all.compactMap { number, workspace in
+            let now = tab(of: number)
+            return now != number && numbers.contains(now) ? nil : (now, workspace)
+        }
+    }
+
     /// The body of a command has run.
     @MainActor private func hasRun(_ raw: String) {
         ranAt = mac.clock.now
@@ -346,17 +357,15 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         learnColumns()
         (acts[index].closed, closing) = (closing, [])
         if raw.hasPrefix("move-node-to-workspace"), let target = Workspace.all.first(where: { $0.name == raw.split(separator: " ").last.map(String.init) }) {
-            acts[index].sent = target.allLeafWindowsRecursive.map { tab(of: $0.number) }.filter { homes[$0] != target.name }
+            acts[index].sent = inTrees().filter { $0.workspace === target }.map(\.window).filter { homes[$0] != target.name }
         }
         if let look = acts[index].look {
             acts[index].arrived = Self.display(of: globalFocus.workspace)
             let own = look.window.map(tab)
-            for workspace in Workspace.all {
-                for window in workspace.allLeafWindowsRecursive.map({ tab(of: $0.number) }) {
-                    if window == own { acts[index].home = Self.display(of: workspace) }
-                    // `swap` sends another one back
-                    if window == own || look.command.name == "swap" && workspace.name == look.workspace, let home = homes[window], home != workspace.name { acts[index].went[window] = workspace.name }
-                }
+            for (window, workspace) in inTrees() {
+                if window == own { acts[index].home = Self.display(of: workspace) }
+                // `swap` sends another one back
+                if window == own || look.command.name == "swap" && workspace.name == look.workspace, let home = homes[window], home != workspace.name { acts[index].went[window] = workspace.name }
             }
         }
         goOn()
@@ -544,7 +553,11 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
                 isOrderOpen = true
                 if let window { places[window] = nil }
                 if words.contains("--swap-focus") { keys = .some }
-            case "resize", "fullscreen": if let window { places[window] = nil }
+            case "resize", "fullscreen":
+                if let window {
+                    places[window] = nil
+                    directions.touches(window)
+                }
             default: break
         }
         // An earlier command may have sent it away since then
@@ -587,6 +600,9 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
             homes[window] = workspace
             piece?.moved.insert(window)
         }
+        // The key back takes a window that floats to where it was
+        let free = Set(Workspace.all.flatMap(\.allLeafWindowsRecursive).filter(\.isFloating).map { tab(of: $0.number) })
+        for (window, frame) in directions.returned where free.contains(window) { places[window] = frame }
         guard let arrived = act.arrived, arrived != look.display else { return }
         if look.command.name == "move-workspace-to-monitor" {
             // Which one its display shows instead, only the program can say. Free windows have the same place on the other one, if they fit
@@ -674,6 +690,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         isOrderOpen = true
         for (window, home) in homes where home == workspace {
             places[window] = nil
+            directions.touches(window)
             parked.remove(window) // Also what the row had out of view
         }
         shapes.touches(workspace)
@@ -769,6 +786,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     func moves(_ window: UInt32) {
         begins(isPlain: false)
         places[window] = nil
+        directions.touches(window)
         piece?.moved.insert(window)
     }
 

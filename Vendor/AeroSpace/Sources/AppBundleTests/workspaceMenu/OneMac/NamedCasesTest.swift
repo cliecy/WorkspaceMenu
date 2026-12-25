@@ -294,7 +294,7 @@ import Testing
                     var world = world([usual, takes(cost.ms), usual], [w(0, 1), w(1, 2), w(1, 4), w(2, 3)])
                     world.seed = UInt64(seed)
                     (world.habits.holdsCommandFor, world.habits.tellsMinimisedAfter) = (held?.ms, told.ms)
-                    on(world) { run in
+                    on(world, isRead: true) { run in
                         run.does("workspace 4; wait \(pause); \(step)")
                         let raises = run.raises(of: 3)
                         run.does("wait 4000")
@@ -1367,7 +1367,7 @@ import Testing
     @Test(arguments: [100, 200, 300]) func d14ALateAppMeetsAShortcutWithCommand(_ later: Int) {
         var world = world([comes(later.ms), usual, usual], [w(0, 1), w(1, 2), w(2, 3)])
         world.habits.holdsCommandForShortcuts = 500.ms
-        on(world) { run in
+        on(world, isRead: true) { run in
             run.does("workspace 3; wait 2000; workspace 1; wait 30; workspace 2; wait 3000")
             run.expect(2, 2)
             let came = run.time(of: "in front: app0, window 1") ?? 0, again = run.time(of: "focus: window 2 sent") ?? 0
@@ -1717,14 +1717,14 @@ import Testing
                     window.tabs = 3
                     var world = world([takes(cost.ms), usual, usual], [window, w(beside, 1), w(2, 2)])
                     (world.breath, world.habits.swapsTabsAfter) = (0, late.ms)
-                    let run = MacRun(world, isTraced: true)
+                    let run = MacRun(world, isTraced: Self.logs != nil)
                     if !isListed { run.listsNoTabs() }
                     run.does("click -3; wait \(1500 + cost * 25); close; wait \(pause); close; wait 4000")
                     let gone = run.mac.windows.values.filter { $0.place == .closed }.map(\.id).sorted(), what: Comment = "pause \(pause), cost \(cost), beside app \(beside): gone \(gone), keys \(run.mac.keyWindow?.id ?? 0)"
                     #expect(!gone.isEmpty && gone.allSatisfy { $0 <= 3 }, what)
                     if isListed { #expect(run.mac.keyWindow.map { $0.id <= 3 } == true, what) }
                     _ = run.end()
-                    if let folder = ProcessInfo.processInfo.environment["WM_CASE_LOGS"] {
+                    if let folder = Self.logs {
                         try? run.mac.trace.text.write(toFile: "\(folder)/late-\(late)-\(isListed ? "listed" : "unlisted")-\(pause)-\(cost)-\(beside).txt", atomically: true, encoding: .utf8)
                     }
                 }
@@ -1833,7 +1833,7 @@ import Testing
                         if areOld { window.tabs = tabs }
                         var world = world([app, usual, usual], [window, w(beside, 1), w(2, 2)])
                         world.breath = 0
-                        let run = MacRun(world, isTraced: true)
+                        let run = MacRun(world, isTraced: Self.logs != nil)
                         var ours = areOld ? (1 ... UInt32(tabs)).map { $0 } : [1]
                         let others = run.mac.windows.keys.filter { !ours.contains($0) }.sorted()
                         for _ in ours.count ..< tabs {
@@ -1846,7 +1846,7 @@ import Testing
                         #expect(gone.isEmpty, "\(what)")
                         #expect(left.isEmpty || left.contains(run.mac.keyWindow?.id ?? 0), "\(what)")
                         _ = run.end()
-                        if let folder = ProcessInfo.processInfo.environment["WM_CASE_LOGS"] {
+                        if let folder = Self.logs {
                             try? run.mac.trace.text.write(toFile: "\(folder)/two-\(tabs)-\(pause)-\(what).txt", atomically: true, encoding: .utf8)
                         }
                     }
@@ -1865,7 +1865,7 @@ import Testing
                     window.tabs = 3
                     var world = world([takes(cost.ms), usual], [window, w(1, 2)])
                     world.breath = 0
-                    let run = MacRun(world, isTraced: true)
+                    let run = MacRun(world, isTraced: Self.logs != nil)
                     run.does("workspace 2; wait \(1500 + cost * 25); \(step); wait \(wait)")
                     if end == "pause" { run.pauses() } else { run.does("quit") }
                     run.does("wait \(3000 + cost * 40)")
@@ -1875,7 +1875,7 @@ import Testing
                         #expect(FakeMac.Display.wide.area.contains(window.shown.insetBy(dx: 5, dy: 5)), "\(what): window \(window.id) at \(window.shown)")
                     }
                     _ = run.end()
-                    if let folder = ProcessInfo.processInfo.environment["WM_CASE_LOGS"] {
+                    if let folder = Self.logs {
                         try? run.mac.trace.text.write(toFile: "\(folder)/corner \(what).txt", atomically: true, encoding: .utf8)
                     }
                 }
@@ -1888,7 +1888,7 @@ import Testing
         for cost in [1, 40, 100] {
             var world = world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 1), w(2, 2)])
             world.breath = 0
-            let run = MacRun(world, isTraced: true)
+            let run = MacRun(world, isTraced: Self.logs != nil)
             run.does("click -1; wait \(1500 + cost * 25); changeTab \(MacStep.front)")
             if !isNew {
                 run.does("wait \(1500 + cost * 25)")
@@ -1901,7 +1901,7 @@ import Testing
             #expect(gone.isEmpty || gone == [front], "\(what)")
             #expect(run.mac.keyWindow?.app === run.mac.apps[0], "\(what)")
             _ = run.end()
-            if let folder = ProcessInfo.processInfo.environment["WM_CASE_LOGS"] {
+            if let folder = Self.logs {
                 try? run.mac.trace.text.write(toFile: "\(folder)/after-\(pause)-\(isNew ? "new" : "known")-\(what).txt", atomically: true, encoding: .utf8)
             }
         }
@@ -1933,13 +1933,13 @@ import Testing
         for pause in stride(from: 100, through: 2500, by: 150) {
             var app = takes(cost.ms)
             app.asksBeforeClosing = true
-            let run = MacRun(world([app, usual], [w(0, 1), w(isSameApp ? 0 : 1, 1), w(1, 2)]), isTraced: true)
+            let run = MacRun(world([app, usual], [w(0, 1), w(isSameApp ? 0 : 1, 1), w(1, 2)]), isTraced: Self.logs != nil)
             run.does("click -1; wait \(1500 + cost * 25)")
             run.mac.apps[1].traits.asksBeforeClosing = false
             run.does("close; wait \(pause); close; wait 3000")
             #expect(run.gone.isEmpty && run.mac.keyWindow?.id == 1, "pause \(pause): keys \(run.mac.keyWindow?.id ?? 0)")
             _ = run.end()
-            if let folder = ProcessInfo.processInfo.environment["WM_CASE_LOGS"] {
+            if let folder = Self.logs {
                 try? run.mac.trace.text.write(toFile: "\(folder)/asks-\(cost)-\(isSameApp)-\(pause).txt", atomically: true, encoding: .utf8)
             }
         }
@@ -1950,11 +1950,11 @@ import Testing
         for pause in [0, 10, 20, 35, 50, 75, 100, 150, 200, 300, 450, 600, 900, 1300] {
             var app = takes(cost.ms)
             (app.asksBeforeClosing, app.hasHiddenWindow) = (true, hasHidden)
-            let run = MacRun(world([app, usual], [w(0, 1), w(1, 1), w(1, 2)]), isTraced: true)
+            let run = MacRun(world([app, usual], [w(0, 1), w(1, 1), w(1, 2)]), isTraced: Self.logs != nil)
             run.does("click -1; wait \(1500 + cost * 25); close; wait \(pause); open 0; wait \(2000 + cost * 25)")
             #expect(globalFocus.windowOrNil?.windowId == 4 && run.mac.keyWindow?.id == 4, "pause \(pause): keys \(run.mac.keyWindow?.id ?? 0)")
             _ = run.end()
-            if let folder = ProcessInfo.processInfo.environment["WM_CASE_LOGS"] {
+            if let folder = Self.logs {
                 try? run.mac.trace.text.write(toFile: "\(folder)/question-\(cost)-\(hasHidden)-\(pause).txt", atomically: true, encoding: .utf8)
             }
         }
@@ -1978,7 +1978,7 @@ import Testing
     @Test(arguments: [1, 40, 100], [60, 1000]) func e56AKeyWithCloseAndFocusAfterATabChange(_ cost: Int, _ pause: Int) {
         var window = w(0, 1)
         window.tabs = 4
-        let run = MacRun(world([takes(cost.ms), usual], [window, w(1, 1), w(1, 2)]), isTraced: true)
+        let run = MacRun(world([takes(cost.ms), usual], [window, w(1, 1), w(1, 2)]), isTraced: Self.logs != nil)
         run.does("click -4; wait \(1500 + cost * 25)")
         let front = run.mac.changeTab(run.mac.keyWindow!, isNew: false).id
         run.does("wait \(pause)")
@@ -1986,7 +1986,7 @@ import Testing
         run.does("wait 3000")
         #expect(run.gone == [front])
         _ = run.end()
-        if let folder = ProcessInfo.processInfo.environment["WM_CASE_LOGS"] {
+        if let folder = Self.logs {
             try? run.mac.trace.text.write(toFile: "\(folder)/key-\(cost)-\(pause).txt", atomically: true, encoding: .utf8)
         }
     }
@@ -1999,7 +1999,7 @@ import Testing
                 var app = takes(cost.ms)
                 if isShifted { (app.shift, app.refusesSizes) = (CGPoint(x: 0, y: 6), true) }
                 // The third one waits in the corner, where all windows of an app that refuses sizes look the same
-                let run = MacRun(world([app, usual], [w(0, 1), w(1, 4), w(0, 3)]), isTraced: true)
+                let run = MacRun(world([app, usual], [w(0, 1), w(1, 4), w(0, 3)]), isTraced: Self.logs != nil)
                 run.does("wait \(1500 + cost * 40)")
                 if !isLeaving { run.does("workspace 4; wait \(1500 + cost * 40)") }
                 run.does(isLeaving ? "workspace 4; wait \(pause)" : "wait 1")
@@ -2010,7 +2010,7 @@ import Testing
                 #expect(run.home(of: new) == "1" && run.focused == end && run.shown == [end] && run.mac.keyWindow?.id == (isLeaving ? 2 : new),
                         "pause \(pause), shifted \(isShifted): on \(run.home(of: new) ?? "none"), shown \(run.shown), keys \(run.mac.keyWindow?.id ?? 0)")
                 _ = run.end()
-                if let folder = ProcessInfo.processInfo.environment["WM_CASE_LOGS"] {
+                if let folder = Self.logs {
                     try? run.mac.trace.text.write(toFile: "\(folder)/goes-\(isLeaving)-\(cost)-\(pause)-\(isShifted).txt", atomically: true, encoding: .utf8)
                 }
             }
@@ -2022,7 +2022,7 @@ import Testing
     @Test(arguments: ["moves", "shrinks", "goes"], [1, 40, 100]) func e57TheTabChangesWhileTheDisplaysChange(_ how: String, _ cost: Int) {
         for pause in [-300, -40, -1, 0, 1, 40, 300] {
             for isBeside in [false, true] {
-                let run = MacRun(world([takes(cost.ms), usual], [w(0, 3), w(1, 3), w(1, 1)] + (isBeside ? [w(0, 3), w(0, 4)] : []), displays: two), isTraced: true)
+                let run = MacRun(world([takes(cost.ms), usual], [w(0, 3), w(1, 3), w(1, 1)] + (isBeside ? [w(0, 3), w(0, 4)] : []), displays: two), isTraced: Self.logs != nil)
                 run.does("wait \(1500 + cost * 40)")
                 func change() {
                     run.judge.displaysChange()
@@ -2038,7 +2038,7 @@ import Testing
                 run.does("wait \(4000 + cost * 80)")
                 #expect(run.home(of: new) == "3" && run.engine.window(1)?.lifeStatus == .invisible, "pause \(pause), beside \(isBeside): on \(run.home(of: new) ?? "none")")
                 _ = run.end()
-                if let folder = ProcessInfo.processInfo.environment["WM_CASE_LOGS"] {
+                if let folder = Self.logs {
                     try? run.mac.trace.text.write(toFile: "\(folder)/displays-\(how)-\(cost)-\(pause)-\(isBeside).txt", atomically: true, encoding: .utf8)
                 }
             }
@@ -2253,9 +2253,11 @@ import Testing
     /// A swipe, and at once Cmd-Tab. The row chooses its column a moment later, and the app takes a moment to come. But Cmd-Tab is what they did
     /// last. Seed 60229.
     @Test(arguments: [0, 20, 40, 80, 120, 200, 300], [5, 60, 100]) func s9AnotherAppRightAfterASwipe(_ pause: Int, _ comes: Int) {
-        var late = usual
+        // The row has asked for its window, and that app comes only after the chosen one
+        var late = usual, slow = takes(15.ms)
         late.comesAfter = comes.ms ... comes.ms
-        var world = world([usual, usual, usual, usual, usual, late], [w(0, 1), w(1, 1), w(2, 1), w(3, 1), w(4, 1), w(5, 2)])
+        slow.comesAfter = 70.ms ... 70.ms
+        var world = world([slow, slow, slow, slow, slow, late], [w(0, 1), w(1, 1), w(2, 1), w(3, 1), w(4, 1), w(5, 2)])
         world.layouts = [1: .scrolling]
         on(world) { run in
             run.does("wait 1500; pan -700 110 0; wait \(pause); tab 5; wait 3000")
@@ -2326,6 +2328,8 @@ import Testing
 
     /// Quick to answer, and like most apps not at once on the screen or in front.
     private let usual = FakeApp.Traits(cost: .steady(1.ms), showsAfter: 5.ms ... 5.ms, comesAfter: 15.ms ... 15.ms)
+    /// Every run writes its log into this folder.
+    private static let logs = ProcessInfo.processInfo.environment["WM_CASE_LOGS"]
     private func takes(_ cost: Micro) -> FakeApp.Traits { var app = usual; app.cost = .steady(cost); return app }
     private func shows(_ later: Micro) -> FakeApp.Traits { var app = usual; app.showsAfter = later ... later; return app }
     private func comes(_ later: Micro) -> FakeApp.Traits { var app = usual; app.comesAfter = later ... later; return app }
@@ -2345,14 +2349,15 @@ import Testing
 
     /// Nothing that the judge finds is all right, unless an app hangs and nobody could do better.
     /// `known`: a fault of a part that has its number in the judge's lists and isn't fixed yet.
-    private func on(_ world: MacWorld, _ sabotage: Sabotage = Sabotage(), allows: Set<Question> = [], known: Comment? = nil, test: String = #function, at place: SourceLocation = #_sourceLocation, _ body: (MacRun) -> Void) {
+    /// `isRead`: the case reads the log. Without that and without `WM_CASE_LOGS` nobody writes it, because that takes longer than all the rest.
+    private func on(_ world: MacWorld, _ sabotage: Sabotage = Sabotage(), allows: Set<Question> = [], known: Comment? = nil, isRead: Bool = false, test: String = #function, at place: SourceLocation = #_sourceLocation, _ body: (MacRun) -> Void) {
         withKnownIssue(known, isIntermittent: true) {
-            let run = MacRun(world, sabotage, isTraced: true)
+            let run = MacRun(world, sabotage, isTraced: isRead || Self.logs != nil)
             run.remember()
             body(run)
             let outcome = run.end(), findings = outcome.faults.filter { !allows.contains($0.question) }
             #expect(findings.isEmpty, "\(findings)", sourceLocation: place)
-            if let folder = ProcessInfo.processInfo.environment["WM_CASE_LOGS"] {
+            if let folder = Self.logs {
                 let name = "\(folder)/\(test.prefix { $0 != "(" })"
                 let number = (1...).first { !FileManager.default.fileExists(atPath: "\(name)-\($0).txt") }!
                 try? "\(findings.map(\.description).joined(separator: "\n"))\n\(outcome.log)".write(toFile: "\(name)-\(number).txt", atomically: true, encoding: .utf8)
