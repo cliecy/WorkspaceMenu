@@ -186,6 +186,9 @@ final class WindowSight {
         return WindowGlance(layer: window.layer, isOnScreen: row[kCGWindowIsOnscreen as String] as? Bool == true)
     }
 
+    /// The window server doesn't know it any more. False also if the window server says nothing.
+    func isGone(_ id: UInt32) -> Bool { source.only([id])?.isEmpty == true }
+
     /// The windows of this app that are above everything now. Empty if the list can't be read.
     func overlays(of pid: Int32) -> Set<UInt32> {
         let windows = (source.onScreen() ?? []).compactMap(SeenWindow.init(row:))
@@ -193,6 +196,8 @@ final class WindowSight {
     }
 
     var hasSuspects: Bool { !suspects.isEmpty }
+    /// The others have closed. Nobody asks for them any more, so no look would say that they are gone.
+    func keepSuspects(among ids: some Collection<UInt32>) { suspects = suspects.filter { ids.contains($0.key) } }
     /// It looks smaller, and nobody knows yet whether it is.
     func isSuspect(_ id: UInt32) -> Bool { suspects[id] != nil }
 
@@ -230,6 +235,7 @@ final class WindowSight {
                 isBarShown = isBarShown || window.isMissionControlBar(of: row[kCGWindowOwnerName as String] as? String, displays)
             } else {
                 others[window.id] = .offScreen
+                suspects[window.id] = nil // Nobody sees how large it is there, so nothing would ever answer that
             }
         }
         for (id, sighting) in others where sighting == .gone && !windows.contains(where: { $0.id == id }) {

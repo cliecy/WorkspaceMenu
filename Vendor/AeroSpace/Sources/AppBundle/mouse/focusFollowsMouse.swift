@@ -20,8 +20,9 @@ import Common
     // Interestingly, this callback seems to not fire when the mouse is down which is good,
     // because this is how I want it to work for windows/tabs/files dragging
     focusFollowsMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { @MainActor event in
-        mouseMoved(to: event.locationInWindow.asMyPoint.withYAxisFlipped, isOverWindow: isAxWindowUnderMouse)
+        mouseMoved(to: event.locationInWindow.asMyPoint.withYAxisFlipped, isOverWindow: PointerLookup.shared.isOverWindow)
     }
+    if FocusOwner.shared.requests.appInFront == myPid { watchPointerOnDesktop() }
 }
 
 @MainActor func mouseMoved(to location: Point, isOverWindow: @escaping @Sendable (Point) async -> Bool?) {
@@ -88,17 +89,79 @@ struct Hover {
         case .socketServer: break
         default: return
     }
+    pointerIsOverSomethingNew(at: pointer)
+}
+
+/// WorkspaceMenu: the pointer has not moved, but the windows have.
+@MainActor func pointerIsOverSomethingNew(at pointer: Point = mouseLocation) {
     focusFollowsTask?.cancel()
     hover.commandRan(at: pointer)
 }
 
+/// WorkspaceMenu: on an empty workspace our own app has the keyboard, and the monitor for the pointer hears only what goes to
+/// other apps. So its place is read there, for as long as that lasts.
+@MainActor private var pointerWatch: Task<Void, Never>?
+@MainActor func watchPointerOnDesktop() {
+    if !config.focusFollowsMouse.enabled { return }
+    pointerWatch?.cancel()
+    pointerWatch = Task.startUnstructured { @MainActor in
+        var last = mouseLocation
+        while config.focusFollowsMouse.enabled, FocusOwner.shared.requests.appInFront == myPid {
+            await EngineTime.current.sleep(EngineTime.current.now() + .milliseconds(50))
+            if Task.isCancelled { return }
+            let location = mouseLocation
+            defer { last = location }
+            // Our settings are our app too, and nothing takes the keyboard from them. Nor is this for the end of a drag
+            if location == last || isLeftMouseButtonDown || workspaceMenuDesktopHasKeyboard?() != true { continue }
+            mouseMoved(to: location, isOverWindow: PointerLookup.shared.isOverWindow)
+        }
+    }
+}
+
 @MainActor func resetHoverForTests() {
     focusFollowsTask?.cancel()
+    pointerWatch?.cancel()
+    PointerLookup.shared.look = PointerLookup.realLook
     hover = Hover()
 }
 
-@concurrent
-private nonisolated func isAxWindowUnderMouse(_ location: Point) async -> Bool? {
+/// WorkspaceMenu: looks at what is under the pointer, one place after another, and leaves out those that the pointer has passed. An
+/// app that hangs blocks the question for as long as the accessibility timeout. On the threads that all tasks share, a few
+/// dozen of these would hold up everything that waits for a time.
+@MainActor final class PointerLookup {
+    typealias Look = @Sendable (Point, @escaping @Sendable (Bool?) -> Void) -> Void
+    static let shared = PointerLookup()
+
+    private nonisolated static let queue = DispatchQueue(label: "PointerLookup", qos: .userInteractive)
+    static let realLook: Look = { location, tell in queue.async { tell(isAxWindowUnderMouse(location)) } }
+    var look = realLook
+    private var isLooking = false
+    private var next: (location: Point, answer: CheckedContinuation<Bool?, Never>)?
+
+    /// False too if the pointer has moved on before its turn came.
+    func isOverWindow(_ location: Point) async -> Bool? {
+        await withCheckedContinuation { answer in
+            next?.answer.resume(returning: false)
+            next = (location, answer)
+            goOn()
+        }
+    }
+
+    private func goOn() {
+        guard !isLooking, let (location, answer) = next else { return }
+        next = nil
+        isLooking = true
+        look(location) { result in
+            Task.startUnstructured { @MainActor in
+                answer.resume(returning: result)
+                self.isLooking = false
+                self.goOn()
+            }
+        }
+    }
+}
+
+private nonisolated func isAxWindowUnderMouse(_ location: Point) -> Bool? {
     let systemwide = AXUIElementCreateSystemWide()
     var element: AXUIElement?
     if unsafe AXUIElementCopyElementAtPosition(systemwide, Float(location.x), Float(location.y), &element) != .success {

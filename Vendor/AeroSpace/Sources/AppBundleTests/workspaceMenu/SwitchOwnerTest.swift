@@ -280,6 +280,20 @@ struct SwitchOwnerTest {
         end(world)
     }
 
+    /// That is no refusal, however long it takes.
+    @Test func anAppThatHangsIsAskedUntilItWakesUp() {
+        let (world, old, new) = two()
+        world.app(of: new).isSilent = true
+        world.switchTo("2")
+        let start = world.now
+        world.pass(600_000)
+        #expect(world.count(.parked(old)) == 1 && world.time(.parked(old)) == start + SwitchOwner.Limit.hide)
+        #expect((90 ... 110).contains(world.count(.asked(new))))
+        world.app(of: new).isSilent = false
+        end(world)
+        #expect(world.count(.seen(new)) == 1 && world.time(.seen(new))! < start + 607_000)
+    }
+
     /// An app that never sits where it is asked to costs one wait, not one for each visit.
     @Test func thePlaceAnAppInsistsOnIsRemembered() {
         let (world, old, new) = two()
@@ -917,6 +931,20 @@ struct SwitchOwnerTest {
         step(.front(2), 1145)
         step(.front(1), 1160)
         #expect(actions.contains(.refresh(follow: 1)))
+    }
+
+    /// The app doesn't tell the owner who came to the front, so nothing else ever clears them.
+    @Test func echoesOfTheFocusDoNotPileUp() {
+        typealias Owner = SwitchOwner
+        var state = Owner.State(displays: [SwitchWorld.main], now: 0)
+        for number in 1 ... 50 {
+            let shown = UInt32(number % 2 + 1), hidden = 3 - shown, now = number * 5000
+            let wish = Owner.Wish(number: number, scenes: [1: .init(workspace: "\(shown)", windows: [.init(window: shown, app: Int32(shown), place: .ownPlace)])], hidden: [hidden: Int32(hidden)], focus: .window(shown))
+            state = Owner.step(state, .wish(wish), now: now).0
+            state = Owner.step(state, .looked([shown: CGRect(x: 100, y: 100, width: 500, height: 500), hidden: CGRect(x: 1599, y: 994, width: 500, height: 500)]), now: now).0
+            state = Owner.step(state, .timer, now: now + 1000).0
+        }
+        #expect((1 ... 2).contains(state.echoes.count))
     }
 
     /// A link opened right before the command: its app comes up on another workspace. Later it is followed.

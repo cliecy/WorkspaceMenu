@@ -266,6 +266,7 @@ final class RefreshOwner {
     /// `close`: the window counts as closed at once. If its app refuses, it comes back to its place.
     func closing(_ window: Window) {
         doubts.closing(window.windowId, now: now)
+        FocusOwner.shared.closing(window)
         leave(window)
     }
 

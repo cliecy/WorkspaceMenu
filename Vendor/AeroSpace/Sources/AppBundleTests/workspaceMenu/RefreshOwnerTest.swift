@@ -302,9 +302,13 @@ struct RefreshOwnerTest {
     @Test(arguments: [nil, LayoutRecipe.grid(stacked: nil)]) func aMistakeAmongNewsIsTakenBackExactly(layout: LayoutRecipe?) async throws {
         let bench = try await makeBench([("a", "1"), ("b", "1"), ("c", "1")])
         if let layout { workspaceMenuSetTilingLayouts(default: .free, workspaces: ["1": .shaped(layout)]) }
+        bench.refresh()
+        try await bench.settle()
+        let even = view(bench)
         bench.command("resize width +100")
         bench.windows[1].benchApp.answers = .after(1)
         try await bench.settle()
+        #expect(view(bench) != even)
         bench.windows[1].isLeftOut = 1
         bench.changeTitle(of: bench.windows[1])
         let views = await views(bench)
@@ -411,8 +415,9 @@ struct RefreshOwnerTest {
             #expect(end.keys.sorted() == ["a", "tab"])
             for delay in delays {
                 let view = try await play(answersAfter: answersAfter, changeAfter: delay)
-                // Until its app has said what is in front, no command changes a window. Then it is the new tab's, which gets the place of the old one
-                let isTooEarly = delay < answersAfter && !commands[1].hasPrefix("workspace")
+                // Until its app has said what is in front, no command changes a window. Then it is the new tab's, which gets the place of the old
+                // one. The window is known to have the keyboard, so the command waits for its app no longer than `sureLimit`
+                let isTooEarly = delay < answersAfter && .milliseconds(answersAfter) < FocusOwner.sureLimit && !commands[1].hasPrefix("workspace")
                 #expect(view == (isTooEarly ? start : end), "\(delay) ms, answers after \(answersAfter) ms")
             }
         }

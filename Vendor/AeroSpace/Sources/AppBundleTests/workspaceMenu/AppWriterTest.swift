@@ -568,6 +568,17 @@ struct AppWriterTest {
         #expect(world.app.slides == 0 && world.app.flag && !world.writer.owesFlag)
     }
 
+    /// Nobody has to ask for the size again when it wakes up.
+    @Test func aHangingAppFindsPositionAndSize() {
+        let world = World(flag: false)
+        world.app.hang(for: .seconds(5))
+        let numbers = [world.writer.ask(1, half), world.writer.ask(2, home)]
+        world.clock.pass(.seconds(4))
+        #expect(numbers.allSatisfy { world.news.of($0) == [.ended(.failed)] })
+        world.clock.pass(.seconds(2))
+        #expect(world.app.frames[1] == rect(half) && world.app.frames[2] == rect(home))
+    }
+
     @Test(arguments: [FakeWriterApp.Fault.lost, .refused]) func givingItBackIsTriedAgain(_ fault: FakeWriterApp.Fault) {
         let world = World(flag: true)
         world.writer.ask(1, home)

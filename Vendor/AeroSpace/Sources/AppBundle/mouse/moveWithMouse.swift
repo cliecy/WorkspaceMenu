@@ -35,7 +35,8 @@ private func moveWithMouse(_ window: Window) async throws { // todo cover with t
     resetClosedWindowsCache()
     switch window.windowParentCases {
         case .floatingWindowsContainer:
-            try await moveFloatingWindow(window)
+            if isLeftMouseButtonDown { currentlyManipulatedWithMouseWindowId = window.windowId } // WorkspaceMenu: nobody else moves it now
+            carriesToItsDisplay(window)
         case .macosFullscreenWindowsContainer, .macosMinimizedWindowsContainer, .macosPopupWindowsContainer, .macosHiddenAppsWindowsContainer:
             return // Unconventional windows can't be moved with mouse
         case .tilingContainer:
@@ -44,14 +45,18 @@ private func moveWithMouse(_ window: Window) async throws { // todo cover with t
     }
 }
 
-@MainActor
-private func moveFloatingWindow(_ window: Window) async throws {
-    guard let targetWorkspace = try await window.getCenter(.cancellable)?.monitorApproximation.visibleWorkspace else { return }
-    guard let parent = window.parent else { return }
-    if isLeftMouseButtonDown { currentlyManipulatedWithMouseWindowId = window.windowId } // WorkspaceMenu: nobody else moves it now
-    if targetWorkspace != parent {
-        window.bindAsFloatingWindow(to: targetWorkspace)
-    }
+/// WorkspaceMenu: a free window belongs to what the display under it shows. True if it does so only since now. Displays are
+/// compared and not workspaces: if a command has shown another workspace on its display, nobody has dragged it there.
+@MainActor @discardableResult
+func carriesToItsDisplay(_ window: Window) -> Bool {
+    guard window.isFloating, !window.isHiddenInCorner, let own = window.nodeMonitorInfo,
+          let display = SwitchDriver.shared.frameInHand(of: window)?.center.monitorApproximation,
+          display.rect.topLeftCorner != own.rect.topLeftCorner else { return false }
+    let hasFocus = globalFocus.windowOrNil == window
+    window.bindAsFloatingWindow(to: display.visibleWorkspace)
+    if hasFocus { _ = window.focusWindow() }
+    SwitchDriver.shared.carried()
+    return true
 }
 
 @MainActor
@@ -66,6 +71,7 @@ private func moveTilingWindow(_ window: Window) {
             .findWindowRecursively(in: targetWorkspace.rootTilingContainer, virtual: false, fullscreenCoversAll: false)?
             .takeIf { $0 != window }
         if targetWorkspace != window.nodeWorkspace { // Move window to a different monitor
+            let hasFocus = globalFocus.windowOrNil == window
             let width = prepareStrip(of: targetWorkspace, for: window) // WorkspaceMenu
             let parent: TilingContainer
             let index: Int
@@ -86,6 +92,7 @@ private func moveTilingWindow(_ window: Window) {
                 let isBefore = swapTarget?.lastAppliedLayoutPhysicalRect.map { mouseLocation.x < $0.center.x } ?? false
                 enterStrip(window, width: width, moving: nil, beside: swapTarget, before: isBefore)
             }
+            if hasFocus { _ = window.focusWindow() } // WorkspaceMenu: the keys stay with the window in the hand
         } else if let swapTarget {
             swapWindows(mruDominant: window, swapTarget)
         }

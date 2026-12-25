@@ -150,7 +150,7 @@ import Testing
 
     /// Seed 136: the app is slow to say that its window is gone.
     @Test(arguments: [1, 40, 70, 100]) func f4TheOtherWindowOfTheAppIsOnAnotherWorkspace(_ cost: Int) {
-        on(world([usual, takes(cost.ms)], [w(0, 1), w(1, 2), w(1, 4)]), known: cost < 40 ? nil : "16: the app is asked whether its window has ended") { run in
+        on(world([usual, takes(cost.ms)], [w(0, 1), w(1, 2), w(1, 4)])) { run in
             run.does("workspace 4; wait 1500; close; wait 5000")
             run.expect(4, nil)
             run.does("workspace 2; wait 2500; shut -2; wait 5000")
@@ -168,7 +168,7 @@ import Testing
 
     /// "Do you want to save?" The person has to answer that.
     @Test func f4AWindowThatAsksBeforeItClosesKeepsTheKeys() {
-        on(world([asks, usual, usual], [w(0, 1), w(1, 1), w(2, 3)]), allows: [.slides, .sizes], known: "27: the keys go to the next window") { run in
+        on(world([asks, usual, usual], [w(0, 1), w(1, 1), w(2, 3)]), allows: [.slides, .sizes]) { run in
             run.does("close; wait 2000")
             run.expect(1, 1)
         }
@@ -398,6 +398,27 @@ import Testing
         }
     }
 
+    /// 14 in the judge's second list: the slow app says where its window is when the next workspace is there already.
+    @Test(arguments: ["workspace 2", "tab 1"], [1, 70, 120]) func j14ADraggedWindowStaysOnItsWorkspace(_ next: String, _ cost: Int) {
+        on(world([takes(cost.ms), usual, usual], [w(0, 1, free), w(1, 2), w(2, 1)])) { run in
+            run.does("drag -1 200 100; \(next); wait 2500")
+            #expect(run.home(of: 1) == "1")
+            run.expect(2, 2)
+            run.does("workspace 1; wait 2000")
+            #expect(run.window(1).shown == free.offsetBy(dx: 200, dy: 100))
+        }
+    }
+
+    /// In one quick move to the other display, let go at once, and the app is slow to say where it is.
+    @Test(arguments: [1, 15, 40, 70, 120]) func p1AQuickDragToTheOtherDisplayStays(_ cost: Int) {
+        on(world([takes(cost.ms), usual, usual], [w(0, 1, free), w(1, 1), w(2, 3)], displays: two)) { run in
+            run.does("drag -1 1900 60; wait 2500")
+            #expect(run.home(of: 1) == "3" && run.window(1).shown == free.offsetBy(dx: 1900, dy: 60))
+            run.does("drag -1 -1900 -60; wait 2500")
+            #expect(run.home(of: 1) == "1" && run.window(1).shown == free)
+        }
+    }
+
     /// It moves itself away after every request, and in the end it stays where it wants to be.
     @Test func o6AWindowThatDoesntWantToStay() {
         on(world([usual, usual], [w(0, 1), w(1, 2)]), allows: [.place]) { run in
@@ -473,6 +494,14 @@ import Testing
             #expect(run.mac.covers.isEmpty)
             run.does("wait 4000")
             run.expect(2, 2)
+        }
+    }
+
+    /// Two tiles on 1. One of them goes, and the app of the other one hangs until long after that.
+    @Test(arguments: [0, 1], [60_000, 600_000]) func o10AnAppThatHungGetsItsSizeWhenItWakesUp(_ app: Int, _ time: Int) {
+        on(world([usual, usual], [w(0, 1), w(1, 1)])) { run in
+            run.does("focus \(app == 0 ? "right" : "left"); wait 1000; hangs \(app) \(time); move-node-to-workspace 2; wait \(time + 7000)")
+            #expect(run.window(UInt32(app + 1)).shown == CGRect(x: 0, y: 25, width: 1920, height: 1054))
         }
     }
 
@@ -572,6 +601,18 @@ import Testing
             let written = run.positions
             run.does("mission 1500; wait 1500")
             #expect(run.positions == written)
+        }
+    }
+
+    /// 18 in the judge's second list: it goes to the Dock, closes, or its app takes it off the screen while everything is small.
+    @Test(arguments: ["minimise -2", "shut -2", "hide 1", "minimise -1"]) func j18TheEngineRestsAfterMissionControl(_ step: String) {
+        on(world([usual, usual, usual], [w(0, 1), w(1, 1), w(2, 1)])) { run in
+            run.does("workspace 1; wait 1000") // A look at rest, so that their sizes are known
+            run.judge.disturbs()
+            run.mac.beginsMissionControl()
+            run.does("wait 400; workspace 1; wait 100; \(step); wait 700")
+            run.mac.endsMissionControl()
+            run.does("wait 3000")
         }
     }
 
@@ -746,7 +787,7 @@ import Testing
     @Test(arguments: [0, 40, 100, 200], [600, 3000]) func d1AHiddenAppStaysHidden(_ told: Int, _ pause: Int) {
         var world = world([usual, usual, usual], [w(0, 1), w(1, 1), w(2, 2)])
         world.habits.tellsHiddenAfter = told.ms
-        on(world, known: told > 0 ? "25: the engine asks for the hidden window again, or follows the next app" : nil) { run in
+        on(world) { run in
             let slots = run.frames
             run.does("workspace 2; wait 600; workspace 1; wait \(pause); hide 0; wait 3000")
             #expect(run.mac.apps[0].isHidden)
@@ -761,7 +802,7 @@ import Testing
     @Test(arguments: [0, 40, 100, 200], [600, 3000]) func d2TheOnlyAppOfAWorkspaceStaysHidden(_ told: Int, _ pause: Int) {
         var world = world([usual, usual, usual], [w(0, 1), w(1, 2), w(2, 3)])
         world.habits.tellsHiddenAfter = told.ms
-        on(world, known: told > 0 ? "25: the engine asks for the hidden window again, or follows the next app" : nil) { run in
+        on(world) { run in
             run.does("workspace 2; wait 600; workspace 1; wait \(pause); hide 0; wait 3000")
             #expect(run.mac.apps[0].isHidden)
             run.expect(1, nil)
@@ -878,7 +919,7 @@ import Testing
 
     /// 15, seed 344.
     @Test func j15ATileDraggedToTheOtherDisplayKeepsTheKeys() {
-        on(world([usual, usual, usual], [w(0, 1), w(1, 1), w(2, 3)], displays: two), known: "15: the focus stays with the old workspace") { run in
+        on(world([usual, usual, usual], [w(0, 1), w(1, 1), w(2, 3)], displays: two)) { run in
             run.does("drag -1 1500 0; wait 3000")
             #expect(run.home(of: 1) == "3")
             run.expect(3, 1)
@@ -930,11 +971,9 @@ import Testing
     /// Matters of a few milliseconds that nobody builds by hand: the random Mac of this seed, and the shortest sequence that was red
     /// on it. The judge says all there is to say.
     @Test(arguments: [
-        Found(382, "move-node-to-workspace 1; move-node-to-workspace 2; workspace 4; workspace 2; tab 3; hide 1; wait 1500; workspace 3; wait 40; workspace 2; wait 40; workspace 2; wait 40; workspace 4; drag 7 60 0; wait 60; dock 2",
-              known: "28: the late answer about a click takes the next click in the Dock with it"),
+        Found(382, "move-node-to-workspace 1; move-node-to-workspace 2; workspace 4; workspace 2; tab 3; hide 1; wait 1500; workspace 3; wait 40; workspace 2; wait 40; workspace 2; wait 40; workspace 4; drag 7 60 0; wait 60; dock 2"),
         Found(219, "move-node-to-workspace 1; wait 250; workspace 4; workspace 1; wait 600; focus right; focus right; focus left; wait 120; wait 40; mission 200; move-node-to-workspace --focus-follows-window 2"),
-        Found(361, "changeTab 9; changeTab 0; move-node-to-workspace 4; workspace 2; workspace 4; minimise 8; workspace 3; workspace 4; restore 4; wait 1500; workspace 1; wait 60; workspace 4; changeTab 11",
-              known: "31: a tab that was sent into the corner in the background and is picked again counts as another window, and the one before it keeps its tile"),
+        Found(361, "changeTab 9; changeTab 0; move-node-to-workspace 4; workspace 2; workspace 4; minimise 8; workspace 3; workspace 4; restore 4; wait 1500; workspace 1; wait 60; workspace 4; changeTab 11"),
     ]) func foundByChance(_ found: Found) {
         var sequence = MacSequence(seed: found.seed)
         sequence.steps = found.steps.split(separator: ";").map { MacStep($0.trimmingCharacters(in: .whitespaces)) }

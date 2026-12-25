@@ -44,6 +44,12 @@ extension WorkspacesContainer {
     if let candidate = container.mostRecentChild as? Workspace {
         return candidate
     }
+    // WorkspaceMenu: a display shows a workspace that is assigned to it rather than a new number. Upstream creates
+    // assigned workspaces only when they are used, so an empty one may not exist yet.
+    let assigned = config.workspaceToMonitorForceAssignment.keys
+        .sorted { $0.toLogicalSegments() < $1.toLogicalSegments() }
+        .first { forceAssignedMonitorInfo(ofWorkspace: $0)?.rect.topLeftCorner == point }
+    if let assigned { return Workspace.get(byName: assigned) }
     return (1 ... Int.max).lazy
         .map { Workspace.get(byName: String($0)) }
         .first { $0.isEffectivelyEmpty && !$0.isVisible && !config.persistentWorkspaces.contains($0.name) && $0.forceAssignedMonitorInfo == nil }
