@@ -514,6 +514,34 @@ struct PermissionLossTest {
         try await bench.finish()
     }
 
+    /// The permission goes after the key and before the windows. What lies over the switch must not wait for them: neither
+    /// the pictures nor the blur.
+    @Test(arguments: [true, false]) func whatCoversASwitchGoesAllTheSame(withPictures: Bool) async throws {
+        let host = FakeHost([1: CGRect(x: 0, y: 25, width: 1920, height: 1055)]), blur = FakeBlur()
+        SwitchMotion.style = nil
+        let bench = try await PassBench(motion: { $0.makeMotion(host: host, blur: blur) })
+        (host.liftsAtOnce, host.mood) = (true, withPictures ? .agrees : .refuses)
+        bench.window("a", on: "1"); bench.window("b", on: "2")
+        bench.refreshesFollow = true
+        try await bench.show("1")
+        await bench.pass(3000) // No slides right after the displays have changed
+        for app in bench.apps { app.answers = .after(30) }
+        func isCovered() -> Bool { host.isCovered(1) || blur.log.last == "press 1" }
+        bench.command("workspace 2")
+        try await bench.until("something lies over the switch") { isCovered() }
+        #expect(host.isCovered(1) == withPictures)
+        takeAway(bench)
+        await bench.pass(SwitchOwner.Limit.hide + 100)
+        #expect(!isCovered() && bench["b"].isInCorner)
+
+        for app in bench.apps { app.answers = .after(0) }
+        giveBack(bench)
+        await hostAsks(bench)
+        try await bench.settle()
+        #expect(!isCovered() && bench["a"].isInCorner && !bench["b"].isInCorner)
+        try await bench.finish()
+    }
+
     // MARK: - Apps and windows that come meanwhile
 
     /// System Settings, for example, which the guide opens. It refused every request so far, for two minutes.
