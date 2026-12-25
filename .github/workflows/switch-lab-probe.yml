@@ -11,8 +11,8 @@ permissions:
   contents: read
 
 concurrency:
-  # The same group as the switch lab, so there are never more than 2 Macs at once
-  group: switch-lab
+  # This once beside the switch lab, so up to 4 Macs for some minutes. Otherwise the group is switch-lab, for 2 at once
+  group: switch-lab-probe
   cancel-in-progress: false
 
 jobs:
