@@ -548,6 +548,11 @@ final class SwitchDriver {
     }
 
     // periphery:ignore - for tests
+    var waiting: String {
+        "timer \(state.timer.map { $0 - time }.map(String.init) ?? "none"), look \(nextLook != nil), echo \(echoLook != nil), wish \(isWishDue), asks \(state.windows.filter { $0.value.ask != nil }.map { "\($0.key): \($0.value)" })"
+    }
+
+    // periphery:ignore - for tests
     /// Nothing is on its way, and nothing will happen by itself. Paused, nobody waits.
     var isAtRest: Bool {
         state.hasQuit || state.timer == nil && nextLook == nil && echoLook == nil && !isWishDue && state.windows.values.allSatisfy { $0.ask == nil }

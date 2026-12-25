@@ -70,7 +70,7 @@ struct RefreshRequests {
 
     /// What a pass could not settle, by app.
     struct Unsettled: Equatable {
-        /// It has a window in doubt (`WindowDoubts`).
+        /// It has a window in doubt (`WindowDoubts`), or one that it said nothing about.
         var inDoubt: Set<pid_t> = []
         /// Not everything could be read.
         var unread: Set<pid_t> = []
@@ -265,7 +265,8 @@ struct RefreshRequests {
     mutating func passEnded(_ work: Work, _ unsettled: Unsettled?, now: Instant) {
         isPassRunning = false
         if unsettled != nil, isOverdue || heldUntil == nil {
-            isOverdue = isOverdue && questions.values.contains(where: \.hasNews) // It is slow. A command must not cut it now
+            // An app was slow. No command may cut it now, or drop what it has said in the meantime
+            isOverdue = isOverdue && (questions.values.contains(where: \.hasNews) || answers.values.contains(where: \.hasNews))
             let isMore = apps.values.contains(true) || answers.values.contains(where: \.hasNews) || hasNewsFromAll || !windows.isEmpty
             newsBy = isMore ? now + Self.latestNews : nil
         }
@@ -295,6 +296,15 @@ enum AppWindows: Equatable, Sendable {
     /// It didn't answer, or can't be asked yet. That says nothing about its windows.
     case silent
     case quit
+
+    /// Not if the window came into the tree only after the app was asked. If it has closed since, the app has to be asked again
+    /// to say so.
+    func isAbout(_ id: OpaqueWindowId) -> Bool {
+        switch self {
+            case .has(let has, let missing, let unread): has[id] != nil || missing.contains(id) || unread.contains(id)
+            case .silent, .quit: true
+        }
+    }
 }
 
 /// Which windows an app has, by what it answers. By their CGWindowIDs.

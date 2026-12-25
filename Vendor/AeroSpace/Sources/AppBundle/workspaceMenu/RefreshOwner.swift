@@ -217,7 +217,7 @@ final class RefreshOwner {
                     case .gone: remove(window)
                     case .unknown: break
                 }
-                if doubts.contains(window.windowId) { unsettled.inDoubt.insert(pid) }
+                if doubts.contains(window.windowId) || !answer.windows.isAbout(window.windowId) { unsettled.inDoubt.insert(pid) }
             }
             if case .has(_, _, let unread) = answer.windows, !unread.isEmpty { unsettled.unread.insert(pid) }
         }

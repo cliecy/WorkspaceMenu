@@ -1265,7 +1265,7 @@ final class PassBench {
     var waiting: [String] {
         sessions.filter { !$0.isDone }.map { "session \($0.what)" }
             + (RefreshOwner.shared.isAtRest ? [] : ["a refresh"])
-            + (SwitchDriver.shared.isAtRest ? [] : ["the switch"])
+            + (SwitchDriver.shared.isAtRest ? [] : ["the switch (\(SwitchDriver.shared.waiting))"])
             + apps.filter { $0.openRequests > 0 }.map { "\($0.openRequests) requests to \($0.name ?? "")" }
             + (FocusOwner.shared.requests.newest.map { [.waiting, .sent].contains($0.state) && TrayMenuModel.shared.isEnabled } == true && refreshesFollow ? ["focus request"] : [])
             + (pictures.openCalls > 0 ? ["\(pictures.openCalls) picture calls"] : [])
