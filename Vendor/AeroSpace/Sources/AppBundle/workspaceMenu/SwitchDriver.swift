@@ -108,7 +108,8 @@ final class SwitchDriver {
                         if !Task.isCancelled { self.tell(.timer) }
                     }
                 }
-            // `motion` answers these three, if there is one
+            // `motion` answers these, if there is one
+            case .hold(let display, let number): if motion == nil { later { $0.tell(.cover(display, number: number, isUp: false)) } }
             case .cover(let display, let number): if motion == nil { later { $0.tell(.cover(display, number: number, isUp: false)) } }
             case .land(let display), .cancelCover(let display): if motion == nil { later { $0.tell(.lifted(display)) } }
         }
@@ -247,6 +248,7 @@ final class SwitchDriver {
 
         let request = FocusOwner.shared.requests.newest.flatMap { $0.state == .waiting ? $0 : nil }
         tell(.wish(translated(plan, known, hasFocus: isCommand || request != nil, isCommand: isCommand)))
+        releasedDisplay = nil
         if let request, !request.waitsForFrame { sendFocus() }
     }
 
@@ -338,6 +340,7 @@ final class SwitchDriver {
             focus: hasFocus ? currentFocus.live.windowOrNil.map { .window($0.number) } ?? .desktop : nil, slides: motion?.slides ?? false,
             panned: bareDisplay(),
             isCommand: isCommand,
+            released: releasedDisplay,
         )
     }
 
@@ -368,6 +371,34 @@ final class SwitchDriver {
         return !stage.isOutOfSight && stage.cover?.isScroll ?? true
     }
 
+    // MARK: Held by the fingers
+
+    /// Fingers begin to move what this display shows: the pictures come up, and no window there is asked for anything until they let go.
+    /// Call it once more every few seconds while they are there, or the hold ends. False: there will be no pictures, so the windows have
+    /// to be moved themselves. If it is true and `isHeld` is false later, somebody else has ended it, or there were none after all.
+    func hold(_ display: UInt32, isScroll: Bool) -> Bool {
+        guard state.stages.contains(where: { $0.display.id == display && $0.isHeld }) || slidesPictures && (isScroll ? mayPan(display) : mayHold(display)) else { return false }
+        tell(.hold(display, isScroll: isScroll))
+        return isHeld(display)
+    }
+
+    func isHeld(_ display: UInt32) -> Bool { state.stages.contains { $0.display.id == display && $0.isHeld } }
+
+    /// Any workspace can be held, also while the pictures of the last swipe or switch are still on their way.
+    private func mayHold(_ display: UInt32) -> Bool {
+        !state.isPaused && !state.isLocked && !state.hasQuit && plan != nil && state.stages.contains { $0.display.id == display && !$0.isOutOfSight }
+    }
+
+    /// They have let go, and the next wish says where it goes, also if that is where it was. Follow it with that wish in the same turn.
+    func releases(_ display: UInt32) { if isHeld(display) { releasedDisplay = display } }
+
+    /// The gesture is lost: back to where it was.
+    func letGo(_ display: UInt32? = nil) { tell(.release(display)) }
+
+    func spaceChanged() { tell(.spaceChanged) }
+
+    private var releasedDisplay: UInt32?
+
     /// An app has not taken the last place of its window yet.
     func isPlacing(on display: UInt32) -> Bool {
         state.windows.values.contains { window in
@@ -391,7 +422,10 @@ final class SwitchDriver {
     /// What the windows made of their places when the left button went down.
     private var restedAtPress: [UInt32: SwitchOwner.Rest]?
 
-    func pressed() { restedAtPress = state.windows.compactMapValues(\.rested) }
+    func pressed() {
+        restedAtPress = state.windows.compactMapValues(\.rested)
+        if state.stages.contains(where: \.isHeld) { letGo() } // A click is for what is there, and not for a picture of it
+    }
 
     /// A window that somebody holds can't take its place, and where it came to rest meanwhile was the hand's doing and not its app's.
     /// That happens right after a switch, when nobody can tell its move from the one we asked for.

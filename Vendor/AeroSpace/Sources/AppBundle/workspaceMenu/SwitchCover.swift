@@ -94,6 +94,7 @@ final class SwitchCover {
         for action in actions {
             switch action {
                 case .cover(let display, let number): asks.append((display, number))
+                case .hold(let display, let number): Task { tell(.cover(display, number: number, isUp: false)) } // The host can't hold any yet
                 case .land(let display):
                     restack() // The windows are there. From here on only the pictures are still on their way
                     host.land(display)
