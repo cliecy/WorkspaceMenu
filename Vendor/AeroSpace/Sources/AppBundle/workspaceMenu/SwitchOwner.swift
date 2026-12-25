@@ -44,6 +44,8 @@ enum SwitchOwner {
         static let fullscreen = 1500
         /// About 25 seconds in all.
         static let refusals = 10
+        /// An app that hangs refuses nothing. It is asked until it wakes up, in the end every 6.4 seconds.
+        static let silences = 8
         /// A window that stayed at its goal for this long may be asked that often again.
         static let stable = 2000
         /// If the list can't be read for this long after an answer, the answer has to do.
@@ -134,6 +136,8 @@ enum SwitchOwner {
         /// Refused or withdrawn: nothing is on its way any more, and there is no newer ask. Or its app doesn't have the window
         /// now. That is no end either: after `close` it can refuse to close it, and has it again a moment later.
         case failed
+        /// The same, because its app doesn't answer at all.
+        case silent
     }
 
     enum Event {
@@ -547,7 +551,7 @@ private struct Step {
                 // Newer than any list: it may have been dragged right before. An app that always ends up a little beside
                 // its place says that one, and with it the window would creep at each visit
                 if let from, !state.windows[id]!.ask!.isOnItsWay, !isHidden(from) { state.windows[id]!.home = home(state.windows[id]!.asked(for: from) ?? from) }
-            case .failed:
+            case .failed, .silent:
                 var window = state.windows[id]!
                 // It takes its place each time and refuses the rest. Where it is seen decides, as after any other answer
                 if window.ask!.hasMoved, window.refusals >= Limit.refusals / 4 {
@@ -562,7 +566,7 @@ private struct Step {
                 // A repeat was no try, so there is nothing to take back. Else an app that refuses each of them is asked for ever
                 if window.ask?.hasRepeated != true { window.tries = max(0, window.tries - 1) }
                 window.ask = nil
-                window.refusals += 1
+                window.refusals = min(window.refusals + 1, answer == .silent ? Limit.silences : .max)
                 window.retryAt = now + Limit.refused << (window.refusals - 1)
                 return state.windows[id] = window
         }

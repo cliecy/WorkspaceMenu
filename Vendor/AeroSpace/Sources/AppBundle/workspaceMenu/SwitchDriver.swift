@@ -472,6 +472,7 @@ final class SwitchDriver {
                         noteSize(request.window, frame?.size)
                         let isHidden = state.windows[request.window]?.ask?.goal == .hidden
                         tell(.answered(request.number, isHidden ? .parked(from: before) : frame.map { .took($0) } ?? .done))
+                    case .failed where windows[request.window].flatMap(outside.writer)?.isSilent == true: tell(.answered(request.number, .silent))
                     case .failed, .withdrawn, .gone: tell(.answered(request.number, .failed))
                     case .replaced: replaced(request.number)
                 }
