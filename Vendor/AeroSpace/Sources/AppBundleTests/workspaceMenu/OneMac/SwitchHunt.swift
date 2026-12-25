@@ -3,7 +3,7 @@ import AppKit
 import Common
 import Testing
 
-/// Random sequences on the engine. To look for faults in more of them than `make test` runs:
+/// Random sequences on the engine. `make test` runs a few, and none of them may turn a question red. To look for faults in more:
 ///
 ///     SWIFT_DETERMINISTIC_HASHING=1 WM_HUNT_COUNT=2000 WM_HUNT_OUT=/tmp/hunt.tsv swift test --scratch-path build/swiftpm-test --filter SwitchHuntTest
 ///
@@ -37,7 +37,8 @@ struct SwitchHuntTest {
             return
         }
         if let play = Self.setting("WM_HUNT_PLAY") { return try self.play(play) }
-        let count = Self.setting("WM_HUNT_COUNT").flatMap { Int($0) } ?? 20, first = Self.setting("WM_HUNT_FIRST").flatMap { UInt64($0) } ?? 1
+        guard let count = Self.setting("WM_HUNT_COUNT").flatMap({ Int($0) }) else { return Self.judgeSome() }
+        let first = Self.setting("WM_HUNT_FIRST").flatMap { UInt64($0) } ?? 1
         let out = Self.setting("WM_HUNT_OUT")
         var lines: [String] = [], times = SwitchTimes(), runs: [Question: (red: Int, excused: Int, seeds: [UInt64])] = [:]
         let began = ContinuousClock.now
@@ -60,6 +61,16 @@ struct SwitchHuntTest {
         }
         print(times.text)
         if let out { try lines.joined(separator: "\n").write(toFile: out, atomically: true, encoding: .utf8) }
+    }
+
+    /// Faults that are known and not fixed yet, by seed.
+    private static let known: [UInt64: Comment] = [:]
+
+    private static func judgeSome() {
+        for seed in 1 ... 60 as ClosedRange<UInt64> {
+            let found = MacSequence(seed: seed).run().findings.filter { !$0.isExcused }
+            withKnownIssue(known[seed], isIntermittent: true) { #expect(found.isEmpty, "Seed \(seed). To see it: WM_HUNT_LOOK=\(seed)") } when: { known[seed] != nil }
+        }
     }
 
     private func play(_ text: String) throws {
