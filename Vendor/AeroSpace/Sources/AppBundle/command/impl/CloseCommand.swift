@@ -14,9 +14,10 @@ struct CloseCommand: Command {
         guard RefreshOwner.shared.mayClose(window) else { return .fail(io.err("The window closes already, or another tab is in front of it")) }
         // todo bug: getAxWindowsCount doesn't count for macos native fullscreen windows
         // Access ax directly. Not cool :(
-        if await args.quitIfLastWindow.andAsync({ @MainActor @Sendable in (try? await window.macAppUnsafe.getAxWindowsCount(.nonCancellable)) == 1 }) {
-            let app = window.macAppUnsafe
-            if app.nsApp.terminate() {
+        // WorkspaceMenu: Accessibility names neither the tabs behind another one nor what is on other desktops
+        if await args.quitIfLastWindow.andAsync({ @MainActor @Sendable in await window.isListedAlone() && NativeTabs.shared.isOnlyWindow(window) }) {
+            let app = window.app
+            if window.quitApp() {
                 for workspace in Workspace.all {
                     for window in workspace.allLeafWindowsRecursive where window.app.pid == app.pid {
                         RefreshOwner.shared.closing(window, isAppQuitting: true)

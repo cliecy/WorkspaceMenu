@@ -193,6 +193,34 @@ import Testing
         }
     }
 
+    /// The app quits with its last window, and only with that. `before`: what it still has, and Accessibility names none of these: a tab behind,
+    /// a window in native fullscreen, or one that nobody has ever seen.
+    @Test(arguments: ["changeTab front", "native", "hidden"], [1, 40]) func e54NoAppQuitsThatHasMore(_ before: String, _ cost: Int) {
+        for fades in [nil, 230] {
+            var app = takes(cost.ms)
+            app.hasHiddenWindow = before == "hidden"
+            var world = world([app, usual, usual], [w(0, 1), w(1, 1), w(2, 2)] + (before == "native" ? [w(0, 1)] : []))
+            world.habits.fadesFor = fades?.ms
+            on(world) { run in
+                run.does("click -1; wait \(1500 + cost * 25)")
+                if before == "native" { run.does("click -4; wait 1500; native; wait 2500; click 1; wait 1500") } else if before != "hidden" { run.does("\(before); wait 1500") }
+                run.does("click -1; wait 1500; close --quit-if-last-window; wait 3000")
+                #expect(!run.mac.apps[0].hasEnded, "\(before)")
+            }
+        }
+    }
+
+    /// The other side: it had another window, and that one has closed. The window list keeps it, out of sight.
+    @Test(arguments: [nil, 230], [1, 40]) func e54TheAppQuitsWithItsLastWindow(_ fades: Int?, _ cost: Int) {
+        var world = world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 1), w(2, 2), w(0, 1)])
+        world.habits.fadesFor = fades?.ms
+        on(world) { run in
+            run.does("click -1; wait \(1500 + cost * 25); shut -4; wait 2500; click -1; wait 1500; close --quit-if-last-window; wait 3000")
+            #expect(run.mac.apps[0].hasEnded)
+            run.expect(1, 2)
+        }
+    }
+
     /// "Do you want to save?" The person has to answer that.
     @Test func f4AWindowThatAsksBeforeItClosesKeepsTheKeys() {
         on(world([asks, usual, usual], [w(0, 1), w(1, 1), w(2, 3)]), allows: [.slides, .sizes]) { run in

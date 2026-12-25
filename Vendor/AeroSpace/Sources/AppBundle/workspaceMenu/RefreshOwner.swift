@@ -374,6 +374,7 @@ final class RefreshOwner {
         doubts.removed(window.windowId)
         goneSince[window.windowId] = nil
         closings[window.windowId]?.isOver(now)
+        NativeTabs.shared.hasClosed(window.windowId)
         window.garbageCollect()
     }
 

@@ -100,6 +100,8 @@ final class FakeApp: @unchecked Sendable {
         /// This long after a window has come from another display, macOS cuts its size where that display ends. The app says that
         /// it has the size it was asked for (BASE/w10-w.md: 955 asked, 741 on the screen).
         var cutsSizesFor: Micro = 0
+        /// Nobody has ever seen this one, not even the person: a panel for later, for example. Only the window list has it.
+        var hasHiddenWindow = false
         /// "Do you want to save?": its windows stay when somebody presses their close button.
         var asksBeforeClosing = false
     }
@@ -688,6 +690,7 @@ extension FakeMac {
         if app.hasEnded { return }
         for tab in windows.values where tab.app === app && tab.place == .behindTab { tab.place = .closed }
         for window in app.windows { close(window) }
+        for window in windows.values where window.app === app { window.stillSeen = nil } // Nothing fades then
         app.ends()
         later(pick(1.ms ... 10.ms)) { [self] in
             main.post("ended") { [self] in
