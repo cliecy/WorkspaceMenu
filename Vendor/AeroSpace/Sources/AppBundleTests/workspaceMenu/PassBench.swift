@@ -554,6 +554,8 @@ final class BenchWindow: Window, CustomStringConvertible, @unchecked Sendable {
     @MainActor fileprivate(set) var tabGroup = BenchTabGroup()
     /// It takes no smaller size.
     @MainActor var smallest = CGSize.zero
+    /// Its width is a multiple of this, as in a terminal, which only takes whole characters.
+    @MainActor var snapsTo: CGFloat = 1
     @MainActor var refusesSizes = false
     /// It still counts as being there.
     @MainActor fileprivate var oldDisplay: (rect: CGRect, until: Int)?
@@ -741,6 +743,7 @@ struct BenchAx: WriterApp {
             let old = window.place.end
             window.claimedSize = size
             var took = window.refusesSizes ? old.size : CGSize(width: max(size.width, window.smallest.width), height: max(size.height, window.smallest.height))
+            if window.snapsTo > 1, !window.refusesSizes { took.width = (took.width / window.snapsTo).rounded(.down) * window.snapsTo }
             if let last = window.oldDisplay, bench.clock.now + app.isBusyFor < last.until {
                 if old.minX < last.rect.maxX { took.width = min(took.width, last.rect.maxX - old.minX) }
                 if old.minY < last.rect.maxY { took.height = min(took.height, last.rect.maxY - old.minY) }

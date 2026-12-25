@@ -270,6 +270,49 @@ struct ScrollingScreenTest {
         try await bench.finish()
     }
 
+    /// A terminal takes only whole characters. What it made of the size is known from before, so on the way nobody asks for it again. J's 60011.
+    @Test func onTheWayNobodyAsksForASizeAgain() async throws {
+        let bench = try await soft(windows: ["a", "b", "c", "d"])
+        for label in ["a", "b", "c", "d"] { bench[label].snapsTo = 19 }
+        for command in ["resize width 900", "focus left", "resize width 900", "focus left", "resize width 900", "focus left", "resize width 900"] {
+            bench.command(command)
+            try await bench.settle()
+        }
+        await bench.pass(2000)
+        for command in ["focus right", "focus right", "focus right", "focus left", "focus left", "focus left"] {
+            bench.log.clear()
+            bench.command(command)
+            await bench.pass(400)
+            try await bench.settle()
+            let sizes = bench.log.all("sized").count, places = bench.log.all("moved").count
+            #expect(sizes <= 4 && places <= 4 * 16, "\(command): \(sizes) sizes, \(places) places") // At the most once for each window
+        }
+        #expect(faults(bench) == [] || bench.windows.allSatisfy { $0.frame.width.truncatingRemainder(dividingBy: 19) < 0.01 })
+        try await bench.finish()
+    }
+
+    /// There is no picture of a window that has just opened. With Slide its place stayed bare until the pictures of the others were gone.
+    @Test func withSlideANewWindowIsSeenAtOnceToo() async throws {
+        let bench = try await soft(.one, .slide, windows: ["a", "b"])
+        bench.window("c", on: "1").focusWindow()
+        bench.command("workspace 1")
+        var way: [CGFloat] = []
+        await bench.pass(400) {
+            #expect(SwitchDriver.shared.state.stages.allSatisfy { $0.cover == nil })
+            let x = bench["b"].frame.minX
+            if way.last != x { way.append(x) }
+        }
+        try await bench.settle()
+        #expect(isSmooth(way, from: 960, to: 0) && bench["c"].frame.minX == 960, "\(way)")
+        // With the next key the pictures slide again
+        bench.command("focus left"); bench.command("focus left")
+        await bench.pass(1)
+        #expect(RowGlides.shared.displays.isEmpty)
+        try await bench.settle()
+        #expect(faults(bench) == [])
+        try await bench.finish()
+    }
+
     @Test func whenTheLastOneClosesTheRowGlidesBack() async throws {
         let bench = try await soft(windows: ["a", "b", "c"])
         bench.close(bench["c"])
