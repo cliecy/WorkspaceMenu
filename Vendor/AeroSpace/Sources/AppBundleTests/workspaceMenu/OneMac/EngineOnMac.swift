@@ -472,7 +472,7 @@ final class EngineApp: AbstractApp, @unchecked Sendable {
     var rawAppBundleId: String? { "fake.\(fake.name)" }
     var execPath: String? { nil }
     var bundlePath: String? { nil }
-    @MainActor var isHidden: Bool { fake.isHidden }
+    @MainActor var isHidden: Bool { fake.isKnownToBeHidden }
     @MainActor var hasQuit: Bool { fake.isKnownToHaveEnded }
 
     @MainActor fileprivate init(_ fake: FakeApp, _ engine: EngineOnMac) {

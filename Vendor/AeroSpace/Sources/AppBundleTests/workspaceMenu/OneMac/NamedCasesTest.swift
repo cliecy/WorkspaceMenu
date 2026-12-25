@@ -171,18 +171,16 @@ import Testing
         }
     }
 
-    /// Seen on a real Mac in one of five switches: macOS loses the request, and the app that was left keeps the keys.
-    @Test(arguments: [1, 2]) func f5TheEmptyDesktopIsAskedForAgain(_ lost: Int) {
-        var asked = 0
-        let sabotage = Sabotage(activate: { engine, app, goOn in
-            guard engine.isJudged, app == nil else { return goOn() }
-            asked += 1
-            if asked > lost { goOn() }
-        })
-        on(world([usual, usual, usual, usual], [w(0, 1), w(1, 3), w(2, 3), w(3, 4)]), sabotage, allows: [.keysLate, .keysHidden]) { run in
-            run.does("workspace 2; wait 600")
+    /// macOS loses the first request, or the first two, and the app that was left keeps the keys.
+    @Test(arguments: [50, 200]) func f5TheEmptyDesktopIsAskedForAgain(_ time: Int) {
+        var world = world([usual, usual, usual, usual], [w(0, 1), w(1, 3), w(2, 3), w(3, 4)])
+        world.habits.losesProgramFor = time.ms
+        on(world) { run in
+            run.does("workspace 2; wait 30")
+            #expect(!run.mac.isProgramInFront)
+            run.does("wait 1000")
             run.expect(2, nil)
-            #expect(run.mac.isProgramInFront && asked > lost)
+            #expect(run.mac.isProgramInFront)
         }
     }
 
@@ -671,6 +669,38 @@ import Testing
         }
     }
 
+    // MARK: What a day brings besides switching. The lab tries the same on a real Mac
+
+    /// Wrong in 5 of 5 on a real Mac. The next app is in front before macOS says that the first one is hidden. The engine still had
+    /// its window, asked for its focus, and so the app showed again. More than a second after a command it went to the workspace of
+    /// the next app.
+    @Test(arguments: [0, 40, 100, 200], [600, 3000]) func d1AHiddenAppStaysHidden(_ told: Int, _ pause: Int) {
+        var world = world([usual, usual, usual], [w(0, 1), w(1, 1), w(2, 2)])
+        world.habits.tellsHiddenAfter = told.ms
+        on(world, known: told > 0 ? "25: the engine asks for the hidden window again, or follows the next app" : "26: the two tiles have changed places") { run in
+            let slots = run.frames
+            run.does("workspace 2; wait 600; workspace 1; wait \(pause); hide 0; wait 3000")
+            #expect(run.mac.apps[0].isHidden)
+            run.expect(1, 2)
+            run.does("unhide 0; wait 2000")
+            run.expect(1, 1)
+            #expect(run.frames == slots)
+        }
+    }
+
+    /// Nobody has the keys then.
+    @Test(arguments: [0, 40, 100, 200], [600, 3000]) func d2TheOnlyAppOfAWorkspaceStaysHidden(_ told: Int, _ pause: Int) {
+        var world = world([usual, usual, usual], [w(0, 1), w(1, 2), w(2, 3)])
+        world.habits.tellsHiddenAfter = told.ms
+        on(world, known: told > 0 ? "25: the engine asks for the hidden window again, or follows the next app" : nil) { run in
+            run.does("workspace 2; wait 600; workspace 1; wait \(pause); hide 0; wait 3000")
+            #expect(run.mac.apps[0].isHidden)
+            run.expect(1, nil)
+            run.does("unhide 0; wait 2000")
+            run.expect(1, 1)
+        }
+    }
+
     // MARK: Takeover
 
     @Test func x6TwoResizesAddUp() {
@@ -805,7 +835,9 @@ import Testing
     /// 24, seeds 69 and 187. The tab that goes has the new size by now, and the one that comes still has the old one.
     @Test(arguments: [1, 40, 100]) func j24ATabChangesWhileItsWindowGetsAnotherSize(_ cost: Int) {
         on(world([usual, takes(cost.ms), usual], [w(0, 1), w(1, 1), w(2, 2)]), known: "24: the new tab is taken for a new window") { run in
-            run.does("focus left; wait 1000; move-node-to-workspace 3; wait 5; changeTab -2; wait 1500; workspace 2; wait 3000")
+            run.does("focus left; wait 1000; move-node-to-workspace 3; wait 5; changeTab -2; wait 4000")
+            #expect(run.window(4).shown.width > 1900)
+            run.does("workspace 2; wait 3000")
             #expect(run.home(of: 4) == "1")
         }
     }

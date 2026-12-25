@@ -127,6 +127,10 @@ extension MacWorld {
             habits.covers = random.pick([.works, .works, .works, .works, .saysPlain, .neverAnswers])
             habits.coversAfter = random.pick([1.ms ... 4.ms, 8.ms ... 12.ms, 40.ms ... 150.ms])
         }
+        // Every fifth Mac loses the first request for the empty desktop, and half of these the second one, too
+        if seed % 5 == 0 { habits.losesProgramFor = seed % 10 == 0 ? 200.ms : 50.ms }
+        // Most tell late that an app is hidden
+        habits.tellsHiddenAfter = [0, 40.ms, 150.ms][Int(seed % 7 + 2) / 3]
         // Some apps do as they are told, some don't
         var apps = (0 ..< 5).map { _ in App(traits: .random(&random), flag: random.number(0 ... 1) == 1) }
         // What came later has dice of its own, too

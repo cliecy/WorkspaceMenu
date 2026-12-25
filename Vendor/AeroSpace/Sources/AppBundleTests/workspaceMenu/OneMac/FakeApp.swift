@@ -119,6 +119,10 @@ final class FakeApp: @unchecked Sendable {
     /// The window that gets the keyboard when the app is in front.
     fileprivate(set) var mainWindow: FakeWindow?
     fileprivate(set) var isHidden = false
+    /// Other programs hear of it later. That it shows again they know at once.
+    var isKnownToBeHidden: Bool { isHidden && isToldHidden }
+    fileprivate var isToldHidden = false
+    fileprivate var hiddenToldAt: Micro = 0
     private(set) var hasEnded = false
     /// macOS has said so.
     fileprivate(set) var isKnownToHaveEnded = false
@@ -544,6 +548,9 @@ extension FakeMac {
 
     /// The program's own invisible window takes the keyboard. It is on the desktop of this display.
     func activateProgram(on display: UInt32) {
+        if clock.now - programAsked.last > 300.ms { programAsked.first = clock.now }
+        programAsked.last = clock.now
+        if clock.now - programAsked.first < habits.losesProgramFor { return trace.add("macOS loses that our invisible window is to come") }
         later(pick(habits.programComesAfter)) { [self] in
             leavesSpace(of: display)
             comesToFront(nil, isProgram: true)
@@ -697,7 +704,7 @@ extension FakeMac {
         if app.isHidden { return }
         app.isHidden = true
         watcher?.screenChanged()
-        later(pick(1.ms ... 5.ms)) { [self] in tell("hidden") { $0.workspace(NSWorkspace.didHideApplicationNotification, app.pid) } }
+        tellHidden(app)
         if front === app {
             watcher?.keysChanged()
             picksNext(after: app)
@@ -708,7 +715,19 @@ extension FakeMac {
 
     private func shows(_ app: FakeApp) {
         app.isHidden = false
-        later(pick(1.ms ... 5.ms)) { [self] in tell("unhidden") { $0.workspace(NSWorkspace.didUnhideApplicationNotification, app.pid) } }
+        tellHidden(app)
+    }
+
+    /// In the order in which it happens.
+    private func tellHidden(_ app: FakeApp) {
+        let isHidden = app.isHidden
+        app.hiddenToldAt = max(app.hiddenToldAt, clock.now + pick(1.ms ... 5.ms) + (isHidden ? habits.tellsHiddenAfter : 0))
+        later(app.hiddenToldAt - clock.now) { [self] in
+            main.post(isHidden ? "hidden" : "unhidden") { [self] in
+                app.isToldHidden = isHidden
+                program?.workspace(isHidden ? NSWorkspace.didHideApplicationNotification : NSWorkspace.didUnhideApplicationNotification, app.pid)
+            }
+        }
     }
 
     /// Another tab shows in the same place: the last one that was there before, or a new one.
