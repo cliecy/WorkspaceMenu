@@ -305,6 +305,20 @@ import Testing
         }
     }
 
+    /// An app opens a window by itself on an empty workspace. The engine doesn't know that window yet, only the ones of the app that are
+    /// out of sight, and the desktop must not take the keys back. Seed 10209 at 400 ms.
+    @Test(arguments: [1, 40, 100], [50, 200, 400, 600]) func f5AWindowThatOpensThereKeepsTheKeys(_ cost: Int, _ pause: Int) {
+        on(world([usual, takes(cost.ms), usual], [w(0, 1), w(1, 2), w(2, 1)])) { run in
+            run.does("workspace 2; wait 800; workspace 1; wait 800; workspace 3; wait \(pause); open 1")
+            var hasCome = false
+            for _ in 0 ..< 60 {
+                run.does("wait 50")
+                if run.mac.keyWindow?.id == 4 { hasCome = true } else { #expect(!hasCome) }
+            }
+            run.expect(3, 4)
+        }
+    }
+
     @Test func f6TheKeyForTheWorkspaceInFrontBringsItsWindow() {
         on(usualWorld) { run in
             run.judge.leaves()
