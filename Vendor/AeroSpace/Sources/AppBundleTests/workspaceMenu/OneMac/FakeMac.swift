@@ -19,6 +19,8 @@ protocol FakeMacProgram: AnyObject {
     /// `FakeMac.toldDisplays` is new, or macOS says it once more.
     func displaysChanged()
     func locked()
+    /// The program's own invisible window has the keyboard: the empty desktop.
+    func desktopGotKeyboard()
 }
 
 /// Hears of everything on the fake Mac at the moment it happens. Must not change anything.

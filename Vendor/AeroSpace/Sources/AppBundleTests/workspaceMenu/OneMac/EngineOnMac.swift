@@ -28,6 +28,8 @@ struct Sabotage {
     var activate: @MainActor (_ engine: EngineOnMac, _ app: FakeApp?, _ goOn: @escaping () -> Void) -> Void = { _, _, goOn in goOn() }
     /// At the end of the body of a command.
     var hasRun: @MainActor (_ engine: EngineOnMac, _ command: String) -> Void = { _, _ in }
+    /// What an app calls its window.
+    var kind: @MainActor (_ window: UInt32) -> AxUiElementWindowType = { _ in .window }
 }
 
 /// The engine's state is global, so there is one of these at a time, from `init` to `finish`. In between nothing may wait with
@@ -79,6 +81,8 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         FocusOwner.shared.activate = { [unowned self] in activate(pid: $0) }
         FocusOwner.shared.insist = { [unowned self] in insist(pid: $0) }
         FocusOwner.shared.withdraw = { [unowned self] in raising = nil }
+        FocusOwner.shared.appInFront = { [mac] in mac.toldFront }
+        FocusOwner.shared.app = { [unowned self] in apps[$0] }
         SwitchDriver.shared = SwitchDriver(outside)
         GlobalObserver.observe(app: appCenter, workspace: workspaceCenter)
         mac.program = self
@@ -274,6 +278,9 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
     /// `GlobalObserver.initObserver`: com.apple.screenIsLocked
     func locked() { SwitchDriver.shared.locked() }
 
+    /// `DesktopWindow.becomeKey`
+    func desktopGotKeyboard() { workspaceMenuDesktopGotKeyboard() }
+
     /// `GlobalObserver.initObserver`: leftMouseDown
     func buttonDown(on window: UInt32?) {
         if TrayMenuModel.shared.isEnabled { FocusOwner.shared.clicked(window.flatMap { self.window($0) }) }
@@ -313,7 +320,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         if command.flatten().allSatisfy(\.onlyReads) { return begins(raw) { [self] in await run(command, raw) } }
         FocusOwner.shared.pressed(isCommand: false)
         begins(raw) { [self] in
-            guard TrayMenuModel.shared.isEnabled else { return } // The app would end here, see `checkServerIsEnabledOrDie`
+            guard TrayMenuModel.shared.isEnabled else { return } // Paused meanwhile: then there is no `activeMode`
             FocusOwner.shared.usedShortcut()
             try await runLightSession(.hotkeyBinding, .forceRun, picksWorkspace: command.picksWorkspace, picksFocus: command.picksFocus) { await run(command, raw) }
         }
@@ -456,6 +463,7 @@ final class EngineApp: AbstractApp, @unchecked Sendable {
     var execPath: String? { nil }
     var bundlePath: String? { nil }
     @MainActor var isHidden: Bool { fake.isHidden }
+    @MainActor var hasQuit: Bool { fake.isKnownToHaveEnded }
 
     @MainActor fileprivate init(_ fake: FakeApp, _ engine: EngineOnMac) {
         (self.fake, self.engine) = (fake, engine)
@@ -553,12 +561,13 @@ final class EngineApp: AbstractApp, @unchecked Sendable {
         return window
     }
 
-    /// `MacApp.getAxUiElementWindowType`. All windows are ordinary ones here.
+    /// `MacApp.getAxUiElementWindowType`
     @MainActor fileprivate func kind(of id: UInt32, _ cm: CancellationMode) async throws -> ResOrTimeout<AxUiElementWindowType>? {
-        try await fake.thread.ask(cm) { [self] _ in
+        let kind = engine.sabotage.kind(id)
+        return try await fake.thread.ask(cm) { [self] _ in
             guard known.contains(id) else { return nil }
             return switch ask(id, calls: 5) {
-                case .succ: .succ(.window)
+                case .succ: .succ(kind)
                 case .timeout: .timeout
                 case .fail: nil
             }

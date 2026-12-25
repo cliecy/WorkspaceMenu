@@ -58,12 +58,8 @@ private struct Fault {
             case .oldOverNew: Fault { parks(after: 250.ms) }
             case .oldStays: Fault(also: [.oldOverNew]) { parks(after: 900.ms) }
             case .keysLate: Fault(also: [.keysHidden]) { fronts { _ in 300.ms } }
-            // The old app comes once more by itself, and what the engine does about it takes effect late
-            case .keysTaken: Fault {
-                var sabotage = fronts { $0 == 0 ? 0 : 900.ms }
-                sabotage.hasRun = { engine, _ in engine.mac.later(300.ms) { engine.mac.comesToFront(engine.mac.apps[0]) } }
-                return sabotage
-            }
+            // The app from workspace 2 comes when the person is on workspace 3 already, and what the engine does about it takes effect late
+            case .keysTaken: Fault(steps: [.key("workspace 2"), .wait(40), .key("workspace 3"), .wait(3000)]) { fronts { [300.ms, 0, 900.ms][min($0, 2)] } }
             case .writes: Fault { app { $0.moves = { _, _, point, go in
                 for _ in 0 ..< 4 { _ = go(point) }
                 return go(point)
@@ -77,9 +73,11 @@ private struct Fault {
             case .homes: Fault { ran { engine, _ in
                 engine.window(3)?.bind(to: Workspace.get(byName: "4").rootTilingContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
             } }
-            case .lost: Fault { ran { engine, _ in
-                engine.window(3)?.bind(to: macosPopupWindowsContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
-            } }
+            case .lost: Fault {
+                var sabotage = ran { engine, _ in engine.window(3)?.bind(to: macosPopupWindowsContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST) }
+                sabotage.kind = { $0 == 3 ? .popup : .window }
+                return sabotage
+            }
             // Window 6 says yes and stays in its corner
             case .corner: Fault(also: [.writes, .oldOverNew]) { app { $0.moves = { app, id, point, go in id == 6 && app.isInView(point) ? .answer(()) : go(point) } } }
             // Window 5 says yes and stays in view

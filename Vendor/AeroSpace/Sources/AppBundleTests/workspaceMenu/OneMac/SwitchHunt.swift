@@ -18,10 +18,18 @@ import Testing
 ///     WM_HUNT_PLAY="6: workspace 3; wait 40; workspace 1" WM_HUNT_DIR=/tmp/looks swift test …
 ///
 /// plays this on the Mac of that seed and writes `play.txt`. See `MacStep.init`.
+///
+/// With WM_HUNT_PACE=150 the person leaves at least that many milliseconds between two things they do, in all of these.
 @MainActor
 @Suite(.serializedGlobally)
 struct SwitchHuntTest {
     private static func setting(_ name: String) -> String? { ProcessInfo.processInfo.environment[name] }
+
+    private static func sequence(_ seed: UInt64) -> MacSequence {
+        var sequence = MacSequence(seed: seed)
+        if let pace = setting("WM_HUNT_PACE").flatMap({ Int($0) }) { sequence.world.breath = pace.ms }
+        return sequence
+    }
 
     @Test func randomSequences() throws {
         if let looks = Self.setting("WM_HUNT_LOOK") {
@@ -35,7 +43,7 @@ struct SwitchHuntTest {
         let began = ContinuousClock.now
         for seed in first ..< first + UInt64(count) {
             if let out { try "\(seed)\n".write(toFile: out + ".seed", atomically: false, encoding: .utf8) }
-            let outcome = MacSequence(seed: seed).run()
+            let outcome = Self.sequence(seed).run()
             times += outcome.times
             for finding in outcome.findings { lines.append("\(seed)\t\(finding.isExcused ? "hangs" : "red")\t\(finding.question)\t\(finding.at / 1000)\t\(finding.what)") }
             for question in Set(outcome.findings.map(\.question)) {
@@ -56,7 +64,7 @@ struct SwitchHuntTest {
 
     private func play(_ text: String) throws {
         let parts = text.split(separator: ":", maxSplits: 1).map(String.init)
-        var sequence = MacSequence(seed: UInt64(parts[0]) ?? 1)
+        var sequence = Self.sequence(UInt64(parts[0]) ?? 1)
         sequence.steps = parts[1].split(separator: ";").map { MacStep($0.trimmingCharacters(in: .whitespaces)) }
         let outcome = sequence.run(isTraced: true)
         try "\(sequence.steps)\n\(sequence.world)\n\(outcome.findings.map(\.description).joined(separator: "\n"))\n\(outcome.log)".write(toFile: (Self.setting("WM_HUNT_DIR") ?? NSTemporaryDirectory()) + "/play.txt", atomically: true, encoding: .utf8)
@@ -67,7 +75,7 @@ struct SwitchHuntTest {
         let parts = what.split(separator: ":").map(String.init), seeds = parts.last!.split(separator: ",").compactMap { UInt64($0) }
         let question = Question.allCases.first { parts.count > 1 && "\($0)" == parts[0] }
         for seed in seeds {
-            let sequence = MacSequence(seed: seed), outcome = sequence.run()
+            let sequence = Self.sequence(seed), outcome = sequence.run()
             var text = "Seed \(seed): \(sequence.steps)\n" + outcome.findings.map(\.description).joined(separator: "\n")
             var seen: Set<Question> = []
             for finding in outcome.findings where (question == nil || question == finding.question) && seen.insert(finding.question).inserted {

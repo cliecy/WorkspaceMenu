@@ -143,6 +143,8 @@ struct MacWorld {
     var layouts: [Int: LayoutRecipe] = [:]
     /// What the smallest job on the main thread takes.
     var least: Micro = 50
+    /// Between two things that the person does.
+    var breath = 30.ms
 
     /// Everything happens at once.
     static func perfect(displays: [FakeMac.Display] = [.wide], windows: [Window]) -> MacWorld {
@@ -169,6 +171,7 @@ final class MacRun {
         mac.main.least = world.least
         mac.trace.isOn = isTraced
         spare = world.displays
+        breath = world.breath
         engine = EngineOnMac(mac, sabotage)
         for (index, app) in world.apps.enumerated() { engine.takes(mac.makeApp("app\(index)", app.traits, flag: app.flag)) }
         workspaceMenuSetTilingLayouts(default: .free, workspaces: Dictionary(uniqueKeysWithValues: world.layouts.map { ("\($0)", .shaped($1)) }))
@@ -241,14 +244,14 @@ final class MacRun {
         mac.tell("button") { $0.buttonUp() }
     }
 
-    /// When the person did something last. Nobody is faster than this, not even with both hands.
+    /// When the person did something last. Nobody is faster than 30 ms, not even with both hands.
     private var lastAct: Micro = .min / 2
-    private static let breath = 30.ms
+    private let breath: Micro
 
     func play(_ step: MacStep) {
         if hasQuit { return }
         if step.isOfPerson {
-            mac.pass(max(0, lastAct + Self.breath - mac.clock.now))
+            mac.pass(max(0, lastAct + breath - mac.clock.now))
             lastAct = mac.clock.now
         }
         switch step {
@@ -266,7 +269,7 @@ final class MacRun {
                 mac.pass(60.ms)
                 letGo()
             case .clickLate(let number):
-                guard judge.canSayWhoFollows, let window = window(number, living.filter { isInView($0) && !isShown($0) }) else { break }
+                guard judge.canSayWhoIsClicked, let window = window(number, living.filter { isInView($0) && !isShown($0) }) else { break }
                 judge.clicksLate(window.id)
                 press(on: window)
                 mac.pass(60.ms)
@@ -366,7 +369,7 @@ final class MacRun {
                 judge.moves(window.id)
                 mac.put(window, at: window.own.offsetBy(dx: 40, dy: 20))
             case .comes(let number):
-                guard judge.canSayWhoFollows, let app = app(number), !app.isHidden, app !== mac.front else { break }
+                guard let app = app(number), judge.canSayWhoFollows(app), !app.isHidden, app !== mac.front else { break }
                 judge.comesByItself(app.mainWindow?.id)
                 mac.comesToFront(app)
             case .hangs(let number, let time):

@@ -101,6 +101,9 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     private var isJustResumed = false
     /// A key was pressed at the same moment as something else happened.
     private var isAnyonesGuess = false
+    /// The person has picked an app, and something else came before the program can have heard of it. Whether the workspace of
+    /// that app is shown on its display is a matter of milliseconds.
+    private var isOtherDisplayOpen = false
     private var isPaused = false
     /// The tab that shows now in the place of this one.
     private var tabs: [UInt32: UInt32] = [:]
@@ -145,7 +148,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         keys = globalFocus.windowOrNil.map { .window($0.number) } ?? .desktop
         // If macOS has another one, that is found once, and the person goes on from there
         if let key = mac.keyWindow?.id, homes[key] != nil { keys = .window(key) }
-        (isRearranged, isJustResumed, isAnyonesGuess) = (false, false, false)
+        (isRearranged, isJustResumed, isAnyonesGuess, isOtherDisplayOpen) = (false, false, false, false)
     }
 
     @MainActor private static func display(of workspace: Workspace) -> UInt32 { UInt32(workspace.workspaceMonitorInfo.monitorAppKitNsScreenScreensId) }
@@ -170,10 +173,18 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         judgeKeys()
     }
 
+    /// Something new, right after an app was picked.
+    private func overtakesPick() {
+        guard lastPick > lastCommand, mac.clock.now - lastPick < 400.ms + (mac.front?.need(3) ?? 0) else { return }
+        isOtherDisplayOpen = true
+        previous = nil
+    }
+
     /// A key of ours goes down.
     @MainActor func presses(_ raw: String) {
         if isPaused { return }
         begins(isPlain: true)
+        overtakesPick()
         let need = raw.hasPrefix("workspace") ? 0 : (acts.last { !$0.isOver }?.need ?? 0) + (mac.front.map(need) ?? 0)
         acts.append(Act(what: .command(raw), at: mac.clock.now, isBlind: mac.frontToTell != mac.toldFront, need: need))
         if raw.hasPrefix("list-") { return }
@@ -281,16 +292,24 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     /// The person clicks this window, or picks its app in the Dock or with Cmd-Tab. Nil: something that isn't managed.
     @MainActor func picks(_ window: UInt32?) {
         begins(isPlain: true)
+        overtakesPick()
         piece?.picks += 1
         lastPick = mac.clock.now
         acts.append(Act(what: .goes(window, from: window.flatMap { homes[$0] }), at: mac.clock.now))
         goOn()
     }
 
-    /// An app comes to the front without the person.
+    /// An app comes to the front without the person. As long as the window they asked for isn't there, that is taken for a late
+    /// answer to something older, if it would take them to another workspace. Everything else is followed.
     @MainActor func comesByItself(_ window: UInt32?) {
-        // For a second after a command it is only followed on the same workspace
-        if window.flatMap({ homes[$0] }) == current || mac.clock.now - lastCommand >= 1000.ms { picks(window) } else { begins(isPlain: true) }
+        if window.flatMap({ homes[$0] }) == current || isRight == true { picks(window) } else { begins(isPlain: true) }
+    }
+
+    /// Not if the program may still wait for this app, or can't have heard yet how things stand.
+    func canSayWhoFollows(_ app: FakeApp) -> Bool {
+        let now = mac.clock.now
+        guard acts.isEmpty, let isRight, !app.expected.contains(where: { now - $0 < 1300.ms }) else { return false }
+        return isRight ? now - max(key.since, wantedSince) > 300.ms + (mac.front?.need(3) ?? 0) : now - wantedSince < 300.ms
     }
 
     /// The person clicks a window that should be gone by now. Right after a command it was only on its way out, and they
@@ -301,13 +320,14 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         piece?.isClickedLate = true
     }
 
-    /// Around a second after a command, it is a matter of milliseconds whether an app that comes by itself is followed. And if
-    /// the person has gone somewhere since the command, it depends on what was still on its way.
-    var canSayWhoFollows: Bool { acts.isEmpty && !((lastPick > lastCommand ? 0 : 800.ms) ... 1300.ms).contains(mac.clock.now - lastCommand) }
+    /// Around a second after a command, it is a matter of milliseconds whether a window that is on its way out is taken for one
+    /// that was clicked. And if the person has gone somewhere since the command, it depends on what was still on its way.
+    var canSayWhoIsClicked: Bool { acts.isEmpty && !((lastPick > lastCommand ? 0 : 800.ms) ... 1300.ms).contains(mac.clock.now - lastCommand) }
 
     /// A window opens, or comes back from the Dock.
     @MainActor func opens(_ window: UInt32) {
         begins(isPlain: false)
+        overtakesPick()
         homes[window] = nil
         gone.remove(window)
         acts.append(Act(what: .opens(window), at: mac.clock.now))
@@ -383,9 +403,12 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         begins(isPlain: false)
         acts = []
         longest = mac.main.longest
+        hardAtQuit = Set(mac.apps.filter(isHard).map(\.pid))
     }
 
     private var longest: (time: Micro, what: String, at: Micro)?
+    /// Nobody can wait longer than that for them.
+    private var hardAtQuit: Set<Int32> = []
 
     // MARK: - One piece, from rest to rest
 
@@ -775,7 +798,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         for app in mac.apps where !app.hasEnded && app.flag != app.flagOfOthers { find(.flag, app.name) }
         if program.hasQuit || isPaused {
             for window in mac.windows.values.sorted(by: { $0.id < $1.id }) where window.isOnScreen && window.place == .desktop && homes[window.id] != nil && isAway(window) {
-                find(.corner, "window \(window.id) at \(Self.text(window.shown)), and the program has let go of it")
+                find(.corner, "window \(window.id) at \(Self.text(window.shown)), and the program has let go of it", isExcused: hardAtQuit.contains(window.app.pid))
             }
             return
         }
@@ -843,7 +866,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     @MainActor private func judgeFocus() {
         for (display, name) in shown.sorted(by: { $0.key < $1.key }) {
             guard let info = globalUnsortedMonitorInfos.first(where: { $0.monitorAppKitNsScreenScreensId == Int(display) }) else { continue }
-            if info.visibleWorkspace.name != name { find(.shown, "display \(display) shows \(info.visibleWorkspace.name), not \(name)") }
+            if info.visibleWorkspace.name != name, name == current || !isOtherDisplayOpen { find(.shown, "display \(display) shows \(info.visibleWorkspace.name), not \(name)") }
         }
         let key = mac.keyWindow
         if isRight == false { find(.keysWrong, "\(key.map { "window \($0.id)" } ?? "the desktop") has them, not \(name(keys))") }

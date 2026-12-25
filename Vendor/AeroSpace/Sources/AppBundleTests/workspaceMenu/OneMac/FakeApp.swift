@@ -111,6 +111,8 @@ final class FakeApp: @unchecked Sendable {
     var failures = 0
     /// This many requests to come to the front from now on have no effect.
     var ignoredActivations = 0
+    /// When it was asked to come to the front, and hasn't since.
+    fileprivate(set) var expected: [Micro] = []
 
     private(set) var requests = 0
     /// Its main thread does something else until then.
@@ -215,6 +217,7 @@ final class FakeApp: @unchecked Sendable {
     /// `AXFrontmost`: the app comes to the front by itself once it gets to it, and macOS refuses it nothing. Nobody waits for the answer.
     func comesForward() {
         if hasEnded { return }
+        expected.append(mac.clock.now)
         backlog.append(Request(nextCost()) { [self] isAlive in
             if isAlive { mac.later(pick(traits.comesAfter)) { [self] in mac.comesToFront(self) } }
         })
@@ -273,6 +276,7 @@ final class FakeApp: @unchecked Sendable {
     }
 
     fileprivate func isInFrontNow() {
+        if !expected.isEmpty { expected.removeFirst() }
         guard let delay = traits.flagInFront else { return }
         mac.later(pick(delay)) { [self] in othersSetFlag(true) }
     }
@@ -493,6 +497,7 @@ extension FakeMac {
     /// What the program asks macOS for. Only the app's own main window comes along. macOS may refuse it, see `FakeApp.comesForward`.
     func activate(_ app: FakeApp) {
         if app.hasEnded { return }
+        app.expected.append(clock.now)
         if app.ignoredActivations > 0 {
             trace.add("\(app.name) ignores that it is to come to the front")
             return app.ignoredActivations -= 1
@@ -505,6 +510,7 @@ extension FakeMac {
         later(pick(habits.programComesAfter)) { [self] in
             leavesSpace(of: display)
             comesToFront(nil, isProgram: true)
+            tell("our invisible window") { [self] in if isProgramInFront { $0.desktopGotKeyboard() } }
         }
     }
 
