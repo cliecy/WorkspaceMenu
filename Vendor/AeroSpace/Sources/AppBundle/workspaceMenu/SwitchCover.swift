@@ -71,6 +71,8 @@ final class SwitchCover {
         var strip: [WindowId: CGRect]?
         var isScroll = false
         var roles: [WindowId: MotionWindow.Role]
+        /// In view here, but neither on the old nor on the new workspace, and without a picture.
+        var leftOut: Set<WindowId> = []
     }
     private var pictures: [DisplayId: Pictures] = [:]
     /// The question that is on its way to the host.
@@ -168,7 +170,7 @@ final class SwitchCover {
         }
         let rows = Dictionary(world.onScreen.map { ($0.id, $0.frame) }, uniquingKeysWith: { first, _ in first })
 
-        var windows: [MotionWindow] = []
+        var windows: [MotionWindow] = [], leftOut: Set<WindowId> = []
         for (id, window) in after.windows.sorted(by: { $0.key < $1.key }) {
             guard let known = world.windows[id], !known.isClosed else { continue }
             let wasDrawn = running?.roles[id]
@@ -176,7 +178,7 @@ final class SwitchCover {
             // Under a cover the real windows are anywhere, and only the pictures count.
             let isThere = running == nil ? isInView : wasDrawn != nil
             // Some apps keep a piece of a hidden window in view. That is not where it comes from.
-            let wasHidden = before.windows[id]?.wanted == .hidden
+            let wasHidden = before.windows[id]?.wanted == .hidden || running?.leftOut.contains(id) == true
 
             let role: MotionWindow.Role
             if window.isWanted, window.display == display {
@@ -188,9 +190,13 @@ final class SwitchCover {
                     case nil where wasHidden: .arrives
                     case nil: isInView && (isNew || running != nil) ? .opens : isThere ? .moves : .arrives
                 }
-            } else if isThere, window.goal != nil {
+            } else if wasDrawn.map({ $0 != .still }) ?? (running == nil && isInView && isLeaving(window, rows[id]!, from: stage.display, before.windows[id])) {
+                if window.goal == nil { continue }
                 role = .leaves
+            } else if isThere, window.goal != .hidden, isAtRest(window, rows[id]) {
+                role = .still // It reaches in from another display, or belongs to no workspace
             } else {
+                if isInView { leftOut.insert(id) }
                 continue
             }
 
@@ -199,10 +205,28 @@ final class SwitchCover {
             let asked = frame(window.goal) ?? (role == .leaves ? CGRect(origin: parked, size: now.size) : now)
             windows.append(MotionWindow(id: id, pid: known.pid, bundleId: known.bundleId, now: now, asked: asked, role: role))
         }
+        // Nobody has told the owner about these. The host takes them for ours, so they would be missing under the cover
+        for (id, known) in world.windows.sorted(by: { $0.key < $1.key }) where after.windows[id] == nil && !known.isClosed {
+            guard let now = rows[id], Self.shows(now, on: stage.display.area) else { continue }
+            windows.append(MotionWindow(id: id, pid: known.pid, bundleId: known.bundleId, now: now, asked: now, role: .still))
+        }
         pictures[display] = Pictures(workspace: scene.workspace, goesUp: goesUp, strip: scene.strip, isScroll: scroll != nil,
-                                     roles: Dictionary(uniqueKeysWithValues: windows.map { ($0.id, $0.role) }))
+                                     roles: Dictionary(uniqueKeysWithValues: windows.map { ($0.id, $0.role) }), leftOut: leftOut)
         return MotionPlan(display: display, kind: scroll.map { .strip(travel: CGVector(dx: $0, dy: 0)) } ?? .workspace(travel: CGVector(dx: 0, dy: goesUp ? -1 : 1)), windows: windows,
-                          focused: world.focused.flatMap { id in windows.contains { $0.id == id && $0.role != .leaves } ? id : nil })
+                          focused: world.focused.flatMap { id in windows.contains { $0.id == id && $0.role != .leaves && $0.role != .still } ? id : nil })
+    }
+
+    /// It was shown on this display and goes. Not a piece of a window that is hidden already or belongs to another display.
+    private func isLeaving(_ window: SwitchOwner.Window, _ seen: CGRect, from display: SwitchOwner.Display, _ before: SwitchOwner.Window?) -> Bool {
+        if window.goal == nil || isAtRest(window, seen) { return false }
+        return before?.display == display.id || display.area.contains(CGPoint(x: seen.midX, y: seen.midY))
+    }
+
+    /// It is where it was asked to be, or at what its app makes of that. A hidden one: anywhere but at its place, because some
+    /// apps keep a large piece in view and are asked again and again.
+    private func isAtRest(_ window: SwitchOwner.Window, _ seen: CGRect?) -> Bool {
+        if window.goal == .hidden, let home = window.home?.frame, let seen { return abs(seen.minX - home.minX) > 50 || abs(seen.minY - home.minY) > 50 }
+        return window.goal == nil || window.reachedAt != nil
     }
 
     private func scene(_ world: World) -> MotionScene {

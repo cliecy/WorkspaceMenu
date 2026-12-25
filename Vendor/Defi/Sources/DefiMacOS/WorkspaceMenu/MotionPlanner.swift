@@ -71,13 +71,15 @@ struct MotionPlanner {
                 let isInCorner = leaves && running?.ends[window.id] == nil && !area.contains(CGPoint(x: window.now.midX, y: window.now.midY))
                 if isInCorner || !hasPicture(window.id) { continue }
             }
+            if window.role == .still, !hasPicture(window.id) { continue }
             guard let path = path(window, travel: travel, running: running) else { continue }
 
             // Defi draws the app's icon on a window without a picture, but only if it has an app.
             let picture = RibbonProxyWindow(
                 id: window.id.motion, appID: window.bundleId.isEmpty ? "?" : window.bundleId, processID: window.pid,
                 from: path.from.motion, to: path.to.motion, appears: path.grows,
-                floats: scene.floating.contains(window.id)
+                // What stands still is no neighbour for Defi, beside which others come in.
+                floats: scene.floating.contains(window.id) || window.role == .still
             )
             windows.append(picture)
             run.ends[window.id] = path.to
@@ -118,7 +120,7 @@ struct MotionPlanner {
         where row.pid == ownPid && row.layer == 0 && !planned.contains(row.id)
             && !scene.hideAtOnce.contains(row.id) && !scene.managed.contains(row.id) && shows(row.frame) {
             windows.append(RibbonProxyWindow(
-                id: row.id.motion, appID: ownBundleId, processID: ownPid, from: row.frame.motion, to: row.frame.motion
+                id: row.id.motion, appID: ownBundleId, processID: ownPid, from: row.frame.motion, to: row.frame.motion, floats: true
             ))
         }
 
@@ -170,7 +172,10 @@ struct MotionPlanner {
             // Where macOS put it, if there is a picture of it there; otherwise it grows at its place.
             return shows(window.now) && hasPicture(window.id) ? (window.now, place, false) : (place, place, true)
 
-        case .moves, .still:
+        case .still:
+            return (window.now, window.now, false)
+
+        case .moves:
             // Close enough is in place: no nudge by an app's own rounding.
             return (home, window.now.isClose(to: place, within: 3) ? window.now : place, false)
         }
