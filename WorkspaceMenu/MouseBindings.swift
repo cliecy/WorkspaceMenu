@@ -190,6 +190,11 @@ enum MouseButtonAction: Hashable, Sendable {
     case lastWorkspace
     /// Shows the shortcuts while the button is down.
     case holdShortcuts
+    /// Only for a swipe to the left or right: the row that scrolls follows the fingers, or there is none and it goes to the
+    /// workspace beside.
+    case followRow
+    /// The same without the workspace beside.
+    case scrollRow
     /// An action of WorkspaceMenu, under the key its keyboard shortcut is stored with (`panel`, a layout action).
     case shortcut(String)
     /// Whatever these keys do in the config.
@@ -207,6 +212,8 @@ enum MouseButtonAction: Hashable, Sendable {
         case "next": self = .nextWorkspace
         case "last-workspace": self = .lastWorkspace
         case "hold-shortcuts": self = .holdShortcuts
+        case "follow-row": self = .followRow
+        case "scroll-row": self = .scrollRow
         default:
             if let key = rest("key:") {
                 self = .shortcut(key)
@@ -227,6 +234,8 @@ enum MouseButtonAction: Hashable, Sendable {
         case .nextWorkspace: return "next"
         case .lastWorkspace: return "last-workspace"
         case .holdShortcuts: return "hold-shortcuts"
+        case .followRow: return "follow-row"
+        case .scrollRow: return "scroll-row"
         case .shortcut(let key): return "key:\(key)"
         case .config(let chord): return "config:\(chord.rawValue)"
         case .press(let shortcut):
@@ -254,6 +263,8 @@ enum MouseButtonAction: Hashable, Sendable {
         case .nextWorkspace: return L.nextWorkspace
         case .lastWorkspace: return L.lastWorkspace
         case .holdShortcuts: return tr("Show shortcuts while held", "按住显示快捷键")
+        case .followRow: return tr("Scroll with the fingers, or switch workspace", "跟随手指滚动，或切换工作区")
+        case .scrollRow: return tr("Scroll with the fingers", "跟随手指滚动")
         case .passThrough, .shortcut, .config, .press: return tr("Normal click", "保持原功能")
         }
     }

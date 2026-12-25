@@ -1,0 +1,172 @@
+import AppKit
+
+// What the trackpad gestures do. The same actions as the mouse buttons, chosen from the same list: a swipe or a tap with
+// three or four fingers, also with ⌃, ⌥ or ⇧ held. Nothing is held back from macOS, which may use the same swipes.
+
+enum TrackpadMode: String, CaseIterable, Sendable {
+    case workspaces, custom, off
+
+    var title: String {
+        switch self {
+        case .workspaces: return tr("Workspaces", "工作区")
+        case .custom: return tr("Custom", "自定义")
+        case .off: return tr("Off", "关闭")
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .workspaces: return "hand.draw"
+        case .custom: return "slider.horizontal.3"
+        case .off: return "nosign"
+        }
+    }
+}
+
+struct TrackpadGesture: Hashable, Sendable {
+    /// Three or four.
+    let fingers: Int
+    /// Nil for a tap.
+    let direction: MouseDirection?
+    var modifiers: MouseModifiers = []
+
+    static let left = TrackpadGesture(fingers: 3, direction: .left)
+    static let right = TrackpadGesture(fingers: 3, direction: .right)
+    /// The ones that always have a row.
+    static let usual: [TrackpadGesture] = [.left, .right]
+
+    init(fingers: Int, direction: MouseDirection?, modifiers: MouseModifiers = []) {
+        self.fingers = fingers
+        self.direction = direction
+        self.modifiers = modifiers
+    }
+
+    /// "3.left", "ctrl-alt-4.tap".
+    init?(rawValue: String) {
+        let parts = rawValue.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count == 2 else { return nil }
+        let front = parts[0].split(separator: "-", omittingEmptySubsequences: false).map(String.init)
+        guard let last = front.last, let fingers = Int(last), (3...4).contains(fingers),
+              let modifiers = MouseModifiers(names: Array(front.dropLast())) else { return nil }
+        let direction = MouseDirection(rawValue: parts[1])
+        guard direction != nil || parts[1] == "tap" else { return nil }
+        self.init(fingers: fingers, direction: direction, modifiers: modifiers)
+    }
+
+    var rawValue: String { (modifiers.names + ["\(fingers)"]).joined(separator: "-") + "." + (direction?.rawValue ?? "tap") }
+    var isUsual: Bool { Self.usual.contains(self) }
+    var isHorizontal: Bool { direction == .left || direction == .right }
+
+    var title: String {
+        let fingers = self.fingers == 3 ? tr("Three fingers", "三指") : tr("Four fingers", "四指")
+        let way = direction.map { " " + $0.symbol } ?? tr(", tap", "轻点")
+        return (modifiers.isEmpty ? "" : Shortcut.symbols(modifiers.flags) + " ") + fingers + way
+    }
+
+    fileprivate var place: (Int, Int, Int, Int) {
+        let ways: [MouseDirection] = [.left, .right, .up, .down]
+        return (isUsual ? 0 : 1, fingers, direction.flatMap(ways.firstIndex(of:)) ?? ways.count, modifiers.rawValue)
+    }
+}
+
+/// What all gestures do, as it is stored: one dictionary of strings. What this version doesn't know stays in it, unused.
+struct TrackpadBindings: Equatable, Codable, Sendable {
+    /// A usual gesture is here only while it does something, another one as long as it has a row.
+    private var stored: [String: String] = [:]
+
+    static let off = TrackpadBindings()
+    /// Content follows the fingers: to the left comes the next one.
+    static let workspaces: TrackpadBindings = {
+        var bindings = TrackpadBindings()
+        bindings[.left] = .followRow
+        bindings[.right] = .followRow
+        return bindings
+    }()
+
+    private init() {}
+
+    init(from decoder: Decoder) throws {
+        stored = try decoder.singleValueContainer().decode([String: String].self)
+        for gesture in TrackpadGesture.usual where stored[gesture.rawValue] == MouseButtonAction.passThrough.rawValue {
+            stored[gesture.rawValue] = nil
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(stored)
+    }
+
+    subscript(gesture: TrackpadGesture) -> MouseButtonAction {
+        get { stored[gesture.rawValue].flatMap(MouseButtonAction.init(rawValue:)) ?? .passThrough }
+        set { stored[gesture.rawValue] = newValue == .passThrough && gesture.isUsual ? nil : newValue.rawValue }
+    }
+
+    /// Everything with a row: three fingers left and right, then what was added.
+    var gestures: [TrackpadGesture] {
+        Set(stored.keys.compactMap(TrackpadGesture.init(rawValue:))).union(TrackpadGesture.usual).sorted { $0.place < $1.place }
+    }
+
+    func has(_ gesture: TrackpadGesture) -> Bool { gesture.isUsual || stored[gesture.rawValue] != nil }
+    mutating func add(_ gesture: TrackpadGesture) { if !has(gesture) { stored[gesture.rawValue] = MouseButtonAction.passThrough.rawValue } }
+    mutating func remove(_ gesture: TrackpadGesture) { stored[gesture.rawValue] = nil }
+
+    /// What answers: the gesture with exactly these modifiers, or else the gesture by itself.
+    func action(_ gesture: TrackpadGesture) -> MouseButtonAction {
+        self[has(gesture) ? gesture : TrackpadGesture(fingers: gesture.fingers, direction: gesture.direction)]
+    }
+
+    var hasActions: Bool { gestures.contains { self[$0] != .passThrough } }
+
+    func usable(integrated: Bool) -> TrackpadBindings {
+        var result = self
+        for gesture in gestures where !self[gesture].isAvailable(integrated: integrated) { result[gesture] = .passThrough }
+        return result
+    }
+
+    static func preset(_ mode: TrackpadMode) -> TrackpadBindings? {
+        switch mode {
+        case .workspaces: return .workspaces
+        case .off: return .off
+        case .custom: return nil
+        }
+    }
+
+    var mode: TrackpadMode { self == .workspaces ? .workspaces : self == .off ? .off : .custom }
+
+    func rows(_ catalogue: ShortcutCatalogue) -> [(keys: String, title: String)] {
+        gestures.compactMap { gesture in
+            let action = self[gesture]
+            guard action != .passThrough, let title = catalogue.title(action) else { return nil }
+            return (gesture.title, title)
+        }
+    }
+
+    /// For the diagnostic report, without anything the user has written.
+    var report: String { gestures.map { "\($0.rawValue)=\(self[$0].kindForReport)" }.joined(separator: " ") }
+}
+
+/// What macOS itself does with the trackpad. Only read, never changed.
+enum TrackpadSettings {
+    static let pane = URL(string: "x-apple.systempreferences:com.apple.Trackpad-Settings.extension")
+
+    private static let domains = ["com.apple.AppleMultitouchTrackpad", "com.apple.driver.AppleBluetoothMultitouch.trackpad"]
+
+    /// The gestures of these that macOS uses too.
+    static func used(_ gestures: [TrackpadGesture]) -> [TrackpadGesture] {
+        guard !gestures.isEmpty else { return [] }
+        for domain in domains { CFPreferencesAppSynchronize(domain as CFString) }
+        return gestures.filter { gesture in
+            guard gesture.direction != nil else { return gesture.fingers == 3 && isOn("TrackpadThreeFingerTapGesture", false) }
+            if gesture.fingers == 3, isOn("TrackpadThreeFingerDrag", false) { return true }
+            let name = "Trackpad" + (gesture.fingers == 3 ? "Three" : "Four") + "Finger" + (gesture.isHorizontal ? "Horiz" : "Vert")
+            return isOn(name + "SwipeGesture", true)
+        }
+    }
+
+    /// `standard` as long as nobody has changed it.
+    private static func isOn(_ key: String, _ standard: Bool) -> Bool {
+        let values = domains.compactMap { (CFPreferencesCopyAppValue(key as CFString, $0 as CFString) as? NSNumber)?.intValue }
+        return values.isEmpty ? standard : values.contains { $0 != 0 }
+    }
+}

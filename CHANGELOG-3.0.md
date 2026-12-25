@@ -40,6 +40,7 @@ Notes for 3.0 collect here while it is built on the `next` branch, so that 2.x r
 - Long messages at the bottom of the screen are no longer cut off, and they stay for six seconds.
 - Settings and messages name the permission as your macOS does: Accessibility, Device Control and Data Access (27.0 to 27.2) or System & App Protection Override (from 27.3).
 - **Mouse buttons can do everything a shortcut can.** Give a button any key of your `aerospace.toml`, any action of WorkspaceMenu, or any other keys such as ⌘C. Use every button your mouse has, also with ⌃, ⌥ or ⇧ held. With Hold and move, a button does four more things: hold it and move the mouse left, down, up or right, for example to focus the window there. Your current buttons stay as they are.
+- **Trackpad gestures.** Swipe or tap with three or four fingers, also with ⌃, ⌥ or ⇧ held, and give each gesture any action, any key of your `aerospace.toml` or any other keys. With Workspaces, three fingers left and right scroll the row in the Scrolling layout and switch workspaces everywhere else. Off until you choose it under Settings → Shortcuts → Trackpad.
 
 ## 简体中文
 
@@ -79,3 +80,4 @@ Notes for 3.0 collect here while it is built on the `next` branch, so that 2.x r
 - 屏幕底部较长的提示不再被截断，并会停留六秒。
 - 设置和提示按你的 macOS 版本称呼这项权限：辅助功能、设备控制和数据访问（27.0 到 27.2）或系统与App保护覆盖（27.3 起）。
 - **快捷键能做的，鼠标按键都能做。** 可以给鼠标键指定 `aerospace.toml` 里的任意按键、WorkspaceMenu 的任意操作，或 ⌘C 这样的其他按键。鼠标上的每个键都能用，也可以配合 ⌃、⌥ 或 ⇧。打开「按住并移动」，一个键就多出四个操作：按住它，把鼠标往左、下、上、右移，例如聚焦那边的窗口。你现在的按键设置保持不变。
+- **触控板手势。** 用三指或四指轻扫、轻点，也可以同时按住 ⌃、⌥ 或 ⇧；每个手势都能指定任意操作、`aerospace.toml` 里的任意按键，或其他任意按键。选「工作区」后，三指左右轻扫在滚动布局里会滚动整排窗口，在其他布局里切换工作区。默认关闭，在设置 → 快捷键 → 触控板里打开。

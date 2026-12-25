@@ -283,6 +283,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
     private let quitSignals = QuitSignals()
     private lazy var dragSnap = DragSnapController(modes: modes)
     private let mouseButtons = MouseButtonsController()
+    private let trackpad = TrackpadGesturesController()
     private lazy var holdShortcuts = HoldShortcutsController(model: model)
     private let stageManager = StageManagerGuard()
     private let feedback = FeedbackCenter()
@@ -414,6 +415,14 @@ final class MenuController: NSObject, NSApplicationDelegate {
                 self.model.mouseButtonsActive = self.mouseButtons.isRunning
             }
         }
+        trackpad.run = { [weak self] action, point in self?.mouseButtons.run(action, at: point) }
+        trackpad.pan = { [weak self] phase, translation, velocity, point in
+            guard let self, self.model.integrated, let engine = self.modes.engine else { return false }
+            return engine.panRow(phase, translation: translation, velocity: velocity, at: point)
+        }
+        trackpad.onRecord = { [weak self] gesture in self?.model.gestureMade(gesture) }
+        trackpad.isBlocked = { [weak self] in self?.panel.isVisible != false || ScreenLock.isLocked }
+        trackpad.isShowingShortcuts = { [weak self] in self?.holdShortcuts.isShowing == true }
         syncMouseButtons()
 
         let center = NSWorkspace.shared.notificationCenter
@@ -503,6 +512,8 @@ final class MenuController: NSObject, NSApplicationDelegate {
         model.$customMouseButtons.dropFirst().sink { [weak self] _ in
             DispatchQueue.main.async { self?.syncMouseButtons() }
         }.store(in: &observers)
+        model.$trackpadMode.map { _ in }.merge(with: model.$customTrackpad.map { _ in }, model.$recordingGesture.map { _ in }).dropFirst(3)
+            .sink { [weak self] in DispatchQueue.main.async { self?.syncMouseButtons() } }.store(in: &observers)
         model.$recordingMouse.removeDuplicates().dropFirst().sink { [weak self] _ in
             DispatchQueue.main.async { self?.syncMouseButtons() }
         }.store(in: &observers)
@@ -529,6 +540,8 @@ final class MenuController: NSObject, NSApplicationDelegate {
         let trusted = Permission.trusted && model.problem != .accessibility
         mouseButtons.sync(bindings: model.activeMouseBindings, canIntercept: ready && model.connection == .online && !model.recordingMouse,
                           axTrusted: trusted)
+        trackpad.sync(bindings: model.activeTrackpad, canRun: ready && model.connection == .online, axTrusted: trusted,
+                      isRecording: model.recordingGesture)
         holdShortcuts.sync(canRun: ready && model.connection == .online && trusted)
         if model.mouseButtonsActive != mouseButtons.isRunning {
             model.mouseButtonsActive = mouseButtons.isRunning
@@ -539,6 +552,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
         panel.stopObservingMenuClicks()
         model.updates.cancel()
         mouseButtons.stop()
+        trackpad.stop()
         holdShortcuts.stop()
         dragSnap.stop()
         HotkeyCenter.shared.stop()

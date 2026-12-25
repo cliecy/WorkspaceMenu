@@ -225,6 +225,19 @@ final class AppModel: ObservableObject {
     @Published var customMouseButtons: MouseButtonBindings {
         didSet { defaults.set(try? JSONEncoder().encode(customMouseButtons), forKey: Self.mouseButtonsKey) }
     }
+    static let trackpadModeKey = "workspaceMenu.trackpad"
+    static let trackpadGesturesKey = "workspaceMenu.trackpadGestures"
+    /// Trackpad gestures, off until someone switches them on.
+    @Published var trackpadMode: TrackpadMode { didSet { defaults.set(trackpadMode.rawValue, forKey: Self.trackpadModeKey) } }
+    /// The Custom gestures, kept while a preset is selected.
+    @Published var customTrackpad: TrackpadBindings {
+        didSet { defaults.set(try? JSONEncoder().encode(customTrackpad), forKey: Self.trackpadGesturesKey) }
+    }
+    var trackpadBindings: TrackpadBindings { TrackpadBindings.preset(trackpadMode) ?? customTrackpad }
+    var activeTrackpad: TrackpadBindings { trackpadBindings.usable(integrated: integrated) }
+    /// Settings waits for the gesture to use.
+    @Published var recordingGesture = false
+    var gestureMade: (TrackpadGesture) -> Void = { _ in }
     /// Settings waits for the mouse button to use, so every click goes through to its window.
     @Published var recordingMouse = false
     /// What the mouse buttons do now: the preset's buttons, or the Custom ones.
@@ -306,6 +319,9 @@ final class AppModel: ObservableObject {
             .flatMap(MouseSideButtonsMode.init(rawValue:)) ?? .workspaces
         customMouseButtons = defaults.data(forKey: Self.mouseButtonsKey)
             .flatMap { try? JSONDecoder().decode(MouseButtonBindings.self, from: $0) } ?? .workspaces
+        trackpadMode = defaults.string(forKey: Self.trackpadModeKey).flatMap(TrackpadMode.init(rawValue:)) ?? .off
+        customTrackpad = defaults.data(forKey: Self.trackpadGesturesKey)
+            .flatMap { try? JSONDecoder().decode(TrackpadBindings.self, from: $0) } ?? .workspaces
         holdShortcuts = defaults.object(forKey: Self.holdShortcutsKey) as? Bool ?? true
         holdModifier = defaults.string(forKey: Self.holdModifierKey).flatMap(HoldModifier.init(rawValue:)) ?? .option
         holdDelay = defaults.string(forKey: Self.holdDelayKey).flatMap(HoldDelay.init(rawValue:)) ?? .normal
@@ -1221,7 +1237,8 @@ final class AppModel: ObservableObject {
 
     /// What the shortcuts with these modifiers do, or every shortcut with nil.
     func shortcutSheet(held: NSEvent.ModifierFlags?) -> ShortcutSheet {
-        ShortcutSheet(catalogue, mouse: activeMouseBindings, mode: config.config.otherModes[keyMode] == nil ? "main" : keyMode, held: held)
+        ShortcutSheet(catalogue, mouse: activeMouseBindings, trackpad: activeTrackpad,
+                      mode: config.config.otherModes[keyMode] == nil ? "main" : keyMode, held: held)
     }
 
     /// Everything a shortcut can do now, by the names it has everywhere.
@@ -1374,6 +1391,37 @@ final class AppModel: ObservableObject {
         setPreference(\.mouseSideButtons, value, L.settingNow(tr("Mouse buttons", "鼠标按键"), value.title))
     }
 
+    func setTrackpadMode(_ value: TrackpadMode) {
+        setPreference(\.trackpadMode, value, L.settingNow(tr("Trackpad", "触控板"), value.title))
+    }
+
+    func setGesture(_ gesture: TrackpadGesture, _ action: MouseButtonAction) {
+        let place = ActionPlace.trackpad(gesture)
+        changeTrackpad(L.settingNow(gesture.title, action == .passThrough ? place.title(action) : catalogue.title(action) ?? "")) { $0[gesture] = action }
+    }
+
+    func addGesture(_ gesture: TrackpadGesture) {
+        changeTrackpad(tr("Added: \(gesture.title)", "已添加：\(gesture.title)")) { $0.add(gesture) }
+    }
+
+    func removeGesture(_ gesture: TrackpadGesture) {
+        changeTrackpad(tr("Removed: \(gesture.title)", "已移除：\(gesture.title)")) { $0.remove(gesture) }
+    }
+
+    /// As `changeMouse`.
+    private func changeTrackpad(_ summary: String, _ change: (inout TrackpadBindings) -> Void) {
+        var bindings = trackpadBindings
+        change(&bindings)
+        guard bindings != trackpadBindings else { return }
+        let previous = (trackpadMode, customTrackpad)
+        if bindings.mode == .custom { customTrackpad = bindings }
+        trackpadMode = bindings.mode
+        feedback.post(summary, symbol: "hand.draw", kind: .success, undo: { [weak self] in
+            self?.customTrackpad = previous.1
+            self?.trackpadMode = previous.0
+        })
+    }
+
     /// Changes what a click or a direction does.
     func setMouse(_ slot: MouseSlot, _ action: MouseButtonAction) {
         let title = catalogue.title(action).map { action == .passThrough ? action.title(for: slot) : $0 } ?? ""
@@ -1502,7 +1550,8 @@ final class AppModel: ObservableObject {
                              configChangedOutside: config.changedOutside, stageManagerWorkspace: stageManagerReason,
                              mouseSideButtons: mouseSideButtons, mouseButtonsActive: mouseButtonsActive,
                              fullscreenCount: presentedFullscreen.count, autoUpdates: updates.autoCheckUpdates,
-                             mouseBindings: activeMouseBindings, mouseSummary: activeMouseBindings.summary(catalogue), unified: unified)
+                             mouseBindings: activeMouseBindings, mouseSummary: activeMouseBindings.summary(catalogue),
+                             trackpad: trackpadMode == .off ? nil : activeTrackpad.report, unified: unified)
     }
 
     /// The action behind a health row's fix. "Load changes" reloads the config, which also rereads the file.

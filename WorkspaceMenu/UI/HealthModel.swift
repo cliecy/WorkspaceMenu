@@ -62,6 +62,8 @@ struct HealthContext {
     var mouseBindings: MouseButtonBindings = .workspaces
     /// The same in words.
     var mouseSummary = ""
+    /// Nil while the trackpad gestures are off.
+    var trackpad: String?
     var unified = false
 }
 
@@ -350,6 +352,7 @@ final class HealthModel: ObservableObject {
             "Config: \(config) | changed outside: \(context.configChangedOutside)",
             "Displays: \(displays.count) (AppKit points)",
         ]
+        if let trackpad = context.trackpad { lines.append("Trackpad: \(trackpad)") }
         if let keep = settings.newWorkspaceKeepLayout {
             // Counts only: workspace names can be personal.
             let stored = settings.workspaces.values.compactMap(\.keepLayout)

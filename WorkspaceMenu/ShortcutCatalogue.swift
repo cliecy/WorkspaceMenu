@@ -29,6 +29,39 @@ struct ConfigChord: Hashable, Sendable {
     var display: String { Shortcut(aerospace: keys)?.display ?? keys }
 }
 
+/// What an action is chosen for: a mouse button or a trackpad gesture.
+enum ActionPlace: Hashable {
+    case mouse(MouseSlot)
+    case trackpad(TrackpadGesture)
+
+    var kind: ShortcutSheet.Kind {
+        switch self {
+        case .mouse: return .mouse
+        case .trackpad: return .trackpad
+        }
+    }
+
+    /// Only a button can be held.
+    var canHold: Bool {
+        if case .mouse(let slot) = self { return slot.direction == nil }
+        return false
+    }
+
+    /// Scrolling needs a swipe to the side.
+    var rowActions: [MouseButtonAction] {
+        if case .trackpad(let gesture) = self, gesture.isHorizontal { return [.followRow, .scrollRow] }
+        return []
+    }
+
+    /// The names of the actions that no shortcut has.
+    func title(_ action: MouseButtonAction) -> String {
+        switch self {
+        case .mouse(let slot): return action.title(for: slot)
+        case .trackpad: return action == .passThrough ? tr("Leave as it is", "保持不变") : action.ownTitle
+        }
+    }
+}
+
 struct ShortcutCatalogue {
     /// One shortcut, or an action of WorkspaceMenu that may have none.
     struct Entry {
@@ -189,7 +222,7 @@ struct ShortcutCatalogue {
         case .config: return entry(action)?.title
         case .shortcut(let key): return ShortcutTitles.title(for: key, unified: unified)
         case .press(let shortcut): return tr("Press \(shortcut.display)", "按下 \(shortcut.display)")
-        case .passThrough, .previousWorkspace, .nextWorkspace, .lastWorkspace, .holdShortcuts: return action.ownTitle
+        case .passThrough, .previousWorkspace, .nextWorkspace, .lastWorkspace, .holdShortcuts, .followRow, .scrollRow: return action.ownTitle
         }
     }
 
@@ -244,6 +277,10 @@ struct ShortcutCatalogue {
     /// What a button can do, in groups. `current` is listed whatever happens, unless it is gone. An action of WorkspaceMenu
     /// is left out if a main key of the config or another action has its name: they do the same.
     func choices(for slot: MouseSlot, current: MouseButtonAction, search: String = "") -> [ChoiceGroup] {
+        choices(for: .mouse(slot), current: current, search: search)
+    }
+
+    func choices(for place: ActionPlace, current: MouseButtonAction, search: String = "") -> [ChoiceGroup] {
         func choice(_ action: MouseButtonAction, _ title: String, _ entry: Entry? = nil) -> Choice {
             let notation = entry?.notation ?? ""
             return Choice(id: action, title: title, keys: keys(action),
@@ -252,12 +289,12 @@ struct ShortcutCatalogue {
         }
         var seen = Set(config("main").map(\.title))
         let own = entries.filter { $0.mode == nil }.filter { seen.insert($0.title).inserted || $0.id == current }
-        var mouse: [MouseButtonAction] = [.passThrough, .previousWorkspace, .nextWorkspace]
-        if seen.insert(MouseButtonAction.lastWorkspace.ownTitle).inserted || current == .lastWorkspace { mouse.append(.lastWorkspace) }
-        if slot.direction == nil { mouse.append(.holdShortcuts) }
+        var first: [MouseButtonAction] = [.passThrough] + place.rowActions + [.previousWorkspace, .nextWorkspace]
+        if seen.insert(MouseButtonAction.lastWorkspace.ownTitle).inserted || current == .lastWorkspace { first.append(.lastWorkspace) }
+        if place.canHold { first.append(.holdShortcuts) }
 
-        var groups = [ChoiceGroup(title: ShortcutSheet.Kind.mouse.title, choices: mouse.map { choice($0, $0.title(for: slot)) })]
-        for kind in ShortcutSheet.Kind.allCases where kind != .mouse {
+        var groups = [ChoiceGroup(title: place.kind.title, choices: first.map { choice($0, place.title($0)) })]
+        for kind in ShortcutSheet.Kind.allCases where kind != .mouse && kind != .trackpad {
             let entries = (config("main") + own).filter { $0.kind == kind }.sorted(by: Entry.inOrder)
             groups.append(ChoiceGroup(title: kind.title, choices: entries.map { choice($0.id, $0.title, $0) }))
         }
