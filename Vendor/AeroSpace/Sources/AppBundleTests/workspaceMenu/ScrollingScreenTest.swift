@@ -291,6 +291,25 @@ struct ScrollingScreenTest {
         try await bench.finish()
     }
 
+    /// The same while the window has its new size on the way for the first time: once its app has said that it has it, only the place is missing.
+    @Test func aNewSizeOnTheWayIsAskedForOnce() async throws {
+        let bench = try await soft(windows: ["a", "b", "c"])
+        bench["a"].snapsTo = 19
+        bench.command("focus left")
+        bench.command("focus left")
+        try await bench.settle()
+        await bench.pass(2000)
+        for command in ["resize width 900", "resize width 700", "resize width 1000"] {
+            bench.log.clear()
+            bench.command(command)
+            await bench.pass(400)
+            try await bench.settle()
+            let sizes = bench.log.all("sized").count
+            #expect(sizes <= 6, "\(command): \(sizes) sizes") // The first step, one more before its app has answered, for each window
+        }
+        try await bench.finish()
+    }
+
     /// There is no picture of a window that has just opened. With Slide its place stayed bare until the pictures of the others were gone.
     @Test func withSlideANewWindowIsSeenAtOnceToo() async throws {
         let bench = try await soft(.one, .slide, windows: ["a", "b"])

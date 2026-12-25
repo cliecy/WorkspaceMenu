@@ -512,7 +512,7 @@ struct StripPanTest {
     @Test(arguments: [true, false], [true, false]) func aSwitchMeanwhile(_ isHeld: Bool, _ slides: Bool) async throws {
         let (bench, _) = try await bench(.right, slides: slides), before = strip
         bench.window("other", on: "3")
-        try await bench.onePass()
+        try await bench.settle()
         #expect(pan(.began))
         await drag(bench, to: -700)
         if !isHeld { #expect(pan(.ended, -700)) }

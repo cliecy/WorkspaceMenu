@@ -24,6 +24,8 @@ enum SwitchOwner {
     typealias Time = Int
 
     enum Limit {
+        /// Apps with character cells round their sizes by this much at the most.
+        static let nearly: CGFloat = 48
         /// After this the focus goes out although the app has not answered.
         static let focus = 100
         /// After this the old windows go although the new ones have not been seen.
@@ -310,6 +312,20 @@ enum SwitchOwner {
         var isAdrift = false
         /// Asked for a size, and not seen since. Until then the seen size may be an old one.
         var isSizeOpen = false
+
+        /// The size it was asked for last, with which asks, and what its app has answered to them that it has.
+        var heard: (asked: CGSize, numbers: Set<Int>, took: CGSize?)?
+
+        mutating func sizes(_ size: CGSize, _ number: Int) {
+            if let heard, abs(heard.asked.width - size.width) <= 1, abs(heard.asked.height - size.height) <= 1 { self.heard!.numbers.insert(number) } else { heard = (size, [number], nil) }
+        }
+
+        /// Its app has this size, or nearly, by its own words. It needs no other request for it on the way to the next place. What is seen when the
+        /// window has come to rest decides.
+        func hasHeard(_ size: CGSize) -> Bool {
+            guard let heard, let took = heard.took, abs(heard.asked.width - size.width) <= 1, abs(heard.asked.height - size.height) <= 1 else { return false }
+            return abs(took.width - size.width) <= Limit.nearly && abs(took.height - size.height) <= Limit.nearly
+        }
 
         /// What its app is known to make of this size, wherever the window goes: a row that scrolls asks for a new place at every step.
         func sizeTaken(for asked: CGSize) -> CGSize? {
@@ -659,6 +675,10 @@ private struct Step {
             state.windows[id]!.firstPark = nil
         }
         guard let id = state.windows.first(where: { $0.value.ask?.number == number })?.key else {
+            // The answer of a slow app is for a step of the way before this one
+            if case .took(let frame) = answer, let id = state.windows.first(where: { $0.value.heard?.numbers.contains(number) ?? false })?.key {
+                state.windows[id]!.heard!.took = frame.size
+            }
             looksSoon() // Too late, but the window may have moved
             switch answer {
                 case .moved, .done, .took, .parked:
@@ -675,6 +695,7 @@ private struct Step {
                 state.windows[id]!.ask!.hasMoved = true
                 state.windows[id]!.ask!.doneAt = now
                 (state.windows[id]!.ask!.took, state.windows[id]!.ask!.tookAt) = (frame.size, frame.origin)
+                if state.windows[id]!.heard?.numbers.contains(number) ?? false { state.windows[id]!.heard!.took = frame.size }
             case .done:
                 state.windows[id]!.ask!.hasMoved = true
                 state.windows[id]!.ask!.doneAt = now
@@ -1152,7 +1173,7 @@ private struct Step {
         guard let goal = window.goal, needsAsk(window), mayGo(window) || state.hasQuit else { return }
         state.lastNumber += 1
         if case .at(let frame) = goal, window.ask?.goal == goal {
-            window.isSizeOpen = true
+            (window.isSizeOpen, window.heard) = (true, nil)
             (window.ask!.number, window.ask!.hasRepeated) = (state.lastNumber, true)
             actions.append(.ask(id, frame, sizing: true, number: state.lastNumber))
             return state.windows[id] = window
@@ -1163,12 +1184,15 @@ private struct Step {
                 let sizes = [frame.size] + (window.sizeTaken(for: frame.size).map { [$0] } ?? [])
                 let hasSize = window.seen.map { seen in sizes.contains { abs(seen.width - $0.width) <= 1 && abs(seen.height - $0.height) <= 1 } } ?? false
                 window.isSizeOpen = window.isSizeOpen || !hasSize
-                actions.append(.ask(id, frame, sizing: window.isSizeOpen, number: state.lastNumber))
+                if window.ask == nil { window.heard = nil }
+                let isKnown = window.ask != nil && window.hasHeard(frame.size)
+                if window.isSizeOpen, !isKnown { window.sizes(frame.size, state.lastNumber) }
+                actions.append(.ask(id, frame, sizing: window.isSizeOpen && !isKnown, number: state.lastNumber))
             case .hidden:
                 // Also if it was given a place and hasn't been asked to go there yet
                 let isHome = window.home.flatMap { home in window.seen.map { $0.isAt(home.frame) && $0.hasSize(of: home.frame) } } ?? true
                 isOnItsWay = window.isFromHome || window.ask != nil || !isHome
-                (window.isFromHome, window.isBackUnseen) = (true, false)
+                (window.isFromHome, window.isBackUnseen, window.heard) = (true, false, nil)
                 if window.home == nil { window.firstPark = state.lastNumber }
                 actions.append(.park(id, on: window.display, number: state.lastNumber))
         }
