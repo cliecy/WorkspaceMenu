@@ -302,8 +302,8 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
     func desktopGotKeyboard() { workspaceMenuDesktopGotKeyboard() }
 
     /// `GlobalObserver.initObserver`: leftMouseDown
-    func buttonDown(on window: UInt32?) {
-        if TrayMenuModel.shared.isEnabled { FocusOwner.shared.clicked(window.flatMap { self.window($0) }) }
+    func buttonDown(on window: UInt32?, isMenu: Bool) {
+        if TrayMenuModel.shared.isEnabled { FocusOwner.shared.clicked(window.flatMap { self.window($0) }, isMenu: isMenu) }
     }
 
     /// `GlobalObserver.modifiersChanged`

@@ -326,6 +326,7 @@ final class BenchApp: AbstractApp, @unchecked Sendable {
 
     /// With Cmd-H.
     @MainActor fileprivate(set) var isHidden = false
+    @MainActor var isAccessory = false
     /// Its windows are gone from the screen already. macOS says so (`isHidden`) a moment later.
     @MainActor fileprivate(set) var isHiding = false
     @MainActor fileprivate(set) var hasQuit = false
