@@ -153,6 +153,22 @@ import Testing
         #expect(abs(s.offset - 0.5) < 1e-6)
     }
 
+    /// It doesn't scroll to a new one that has no focus, nor does its place in the end depend on it.
+    @Test(arguments: [0, 2, 4]) func aWindowThatOpensOnTheWay(_ index: Int) throws {
+        let on = screen()
+        var s = strip(4, on: on, focused: 3), windows: [UInt64] = [1, 2, 3, 4]
+        s.beginPan(); s.movePan(to: s.offset(pannedBy: -0.23) ?? .nan)
+        let place = s.placements(on: on).first { $0.window == 3 }
+        windows.insert(9, at: index)
+        s.sync(windows: windows, focused: 3, portrait: false)
+        s.fit(on: on, minimumSizes: [:])
+        #expect(s.placements(on: on).first { $0.window == 3 } == place)
+        s.sync(windows: windows, focused: 9, portrait: false)
+        s.endPan()
+        s.fit(on: on, minimumSizes: [:])
+        #expect(s.focusedWindow == 9 && abs(s.offset * 2 - (s.offset * 2).rounded()) < 1e-6, "\(s.offset)")
+    }
+
     @Test func aSavedPanIsWhereItBegan() throws {
         var s = strip(4, on: screen(), focused: 3)
         let before = s.offset

@@ -4,7 +4,8 @@ import DefiModel
 /// The strip follows the fingers on a trackpad. Meanwhile the view is where they have it, also with the focused column out of
 /// view, and none of the usual rules moves it. Offsets are shares of the screen, as `ColumnStrip.offset`.
 ///
-/// When a window beside the focused column goes, everything here moves along with the columns.
+/// When columns come, go or change their width meanwhile, everything here keeps its distance to the window it belongs to: the home
+/// to the one that has the focus there, and the view to that one too or, once let go, to the one it is going to.
 struct StripPan: Equatable, Sendable {
     /// Where the fingers took hold of it, as if the row had no end.
     var from: Double
@@ -13,6 +14,8 @@ struct StripPan: Equatable, Sendable {
     let homeWindow: UInt64?
     var offset: Double
     var goal: Goal?
+    /// Where the columns of the two windows began.
+    var homeEdge, edge: Double?
 
     /// Let go: where the view is going.
     struct Goal: Equatable, Sendable {
@@ -20,11 +23,13 @@ struct StripPan: Equatable, Sendable {
         var offset: Double
     }
 
-    mutating func move(by shift: Double) {
+    mutating func follow(home newHome: Double?, _ new: Double?) {
+        let shift = new.flatMap { new in edge.map { new - $0 } } ?? 0
+        home += newHome.flatMap { new in homeEdge.map { new - $0 } } ?? shift
         from += shift
-        home += shift
         offset += shift
         goal?.offset += shift
+        (homeEdge, edge) = (newHome, new)
     }
 }
 
@@ -43,6 +48,7 @@ extension ColumnStrip {
         let home = pan?.goal?.offset ?? pan?.home ?? offset, window = pan == nil ? focusedWindow : panWindow
         pan = StripPan(from: offset, home: home, homeWindow: window, offset: offset)
         pan!.from = pulled(offset)
+        settle()
     }
 
     /// The fingers have moved it by so much since the beginning. Beyond the first and the last column it gives way at a third of
@@ -58,7 +64,6 @@ extension ColumnStrip {
     public mutating func movePan(to offset: Double) -> Bool {
         guard pan != nil, offset.isFinite else { return false }
         pan!.offset = offset
-        workspace.scrollOffset = offset
         settle()
         return true
     }
@@ -84,14 +89,31 @@ extension ColumnStrip {
             return index == old ? -1 : abs((edges[index].left + edges[index].right) / 2 - rest.offset - 0.5) + Double(abs(index - old)) * 1e-6
         }
         guard let rest = rests.min(by: { distance($0) < distance($1) }), let next = rest.focusedWindow else { return nil }
-        self.pan!.goal = .init(window: next, offset: rest.offset)
+        aim(at: next, rest.offset)
         return next
     }
 
     /// Nothing came of it.
     public mutating func returnPan() {
         guard let pan, let window = pan.homeWindow ?? focusedWindow else { return }
-        self.pan!.goal = .init(window: window, offset: pan.home)
+        aim(at: window, pan.home)
+    }
+
+    private mutating func aim(at window: UInt64, _ offset: Double) {
+        pan!.goal = .init(window: window, offset: offset)
+        pan!.edge = leftEdge(of: window)
+    }
+
+    /// Whatever has just changed about the columns: the view stays in the hand.
+    mutating func followPan() {
+        guard var pan else { return }
+        pan.follow(home: pan.homeWindow.flatMap(leftEdge), (pan.goal?.window ?? pan.homeWindow).flatMap(leftEdge))
+        (self.pan, workspace.scrollOffset, workspace.targetScrollOffset) = (pan, pan.offset, pan.offset)
+    }
+
+    private func leftEdge(of window: UInt64) -> Double? {
+        let index = shownWorkspace.columns.firstIndex { $0.windows.contains(WindowID(rawValue: window)) }, edges = panEdges
+        return index.flatMap { edges.indices.contains($0) ? edges[$0].left : nil }
     }
 
     /// The usual rules count again. The view goes to its goal, or if somebody else has the focus now, to where the keys would show
