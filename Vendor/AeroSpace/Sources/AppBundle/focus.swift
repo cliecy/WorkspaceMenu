@@ -208,7 +208,9 @@ enum FocusCallback { @TaskLocal static var isRunning = false }
     let frozenFocus = focus.frozen
     let env = automaticFocusEnv(refreshSessionEvent)
     var focusEnv = env
-    if workspaceMenuPointerStaysOnSwitch, frozenFocus.workspaceName != previous.workspaceName,
+    // Out of a native full screen it is another Space, also back to the workspace that the window came from
+    let isSwitch = frozenFocus.workspaceName != previous.workspaceName || previous.live.windowOrNil?.inNativeSpace == true && focus.windowOrNil?.inNativeSpace != true
+    if workspaceMenuPointerStaysOnSwitch, isSwitch,
        frozenFocus.monitorId_oneBased == previous.monitorId_oneBased { focusEnv.keepMenuPointer = true }
     _ = await onFocusChanged(focusEnv, CmdIoImpl.emptyStdinIgnoringOut, focus)
     if frozenFocus.workspaceName != previous.workspaceName {

@@ -150,7 +150,7 @@ final class RowFill {
         hovering = Task.startUnstructured { @MainActor [weak self] in
             await EngineTime.current.sleep(EngineTime.current.now() + Self.rest)
             guard let self, !Task.isCancelled, up.values.contains(where: { $0.part.contains(point) }) else { return }
-            mouseMoved(to: Point(x: point.x, y: point.y)) { _ in true }
+            mouseMoved(to: Point(x: point.x, y: point.y)) { _ in .unknown } // macOS knows only the picture there, the engine knows whose place it is
         }
     }
 }

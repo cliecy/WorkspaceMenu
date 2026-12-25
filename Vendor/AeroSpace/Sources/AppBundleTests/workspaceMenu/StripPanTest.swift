@@ -674,27 +674,27 @@ struct StripPanTest {
         unsafe mouseForTests = (false, pointer)
         defer { unsafe mouseForTests = mouseAtRest }
         for point in [Point(x: 300, y: 500), pointer] {
-            mouseMoved(to: point) { _ in true }
+            mouseMoved(to: point) { _ in .unknown }
             try await bench.settle()
         }
         #expect(focused == "b")
         bench.command("focus left"); try await bench.settle()
-        mouseMoved(to: pointer) { _ in true }; try await bench.settle()
+        mouseMoved(to: pointer) { _ in .unknown }; try await bench.settle()
         #expect(focused == "a") // The swipe goes on to b, and c comes below the pointer
         #expect(pan(.began))
         await drag(bench, to: -100)
         #expect(pan(.ended, -100, -900))
         let after = try #require(bench.windows.first { $0.windowId.rawId == strip.panWindow }?.label)
         for step in 1 ... 12 {
-            mouseMoved(to: Point(x: pointer.x + CGFloat(step) / 2, y: pointer.y)) { _ in true }
+            mouseMoved(to: Point(x: pointer.x + CGFloat(step) / 2, y: pointer.y)) { _ in .unknown }
             await bench.pass(16)
         }
         try await expectRest(bench)
         #expect(focused == after && after == "b")
-        mouseMoved(to: Point(x: pointer.x + 9, y: pointer.y)) { _ in true }
+        mouseMoved(to: Point(x: pointer.x + 9, y: pointer.y)) { _ in .unknown }
         try await bench.settle()
         #expect(focused == after)
-        mouseMoved(to: Point(x: 300, y: 500)) { _ in true } // Into another window it does
+        mouseMoved(to: Point(x: 300, y: 500)) { _ in .unknown } // Into another window it does
         try await bench.settle()
         #expect(bench.windows.first { $0.frame.contains(Point(x: 300, y: 500)) }?.label == focused)
         try await bench.finish()
@@ -887,6 +887,19 @@ struct StripPanTest {
         pan(.cancelled)
         await bench.pass(1500)
         try await expectRest(bench, isFlush: seed % 2 == 0, "\(seed): \(log)")
+        try await bench.finish()
+    }
+
+    /// A key has sent the row on its way, and the fingers catch it there. Nothing comes of them: it goes where the key sent it.
+    @Test(arguments: [40, 100, 160]) func theFingersCatchARowThatGlides(_ time: Int) async throws {
+        let (bench, _) = try await bench(.one)
+        bench.command("focus right"); await bench.pass(600)
+        bench.command("focus right"); await bench.pass(time)
+        #expect(pan(.began))
+        await bench.pass(40)
+        #expect(pan(.cancelled))
+        try await expectRest(bench)
+        #expect(focused == "c")
         try await bench.finish()
     }
 }
