@@ -1082,6 +1082,8 @@ final class PassBench {
         if TrayMenuModel.shared.isEnabled { FocusOwner.shared.clicked(window.isBound ? window : nil) }
         // Not on a window that is just being hidden: that was meant for what is there now
         if !TrayMenuModel.shared.isEnabled || window.nodeWorkspace?.isVisible != false || decision != FocusOwner.shared.requests.newest?.number { wish = (nil, window) }
+        // The engine doesn't know the window yet. It could be the menu bar, and that click doesn't undo a key that still waits
+        if !window.isBound, sessions.contains(where: { !$0.isDone }) { wish = nil }
         mac.bringToFront(window)
     }
 
