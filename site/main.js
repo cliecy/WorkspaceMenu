@@ -249,12 +249,14 @@ function frames(w) {
 // ---- Drawing ----
 const els = new Map()
 function put(el, [x, y, w, h]) { el.style.transform = `translate(${x}px,${y}px)`; el.style.width = w + 'px'; el.style.height = h + 'px' }
+const nameOf = w => [...new Set([APPS[w.app][0], APPS[w.app][3]])].join(T(', ', '，'))
 function winEl(w) {
   let el = els.get(w.id)
   if (!el) {
     el = document.createElement('div')
     el.className = 'win off quick' + (DARK[w.app] ? ' dark' : '')
     el.dataset.id = w.id
+    el.setAttribute('role', 'group'); el.setAttribute('aria-label', nameOf(w))
     el.innerHTML = `<div class="tb"><button class="x" tabindex="-1" aria-label="${T('Close', '关闭')} ${APPS[w.app][0]}"><i></i></button><i class="y"></i><i class="z"></i><span>${APPS[w.app][3]}</span></div><div class="bd" aria-hidden="true">${BODY[w.app]}</div>`
     els.set(w.id, el)
   }
@@ -313,20 +315,42 @@ function draw() {
       el.classList.toggle('off', !vis)
       el.classList.toggle('park', !!w.park?.has(x.id))
       el.classList.toggle('on', n == st.cur && topWin(w) === x)
+      el.inert = !vis || !!w.park?.has(x.id) // out of sight, so a screen reader doesn't find it there either
+      if (n == st.cur && topWin(w) === x) el.setAttribute('aria-current', 'true'); else el.removeAttribute('aria-current')
       el.style.zIndex = 2 + w.z.indexOf(x.id) + (x.float ? 8 : 0) + (w.max === x.id ? 9 : 0)
     }
   }
   for (const [id, el] of els) if (!live.has(id)) { el.remove(); els.delete(id) }
   for (const d in DISP) {
-    $('.strip', DISP[d].el).innerHTML = strip(d)
+    const bar = $('.strip', DISP[d].el)
+    bar.innerHTML = strip(d)
+    bar.setAttribute('aria-label', T(`WorkspaceMenu, ${DISP[d].name}, workspace ${st.show[d]}: open the panel`, `WorkspaceMenu，${DISP[d].name}，工作区 ${st.show[d]}：打开面板`))
     const t = topWin(st.ws[st.show[d]])
     $('.mb b', DISP[d].el).textContent = t ? APPS[t.app][0] : T('Finder', '访达')
     if (before && before[d] !== st.show[d]) change(d, st.show[d] > before[d] ? 1 : -1, go[d], come[d])
   }
   shown = {...st.show}
   if (!panel.hidden) drawPanel()
+  tell()
 }
-const say = s => { live.textContent = s }
+// ---- What a screen reader is told: what was done, and which window has the focus now. Not while the tour plays by itself ----
+let words = [], told = '', mute = true, telling
+const say = s => { if (!words.includes(s)) words.push(s) }
+/** One sentence for several changes. */
+const sayOnly = (s, f) => { const n = words.length; f(); words.length = n; say(s) }
+function tell() {
+  const w = cur(), t = topWin(w), i = t ? w.wins.indexOf(t) + 1 : 0, now = [st.cur, t?.id, i].join()
+  if (now !== told) say(t ? T(`${nameOf(t)}, window ${i} of ${w.wins.length}`, `${nameOf(t)}，第 ${i} 个窗口，共 ${w.wins.length} 个`) : T('No windows', '没有窗口'))
+  told = now
+  if (mute) words = []
+  if (!words.length) return
+  clearTimeout(telling)
+  telling = setTimeout(() => {
+    const s = words.join(T('. ', '。'))
+    words = []
+    live.textContent = s === live.textContent ? s + '\u00a0' : s // the same words again are read again
+  }, 90)
+}
 /** Shows for a moment where the focus went. Only on this page. */
 function cue() {
   const t = topWin(cur()), el = t && els.get(t.id)
@@ -337,10 +361,10 @@ function cue() {
 const act = {
   go(n) {
     n = +n
-    const w = st.ws[n]
+    const w = st.ws[n], over = w.d !== cur().d
     if (n !== st.cur) st.last = st.cur
     st.cur = n; st.show[w.d] = n
-    say(T(`Workspace ${n}`, `工作区 ${n}`))
+    say(over ? T(`${DISP[w.d].name}, workspace ${n}`, `${DISP[w.d].name}，工作区 ${n}`) : T(`Workspace ${n}`, `工作区 ${n}`))
   },
   back() { act.go(st.last) },
   send(n) {
@@ -368,6 +392,7 @@ const act = {
     say(now ? T('Stacked', '上下排') : T('Side by side', '左右排'))
   },
   tidy(w = cur()) { // Arrange now
+    say(T('Arranged', '排好了'))
     if (!w.keep) return arrange(w)
     w.wt = {}; w.max = null
     if (scrolls(w)) { row(w); w.cols = w.cols.flatMap(c => c.ids.map(id => ({ids: [id], w: c.w}))) }
@@ -375,12 +400,13 @@ const act = {
   max() {
     const w = cur(), t = topWin(w)
     if (!t) return
-    if (!scrolls(w) || t.float) { w.max = w.max === t.id ? null : t.id; return }
+    if (!scrolls(w) || t.float) { w.max = w.max === t.id ? null : t.id; say(w.max ? T('Maximized', '已最大化') : T('Restored', '已还原')); return }
     // In the row: full width, and back to the width before
     const cs = row(w), {c, s} = cs[inFocus(w, cs)]
     if (cs.length === 1) { w.alone = s >= 1 && (c.w ?? DEFAULT(w.d)) < 1 }
     else if (s < 1) { c.full = {w: c.w}; c.w = 1 }
     else { c.w = c.full ? c.full.w : null; c.full = null }
+    say(s < 1 ? T('Maximized', '已最大化') : T('Restored', '已还原'))
   },
   float() {
     const w = cur(), t = topWin(w)
@@ -392,6 +418,7 @@ const act = {
   size(by) {
     const w = cur(), t = topWin(w)
     if (!t) return
+    say(by > 0 ? T('Larger', '变大') : T('Smaller', '变小'))
     by *= .05
     if (!w.keep || t.float) { // it grows from its middle, within the screen
       const [x, y, ww, h] = t.fr, to = clamp(ww + by, .2, 1)
@@ -421,7 +448,6 @@ const act = {
     if (id) raise(to, id)
     if (to.max !== id) to.max = null
     st.path = from
-    say(T(`${DISP[d].name}, workspace ${n}`, `${DISP[d].name}，工作区 ${n}`))
   },
   move(dir) {
     const w = cur(), x = topWin(w)
@@ -445,6 +471,7 @@ const act = {
     if (!to) return
     cs[i].c.ids = cs[i].c.ids.filter(id => id !== x.id); to.c.ids.push(x.id)
     row(w); order(w)
+    say(T('Stacked onto the column beside it', '叠到旁边那列了'))
   },
   keep(w = cur(), on = !w.keep, one = true) {
     if (one && st.before) st.before.done = true // the next change to all starts a new restore point
@@ -461,14 +488,16 @@ const act = {
     say(on ? T('Keep layout on', '保持布局：开') : T('Keep layout off', '保持布局：关'))
   },
   /** A change to every workspace. Several in a row are undone together by Restore previous. */
-  all(change) {
+  all(text, change) {
     if (!st.before || st.before.done) st.before = {was: Object.fromEntries(Object.entries(st.ws).map(([n, w]) => [n, {keep: w.keep, lay: w.lay, v: w.v}]))}
-    Object.values(st.ws).forEach(change)
+    sayOnly(text, () => Object.values(st.ws).forEach(change))
     st.before.done = false
   },
   restore() {
     const {was} = st.before
-    for (const n in was) { const w = st.ws[n]; act.keep(w, was[n].keep, false); if (w.lay !== was[n].lay) act.layout(was[n].lay, w); w.v = was[n].v }
+    sayOnly(T('The layouts are back as they were', '布局恢复成之前的样子'), () => {
+      for (const n in was) { const w = st.ws[n]; act.keep(w, was[n].keep, false); if (w.lay !== was[n].lay) act.layout(was[n].lay, w); w.v = was[n].v }
+    })
     st.before = null
   },
   open(app) {
@@ -482,8 +511,9 @@ const act = {
     w.wins = w.wins.filter(x => x.id !== id); w.z = w.z.filter(x => x !== id)
     if (w.max === id) w.max = null
   },
-  undo() { const w = cur(), h = !w.keep && w.hist.pop(); if (h) { w.max = null; w.wins.forEach(x => x.fr = h.get(x.id) || x.fr) } },
+  undo() { const w = cur(), h = !w.keep && w.hist.pop(); say(h ? T('Undone', '已撤销') : T('Nothing to undo', '没有可撤销的')); if (h) { w.max = null; w.wins.forEach(x => x.fr = h.get(x.id) || x.fr) } },
 }
+const allSay = on => on ? T('Keep layout on in all workspaces', '所有工作区都保持布局') : T('Keep layout off in all workspaces', '所有工作区都不保持布局')
 const canRestore = () => !!st.before && Object.entries(st.before.was).some(([n, b]) => { const w = st.ws[n]; return b.keep !== w.keep || b.lay !== w.lay || b.v !== w.v })
 const fractions = ([l, t, w, h], a) => { const iw = a.W - a.g, ih = a.H - a.bar - a.g; return [(l - a.g) / iw, (t - a.bar - a.g) / ih, (w + a.g) / iw, (h + a.g) / ih] }
 const fraction = (w, x) => fractions(frames(w).get(x.id), area(w.d))
@@ -681,11 +711,13 @@ function openPanel(d, byKey) {
   if (!panel.hidden && panelOn === d) return closePanel()
   panelOn = d; sel = st.show[d]; more = false; panel.hidden = false
   drawPanel(); placePanel()
+  $$('.strip', stage).forEach(b => b.setAttribute('aria-expanded', b === $('.strip', DISP[d].el)))
   if (byKey) $(`[data-chip="${sel}"]`, panel).focus({preventScroll: true})
 }
 function closePanel() {
   if (panel.contains(document.activeElement)) $('.strip', DISP[panelOn].el).focus({preventScroll: true})
   panel.hidden = true
+  $$('.strip', stage).forEach(b => b.setAttribute('aria-expanded', false))
 }
 function placePanel() {
   const s = stage.getBoundingClientRect(), b = $('.strip', DISP[panelOn].el).getBoundingClientRect(), w = panel.offsetWidth
@@ -697,7 +729,7 @@ function drawPanel() {
   const w = st.ws[sel], v = upright(w), n = Math.max(3, w.wins.length)
   const chip = k => {
     const x = st.ws[k]
-    return `<button class="chip ${k === st.cur ? 'cur' : ''} ${st.show[x.d] === k ? 'show' : ''} ${k === sel ? 'sel' : ''}" data-chip="${k}" aria-pressed="${k === sel}" aria-label="${T('Workspace', '工作区')} ${k}">${k}${icons(recentApps(x))}${x.keep ? LOCK : ''}</button>`
+    return `<button class="chip ${k === st.cur ? 'cur' : ''} ${st.show[x.d] === k ? 'show' : ''} ${k === sel ? 'sel' : ''}" data-chip="${k}" aria-pressed="${k === sel}" aria-label="${[`${T('Workspace', '工作区')} ${k}`, ...recentApps(x).map(a => APPS[a][0]), ...(x.wins.length ? [] : [T('empty', '空')]), ...(k === st.cur ? [T('in use', '正在用')] : st.show[x.d] === k ? [T('showing', '正显示')] : []), ...(x.keep ? [T('keeps its layout', '保持布局')] : [])].join(T(', ', '，'))}">${k}${icons(recentApps(x))}${x.keep ? LOCK : ''}</button>`
   }
   const thumb = k => `<button class="th" data-lay="${k}" aria-pressed="${k === w.lay}" ${allowed(k, w.keep) ? '' : 'disabled'}><span>${blocks(k, k === 'free' ? 4 : k === 'max' ? 1 : k === 'cascade' ? 3 : Math.min(n, 5), k === 'scrolling' ? DISP[w.d].v : v)}</span>${layName(k)}</button>`
   const extra = LAYS.slice(6).map(l => l[0]), all = Object.values(st.ws), btn = (p, t) => `<button data-p="${p}">${t}</button>`
@@ -716,15 +748,15 @@ function drawPanel() {
   const note = big ? T(`${APPS[big.app][0]} is maximized and covers ${w.wins.length - 1} window${w.wins.length > 2 ? 's' : ''}`, `${APPS[big.app][0]} 已最大化，盖住了 ${w.wins.length - 1} 个窗口`) + btn('unmax', T('Restore', '还原'))
     : free.length === 1 ? T(`${APPS[free[0].app][0]} is floating`, `${APPS[free[0].app][0]} 在浮动`) + btn('return', T('Return', '放回'))
     : free.length ? T(`${free.length} windows are floating`, `${free.length} 个窗口在浮动`) + btn('return', T('Return all', '全部放回')) : ''
-  panel.innerHTML = `<div class="ds">${['a', 'b'].map(d => `<div class="d" data-d="${d}"><span>${DISP[d].name}</span><div class="cs">${[1, 2, 3, 4, 5].filter(k => st.ws[k].d === d).map(chip).join('')}</div></div>`).join('')}</div>
+  panel.innerHTML = `<div class="ds">${['a', 'b'].map(d => `<div class="d" data-d="${d}" role="group" aria-label="${DISP[d].name}"><span>${DISP[d].name}</span><div class="cs">${[1, 2, 3, 4, 5].filter(k => st.ws[k].d === d).map(chip).join('')}</div></div>`).join('')}</div>
 <p class="hint">${T('Drag a workspace to the other display, or a window below onto a workspace', '把工作区拖到另一块屏，或把下面的窗口拖到别的工作区')}</p>
 <div class="sec"><h4>${T('Workspace', '工作区')} ${sel} · ${DISP[w.d].name}${sel === st.cur ? T(' · current', ' · 当前') : ''}</h4>
 <button class="keep" role="switch" aria-checked="${w.keep}" data-p="keep">${T('Keep layout', '保持布局')}<u></u></button>
-<div class="all">${T('All workspaces:', '所有工作区：')}${all.every(x => x.keep) ? '' : btn('all', T('Keep layout in all', '都保持布局'))}${all.some(x => x.keep) ? btn('none', T('Keep none', '都不保持')) : ''}${all.every(x => x.lay === w.lay && x.v === w.v) ? '' : btn('same', T('Use this layout', '都用这个布局'))}${canRestore() ? btn('restore', T('Restore previous', '恢复之前')) : ''}</div>
-<div class="ths">${LAYS.slice(0, 6).map(l => thumb(l[0])).join('')}${extra.includes(w.lay) ? thumb(w.lay) : `<button class="th mr" data-p="more" aria-expanded="${more}"><span>•••</span>${T('More', '更多')}</button>`}</div>
-${more ? `<div class="ths">${extra.filter(k => k !== w.lay).map(thumb).join('')}</div>` : ''}
+<div class="all" role="group" aria-label="${T('All workspaces', '所有工作区')}">${T('All workspaces:', '所有工作区：')}${all.every(x => x.keep) ? '' : btn('all', T('Keep layout in all', '都保持布局'))}${all.some(x => x.keep) ? btn('none', T('Keep none', '都不保持')) : ''}${all.every(x => x.lay === w.lay && x.v === w.v) ? '' : btn('same', T('Use this layout', '都用这个布局'))}${canRestore() ? btn('restore', T('Restore previous', '恢复之前')) : ''}</div>
+<div class="ths" role="group" aria-label="${T('Layout', '布局')}">${LAYS.slice(0, 6).map(l => thumb(l[0])).join('')}${extra.includes(w.lay) ? thumb(w.lay) : `<button class="th mr" data-p="more" aria-expanded="${more}"><span aria-hidden="true">•••</span>${T('More', '更多')}</button>`}</div>
+${more ? `<div class="ths" role="group" aria-label="${T('More layouts', '更多布局')}">${extra.filter(k => k !== w.lay).map(thumb).join('')}</div>` : ''}
 <div class="dir">${line}</div>${note ? `<div class="dir">${note}</div>` : ''}</div>
-${w.wins.length ? `<div class="sec cards">${w.wins.map(x => `<div class="card" data-card="${x.id}" style="--s:30px">${ico(x.app)}<span>${APPS[x.app][3]}</span>${w.keep && x.float ? `<small>${T('Floating', '浮动中')}</small>` : ''}</div>`).join('')}</div>` : ''}`
+${w.wins.length ? `<div class="sec cards" role="list" aria-label="${T('Windows', '窗口')}">${w.wins.map(x => `<div class="card" role="listitem" data-card="${x.id}" style="--s:30px">${ico(x.app)}<span>${APPS[x.app][3]}</span>${w.keep && x.float ? `<small>${T('Floating', '浮动中')}</small>` : ''}</div>`).join('')}</div>` : ''}`
 }
 panel.addEventListener('click', e => {
   const b = e.target.closest('button')
@@ -735,11 +767,11 @@ panel.addEventListener('click', e => {
   else if (d.p === 'keep') act.keep(w)
   else if (d.p === 'flip') act.flip(w)
   else if (d.p === 'more') more = !more
-  else if (d.p === 'unmax') w.max = null
-  else if (d.p === 'return') w.wins.forEach(x => x.float = false)
+  else if (d.p === 'unmax') { w.max = null; say(T('Restored', '已还原')) }
+  else if (d.p === 'return') { w.wins.forEach(x => x.float = false); say(T('Back in the layout', '已放回布局')) }
   else if (d.p === 'restore') act.restore()
-  else if (d.p === 'all' || d.p === 'none') act.all(x => act.keep(x, d.p === 'all', false))
-  else if (d.p === 'same') act.all(x => { if (x !== w && allowed(w.lay, x.keep)) { act.layout(w.lay, x); x.v = w.v } })
+  else if (d.p === 'all' || d.p === 'none') act.all(allSay(d.p === 'all'), x => act.keep(x, d.p === 'all', false))
+  else if (d.p === 'same') act.all(T(`${layName(w.lay)} in all workspaces`, `所有工作区都用${layName(w.lay)}`), x => { if (x !== w && allowed(w.lay, x.keep)) { act.layout(w.lay, x); x.v = w.v } })
   draw()
   const again = d.p ? `[data-p="${d.p}"]` : d.lay ? `[data-lay="${d.lay}"]` : `[data-chip="${sel}"]`
   ;($(again, panel) || $(`[data-chip="${sel}"]`, panel)).focus({preventScroll: true})
@@ -961,7 +993,7 @@ const press = code => { const k = $(`.key[data-k="${code}"]`); if (k) { k.classL
 function what(code, shift, ctrl) {
   const n = /^Digit([1-5])$/.exec(code)?.[1], dir = DIRS[code]
   if (ctrl) {
-    if (code === 'KeyM') return shift ? () => { const on = !Object.values(st.ws).some(w => w.keep); act.all(w => act.keep(w, on, false)) } : () => act.keep()
+    if (code === 'KeyM') return shift ? () => { const on = !Object.values(st.ws).some(w => w.keep); act.all(allSay(on), w => act.keep(w, on, false)) } : () => act.keep()
     if (shift) return
     return dir ? () => act.join(dir) : code === 'KeyZ' ? act.undo : code === 'Backslash' ? () => act.tidy() : undefined
   }
@@ -981,13 +1013,16 @@ $('#keys').addEventListener('click', e => {
   const k = e.target.closest('.key')
   if (!k) return
   stopTour(); closePanel()
-  if (k.dataset.k === 'Alt') { sheet.hidden ? showSheet() : hideSheet(); return }
+  if (k.dataset.k === 'Alt') { if (!sheet.hidden) return hideSheet()
+    showSheet(); mute = false; say(T('The shortcuts are listed in the model above', '快捷键列在上面的模型里')); tell(); return
+  }
   hideSheet(); run(k.dataset.k)
 })
+const altKey = $('.key[data-k=Alt]')
 let holdTimer, inView = false
 const pick = (shift, ctrl) => { sheet.dataset.mods = ctrl ? 'ctrl' : shift ? 'shift' : 'alt'; $$('button', sheet).forEach(b => b.setAttribute('aria-pressed', b.dataset.mods === sheet.dataset.mods)) }
-const showSheet = (shift, ctrl) => { pick(shift, ctrl); $('.scr', DISP[cur().d === 'b' && innerWidth < 1000 ? 'a' : cur().d].el).append(sheet); sheet.hidden = false }
-const hideSheet = () => { clearTimeout(holdTimer); sheet.hidden = true }
+const showSheet = (shift, ctrl) => { pick(shift, ctrl); $('.scr', DISP[cur().d === 'b' && innerWidth < 1000 ? 'a' : cur().d].el).append(sheet); sheet.hidden = false; altKey.setAttribute('aria-expanded', true) }
+const hideSheet = () => { clearTimeout(holdTimer); sheet.hidden = true; altKey.setAttribute('aria-expanded', false) }
 sheet.addEventListener('click', e => { const m = e.target.dataset.mods; if (m) { e.stopPropagation(); pick(m === 'shift', m === 'ctrl') } })
 new IntersectionObserver(es => { inView = es[0].isIntersecting; if (!inView) hideSheet() }, {threshold: .25}).observe(stage)
 addEventListener('keydown', e => {
@@ -1020,8 +1055,9 @@ function noteStyle() {
     : T('A short blur. This is how the app starts.', '轻轻模糊一下。装好时就是这样。')
 }
 function useStyle(s) { style = s; $(`input[value=${s}]`, sw).checked = true; noteStyle(); draw() }
+const styleName = () => $('input:checked + span', sw).textContent
 sw.addEventListener('change', e => {
-  stopTour(); closePanel(); useStyle(e.target.value)
+  stopTour(); closePanel(); useStyle(e.target.value); say(swNote.textContent.replace(/[.。]$/, ''))
   // Shows it right away on the display where the focus is
   const here = chips().filter(n => st.ws[n].d === cur().d && st.ws[n].wins.length)
   if (here.length > 1) run('Digit' + here[(here.indexOf(st.cur) + 1) % here.length])
@@ -1070,6 +1106,7 @@ const MOM = [
 ]
 async function playMoment(i, loop, one = MOM[i]) {
   const my = ++token
+  mute = loop
   closePanel(); hideSheet()
   moms.forEach((m, k) => { m.classList.remove('run'); m.setAttribute('aria-pressed', k === i) })
   if (moms[i]) { void moms[i].offsetWidth; moms[i].style.setProperty('--t', one.t + 'ms'); moms[i].classList.add('run') }
@@ -1080,7 +1117,7 @@ async function playMoment(i, loop, one = MOM[i]) {
     if (loop) { await go(Math.max(0, one.t - (performance.now() - t0))); playMoment((i + 1) % MOM.length, true) }
   } catch (x) { if (x) throw x }
 }
-function stopTour() { if (token < 0) return; token++; moms.forEach(m => m.classList.remove('run')) }
+function stopTour() { mute = false; if (token < 0) return; token++; moms.forEach(m => m.classList.remove('run')) }
 const toStage = () => { const r = stage.getBoundingClientRect(); scrollTo({top: scrollY + r.top - Math.max(60, (innerHeight - r.height) / 2), behavior: calm.matches ? 'auto' : 'smooth'}) }
 moms.forEach((m, i) => m.addEventListener('click', () => { playMoment(i, false); if (innerWidth <= 1000) toStage() }))
 stage.addEventListener('pointerdown', stopTour, true)
@@ -1090,7 +1127,7 @@ const TRY = {
   row: MOM[1],
   switch: {async play(go) {
     fresh(); draw(); await go(900)
-    for (const s of ['slide', 'soft', 'instant']) { useStyle(s); run(st.cur === 1 ? 'Digit2' : 'Digit1'); await go(1300) }
+    for (const s of ['slide', 'soft', 'instant']) { useStyle(s); say(styleName()); run(st.cur === 1 ? 'Digit2' : 'Digit1'); await go(1300) }
     useStyle('soft')
   }},
   mouse: {async play(go) {
@@ -1116,16 +1153,24 @@ const clock = () => $$('.mb time').forEach(t => t.textContent = new Date().toLoc
 clock(); setInterval(clock, 1000)
 
 // ---- The film: loads only when somebody presses play. Without JavaScript its link opens the file ----
-$('#film a').addEventListener('click', e => {
-  const a = e.currentTarget
-  if (e.metaKey || e.ctrlKey || e.shiftKey) return
-  e.preventDefault(); stopTour()
-  const v = document.createElement('video')
-  Object.assign(v, {src: a.href, poster: $('img', a).src, controls: true, autoplay: true, playsInline: true})
-  v.setAttribute('aria-label', T('The WorkspaceMenu 3.0 video', 'WorkspaceMenu 3.0 视频'))
-  v.addEventListener('error', () => { location.href = a.href }, {once: true})
-  a.replaceWith(v); v.focus()
-})
+{
+  const a = $('#film a')
+  let fails = false
+  a.addEventListener('click', e => {
+    if (fails || e.metaKey || e.ctrlKey || e.shiftKey) return
+    e.preventDefault(); stopTour()
+    const v = document.createElement('video')
+    Object.assign(v, {src: a.href, poster: $('img', a).src, controls: true, autoplay: true, playsInline: true})
+    v.setAttribute('aria-label', T('The WorkspaceMenu 3.0 video', 'WorkspaceMenu 3.0 视频'))
+    v.addEventListener('error', () => { // the cover comes back, and its link now opens the file
+      fails = true
+      $('b', a).textContent = T('Open the video file', '打开视频文件')
+      $('small', a).textContent = T('It can’t play here', '这里放不了')
+      v.replaceWith(a); a.focus({preventScroll: true})
+    }, {once: true})
+    a.replaceWith(v); v.focus({preventScroll: true})
+  })
+}
 
 // ---- The layouts, one window more or less ----
 {
