@@ -218,6 +218,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
                 Task.startUnstructured { @MainActor in answer(try? await (window.app as? EngineApp)?.frame(of: window.number, .nonCancellable)?.size) }
             },
         )
+        if motion != nil { SwitchMotion.style = .slide }
         if let motion { outside.motion = { $0.makeMotion(host: motion, blur: NoBlur()) } }
         return outside
     }

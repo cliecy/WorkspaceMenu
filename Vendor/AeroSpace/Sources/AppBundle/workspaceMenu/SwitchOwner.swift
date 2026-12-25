@@ -158,6 +158,8 @@ enum SwitchOwner {
         case pause, resume, quit
         /// An app that refused may answer again. The limits for that count for nothing any more.
         case tryAgain
+        /// The user wants these smaller than they once took. What they made of a goal before doesn't count any more.
+        case askAnew(Set<WindowId>)
         case opened
         case closed(WindowId)
         /// Minimised, in native fullscreen, or its app is hidden. The next wish leaves it out.
@@ -434,6 +436,11 @@ private struct Step {
             case .tryAgain:
                 for id in state.windows.keys { state.windows[id]!.forgetTries() }
                 restartLimits()
+            case .askAnew(let windows):
+                for id in windows {
+                    state.windows[id]?.rested?.isSure = false
+                    state.windows[id]?.forgetTries()
+                }
             case .opened: (needsRefresh, needsLook) = (true, true)
             case .closed(let window):
                 state.windows[window] = nil
@@ -840,6 +847,9 @@ private struct Step {
     /// Answered and seen at its place. Only this lets old windows go before their limit.
     private func hasArrived(_ window: Owner.Window) -> Bool {
         guard case .at(let frame) = window.goal, !window.isOffScreen else { return true }
+        // It came to rest a little beside its place once. It is asked again, but nobody has to wait for that. On its way elsewhere, it may only
+        // be seen there still
+        if window.ask.map({ $0.goal == window.goal && $0.hasMoved }) ?? true, let rested = window.rested, rested.goal == window.goal, rested.at.isAt(frame, 50, 50), window.seen?.isSame(rested.at) ?? false { return true }
         guard let ask = window.ask else { return isReached(window) || window.seen?.isAt(frame) ?? false }
         return ask.goal == window.goal && ask.isSeen
     }

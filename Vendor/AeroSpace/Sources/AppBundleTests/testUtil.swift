@@ -91,6 +91,7 @@ func setUpWorkspacesForTests() {
     workspaceMenuOnDemandWindowAdded = nil
     resetWorkspaceMonitorShapesForTests()
     resetTilingLayoutsForTests()
+    smallestSizes = [:]
     resetWorkspaceWindowSetsForTests()
     resetFloatingOriginsForTests()
     RefusedApps.shared.reset()

@@ -160,7 +160,7 @@ extension StripPlacement {
         case .width, .smart: true
         case .height, .smartOpposite: false
     }
-    var points = 0.0, isStacked = false
+    var points = 0.0, isStacked = false, retried: [UInt64] = []
     let resized = workspace.editStrip { strip in
         guard let frame = strip.placements(on: screen).first(where: { $0.window == id })?.stripFrame else { return false }
         isStacked = strip.columns.contains { $0.windows.count > 1 && $0.windows.contains(id) }
@@ -169,14 +169,49 @@ extension StripPlacement {
             case .add(let unit): Double(unit)
             case .subtract(let unit): -Double(unit)
         }
-        return strip.act(on: id) {
-            isWidth ? $0.resize(by: screen.share(ofPoints: points)) : $0.resizeHeight(by: screen.heightShare(ofPoints: points))
+        func length(_ size: CGSize) -> Double { isWidth ? size.width : size.height }
+        let target = length(frame.size) + points
+        var missing = points
+        if points < -0.5 {
+            let windows = isWidth ? strip.columns.first { $0.windows.contains(id) }?.windows ?? [] : [id]
+            let limiting = windows.filter { length(smallestSizes[$0] ?? .zero) > target + 0.5 }
+            if tryAgain(limiting, width: isWidth, height: !isWidth, &strip, on: screen),
+               let now = strip.placements(on: screen).first(where: { $0.window == id })?.stripFrame
+            {
+                retried = limiting
+                missing = target - length(now.size)
+            }
         }
+        let hasChanged = strip.act(on: id) {
+            isWidth ? $0.resize(by: screen.share(ofPoints: missing)) : $0.resizeHeight(by: screen.heightShare(ofPoints: missing))
+        }
+        return hasChanged || abs(missing - points) > 0.5
     }
-    if resized { return .succ }
+    if resized {
+        SwitchDriver.shared.askAnew(retried, says: true)
+        return .succ
+    }
     if !isWidth, !isStacked { return refuse(.onlyStacksHaveHeights, io) }
     if abs(points) < 0.5 { return .succ }
     return refuse(points < 0 ? .smallest : .largest, io)
+}
+
+/// Forgets how small the windows get, because the user wants them smaller: that can depend on what they show. An app that still
+/// refuses is found out again. Not if a stack that is too tall would be together until then. False if nothing was known.
+@MainActor private func tryAgain(_ windows: [UInt64], width: Bool, height: Bool, _ strip: inout ColumnStrip, on screen: StripScreen) -> Bool {
+    var sizes = smallestSizes
+    for window in windows {
+        guard var size = sizes[window] else { continue }
+        if width { size.width = 0 }
+        if height { size.height = 0 }
+        sizes[window] = size == .zero ? nil : size
+    }
+    if sizes == smallestSizes { return false }
+    var next = strip
+    next.fit(on: screen, minimumSizes: sizes)
+    if next.columns.count < strip.columns.count { return false }
+    (smallestSizes, strip) = (sizes, next)
+    return true
 }
 
 /// Whether the window's column fills the display, for `fullscreen`. Nil outside a scrolling workspace.
@@ -194,8 +229,14 @@ extension StripPlacement {
 }
 
 @MainActor func balanceStrip(_ workspace: Workspace) {
-    let portrait = workspace.isPortrait
-    workspace.editStrip { $0.balance(portrait: portrait) }
+    let portrait = workspace.isPortrait, screen = workspace.stripScreen
+    let known = smallestSizes
+    workspace.editStrip { strip in
+        let hasWidths = tryAgain(strip.order, width: true, height: false, &strip, on: screen)
+        let hasHeights = tryAgain(strip.order, width: false, height: true, &strip, on: screen)
+        return strip.balance(portrait: portrait) || hasWidths || hasHeights
+    }
+    SwitchDriver.shared.askAnew(known.keys.filter { known[$0] != smallestSizes[$0] }, says: false)
 }
 
 @MainActor func flattenStrip(_ workspace: Workspace) { workspace.editStrip { $0.flatten() } }
