@@ -1,0 +1,37 @@
+name: Front probe
+
+# Which window and request bring an app without a Dock icon to the front (lab/front). Only on this branch.
+on:
+  push:
+    branches: ['claude/front-probe']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: front-probe  # Its own group: a waiting run would push out a waiting run of the lab
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        runner: [macos-26, xcode-27, macos-15]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: bash lab/setup-mac.sh report
+      - run: bash lab/front/run.sh
+      - if: always()
+        run: cat /tmp/front/table.md >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: front-${{ matrix.runner }}
+          path: /tmp/front
+          retention-days: 30
