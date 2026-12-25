@@ -2411,7 +2411,7 @@ import Testing
             for pause in [1, 10, 20, 30, 45, 80, 150, 300] {
                 var other = usual
                 other.tellsAfter = later.ms ... later.ms
-                on(world([takes(cost.ms), other], [w(0, 1), w(1, 1), w(1, 2)])) { run in
+                on(world([takes(cost.ms), other, usual], [w(0, 1), w(1, 1), w(2, 2)])) { run in
                     run.window(1).level = level
                     run.does("click -1; wait \(1500 + cost * 25); tab 1")
                     for _ in 0 ..< 200 where run.mac.keyWindow?.id != 2 { run.does("wait 1") }
@@ -2803,7 +2803,7 @@ import Testing
 
     /// An update. The window in front belongs to an app that always opens on another workspace, but they have put it here. The rule is for new windows:
     /// each display shows what it showed, and the same window has the keys. Seeds 110193, 110271 and 110279.
-    @Test(arguments: ["restart 1500", "crash 1500"], [1, 40]) func r9ARuleForTheAppInFront(_ start: String, _ cost: Int) {
+    @Test(arguments: ["restart 1500", "crash 1500"], [1, 40]) func r10ARuleForTheAppInFront(_ start: String, _ cost: Int) {
         for displays in [[.wide], two] {
             for target in ["2", "3", "6"] { // On the other display, hidden or empty
                 var world = world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 1), w(1, 2), w(2, 3), w(0, 3)], displays: displays)
