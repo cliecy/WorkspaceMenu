@@ -1002,7 +1002,9 @@ struct SwitchCoverTest {
     }
 
     /// iPhone Mirroring keeps a piece of its window in view. It came flying out of its corner over everything.
-    @Test(arguments: [["2"], ["3", "2"]]) func aWindowOfWhichAPieceStaysInViewArrivesWithTheOthers(_ way: [String]) async throws {
+    /// Also after a second key, and if that comes before the pictures for the first one are up.
+    @Test(arguments: [(["2"], false), (["3", "2"], false), (["3", "2"], true)])
+    func aWindowOfWhichAPieceStaysInViewArrivesWithTheOthers(_ way: [String], _ isQuick: Bool) async throws {
         let mac = await piled([4, 5, 6, 1, 2, 3]), place = CGRect(x: 100, y: 300, width: 200, height: 400)
         mac.add(7, "3", right)
         mac.slivers[6] = CGPoint(x: 1580, y: 920)
@@ -1015,8 +1017,15 @@ struct SwitchCoverTest {
         mac.host.lift(1)
         await mac.pass(1500)
         #expect(mac.frames[6]?.origin == mac.slivers[6] && !mac.host.isCovered(1))
+        if isQuick { mac.host.mood = .waits }
         for workspace in way {
             mac.show(workspace)
+            await mac.pass(isQuick ? 10 : 30)
+        }
+        if isQuick {
+            #expect(mac.host.isAsked && mac.host.begun.last?.first?.windows.contains { $0.id == 7 } == true)
+            mac.host.mood = .agrees
+            mac.host.goOn()
             await mac.pass(30)
         }
         #expect(mac.role(6) == .arrives && mac.host.isCovered(1))
