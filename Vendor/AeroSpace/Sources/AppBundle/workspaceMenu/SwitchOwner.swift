@@ -134,6 +134,9 @@ enum SwitchOwner {
         var focus: Focus?
         /// Pictures may cover a display that changes its workspace or scrolls.
         var slides = false
+        /// The fingers had pictures of the row there, although nothing else slides (the soft style). They bring it to its place, and
+        /// go before another workspace comes.
+        var held: Set<DisplayId> = []
         /// The row on this display follows the fingers on the trackpad: no pictures there, and nothing waits for anything else.
         var panned: Set<DisplayId> = []
         /// The user did it, and it isn't only that something was heard.
@@ -604,6 +607,10 @@ private struct Step {
             // So everything stands at its new place at once
             let hasNew = oldStrip != nil && scene.windows.contains { scene.strip?[$0.window] != nil && (new.contains($0.window) || opening.contains($0.window)) }
             let isScroll = !isSwitch && !hasNew && scene.scroll(since: oldStrip) != nil
+            if isSwitch, wish.held.contains(stage.display.id), stage.cover != nil {
+                stage.cover = nil
+                actions.append(.cancelCover(stage.display.id))
+            }
             if isSwitch { stage.cover?.isScroll = false }
             stage.scene = scene
             stage.version += 1
@@ -616,7 +623,7 @@ private struct Step {
                 actions.append(.cancelCover(stage.display.id))
             }
             switch stage.phase {
-                case nil, .landing: if isSwitch || isScroll, wish.slides, !stage.isPanned, !scene.isOutOfSight, !state.isLocked, now >= state.noCoverUntil {
+                case nil, .landing: if isSwitch || isScroll, wish.slides || isScroll && wish.held.contains(stage.display.id), !stage.isPanned, !scene.isOutOfSight, !state.isLocked, now >= state.noCoverUntil {
                     askCover(&stage, .asked, isScroll: isScroll)
                 }
                 case .up: askCover(&stage, .changing, isScroll: stage.cover!.isScroll)

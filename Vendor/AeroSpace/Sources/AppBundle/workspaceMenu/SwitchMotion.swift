@@ -44,7 +44,11 @@ final class SwitchMotion {
     }
 
     /// Pictures may cover a display that changes its workspace.
-    var slides: Bool { cover.canSlide }
+    var slides: Bool { Self.style == .slide && cover.canSlide }
+    /// The fingers may move pictures of a row, also with the soft style. Everything else about that one stays as it is.
+    var holdsRows: Bool { slides || Self.holdsWithSoft && cover.canSlide && !Self.reducesMotion() }
+    private static var holdsWithSoft: Bool { swipesPictures && style != .slide && style != .off }
+    static func swipesChanged() { current?.apply() }
 
     /// The windows of a row that scrolls move there themselves: with the soft style, and with `slide` as long as there are no pictures.
     var glides: Bool { Self.style != .off && !slides && !Self.reducesMotion() }
@@ -77,12 +81,12 @@ final class SwitchMotion {
     }
 
     private func apply() {
-        let slides = Self.style == .slide
-        if host.enabled != slides { host.enabled = slides }
-        if slides { cover.noteWindows() }
+        let isWanted = Self.style == .slide || Self.holdsWithSoft
+        if host.enabled != isWanted { host.enabled = isWanted }
+        if isWanted { cover.noteWindows() }
         blur.end()
         // `slide` falls back on it without pictures. If only one of them is missing, `press` makes it
-        if Self.style == .off || cover.canSlide { blurring.dismantle() } else { blurring.prepare() }
+        if Self.style == .off || slides { blurring.dismantle() } else { blurring.prepare() }
     }
 }
 

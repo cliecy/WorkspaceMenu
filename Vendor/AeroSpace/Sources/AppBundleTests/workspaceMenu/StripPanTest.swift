@@ -133,6 +133,15 @@ struct StripPanTest {
         bench.session(command, picksFocus: true) { _ = workspaceMenuRunStripAction(.centerColumn, workspace: "1") }
     }
 
+    /// The glide begins with the speed of the hand, goes only towards the goal, and gets there.
+    @Test(arguments: [0.4, -0.4, 0.01], [0.0, 0.5, 2, 5.4, 9, -3]) func theGlideGoesOnAsFastAsTheHand(_ distance: Double, _ towards: Double) {
+        let speed = distance > 0 ? -towards : towards, glide = PanGlide(distance: distance, speed: speed), moment = 1e-6
+        let first = (glide.left(after: moment) - glide.left(after: 0)) / moment
+        #expect(abs(first - (towards < 0 ? 0 : speed)) < 0.01)
+        let all = (0 ... 100).map { glide.left(after: glide.time * Double($0) / 100) / distance }
+        #expect(all[0] == 1 && all[100] == 0 && zip(all, all.dropFirst()).allSatisfy { $0 >= $1 - 1e-12 } && glide.time <= PanGlide.time)
+    }
+
     // MARK: The four phases
 
     @Test(arguments: Screens.allCases, [true, false]) func theRowFollowsAndTheFocusChangesOnceAtTheEnd(_ screens: Screens, _ clips: Bool) async throws {
@@ -357,16 +366,34 @@ struct StripPanTest {
 
     // MARK: On pictures
 
-    private func onPictures(_ screens: Screens = .one) async throws -> (PassBench, FakeHost) {
-        let (bench, host) = try await bench(screens, slides: true)
+    private func onPictures(_ screens: Screens = .one, isSoft: Bool = false) async throws -> (PassBench, FakeHost) {
+        let (bench, host) = try await bench(screens, slides: !isSoft)
         host.liftsAtOnce = false
         swipesPictures = true
         return (bench, host)
     }
 
+    /// The soft style has pictures only for a row in the hand. A workspace comes with the blur, and a key moves the row as without them.
+    @Test func withTheSoftStyleOnlyTheHandHasPictures() async throws {
+        let (bench, host) = try await onPictures(isSoft: true)
+        bench.command("focus right"); await bench.pass(1000)
+        bench.command("focus right"); await bench.pass(1000)
+        bench.command("workspace 2"); await bench.pass(1000)
+        bench.command("workspace 1"); await bench.pass(1000)
+        #expect(host.begun.isEmpty && host.held.isEmpty)
+        #expect(pan(.began))
+        await bench.pass(40)
+        #expect(!host.held.isEmpty)
+        bench.command("workspace 2"); await bench.pass(1500)
+        #expect(host.begun.isEmpty && !SwitchDriver.shared.hasRowPictures(1))
+        swipesPictures = false
+        #expect(!host.enabled)
+        try await bench.finish()
+    }
+
     /// While the fingers are there no app is asked for anything. After that each goes to its last place, once.
-    @Test(arguments: [0, 20, 100]) func noWindowMovesInTheHand(_ answer: Int) async throws {
-        let (bench, host) = try await onPictures(), before = strip, frames = bench.windows.map(\.frame.cgRect)
+    @Test(arguments: [0, 20, 100], [false, true]) func noWindowMovesInTheHand(_ answer: Int, _ isSoft: Bool) async throws {
+        let (bench, host) = try await onPictures(isSoft: isSoft), before = strip, frames = bench.windows.map(\.frame.cgRect)
         for app in bench.apps { app.answers = .after(answer) }
         #expect(pan(.began))
         await bench.pass(40)
@@ -1018,6 +1045,7 @@ struct StripPanTest {
         let screens = Screens.allCases[seed % 4]
         let (bench, host) = try await bench(screens, slides: onPictures || seed % 5 == 0, clips: seed % 3 != 0)
         swipesPictures = onPictures
+        if onPictures, seed % 2 == 1 { SwitchMotion.style = .soft }
         BenchClock.running.name = "StripPanTest \(seed)"
         var log: [String] = [], at: CGFloat = 0, opened = 0
         for app in bench.apps { app.answers = .after([0, 0, 10, 40, 150].randomElement(using: &random)!) }
