@@ -116,6 +116,7 @@ final class PanJudge: @unchecked Sendable {
     /// The screen has changed, or the fingers have. `isAway`: it is in its corner.
     func looks(_ need: (UInt32) -> Micro, isAway: (CGRect, UInt32) -> Bool) {
         guard let row, row.end == nil, !row.isLost, !row.isMixed else { return }
+        if mac.covers[row.display] != nil { return } // Nobody sees the windows, and the pictures go with the fingers
         let now = mac.clock.now
         looksForEmptiness(row, need, isAway)
         for window in mac.order where window.isOnScreen && window.place == .desktop {
