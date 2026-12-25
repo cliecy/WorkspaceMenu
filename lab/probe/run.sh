@@ -1,9 +1,22 @@
 #!/bin/bash
-# Started by .github/workflows/switch-lab-probe.yml on a hosted Mac
-set -euo pipefail
-failed=0
-python3 -B "$(dirname "$0")/run-endslide.py" "$1" || failed=1  # First: it wants no window manager
-app=()
-if [[ -f app.zip ]]; then ditto -x -k app.zip /tmp/lab/probe-app; app=(/tmp/lab/probe-app/WorkspaceMenu.app); fi
-python3 -B "$(dirname "$0")/run.py" "$1" ${app[@]+"${app[@]}"} || failed=1
-exit $failed
+# Started by .github/workflows/switch-lab-probe.yml on a hosted Mac. What it asks changes; the older questions are in run.py and
+# run-endslide.py.
+set -uo pipefail
+here=$(cd "$(dirname "$0")" && pwd) work=/tmp/lab/probe
+mkdir -p $work
+swiftc -swift-version 5 -suppress-warnings "$here/touches.swift" -o $work/touches &
+clang -fobjc-arc -w -framework AppKit "$here/displays.m" -o $work/displays &
+wait
+echo "== System"; sw_vers -productVersion; csrutil status; sysctl -n kern.hv_vmm_present
+echo "== Pointing devices"; hidutil list | head -30; ioreg -r -c AppleMultitouchDevice -d 1 | head -30; ioreg -r -c IOHIDInterface -d 1 | grep -i '"Product"\|PrimaryUsage' | head -20
+echo "== Touches"; $work/touches
+echo "== Touches as root"; sudo -E $work/touches | head -5
+for some in "1280x800@1024,0" "1280x800@1024,0 800x600@-800,100"; do
+    echo "== Displays $some"
+    mkfifo $work/in; $work/displays $some < $work/in > $work/out.txt 2>&1 & pid=$!
+    exec 3> $work/in; sleep 6
+    cat $work/out.txt; system_profiler SPDisplaysDataType | grep -i "lab\|resolution\|main\|mirror"
+    for i in 1 2 3; do screencapture -x -D $i "$1/displays-$(wc -w <<< "$some" | tr -d ' ')-$i.png" 2>&1; done
+    exec 3>&-; wait $pid; echo "ended with $?"; rm $work/in; sleep 3
+done
+exit 0
