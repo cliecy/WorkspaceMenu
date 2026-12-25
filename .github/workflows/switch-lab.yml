@@ -50,6 +50,7 @@ jobs:
       measure: ${{ steps.plan.outputs.measure }}
       gate: ${{ steps.plan.outputs.gate }}
       gate_args: ${{ steps.plan.outputs.gate_args }}
+      gate_runners: ${{ steps.plan.outputs.gate_runners }}
       features: ${{ steps.plan.outputs.features }}
       features_args: ${{ steps.plan.outputs.features_args }}
       starts: ${{ steps.plan.outputs.starts }}
@@ -116,7 +117,7 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        runner: [macos-15, macos-26, xcode-27]
+        runner: ${{ fromJSON(needs.plan.outputs.gate_runners) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 100
     steps:

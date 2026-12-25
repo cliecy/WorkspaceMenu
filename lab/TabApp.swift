@@ -1,13 +1,14 @@
 // A test app that is told what to do on its standard input and says on its standard output what happens to its windows.
 // For lab/features.py, only on hosted runners.
-//   TabApp --name <name> [--windows <n>] [--tabs <n>] [--delay <ms>] [--color r,g,b]
+//   TabApp --name <name> [--windows <n>] [--tabs <n>] [--delay <ms>] [--closing <ms>] [--color r,g,b]
 // --tabs: the windows are tabs of one window. --delay: every Accessibility request is answered that much later.
+// --closing: windowShouldClose takes that long.
 // Input: open | select <n> | flag <on|off> | list | quit. Windows count from 1 and keep their number.
 import AppKit
 
 let words = CommandLine.arguments
 func option(_ name: String) -> String? { words.firstIndex(of: "--" + name).flatMap { words.indices.contains($0 + 1) ? words[$0 + 1] : nil } }
-let name = option("name") ?? "tabs", delay = Double(option("delay") ?? "") ?? 0
+let name = option("name") ?? "tabs", delay = Double(option("delay") ?? "") ?? 0, closing = Double(option("closing") ?? "") ?? 0
 let tabs = Int(option("tabs") ?? "") ?? 0, plain = Int(option("windows") ?? "") ?? (tabs > 0 ? 0 : 1)
 let color: NSColor = {
     let c = (option("color") ?? "60,90,230").split(separator: ",").compactMap { Double($0) }.map { $0 / 255 }
@@ -104,6 +105,11 @@ final class Solid: NSView {
         case "quit": exit(0)
         default: break
         }
+    }
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        say("asked", ["n": number(sender)])
+        usleep(UInt32(closing * 1000))
+        return true
     }
     func windowWillClose(_ n: Notification) {
         let which = number(n.object as? NSWindow)

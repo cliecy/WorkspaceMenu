@@ -8,7 +8,7 @@ here = pathlib.Path(__file__).resolve().parent
 sys.path[:0] = [str(here / "local"), str(here)]
 from managers import WorkspaceMenu, home, run
 
-PARTS = ["mouse", "close", "tab", "edge", "directions"]
+PARTS = ["mouse", "close", "tab", "edge", "directions", "bystander"]
 WORK = pathlib.Path("/tmp/lab/features")
 ACTS = WORK / "acts"
 KEY = {"w": 13, "h": 4, "j": 38, "k": 40, "l": 37}
@@ -20,7 +20,7 @@ MORE = "\n".join(
     + [f"alt-shift-{k} = 'move --boundaries all-monitors-outer-frame {way}'" for k, way in WAY.items()]
     + [f"alt-ctrl-{k} = 'exec-and-forget echo {way} >> {ACTS}'" for k, way in WAY.items()]
     + [f"alt-ctrl-u = 'exec-and-forget echo click >> {ACTS}'", "",
-       "[workspace-to-monitor-force-assignment]", *(f"{ws} = '{d}'" for ws, d in ((1, "main"), (2, "main"), (5, "Lab 2"), (6, "Lab 2"), (7, "Lab 3"), (8, "Lab 3"))), ""])
+       "[workspace-to-monitor-force-assignment]", *(f"{ws} = '{d}'" for ws, d in ((1, "main"), (2, "main"), (3, "main"), (4, "main"), (5, "Lab 2"), (6, "Lab 2"), (7, "Lab 3"), (8, "Lab 3"))), ""])
 FOUR = lambda button: {f"{button}.{way}": f"config:main:alt-ctrl-{k}" for k, way in WAY.items()}
 BUTTONS = {"back": "config:main:alt-ctrl-u", "middle": "pass", **FOUR("middle"), "forward": "config:main:alt-ctrl-u", **FOUR("forward"),
            "button5": "press:#79", "alt-back": "previous", "alt-forward": "next"}
@@ -433,6 +433,138 @@ class Lab:
                 traceback.print_exc()
                 self.row(f"directions, {name}", [(f"the part itself failed: {e}", None)])
             self.clear()
+        self.away()
+
+    # ---- close must not reach a window that somebody else has open
+
+    def bystander(self):
+        """The steps of 26 December, 04:40, after which a window of the owner was gone. c is alone on workspace 3, in view on the main
+        display, and had the focus before; d is on a hidden workspace, e on the one the test uses, out of view meanwhile."""
+        self.displays("1280x800@right")
+        others = {"c": self.app("c", "3"), "d": self.app("d", "4"), "e": self.app("e", "5")}
+        rows = {}
+
+        def stamp():
+            return time.strftime("%H:%M:%S", time.gmtime()) + f".{int(time.time() % 1 * 1000):03}"
+
+        def spared(row, fault=None):
+            """Nothing of the others has closed, been asked to or got a key."""
+            faults = [fault] if fault else []
+            for name, app in others.items():
+                mark = getattr(app, "mark", 0)
+                app.mark = len(app.events)
+                bad = [(e["e"], e.get("n", e.get("code"))) for e in app.events[mark:app.mark] if e["e"] in ("asked", "closed", "key")]
+                if bad:
+                    faults.append(f"BYSTANDER {name}: {bad}, before {stamp()}")
+                if not app.look()["windows"]:
+                    since = len(app.events)
+                    app.tell("open")
+                    ids = app.wait(lambda e: e["e"] == "opened", since)["windows"]
+                    app.ids = {1: list(ids.values())[-1]}
+                    self.until(lambda: self.m.knows(app.ids[1]), 5)
+                    self.m.place(app.ids[1], {"c": 3, "d": 4, "e": 5}[name])
+            rows.setdefault(row, []).append(("; ".join(faults) or None, None))
+
+        def begin():
+            self.cli("workspace", "5")
+            self.cli("focus", "--window-id", others["c"].ids[1])
+            time.sleep(0.6)
+            self.key(22, "alt")  # Workspace 6, empty, on the other display
+            self.until(lambda: self.m.current() == "6")
+            time.sleep(0.6)
+
+        def new(name, **options):
+            app = App(name, COLORS[name], **options)
+            self.apps.append(app)
+            ids = set(app.ids.values())
+            if self.until(lambda: self.focused() in ids, 6) is None:
+                raise RuntimeError(f"{name} did not get the focus, window {self.focused()} has it")
+            return app
+
+        def end(*some):
+            """As the test on the owner's Mac did: SIGTERM, all at once"""
+            for app in some:
+                app.process.terminate()
+            for app in some:
+                app.process.wait(5)
+                self.apps.remove(app)
+
+        closed = lambda app: [e["n"] for e in app.of("closed")]
+        w = lambda: self.key(KEY["w"], "alt")
+        seconds = {}
+        for i in range(self.tries):
+            try:
+                begin()
+                b, a = new("b"), None
+                a = new("a", tabs=3, closing=300)
+                time.sleep(0.5)
+                w()
+                time.sleep(0.08)
+                at = stamp()
+                w()
+                time.sleep(2.5)
+                what = f"tabs {closed(a)}, b {closed(b)}"
+                seconds[what] = seconds.get(what, 0) + 1
+                spared("3: close in a slow app and again 80 ms later", None if closed(a)[:1] == [3] and not closed(b) else f"second key at {at}: {what}")
+                end(a, b)
+                time.sleep(3)
+                spared("the two apps were killed, workspace 6 empty for 3 s")
+                a = new("a", tabs=4, closing=100)
+                a.tell("select 1")
+                time.sleep(0.3)
+                w()
+                time.sleep(1.5)
+                spared("4: close 300 ms after a change of tab", None if closed(a) == [1] else f"closed {closed(a)}")
+                end(a)
+                time.sleep(1)
+                a = new("a", windows=3)
+                time.sleep(0.5)
+                w()
+                time.sleep(0.35)
+                w()
+                time.sleep(1.5)
+                spared("5: three windows, close and again 350 ms later", None if len(closed(a)) == 2 else f"closed {closed(a)}")
+                end(a)
+            except Exception as e:
+                spared("a round that broke off", str(e))
+                end(*[x for x in self.apps if x not in others.values()])
+            time.sleep(0.5)
+        print("     what the two keys of step 3 closed:", seconds, flush=True)
+        # Keys at the moments in which there is no window of the workspace in front to close
+        for name, wait in (("the moment the app is killed", 0), ("30 ms after it was killed", 0.03), ("150 ms after it was killed", 0.15), ("1 s after it was killed", 1)):
+            for i in range(max(5, self.tries // 3)):
+                try:
+                    begin()
+                    a = new("a", closing=300 if i % 2 else 0)
+                    time.sleep(0.4)
+                    a.process.terminate()
+                    time.sleep(wait)
+                    w()
+                    time.sleep(0.08)
+                    w()
+                    time.sleep(1.2)
+                    end(a)
+                    spared(f"close twice, {name}: nothing else closes")
+                except Exception as e:
+                    spared("a round that broke off", str(e))
+                    end(*[x for x in self.apps if x not in others.values()])
+        for i in range(max(5, self.tries // 3)):
+            try:
+                begin()
+                a = new("a", closing=300)
+                time.sleep(0.4)
+                for _ in range(4):  # The only window: from the second key on the workspace is empty
+                    w()
+                    time.sleep(0.08 if i % 2 else 0.25)
+                time.sleep(1.2)
+                end(a)
+                spared("close four times on the only window: nothing else closes")
+            except Exception as e:
+                spared("a round that broke off", str(e))
+                end(*[x for x in self.apps if x not in others.values()])
+        for name, tries in rows.items():
+            self.row(f"bystanders: {name}", tries)
+        self.clear()
         self.away()
 
     # ---- a scrolling row beside another display
