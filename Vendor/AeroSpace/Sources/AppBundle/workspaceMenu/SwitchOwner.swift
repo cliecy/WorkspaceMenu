@@ -830,7 +830,7 @@ private struct Step {
                 return inView.isAt(named) && inView.hasSize(of: named) && !(ask.from?.isAt(named) ?? false)
             } ?? false
             window.ask!.isSeen = (isThere || isAsTaken || isWhereItSays) && now - window.stillSince >= Limit.still
-            window.ask!.lacksSize = !isThere && inView?.isAt(frame) ?? false && ask.doneAt.map { hasTakenAnother(window) || now - $0 >= Limit.late } ?? false
+            window.ask!.lacksSize = !isThere && inView?.isAt(frame) ?? false && ask.doneAt.map { hasTakenAnother(window) || now - $0 >= late(window) } ?? false
             isRight = isThere
         }
         if let ask = window.ask, let doneAt = ask.doneAt {
@@ -1114,7 +1114,7 @@ private struct Step {
                     // its new place, up to 80 ms after the position. So at 10, 20, 40, 80 and 160 ms, at most
                     let since = max(0, state.lastLook - doneAt)
                     if hasTakenAnother(window) { if since < Limit.rest / 2 { return doneAt + max(Limit.look, since * 2) } }
-                    else if state.lastLook >= doneAt, state.lastLook < doneAt + Limit.late, case .at(let frame) = window.ask!.goal, let seen = window.seen, seen.isAt(frame), !seen.hasSize(of: frame) { return doneAt + Limit.late }
+                    else if state.lastLook < doneAt + late(window), case .at(let frame) = window.ask!.goal, let seen = window.seen, state.lastLook < doneAt || !seen.isAt(frame) || !seen.hasSize(of: frame) { return doneAt + late(window) }
                 }
                 return max(doneAt, state.lastLook) + Limit.rest
             }
@@ -1122,6 +1122,14 @@ private struct Step {
             if case .at(let frame) = window.goal, let seen = window.seen, seen.isAt(frame), now < window.stillSince + Limit.still { return window.stillSince + Limit.still }
             return state.lastLook + Limit.look
         }.min()
+    }
+
+    /// How long the list may show another size than the app says it has. macOS cuts one only at the edge of a display that the window
+    /// has just left. Everywhere else the app is only slow to draw, also when it comes out of the corner of its own display.
+    private func late(_ window: Owner.Window) -> Owner.Time {
+        guard let from = window.ask?.from, case .at(let frame) = window.ask?.goal, let new = home(frame, nil)?.display,
+              state.stages.allSatisfy({ $0.display.id == new.id || !$0.display.area.intersects(from) }), new.area.intersects(from) else { return Limit.late }
+        return Limit.rest
     }
 
     private func hasTakenAnother(_ window: Owner.Window) -> Bool {

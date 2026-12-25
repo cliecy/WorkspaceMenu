@@ -228,6 +228,11 @@ enum NewWindowOrigin {
 
 /// Where a floating window was before `fullscreen` maximized it.
 @MainActor func frameBeforeMaximizing(_ id: OpaqueWindowId) -> CGRect? { floatingFullscreenRestoreFrames[id] }
+@MainActor func noteBeforeMaximizing(_ id: OpaqueWindowId, _ frame: CGRect) { floatingFullscreenRestoreFrames[id] = frame }
+/// It floats only because its workspace doesn't keep its layout, so it becomes a tile in one that does.
+@MainActor func isFloatedByMode(_ id: OpaqueWindowId) -> Bool { modeFloatedWindows.contains(id) && !pinnedWindows.contains(id) }
+
+@MainActor func becomesTile(_ id: OpaqueWindowId) { modeFloatedWindows.remove(id) }
 
 /// A window is back after a restart (SavedPlaces.swift), about to go to `workspace`. Nobody asked for anything just now,
 /// so nothing is announced, and its place counts more than what a rule or a guess made of it.
@@ -632,7 +637,7 @@ enum FloatingFullscreenOutcome: Equatable {
 }
 
 /// Apps with character-cell or aspect-ratio size increments can sit slightly smaller than target.
-private func approximatelyMatches(_ rect: Rect, _ expected: CGRect) -> Bool {
+func approximatelyMatches(_ rect: Rect, _ expected: CGRect) -> Bool {
     abs(rect.topLeftX - expected.minX) <= 24
         && abs(rect.topLeftY - expected.minY) <= 24
         && abs(rect.width - expected.width) <= 48

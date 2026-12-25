@@ -604,7 +604,8 @@ struct SwitchOwnerTest {
         #expect(world.count(.asked(moves)) == 3)
     }
 
-    /// The app keeps its size: one ask more, and then it is remembered. The old window and the keys don't wait for that.
+    /// The app keeps its size: one ask more, and then it is remembered. The old window and the keys don't wait for that. If it says
+    /// that it has the size, it may only be slow to draw, and the first of the two repeats isn't made.
     @Test(arguments: [false, true]) func aRefusedSizeIsAskedForOnlyOnceMore(claims: Bool) {
         let world = SwitchWorld()
         let old = world.window(on: "1"), wide = world.window(on: "2"), other = world.window(on: "2")
@@ -613,7 +614,7 @@ struct SwitchOwnerTest {
         world.switchTo("2")
         let start = world.now
         end(world)
-        #expect(world.count(.asked(wide)) == 3 && world.count(.asked(other)) == 1)
+        #expect(world.count(.asked(wide)) == (claims ? 2 : 3) && world.count(.asked(other)) == 1)
         #expect(world.lastTime(.asked(wide))! < start + 500)
         if !claims { #expect(world.time(.parked(old))! < start + 50, "\(world.text)") }
         #expect(world.count(.askedFocus(wide)) == 1 && world.time(.askedFocus(wide)) == world.time(.moved(wide)))
@@ -626,11 +627,12 @@ struct SwitchOwnerTest {
     }
 
     /// The list still has the old size for a moment, as it does with every other window. That is no reason to ask again.
-    @Test(arguments: [false, true]) func aListThatIsLateCostsNothing(claims: Bool) {
+    /// On its own display nothing can cut the size, so an app that draws late is believed for longer.
+    @Test(arguments: [30, 75, 200], [false, true]) func aListThatIsLateCostsNothing(lag: Int, claims: Bool) {
         let world = SwitchWorld()
         world.window(on: "1")
         let new = world.window(on: "2")
-        (world.app(of: new).sizeLag, world.app(of: new).claimsItsSize) = (30, claims)
+        (world.app(of: new).sizeLag, world.app(of: new).claimsItsSize) = (lag, claims)
         world.start("1")
         world.switchTo("2")
         end(world)

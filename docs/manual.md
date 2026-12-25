@@ -146,7 +146,7 @@ The table shows the bundled keys unless marked custom. Your own `aerospace.toml`
 | `join-with`, `split` | — | Switch the workspace to **Free tiling** (with Undo) |
 | `macos-native-fullscreen` (custom binding) | macOS native fullscreen | macOS native fullscreen space |
 
-The starter config lets `focus` and `move` go over the edge to the next display. In your own config that is the option `--boundaries all-monitors-outer-frame`, for example `focus --boundaries all-monitors-outer-frame left`; `swap` has it too, and keeps the sizes of both places. The opposite key within ten seconds goes back.
+The starter config lets `focus` and `move` go over the edge to the next display. In your own config that is the option `--boundaries all-monitors-outer-frame`, for example `focus --boundaries all-monitors-outer-frame left`; `swap` has it too, and keeps the sizes of both places. The opposite key within ten seconds goes back. With Keep layout off, `move` first goes through the slots of the display and then over the edge; a window you floated goes over at once. The window comes in at the edge it crossed, keeps its size if it fits, and the opposite key puts it back in its old place unless you moved it meanwhile.
 
 > **Why `⌥F` works cleanly everywhere:** On floating windows (Keep layout off, or windows you floated yourself), `fullscreen` remembers your window's exact frame before expanding it to the screen bounds (respecting outer gaps unless `--no-outer-gaps` is passed). Pressing `⌥F` a second time restores the saved frame. If you manually drag or resize the maximized window away, the next `⌥F` maximizes cleanly from its new position instead of jumping back to an outdated frame.
 >
