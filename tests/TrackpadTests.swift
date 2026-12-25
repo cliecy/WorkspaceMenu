@@ -960,7 +960,7 @@ func testTrackpadSettings() {
     check(sheet.groups.map(\.kind).suffix(2) == [.mouse, .trackpad] && sheet.groups.last!.rows.map { $0.keys.joined() } == ["Three fingers ←", "Three fingers →"], "In the panel")
 
     // Off for everybody who updates; what is chosen stays, with Undo
-    let suite = "WorkspaceMenuTrackpadTests.\(UUID().uuidString)", defaults = UserDefaults(suiteName: suite)!
+    let suite = testSuite("WorkspaceMenuTrackpadTests"), defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     func model() -> AppModel {
         let feedback = FeedbackCenter()

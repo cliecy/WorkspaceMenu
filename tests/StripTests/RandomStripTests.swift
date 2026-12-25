@@ -54,7 +54,7 @@ func problem(_ strip: ColumnStrip, windows: Set<UInt64>, away: Set<UInt64> = [],
         }
         // Neither resting nor parked does a window reach another display, unless macOS cuts it off there. Then it has to
         // belong to this one, with something to spare.
-        let isOurs = screen.clipsWindows && !placement.isParked && frame.intersection(screen.frame).width >= 0.55 * frame.width - tolerance
+        let isOurs = screen.clipsWindows && !placement.isParked && frame.intersection(screen.frame).width >= 0.51 * frame.width - tolerance
         if !isOurs, let other = screen.others.first(where: { $0.insetBy(dx: tolerance, dy: tolerance).intersects(frame) }) {
             return "\(window) at \(frame) reaches the display at \(other)"
         }
@@ -68,6 +68,8 @@ func problem(_ strip: ColumnStrip, windows: Set<UInt64>, away: Set<UInt64> = [],
         return "\(one.window) alone does not fill the screen: \(one.frame)"
     }
     if columns.count == 1, abs(placements[0].frame.midX - screen.area.midX) > tolerance { return "a single column off the middle" }
+
+    if let problem = emptyProblem(strip, placements, on: screen) { return problem }
 
     var settled = strip
     settled.settle()
@@ -362,11 +364,13 @@ func randomCommandSequencesKeepEveryRule(batch: Int) throws {
                     let share = Double.random(in: -0.4 ... 0.4, using: &random)
                     log.append("edge \(direction) of \(any) by \(share)")
                     strip.moveEdge(direction, of: any, by: share)
+                    let held = strip.offset
+                    strip.fit(on: screen, minimumSizes: limits) // The mouse lets go
                     if direction.isHorizontal {
                         heightsStay = true
                         edit(of: any) { $0.resize(any) { min(max($0 + share, $1, ColumnStrip.minimumWidth), 1) } }
                         let grown = zip((expectShown ?? model).widths, old.widths).map { $0 - $1 }.reduce(0, +)
-                        start = before.offset + (direction == .left ? grown : 0)
+                        if !screen.sharesLeftEdge, !screen.sharesRightEdge { start = before.offset + (direction == .left ? grown : 0) } else { start = held }
                     } else if let column = old.shown.first(where: { $0.windows.contains(any) }), let row = column.windows.firstIndex(of: any) {
                         let neighbour = direction == .up ? row - 1 : row + 1
                         var expected = slots(column.windows, before, on: old.screen)

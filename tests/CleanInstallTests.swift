@@ -3,7 +3,7 @@ import AppKit
 @MainActor
 func testCleanInstall() async throws {
     let files = FileManager.default
-    let suite = "CleanInstall-\(UUID())"
+    let suite = testSuite("CleanInstall")
     let home = files.temporaryDirectory.appendingPathComponent(suite)
     let defaults = UserDefaults(suiteName: suite)!
     defer {

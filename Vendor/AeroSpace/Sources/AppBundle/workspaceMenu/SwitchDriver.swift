@@ -383,6 +383,20 @@ final class SwitchDriver {
 
     func carried() { isCarried = true }
 
+    /// What the windows made of their places when the left button went down.
+    private var restedAtPress: [UInt32: SwitchOwner.Rest]?
+
+    func pressed() { restedAtPress = state.windows.compactMapValues(\.rested) }
+
+    /// A window that somebody holds can't take its place, and where it came to rest meanwhile was the hand's doing and not its app's.
+    /// That happens right after a switch, when nobody can tell its move from the one we asked for.
+    func released() {
+        guard let before = restedAtPress else { return }
+        restedAtPress = nil
+        let numbers = Set(state.windows.filter { id, window in window.rested != nil && window.rested != before[id] }.keys)
+        if !numbers.isEmpty { tell(.askAnew(numbers)) }
+    }
+
     /// Where the window list has it now, without asking its app, which may be slow. Nil while it is on its way for us, and if
     /// nobody can say.
     func frameInHand(of window: Window) -> Rect? {

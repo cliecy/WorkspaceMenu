@@ -182,7 +182,7 @@ import Foundation
     precondition(release.downloadURL.absoluteString == url + zip)
     precondition(release.checksumURL?.absoluteString == url + zip + ".sha256")
     precondition(release.notesPreview == "Highlights\nFirst\nSecond\nThird\nFourth")
-    let suite = "Update-\(UUID())"
+    let suite = testSuite("Update")
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     var now = Date(timeIntervalSince1970: 123456789)

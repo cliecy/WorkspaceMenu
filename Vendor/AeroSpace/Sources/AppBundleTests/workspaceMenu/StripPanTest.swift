@@ -603,7 +603,7 @@ struct StripPanTest {
         currentlyManipulatedWithMouseWindowId = nil
         unsafe mouseForTests = (true, Point(x: 900, y: 500))
         #expect(ask(.began) == .busy)
-        unsafe mouseForTests = nil
+        unsafe mouseForTests = mouseAtRest
         _ = bench.pause()
         try await bench.settle()
         #expect(ask(.began) == .busy)
@@ -672,7 +672,7 @@ struct StripPanTest {
         let (bench, _) = try await bench()
         let pointer = Point(x: 1500, y: 500)
         unsafe mouseForTests = (false, pointer)
-        defer { unsafe mouseForTests = nil }
+        defer { unsafe mouseForTests = mouseAtRest }
         for point in [Point(x: 300, y: 500), pointer] {
             mouseMoved(to: point) { _ in true }
             try await bench.settle()

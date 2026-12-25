@@ -178,7 +178,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         workspaceMenuHoldDesktop = nil
         workspaceMenuDesktopHasKeyboard = nil
         currentlyManipulatedWithMouseWindowId = nil
-        unsafe mouseForTests = nil
+        unsafe mouseForTests = mouseAtRest
         EngineTime.current = .real
         unsafe EngineTime.soon = EngineTime.realSoon
         RefreshOwner.shared.reset()
@@ -367,6 +367,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
 
     /// `GlobalObserver.initObserver`: leftMouseDown
     func buttonDown(on window: UInt32?, isMenu: Bool) {
+        SwitchDriver.shared.pressed()
         if TrayMenuModel.shared.isEnabled { FocusOwner.shared.clicked(window.flatMap { self.window($0) }, isMenu: isMenu) }
     }
 
@@ -379,6 +380,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
 
     /// `GlobalObserver.initObserver`: leftMouseUp, not on the desktop
     func buttonUp() {
+        SwitchDriver.shared.released()
         let isEnabled = TrayMenuModel.shared.isEnabled
         begins("button up") {
             try await resetManipulatedWithMouseIfPossible()
@@ -573,11 +575,17 @@ final class EngineApp: AbstractApp, @unchecked Sendable {
 
     @MainActor fileprivate init(_ fake: FakeApp, _ engine: EngineOnMac) {
         (self.fake, self.engine) = (fake, engine)
-        writer = AppWriter(app: engine.sabotage.app(fake), thread: fake.thread, isAssisted: { false }) { [unowned self, pid = fake.pid] news in
+        writer = AppWriter(app: engine.sabotage.app(fake), thread: fake.thread, isAssisted: { false }, debt: Self.debt(fake)) { [unowned self, pid = fake.pid] news in
             SwitchDriver.hear(news, from: pid)
             if case .ended = news.what { unsafe EngineTime.soon { [weak self] in if let self { engine.raised(news.number, by: self) } } }
         }
         fake.listener = { [unowned self] in heard($0, about: $1) }
+    }
+
+    /// A program that has crashed notes nothing any more.
+    @MainActor private static func debt(_ fake: FakeApp) -> OwedFlags.Debt {
+        let debt = fake.mac.owedFlags.debt(of: .init(pid: fake.pid, started: 1)), thread = fake.thread
+        return .init(isOwed: debt.isOwed, note: { if !thread.isOver { debt.note($0) } })
     }
 
     // MARK: Questions

@@ -31,7 +31,7 @@ while [ $# -gt 0 ]; do
     esac
 done
 
-harness="$root/tools/render-panel/main.swift"
+harness=("$root/tools/render-panel/main.swift" "$root/tests/TestDefaults.swift")
 modules="$root/build/modules"
 mkdir -p "$modules"
 # Belt and braces: even if some code path looked for the CLI, it would find none.
@@ -48,7 +48,7 @@ compile() {
     ! grep -qs "var dropChip" "$tree"/WorkspaceMenu/UI/*.swift || hints+=("-DDROP_CHIP")
     # Common/workspaceMenu is shared with the engine and has no engine dependencies. Older checkouts have less of it, or none.
     (cd "$tree" && xcrun swiftc -D TESTING ${hints[@]+"${hints[@]}"} -suppress-warnings -module-cache-path "$modules" \
-        $(find WorkspaceMenu Vendor/AeroSpace/Sources/Common/workspaceMenu -name '*.swift' 2>/dev/null) "$harness" -o "$binary")
+        $(find WorkspaceMenu Vendor/AeroSpace/Sources/Common/workspaceMenu -name '*.swift' 2>/dev/null) "${harness[@]}" -o "$binary")
 }
 
 worktrees=()

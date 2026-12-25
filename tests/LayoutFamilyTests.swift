@@ -222,7 +222,7 @@ private func testAllAndRestoreKeepTheDirection() {
 
 @MainActor
 private func withController(_ stored: String, _ body: (WindowModeController, FakeEngine) async -> Void) async {
-    let suite = "WorkspaceMenu.families.\(UUID().uuidString)"
+    let suite = testSuite("WorkspaceMenu.families")
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     defaults.set(Data(stored.utf8), forKey: WindowModeSettings.key)

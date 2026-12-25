@@ -34,6 +34,9 @@ final class FakeClock: WriterThread, @unchecked Sendable {
         now = max(now, time)
     }
 
+    /// The program has crashed: nothing of it runs any more. What the app and others do goes on.
+    func crash() { (jobs, timers) = ([], []) }
+
     /// Lets time pass. A job that has begun is finished, so it can become later.
     func pass(_ time: Duration) {
         let end = now + time

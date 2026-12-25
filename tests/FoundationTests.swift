@@ -68,7 +68,7 @@ private func testVocabulary() {
     checkFoundation(AppAction.windowMode(.applyLayout("grid"), workspace: nil).modeKey == nil, "No modeKey for a named layout")
     checkFoundation(AppAction.reload.modeKey == nil, "No modeKey for other actions")
 
-    let suite = "FoundationTests.hints.\(UUID().uuidString)"
+    let suite = testSuite("FoundationTests.hints")
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     for _ in 0..<3 { L.hintShown(0, defaults) }
@@ -170,7 +170,7 @@ private func testModelEdits() async throws {
     defer { try? files.removeItem(at: home) }
     let template = home.appendingPathComponent("default-config.toml")
     try Data("# defaults\n".utf8).write(to: template)
-    let suite = "FoundationTests.model.\(UUID().uuidString)"
+    let suite = testSuite("FoundationTests.model")
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
 
@@ -212,7 +212,7 @@ private func testModelEdits() async throws {
     checkFoundation(defaults.object(forKey: AppModel.stripIconsKey) as? Int == 0, "Icons off is stored as 0")
     checkFoundation(model.stripSelects == .display, "A click on the strip selects its display's workspace by default")
     // The removed menu bar preferences are ignored, not migrated.
-    let oldSuite = "FoundationTests.old.\(UUID().uuidString)"
+    let oldSuite = testSuite("FoundationTests.old")
     let old = UserDefaults(suiteName: oldSuite)!
     defer { old.removePersistentDomain(forName: oldSuite) }
     for (key, value) in [("density", "current" as Any), ("width", 640), ("workspaceMenu.strip.showModeTag", false),

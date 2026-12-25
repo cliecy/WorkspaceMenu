@@ -20,7 +20,7 @@ private func decodeEdge(_ json: String) -> WindowModeSettings? {
 @MainActor
 private func withEdgeController(detached: Bool = false,
                                 _ body: (WindowModeController, FakeEngine?, UserDefaults, URL) async -> Void) async {
-    let suite = "WorkspaceMenu.edge.\(UUID().uuidString)"
+    let suite = testSuite("WorkspaceMenu.edge")
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("mode-edges-\(UUID().uuidString)")
@@ -95,7 +95,7 @@ private func testEdgeSettings() {
     checkEdge(nonObject?.workspaces.isEmpty == true, "documents: one malformed entry drops every workspace preference")
 
     // settingsTopLevelArrayFallsBack
-    let suite = "WorkspaceMenu.edge.\(UUID().uuidString)"
+    let suite = testSuite("WorkspaceMenu.edge")
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     checkEdge(WindowModeSettings.load(defaults) == WindowModeSettings(), "A missing key loads the defaults")
@@ -480,7 +480,7 @@ private func testEdgeController() async {
 
     // controllerPrunesStaleReferencesOnLoad
     do {
-        let suite = "WorkspaceMenu.edge.\(UUID().uuidString)"
+        let suite = testSuite("WorkspaceMenu.edge")
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("mode-edges-\(UUID().uuidString)")

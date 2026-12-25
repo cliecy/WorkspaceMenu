@@ -408,39 +408,42 @@ struct StripModel {
     /// How often the view did not stay where the least movement puts it.
     var fuller = 0
 
-    /// Beside another display a column with too little on this one is parked, or without separate Spaces any that is not all here. Another place for
-    /// the view, if more than a third of the screen would stay empty because of that.
+    /// Where a column is parked something stays empty: beside another display if it has too little on this one, or without separate
+    /// Spaces if it is not all here, and everywhere if only a sliver of it would be seen. The view goes where the most is filled.
     private func fuller(than offset: Double) -> Double? {
-        let widths = widths
-        guard screen.sharesLeftEdge || screen.sharesRightEdge, widths.count > 1, widths.reduce(0, +) > 1 + 1e-9 else { return nil }
-        let unit = screen.area.width + screen.columnGap
-        /// The points of each column that are to be seen, half a gap at each side included.
-        func seen(_ offset: Double) -> [Double] {
-            var x = -offset * unit
-            return widths.map { width in
+        let widths = widths, unit = screen.area.width + screen.columnGap
+        guard widths.count > 1, widths.reduce(0, +) > 1 + 1e-9 else { return nil }
+        let isCutLeft = screen.sharesLeftEdge, isCutRight = screen.sharesRightEdge
+        /// The points that are filled, half a gap at each side of a column included.
+        func filled(_ offset: Double) -> Double {
+            var x = -offset * unit, sum = 0.0
+            for width in widths {
                 defer { x += width * unit }
                 let window = CGRect(x: screen.area.minX + x, y: screen.area.minY, width: width * unit - screen.columnGap, height: 10)
                 let part = window.intersection(screen.visible)
-                let isCut = screen.sharesLeftEdge && window.minX < screen.visible.minX - 0.01 || screen.sharesRightEdge && window.maxX > screen.visible.maxX + 0.01
-                if part.isNull || part.width < 40 || isCut && (!screen.clipsWindows || window.intersection(screen.frame).width < 0.55 * window.width) { return 0 }
-                return max(0, min(x + width * unit, unit) - max(x, 0))
+                let isCut = isCutLeft && window.minX < screen.visible.minX - 0.01 || isCutRight && window.maxX > screen.visible.maxX + 0.01
+                if part.isNull || part.width < 40 || isCut && (!screen.clipsWindows || window.intersection(screen.frame).width < 0.51 * window.width) { continue }
+                sum += max(0, min(x + width * unit, unit) - max(x, 0))
             }
+            return sum
         }
-        func isFull(_ offset: Double) -> Bool { seen(offset).reduce(0, +) >= unit * 2 / 3 - 0.01 }
-        if isFull(offset) { return nil }
-        let (left, right, end) = edges
-        let ends = widths.indices.map { widths[...$0].reduce(0, +) }
-        let ways = ([0, end - 1, left, right - 1] + ends + ends.map { $0 - 1 }).filter {
-            // Those that show the whole focused column and nothing beyond the ends
-            $0 >= max(0, right - 1) - 1e-9 && $0 <= min(left, end - 1) + 1e-9 && isFull($0)
+        let (left, right, end) = edges, first = max(0, right - 1), last = max(min(left, end - 1), first)
+        var ways = [offset, first, last], x = 0.0
+        for width in widths {
+            let points = width * unit - screen.columnGap
+            // At its left end, at its right end, and where only just enough of it is here at either side
+            var least = 40.1, most = screen.visible.maxX - 40.1
+            if isCutRight { most = min(most, screen.frame.maxX - points * 0.51 - 0.1) }
+            if isCutLeft { least = max(least, screen.frame.minX - screen.visible.minX + points * 0.51 + 0.1) }
+            ways += [x, x + width - 1, x - (most - screen.area.minX) / unit, x + (points - least - screen.visible.minX + screen.area.minX) / unit]
+            x += width
         }
-        if let most = ways.map({ seen($0).reduce(0, +) }).max() {
-            return ways.filter { seen($0).reduce(0, +) > most - 0.01 }.min {
-                abs(abs($0 - offset) - abs($1 - offset)) < 1e-7 ? $0 < $1 : abs($0 - offset) < abs($1 - offset)
-            }
-        }
-        let middle = (left + right - 1) / 2
-        return zip(seen(offset), seen(middle)).contains { $0 > $1 + 0.01 } ? nil : middle
+        ways = ways.filter { $0 >= first - 1e-9 && $0 <= last + 1e-9 }
+        let most = ways.map(filled).max()!
+        let better = most <= (right - left) * unit + 1 ? (left + right - 1) / 2 : ways.filter { filled($0) >= most - 1 }.min {
+            abs(abs($0 - offset) - abs($1 - offset)) < 1e-7 ? $0 < $1 : abs($0 - offset) < abs($1 - offset)
+        }!
+        return abs(better - offset) < 1e-9 ? nil : better
     }
 
     private mutating func plainView(from offset: Double, columnsBefore: Int, mayHold: Bool) -> Double {

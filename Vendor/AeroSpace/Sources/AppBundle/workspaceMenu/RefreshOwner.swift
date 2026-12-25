@@ -206,7 +206,10 @@ final class RefreshOwner {
                 windows = .has(has, unread: unread.union(missing))
             }
             questions[pid] = nil
-            requests.answered(pid, windows, changesTree: windows.changesTree, now: now)
+            // The program has started while nobody could see the windows, and now all come at once. One that comes alone would
+            // take the space of those that were saved beside it
+            let awaitsMore = SavedPlaces.shared.isWaiting(for: Set(questions.keys))
+            requests.answered(pid, windows, changesTree: windows.changesTree && !awaitsMore, now: now)
             step()
         }
     }
