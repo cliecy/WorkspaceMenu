@@ -662,14 +662,33 @@ struct FocusBenchTest {
         try await bench.finish()
     }
 
-    @Test func anAppThatMacOSRefusesToActivateComesWithTheSecondTry() async throws {
+    /// The next keys would go to a window that is hidden.
+    @Test(arguments: ["workspace 2", "quits", "a window beside it"]) func anAppThatMacOSRefusesToActivateComesAtOnce(_ how: String) async throws {
+        let bench = try await bench(["2", "1"])
+        if how != "workspace 2" { bench.window("beside", on: "1") }
+        if how == "a window beside it" { bench.window("other", on: "2", app: "w2") }
+        bench.refresh()
+        try await bench.settle()
+        bench.mac.refusesActivation = true
+        if how == "quits" { bench.close(bench.windows[1], quits: true) } else { bench.command("workspace 2") }
+        await bench.pass(150)
+        let wanted = how == "quits" ? "beside" : (globalFocus.windowOrNil as? BenchWindow)?.label
+        #expect(bench.mac.front?.label == wanted, "\(bench.log.text)")
+        try await bench.settle()
+        #expect(bench.mac.front?.label == wanted && bench.log.count(.focused(wanted!)) == 1, "\(bench.log.text)")
+        try await bench.finish()
+    }
+
+    /// It must not come after the user has gone on.
+    @Test(arguments: [5, 30, 49]) func nobodyInsistsOnAnAppThatWasLeftAgain(_ pause: Int) async throws {
         let bench = try await bench(["2", "1"])
         bench.mac.refusesActivation = true
         bench.command("workspace 2")
-        await bench.pass(400)
-        #expect(bench.mac.front?.label == "w1")
+        await bench.pass(pause)
+        bench.command("workspace 1")
         try await bench.settle()
-        expectEnd("2", bench, "refused at first")
+        #expect(!bench.log.has(.focused("w2")), "\(bench.log.text)")
+        expectEnd("1", bench, "back after \(pause) ms")
         try await bench.finish()
     }
 
