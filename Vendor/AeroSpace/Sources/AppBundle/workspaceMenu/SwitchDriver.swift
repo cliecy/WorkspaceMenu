@@ -77,6 +77,7 @@ final class SwitchDriver {
             motion?.carryOut(actions, from: before, to: state)
             for action in actions { carryOut(action) }
         }
+        RowFill.shared.settle(state)
         if !owesFocus { endFocusWaits() }
         if !isMoving {
             sizeHiddenTiles()
@@ -211,6 +212,7 @@ final class SwitchDriver {
         let known = knowledge(), plan = FramePlan.make(known, held: held, paused: false)
         plan.store()
         self.plan = plan
+        RowFill.shared.follow(plan, state)
         for display in plan.displays {
             for shown in display.windows {
                 let id = shown.window.number
@@ -424,7 +426,7 @@ final class SwitchDriver {
             let isClosed = window.parent is MacosMinimizedWindowsContainer || window.parent is MacosHiddenAppsWindowsContainer
             world.windows[id] = .init(pid: window.app.pid, bundleId: window.app.rawAppBundleId ?? "", isFree: window.isFloating, isClosed: isClosed, parking: corners[id]?.asCGPoint)
         }
-        let ours = motion?.overlayWindows ?? []
+        let ours = (motion?.overlayWindows ?? []).union(RowFill.shared.overlayWindows)
         world.onScreen = sight.onScreen().filter { !ours.contains($0.id) }.map { .init(id: $0.id, pid: $0.pid, layer: $0.layer, frame: $0.frame) }
         let focus = currentFocus.live.windowOrNil
         world.focused = focus?.number

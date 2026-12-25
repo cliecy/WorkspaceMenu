@@ -79,6 +79,7 @@ extension StripScreen {
         self.init(
             frame: monitor.rect.cgRect, visible: monitor.visibleRect.cgRect, area: area,
             others: displays.filter { $0.topLeftCorner != monitor.rect.topLeftCorner }.map(\.cgRect), clipsWindows: displaysClipWindows(),
+            showsPictures: RowFill.shared.mayFill(monitor),
             columnGap: Double(gaps.inner.horizontal), stackGap: Double(gaps.inner.vertical),
         )
     }
