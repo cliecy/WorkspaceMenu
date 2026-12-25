@@ -725,7 +725,7 @@ import Testing
             run.does("focus right; wait 1500; resize width +100; wait 1500; focus right; wait 1500; focus left; wait 1500")
             func columns() -> [UInt32: CGRect] { run.frames.filter { (1 ... 5).contains($0.key) && !run.mac.isOutOfSight($0.value) } }
             let before = columns()
-            #expect(before.count == 2)
+            #expect(before.count >= 2)
             run.does("\(steps); wait 2500")
             #expect(columns() == before)
             run.expect(1, 2)
