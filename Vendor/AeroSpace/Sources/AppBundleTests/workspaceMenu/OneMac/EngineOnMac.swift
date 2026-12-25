@@ -388,6 +388,13 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         hasRun?(raw)
     }
 
+    /// `UnifiedHost.commit`, after a choice in the panel or in Settings: the host puts its table into the engine and asks for a layout.
+    func arranges(_ layouts: [String: WorkspaceMenuTilingLayout], loose: Set<String>) {
+        workspaceMenuSetWindowModes(default: .automatic, workspaces: Dictionary(uniqueKeysWithValues: loose.map { ($0, .onDemand) }))
+        workspaceMenuSetTilingLayouts(default: .free, workspaces: layouts)
+        begins("panel") { if let token: RunSessionGuard = .isServerEnabled { try await runLightSession(.menuBarButton, token) {} } }
+    }
+
     /// Pause and Resume in the panel
     func enable(_ isOn: Bool) {
         let command = parseCommand("enable \(isOn ? "on" : "off")").cmdOrDie

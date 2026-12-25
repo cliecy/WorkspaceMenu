@@ -13,6 +13,8 @@ final class PanJudge: @unchecked Sendable {
         let display: UInt32
         /// Where each window stood when it began, in and out of view.
         let frames: [UInt32: CGRect]
+        /// Where it was seen then. What it had been asked for before may still have been on its way.
+        let seen: [UInt32: CGRect]
         let area: CGRect
         /// What the row had in the middle of its columns then, and which of them has the focus.
         let columns: [UInt32]
@@ -59,7 +61,7 @@ final class PanJudge: @unchecked Sendable {
 
     @MainActor func begins(on display: UInt32, keys: UInt32?) {
         guard let (workspace, frames) = Self.strip(on: display), let area = mac.displays.first(where: { $0.id == display })?.area else { return row = nil }
-        row = Row(workspace: workspace.name, display: display, frames: frames, area: area,
+        row = Row(workspace: workspace.name, display: display, frames: frames, seen: frames.keys.reduce(into: [:]) { $0[$1] = mac.windows[$1]?.shown }, area: area,
                   columns: frames.sorted { ($0.value.minX, $0.value.minY) < ($1.value.minX, $1.value.minY) }.map(\.key),
                   focus: workspace.rootTilingContainer.mostRecentWindowRecursive?.number, keys: keys, since: mac.clock.now, way: [(mac.clock.now, 0)])
     }
@@ -76,16 +78,22 @@ final class PanJudge: @unchecked Sendable {
     func isOver() { row = nil }
 
     /// The screen has changed, or the fingers have. `isAway`: it is in its corner.
-    func looks(_ need: (UInt32) -> Micro, isAway: (FakeWindow) -> Bool) {
+    func looks(_ need: (UInt32) -> Micro, isAway: (CGRect, UInt32) -> Bool) {
         guard let row, row.end == nil, !row.isLost, !row.isMixed else { return }
         let now = mac.clock.now
         for window in mac.order where window.isOnScreen && window.place == .desktop {
             guard let start = row.frames[window.id] else { continue }
-            let isAway = isAway(window), from = now - Self.lag - need(window.id) - (isAway ? 100.ms : 0)
+            // An assistive program that switches its flag on again and again makes it slide for a quarter of a second
+            let slide = window.app.traits.flagAgainAfter != nil || window.app.traits.flagInFront != nil ? 300.ms : 0
+            let isOut = isAway(window.shown, window.id), from = now - Self.lag - need(window.id) - slide - (isOut ? 100.ms : 0)
+            // Until then it may also be where it was at first, or on the way from there
+            let first = row.since > from ? row.seen[window.id] : nil
+            if isOut, let first, isAway(first, window.id) { continue }
             // Where the fingers were in that time, and just before it
             let before = row.way.last { $0.at <= from }?.x ?? 0, places = ([before] + row.way.filter { $0.at > from }.map(\.x)).map(row.shift)
-            if isAway, !places.allSatisfy({ mustShow(start.offsetBy(dx: $0.lowerBound, dy: 0), row) && mustShow(start.offsetBy(dx: $0.upperBound, dy: 0), row) }) { continue }
-            let shift = window.shown.minX - start.minX, by = max(places.map(\.lowerBound).min()! - shift, shift - places.map(\.upperBound).max()!, 0)
+            if isOut, !places.allSatisfy({ mustShow(start.offsetBy(dx: $0.lowerBound, dy: 0), row) && mustShow(start.offsetBy(dx: $0.upperBound, dy: 0), row) }) { continue }
+            let lag = first.map { [$0.minX - start.minX] } ?? [], least = (places.map(\.lowerBound) + lag).min()!, most = (places.map(\.upperBound) + lag).max()!
+            let shift = window.shown.minX - start.minX, by = max(least - shift, shift - most, 0)
             if by > self.row!.worst?.by ?? 3 { self.row!.worst = (by, window.id, now) }
         }
     }

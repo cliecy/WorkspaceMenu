@@ -136,6 +136,10 @@ private struct Fault {
             }
             // Its two tiles have changed places
             case .order: Fault { ran { engine, _ in if let a = engine.window(2), let b = engine.window(6) { swapWindows(mruDominant: a, b) } } }
+            // Behind the back of the person one of their tiles gets wider while its workspace is hidden
+            case .stays: Fault(steps: [.key("workspace 2"), .wait(1500), .key("workspace 1"), .wait(3000)]) { ran { engine, command in
+                if command == "workspace 2", let window = engine.window(1) { window.setWeight(.h, window.getWeight(.h) + 300) }
+            } }
             // "Yes, it is on again"
             case .flag: Fault(world: .perfect(flag: true)) { app {
                 $0.flag = { app, value, go in value ? .answer(()) : go() }

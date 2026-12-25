@@ -12,6 +12,12 @@ import Testing
         #expect(found.isEmpty, "To see it: WM_HUNT_LOOK=direction:\(seed)\n\(found.map(\.description).joined(separator: "\n"))")
     }
 
+    /// The sizes that people give their tiles, and the layouts they choose, stay until they change them.
+    @Test(arguments: 1 ... 40) func whatAPersonHasSetStays(_ number: Int) {
+        let seed = MacSequence.arrangedDesks + UInt64(number), found = MacSequence(seed: seed).run().findings
+        #expect(found.isEmpty, "To see it: WM_HUNT_LOOK=\(seed)\n\(found.map(\.description).joined(separator: "\n"))")
+    }
+
     /// With everything that apps and people do.
     @Test func randomDesks() {
         for seed in MacSequence.desks + 1 ... MacSequence.desks + 40 {

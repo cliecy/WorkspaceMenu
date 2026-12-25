@@ -31,6 +31,7 @@ enum Question: String, CaseIterable, Comparable {
     case hole = "a tile is kept for a window that isn't there"
     case strip = "the columns of a scrolling workspace don't stand right"
     case order = "a tile has another place among the others than before"
+    case stays = "a size that the person has set is gone"
     case flag = "an app has not got its flag back"
     case waiting = "something still waits"
     case busy = "the engine goes on working although nothing happens"
@@ -68,6 +69,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     private let program: any SwitchUnderTest
     private let directions: DirectionJudge
     private let fingers: PanJudge
+    private var shapes = ShapeJudge()
     private(set) var findings: [Finding] = []
     private(set) var times = SwitchTimes()
 
@@ -404,6 +406,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     @MainActor private func ran(_ raw: String, _ act: Act) {
         guard let result = act.result else { return }
         if raw == "close" { judgeClosing(act) }
+        touchesShapes(raw, act)
         if let look = act.look, let arrived = act.arrived, let wrong = directions.ran(look, display: arrived, window: result.window, home: act.home) {
             find(.direction, at: act.at, "`\(raw)` \(wrong)", isExcused: piece?.isHard ?? false)
         }
@@ -510,6 +513,24 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         if acts.isEmpty, !isAnyonesGuess, !act.isBlind, shown != current { find(.shown, at: act.at, "after \(raw) the engine is on workspace \(shown), not \(current)") }
     }
 
+    /// These change no sizes. All others may, in every workspace that they have to do with.
+    private static let harmless: Set<String> = ["workspace", "workspace-back-and-forth", "focus", "focus-monitor", "move-workspace-to-monitor", "move-mouse", "close"]
+
+    @MainActor private func touchesShapes(_ raw: String, _ act: Act) {
+        let name = raw.split(separator: " ").first.map(String.init) ?? ""
+        if name.hasPrefix("list-") || Self.harmless.contains(name) { return }
+        if let look = act.look, name == "swap", !act.isBlind {
+            // Each of the two gets the place and the size of the other one
+            guard let window = look.window, let other = act.went.keys.first(where: { $0 != window }) else { return shapes.swaps(in: look.workspace) }
+            if act.went.count == 2 { return shapes.swaps(window, other) }
+        }
+        for window in act.sent + act.went.keys { shapes.touches(homes[window]) }
+        for name in [current, act.look?.workspace, act.result?.workspace] + act.went.values.map(Optional.some) { shapes.touches(name) }
+        if raw.hasPrefix("move-node-to-workspace") { shapes.touches(raw.split(separator: " ").last.map(String.init)) }
+        // It may have been about any of those that are shown
+        if act.look == nil || act.isBlind { for name in shown.values { shapes.touches(name) } }
+    }
+
     /// A command that may lead to another display. The program has chosen that, and `DirectionJudge` has said whether it is the right one.
     @MainActor private func crosses(_ act: Act) {
         guard let look = act.look, let result = act.result else { return }
@@ -600,8 +621,21 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         goOn()
     }
 
+    /// In our panel they have chosen another layout for this workspace, or that it keeps none. The keys stay where they are.
+    func arranges(_ workspace: String) {
+        begins(isPlain: false)
+        piece?.arranges += 1
+        isOrderOpen = true
+        for (window, home) in homes where home == workspace { places[window] = nil }
+        shapes.touches(workspace)
+    }
+
+    /// The workspace that they are on.
+    var workspace: String { current }
+
     /// Windows close, or go to the Dock. The workspace stays.
-    func loses(_ windows: [UInt32]) {
+    func loses(_ windows: [UInt32], isForAWhile: Bool = false) {
+        if !isForAWhile { for window in windows { shapes.touches(homes[window]) } }
         gone.formUnion(windows)
         hides(windows)
         for window in windows { homes[window] = nil }
@@ -675,6 +709,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         (tabs[new], tabs[old]) = (nil, new)
         if !byItself || chosen == old { chosen = new }
         directions.changesTab(old, new)
+        shapes.shows(new, insteadOf: old)
         homes[new] = homes.removeValue(forKey: old)
         places[new] = places.removeValue(forKey: old)
         for name in order.keys where order[name]!.contains(old) { order[name] = order[name]!.filter { $0 != new }.map { $0 == old ? new : $0 } }
@@ -693,6 +728,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     private var held: (window: UInt32, since: Micro, isContested: Bool)?
 
     func grabs(_ window: UInt32) {
+        shapes.touches(homes[window])
         moves(window)
         held = (window, mac.clock.now, false)
     }
@@ -703,6 +739,8 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         held = nil
         moves(window)
         isOrderOpen = true
+        for name in shown.values { shapes.touches(name) }
+        lastDrop = mac.clock.now
         if isOpen {
             // The hand has not moved since they pressed the key, so the window may have stayed where it was, or not
             homes[window] = nil
@@ -977,6 +1015,8 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         for (window, own) in columns {
             if travellers.contains(window), let fake = mac.windows[window], !fake.isOnScreen || isAway(fake) || mac.display(with: fake.shown) == own { travellers.remove(window) }
             guard let fake = mac.windows[window], fake.isOnScreen, fake.place == .desktop, !travellers.contains(window), !isRearranged, !isPaused, longest == nil, held?.window != window, piece?.moved.contains(window) != true,
+                  // macOS cuts it off at the edge as long as most of it is here
+                  mac.habits.hasSeparateSpaces == false || mac.display(with: fake.shown) != own,
                   let other = mac.displays(showing: fake.shown).first(where: { $0.id != own && min($0.area.intersection(fake.shown).width, $0.area.intersection(fake.shown).height) > 10 }),
                   !(screen.displays[other.id]?.isCovered ?? false)
             else { finds(beside: window); continue }
@@ -1003,13 +1043,15 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
 
     private var touched: UInt32?
     private var pans: [Micro] = []
+    private var lastDrop: Micro?
 
     @MainActor func hears(_ touch: FingersOnMac.Touch, isOnRow: Bool) {
         switch touch {
             case .began:
                 if isOnRow, let touched {
                     fingers.begins(on: touched, keys: mac.keyWindow?.id)
-                    if !acts.isEmpty { fingers.isMixed() } // A command from before is still to come
+                    // A command from before is still to come, or what the mouse has just let go of
+                    if !acts.isEmpty || lastDrop.map({ mac.clock.now - $0 < 1000.ms }) ?? false { fingers.isMixed() }
                 } else if mustTake { find(.fingers, "the row on display \(touched ?? 0) doesn't take the fingers") }
             case .moved, .lifted:
                 guard !isOnRow, let row = fingers.row, !row.isLost else { break }
@@ -1056,15 +1098,16 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         let edges = frames.values.flatMap { [abs($0.minX - row.area.minX), abs($0.maxX - row.area.maxX)] }
         if abs(gone) > 2, (edges.min() ?? 0) > 2 { find(.fingers, at: end.at, "the row stops between two places, \(Int(edges.min()!)) points beside the nearest one", isExcused: isExcused) }
         // It goes on a little as if thrown, and then to the nearest place: never farther from there than the width of a column
-        let thrown = row.shift(end.x + end.speed * 0.15), widest = frames.values.map(\.width).max() ?? 0, away = max(thrown.lowerBound - gone, gone - thrown.upperBound)
+        // From beyond its end it comes back in any case
+        let (least, most) = row.ends, room = least <= most ? least ... most : 0 ... 0
+        let thrown = row.shift(end.x + end.speed * 0.15).clamped(to: room), widest = frames.values.map(\.width).max() ?? 0, away = max(thrown.lowerBound - gone, gone - thrown.upperBound)
         if away > widest + 2 { find(.fingers, at: end.at, "the row stops \(Int(away)) points away from where they have thrown it", isExcused: isExcused) }
         // A quick swipe goes on by one at least: the row does, or the focus in it
         guard abs(end.speed) >= 250, end.x * end.speed > 0, let before = row.focus.flatMap(row.columns.firstIndex), let now = workspace.rootTilingContainer.mostRecentWindowRecursive.flatMap({ row.columns.firstIndex(of: $0.number) }) else { return }
         let side: CGFloat = end.x < 0 ? -1 : 1, isLast = side < 0 ? row.frames[row.columns[before]]!.maxX >= row.frames.values.map(\.maxX).max()! - 2 : row.frames[row.columns[before]]!.minX <= row.frames.values.map(\.minX).min()! + 2
         let hasGone = gone * side > 2, hasFocusGone = CGFloat(before - now) * side > 0
         if !hasGone, !hasFocusGone, !isLast { find(.fingers, at: end.at, "a swipe with \(Int(end.speed)) points a second, and the row and its focus stay where they were", isExcused: isExcused) }
-        // From beyond its end it comes back in any case
-        let (least, most) = row.ends, back = least > most ? gone : min(max(0, least), most)
+        let back = least > most ? gone : min(max(0, least), most)
         if (gone - back) * side < -2 { find(.fingers, at: end.at, "a swipe with \(Int(end.speed)) points a second, and the row goes \(Int(abs(gone))) points the other way", isExcused: isExcused) }
     }
 
@@ -1385,6 +1428,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         judgeWindows()
         judgeStrips()
         judgeOrder()
+        judgeShapes()
         judgeFocus()
     }
 
@@ -1472,6 +1516,21 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
 
     /// The column that the person was in when they were last on a scrolling workspace.
     private var lastColumn: [String: UInt32] = [:]
+
+    @MainActor private func judgeShapes() {
+        for shown in FramePlan.make([:], held: nil, paused: false).displays {
+            // A maximized window has another size as soon as it loses the focus
+            guard let workspace = shown.workspace, let display = mac.displays.first(where: { $0.id == shown.id }), !workspace.allLeafWindowsRecursive.contains(where: \.isFullscreen) else { continue }
+            var frames: [UInt32: CGRect] = shown.strip ?? [:]
+            if shown.strip == nil { for tile in shown.windows where tile.source == .slot { if let size = tile.size { frames[tile.window.number] = CGRect(origin: tile.topLeft.asCGPoint, size: size) } } }
+            // In an accordion each of them shows a bit more or less, as the focus goes
+            for tile in workspace.rootTilingContainer.allLeafWindowsRecursive {
+                guard let pile = tile.parentsWithSelf.compactMap({ $0 as? TilingContainer }).last(where: { $0.layout == .accordion }), frames[tile.number] != nil, shown.strip == nil else { continue }
+                frames[tile.number] = pile.allLeafWindowsRecursive.compactMap { frames[$0.number] }.reduce(CGRect.null) { $0.union($1) }
+            }
+            if let wrong = shapes.rests(workspace.name, ShapeJudge.Shape(frames: frames, display: display.area, scrolls: shown.strip != nil), isAway: isAwayForAWhile) { find(.stays, "on workspace \(workspace.name) \(wrong)") }
+        }
+    }
 
     /// What a person expects of the columns, whatever the plan says.
     @MainActor private func judgeStrips() {

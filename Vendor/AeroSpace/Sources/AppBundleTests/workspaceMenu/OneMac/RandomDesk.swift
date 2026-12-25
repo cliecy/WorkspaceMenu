@@ -113,7 +113,36 @@ extension MacSequence {
         return MacSequence(world: world, steps: steps)
     }
 
+    /// The seeds above this have them too, and somebody who gives the tiles sizes and chooses other layouts.
+    static let arrangedDesks: UInt64 = 50_000
+
+    private static func arrangedDesk(_ number: UInt64) -> MacSequence {
+        var world = MacWorld.desk(desks + number), random = BenchRandom(seed: ~(number &* 15_485_863)), steps: [MacStep] = []
+        world.makePerfect()
+        func direction() -> String { random.pick(["left", "down", "up", "right"]) }
+        while steps.count < 160 {
+            let step: MacStep = switch random.number(0 ... 29) {
+                case ..<9: .key("workspace \(random.number(1 ... world.workspaces))")
+                case ..<13: .key("focus --boundaries all-monitors-outer-frame \(direction())")
+                case ..<18: .key(random.pick(["resize width +150", "resize width -150", "resize height +100", "resize height -100", "resize smart +80"]))
+                case 18: .key("\(random.pick(["move", "join-with"])) \(direction())")
+                case 19: .key("move --boundaries all-monitors-outer-frame \(direction())")
+                case 20, 21: .key("\(random.pick(["swap", "swap --swap-focus"])) \(direction())")
+                case 22, 23: .panel(random.pick(["loose", "keep", "keep", "free", "main", "even", "grid", "centered", "maximize", "scrolling"]))
+                case 24: random.pick([.minimise(MacStep.front), .minimise(random.number(0 ... 11)), .hide(app: random.number(0 ... 4)), .fullscreen])
+                case 25: random.pick([.restore(random.number(0 ... 11)), .unhide(app: random.number(0 ... 4)), .leaveFullscreen])
+                case 26: random.pick([.open(app: random.number(0 ... 4)), .key("close")])
+                case 27: world.displays.count > 1 ? displays(&random) : .key("move-node-to-workspace \(random.number(1 ... world.workspaces))")
+                case 28: .tab(random.pick([MacStep.front, MacStep.next]))
+                default: random.pick([.key("move-workspace-to-monitor \(direction())"), .key("balance-sizes"), .key("fullscreen"), .pan(random.pick([-1, 1]) * random.number(80 ... 700), ms: 100, rest: 0)])
+            }
+            steps += [step, .wait(500)]
+        }
+        return MacSequence(world: world, steps: steps + (1 ... world.workspaces).flatMap { [.key("workspace \($0)"), .wait(500)] })
+    }
+
     static func desk(_ seed: UInt64) -> MacSequence {
+        if seed > arrangedDesks { return arrangedDesk(seed - arrangedDesks) }
         if seed > quietDesks { return quietDesk(seed - quietDesks) }
         let world = MacWorld.desk(seed)
         var random = BenchRandom(seed: ~(seed &* 141_650_939)), steps: [MacStep] = []

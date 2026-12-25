@@ -42,6 +42,9 @@ enum MacStep: Equatable, CustomStringConvertible {
     case comes(app: Int)
     case hangs(app: Int, Int), fails(app: Int, Int), ignores(app: Int), flag(app: Int)
     case quits(app: Int)
+    /// In our panel the person changes how the workspace that they are on is laid out: "loose" and "keep" for Keep layout off and on, or the
+    /// name of a layout.
+    case panel(String)
     /// Another tab shows, also in the background or on a workspace that is hidden, and nobody has asked for it.
     case changesTab(Int)
     // Displays
@@ -109,6 +112,7 @@ enum MacStep: Equatable, CustomStringConvertible {
             case "pan": .pan(number(0), ms: number(1), rest: number(2))
             case "panHold": .panAndHold(number(0), ms: number(1))
             case "lift": .lift
+            case "panel": .panel(words.dropFirst().joined(separator: " "))
             case "tabItself": .changesTab(number(0))
             case "unplugs": .unplugs(number(0))
             case "plugs": .plugs(number(0))
@@ -137,6 +141,7 @@ enum MacStep: Equatable, CustomStringConvertible {
             case .pan(let x, let time, let rest): "fingers go \(x) points in \(time) ms, rest \(rest) ms and are lifted"
             case .panAndHold(let x, let time): "fingers go \(x) points in \(time) ms and stay down"
             case .lift: "the fingers are lifted"
+            case .panel(let choice): "in the panel: \(choice)"
             case .changesTab(let window): "window \(window) shows another tab by itself"
             case .unplugs(let display): "display \(display) goes"
             case .plugs(let display): "display \(display) comes"
@@ -243,7 +248,9 @@ final class MacRun {
         breath = world.breath
         engine = EngineOnMac(mac, sabotage)
         for (index, app) in world.apps.enumerated() { engine.takes(mac.makeApp("app\(index)", app.traits, flag: app.flag)) }
-        workspaceMenuSetTilingLayouts(default: .free, workspaces: Dictionary(uniqueKeysWithValues: world.layouts.map { ("\($0)", $1) }))
+        layouts = Dictionary(uniqueKeysWithValues: world.layouts.map { ("\($0)", $1) })
+        workspaceMenuSetWindowModes(default: .automatic, workspaces: [:])
+        workspaceMenuSetTilingLayouts(default: .free, workspaces: layouts)
         for number in 1 ... world.workspaces { _ = Workspace.get(byName: "\(number)") }
         for place in world.displays.indices.dropFirst() {
             let info = unsafe testMonitorInfos[place], all = (1 ... world.workspaces).filter { world.place(of: $0) == place }.map { Workspace.get(byName: "\($0)") }
@@ -348,6 +355,13 @@ final class MacRun {
         mac.tell("button") { $0.buttonUp() }
     }
 
+    /// What the host keeps for each workspace, and those with Keep layout off.
+    private var layouts: [String: WorkspaceMenuTilingLayout] = [:], loose: Set<String> = []
+    private static let choices: [String: WorkspaceMenuTilingLayout] = [
+        "free": .free, "main": .shaped(.followScreen), "even": .shaped(.evenSplit), "grid": .shaped(.grid(stacked: nil)), "centered": .shaped(.centered(stacked: nil)),
+        "maximize": .shaped(.maximize), "scrolling": .scrolling,
+    ]
+
     private let fingers = FingersOnMac()
     /// The fingers that are on the trackpad now, and where the pointer was when they began.
     private var touch: (path: FingerPath, pointer: CGPoint)?
@@ -437,6 +451,17 @@ final class MacRun {
                 lifts()
             case .panAndHold(let x, let time): pans(by: x, in: time)
             case .lift: lifts()
+            case .panel(let choice):
+                if !TrayMenuModel.shared.isEnabled { break }
+                let name = judge.workspace
+                switch choice {
+                    case "loose": loose.insert(name)
+                    case "keep": loose.remove(name)
+                    default: layouts[name] = Self.choices[choice]
+                }
+                mac.touches()
+                judge.arranges(name)
+                mac.main.post("panel") { [engine, layouts, loose] in engine.arranges(layouts, loose: loose) }
             case .mouse(let raw):
                 // For macOS it is no shortcut of ours, but something that the person has done
                 mac.touches()
@@ -504,7 +529,7 @@ final class MacRun {
             case .minimise(let number):
                 guard let window = window(number, living.filter(isInView)), living.count > 3 || number < 0 else { break }
                 if window === mac.keyWindow { asks(window.app, in: window) }
-                judge.loses([window.id])
+                judge.loses([window.id], isForAWhile: true)
                 mac.take(window, to: .dock)
             case .restore(let number):
                 guard let window = window(number, mac.windows.values.filter { $0.place == .dock && !$0.app.isHidden }.sorted { $0.id < $1.id }) else { break }
