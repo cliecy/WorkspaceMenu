@@ -145,7 +145,7 @@ final class DirectionJudge: @unchecked Sendable {
         returned = [:]
         tree = Set(Workspace.all.flatMap(\.allLeafWindowsRecursive).map(\.number))
         let back = back(command.key, window, display), isFree = window.map { isFree($0, in: workspace) } ?? false
-        let answers = isKnown && path != nil && mac.toldDisplays == mac.displays ? answers(command, window, workspace, display, back) : nil
+        let answers = isKnown && path != nil && !isBetweenTabs && mac.toldDisplays == mac.displays ? answers(command, window, workspace, display, back) : nil
         let frame = isFree ? window.flatMap { mac.windows[$0] }.flatMap { $0.settles < mac.clock.now ? $0.own : nil } : nil
         return Look(command: command, window: window, workspace: workspace.name, display: display, answers: answers, isBack: back != nil, isFree: isFree, frame: frame)
     }
@@ -252,6 +252,15 @@ final class DirectionJudge: @unchecked Sendable {
     private func space(on display: UInt32) -> UInt32? { mac.spaces[display].flatMap { mac.display(of: $0) == display ? $0.id : nil } }
     @MainActor private func id(_ window: Window) -> UInt32 { tab(window.number) }
     private func isDouble(_ window: UInt32) -> Bool { tab(window) != window && tree.contains(tab(window)) }
+    /// The tab that shows is in a tree, but still as a window of its own, and not in the place of the tab before.
+    @MainActor private var isBetweenTabs: Bool {
+        Workspace.all.contains { workspace in
+            workspace.allLeafWindowsRecursive.contains { old in
+                guard isDouble(old.number), let index = old.ownIndex(in: .all), let new = old.parent?.children.firstIndex(where: { ($0 as? Window)?.number == tab(old.number) }) else { return isDouble(old.number) }
+                return abs(index - new) > 1
+            }
+        }
+    }
     private func isThere(_ window: UInt32) -> Bool { !isDouble(window) && mac.windows[tab(window)]?.isOnDesktop ?? false }
     @MainActor private func isThere(_ node: TreeNode) -> Bool { node.allLeafWindowsRecursive.contains { isThere($0.number) } }
     @MainActor private func leaves(_ node: TreeNode) -> [Window] { node.allLeafWindowsRecursive.filter { !isDouble($0.number) } }

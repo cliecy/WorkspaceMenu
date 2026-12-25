@@ -2340,11 +2340,22 @@ import Testing
 
     /// Somebody moves a tile a little, and clicks a window on the other display as soon as it is let go. By the time its app has answered, the button is down
     /// again, elsewhere. The tile stays on its display. Seed 60289.
-    @Test(arguments: [1, 15, 40, 70, 120], [0, 30, 100]) func p2ATileIsLetGoAndTheNextClickIsOnTheOtherDisplay(_ cost: Int, _ pause: Int) {
+    @Test(arguments: [1, 15, 40, 70, 120, 250], [0, 30, 100, 200, 350]) func p2ATileIsLetGoAndTheNextClickIsOnTheOtherDisplay(_ cost: Int, _ pause: Int) {
         on(world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 1), w(2, 3)], displays: two)) { run in
             run.does("click -1; wait 1500; drag -1 7 2; wait \(pause); click -3; wait 3000")
             #expect(run.home(of: 1) == "1")
             run.expect(3, 3)
+        }
+    }
+
+    /// The same with the tile beside it: the two don't change places.
+    @Test(arguments: [1, 15, 40, 70, 120, 250], [0, 30, 100, 200, 350]) func p3ATileIsLetGoAndTheNextClickIsOnTheTileBesideIt(_ cost: Int, _ pause: Int) {
+        on(world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 1), w(2, 2)])) { run in
+            run.does("click -1; wait 1500")
+            let (left, right) = (run.window(1).frame, run.window(2).frame)
+            run.does("drag -1 7 2; wait \(pause); click -2; wait 3000")
+            #expect(run.window(1).frame == left && run.window(2).frame == right)
+            run.expect(1, 2)
         }
     }
 

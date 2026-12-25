@@ -97,6 +97,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         program.closes = { [unowned self] id in
             guard let window = mac.windows[id], window.place != .closed else { return }
             closing.append(id)
+            toldToClose[id] = mac.clock.now
             others[id] = mac.windows.values.filter { $0.app === window.app && $0 !== window && $0.place != .closed }.map(\.id).sorted()
         }
         directions.tab = { [unowned self] in tab(of: $0) }
@@ -311,6 +312,8 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         let isKnown = index == 0 && !acts[0].isBlind && (window != nil || isEmpty) && !isRearranged
             && !openedAt.keys.contains { mac.windows[$0]?.isOnDesktop == true && !known.contains(tab(of: $0)) } && !isJustResumed && !isAnyonesGuess
             && !mac.apps.contains { $0.isHidden && !$0.isKnownToBeHidden } && mac.clock.now - lastLoss > 1000.ms
+            && !toldToClose.contains { mac.clock.now - $0.value < 3000.ms && mac.windows[$0.key]?.isOnDesktop == true }
+            && window.map { mac.clock.now - tabAt[$0, default: -9000.ms] > 1500.ms || Window.get(byId: OpaqueWindowId(UInt64($0)))?.nodeWorkspace != nil } ?? true
             && window.map { mac.windows[$0].map { $0.isOnScreen && ($0.place == .desktop || mac.spaces[display] === $0) } ?? false } ?? true
         acts[index].look = directions.looks(raw, window, on: workspace, display, isKnown: isKnown)
     }
@@ -325,6 +328,10 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     private var ranAt: Micro?
     /// Told to close by the command that runs.
     private var closing: [UInt32] = []
+    /// When any command told it that. Until its app has answered, one can see it, and for the next command it has gone.
+    private var toldToClose: [UInt32: Micro] = [:]
+    /// When this tab came to the front.
+    private var tabAt: [UInt32: Micro] = [:]
     /// The window that they have clicked, opened or changed the tab of, until their next command.
     private var chosen: UInt32?
     private var row = 0
@@ -773,6 +780,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         if !isHeard { unheard[new] = (unheard.removeValue(forKey: old)?.old ?? old, mac.clock.now) }
         (lastSurprise, lastUpheaval) = (mac.clock.now, mac.clock.now)
         (tabs[new], tabs[old]) = (nil, new)
+        tabAt[new] = mac.clock.now
         if !byItself || chosen == old { chosen = new }
         directions.changesTab(old, new)
         shapes.shows(new, insteadOf: old)
@@ -1118,7 +1126,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     private func judgeColumns() {
         for (window, own) in columns {
             if travellers.contains(window), let fake = mac.windows[window], !fake.isOnScreen || isAway(fake) || mac.display(with: fake.shown) == own { travellers.remove(window) }
-            guard let fake = mac.windows[window], fake.isOnScreen, fake.place == .desktop, !travellers.contains(window), !isRearranged, !isPaused, longest == nil, held?.window != window, piece?.moved.contains(window) != true,
+            guard let fake = mac.windows[window], fake.isOnScreen, fake.place == .desktop, !travellers.contains(window), !isAway(fake), !isRearranged, !isPaused, longest == nil, held?.window != window, piece?.moved.contains(window) != true,
                   // macOS cuts it off at the edge as long as most of it is here
                   mac.habits.hasSeparateSpaces == false || mac.display(with: fake.shown) != own,
                   // Some apps put their windows lower than they were asked to, and nobody can keep them from that
@@ -1216,8 +1224,10 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
             if abs(gone) > 2 { find(.fingers, at: end.at, "nobody has moved it, and the row is \(Int(gone)) points away from where it was", isExcused: isExcused) }
             return
         }
-        // The keyboard always brings a column in line with a side of the display, or leaves the row where it is
-        let edges = frames.values.flatMap { [abs($0.minX - row.area.minX), abs($0.maxX - row.area.maxX)] }
+        // The keyboard always brings a column in line with a side of the display, or leaves the row where it is. A column stands in the middle
+        // if it is the only one, or if beside another display the others can't fill this one
+        let isMiddle = Set(frames.values.map { Int($0.minX) }).count == 1 || mac.displays.count > 1
+        let edges = frames.values.flatMap { [abs($0.minX - row.area.minX), abs($0.maxX - row.area.maxX)] + (isMiddle ? [abs($0.midX - row.area.midX)] : []) }
         if abs(gone) > 2, (edges.min() ?? 0) > 2 { find(.fingers, at: end.at, "the row stops between two places, \(Int(edges.min()!)) points beside the nearest one", isExcused: isExcused) }
         // It goes on a little as if thrown, and then to the nearest place: never farther from there than the width of a column
         // From beyond its end it comes back in any case
