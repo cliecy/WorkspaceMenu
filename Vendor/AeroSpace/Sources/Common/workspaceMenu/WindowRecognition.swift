@@ -104,6 +104,7 @@ extension SavedArrangement {
         for index in result.workspaces.indices {
             let workspace = workspaces[index]
             result.workspaces[index].tree = workspace.tree?.renamed { Int(number(UInt64($0))) }
+            result.workspaces[index].whole = workspace.whole?.renamed { Int(number(UInt64($0))) }
             result.workspaces[index].order = workspace.order.map(number)
             result.workspaces[index].recent = workspace.recent.map(number)
             result.workspaces[index].scroll = workspace.scroll?.renumbered(number)

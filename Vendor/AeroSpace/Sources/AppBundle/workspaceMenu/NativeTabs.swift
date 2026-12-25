@@ -11,7 +11,7 @@ import Strip
 //   - A tab switch or a closed tab: one window left and another of the same app appeared with the same frame. The
 //     new one takes over the old one's place, size, slot, floating state and workspace. Nothing else moves.
 //     If the window was on its way, macOS may have moved only one of the two tabs. So the frame may also be one that
-//     the old tab had when it left, or was asked for.
+//     the old tab had when it left, or was asked for. If the two are known to belong together, it can be any frame.
 //   - A window on no Space whose frame is that of a shown window of the same app (or that was seen in its tab group)
 //     is a background tab. After `settle` it takes no space. It is only marked, not moved, so a window marked by
 //     mistake is back in its place at the first pass that sees it on a Space again.
@@ -264,15 +264,16 @@ final class NativeTabs {
         }
 
         // Forget what no longer applies.
-        background = background.filter { unshown.contains($0.key) && windows[$0.key]?.inNativeSpace == false }
+        let away = Set(Window.all.filter { $0.layoutReason != .standard }.map(\.windowId)) // They come back as what they were
+        background = background.filter { id, _ in windows[id].map { unshown.contains(id) && !$0.inNativeSpace } ?? away.contains(id) }
         fullscreenBackground = fullscreenBackground.filter { unshown.contains($0) && windows[$0]?.inNativeSpace == true }
         held = held.filter { shown.contains($0.key) }
         suspected = suspected.filter { unshown.contains($0.key) }
-        let liveGroups = Set(windows.keys.compactMap { groups[$0] })
+        known = Set(windows.keys).union(away)
+        let liveGroups = Set(known.compactMap { groups[$0] })
         groups = groups.filter { liveGroups.contains($0.value) }
 
         for id in background.keys { if let window = windows[id] { followGroup(window, windows) } }
-        known = Set(windows.keys)
         observing = true
         applyStatuses()
         publishNativeSpaceChanges()
@@ -321,20 +322,20 @@ final class NativeTabs {
     /// The tab `window` replaced: one of the same app that just left, where the new one is now. nil when unclear.
     private func leftTab(for window: Window, _ windows: [OpaqueWindowId: Window], _ frames: [OpaqueWindowId: CGRect]) -> OpaqueWindowId? {
         guard let frame = frames[window.windowId] else { return nil }
-        let matches = left.keys.filter { id in
+        let candidates = left.keys.filter { id in
             guard id != window.windowId else { return false }
-            if let old = windows[id] {
-                guard old.app.pid == window.app.pid, old.inNativeSpace == window.inNativeSpace else { return false }
-            } else {
-                guard let place = closed[id]?.places[id], place.pid == window.app.pid, place.fullscreen == window.inNativeSpace else { return false }
-                // The window server forgot it. Its tile is close: apps with character cells are a little smaller.
-                if frames[id] == nil, sameFrame(place.tile, frame, slack: 48) { return true }
-            }
+            if let old = windows[id] { return old.app.pid == window.app.pid && old.inNativeSpace == window.inNativeSpace }
+            return closed[id]?.places[id].map { $0.pid == window.app.pid && $0.fullscreen == window.inNativeSpace } == true
+        }
+        let matches = candidates.filter { id in
+            // The window server forgot it. Its tile is close: apps with character cells are a little smaller.
+            if windows[id] == nil, frames[id] == nil, sameFrame(closed[id]?.places[id]?.tile, frame, slack: 48) { return true }
             return isAt(frame, left[id]!.places + places(of: id, frames))
         }
         if let only = matches.singleOrNil() { return only }
-        let group = groups[window.windowId]
-        return group == nil ? nil : matches.filter { groups[$0] == group }.singleOrNil()
+        guard let group = groups[window.windowId] else { return nil }
+        // An app that is late can move a tab when that one is in front again. So a tab of this group can be anywhere.
+        return (matches.isEmpty ? candidates : matches).filter { groups[$0] == group }.singleOrNil()
     }
 
     /// The shown window whose background tab `window` is.
@@ -427,6 +428,7 @@ final class NativeTabs {
         replaceSlot(old, by: new, workspace, order: before?.slotOrder, strip: before?.strip)
         replaceWindowFlags(old, by: new, workspace)
         replaceInWindowSet(old, by: new, workspace)
+        LeftPlaces.replace(old, by: new)
     }
 
     /// A background tab stays with its group, so it never keeps an empty workspace alive.

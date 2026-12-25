@@ -366,7 +366,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
             mac.main.block(atMost: 2100.ms) { open.count == 0 }
         }
         hasQuit = true
-        mac.program = nil
+        mac.programEnds()
         mac.main.stops()
         for app in mac.apps { app.thread.finish() }
     }
@@ -476,7 +476,7 @@ final class EngineApp: AbstractApp, @unchecked Sendable {
     var rawAppBundleId: String? { "fake.\(fake.name)" }
     var execPath: String? { nil }
     var bundlePath: String? { nil }
-    @MainActor var isHidden: Bool { fake.isHidden }
+    @MainActor var isHidden: Bool { fake.isKnownToBeHidden }
     @MainActor var hasQuit: Bool { fake.isKnownToHaveEnded }
 
     @MainActor fileprivate init(_ fake: FakeApp, _ engine: EngineOnMac) {

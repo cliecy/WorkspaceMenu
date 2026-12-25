@@ -58,11 +58,10 @@ open class Window: TreeNode, Hashable {
     var inNativeSpace: Bool { parent is MacosFullscreenWindowsContainer }
 
     @MainActor func enterNativeSpace(on workspace: Workspace) {
-        guard let parent = windowParentCases else { return }
-        if case .standard = layoutReason { layoutReason = .macos(prevParentKind: parent.kind) }
+        guard windowParentCases != nil else { return }
+        LeftPlaces.leave(self, from: workspace, to: workspace.macOsNativeFullscreenWindowsContainer)
         lastAppliedLayoutPhysicalRect = nil
         lastAppliedLayoutVirtualRect = nil
-        bind(to: workspace.macOsNativeFullscreenWindowsContainer, adaptiveWeight: WEIGHT_DOESNT_MATTER, index: INDEX_BIND_LAST)
     }
 
     /// WorkspaceMenu: it has been asked out of sight.

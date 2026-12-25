@@ -10,6 +10,8 @@ final class FocusOwner {
 
     /// How long a command that picks a workspace waits to hear what is in front. It doesn't need to know.
     static let frontLimit: Duration = .milliseconds(20)
+    /// The same for any other command, if the window in front is known. An app that hangs must not keep the user in it.
+    static let sureLimit: Duration = .milliseconds(100)
     /// How long a command waits for the body of the one before it, which can wait for an app itself.
     static let bodyLimit: Duration = .milliseconds(500)
     /// How long an app has to say whether its window is still there. One that hangs keeps its windows.
@@ -59,6 +61,7 @@ final class FocusOwner {
         known = nil
         overlays = nil
         activation += 1
+        toClose = nil
         FocusTurn.bodies = []
         refresh = Self.realRefresh
         withdraw = Self.realWithdraw
@@ -141,6 +144,9 @@ final class FocusOwner {
             requests.overlayClosed(pid: window.app.pid)
         }
         if window?.isNewSince != nil { return } // Nobody knows yet whether it is a popup. The answer comes with its place
+        if let pid = requests.leftOffScreen(report(window)) {
+            if await hides(pid) { requests.leftIsHidden(pid, now: now) } else { requests.leftIsNotHidden(pid) }
+        }
         if let last = requests.leaves(report(window), read: read, now: now), await hasEnded(last.window) {
             // One that hides as soon as another one is chosen has not made macOS choose that one
             let isAppGone = hasQuit(last.pid) || app(last.pid)?.isHidden == true && requests.newest?.app != window?.app.pid
@@ -167,7 +173,8 @@ final class FocusOwner {
     }
 
     private func hasEnded(_ id: OpaqueWindowId) async -> Bool {
-        guard let window = Window.get(byId: id) else { return true }
+        // The window server knows at once. The app can be busy with other questions, and then its answer comes too late
+        guard let window = Window.get(byId: id), !SwitchDriver.shared.isGone(window.number) else { return true }
         let answered = Signal()
         var hasEnded = false
         let question = Task.startUnstructured { @MainActor in
@@ -176,27 +183,37 @@ final class FocusOwner {
         }
         await answered.wait(until: now + Self.endLimit)
         question.cancel()
-        return hasEnded
+        return hasEnded || SwitchDriver.shared.isGone(window.number)
     }
 
     private func hasQuit(_ pid: Int32) -> Bool { app(pid)?.hasQuit ?? true }
 
-    /// Its windows close a moment before it is gone. In a task of its own: a command cancels the refresh that asks this, and
-    /// then no sleep in it waits any more. A fixed number of rounds ends whatever the clock does.
-    private func quits(_ pid: Int32) async -> Bool {
-        if hasQuit(pid) { return true }
-        let known = Signal()
+    /// Its windows close a moment before it is gone.
+    private func quits(_ pid: Int32) async -> Bool { await becomes(within: Self.endLimit) { self.hasQuit(pid) } }
+
+    /// The same with ⌘H. An app that is hidden and says so later than this is taken for one that is not.
+    private func hides(_ pid: Int32) async -> Bool { await becomes(within: Self.hideLimit) { self.app(pid)?.isHidden == true } }
+    static let hideLimit: Duration = .milliseconds(300)
+
+    /// In a task of its own: a command cancels the refresh that asks this, and then no sleep in it waits any more. A fixed number
+    /// of rounds ends whatever the clock does.
+    private func becomes(within limit: Duration, _ isTrue: @escaping @MainActor () -> Bool) async -> Bool {
+        if isTrue() { return true }
+        let known = Signal(), pause: Duration = .milliseconds(10)
         Task.startUnstructured { @MainActor in
-            for _ in 0 ..< 10 where !self.hasQuit(pid) { await EngineTime.current.sleep(self.now + Self.endLimit / 10) }
+            for _ in 0 ..< Int(limit / pause) where !isTrue() { await EngineTime.current.sleep(self.now + pause) }
             known.fire()
         }
         await known.wait(until: nil)
-        return hasQuit(pid)
+        return isTrue()
     }
 
     func cameToFront(pid: Int32) {
         let isLeftHidden = requests.appInFront.map { $0 != pid && app($0)?.isHidden == true } ?? false
-        perform(requests.cameToFront(pid: pid, isLeftHidden: isLeftHidden, now: now))
+        let left = requests.windowInFront.flatMap { $0.pid == pid || $0 == .desktop ? nil : Window.get(byId: $0.window) }
+        let isLeftOffScreen = left.map { !$0.inNativeSpace && SwitchDriver.shared.isOffScreen($0.number) } ?? false
+        perform(requests.cameToFront(pid: pid, isLeftHidden: isLeftHidden, isLeftOffScreen: isLeftOffScreen, now: now))
+        if pid == FocusRequests.Target.desktop.pid { watchPointerOnDesktop() }
         overlays = pid == FocusRequests.Target.desktop.pid ? nil : (pid, SwitchDriver.shared.overlays(of: pid))
         Task.startUnstructured { @MainActor in // It can show a moment after its app has come
             await EngineTime.current.sleep(self.now + Self.overlayLimit)
@@ -214,28 +231,74 @@ final class FocusOwner {
     @discardableResult
     func leaveHiddenApp() -> Bool {
         let focus = currentFocus.live
-        guard let window = focus.windowOrNil, window.app.isHidden,
-              !config.automaticallyUnhideMacosHiddenApps || CloseHides.shared.keepsHidden(pid: window.app.pid, isHidden: true) else { return false }
+        guard let window = focus.windowOrNil, window.isOfHiddenApp else { return false }
         if requests.isComing(target(window)) { return false }
         _ = setFocus(to: focus.workspace.toLiveFocus())
         closed(window, on: focus.workspace)
         return true
     }
 
+    /// A command closes it. Its app can ask whether to save first, and that question needs the keys.
+    func closing(_ window: Window) { toClose = window.windowId }
+    private var toClose: OpaqueWindowId?
+    /// An app that hangs doesn't keep them.
+    private static let closeLimit: Duration = .milliseconds(1000)
+
+    /// The request that stands for this wait.
+    private var waiting: Int?
+    fileprivate var waitsForClose: Bool { waiting != nil && waiting == requests.newest?.number }
+
+    /// The window counts as closed already, but its app is still at it. The model has gone on. macOS is asked only when the
+    /// window has left the screen, unless something else decides before that.
+    private func waitsForClose(_ window: Window, on workspace: Workspace) {
+        requests.leaveToMacOS(isClosing: true)
+        waiting = requests.newest?.number
+        let number = waiting, end = now + Self.closeLimit
+        Task.startUnstructured { @MainActor in
+            while self.now < end, window.lifeStatus == .dead, SwitchDriver.shared.isOnScreen(window.number) {
+                await EngineTime.current.sleep(self.now + .milliseconds(10))
+                if self.requests.newest?.number != number || self.requests.isUnasked { return }
+            }
+            self.waiting = nil
+            if window.lifeStatus == .dead {
+                self.closed(window, on: workspace)
+                // Its app has handed over to another one meanwhile
+                if self.requests.newest?.number == number { self.ask(currentFocus.live.windowOrNil) }
+                return self.sendNow() // Perhaps no layout pass follows
+            }
+            // It asks, and is back in its place
+            if currentFocus.live.workspace == window.nodeWorkspace, window.focusWindow() { self.ask(window) }
+        }
+    }
+
     /// The window is no longer in the tree, and the focus is where it belongs without it.
     func closed(_ window: Window, on workspace: Workspace) {
+        let isAsked = toClose == window.windowId
+        toClose = nil
+        if isAsked, requests.isInFront(window.windowId), workspace == currentFocus.live.workspace, SwitchDriver.shared.isOnScreen(window.number) {
+            return waitsForClose(window, on: workspace)
+        }
         let hadKeyboard = requests.isInFront(window.windowId)
+        // Its app can have said already that it has no window now
+        let isAppInFront = appInFront() == window.app.pid && requests.windowInFront == target(window)
         let focus = currentFocus.live
         let isAppGone = hasQuit(window.app.pid) || window.app.isHidden
         guard requests.ended(target(window), isAppGone: isAppGone, inFront: appInFront(), now: now), workspace == focus.workspace else { return }
         // Guard against "Apple Reminders popup" bug: https://github.com/nikitabobko/AeroSpace/issues/201
-        if hadKeyboard, focus.windowOrNil?.app.pid == window.app.pid {
-            requests.leaveToMacOS()
+        let keepsKeys = focus.windowOrNil == nil && isAppInFront && !isAppGone && !hasWindow(window.app.pid, besides: window)
+        if keepsKeys || hadKeyboard && focus.windowOrNil?.app.pid == window.app.pid {
+            // Without a window of its own to type into, the app keeps the keys. ⌘N and ⌘T open the next one
+            requests.leaveToMacOS(isOnEmptyWorkspace: keepsKeys)
         } else {
             // Force focus to fix macOS annoyance with focused apps without windows.
             //   https://github.com/nikitabobko/AeroSpace/issues/65
             ask(focus.windowOrNil)
         }
+    }
+
+    /// One that could get the keys, also out of sight on another workspace.
+    private func hasWindow(_ pid: Int32, besides window: Window) -> Bool {
+        Window.all.contains { $0 !== window && $0.app.pid == pid && $0.lifeStatus != .dead && !($0.parent is MacosMinimizedWindowsContainer) }
     }
 
     /// Where the focus was before a window was followed.
@@ -259,6 +322,7 @@ final class FocusOwner {
     }
 
     func pressed(isCommand: Bool) { requests.pressed(isCommand: isCommand) }
+    func typedWithCommand() { requests.typedWithCommand(now: now) }
 
     /// Nothing was followed while the engine was paused. The user is where macOS says.
     func resumed() { requests.resumed() }
@@ -271,6 +335,7 @@ final class FocusOwner {
     private func target(_ window: Window?) -> FocusRequests.Target { window.map { .init(window: $0.windowId, pid: $0.app.pid) } ?? .desktop }
     /// Nil is an empty workspace.
     fileprivate func isAskedFor(_ focus: Window?) -> Bool { requests.isAskedFor(target(focus).window) }
+    fileprivate func isSure(of focus: Window?) -> Bool { requests.isSure(of: target(focus).window, now: now) }
     fileprivate func isInFront(_ focus: Window?) -> Bool { requests.isInFront(target(focus).window) }
 
     private func holdDesktop() {
@@ -290,7 +355,9 @@ final class FocusOwner {
         let number = activation
         Task.startUnstructured { @MainActor in
             await EngineTime.current.sleep(self.now + Self.activationLimit)
-            if self.activation == number, !serverArgs.isReadOnly, self.appInFront() != pid { self.insist(pid) }
+            guard self.activation == number, !serverArgs.isReadOnly, self.appInFront() != pid else { return }
+            self.requests.insisted(pid: pid)
+            self.insist(pid)
         }
     }
 
@@ -332,6 +399,7 @@ final class FocusOwner {
                     let before = currentFocus
                     followedFrom = before
                     _ = Window.get(byId: id)?.focusWindow()
+                    if currentFocus.workspaceName != before.workspaceName { pointerIsOverSomethingNew() }
                     if requests.isUsersChoice { userLeft(before) }
             }
         }
@@ -385,11 +453,12 @@ final class FocusTurn {
         read = owner.nextRead()
         number = Self.cause ?? read
         time = EngineTime.current.now()
-        deadline = picksWorkspace == nil ? nil : time + FocusOwner.frontLimit
+        focus = currentFocus
+        let isSure = owner.isSure(of: focus.live.windowOrNil)
+        deadline = picksWorkspace != nil ? time + FocusOwner.frontLimit : isSure ? time + FocusOwner.sureLimit : nil
         previous = owner.lastTurn
         atKey = owner.requests
         isInARow = previous?.done.isFired == false
-        focus = currentFocus
         owner.lastTurn = self
     }
 
@@ -429,9 +498,10 @@ final class FocusTurn {
         return decides
     }
 
-    /// Tells the owner what is in front. A command that picks a workspace doesn't wait for an app that doesn't answer.
+    /// Tells the owner what is in front. A command that picks a workspace doesn't wait for an app that doesn't answer, and nor
+    /// does one that knows its window.
     func readFront() async throws {
-        if picksWorkspace != nil {
+        if let deadline {
             let answered = Signal()
             Task.startUnstructured { @MainActor in
                 defer { answered.fire() }
@@ -443,7 +513,7 @@ final class FocusTurn {
             await heard(try await focusedWindow())
         }
         while let last = previous {
-            await last.begun.wait(until: picksWorkspace == .fromHere ? time + FocusOwner.bodyLimit : deadline)
+            await last.begun.wait(until: picksWorkspace == .named ? deadline : picksWorkspace == .fromHere ? time + FocusOwner.bodyLimit : nil)
             // The others go on from where the one before has left the focus and the windows
             if picksWorkspace != .named { await last.done.wait(until: EngineTime.current.now() + FocusOwner.bodyLimit) }
             if last.isOver { previous = last.previous; continue } // It never ran: then the one before it counts
@@ -498,6 +568,7 @@ final class FocusTurn {
     /// The body is done. The model has its focus, and macOS gets to know.
     func ask(_ intent: SwitchIntent) {
         let owner = FocusOwner.shared
+        if !picksFocus, picksWorkspace == nil, owner.waitsForClose { return }
         if !picksFocus, before == globalFocus.windowOrNil, owner.leaveHiddenApp() { return }
         let focus = globalFocus.windowOrNil
         if isOverruled {
