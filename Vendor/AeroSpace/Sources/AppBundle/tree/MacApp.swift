@@ -1,9 +1,12 @@
 import AppKit
 import Common
+import Synchronization
 
 // Potential alternative implementation
 // https://github.com/swiftlang/swift-evolution/blob/main/proposals/0392-custom-actor-executors.md
 // (only available since #macos14)
+private final class Strays: Sendable { let ids = Mutex<Set<UInt32>>([]) }
+
 final class MacApp: AbstractApp {
     /*conforms*/ let pid: Int32
     /*conforms*/ let rawAppBundleId: String?
@@ -14,6 +17,7 @@ final class MacApp: AbstractApp {
     private let windows: ThreadGuardedValue<[UInt32: AxWindow]> = .init([:])
     private let renewal: Renewal // WorkspaceMenu
     let writer: AppWriter // WorkspaceMenu: the only one that asks the app to move its windows
+    private let strays = Strays() // WorkspaceMenu: see `strayWriter`
     private var thread: Thread?
     private var windowIdMapping = BiDictionary<OpaqueWindowId, UInt32>()
     /// The writer's number of the raise that an activation waits for.
@@ -48,10 +52,20 @@ final class MacApp: AbstractApp {
         self.thread = thread
         renewal = Renewal(nsApp: nsApp, axApp: self.axApp, subscriptions: appAxSubscriptions, windows: windows)
         writer = AppWriter(
-            app: AxWriterApp(app: { [axApp = self.axApp] in axApp.threadGuarded }, window: { [windows] in windows.threadGuarded[$0]?.ax }),
+            app: AxWriterApp(app: { [axApp = self.axApp] in axApp.threadGuarded }, window: { [windows, strays, axApp = self.axApp] id in
+                if let known = windows.threadGuarded[id] { return known.ax }
+                guard strays.ids.withLock({ $0.contains(id) }) else { return nil }
+                return axApp.threadGuarded.getIndividual(Ax.windowsAttr).valueOrNil?.first { $0.windowId == id }?.ax
+            }),
             thread: RunLoopWriterThread(thread: thread),
             news: { [pid = nsApp.processIdentifier] in SwitchDriver.hear($0, from: pid) },
         )
+    }
+
+    /// WorkspaceMenu: the engine lets go and hasn't met this window. The app is asked for it when its turn comes.
+    func strayWriter(_ id: UInt32) -> AppWriter {
+        _ = strays.ids.withLock { $0.insert(id) }
+        return writer
     }
 
     @MainActor @discardableResult static func getOrRegister(_ nsApp: NSRunningApplication) async throws -> MacApp? {

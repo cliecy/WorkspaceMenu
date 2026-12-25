@@ -235,6 +235,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
             list: mac.list,
             writer: { ($0.app as? EngineApp)?.writer },
             writers: { [unowned self] in apps.sorted { $0.key < $1.key }.map(\.value.writer) },
+            strayWriter: { [unowned self] in apps[$1]?.writer },
             askSize: { window, answer in
                 Task.startUnstructured { @MainActor in answer(try? await (window.app as? EngineApp)?.frame(of: window.number, .nonCancellable)?.size) }
             },

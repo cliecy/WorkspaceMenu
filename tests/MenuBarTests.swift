@@ -63,7 +63,13 @@ private func testPanelOverview() {
     checkMenuBar(model.stripTooWide(663) == nil, "It fits everywhere")
     let notch = model.stripTooWide(664) ?? "", both = model.stripTooWide(1081) ?? ""
     checkMenuBar(notch.contains("Built-in") && notch.contains("663") && !notch.contains("Upright"), "Not beside the notch: \(notch)")
-    checkMenuBar(both.contains("Built-in, Upright") && !both.contains("Wide"), "Nor on the upright display: \(both)")
+    checkMenuBar(both.contains("Built-in") && both.contains("Upright") && !both.contains("Wide"), "Nor on the upright display: \(both)")
+    // Without a notch it can reach further left while the app in front has few menus.
+    model.screens = { [ScreenSnapshot(number: 3, index: 0, name: "Upright", frame: CGRect(x: 0, y: 0, width: 2160, height: 3840), builtIn: false)] }
+    let maybe = model.stripTooWide(1081) ?? ""
+    checkMenuBar(notch.contains("macOS hides it there") && both.contains("macOS hides it there") && both.contains("may")
+                 && maybe.contains("Upright") && maybe.contains("may") && !maybe.contains("hides") && !maybe.contains("at most"),
+                 "Only a notch makes it certain: \(maybe)")
     checkMenuBar(PanelDrop.action(nil, onChip: "6") == .ignore && PanelDrop.action(nil, onChip: nil) == .ignore,
                  "Unreadable payloads")
     testPanelControls()

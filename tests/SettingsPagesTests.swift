@@ -80,6 +80,15 @@ private func testBindingText(english: Bool) {
     checkPages(BindingText.tokens("exec-and-forget open -a 'Google Chrome'") == ["exec-and-forget", "open", "-a", "Google Chrome"],
                "Single quotes group words too")
     checkPages(BindingText.describe(["mode service"]) == L.keys("service"), "Key modes use the Keys word")
+    let snapOff = GuidePage.snapStatus(drag: false, auto: true, unified: true), former = GuidePage.snapStatus(drag: false, auto: true, unified: false)
+    let newWindows = tr("Auto-snap", "新窗口")
+    checkPages(!snapOff.isOn && GuidePage.snapStatus(drag: true, auto: false, unified: true).isOn
+               && !(snapOff.title + snapOff.detail).contains(newWindows) && former.isOn && former.title.contains(newWindows),
+               "The guide doesn't show the former switch for new windows")
+    func windowTitle(_ unified: Bool) -> String {
+        GuidePage.cheatsheetSections(appShortcuts: [:], configBindings: [:], unified: unified)[1].title
+    }
+    checkPages(windowTitle(true) == tr("Window control", "窗口控制") && windowTitle(false) != windowTitle(true), "Without modes the guide names none")
     guard english else { return }
     checkPages(BindingText.describe(["move-node-to-workspace 3"]) == "Move window to workspace 3", "Moving a window")
     checkPages(BindingText.describe(["move-node-to-workspace --focus-follows-window 3"]) == "Move window to workspace 3",
