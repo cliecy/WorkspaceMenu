@@ -80,6 +80,25 @@ struct ScrollingScreenTest {
         }
     }
 
+    /// The columns [a], [b over c], [d]: the mouse finds the window that it is over, also right of the stack.
+    @Test func theMouseFindsEveryWindowBesideAStack() async throws {
+        let bench = try await bench()
+        for command in ["focus left", "join-with left", "resize width -300", "focus left", "resize width -300"] { bench.command(command); try await bench.settle() }
+        let root = Workspace.get(byName: "1").rootTilingContainer
+        assertEquals(strips["1"]!.strip.columns.map(\.windows.count), [1, 2, 1])
+        #expect(inSight(bench).count == 4)
+        for window in bench.windows {
+            for virtual in [false, true] {
+                let found = window.frame.center.findWindowRecursively(in: root, virtual: virtual, fullscreenCoversAll: true)
+                #expect(found === window, "over \(window): \(found as Any)")
+            }
+        }
+        let gap = Point(x: bench["b"].frame.center.x, y: (bench["b"].frame.maxY + bench["c"].frame.minY) / 2)
+        let stack = try #require(bench["b"].parent as? TilingContainer?), rect = try #require(stack?.lastAppliedLayoutPhysicalRect)
+        #expect(rect.contains(gap) && !rect.contains(bench["d"].frame.center) && !rect.contains(bench["a"].frame.center))
+        try await bench.finish()
+    }
+
     /// The other columns follow the edge while it is dragged, nobody writes to the window under the mouse, and in the end
     /// every column is in its place.
     @Test func theOthersFollowADraggedEdge() async throws {
