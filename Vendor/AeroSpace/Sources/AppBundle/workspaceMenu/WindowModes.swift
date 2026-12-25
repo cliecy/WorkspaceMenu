@@ -496,6 +496,12 @@ public func workspaceMenuSetFrames(_ frames: [UInt64: CGRect], workspace name: S
     return moved
 }
 
+/// Whether windows are on their way to a place the engine asked for.
+@MainActor public var workspaceMenuIsMovingWindows: Bool { SwitchDriver.shared.isMoving }
+
+/// Returns when they have come to rest. What an app made of its size is known then.
+@MainActor public func workspaceMenuWindowsAtRest() async { await SwitchDriver.shared.atRest() }
+
 /// Sets the root tiling layout, for example "v_accordion". Returns false for unknown names.
 @MainActor @discardableResult
 public func workspaceMenuSetRootLayout(_ layout: String, workspace name: String) -> Bool {

@@ -66,6 +66,8 @@ final class SwitchDriver {
             SwitchLog.shared?.note(event, actions, state, time) { [self] in windows[$0]?.app.name }
             for action in actions { carryOut(action) }
         }
+        if !owesFocus { endFocusWaits() }
+        if !isMoving { endRestWaits() }
     }
 
     private func carryOut(_ action: SwitchOwner.Action) {
@@ -75,7 +77,10 @@ final class SwitchDriver {
             case .park(let id, _, let number):
                 guard let corner = corners[id] else { return later { $0.tell(.answered(number, .failed)) } }
                 sentAway.insert(id)
-                write(id, WantedFrame(topLeft: corner), number, isParking: true)
+                // A tile takes the size of its slot where nobody sees it, and comes back in one step
+                let seen = state.windows[id]?.seen?.size
+                let size = slots[id].flatMap { slot in seen.map { abs($0.width - slot.width) > 1 || abs($0.height - slot.height) > 1 } ?? true ? slot : nil }
+                write(id, WantedFrame(topLeft: corner, size: size), number, isParking: true)
             case .focus: sendFocus()
             case .dropFocus: break // `FocusOwner` has taken it back when it was asked for something else
             case .look: lookSoon()
@@ -106,6 +111,8 @@ final class SwitchDriver {
     private var windows: [UInt32: Window] = [:]
     /// Where the plan hides each window. The owner only says that it has to go.
     private var corners: [UInt32: Point] = [:]
+    /// The size of its slot, if it is a tile.
+    private var slots: [UInt32: CGSize] = [:]
     /// What commands want of windows, until they are seen there.
     private var asks: [UInt32: FramePlan.Ask] = [:]
     /// Where the app or the window list had a window that the owner doesn't know yet.
@@ -118,12 +125,15 @@ final class SwitchDriver {
     /// A wish follows at once, so nobody has to ask for one.
     private var isWishing = false
     private var isWishDue = false
+    /// The next wish says them.
+    private var hasNewAsks = false
 
     /// The end of every command and of every refresh: what the tree says now is what is wanted. The window modes have been
     /// applied. `beforeFocus` runs right before the focus goes out.
     func wish(isCommand: Bool, beforeFocus: (@MainActor () -> Void)? = nil) {
         if let beforeFocus { self.beforeFocus = beforeFocus }
-        isWishDue = false
+        (isWishDue, hasNewAsks) = (false, false)
+        if isCommand { endFocusWaits() }
         guard TrayMenuModel.shared.isEnabled else {
             if !state.isPaused { pause() }
             return sendFocus()
@@ -160,16 +170,18 @@ final class SwitchDriver {
         }
         for window in plan.displays.flatMap(\.stays) { away.remove(window.window.number) }
         for hidden in plan.hidden {
+            away.remove(hidden.window.number)
             corners[hidden.window.number] = hidden.topLeft
+            slots[hidden.window.number] = hidden.size
             if hidden.window.isFloating, let it = known[hidden.window.windowId], it.sight == .stays, let seen = it.seen { hidden.window.lastFloatingSize = seen.size }
         }
         for window in plan.leftAlone {
             switch window.reason {
-                case .nativeFullscreen, .minimized, .hiddenApp, .takesNoSpace:
+                case .nativeFullscreen, .minimized, .hiddenApp, .takesNoSpace, .popup:
                     let id = window.window.number
                     if away.insert(id).inserted, state.windows[id] != nil { tell(.away(id)) }
                 case .heldByMouse: asks[window.window.number] = nil
-                case .popup, .workspaceFloats, .displayShowsNothing, .displayGone: break
+                case .workspaceFloats, .displayShowsNothing, .displayGone: break
             }
         }
 
@@ -201,6 +213,7 @@ final class SwitchDriver {
         }
         ask.size = size ?? ask.size
         asks[id] = ask
+        hasNewAsks = true
         if FocusTurn.isAnyInBody || isWishDue { return }
         isWishDue = true
         later { if $0.isWishDue { $0.wish(isCommand: false) } }
@@ -237,7 +250,7 @@ final class SwitchDriver {
         windows = Dictionary(Window.all.map { ($0.number, $0) }) { $1 }
         for id in state.windows.keys.sorted() where windows[id] == nil { tell(.closed(id)) }
         for id in Set(asks.keys).union(told.keys).union(corners.keys).union(away).union(sentAway) where windows[id] == nil {
-            (asks[id], told[id], corners[id], answeredAt[id]) = (nil, nil, nil, nil)
+            (asks[id], told[id], corners[id], slots[id], answeredAt[id]) = (nil, nil, nil, nil, nil)
             away.remove(id)
             sentAway.remove(id)
         }
@@ -274,6 +287,36 @@ final class SwitchDriver {
         beforeFocus = nil
         before?()
         FocusOwner.shared.sendNow()
+    }
+
+    private var owesFocus: Bool { state.focus.map { !$0.isSent } ?? false && !state.isLocked && !state.isPaused && !state.hasQuit }
+    private var focusWaits: [CheckedContinuation<Void, Never>] = []
+
+    private func endFocusWaits() {
+        for wait in focusWaits { wait.resume() }
+        focusWaits = []
+    }
+
+    /// Returns when the focus of the last command has been sent, or a newer command has replaced it. At once if none is owed.
+    func focusSent() async {
+        guard owesFocus else { return }
+        await withCheckedContinuation { focusWaits.append($0) }
+    }
+
+    // MARK: At rest
+
+    /// A window is on its way, or a wish is due that may send one.
+    var isMoving: Bool { !state.hasQuit && !state.isPaused && (hasNewAsks || state.awaitsWish || state.windows.values.contains { $0.ask != nil }) }
+    private var restWaits: [CheckedContinuation<Void, Never>] = []
+
+    private func endRestWaits() {
+        for wait in restWaits { wait.resume() }
+        restWaits = []
+    }
+
+    /// Returns when every window is where it was asked to be, or has been given up.
+    func atRest() async {
+        if isMoving { await withCheckedContinuation { restWaits.append($0) } }
     }
 
     // MARK: - Frames
@@ -336,12 +379,23 @@ final class SwitchDriver {
     /// A window that has just moved did so because we asked.
     func isOurs(_ window: Window) -> Bool {
         let id = window.number
-        return state.windows[id]?.ask != nil || answeredAt[id].map { now - $0 < Self.echo } ?? false
+        if state.windows[id]?.ask != nil { return true }
+        guard let until = answeredAt[id].map({ $0 + Self.echo }), now < until else { return false }
+        // Most likely. If somebody else moved it right after us, one more look says so
+        if echoLook == nil {
+            echoLook = Task.startUnstructured { @MainActor in
+                await EngineTime.current.sleep(until)
+                self.echoLook = nil
+                self.lookSoon()
+            }
+        }
+        return true
     }
 
     // MARK: Looking
 
     private var nextLook: Task<Void, Never>?
+    private var echoLook: Task<Void, Never>?
 
     private func lookSoon() {
         if nextLook != nil { return }
@@ -361,7 +415,9 @@ final class SwitchDriver {
         // Asked for a size and maybe not there yet
         let resizing = Set(requests.values.flatMap(\.values).map(\.window)).union(answeredAt.filter { now - $0.value < Self.echo }.keys)
         let parked = state.windows.filter { $0.value.goal == .hidden && $0.value.ask == nil && $0.value.seen != nil }.keys.sorted()
-        let reading = sight.look(at: ids, witnesses: parked, resizing: resizing)
+        var reading = sight.look(at: ids, witnesses: parked, resizing: resizing)
+        // It may be Mission Control, whose frames must not become a window's own place. The whole list tells
+        if reading.seenOrNil?.isProven == false { reading = sight.lookAtAll(and: ids, resizing: resizing) }
         for id in sight.sizesToAsk {
             guard let window = windows[id] else { continue }
             outside.askSize(window) { [self] in sight.appSays(id, $0) }
@@ -448,8 +504,8 @@ final class SwitchDriver {
 
     /// A native tab took the place of another one.
     func tabChanged(from old: UInt32, to new: UInt32) {
-        (asks[new], told[new], corners[new]) = (asks[old], told[old], corners[old])
-        (asks[old], told[old], corners[old]) = (nil, nil, nil)
+        (asks[new], told[new], corners[new], slots[new]) = (asks[old], told[old], corners[old], slots[old])
+        (asks[old], told[old], corners[old], slots[old]) = (nil, nil, nil, nil)
         away.remove(new)
         if sentAway.remove(old) != nil { sentAway.insert(new) } else { sentAway.remove(new) }
         if state.windows[old] != nil { tell(.tab(from: old, to: new)) }
@@ -472,6 +528,13 @@ final class SwitchDriver {
         return it.seen.map { Rect($0) }
     }
 
+    /// Its app has made it too small to work in, and nobody has asked for that.
+    func hasShrunk(_ window: Window) -> Bool {
+        guard let it = state.windows[window.number], it.ask == nil, asks[window.number] == nil, it.seen?.size.isTooSmallToUse == true else { return false }
+        if case .at(let frame) = it.goal { return !frame.size.isTooSmallToUse }
+        return slots[window.number]?.isTooSmallToUse != true
+    }
+
     /// It was asked away.
     func isHidden(_ window: Window) -> Bool { state.windows[window.number]?.goal == .hidden }
 
@@ -487,7 +550,7 @@ final class SwitchDriver {
     // periphery:ignore - for tests
     /// Nothing is on its way, and nothing will happen by itself. Paused, nobody waits.
     var isAtRest: Bool {
-        state.hasQuit || state.timer == nil && nextLook == nil && !isWishDue && state.windows.values.allSatisfy { $0.ask == nil }
+        state.hasQuit || state.timer == nil && nextLook == nil && echoLook == nil && !isWishDue && state.windows.values.allSatisfy { $0.ask == nil }
     }
 }
 

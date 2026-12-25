@@ -104,7 +104,12 @@ struct GoldenFramesTest {
             try await golden.prepare(bench)
             bench.forgetAsked()
             try await bench.onePass()
-            let frames = GoldenFrames.asked(bench)
+            var frames = GoldenFrames.asked(bench)
+            // Nobody asks a window that is where it belongs
+            for window in bench.windows where !isRecording && frames[window.label] == GoldenFrame() {
+                guard let golden = GoldenFrames.recorded[golden.name]?[window.label] else { continue }
+                frames[window.label] = GoldenFrame(topLeft: golden.topLeft.map { _ in window.frame.topLeftCorner }, size: golden.size.map { _ in window.frame.size })
+            }
             lines.append(GoldenFrames.line(golden.name, frames))
             if !isRecording { differences += GoldenFrames.differences(golden.name, frames) }
             try await bench.finish()

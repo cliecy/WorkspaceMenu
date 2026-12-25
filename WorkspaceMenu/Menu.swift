@@ -264,6 +264,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
     private var history = WorkspaceHistory()
     private let engine = EngineSession()
     private let nativeSpaces = NativeSpaces()
+    private var stageManagerTask: Task<Void, Never>?
     private var collectionTask: Task<Void, Never>?
     private var settled: DispatchWorkItem?
     private var screenReturn: DispatchWorkItem?
@@ -882,9 +883,20 @@ final class MenuController: NSObject, NSApplicationDelegate {
     }
 
     /// Stage Manager is one switch for all displays, so any visible tiling workspace needs it off.
-    /// Runs synchronously, so an edit can compare `overriding` before and after (§6).
+    /// Runs synchronously while no window moves, so an edit can compare `overriding` before and after (§6).
     private func updateStageManager() {
         guard engine.mode == .integrated, ready || !spaces.isEmpty, model.connection != .paused else { return }
+        // It moves windows itself, so it waits for a switch to end
+        guard modes.engine?.isMovingWindows != true else {
+            if stageManagerTask == nil {
+                stageManagerTask = Task { [weak self] in
+                    await self?.modes.engine?.atRest()
+                    self?.stageManagerTask = nil
+                    self?.updateStageManager()
+                }
+            }
+            return
+        }
         stageManager.update(tiling: spaces.contains { $0.visible && modes.turnsStageManagerOff($0.name) })
     }
 

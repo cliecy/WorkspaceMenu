@@ -204,13 +204,13 @@ final class MacApp: AbstractApp {
 
     func isWindowHeuristic(_ windowId: OpaqueWindowId, _ windowLevel: MacOsWindowLevel?, _ cm: CancellationMode) async throws -> ResOrTimeout<Bool> {
         return try await withWindow(windowId, cm) { [nsApp, axApp, appId] window, job in
-            window.isWindowHeuristic(axApp: axApp.threadGuarded, appId, nsApp.activationPolicy, windowLevel)
+            isTooSmall(window) ? .succ(false) : window.isWindowHeuristic(axApp: axApp.threadGuarded, appId, nsApp.activationPolicy, windowLevel)
         } ?? .succ(false)
     }
 
     func getAxUiElementWindowType(_ windowId: OpaqueWindowId, _ windowLevel: MacOsWindowLevel?, _ cm: CancellationMode) async throws -> ResOrTimeout<AxUiElementWindowType> {
         return try await withWindow(windowId, cm) { [nsApp, axApp, appId] window, job in
-            window.getWindowType(axApp: axApp.threadGuarded, appId, nsApp.activationPolicy, windowLevel)
+            isTooSmall(window) ? .succ(.popup) : window.getWindowType(axApp: axApp.threadGuarded, appId, nsApp.activationPolicy, windowLevel)
         } ?? .succ(.window)
     }
 
@@ -463,6 +463,14 @@ extension [UInt32: AxWindow] {
         if case .succ(let window?) = window { self[id] = window }
         return window
     }
+}
+
+private func isTooSmall(_ window: AXUIElement) -> Bool { window.getIndividual(Ax.sizeAttr).valueOrNil?.isTooSmallToUse ?? false }
+
+extension CGSize {
+    /// WorkspaceMenu: nobody works in such a window. Typeless keeps an invisible one of 1 by 1 points, which would get a tile
+    /// and the keyboard.
+    var isTooSmallToUse: Bool { min(width, height) < 20 }
 }
 
 func getAxRect(window: AXUIElement) -> Rect? {

@@ -59,8 +59,6 @@ final class RefreshOwner {
     /// Workspaces as they were before a window in them counted as closed.
     private var before: [String: TreeSnapshot] = [:]
 
-    /// Of the questions where the focus is: the last one, and the last one that was answered.
-
     private var now: ContinuousClock.Instant { EngineTime.current.now() }
 
     // MARK: Requests
@@ -81,16 +79,14 @@ final class RefreshOwner {
 
     func commandBegan() {
         before = [:] // It can change the workspaces on purpose
-        cut()
         endLook() // It asks for the focus itself, and lays out
-        requests.commandBegan(now: now)
+        if requests.commandBegan(now: now) { cut() }
         step()
     }
 
     func commandEnded(_ event: RefreshSessionEvent) {
         self.event = event
-        cut()
-        requests.commandEnded(now: now)
+        if requests.commandEnded(now: now) { cut() }
         step()
     }
 

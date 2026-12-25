@@ -177,9 +177,9 @@ struct FocusBenchTest {
         bench.command("workspace 2")
         await bench.pass(30)
         #expect(!bench.log.has(.askFocus("w2")))
+        target.benchApp.answers = .after(0) // As long as it hangs, it closes nothing
         bench.close(target)
         try await bench.until("the next window has it") { bench.mac.front === next }
-        target.benchApp.answers = .after(0)
         try await bench.settle()
         #expect(globalFocus.windowOrNil === next && bench.mac.front === next, "\(bench.log.text)")
         try await bench.finish()
@@ -357,7 +357,7 @@ struct FocusBenchTest {
         await bench.pass(30)
         #expect(!bench.log.has(.askFocus("w2")))
         session.cancel()
-        await bench.pass(30)
+        await bench.pass(70)
         #expect(bench.log.count(.askFocus("w2")) == 1)
         bench.app("w2").answers = .after(0)
         try await bench.settle()

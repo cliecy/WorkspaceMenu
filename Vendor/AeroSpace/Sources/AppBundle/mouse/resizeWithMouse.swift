@@ -11,7 +11,8 @@ func resizedObs(_: AXObserver, ax: AXUIElement, notif: CFString, _: UnsafeMutabl
     Task.startUnstructured { @MainActor in
         guard let token: RunSessionGuard = .isServerEnabled else { return }
         let window = nativeWindowId.flatMap { Window.get(byNativeId: $0, pid: pid) }
-        guard let window, try await isManipulatedWithMouse(window) else {
+        // WorkspaceMenu: a late notice of a frame we asked for is no drag, also while a file is dragged
+        guard let window, !RefreshOwner.shared.isOurs(window), try await isManipulatedWithMouse(window) else {
             RefreshOwner.shared.moved(window, of: pid, .ax(notif))
             return
         }
