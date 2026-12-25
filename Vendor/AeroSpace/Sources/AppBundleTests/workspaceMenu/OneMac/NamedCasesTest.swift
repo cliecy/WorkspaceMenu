@@ -559,7 +559,7 @@ import Testing
         var sticky = usual
         sticky.sliver = CGSize(width: 18, height: 76)
         let desk = [FakeMac.Display(1, FakeMac.Display.desk[0].frame, menuBar: 33, dock: .bottom), FakeMac.Display.desk[1]]
-        on(world([sticky, usual], [w(0, 1), w(1, 2)], displays: desk), known: "33: a strip of it is on the other display") { run in
+        on(world([sticky, usual], [w(0, 1), w(1, 2)], displays: desk)) { run in
             run.does("workspace 2; wait 2000; workspace 1; wait 1500")
         }
     }
@@ -754,7 +754,7 @@ import Testing
     @Test func o7AnAppWithASmallestSize() {
         var wide = usual
         wide.smallest = CGSize(width: 1200, height: 300)
-        on(world([usual, wide, usual], [w(0, 1), w(1, 2), w(2, 2)]), known: "19: the refused size is asked for again on the way into the corner") { run in
+        on(world([usual, wide, usual], [w(0, 1), w(1, 2), w(2, 2)])) { run in
             for visit in 1 ... 5 {
                 let written = run.window(2).sizes
                 run.does("workspace 2; wait 1500; workspace 1; wait 1500")
@@ -1750,6 +1750,34 @@ import Testing
         }
     }
 
+    /// Seeds 20444, 20659 and 20771. A window in its corner closes or changes its tab, and before the engine knows which one shows there now,
+    /// it lets go. Nobody else brings that one out.
+    @Test(arguments: ["pause", "quit"], ["shut -3", "changeTab -3", "shut -3; shut -2"]) func e58ATabInTheCornerComesOut(_ end: String, _ step: String) {
+        for cost in [1, 40, 100] {
+            for wait in [0, 30, 100, 400] {
+                for isFree in [false, true] {
+                    var window = w(0, 1, isFree ? free : nil)
+                    window.tabs = 3
+                    var world = world([takes(cost.ms), usual], [window, w(1, 2)])
+                    world.breath = 0
+                    let run = MacRun(world, isTraced: true)
+                    run.does("workspace 2; wait \(1500 + cost * 25); \(step); wait \(wait)")
+                    if end == "pause" { run.pauses() } else { run.does("quit") }
+                    run.does("wait \(3000 + cost * 40)")
+                    let what = "\(step), \(wait) ms later \(end), \(cost) ms, \(isFree ? "free" : "tiled")"
+                    // An app that shows the next tab only after we have ended can't be helped any more
+                    for window in run.mac.windows.values where window.isOnScreen && window.place == .desktop && (end == "pause" || wait > 0) {
+                        #expect(FakeMac.Display.wide.area.contains(window.shown.insetBy(dx: 5, dy: 5)), "\(what): window \(window.id) at \(window.shown)")
+                    }
+                    _ = run.end()
+                    if let folder = ProcessInfo.processInfo.environment["WM_CASE_LOGS"] {
+                        try? run.mac.trace.text.write(toFile: "\(folder)/corner \(what).txt", atomically: true, encoding: .utf8)
+                    }
+                }
+            }
+        }
+    }
+
     /// Right after another tab has come to the front. The one that closes is the one in front, or none.
     @Test(arguments: [0, 50, 150, 400, 1500], [true, false]) func j46ATabClosesRightAfterTheChange(_ pause: Int, _ isNew: Bool) {
         for cost in [1, 40, 100] {
@@ -1791,6 +1819,28 @@ import Testing
                 #expect(run.mac.keyWindow.map { $0.id <= 4 } == true, what)
                 run.does("close; wait 3000")
                 #expect(run.gone.count == 2 && run.gone.allSatisfy { $0 <= 4 }, what)
+            }
+        }
+    }
+
+    /// 56, seed 22. A key right after a tab change, and the app needs long to say which tab it has now. What the person means is the window,
+    /// whichever of its tabs the engine knows by then.
+    @Test(arguments: [1, 40, 70, 100], [true, false]) func e56AKeyAfterATabChangeWorksOnTheWindow(_ cost: Int, _ isNew: Bool) {
+        for pause in [0, 50, 150, 300, 600, 1000] {
+            for step in ["move-node-to-workspace 2", "layout floating", "close"] {
+                var window = w(0, 1)
+                if !isNew { window.tabs = 2 }
+                on(world([takes(cost.ms), usual, usual], [window, w(1, 1), w(2, 2)])) { run in
+                    run.does("click -\(isNew ? 1 : 2); wait \(1500 + cost * 25)")
+                    run.changesTab(isNew: isNew)
+                    let front = run.mac.keyWindow!.id, what: Comment = "\(step), cost \(cost), pause \(pause)"
+                    run.does("wait \(pause); \(step); wait \(4000 + cost * 40)")
+                    switch step {
+                        case "close": #expect(run.gone.isEmpty && pause < 100 || run.gone == [front], what)
+                        case "layout floating": #expect(run.engine.window(front)?.isFloating == true, what)
+                        default: #expect(run.home(of: front) == "2", what)
+                    }
+                }
             }
         }
     }
@@ -1894,6 +1944,52 @@ import Testing
         withKnownIssue(found.known, isIntermittent: true) { #expect(sequence.run().faults.isEmpty) } when: { found.known != nil }
     }
 
+    /// 53, seeds 20519 and 20744. A shortcut to a window, and ⌘T twice. The second tab covers the first one before the engine knows it, or just after,
+    /// so no pass has seen the first one on screen. It has no tile of its own. Then the second one is closed, and the person goes away and back
+    /// with Cmd-Tab. The first tab is there again, but it hasn't come out of the Dock: it stays on its workspace.
+    @Test(arguments: [(1, 1, 300, 20 ... 60), (15, 1, 100, 220 ... 270), (15, 100, 300, 260 ... 330), (40, 1, 300, 710 ... 760), (40, 100, 300, 940 ... 1000)])
+    func j53TwoNewTabsAreOneWindow(_ cost: Int, _ beside: Int, _ before: Int, _ justKnown: ClosedRange<Int>) {
+        for pause in [0, 60, 120, 180] + stride(from: justKnown.lowerBound, through: justKnown.upperBound, by: 10) {
+            on(world([takes(cost.ms), takes(beside.ms), usual], [w(0, 1), w(1, 1), w(2, 2)])) { run in
+                run.does("click -1; wait 1500; focus right; wait 500; focus left; wait \(before)")
+                run.changesTab(isNew: true)
+                run.does("wait \(pause)")
+                run.changesTab(isNew: true)
+                run.does("wait 3000; shut front; wait 400; workspace 2; wait 1000; tab 0; wait 3000")
+                #expect(run.home(of: 4) == "1", "cost \(cost), beside \(beside), pause \(pause)")
+            }
+        }
+    }
+
+    /// 53. ⌘T, and at once back to the tab before it. The new one is behind, and there is no empty tile.
+    @Test(arguments: [1, 15, 40, 100]) func j53ANewTabThatIsLeftAtOnceIsNoWindow(_ cost: Int) {
+        for pause in [0, 20, 40, 60, 100, 150, 200, 250, 300, 400, 600, 800, 1000] {
+            // The tab behind goes into its corner before the window in front does, and with 100 ms per call that shows
+            on(world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 1), w(2, 2)]), allows: cost == 100 ? [.oldStays] : []) { run in
+                run.does("click -1; wait 1500")
+                run.changesTab(isNew: true)
+                run.does("wait \(pause)")
+                run.changesTab(isNew: false)
+                run.does("wait 3000; workspace 2; wait 1000; tab 0; wait 3000")
+                #expect(run.window(4).place == .behindTab && run.home(of: 4) ?? "1" == "1", "cost \(cost), pause \(pause)")
+            }
+        }
+    }
+
+    /// 53. A window closes, and within a second the one that is in its place gets a new tab: another window of its app with "Maximize all", or one that
+    /// has just opened. That isn't the next tab of the closed one.
+    @Test(arguments: [1, 15, 40], [true, false]) func j53ANewTabWhereAWindowHasJustClosed(_ cost: Int, _ hasTwo: Bool) {
+        for pause in stride(from: 100, through: 1000, by: 100) {
+            var world = world([takes(cost.ms), usual], hasTwo ? [w(0, 1), w(0, 1), w(1, 2)] : [w(0, 1), w(1, 2)])
+            if hasTwo { world.layouts = [1: .shaped(.maximize)] }
+            on(world) { run in
+                run.does("click -1; wait 1500; shut front; wait 50\(hasTwo ? "" : "; open 0"); wait \(pause)")
+                run.changesTab(isNew: true)
+                run.does("wait 3000")
+            }
+        }
+    }
+
     // MARK: Worlds
 
     /// Quick to answer, and like most apps not at once on the screen or in front.
@@ -1939,6 +2035,12 @@ extension MacRun {
     fileprivate func home(of window: UInt32) -> String? { engine.window(window)?.nodeWorkspace?.name }
     /// When the log said this last, in ms.
     fileprivate func time(of end: String) -> Double? { mac.trace.text.split(separator: "\n").last { $0.hasSuffix(end) }.flatMap { Double($0.prefix { $0 != " " }) } }
+    /// ⌘T, or the shortcut back to the tab before. Other than in the steps, the engine needn't know the tab in front yet.
+    fileprivate func changesTab(isNew: Bool) {
+        let old = mac.keyWindow!
+        mac.pressCommand(holdingFor: 30.ms)
+        judge.changesTab(old.id, mac.changeTab(old, isNew: isNew).id)
+    }
     /// The step lets go of the window in the hand first.
     fileprivate func pauses() {
         judge.pauses()

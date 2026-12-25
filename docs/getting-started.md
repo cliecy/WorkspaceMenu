@@ -205,6 +205,7 @@ With built-in tiling and no user config, the [starter template](../WorkspaceMenu
 | `⌥⇧1`–`⌥⇧9` | Move the focused window and follow it |
 | `⌥H` / `⌥J` / `⌥K` / `⌥L` | Focus window left / down / up / right |
 | `⌥⇧H` / `⌥⇧J` / `⌥⇧K` / `⌥⇧L` | Move left / down / up / right (swap slots in a kept layout) |
+| `⌃⌥H` / `⌃⌥J` / `⌃⌥K` / `⌃⌥L` | Join with the window on the left / below / above / on the right; in the Scrolling layout, left and right stack it onto that column |
 | `⌥Tab` | Last used workspace |
 | `⌥F` / `⌥T` | Maximize or restore / toggle floating or inclusion in layouts |
 | `⌥/` / `⌥\` | Next layout / flip the direction (side by side ⇄ stacked), with Keep layout on or off |
@@ -229,7 +230,7 @@ Open **Settings → Shortcuts**:
 
 ### Built-in mouse buttons (no Karabiner needed)
 
-Mouse switching is **off on a new install**. Upgrades keep your setting. Under **Settings → Shortcuts → Mouse buttons**, choose **Switch workspaces** for Back and Forward or **Forward only** to keep Back in your browser. To pick each button yourself, use the **Back button**, **Forward button** and **Middle button** menus (or choose **Custom**): each can go to the previous or next workspace by number on the pointer's display, go back to the last used workspace (on any display, like `⌥Tab`), open the panel, show your shortcuts while held, run Keep layout or any layout action, or keep its normal click. Grant Accessibility to WorkspaceMenu, even with a separate AeroSpace app. No Karabiner or helper script is required.
+Mouse switching is **off on a new install**. Upgrades keep your setting. Under **Settings → Shortcuts → Mouse buttons**, choose **Workspaces** for Back and Forward or **Forward only** to keep Back in your browser. To set a button yourself, click what it does now: a list with a search opens, with every key of your `aerospace.toml`, every action of WorkspaceMenu, **Last used workspace** and any other keys, such as `⌘C`. **Add a button…** takes any other button of your mouse, also with `⌃`, `⌥` or `⇧` held, and **Hold and move** gives a button four more actions. Under **Trackpad**, below it, swipes and taps with three or four fingers can do the same things. The [manual](manual.md#built-in-mouse-buttons-zero-external-tools) has the details. Grant Accessibility to WorkspaceMenu, even with a separate AeroSpace app. No Karabiner or helper script is required.
 
 Side buttons cycle only occupied numbered desktop workspaces on the pointer’s display, including after upgrading. With fewer than two such workspaces, while paused or offline, or while holding `⌘`, clicks pass through to the app. Last used workspace isn't tied to the pointer's display; until you have switched workspaces once, its click passes through too. The middle button keeps its normal click unless you give it an action.
 
@@ -256,7 +257,7 @@ Whenever something feels off, open **Settings → Health** (or click the problem
 | Stage Manager stayed on even though tiling is running | **Settings → General → Stage Manager compatibility** or **Health → Stage Manager** | Stage Manager turns off only while *at least one visible desktop workspace* keeps its layout. If no visible desktop workspace does, WorkspaceMenu intentionally keeps your macOS Stage Manager setting. |
 | Two config files conflict, or a syntax error blocks saving | **Health → Config file** or **Settings → Advanced** | Keep only one of `~/.aerospace.toml` or `~/.config/aerospace/aerospace.toml` (**Show in Finder**), fix syntax errors (**Open in editor**), or click **Restore** on any automatic backup under **Settings → Advanced**. |
 | Config was edited in a text editor and hasn't applied | **Health → Config file** or the status bar **⋯** | Click **Load changes** or press **`⌘R`** (**Reload config**). Restart WorkspaceMenu to re-run `after-startup-command`. |
-| Mouse side buttons don't switch workspaces | **Health → Mouse side buttons** / **Settings → Shortcuts** | Check that the pointer’s display has at least two eligible targets, **Mouse buttons** is set to **Switch workspaces**, **Forward only** or a **Custom** choice with Previous or Next workspace, Accessibility permission is granted, and tiling is not paused. Hold `⌘` only when you want normal browser Back/Forward. |
+| Mouse side buttons don't switch workspaces | **Health → Mouse side buttons** / **Settings → Shortcuts** | Check that the pointer’s display has at least two eligible targets, **Mouse buttons** is set to **Workspaces**, **Forward only** or a **Custom** choice with Previous or Next workspace, Accessibility permission is granted, and tiling is not paused. Hold `⌘` only when you want normal browser Back/Forward. |
 
 ---
 

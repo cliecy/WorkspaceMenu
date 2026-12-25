@@ -63,6 +63,13 @@ struct TrackpadGesture: Hashable, Sendable {
         return (modifiers.isEmpty ? "" : Shortcut.symbols(modifiers.flags) + " ") + fingers + way
     }
 
+    /// As VoiceOver says it: the direction in a word instead of an arrow.
+    var spoken: String {
+        guard let direction else { return title }
+        let plain = title.replacingOccurrences(of: " " + direction.symbol, with: "")
+        return tr("\(plain), \(direction.title.lowercased())", "\(plain)向\(direction.title)")
+    }
+
     fileprivate var place: (Int, Int, Int, Int) {
         let ways: [MouseDirection] = [.left, .right, .up, .down]
         return (isUsual ? 0 : 1, fingers, direction.flatMap(ways.firstIndex(of:)) ?? ways.count, modifiers.rawValue)
@@ -70,7 +77,7 @@ struct TrackpadGesture: Hashable, Sendable {
 }
 
 /// What all gestures do, as it is stored: one dictionary of strings. What this version doesn't know stays in it, unused.
-struct TrackpadBindings: Equatable, Codable, Sendable {
+struct TrackpadBindings: Equatable, Codable, Sendable, CustomBindings {
     /// A usual gesture is here only while it does something, another one as long as it has a row.
     private var stored: [String: String] = [:]
 
@@ -86,7 +93,7 @@ struct TrackpadBindings: Equatable, Codable, Sendable {
     private init() {}
 
     init(from decoder: Decoder) throws {
-        stored = try decoder.singleValueContainer().decode([String: String].self)
+        stored = try decoder.singleValueContainer().decode(StoredStrings.self).values
         for gesture in TrackpadGesture.usual where stored[gesture.rawValue] == MouseButtonAction.passThrough.rawValue {
             stored[gesture.rawValue] = nil
         }
@@ -132,6 +139,12 @@ struct TrackpadBindings: Equatable, Codable, Sendable {
         }
     }
 
+    var isCustom: Bool { mode == .custom }
+
+    mutating func addHidden(from other: Self) {
+        stored.merge(other.stored.filter { !(TrackpadGesture(rawValue: $0.key)?.isUsual ?? false) }) { mine, _ in mine }
+    }
+
     var mode: TrackpadMode { self == .workspaces ? .workspaces : self == .off ? .off : .custom }
 
     func rows(_ catalogue: ShortcutCatalogue) -> [(keys: String, title: String)] {
@@ -142,6 +155,12 @@ struct TrackpadBindings: Equatable, Codable, Sendable {
         }
     }
 
+    /// "Three fingers ←: Next workspace · …", nil if they do nothing.
+    func summary(_ catalogue: ShortcutCatalogue) -> String? {
+        let parts = rows(catalogue).map { tr("\($0.keys): \($0.title)", "\($0.keys)：\($0.title)") }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
     /// For the diagnostic report, without anything the user has written.
     var report: String { gestures.map { "\($0.rawValue)=\(self[$0].kindForReport)" }.joined(separator: " ") }
 }
@@ -149,18 +168,35 @@ struct TrackpadBindings: Equatable, Codable, Sendable {
 /// What macOS itself does with the trackpad. Only read, never changed.
 enum TrackpadSettings {
     static let pane = URL(string: "x-apple.systempreferences:com.apple.Trackpad-Settings.extension")
+    /// Where macOS lets an app listen, if the Accessibility permission isn't enough for that.
+    static let listening = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent")
+
+    enum Use {
+        /// It does something of its own with the gesture too.
+        case shared
+        /// It drags with three fingers. That holds the left button down, and meanwhile no gesture counts.
+        case drag
+    }
 
     private static let domains = ["com.apple.AppleMultitouchTrackpad", "com.apple.driver.AppleBluetoothMultitouch.trackpad"]
 
-    /// The gestures of these that macOS uses too.
-    static func used(_ gestures: [TrackpadGesture]) -> [TrackpadGesture] {
-        guard !gestures.isEmpty else { return [] }
+    /// Those of these gestures that macOS uses too.
+    static func used(_ gestures: [TrackpadGesture]) -> [TrackpadGesture: Use] {
+        guard !gestures.isEmpty else { return [:] }
         for domain in domains { CFPreferencesAppSynchronize(domain as CFString) }
-        return gestures.filter { gesture in
-            guard gesture.direction != nil else { return gesture.fingers == 3 && isOn("TrackpadThreeFingerTapGesture", false) }
-            if gesture.fingers == 3, isOn("TrackpadThreeFingerDrag", false) { return true }
-            let name = "Trackpad" + (gesture.fingers == 3 ? "Three" : "Four") + "Finger" + (gesture.isHorizontal ? "Horiz" : "Vert")
-            return isOn(name + "SwipeGesture", true)
+        return used(gestures, isOn: isOn)
+    }
+
+    static func used(_ gestures: [TrackpadGesture], isOn: (_ key: String, _ standard: Bool) -> Bool) -> [TrackpadGesture: Use] {
+        gestures.reduce(into: [:]) { result, gesture in
+            if gesture.direction == nil {
+                if gesture.fingers == 3, isOn("TrackpadThreeFingerTapGesture", false) { result[gesture] = .shared }
+            } else if gesture.fingers == 3, isOn("TrackpadThreeFingerDrag", false) {
+                result[gesture] = .drag
+            } else {
+                let name = "Trackpad" + (gesture.fingers == 3 ? "Three" : "Four") + "Finger" + (gesture.isHorizontal ? "Horiz" : "Vert")
+                if isOn(name + "SwipeGesture", true) { result[gesture] = .shared }
+            }
         }
     }
 

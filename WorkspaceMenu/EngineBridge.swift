@@ -38,6 +38,9 @@ final class EmbeddedWindowEngine: WindowEngine {
         workspaceMenuSetSwitchStyle(style.flatMap { WorkspaceMenuSwitchStyle(rawValue: $0.rawValue) })
     }
 
+    static func setPointerStaysOnSwitch(_ stays: Bool) { workspaceMenuPointerStaysOnSwitch = stays }
+    static var pointerFollowsFocus: Bool { workspaceMenuPointerFollowsFocus() }
+
     func promoteFocusedWindow() -> Bool { workspaceMenuPromoteFocusedWindow() }
 
     func scrolls(_ workspace: String) -> Bool { workspaceMenuScrolls(workspace) }
@@ -87,14 +90,21 @@ final class EmbeddedWindowEngine: WindowEngine {
 
     func hasBinding(_ chord: ConfigChord) -> Bool { workspaceMenuHasBinding(chord.keys, mode: chord.mode) }
     func runBinding(_ chord: ConfigChord) { workspaceMenuRunBinding(chord.keys, mode: chord.mode) }
-    func panRow(_ phase: RowPan, translation: CGFloat, velocity: CGFloat, at pointer: CGPoint) -> Bool {
+    func runCommand(_ command: String) { workspaceMenuRunCommand(command) }
+    func pressesKeys(isCommand: Bool) { workspaceMenuPressesKeys(isCommand: isCommand) }
+    func renewEscape() { workspaceMenuRenewEscape() }
+    func panRow(_ phase: RowPan, translation: CGFloat, velocity: CGFloat, at pointer: CGPoint) -> RowPanAnswer {
         let phase: StripPanPhase = switch phase {
         case .began: .began
         case .changed: .changed
         case .ended: .ended
         case .cancelled: .cancelled
         }
-        return workspaceMenuStripPan(phase, translation: translation, velocity: velocity, at: pointer)
+        return switch workspaceMenuStripPan(phase, translation: translation, velocity: velocity, at: pointer) {
+        case .taken: .taken
+        case .busy: .busy
+        case .noRow: .noRow
+        }
     }
     static func pointerMoved(_ handler: @escaping @MainActor (CGPoint) -> Void) { workspaceMenuPointerMoved = handler }
 

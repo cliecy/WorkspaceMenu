@@ -1314,6 +1314,37 @@ struct FocusBenchTest {
         try await bench.finish()
     }
 
+    /// mouse-3: keys that a button presses, such as the global shortcut of an app. What they call is followed.
+    @Test func anAppThatAButtonsKeysCallIsFollowed() async throws {
+        for (isTold, isCommand, end) in [(true, false, "5"), (true, true, "5"), (false, false, "3")] {
+            for pause in [0, 30, 300] {
+                let bench = try await bench(["5", "3", "1"])
+                bench.app("w3").comesToFrontAfter = 60
+                bench.command("workspace 3")
+                await bench.pass(pause)
+                if isTold { workspaceMenuPressesKeys(isCommand: isCommand) }
+                bench.mac.bringToFrontForTests(bench.windows[0])
+                try await bench.settle()
+                expectEnd(end, bench, "told \(isTold), ⌘ \(isCommand), \(pause) ms after the switch")
+                try await bench.finish()
+            }
+        }
+    }
+
+    /// But after ⌘W and ⌘H macOS picks the next app, and the user has not.
+    @Test(arguments: ["w", "h"], [5, 80]) func whatFollowsAButtonsCloseOrHideIsNotChosen(_ key: String, _ gap: Int) async throws {
+        let bench = try await bench(["2", "1"])
+        bench.refresh()
+        try await bench.settle()
+        workspaceMenuPressesKeys(isCommand: true)
+        if key == "w" { bench.close(bench.windows[1]) } else { bench.hide(bench.app("w1")) }
+        await bench.pass(gap)
+        bench.mac.bringToFrontForTests(bench.windows[0])
+        try await bench.settle()
+        #expect(globalFocus.workspace.name == "1", "\(bench.log.text)")
+        try await bench.finish()
+    }
+
     /// gone-4: a shortcut that starts a program, with Option still held from the switch.
     @Test func aProgramThatAShortcutStartsIsFollowed() async throws {
         for pause in [0, 30, 300] {

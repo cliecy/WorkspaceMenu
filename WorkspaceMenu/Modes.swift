@@ -712,8 +712,13 @@ enum ModeAction: Equatable, Sendable {
     static let bindable: [ModeAction] = [
         .toggleAutomaticOnDemand, .cycleMode, .setMode(.automatic), .setMode(.onDemand), .setMode(.native),
         .nextLayout, .previousLayout, .flipOrientation, .toggleFloating, .undoLayout, .applyLayout(nil),
+        .promote, .strip(.nextWidth), .strip(.centerColumn), .strip(.firstColumn), .strip(.lastColumn),
         .allKeepLayout(nil), .allKeepLayout(true), .allKeepLayout(false), .restorePrevious,
     ]
+
+    /// Under which a button or a gesture stores a layout to use, apart from the keys above.
+    static func layoutKey(_ id: String) -> String { "layout.\(id)" }
+    static func layout(_ key: String) -> String? { key.hasPrefix("layout.") && key.count > 7 ? String(key.dropFirst(7)) : nil }
 
     var key: String {
         switch self {
@@ -945,8 +950,14 @@ protocol WindowEngine: AnyObject {
     /// Whether the configuration in use has these keys, and doing exactly what they do.
     func hasBinding(_ chord: ConfigChord) -> Bool
     func runBinding(_ chord: ConfigChord)
-    /// Moves the scrolling row under the pointer with the fingers. False if there is none.
-    func panRow(_ phase: RowPan, translation: CGFloat, velocity: CGFloat, at pointer: CGPoint) -> Bool
+    /// Does what a key with this command would do.
+    func runCommand(_ command: String)
+    /// A button is about to press keys, which the engine doesn't hear in time from macOS.
+    func pressesKeys(isCommand: Bool)
+    /// Takes Escape for the active key mode again, because a held button had it for a while.
+    func renewEscape()
+    /// Moves the scrolling row under the pointer with the fingers.
+    func panRow(_ phase: RowPan, translation: CGFloat, velocity: CGFloat, at pointer: CGPoint) -> RowPanAnswer
     /// Returns when the windows are where `setFrames` sent them, or where they insist on staying.
     func atRest() async
     /// Some are still on their way.
@@ -969,7 +980,10 @@ extension WindowEngine {
     func atRest() async {}
     func hasBinding(_ chord: ConfigChord) -> Bool { false }
     func runBinding(_ chord: ConfigChord) {}
-    func panRow(_ phase: RowPan, translation: CGFloat, velocity: CGFloat, at pointer: CGPoint) -> Bool { false }
+    func runCommand(_ command: String) {}
+    func pressesKeys(isCommand: Bool) {}
+    func renewEscape() {}
+    func panRow(_ phase: RowPan, translation: CGFloat, velocity: CGFloat, at pointer: CGPoint) -> RowPanAnswer { .noRow }
     var isMovingWindows: Bool { false }
     func maximizedWindows() async -> [String: MaximizedWindow] { [:] }
     func list(_ arguments: [String]) async -> Data? { nil }

@@ -112,11 +112,23 @@ extension Workspace {
 
 extension StripPlacement {
     /// The frame, moved sideways as little as needed to be in `area`.
-    func scrolledIn(_ area: CGRect) -> CGRect {
-        var frame = stripFrame
-        frame.origin.x = min(max(frame.minX, area.minX), max(area.maxX - frame.width, area.minX))
-        return frame
-    }
+    func scrolledIn(_ area: CGRect) -> CGRect { AppBundle.scrolledIn(stripFrame, area) }
+}
+
+private func scrolledIn(_ frame: CGRect, _ area: CGRect) -> CGRect {
+    CGRect(x: min(max(frame.minX, area.minX), max(area.maxX - frame.width, area.minX)), y: frame.minY, width: frame.width, height: frame.height)
+}
+
+/// A window that leaves its row is brought in whole if a part of it is beside its display: there is no row any more to scroll to
+/// that. Parked ones come in anyway. Call it while it is still a tile.
+/// `size`: what it will have then, if not the one of its column.
+@MainActor func leavesStrip(_ window: Window, in workspace: Workspace, size: CGSize? = nil) {
+    guard window.parent is TilingContainer, let kept = strips[workspace.name], kept.isCurrent, !kept.isWaiting else { return }
+    let screen = workspace.stripScreen
+    guard let place = kept.strip.rested().placements(on: screen).first(where: { $0.window == window.windowId.rawId }), !place.isParked else { return }
+    let whole = scrolledIn(CGRect(origin: place.stripFrame.origin, size: size ?? place.stripFrame.size), screen.area)
+    // Compared with where it stands: the row may have just been told to scroll
+    if abs(whole.minX - (window.lastAppliedLayoutPhysicalRect?.minX ?? place.stripFrame.minX)) > 1 { SwitchDriver.shared.wants(window, Rect(whole).topLeftCorner, nil) }
 }
 
 /// Where a window of a scrolling workspace is to be, for the pointer. `on-focus-changed` runs before the pass that scrolls, so
@@ -125,7 +137,7 @@ extension StripPlacement {
     guard let workspace = window.scrollingWorkspace else { return nil }
     if TrayMenuModel.shared.isEnabled { workspace.bringStripInLine() }
     let screen = workspace.stripScreen
-    guard let place = strips[workspace.name]?.strip.placements(on: screen).first(where: { $0.window == window.windowId.rawId }) else { return nil }
+    guard let place = strips[workspace.name]?.strip.rested(on: window.windowId.rawId).placements(on: screen).first(where: { $0.window == window.windowId.rawId }) else { return nil }
     if place.isParked { return Rect(place.scrolledIn(screen.area)) }
     return Rect(place.stripFrame.intersection(screen.area)) // One without the focus may hang over the edge
 }

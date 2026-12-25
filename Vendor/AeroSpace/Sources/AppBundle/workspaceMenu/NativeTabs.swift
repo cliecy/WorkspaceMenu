@@ -96,6 +96,8 @@ final class NativeTabs {
     /// Windows that were shown and no longer are, since when, and where they were or were going.
     private var left: [OpaqueWindowId: Left] = [:]
     private var known: Set<OpaqueWindowId> = []
+    /// Where a window was when a pass first saw it. One that its app opened as a tab came in the place of the tab before it.
+    private var firstFrames: [OpaqueWindowId: CGRect] = [:]
     private var shownBefore: Set<OpaqueWindowId> = []
     private var observing = false
     /// Every workspace before this refresh changed it, and the one a closed window was on.
@@ -121,6 +123,7 @@ final class NativeTabs {
         suspected = [:]
         left = [:]
         known = []
+        firstFrames = [:]
         shownBefore = []
         snapshots = [:]
         closed = [:]
@@ -196,8 +199,9 @@ final class NativeTabs {
     /// Another tab is where this window was, and the tree doesn't have it there yet.
     func nextTabShows(after window: Window) -> Bool {
         guard let server else { return false }
-        let id = window.windowId, there = places(of: id, [:]) + [window.lastAppliedLayoutPhysicalRect?.cgRect].compactMap { $0 }
-        return server.windows(window.app.pid).contains { other, seen in
+        let id = window.windowId, all = server.windows(window.app.pid)
+        let there = places(of: id, [:]) + [window.lastAppliedLayoutPhysicalRect?.cgRect, all[id]?.frame].compactMap { $0 }
+        return all.contains { other, seen in
             guard other != id, seen.isOnScreen, isNoWindowYet(other) else { return false }
             return groups[id] != nil && groups[other] == groups[id] || isAt(seen.frame, there) || there.contains { sameFrame($0, seen.frame, slack: 48) }
         }
@@ -282,11 +286,16 @@ final class NativeTabs {
             frames = server.frames(Set(windows.values.filter { pids.contains($0.app.pid) }.map(\.windowId)).union(left.keys))
         }
 
+        for id in arriving where firstFrames[id] == nil { firstFrames[id] = frames[id] }
         shownBefore = shown.union(shownBefore.intersection(hidden)) // `shownMember` answers for this pass from here on
 
-        // 1. A tab took another one's place.
+        // 1. A tab took another one's place. If the next one comes right after it, no pass has seen it settle, and it is behind already. Then it is
+        // as if a pass had come in between: it takes the place, and the next one takes it from there.
+        let covered = unsettled.filter { id in (isUnseen(id) || held[id] != nil) && windows[id].map(nextTabShows) == true }
+        for id in covered { (left[id], held[id]) = (nil, nil) }
         var paired: Set<OpaqueWindowId> = []
-        for id in arriving.sorted(by: { $0.rawId < $1.rawId }) {
+        for id in covered.sorted(by: { $0.rawId < $1.rawId }) + arriving.sorted(by: { $0.rawId < $1.rawId }) {
+            defer { if covered.contains(id) { left[id] = Left(since: now, places: places(of: id, frames)) } }
             guard let window = windows[id], let old = leftTab(for: window, windows, frames) else { continue }
             if let oldWindow = windows[old] {
                 takePlace(of: oldWindow, by: window)
@@ -328,15 +337,18 @@ final class NativeTabs {
         for id in unsettled {
             guard let window = windows[id], !notTabs.contains(id), let owner = owner(of: window, windows, frames) else { suspected[id] = nil; continue }
             let since = suspected[id] ?? now
-            // A tab already seen in this group (its window left fullscreen or was restored) needs no second look.
-            guard now - since >= Self.settle || groups[id] != nil && groups[id] == groups[owner] else { suspected[id] = since; continue }
+            // A tab already seen in this group (its window left fullscreen or was restored) needs no second look. A new one that no pass has seen
+            // settle can't wait: with a tile of its own it would move away, and never look like a tab again.
+            let isKnownTab = groups[id] != nil && groups[id] == groups[owner]
+            guard now - since >= Self.settle || isKnownTab || isUnseen(id) || held[id] != nil else { suspected[id] = since; continue }
             suspected[id] = nil
             left[id] = nil
             join(id, to: owner)
             if window.inNativeSpace {
                 fullscreenBackground.insert(id)
             } else {
-                background[id] = Mark(since: now, before: window.nodeWorkspace.flatMap { snapshots[$0.name] })
+                // One whose place was just taken keeps the mark from above, which says that it is a tab for certain
+                background[id] = background[id] ?? Mark(since: now, before: window.nodeWorkspace.flatMap { snapshots[$0.name] })
                 // It can't come to the front any more. A tab opened so soon after its window that no pass has seen that one
                 if globalFocus.windowOrNil == window, let other = windows[owner], other.nodeWorkspace === window.nodeWorkspace { refocus(window, id, other) }
             }
@@ -349,6 +361,7 @@ final class NativeTabs {
         held = held.filter { shown.contains($0.key) }
         suspected = suspected.filter { unshown.contains($0.key) }
         known = Set(windows.keys).union(away)
+        firstFrames = firstFrames.filter { known.contains($0.key) }
         let liveGroups = Set(known.compactMap { groups[$0] })
         groups = groups.filter { liveGroups.contains($0.value) }
 
@@ -412,7 +425,10 @@ final class NativeTabs {
             return isAt(frame, left[id]!.places + places(of: id, frames))
         }
         if let only = matches.singleOrNil() { return only }
-        guard let group = groups[window.windowId] else { return nil }
+        guard let group = groups[window.windowId] else {
+            // A new tab. If one that has closed had a next one, that has shown by now. So it is the one that has left the screen and is still there
+            return matches.filter { windows[$0] != nil }.singleOrNil()
+        }
         // An app that is late can move a tab when that one is in front again. So a tab of this group can be anywhere.
         return (matches.isEmpty ? candidates : matches).filter { groups[$0] == group }.singleOrNil()
     }
@@ -420,10 +436,12 @@ final class NativeTabs {
     /// The shown window whose background tab `window` is.
     private func owner(of window: Window, _ windows: [OpaqueWindowId: Window], _ frames: [OpaqueWindowId: CGRect]) -> OpaqueWindowId? {
         if let member = shownMember(of: window.windowId), windows[member]?.inNativeSpace == window.inNativeSpace { return member }
-        return shownBefore.sorted { $0.rawId < $1.rawId }.first { id in
-            guard let other = windows[id], other.app.pid == window.app.pid, other.inNativeSpace == window.inNativeSpace else { return false }
-            return sameFrame(frames[id], frames[window.windowId])
+        let others = shownBefore.sorted { $0.rawId < $1.rawId }.filter { id in
+            windows[id].map { $0.app.pid == window.app.pid && $0.inNativeSpace == window.inNativeSpace } == true
         }
+        if let same = others.first(where: { sameFrame(frames[$0], frames[window.windowId]) }) { return same }
+        // Its app was so slow to name it that the next tab has gone to its tile already. That one came where this one still is
+        return isUnseen(window.windowId) ? others.first { sameFrame(firstFrames[$0], frames[window.windowId]) } : nil
     }
 
     /// Puts a tab in another one's group, leaving the group it was in (it may have been dragged over).

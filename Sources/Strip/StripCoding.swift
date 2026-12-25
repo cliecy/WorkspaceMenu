@@ -75,7 +75,7 @@ extension ColumnStrip: Codable {
         try values.encode(focusedWindow.flatMap { places.position(of: $0)?.column } ?? 0, forKey: .focusedColumn)
         let away = away
         if !away.isEmpty { try values.encode(away, forKey: .away) }
-        try values.encode(workspace.scrollOffset, forKey: .offset)
+        try values.encode(pan?.home ?? workspace.scrollOffset, forKey: .offset) // A pan is nothing to come back to
         let view: View? = workspace.scrollFocus.map { $0.pinned == true ? .centered : .held }
         try values.encodeIfPresent(view, forKey: .view)
         if portrait { try values.encode(true, forKey: .portrait) }

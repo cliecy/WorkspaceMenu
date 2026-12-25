@@ -654,15 +654,21 @@ final class FocusTurn {
         self.picksFocus = picksFocus
         read = owner.nextRead()
         number = Self.cause ?? read
-        time = EngineTime.current.now()
+        let time = EngineTime.current.now()
+        self.time = time
         focus = currentFocus
         let seen = picksWorkspace == nil && !picksFocus ? NativeTabs.shared.shownNow : nil
         self.seen = seen
-        let isSure = owner.isSure(of: focus.live.windowOrNil)
-        // Another tab can be in front of the window that the engine knows. Then only the app can say which one, and for `close` a slow one gets longer.
-        // The others act on the tab that the engine knows, and the one in front takes over its place
-        let isBehind = closes && focus.live.windowOrNil.map { seen?.contains($0.windowId.rawId) == false } ?? false
-        deadline = picksWorkspace != nil ? time + FocusOwner.frontLimit : isSure ? time + (isBehind ? .seconds(3) : FocusOwner.sureLimit) : nil
+        let window = currentFocus.live.windowOrNil
+        let isSure = owner.isSure(of: window)
+        // Another tab can be in front of the window that the engine knows. `close` has to know which one, so a slow app gets longer to say it.
+        // The others needn't wait: they act on the tab that the engine knows, and the one in front takes over its place
+        let isBehind = window.map { seen?.contains($0.windowId.rawId) == false } ?? false
+        let hasOtherTab = isBehind && !closes && window.map { owner.isInFront($0) && owner.appInFront() == $0.app.pid && NativeTabs.shared.nextTabShows(after: $0) } == true
+        let limit: Duration? = picksWorkspace != nil ? FocusOwner.frontLimit
+            : isSure && isBehind && closes ? .seconds(3)
+            : isSure || hasOtherTab ? FocusOwner.sureLimit : nil
+        deadline = limit.map { time + $0 }
         previous = owner.lastTurn
         atKey = owner.requests
         isInARow = previous?.done.isFired == false
@@ -762,6 +768,8 @@ final class FocusTurn {
 
     /// Runs the command. One that picks a workspace also decides when it finds that workspace already in front.
     func run<T>(_ body: @MainActor () async throws -> T) async rethrows -> T {
+        // A refresh can have found the new tab while this one waited. It has to have its place before the command does something with it
+        if picksWorkspace == nil, let window = globalFocus.windowOrNil { try? await NativeTabs.shared.beforeCommand(in: window) }
         if !isOverruled { focus = currentFocus } else if let handedOn { focus = handedOn }
         // Another tab has taken its place while a slow app was asked. The user means the window, not the tab behind
         if let id = focus.windowId, NativeTabs.shared.isBackgroundTab(id), let shown = Window.get(byId: NativeTabs.shared.showing(id)), shown.windowId != id,

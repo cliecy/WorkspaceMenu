@@ -207,7 +207,10 @@ private enum FocusCallback { @TaskLocal static var isRunning = false }
 @MainActor private func tellFocusChanged(from previous: FrozenFocus, to focus: LiveFocus) async {
     let frozenFocus = focus.frozen
     let env = automaticFocusEnv(refreshSessionEvent)
-    _ = await onFocusChanged(env, CmdIoImpl.emptyStdinIgnoringOut, focus)
+    var focusEnv = env
+    if workspaceMenuPointerStaysOnSwitch, frozenFocus.workspaceName != previous.workspaceName,
+       frozenFocus.monitorId_oneBased == previous.monitorId_oneBased { focusEnv.keepMenuPointer = true }
+    _ = await onFocusChanged(focusEnv, CmdIoImpl.emptyStdinIgnoringOut, focus)
     if frozenFocus.workspaceName != previous.workspaceName {
         onWorkspaceChanged(previous.workspaceName, frozenFocus.workspaceName, focus)
     }
