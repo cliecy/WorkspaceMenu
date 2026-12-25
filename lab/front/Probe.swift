@@ -66,7 +66,11 @@ func windowServerFront(_ window: UInt32, _ options: UInt32 = 0x200) -> String {
 
 final class Anchor: NSWindow {
     static var typed: [UInt16] = []
-    override var canBecomeKey: Bool { true }
+    /// While the invisible window is to have the keys, the settings can't.
+    var isBarred = false
+    var mayBeMain = false
+    override var canBecomeKey: Bool { !isBarred }
+    override var canBecomeMain: Bool { !isBarred && (mayBeMain || styleMask.contains(.titled)) }
     override func performKeyEquivalent(with event: NSEvent) -> Bool { true }
     override func keyDown(with event: NSEvent) { Self.typed.append(event.keyCode) }
 }
@@ -126,7 +130,42 @@ let asks: [(name: String, does: (Anchor) -> Void)] = [
         onActive = { DispatchQueue.main.async { window.orderBack(nil) } }
         axError = causedByUser(3)
     }),
+    ("anchor is main", { window in
+        window.mayBeMain = true
+        window.makeMain()
+        window.makeKey()
+        axError = causedByUser(3)
+    }),
+    ("settings barred", { window in
+        settings.isBarred = true
+        window.makeKey()
+        axError = causedByUser(3)
+    }),
+    ("anchor is main, settings barred", { window in
+        (window.mayBeMain, settings.isBarred) = (true, true)
+        window.makeMain()
+        window.makeKey()
+        axError = causedByUser(3)
+    }),
+    ("settings lower", { window in
+        settings.level = NSWindow.Level(rawValue: NSWindow.Level.normal.rawValue - 1)
+        window.makeKey()
+        onActive = { DispatchQueue.main.async { putBelow() } }
+        axError = causedByUser(3)
+    }),
+    ("settings put below", { window in
+        window.makeKey()
+        onActive = { putBelow() }
+        axError = causedByUser(3)
+    }),
 ]
+/// Right behind the other app's window, as an ordinary window again.
+func putBelow() {
+    let rows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] ?? []
+    let theirs = rows.first { $0[kCGWindowOwnerName as String] as? String == "Target" && $0[kCGWindowLayer as String] as? Int == 0 }?[kCGWindowNumber as String] as? Int
+    settings.level = .normal
+    if let theirs { settings.order(.below, relativeTo: theirs) }
+}
 
 struct Trial { let window: String, ask: Int, isByHotkey: Bool, isParked: Bool }
 
@@ -162,6 +201,7 @@ var hotkeyAt: Double?, onHotkey: (() -> Void)?
 @MainActor func play(_ trial: Trial, _ window: Anchor, _ target: NSRunningApplication) -> String {
     let element = AXUIElementCreateApplication(target.processIdentifier)
     onActive = nil
+    (settings.isBarred, settings.level, window.mayBeMain) = (false, .normal, false)
     window.orderOut(nil)
     pass(50)
     // The user has had our settings open and typed there, and has gone to the other app since. "Brought": later our app came to
@@ -223,12 +263,13 @@ var hotkeyAt: Double?, onHotkey: (() -> Void)?
     } else {
         asks[trial.ask].does(window)
     }
-    var isFront: Double?, isActive: Double?, isKey: Double?, isFirstTyped = false, lost = 0
+    var isFront: Double?, isActive: Double?, isKey: Double?, isFirstTyped = false, lost = 0, topFrom: Double?, topTo: Double?
     while nowMs() < asked + 900 {
         pass(1)
         let now = nowMs() - asked
         if NSWorkspace.shared.frontmostApplication == me { isFront = isFront ?? now } else if isFront != nil { lost += 1 }
         if NSApp.isActive { isActive = isActive ?? now }
+        if settingsAreOnTop(target.processIdentifier) { (topFrom, topTo) = (topFrom ?? now, now) }
         if NSApp.isActive, window.isKeyWindow { isKey = isKey ?? now }
         if now > 150, !isFirstTyped { isFirstTyped = true; ask(CGKeyCode(kVK_ANSI_J)) }
     }
@@ -240,7 +281,7 @@ var hotkeyAt: Double?, onHotkey: (() -> Void)?
     let isVisible = window.occlusionState.contains(.visible)
     let onScreen = (CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]])?.contains { $0[kCGWindowNumber as String] as? Int == window.windowNumber } == true
     let start = started == target ? "" : " STARTED WITH \(started?.localizedName ?? "nobody")"
-    return "\(ms(isFront))\t\(ms(isActive))\t\(ms(isKey))\t\(who(kVK_ANSI_J))\t\(who(kVK_ANSI_K))\t\(isVisible ? "visible" : "occluded")\t\(onScreen ? "listed" : "unlisted")\t\(axError)\tlost \(lost)\(start)\(settings.isVisible ? "\(hadKeys ? "" : " NEVER HAD KEYS"), settings before \(wasOnTop ? "on top" : "behind")\(keyBefore ? " as key window" : ""), now \(settingsAreOnTop(target.processIdentifier) ? "ON TOP" : "behind")\(settings.isKeyWindow ? " WITH THE KEYS" : "")" : "")"
+    return "\(ms(isFront))\t\(ms(isActive))\t\(ms(isKey))\t\(who(kVK_ANSI_J))\t\(who(kVK_ANSI_K))\t\(isVisible ? "visible" : "occluded")\t\(onScreen ? "listed" : "unlisted")\t\(axError)\tlost \(lost)\(start)\(settings.isVisible ? "\(hadKeys ? "" : " NEVER HAD KEYS"), settings before \(wasOnTop ? "on top" : "behind")\(keyBefore ? " as key window" : ""), on top from \(ms(topFrom)) to \(ms(topTo)), now \(settingsAreOnTop(target.processIdentifier) ? "ON TOP" : "behind")\(settings.isKeyWindow ? " WITH THE KEYS" : "")" : "")"
 }
 
 @MainActor func runProbe() {
@@ -261,13 +302,12 @@ var hotkeyAt: Double?, onHotkey: (() -> Void)?
         return write("# no target", to: "result.tsv")
     }
     var trials: [Trial] = []
-    for name in ["by user, front only", "ordered front, by user, front only"] {
-        for isBrought in [true, false] { trials.append(Trial(window: "tiny", ask: asks.firstIndex { $0.name == name }!, isByHotkey: false, isParked: isBrought)) }
+    for name in ["by user, front only", "anchor is main", "settings barred", "anchor is main, settings barred", "settings lower", "settings put below"] {
+        trials.append(Trial(window: "tiny", ask: asks.firstIndex { $0.name == name }!, isByHotkey: false, isParked: false))
     }
-    trials.append(Trial(window: "tiny", ask: 0, isByHotkey: true, isParked: true))
     let anchors = Dictionary(uniqueKeysWithValues: kinds.map { ($0, makeAnchor($0)) })
     write("window\task\ttrigger\ttarget\tfront ms\tactive ms\tkey ms\tkey at 150\tkey at 900\twindow is\tin the list\terror", to: "result.tsv")
-    for _ in 0 ..< 12 {
+    for _ in 0 ..< 10 {
         for trial in trials.shuffled() {
             let result = play(trial, anchors[trial.window]!, target)
             write("\(trial.window)\t\(asks[trial.ask].name)\t\(trial.isByHotkey ? "hotkey" : "none")\t\(trial.isParked ? "settings brought" : "settings used")\t\(result)", to: "result.tsv")
