@@ -56,6 +56,24 @@ struct LeftPlacesTest {
 
     // MARK: Nothing else changes
 
+    /// The other tabs are no windows of their own when it comes back, not even for a moment.
+    @Test(arguments: [WorkspaceMenuTilingLayout.free, .shaped(.main)]) func aWindowWithTabs(_ layout: WorkspaceMenuTilingLayout) async throws {
+        let bench = try await three()
+        tiles(layout); try await bench.onePass()
+        for (new, old) in [("b2", "b"), ("b3", "b2")] { bench.selectTab(new, insteadOf: bench[old]); try await bench.onePass() }
+        bench.command("resize width +150"); try await bench.settle()
+        let before = frames(bench)
+        for _ in 1 ... 2 {
+            try await leave(bench, bench["b3"], .hiddenApp)
+            #expect(bench["a"].frame.width + bench["c"].frame.width == 1920)
+            try await bench.onePass()
+            try await comeBack(bench, bench["b3"])
+            expectSame(frames(bench), before)
+            #expect(["b", "b2"].allSatisfy { NativeTabs.shared.isBackgroundTab(bench[$0].windowId) })
+        }
+        try await bench.finish()
+    }
+
     /// As seen on the Mac: the one on the left was on the right afterwards.
     @Test(arguments: ways) func leftStaysLeft(_ way: BenchWindow.Away) async throws {
         let bench = try await PassBench()
