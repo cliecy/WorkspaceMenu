@@ -148,7 +148,8 @@ final class FocusOwner {
         if window.parent is MacosPopupWindowsContainer { return .popup(pid: window.app.pid) }
         // A minimized window or one of a hidden app has no workspace to go to
         guard let workspace = window.toLiveFocusOrNil()?.workspace else { return .nothing }
-        return .window(target(window), isElsewhere: workspace != currentFocus.live.workspace, isNew: known?.contains(window.number) == false)
+        return .window(target(window), isElsewhere: workspace != currentFocus.live.workspace, isNew: known?.contains(window.number) == false,
+                       hasSpace: window.inNativeSpace)
     }
 
     private func hasEnded(_ id: OpaqueWindowId) async -> Bool {
