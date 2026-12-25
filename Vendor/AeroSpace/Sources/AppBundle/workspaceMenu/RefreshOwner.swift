@@ -7,7 +7,7 @@ struct RefreshSource {
     /// The apps to ask when everything is wanted.
     var apps: @MainActor () -> Set<pid_t>
     var ask: @MainActor (pid_t) async throws -> AppWindows
-    /// Puts a window into the tree. Nil if its app didn't say what kind of window it is.
+    /// Puts a window into the tree (`RefreshOwner.appeared`). Nil if it can't.
     var register: @MainActor (OpaqueWindowId, pid_t) async throws -> Window?
     /// The screen is locked, the displays sleep, or someone else is using the Mac. Apps list no windows then.
     var isAway: @MainActor () -> Bool
@@ -54,6 +54,7 @@ final class RefreshOwner {
     private var questions: [pid_t: Task<Void, Never>] = [:]
     private var pass: Task<Void, Never>?
     private var look: Task<Void, Never>?
+    private var watch: Task<Void, Never>?
     private var alarm: (due: ContinuousClock.Instant, task: Task<Void, Never>)?
     private var doubts = WindowDoubts()
     /// Workspaces as they were before a window in them counted as closed.
@@ -109,6 +110,8 @@ final class RefreshOwner {
     func stop() {
         source = nil
         cut()
+        watch?.cancel()
+        watch = nil
     }
 
     /// For tests.
@@ -124,7 +127,7 @@ final class RefreshOwner {
 
     /// For tests.
     var isAtRest: Bool {
-        questions.isEmpty && !requests.isPassRunning && look == nil && (source == nil || !TrayMenuModel.shared.isEnabled || requests.due == nil)
+        questions.isEmpty && !requests.isPassRunning && look == nil && watch == nil && (source == nil || !TrayMenuModel.shared.isEnabled || requests.due == nil)
     }
 
     // MARK: Carrying out
@@ -221,6 +224,12 @@ final class RefreshOwner {
             }
             if case .has(_, _, let unread) = answer.windows, !unread.isEmpty { unsettled.unread.insert(pid) }
         }
+        for window in popups where work.answers[window.app.pid] != nil || work.windows[window.windowId] != nil {
+            try checkCancellation(.cancellable)
+            try await settle(window)
+            // It may have the keyboard, and this pass has already asked who has
+            if window.nodeWorkspace != nil { unsettled.inDoubt.insert(window.app.pid) }
+        }
         let known = Window.all.map(\.windowId).toSet()
         for (pid, answer) in answers {
             guard case .has(let has, _, _) = answer.windows else { continue }
@@ -232,6 +241,8 @@ final class RefreshOwner {
                 }
             }
         }
+        for window in newWindows where isReady(window) { unsettled.unread.insert(window.app.pid) } // Its app didn't say what it is
+        watchNewWindows()
         return unsettled
     }
 
@@ -243,7 +254,7 @@ final class RefreshOwner {
 
     private func leave(_ window: Window) {
         if window.lifeStatus == .dead { return }
-        cacheClosedWindowIfNeeded()
+        if !(window.parent is MacosPopupWindowsContainer) { cacheClosedWindowIfNeeded() }
         let workspace = window.nodeWorkspace
         if let workspace, before[workspace.name] == nil { before[workspace.name] = TreeSnapshot(workspace) }
         window.lifeStatus = .dead
@@ -265,12 +276,68 @@ final class RefreshOwner {
         if let workspace = window.nodeWorkspace { before[workspace.name] = nil }
         window.garbageCollect()
     }
+
+    // MARK: New windows
+
+    /// How long a new window can take to show up.
+    static let showTime: Duration = .milliseconds(300)
+
+    private var popups: [Window] { macosPopupWindowsContainer.children.filterIsInstance(of: Window.self).filter { $0.lifeStatus != .dead } }
+    private var newWindows: [Window] { popups.filter { $0.isNewSince != nil } }
+
+    /// The tree didn't know the window. Like every window, it is among the popups until it is clear that it is more than that.
+    func appeared(_ window: Window, at rect: Rect?) async throws {
+        window.isNewSince = now
+        SwitchDriver.shared.appears(window.number, at: rect)
+        try await settle(window)
+    }
+
+    /// If a popup is a window to lay out, it gets its place on the workspace in front. Nothing waits between the last look at
+    /// it and that, so it never comes to a workspace that the user has left.
+    func settle(_ window: Window) async throws {
+        guard isReady(window), case .succ(let type)? = try await window.getWindowType(.cancellable) else { return }
+        // It may have closed while its app took its time, or somebody else was faster
+        guard window.parent is MacosPopupWindowsContainer, window.lifeStatus != .dead, isReady(window) else { return }
+        if type == .popup { return window.isNewSince = nil }
+        let display = isStartup ? SwitchDriver.shared.frame(of: window)?.center.monitorApproximation ?? mainMonitorInfo : nil
+        window.relayoutWindow(as: type, on: display?.visibleWorkspace ?? globalFocus.workspace)
+        let isNew = window.isNewSince != nil
+        window.isNewSince = nil
+        if isNew, try await restoreClosedWindowsCacheIfNeeded(newlyDetectedWindow: window) { return }
+        await runOnWindowDetected(ifConventional: window)
+    }
+
+    /// What its app calls it counts now. While a window opens or closes that can be anything, so it has to be on screen. A new
+    /// one that doesn't show up for a while counts all the same: it is minimized or on another Space, for example.
+    private func isReady(_ window: Window) -> Bool {
+        let glance = SwitchDriver.shared.glance(at: window)
+        if glance?.isAboveAll == true {
+            window.isNewSince = nil // It is a popup
+            return false
+        }
+        if glance?.isOnScreen == true { return true }
+        return window.isNewSince.map { isStartup || window.app.isHidden || now >= $0 + Self.showTime } ?? false
+    }
+
+    /// Nobody says when a window shows up. So those that don't show yet are looked for until they do.
+    private func watchNewWindows() {
+        let missing = newWindows.filter { !isReady($0) }
+        if missing.isEmpty || watch != nil || source == nil { return }
+        watch = Self.start { [self] in
+            await EngineTime.current.sleep(now + WindowSight.shortestPause)
+            if Task.isCancelled { return }
+            watch = nil
+            for window in missing where window.isNewSince != nil && isReady(window) { request(.app(window.app.pid), .globalObserver("newWindow")) }
+            watchNewWindows()
+        }
+    }
 }
 
 extension AppWindows {
     @MainActor fileprivate var changesTree: Bool {
         switch self {
-            case .has(let has, let missing, _): !missing.isEmpty || has.keys.contains { Window.get(byId: $0) == nil }
+            case .has(let has, let missing, _):
+                !missing.isEmpty || !Window.all.filter { $0.isNewSince == nil }.map(\.windowId).toSet().isSuperset(of: has.keys)
             case .silent: false
             case .quit: true
         }

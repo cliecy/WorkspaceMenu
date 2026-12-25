@@ -102,6 +102,21 @@ struct SeenWindowsTest {
         #expect(sight.look(at: [5]) == .unusable(.noAnswer) && sight.lookAtAll() == .unusable(.noAnswer))
     }
 
+    /// Also of a window that isn't on screen, and asked for anew each time: an app can change the layer.
+    @Test func aGlanceSaysWhichLayerAWindowIsOnNow() {
+        let server = FakeServer([5: left])
+        let sight = WindowSight(from: server.source)
+        server[5]?.layer = 1000
+        #expect(sight.glance(at: 5) == WindowGlance(layer: 1000, isOnScreen: true))
+        server[5]?.isOnScreen = false
+        server[5]?.layer = 0
+        #expect(sight.glance(at: 5) == WindowGlance(layer: 0, isOnScreen: false) && sight.glance(at: 6) == nil)
+        server.isAnswering = false
+        #expect(sight.glance(at: 5) == nil)
+        let above = [-1, 0, 3, 4, 8, 25, 100, 101, 103, 1000].filter { WindowGlance(layer: $0, isOnScreen: true).isAboveAll }
+        #expect(above == [4, 25, 100, 103, 1000])
+    }
+
     @Test func oneBrokenRowMakesTheReadingUnusable() {
         let server = FakeServer([5: left, 7: right])
         server.breaksRow = 7
