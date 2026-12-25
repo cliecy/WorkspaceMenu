@@ -85,7 +85,7 @@ extension Workspace {
                 strip.act(on: window.windowId.rawId) { $0.toggleFullWidth(portrait: isPortrait) }
             }
         }
-        if strip.isPanned, !keepsPan(strip, self) { strip.endPan() }
+        if strip.isPanned, !keepsPan(&strip, self) { strip.endPan() }
         strip.fit(on: stripScreen, minimumSizes: smallestSizes, holdsView: isEdgeHeld(in: strip))
         strips[name] = KeptStrip(strip: strip)
 
