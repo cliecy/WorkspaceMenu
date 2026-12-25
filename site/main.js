@@ -14,7 +14,7 @@ const turn = ([x, y, w, h]) => [y, x, h, w]
 function slots(lay, n, v, ratio = lay === 'centered' ? .5 : .6, weights, from = 0) {
   if (n < 1) return []
   if (lay === 'scrolling') { // one row that runs past the screen; `from` is the first column in view
-    const w = v ? 1 : .5
+    const w = v || n === 1 ? 1 : .5 // a window on its own fills the screen
     return Array.from({length: n}, (_, i) => [(i - from) * w, 0, w, 1])
   }
   if (n === 1 || lay === 'max') return Array.from({length: n}, () => [0, 0, 1, 1])
