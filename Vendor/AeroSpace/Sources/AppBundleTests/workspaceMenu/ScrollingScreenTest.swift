@@ -57,7 +57,7 @@ struct ScrollingScreenTest {
         let bench = try await bench()
         bench.forgetAsked()
         try await bench.onePass()
-        #expect(bench.windows.allSatisfy { $0.asked.topLeft == nil && $0.asked.size == nil })
+        #expect(bench.windows.allSatisfy { $0.asked.topLeft == nil && $0.asked.size == nil }, "\(bench.windows.map { "\($0) \($0.asked)" }) \(bench.log.text)")
         try await bench.finish()
     }
 
