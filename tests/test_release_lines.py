@@ -38,6 +38,11 @@ fail = hub / "fail"  # "release edit": this call fails once
 if fail.exists() and " ".join(a).startswith(fail.read_text()):
     fail.unlink()
     sys.exit("HTTP 502")
+at = hub / "at"  # "release view": right before this call, the script `meanwhile` runs
+if at.exists() and " ".join(a).startswith(at.read_text()):
+    at.unlink()
+    subprocess.run([sys.executable, hub / "meanwhile"], check=True)
+    state = json.loads((hub / "state.json").read_text())
 def opt(name, default=None):
     return a[a.index(name) + 1] if name in a else default
 def show(value):
@@ -78,7 +83,9 @@ elif a[:2] in (["release", "create"], ["release", "upload"]):
     save()
 elif a[:2] == ["release", "download"]:
     for i, x in enumerate(a):
-        if x == "-p":
+        if x == "-p" and opt("-O") == "-":
+            print((hub / "assets" / a[2] / a[i + 1]).read_text(), end="")
+        elif x == "-p":
             to = Path(opt("-D")) / a[i + 1]
             if to.exists() and "--clobber" not in a:
                 sys.exit(f"{to} already exists")
@@ -113,7 +120,7 @@ version=${WORKSPACEMENU_VERSION:-$(sed -n '/CFBundleShortVersionString/{n;s/.*<s
 mkdir -p "build/release-$version"
 cd "build/release-$version"
 cp ../ci/WorkspaceMenu-"$version"-macOS* .
-if [[ -f $HUB/meanwhile ]]; then python3 "$HUB/meanwhile"; fi  # somebody else publishes something
+if [[ -f $HUB/meanwhile && ! -f $HUB/at ]]; then python3 "$HUB/meanwhile"; fi  # somebody else publishes something
 # Signing twice never gives the same file: the signature holds the time.
 for zip in *.zip; do uuidgen >> "$zip"; shasum -a 256 "$zip" > "$zip.sha256"; done
 cd ../..

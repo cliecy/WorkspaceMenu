@@ -119,6 +119,8 @@ if [[ -n $promote ]]; then
     exit 0
 fi
 
+state_now() { python3 -B scripts/release_plan.py --repo "$repo" state "$tag"; }
+
 read_marks() {
     local marks
     marks=$(python3 -B scripts/release_plan.py --repo "$repo" marks "$tag")
@@ -203,7 +205,10 @@ mkdir -p "$out"
 cp "$work/build/release-$version/$zip" "$work/build/release-$version/$zip.sha256" "$out/"
 (cd "$out" && shasum -a 256 -c "$zip.sha256")
 
+# While this waits or signs, a push to main can let the Release workflow finish the same draft with its own ZIP, which
+# has another checksum. Two tries must not mix.
 echo "==> Uploading to the draft release"
+[[ $(state_now) == draft ]] || die "$tag changed while this ran: the Release workflow goes on with it too. Nothing more done here. Run this again to finish or check it."
 gh release upload "$tag" -R "$repo" --clobber "$out/$zip" "$out/$zip.sha256"
 check=$(mktemp -d)
 gh release download "$tag" -R "$repo" -p "$zip" -p "$zip.sha256" -D "$check"
@@ -218,6 +223,8 @@ echo "..."
 echo "Edit the draft notes at https://github.com/$repo/releases first if this release changes defaults or needs more upgrade notes."
 read -r -p "Publish WorkspaceMenu $version now? [y/N] " answer
 [[ $answer == [yY] ]] || { echo "Left as a draft. Run this again to publish it.$([[ $beta == yes ]] || echo " The next push to $branch publishes it too.")"; exit 0; }
+[[ $(state_now) == draft && $(gh release download "$tag" -R "$repo" -p "$zip.sha256" -O -) == "$(cat "$out/$zip.sha256")" ]] \
+    || die "$tag changed while this ran: the Release workflow goes on with it too. Nothing more done here. Run this again to finish or check it."
 read_marks  # another version may have come out while this waited
 gh release edit "$tag" -R "$repo" --draft=false "${flags[@]}"
 echo "Published https://github.com/$repo/releases/tag/$tag (${flags[*]}). $note"

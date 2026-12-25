@@ -22,6 +22,23 @@ CALLS = ["release create", "push the tag", "release upload", "release download",
 LOCK = threading.Lock()
 ON_MAC = unittest.skipUnless(shutil.which("plutil"), "release.sh needs macOS")
 
+# The workflow publishes 2.1.1 with a ZIP that it signed itself.
+OTHER_ZIP = '''
+import hashlib, json, os
+from pathlib import Path
+hub = Path(os.environ["HUB"])
+state = json.loads((hub / "state.json").read_text())
+for r in state["releases"]:
+    r["isLatest"] = r["tagName"] == "v2.1.1"
+    r["isDraft"] = False
+(hub / "state.json").write_text(json.dumps(state))
+folder = hub / "assets/v2.1.1"
+folder.mkdir(parents=True, exist_ok=True)
+name = "WorkspaceMenu-2.1.1-macOS-universal.zip"
+(folder / name).write_text("the workflow's ZIP")
+(folder / (name + ".sha256")).write_text(hashlib.sha256(b"the workflow's ZIP").hexdigest() + "  " + name + "\\n")
+'''
+
 
 class Keep:
     """Takes the place of a test for a repository that more than one test copies."""
@@ -230,6 +247,26 @@ class Repeat(Case):
             self.assertTrue(hub.release(hub.tag)["body"].endswith("Edited."))
 
         self.each([(2,), (3,)], check)
+
+    @ON_MAC
+    def test_the_workflow_finishes_it_while_release_sh_waits(self):
+        """A push to main lets the workflow go on with the draft of release.sh. Its ZIP has another checksum, so
+        release.sh must neither replace the published files nor give Homebrew its own checksum."""
+        def check(call):
+            hub = ready(self, 2)
+            (hub.root / "meanwhile").write_text(OTHER_ZIP, encoding="utf-8")
+            (hub.root / "at").write_text(call, encoding="utf-8")
+            done = hub.release_sh("v2.1.1")
+            self.assertNotEqual(done.returncode, 0, call)
+            self.assertIn("changed while this ran", done.stderr, call)
+            zip_file = next((hub.root / "assets" / "v2.1.1").glob("*.zip"))
+            self.assertEqual(zip_file.read_text(encoding="utf-8"), "the workflow's ZIP", call)
+            self.assertEqual(hub.load()["tap_prs"], [], call)
+            done = hub.release_sh("v2.1.1")
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            self.assert_out(hub, call)
+
+        self.each([("run download",), ("release view",)], check)
 
     def test_a_withdrawn_release_does_not_come_back_by_itself(self):
         """Somebody deletes a bad release and keeps its tag. The next push must leave it at that."""
