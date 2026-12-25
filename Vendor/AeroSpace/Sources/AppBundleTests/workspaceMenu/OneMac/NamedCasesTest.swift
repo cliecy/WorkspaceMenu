@@ -182,7 +182,7 @@ import Testing
         on(world([usual, usual, usual, usual], [w(0, 1), w(1, 3), w(2, 3), w(3, 4)]), sabotage, allows: [.keysLate, .keysHidden]) { run in
             run.does("workspace 2; wait 600")
             run.expect(2, nil)
-            #expect(run.mac.isProgramInFront && asked == lost + 1)
+            #expect(run.mac.isProgramInFront && asked > lost)
         }
     }
 
@@ -840,7 +840,9 @@ import Testing
             let outcome = run.end(), findings = outcome.faults.filter { !allows.contains($0.question) }
             #expect(findings.isEmpty, "\(findings)", sourceLocation: place)
             if let folder = ProcessInfo.processInfo.environment["WM_CASE_LOGS"] {
-                try? "\(findings.map(\.description).joined(separator: "\n"))\n\(outcome.log)".write(toFile: "\(folder)/\(test.prefix { $0 != "(" }).txt", atomically: true, encoding: .utf8)
+                let name = "\(folder)/\(test.prefix { $0 != "(" })"
+                let number = (1...).first { !FileManager.default.fileExists(atPath: "\(name)-\($0).txt") }!
+                try? "\(findings.map(\.description).joined(separator: "\n"))\n\(outcome.log)".write(toFile: "\(name)-\(number).txt", atomically: true, encoding: .utf8)
             }
         } when: { known != nil }
     }

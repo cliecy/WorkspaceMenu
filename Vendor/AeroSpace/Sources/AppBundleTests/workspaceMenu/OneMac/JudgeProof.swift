@@ -104,6 +104,8 @@ private struct Fault {
             case .inView: Fault(also: [.oldOverNew, .oldStays]) { app { $0.moves = { app, id, point, go in id == 5 && !app.isInView(point) ? .answer(()) : go(point) } } }
             // Window 6 comes to a place beside its own, whatever it is asked for
             case .place: Fault(also: [.bare, .writes, .oldOverNew]) { app { $0.moves = { app, id, point, go in go(id == 6 && app.isInView(point) ? Point(x: point.x + 40, y: point.y) : point) } } }
+            // Window 2 shows another tab, and the one before still counts as shown
+            case .hole: Fault(steps: [.key("workspace 2"), .wait(1500), .tab(-2), .wait(3000)]) { Sabotage(isOnASpace: { $1 || $0.place == .behindTab }) }
             // Four columns, and the left one of the two in view comes to a place where it covers the other
             case .strip: Fault(also: [.place, .writes, .oldOverNew, .slides], world: .scrolling, steps: [.key("focus right"), .wait(1500), .key("focus right"), .wait(3000)]) {
                 app { $0.moves = { app, id, point, go in go(id == 2 && app.isInView(point) ? Point(x: point.x + 300, y: point.y) : point) } }

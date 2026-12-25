@@ -24,6 +24,7 @@ enum Question: String, CaseIterable, Comparable {
     case corner = "a window of a visible workspace is out of sight"
     case inView = "a window of a hidden workspace is in view"
     case place = "a window is not at its place"
+    case hole = "a tile is kept for a window that isn't there"
     case strip = "the columns of a scrolling workspace don't stand right"
     case order = "a tile has another place among the others than before"
     case flag = "an app has not got its flag back"
@@ -1064,6 +1065,10 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
                 }
                 places[window.id] = window.shown
             }
+        }
+        for (id, slot) in slots.sorted(by: { $0.key < $1.key }) {
+            let isThere = mac.windows[id].map { $0.place == .desktop && !$0.app.isHidden } ?? false
+            if !isThere { find(.hole, window: id, " isn't there and has the place \(Self.text(slot))") }
         }
     }
 
