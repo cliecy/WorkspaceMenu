@@ -49,8 +49,8 @@ struct ScreenSnapshot: Equatable {
     let name: String
     let frame: CGRect
     let builtIn: Bool
-    /// The most a status item can get in this menu bar: what is right of the notch, or the right half, since the left one belongs to
-    /// the menus of the app in front. The other status items take some of it as well.
+    /// The most a status item can get in this menu bar: what is right of the notch. Without a notch this is a guess, the right half:
+    /// it can get more while the app in front has few menus. The other status items take some of it as well.
     var menuBarRoom: CGFloat { besideNotch ?? frame.width / 2 }
     var besideNotch: CGFloat?
 }
@@ -362,11 +362,12 @@ final class AppModel: ObservableObject {
 
     // MARK: Derived state
 
-    /// Why the strip can't be seen on some display, in words, or nil. It only says so: the strip never gets narrower by itself.
+    /// Why the strip can't be seen on some display, or not always, in words, or nil. It only says so: the strip never gets narrower by itself.
     func stripTooWide(_ width: CGFloat) -> String? {
         let small = screens().filter { $0.menuBarRoom < width }
-        guard let room = small.map(\.menuBarRoom).min() else { return nil }
-        return L.stripTooWide(Int(width.rounded(.up)), room: Int(room), on: small.map(\.name))
+        if small.isEmpty { return nil }
+        return L.stripTooWide(Int(width.rounded(.up)), room: Int(small.compactMap(\.besideNotch).min() ?? 0),
+                              besideNotch: small.filter { $0.besideNotch != nil }.map(\.name), elsewhere: small.filter { $0.besideNotch == nil }.map(\.name))
     }
     var stripTooWide: String? { stripTooWide(MenuBarStrip(content: MenuBarStrip.content(self), appearance: NSAppearance.currentDrawing(), icons: icons).width) }
 

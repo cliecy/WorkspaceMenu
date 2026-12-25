@@ -678,10 +678,18 @@ enum L {
     static func dropKeeps(_ workspace: String, on display: String) -> String {
         tr("Keep workspace \(workspace) on \(display)", "把工作区 \(workspace) 固定到「\(display)」")
     }
-    /// The strip can't show on these displays, whatever app is in front.
-    static func stripTooWide(_ width: Int, room: Int, on displays: [String]) -> String {
-        tr("The strip is \(width) points wide, and the menu bar of \(displays.joined(separator: ", ")) has room for \(room) at most. macOS hides it there. Show fewer app icons, or only the current workspace.",
-           "菜单栏条宽 \(width) 点，而\(displays.map { "「\($0)」" }.joined(separator: "、"))的菜单栏最多只放得下 \(room) 点，macOS 会在那里隐藏它。请减少应用图标，或只显示当前工作区。")
+    /// Beside a notch the strip can't show, whatever app is in front. Elsewhere it depends on that app's menus.
+    static func stripTooWide(_ width: Int, room: Int, besideNotch: [String], elsewhere: [String]) -> String {
+        func names(_ displays: [String]) -> String { tr(displays.joined(separator: ", "), displays.map { "「\($0)」" }.joined(separator: "、")) }
+        var text = tr("The strip is \(width) points wide.", "菜单栏条宽 \(width) 点。")
+        if !besideNotch.isEmpty {
+            text += tr(" The menu bar of \(names(besideNotch)) has room for \(room) at most beside the notch, so macOS hides it there.",
+                       "\(names(besideNotch))的刘海旁最多只放得下 \(room) 点，macOS 会在那里隐藏它。")
+        }
+        if !elsewhere.isEmpty {
+            text += tr(" On \(names(elsewhere)) it may not fit when the app in front has many menus.", "在\(names(elsewhere))上，最前面的应用菜单较多时可能放不下。")
+        }
+        return text + tr(" Show fewer app icons, or only the current workspace.", "可以减少应用图标，或只显示当前工作区。")
     }
     static var stripPositionHint: String {
         tr("Try switching to Finder to free up space. When WorkspaceMenu appears, hold ⌘ Command and drag it to the right, near the clock.",
