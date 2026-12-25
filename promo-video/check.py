@@ -16,13 +16,13 @@ r=subprocess.run([F,'-v','error','-i',p,'-vf',f'scale={W}:{H}:flags=area','-pix_
 v=np.frombuffer(r,np.uint8).reshape(-1,H,W).astype(np.float32);d=np.abs(np.diff(v,axis=0)).mean((1,2))
 print('frames',len(v),'expected',J['dur']*60,'| darkest frame mean',round(v.mean((1,2)).min(),1),'| exact repeats',int((d==0).sum()),'longest run',max([len(x) for x in re.findall('1+',''.join('1' if x==0 else '0' for x in d))]+[0]))
 # a dropped frame would show as a jump: steps between frames against their neighbours, outside the planned cuts
-cuts=[J['TL'][k] for k in('s3','s4')];big=[(round((n+1)/60,3),round(float(d[n]),1)) for n in range(2,len(d)-2) if d[n]>6 and d[n]>4*max(np.median(d[max(0,n-3):n+4]),.5)]
+big=[(round((n+1)/60,3),round(float(d[n]),1)) for n in range(2,len(d)-2) if d[n]>6 and d[n]>4*max(np.median(d[max(0,n-3):n+4]),.5)]
 print('sudden changes',big)
 subprocess.run([F,'-y','-v','error','-i',p,'-ac','1','-ar','48000',f'work/_{tag}.wav']);x,sr=sf.read(f'work/_{tag}.wav')
 fr,t,Z=stft(x,sr,nperseg=512,noverlap=512-96);M=np.log1p(60*np.abs(Z)[fr>900]);fl=np.maximum(0,np.diff(M,axis=1)).sum(0);tm=t[1:]
 rows=[]
 for c in J['cues']:
-  if c['k'] in('plane','whoosh','line1','line2'):continue
+  if c['k'] in('plane','follow','line1','line2','soft','slide','turn'):continue
   m=(tm>c['t']-.05)&(tm<c['t']+.05);q=fl[m];pk=tm[m][q.argmax()];rows.append((c['k'],c['t'],round((pk-c['t'])*1000),round(q.max()/np.median(fl[(tm>c['t']-1)&(tm<c['t']+1)]),1)))
 off=np.array([a[2] for a in rows]);print('onsets',len(rows),'| offset ms: median',np.median(off),'worst',off[np.abs(off).argmax()],'|',[a for a in rows if abs(a[2])>17 or a[3]<2])
 for c in J['cues']:
