@@ -174,6 +174,38 @@ import Testing
         }
     }
 
+    /// Cmd-W, Cmd-H and Cmd-Q. macOS goes on with an app from another workspace, and nobody has chosen that one. The engine hears only
+    /// of Command, as with Cmd-Tab. `held`: it is let go before macOS has the next app in front, or after that.
+    @Test(arguments: ["shut -1", "hide 0", "quits 0"], [30, 100, 200]) func f15CommandWithAnotherKeyIsNoCmdTab(_ step: String, _ held: Int) {
+        for (seed, cost) in [1, 10, 40, 100].enumerated() {
+            var world = world([takes(cost.ms), usual, usual, usual], [w(0, 1), w(1, 2), w(2, 3), w(3, 4)])
+            world.seed = UInt64(seed)
+            (world.habits.holdsCommandFor, world.habits.tellsHiddenAfter) = (held.ms, 100.ms)
+            on(world, known: step == "shut -1" ? "35: Command is up when macOS brings the next app, and the end of the window isn't known yet" : nil) { run in
+                run.does("workspace 2; wait 1000; workspace 1; wait 2000; \(step); wait 3000")
+                run.expect(1, nil)
+            }
+        }
+    }
+
+    /// Cmd-M or Cmd-W on a window whose app has another one on another workspace. macOS shows that one at once, and nobody has chosen it
+    /// with Cmd-`. `told`: the app says only then that the first one is in the Dock. Seed 68.
+    @Test(arguments: ["minimise -3", "shut -3"], [0, 330]) func f16CommandWithAnotherKeyPicksNoOtherWindow(_ step: String, _ told: Int) {
+        for (seed, cost) in [1, 10, 40, 100].enumerated() {
+            for held in [30, 140] {
+                for pause in [300, 2500] {
+                    var world = world([usual, takes(cost.ms), usual], [w(0, 1), w(1, 2), w(1, 4), w(2, 3)])
+                    world.seed = UInt64(seed)
+                    (world.habits.holdsCommandFor, world.habits.tellsMinimisedAfter) = (held.ms, told.ms)
+                    on(world, known: "36: a window that has just left the screen, and Command: that counts as Cmd-`") { run in
+                        run.does("workspace 4; wait \(pause); \(step); wait 4000")
+                        run.expect(4, nil)
+                    }
+                }
+            }
+        }
+    }
+
     /// The person types in something that isn't ours, such as a password dialog.
     @Test func f4AWindowThatDidntHaveTheKeysCloses() {
         on(world([usual, usual], [w(0, 1), w(1, 1), w(1, 2)])) { run in
@@ -828,6 +860,22 @@ import Testing
             run.expect(1, nil)
             run.does("unhide 0; wait 2000")
             run.expect(1, 1)
+        }
+    }
+
+    /// A click into its window, and Cmd-H soon after that. Seed 184, there with another tab in between.
+    @Test(arguments: [100, 200, 500], [false, true]) func d3AnAppIsHiddenRightAfterAClick(_ pause: Int, isTabbed: Bool) {
+        for (seed, cost) in [1, 15, 40].enumerated() {
+            for told in [0, 40, 100] {
+                var world = world([usual, takes(cost.ms), usual], [w(0, 1), w(1, 1), w(2, 2)])
+                world.seed = UInt64(seed)
+                (world.habits.tellsHiddenAfter, world.habits.holdsCommandFor) = (told.ms, 100.ms)
+                on(world) { run in
+                    run.does("wait 2000; click -2; wait \(pause); \(isTabbed ? "changeTab -2; wait \(pause); " : "")hide 1; wait 3000")
+                    #expect(run.mac.apps[1].isHidden)
+                    run.expect(1, 1)
+                }
+            }
         }
     }
 

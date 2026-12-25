@@ -134,6 +134,8 @@ extension MacWorld {
         if seed % 5 == 0 { habits.losesProgramFor = seed % 10 == 0 ? 200.ms : 50.ms }
         // Most tell late that an app is hidden
         habits.tellsHiddenAfter = [0, 40.ms, 150.ms][Int(seed % 7 + 2) / 3]
+        // Three of four close, hide and quit with Command and a key
+        habits.holdsCommandFor = seed % 4 == 3 ? nil : (60 + Int(seed / 2 % 4) * 40).ms
         // Two of three slide their desktops, and most say late that a window is in the Dock
         habits.slidesSpacesFor = [0, 450.ms, 600.ms][Int(seed / 3 % 3)]
         habits.tellsMinimisedAfter = [0, 330.ms, 330.ms, 200.ms][Int(seed / 4 % 4)]

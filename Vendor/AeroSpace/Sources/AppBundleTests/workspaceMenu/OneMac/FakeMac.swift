@@ -9,8 +9,8 @@ import Foundation
 protocol FakeMacProgram: AnyObject {
     /// A shortcut of ours.
     func pressed(_ command: String)
-    /// Command went down without a shortcut of ours, as for Cmd-Tab.
-    func pressedCommandKey()
+    /// Command went down or up at this time, without a shortcut of ours.
+    func commandChanged(isDown: Bool, at time: Micro)
     /// The left button. `window`: what lies on top at the pointer.
     func buttonDown(on window: UInt32?)
     func buttonUp()
@@ -101,6 +101,8 @@ final class FakeMac: @unchecked Sendable {
         var tellsHiddenAfter: Micro = 0
         /// Until an app says that a window is in the Dock. It is off the screen as soon as it begins to go there. On a real Mac 330 ms.
         var tellsMinimisedAfter: Micro = 0
+        /// How long Command stays down with a key like Cmd-W. Nil is somebody who does all that with the pointer.
+        var holdsCommandFor: Micro?
         /// How long a desktop slides aside for a window in native fullscreen, and back again. On a real Mac about 450 ms.
         var slidesSpacesFor: Micro = 0
         var covers = Covers.none
@@ -139,6 +141,9 @@ final class FakeMac: @unchecked Sendable {
     private(set) var hand = (isDown: false, at: CGPoint.zero)
     /// Hears of it at once, as anybody who asks for the state of the mouse.
     var handMoves: ((_ isDown: Bool, _ at: CGPoint) -> Void)?
+    /// The keyboard, for anybody who asks: whether Command is held, and when a key went down last. macOS doesn't say which one.
+    private(set) var keyboard: (isCommandDown: Bool, keyAt: Micro?) = (false, nil)
+    private var commandPresses = 0
     weak var program: (any FakeMacProgram)?
     weak var watcher: (any FakeMacWatcher)?
     private var random: BenchRandom
@@ -169,6 +174,25 @@ final class FakeMac: @unchecked Sendable {
     func moveHand(to point: CGPoint? = nil, isDown: Bool) {
         hand = (isDown, point ?? hand.at)
         handMoves?(hand.isDown, hand.at)
+    }
+
+    func pressKey() { keyboard.keyAt = clock.now }
+
+    /// Command, and another key with it.
+    func pressCommand(holdingFor time: Micro) {
+        letGoOfCommand()
+        commandPresses += 1
+        changeCommand(isDown: true)
+        pressKey()
+        if time == 0 { return letGoOfCommand() }
+        later(time) { [self, commandPresses] in if commandPresses == self.commandPresses { letGoOfCommand() } }
+    }
+
+    func letGoOfCommand() { if keyboard.isCommandDown { changeCommand(isDown: false) } }
+
+    private func changeCommand(isDown: Bool) {
+        keyboard.isCommandDown = isDown
+        tell(isDown ? "Command down" : "Command up") { [time = clock.now] in $0.commandChanged(isDown: isDown, at: time) }
     }
 
     /// What macOS, the apps and the person are about to do or say. The Mac isn't at rest before.
