@@ -75,6 +75,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         workspaceMenuHoldDesktop = { [unowned self] in heldDisplay = UInt32($0); return true }
         workspaceMenuDesktopHasKeyboard = { [mac] in mac.toldFront == myPid }
         FocusOwner.shared.activate = { [unowned self] in activate(pid: $0) }
+        FocusOwner.shared.insist = { [unowned self] in insist(pid: $0) }
         FocusOwner.shared.withdraw = { [unowned self] in raising = nil }
         SwitchDriver.shared = SwitchDriver(outside)
         GlobalObserver.observe(app: appCenter, workspace: workspaceCenter)
@@ -242,6 +243,16 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         sabotage.activate(self, nil) { [mac] in mac.activateProgram(on: display) }
     }
 
+    /// `FocusOwner.realInsist`: from another thread, so our own app gets it with the next turn of its main one.
+    private func insist(pid: Int32) {
+        if pid != myPid {
+            guard let app = apps[pid]?.fake else { return }
+            return sabotage.activate(self, app) { app.comesForward() }
+        }
+        let display = heldDisplay
+        sabotage.activate(self, nil) { [mac] in mac.main.post("comes forward") { mac.activateProgram(on: display) } }
+    }
+
     /// `NSRunningApplication.comeToFront`
     private func activate(_ app: FakeApp) { sabotage.activate(self, app) { [mac] in mac.activate(app) } }
 
@@ -322,10 +333,11 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
     /// `WindowPlaces.quit` and `workspaceMenuRestoreFramesForQuit`. The main thread waits for the writers, and then the process ends.
     func quit() {
         if hasQuit { return }
-        let frames = quitFrames()
+        guard let main = mac.toldDisplays.first else { return }
+        let frames = WindowPlaces.quitFrames(workspaceMenuWindowPlacements(), fallback: ScreenArea(frame: main.frame, visible: main.area))
         if !frames.isEmpty {
             RefreshOwner.shared.stop()
-            SwitchDriver.shared.askForQuit(frames)
+            SwitchDriver.shared.askForQuit(Dictionary(uniqueKeysWithValues: frames.map { (UInt32($0.key), $0.value) }))
             let open = Open(apps.count)
             for app in apps.values.sorted(by: { $0.pid < $1.pid }) { app.writer.finish(within: .seconds(2)) { open.count -= 1 } }
             mac.main.block(atMost: 2100.ms) { open.count == 0 }
@@ -340,38 +352,6 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
     private final class Open: @unchecked Sendable {
         var count: Int
         init(_ count: Int) { self.count = count }
-    }
-
-    /// `WindowPlaces.quitFrames`, which is in the host. For a window without a place of its own: the middle of its display.
-    private func quitFrames() -> [UInt32: CGRect] {
-        func fit(_ size: CGSize?, in area: CGRect) -> CGSize {
-            guard let size, size.width >= 100, size.height >= 100 else { return CGSize(width: (area.width * 2 / 3).rounded(), height: (area.height * 2 / 3).rounded()) }
-            return CGSize(width: min(size.width, area.width), height: min(size.height, area.height))
-        }
-        func centered(_ size: CGSize, in area: CGRect) -> CGRect {
-            CGRect(x: (area.minX + (area.width - size.width) / 2).rounded(), y: (area.minY + (area.height - size.height) / 2).rounded(), width: size.width, height: size.height)
-        }
-        var frames: [UInt32: CGRect] = [:]
-        for window in workspaceMenuWindowPlacements() {
-            switch window.state {
-                case .fullscreen, .popup: continue
-                case .minimized, .hiddenApp: guard window.hiddenInCorner else { continue }
-                case .normal: break
-            }
-            guard let area = window.monitorVisibleFrame ?? mac.toldDisplays.first?.area, let monitor = window.monitorFrame ?? mac.toldDisplays.first?.frame else { continue }
-            let id = UInt32(window.id)
-            if window.hiddenInCorner {
-                let size = fit(window.floating ? window.floatingSize ?? window.tileFrame?.size : window.tileFrame?.size ?? window.floatingSize, in: area)
-                guard let position = window.hiddenPosition else { frames[id] = centered(size, in: area); continue }
-                let saved = CGRect(origin: CGPoint(x: monitor.minX + monitor.width * position.x, y: monitor.minY + monitor.height * position.y), size: size)
-                let part = saved.intersection(monitor)
-                if part.isNull || part.width < min(80, size.width) || part.height < min(80, size.height) { frames[id] = centered(size, in: area); continue }
-                frames[id] = CGRect(origin: CGPoint(x: min(max(saved.minX, area.minX), area.maxX - size.width), y: min(max(saved.minY, area.minY), area.maxY - size.height)), size: size)
-            } else if !window.keepsGeometry {
-                frames[id] = centered(window.floatingSize.map { fit($0, in: area) } ?? area.size, in: area)
-            }
-        }
-        return frames
     }
 
     // MARK: At rest

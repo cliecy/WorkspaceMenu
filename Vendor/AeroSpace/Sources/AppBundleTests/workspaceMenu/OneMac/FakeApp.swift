@@ -206,6 +206,15 @@ final class FakeApp: @unchecked Sendable {
         goOn?()
     }
 
+    /// `AXFrontmost`: the app comes to the front by itself once it gets to it, and macOS refuses it nothing. Nobody waits for the answer.
+    func comesForward() {
+        if hasEnded { return }
+        backlog.append(Request(nextCost()) { [self] isAlive in
+            if isAlive { mac.later(pick(traits.comesAfter)) { [self] in mac.comesToFront(self) } }
+        })
+        serve()
+    }
+
     // MARK: What it says
 
     /// It tells whoever listens. While it hangs, nobody hears anything.
@@ -465,7 +474,7 @@ extension FakeMac {
     /// The window that gets what is typed.
     var keyWindow: FakeWindow? { front?.mainWindow.flatMap { $0.isOnScreen ? $0 : nil } }
 
-    /// What the program asks macOS for. Only the app's own main window comes along.
+    /// What the program asks macOS for. Only the app's own main window comes along. macOS may refuse it, see `FakeApp.comesForward`.
     func activate(_ app: FakeApp) {
         if app.hasEnded { return }
         if app.ignoredActivations > 0 {
