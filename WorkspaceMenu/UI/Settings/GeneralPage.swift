@@ -173,7 +173,7 @@ struct GeneralPage: View, SettingsPageInfo {
     // MARK: Switching workspaces
 
     @ViewBuilder private var switchStyleRows: some View {
-        let shown = SwitchStyle.shown(model.switchStyle, allowed: screenRecording)
+        let shown = model.switchStyle ?? .standard
         DSPickerRow(title: SwitchStyle.settingTitle,
                     caption: SwitchStyle.caption(shown, allowed: screenRecording, reduceMotion: reduceMotion)) {
             DSSegmented(selection: Binding(get: { shown }, set: model.setSwitchStyle),

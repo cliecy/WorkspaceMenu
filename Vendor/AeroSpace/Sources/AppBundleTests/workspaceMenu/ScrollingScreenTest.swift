@@ -100,7 +100,7 @@ struct ScrollingScreenTest {
     /// Pictures of the columns slide by what the strip scrolls. A wider column that scrolls nothing has none.
     @Test func theStripSlidesWhenItScrolls() async throws {
         let host = FakeHost([1: CGRect(x: 0, y: 25, width: 1920, height: 1055)]), blur = FakeBlur()
-        SwitchMotion.style = nil
+        SwitchMotion.style = .slide
         let bench = try await PassBench(motion: { $0.makeMotion(host: host, blur: blur) })
         host.liftsAtOnce = true
         bench.refreshesFollow = true

@@ -328,14 +328,17 @@ private func testPageLabels(english: Bool) {
 /// Switching workspaces: slide, soft or off.
 @MainActor
 private func testSwitchStyle() {
-    checkPages(SwitchStyle.shown(nil, allowed: true) == .slide && SwitchStyle.shown(nil, allowed: false) == .soft,
-               "Until the user chooses, windows slide only where macOS already allows it")
+    let language = AppLanguage.current
+    defer { AppLanguage.current = language }
+    AppLanguage.current = .english
+    checkPages(SwitchStyle.standard == .soft, "Nobody gets pictures of all windows without choosing them")
     for style in SwitchStyle.allCases {
-        checkPages(SwitchStyle.shown(style, allowed: false) == style, "A choice stays the choice")
-        let line = SwitchStyle.caption(style, allowed: false, reduceMotion: true)
+        let line = SwitchStyle.caption(style, allowed: true, reduceMotion: false)
         checkPages((line != nil) == (style == .slide), "Only Slide needs a line")
-        checkPages(SwitchStyle.caption(style, allowed: true, reduceMotion: false) == nil, "No line where the choice does what it says")
     }
+    let pictures = SwitchStyle.caption(.slide, allowed: true, reduceMotion: false)!
+    for word in ["pictures of your windows", "only in memory", "dot"] { checkPages(pictures.contains(word), "Slide says: \(word)") }
+    checkPages(SwitchStyle.caption(.slide, allowed: false, reduceMotion: false)!.hasPrefix(pictures), "Before the permission too")
     checkPages(SwitchStyle.caption(.slide, allowed: true, reduceMotion: true) != SwitchStyle.caption(.slide, allowed: false, reduceMotion: true),
                "The missing permission goes before Reduce Motion")
 

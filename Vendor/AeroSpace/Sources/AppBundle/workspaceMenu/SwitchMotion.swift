@@ -1,8 +1,8 @@
 import CoreGraphics
 import DefiMacOS
 
-/// WorkspaceMenu: how a change of the workspace looks, and with pictures also a scrolling one that scrolls. Nil, as long as nobody has chosen, is the same as `slide`: the
-/// windows slide if macOS allows pictures of them, and otherwise it is `soft`.
+/// WorkspaceMenu: how a change of the workspace looks, and with pictures also a scrolling one that scrolls. Nil, as long
+/// as nobody has chosen, is the same as `soft`: pictures of all windows are taken only for somebody who chose `slide`.
 public enum WorkspaceMenuSwitchStyle: String, CaseIterable, Sendable {
     /// Pictures of the windows slide. Needs the Screen Recording permission, which is never asked for here.
     case slide
@@ -59,7 +59,7 @@ final class SwitchMotion {
     }
 
     private func apply() {
-        let slides = Self.style ?? .slide == .slide
+        let slides = Self.style == .slide
         if host.enabled != slides { host.enabled = slides }
         if slides { cover.noteWindows() }
         blur.end()

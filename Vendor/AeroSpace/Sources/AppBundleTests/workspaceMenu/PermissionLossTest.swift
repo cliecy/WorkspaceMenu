@@ -669,7 +669,7 @@ struct PermissionLossTest {
     /// the pictures nor the blur.
     @Test(arguments: [true, false]) func whatCoversASwitchGoesAllTheSame(withPictures: Bool) async throws {
         let host = FakeHost([1: CGRect(x: 0, y: 25, width: 1920, height: 1055)]), blur = FakeBlur()
-        SwitchMotion.style = nil
+        SwitchMotion.style = .slide
         let bench = try await PassBench(motion: { $0.makeMotion(host: host, blur: blur) })
         (host.liftsAtOnce, host.mood) = (true, withPictures ? .agrees : .refuses)
         bench.window("a", on: "1"); bench.window("b", on: "2")
