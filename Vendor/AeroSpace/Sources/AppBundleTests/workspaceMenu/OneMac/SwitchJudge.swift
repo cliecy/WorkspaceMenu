@@ -758,6 +758,12 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         goOn()
     }
 
+    /// A dialog opens over the window that they are in. It stays where its app has put it.
+    @MainActor func opensDialog(_ window: UInt32, at frame: CGRect, isRace: Bool) {
+        opens(window, isRace: isRace)
+        if !isRace { places[window] = frame }
+    }
+
     /// An app that they have started at that moment is in front now, and has no window yet. If they have gone on since, nobody can say who is to have the
     /// keys: it may be that app, or the window that they have gone to.
     @MainActor func hasStarted(since: Micro) {

@@ -361,7 +361,10 @@ extension MacSequence {
                     let side = side()
                     for _ in 0 ..< random.number(1 ... 3) { steps += [.key("focus --boundaries all-monitors-outer-frame \(side)"), .wait(random.pick([150, 250, 400, 900]))] }
                     steps.append(pause())
-                case ..<54: steps += [.click(random.number(0 ... 11)), pause()]
+                case ..<52: steps += [.click(random.number(0 ... 11)), pause()]
+                case ..<54:
+                    // They do something in it, or go on and come back to it later
+                    steps += [.dialog, pause(), random.pick([.close(front), .close(front), .key("close"), .click(random.number(0 ... 11)), .key("workspace \(workspace())")]), pause()]
                 case ..<61: steps += [.pick(app: random.number(0 ... 4), isDock: random.number(0 ... 2) == 0), pause()]
                 case ..<64: steps += [.cycle, pause()]
                 case ..<70: if !rows.isEmpty { steps += fingers(world, &random) + [pause()] }

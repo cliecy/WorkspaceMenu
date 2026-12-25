@@ -38,6 +38,8 @@ enum MacStep: Equatable, CustomStringConvertible {
     /// The same, but they keep it in their hand and go on with shortcuts. Anything else lets it go first.
     case grab(Int, x: Int, y: Int), letGo
     case open(app: Int), close(Int), minimise(Int), restore(Int)
+    /// The app in front opens a dialog over its window.
+    case dialog
     /// An app that didn't run is started, one like this one. It is busy with itself for so many milliseconds, and its first window shows so long after it came.
     case launch(app: Int, ms: Int, shows: Int)
     /// Native fullscreen, of the window with the keys.
@@ -109,6 +111,7 @@ enum MacStep: Equatable, CustomStringConvertible {
             case "grab": .grab(number(0), x: number(1), y: number(2))
             case "letGo": .letGo
             case "open": .open(app: number(0))
+            case "dialog": .dialog
             case "launch": .launch(app: number(0), ms: number(1), shows: number(2))
             case "shut": .close(number(0))
             case "minimise": .minimise(number(0))
@@ -194,6 +197,7 @@ enum MacStep: Equatable, CustomStringConvertible {
             case .grab(let window, let x, let y): "drag window \(window) by \(x),\(y) and hold it"
             case .letGo: "let go"
             case .open(let app): "app \(app) opens a window"
+            case .dialog: "the app in front opens a dialog"
             case .launch(let app, let ms, let shows): "an app like app \(app) is started, is busy for \(ms) ms and shows its window after \(shows) ms"
             case .close(let window): "window \(window) closes"
             case .minimise(let window): "window \(window) goes to the Dock"
@@ -711,6 +715,15 @@ final class MacRun {
                 let isRace = judge.isBringing
                 if app === mac.front { asks(app) } else { calls() }
                 judge.opens(mac.open(app, CGRect(x: area.minX + 100, y: area.minY + 80, width: 700, height: 500)).id, isRace: isRace)
+            case .dialog:
+                guard let below = mac.keyWindow, below.place == .desktop, !below.isDialog, isInView(below), isShown(below), !below.app.isHung,
+                      let area = mac.displays.first(where: { $0.id == mac.display(of: below) })?.area, mac.windows.values.count(where: { $0.place != .closed }) < 14 else { break }
+                let app = below.app, isRace = judge.isBringing, size = app.size(CGSize(width: 520, height: 360))
+                asks(app)
+                // Some way below its title bar, and never over the edge
+                let x = min(max(below.shown.midX - size.width / 2, area.minX), area.maxX - size.width), y = min(max(below.shown.minY + 60, area.minY), area.maxY - size.height)
+                let frame = CGRect(x: x.rounded(), y: y.rounded(), width: size.width, height: size.height)
+                judge.opensDialog(mac.open(app, frame, isDialog: true).id, at: frame, isRace: isRace)
             case .launch(let number, let ms, let shows):
                 guard let like = app(number), mac.apps.count(where: { !$0.hasEnded }) < 9, mac.windows.values.count(where: { $0.place != .closed }) < 14 else { break }
                 calls()

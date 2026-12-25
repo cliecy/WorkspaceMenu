@@ -28,6 +28,8 @@ final class FakeWindow: @unchecked Sendable {
     fileprivate var group: UInt32
     /// Its app lists it already, and the screen doesn't have it yet.
     fileprivate var isOpening = false
+    /// "Open…", or the settings of an app: Accessibility calls it a dialog.
+    fileprivate(set) var isDialog = false
     /// The display that it left a moment ago, as far as macOS cuts its sizes there.
     fileprivate var left: (display: CGRect, until: Micro)?
     /// The size that its app believes it has, if that isn't true.
@@ -672,9 +674,9 @@ extension FakeMac {
     // MARK: Windows come and go
 
     /// A new window in front, as after Cmd-N or a click in the Dock.
-    func open(_ app: FakeApp, _ frame: CGRect) -> FakeWindow {
+    func open(_ app: FakeApp, _ frame: CGRect, isDialog: Bool = false) -> FakeWindow {
         let window = makeWindow(app, frame), delay = app.pick(app.traits.opensAfter)
-        window.isOpening = true
+        (window.isOpening, window.isDialog) = (true, isDialog)
         // It has the keyboard once it shows, also if it is the only one, and only then its app says so
         if app.mainWindow === window { app.mainWindow = nil }
         app.says(kAXWindowCreatedNotification, about: window)
