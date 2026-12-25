@@ -61,8 +61,12 @@ import Testing
             case .isOld: Sabotage(takesPicture: { $0 == 1 })
             case .isMissing: Sabotage(pictures: { _, _ in [] })
         }
-        let next: MacStep = fault == .staysBesideTheWindow ? .key("focus right") : .key("workspace 2")
-        let outcome = MacSequence(world: world, steps: [.key("resize width +496"), .wait(4000), next, .wait(3000)]).run(sabotage, isTraced: true)
+        let next: [MacStep] = switch fault {
+            case .staysBesideTheWindow: [.key("focus right"), .wait(3000)]
+            case .isOld: [] // How old it is is asked at rest, so it has to be up then
+            default: [.key("workspace 2"), .wait(3000)]
+        }
+        let outcome = MacSequence(world: world, steps: [.key("resize width +496"), .wait(4000)] + next).run(sabotage, isTraced: true)
         #expect(outcome.findings.isEmpty == (fault == .none), "\(outcome.findings)\n\(outcome.log)")
         #expect(fault == .none || outcome.findings.contains { $0.question == (fault == .isMissing ? .empty : .picture) }, "\(outcome.findings)\n\(outcome.log)")
     }
