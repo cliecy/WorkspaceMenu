@@ -275,6 +275,133 @@ final class NativeTabsTest {
         assertEquals(tiled(ws), [1, 2, 3, 4])
     }
 
+    // MARK: Two tabs one right after the other
+
+    /// The window server has the windows of the app, also those that nobody knows.
+    private func hasAll() {
+        nativeTabsServerForTests!.windows = { _ in Dictionary(uniqueKeysWithValues: self.frames.map { ($0, ($1, self.shown!.contains($0.rawId))) }) }
+    }
+
+    /// The first one is behind the second before any pass has seen it.
+    @Test(arguments: [false, true]) func aTabThatNoPassHasSeenLeavesNoEmptyColumn(kept: Bool) async throws {
+        let ws = try await start(kept: kept)
+        hasAll()
+        (frames[4], frames[5]) = (frames[2], frames[2])
+        TabTestWindow.new(id: 4, parent: kept ? ws.rootTilingContainer : window(2)!.parent!)
+        try await go([1, 5, 3], focus: 5)
+        assertPlaces(ws, [1, 5, 3])
+        try await go([1, 4, 3], focus: 4)
+        assertPlaces(ws, [1, 4, 3])
+        try await go([1, 2, 3], focus: 2)
+        assertPlaces(ws, [1, 2, 3])
+    }
+
+    /// The first one was seen on top of the old one, and both are behind the second when the next pass comes.
+    @Test(arguments: [false, true]) func aTabThatWasHeldBackLeavesNoEmptyColumn(kept: Bool) async throws {
+        let ws = try await start(kept: kept)
+        hasAll()
+        (frames[4], frames[5]) = (frames[2], frames[2])
+        try await go([1, 2, 4, 3], focus: 4)
+        assertPlaces(ws, [1, 2, 3])
+        try await go([1, 5, 3], focus: 5)
+        assertPlaces(ws, [1, 5, 3])
+        try await go([1, 4, 3], focus: 4)
+        assertPlaces(ws, [1, 4, 3])
+    }
+
+    @Test(arguments: [false, true]) func threeTabsAtOnceLeaveNoEmptyColumn(kept: Bool) async throws {
+        let ws = try await start(kept: kept)
+        hasAll()
+        for id in 4 ... 6 as ClosedRange<UInt64> { frames[OpaqueWindowId(id)] = frames[2] }
+        try await go([1, 2, 4, 5, 3], focus: 5)
+        assertPlaces(ws, [1, 2, 3])
+        try await go([1, 6, 3], focus: 6)
+        assertPlaces(ws, [1, 6, 3])
+        try await go([1, 4, 3], focus: 4)
+        assertPlaces(ws, [1, 4, 3])
+    }
+
+    /// A new tab, and back to the one before it before any pass has seen the new one.
+    @Test(arguments: [false, true]) func aNewTabThatIsLeftAtOnceLeavesNoEmptyColumn(kept: Bool) async throws {
+        let ws = try await start(kept: kept)
+        hasAll()
+        frames[4] = frames[2]
+        TabTestWindow.new(id: 4, parent: kept ? ws.rootTilingContainer : window(2)!.parent!)
+        try await go([1, 2, 3], focus: 2)
+        assertPlaces(ws, [1, 2, 3])
+        try await go([1, 4, 3], focus: 4)
+        assertPlaces(ws, [1, 4, 3])
+    }
+
+    /// The same, and a pass has seen the new one on top of the old one.
+    @Test(arguments: [false, true]) func aTabThatWasHeldBackAndIsLeftLeavesNoEmptyColumn(kept: Bool) async throws {
+        let ws = try await start(kept: kept)
+        hasAll()
+        frames[4] = frames[2]
+        try await go([1, 2, 4, 3], focus: 4)
+        assertPlaces(ws, [1, 2, 3])
+        try await go([1, 2, 3], focus: 2)
+        assertPlaces(ws, [1, 2, 3])
+        try await go([1, 4, 3], focus: 4)
+        assertPlaces(ws, [1, 4, 3])
+    }
+
+    /// An ordinary window, exactly on top of another one of its app, and not on a Space yet. It has its tile as soon as it is there.
+    @Test(arguments: [false, true]) func aNewWindowOnTopOfAnotherThatIsNotOnASpaceYetJoins(kept: Bool) async throws {
+        let ws = try await start(kept: kept)
+        hasAll()
+        frames[4] = frames[2]
+        TabTestWindow.new(id: 4, parent: window(2)!.parent!, adaptiveWeight: WEIGHT_AUTO)
+        try await go([1, 2, 3], focus: 2)
+        assertPlaces(ws, [1, 2, 3])
+        try await go([1, 2, 4, 3], focus: 4)
+        assertEquals(Set(tiled(ws)), [1, 2, 3, 4])
+    }
+
+    /// A window has just closed, and the one that is in its place now gets a new tab. That isn't the next tab of the closed one.
+    @Test(arguments: [false, true]) func aNewTabWhereAWindowHasJustClosedLeavesNoEmptyColumn(kept: Bool) async throws {
+        let ws = try await start(kept: kept)
+        try await go([2, 3], closed: [1], focus: 2)
+        assertEquals(tiled(ws), [2, 3])
+        (frames[2], frames[4]) = (frames[1], frames[1])
+        try await go([4, 3], focus: 4)
+        assertEquals(tiled(ws), [4, 3])
+        try await go([2, 3], focus: 2)
+        assertEquals(tiled(ws), [2, 3])
+    }
+
+    /// The second one isn't known yet when the pass comes. Only the window server has it.
+    @Test(arguments: [false, true]) func aTabBehindOneThatNobodyKnowsYetLeavesNoEmptyColumn(kept: Bool) async throws {
+        let ws = try await start(kept: kept)
+        hasAll()
+        (frames[4], frames[OpaqueWindowId(Self.foreign)]) = (frames[2], frames[2])
+        TabTestWindow.new(id: 4, parent: kept ? ws.rootTilingContainer : window(2)!.parent!)
+        try await go([1, 3, Self.foreign], focus: 4)
+        assertPlaces(ws, [1, 4, 3])
+        (frames[OpaqueWindowId(Self.foreign)], frames[5]) = (nil, frames[2])
+        try await go([1, 5, 3], focus: 5)
+        assertPlaces(ws, [1, 5, 3])
+        try await go([1, 2, 3], focus: 2)
+        assertPlaces(ws, [1, 2, 3])
+    }
+
+    /// There was no window on this workspace before the first one. It has the place, and the second one takes it.
+    @Test func aTabBehindOneThatNobodyKnowsYetKeepsTheOnlyPlace() async throws {
+        frames = [9: frame(0)]
+        TabTestWindow.new(id: 9, parent: Workspace.get(byName: "other").rootTilingContainer)
+        try await go([9], focus: 9)
+        hasAll()
+        let ws = Workspace.get(byName: name)
+        _ = ws.focusWorkspace()
+        (frames[4], frames[OpaqueWindowId(Self.foreign)]) = (frame(400), frame(400))
+        TabTestWindow.new(id: 4, parent: ws.rootTilingContainer)
+        try await go([9, Self.foreign], focus: 4)
+        assertEquals(tiled(ws), [4])
+        (frames[OpaqueWindowId(Self.foreign)], frames[5]) = (nil, frame(400))
+        try await go([9, 5], focus: 5)
+        assertEquals(tiled(ws), [5])
+    }
+
     // MARK: Merging and dragging out
 
     @Test(arguments: [false, true]) func mergingWindowsLeavesNoEmptyColumn(kept: Bool) async throws {
@@ -321,6 +448,18 @@ final class NativeTabsTest {
         // The two are separate now: closing one does not touch the other.
         try await go([1, 4, 3], closed: [2], focus: 4, after: 2)
         assertEquals(Set(tiled(ws)), [1, 3, 4])
+    }
+
+    /// A tab that was behind is in front again, and the window server still has the other one, too.
+    @Test(arguments: [false, true]) func aTabSelectedAgainBeforeTheOtherOneLeavesDrawsNoColumn(kept: Bool) async throws {
+        let ws = try await start(kept: kept)
+        frames[4] = frames[2]
+        try await go([1, 4, 3], focus: 4)
+        assertPlaces(ws, [1, 4, 3])
+        try await go([1, 2, 4, 3], focus: 2)
+        assertPlaces(ws, [1, 4, 3]) // As it was
+        try await go([1, 2, 3], focus: 2)
+        assertPlaces(ws, [1, 2, 3])
     }
 
     /// Its app was late with a request for the tab in the background, and moves it when it is in front again.
