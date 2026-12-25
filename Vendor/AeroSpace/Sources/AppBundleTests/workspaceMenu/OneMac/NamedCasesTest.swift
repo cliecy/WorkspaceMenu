@@ -2729,7 +2729,7 @@ import Testing
             var world = world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 1), w(2, 2)], displays: [.wide, .right])
             if isScrolling { world.layouts = [1: .scrolling] }
             on(world) { run in
-                func tiles() -> [CGRect] { [run.window(1).shown, run.window(2).shown] }
+                @MainActor func tiles() -> [CGRect] { [run.window(1).shown, run.window(2).shown] }
                 run.does("click -1; wait 2000")
                 let before = tiles()
                 run.does("dialog; wait 2000")
