@@ -198,8 +198,12 @@ import Testing
                     world.seed = UInt64(seed)
                     (world.habits.holdsCommandFor, world.habits.tellsMinimisedAfter) = (held?.ms, told.ms)
                     on(world) { run in
-                        run.does("workspace 4; wait \(pause); \(step); wait 4000")
+                        run.does("workspace 4; wait \(pause); \(step)")
+                        let raises = run.raises(of: 3)
+                        run.does("wait 4000")
                         run.expect(4, nil)
+                        // On a real Mac that could bring it back from the Dock
+                        if pause == 2500 { #expect(run.raises(of: 3) == raises) }
                     }
                 }
             }
@@ -1215,6 +1219,8 @@ extension MacRun {
     fileprivate func window(_ id: UInt32) -> FakeWindow { mac.windows[id]! }
     /// The workspace that it is on.
     fileprivate func home(of window: UInt32) -> String? { engine.window(window)?.nodeWorkspace?.name }
+    /// How often its app was asked to raise it.
+    fileprivate func raises(of window: UInt32) -> Int { mac.trace.text.split(separator: "\n").count { $0.hasSuffix("is asked: raise \(window)") } }
     fileprivate var focused: String { globalFocus.workspace.name }
     /// The workspaces in view, by display.
     fileprivate var shown: [String] { globalUnsortedMonitorInfos.sorted { $0.monitorAppKitNsScreenScreensId < $1.monitorAppKitNsScreenScreensId }.map { $0.visibleWorkspace.name } }
