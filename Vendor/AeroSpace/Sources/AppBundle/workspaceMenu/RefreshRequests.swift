@@ -1,4 +1,5 @@
 import Common
+import CoreGraphics
 import Foundation
 
 /// WorkspaceMenu: decides which apps are asked for their windows, and when a pass brings the tree up to date.
@@ -320,7 +321,8 @@ enum AppWindows: Equatable, Sendable {
 struct WindowReading<Element> {
     private(set) var there: [UInt32: Element] = [:]
     private(set) var missing: [UInt32: Element] = [:]
-    /// The app lists them but doesn't answer for them, or it isn't the time to ask.
+    /// The app lists them but doesn't answer for them, or it isn't the time to ask. kCGNullWindowID if it doesn't even say which
+    /// window it is.
     private(set) var unread: Set<UInt32> = []
 
     /// `known` are the windows it had so far, and `listed` those in its list now. The list leaves out windows on another
@@ -339,7 +341,7 @@ struct WindowReading<Element> {
             }
         }
         for (id, window) in listed where there[id] == nil {
-            switch try add(id, window) {
+            switch try id == kCGNullWindowID ? .timeout : add(id, window) {
                 case .succ(let window?): there[id] = window
                 case .succ(nil) where !inTree.contains(id): continue
                 case .succ(nil), .timeout: unread.insert(id)

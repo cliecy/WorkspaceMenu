@@ -272,13 +272,13 @@ struct RefreshRequestsTest {
     @Test func aWindowIsThereIfItAnswers() {
         let reading = WindowReading(
             known: [1: "listed", 2: "on another Space", 3: "slow", 4: "closed", 5: "closed long ago", 6: "with a new element"],
-            listed: [(1, "listed"), (6, "its new element"), (7, "new"), (8, "new and slow"), (9, "not a window")],
+            listed: [(1, "listed"), (6, "its new element"), (7, "new"), (8, "new and slow"), (9, "not a window"), (0, "its number came too late")],
             inTree: [1, 2, 3, 4, 6, 10],
             answers: { ["listed", "on another Space"].contains($0) ? .succ(1) : $0 == "slow" ? .timeout : .fail },
             add: { _, window in window == "new and slow" ? .timeout : .succ(window == "not a window" ? nil : window) },
         )
         #expect(reading.there == [1: "listed", 2: "on another Space", 3: "slow", 6: "its new element", 7: "new"])
-        #expect(reading.missing == [4: "closed", 5: "closed long ago"] && reading.unread == [8])
+        #expect(reading.missing == [4: "closed", 5: "closed long ago"] && reading.unread == [0, 8])
     }
 
     /// The tree has it, and the app lists it. Then it is not missing, even if nothing can be done with it.
