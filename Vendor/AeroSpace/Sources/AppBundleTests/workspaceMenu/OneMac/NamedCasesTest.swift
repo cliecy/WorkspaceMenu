@@ -1257,7 +1257,7 @@ import Testing
         for seed in 1 ... 8 {
             var world = world([takes(cost.ms), usual, usual, takes(cost.ms)], [w(0, 2), w(1, 2), w(2, 1), w(3, 3), w(1, 4)])
             (world.seed, world.habits.holdsCommandFor) = (UInt64(seed), seed % 3 == 0 ? nil : 100.ms)
-            on(world, known: "43: Cmd-Tab right after Cmd-Q is taken back while the next app hasn't said which window it has") { run in
+            on(world) { run in
                 run.does("workspace 1; wait 1500; workspace 2; wait 1000; click -2; wait 2000")
                 #expect(run.mac.front === run.mac.apps[1])
                 run.does("quits 1; wait \(pause); tab 1; wait 3000") // That is app 2, the one that has quit doesn't count

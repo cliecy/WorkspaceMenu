@@ -171,7 +171,7 @@ final class FocusOwner {
         if let pid = requests.leftOffScreen(report(window)) {
             if await hides(pid) { requests.leftIsHidden(pid, now: now) } else { requests.leftIsNotHidden(pid) }
         }
-        if let last = requests.leaves(report(window), read: read, now: now), await hasEnded(last.window) {
+        if let last = requests.leaves(report(window), read: read, now: now), await hasEnded(last.window), await !isChosen(report(window), after: last) {
             // On no Space, and nobody has said why: it can also have gone with ⌘H since the question above
             if requests.isByItself(after: last.pid), let window = Window.get(byId: last.window), window.app.isHidden || isInDock(window), await hides(last.pid) { requests.leftHasGone(last.pid) }
             if requests.leftOffScreen(report(window)) == last.pid {
@@ -256,6 +256,13 @@ final class FocusOwner {
         guard let workspace = window.toLiveFocusOrNil()?.workspace else { return .nothing }
         return .window(target(window), isElsewhere: workspace != currentFocus.live.workspace, isNew: known?.contains(window.number) == false,
                        hasSpace: window.inNativeSpace)
+    }
+
+    /// Another app has been in front between the two, and it still shows a window. So macOS had no reason to go on to the next app: that
+    /// is a choice of the user, whatever has become of the window before.
+    private func isChosen(_ report: FocusRequests.Report, after last: FocusRequests.Target) async -> Bool {
+        guard let pid = requests.appBetween(last, report) else { return false }
+        return await !becomes(within: Self.sightLimit) { !Window.all.contains { $0.app.pid == pid && SwitchDriver.shared.isOnScreen($0.number) } }
     }
 
     private func hasEnded(_ id: OpaqueWindowId) async -> Bool {
