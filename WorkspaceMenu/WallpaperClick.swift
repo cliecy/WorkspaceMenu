@@ -19,6 +19,7 @@ final class SystemWallpaperClick: WallpaperClickSwitch {
 
     /// Off is "Only in Stage Manager" in System Settings.
     func set(_ on: Bool) {
+        if RealMac.isLeftAlone { return }
         CFPreferencesSetAppValue(key, on as CFBoolean, domain)
         CFPreferencesAppSynchronize(domain)
     }

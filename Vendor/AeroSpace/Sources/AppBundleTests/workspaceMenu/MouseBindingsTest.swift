@@ -57,13 +57,15 @@ struct MouseBindingsTest {
         let bench = try await makeBench()
         for (name, window) in [("2", "c"), ("2", "c"), ("1", "b")] {
             var hasSwitched: Bool?
-            Task { hasSwitched = await workspaceMenuGoToWorkspace(name) }
+            workspaceMenuSwitch(["workspace", "--", name]) { hasSwitched = $0 }
             try await bench.settle()
             #expect(hasSwitched == true && globalFocus.workspace.name == name && !bench[window].isInCorner)
         }
-        #expect(await workspaceMenuGoToWorkspace("") == false) // No name of a workspace
+        var answers: [Bool] = []
+        workspaceMenuSwitch(["workspace", "--", ""]) { answers.append($0) } // No name of a workspace
         TrayMenuModel.shared.isEnabled = false
-        #expect(await workspaceMenuGoToWorkspace("2") == false)
+        workspaceMenuSwitch(["workspace", "--", "2"]) { answers.append($0) }
+        #expect(answers == [false, false])
         TrayMenuModel.shared.isEnabled = true
         #expect(globalFocus.workspace.name == "1")
         try await bench.finish()
@@ -131,6 +133,14 @@ struct MouseBindingsTest {
         try await bench.settle()
         #expect(globalFocus.workspace.name == "2")
         try await bench.finish()
+    }
+
+    /// The tests run on somebody's Mac while they work on it: nobody's pointer jumps. No mouse stops at such a place by itself.
+    @Test func noTestMovesTheRealPointer() async throws {
+        let place = CGPoint(x: 611.40625, y: 433.59375)
+        #expect(workspaceMenuMovePointer(place))
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(CGEvent(source: nil)?.location != place)
     }
 
     /// The host hears of it first, then the pointer goes to the same place. No real event here.

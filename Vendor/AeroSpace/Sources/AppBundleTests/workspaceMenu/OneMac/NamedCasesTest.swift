@@ -1854,8 +1854,9 @@ import Testing
     @Test(arguments: [false, true], [20, 60, 230]) func d31TheClosedWindowIsStillListed(_ stays: Bool, _ fades: Int) {
         for (seed, cost) in [1, 15, 40, 90].enumerated() {
             for pause in [60, 100, 200, 300] {
-                // The app has gone on by itself while its window still fades, and has said nothing yet: that looks like a Tab, and is followed
-                for held in [30, 100] where stays || fades < 230 || cost < 90 {
+                // An app that goes on by itself, and is too slow to say why: macOS brings the next one while Command is still down, and that looks like
+                // a second W (d29), or it brings it while the window still fades, and that looks like a Tab. Nobody can tell them apart
+                for held in [30, 100] where stays || cost < 90 {
                     var first = takes(cost.ms)
                     first.leavesWithLastWindow = !stays
                     var world = world([first, usual], [w(0, 1), w(1, 2)])

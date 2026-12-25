@@ -239,7 +239,7 @@ public func workspaceMenuStripPan(_ phase: StripPanPhase, translation: CGFloat, 
     pan!.target = window
     focusing.insert(number)
     glide(speed)
-    Task.startUnstructured { @MainActor in
+    OrderPlace.run {
         if let token: RunSessionGuard = .isServerEnabled { try? await runLightSession(.menuBarButton, token) {
             // A newer pan that began meanwhile counts on it too. Anything else that got the focus keeps it
             guard let now = pan, now.number == number && now.target == window || now.focused == window, strips[now.workspace]?.strip.isPanned == true,

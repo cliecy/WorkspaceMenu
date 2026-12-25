@@ -13,7 +13,8 @@ import Common
 /// The loaded configuration moves the pointer when the focus changes.
 @MainActor public func workspaceMenuPointerFollowsFocus() -> Bool { config.onFocusChanged.flatten().contains { $0 is MoveMouseCommand } }
 
-/// Moves the pointer. False if there is no event to be had. In tests nothing moves: the real pointer belongs to whoever sits at this Mac.
+/// Moves the pointer, with a real event. In a test it does nothing: the pointer of this Mac belongs to whoever works on it. False if
+/// there is no event to be had.
 @MainActor var workspaceMenuMovePointer: @MainActor (CGPoint) -> Bool = { point in
     if isUnitTest { return true }
     guard let event = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left) else { return false }
@@ -29,7 +30,7 @@ import Common
 @MainActor @discardableResult public func workspaceMenuRunBinding(_ keys: String, mode: String) -> Bool {
     guard workspaceMenuEngineReady || isUnitTest, let binding = loadedBinding(keys, mode: mode), RunSessionGuard.isServerEnabled != nil
     else { return false }
-    Task.startUnstructured { @MainActor in
+    OrderPlace.run(closes: binding.commands.closes) {
         guard let token: RunSessionGuard = .isServerEnabled else { return } // Paused since
         try await runBinding(binding.descriptionWithKeyCode, notation: binding.descriptionWithKeyNotation, mode: mode, token)
     }
@@ -41,7 +42,7 @@ import Common
 @MainActor @discardableResult public func workspaceMenuRunCommand(_ command: String) -> Bool {
     guard workspaceMenuEngineReady || isUnitTest, RunSessionGuard.isServerEnabled != nil,
           case .cmd(let commands) = parseCommand(command, allowExecAndForget: false, allowEval: false) else { return false }
-    Task.startUnstructured { @MainActor in
+    OrderPlace.run(closes: commands.closes) {
         guard let token: RunSessionGuard = .isServerEnabled else { return }
         try await runShortcut(commands, token)
     }

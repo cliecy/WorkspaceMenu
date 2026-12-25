@@ -8,6 +8,7 @@ struct ExecAndForgetCommand: Command {
     func run(_ env: CmdEnv, _ io: CmdIo) -> BinaryExitCode {
         // todo shall exec-and-forget fork exec session?
         // It doesn't throw if exit code is non-zero
+        if isUnitTest { return .succ } // WorkspaceMenu: a test starts nothing on this Mac
         let process = Process()
         process.environment = config.execConfig.envVariables + env.asMap
         process.executableURL = URL(filePath: "/bin/bash")
