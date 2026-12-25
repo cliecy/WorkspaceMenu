@@ -68,7 +68,7 @@ enum LayoutFamily: String, CaseIterable, Sendable {
     /// Whether only the engine can hold it, so that it can't be arranged once.
     var needsKeepLayout: Bool { self == .free || self == .scrolling }
 
-    /// One line, short enough for seven in a row of the narrowest Panel.
+    /// One line. `narrowTitle` is short enough for seven in a row of the narrowest Panel.
     var title: String {
         switch self {
         case .free: return tr("Free tiling", "自由平铺")
@@ -80,6 +80,9 @@ enum LayoutFamily: String, CaseIterable, Sendable {
         case .scrolling: return tr("Scrolling", "卷轴")
         }
     }
+
+    /// For a cell of the narrowest Panel where `title` doesn't fit.
+    var narrowTitle: String { self == .main ? tr("Main", "主窗口") : title }
 
     var help: String {
         switch self {

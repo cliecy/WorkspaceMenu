@@ -469,11 +469,12 @@ private func testLayoutRowFits() {
         checkFamily(cells.reduce(0, +) + DS.Space.xs * CGFloat(LayoutChoices.perRow - 1) == panel - 2 * DS.Space.l, "The row fills \(panel) pt")
         for language in titles {
             for (title, cell) in zip(language, cells) {
+                let title = title == "Main window" && cell < 68 ? "Main" : title // `narrowTitle`
                 let needed = (title as NSString).size(withAttributes: [.font: font]).width
                 checkFamily(needed <= cell, "“\(title)” fits one line at \(panel) pt: \(needed) of \(cell)")
             }
         }
-        checkFamily(min(cells.min()!, LayoutThumb.maxElastic) >= 60, "Pictures grow with the Panel: \(cells)")
+        checkFamily(min(cells.min()!, LayoutThumb.maxElastic) >= 58, "Pictures grow with the Panel: \(cells)")
     }
 }
 

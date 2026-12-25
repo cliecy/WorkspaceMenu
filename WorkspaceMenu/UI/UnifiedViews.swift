@@ -288,7 +288,7 @@ struct LayoutChoices: View {
         case .family(let family, let chosen, let dimmed):
             let reason = dimmed ? L.needsKeepLayout(family) : nil
             LayoutThumb(kind: drawing(family), chosen: chosen, dimmed: dimmed, reason: reason, title: family.title,
-                        elastic: true, onHover: { onHover?($0 ? (reason ?? help(family)) : nil) }) {
+                        narrowTitle: family.narrowTitle, elastic: true, onHover: { onHover?($0 ? (reason ?? help(family)) : nil) }) {
                 choose(family)
             }
         case .more(let inUse, let open):
