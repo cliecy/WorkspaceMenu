@@ -102,7 +102,7 @@ final class SwitchDriver {
 
     /// In the order asked for, after what runs now.
     private func later(_ body: @escaping @MainActor (SwitchDriver) -> Void) {
-        DispatchQueue.main.async { MainActor.assumeIsolated { body(self) } }
+        unsafe EngineTime.soon { body(self) }
     }
 
     // MARK: - Wishes
@@ -349,7 +349,7 @@ final class SwitchDriver {
 
     /// From any thread, in the order things happened.
     nonisolated static func hear(_ news: WriteNews, from pid: pid_t) {
-        DispatchQueue.main.async { MainActor.assumeIsolated { shared.heard(news, pid) } }
+        unsafe EngineTime.soon { shared.heard(news, pid) }
     }
 
     private func heard(_ news: WriteNews, _ pid: pid_t) {

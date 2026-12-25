@@ -20,7 +20,7 @@ open class Window: TreeNode, Hashable {
 
     @MainActor static func get(byId windowId: OpaqueWindowId) -> Window? { // todo make non optional
         isUnitTest
-            ? Workspace.all.flatMap { $0.allLeafWindowsRecursive }.first(where: { $0.windowId == windowId })
+            ? Window.all.first(where: { $0.windowId == windowId }) // WorkspaceMenu: also minimized ones, as in the app
             : MacWindow.allWindowsMap[windowId]
     }
 

@@ -232,7 +232,7 @@ enum NewWindowOrigin {
 /// before any frame is applied, so windows moved between workspaces by any path follow the target mode.
 @MainActor func enforceWorkspaceWindowModes() async throws {
     try await NativeTabs.shared.beforeLayout()
-    let alive = Set(MacWindow.allWindowsMap.keys)
+    let alive = Set(Window.all.map(\.windowId))
     // Keep flags of windows that may come back from the closed-windows cache (lock screen, display sleep).
     let keep = { (id: OpaqueWindowId) in alive.contains(id) || isInClosedWindowsCache(id) }
     modeFloatedWindows = modeFloatedWindows.filter(keep)

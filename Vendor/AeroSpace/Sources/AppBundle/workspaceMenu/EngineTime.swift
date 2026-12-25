@@ -9,4 +9,10 @@ struct EngineTime {
 
     static let real = EngineTime(now: { .now }, sleep: { try? await Task.sleep(until: $0, clock: .continuous) })
     static var current = real
+
+    /// Runs this on the main thread after what runs there now, in the order asked for. From any thread. Tests that make up the
+    /// main thread bring their own.
+    nonisolated(unsafe) static var soon: @Sendable (@escaping @MainActor () -> Void) -> Void = { body in
+        DispatchQueue.main.async { MainActor.assumeIsolated(body) }
+    }
 }

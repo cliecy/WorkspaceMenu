@@ -43,9 +43,8 @@ public struct WorkspaceMenuWindowPlacement: Sendable, Equatable {
 
 /// Every window the engine manages, without asking any app over Accessibility. Safe to call on quit.
 @MainActor public func workspaceMenuWindowPlacements() -> [WorkspaceMenuWindowPlacement] {
-    let windows: [Window] = isUnitTest ? Workspace.all.flatMap { $0.allLeafWindowsRecursive } : Array(MacWindow.allWindowsMap.values)
     // A tab group is one window, the tab it shows.
-    return workspaceMenuPlacements(of: windows.filter { !NativeTabs.shared.isBackgroundTab($0.windowId) })
+    workspaceMenuPlacements(of: Window.all.filter { !NativeTabs.shared.isBackgroundTab($0.windowId) })
 }
 
 @MainActor func workspaceMenuPlacements(of windows: [Window]) -> [WorkspaceMenuWindowPlacement] {

@@ -8,20 +8,23 @@ func movedObs(_: AXObserver, ax: AXUIElement, notif: CFString, _: UnsafeMutableR
     let nativeWindowId = ax.containingNativeWindowId().valueOrNil
     let notif = notif as String
     let pid = axTaskLocalAppThreadToken.orDie().pid
-    Task.startUnstructured { @MainActor in
-        guard let token: RunSessionGuard = .isServerEnabled else { return }
-        let window = nativeWindowId.flatMap { Window.get(byNativeId: $0, pid: pid) }
-        // WorkspaceMenu: a late notice of a frame we asked for is no drag, also while a file is dragged
-        guard let window, !RefreshOwner.shared.isOurs(window), try await isManipulatedWithMouse(window) else {
-            RefreshOwner.shared.moved(window, of: pid, .ax(notif))
-            return
-        }
-        moveWithMouseTask?.cancel()
-        moveWithMouseTask = Task.startUnstructured {
-            try checkCancellation(.cancellable)
-            try await runLightSession(.ax(notif), token) {
-                try await moveWithMouse(window)
-            }
+    Task.startUnstructured { @MainActor in try await windowMoved(nativeWindowId.flatMap { Window.get(byNativeId: $0, pid: pid) }, of: pid, notif) }
+}
+
+/// WorkspaceMenu: without the Accessibility part, so that tests can tell the engine the same
+@MainActor
+func windowMoved(_ window: Window?, of pid: pid_t, _ notif: String) async throws {
+    guard let token: RunSessionGuard = .isServerEnabled else { return }
+    // WorkspaceMenu: a late notice of a frame we asked for is no drag, also while a file is dragged
+    guard let window, !RefreshOwner.shared.isOurs(window), try await isManipulatedWithMouse(window) else {
+        RefreshOwner.shared.moved(window, of: pid, .ax(notif))
+        return
+    }
+    moveWithMouseTask?.cancel()
+    moveWithMouseTask = Task.startUnstructured {
+        try checkCancellation(.cancellable)
+        try await runLightSession(.ax(notif), token) {
+            try await moveWithMouse(window)
         }
     }
 }

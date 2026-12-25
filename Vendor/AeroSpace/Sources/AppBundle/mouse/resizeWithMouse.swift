@@ -8,20 +8,23 @@ func resizedObs(_: AXObserver, ax: AXUIElement, notif: CFString, _: UnsafeMutabl
     let notif = notif as String
     let nativeWindowId = ax.containingNativeWindowId().valueOrNil
     let pid = axTaskLocalAppThreadToken.orDie().pid
-    Task.startUnstructured { @MainActor in
-        guard let token: RunSessionGuard = .isServerEnabled else { return }
-        let window = nativeWindowId.flatMap { Window.get(byNativeId: $0, pid: pid) }
-        // WorkspaceMenu: a late notice of a frame we asked for is no drag, also while a file is dragged
-        guard let window, !RefreshOwner.shared.isOurs(window), try await isManipulatedWithMouse(window) else {
-            RefreshOwner.shared.moved(window, of: pid, .ax(notif))
-            return
-        }
-        resizeWithMouseTask?.cancel()
-        resizeWithMouseTask = Task.startUnstructured {
-            try checkCancellation(.cancellable)
-            try await runLightSession(.ax(notif), token) {
-                try await resizeWithMouse(window)
-            }
+    Task.startUnstructured { @MainActor in try await windowResized(nativeWindowId.flatMap { Window.get(byNativeId: $0, pid: pid) }, of: pid, notif) }
+}
+
+/// WorkspaceMenu: without the Accessibility part, so that tests can tell the engine the same
+@MainActor
+func windowResized(_ window: Window?, of pid: pid_t, _ notif: String) async throws {
+    guard let token: RunSessionGuard = .isServerEnabled else { return }
+    // WorkspaceMenu: a late notice of a frame we asked for is no drag, also while a file is dragged
+    guard let window, !RefreshOwner.shared.isOurs(window), try await isManipulatedWithMouse(window) else {
+        RefreshOwner.shared.moved(window, of: pid, .ax(notif))
+        return
+    }
+    resizeWithMouseTask?.cancel()
+    resizeWithMouseTask = Task.startUnstructured {
+        try checkCancellation(.cancellable)
+        try await runLightSession(.ax(notif), token) {
+            try await resizeWithMouse(window)
         }
     }
 }
