@@ -23,8 +23,6 @@ enum OpenFaults {
         "j56ATabThatChangesUnheard": "A window that isn't in front changes its tab without a word from its app. Until the next look its tile belongs to a tab that isn't there",
         "s10ANewTabWhileTheFingersHaveTheRow": "A new tab while the fingers have the scrolling row. Its column jumps aside, or an empty column stands there",
         // Tiles
-        "p2ATileIsLetGoAndTheNextClickIsOnTheOtherDisplay": "A tile is moved a little with the mouse and let go, and the next click is on the other display. If the app is slow the tile goes there",
-        "p3ATileIsLetGoAndTheNextClickIsOnTheTileBesideIt": "The same with a click on the tile beside it. The two change places",
         "r8TheProgramStartsBehindNativeFullscreen": "WorkspaceMenu starts while a window is in full screen. The first time back on that workspace one tile gets its place in three steps",
         "s12NoPartOfTheRowStaysEmpty": "Beside another display a part of the scrolling row stays empty, although a column is out of view",
     ]

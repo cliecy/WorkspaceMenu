@@ -365,6 +365,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
 
     /// `GlobalObserver.initObserver`: leftMouseDown
     func buttonDown(on window: UInt32?, isMenu: Bool) {
+        leftButtonWentDown(on: window.flatMap { self.window($0) })
         if TrayMenuModel.shared.isEnabled { FocusOwner.shared.clicked(window.flatMap { self.window($0) }, isMenu: isMenu) }
     }
 
@@ -377,6 +378,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
 
     /// `GlobalObserver.initObserver`: leftMouseUp, not on the desktop
     func buttonUp() {
+        leftButtonWentUp()
         let isEnabled = TrayMenuModel.shared.isEnabled
         begins("button up") {
             try await resetManipulatedWithMouseIfPossible()
