@@ -23,6 +23,7 @@ func runRefreshPass(
 
             return try await FocusTurn.$cause.withValue(read) {
                 await refreshModel_nonCancellable()
+                let isFocusedAway = nativeFocused != nil && nativeFocused?.visualWorkspace == nil // WorkspaceMenu
                 var unsettled = try await RefreshOwner.shared.take(work, from: source)
                 // Garbage collect workspaces after apps, because workspaces contain apps.
                 Workspace.garbageCollectUnusedWorkspaces()
@@ -31,6 +32,8 @@ func runRefreshPass(
                 updateTrayText()
                 SecureInputPanel.shared.refresh()
                 unsettled.unread.formUnion(try await normalizeLayoutReason(of: Window.all.filter { work.answers[$0.app.pid] != nil || work.windows[$0.windowId] != nil }))
+                // WorkspaceMenu: it has just come out of the Dock. It had no workspace when this pass asked who has the keyboard
+                if isFocusedAway, let nativeFocused, nativeFocused.visualWorkspace != nil { unsettled.inDoubt.insert(nativeFocused.app.pid) }
                 publishNativeSpaceChanges()
                 try checkCancellation(.cancellable)
                 FocusOwner.shared.askIfUnasked()

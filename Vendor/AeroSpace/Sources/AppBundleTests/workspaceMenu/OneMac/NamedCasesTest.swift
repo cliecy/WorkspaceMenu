@@ -820,6 +820,16 @@ import Testing
         }
     }
 
+    /// Whether its app says first that it has the keys, or that it is out of the Dock, is a matter of a millisecond.
+    @Test(arguments: 1 ... 30 as ClosedRange<UInt64>) func aWindowFromTheDockHasTheFocus(_ seed: UInt64) {
+        var world = world([usual, usual, usual], [w(0, 1), w(1, 1), w(2, 1)])
+        world.seed = seed
+        on(world) { run in
+            run.does("click -2; wait 500; minimise -2; wait 1000; restore 0; wait 2000")
+            run.expect(1, 2)
+        }
+    }
+
     // MARK: What a day brings besides switching. The lab tries the same on a real Mac
 
     /// Wrong in 5 of 5 on a real Mac. The next app is in front before macOS says that the first one is hidden. The engine still had
