@@ -317,7 +317,12 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
             && mac.clock.now - mac.spacesChangedAt > 1000.ms // A window goes into native fullscreen, and nobody has said so yet
             && window.map { mac.clock.now - tabAt[$0, default: -9000.ms] > 1500.ms || Window.get(byId: OpaqueWindowId(UInt64($0)))?.nodeWorkspace != nil } ?? true
             && window.map { mac.windows[$0].map { $0.isOnScreen && ($0.place == .desktop || mac.spaces[display] === $0) } ?? false } ?? true
-        acts[index].look = directions.looks(raw, window, on: workspace, display, isKnown: isKnown)
+        // Their keys before that have run, and nobody can see yet what came of it. Then it is for the window that the program has now
+        if index > 0, let there = Workspace.all.first(where: { $0 === globalFocus.workspace }) {
+            acts[index].look = directions.looks(raw, globalFocus.windowOrNil?.number, on: there, Self.display(of: there), isKnown: false)
+        } else {
+            acts[index].look = directions.looks(raw, window, on: workspace, display, isKnown: isKnown)
+        }
     }
 
     /// If the judge can't say which window has the focus, it is the one that the engine takes it to be.
@@ -997,7 +1002,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     /// Everything is at rest, or at the end of a run should be.
     @MainActor private func rests() {
         endMoment()
-        parked = Self.columnsOutOfView()
+        parked = Set(shownNow(Array(Self.columnsOutOfView())))
         for window in besides.keys.sorted() { finds(beside: window) }
         learnColumns()
         judgeLanding()
@@ -1568,11 +1573,21 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         return window.place == .dock || window.place == .fullscreen || window.place != .closed && window.app.isHidden
     }
 
+    /// The program can't know yet which tab has just come to the front. Until then that one is where the one before it is.
+    private func shownNow(_ windows: [UInt32]) -> [UInt32] {
+        var windows = windows
+        for (new, (old, _)) in unheard where windows.contains(old) {
+            windows.removeAll { $0 == new }
+            windows[windows.firstIndex(of: old)!] = new
+        }
+        return windows
+    }
+
     @MainActor private func judgeOrder() {
         for workspace in Workspace.all {
-            let tree = workspace.rootTilingContainer.allLeafWindowsRecursive.map(\.number).filter { mac.windows[$0]?.place != .behindTab }
+            let tree = shownNow(workspace.rootTilingContainer.allLeafWindowsRecursive.map(\.number)).filter { mac.windows[$0]?.place != .behindTab }
             // In a kept layout with three windows the first one can be in the middle
-            let tiles = workspace.keptRecipe == nil ? tree : workspaceMenuSlotOrder(workspace.name).map { UInt32($0) }.filter(tree.contains)
+            let tiles = workspace.keptRecipe == nil ? tree : shownNow(workspaceMenuSlotOrder(workspace.name).map { UInt32($0) }).filter(tree.contains)
             let known = isOrderOpen ? [] : order[workspace.name] ?? []
             let before = known.filter(tiles.contains), now = tiles.filter(known.contains)
             if before != now { find(.order, "workspace \(workspace.name) has windows \(now), and had \(before)") }
@@ -1666,7 +1681,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
             }
             // A column hangs over the edge, and its window is too narrow to reach into view
             let isNarrow = slot.map { window.shown.isAbout($0) && self.isAway($0, window.id) } ?? false
-            if isAway, !isNarrow, !Self.columnsOutOfView().contains(window.id) { find(.corner, window: window.id, " of workspace \(workspace.name) at \(Self.text(window.shown))"); continue }
+            if isAway, !isNarrow, !shownNow(Array(Self.columnsOutOfView())).contains(window.id) { find(.corner, window: window.id, " of workspace \(workspace.name) at \(Self.text(window.shown))"); continue }
             if let slot {
                 // macOS may cut a size that its app insists on (`cutsSizesFor`), and then the window is right after all
                 if !window.shown.isAbout(slot), !window.shown.isAbout(slots[window.id]!) { find(.place, window: window.id, " is at \(Self.text(window.shown)), not \(Self.text(slot))") }
