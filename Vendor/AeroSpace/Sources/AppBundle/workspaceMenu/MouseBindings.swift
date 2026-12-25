@@ -7,6 +7,13 @@ import Common
 /// `move-mouse` puts the pointer somewhere else, in the coordinates of CGEvent.
 @MainActor public var workspaceMenuPointerMoved: (@MainActor (CGPoint) -> Void)? = nil
 
+/// Moves the pointer. Tests bring their own, because this one posts a real event. False if there is no event to be had.
+@MainActor var workspaceMenuMovePointer: @MainActor (CGPoint) -> Bool = { point in
+    guard let event = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left) else { return false }
+    event.post(tap: .cghidEventTap)
+    return true
+}
+
 /// Whether the loaded configuration binds these keys, such as "alt-h", in this binding mode, whichever way round the
 /// modifiers are written.
 @MainActor public func workspaceMenuHasBinding(_ keys: String, mode: String) -> Bool { loadedBinding(keys, mode: mode) != nil }

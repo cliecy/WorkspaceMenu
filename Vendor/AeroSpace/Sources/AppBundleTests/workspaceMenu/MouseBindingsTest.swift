@@ -116,6 +116,21 @@ struct MouseBindingsTest {
         try await bench.finish()
     }
 
+    /// The host hears of it first, then the pointer goes to the same place. No real event here.
+    @Test func moveMouseGoesThroughOnePlace() async throws {
+        let (move, told) = (workspaceMenuMovePointer, workspaceMenuPointerMoved)
+        defer { (workspaceMenuMovePointer, workspaceMenuPointerMoved) = (move, told) }
+        let bench = try await makeBench()
+        var steps: [String] = []
+        workspaceMenuPointerMoved = { steps.append("told \($0)") }
+        workspaceMenuMovePointer = { steps.append("moved \($0)"); return true }
+        let center = globalFocus.workspace.workspaceMonitorInfo.rect.center.asCGPoint
+        #expect(workspaceMenuRunCommand("move-mouse monitor-force-center"))
+        try await bench.settle()
+        #expect(steps == ["told \(center)", "moved \(center)"])
+        try await bench.finish()
+    }
+
     @Test func aChangedOrRemovedKey() async throws {
         let bench = try await makeBench()
         await load(Self.keys)
