@@ -475,6 +475,155 @@ struct RefreshOwnerTest {
         try await bench.finish()
     }
 
+    // MARK: What is a window
+
+    /// The quick entry of Claude opens for a moment while the user goes from 1 to 2 to 3, because Option went down twice. It lies
+    /// above everything, covers the display, takes the keyboard, and its app calls it an ordinary window. `openedBefore`: it has
+    /// the same number each time. WM_BENCH_STEP=1 tries every millisecond.
+    @Test(arguments: [0, 15], [false, true])
+    func anOverlayInTheMiddleOfABurstLeavesNothingBehind(answersAfter: Int, openedBefore: Bool) async throws {
+        func burst(overlayAt moment: Int?) async throws -> [String] {
+            let bench = try await makeBench([("a", "1"), ("b", "2"), ("c", "2"), ("d", "3")])
+            try await bench.show("4")
+            bench.app("claude").answers = .after(answersAfter)
+            var overlay: BenchWindow?
+            func open() {
+                overlay = overlay.map(bench.reopen) ?? bench.openOverlay("overlay", app: "claude")
+                bench.clock.after(100) { bench.closeOverlay(overlay!) }
+            }
+            if openedBefore, moment != nil {
+                FocusOwner.shared.pressed(isCommand: false)
+                open()
+                await bench.pass(2000)
+            }
+            for (index, workspace) in ["1", "2", "3"].enumerated() {
+                bench.clock.after(index * 60) { FocusOwner.shared.pressed(isCommand: false) }
+                bench.clock.after(index * 60 + 20) { bench.command("workspace \(workspace)") }
+            }
+            if let moment { bench.clock.after(moment, open) }
+            var shown: [String] = []
+            await bench.pass(1000) {
+                let workspace = mainMonitorInfo.visibleWorkspace.name
+                if shown.last != workspace { shown.append(workspace) }
+            }
+            try await bench.settle()
+            #expect(!bench.log.has(.joined("overlay")) && !bench.log.has(.ask("overlay")), "It opened after \(moment ?? 0) ms\n\(bench.log.text)")
+            let sizes = bench.log.all("sized").map(\.mark.who)
+            let trees = Workspace.all.map { "\($0.name): \($0.rootTilingContainer.layoutDescription)" }
+            let frames = bench.windows.filter { $0 !== overlay }.map { "\($0.label) \($0.frame)" }
+            let focus = [globalFocus.windowOrNil, bench.mac.front].map { ($0 as? BenchWindow)?.label ?? "nobody" }
+            try await bench.finish()
+            return shown + sizes + trees + frames + focus
+        }
+        let alone = try await burst(overlayAt: nil)
+        #expect(alone.starts(with: ["4", "1", "2", "3"]))
+        for moment in stride(from: 0, through: 220, by: RandomSequencesTest.setting("WM_BENCH_STEP") ?? 7) {
+            let with = try await burst(overlayAt: moment)
+            #expect(with == alone, "It opened after \(moment) ms")
+        }
+    }
+
+    /// Its app says each time that it is an ordinary window.
+    @Test(arguments: [(-1, true), (0, true), (3, true), (4, false), (8, true), (25, false), (101, true), (103, false), (1000, false)])
+    func aWindowAboveEverythingGetsNoPlace(layer: Int, getsPlace: Bool) async throws {
+        let bench = try await makeBench([("a", "1"), ("b", "1")])
+        let new = bench.open("new", app: "a", layer: layer)
+        try await bench.settle()
+        #expect((new.parent is TilingContainer) == getsPlace && (new.parent is MacosPopupWindowsContainer) == !getsPlace)
+        #expect(bench["b"].frame.width == (getsPlace ? 640 : 960) && (globalFocus.windowOrNil === new) == getsPlace)
+        try await bench.finish()
+    }
+
+    /// The layer counts as it is now, not as it was when somebody first asked for it.
+    @Test func aWindowCanChangeItsLayer() async throws {
+        let bench = try await makeBench([("a", "1"), ("b", "1")])
+        let new = bench.open("new", app: "a", showsAfter: 25) // It goes up before it shows
+        await bench.pass(5)
+        new.layer = 1000
+        await bench.pass(500)
+        #expect(new.parent is MacosPopupWindowsContainer && !bench.log.has(.joined("new")) && !bench.log.has(.sized("b")))
+        new.layer = 0
+        bench.changeTitle(of: new)
+        try await bench.settle()
+        #expect(new.parent is TilingContainer && bench["b"].frame.width == 640 && globalFocus.windowOrNil === new, "\(bench.log.text)")
+        try await bench.finish()
+    }
+
+    /// Its app tells of it before it can be seen. Until then the others keep their space.
+    @Test(arguments: [0, 1, 25, 100, 280, 5000]) func aNewWindowGetsItsPlaceWhenItShows(after time: Int) async throws {
+        let bench = try await makeBench([("a", "1"), ("b", "1")])
+        let new = bench.open("new", app: "a", showsAfter: time), opened = bench.clock.now
+        try await bench.until("it has a place") { new.nodeWorkspace != nil }
+        let waited = bench.clock.now - opened
+        #expect(time == 0 ? waited <= 1 : (min(time, 300) ... min(time, 300) + 10).contains(waited), "\(waited) ms")
+        try await bench.settle()
+        #expect(bench["b"].frame.width == 640 && globalFocus.windowOrNil === new)
+        #expect(bench.log.inOrder(.joined("new"), .sized("b")) && bench.log.count(.sized("b")) == 1 && bench.log.count(.joined("new")) == 1)
+        try await bench.finish()
+    }
+
+    /// Nobody will see it, so there is nothing to wait for.
+    @Test func aWindowOfAHiddenAppIsTakenInAtOnce() async throws {
+        let bench = try await makeBench([("a", "1"), ("b", "1")])
+        config.automaticallyUnhideMacosHiddenApps = false
+        bench.hide(bench.app("b"))
+        try await bench.settle()
+        let new = bench.open("new", app: "b", inFront: false), opened = bench.clock.now
+        try await bench.until("it is known") { new.isBound && new.isNewSince == nil }
+        #expect(bench.clock.now - opened <= 1)
+        try await bench.settle()
+        #expect(new.parent is MacosHiddenAppsWindowsContainer && bench["a"].frame.width == 1920)
+        try await bench.finish()
+    }
+
+    /// It never shows, or only on a Space of its own, and the others keep their space.
+    @Test(arguments: [MacosWindowNativeState.nativeMinimized, .nativeFullscreen], [0, 5000])
+    func aWindowThatOpensMinimizedOrInFullscreenTakesNoPlace(state: MacosWindowNativeState, showsAfter: Int) async throws {
+        let bench = try await makeBench([("a", "1"), ("b", "1")])
+        let new = bench.open("new", app: "a", showsAfter: showsAfter, inFront: false)
+        new.nativeState = state
+        await bench.pass(1000)
+        #expect(state == .nativeMinimized ? new.parent is MacosMinimizedWindowsContainer : new.inNativeSpace)
+        #expect(!bench.log.has(.ask("new")) && !bench.log.has(.ask("b")))
+        new.nativeState = .normal
+        bench.changeTitle(of: new)
+        try await bench.settle()
+        #expect(new.parent is TilingContainer && bench["b"].frame.width == 640)
+        try await bench.finish()
+    }
+
+    /// It closes while the engine still finds out what it is. An answer from before that must not bring it in.
+    @Test func aWindowThatIsGoneAgainGetsNoPlace() async throws {
+        for moment in 0 ... 60 {
+            let bench = try await makeBench([("a", "1"), ("b", "1")])
+            bench.app("a").answers = .after(12)
+            let new = bench.open("new", app: "a")
+            await bench.pass(moment)
+            let hadPlace = new.nodeWorkspace != nil
+            bench.close(new)
+            await bench.pass(1000)
+            #expect(bench.log.has(.joined("new")) == hadPlace, "It closed after \(moment) ms\n\(bench.log.text)")
+            #expect(hadPlace || !bench.log.has(.sized("b")), "It closed after \(moment) ms\n\(bench.log.text)")
+            try await bench.settle()
+            #expect(!new.isBound)
+            try await bench.finish()
+        }
+    }
+
+    /// The screen was locked, and the apps have their windows again. The first one brings back the tree of all, but not a window
+    /// that lies above everything by now, or that doesn't show yet.
+    @Test func theMemoryOfClosedWindowsTurnsNoPopupIntoATile() async throws {
+        let bench = try await PassBench()
+        for label in ["a", "b", "c"] { bench.window(label, on: "1") }
+        try await bench.show("1")
+        try await bench.lock()
+        bench["b"].layer = 1000
+        try await bench.unlock(["a", "b", "c"])
+        #expect(bench["b"].parent is MacosPopupWindowsContainer && !bench.log.has(.joined("b")))
+        #expect(bench["a"].frame.width == 960 && bench["c"].frame.minX == 960)
+        try await bench.finish()
+    }
+
     // MARK: Windows that can't be read yet
 
     /// Its first read takes too long, or the mouse button is down, and nothing else happens afterwards.

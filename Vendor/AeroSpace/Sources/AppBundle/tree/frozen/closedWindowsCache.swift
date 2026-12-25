@@ -74,7 +74,11 @@ struct FrozenWorkspace: Sendable {
 /// The windows of the test bench are not `MacWindow`s, and not all of them are in a workspace here.
 @MainActor var windowsForTests: [OpaqueWindowId: Window] = [:]
 
-@MainActor private func getWindow(_ id: OpaqueWindowId) -> Window? { isUnitTest ? windowsForTests[id] : MacWindow.get(byId: id) }
+/// Whatever a popup was when the others closed, now it has no place in a workspace.
+@MainActor private func getWindow(_ id: OpaqueWindowId) -> Window? {
+    let window = isUnitTest ? windowsForTests[id] : MacWindow.get(byId: id)
+    return window?.parent is MacosPopupWindowsContainer ? nil : window
+}
 
 /// WorkspaceMenu: windows that are not back, or that were closed before the screen was locked, are left out. Upstream stops
 /// at the first one, and those behind it stay where they were found.
