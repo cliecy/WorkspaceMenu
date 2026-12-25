@@ -19,7 +19,7 @@ extension ColumnStrip {
     /// A pass while these windows float or are in native fullscreen.
     @discardableResult
     fileprivate mutating func pass(away: Set<UInt64> = [], new: [UInt64] = [], focused: UInt64? = nil) -> Bool {
-        let all = arrangement.keys.compactMap { if case .window(let id) = $0 { id } else { nil } } + new
+        let all = arrangement.keys.compactMap { if case .window(let id) = $0 { id } else { nil } } + arrivals.keys + new
         return sync(windows: all.filter { !away.contains($0) }, away: away, focused: focused, portrait: false)
     }
 
@@ -269,7 +269,7 @@ extension ColumnStrip {
         let edits: [(inout ColumnStrip) -> Bool] = [
             { $0.move(.right) }, { $0.join(.right) }, { $0.useNextWidth() }, { $0.resize(by: 0.1) },
             { $0.toggleFullWidth(portrait: false) }, { $0.swap(1, 4) },
-            { $0.moveEdge(.left, of: 4, by: 0.1) }, { $0.act(on: 4) { $0.move(.right) } },
+            { $0.moveEdge(.left, of: 4, by: 0.1) }, { $0.act(on: 4) { $0.move(.left) } },
         ]
         for edit in edits {
             var edited = s
@@ -397,5 +397,139 @@ extension ColumnStrip {
         check(s.columns[0].focusedWindow == 2) // Coming back to that column, too
         check(!s.act(on: 2) { $0.move(.up) } && !s.act(on: 99) { $0.move(.left) })
         check(s.act(on: 4) { $0.move(.left) } && s.stacks == [[2, 1], [4], [3], [5]])
+    }
+
+    @Test func movingAnotherWindowKeepsTheFocus() {
+        for (window, direction, expected) in [(3, .left, [[1], [3], [2]]), (2, .right, [[1], [3], [2]]), (2, .left, [[2], [1], [3]])] as [(UInt64, StripDirection, [[UInt64]])] {
+            var s = strip(1, 2, 3, focused: 1)
+            check(s.act(on: window) { $0.move(direction) })
+            check(s.stacks == expected && s.focusedWindow == 1)
+        }
+    }
+}
+
+/// Orders of events that once went wrong.
+@Suite struct ReviewedOrders {
+    private let tall = screen(CGRect(x: 0, y: 0, width: 2560, height: 1440)), low = screen()
+
+    private func frames(_ s: ColumnStrip) -> [CGRect] { s.placements(on: screen()).map(\.stripFrame) }
+
+    @Test func aStayOnALowDisplayLeavesNoTraceAndATabChangeAfterItDoesNotCrash() {
+        let sizes = Dictionary(uniqueKeysWithValues: [1, 2, 3].map { (UInt64($0), CGSize(width: 0, height: 400)) })
+        var s = strip(1, 2, 3, 4, focused: 2)
+        s.join(.left); s.focus(3); s.join(.left)
+        s.fit(on: tall, minimumSizes: sizes)
+        s.resizeHeight(by: 0.02)
+        let before = s
+        s.fit(on: low, minimumSizes: sizes)
+        check(s.stacks == [[1, 2], [3], [4]] && s.order == [1, 2, 3, 4])
+        s.focus(.left)
+        check(s.focusedWindow == 2) // Focus goes by what shows
+        s.focus(3)
+        s.fit(on: tall, minimumSizes: sizes)
+        check(s == before)
+        s.fit(on: low, minimumSizes: sizes)
+        s.sync(windows: [1, 2, 4], away: [3], focused: 1, portrait: false) // 3 becomes a background tab of 1
+        s.replace(1, by: 3)
+        check(s.order == [3, 2, 4])
+    }
+
+    @Test func anEditOnTheLowDisplayMakesOnlyThatSplitLast() {
+        let sizes = Dictionary(uniqueKeysWithValues: (1 ... 4).map { (UInt64($0), CGSize(width: 0, height: 500)) })
+        var s = strip(1, 2, 3, 4, focused: 2)
+        s.join(.left); s.focus(4); s.join(.left)
+        s.fit(on: low, minimumSizes: sizes)
+        check(s.stacks == [[1], [2], [3], [4]])
+        s.resize(by: 0.1) // Window 4
+        s.fit(on: tall, minimumSizes: sizes)
+        check(s.stacks == [[1, 2], [3], [4]])
+    }
+
+    @Test func anEdgeStopsAtTheSmallestSizeOfTheNeighbour() {
+        var s = strip(1, 2, 3, focused: 2)
+        s.join(.left); s.focus(3); s.join(.left)
+        s.fit(on: low, minimumSizes: [2: CGSize(width: 0, height: 250)])
+        let before = frames(s)
+        check(s.moveEdge(.down, of: 1, by: 0.3))
+        let after = frames(s)
+        check(close(after[1].height, 250) && close(after[2].minY, before[2].minY) && close(after[2].height, before[2].height))
+    }
+
+    @Test func nothingStaysEmptyWhenACentredColumnCloses() {
+        var s = strip(1, 2, 3)
+        for window in UInt64(1) ... 3 { s.focus(window); s.resize(by: -0.5 + 1.0 / 3) }
+        s.center()
+        s.remove(3)
+        check(s.focusedWindow == 2 && s.offset == 0)
+    }
+
+    @Test func aLoneWindowKeepsItsOwnWidthWhileItIsAway() throws {
+        var s = strip(1)
+        s.resize(by: -1.0 / 3)
+        let before = s
+        s.pass(away: [1]); s.pass(focused: 1)
+        check(s == before)
+        s.pass(away: [1])
+        s.sync(windows: [2], away: [1], focused: 2, portrait: false)
+        check(s.fillsScreen) // Another one alone meanwhile has none of it
+        s.sync(windows: [1], focused: 1, portrait: false)
+        check(s == before)
+        s = before // Its tab closes, and the next one takes over
+        s.sync(windows: [], focused: nil, portrait: false)
+        s.replace(1, by: 9, before: before)
+        s.sync(windows: [9], focused: 9, portrait: false)
+        check(!s.fillsScreen && close(s.shares, before.shares))
+        s = before
+        s.renumber { $0 + 100 }
+        s = try JSONDecoder().decode(ColumnStrip.self, from: JSONEncoder().encode(s))
+        s.renumber(awaitingOthers: true) { _ in nil }
+        s.arrived(101, as: 1)
+        s.sync(windows: [], focused: nil, portrait: false)
+        s.sync(windows: [1], focused: 1, portrait: false)
+        check(s == before)
+    }
+
+    @Test func fullWidthAloneWorksAtTheFirstPress() {
+        var s = strip(1)
+        s.resize(by: -0.2); s.resize(by: 0.2)
+        check(frames(s)[0].width == 1424)
+        check(s.toggleFullWidth(portrait: false) && frames(s)[0].width < 1424)
+        check(s.toggleFullWidth(portrait: false) && frames(s)[0].width == 1424)
+    }
+
+    @Test func aLateWindowKeepsItsColumnThroughPassesWithoutIt() {
+        var s = strip(1, 3, 4, focused: 4)
+        s.renumber { $0 + 100 }
+        s.renumber(awaitingOthers: true) { $0 == 103 ? nil : $0 - 100 }
+        check(s.arrived(103, as: 3))
+        s.sync(windows: [1, 4], focused: 4, portrait: false)
+        s.sync(windows: [1, 4], focused: 4, portrait: false)
+        s.sync(windows: [1, 3, 4], focused: 4, portrait: false)
+        check(s.order == [1, 3, 4] && s.places == nil && s.arrivals.isEmpty)
+    }
+
+    @Test func widthsNobodyChoseFollowTheDisplay() {
+        var s = ColumnStrip(order: [1, 2, 3], portrait: true)
+        check(s.shares == [1, 1, 1])
+        s.focus(2); s.resize(by: -0.4)
+        s.sync(windows: [1, 2, 3], focused: 2, portrait: false)
+        check(close(s.shares, [0.5, 0.6, 0.5]) && s.columns.map(\.hasOwnWidth) == [false, true, false])
+        s.sync(windows: [1, 2, 3], focused: 2, portrait: true)
+        check(close(s.shares, [1, 0.6, 1]))
+    }
+
+    @Test func aWindowThatReplacesTheFocusedOneTakesItsPlace() {
+        for next in [1, 9] as [UInt64] {
+            var both = strip(1, 2, 3, focused: 2), closeFirst = both, openFirst = both
+            both.sync(windows: [1, 3, 9], focused: next, portrait: false)
+            closeFirst.sync(windows: [1, 3], focused: 1, portrait: false)
+            closeFirst.sync(windows: [1, 3, 9], focused: next, portrait: false)
+            openFirst.sync(windows: [1, 2, 3, 9], focused: 2, portrait: false)
+            openFirst.sync(windows: [1, 3, 9], focused: next, portrait: false)
+            check(both.order == [1, 9, 3] && closeFirst.order == [1, 9, 3] && openFirst.order == [1, 9, 3])
+        }
+        var s = strip(1, 2, 3, focused: 1)
+        s.sync(windows: [1, 2, 3, 9], focused: 3, portrait: false) // The focus moved on before 9 opened
+        check(s.order == [1, 2, 3, 9])
     }
 }
