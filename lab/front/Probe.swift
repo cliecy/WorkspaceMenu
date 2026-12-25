@@ -164,6 +164,18 @@ var hotkeyAt: Double?, onHotkey: (() -> Void)?
     onActive = nil
     window.orderOut(nil)
     pass(50)
+    // The user has had our settings open and typed there, and has gone to the other app since
+    var hadKeys = true
+    if trial.isParked { settings.orderOut(nil) } else {
+        for _ in 0 ..< 5 {
+            settings.makeKeyAndOrderFront(nil)
+            _ = causedByUser(3)
+            pass(300) { NSApp.isActive && settings.isKeyWindow }
+            if settings.isKeyWindow { break }
+        }
+        hadKeys = settings.isKeyWindow
+        pass(100)
+    }
     for _ in 0 ..< 5 where NSWorkspace.shared.frontmostApplication != target || NSApp.isActive {
         target.activate()
         AXUIElementSetAttributeValue(element, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
@@ -177,7 +189,6 @@ var hotkeyAt: Double?, onHotkey: (() -> Void)?
         var place = trial.isParked ? CGPoint(x: screen.width - 1, y: screen.height - 1) : CGPoint(x: 200, y: 200)
         AXUIElementSetAttributeValue(first, kAXPositionAttribute as CFString, AXValueCreate(.cgPoint, &place)!)
     }
-    if trial.isParked { settings.orderOut(nil) } else { settings.orderBack(nil) }
     window.orderBack(nil) // As in the app, long before the request
     pass(200)
     // Our own app gets a shortcut, and only then
@@ -218,7 +229,7 @@ var hotkeyAt: Double?, onHotkey: (() -> Void)?
     let isVisible = window.occlusionState.contains(.visible)
     let onScreen = (CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]])?.contains { $0[kCGWindowNumber as String] as? Int == window.windowNumber } == true
     let start = started == target ? "" : " STARTED WITH \(started?.localizedName ?? "nobody")"
-    return "\(ms(isFront))\t\(ms(isActive))\t\(ms(isKey))\t\(who(kVK_ANSI_J))\t\(who(kVK_ANSI_K))\t\(isVisible ? "visible" : "occluded")\t\(onScreen ? "listed" : "unlisted")\t\(axError)\tlost \(lost)\(start)\(settings.isVisible ? ", settings \(settingsAreOnTop(target.processIdentifier) ? "ON TOP" : "behind")\(settings.isKeyWindow ? " WITH THE KEYS" : "")" : "")"
+    return "\(ms(isFront))\t\(ms(isActive))\t\(ms(isKey))\t\(who(kVK_ANSI_J))\t\(who(kVK_ANSI_K))\t\(isVisible ? "visible" : "occluded")\t\(onScreen ? "listed" : "unlisted")\t\(axError)\tlost \(lost)\(start)\(settings.isVisible ? "\(hadKeys ? "" : " NEVER HAD KEYS"), settings \(settingsAreOnTop(target.processIdentifier) ? "ON TOP" : "behind")\(settings.isKeyWindow ? " WITH THE KEYS" : "")" : "")"
 }
 
 @MainActor func runProbe() {
