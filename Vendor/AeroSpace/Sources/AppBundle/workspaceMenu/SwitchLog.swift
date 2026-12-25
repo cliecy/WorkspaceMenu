@@ -25,12 +25,14 @@ final class SwitchLog {
     private var asked: [Int: (window: UInt32, at: Int)] = [:]
     private var commandAt = 0
 
-    /// What came before a wish: how much of the time until then belongs to macOS, the command and the app in front. Seconds since the Mac started.
-    enum Step: String, CaseIterable { case key, heard, command, front }
+    /// What came before a wish: how much of the time until then belongs to macOS, the command and the app in front. From `begun` on
+    /// it is ours: the command starts, is done, the callbacks and rules have run, the windows are in the tree. Seconds since the Mac started.
+    enum Step: String, CaseIterable { case key, heard, command, front, begun, done, rules, tree }
     private var steps: [Step: Double] = [:]
 
     func reached(_ step: Step) {
         let now = ProcessInfo.processInfo.systemUptime
+        if step == .command { steps = steps.filter { $0.key == .key || $0.key == .heard } } // Of a command that wished for nothing
         if step == .heard { steps = [.key: GetCurrentEvent().map(GetEventTime) ?? now] }
         steps[step] = now
     }

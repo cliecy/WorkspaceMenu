@@ -16,6 +16,10 @@ enum MacStep: Equatable, CustomStringConvertible {
     case mouse(String)
     /// The pointer goes to this display, into this window, or a little further in the same one. It stays there until the focus could follow.
     case point(Int), hover(Int), nudge
+    /// To a place that doesn't depend on any window, by its coordinates.
+    case over(Int, Int)
+    /// On one of the pictures beside a scrolling row, if there is one.
+    case clickPicture(Int), hoverPicture(Int)
     /// Three fingers go so many points to the right on the trackpad, or to the left, in so many milliseconds. They rest for a while before
     /// they are lifted, or stay down.
     case pan(Int, ms: Int, rest: Int), panAndHold(Int, ms: Int), lift
@@ -59,6 +63,8 @@ enum MacStep: Equatable, CustomStringConvertible {
     case unplug, plug, resolution, noDisplay(Int)
     /// For more than two: this one goes or comes, all of them get another arrangement, or one gets another size.
     case unplugs(Int), plugs(Int), arranges(Int), resizes(Int)
+    /// The pointer is pushed against the lower edge of this display, and the Dock comes there from another one.
+    case dockGoes(Int)
     /// The window list can't be read for this long.
     case unreadable(Int)
 
@@ -125,6 +131,9 @@ enum MacStep: Equatable, CustomStringConvertible {
             case "mouse": .mouse(words.dropFirst().joined(separator: " "))
             case "point": .point(number(0))
             case "hover": .hover(number(0))
+            case "over": .over(number(0), number(1))
+            case "picture": .clickPicture(number(0))
+            case "hoverPicture": .hoverPicture(number(0))
             case "nudge": .nudge
             case "pan": .pan(number(0), ms: number(1), rest: number(2))
             case "panHold": .panAndHold(number(0), ms: number(1))
@@ -135,6 +144,7 @@ enum MacStep: Equatable, CustomStringConvertible {
             case "plugs": .plugs(number(0))
             case "arranges": .arranges(number(0))
             case "resizes": .resizes(number(0))
+            case "dockTo": .dockGoes(number(0))
             case "unplug": .unplug
             case "plug": .plug
             case "resolution": .resolution
@@ -157,6 +167,9 @@ enum MacStep: Equatable, CustomStringConvertible {
             case .point(let display): "the pointer goes to display \(display)"
             case .hover(let window): "the pointer goes to window \(window)"
             case .nudge: "the pointer moves a little"
+            case .over(let x, let y): "the pointer goes to \(x),\(y)"
+            case .clickPicture(let number): "click picture \(number) beside the row"
+            case .hoverPicture(let number): "the pointer goes to picture \(number) beside the row"
             case .wallpaper(let display): "click the wallpaper of display \(display)"
             case .cycle: "Cmd-` to the next window of the app"
             case .edge(let window, let x, let y): "drag the edge of window \(window) by \(x),\(y)"
@@ -169,6 +182,7 @@ enum MacStep: Equatable, CustomStringConvertible {
             case .plugs(let display): "display \(display) comes"
             case .arranges(let number): "the displays are arranged anew (\(number))"
             case .resizes(let display): "display \(display) gets another size"
+            case .dockGoes(let display): "the Dock goes to display \(display)"
             case .wait(let time): "wait \(time) ms"
             case .click(let window): "click window \(window)"
             case .clickLate(let window): "click window \(window) that is on its way out"
@@ -344,7 +358,7 @@ final class MacRun {
         tellsLayouts()
         engine.startsAgain(from: saved)
         mac.pass(1000.ms)
-        settle()
+        settle(within: 80_000.ms) // With five apps that need 0.1 s for each answer it takes ten
         fingers = FingersOnMac(mac)
         judge = SwitchJudge(mac, engine, covered, lastCommand: mac.clock.now)
         fingers.hasHeard = { [judge] in judge!.hears($0, isOnRow: $1) }
@@ -372,9 +386,9 @@ final class MacRun {
         mac.pass(1.ms)
     }
 
-    private func settle() {
+    private func settle(within time: Micro = 8000.ms) {
         mac.pass(400.ms)
-        for _ in 0 ..< 40 where !isStill { mac.pass(200.ms) }
+        for _ in 0 ..< time / 200.ms where !isStill { mac.pass(200.ms) }
     }
 
     private var isStill: Bool {
@@ -399,6 +413,11 @@ final class MacRun {
 
     private func isInView(_ window: FakeWindow) -> Bool { mac.openPoint(of: window) != nil }
     private func isShown(_ window: FakeWindow) -> Bool { engine.window(window.id)?.nodeWorkspace?.isVisible ?? false }
+
+    private func picture(_ number: Int) -> (FakeMac.RowView, CGPoint)? {
+        let all = mac.rowViews.values.sorted { $0.window < $1.window }.compactMap { view in mac.openPoint(of: view).map { (view, $0) } }
+        return all.isEmpty ? nil : all[number % all.count]
+    }
 
     /// While windows move, nobody can say which one the program finds below the pointer.
     private func rests() {
@@ -561,6 +580,20 @@ final class MacRun {
                 rests()
                 guard let window = window(number, living.filter { isInView($0) && isShown($0) }) else { break }
                 movesPointer(to: mac.openPoint(of: window)!)
+            case .over(let x, let y):
+                rests()
+                movesPointer(to: mac.onDisplays(CGPoint(x: x, y: y)))
+            case .clickPicture(let number):
+                guard let (view, point) = picture(number) else { break }
+                judge.picks(view.window)
+                mac.moveHand(to: point, isDown: true)
+                mac.main.post("picture") { [engine] in engine.pictures.onPress?(view.window) }
+                mac.pass(80.ms)
+                judge.putsBelowPointer()
+                mac.moveHand(isDown: false)
+            case .hoverPicture(let number):
+                rests()
+                if let (_, point) = picture(number) { movesPointer(to: point) }
             case .nudge:
                 rests()
                 let hand = mac.hand.at, below = mac.window(at: hand)
@@ -639,7 +672,7 @@ final class MacRun {
                 let all = app.windows.filter { $0.place == .desktop && $0.isOnScreen }.sorted { $0.id < $1.id }
                 guard all.count > 1, let index = all.firstIndex(where: { $0 === now }) else { break }
                 let next = all[(index + 1) % all.count]
-                judge.picks(next.id)
+                judge.cycles(to: next.id)
                 mac.pressCommand(holdingFor: mac.habits.holdsCommandFor ?? 60.ms)
                 mac.pass(mac.pick(1.ms ... 10.ms))
                 if next.place == .desktop { mac.comesToFront(app, next) }
@@ -812,6 +845,16 @@ final class MacRun {
                 let one = mac.displays[number % mac.displays.count], sizes = [CGSize(width: 1512, height: 982), CGSize(width: 1920, height: 1080), CGSize(width: 2560, height: 1440), CGSize(width: 1080, height: 1920)]
                 let next = sizes[(sizes.firstIndex(of: one.frame.size).map { $0 + 1 } ?? 0) % sizes.count]
                 changes(mac.displays.map { $0.id == one.id ? $0.with(CGRect(origin: $0.frame.origin, size: next)) : $0 })
+            case .dockGoes(let number):
+                // On a side of the desk it stays where it is
+                guard let now = mac.displays.first(where: { $0.area.maxY < $0.frame.maxY }) else { break }
+                let next = mac.displays[number % mac.displays.count], height = now.frame.maxY - now.area.maxY
+                if next.id == now.id { break }
+                changes(mac.displays.map { display in
+                    var display = display
+                    if display.id == now.id { display.area.size.height += height } else if display.id == next.id { display.area.size.height -= height }
+                    return display
+                })
             case .unplug:
                 guard mac.displays.count == 2 else { break }
                 judge.displaysChange()

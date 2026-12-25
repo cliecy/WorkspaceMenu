@@ -147,6 +147,8 @@ final class FakeMac: @unchecked Sendable {
         var pointerFollows = PointerFollows.nothing
         /// `focus-follows-mouse.enabled`: the window that the pointer comes into gets the keys.
         var focusFollowsPointer = false
+        /// The person has allowed the program to record the screen.
+        var allowsPictures = false
         var coversAfter = 8.ms ... 16.ms
     }
 
@@ -376,7 +378,7 @@ final class FakeMac: @unchecked Sendable {
     func openWallpaper(of display: Display) -> CGPoint? {
         let top = max(display.area.minY, display.frame.minY + 30), area = CGRect(x: display.area.minX, y: top, width: display.area.width, height: display.area.maxY - top).insetBy(dx: 2, dy: 2)
         let steps = [0.5, 0, 1, 0.25, 0.75, 0.1, 0.9] as [CGFloat]
-        return steps.flatMap { y in steps.map { x in CGPoint(x: area.minX + area.width * x, y: area.minY + area.height * y) } }.first { window(at: $0) == nil }
+        return steps.flatMap { y in steps.map { x in CGPoint(x: area.minX + area.width * x, y: area.minY + area.height * y) } }.first { window(at: $0) == nil && rowView(at: $0) == nil }
     }
 
     private func openPoint(of window: FakeWindow, _ points: [CGPoint]) -> CGPoint? {
@@ -561,7 +563,7 @@ final class FakeMac: @unchecked Sendable {
             return rows
         }
         return WindowListSource(
-            onScreen: { [self] in read { [self] in barRows + order.filter(isListed).map(row) } },
+            onScreen: { [self] in read { [self] in barRows + order.filter(isListed).map(row) + viewRows } },
             only: { [self] ids in read(share: 3) { [self] in ids.compactMap { windows[$0] }.filter { $0.place != .closed || $0.stillSeen != nil }.map(row) } },
             displays: { [self] in displays.map(\.frame) },
             now: { [self] in clock.instant },
@@ -625,9 +627,27 @@ final class FakeMac: @unchecked Sendable {
         }
     }
 
+    /// The pictures beside a scrolling row, by the windows that they show.
+    private(set) var rowViews: [UInt32: RowView] = [:]
+
+    func showRowViews(_ views: [RowView]) {
+        let new = Dictionary(views.map { ($0.window, $0) }) { $1 }
+        if new == rowViews { return }
+        for (window, view) in new.sorted(by: { $0.key < $1.key }) where rowViews[window]?.part != view.part { trace.add("a picture of window \(window) is up at \(Self.text(view.part))") }
+        for window in rowViews.keys.sorted() where new[window] == nil { trace.add("the picture of window \(window) goes") }
+        rowViews = new
+        watcher?.screenChanged()
+    }
+
+    /// Below all others, as a window of ours.
+    private var viewRows: [[String: Any]] {
+        rowViews.values.sorted { $0.window < $1.window }.map { Self.row(RowView.numbers + $0.window, myPid, layer: -20, $0.part, "WorkspaceMenu") }
+    }
+
     /// The process has ended, and its pictures go with it.
     func programEnds() {
         program = nil
+        showRowViews([])
         for display in covers.keys.sorted() { uncover(display) }
     }
 

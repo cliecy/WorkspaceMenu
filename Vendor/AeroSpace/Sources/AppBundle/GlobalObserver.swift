@@ -23,6 +23,7 @@ enum GlobalObserver {
     private static func onSpaceChange(_ notification: Notification) {
         let event = RefreshSessionEvent.globalObserver(notification.name.rawValue)
         MainActor.assumeIsolated {
+            SwitchDriver.shared.spaceChanged()
             RefreshOwner.shared.request(.everything, event)
             RefreshOwner.shared.request(.everything, event, .afterQuiet(.milliseconds(400)))
         }
