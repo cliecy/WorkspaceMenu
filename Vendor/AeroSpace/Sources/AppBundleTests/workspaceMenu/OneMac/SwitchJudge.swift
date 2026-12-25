@@ -93,8 +93,8 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         learn()
         previous = prevFocusedWorkspace?.name
         mac.watcher = self
-        program.willRun = { [unowned self] in willRun($0) }
-        program.hasRun = { [unowned self] in hasRun($0) }
+        program.willRun = { [unowned self] in willRun($0, $1) }
+        program.hasRun = { [unowned self] in hasRun($0, $1) }
         program.hasIgnored = { [unowned self] in hasIgnored($0) }
         program.closes = { [unowned self] id in
             guard let window = mac.windows[id], window.place != .closed else { return }
@@ -187,6 +187,8 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
 
         let what: What
         let at: Micro
+        /// Which press it was.
+        var press: Int?
         /// When this key was pressed, an app had just come to the front, or was about to, and the program couldn't know it yet. Or a
         /// window had just opened, and the person can't have meant that one yet.
         var isBlind = false
@@ -291,9 +293,12 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     private var picked: UInt32?
     private var isPickInView: Bool { picked.flatMap { mac.windows[$0] }.map { $0.place != .desktop || !isAway($0) } ?? true }
 
-    /// A key of ours goes down.
-    @MainActor func presses(_ raw: String) {
-        if isPaused || !mac.isPermitted { return } // Without the permission the program refuses it
+    private var pressCount = 0
+
+    /// A key of ours goes down. The number is for `willRun` and `hasRun`: a later one can run before this one.
+    @discardableResult @MainActor func presses(_ raw: String) -> Int? {
+        if isPaused || !mac.isPermitted { return nil } // Without the permission the program refuses it
+        pressCount += 1
         if !raw.hasPrefix("list-") { isPutThere = true }
         begins(isPlain: true)
         overtakesPick()
@@ -302,7 +307,8 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         let isBlind = mac.frontToTell != mac.toldFront || mac.clock.now - lastSurprise < 300.ms || mac.clock.now < heardAt || lastPick > lastCommand && (isRight == false || !isPickInView)
         if !Self.isClose(raw) { chosen = nil }
         acts.append(Act(what: .command(raw), at: mac.clock.now, isBlind: isBlind, need: need, seen: mac.keyWindow?.id, chosen: chosen, isSeenAway: mac.keyWindow.map(isAway) ?? false, row: row, isCalm: !isBlind && mac.clock.now - lastStep > 1500.ms + 10 * need))
-        if raw.hasPrefix("list-") { return }
+        acts[acts.count - 1].press = pressCount
+        if raw.hasPrefix("list-") { return pressCount }
         acts[acts.count - 1].isOnWallpaper = isOnWallpaper
         isOnWallpaper = false
         // Until macOS says that an app is hidden, the program takes its windows for there, and may ask for one
@@ -315,6 +321,13 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         let isFocus = raw.hasPrefix("workspace") || raw.hasPrefix("focus")
         hasLastGone = raw.hasPrefix("workspace") || raw.hasPrefix("focus-monitor")
         if !isFocus || followsFocus { piece?.arranges += 1 }
+        return pressCount
+    }
+
+    /// The press whose command this is. One that came from outside has no number, and then it is the first of these that waits.
+    private func open(_ raw: String, _ press: Int?) -> [Int] {
+        let open = acts.indices.filter { if case .command(raw) = acts[$0].what { acts[$0].result == nil } else { false } }
+        return press.map { press in open.filter { acts[$0].press == press } } ?? open
     }
 
     /// Windows change their places when another one gets the focus.
@@ -323,9 +336,9 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         return Workspace.all.contains { $0.isVisible && ($0.scrolls || isStack($0.rootTilingContainer)) || $0.allLeafWindowsRecursive.contains(where: \.isFullscreen) }
     }
 
-    @MainActor private func willRun(_ raw: String) {
+    @MainActor private func willRun(_ raw: String, _ press: Int?) {
         adoptsFocus(for: raw)
-        guard let index = acts.firstIndex(where: { if case .command(raw) = $0.what { $0.result == nil } else { false } }), let display = display[current],
+        guard let index = open(raw, press).first, let display = display[current],
               let workspace = Workspace.all.first(where: { $0.name == current }) else { return }
         let window: UInt32? = if case .window(let id) = keys { id } else { nil }
         // One that has opened, and its app hasn't said anything about it yet
@@ -385,11 +398,9 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     }
 
     /// The body of a command has run.
-    @MainActor private func hasRun(_ raw: String) {
+    @MainActor private func hasRun(_ raw: String, _ press: Int?) {
         ranAt = mac.clock.now
-        let open = acts.indices.filter { if case .command(raw) = acts[$0].what { acts[$0].result == nil } else { false } }
-        // The second `close` runs before the first one if the app of that one is slow
-        guard let index = open.first(where: { acts[$0].seen.map { closing.contains($0) || closing.contains(tab(of: $0)) } ?? false }) ?? open.first else { return }
+        guard let index = open(raw, press).first else { return }
         acts[index].result = (globalFocus.workspace.name, globalFocus.windowOrNil?.number, mac.clock.now)
         learnColumns()
         (acts[index].closed, closing) = (closing, [])

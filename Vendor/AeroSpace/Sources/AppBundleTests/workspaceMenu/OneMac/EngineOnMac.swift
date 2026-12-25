@@ -11,11 +11,11 @@ import Foundation
 /// What the judge has to know from inside a program.
 @MainActor
 protocol SwitchUnderTest: AnyObject {
-    /// Called right before and after the body of a command. Afterwards the tree says what the user wants.
-    var willRun: ((String) -> Void)? { get set }
+    /// Called right before and after the body of a command, with the number of its press. Afterwards the tree says what the user wants.
+    var willRun: ((String, _ press: Int?) -> Void)? { get set }
     /// It was paused, or hadn't resumed yet. The key went to the app in front.
     var hasIgnored: ((String) -> Void)? { get set }
-    var hasRun: ((String) -> Void)? { get set }
+    var hasRun: ((String, _ press: Int?) -> Void)? { get set }
     /// In the body of a command: the close button of this window is pressed.
     var closes: ((UInt32) -> Void)? { get set }
     var hasQuit: Bool { get }
@@ -58,7 +58,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
     let mac: FakeMac
     let sabotage: Sabotage
     private(set) var apps: [Int32: EngineApp] = [:]
-    var willRun: ((String) -> Void)?, hasRun: ((String) -> Void)?, hasIgnored: ((String) -> Void)?, closes: ((UInt32) -> Void)?
+    var willRun: ((String, Int?) -> Void)?, hasRun: ((String, Int?) -> Void)?, hasIgnored: ((String) -> Void)?, closes: ((UInt32) -> Void)?
     private(set) var hasQuit = false
     private let appCenter = NotificationCenter(), workspaceCenter = NotificationCenter()
 
@@ -494,18 +494,18 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
 
     /// `HotKey`: the keys go down, first Option and then the shortcut. While paused nobody listens to it. Commands that only read
     /// come from scripts and over the socket (`runSocketCommand`). `byMouse`: `workspaceMenuRunBinding`, and no key goes down.
-    func pressed(_ raw: String) { pressed(raw, byMouse: false) }
-    func pressed(_ raw: String, byMouse: Bool) {
+    func pressed(_ raw: String) { pressed(raw, press: nil) }
+    func pressed(_ raw: String, byMouse: Bool = false, press: Int?) {
         guard TrayMenuModel.shared.isEnabled else { hasIgnored?(raw); return }
         let command = parseCommand(raw).cmdOrDie
-        if command.flatten().allSatisfy(\.onlyReads) { return begins(raw) { [self] in await run(command, raw) } }
+        if command.flatten().allSatisfy(\.onlyReads) { return begins(raw) { [self] in await run(command, raw, press) } }
         if !byMouse { FocusOwner.shared.pressed(isCommand: false) }
         let keyAt = byMouse ? nil : FocusOwner.shared.lastKeyAt
         begins(raw, isHeard: true, closes: command.closes) { [self] in
             guard TrayMenuModel.shared.isEnabled else { hasIgnored?(raw); return } // Paused meanwhile: then there is no `activeMode`
             FocusOwner.shared.usedShortcut()
             try await FocusTurn.$keyAt.withValue(keyAt) {
-                try await runCommandSession(.hotkeyBinding, .forceRun, picksWorkspace: command.picksWorkspace, picksFocus: command.picksFocus, closes: command.closes) { await run(command, raw) }
+                try await runCommandSession(.hotkeyBinding, .forceRun, picksWorkspace: command.picksWorkspace, picksFocus: command.picksFocus, closes: command.closes) { await run(command, raw, press) }
             }
         }
     }
@@ -528,11 +528,11 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         }
     }
 
-    private func run(_ command: Shell<any Command>, _ raw: String) async {
-        willRun?(raw)
+    private func run(_ command: Shell<any Command>, _ raw: String, _ press: Int? = nil) async {
+        willRun?(raw, press)
         _ = await command.run(.defaultEnv, .emptyStdin)
         if isJudged { sabotage.hasRun(self, raw) }
-        hasRun?(raw)
+        hasRun?(raw, press)
     }
 
     /// `UnifiedHost.commit`, after a choice in the panel or in Settings: the host puts its table into the engine and asks for a layout.

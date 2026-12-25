@@ -600,8 +600,8 @@ final class MacRun {
             case .key(let raw):
                 if let time = mac.habits.holdsCommandForShortcuts { mac.pressCommand(holdingFor: time) } else { mac.pressKey() }
                 mac.pressedShortcut()
-                judge.presses(raw)
-                mac.main.post("key") { [engine] in engine.pressed(raw) }
+                let press = judge.presses(raw)
+                mac.main.post("key") { [engine] in engine.pressed(raw, press: press) }
             case .point(let number):
                 if mac.displays.isEmpty { break }
                 rests()
@@ -671,8 +671,8 @@ final class MacRun {
             case .mouse(let raw):
                 // For macOS it is no shortcut of ours, but something that the person has done
                 mac.touches()
-                judge.presses(raw)
-                mac.main.post("mouse") { [engine] in engine.pressed(raw, byMouse: true) }
+                let press = judge.presses(raw)
+                mac.main.post("mouse") { [engine] in engine.pressed(raw, byMouse: true, press: press) }
             case .wait(let time):
                 // In parts, so that the judge sees every rest
                 for _ in 0 ..< time / 100 { mac.pass(100.ms); judge.looksAround() }
