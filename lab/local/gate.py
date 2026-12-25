@@ -166,6 +166,7 @@ class Gate:
         self.shown, self.display_of, self.displays = {}, {}, []  # What each display shows now, and which one a workspace belongs to
         self.blank, self.wallpaper, self.binding, self.scrolled = {}, [], {}, None
         self.eyes = self.paused = self.down = False
+        self.unhides = False  # The owner's setting: an app hidden with Cmd-H comes back at once
         self.number, self.keyless, self.ruled = {}, [], set()  # Number of a display for the window manager; test workspaces without a key; those with a rule
 
     # ---- the window manager
@@ -238,6 +239,7 @@ class Gate:
         """The workspaces that Option and a key really switches to, from the config file itself."""
         path = pathlib.Path(self.cli("config", "--config-path")).expanduser()
         config = tomllib.loads(path.read_text())
+        self.unhides = config.get("automatically-unhide-macos-hidden-apps") is True
         self.ruled = set(config.get("workspace-to-monitor-force-assignment", {}))
         self.binding = binding = config.get("mode", {}).get("main", {}).get("binding", {})
         name = lambda ws: "0" if ws == "10" else ws.lower()
@@ -1076,14 +1078,31 @@ class Gate:
                 self.pids.pop("extra")
             t.track(self.known)
 
-        # 1 One of two is hidden, and comes back with Command and Tab
+        def mend():
+            """The two in their order again after a fault, so that the next try and the next row only show their own."""
+            if not self.faults(c):
+                return
+            for n in (one, two):
+                self.cli("move-node-to-workspace", "--window-id", w[n], b)
+            for n in (one, two):
+                self.cli("move-node-to-workspace", "--window-id", w[n], c)
+                self.settle()
+            focus(c, one)
+            if self.faults(c):
+                self.notes.append(f"daily: workspace {c} could not be put in order again, so later rows may show an earlier fault.")
+
+        # 1 One of two is hidden, and comes back with Command and Tab, or at once if the owner has set that
         hidden, back = Tries(), Tries()
         for _ in range(tries):
+            mend()
             focus(c, one)
             if not press(H):
                 hidden.append(None)
                 continue
             t.sleep(1)
+            if self.unhides:
+                hidden.append(shown(c) + self.faults(c) + to(one))
+                continue
             hidden.append(shown(c) + to(two))
             pressed = press(TAB)
             t.sleep(1.2)
@@ -1094,12 +1113,17 @@ class Gate:
             if not came:
                 self.bring(one)
                 t.sleep(1)
-        self.tally(f"14 Cmd-H of one of two: the other gets the keys, the workspace stays{where}", hidden, tries)
-        self.tally(f"14 Back with Cmd-Tab: in its own place, with the keys{where}", back, tries)
+        if self.unhides:
+            self.notes.append("daily: automatically-unhide-macos-hidden-apps is on, so an app hidden with Cmd-H has to come back at once.")
+            self.tally(f"14 Cmd-H of one of two (unhide is on): back at once in its own place, with the keys{where}", hidden, tries)
+        else:
+            self.tally(f"14 Cmd-H of one of two: the other gets the keys, the workspace stays{where}", hidden, tries)
+            self.tally(f"14 Back with Cmd-Tab: in its own place, with the keys{where}", back, tries)
 
         # 7 Minimised with the key, back as from the Dock
         mini = Tries()
         for _ in range(tries):
+            mend()
             focus(c, one)
             since = clock()
             if not press(M) or not heard(one, "mini", since, "on"):
@@ -1117,6 +1141,7 @@ class Gate:
         # 6 Native fullscreen
         full = Tries()
         for _ in range(tries):
+            mend()
             focus(c, one)
             since = say(one, "fullscreen")
             if not heard(one, "full", since, "on"):
@@ -1133,6 +1158,7 @@ class Gate:
         for word, title in (("sheet", "A sheet"), ("picker", "A file picker")):
             stays = Tries()
             for _ in range(tries):
+                mend()
                 focus(c, two)
                 since = say(two, word)
                 sheet = heard(two, "sheet", since)
@@ -1162,6 +1188,7 @@ class Gate:
                 t.track(self.known)
             self.tally(f"14 {title} over a window stays with it over a switch away and back, no size changes{where}", stays, tries)
 
+        mend()
         # 4 An app ends by itself while it is in front
         ended = Tries()
         for _ in range(tries):
@@ -1234,14 +1261,19 @@ class Gate:
         extra(a)
         for _ in range(tries):
             focus(a, "extra")
+            place = t.rects.get(w["extra"])
             if not press(H):
                 alone.append(None)
                 continue
             t.sleep(1)
+            if self.unhides:
+                now = t.rects.get(w["extra"])
+                alone.append(shown(a) + ([] if place and now and analyse.near(now, place) else [f"extra at {now and list(now)}, before {place and list(place)}"]) + to("extra"))
+                continue
             alone.append(shown(a) + to())
             self.bring("extra")
             t.sleep(1)
-        self.tally(f"14 Cmd-H of the only app: the workspace stays, nobody gets the key{where}", alone, tries)
+        self.tally(f"14 Cmd-H of the only app{' (unhide is on): back at once in its place, with the keys' if self.unhides else ': the workspace stays, nobody gets the key'}{where}", alone, tries)
         away()
         for tab, found in ((False, closed), (True, chosen)):
             for _ in range(tries):

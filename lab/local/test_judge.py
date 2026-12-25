@@ -381,7 +381,10 @@ class FakeTool(gate.Tool):
             self.events.append({"t": self.t(), "e": "go", "tag": p[2]})
             for code in p[1].split(","):
                 w, app = self.top, m.windows[self.top][2] if self.top in m.windows else ""
-                if code in ("4", "46"):
+                if code == "4" and m.unhides:
+                    if m.unhides == "swapped":  # Back, but behind the other window
+                        m.windows[w] = m.windows.pop(w)
+                elif code in ("4", "46"):
                     m.asleep.add(w)
                     if code == "46":
                         m.said.append({"t": self.t(), "e": "mini", "w": w, "v": "on", "app": app})
@@ -489,6 +492,7 @@ class Mac:
     """`stubborn`: an app that comes forward right after a key does not change the workspace, as it should be."""
 
     def __init__(self, displays=ONE, touched_at=0, stubborn=True, deaf=False, overlay="good", style="slide"):
+        self.unhides = False
         self.style, self.crosses, self.placed = style, False, {}
         self.asleep, self.sheets, self.stretch, self.last, self.full, self.follows = set(), {}, 0, None, False, False
         self.displays, self.log, self.said, self.switched, self.touched_at, self.stubborn, self.deaf = displays, [], [], 0, touched_at, stubborn, deaf
@@ -586,6 +590,7 @@ class FakeGate(gate.Gate):
         how = "all-monitors-outer-frame" if self.mac.crosses else "workspace"
         self.binding = {"alt-h": f"focus --boundaries {how} left", "alt-l": f"focus --boundaries {how} right", "alt-shift-h": "move left", "alt-shift-l": "move right",
                         "alt-ctrl-l": "join-with right", "alt-minus": "resize width -100", "alt-equal": "resize width +100", "alt-1": "workspace 1"}
+        self.unhides = bool(self.mac.unhides)
         self.read_displays()
         self.home_shown = dict(self.shown)
         used = {v[0] for v in self.mac.windows.values()}
@@ -733,6 +738,23 @@ class Flow(unittest.TestCase):
             rows = {r[0]: r for r in g.rows}
             self.assertEqual(len(rows), 14 * len(displays))
             self.assertEqual({n: r[1] for n, r in rows.items() if r[3] not in ("pass", "too few")}, {}, said)
+
+    def test_a_day_where_hidden_apps_come_back(self):
+        mac = Mac()
+        mac.unhides = True
+        g, stopped, said = self.run_gate(mac, ["daily"])
+        self.assertIsNone(stopped)
+        self.assertEqual({r[0]: r[1] for r in g.rows if r[3] not in ("pass", "too few")}, {}, said)
+        self.assertEqual(sorted(r[1] for r in g.rows if "unhide is on" in r[0]), ["0 of 5", "0 of 5"])
+        self.assertFalse([r for r in g.rows if "Back with Cmd-Tab" in r[0]])
+
+    def test_a_hidden_app_in_the_wrong_place(self):
+        """The fault stands in its own row, and the rows after it start in order."""
+        mac = Mac()
+        mac.unhides = "swapped"
+        g, stopped, said = self.run_gate(mac, ["daily"])
+        self.assertIsNone(stopped)
+        self.assertEqual({r[0]: r[1] for r in g.rows if r[3] == "FAIL"}, {"14 Cmd-H of one of two (unhide is on): back at once in its own place, with the keys": "5 of 5"}, said)
 
     def test_a_day_with_faults(self):
         mac = Mac()
