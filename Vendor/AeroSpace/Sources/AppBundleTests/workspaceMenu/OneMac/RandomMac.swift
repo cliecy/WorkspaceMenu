@@ -9,7 +9,7 @@ extension MacSequence {
         var random = BenchRandom(seed: seed)
         world = MacWorld.random(&random, seed: seed)
         steps = []
-        while steps.count < length {
+        while steps.count < (seed > Self.closers ? 8 : length) {
             // Someone looking for a workspace: several keys, 40 ms apart
             if random.number(0 ... 19) == 0 {
                 for _ in 0 ..< random.number(3 ... 5) { steps += [.key("workspace \(random.number(1 ... 4))"), .wait(40)] }
@@ -23,7 +23,7 @@ extension MacSequence {
             let grab = MacStep.grab(more.number(0 ... 11), x: more.pick([-300, 60, 400]), y: more.pick([-60, 0, 120]))
             steps.insert(contentsOf: [grab, .key("workspace \(more.number(1 ... 4))"), .wait(more.pick([5, 60, 250, 1500])), .letGo, .wait(600)], at: more.number(0 ... steps.count))
         }
-        for piece in Self.scrolling(world, seed) + Self.leaving(seed) { steps.insert(contentsOf: piece, at: more.number(0 ... steps.count)) }
+        for piece in Self.scrolling(world, seed) + Self.leaving(seed) + Self.closing(seed) { steps.insert(contentsOf: piece, at: more.number(0 ... steps.count)) }
         // Then a look at every workspace, a pause, or the end. Some faults only show there
         switch random.number(0 ... 9) {
             case ..<3: steps += [.wait(1500)] + (1 ... 4).flatMap { [.key("workspace \($0)"), .wait(1500)] }
@@ -38,7 +38,7 @@ extension MacSequence {
     /// People hide, close, minimise and quit what is in front, and go on. The seeds up to 10,000 are quoted in reports, so they
     /// stay as they are.
     private static func leaving(_ seed: UInt64) -> [[MacStep]] {
-        if seed <= 10_000 { return [] }
+        if seed <= 10_000 || seed > closers { return [] }
         var random = BenchRandom(seed: ~(seed &* 32_452_843))
         return (0 ..< 5).map { _ in
             func goes() -> [MacStep] {
@@ -53,6 +53,40 @@ extension MacSequence {
             let leaves: MacStep = random.pick([.hide(app: MacStep.front), .hide(app: MacStep.front), .close(MacStep.front), .minimise(MacStep.front), .quits(app: MacStep.front)])
             let back: [MacStep] = random.pick([[], [.unhide(app: 0)], [.restore(0)]])
             return there + [leaves, .wait(random.pick([5, 60, 250, 1500]))] + goes() + back + [.wait(random.pick([40, 600]))]
+        }
+    }
+
+    /// The seeds above this are people who close windows and tabs, some of them faster than anything can follow.
+    static let closers: UInt64 = 20_000
+
+    private static func closing(_ seed: UInt64) -> [[MacStep]] {
+        if seed <= closers { return [] }
+        var random = BenchRandom(seed: ~(seed &* 49_979_687))
+        func pause() -> MacStep { .wait(random.pick([30, 50, 80, 150, 250, 400, 700, 1000, 1500])) }
+        func goes() -> MacStep {
+            switch random.number(0 ... 4) {
+                case 0: .click(random.number(0 ... 11))
+                case 1: .key("workspace \(random.number(1 ... 4))")
+                case 2: .pick(app: random.number(0 ... 4), isDock: random.number(0 ... 1) == 1)
+                default: .key("focus \(random.pick(["left", "right"]))")
+            }
+        }
+        // Every other tab is a new one, and the others were there before
+        func changesTab() -> MacStep { .tab(random.pick([MacStep.front, MacStep.front, MacStep.next, random.number(0 ... 11)])) }
+        return (0 ..< 7).map { _ in
+            var steps: [MacStep] = [.open(app: random.number(0 ... 4)), pause()]
+            if random.number(0 ... 2) > 0 { steps += [goes(), pause()] }
+            for _ in 0 ..< random.pick([0, 0, 1, 1, 2, 3]) { steps += [changesTab(), pause()] }
+            for _ in 0 ..< random.number(1 ... 3) {
+                switch random.number(0 ... 7) {
+                    case 0: steps += [goes(), pause()]
+                    case 1: steps += [changesTab(), pause()]
+                    case 2: steps += [.close(MacStep.front), pause()]
+                    default: break
+                }
+                steps += [.key("close"), pause()]
+            }
+            return steps + [.wait(random.pick([30, 600, 1500]))]
         }
     }
 
@@ -180,6 +214,9 @@ extension MacWorld {
             kept[number] = .scrolling
             for index in windows.indices where more.number(0 ... 1) == 0 { windows[index].workspace = number }
         }
+        if seed <= MacSequence.closers { return MacWorld(seed: seed, displays: displays, habits: habits, apps: apps, windows: windows, layouts: kept) }
+        var tabs = BenchRandom(seed: ~(seed &* 86_028_121))
+        for index in windows.indices { windows[index].tabs = tabs.pick([1, 1, 1, 2, 3, 4]) }
         return MacWorld(seed: seed, displays: displays, habits: habits, apps: apps, windows: windows, layouts: kept)
     }
 }

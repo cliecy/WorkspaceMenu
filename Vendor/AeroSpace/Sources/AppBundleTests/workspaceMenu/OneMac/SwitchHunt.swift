@@ -19,7 +19,8 @@ import Testing
 ///
 /// plays this on the Mac of that seed and writes `play.txt`. See `MacStep.init`.
 ///
-/// With WM_HUNT_PACE=150 the person leaves at least that many milliseconds between two things they do, in all of these.
+/// With WM_HUNT_PACE=150 the person leaves at least that many milliseconds between two things they do, in all of these. The seeds
+/// from 10,001 on are people who hide, close, minimise and quit what is in front, and those from 20,001 on close windows and tabs.
 @MainActor
 @Suite(.serializedGlobally)
 struct SwitchHuntTest {
@@ -66,6 +67,7 @@ struct SwitchHuntTest {
 
     /// Faults that are known and not fixed yet, by seed.
     private static let known: [UInt64: Comment] = [
+        30: "`close` 30 ms after a click in the Dock goes to the window from before",
         43: "A command 30 ms after Cmd-Tab, and overtaken 30 ms later, works on the window from before",
     ]
 

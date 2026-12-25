@@ -15,6 +15,8 @@ protocol SwitchUnderTest: AnyObject {
     /// It was paused, or hadn't resumed yet. The key went to the app in front.
     var hasIgnored: ((String) -> Void)? { get set }
     var hasRun: ((String) -> Void)? { get set }
+    /// In the body of a command: the close button of this window is pressed.
+    var closes: ((UInt32) -> Void)? { get set }
     var hasQuit: Bool { get }
     /// What is not finished. Nothing, once everything has come to rest.
     var waiting: [String] { get }
@@ -30,6 +32,8 @@ struct Sabotage {
     var activate: @MainActor (_ engine: EngineOnMac, _ app: FakeApp?, _ goOn: @escaping () -> Void) -> Void = { _, _, goOn in goOn() }
     /// At the end of the body of a command.
     var hasRun: @MainActor (_ engine: EngineOnMac, _ command: String) -> Void = { _, _ in }
+    /// The window that `close` is for.
+    var closes: @MainActor (_ engine: EngineOnMac, _ window: UInt32) -> UInt32 = { $1 }
     /// What an app calls its window.
     var kind: @MainActor (_ window: UInt32) -> AxUiElementWindowType = { _ in .window }
     /// What macOS says when it is asked whether a window is on any Space.
@@ -43,7 +47,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
     let mac: FakeMac
     let sabotage: Sabotage
     private(set) var apps: [Int32: EngineApp] = [:]
-    var willRun: ((String) -> Void)?, hasRun: ((String) -> Void)?, hasIgnored: ((String) -> Void)?
+    var willRun: ((String) -> Void)?, hasRun: ((String) -> Void)?, hasIgnored: ((String) -> Void)?, closes: ((UInt32) -> Void)?
     private(set) var hasQuit = false
     private let appCenter = NotificationCenter(), workspaceCenter = NotificationCenter()
 
@@ -496,7 +500,7 @@ struct DisplayOnMac: MonitorInfo {
 final class EngineApp: AbstractApp, @unchecked Sendable {
     let fake: FakeApp
     private(set) var writer: AppWriter!
-    private unowned let engine: EngineOnMac
+    fileprivate unowned let engine: EngineOnMac
     /// Windows that the engine listens to. Only for the app's thread, as in `MacApp`.
     private var known: Set<UInt32> = []
 
@@ -713,8 +717,11 @@ final class EngineWindow: Window, @unchecked Sendable {
     }
 
     @MainActor override func closeAxWindow() {
-        RefreshOwner.shared.closing(self)
-        engineApp.close(number)
+        let engine = engineApp.engine, id = engine.isJudged ? engine.sabotage.closes(engine, number) : number
+        guard let window = engine.window(id) as? EngineWindow else { return }
+        engine.closes?(id)
+        RefreshOwner.shared.closing(window)
+        window.engineApp.close(id)
     }
 
     @MainActor override func nativeFocus(raise: Bool) { engineApp.focus(self, raise: raise || inNativeSpace) }

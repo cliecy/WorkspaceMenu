@@ -7,6 +7,8 @@ import Common
 enum MacStep: Equatable, CustomStringConvertible {
     /// As a number: the window or app that is in front by then. "front" in words.
     static let front = -1000
+    /// The same for `tab`, which then goes to a tab that was there before. "next" in words.
+    static let next = -999
 
     /// A shortcut of ours.
     case key(String)
@@ -49,7 +51,7 @@ enum MacStep: Equatable, CustomStringConvertible {
 
     /// "workspace 2", "wait 40", "hangs 1 400": the name of the step and its numbers, or a command. To try something by hand.
     init(_ text: String) {
-        let words = text.split(separator: " ").map(String.init), numbers = words.dropFirst().compactMap { $0 == "front" ? Self.front : Int($0) }
+        let words = text.split(separator: " ").map(String.init), numbers = words.dropFirst().compactMap { $0 == "front" ? Self.front : $0 == "next" ? Self.next : Int($0) }
         func number(_ index: Int) -> Int { numbers.indices.contains(index) ? numbers[index] : 0 }
         self = switch words[0] {
             case "wait": .wait(number(0))
@@ -98,6 +100,8 @@ enum MacStep: Equatable, CustomStringConvertible {
             case .minimise(Self.front): "the window in front goes to the Dock"
             case .hide(app: Self.front): "hide the app in front"
             case .quits(app: Self.front): "the app in front quits"
+            case .tab(Self.front): "a new tab in the window in front"
+            case .tab(Self.next): "the next tab in the window in front"
             case .key(let raw): raw
             case .wait(let time): "wait \(time) ms"
             case .click(let window): "click window \(window)"
@@ -247,7 +251,7 @@ final class MacRun {
     private var living: [FakeWindow] { mac.windows.values.filter { $0.place == .desktop && !$0.app.isHidden }.sorted { $0.id < $1.id } }
 
     private func window(_ number: Int, _ windows: [FakeWindow]) -> FakeWindow? {
-        if number == MacStep.front { return windows.first { $0 === mac.keyWindow } }
+        if number == MacStep.front || number == MacStep.next { return windows.first { $0 === mac.keyWindow } }
         if number < 0 { return windows.first { $0.id == UInt32(-number) } }
         return windows.isEmpty ? nil : windows[number % windows.count]
     }
@@ -319,6 +323,7 @@ final class MacRun {
     func play(_ step: MacStep) {
         if held != nil, step.isOfPerson, step != .letGo { if case .key = step {} else { play(.letGo) } }
         mac.trace.add("-- \(step)")
+        defer { if case .wait = step {} else { judge.lastStep = mac.clock.now } }
         if hasQuit {
             // Its last requests are still on their way
             if case .wait(let time) = step { mac.pass(time.ms) }
@@ -328,6 +333,7 @@ final class MacRun {
             mac.pass(max(0, lastAct + breath - mac.clock.now))
             mac.letGoOfCommand()
             lastAct = mac.clock.now
+            if case .close = step {} else { judge.acts(isClose: step == .key("close")) }
         }
         switch step {
             case .key(let raw):
@@ -389,6 +395,7 @@ final class MacRun {
             case .close(let number):
                 guard let window = window(number, living), living.count > 3 || number < 0 else { break }
                 let next = mac.tabAfter(window)
+                judge.acts(closes: window.id)
                 if window === mac.keyWindow { asks(window.app, in: window) }
                 if next == nil { judge.loses([window.id]) }
                 mac.close(window)
