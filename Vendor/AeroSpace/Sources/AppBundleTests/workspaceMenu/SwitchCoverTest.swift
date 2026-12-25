@@ -67,6 +67,9 @@ final class FakeHost: MotionHosting {
         return answers
     }
 
+    var shift: CGFloat = 0
+    func shift(on display: CGDirectDisplayID) async -> CGFloat? { isCovered(display) ? shift : nil }
+
     func lift(_ display: CGDirectDisplayID) {
         guard unsafe covered.remove(display) != nil else { return }
         DispatchQueue.main.async { self.onLifted?(display) }
@@ -267,8 +270,14 @@ final class FakeBlur: SoftBlurring {
     private var number: [CGDirectDisplayID: Int] = [:]
     func prepare() { log.append("prepare") }
     func dismantle() { log.append("dismantle") }
-    func press(_ display: CGDirectDisplayID) -> Int? {
+    /// Whether its window is on screen, or waits for `show`.
+    private(set) var isShown = false
+    var onShow: () -> Void = {}
+    func show(_ display: CGDirectDisplayID) { isShown = true; onShow() }
+    func press(_ display: CGDirectDisplayID, waits: Bool) -> Int? {
         guard isPossible else { return nil }
+        isShown = !waits
+        if !waits { onShow() }
         number[display, default: 0] += 1
         log.append("press \(display)")
         return number[display]

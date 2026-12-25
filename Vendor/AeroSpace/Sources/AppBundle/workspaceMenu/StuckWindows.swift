@@ -16,13 +16,13 @@ public func workspaceMenuBringWindowsBack(recorded: [UInt64: CGRect], screens: [
         guard (info[kCGWindowLayer as String] as? NSNumber)?.intValue == 0, let bounds = info[kCGWindowBounds as String] as? NSDictionary,
               let frame = CGRect(dictionaryRepresentation: bounds), WindowPlaces.isStuck(frame, screens: frames) else { return nil }
         return (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value
-    }).subtracting([getpid()])
+    }).union(OwedFlags.shared.pids).subtracting([getpid()])
     return bringStuckWindowsBack(recorded: recorded, screens: screens, apps: pids.map { pid in
         {
             let app = AXUIElementCreateApplication(pid)
             let windows = Dictionary((app.getIndividual(Ax.windowsAttr).valueOrNil ?? []).map { (UInt32($0.windowId), $0.ax) }) { first, _ in first }
             let elements = LeftElements(app: app, windows: windows)
-            return LeftApp(app: AxWriterApp(app: { elements.app }, window: { elements.windows[$0] }), windows: windows.keys.sorted())
+            return LeftApp(app: AxWriterApp(app: { elements.app }, window: { elements.windows[$0] }), windows: windows.keys.sorted(), debt: OwedFlags.shared.debt(of: pid))
         }
     })
 }
@@ -37,6 +37,8 @@ private struct LeftElements: @unchecked Sendable {
 struct LeftApp: Sendable {
     let app: any WriterApp
     let windows: [UInt32]
+    /// Its flag may still be off, also when none of its windows is stuck.
+    var debt = OwedFlags.Debt()
 }
 
 /// Each app is asked on a thread of its own, so one that doesn't answer holds up no other.
@@ -45,7 +47,7 @@ func bringStuckWindowsBack(recorded: [UInt64: CGRect], screens: [ScreenArea], ap
     for find in apps {
         Thread.detachNewThread(in: done) {
             let left = find()
-            let writer = AppWriter(app: left.app, thread: QueueWriterThread(), news: { _ in })
+            let writer = AppWriter(app: left.app, thread: QueueWriterThread(), debt: left.debt, news: { _ in })
             for id in left.windows {
                 guard case .answer(let frame) = left.app.readFrame(id, limit: AppWriter.answerLimit),
                       let home = WindowPlaces.home(ofStuck: frame, recorded: recorded[UInt64(id)], on: screens) else { continue }

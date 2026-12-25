@@ -1027,7 +1027,8 @@ private final class BenchFront: AbstractApp {
 @MainActor
 final class BenchWindowServer {
     /// When the list of windows was read.
-    var reads: [Int] = []
+    /// When it was asked for some windows. One look may ask for the whole list as well, if these prove nothing.
+    var looks: [Int] = []
     struct Row: Equatable { let id: UInt64; let pid: Int32; let layer: Int; let frame: CGRect }
 
     private unowned let bench: PassBench
@@ -1073,11 +1074,10 @@ final class BenchWindowServer {
         }
         return WindowListSource(
             onScreen: { [bench, unowned self] in
-                reads.append(bench.clock.now)
                 return rows(bench.mac.order.filter(isOnScreen))
             },
             only: { [bench, unowned self] ids in
-                reads.append(bench.clock.now)
+                looks.append(bench.clock.now)
                 return rows(bench.windows.filter { ids.contains($0.number) && (!$0.isClosed || $0.isOrderedOut) })
             },
             displays: { [bench, unowned self] in displays ?? bench.displays.map(\.rect.cgRect) },

@@ -20,7 +20,7 @@ private func stored(_ settings: WindowModeSettings) -> [String: Any] {
 }
 
 private func withDefaults(_ body: (UserDefaults) -> Void) {
-    let suite = "WorkspaceMenu.unified.\(UUID().uuidString)"
+    let suite = testSuite("WorkspaceMenu.unified")
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     body(defaults)
@@ -378,7 +378,7 @@ private func testFreshSettings() {
 /// Settings, the panel and the CLI still change version 2 values; with the flag on, version 3 follows.
 @MainActor
 private func testVersion2SettersKeepVersion3InStep() async {
-    let suite = "WorkspaceMenu.unified.\(UUID().uuidString)"
+    let suite = testSuite("WorkspaceMenu.unified")
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("unified-\(UUID().uuidString)")

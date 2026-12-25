@@ -7,7 +7,7 @@ import Testing
 ///
 ///     SWIFT_DETERMINISTIC_HASHING=1 WM_HUNT_COUNT=2000 WM_HUNT_OUT=/tmp/hunt.tsv swift test --scratch-path build/swiftpm-test --filter SwitchHuntTest
 ///
-/// WM_HUNT_FIRST is the first seed, and WM_HUNT_OUT a file for one line per finding. While it runs, the file next to it that ends
+/// WM_HUNT_FIRST is the first seed, or WM_HUNT_SEEDS="30,43" are all of them, and WM_HUNT_OUT a file for one line per finding. While it runs, the file next to it that ends
 /// in `.seed` has the seed that is on and its steps, in case one ends the program or never ends.
 ///
 ///     SWIFT_DETERMINISTIC_HASHING=1 WM_HUNT_LOOK="shown:2,26;corner:80;17" WM_HUNT_DIR=/tmp/looks swift test …
@@ -23,7 +23,8 @@ import Testing
 /// from 10,001 on are people who hide, close, minimise and quit what is in front, and those from 20,001 on close windows and tabs.
 ///
 /// They do that with the pointer. With WM_HUNT_COMMAND=80 it is Cmd-W and the like, and Command stays down that many milliseconds. With
-/// WM_HUNT_COMMAND=keep it stays down until they do something without it: Cmd-W, and then only Tab.
+/// WM_HUNT_COMMAND=keep it stays down until they do something without it: Cmd-W, and then only Tab. With WM_HUNT_STYLE=soft scrolling rows
+/// glide to their places, as they do in the seeds above 60,000.
 @MainActor
 @Suite(.serializedGlobally)
 struct SwitchHuntTest {
@@ -32,6 +33,7 @@ struct SwitchHuntTest {
     private static func sequence(_ seed: UInt64) -> MacSequence {
         var sequence = MacSequence(seed: seed)
         if let pace = setting("WM_HUNT_PACE").flatMap({ Int($0) }) { sequence.world.breath = pace.ms }
+        if setting("WM_HUNT_STYLE") == "soft" { sequence.world.habits.glides = sequence.world.habits.covers == .none }
         if let command = setting("WM_HUNT_COMMAND") {
             sequence.world.habits.holdsCommandFor = (Int(command) ?? 2000).ms
             sequence.world.habits.keepsCommand = command == "keep"
@@ -50,12 +52,13 @@ struct SwitchHuntTest {
             return
         }
         if let play = Self.setting("WM_HUNT_PLAY") { return try self.play(play) }
-        guard let count = Self.setting("WM_HUNT_COUNT").flatMap({ Int($0) }) else { return Self.judgeSome() }
-        let first = Self.setting("WM_HUNT_FIRST").flatMap { UInt64($0) } ?? 1
+        let some = Self.setting("WM_HUNT_SEEDS")?.split(separator: ",").compactMap { UInt64($0) }
+        guard let count = some?.count ?? Self.setting("WM_HUNT_COUNT").flatMap({ Int($0) }) else { return Self.judgeSome() }
+        let first = some?.first ?? Self.setting("WM_HUNT_FIRST").flatMap { UInt64($0) } ?? 1
         let out = Self.setting("WM_HUNT_OUT")
         var lines: [String] = [], times = SwitchTimes(), runs: [Question: (red: Int, excused: Int, seeds: [UInt64])] = [:]
         let began = ContinuousClock.now
-        for seed in first ..< first + UInt64(count) {
+        for seed in some ?? Array(first ..< first + UInt64(count)) {
             let sequence = Self.sequence(seed)
             if let out { try "\(seed) \(sequence.steps)\n".write(toFile: out + ".seed", atomically: false, encoding: .utf8) }
             let outcome = sequence.run()
@@ -77,16 +80,11 @@ struct SwitchHuntTest {
         if let out { try lines.joined(separator: "\n").write(toFile: out, atomically: true, encoding: .utf8) }
     }
 
-    /// Faults that are known and not fixed yet, by seed.
-    private static let known: [UInt64: Comment] = [
-        30: "`close` 30 ms after a click in the Dock goes to the window from before",
-        43: "A command 30 ms after Cmd-Tab, and overtaken 30 ms later, works on the window from before",
-    ]
-
     private static func judgeSome() {
         for seed in 1 ... 60 as ClosedRange<UInt64> {
             let found = MacSequence(seed: seed).run().faults
-            withKnownIssue(known[seed], isIntermittent: true) { #expect(found.isEmpty, "Seed \(seed). To see it: WM_HUNT_LOOK=\(seed)") } when: { known[seed] != nil }
+            let open = OpenFaults.of(seed)
+            withKnownIssue(open, isIntermittent: true) { #expect(found.isEmpty, "Seed \(seed). To see it: WM_HUNT_LOOK=\(seed)") } when: { open != nil }
         }
     }
 
@@ -126,6 +124,7 @@ extension SwitchTimes {
             return "  \(name): median \(at(0.5)), p95 \(at(0.95)), most \(sorted.last! / 1000) ms (\(times.count))"
         }
         return [part("first new window", firstNew), part("last new after the first", lastNew), part("old gone after the first new", oldGone),
-                part("all new there and nothing old over them", whole), part("keys", keys), part("keys lost again", taken), "  bare: \(bare / 1000) ms in all"].joined(separator: "\n")
+                part("all new there and nothing old over them", whole), part("keys", keys), part("keys lost again", taken), "  bare: \(bare / 1000) ms in all",
+                "  " + SwitchTimes.Count.allCases.map { "\($0.rawValue): \(counts[$0] ?? 0)" }.joined(separator: ", ")].joined(separator: "\n")
     }
 }

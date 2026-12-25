@@ -85,7 +85,7 @@ func screen(_ frame: CGRect = laptop, others: [CGRect] = [], dock: CGFloat = 0, 
             s.resize(by: -0.3)
             return parked(s, on)[1]
         }
-        check(!isParked(0.56) && isParked(0.54) && isParked(0.5) && isParked(0.3))
+        check(!isParked(0.56) && !isParked(0.52) && isParked(0.505) && isParked(0.5) && isParked(0.3))
     }
 
     @Test func aColumnAloneInViewGoesToTheMiddle() {
@@ -114,6 +114,23 @@ func screen(_ frame: CGRect = laptop, others: [CGRect] = [], dock: CGFloat = 0, 
         s.focus(.left)
         fine(s, windows: [1, 2, 3], limits: limits, on: on)
         #expect(shown(s, on) == [707, 800, 0])
+    }
+
+    /// Too tall for the screen, a stack shows as several columns, and the last one is centred. When its window goes, nothing of that
+    /// is left, though the others show as one column then.
+    @Test func aCenteredPieceOfAStackThatGoesIsNotCenteredAnyMore() {
+        let on = StripTests.screen(Self.frame), limits = Dictionary(uniqueKeysWithValues: ([5, 2, 4, 3] as [UInt64]).map { ($0, CGSize(width: 0, height: 300)) })
+        for leaving in [[4, 3], [3]] as [Set<UInt64>] {
+            var s = ColumnStrip(order: [5, 2, 4, 3, 10], focused: 2, portrait: false)
+            for window in [2, 4, 3] as [UInt64] { s.focus(window); s.join(.left) }
+            #expect(s.stacks == [[5, 2, 4, 3], [10]])
+            s.fit(on: on, minimumSizes: limits)
+            #expect(s.columns.map(\.windows) == [[5, 2, 4], [3], [10]], "\(s.stacks)")
+            s.focus(3); s.center()
+            s.sync(windows: ([5, 2, 4, 3, 10] as [UInt64]).filter { !leaving.contains($0) }, away: leaving, focused: 2, portrait: false)
+            s.fit(on: on, minimumSizes: limits)
+            #expect(abs(s.offset) < 1e-6, "\(leaving): \(s.offset) \(s.stacks)")
+        }
     }
 
     @Test func aViewTheUserCenteredStays() {
@@ -222,6 +239,61 @@ func screen(_ frame: CGRect = laptop, others: [CGRect] = [], dock: CGFloat = 0, 
         s.add(4, portrait: false, focus: false)
         check(s.stacks == [[1], [2], [4], [3]])
         check(s.focusedWindow == 2 && s.offset == offset)
+    }
+
+    @Test func onAnUprightDisplayANewWindowGoesBelowOneThatIsAlone() {
+        for passes in [false, true] {
+            var s = strip(1, 2, focused: 1, portrait: true)
+            func open(_ window: UInt64) {
+                if passes { s.sync(windows: s.order + [window], focused: window, portrait: true) } else { s.add(window, portrait: true) }
+            }
+            open(3)
+            check(s.stacks == [[1, 3], [2]] && s.focusedWindow == 3)
+            open(4) // No third one
+            check(s.stacks == [[1, 3], [4], [2]] && s.focusedWindow == 4)
+            open(5)
+            check(s.stacks == [[1, 3], [4, 5], [2]] && s.focusedWindow == 5)
+            check(s.shares == [1, 1, 1])
+        }
+    }
+
+    @Test func onAnUprightDisplaySeveralNewWindowsStandInPairs() {
+        var s = strip(1, portrait: true)
+        s.sync(windows: [1, 2, 3, 4, 5], focused: 1, portrait: true)
+        check(s.stacks == [[1, 2], [3, 4], [5]] && s.focusedWindow == 1 && s.offset == 0)
+        var empty = ColumnStrip()
+        empty.sync(windows: [1, 2, 3], focused: 3, portrait: true)
+        check(empty.stacks == [[1, 2], [3]] && empty.focusedWindow == 3)
+    }
+
+    @Test func onAnUprightDisplayANewWindowKeepsItsOwnColumnWhereItHasTo() {
+        // It brings a width, somebody says where it goes, or the one that was focused has left with its column
+        var s = strip(1, 2, focused: 1, portrait: true)
+        s.add(3, width: 0.5, portrait: true)
+        check(s.stacks == [[1], [3], [2]])
+        s.focus(1)
+        s.add(4, portrait: true, alone: true)
+        check(s.stacks == [[1], [4], [3], [2]])
+        s.sync(windows: [1, 3, 2, 5], focused: 5, portrait: true)
+        check(s.stacks == [[1], [5], [3], [2]])
+        // Of a stack one stays, and that is where the person was
+        s = strip(1, 2, portrait: true)
+        s.sync(windows: [1, 2, 3], focused: 3, portrait: true)
+        s.sync(windows: [1, 2, 4], focused: 4, portrait: true)
+        check(s.stacks == [[1, 4], [2]])
+        // The other one of a pair only floats, and its place is kept
+        s = strip(1, portrait: true)
+        s.add(2, portrait: true)
+        s.sync(windows: [1, 3], away: [2], focused: 3, portrait: true)
+        s.sync(windows: [1, 2, 3], focused: 3, portrait: true)
+        check(s.stacks == [[1, 2], [3]])
+        // Too tall for one column
+        let frame = CGRect(x: 0, y: 0, width: 1080, height: 1920)
+        let on = StripScreen(frame: frame, visible: frame, area: frame, others: [], clipsWindows: true, columnGap: 0, stackGap: 0)
+        s = strip(1, 2, portrait: true)
+        s.fit(on: on, minimumSizes: [1: CGSize(width: 300, height: 1900)])
+        s.add(3, portrait: true)
+        check(s.stacks == [[1], [3], [2]])
     }
 
     @Test func aWindowIsNeverAddedTwice() {
@@ -711,7 +783,7 @@ func screen(_ frame: CGRect = laptop, others: [CGRect] = [], dock: CGFloat = 0, 
         let right = CGRect(x: 1440, y: 0, width: 1920, height: 1080)
         let shared = s.placements(on: screen(others: [right]))
         check(!shared[0].isParked && shared[1].isParked && shared[2].isParked)
-        check(shared[1].stripFrame == free[1].frame && shared[1].frame.size == free[1].frame.size)
+        check(shared[1].frame.size == free[1].frame.size && abs(shared[0].frame.midX - 720) < 0.01) // Nothing else can be seen
         check(shared.allSatisfy { !$0.frame.intersects(right) })
         // The other edge is still free
         s.focus(2)

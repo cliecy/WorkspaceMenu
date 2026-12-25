@@ -45,6 +45,7 @@ struct MoveNodeToMonitorCommand: Command {
     let index = true == direction.map { dir in dir.isPositive && targetWs.rootTilingContainer.orientation == dir.orientation }
         ? 0
         : INDEX_BIND_LAST
+    let back = direction.flatMap { FloatingMoves.shared.wayBack($0, surroundings) }, wasFloating = window.isFloating
     let result = moveWindowToWorkspace(
         window,
         targetWs,
@@ -54,6 +55,9 @@ struct MoveNodeToMonitorCommand: Command {
         index: index,
         moving: direction,
     )
+    if let direction, surroundings.workspace !== targetWs {
+        FloatingMoves.shared.moved(window, direction, surroundings, wasFloating: wasFloating, to: targetMonitor, back: back)
+    }
     if let direction { DisplayPath.shared.crossed(direction, surroundings, to: targetMonitor, leaving: nil) }
     return result
 }

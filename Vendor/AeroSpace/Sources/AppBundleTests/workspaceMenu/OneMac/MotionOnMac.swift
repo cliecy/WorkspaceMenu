@@ -51,6 +51,8 @@ final class MotionOnMac: MotionHosting {
         if mac.uncover(display) { mac.main.post("lifted") { self.onLifted?(display) } }
     }
 
+    /// The pictures of this Mac have no places in between.
+    func shift(on display: CGDirectDisplayID) async -> CGFloat? { isCovered(display) ? 0 : nil }
     func displaysChanged() { cancel("displays changed", on: nil, fading: false) }
     func setFullscreenDisplays(_ displays: Set<CGDirectDisplayID>) { for display in displays { lift(display) } }
     func noteWindows(_: [MotionWindow]) {}
@@ -70,7 +72,8 @@ final class MotionOnMac: MotionHosting {
 final class NoBlur: SoftBlurring {
     func prepare() {}
     func dismantle() {}
-    func press(_: CGDirectDisplayID) -> Int? { nil }
+    func press(_: CGDirectDisplayID, waits _: Bool) -> Int? { nil }
+    func show(_: CGDirectDisplayID) {}
     func lift(_: CGDirectDisplayID, _: Int) {}
     func liftAll() {}
     var overlayWindows: Set<CGWindowID> { [] }

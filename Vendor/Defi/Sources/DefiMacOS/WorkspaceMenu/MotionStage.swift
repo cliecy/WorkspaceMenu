@@ -21,6 +21,7 @@ protocol MotionStage: AnyObject, Sendable {
     /// Puts the pictures that are up on every display in this order, front to back.
     @NavigationActor func restack(_ order: [CGWindowID])
     @NavigationActor func cancel(_ reason: String, on display: CGDirectDisplayID, fading: Bool)
+    @NavigationActor func shift(on display: CGDirectDisplayID) -> CGFloat?
     @NavigationActor var lastRows: [MotionScene.Row] { get }
 
     // On the main thread.
@@ -154,6 +155,17 @@ final class DefiStage: MotionStage {
     @NavigationActor func cancel(_ reason: String, on display: CGDirectDisplayID, fading: Bool) {
         let presenter = RibbonProxyPresenter.on(display)
         if fading { presenter.cancelFading() } else { presenter.cancel(reason) }
+    }
+
+    @NavigationActor func shift(on display: CGDirectDisplayID) -> CGFloat? {
+        roots.withLock { $0[display] }.flatMap { Self.shift(under: $0.layer) }
+    }
+
+    /// Defi gives a picture its last place at once and lets it travel there.
+    static func shift(under root: CALayer) -> CGFloat? {
+        guard isUp(root) else { return nil }
+        return (root.sublayers ?? []).filter { $0.animationKeys()?.contains { $0 == "position" || $0.hasPrefix("retarget.") } ?? false }
+            .map { ($0.presentation() ?? $0).position.x - $0.position.x }.max { abs($0) < abs($1) } ?? 0
     }
 
     @NavigationActor var lastRows: [MotionScene.Row] {

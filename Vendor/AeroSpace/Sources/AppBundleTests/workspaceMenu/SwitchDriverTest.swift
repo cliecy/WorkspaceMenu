@@ -255,7 +255,7 @@ struct SwitchDriverTest {
         bench.window("b", on: "1", app: "b")
         try await bench.onePass()
         bench.app("a").answers = .after(60)
-        bench.server.reads = []
+        bench.server.looks = []
         for number in 1 ... 8 {
             bench.command("workspace \(number % 2 + 1)")
             await bench.pass(4)
@@ -264,8 +264,8 @@ struct SwitchDriverTest {
             await bench.pass(5)
         }
         currentlyManipulatedWithMouseWindowId = nil
-        let atOnce = Dictionary(grouping: bench.server.reads, by: { $0 }).values.map(\.count).max() ?? 0
-        #expect(atOnce == 1, "\(bench.server.reads)")
+        let atOnce = Dictionary(grouping: bench.server.looks, by: { $0 }).values.map(\.count).max() ?? 0
+        #expect(atOnce == 1, "\(bench.server.looks)")
         bench.app("a").answers = .after(0)
         try await bench.settle()
         try await bench.finish()

@@ -173,6 +173,8 @@ struct FocusRequests {
     private var blankSince: ContinuousClock.Instant?
     private var isBlank: Bool { blankSince != nil }
     private var choice: Choice?
+    /// The number of the key or click of `choice`. A command that began before it takes nothing from it, however late it decides.
+    private var chosenAt = 0
     /// The user has clicked since the last command, also in the window that has the focus: on a link, for example.
     private var hasClicked = false
     /// When Command last went down or up. ⌘` picks another window of the app in front.
@@ -235,9 +237,7 @@ struct FocusRequests {
         guard !isOverruled(command) else { return }
         decidedBy = command
         decidedAt = nextNumber()
-        choice = nil
-        hasClicked = false
-        commandSince = nil
+        if chosenAt < command { (choice, hasClicked, commandSince) = (nil, false, nil) }
         end = nil
         if front?.window == nil { front?.isEcho = true } // It was there before
     }
@@ -949,6 +949,7 @@ struct FocusRequests {
         unexplained = nil
         commandSince = nil
         hasClicked = true
+        chosenAt = nextNumber()
         guard let window else { choice = .any(isMenu: isMenu); return [] }
         choice = .app(window.pid)
         decidedBy = nextNumber() // Also over a command that still waits, if the window has the focus already
@@ -972,6 +973,7 @@ struct FocusRequests {
         commandSince = nil
         hasNewChoice = false
         if isCommand { end = nil }
+        chosenAt = nextNumber()
         switch choice {
             case .app, nil, .key: choice = .key(isCommand: isCommand)
             case .any: break

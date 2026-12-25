@@ -8,7 +8,10 @@ import os
 final class FocusOwner {
     static let shared = FocusOwner()
 
-    /// How long a command that picks a workspace waits to hear what is in front. It doesn't need to know.
+    /// How long a command that names its workspace waits to hear what is in front. It doesn't need to know, and most apps say it
+    /// within 3 ms. With a slow one every key would come that much later.
+    static let namedLimit: Duration = .milliseconds(5)
+    /// The same for the next workspace or the last one: that depends on where the user is.
     static let frontLimit: Duration = .milliseconds(20)
     /// The same for any other command, if the window in front is known. An app that hangs must not keep the user in it.
     static let sureLimit: Duration = .milliseconds(100)
@@ -643,6 +646,7 @@ final class FocusOwner {
     /// `NSRunningApplication.comeToFront` has asked for it, after the raise if there is one. Until the app is there, the keys go to
     /// a window that can be hidden, so nobody waits for the second try of the request.
     func activated(_ pid: Int32) {
+        SwitchMotion.focusWent()
         if pid == FocusRequests.Target.desktop.pid { return } // See `OwnFront`
         activation += 1
         let number = activation
@@ -795,6 +799,7 @@ final class FocusTurn {
         number = Self.cause ?? read
         let time = EngineTime.current.now()
         self.time = time
+        SwitchLog.shared?.reached(.command)
         focus = currentFocus
         let seen = picksWorkspace == nil ? NativeTabs.shared.shownNow : nil
         self.seen = seen
@@ -814,7 +819,8 @@ final class FocusTurn {
         } ?? false
         let isBehind = (closes || !picksFocus) && window.map { seen?.contains($0.windowId.rawId) == false } ?? false
         let hasOtherTab = isBehind && !closes && window.map { owner.isInFront($0) && owner.appInFront() == $0.app.pid && NativeTabs.shared.nextTabShows(after: $0) } == true
-        let limit: Duration? = picksWorkspace != nil ? FocusOwner.frontLimit
+        let limit: Duration? = picksWorkspace == .named ? FocusOwner.namedLimit
+            : picksWorkspace != nil ? FocusOwner.frontLimit
             : isKnown ? FocusOwner.sureLimit
             : isSure && isBehind && closes ? .seconds(3)
             : isSure || hasOtherTab ? FocusOwner.sureLimit : nil
@@ -956,6 +962,7 @@ final class FocusTurn {
         } else {
             try await heard(try await focusedWindow())
         }
+        SwitchLog.shared?.reached(.front)
         while let last = previous {
             await last.begun.wait(until: picksWorkspace == .named ? deadline : picksWorkspace == .fromHere ? time + FocusOwner.bodyLimit : nil)
             // The others go on from where the one before has left the focus and the windows

@@ -30,6 +30,8 @@ protocol FakeMacWatcher: AnyObject {
     /// Another window has the keyboard.
     func keysChanged()
     func wrote(_ window: FakeWindow, _ write: FakeMac.Write)
+    /// Not by the person.
+    func pointerWasPut(at point: CGPoint)
 }
 
 /// What happened in one run, to read afterwards.
@@ -128,13 +130,26 @@ final class FakeMac: @unchecked Sendable {
         var holdsCommandForShortcuts: Micro?
         /// Command stays down from one shortcut to the next one: Cmd-W, and then only Tab.
         var keepsCommand = false
+        /// "Displays have separate Spaces". On: macOS shows a window only on the display that has most of it. Off: on every display
+        /// that it touches, and one in native fullscreen takes them all. Nil is how the seeds up to 30,000 were counted: every display
+        /// shows what touches it, and the engine is told that they have separate Spaces.
+        var hasSeparateSpaces: Bool?
         /// How long a desktop slides aside for a window in native fullscreen, and back again. On a real Mac about 450 ms.
         var slidesSpacesFor: Micro = 0
         var covers = Covers.none
+        /// The soft style, which people have who never chose one: a scrolling row glides to its new place. Otherwise it stands there at once.
+        var glides = false
+        /// What they have told macOS.
+        var reducesMotion = false
+        /// The configuration lets the pointer follow the focus: to the middle of another display, or of another window.
+        var pointerFollows = PointerFollows.nothing
+        /// `focus-follows-mouse.enabled`: the window that the pointer comes into gets the keys.
+        var focusFollowsPointer = false
         var coversAfter = 8.ms ... 16.ms
     }
 
     enum Covers { case none, works, saysPlain, neverAnswers }
+    enum PointerFollows { case nothing, display, window }
 
     let clock = MacClock()
     let trace: MacTrace
@@ -157,10 +172,16 @@ final class FakeMac: @unchecked Sendable {
     var frontToTell = FakeMac.finder
     var frontToldAt: Micro = 0
     static let finder: Int32 = 500
+    /// The file of the program that outlives a crash of it.
+    let owedFlags = OwedFlags(file: nil)
     /// Windows in native fullscreen whose Space is in front of the desktop, by display.
     var spaces: [UInt32: FakeWindow] = [:] {
-        didSet { for display in displays.map(\.id) where (oldValue[display] == nil) != (spaces[display] == nil) { beginsSlide(of: display, isBack: spaces[display] == nil) } }
+        didSet {
+            spacesChangedAt = clock.now
+            for display in displays.map(\.id) where (oldValue[display] == nil) != (spaces[display] == nil) { beginsSlide(of: display, isBack: spaces[display] == nil) }
+        }
     }
+    private(set) var spacesChangedAt: Micro = -9_000_000
     private(set) var isLocked = false
     /// The left button and the pointer.
     private(set) var hand = (isDown: false, at: CGPoint.zero)
@@ -199,13 +220,34 @@ final class FakeMac: @unchecked Sendable {
     func moveHand(to point: CGPoint? = nil, isDown: Bool) {
         if isDown { touchedAt = clock.now }
         hand = (isDown, point ?? hand.at)
+        handMovedAt = clock.now
         handMoves?(hand.isDown, hand.at)
+    }
+
+    /// The pointer never leaves the displays.
+    func onDisplays(_ point: CGPoint) -> CGPoint {
+        func nearest(_ frame: CGRect) -> CGPoint { CGPoint(x: min(max(point.x, frame.minX), frame.maxX - 1), y: min(max(point.y, frame.minY), frame.maxY - 1)) }
+        func away(_ frame: CGRect) -> CGFloat { hypot(nearest(frame).x - point.x, nearest(frame).y - point.y) }
+        return displays.map(\.frame).min { away($0) < away($1) }.map(nearest) ?? point
+    }
+
+    /// When the person moved the pointer last, or pressed the button.
+    private(set) var handMovedAt = Micro.min / 2
+
+    /// A program puts it somewhere else. The button stays as it is.
+    func putPointer(at point: CGPoint) {
+        trace.add("the program puts the pointer at \(Int(point.x)),\(Int(point.y))")
+        hand.at = point
+        handMoves?(hand.isDown, hand.at)
+        watcher?.pointerWasPut(at: point)
     }
 
     func pressKey() { (keyboard.keyAt, touchedAt) = (clock.now, clock.now) }
     /// The last key or click, and the last shortcut of the program: the only keys that it gets itself.
     private(set) var touchedAt = Micro.min / 2, shortcutAt = Micro.min / 2
     func pressedShortcut() { shortcutAt = clock.now }
+    /// A button of the mouse that a program keeps for itself.
+    func touches() { touchedAt = clock.now }
 
     /// Command, and soon after it another key.
     @MainActor func pressCommand(holdingFor time: Micro) {
@@ -264,9 +306,19 @@ final class FakeMac: @unchecked Sendable {
 
     // MARK: What is where
 
+    /// The displays that show the part of this frame that is on them.
+    func displays(showing frame: CGRect) -> [Display] {
+        if habits.hasSeparateSpaces != true { return displays }
+        let most = display(with: frame)
+        return displays.filter { $0.id == most }
+    }
+
+    /// The displays that slide aside together for a window in native fullscreen.
+    func displays(sliding with: UInt32) -> [UInt32] { habits.hasSeparateSpaces == false ? displays.map(\.id) : [with] }
+
     /// At most two points of it are in the usable part of any display. Beside a Dock at the side there can be more.
     func isOutOfSight(_ frame: CGRect) -> Bool {
-        displays.allSatisfy { display in
+        displays(showing: frame).allSatisfy { display in
             let part = display.area.intersection(frame)
             return part.isNull || min(part.width, part.height) <= 2
         }
@@ -281,10 +333,12 @@ final class FakeMac: @unchecked Sendable {
     }
 
     /// The display that has most of it, or is next to it.
-    func display(of window: FakeWindow) -> UInt32 {
-        let center = CGPoint(x: window.own.midX, y: window.own.midY)
+    func display(of window: FakeWindow) -> UInt32 { display(with: window.own) }
+
+    func display(with frame: CGRect) -> UInt32 {
+        let center = CGPoint(x: frame.midX, y: frame.midY)
         func distance(_ display: Display) -> CGFloat {
-            let part = display.frame.intersection(window.own)
+            let part = display.frame.intersection(frame)
             if !part.isNull, part.width * part.height > 0 { return -part.width * part.height }
             return max(display.frame.minX - center.x, center.x - display.frame.maxX, 0) + max(display.frame.minY - center.y, center.y - display.frame.maxY, 0)
         }
@@ -292,16 +346,24 @@ final class FakeMac: @unchecked Sendable {
     }
 
     /// The window on top at this point, as a click finds it.
-    func window(at point: CGPoint) -> FakeWindow? { order.first { $0.isOnScreen && $0.shown.contains(point) } }
+    func window(at point: CGPoint) -> FakeWindow? {
+        order.first { window in window.isOnScreen && window.shown.contains(point) && displays(showing: window.shown).contains { $0.frame.contains(point) } }
+    }
 
     /// A point where this window can be clicked: one that no other window covers.
     func openPoint(of window: FakeWindow) -> CGPoint? {
-        guard window.isOnScreen else { return nil }
-        for (x, y) in [(0.5, 0.5), (0.5, 0.02), (0.1, 0.1), (0.9, 0.1), (0.1, 0.9), (0.9, 0.9)] as [(CGFloat, CGFloat)] {
-            let point = CGPoint(x: window.shown.minX + window.shown.width * x, y: window.shown.minY + window.shown.height * y)
-            if displays.contains(where: { $0.area.contains(point) }), self.window(at: point) === window { return point }
-        }
-        return nil
+        openPoint(of: window, ([(0.5, 0.5), (0.5, 0.02), (0.1, 0.1), (0.9, 0.1), (0.1, 0.9), (0.9, 0.9)] as [(CGFloat, CGFloat)]).map { x, y in
+            CGPoint(x: window.shown.minX + window.shown.width * x, y: window.shown.minY + window.shown.height * y)
+        })
+    }
+
+    /// Where the hand can take it to move it: its title bar.
+    func openHandle(of window: FakeWindow) -> CGPoint? {
+        openPoint(of: window, ([0.5, 0.3, 0.7, 0.15, 0.85] as [CGFloat]).map { CGPoint(x: window.shown.minX + window.shown.width * $0, y: window.shown.minY + 10) })
+    }
+
+    private func openPoint(of window: FakeWindow, _ points: [CGPoint]) -> CGPoint? {
+        window.isOnScreen ? points.first { point in displays.contains { $0.area.contains(point) } && self.window(at: point) === window } : nil
     }
 
     // MARK: Displays
@@ -333,6 +395,8 @@ final class FakeMac: @unchecked Sendable {
             }
         }
         for id in covers.keys where !new.contains(where: { $0.id == id }) { covers[id] = nil }
+        // The Space of a window in native fullscreen goes to a display that is left, but not to the front there
+        if !new.isEmpty { for id in spaces.keys where !new.contains(where: { $0.id == id }) { spaces[id] = nil } }
         watcher?.screenChanged()
         later(pick(habits.tellsDisplaysAfter)) { [self] in
             main.post("displays") { [self] in
@@ -371,9 +435,14 @@ final class FakeMac: @unchecked Sendable {
         }
     }
 
+    /// Where it has put them.
+    private(set) var pulled: [UInt32: CGRect] = [:]
+
     func pullBack(_ window: FakeWindow) {
         guard window.isOnScreen, isOutOfSight(window.own), let area = displays.first?.area else { return }
-        put(window, at: CGRect(origin: CGPoint(x: max(area.minX, area.maxX - window.own.width - 60), y: area.minY + 60), size: window.own.size))
+        let frame = CGRect(origin: CGPoint(x: max(area.minX, area.maxX - window.own.width - 60), y: area.minY + 60), size: window.own.size)
+        pulled[window.id] = frame
+        put(window, at: frame)
     }
 
     // MARK: Mission Control
@@ -500,7 +569,8 @@ final class FakeMac: @unchecked Sendable {
 
     /// The menu bar is always there. In Mission Control the strip of Spaces lies along the top.
     private var barRows: [[String: Any]] {
-        displays.map { Self.row(900_000 + $0.id, 88, layer: 24, CGRect(x: $0.frame.minX, y: $0.frame.minY, width: $0.frame.width, height: 25), "Window Server") }
+        displays.filter { habits.hasSeparateSpaces != false || $0.id == displays[0].id }
+            .map { Self.row(900_000 + $0.id, 88, layer: 24, CGRect(x: $0.frame.minX, y: $0.frame.minY, width: $0.frame.width, height: 25), "Window Server") }
             + (missionControl == nil ? [] : displays.map {
                 Self.row(910_000 + $0.id, 89, layer: 18, CGRect(x: $0.frame.minX, y: $0.frame.minY, width: $0.frame.width, height: 120), "WindowManager")
             })

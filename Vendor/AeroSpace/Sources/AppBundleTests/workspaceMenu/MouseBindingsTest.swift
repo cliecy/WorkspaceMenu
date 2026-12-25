@@ -52,6 +52,23 @@ struct MouseBindingsTest {
         try await bench.finish()
     }
 
+    /// A swipe or a click on a number does what `aerospace workspace` does, without that program.
+    @Test func toAWorkspaceInTheApp() async throws {
+        let bench = try await makeBench()
+        for (name, window) in [("2", "c"), ("2", "c"), ("1", "b")] {
+            var hasSwitched: Bool?
+            Task { hasSwitched = await workspaceMenuGoToWorkspace(name) }
+            try await bench.settle()
+            #expect(hasSwitched == true && globalFocus.workspace.name == name && !bench[window].isInCorner)
+        }
+        #expect(await workspaceMenuGoToWorkspace("") == false) // No name of a workspace
+        TrayMenuModel.shared.isEnabled = false
+        #expect(await workspaceMenuGoToWorkspace("2") == false)
+        TrayMenuModel.shared.isEnabled = true
+        #expect(globalFocus.workspace.name == "1")
+        try await bench.finish()
+    }
+
     /// A key of another mode runs without that mode, and one that starts a mode starts it.
     @Test func modes() async throws {
         let bench = try await makeBench()
@@ -70,6 +87,64 @@ struct MouseBindingsTest {
         #expect(workspaceMenuRunBinding("esc", mode: "service"))
         try await bench.settle()
         #expect(activeMode == mainModeId)
+        try await bench.finish()
+    }
+
+    /// mouse-1: a held button has Escape while the mode begins whose way out it is.
+    @Test(arguments: [false, true]) func escapeLeavesAModeThatBeganDuringAHold(isRenewed: Bool) async throws {
+        let bench = try await makeBench()
+        await load(Self.keys)
+        TestKey.elsewhere = ["esc"]
+        #expect(workspaceMenuRunBinding("alt-shift-semicolon", mode: "main"))
+        try await bench.settle()
+        #expect(activeMode == "service" && TestKey.taken == ["2"])
+        TestKey.elsewhere = []
+        if isRenewed { workspaceMenuRenewEscape() }
+        #expect(TestKey.taken == (isRenewed ? ["esc", "2"] : ["2"]))
+        TestKey.press("esc")
+        try await bench.settle()
+        #expect(activeMode == (isRenewed ? mainModeId : "service"))
+        workspaceMenuRenewEscape() // Nothing to renew: main has no Escape, and must not get one
+        #expect(!TestKey.taken.contains("esc") || !isRenewed)
+        await activateMode_nonCancellable(mainModeId)
+        try await bench.finish()
+    }
+
+    /// A button or a gesture with a command that no key of the config has.
+    @Test func aCommandWithoutAKey() async throws {
+        let bench = try await makeBench()
+        await load("mode.main.binding.alt-9 = 'workspace 9'")
+        #expect(bench["b"].focusWindow())
+        #expect(workspaceMenuRunCommand("focus left"))
+        try await bench.settle()
+        #expect(globalFocus.windowOrNil === bench["a"])
+        #expect(workspaceMenuRunCommand("move-node-to-workspace --focus-follows-window 2"))
+        try await bench.settle()
+        #expect(globalFocus.workspace.name == "2" && globalFocus.windowOrNil === bench["a"])
+        for wrong in ["focus nowhere", "exec-and-forget open -a Notes", "eval 'focus left'", "--help"] { #expect(!workspaceMenuRunCommand(wrong), "\(wrong)") }
+        // Pressed, and paused before it ran
+        #expect(workspaceMenuRunCommand("workspace 1"))
+        TrayMenuModel.shared.isEnabled = false
+        #expect(!workspaceMenuRunCommand("workspace 1"))
+        await bench.pass(100)
+        TrayMenuModel.shared.isEnabled = true
+        try await bench.settle()
+        #expect(globalFocus.workspace.name == "2")
+        try await bench.finish()
+    }
+
+    /// The host hears of it first, then the pointer goes to the same place. No real event here.
+    @Test func moveMouseGoesThroughOnePlace() async throws {
+        let (move, told) = (workspaceMenuMovePointer, workspaceMenuPointerMoved)
+        defer { (workspaceMenuMovePointer, workspaceMenuPointerMoved) = (move, told) }
+        let bench = try await makeBench()
+        var steps: [String] = []
+        workspaceMenuPointerMoved = { steps.append("told \($0)") }
+        workspaceMenuMovePointer = { steps.append("moved \($0)"); return true }
+        let center = globalFocus.workspace.workspaceMonitorInfo.rect.center.asCGPoint
+        #expect(workspaceMenuRunCommand("move-mouse monitor-force-center"))
+        try await bench.settle()
+        #expect(steps == ["told \(center)", "moved \(center)"])
         try await bench.finish()
     }
 

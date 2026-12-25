@@ -2,6 +2,13 @@
 set -eu
 cd "$(dirname "$0")/.."
 
+# The tests keep their preferences in a folder of their own (tests/TestDefaults.swift), and it goes however they end.
+WORKSPACEMENU_TEST_PREFERENCES=$(mktemp -d "${TMPDIR:-/tmp}/workspacemenu-tests.XXXXXX")
+export WORKSPACEMENU_TEST_PREFERENCES
+trap 'rm -rf "$WORKSPACEMENU_TEST_PREFERENCES"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
 plutil -lint WorkspaceMenu/Info.plist
 python3 -B scripts/check_defi.py
 mkdir -p build/modules

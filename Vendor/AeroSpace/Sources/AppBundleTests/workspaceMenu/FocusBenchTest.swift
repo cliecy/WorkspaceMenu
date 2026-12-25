@@ -613,7 +613,7 @@ struct FocusBenchTest {
         bench.refreshesFollow = true
         let place = Point(x: 2400, y: 300)
         unsafe mouseForTests = (true, place)
-        defer { unsafe mouseForTests = nil }
+        defer { unsafe mouseForTests = mouseAtRest }
         dragged.movesItself(to: Point(x: 2300, y: 290))
         Task.startUnstructured { @MainActor in try await windowMoved(dragged, of: dragged.app.pid, kAXMovedNotification) } // It asks the app
         await bench.pass(200)
@@ -637,7 +637,7 @@ struct FocusBenchTest {
         await bench.pass(1500)
         #expect(beside.isInCorner)
         unsafe mouseForTests = (false, pointer)
-        defer { unsafe mouseForTests = nil }
+        defer { unsafe mouseForTests = mouseAtRest }
         mouseMoved(to: pointer) { _ in true } // Over the window that is there now
         try await bench.settle()
         #expect(globalFocus.workspace.name == "1")
@@ -661,7 +661,7 @@ struct FocusBenchTest {
         PointerLookup.shared.look = { _, tell in tell(true) }
         let start = Point(x: 100, y: 300), end = there.frame.center
         unsafe mouseForTests = (false, start)
-        defer { unsafe mouseForTests = nil }
+        defer { unsafe mouseForTests = mouseAtRest }
         bench.command("workspace 5")
         try await bench.settle()
         await bench.pass(300)
@@ -1362,6 +1362,37 @@ struct FocusBenchTest {
         mouseMoved(to: middle(beside)) { _ in true }
         try await bench.settle()
         #expect(globalFocus.windowOrNil === beside && bench.mac.front === beside, "\(bench.log.text)")
+        try await bench.finish()
+    }
+
+    /// mouse-3: keys that a button presses, such as the global shortcut of an app. What they call is followed.
+    @Test func anAppThatAButtonsKeysCallIsFollowed() async throws {
+        for (isTold, isCommand, end) in [(true, false, "5"), (true, true, "5"), (false, false, "3")] {
+            for pause in [0, 30, 300] {
+                let bench = try await bench(["5", "3", "1"])
+                bench.app("w3").comesToFrontAfter = 60
+                bench.command("workspace 3")
+                await bench.pass(pause)
+                if isTold { workspaceMenuPressesKeys(isCommand: isCommand) }
+                bench.mac.bringToFrontForTests(bench.windows[0])
+                try await bench.settle()
+                expectEnd(end, bench, "told \(isTold), ⌘ \(isCommand), \(pause) ms after the switch")
+                try await bench.finish()
+            }
+        }
+    }
+
+    /// But after ⌘W and ⌘H macOS picks the next app, and the user has not.
+    @Test(arguments: ["w", "h"], [5, 80]) func whatFollowsAButtonsCloseOrHideIsNotChosen(_ key: String, _ gap: Int) async throws {
+        let bench = try await bench(["2", "1"])
+        bench.refresh()
+        try await bench.settle()
+        workspaceMenuPressesKeys(isCommand: true)
+        if key == "w" { bench.close(bench.windows[1]) } else { bench.hide(bench.app("w1")) }
+        await bench.pass(gap)
+        bench.mac.bringToFrontForTests(bench.windows[0])
+        try await bench.settle()
+        #expect(globalFocus.workspace.name == "1", "\(bench.log.text)")
         try await bench.finish()
     }
 

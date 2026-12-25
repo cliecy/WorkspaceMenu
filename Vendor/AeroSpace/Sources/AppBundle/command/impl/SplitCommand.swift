@@ -13,6 +13,7 @@ struct SplitCommand: Command {
         guard let window = target.windowOrNil else {
             return .fail(io.err(noWindowIsFocused))
         }
+        if window.isTabBehind { return .fail(io.err(window.isTabBehindMessage)) } // WorkspaceMenu
         switch window.windowParentCases {
             case nil: return .fail(io.err(bugPrompt()))
             case .floatingWindowsContainer:

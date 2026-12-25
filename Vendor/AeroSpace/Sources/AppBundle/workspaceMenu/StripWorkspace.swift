@@ -30,6 +30,9 @@ struct KeptStrip: Sendable {
 /// The smallest sizes windows are known to take, zero where nothing is known (`SwitchDriver`). A column never asks for less.
 @MainActor var smallestSizes: [UInt64: CGSize] = [:]
 
+/// The widths of windows that stay narrower than their column, because their app wants it so (`SwitchDriver`).
+@MainActor var narrowWidths: [UInt64: Double] = [:]
+
 extension KeptStrip {
     /// As it was saved. Windows that are not back yet are away until then (`conformToStrip`).
     init?(_ saved: SavedScroll) {
@@ -54,12 +57,11 @@ extension Workspace {
     /// Brings the strip in line with the windows, and the tree in line with the strip. `order` is the window order of
     /// the layout the workspace had until now, if it kept one.
     @MainActor func conformToStrip(order: [OpaqueWindowId]?) {
-        // A window that is tiled again, or that opened in the background, is the most recent one of the tree without
-        // having the focus.
+        // A window that opened in the background is the most recent one of the tree without having the focus.
         let focus = currentFocus.live
         let recent = focus.workspace === self && focus.windowOrNil?.nodeWorkspace === self ? focus.windowOrNil : mostRecentWindowRecursive
+        if mostRecentWindowRecursive !== recent { recent?.markAsMostRecentChild() }
         normalizeContainers() // As for the other kept layouts: compare the tree in its normal form
-        if mostRecentWindowRecursive !== recent { recent?.markAsMostRecentChild() } // Flattening binds windows anew
         let root = rootTilingContainer
         let live = root.allLeafWindowsRecursive.filter { $0.lifeStatus.isInhabited }
         let ids = live.map(\.windowId.rawId), here = Set(ids)
@@ -82,8 +84,8 @@ extension Workspace {
                 strip.act(on: window.windowId.rawId) { $0.toggleFullWidth(portrait: isPortrait) }
             }
         }
-        if strip.isPanned, !keepsPan(strip, self) { strip.endPan() }
-        strip.fit(on: stripScreen, minimumSizes: smallestSizes, holdsView: isEdgeHeld(in: strip))
+        if strip.isPanned, !keepsPan(&strip, self) { strip.endPan() }
+        strip.fit(on: stripScreen, minimumSizes: smallestSizes, narrow: narrowWidths, holdsView: isEdgeHeld(in: strip))
         strips[name] = KeptStrip(strip: strip)
 
         guard let shape = strip.shape else { return }

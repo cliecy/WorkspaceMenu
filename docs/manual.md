@@ -48,7 +48,7 @@ WorkspaceMenu combines an embedded AeroSpace tiling engine, a native macOS menu 
 | Automatic Stage Manager cooperation | Yes | No |
 | Collect native fullscreen windows on a desktop | Yes | No |
 | GitHub update checks | Yes | Yes |
-| Accessibility permission for WorkspaceMenu | Required | Required only for built-in mouse buttons and for showing shortcuts while holding `⌥` |
+| Accessibility permission for WorkspaceMenu | Required | Required only for built-in mouse buttons, trackpad gestures and showing shortcuts while holding `⌥` |
 
 If AeroSpace is already running when WorkspaceMenu launches, WorkspaceMenu attaches to it for that launch. Starting standalone AeroSpace while built-in tiling is active causes WorkspaceMenu to quit. Switch engines anytime under **Settings → General → Tiling engine** and click **Relaunch now**.
 
@@ -81,7 +81,7 @@ The whole strip dims while tiling is paused or still connecting.
 2. **Main window** (**Settings** or `⌘,` in the panel): Multi-display map, right-hand **Inspector (`⌥⌘I`)**, and all 10 **Settings** pages (**General**, **Menu bar**, **Window behaviour**, **Displays**, **Layouts**, **App rules**, **Shortcuts**, **Health**, **Advanced**, **Quick guide**). Keep layout and layout per workspace, display pin details, rules, config reload and updates live here.
 3. Settings apply immediately. Reversible changes offer **Undo (`⌘Z`)**.
 4. **Language · 语言** (**Settings → General**, first row): **Follow system** (default), **English** or **简体中文**. Each choice is written in its own language and the label carries both, so you can find yours even when you can't read the current interface. The panel, menu bar tooltips, Settings, Quick guide and the setup card switch at once, with no relaunch. Follow system uses Chinese when your first preferred macOS language is Chinese (Simplified or Traditional; both get the Simplified text) and English otherwise. If you can't reach Settings, `defaults write local.cliecy.WorkspaceMenu workspaceMenu.language en` (or `zh-Hans`) sets the same option before WorkspaceMenu starts.
-5. **Switching workspaces** (**Settings → General**): **Slide** moves the old windows out and the new ones in, up for a later workspace and down for an earlier one; a window that is on both stays where it is. It takes pictures of the windows on all your workspaces and renews them while you work, so it needs Screen Recording. The pictures stay in memory, and macOS shows its small dot by the clock. **Soft** blurs the display for a moment while its windows change, and needs no permission. **Off** changes them at once. Until you choose, it is Soft, also after an update and when macOS already allows Screen Recording. WorkspaceMenu never asks for the permission by itself. If you choose Slide without it, a line below offers to open the right pane in System Settings. With Reduce Motion or Low Power Mode on, Slide switches softly, and with Reduce Transparency there is no blur.
+5. **Switching workspaces** (**Settings → General**): **Slide** moves the old windows out and the new ones in, up for a later workspace and down for an earlier one; a window that is on both stays where it is. It takes pictures of the windows on all your workspaces and renews them while you work, so it needs Screen Recording. The pictures stay in memory, and macOS shows its small dot by the clock. **Soft** blurs the display for a moment while its windows change, and needs no permission. **Instant** changes them at once, without an animation, as before 3.0. Until you choose, it is Soft, also after an update and when macOS already allows Screen Recording. WorkspaceMenu never asks for the permission by itself. If you choose Slide without it, a line below offers to open the right pane in System Settings. With Reduce Motion or Low Power Mode on, Slide switches softly, and with Reduce Transparency there is no blur. In the Scrolling layout the choice also says how the row moves to another column: Slide moves pictures, Soft moves the windows themselves, and Instant, or Reduce Motion, puts them there at once.
 
 #### Side by side ⇄ stacked
 
@@ -145,6 +145,8 @@ The table shows the bundled keys unless marked custom. Your own `aerospace.toml`
 | `flatten-workspace-tree` (`⌥⇧; → R`) / `balance-sizes` | **Re-arranges** workspace immediately to its chosen layout | Restores the layout's shape / evens out the proportions |
 | `join-with`, `split` | — | Switch the workspace to **Free tiling** (with Undo) |
 | `macos-native-fullscreen` (custom binding) | macOS native fullscreen | macOS native fullscreen space |
+
+At the edge of a display, `focus` and `move` go on to the next one, with Keep layout on or off; see [Direction keys and several displays](#direction-keys-and-several-displays).
 
 > **Why `⌥F` works cleanly everywhere:** On floating windows (Keep layout off, or windows you floated yourself), `fullscreen` remembers your window's exact frame before expanding it to the screen bounds (respecting outer gaps unless `--no-outer-gaps` is passed). Pressing `⌥F` a second time restores the saved frame. If you manually drag or resize the maximized window away, the next `⌥F` maximizes cleanly from its new position instead of jumping back to an outdated frame.
 >
@@ -239,7 +241,7 @@ You can create custom layouts three ways under **Settings → Layouts**:
 
 1. **Save current arrangement…** — Arrange windows by hand on a workspace with Keep layout off, then capture their exact proportions in one click (WorkspaceMenu's own windows are automatically excluded).
 2. **New column layout** — Type colon-separated ratios like `1:2:1` or `2:3` (1–12 positive numbers) with live thumbnail preview.
-3. **Edit `layouts.json` directly** — Expand **More options → Open layouts.json**; edits reload live while the Layouts page is open.
+3. **Edit `layouts.json` directly** — Expand **More options → Edit layouts file…**; edits reload live while the Layouts page is open.
 
 ### JSON format & rules
 
@@ -309,7 +311,7 @@ Apply any custom layout from the panel's layout thumbnails, the Inspector, your 
 
 ## 5. Conflict-Free Shortcut Guide
 
-With built-in tiling and no existing config, the [starter bindings](../WorkspaceMenu/default-config.toml) work immediately. `⌥1–9` switches workspaces, `⌥⇧1–9` moves the window and follows it, and `⌥Tab` switches back. Use `⌥F` to maximize or restore, `⌥T` to float or exclude, `⌥H/J/K/L` to focus, `⌥⇧H/J/K/L` to move, `⌥-` / `⌥=` to resize, and `⌥/` / `⌥\` to change layout or direction. Layout, exclusion and tiling commands work with Keep layout on or off. `⌥⇧;` enters service mode. Press `Esc` to reload and return. Existing configurations take priority. Check `⌘/` in the main window for your actual bindings.
+With built-in tiling and no existing config, the [starter bindings](../WorkspaceMenu/default-config.toml) work immediately. `⌥1–9` switches workspaces, `⌥⇧1–9` moves the window and follows it, and `⌥Tab` switches back. Use `⌥F` to maximize or restore, `⌥T` to float or exclude, `⌥H/J/K/L` to focus, `⌥⇧H/J/K/L` to move, `⌃⌥H/J/K/L` to join a window with the one beside it, `⌥-` / `⌥=` to resize, and `⌥/` / `⌥\` to change layout or direction. Layout, exclusion and tiling commands work with Keep layout on or off. `⌥⇧;` enters service mode. Press `Esc` to reload and return. Existing configurations take priority. Check `⌘/` in the main window for your actual bindings.
 
 The starter template already binds `⌥1–9`. **Fill ⌥1–⌥9** is disabled when all eligible combinations are taken.
 
@@ -344,18 +346,20 @@ Without a comment, the name says what the command opens ("Open Ghostty: yazi"), 
 
 ### Built-in mouse buttons (zero external tools)
 
-Mouse switching is **off on a new install**. Upgrades keep your setting. Under **Settings → Shortcuts → Mouse buttons**, choose **Switch workspaces** for Back and Forward or **Forward only** to keep Back in your browser. Grant Accessibility to WorkspaceMenu, even with a separate AeroSpace app. No Karabiner or helper script is required.
+Mouse switching is **off on a new install**. Upgrades keep your setting. Under **Settings → Shortcuts → Mouse buttons**, choose **Workspaces** for Back and Forward or **Forward only** to keep Back in your browser. Grant Accessibility to WorkspaceMenu, even with a separate AeroSpace app. No Karabiner or helper script is required.
 
 To set a button yourself, click what it does now. The list that opens has everything a shortcut can do, with a search:
 
-- **Every key of your `aerospace.toml`**, in all modes, under the name it has everywhere in WorkspaceMenu. The button presses that shortcut: it does what the key does, on the focused window. Change the key in your config and the button follows. Remove the key and the row says so, and the click goes to the app.
-- **Every action of WorkspaceMenu**, also those without a shortcut.
+- **Every key of your `aerospace.toml`**, in all modes, under the name it has everywhere in WorkspaceMenu. The button presses that shortcut: it does what the key does, on the focused window. Change the key in your config and the button follows. Remove the key and the row says so, and the click goes to the app. A `[key-mapping]` in the config (Dvorak, Colemak or your own names) counts here as it does for the keyboard.
+- **Everything else WorkspaceMenu can do**, also without a key in your config: focus, move, join, make wider or narrower, promote, every layout, and the **Scrolling layout** group (scroll the row left and right, stack a window onto the column beside it, take it out again).
 - **Previous and next workspace** on the pointer's display, **Last used workspace** (on any display, like `⌥Tab`; a normal click until you have switched once), **Show shortcuts while held**, and the normal click.
-- **Any other keys**, such as `⌘C` or `⌃↑`: click **Record keys…** and press them. The app in front gets them as if you had typed them.
+- **Any other keys**, such as `⌘C` or `⌃↑`: click **Record keys…** and press them. The app in front gets them as if you had typed them. If they are, or later become, one of your own shortcuts, that shortcut runs, and the row says so. Shortcuts with the 🌐 key can't be passed on.
 
 **Add a button…** takes any other button of your mouse, and any button with `⌃`, `⌥` or `⇧` held. Press the one you want over the Settings window. The left and right buttons can't be used. A button without its own row for a modifier does the same with and without it. With `⌘` held, every button does its normal click.
 
-**Hold and move** gives a button four more actions: hold it and move the mouse left, down, up or right. They start as focus left, down, up and right, if your config has keys for them, and each can be changed. The action runs as soon as the direction is clear; keep going the same way and it runs again. The pointer stays where it is. A click without moving still does the click's action. Press `Esc` or another mouse button to stop without doing anything.
+**Hold and move** gives a button four more actions: hold it and move the mouse left, down, up or right. They start as focus left, down, up and right, if your config has keys for them, and each can be changed. The action runs as soon as the direction is clear. Keep going the same way and focus, move, next or previous workspace and size run again, step by step; everything else runs once until you let go. A quick flick is one step. The pointer stays where it is. A click still does the click's action, even if the mouse slips a little. Press `Esc` or another mouse button to stop without doing anything more. Locking the screen, sleep, a pause or a display change stops it too.
+
+The list also works from the keyboard: type to search, `↑` and `↓` to move, `Return` to choose, `Esc` to close it.
 
 Previous and next workspace go through the occupied numbered desktop workspaces on the pointer’s display, including after upgrading. With fewer than two such workspaces, or while paused or offline, clicks pass through to the app. The middle button keeps its normal click unless you give it an action.
 
@@ -365,9 +369,11 @@ An older version keeps the buttons and actions it knows; everything else is a no
 
 Gestures are **off** until you choose something under **Settings → Shortcuts → Trackpad**. **Workspaces** uses three fingers left and right: in the Scrolling layout the row follows your fingers, and everywhere else you go to the next or previous workspace on the pointer's display.
 
-**Add a gesture…** takes a swipe left, right, up or down, or a tap, with three or four fingers, also with `⌃`, `⌥` or `⇧` held. Make the gesture and it gets a row. Each row has the same list as the mouse buttons. One swipe does its action once, until you lift your fingers. With `⌘` held, while paused, or while the panel is open, gestures do nothing.
+**Add a gesture…** takes a swipe left, right, up or down, or a tap, with three or four fingers, also with `⌃`, `⌥` or `⇧` held. Make the gesture and it gets a row. Each row has the same list as the mouse buttons, and a swipe follows the same rule as **Hold and move**: a flick is one step, and only focus, move, next or previous workspace and size go on while you keep swiping. A thumb or palm that rests on the trackpad doesn't count, and scrolling or pinching with two fingers never triggers anything, even if a third one joins. With `⌘` held, while paused, or while the panel is open, gestures do nothing.
 
-WorkspaceMenu only listens, so macOS does its own action for the same gesture too. The card names the gestures this concerns and opens the trackpad settings, where you can turn off the one from macOS. Gestures need Accessibility for WorkspaceMenu.
+WorkspaceMenu only listens, so macOS does its own action for the same gesture too. The row of such a gesture says so, and a button opens the trackpad settings of macOS, where you can turn it off there. With three finger drag on in macOS, three fingers drag, and swipes with three fingers do nothing in WorkspaceMenu; use four. Choosing **Workspaces** or **Off** keeps the gestures you added for when you go back to **Custom**.
+
+Gestures need Accessibility for WorkspaceMenu. If macOS doesn't let it notice them all the same, the card and **Settings → Health** say so, with a button that opens Input Monitoring.
 
 ### Inside WorkspaceMenu (Panel & Main Window)
 
@@ -379,7 +385,7 @@ WorkspaceMenu only listens, so macOS does its own action for the same gesture to
 | `⌘F` | Main window | Focus sidebar search (matches EN + ZH synonyms) |
 | `⌘0` | Main window | Jump to **All displays** |
 | `⌘,` | Panel & Main window | Open **Settings → General** |
-| `⌘/` | Main window | Open **Quick guide & live shortcut cheatsheet** |
+| `⌘/` | Main window | Open **Quick guide & shortcuts** |
 | `⌥⌘I` | Main window | Toggle right-hand **Inspector** |
 | `⌘R` | Main window | Reload `aerospace.toml` |
 | `⌘Z` | Panel & Main window | Undo last setting or layout change |
@@ -409,11 +415,12 @@ Workspace 1:  EV3895 (Home)  →  DELL U2723QE (Office)  →  Main display
 
 ### Direction keys and several displays
 
-With `focus` and `move`, a direction key goes to the next display once there is no window left on that side. The shortcuts of a new install do this. In your own `aerospace.toml` it takes the option `--boundaries all-monitors-outer-frame`, for example `alt-l = 'focus --boundaries all-monitors-outer-frame right'`.
+With `focus` and `move`, a direction key goes to the next display once there is no window left on that side. The shortcuts of a new install do this. In your own `aerospace.toml` it takes the option `--boundaries all-monitors-outer-frame`, for example `alt-l = 'focus --boundaries all-monitors-outer-frame right'`. `swap` has the option too, and both places keep their sizes.
 
 - The key goes to the **nearest display that the focused window faces**, so with one display above two others, the window you are in decides which one it is. If the window faces none, the key takes a display beside yours or at its corner.
 - The **opposite key goes back** to the display and the window you came from. This holds until you focus something else, or press no direction key for ten seconds.
 - There you land in the window that faces the one you left; if several do, in the one used last. A maximized or floating window that lies on top comes first.
+- **With Keep layout off**, `move` first goes through the slots of the display and then over the edge. A window you floated goes over at once. It comes in at the edge it crossed and keeps its size if it fits, and the opposite key puts it back in its old place, unless you moved it meanwhile.
 
 ### The Free Bottom Corner rule (preventing window peeking)
 
@@ -561,4 +568,4 @@ For a bug report, choose **Settings → Health → Copy diagnostic report**. It 
 | **Stage Manager didn't turn back on after turning Keep layout off for one workspace** | Stage Manager is macOS-wide and only returns when *no visible desktop workspace across all displays* keeps its layout (or when tiling is paused). Check **Settings → General → Stage Manager compatibility** to see which visible desktop workspace is keeping it off. |
 | **I need the former three window behaviours back** | For this release only, run `defaults write local.cliecy.WorkspaceMenu workspaceMenu.unifiedMode -bool false` and relaunch WorkspaceMenu to bring back Manual, Arrange by layout and Auto-tile. Run `defaults delete local.cliecy.WorkspaceMenu workspaceMenu.unifiedMode` and relaunch to return to Keep layout. |
 | **Two config files conflict** | WorkspaceMenu found both `~/.aerospace.toml` and `~/.config/aerospace/aerospace.toml`. Open **Settings → Health → Config file**, click **Show in Finder**, and keep only one file. |
-| **Mouse side buttons don't switch workspaces** | Make sure the pointer’s display has at least two eligible targets. Open **Settings → Shortcuts → Mouse buttons** and confirm it is set to **Switch workspaces**, **Forward only** or a **Custom** choice with Previous or Next workspace, Accessibility permission is granted, and tiling is not paused. (Note: if another remapping tool already remapped your mouse side buttons to keyboard keys before macOS sees them, WorkspaceMenu simply honours whatever keys arrive.) |
+| **Mouse side buttons don't switch workspaces** | Make sure the pointer’s display has at least two eligible targets. Open **Settings → Shortcuts → Mouse buttons** and confirm it is set to **Workspaces**, **Forward only** or a **Custom** choice with Previous or Next workspace, Accessibility permission is granted, and tiling is not paused. (Note: if another remapping tool already remapped your mouse side buttons to keyboard keys before macOS sees them, WorkspaceMenu simply honours whatever keys arrive.) |

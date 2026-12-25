@@ -56,6 +56,7 @@ func setUpWorkspacesForTests() {
     // Don't create any bindings and workspaces for tests
     resetHotKeys()
     TestKey.all = [:]
+    TestKey.elsewhere = []
     makeBindingKey = { TestKey($0, $1) }
     activeMode = mainModeId
     config.modes = [mainModeId: Mode(bindings: [:])]
@@ -74,6 +75,8 @@ func setUpWorkspacesForTests() {
     FocusOwner.shared.windows = { $0(nil) }
     FocusOwner.shared.app = { _ in TestApp.shared }
     DisplayPath.shared.reset()
+    FloatingMoves.shared.reset()
+    workspaceMenuMoveSlotHandler = nil
     resetHoverForTests()
     check(Workspace.get(byName: "setUpWorkspacesForTests").focusWorkspace())
     Workspace.garbageCollectUnusedWorkspaces()
@@ -93,13 +96,22 @@ func setUpWorkspacesForTests() {
     resetWorkspaceMonitorShapesForTests()
     resetTilingLayoutsForTests()
     smallestSizes = [:]
+    narrowWidths = [:]
     displaysClipWindows = { true }
+    unsafe mouseForTests = mouseAtRest
+    picturesPerSecond = { _ in 60 }
+    makeRowDisplayLink = { _, _ in nil }
+    resetPanForTests()
+    RowGlides.shared.end()
+    SwitchMotion.reducesMotion = { false }
     resetWorkspaceWindowSetsForTests()
     resetFloatingOriginsForTests()
     RefusedApps.shared.reset()
     WindowPermission.shared = WindowPermission(refused: .shared)
     workspaceMenuShortcutRefused = nil
     RefreshOwner.shared.reset()
+    RowFill.shared.end()
+    RowFill.shared = RowFill(FakeRowPictures(isAllowed: false))
     SwitchDriver.shared = SwitchDriver(.none)
     nativeTabsServerForTests = nil
     NativeTabs.shared.reset()
@@ -112,21 +124,25 @@ func setUpWorkspacesForTests() {
 @MainActor
 final class TestKey: BindingKey {
     static var all: [String: TestKey] = [:]
-    static var taken: Set<String> { Set(all.values.filter(\.isEnabled).map(\.name)) }
+    static var taken: Set<String> { Set(all.values.filter(\.isRegistered).map(\.name)) }
+    /// Keys that another shortcut has. macOS gives each of them only once, and tells nobody when it is free again.
+    static var elsewhere: Set<String> = []
 
     let name: String
-    var isEnabled = true
+    var isEnabled = true { didSet { isRegistered = isEnabled && !Self.elsewhere.contains(name) } }
+    private var isRegistered = true
     private let pressed: () -> Void
 
     init(_ binding: HotkeyBinding, _ pressed: @escaping () -> Void) {
         name = binding.descriptionWithKeyNotation
         self.pressed = pressed
+        isRegistered = !Self.elsewhere.contains(name)
         Self.all[name] = self
     }
 
     /// The app in front gets it if the engine hasn't taken it.
     static func press(_ name: String) {
-        if let key = all[name], key.isEnabled { key.pressed() }
+        if let key = all[name], key.isRegistered { key.pressed() }
     }
 }
 
@@ -201,3 +217,6 @@ func layOut(_ workspace: Workspace) async throws {
     check(plan.store())
     for shown in plan.displays.flatMap(\.windows) where shown.workspace === workspace { shown.window.setAxFrame(shown.topLeft, shown.size) }
 }
+
+/// Nobody touches it. Otherwise a test would see the button that whoever sits at this Mac is pressing.
+let mouseAtRest = (isLeftButtonDown: false, location: Point(x: 0, y: 0))

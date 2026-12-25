@@ -1,7 +1,7 @@
 import AppKit
 
 @MainActor func testFullscreenSpaces() async throws {
-    let suite = "Spaces-\(UUID())"
+    let suite = testSuite("Spaces")
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     let config = ConfigService()

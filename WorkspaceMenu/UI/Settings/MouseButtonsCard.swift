@@ -8,6 +8,7 @@ struct MouseButtonsCard: View {
     /// The click or direction whose list is open.
     @State private var open: MouseSlot?
     @StateObject private var capture = MouseCapture()
+    @FocusState private var focused: MouseSlot?
 
     init(model: AppModel, open: MouseSlot? = nil) {
         self.model = model
@@ -45,6 +46,7 @@ struct MouseButtonsCard: View {
             }
         }
         .onDisappear(perform: endCapture)
+        .onOtherRecorder(Self.recorder, endCapture)
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in endCapture() }
     }
 
@@ -80,13 +82,17 @@ struct MouseButtonsCard: View {
                     .opacity(trigger.isUsual ? 0 : 1).disabled(trigger.isUsual).accessibilityHidden(trigger.isUsual)
                 }
             }
+            if let note = catalogue.note(bindings[MouseSlot(trigger)]) { ActionNote(text: note).padding(.leading, Self.names(bindings) + DS.Space.s) }
             if open?.direction == nil { list(trigger, bindings, catalogue) }
             if moves {
                 FillRowsLayout(perRow: 2, minimum: 240, spacing: DS.Space.m, rowSpacing: DS.Space.xs) {
                     ForEach(MouseDirection.allCases, id: \.self) { direction in
-                        HStack(spacing: DS.Space.s) {
-                            Text(direction.symbol).dsBody().frame(width: 14).accessibilityHidden(true)
-                            choiceButton(MouseSlot(trigger, direction), bindings, catalogue)
+                        VStack(alignment: .leading, spacing: DS.Space.xs) {
+                            HStack(spacing: DS.Space.s) {
+                                Text(direction.symbol).dsBody().frame(width: 14).accessibilityHidden(true)
+                                choiceButton(MouseSlot(trigger, direction), bindings, catalogue)
+                            }
+                            if let note = catalogue.note(bindings[MouseSlot(trigger, direction)]) { ActionNote(text: note).padding(.leading, 14 + DS.Space.s) }
                         }
                     }
                 }
@@ -111,6 +117,7 @@ struct MouseButtonsCard: View {
             MouseActionList(model: model, place: .mouse(open), current: bindings[open], catalogue: catalogue) { action in
                 if let action { model.setMouse(open, action) }
                 self.open = nil
+                focused = open
             }
             .id(open)
         }
@@ -122,6 +129,7 @@ struct MouseButtonsCard: View {
                      label: Self.label(bindings[slot], slot, catalogue, isLoading: model.config.state == .loading), isOpen: open == slot) {
             withDSAnimation(DS.Motion.reveal) { open = open == slot ? nil : slot }
         }
+        .focused($focused, equals: slot)
     }
 
     /// The name and the keys on a row. Keys that are gone from the config say so.
@@ -132,15 +140,19 @@ struct MouseButtonsCard: View {
 
     static func label(_ action: MouseButtonAction, _ place: ActionPlace, _ catalogue: ShortcutCatalogue, isLoading: Bool)
         -> (title: String, keys: String?, isGone: Bool) {
-        guard case .config(let chord) = action, catalogue.entry(action) == nil else {
+        guard let gone = catalogue.gone(action) else {
             return (action == .passThrough ? place.title(action) : catalogue.title(action) ?? "", catalogue.keys(action), false)
         }
-        return isLoading ? (chord.display, nil, false) : (ShortcutCatalogue.gone(chord), nil, true)
+        if isLoading, case .config(let chord) = action { return (chord.display, nil, false) }
+        return (gone, nil, true)
     }
 
     // MARK: Another button
 
+    private static let recorder = "mouse button"
+
     private func startCapture() {
+        Recorders.began(Self.recorder)
         open = nil
         model.recordingMouse = true
         capture.start { trigger in
@@ -186,6 +198,12 @@ struct ActionButton: View {
         .help([label.title, label.keys].compactMap { $0 }.joined(separator: "  "))
         .accessibilityLabel(L.settingNow(name, label.title))
     }
+}
+
+/// One quiet line below a row: what else happens with that button or gesture.
+struct ActionNote: View {
+    let text: String
+    var body: some View { Text(text).dsCaption().fixedSize(horizontal: false, vertical: true) }
 }
 
 /// Waits for a mouse button over WorkspaceMenu's window. Meanwhile the buttons do nothing else (`AppModel.recordingMouse`).
@@ -234,7 +252,11 @@ struct MouseActionList: View {
     /// Nil closes the list as it was.
     let done: (MouseButtonAction?) -> Void
     @State private var search = ""
+    /// The row the arrow keys have reached. Return takes it.
+    @State private var marked: MouseButtonAction?
     @StateObject private var keys = KeyCapture()
+    /// The last keys were refused.
+    @State private var wasGlobe = false
     @FocusState private var searching: Bool
 
     private static let rowHeight: CGFloat = 26
@@ -246,23 +268,36 @@ struct MouseActionList: View {
             HStack(spacing: DS.Space.s) {
                 DSSearchField(text: $search, prompt: tr("Search names and keys", "搜索名称或按键"))
                     .focused($searching)
-                    .onSubmit { if let first = groups.first?.choices.first, !search.isEmpty { done(first.id) } }
+                    .onSubmit {
+                        let ids = groups.flatMap(\.choices).map(\.id)
+                        if let marked, ids.contains(marked) { done(marked) } else if let first = ids.first, !search.isEmpty { done(first) }
+                    }
+                    .onKeyPress(.downArrow) { mark(1, groups) }
+                    .onKeyPress(.upArrow) { mark(-1, groups) }
+                    .onChange(of: search) { marked = nil }
                 DSButton(keys.isOn ? tr("Press the keys now…", "请按键…") : tr("Record keys…", "录制按键…")) { keys.isOn ? stopRecording() : record() }
                     .help(tr("Any keys, such as ⌘C, for the app in front.", "任意按键，例如 ⌘C，发给最前面的应用。"))
+            }
+            if keys.isOn, wasGlobe {
+                ActionNote(text: tr("Shortcuts with the 🌐 key can't be passed on. Press others, or Esc.", "带 🌐 键的快捷键无法代按。请按其他按键，或按 Esc 取消。"))
             }
             if groups.isEmpty {
                 Text(tr("Nothing found", "没有找到")).dsCaption().padding(.horizontal, DS.Space.m)
             } else {
-                ScrollView(.vertical) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        ForEach(groups) { group in
-                            Text(group.title).dsSection().padding(.horizontal, DS.Space.m)
-                                .frame(height: Self.rowHeight, alignment: .bottomLeading)
-                            ForEach(group.choices) { choice in row(choice) }
+                ScrollViewReader { scroll in
+                    ScrollView(.vertical) {
+                        VStack(alignment: .leading, spacing: 0) {
+                            ForEach(groups) { group in
+                                Text(group.title).dsSection().padding(.horizontal, DS.Space.m)
+                                    .frame(height: Self.rowHeight, alignment: .bottomLeading)
+                                    .accessibilityAddTraits(.isHeader)
+                                ForEach(group.choices) { choice in row(choice).id(choice.id) }
+                            }
                         }
                     }
+                    .frame(height: min(height, 300))
+                    .onChange(of: marked) { _, marked in if let marked { scroll.scrollTo(marked) } }
                 }
-                .frame(height: min(height, 300))
             }
         }
         .padding(DS.Space.m)
@@ -270,9 +305,25 @@ struct MouseActionList: View {
         .dsHairline(radius: DS.Radius.control, color: DS.divider)
         .onAppear { searching = true }
         .onDisappear { stopRecording() }
+        .onOtherRecorder(recorder) { stopRecording() }
         .onExitCommand { done(nil) }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in stopRecording() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in stopRecording() }
+    }
+
+    private func mark(_ step: Int, _ groups: [ShortcutCatalogue.ChoiceGroup]) -> KeyPress.Result {
+        marked = Self.next(marked, from: current, by: step, in: groups.flatMap(\.choices).map(\.id))
+        if let marked, let title = groups.flatMap(\.choices).first(where: { $0.id == marked })?.title {
+            // The focus stays in the search field, so VoiceOver has to be told
+            AccessibilityNotification.Announcement(title).post()
+        }
+        return .handled
+    }
+
+    /// The row above or below, beginning at what is chosen now, and not past the ends.
+    static func next(_ marked: MouseButtonAction?, from current: MouseButtonAction, by step: Int, in ids: [MouseButtonAction]) -> MouseButtonAction? {
+        guard let marked, let index = ids.firstIndex(of: marked) else { return ids.contains(current) ? current : ids.first }
+        return ids[min(max(index + step, 0), ids.count - 1)]
     }
 
     private func row(_ choice: ShortcutCatalogue.Choice) -> some View {
@@ -289,17 +340,23 @@ struct MouseActionList: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .background(RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous).fill(choice.id == marked ? DS.hover : .clear))
         .dsHoverFill()
         .help(choice.title)
         .accessibilityLabel([choice.title, choice.keys].compactMap { $0 }.joined(separator: ", "))
         .accessibilityAddTraits(choice.id == current ? .isSelected : [])
     }
 
+    private var recorder: String { "keys for \(place)" }
+
     private func record() {
+        Recorders.began(recorder)
+        wasGlobe = false
         model.hotkeys.suspend(true)
-        keys.start { shortcut in
+        keys.start { answer in
+            if answer == .globe { return wasGlobe = true }
             stopRecording()
-            if let shortcut { done(catalogue.action(for: shortcut)) }
+            if case .keys(let shortcut) = answer { done(catalogue.action(for: shortcut)) }
         }
     }
 
@@ -318,20 +375,33 @@ final class KeyCapture: ObservableObject {
     private var monitor: Any?
     private var mode: UnsafeMutableRawPointer?
 
-    /// Calls back with the keys, or nil for Escape alone.
-    func start(_ done: @escaping @MainActor (Shortcut?) -> Void) {
+    enum Answer: Equatable {
+        case keys(Shortcut)
+        /// With 🌐, which a posted key press can't have. It would press the key alone.
+        case globe
+        /// Escape alone.
+        case cancelled
+    }
+
+    func start(_ done: @escaping @MainActor (Answer) -> Void) {
         stop()
         isOn = true
         mode = PushSymbolicHotKeyMode(OptionBits(kHIHotKeyModeAllDisabled))
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            MainActor.assumeIsolated { done(Self.shortcut(event.keyCode, event.modifierFlags)) }
+            MainActor.assumeIsolated { done(Self.answer(event.keyCode, event.modifierFlags)) }
             return nil
         }
     }
 
-    static func shortcut(_ code: UInt16, _ flags: NSEvent.ModifierFlags) -> Shortcut? {
+    static func answer(_ code: UInt16, _ flags: NSEvent.ModifierFlags) -> Answer {
+        if isGlobe(code, flags) { return .globe }
         let shortcut = Shortcut(keyCode: UInt32(code), modifiers: flags)
-        return code == UInt16(kVK_Escape) && shortcut.flags.isEmpty ? nil : shortcut
+        return code == UInt16(kVK_Escape) && shortcut.flags.isEmpty ? .cancelled : .keys(shortcut)
+    }
+
+    /// Whether 🌐 is held. Arrows, F-keys and their neighbours always say so.
+    static func isGlobe(_ code: UInt16, _ flags: NSEvent.ModifierFlags) -> Bool {
+        flags.contains(.function) && !KeySender.flags(Shortcut(keyCode: UInt32(code), modifiers: [])).contains(.maskSecondaryFn)
     }
 
     func stop() {

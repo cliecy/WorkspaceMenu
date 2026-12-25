@@ -45,7 +45,8 @@ struct FocusCommand: Command {
             case .direction(let direction):
                 guard let surroundings else { return .fail(io.err(bugPrompt())) }
                 let seen = surroundings.look(direction)
-                if let next = seen.window { return .from(bool: next.focusWindow()) }
+                let goesBack = args.boundaries == .allMonitorsOuterFrame && surroundings.goesBack(direction)
+                if let next = seen.window, !goesBack { return .from(bool: next.focusWindow()) }
                 return hitWorkspaceBoundaries(seen, surroundings, io, args, direction)
             case .windowId(let windowId):
                 if let windowToFocus = Window.get(byId: windowId) {
@@ -102,8 +103,7 @@ struct FocusCommand: Command {
                 return .fail(io.err(bugPrompt("Should never happen. Can't find the current monitor")))
             }
             if let targetMonitor = seen.display {
-                let landing = surroundings.landing(on: targetMonitor, direction)
-                let isFocused = landing?.focusWindow() ?? targetMonitor.visibleWorkspace.focusWorkspace()
+                let isFocused = focusLanding(surroundings.landing(on: targetMonitor, direction), on: targetMonitor)
                 DisplayPath.shared.crossed(direction, surroundings, to: targetMonitor, leaving: surroundings.window)
                 return .from(bool: isFocused)
             } else {
@@ -129,7 +129,7 @@ struct FocusCommand: Command {
             return wrapAroundTheWorkspace(seen, io)
         case .wrapAroundAllMonitors:
             wrappedMonitor.visibleWorkspace.findInhabitedLeafWindowRecursive(snappedTo: direction.opposite)?.markAsMostRecentChild()
-            let isFocused = wrappedMonitor.visibleWorkspace.focusWorkspace()
+            let isFocused = focusDisplay(wrappedMonitor)
             DisplayPath.shared.crossed(direction, surroundings, to: wrappedMonitor, leaving: surroundings.window)
             return .from(bool: isFocused)
     }
@@ -154,10 +154,6 @@ struct FocusCommand: Command {
 }
 
 @MainActor private func makeFloatingWindowsSeenAsTiling(workspace: Workspace) async -> [FloatingWindowData] {
-    let mruBefore = workspace.mostRecentWindowRecursive
-    defer {
-        mruBefore?.markAsMostRecentChild()
-    }
     let floatingWindowsWithTheirCenters = try? await workspace.floatingWindows
         .mapConcurrentlyOnMain(.nonCancellable) { @MainActor @Sendable window in
             // todo bug: we shouldn't access ax api here. What if the window was moved but it wasn't committed to ax yet?
@@ -211,10 +207,6 @@ struct FocusCommand: Command {
 }
 
 @MainActor private func restoreFloatingWindows(floatingWindows: [FloatingWindowData], workspace: Workspace) {
-    let mruBefore = workspace.mostRecentWindowRecursive
-    defer {
-        mruBefore?.markAsMostRecentChild()
-    }
     for floating in floatingWindows {
         floating.window.bind(to: workspace.floatingWindowsContainer, adaptiveWeight: floating.adaptiveWeight, index: INDEX_BIND_LAST)
     }

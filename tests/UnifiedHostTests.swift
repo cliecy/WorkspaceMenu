@@ -13,7 +13,7 @@ private func checkHost(_ ok: Bool, _ msg: String, line: UInt = #line) {
 
 @MainActor
 private func withUnifiedController(_ stored: String, _ body: (WindowModeController, FakeEngine) async -> Void) async {
-    let suite = "WorkspaceMenu.unifiedHost.\(UUID().uuidString)"
+    let suite = testSuite("WorkspaceMenu.unifiedHost")
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     defaults.set(Data(stored.utf8), forKey: WindowModeSettings.key)
@@ -104,7 +104,7 @@ private func testModeActions() async {
         for action in StripAction.allCases {
             checkHost(ModeAction.parse(command: "arrange", action: action.rawValue) == .strip(action), "arrange \(action.rawValue)")
             checkHost(LayoutSpec.reserved.contains(action.rawValue), "\(action.rawValue) can't be a custom layout id")
-            checkHost(!ModeAction.bindable.contains(.strip(action)), "\(action.rawValue) isn't offered before scrolling is")
+            checkHost(ModeAction.bindable.contains(.strip(action)), "\(action.rawValue) can have a shortcut, a button or a gesture")
         }
         result = await modes.handle(command: "arrange", action: "width-next", workspace: "3")
         checkHost(!result.ok && engine.stripActions.isEmpty && announced.count == 1, "Elsewhere it says why not")
@@ -162,7 +162,7 @@ private func testEngineChoices() async {
 
 @MainActor
 private func testFlagOffInstallsAsBefore() async {
-    let suite = "WorkspaceMenu.unifiedHost.\(UUID().uuidString)"
+    let suite = testSuite("WorkspaceMenu.unifiedHost")
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     defaults.set(Data(mixed.utf8), forKey: WindowModeSettings.key)
@@ -206,7 +206,7 @@ private func testManualFoldsIntoSnapping() async {
 
 @MainActor
 private func testFlagTurnedOffAfterMigration() async {
-    let suite = "WorkspaceMenu.unifiedHost.\(UUID().uuidString)"
+    let suite = testSuite("WorkspaceMenu.unifiedHost")
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     defaults.set(Data(mixed.utf8), forKey: WindowModeSettings.key)

@@ -170,6 +170,69 @@ struct RestartTest {
         try await bench.finish()
     }
 
+    // MARK: The desk of issue #113: about twelve windows on nine workspaces
+
+    private static let desk = ["1": ["a", "b", "c"], "2": ["d", "e"], "3": ["f"], "4": ["g"], "5": ["h"], "6": ["i"], "7": ["j"], "8": ["k"], "9": ["l", "m"]]
+
+    /// Rearranged by hand, with stacks in the rows of the scrolling layout.
+    private func layOut(_ bench: PassBench, _ layout: WorkspaceMenuTilingLayout) async throws {
+        for (name, labels) in Self.desk.sorted(by: { $0.key < $1.key }) { for label in labels { bench.window(label, on: name, app: label) } }
+        try await bench.onePass()
+        for (name, commands) in [("9", ["move left"]), ("2", ["move left", "resize width +110"]),
+                                 ("1", ["move left", layout == .scrolling || layout == .free ? "join-with left" : "swap left", "resize width -130", "focus right"])] {
+            try await bench.show(name)
+            for command in commands { bench.command(command); try await bench.settle() }
+        }
+    }
+
+    /// Order, sizes and splits stay, however often it is started again and in whatever order the apps answer. Every window waits in
+    /// the size it will have, and nothing is left behind where they were gathered. `expectSame` looks at all of that.
+    @Test(arguments: layouts, [true, false]) func issue113ThreeRestartsInARow(_ layout: WorkspaceMenuTilingLayout, crash: Bool) async throws {
+        for (seed, displays) in [[BenchDisplay].one, .sideBySide, .portrait].enumerated() {
+            for clips in displays.count > 1 ? [true, false] : [true] {
+                var random = BenchRandom(seed: UInt64(113 + seed))
+                let bench = try await PassBench(displays, gaps: Gaps(inner: .init(vertical: 8, horizontal: 6), outer: .zero))
+                displaysClipWindows = { clips }
+                let settings: @MainActor () -> Void = { self.keep(layout)(); displaysClipWindows = { clips } }
+                settings()
+                bench.refreshesFollow = true
+                try await layOut(bench, layout)
+                for turn in 0 ..< 3 {
+                    var order = Self.desk.values.flatMap { $0 }.sorted()
+                    for index in order.indices { order.swapAt(index, random.number(index ... order.count - 1)) }
+                    try await expectSame(bench) { try await bench.restart(crash: crash != (turn == 1), finding: order, settings) }
+                    #expect(Workspace.all.allSatisfy { $0.isEffectivelyEmpty || Self.desk[$0.name] != nil })
+                }
+                try await bench.finish()
+            }
+        }
+    }
+
+    /// The Mac is started again and the apps come back one after the other.
+    @Test(arguments: layouts) func issue113AppsComeBackOneByOne(_ layout: WorkspaceMenuTilingLayout) async throws {
+        for seed in 0 ..< 3 {
+            var random = BenchRandom(seed: UInt64(seed))
+            let bench = try await PassBench()
+            keep(layout)()
+            bench.refreshesFollow = true
+            try await layOut(bench, layout)
+            let before = Picture(bench), frames = try await visit(bench)
+            try await bench.show("1")
+            try await bench.reboot(keep(layout))
+            var order = Self.desk.values.flatMap { $0 }.sorted()
+            for index in order.indices { order.swapAt(index, random.number(index ... order.count - 1)) }
+            for label in order { bench.open(label, app: label); try await bench.settle() }
+            #expect(Picture(bench).places == before.places, "\(order)")
+            let after = try await visit(bench)
+            for (label, frame) in frames {
+                let now = after[label] ?? .zero
+                #expect(abs(now.minX - frame.minX) <= 1 && abs(now.minY - frame.minY) <= 1 && abs(now.width - frame.width) <= 1 && abs(now.height - frame.height) <= 1,
+                        "\(label): \(now), not \(frame), after \(order)")
+            }
+            try await bench.finish()
+        }
+    }
+
     // MARK: Layouts
 
     nonisolated static let layouts: [WorkspaceMenuTilingLayout] = [

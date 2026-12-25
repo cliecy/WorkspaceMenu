@@ -266,7 +266,7 @@ enum AeroSpace {
 final class MenuController: NSObject, NSApplicationDelegate {
     // The first and only item keeps AppKit's default Item-0 identity across launches.
     private lazy var item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-    private let commands = DispatchQueue(label: "WorkspaceMenu.commands", qos: .userInitiated)
+    private let commands = CommandQueue()
     private var ready = false
     private var spaces: [Workspace] = []
     private var history = WorkspaceHistory()
@@ -405,7 +405,13 @@ final class MenuController: NSObject, NSApplicationDelegate {
             return self.model.catalogue.entry(.config(chord)) != nil
         }
         mouseButtons.onConfig = { [weak self] chord in self?.run(chord) }
-        mouseButtons.onPress = { KeySender.post($0) }
+        mouseButtons.onCommand = { [weak self] in self?.run($0) }
+        mouseButtons.onPress = { [weak self] shortcut in
+            self?.modes.engine?.pressesKeys(isCommand: shortcut.flags.contains(.command))
+            KeySender.post(shortcut)
+        }
+        mouseButtons.repeats = { [weak self] action in self?.model.catalogue.repeats(action) == true }
+        mouseButtons.onEscapeFree = { [weak self] in self?.modes.engine?.renewEscape() }
         mouseButtons.onHold = { [weak self] button in self?.holdShortcuts.mouse(button) }
         mouseButtons.confirmAccess = { [weak self] in await self?.confirmAccess() ?? false }
         mouseButtons.onAccessLost = { [weak self] in self?.accessChanged() }
@@ -416,8 +422,15 @@ final class MenuController: NSObject, NSApplicationDelegate {
             }
         }
         trackpad.run = { [weak self] action, point in self?.mouseButtons.run(action, at: point) }
+        trackpad.repeats = { [weak self] action in self?.model.catalogue.repeats(action) == true }
+        trackpad.onFingers = { [weak self] in self?.holdShortcuts.input() }
+        trackpad.onStateChange = { [weak self] in
+            guard let self else { return }
+            if model.trackpadActive != trackpad.isRunning { model.trackpadActive = trackpad.isRunning }
+            if model.trackpadRefused != trackpad.isRefused { model.trackpadRefused = trackpad.isRefused }
+        }
         trackpad.pan = { [weak self] phase, translation, velocity, point in
-            guard let self, self.model.integrated, let engine = self.modes.engine else { return false }
+            guard let self, self.model.integrated, let engine = self.modes.engine else { return .noRow }
             return engine.panRow(phase, translation: translation, velocity: velocity, at: point)
         }
         trackpad.onRecord = { [weak self] gesture in self?.model.gestureMade(gesture) }
@@ -520,6 +533,10 @@ final class MenuController: NSObject, NSApplicationDelegate {
         model.$recordingMouse.removeDuplicates().dropFirst().sink { [weak self] _ in
             DispatchQueue.main.async { self?.syncMouseButtons() }
         }.store(in: &observers)
+        // Escape can be the key that leaves a key mode. Then the engine has it, and it stops a held button all the same.
+        model.$keyMode.removeDuplicates().dropFirst().filter { $0 == "main" }.sink { [weak self] _ in
+            MainActor.assumeIsolated { self?.mouseButtons.interrupt() }
+        }.store(in: &observers)
         model.$connection.dropFirst().sink { [weak self] _ in
             DispatchQueue.main.async { self?.syncMouseButtons() }
         }.store(in: &observers)
@@ -529,7 +546,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
                 self?.syncMouseButtons()
             }
         }.store(in: &observers)
-        model.config.$config.map(\.bindings).removeDuplicates().dropFirst().sink { [weak self] _ in
+        model.config.$config.map(\.boundKeys).removeDuplicates().dropFirst().sink { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.engine.mode == .integrated else { return }
                 if HotkeyCenter.shared.deduplicateDefaultsAgainstConfig() > 0 {
@@ -894,25 +911,22 @@ final class MenuController: NSObject, NSApplicationDelegate {
 
     private func readSnapshot(_ process: Process, native: [FullscreenSpace], maximized: [String: MaximizedWindow],
                               read: @escaping @Sendable () -> [Workspace]?) {
-        commands.async { [weak self] in
-            let result = read()
-            DispatchQueue.main.async {
-                guard let self, self.subscription === process else { return }
-                self.refreshing = false
-                guard self.stream.enabled else { return }
-                guard let result, !result.isEmpty else {
-                    self.unavailable(.unreadable)
-                    return
-                }
-                let hand = self.model.integrated ? self.modes.engine?.handFloatedWindows() ?? [] : []
-                let aside = self.model.integrated ? self.modes.engine?.windowsAside() ?? [:] : [:]
-                var spaces = Workspace.markingMaximized(Workspace.markingHandFloated(result, hand), maximized)
-                for index in spaces.indices { spaces[index].aside = aside[spaces[index].name] }
-                self.loaded(spaces, native: native)
-                if self.pending {
-                    self.pending = false
-                    self.refresh()
-                }
+        commands.outside(onlyReads: true, read) { [weak self] result in
+            guard let self, self.subscription === process else { return }
+            self.refreshing = false
+            guard self.stream.enabled else { return }
+            guard let result, !result.isEmpty else {
+                self.unavailable(.unreadable)
+                return
+            }
+            let hand = self.model.integrated ? self.modes.engine?.handFloatedWindows() ?? [] : []
+            let aside = self.model.integrated ? self.modes.engine?.windowsAside() ?? [:] : [:]
+            var spaces = Workspace.markingMaximized(Workspace.markingHandFloated(result, hand), maximized)
+            for index in spaces.indices { spaces[index].aside = aside[spaces[index].name] }
+            self.loaded(spaces, native: native)
+            if self.pending {
+                self.pending = false
+                self.refresh()
             }
         }
     }
@@ -1200,6 +1214,8 @@ final class MenuController: NSObject, NSApplicationDelegate {
             go(String(key.dropFirst("workspace.go.".count)))
         } else if key.hasPrefix("workspace.move.") {
             moveWindow(to: String(key.dropFirst("workspace.move.".count)))
+        } else if let id = ModeAction.layout(key) {
+            runModeAction(.applyLayout(id), workspace: nil, hotkey: true)
         } else if let action = ModeAction.bindable.first(where: { $0.key == key }) {
             runModeAction(action, workspace: nil, hotkey: true)
         }
@@ -1231,16 +1247,19 @@ final class MenuController: NSObject, NSApplicationDelegate {
             return
         }
         changes += 1
-        commands.async { [weak self] in
-            let switched = AeroSpace.run(cli, ["workspace", "--", name]) != nil
-            DispatchQueue.main.async {
-                guard let self, self.subscription === process else { return }
-                if !switched {
-                    self.cycle = WorkspaceCycle()
-                    self.feedback.post(L.switchFailed(name), kind: .error)
-                }
-                self.refresh()
+        let then: @MainActor @Sendable (Bool) -> Void = { [weak self] switched in
+            guard let self, self.subscription === process else { return }
+            if !switched {
+                self.cycle = WorkspaceCycle()
+                self.feedback.post(L.switchFailed(name), kind: .error)
             }
+            self.refresh()
+        }
+        if model.integrated, let engine = modes.engine {
+            // Without a program that has to start first: a swipe or a shortcut shows its workspace that much sooner
+            commands.inside { Task { then(await engine.goToWorkspace(name)) } }
+        } else {
+            commands.outside({ AeroSpace.run(cli, ["workspace", "--", name]) != nil }, then: then)
         }
     }
 
@@ -1251,6 +1270,15 @@ final class MenuController: NSObject, NSApplicationDelegate {
             modes.engine?.runBinding(chord)
         } else if let notation = model.catalogue.entry(.config(chord))?.notation {
             command(["trigger-binding", "--mode", chord.mode, "--", notation]) { [weak self] _ in self?.refresh() }
+        }
+    }
+
+    /// The same for a command without a key.
+    private func run(_ command: DirectCommand) {
+        if let engine = modes.engine {
+            engine.runCommand(command.command)
+        } else {
+            self.command(ConfigActionMap.tokens(command.command)) { [weak self] _ in self?.refresh() }
         }
     }
 
@@ -1347,10 +1375,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
             completion(nil)
             return
         }
-        commands.async {
-            let result = AeroSpace.run(cli, arguments)
-            DispatchQueue.main.async { completion(result) }
-        }
+        commands.outside({ AeroSpace.run(cli, arguments) }, then: completion)
     }
 
     // MARK: - Clicks

@@ -29,7 +29,7 @@ final class FakeWindow: @unchecked Sendable {
     /// The display that it left a moment ago, as far as macOS cuts its sizes there.
     fileprivate var left: (display: CGRect, until: Micro)?
     /// The size that its app believes it has, if that isn't true.
-    fileprivate var claims: CGSize?
+    fileprivate(set) var claims: CGSize?
     /// How many writes with an effect its app has handled.
     fileprivate(set) var positions = 0, sizes = 0
     /// When it last slid because another program had switched the flag on right after somebody had looked.
@@ -46,6 +46,9 @@ final class FakeWindow: @unchecked Sendable {
 
     /// Also one that waits in a corner. The desktop doesn't show while a native fullscreen Space is in front of it.
     var isOnScreen: Bool { isOnShownSpace && (!app.isHidden || app.isStillSeen) && !isOpening }
+
+    /// Also while a native fullscreen Space is in front of the desktop.
+    var isOnDesktop: Bool { place == .desktop && (!app.isHidden || app.isStillSeen) && !isOpening }
 
     fileprivate var isOnShownSpace: Bool {
         switch place {
@@ -110,7 +113,7 @@ final class FakeApp: @unchecked Sendable {
     let name: String
     unowned let mac: FakeMac
     /// The program's thread for it.
-    let thread: FakeAppThread
+    private(set) var thread: FakeAppThread
     /// Whoever wants to know what happens in it. `notice` is a name of Accessibility.
     var listener: ((_ notice: String, _ window: UInt32) -> Void)?
     var traits: Traits
@@ -162,6 +165,14 @@ final class FakeApp: @unchecked Sendable {
     fileprivate init(_ name: String, pid: Int32, _ mac: FakeMac, _ traits: Traits, flag: Bool, random: BenchRandom) {
         (self.name, self.pid, self.mac, self.traits, self.flag, flagOfOthers, self.random) = (name, pid, mac, traits, flag, flag, random)
         thread = FakeAppThread(mac.clock, mac.main)
+    }
+
+    /// The program has gone, and nobody asks or listens any more. What it was asked before it still carries out.
+    /// A program that crashes can't give the flag back. The next one has to.
+    func isLeft() {
+        thread.finish()
+        thread = FakeAppThread(mac.clock, mac.main)
+        listener = nil
     }
 
     var windows: [FakeWindow] { mac.order.filter { $0.app === self } }
@@ -355,6 +366,8 @@ final class FakeApp: @unchecked Sendable {
         return true
     }
 
+    /// macOS asks the app whose window is there.
+    func readAtPointer(limit: Duration) -> AppReply<Bool> { ask(limit, "what is at the pointer?") { [self] in fails() ? .refused : .answer(true) } }
     func readMainWindow(limit: Duration) -> AppReply<UInt32?> { ask(limit, "main window?") { [self] in fails() ? .refused : .answer(mainWindow?.id) } }
 
     /// Also those in the Dock. Tabs that don't show are missing, and so is everything on a Space that doesn't show.
@@ -430,8 +443,9 @@ extension FakeApp: WriterApp {
             window.claims = nil
             if let left = window.left, mac.clock.now < left.until {
                 let whole = new
-                if window.own.minX < left.display.maxX { new.width = min(new.width, left.display.maxX - window.own.minX) }
-                if window.own.minY < left.display.maxY { new.height = min(new.height, left.display.maxY - window.own.minY) }
+                // As seen on a real one it takes away a part, not the whole window
+                if window.own.minX < left.display.maxX { new.width = min(new.width, max(left.display.maxX - window.own.minX, whole.width / 2)) }
+                if window.own.minY < left.display.maxY { new.height = min(new.height, max(left.display.maxY - window.own.minY, whole.height / 2)) }
                 if new != whole { window.claims = whole }
             }
             window.sizes += 1
@@ -469,7 +483,8 @@ extension FakeMac {
     }
 
     func makeWindow(_ app: FakeApp, _ frame: CGRect) -> FakeWindow {
-        let window = FakeWindow(nextWindow(), app, frame)
+        // No app opens one that is smaller than it lets it become
+        let window = FakeWindow(nextWindow(), app, CGRect(origin: frame.origin, size: app.size(frame.size)))
         windows[window.id] = window
         order.append(window)
         if app.mainWindow == nil { app.mainWindow = window }
@@ -615,7 +630,7 @@ extension FakeMac {
         let display = display(of: window)
         guard window.place == .fullscreen else { return leavesSpace(of: display) }
         if spaces[display] === window { return }
-        spaces[display] = window
+        spaces.merge(displays(sliding: display).map { ($0, window) }) { $1 }
         watcher?.screenChanged()
         watcher?.keysChanged()
         tellSpaces()
@@ -719,7 +734,7 @@ extension FakeMac {
         if place == .fullscreen, let area = displays.first(where: { $0.id == display })?.frame {
             window.frameBefore = window.own
             window.place = place
-            spaces[display] = window
+            spaces.merge(displays(sliding: display).map { ($0, window) }) { $1 }
             put(window, at: area)
             watcher?.screenChanged()
             tellSpaces()

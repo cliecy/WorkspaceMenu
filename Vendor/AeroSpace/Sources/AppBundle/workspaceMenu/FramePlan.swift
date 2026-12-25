@@ -100,6 +100,8 @@ struct FramePlan {
         var saved: Home?
         /// The newest one. For a free window it goes before everything else.
         var ask: Ask?
+        /// How much further in than asked its app keeps a window that is sent to a corner. Zero as long as nobody has seen that.
+        var keptIn = CGSize.zero
     }
 
     /// By the tab in front. When another tab of the group comes to the front, the whole entry is handed over to it before
@@ -317,13 +319,28 @@ struct FramePlan {
             workspace: workspace, display: index, area: displays[index].info.visibleRectPaddedByOuterGaps,
             gaps: ResolvedGaps(gaps: config.gaps, monitor: displays[index].info),
             held: held, isPaused: paused, mostRecentTiled: root?.mostRecentWindowRecursive,
-            strip: scrollingStrip(of: workspace.name), screen: StripScreen(displays[index].info, all: displays.map(\.rect)),
+            strip: scrollingStrip(of: workspace.name), lag: paused || !isShown ? StripLag() : RowGlides.shared.lag(of: workspace.name), screen: StripScreen(displays[index].info, all: displays.map(\.rect)),
         )
         let layout = Layout(root, context, fullscreenFrame)
         if isShown { show(workspace, root, layout, context) }
         if isShown { return hide(layout.slots.filter { !$0.isInView }.map(\.window), layout, on: index) }
         leave(others.filter { $0.windowId == held }, .heldByMouse)
         hide(others.filter { $0.windowId != held }, layout, on: index)
+    }
+
+    /// The tiles of a workspace as the tree has them this moment, stretched over the whole display: without gaps, menu bar and
+    /// Dock. A window in an accordion has all of it. Not for a scrolling workspace, and without a window in the hand.
+    static func tiles(of workspace: Workspace) -> [OpaqueWindowId: Rect] {
+        guard let info = workspace.nodeMonitorInfo, let root = workspace.children.filterIsInstance(of: TilingContainer.self).first else { return [:] }
+        var area = info.rect
+        area.height += 1 // A layout takes it off, see `Layout`
+        let context = Context(
+            workspace: workspace, display: 0, area: area, gaps: ResolvedGaps(gaps: config.gaps, monitor: info), held: currentlyManipulatedWithMouseWindowId,
+            isPaused: false, mostRecentTiled: root.mostRecentWindowRecursive, strip: nil, lag: StripLag(), screen: StripScreen(info, all: []),
+        )
+        return Layout(root, context) { _, context in context.area }.rects.reduce(into: [:]) { result, it in
+            if let window = it.node as? Window { result[window.windowId] = it.virtual }
+        }
     }
 
     private struct Context {
@@ -337,6 +354,8 @@ struct FramePlan {
         let mostRecentTiled: Window?
         /// Of a scrolling workspace.
         let strip: ColumnStrip?
+        /// It scrolls, and its windows are still on their way.
+        let lag: StripLag
         let screen: StripScreen
     }
 
@@ -493,7 +512,7 @@ struct FramePlan {
             // While paused nobody has told the strip what came and went
             var columns = kept
             columns.sync(windows: live.map(\.windowId.rawId), focused: nil, portrait: context.screen.isPortrait)
-            let places = Dictionary(uniqueKeysWithValues: columns.placements(on: context.screen).map { ($0.window, $0) })
+            let places = Dictionary(uniqueKeysWithValues: columns.placements(on: context.screen, context.lag).map { ($0.window, $0) })
             note(root, context.area, context.area)
             leftAlone += windows.filter { !$0.lifeStatus.isInhabited }.map { LeftAlone(window: $0, reason: .takesNoSpace) }
             var stands: [UInt32: CGRect] = [:]
@@ -643,6 +662,10 @@ struct FramePlan {
 
     /// The first corner where no display shows more of the window than one point on one axis. The display that reaches
     /// furthest right has one, unless its Dock is there. If there is none at all, today's place.
+    ///
+    /// macOS and some apps keep a sliver of a window in sight, and nobody knows of it before. So of the two corners of a
+    /// display the one counts where such a window, that much further in, isn't on another display either. Once it has been seen
+    /// how much of it stays (`Known.keptIn`), the window goes where the least of that is in view, also beside another display.
     private func parkingPlace(_ window: Window, _ slot: Rect?, _ corners: [ParkingCorner]) -> (display: CGDirectDisplayID, topLeft: Point) {
         let own = corners[0].display, size = parkingSize(window, slot, on: own)
         // Zoom will jump off if you do one pixel offset https://github.com/nikitabobko/AeroSpace/issues/527
@@ -654,10 +677,24 @@ struct FramePlan {
                 case .bottomRightCorner: area.bottomRightCorner - Point(x: offset, y: offset)
             }
         }
-        let place = corners.first { corner in
+        func isOutOfSight(_ corner: ParkingCorner) -> Bool {
             let frame = Rect(topLeft(corner), size)
             return displays.allSatisfy { Self.shownLength(frame, on: $0.rect) <= 1 + Self.tolerance }
-        } ?? corners[0]
+        }
+        func staysOnItsDisplay(_ corner: ParkingCorner) -> Bool {
+            let further = topLeft(corner) + Point(x: corner.corner == .bottomLeftCorner ? Self.sliver : -Self.sliver, y: -Self.sliver)
+            return displays.allSatisfy { $0.id == corner.display.id || Self.shownLength(Rect(further, size), on: $0.rect) <= 1 + Self.tolerance }
+        }
+        let keptIn = known[window.windowId]?.keptIn ?? .zero
+        /// What would be in view there, on whichever display.
+        func areaInSight(_ corner: ParkingCorner) -> CGFloat {
+            let frame = Rect(topLeft(corner) + Point(x: corner.corner == .bottomLeftCorner ? keptIn.width : -keptIn.width, y: -keptIn.height), size).cgRect
+            return displays.map { $0.rect.cgRect.intersection(frame) }.filter { !$0.isNull }.map { $0.width * $0.height }.reduce(0, +)
+        }
+        let hiding = corners.filter(isOutOfSight)
+        if keptIn != .zero, let least = hiding.map(areaInSight).min(), let place = hiding.first(where: { areaInSight($0) <= least + 1 }) { return (place.display.id, topLeft(place)) }
+        let first = hiding.first ?? corners[0]
+        let place = corners.first { $0.display.id == first.display.id && isOutOfSight($0) && staysOnItsDisplay($0) } ?? first
         return (place.display.id, topLeft(place))
     }
 

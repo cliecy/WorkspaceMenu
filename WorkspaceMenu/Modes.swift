@@ -712,8 +712,13 @@ enum ModeAction: Equatable, Sendable {
     static let bindable: [ModeAction] = [
         .toggleAutomaticOnDemand, .cycleMode, .setMode(.automatic), .setMode(.onDemand), .setMode(.native),
         .nextLayout, .previousLayout, .flipOrientation, .toggleFloating, .undoLayout, .applyLayout(nil),
+        .promote, .strip(.nextWidth), .strip(.centerColumn), .strip(.firstColumn), .strip(.lastColumn),
         .allKeepLayout(nil), .allKeepLayout(true), .allKeepLayout(false), .restorePrevious,
     ]
+
+    /// Under which a button or a gesture stores a layout to use, apart from the keys above.
+    static func layoutKey(_ id: String) -> String { "layout.\(id)" }
+    static func layout(_ key: String) -> String? { key.hasPrefix("layout.") && key.count > 7 ? String(key.dropFirst(7)) : nil }
 
     var key: String {
         switch self {
@@ -945,8 +950,16 @@ protocol WindowEngine: AnyObject {
     /// Whether the configuration in use has these keys, and doing exactly what they do.
     func hasBinding(_ chord: ConfigChord) -> Bool
     func runBinding(_ chord: ConfigChord)
-    /// Moves the scrolling row under the pointer with the fingers. False if there is none.
-    func panRow(_ phase: RowPan, translation: CGFloat, velocity: CGFloat, at pointer: CGPoint) -> Bool
+    /// Does what a key with this command would do.
+    func runCommand(_ command: String)
+    /// Shows this workspace and gives it the focus. False if it didn't.
+    func goToWorkspace(_ name: String) async -> Bool
+    /// A button is about to press keys, which the engine doesn't hear in time from macOS.
+    func pressesKeys(isCommand: Bool)
+    /// Takes Escape for the active key mode again, because a held button had it for a while.
+    func renewEscape()
+    /// Moves the scrolling row under the pointer with the fingers.
+    func panRow(_ phase: RowPan, translation: CGFloat, velocity: CGFloat, at pointer: CGPoint) -> RowPanAnswer
     /// Returns when the windows are where `setFrames` sent them, or where they insist on staying.
     func atRest() async
     /// Some are still on their way.
@@ -969,7 +982,11 @@ extension WindowEngine {
     func atRest() async {}
     func hasBinding(_ chord: ConfigChord) -> Bool { false }
     func runBinding(_ chord: ConfigChord) {}
-    func panRow(_ phase: RowPan, translation: CGFloat, velocity: CGFloat, at pointer: CGPoint) -> Bool { false }
+    func runCommand(_ command: String) {}
+    func goToWorkspace(_ name: String) async -> Bool { false }
+    func pressesKeys(isCommand: Bool) {}
+    func renewEscape() {}
+    func panRow(_ phase: RowPan, translation: CGFloat, velocity: CGFloat, at pointer: CGPoint) -> RowPanAnswer { .noRow }
     var isMovingWindows: Bool { false }
     func maximizedWindows() async -> [String: MaximizedWindow] { [:] }
     func list(_ arguments: [String]) async -> Data? { nil }
@@ -1032,7 +1049,7 @@ final class WindowModeController {
     var workspaceNames: () -> [String] = { [] }
     private var undo: [String: [UndoEntry]] = [:]
     /// Counts every undo step ever recorded, so a caller can tell whether an action added one.
-    private var undoSteps = 0
+    private(set) var undoSteps = 0
     static let undoDepth = 20
 
     init(defaults: UserDefaults = .standard, layoutsFile: URL? = nil) {
@@ -1512,6 +1529,22 @@ final class WindowModeController {
     /// menu, configuration bindings and the CLI run one at a time, so fast repeats never read the same
     /// state across an await and never interleave undo steps.
     func execute(_ action: ModeAction, workspace: String) async -> Outcome {
+        await exclusively { await self.perform(action, workspace: workspace) }
+    }
+
+    /// The `move` command that may go over the edge, for a window that isn't tiled: the same move between slots as `arrange
+    /// move-<direction>`. False when there is no slot further that way, and then the engine takes the window to the next display. That
+    /// is no problem to report, so only a move is announced.
+    func moveBetweenSlots(_ direction: String, workspace: String) async -> Bool {
+        guard let direction = SnapMath.Direction(rawValue: direction) else { return false }
+        return await exclusively {
+            guard case .moved(let outcome) = await self.moveSlot(direction, workspace: workspace) else { return false }
+            self.announce(outcome)
+            return true
+        }
+    }
+
+    private func exclusively<Result>(_ body: @MainActor () async -> Result) async -> Result {
         if busy {
             await withCheckedContinuation { waiters.append($0) }
         }
@@ -1519,7 +1552,7 @@ final class WindowModeController {
         defer {
             if waiters.isEmpty { busy = false } else { waiters.removeFirst().resume() } // Hand over, still busy
         }
-        return await perform(action, workspace: workspace)
+        return await body()
     }
 
     private var busy = false
@@ -1733,47 +1766,69 @@ final class WindowModeController {
         return Outcome(ok: true, message: spec.title, symbol: spec.symbol)
     }
 
+    private enum SlotMove {
+        case moved(Outcome)
+        /// At the edge, or there are no slots to move between
+        case stayed(Outcome)
+    }
+
     private func moveFocusedSlot(_ direction: SnapMath.Direction, workspace: String) async -> Outcome {
+        switch await moveSlot(direction, workspace: workspace) {
+        case .moved(let outcome), .stayed(let outcome): return outcome
+        }
+    }
+
+    /// A slot that a window didn't take, because its app has a smallest size for example, and where it lies instead. Such a window
+    /// never looks as if it were in the slot, so the same key would send it there again and again.
+    private var untaken: (window: UInt64, slot: CGRect, frame: CGRect)?
+
+    private func moveSlot(_ direction: SnapMath.Direction, workspace: String) async -> SlotMove {
         let mode = effectiveMode(for: workspace)
         guard mode == .onDemand else {
-            return mode == .native
+            return .stayed(mode == .native
                 ? nativeHasNoLayouts()
                 : Outcome(ok: false, message: unifiedActive
                           ? tr("With Keep layout on, move windows with the move keys.", "保持布局开着时，用移动键移动窗口。")
                           : tr("Auto-tile already moves windows directly.", "自动平铺下已可直接移动窗口。"),
-                          symbol: WindowMode.automatic.symbol)
+                          symbol: WindowMode.automatic.symbol))
         }
-        guard let state = await readWorkspace(workspace) else { return missing(workspace) }
+        guard let state = await readWorkspace(workspace) else { return .stayed(missing(workspace)) }
         guard !state.windows.isEmpty else {
-            return Outcome(ok: false, message: tr("No windows to arrange", "没有可排列的窗口"), symbol: "rectangle.3.group")
+            return .stayed(Outcome(ok: false, message: tr("No windows to arrange", "没有可排列的窗口"), symbol: "rectangle.3.group"))
         }
+        // Already at the edge in this direction: succeed quietly without polluting Undo or spamming toasts.
+        let atEdge = SlotMove.stayed(Outcome(ok: true, message: "", symbol: ModeAction.moveSlot(direction).symbol))
         let spec = preferredLayout(workspace, bounds: state.bounds)
-        guard let result = SnapMath.moveSlot(
+        guard let focused = state.windows.first(where: \.focused), let result = SnapMath.moveSlot(
             direction: direction,
             windows: state.windows,
             bounds: state.bounds,
             spec: spec,
             gapX: state.gapX,
             gapY: state.gapY
-        ) else {
-            // Already at the edge in this direction: succeed quietly without polluting Undo or spamming toasts.
-            return Outcome(ok: true, message: "", symbol: ModeAction.moveSlot(direction).symbol)
-        }
+        ), let slot = result.frames[focused.id] else { return atEdge }
+        if let untaken, untaken.window == focused.id, SnapMath.approximatelySame(untaken.slot, slot),
+           SnapMath.approximatelySame(untaken.frame, focused.frame) { return atEdge }
         var before: [UInt64: CGRect] = [:]
         for window in state.windows where result.frames[window.id] != nil {
             before[window.id] = window.frame
         }
         let moved = engine?.setFrames(result.frames, workspace: workspace) ?? 0
-        if moved > 0 {
-            push(.frames(before, layout: settings.workspaces[workspace]?.layout,
-                         stacked: settings.workspaces[workspace]?.layoutStacked,
-                         follows: settings.workspaces[workspace]?.followsDisplay), workspace)
-            arranged.removeValue(forKey: workspace)
+        guard moved > 0 else { return .stayed(Outcome(ok: false, message: "", symbol: ModeAction.moveSlot(direction).symbol)) }
+        push(.frames(before, layout: settings.workspaces[workspace]?.layout,
+                     stacked: settings.workspaces[workspace]?.layoutStacked,
+                     follows: settings.workspaces[workspace]?.followsDisplay), workspace)
+        arranged.removeValue(forKey: workspace)
+        // What the app made of it is known only when the window is at rest
+        Task { [weak self] in
+            await self?.engine?.atRest()
+            guard let now = await self?.engine?.workspace(workspace)?.windows.first(where: { $0.id == focused.id }) else { return }
+            self?.untaken = SnapMath.approximatelySame(now.frame, slot) ? nil : (focused.id, slot, now.frame)
         }
         let message = result.swapped
             ? tr("Swapped · \(result.label)", "已交换 · \(result.label)")
             : tr("Moved · \(result.label)", "已移至 · \(result.label)")
-        return Outcome(ok: moved > 0, message: moved > 0 ? message : "", symbol: ModeAction.moveSlot(direction).symbol)
+        return .moved(Outcome(ok: true, message: message, symbol: ModeAction.moveSlot(direction).symbol))
     }
 
     private struct ArrangementKey: Equatable {
