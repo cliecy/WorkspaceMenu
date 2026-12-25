@@ -171,6 +171,21 @@ import Testing
         }
     }
 
+    /// Seen on a real Mac in one of five switches: macOS loses the request, and the app that was left keeps the keys.
+    @Test(arguments: [1, 2]) func f5TheEmptyDesktopIsAskedForAgain(_ lost: Int) {
+        var asked = 0
+        let sabotage = Sabotage(activate: { engine, app, goOn in
+            guard engine.isJudged, app == nil else { return goOn() }
+            asked += 1
+            if asked > lost { goOn() }
+        })
+        on(world([usual, usual, usual, usual], [w(0, 1), w(1, 3), w(2, 3), w(3, 4)]), sabotage, allows: [.keysLate, .keysHidden]) { run in
+            run.does("workspace 2; wait 600")
+            run.expect(2, nil)
+            #expect(run.mac.isProgramInFront && asked == lost + 1)
+        }
+    }
+
     @Test func f6TheKeyForTheWorkspaceInFrontBringsItsWindow() {
         on(usualWorld) { run in
             run.judge.leaves()

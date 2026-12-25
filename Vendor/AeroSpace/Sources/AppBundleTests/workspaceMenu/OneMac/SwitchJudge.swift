@@ -210,6 +210,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         acts.append(Act(what: .command(raw), at: mac.clock.now, isBlind: isBlind, need: need))
         if raw.hasPrefix("list-") { return }
         lastCommand = mac.clock.now
+        piece?.waits = need
         piece?.commands += 1
         // Some layouts and a maximized window follow the focus
         let isFocus = raw.hasPrefix("workspace") || raw.hasPrefix("focus")
@@ -569,6 +570,8 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         var isClickedLate = false
         /// An app that was picked may take this long until it is in front and macOS says so. Before that the program knows nothing.
         var heardAfter: Micro = 0
+        /// What the last command has to wait for before it can run: the app in front has to say which window that is.
+        var waits: Micro = 0
         var lastAct: Micro
     }
 
@@ -926,7 +929,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
             }
             if pair == nil, there.count == new.count { whole = whole ?? moment.from } else { whole = nil }
             for index in old {
-                let window = rows[index].window, limit = Limit.old + Limit.slack + need(window) + piece.heardAfter
+                let window = rows[index].window, limit = Limit.old + Limit.slack + need(window) + piece.heardAfter + piece.waits
                 if moment.to > piece.lastAct + limit, moment.to > stays?.until ?? 0 { stays = (window, moment.to, limit) }
             }
         }
