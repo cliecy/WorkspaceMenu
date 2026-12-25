@@ -326,13 +326,17 @@ class FakeTool(gate.Tool):
         for w in gone:
             del self.rects[w]
         self.events.append({"t": now, "e": "win", "w": moved, "gone": gone})
-        here = [w for w, v in m.windows.items() if v[0] == m.at]
+        for sheet, w in m.sheets.items():
+            x, y, *_ = self.rects[w]
+            self.rects[sheet] = [x + 50, y + 40, 260, 160 + m.stretch * m.switched]
+        here = [w for w, v in m.windows.items() if v[0] == m.at and w not in m.asleep]
         top = m.focus.get(m.at) if m.focus.get(m.at) in here else next(iter(here), None)
         if m.style in ("soft", "stuck") and self.seen != m.shown:
             for d in [d for d in range(len(m.shown)) if self.seen[d] != m.shown[d]]:
                 self.blur(d)
         self.seen = list(m.shown)
         if top and top != self.top:
+            m.last = self.top if self.top in m.windows else m.last  # What Command and Tab choose
             self.take({"t": now, "e": "front", "pid": m.windows[top][1]})
             self.take({"t": now, "e": "top", "w": top})
             m.said.append({"t": now, "e": "key", "w": top, "v": ""})
@@ -373,6 +377,45 @@ class FakeTool(gate.Tool):
             m.said.append({"t": self.t(), "e": "typed", "w": self.top, "v": "probe"})
         if p[0] == "click":
             m.focus[m.at] = next(w for w, r in self.rects.items() if m.windows[w][0] == m.at and analyse_covers(r, (float(p[1]), float(p[2]))))
+        if p[0] == "command":
+            self.events.append({"t": self.t(), "e": "go", "tag": p[2]})
+            for code in p[1].split(","):
+                w, app = self.top, m.windows[self.top][2] if self.top in m.windows else ""
+                if code in ("4", "46"):
+                    m.asleep.add(w)
+                    if code == "46":
+                        m.said.append({"t": self.t(), "e": "mini", "w": w, "v": "on", "app": app})
+                elif code == "13":
+                    del m.windows[w]
+                elif code == "48":
+                    m.asleep.discard(m.last)
+                    m.go(m.windows[m.last][0])
+                    m.focus[m.at] = m.last
+                self.show()
+        if p[0] == "say":
+            app = p[1]
+            mine = [w for w, v in m.windows.items() if v[2] == app]
+            tell = lambda e, w, v="": m.said.append({"t": self.t(), "e": e, "w": w, "v": v, "app": app})
+            if p[2] == "quit":
+                m.windows = {w: v for w, v in m.windows.items() if v[2] != app}
+                if m.follows:
+                    m.go("6")
+            elif p[2] == "open":
+                m.windows[700 + len(m.said)] = (m.at, m.windows[mine[0]][1], app)
+                tell("opened", 700 + len(m.said))
+            elif p[2] == "close" and len(mine) > 1:
+                del m.windows[mine[-1]]
+            elif p[2] == "fullscreen":
+                m.full = not m.full
+                tell("full", mine[0], "on" if m.full else "off")
+            elif p[2] == "restore":
+                m.asleep.discard(mine[0])
+                tell("mini", mine[0], "off")
+            elif p[2] in ("sheet", "picker"):
+                m.sheets[990] = mine[0]
+                tell("sheet", 990)
+            elif p[2] == "unsheet":
+                m.sheets = {}
         if p[0] == "end":
             m.windows = {w: v for w, v in m.windows.items() if v[1] != int(p[1])}
         if p[0] == "leave":
@@ -447,6 +490,7 @@ class Mac:
 
     def __init__(self, displays=ONE, touched_at=0, stubborn=True, deaf=False, overlay="good", style="slide"):
         self.style = style
+        self.asleep, self.sheets, self.stretch, self.last, self.full, self.follows = set(), {}, 0, None, False, False
         self.displays, self.log, self.said, self.switched, self.touched_at, self.stubborn, self.deaf = displays, [], [], 0, touched_at, stubborn, deaf
         self.at, self.focus, self.free, self.paused, self.left, self.asked = "6", {}, {}, False, False, ""
         self.scrolls, self.columns, self.sizes, self.view, self.broken, self.can_scroll = None, [], {}, 0, 0, True
@@ -590,7 +634,8 @@ class FakeGate(gate.Gate):
         self.tool.show()
 
     def read(self, name):
-        return [e for e in self.mac.said if e["w"] == self.windows.get(name)]
+        mine = [w for w, v in self.mac.windows.items() if v[2] == name]
+        return [e for e in self.mac.said if e.get("app") == name or e["w"] == self.windows.get(name) or e["w"] in mine]
 
     is_ours = lambda self, pid, name: False
     saved = lambda self: gate.json.loads(gate.json.dumps(self.mac.settings))
@@ -628,6 +673,23 @@ class Flow(unittest.TestCase):
                 self.assertEqual({ws: g.places[ws]["focus"] for ws in g.own_ws}, {ws: g.windows[g.where[ws][0]] for ws in g.own_ws})
                 self.assertEqual(bool(g.tool.blurs), style == "soft")
                 self.assertNotIn("**FAIL**", said, said)
+
+    def test_a_day(self):
+        for displays in (ONE, PAIR):
+            g, stopped, said = self.run_gate(Mac(displays), ["daily"])
+            self.assertIsNone(stopped)
+            rows = {r[0]: r for r in g.rows}
+            self.assertEqual(len(rows), 14)
+            self.assertEqual({n: r[1] for n, r in rows.items() if r[3] not in ("pass", "too few")}, {}, said)
+
+    def test_a_day_with_faults(self):
+        mac = Mac()
+        mac.follows, mac.stretch = True, 10
+        g, stopped, said = self.run_gate(mac, ["daily"])
+        rows = {r[0]: r for r in g.rows}
+        self.assertIsNone(stopped)
+        self.assertEqual(rows["14 A sheet over a window stays with it over a switch away and back, no size changes"][1], "5 of 5")
+        self.assertEqual(rows["14 The app in front quits by itself: the workspace stays, the neighbour gets the keys"][1], "5 of 5")
 
     def test_a_kill_is_only_for_a_hosted_mac(self):
         with unittest.mock.patch.dict(gate.os.environ, {"RUNNER_ENVIRONMENT": ""}), unittest.mock.patch.object(gate.os, "kill") as kill:

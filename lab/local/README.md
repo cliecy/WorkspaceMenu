@@ -20,6 +20,7 @@ It uses the WorkspaceMenu that is running; it never installs or starts one. **It
 | `energy` | processor time and memory of WorkspaceMenu and the window server, 20 s at rest and 20 s switching; the recorder looks only 4 times a second then | 45 s |
 | `life` | pause and resume, **quit and start WorkspaceMenu**: every window where it was | 60 s |
 | `strip` | five test apps on one test workspace with the scrolling layout, moved with the owner's own keys: walk, wider, narrower, move, stack and take out, open, close in the middle, away and back, away in the middle of a scroll, the app of a hidden column forward. After each step: the column with the focus is fully in view, no overlap, the same gaps, nothing hanging over an edge with another display or showing less than 40 pt, no wallpaper where a window should be. "Not measured" where a build has no such layout | 2 to 3 min |
+| `daily` | the test apps hidden, minimised, closed and brought back with Command, H, M, W and Tab; native fullscreen; a sheet and a file picker; an app that quits by itself; windows that open late or flash; one app on two workspaces. 5 tries each. Needs `gate.sh build` | 6 min |
 
 With two displays every row says which one it is about, each is judged by its own refresh rate, and the rows starting with D say what a switch did to the other display. A burst over both is right when the last workspace asked for is in front, and the other display shows the last one asked for there.
 
@@ -29,7 +30,7 @@ With two displays every row says which one it is about, each is judged by its ow
 - It stops at a key, click or scroll that no program made, when the screen locks, and when WorkspaceMenu ends or needs more than 4 s for an answer. Moving the pointer alone does not stop it, because WorkspaceMenu moves the pointer itself.
 - Every wait lasts until no blur of the soft style is up. If one stays, or the test windows don't come up right at the first visit, it stops and says what it saw: the windows shown, the one on top, the app in front and the cover. `raw.json` is there after such a stop too.
 - It checks that WorkspaceMenu runs before every shortcut, and that it answers before every burst.
-- No Cmd-Tab is pressed, because it could bring up any app: `move` brings a test app forward through the system instead, as a click in the Dock does.
+- Command with H, M, W or Tab is pressed only by `daily`, and only while a test app is in front. Cmd-Tab should choose the test app used before; if macOS chooses another one, that try is left out and mentioned. `move` brings a test app forward through the system, as a click in the Dock does.
 - It never closes, moves or resizes a window that isn't its own. Its apps open on a workspace that is in front and empty.
 - It reads no window titles, only the names WorkspaceMenu gives its own overlays. Colours come from a stream with only the test apps, WorkspaceMenu and the wallpaper in it; 12 single points per display are read and the picture is dropped. While that runs, macOS shows its recording dot. Without the permission this check is "not measured", and no question comes up.
 - Option is never left down: it is let go at every end and stop, and by itself after 3 s.

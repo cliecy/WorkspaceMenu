@@ -8,6 +8,8 @@
 // "chord <code> <alt+shift+ctrl> <tag>" the same with other modifiers, only while an own app is in front,
 // "display x y w h" one line per display, "key <code> <tag>" Option and that key, "probe <tag>" the test key F20 while an own
 // app is in front, "probe <tag> empty" while no window should have the keys, "click <x> <y> <tag>" on an own window,
+// "command <code>,<code> ... <tag>" those keys with Command held down, only while an own app is in front, "say <app> <word>" tells a test
+// app to do something with its windows (LabApp.swift),
 // "rest on|off" looks only 4 times a second, "run <tag> <program> <arguments>", "end <pid>" asks an own app to quit, "leave" asks the window manager to quit,
 // "assist <pid>" plays the second program that switches AXEnhancedUserInterface on after every activation,
 // "points <display> x,y ..." where colours are read, counted from its corner, "quit".
@@ -332,6 +334,18 @@ func chord(_ code: CGKeyCode, _ names: [String]) {
         for m in used.reversed() { flags.remove(m.flag); key(m.code, false, flags) }
     }
 }
+func command(_ codes: [CGKeyCode]) {
+    handLock.withLock {
+        key(55, true, .maskCommand)
+        for code in codes {
+            usleep(50_000)
+            key(code, true, .maskCommand)
+            key(code, false, .maskCommand)
+            usleep(100_000)
+        }
+        key(55, false, [])
+    }
+}
 func press(_ code: CGKeyCode, option: Bool) {
     handLock.withLock {
         let own = option && held == 0
@@ -390,6 +404,12 @@ func record(hands: Bool) {
                 guard frontPid().map({ shared.own.contains($0) }) == true else { skip(p[3], "another program is in front"); break }
                 emit(["t": now(), "e": "go", "tag": p[3]])
                 chord(CGKeyCode(UInt16(p[1])!), p[2].split(separator: "+").map(String.init))
+            case "command":  // Command stays down over all of them, so Tab after W is one gesture
+                guard frontPid().map({ shared.own.contains($0) }) == true else { skip(p[2], "another program is in front"); break }
+                emit(["t": now(), "e": "go", "tag": p[2]])
+                command(p[1].split(separator: ",").map { CGKeyCode(UInt16($0)!) })
+            case "say":
+                DistributedNotificationCenter.default().postNotificationName(.init("lab.gate.\(p[1])"), object: p[2], userInfo: nil, deliverImmediately: true)
             case "hold":
                 guard p[1] == "off" || (shared.wm != 0 && kill(shared.wm, 0) == 0) else { refuse("hold", "the window manager is not running"); break }
                 hold(p[1] == "on")

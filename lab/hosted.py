@@ -10,7 +10,7 @@ sys.path[:0] = [str(here / "local"), str(here)]
 import gate
 from managers import WorkspaceMenu, home, run
 
-PARTS = ["switch", "burst", "keys", "move", "life", "kill"]
+PARTS = ["switch", "burst", "keys", "move", "daily", "life", "kill"]
 STYLES = ["slide", "soft", "off"]
 LOGS = home / "Library/Logs/WorkspaceMenu"
 TIMED = re.compile(r"^(3|4|5 (New window in front|Keyboard|First key))")  # Rows with milliseconds

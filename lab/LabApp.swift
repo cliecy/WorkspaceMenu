@@ -109,9 +109,13 @@ final class SolidView: NSView {
 }
 
 @MainActor final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
-    var windows: [NSWindow] = []
+    var windows: [NSWindow] = [], more: [NSWindow] = [], sheet: NSWindow?
     func applicationDidFinishLaunching(_ notification: Notification) {
-        for i in 0..<max(1, Int(number("LabWindows"))) {
+        for i in 0..<max(1, Int(number("LabWindows"))) { windows.append(make(i)) }
+        if watched != nil { listen() }
+        Log.write("ready", windows.map { String($0.windowNumber) }.joined(separator: " "))
+    }
+    func make(_ i: Int) -> NSWindow {
             let w = LabWindow(contentRect: NSRect(x: 160 + 40 * i, y: 200 - 30 * i, width: 420, height: 360),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
             w.title = "Lab \(kind) \(i + 1)"
@@ -123,10 +127,64 @@ final class SolidView: NSView {
             w.delegate = self
             if watched == nil { w.makeKeyAndOrderFront(nil) } else { w.orderFront(nil) }  // In the background on a Mac in use
             w.makeFirstResponder(view)
-            windows.append(w)
-        }
-        Log.write("ready", windows.map { String($0.windowNumber) }.joined(separator: " "))
+            return w
     }
+
+    /// What a person or the app itself does with its windows, for the part `daily` of lab/local. The menu has the usual keys.
+    func listen() {
+        let menu = NSMenu(), item = NSMenuItem(), some = NSMenu()
+        some.addItem(withTitle: "Hide", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        some.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        some.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        item.submenu = some
+        menu.addItem(item)
+        NSApp.mainMenu = menu
+        DistributedNotificationCenter.default().addObserver(self, selector: #selector(told(_:)), name: .init("lab.gate.\(kind)"), object: nil, suspensionBehavior: .deliverImmediately)
+    }
+    @objc func told(_ n: Notification) {
+        guard let window = windows.first else { return }
+        switch n.object as? String {
+        case "quit": exit(0)  // By itself, without asking anybody
+        case "open":
+            let w = make(more.count + 1)
+            w.makeKeyAndOrderFront(nil)
+            more.append(w)
+            Log.write("opened", window: w.windowNumber)
+        case "close": more.popLast()?.close()
+        case "flash":
+            for i in 0..<3 {
+                let start = Double(i) / 3
+                DispatchQueue.main.asyncAfter(deadline: .now() + start) { [self] in
+                    let w = make(1)
+                    w.makeKeyAndOrderFront(nil)
+                    Log.write("opened", window: w.windowNumber)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.17) { w.close(); Log.write("closed", window: w.windowNumber) }
+                }
+            }
+        case "fullscreen": window.toggleFullScreen(nil)
+        case "restore": window.deminiaturize(nil)
+        case "sheet":
+            let s = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 260, height: 160), styleMask: [.titled], backing: .buffered, defer: false)
+            s.isReleasedWhenClosed = false
+            sheet = s
+            window.beginSheet(s)
+            Log.write("sheet", window: s.windowNumber)
+        case "picker":
+            let p = NSOpenPanel()
+            p.directoryURL = URL(fileURLWithPath: "/System/Library")  // Nobody's own files
+            sheet = p
+            p.beginSheetModal(for: window) { _ in }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { Log.write("sheet", window: p.windowNumber) }
+        case "unsheet":
+            if let p = sheet as? NSOpenPanel { p.cancel(nil) } else if let s = sheet { window.endSheet(s) }
+            sheet = nil
+        default: break
+        }
+    }
+    func windowDidEnterFullScreen(_ n: Notification) { Log.write("full", "on") }
+    func windowDidExitFullScreen(_ n: Notification) { Log.write("full", "off") }
+    func windowDidMiniaturize(_ n: Notification) { Log.write("mini", "on") }
+    func windowDidDeminiaturize(_ n: Notification) { Log.write("mini", "off") }
     func windowDidBecomeKey(_ n: Notification) { Log.write("key", window: (n.object as? NSWindow)?.windowNumber ?? 0) }
     func windowDidResignKey(_ n: Notification) { Log.write("unkey", window: (n.object as? NSWindow)?.windowNumber ?? 0) }
     func applicationDidBecomeActive(_ n: Notification) { Log.write("active") }
