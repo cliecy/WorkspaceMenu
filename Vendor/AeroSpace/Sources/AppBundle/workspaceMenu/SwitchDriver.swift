@@ -367,6 +367,9 @@ final class SwitchDriver {
                      tell: { [weak self] in self?.tell($0) })
     }
 
+    /// It isn't a window that has just opened: there was time for a picture of it.
+    func hasHad(_ window: UInt64) -> Bool { state.windows[UInt32(truncatingIfNeeded: window)] != nil }
+
     /// Pictures would slide if a row scrolled now.
     var slidesPictures: Bool { motion?.slides ?? false }
     /// A row that scrolls glides there without them.

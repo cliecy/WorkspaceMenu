@@ -84,7 +84,7 @@ final class RowGlides {
             guard workspace.scrolls, let kept = strips[workspace.name], kept.isCurrent, !kept.isWaiting else { continue }
             let screen = StripScreen(monitor, all: all), strip = kept.strip
             if let last = drawn[id], last.workspace == workspace.name, last.screen == screen, !strip.isPanned,
-               driver.glidesRows || driver.slidesPictures && !driver.hasRowPictures(id) && (glides[id] != nil || strip.order.contains { !last.strip.contains($0) }),
+               driver.glidesRows || driver.slidesPictures && !driver.hasRowPictures(id) && (glides[id] != nil || strip.order.contains { !last.strip.contains($0) && !driver.hasHad($0) }),
                currentlyManipulatedWithMouseWindowId == nil, driver.mayPan(id)
             {
                 if !strip.standsLike(last.strip) {
