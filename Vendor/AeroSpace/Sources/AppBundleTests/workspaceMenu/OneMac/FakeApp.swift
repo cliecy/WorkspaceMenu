@@ -34,6 +34,8 @@ final class FakeWindow: @unchecked Sendable {
     fileprivate(set) var positions = 0, sizes = 0
     /// When it last slid because another program had switched the flag on right after somebody had looked.
     fileprivate(set) var surprisedAt: Micro?
+    /// What the window list says until it has heard of a change.
+    fileprivate(set) var stillSeen: Bool?
     /// Its app says from then on that it is in the Dock.
     fileprivate var dockToldAt: Micro = 0
     var isKnownInDock: Bool { place == .dock && app.mac.clock.now >= dockToldAt }
@@ -642,6 +644,13 @@ extension FakeMac {
         if window.place == .desktop, let next = tabAfter(window) {
             next.place = .desktop
             window.place = .closed
+            if habits.swapsTabsAfter > 0 {
+                (window.stillSeen, next.stillSeen) = (true, false)
+                later(habits.swapsTabsAfter) { [self] in
+                    (window.stillSeen, next.stillSeen) = (nil, nil)
+                    watcher?.screenChanged()
+                }
+            }
             shows(next, insteadOf: window)
             return window.app.says(kAXUIElementDestroyedNotification, about: window)
         }

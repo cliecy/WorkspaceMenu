@@ -29,6 +29,9 @@ struct NativeTabsServer {
     /// Frames in the engine's top-left coordinates. Also for windows on no Space.
     var frames: @MainActor (Set<OpaqueWindowId>) -> [OpaqueWindowId: CGRect]
     var now: @MainActor () -> TimeInterval
+    /// Every normal window of this app that exists, also the tabs that wait behind another one. Those keep the frame that they had when they
+    /// were in front.
+    var windows: @MainActor (Int32) -> [OpaqueWindowId: (frame: CGRect, isOnScreen: Bool)] = { _ in [:] }
 
     static let live = NativeTabsServer(
         shown: {
@@ -48,6 +51,17 @@ struct NativeTabsServer {
             return result
         },
         now: { ProcessInfo.processInfo.systemUptime },
+        windows: { pid in
+            var result: [OpaqueWindowId: (frame: CGRect, isOnScreen: Bool)] = [:]
+            for row in CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] ?? [] {
+                guard row[kCGWindowOwnerPID as String] as? Int32 == pid, row[kCGWindowLayer as String] as? Int == 0,
+                      let id = (row[kCGWindowNumber as String] as? NSNumber)?.uint64Value,
+                      let bounds = row[kCGWindowBounds as String] as? NSDictionary,
+                      let rect = CGRect(dictionaryRepresentation: bounds) else { continue }
+                result[OpaqueWindowId(id)] = (rect, row[kCGWindowIsOnscreen as String] as? Bool == true)
+            }
+            return result
+        },
     )
 }
 
@@ -132,6 +146,45 @@ final class NativeTabs {
     private func shownMember(of id: OpaqueWindowId) -> OpaqueWindowId? {
         guard let group = groups[id] else { return nil }
         return shownBefore.first { $0 != id && groups[$0] == group }
+    }
+
+    // MARK: Closing
+
+    /// On any Space. If not, another tab is in front of it, also one that no pass has seen yet. True if nobody knows.
+    func isShown(_ id: OpaqueWindowId) -> Bool {
+        guard let shown = server?.shown(), !shown.isEmpty else { return true }
+        return shown.contains(id.rawId)
+    }
+
+    /// Another tab may show once this one has closed: one that waits behind it, or a window of its app that shows nowhere and that nobody
+    /// knows. It can have been there since before the engine started.
+    func mayHaveTabBehind(_ window: Window) -> Bool {
+        if let group = groups[window.windowId], fullscreenBackground.union(background.keys).contains(where: { $0 != window.windowId && groups[$0] == group }) { return true }
+        guard let server, let shown = server.shown(), !shown.isEmpty else { return false }
+        return server.windows(window.app.pid).contains { id, other in
+            id != window.windowId && !other.isOnScreen && !shown.contains(id.rawId) && isNoWindowYet(id) && !isHelper(other.frame)
+        }
+    }
+
+    /// Nobody knows it, or not as a window of its own.
+    private func isNoWindowYet(_ id: OpaqueWindowId) -> Bool {
+        guard let window = Window.get(byId: id) else { return true }
+        return window.isNewSince != nil || isLeftOut(id) || fullscreenBackground.contains(id) || window.nodeWorkspace != nil && isUnseen(id)
+    }
+
+    /// AppKit gives every app such a window, and some have a small one. The menu bar's are flat.
+    private func isHelper(_ frame: CGRect) -> Bool {
+        frame.width < 100 || frame.height < 100 || frame.minX == 0 && frame.size == CGSize(width: 500, height: 500)
+    }
+
+    /// Another tab is where this window was, and the tree doesn't have it there yet.
+    func nextTabShows(after window: Window) -> Bool {
+        guard let server else { return false }
+        let id = window.windowId, there = places(of: id, [:]) + [window.lastAppliedLayoutPhysicalRect?.cgRect].compactMap { $0 }
+        return server.windows(window.app.pid).contains { other, seen in
+            guard other != id, seen.isOnScreen, isNoWindowYet(other) else { return false }
+            return groups[id] != nil && groups[other] == groups[id] || isAt(seen.frame, there) || there.contains { sameFrame($0, seen.frame, slack: 48) }
+        }
     }
 
     // MARK: Hooks
@@ -427,7 +480,7 @@ final class NativeTabs {
 
     private func refocus(_ focused: Window?, _ old: OpaqueWindowId, _ new: Window) {
         if FocusOwner.shared.replaced(old, by: new) { return }
-        if let focused, focused.windowId == old || focused == new && FocusOwner.shared.requests.isSettled(on: new.windowId) { _ = new.focusWindow() }
+        if let focused, focused.windowId == old || focused.windowId == RefreshOwner.shared.heir(of: old) || focused == new && FocusOwner.shared.requests.isSettled(on: new.windowId) { _ = new.focusWindow() }
     }
 
     private func replaceInState(_ old: OpaqueWindowId, by new: OpaqueWindowId, _ workspace: String, before: TreeSnapshot? = nil) {

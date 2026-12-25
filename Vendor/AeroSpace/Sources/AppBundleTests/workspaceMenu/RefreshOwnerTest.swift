@@ -673,6 +673,7 @@ struct RefreshOwnerTest {
         b.refusesToClose = true
         bench.command("close")
         await bench.pass(time)
+        if command == "close" { bench.click(bench.windows[3]) } // The one that got the keys wouldn't close: nobody has chosen it
         bench.command(command)
         await bench.pass(1)
         let changed = others()

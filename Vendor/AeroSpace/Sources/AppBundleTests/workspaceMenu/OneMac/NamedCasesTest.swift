@@ -1514,6 +1514,44 @@ import Testing
         }
     }
 
+    /// As on a real Mac: the app has forgotten the tab before the window list swaps the two. `isListed`: the window list has the tabs that
+    /// wait. If it doesn't, nobody can know that there are any. Nothing beside them may close, and in the end the keys are in the tab.
+    @Test(arguments: [0, 10, 70, 150], [true, false]) func e46TheWindowListIsLate(_ late: Int, _ isListed: Bool) {
+        for pause in [0, 30, 80, 150, 250, 400, 700] {
+            for cost in [1, 15, 40, 100] {
+                for beside in [0, 1] {
+                    var window = w(0, 1)
+                    window.tabs = 3
+                    var world = world([takes(cost.ms), usual, usual], [window, w(beside, 1), w(2, 2)])
+                    (world.breath, world.habits.swapsTabsAfter) = (0, late.ms)
+                    let run = MacRun(world, isTraced: true)
+                    if !isListed { run.listsNoTabs() }
+                    run.does("click -3; wait \(1500 + cost * 25); close; wait \(pause); close; wait 4000")
+                    let gone = run.mac.windows.values.filter { $0.place == .closed }.map(\.id).sorted(), what: Comment = "pause \(pause), cost \(cost), beside app \(beside): gone \(gone), keys \(run.mac.keyWindow?.id ?? 0)"
+                    #expect(!gone.isEmpty && gone.allSatisfy { $0 <= 3 }, what)
+                    if isListed { #expect(run.mac.keyWindow.map { $0.id <= 3 } == true, what) }
+                    _ = run.end()
+                    if let folder = ProcessInfo.processInfo.environment["WM_CASE_LOGS"] {
+                        try? run.mac.trace.text.write(toFile: "\(folder)/late-\(late)-\(isListed ? "listed" : "unlisted")-\(pause)-\(cost)-\(beside).txt", atomically: true, encoding: .utf8)
+                    }
+                }
+            }
+        }
+    }
+
+    /// The other side: windows without tabs. A second press that comes when the first window has gone closes the next one, and so it does at
+    /// any time if the person has gone there themselves. A slow app needs longer until its window has gone.
+    @Test(arguments: [1, 15, 40], [true, false]) func e46TwoWindowsClose(_ cost: Int, _ isChosen: Bool) {
+        for beside in [0, 1] {
+            var world = world([takes(cost.ms), usual, usual], [w(0, 1), w(beside, 1), w(2, 1), w(2, 2)])
+            world.breath = 0
+            on(world) { run in
+                run.does("click -1; wait 1500; close; wait \(isChosen ? 30 : 100 + cost * 10); \(isChosen ? "focus left; wait 30; " : "")close; wait 3000")
+                #expect(run.mac.windows.values.count { $0.place == .closed } == 2, "beside app \(beside)")
+            }
+        }
+    }
+
     // MARK: Found by the random runs, with their number in the judge's lists
 
     /// 14, seed 480. Its app takes so long to say where the window is that another workspace is in view meanwhile.
@@ -1581,7 +1619,7 @@ import Testing
 
     /// 46, seeds 10419 and 10455. The next tab takes the place and the keys of the one that closes, and nothing beside it moves.
     @Test(arguments: ["close", "shut front"], [1, 40, 100]) func j46ATabCloses(_ step: String, _ cost: Int) {
-        on(world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 1), w(2, 2)]), known: "46: `close` on a window with tabs") { run in
+        on(world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 1), w(2, 2)])) { run in
             run.does("click -1; wait 1500; changeTab -1; wait 1500; wait \(cost * 25)")
             let sizes = run.window(2).sizes
             run.does("\(step); wait 2000")
@@ -1721,6 +1759,10 @@ extension MacRun {
     fileprivate func pauses() {
         judge.pauses()
         mac.main.post("pause") { [engine] in engine.enable(false) }
+    }
+    fileprivate func listsNoTabs() {
+        let windows = nativeTabsServerForTests!.windows
+        nativeTabsServerForTests?.windows = { windows($0).filter(\.value.isOnScreen) }
     }
     /// How often its app was asked to raise it.
     fileprivate func raises(of window: UInt32) -> Int { mac.trace.text.split(separator: "\n").count { $0.hasSuffix("is asked: raise \(window)") } }

@@ -606,7 +606,7 @@ final class FocusTurn {
 
     let number: Int
     private let read: Int
-    private let time: ContinuousClock.Instant
+    let time: ContinuousClock.Instant
     private let deadline: ContinuousClock.Instant?
     private var previous: FocusTurn?
     private let begun = Signal()

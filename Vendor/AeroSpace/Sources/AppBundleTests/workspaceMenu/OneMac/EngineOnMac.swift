@@ -206,12 +206,15 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         NativeTabsServer(
             shown: { [mac, sabotage] in
                 mac.main.spend(mac.pick(mac.habits.thinks))
-                return Set(mac.windows.values.filter { sabotage.isOnASpace($0, ($0.place == .desktop || $0.place == .fullscreen) && !$0.app.isHidden) }.map { UInt64($0.id) })
+                return Set(mac.windows.values.filter { sabotage.isOnASpace($0, $0.stillSeen ?? (($0.place == .desktop || $0.place == .fullscreen) && !$0.app.isHidden)) }.map { UInt64($0.id) })
             },
             frames: { [mac] ids in
                 Dictionary(uniqueKeysWithValues: ids.compactMap { id in mac.windows[UInt32(id.rawId)].flatMap { $0.place == .closed ? nil : (id, $0.shown) } })
             },
             now: { [mac] in TimeInterval(mac.clock.now) / 1_000_000 },
+            windows: { [mac] pid in
+                Dictionary(uniqueKeysWithValues: mac.windows.values.filter { $0.app.pid == pid && ($0.place != .closed || $0.stillSeen != nil) }.map { (OpaqueWindowId(UInt64($0.id)), ($0.shown, $0.stillSeen ?? $0.isOnScreen)) })
+            },
         )
     }
 
