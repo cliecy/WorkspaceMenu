@@ -474,6 +474,28 @@ struct ScrollingScreenTest {
     }
 
     /// To the display it hangs over to, to another workspace, and back.
+    /// There is no row any more to scroll to the rest of it, so it comes in whole. Also if its workspace isn't shown then.
+    @Test(arguments: ["manual", "by layout", "manual, hidden", "layout floating"]) func aCutColumnLeavesTheRowWhole(_ way: String) async throws {
+        let (bench, _) = try await cut()
+        let own = bench.displays[0].visibleRect.cgRect
+        let window = try #require(bench.windows.first { !$0.isInCorner && !own.contains($0.frame.cgRect) }), others = inSight(bench)
+        if way.hasSuffix("hidden") { bench.command("workspace 3"); try await bench.settle() }
+        if way == "layout floating" {
+            #expect(window.focusWindow())
+            // Without the pass that would scroll it in
+            bench.session(way) { _ = await parseCommand(way).cmdOrDie.run(.defaultEnv, .emptyStdin) }
+        } else {
+            workspaceMenuSetWindowModes(default: .automatic, workspaces: ["1": way.hasPrefix("manual") ? .native : .onDemand])
+            bench.session(way, .menuBarButton) {}
+        }
+        try await bench.settle()
+        if way.hasSuffix("hidden") { bench.command("workspace 1"); try await bench.settle() }
+        #expect(window.isFloating && own.contains(window.frame.cgRect), "\(window.frame) \(bench.log.text)")
+        if way != "layout floating" { #expect(others.allSatisfy { own.insetBy(dx: -1, dy: -1).contains(bench[$0].frame.cgRect) }) }
+        workspaceMenuSetWindowModes(default: .automatic, workspaces: [:])
+        try await bench.finish()
+    }
+
     @Test(arguments: ["move-node-to-monitor --focus-follows-window next", "move-node-to-workspace 3"]) func aCutColumnMoves(_ command: String) async throws {
         let (bench, _) = try await cut()
         let b = bench["b"], b_ = b.windowId

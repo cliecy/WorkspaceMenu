@@ -559,7 +559,7 @@ import Testing
         var sticky = usual
         sticky.sliver = CGSize(width: 18, height: 76)
         let desk = [FakeMac.Display(1, FakeMac.Display.desk[0].frame, menuBar: 33, dock: .bottom), FakeMac.Display.desk[1]]
-        on(world([sticky, usual], [w(0, 1), w(1, 2)], displays: desk), known: "33: a strip of it is on the other display") { run in
+        on(world([sticky, usual], [w(0, 1), w(1, 2)], displays: desk)) { run in
             run.does("workspace 2; wait 2000; workspace 1; wait 1500")
         }
     }
@@ -754,7 +754,7 @@ import Testing
     @Test func o7AnAppWithASmallestSize() {
         var wide = usual
         wide.smallest = CGSize(width: 1200, height: 300)
-        on(world([usual, wide, usual], [w(0, 1), w(1, 2), w(2, 2)]), known: "19: the refused size is asked for again on the way into the corner") { run in
+        on(world([usual, wide, usual], [w(0, 1), w(1, 2), w(2, 2)])) { run in
             for visit in 1 ... 5 {
                 let written = run.window(2).sizes
                 run.does("workspace 2; wait 1500; workspace 1; wait 1500")

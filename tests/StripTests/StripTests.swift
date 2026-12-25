@@ -116,6 +116,23 @@ func screen(_ frame: CGRect = laptop, others: [CGRect] = [], dock: CGFloat = 0, 
         #expect(shown(s, on) == [707, 800, 0])
     }
 
+    /// Too tall for the screen, a stack shows as several columns, and the last one is centred. When its window goes, nothing of that
+    /// is left, though the others show as one column then.
+    @Test func aCenteredPieceOfAStackThatGoesIsNotCenteredAnyMore() {
+        let on = StripTests.screen(Self.frame), limits = Dictionary(uniqueKeysWithValues: ([5, 2, 4, 3] as [UInt64]).map { ($0, CGSize(width: 0, height: 300)) })
+        for leaving in [[4, 3], [3]] as [Set<UInt64>] {
+            var s = ColumnStrip(order: [5, 2, 4, 3, 10], focused: 2, portrait: false)
+            for window in [2, 4, 3] as [UInt64] { s.focus(window); s.join(.left) }
+            #expect(s.stacks == [[5, 2, 4, 3], [10]])
+            s.fit(on: on, minimumSizes: limits)
+            #expect(s.columns.map(\.windows) == [[5, 2, 4], [3], [10]], "\(s.stacks)")
+            s.focus(3); s.center()
+            s.sync(windows: ([5, 2, 4, 3, 10] as [UInt64]).filter { !leaving.contains($0) }, away: leaving, focused: 2, portrait: false)
+            s.fit(on: on, minimumSizes: limits)
+            #expect(abs(s.offset) < 1e-6, "\(leaving): \(s.offset) \(s.stacks)")
+        }
+    }
+
     @Test func aViewTheUserCenteredStays() {
         let on = screen([Self.left, Self.right])
         var s = strip(1, 2, 3)

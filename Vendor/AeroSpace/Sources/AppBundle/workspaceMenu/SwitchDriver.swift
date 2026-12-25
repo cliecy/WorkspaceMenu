@@ -119,9 +119,12 @@ final class SwitchDriver {
     /// The size that a hidden tile was last asked for.
     private var sizedFor: [UInt32: CGSize] = [:]
 
+    /// Nil if it has the size of its slot, or as near to it as its app is known to go: that one refuses again each time.
     private func missingSize(_ id: UInt32) -> CGSize? {
         guard let slot = slots[id] else { return nil }
-        if let seen = state.windows[id]?.seen?.size, abs(seen.width - slot.width) <= 1, abs(seen.height - slot.height) <= 1 { return nil }
+        let smallest = windows[id].flatMap { smallestSizes[$0.windowId.rawId] } ?? .zero
+        let (width, height) = (max(slot.width, smallest.width), max(slot.height, smallest.height))
+        if let seen = state.windows[id]?.seen?.size, abs(seen.width - width) <= 1, abs(seen.height - height) <= 1 { return nil }
         return slot
     }
 
@@ -246,6 +249,7 @@ final class SwitchDriver {
 
     /// Every window comes out to where its workspace would show it, and then the engine lets go.
     private func pause() {
+        interruptPan()
         if !globalUnsortedMonitorInfos.isEmpty, !state.isLocked {
             FramePlan.prepareDisplays()
             takeDisplays()
@@ -731,7 +735,10 @@ final class SwitchDriver {
         tell(.displays(new.map(\.known)))
     }
 
-    func locked() { tell(.lock) }
+    func locked() {
+        interruptPan()
+        tell(.lock)
+    }
     func woke() { tell(.wake) }
     /// Apps that refused us may answer again.
     func tryAgain() {
@@ -747,6 +754,7 @@ final class SwitchDriver {
     }
 
     func askForQuit(_ frames: [UInt32: CGRect]) {
+        interruptPan()
         takeDisplays() // One may have gone a moment ago
         tell(.quit)
         nextLook?.cancel()

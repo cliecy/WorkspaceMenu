@@ -166,7 +166,11 @@ public struct ColumnStrip: Equatable, Sendable {
 
             let places = before.filter { live.contains($0) || away.contains($0) }
             let count = strip.separated.columns.count
+            // Of a stack that shows as several columns the others may move together once some are gone. They were not in the centred one
+            let centered = strip.workspace.scrollFocus?.windowID
+            let mate = centered.flatMap { id in strip.separated.columns.first { $0.windows.contains(id) } }?.windows.first { live.contains($0.rawValue) }
             for window in strip.order where !live.contains(window) { strip.drop(window) }
+            if let centered, !live.contains(centered.rawValue) { strip.workspace.scrollFocus?.windowID = mate ?? centered }
             let hasLost = strip.separated.columns.count < count // Also if as many new ones come
             strip.places = places
             var known = Set(strip.order)
@@ -838,11 +842,7 @@ extension ColumnStrip {
         if workspace.columns.isEmpty { workspace.scrollOffset = 0 }
         carryPlacesOver()
         if workspace.columns.isEmpty { pan = nil }
-        if let pan {
-            workspace.scrollOffset = pan.offset
-            workspace.targetScrollOffset = pan.offset
-            return
-        }
+        if pan != nil { return followPan() }
         var shown = shownWorkspace
         // A single column is always in the middle, wherever the view was held before.
         if shown.columns.count < 2 { shown.scrollFocus = nil }
