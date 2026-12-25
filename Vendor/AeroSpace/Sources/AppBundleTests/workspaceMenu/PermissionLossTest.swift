@@ -309,11 +309,14 @@ struct PermissionLossTest {
     @Test func noAppIsAskedForASizeEither() async throws {
         let bench = try await makeBench([("a", "1"), ("b", "1")])
         let window = bench["a"], slot = window.frame.cgRect
-        await bench.pass(1000) // The size it was asked for has nothing to do with it any more
+        await bench.pass(1000)
+        bench.refresh() // It is at rest now, and the engine knows its size
+        try await bench.settle()
         window.resizesItself(to: CGSize(width: slot.width * 0.75, height: slot.height * 0.75))
         window.refusesSizes = false
         try await bench.until("the engine has seen it") { SwitchDriver.shared.frame(of: window) == nil }
         bench.isAllowed = false
+        _ = WindowPermission.shared.mayRunForHost()
         let asked = window.benchApp.timesAsked
         await bench.pass(5000)
         #expect(window.benchApp.timesAsked == asked)
