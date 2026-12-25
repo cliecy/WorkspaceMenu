@@ -392,6 +392,17 @@ final class SwitchDriver {
         !state.isPaused && !state.isLocked && !state.hasQuit && plan != nil && state.stages.contains { $0.display.id == display && !$0.isOutOfSight }
     }
 
+    /// How far right of its places the row was drawn when the fingers got it. Nil: there are no pictures of it yet.
+    func heldShift(_ display: UInt32) -> CGFloat? { isHeld(display) ? motion?.heldShift(on: display) : nil }
+    /// The row is this far right of there. `time`: when the fingers were there, in seconds since the Mac started.
+    func travel(_ points: CGFloat, on display: UInt32, at time: TimeInterval) { motion?.travel(points, on: display, at: time) }
+    /// Its speed in points per second, right before `releases`.
+    func throwing(_ display: UInt32, _ velocity: CGFloat) { motion?.letGo(display, velocity: velocity) }
+    /// Three fingers have come down.
+    func freshen(_ display: UInt32) {
+        if slidesPictures, mayPan(display), let stage = state.stages.first(where: { $0.display.id == display }) { motion?.freshen(stage.display, state) }
+    }
+
     /// They have let go, and the next wish says where it goes, also if that is where it was. Follow it with that wish in the same turn.
     func releases(_ display: UInt32) { if isHeld(display) { releasedDisplay = display } }
 

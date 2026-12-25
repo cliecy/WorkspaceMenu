@@ -959,7 +959,10 @@ protocol WindowEngine: AnyObject {
     /// Takes Escape for the active key mode again, because a held button had it for a while.
     func renewEscape()
     /// Moves the scrolling row under the pointer with the fingers.
-    func panRow(_ phase: RowPan, translation: CGFloat, velocity: CGFloat, at pointer: CGPoint) -> RowPanAnswer
+    /// `time`: when the fingers were there, in seconds since the Mac started.
+    func panRow(_ phase: RowPan, translation: CGFloat, velocity: CGFloat, at pointer: CGPoint, time: TimeInterval) -> RowPanAnswer
+    /// They have come down there and may be about to move the row.
+    func fingersDown(at pointer: CGPoint)
     /// Returns when the windows are where `setFrames` sent them, or where they insist on staying.
     func atRest() async
     /// Some are still on their way.
@@ -986,7 +989,8 @@ extension WindowEngine {
     func goToWorkspace(_ name: String) async -> Bool { false }
     func pressesKeys(isCommand: Bool) {}
     func renewEscape() {}
-    func panRow(_ phase: RowPan, translation: CGFloat, velocity: CGFloat, at pointer: CGPoint) -> RowPanAnswer { .noRow }
+    func panRow(_ phase: RowPan, translation: CGFloat, velocity: CGFloat, at pointer: CGPoint, time: TimeInterval) -> RowPanAnswer { .noRow }
+    func fingersDown(at pointer: CGPoint) {}
     var isMovingWindows: Bool { false }
     func maximizedWindows() async -> [String: MaximizedWindow] { [:] }
     func list(_ arguments: [String]) async -> Data? { nil }

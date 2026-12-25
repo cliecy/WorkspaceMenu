@@ -62,6 +62,12 @@ final class SwitchMotion {
     /// How far right of their places the pictures of a row that scrolls are drawn right now.
     func shift(on display: CGDirectDisplayID) async -> CGFloat? { await host.shift(on: display) }
 
+    /// The same when the fingers got it. Nil: they don't have it, or not yet.
+    func heldShift(on display: CGDirectDisplayID) -> CGFloat? { cover.shifts[display] }
+    func travel(_ points: CGFloat, on display: CGDirectDisplayID, at time: TimeInterval) { cover.travel(points, on: display, at: time) }
+    func letGo(_ display: CGDirectDisplayID, velocity: CGFloat) { cover.letGo(display, velocity: velocity) }
+    func freshen(_ display: SwitchOwner.Display, _ state: SwitchOwner.State) { cover.freshen(display, state) }
+
     /// The new window has been asked to take the keys. Until then nothing may hold the main thread that can wait.
     static func focusWent() { current?.blur.focusWent() }
 

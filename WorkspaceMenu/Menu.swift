@@ -431,7 +431,10 @@ final class MenuController: NSObject, NSApplicationDelegate {
         }
         trackpad.pan = { [weak self] phase, translation, velocity, point in
             guard let self, self.model.integrated, let engine = self.modes.engine else { return .noRow }
-            return engine.panRow(phase, translation: translation, velocity: velocity, at: point)
+            return engine.panRow(phase, translation: translation, velocity: velocity, at: point, time: self.trackpad.eventTime)
+        }
+        trackpad.onRowNear = { [weak self] point in
+            if let self, self.model.integrated { self.modes.engine?.fingersDown(at: point) }
         }
         trackpad.onRecord = { [weak self] gesture in self?.model.gestureMade(gesture) }
         trackpad.isBlocked = { [weak self] in self?.panel.isVisible != false || ScreenLock.isLocked }

@@ -43,8 +43,24 @@ public enum StripPanAnswer: Sendable {
     /// The pictures of the scroll before still slide there. The row goes on from where they are seen, and they stay until its
     /// windows are there too.
     var pictures = Pictures.none
-    enum Pictures { case none, asked, up(until: ContinuousClock.Instant) }
+    enum Pictures {
+        case none, asked, up(until: ContinuousClock.Instant)
+        /// Pictures of the whole row are to come for the fingers, and no window moves before they let go.
+        case wanted
+        case held(Hand)
+        var isForHand: Bool { switch self { case .wanted, .held: true; default: false } }
+    }
+    /// The row in pictures. The strip itself stands still meanwhile, so whatever lays out finds it where its windows are.
+    struct Hand {
+        /// Where the view of the strip was seen at first, and how far that is right of its windows in points.
+        let seen: Double, shift: CGFloat
+        /// How far the fingers were by then. What was not seen to move is not made up for.
+        let share: Double
+    }
+    /// The last time that `SwitchDriver.hold` was told of the fingers.
+    var toldAt: ContinuousClock.Instant
     var stage = Stage.held
+    let beganAt = EngineTime.current.now()
     /// In screens, positive towards the end of the row.
     var share = 0.0
     var heardAt: ContinuousClock.Instant
@@ -64,6 +80,10 @@ private enum PanLimit {
     static let heir: Duration = .milliseconds(300)
     /// The end of a gesture can get lost.
     static let silence: Duration = .seconds(10)
+    /// The same while pictures hide what somebody might want to click or type into.
+    static let quiet: Duration = .milliseconds(1500)
+    /// So often the owner hears that the fingers are still there.
+    static let tell: Duration = .seconds(3)
     /// Points per second from which on it is a swipe.
     static let swipe: CGFloat = 250
     /// The row goes on for this many seconds.
@@ -73,6 +93,20 @@ private enum PanLimit {
 /// How many pictures a second the display shows. Tests say it themselves.
 @MainActor var picturesPerSecond: (CGDirectDisplayID) -> Int = { display in
     NSScreen.screens.first { ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == display }?.maximumFramesPerSecond ?? 60
+}
+
+/// Whether the fingers move pictures of the row instead of its windows, with the slide style and Screen Recording. Off unless
+/// `defaults write local.cliecy.WorkspaceMenu swipesPictures -bool YES` was set when the app started.
+@MainActor var swipesPictures = UserDefaults.standard.bool(forKey: "swipesPictures")
+
+/// Seconds since somebody pressed a key. Only how long ago, never which one.
+@MainActor var secondsSinceKey: () -> TimeInterval = { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown) }
+
+/// Three fingers have come down and may be about to move the row there. Pictures that are too old are taken again.
+@MainActor public func workspaceMenuFingersDown(at pointer: CGPoint) {
+    guard swipesPictures, TrayMenuModel.shared.isEnabled, pointer.x.isFinite, pointer.y.isFinite, !globalUnsortedMonitorInfos.isEmpty else { return }
+    let monitor = Point(x: pointer.x, y: pointer.y).monitorApproximation
+    if monitor.visibleWorkspace.scrolls { SwitchDriver.shared.freshen(monitor.displayID) }
 }
 
 /// The display whose row is in the hand or on its way after that. Its windows are written one step after the other.
@@ -105,8 +139,12 @@ private enum PanLimit {
 }
 
 @MainActor private func drop() {
-    pan?.ticks.stop()
+    guard let last = pan else { return }
+    last.ticks.stop()
     pan = nil
+    guard case .held = last.stage, last.pictures.isForHand else { return }
+    // Somebody else has the row now. This can be in the middle of a wish, and whatever that one changes ends the hold as well
+    unsafe EngineTime.soon { if pan?.display != last.display { SwitchDriver.shared.letGo(last.display) } }
 }
 
 /// A native tab takes over the place of another one of its window.
@@ -130,9 +168,11 @@ private enum PanLimit {
 }
 
 /// `translation`: points since `began`, positive for fingers that go to the right; the row goes with them. `velocity`: points per
-/// second now. `pointer` is a point as in `CGEvent.location`, from the top left.
+/// second now. `time`: when the fingers were there, in seconds since the Mac started. `pointer` is a point as in `CGEvent.location`, from the top left.
 @MainActor @discardableResult
-public func workspaceMenuStripPan(_ phase: StripPanPhase, translation: CGFloat, velocity: CGFloat, at pointer: CGPoint) -> StripPanAnswer {
+public func workspaceMenuStripPan(
+    _ phase: StripPanPhase, translation: CGFloat, velocity: CGFloat, at pointer: CGPoint, time: TimeInterval = ProcessInfo.processInfo.systemUptime,
+) -> StripPanAnswer {
     guard translation.isFinite, velocity.isFinite else { return .busy }
     if phase == .began { return begin(at: pointer) }
     guard let now = pan, case .held = now.stage else { return .busy } // Also what comes after the end
@@ -145,10 +185,10 @@ public func workspaceMenuStripPan(_ phase: StripPanPhase, translation: CGFloat, 
     pan!.heardAt = EngineTime.current.now()
     pan!.share = -translation / unit
     switch phase {
-        case .began, .changed: scheduleStep()
+        case .began, .changed: if case .held(let hand) = pan!.pictures { move(hand, workspace, at: time) } else { scheduleStep() }
         case .ended where abs(translation) >= 3 || abs(velocity) >= PanLimit.swipe:
             let isSwipe = abs(velocity) >= PanLimit.swipe && translation * velocity > 0
-            end(at: -(translation + velocity * PanLimit.throwing) / unit, towards: isSwipe ? (velocity < 0 ? 1 : -1) : 0)
+            end(at: -(translation + velocity * PanLimit.throwing) / unit, towards: isSwipe ? (velocity < 0 ? 1 : -1) : 0, velocity: velocity)
         case .ended, .cancelled: goHome()
     }
     return .taken
@@ -176,12 +216,18 @@ public func workspaceMenuStripPan(_ phase: StripPanPhase, translation: CGFloat, 
     let now = EngineTime.current.now(), number = lastPan
     let ticks = RowTicks(display) { pan?.number == number && step(at: $0) }
     pan?.ticks.stop()
-    pan = RowPan(number: number, workspace: workspace.name, display: display, ticks: ticks, focused: focused, former: strip.focusedWindow, heardAt: now)
-    if driver.hasRowPictures(display) { takeOver(number) }
+    pan = RowPan(number: number, workspace: workspace.name, display: display, ticks: ticks, focused: focused, former: strip.focusedWindow, toldAt: now, heardAt: now)
+    if swipesPictures, driver.hold(display, isScroll: true) {
+        pan!.pictures = .wanted
+        ticks.run()
+    } else if driver.hasRowPictures(display) {
+        takeOver(number)
+    }
     Task.startUnstructured { @MainActor in
         while let it = pan, it.number == number, case .held = it.stage {
-            if EngineTime.current.now() >= it.heardAt + PanLimit.silence { return end(at: it.share, towards: 0) }
-            await EngineTime.current.sleep(it.heardAt + PanLimit.silence)
+            let limit = it.pictures.isForHand ? PanLimit.quiet : PanLimit.silence
+            if EngineTime.current.now() >= it.heardAt + limit { return end(at: it.share, towards: 0) }
+            await EngineTime.current.sleep(it.heardAt + min(limit, PanLimit.quiet))
             if Task.isCancelled { return }
         }
     }
@@ -206,9 +252,70 @@ public func workspaceMenuStripPan(_ phase: StripPanPhase, translation: CGFloat, 
     }
 }
 
+// MARK: Pictures in the hand
+
+/// Whether the pictures have the row, or are about to.
+@MainActor private func stepPictures(_ now: RowPan) -> Bool {
+    let driver = SwitchDriver.shared, time = EngineTime.current.now()
+    guard driver.isHeld(now.display) else {
+        if case .held = now.pictures {
+            letGo() // Something else has ended it: a lock, a click, another Space
+            return true
+        }
+        pan!.pictures = .none // There are none, so its windows move themselves
+        return false
+    }
+    // A key is for what is there, and not for a picture of it. It has gone where it belongs, only the row goes to its place
+    if secondsSinceKey() < (time - now.beganAt) / .seconds(1) {
+        end(at: now.share, towards: 0)
+        return true
+    }
+    if time >= now.toldAt + PanLimit.tell {
+        pan!.toldAt = time
+        _ = driver.hold(now.display, isScroll: true)
+    }
+    guard case .wanted = now.pictures, let shift = driver.heldShift(now.display), let strip = strips[now.workspace]?.strip,
+          let workspace = Workspace.all.first(where: { $0.name == now.workspace }), let unit = unit(of: workspace) else { return true }
+    pan!.pictures = .held(.init(seen: strip.offset - shift / unit, shift: shift, share: now.share))
+    return true
+}
+
+/// Where the fingers have the view, and how far right of its windows that is.
+@MainActor private func place(_ hand: RowPan.Hand, _ share: Double, _ workspace: Workspace) -> (offset: Double, shift: CGFloat)? {
+    guard let strip = strips[workspace.name]?.strip, let unit = unit(of: workspace) else { return nil }
+    var copy = strip
+    copy.beginPan(at: hand.seen)
+    guard let wanted = copy.offset(pannedBy: share - hand.share) else { return nil }
+    copy.movePan(to: wanted)
+    return (copy.offset, (strip.offset - copy.offset) * unit)
+}
+
+@MainActor private func move(_ hand: RowPan.Hand, _ workspace: Workspace, at time: TimeInterval) {
+    guard let now = pan, let place = place(hand, now.share, workspace) else { return }
+    SwitchDriver.shared.travel(place.shift - hand.shift, on: now.display, at: time)
+}
+
+/// The strip is where the fingers have left its pictures. Right before it goes to a place, in the same turn as the wish for that.
+/// `velocity`: of the fingers. Beyond the ends of the row it is slower than they are.
+@MainActor private func takePictures(velocity: CGFloat) {
+    guard let now = pan, now.pictures.isForHand else { return }
+    pan!.pictures = .none
+    var speed: CGFloat = 0
+    if case .held(let hand) = now.pictures, let workspace = Workspace.all.first(where: { $0.name == now.workspace }), let unit = unit(of: workspace),
+       let here = place(hand, now.share, workspace), let next = place(hand, now.share - velocity * 0.01 / unit, workspace)
+    {
+        speed = (next.shift - here.shift) / 0.01
+        strips[now.workspace]?.strip.beginPan(at: hand.seen)
+        strips[now.workspace]?.strip.movePan(to: here.offset)
+    }
+    SwitchDriver.shared.throwing(now.display, speed)
+    SwitchDriver.shared.releases(now.display)
+}
+
 // MARK: Letting go
 
-@MainActor private func end(at share: Double, towards: Int) {
+@MainActor private func end(at share: Double, towards: Int, velocity: CGFloat = 0) {
+    takePictures(velocity: velocity)
     guard let now = pan, let window = strips[now.workspace]?.strip.releasePan(at: share, towards: towards) else { return goHome() }
     let number = now.number
     pan!.target = window
@@ -230,6 +337,7 @@ public func workspaceMenuStripPan(_ phase: StripPanPhase, translation: CGFloat, 
 }
 
 @MainActor private func goHome() {
+    takePictures(velocity: 0)
     guard let now = pan, strips[now.workspace] != nil else { return drop() }
     strips[now.workspace]?.strip.returnPan()
     if SwitchDriver.shared.slidesPictures, focusing.isEmpty { letGo() } else { glide() }
@@ -252,6 +360,7 @@ public func workspaceMenuStripPan(_ phase: StripPanPhase, translation: CGFloat, 
 
 /// The usual rules have the row again.
 @MainActor private func letGo() {
+    takePictures(velocity: 0)
     guard let last = pan else { return }
     drop()
     guard strips[last.workspace]?.strip.isPanned == true else { return }
@@ -272,6 +381,7 @@ public func workspaceMenuStripPan(_ phase: StripPanPhase, translation: CGFloat, 
     switch now.pictures {
         case .none: break
         case .asked: return true
+        case .wanted, .held: if stepPictures(now) { return true }
         case .up(let until):
             if case .held = now.stage, SwitchDriver.shared.isRowCovered(now.display), time < until { return true }
             pan!.pictures = .none
