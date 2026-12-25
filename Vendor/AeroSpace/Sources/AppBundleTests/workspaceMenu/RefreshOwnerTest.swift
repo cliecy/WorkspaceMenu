@@ -1,0 +1,507 @@
+@testable import AppBundle
+import AppKit
+import Common
+import Testing
+
+/// `RefreshOwner` on the bench: who is asked, when the tree changes, and what the user sees meanwhile. The decisions alone
+/// are in RefreshRequestsTest, the displays in DisplayChangesTest.
+@MainActor
+@Suite(.serializedGlobally)
+struct RefreshOwnerTest {
+    // MARK: Who is asked
+
+    @Test func anEventAsksItsOwnAppAndNoOther() async throws {
+        let bench = try await fifteenApps()
+        let b = bench.windows[1], place = b.frame.topLeftCorner
+        b.movesItself(to: Point(x: 300, y: 300)) // Another program moves a tile. No list of windows is needed for that
+        try await bench.settle()
+        #expect(b.frame.topLeftCorner == place && reads(bench).isEmpty, "\(bench.log.text)")
+
+        let new = bench.open("new", app: "b")
+        try await bench.settle()
+        #expect(new.isBound && Set(reads(bench)) == ["b"])
+        bench.log.clear()
+        bench.close(new)
+        try await bench.settle()
+        #expect(!new.isBound && Set(reads(bench)) == ["b"])
+
+        bench.log.clear()
+        bench.quit(bench.app("w5"))
+        try await bench.settle()
+        #expect(reads(bench).isEmpty && !bench.windows[4].isBound)
+
+        bench.refresh()
+        try await bench.settle()
+        #expect(Set(reads(bench)).count == 14 && reads(bench).count == 14)
+        try await bench.finish()
+    }
+
+    /// The owner of the switch will say so. Nobody guesses it.
+    @Test func aMoveThatWasOursStartsNothing() async throws {
+        let bench = try await makeBench([("a", "1"), ("b", "1")])
+        RefreshOwner.shared.isOurs = { $0 === bench.windows[0] }
+        bench.windows[0].movesItself(to: Point(x: 300, y: 300))
+        await bench.pass(1000)
+        #expect(!bench.log.has(.readFocus("a")) && bench.windows[0].frame.minX == 300)
+        bench.windows[1].movesItself(to: Point(x: 300, y: 300)) // One pass puts both back
+        try await bench.settle()
+        #expect(bench.windows[0].frame.minX == 0 && bench.windows[1].frame.minX == 960)
+        try await bench.finish()
+    }
+
+    enum Wait: CaseIterable { case forItsWindows, forTheFocus, forANewWindow, toHideItsWindow }
+
+    /// Cmd-Tab, while the engine waits for an app that hangs. Its answer comes later and changes nothing.
+    @Test(arguments: Wait.allCases) func anAppThatComesToTheFrontShowsAtOnce(whileWaiting wait: Wait) async throws {
+        let bench = try await makeBench([("a", "1"), ("b", "2"), ("c", "3"), ("d", "1")])
+        let a = bench.app("a")
+        bench.click(bench.windows[wait == .forTheFocus ? 0 : 3])
+        try await bench.settle()
+        bench.log.clear()
+        switch wait {
+            case .forItsWindows:
+                a.answers = .held
+                bench.refresh()
+                await bench.pass(10)
+            case .forTheFocus: // It is in front
+                a.answers = .held
+                bench.refresh()
+                await bench.pass(150)
+                #expect(bench.log.has(.readFocus("a")))
+            case .forANewWindow:
+                a.answers = .after(10)
+                bench.open("new", app: "a", inFront: false)
+                await bench.pass(25)
+                a.answers = .held
+            case .toHideItsWindow: // The command itself does
+                a.answers = .held
+                bench.command("workspace 3")
+                await bench.pass(200)
+                #expect(globalFocus.workspace.name == "3" && !bench.windows[0].isInCorner)
+        }
+        #expect(!RefreshOwner.shared.isAtRest)
+        bench.chooseApp(of: bench.windows[1])
+        await bench.pass(0)
+        for _ in 0 ..< 60 {
+            #expect(!bench.windows[1].isInCorner && globalFocus.workspace.name == "2")
+            await bench.pass(10)
+            if bench.clock.now % 300 < 10 { a.answers = .after(0) }
+        }
+        try await bench.settle()
+        #expect(!bench.windows[1].isInCorner && globalFocus.workspace.name == "2" && bench.windows[0].isInCorner)
+        try await bench.finish()
+    }
+
+    /// Windows that move, open and close, and clicks from app to app, without a pause. All apps are asked again and again,
+    /// except for one that hangs, and the tree follows all the time.
+    @Test func aScanEndsWhileEventsKeepComing() async throws {
+        let bench = try await fifteenApps()
+        for (index, app) in bench.apps.enumerated() { app.answers = .after(index % 4 * 10) }
+        bench.window("hangs", on: "1").benchApp.answers = .held
+        let end = bench.clock.now + 10_000
+        var scans = 0, step = 0, longest = 0, changed: [(window: BenchWindow, at: Int)] = []
+        bench.log.clear()
+        bench.refresh()
+        while bench.clock.now < end {
+            step += 1
+            let shown = bench.windows[step % 3]
+            switch step % 16 {
+                case 5: changed.append((bench.open("new\(step)", app: "b"), bench.clock.now))
+                case 13: bench.close(bench.windows.last!); changed.append((bench.windows.last!, bench.clock.now))
+                case let other where other % 4 == 1: bench.click(shown)
+                case let other where other % 4 == 3: bench.changeTitle(of: shown)
+                default: shown.movesItself(to: Point(x: 200, y: 200))
+            }
+            for _ in 0 ..< 10 {
+                await bench.pass(1)
+                for (_, at) in changed { longest = max(longest, bench.clock.now - at) }
+                changed.removeAll { window, _ in window.isClosed == (!window.isBound || window.lifeStatus == .dead) }
+            }
+            guard Set(reads(bench)).subtracting(["hangs"]).count == 15 else { continue }
+            scans += 1
+            bench.log.clear()
+            bench.refresh()
+        }
+        // At worst a window has to wait for the pass that runs, and that one still reads where every hidden window is
+        #expect(scans >= 30 && longest < 150, "\(scans) scans in 10 seconds, a window took up to \(longest) ms")
+        try await bench.finish()
+    }
+
+    // MARK: Commands
+
+    /// The question an app is answering just then is all it can wait for.
+    @Test func aCommandDoesNotWaitForARefresh() async throws {
+        func time(isScanning: Bool) async throws -> Int {
+            let bench = try await fifteenApps()
+            for app in bench.apps { app.answers = .after(30) }
+            if isScanning { bench.refresh(); await bench.pass(10) }
+            let start = bench.clock.now
+            let command = bench.command("workspace 2")
+            try await bench.until("it is done") { command.isDone }
+            let time = bench.clock.now - start
+            try await bench.finish()
+            return time
+        }
+        let alone = try await time(isScanning: false), meanwhile = try await time(isScanning: true)
+        #expect(meanwhile <= alone + 20, "\(alone) ms alone, \(meanwhile) ms during a scan")
+    }
+
+    /// A window opens, and a command comes at any moment of the refresh that takes it into the tree.
+    @Test func aCommandThatCutsARefreshLosesNothing() async throws {
+        for moment in 0 ... 60 {
+            let bench = try await makeBench([("a", "1"), ("b", "2")])
+            try await bench.show("5")
+            for app in bench.apps + [bench.app("slow")] { app.answers = .after(12) }
+            let new = bench.open("new", app: "slow", inFront: false)
+            await bench.pass(moment)
+            bench.command("workspace 1")
+            try await bench.settle()
+            #expect(new.nodeWorkspace.map { one in Workspace.all.contains { $0 === one } } == true, "at \(moment) ms")
+            #expect(bench.log.count(.joined("new")) == 1, "at \(moment) ms") // Its rules run once
+            #expect(new.isInCorner == !new.nodeWorkspace!.isVisible)
+            bench.session("focus it") { _ = new.focusWindow() }
+            try await bench.settle()
+            #expect(globalFocus.windowOrNil === new && !new.isInCorner)
+            try await bench.finish()
+        }
+    }
+
+    @Test func aCommandThatFailsLosesNothing() async throws {
+        let bench = try await makeBench([("a", "1")])
+        let new = bench.open("new", inFront: false)
+        bench.session("fails") { throw CancellationError() }
+        try await bench.settle()
+        #expect(new.isBound)
+        try await bench.finish()
+    }
+
+    /// Even a command that does nothing lays out: the app counts on that after it has changed the layouts.
+    @Test func everyCommandLaysOutAndIsFollowedByOneScan() async throws {
+        let bench = try await makeBench([("a", "1"), ("b", "1")])
+        bench.windows[0].refusesPositions = true
+        bench.windows[0].movesItself(to: Point(x: 300, y: 300))
+        bench.windows[0].refusesPositions = false
+        bench.session("nothing") {}
+        await bench.pass(0)
+        #expect(bench.windows[0].frame.minX == 0)
+        bench.log.clear()
+        try await bench.settle()
+        #expect(reads(bench).sorted() == ["a", "b"])
+        try await bench.finish()
+    }
+
+    /// It runs with every step of the mouse.
+    @Test func theFocusThatFollowsTheMouseCutsAndHoldsNothing() async throws {
+        let bench = try await makeBench([("a", "1"), ("b", "1")])
+        for app in bench.apps { app.answers = .after(30) }
+        bench.refresh()
+        for _ in 0 ..< 10 { bench.session("mouse", .focusFollowsMouse) {}; await bench.pass(5) }
+        try await bench.settle()
+        #expect(reads(bench).sorted() == ["a", "b"])
+        try await bench.finish()
+    }
+
+    // MARK: Pausing, starting and quitting
+
+    @Test func nothingIsReadWhilePausedAndEverythingAfterwards() async throws {
+        let bench = try await makeBench([("a", "1"), ("b", "2")])
+        _ = bench.pause()
+        try await bench.settle()
+        bench.log.clear()
+        let new = bench.open("new")
+        bench.close(bench.windows[1])
+        bench.refresh()
+        bench.wake()
+        await bench.pass(5000)
+        #expect(reads(bench).isEmpty && !bench.log.has(.readFocus("new")) && !new.isBound)
+        _ = bench.resume()
+        try await bench.settle()
+        #expect(new.isBound && !bench.windows[1].isBound)
+        try await bench.finish()
+    }
+
+    /// What happens while the first refresh waits for a slow app is seen to after it.
+    @Test func startingFillsTheTreeAndThenCatchesUp() async throws {
+        let bench = try await PassBench()
+        for name in ["a", "b", "slow"] { bench.open(name) }
+        bench.app("slow").answers = .after(200)
+        let start = Task { @MainActor in await RefreshOwner.shared.start(bench.source) }
+        await bench.pass(100)
+        let late = bench.open("late", app: "a")
+        #expect(bench.windows.filter(\.isBound).isEmpty)
+        await bench.pass(1000)
+        await start.value
+        #expect(bench.windows.filter { !$0.isBound }.isEmpty && late.nodeWorkspace?.name == "1")
+        #expect(Set(reads(bench)) == ["a", "b", "slow"])
+        RefreshOwner.shared.stop()
+        try await bench.finish()
+    }
+
+    @Test func nothingTouchesAWindowAfterQuitting() async throws {
+        for moment in [0, 20, 50, 90, 130] {
+            let bench = try await makeBench([("a", "1"), ("b", "2"), ("c", "2")])
+            for app in bench.apps { app.answers = .after(40) }
+            bench.open("new", app: "a")
+            bench.refresh()
+            await bench.pass(moment)
+            bench.quit()
+            bench.log.clear()
+            bench.windows[0].movesItself(to: Point(x: 300, y: 300))
+            await bench.pass(3000)
+            #expect(bench.log.all("ask").isEmpty && bench.log.all("hide").isEmpty && reads(bench).isEmpty, "at \(moment) ms")
+            try await bench.finish()
+        }
+    }
+
+    // MARK: Windows that are missing
+
+    /// An app leaves out a window by mistake, once, while all are asked. The user sees nothing of it.
+    @Test func aWindowMissingOnceStays() async throws {
+        let bench = try await makeBench([("a", "1"), ("b", "1"), ("c", "1")])
+        let b = bench.windows[1]
+        b.isLeftOut = 1
+        bench.refresh()
+        let views = await views(bench)
+        #expect(views.count == 1 && b.isLeftOut == 0 && b.lifeStatus == .alive)
+        #expect(reads(bench).sorted() == ["a", "b", "b", "c"]) // Only that app is asked again
+        try await bench.finish()
+    }
+
+    /// The same when the app has news just then. Now it looks like an ordinary close, and a moment later all is as before.
+    @Test(arguments: [nil, LayoutRecipe.grid(stacked: nil)]) func aMistakeAmongNewsIsTakenBackExactly(layout: LayoutRecipe?) async throws {
+        let bench = try await makeBench([("a", "1"), ("b", "1"), ("c", "1")])
+        if let layout { workspaceMenuSetTilingLayouts(default: .free, workspaces: ["1": .shaped(layout)]) }
+        bench.command("resize width +100")
+        bench.windows[1].benchApp.answers = .after(1)
+        try await bench.settle()
+        bench.windows[1].isLeftOut = 1
+        bench.changeTitle(of: bench.windows[1])
+        let views = await views(bench)
+        #expect(views.count == 3 && views.first == views.last, "\(views)")
+        #expect(globalFocus.workspace.name == "1")
+        try await bench.finish()
+    }
+
+    @Test func aWindowMissingTwiceGoes() async throws {
+        let bench = try await makeBench([("a", "1"), ("b", "1"), ("c", "1")])
+        let b = bench.windows[1]
+        b.isLeftOut = 2
+        bench.refresh()
+        await bench.pass(99)
+        #expect(b.isBound)
+        await bench.pass(1)
+        #expect(!b.isBound)
+        try await bench.finish()
+    }
+
+    /// The others get its space with the first answer of its app, once and for good.
+    @Test func aClosedWindowLeavesNoHole() async throws {
+        let bench = try await makeBench([("a", "1"), ("b", "1"), ("c", "1")])
+        bench.close(bench.windows[1])
+        await bench.pass(0)
+        #expect(bench.windows[0].frame.width == 960 && bench.windows[2].frame.minX == 960)
+        let views = await views(bench)
+        #expect(views.count == 1 && !bench.windows[1].isBound)
+        try await bench.finish()
+    }
+
+    /// The only window of 7 closes, and macOS goes on to the app's other window on 3.
+    @Test func closingTheLastWindowOfAWorkspaceStaysThere() async throws {
+        let bench = try await PassBench()
+        bench.window("other", on: "3", app: "x"); bench.window("a", on: "1"); let last = bench.window("last", on: "7", app: "x")
+        bench.refreshesFollow = true
+        for name in ["3", "1", "7"] { try await bench.show(name) }
+        bench.close(last)
+        var shown: Set<String> = []
+        for _ in 0 ..< 500 { await bench.pass(1); shown.insert(mainMonitorInfo.visibleWorkspace.name) }
+        #expect(shown == ["7"])
+        #expect(bench.windows.allSatisfy { $0.isClosed || $0.isInCorner })
+        try await bench.finish()
+    }
+
+    /// The shown tab closes while the next one appears in its place.
+    @Test(arguments: [nil, LayoutRecipe.grid(stacked: nil)]) func aTabThatClosesGivesItsPlaceToTheNext(layout: LayoutRecipe?) async throws {
+        let bench = try await makeBench([("a", "1"), ("tab 1", "1"), ("c", "1")])
+        if let layout { workspaceMenuSetTilingLayouts(default: .free, workspaces: ["1": .shaped(layout)]) }
+        let tab = bench.windows[1]
+        bench.click(tab)
+        try await bench.settle()
+        let place = tab.frame
+        let next = bench.selectTab("tab 2", insteadOf: tab)
+        bench.close(tab)
+        let views = await views(bench)
+        #expect(views.count == 1, "\(views)")
+        #expect(next.frame.topLeftCorner == place.topLeftCorner && next.frame.size == place.size && next.isBound && !tab.isBound, "\(bench.log.text)")
+        try await bench.finish()
+    }
+
+    /// It hangs, and can be read again after ten seconds. Or every call fails at once, as without the permission.
+    @Test(arguments: [false, true]) func anAppThatSaysNothingKeepsItsWindows(fails: Bool) async throws {
+        let bench = try await fifteenApps()
+        let tree = bench.windows.map { $0.nodeWorkspace?.name }, view = view(bench)
+        for app in bench.apps.dropFirst() { if fails { app.failures = .max } else { app.answers = .held } }
+        for step in 0 ..< 100 {
+            if step % 10 == 0 { bench.refresh() } else if step % 25 == 0 { bench.wake() }
+            await bench.pass(100)
+        }
+        #expect(bench.windows.map { $0.nodeWorkspace?.name } == tree && self.view(bench) == view)
+        let new = bench.open("new", app: "b", inFront: false) // Nobody hears of it before the app can be read
+        for app in bench.apps { app.failures = 0; app.answers = .after(0) }
+        try await bench.settle()
+        #expect(new.isBound && Array(bench.windows.map { $0.nodeWorkspace?.name }.dropLast()) == tree)
+        try await bench.finish()
+    }
+
+    /// Locked, asleep, or someone else is using the Mac: apps list no windows then.
+    @Test func nothingIsMissingWhileNobodyIsThere() async throws {
+        let bench = try await fifteenApps()
+        let tree = bench.windows.map { $0.nodeWorkspace?.name }, view = view(bench)
+        bench.isAway = true
+        for window in bench.windows { window.isLeftOut = 1000 }
+        for _ in 0 ..< 10 { bench.refresh(); bench.changeTitle(of: bench.windows[1]); await bench.pass(200) }
+        #expect(bench.windows.map { $0.nodeWorkspace?.name } == tree && self.view(bench) == view)
+        // Back again. The first answers are still wrong
+        bench.isAway = false
+        for window in bench.windows { window.isLeftOut = 1 }
+        bench.wake()
+        try await bench.settle()
+        #expect(bench.windows.map { $0.nodeWorkspace?.name } == tree && self.view(bench) == view)
+        try await bench.finish()
+    }
+
+    /// The engine keeps them today, and they still answer when their app is asked.
+    @Test func minimizedWindowsAndHiddenAppsStayInTheTree() async throws {
+        let bench = try await makeBench([("a", "1"), ("b", "1"), ("c", "1")])
+        config.automaticallyUnhideMacosHiddenApps = false
+        bench.windows[1].nativeState = .nativeMinimized
+        bench.changeTitle(of: bench.windows[1])
+        bench.hide(bench.app("c"))
+        try await bench.settle()
+        #expect(bench.windows[1].parent is MacosMinimizedWindowsContainer && bench.windows[2].parent is MacosHiddenAppsWindowsContainer)
+        for window in bench.windows { window.isLeftOut = 1 }
+        bench.refresh()
+        try await bench.settle()
+        #expect(bench.windows.filter { !$0.isBound }.isEmpty)
+        bench.windows[1].nativeState = .normal
+        bench.changeTitle(of: bench.windows[1])
+        bench.hide(bench.app("c"), false)
+        try await bench.settle()
+        #expect(bench.windows.filter { !($0.parent is TilingContainer) }.isEmpty && view(bench).count == 3)
+        try await bench.finish()
+    }
+
+    // MARK: Closing by command
+
+    @Test func aWindowClosedByCommandLeavesNoHole() async throws {
+        let bench = try await makeBench([("a", "1"), ("b", "1"), ("c", "1")])
+        let b = bench.windows[1]
+        bench.click(b)
+        try await bench.settle()
+        b.benchApp.answers = .after(150) // It takes its time, and still lists the window meanwhile
+        bench.command("close")
+        await bench.pass(0)
+        try await bench.until("the others have its space") { bench.windows[0].frame.width == 960 && bench.windows[2].frame.minX == 960 }
+        var views = await views(bench, 2000)
+        views.removeAll { $0["b"] != nil } // Until the app has closed it, it is still behind the others
+        #expect(Set(views.map { $0["a"] }).count == 1 && Set(views.map { $0["c"] }).count == 1)
+        #expect(b.isClosed && !b.isBound)
+        try await bench.finish()
+    }
+
+    /// "Save changes?" The user has gone on to 3 by then. The window is on 1, where it was, and its rules don't run again.
+    @Test func aWindowThatDoesNotCloseIsBackInItsPlace() async throws {
+        let bench = try await makeBench([("a", "1"), ("b", "1"), ("c", "1"), ("d", "3")])
+        let b = bench.windows[1], tiles = view(bench)
+        bench.click(b)
+        try await bench.settle()
+        b.refusesToClose = true
+        bench.command("close")
+        await bench.pass(50)
+        #expect(bench.windows[0].frame.width == 960)
+        bench.command("workspace 3")
+        try await bench.settle()
+        #expect(globalFocus.workspace.name == "3" && b.nodeWorkspace?.name == "1" && !bench.log.has(.joined("b")))
+        bench.command("workspace 1")
+        try await bench.settle()
+        #expect(view(bench).mapValues(\.self).keys.sorted() == tiles.keys.sorted())
+        #expect([0, 1, 2].map { bench.windows[$0].frame.minX }.sorted() == [0, 1, 2].map { bench.windows[$0].frame.minX })
+        try await bench.finish()
+    }
+
+    /// The same, but the user waits for it.
+    @Test func aWindowThatDoesNotCloseGetsItsSpaceBack() async throws {
+        let bench = try await makeBench([("a", "1"), ("b", "1"), ("c", "1")])
+        bench.click(bench.windows[1])
+        bench.command("resize width +100")
+        try await bench.settle()
+        let before = view(bench)
+        bench.windows[1].refusesToClose = true
+        bench.command("close")
+        await bench.pass(200)
+        #expect(bench.windows[0].frame.width == 960)
+        try await bench.settle()
+        #expect(view(bench) == before)
+        try await bench.finish()
+    }
+
+    // MARK: Windows that can't be read yet
+
+    /// Its first read takes too long, or the mouse button is down, and nothing else happens afterwards.
+    @Test func aWindowThatCanNotBeReadYetIsNotForgotten() async throws {
+        let bench = try await makeBench([("a", "1")])
+        let new = bench.open("new", app: "a", inFront: false)
+        new.isUnread = true
+        await bench.pass(2000)
+        #expect(!new.isBound)
+        new.isUnread = false
+        try await bench.settle()
+        #expect(new.isBound && RefreshOwner.shared.isAtRest)
+
+        let dragged = bench.open("dragged", app: "a", inFront: false)
+        dragged.isUnread = true
+        await bench.pass(20)
+        dragged.isUnread = false
+        bench.refresh() // The mouse button goes up
+        await bench.pass(0)
+        #expect(dragged.isBound)
+        try await bench.finish()
+    }
+}
+
+// MARK: - Helpers
+
+extension RefreshOwnerTest {
+    /// Every window has been shown once, the first workspace shows, and nothing is under way.
+    private func makeBench(_ windows: [(label: String, workspace: String)]) async throws -> PassBench {
+        let bench = try await PassBench()
+        for (label, workspace) in windows { bench.window(label, on: workspace) }
+        bench.refreshesFollow = true
+        for name in Set(windows.map(\.workspace)).sorted().reversed() { try await bench.show(name) }
+        return bench
+    }
+
+    /// a, b and c are tiles on workspace 1. Twelve more apps have a window each on the others.
+    private func fifteenApps() async throws -> PassBench {
+        try await makeBench([("a", "1"), ("b", "1"), ("c", "1")] + (4 ... 15).map { ("w\($0)", "\($0 % 4 + 2)") })
+    }
+
+    /// The apps that were asked for their windows.
+    private func reads(_ bench: PassBench) -> [String] { bench.log.all("read windows").map(\.mark.who) }
+
+    /// Where the windows are that can be seen.
+    private func view(_ bench: PassBench) -> [String: String] {
+        let seen = bench.windows.filter { !$0.isClosed && !$0.isBackgroundTab && !$0.isInCorner }
+        return Dictionary(uniqueKeysWithValues: seen.map { ($0.label, benchText($0.frame.topLeftCorner, $0.frame.size)) })
+    }
+
+    /// Everything the user gets to see from now on, each arrangement once.
+    private func views(_ bench: PassBench, _ time: Int = 1000) async -> [[String: String]] {
+        var views = [view(bench)]
+        for _ in 0 ..< time {
+            await bench.pass(1)
+            let now = view(bench)
+            if now != views.last { views.append(now) }
+        }
+        return views
+    }
+}

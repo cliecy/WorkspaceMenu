@@ -33,6 +33,10 @@ enum SwitchOwner {
         static let look = 10
         /// How often a window is asked for the same goal: once, and twice more if it doesn't stay there.
         static let tries = 3
+        /// An app that refuses is mostly busy for a moment. So the next request waits this long, and twice as long after each.
+        static let refused = 50
+        /// About 25 seconds in all.
+        static let refusals = 10
         /// A window that stayed at its goal for this long may be asked that often again.
         static let stable = 2000
         /// Windows that are all reported small for this long really are.
@@ -106,6 +110,8 @@ enum SwitchOwner {
         case parked(from: CGRect?)
         /// Refused or withdrawn: nothing is on its way any more, and there is no newer ask.
         case failed
+        /// The app doesn't know the window any more. A refresh finds out what became of it.
+        case gone
     }
 
     enum Event {
@@ -188,6 +194,9 @@ enum SwitchOwner {
         var goal: Goal?
         var ask: Ask?
         var tries = 0
+        /// In a row. They are no tries: the window wasn't asked.
+        var refusals = 0
+        var retryAt: Time?
         var seen: CGRect?
         /// Since when it has been seen there, whatever its size.
         var stillSince = 0
@@ -204,6 +213,8 @@ enum SwitchOwner {
         var isSizeOpen = false
 
         var isWanted: Bool { if case .shown = wanted { true } else { false } }
+
+        mutating func forgetTries() { (tries, refusals, retryAt) = (0, 0, nil) }
     }
 
     struct Cover {
@@ -375,7 +386,7 @@ private struct Step {
         for id in state.windows.keys {
             state.windows[id]!.wanted = .nothing
             state.windows[id]!.isAdrift = false
-            if isCommand { state.windows[id]!.tries = 0 }
+            if isCommand { state.windows[id]!.forgetTries() }
         }
         let known = Set(state.windows.keys)
         for (id, app) in wish.hidden {
@@ -427,8 +438,19 @@ private struct Step {
                 state.windows[id]!.ask!.doneAt = now
                 // Newer than any list: it may have been dragged right before
                 if let from, !state.windows[id]!.ask!.isOnItsWay, !isHidden(from) { state.windows[id]!.home = home(from) }
-            case .failed: return state.windows[id]!.ask = nil
+            case .failed:
+                var window = state.windows[id]!
+                window.ask = nil
+                window.tries = max(0, window.tries - 1)
+                window.refusals += 1
+                window.retryAt = now + Limit.refused << (window.refusals - 1)
+                return state.windows[id] = window
+            case .gone:
+                state.windows[id]!.ask = nil
+                state.windows[id]!.refusals = Limit.refusals
+                return
         }
+        (state.windows[id]!.refusals, state.windows[id]!.retryAt) = (0, nil)
         if state.isBlind { state.windows[id]!.seen = nil } // It was seen before that
     }
 
@@ -441,7 +463,8 @@ private struct Step {
             window.isFromHome = window.isFromHome || window.home != nil
             window.ask = window.ask.map { Owner.Ask(number: $0.number, goal: nil, isOnItsWay: true) }
             (window.seen, window.settled, window.reachedAt) = (nil, nil, nil)
-            (window.tries, window.isAdrift) = (0, false)
+            window.forgetTries()
+            window.isAdrift = false
             state.windows[id] = window
         }
         restartLimits()
@@ -465,7 +488,7 @@ private struct Step {
         for id in state.windows.keys where state.windows[id]!.wanted != .nothing || state.windows[id]!.isFromHome {
             state.windows[id]!.wanted = .shown(.ownPlace)
             state.windows[id]!.isAdrift = false
-            state.windows[id]!.tries = 0
+            state.windows[id]!.forgetTries()
         }
     }
 
@@ -745,7 +768,8 @@ private struct Step {
         for id in state.windows.keys {
             let window = state.windows[id]!, goal = goal(window)
             guard goal != window.goal else { continue }
-            (state.windows[id]!.goal, state.windows[id]!.tries, state.windows[id]!.reachedAt) = (goal, 0, nil)
+            (state.windows[id]!.goal, state.windows[id]!.reachedAt) = (goal, nil)
+            state.windows[id]!.forgetTries()
             // Also if it is hidden again before it gets there
             if case .at(let frame) = goal, window.home == nil || window.wanted == .shown(.frame(frame)), let index = stage(window.display) {
                 state.windows[id]!.home = Owner.Home(frame: frame, display: state.stages[index].display)
@@ -766,7 +790,11 @@ private struct Step {
     private func needsAsk(_ window: Owner.Window) -> Bool {
         guard let goal = window.goal else { return false }
         if let ask = window.ask { return ask.goal != goal }
-        return !isReached(window) && !window.isAdrift && window.tries < Limit.tries
+        return mayAskAgain(window) && window.retryAt.map { now >= $0 } ?? true
+    }
+
+    private func mayAskAgain(_ window: Owner.Window) -> Bool {
+        window.goal != nil && window.ask == nil && !isReached(window) && !window.isAdrift && window.tries < Limit.tries && window.refusals < Limit.refusals
     }
 
     private func mayGo(_ window: Owner.Window) -> Bool {
@@ -871,6 +899,7 @@ private struct Step {
 
     private var nextTime: Owner.Time? {
         var times = [nextLook].compactMap { $0 }
+        times += state.windows.values.compactMap { mayAskAgain($0) ? $0.retryAt : nil }
         if let focus = state.focus, let at = dueTime(focus) { times.append(at) }
         for stage in state.stages {
             switch stage.phase {

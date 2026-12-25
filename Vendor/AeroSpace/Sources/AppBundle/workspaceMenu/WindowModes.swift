@@ -299,15 +299,11 @@ enum NewWindowOrigin {
         // Tile in reading order so the new tree resembles the floating arrangement.
         var ordered: [(window: Window, x: CGFloat, y: CGFloat, index: Int)] = []
         for (index, window) in candidates.enumerated() {
-            if let hidden = window.hiddenProportionalPosition {
-                // A hidden window sits in a screen corner. Use where it will reappear.
-                ordered.append((window, hidden.x, hidden.y, index))
-            } else {
-                let rect = try await window.getAxRect(.cancellable)
-                let monitor = workspace.workspaceMonitorInfo.rect
-                ordered.append((window, ((rect?.topLeftX ?? monitor.maxX) - monitor.topLeftX) / max(1, monitor.width),
-                                ((rect?.topLeftY ?? 0) - monitor.topLeftY) / max(1, monitor.height), index))
-            }
+            // Of a hidden window, where it will reappear
+            let rect = try await window.getAxRect(.cancellable)
+            let monitor = workspace.workspaceMonitorInfo.rect
+            ordered.append((window, ((rect?.topLeftX ?? monitor.maxX) - monitor.topLeftX) / max(1, monitor.width),
+                            ((rect?.topLeftY ?? 0) - monitor.topLeftY) / max(1, monitor.height), index))
         }
         ordered.sort { ($0.x, $0.y, $0.index) < ($1.x, $1.y, $1.index) }
         // A workspace that keeps a layout: each window goes to the slot nearest to where it floats.
@@ -492,7 +488,6 @@ public func workspaceMenuSetFrames(_ frames: [UInt64: CGRect], workspace name: S
     }
     for window in workspace.floatingWindows {
         guard let frame = frames[window.windowId.rawId], !window.isHiddenInCorner else { continue }
-        window.clearCornerRestore()
         window.setAxFrame(Point(x: frame.minX, y: frame.minY), CGSize(width: frame.width, height: frame.height))
         window.lastFloatingSize = frame.size
         floatingFullscreenRestoreFrames.removeValue(forKey: window.windowId)

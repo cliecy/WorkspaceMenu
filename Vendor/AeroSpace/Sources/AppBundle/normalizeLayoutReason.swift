@@ -1,17 +1,14 @@
 import Common
 
-@MainActor func normalizeLayoutReason() async throws {
-    for workspace in Workspace.all {
-        let windows: [Window] = workspace.allLeafWindowsRecursive
-        try await _normalizeLayoutReason(workspace: workspace, windows: windows)
-    }
-    try await _normalizeLayoutReason(workspace: globalFocus.workspace, windows: macosMinimizedWindowsContainer.children.filterIsInstance(of: Window.self))
-    try await validateStillPopups()
+/// WorkspaceMenu: only these windows. Nothing is new about the others.
+@MainActor func normalizeLayoutReason(of windows: [Window]) async throws {
+    let (popups, others) = (windows.filter { $0.parent is MacosPopupWindowsContainer }, windows.filter { !($0.parent is MacosPopupWindowsContainer) })
+    try await _normalizeLayoutReason(windows: others)
+    try await validateStillPopups(popups)
 }
 
-@MainActor private func validateStillPopups() async throws {
-    for node in macosPopupWindowsContainer.children {
-        let popup = (node as! MacWindow)
+@MainActor private func validateStillPopups(_ popups: [Window]) async throws {
+    for popup in popups.filterIsInstance(of: MacWindow.self) {
         let windowLevel = try await popup.getWindowLevel(.cancellable)
         if try await popup.isWindowHeuristic(windowLevel, .cancellable) == .succ(true) {
             if case .succ = try await popup.relayoutWindow(on: globalFocus.workspace, .cancellable) {
@@ -21,13 +18,15 @@ import Common
     }
 }
 
-@MainActor private func _normalizeLayoutReason(workspace: Workspace, windows: [Window]) async throws {
+@MainActor private func _normalizeLayoutReason(windows: [Window]) async throws {
     let cm = CancellationMode.cancellable
     let states = try await windows.mapConcurrentlyOnMain(cm) { try await $0.getMacosWindowNativeState(cm) }
-    for (window, state) in zip(windows, states) {
+    for (window, state) in zip(windows, states) where window.isBound && window.lifeStatus != .dead {
+        // A minimized window has none. Taken only now, because an empty one can go while the apps answer
+        let workspace = window.nodeWorkspace ?? globalFocus.workspace
         let isMacosFullscreen = state == .nativeFullscreen
         let isMacosMinimized = state == .nativeMinimized
-        let isAppHidden = window.macAppUnsafe.nsApp.isHidden
+        let isAppHidden = window.app.isHidden
         // WorkspaceMenu: an app that hid itself on `close` stays hidden even with automatic unhide on
         // (workspaceMenu/CloseHides.swift).
         let keptHiddenByClose = CloseHides.shared.keepsHidden(pid: window.app.pid, isHidden: isAppHidden)
@@ -63,7 +62,6 @@ import Common
     workspace: Workspace,
     _ cm: CancellationMode,
 ) async throws {
-    window.layoutReason = .standard
     var relayoutResult: ResOrTimeout<Void> = .succ(())
     switch prevParentKind {
         case .floatingWindowsContainer:
@@ -75,7 +73,5 @@ import Common
         case .macosMinimizedWindowsContainer, .macosFullscreenWindowsContainer, .macosHiddenAppsWindowsContainer: // wtf case, should never be possible. But If encounter it, let's just re-layout window
             relayoutResult = try await window.relayoutWindow(on: workspace, cm)
     }
-    if case .timeout = relayoutResult {
-        window.layoutReason = .macos(prevParentKind: prevParentKind)
-    }
+    if case .succ = relayoutResult { window.layoutReason = .standard } // WorkspaceMenu: not if a command cut it short
 }

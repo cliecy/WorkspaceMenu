@@ -10,11 +10,9 @@ func resizedObs(_: AXObserver, ax: AXUIElement, notif: CFString, _: UnsafeMutabl
     let pid = axTaskLocalAppThreadToken.orDie().pid
     Task.startUnstructured { @MainActor in
         guard let token: RunSessionGuard = .isServerEnabled else { return }
-        guard let nativeWindowId,
-              let window = Window.get(byNativeId: nativeWindowId, pid: pid),
-              try await isManipulatedWithMouse(window)
-        else {
-            scheduleCancellableCompleteRefreshSession(.ax(notif))
+        let window = nativeWindowId.flatMap { Window.get(byNativeId: $0, pid: pid) }
+        guard let window, try await isManipulatedWithMouse(window) else {
+            RefreshOwner.shared.moved(window, of: pid, .ax(notif))
             return
         }
         resizeWithMouseTask?.cancel()
@@ -34,7 +32,9 @@ func resetManipulatedWithMouseIfPossible() async throws {
         for workspace in Workspace.all {
             workspace.resetResizeWeightBeforeResizeRecursive()
         }
-        scheduleCancellableCompleteRefreshSession(.resetManipulatedWithMouse, optimisticallyPreLayoutWorkspaces: true)
+        // WorkspaceMenu: the user let go, so the windows go to their places at once
+        guard let token: RunSessionGuard = .isServerEnabled else { return }
+        Task.startUnstructured { @MainActor in try await runLightSession(.resetManipulatedWithMouse, token) {} }
     }
 }
 

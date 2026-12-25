@@ -96,8 +96,7 @@ extension MonitorInfo {
         if let existing = pointToMonitor[rect.topLeftCorner] {
             return existing
         }
-        // If monitor configuration changed. Without any display there is nothing to arrange the workspaces on
-        if !globalUnsortedMonitorInfos.isEmpty { rearrangeMonitors() }
+        rearrangeMonitors() // If monitor configuration changed
         if let existing = pointToMonitor[rect.topLeftCorner] {
             return existing
         }

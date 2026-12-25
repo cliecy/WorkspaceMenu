@@ -70,6 +70,18 @@ struct SwitchOwnerTest {
         end(world)
     }
 
+    /// It refuses all three times a window would be asked otherwise. That must not cost the window.
+    @Test(arguments: [3, 6]) func anAppThatRefusesForAWhileIsAskedAgain(times: Int) {
+        let (world, old, new) = two()
+        world.app(of: new).failures = times
+        world.app(of: old).failures = times
+        world.switchTo("2")
+        world.pass(5000)
+        #expect(world.count(.failed(new)) == times && world.count(.failed(old)) == times)
+        #expect(world.happened(.failed(new), .seen(new)) && world.happened(.failed(old), .parked(old)))
+        end(world)
+    }
+
     @Test func theFocusWaitsAtMostItsLimit() {
         let (world, _, new) = two()
         world.app(of: new).delay = 150
