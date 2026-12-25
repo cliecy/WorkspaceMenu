@@ -235,6 +235,16 @@ final class NativeTabsTest {
         assertEquals(tiled(ws), [1, 2])
     }
 
+    /// The window went behind another tab before a pass had seen it, or was merged into another one. It can't have the keyboard.
+    @Test(arguments: [false, true]) func theFocusLeavesAWindowThatBecameABackgroundTab(kept: Bool) async throws {
+        _ = try await start(kept: kept)
+        #expect(globalFocus.windowOrNil === window(2))
+        frames[3] = frames[2]
+        pendingFocus = 0 // macOS has said nothing yet
+        for _ in 0 ..< 3 { try await refresh(shown: [1, 3], focus: 0, after: 0.2) }
+        #expect(NativeTabs.shared.isBackgroundTab(2) && globalFocus.windowOrNil === window(3))
+    }
+
     @Test(arguments: [false, true]) func draggingATabOutAddsOneWindow(kept: Bool) async throws {
         let ws = try await start(kept: kept)
         frames[4] = frames[2]

@@ -248,6 +248,8 @@ final class NativeTabs {
                 fullscreenBackground.insert(id)
             } else {
                 background[id] = Mark(since: now, before: window.nodeWorkspace.flatMap { snapshots[$0.name] })
+                // It can't come to the front any more. A tab opened so soon after its window that no pass has seen that one
+                if globalFocus.windowOrNil == window, let other = windows[owner], other.nodeWorkspace === window.nodeWorkspace { refocus(window, id, other) }
             }
         }
 
