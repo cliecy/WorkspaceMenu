@@ -1005,6 +1005,15 @@ struct FocusRequestsTest {
         #expect(requests.isAskedFor(desktop.window) && !requests.isAskedFor(two.window))
     }
 
+    /// Another window has come back before it, and the model went there. Random restarts 20016, 20017 and 20023.
+    @Test func aWindowThatComesBackWithTheKeysIsFollowed() {
+        arrive(nine, 0)
+        #expect(ends(nine, 5000))
+        requests.leaveToMacOS()
+        #expect(follows(report(nine, 5500, here: true)) == 9)
+        #expect(report(nine, 5600, here: true) == []) // Only once
+    }
+
     /// Its app hands over to the next one with its last window. The engine may hear of that one first.
     @Test(arguments: [true, false]) func whatComesWithAClosedWindowIsNotFollowed(isFirst: Bool) {
         arrive(nine, 0)

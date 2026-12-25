@@ -357,6 +357,8 @@ struct FocusRequests {
             blankSince = nil
             if front?.window == nil { hasCome(window) }
             front?.window = window.window
+            // It had gone and is back, after a lock for example. macOS was to say what is in front, and that is still this one
+            if let newest, newest.isLeft, !newest.isOnEmptyWorkspace, !newest.isClosing, !isElsewhere { return follow(window, read, isChosen: false) }
             // It was taken for granted
             if let newest, newest.target != nil, newest.state == .confirmed { return echo(now) }
             return missed(now)
