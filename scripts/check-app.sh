@@ -9,6 +9,9 @@ resources="$app/Contents/Resources"
 codesign --verify --deep --strict --all-architectures "$app"
 # Apple silicon only, and the executables accept the same oldest macOS as Info.plist.
 minimum=$(plutil -extract LSMinimumSystemVersion raw "$app/Contents/Info.plist")
+# With a 2.x number it would be offered a 2.x as an update, in place of this version.
+version=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")
+[[ ${version%%.*} -ge 3 ]] || { echo "This is 3.0 code but calls itself $version" >&2; exit 1; }
 for tool in "$main" "$cli"; do
     test "$(xcrun lipo -archs "$tool")" = arm64
     test "$(xcrun otool -l "$tool" | awk '$1 == "minos" { print $2 }')" = "$minimum"
