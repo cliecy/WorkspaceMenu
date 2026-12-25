@@ -44,6 +44,7 @@ final class FocusOwner {
         lastTurn = nil
         followedFrom = nil
         sent = nil
+        known = []
         FocusTurn.bodies = []
         refresh = Self.realRefresh
         withdraw = Self.realWithdraw
@@ -57,8 +58,13 @@ final class FocusOwner {
 
     /// The next layout pass sends it, once the window has moved.
     func ask(_ window: Window?, raises: Bool = false, waitsForFrame: Bool = true) {
-        perform(requests.asked(target(window), raises: raises, waitsForFrame: waitsForFrame, now: now))
+        let actions = requests.asked(target(window), raises: raises, waitsForFrame: waitsForFrame, now: now)
+        if !actions.isEmpty { known = Set(Window.all.map(\.windowId)) }
+        perform(actions)
     }
+
+    /// The windows that were there at the newest request.
+    private var known: Set<OpaqueWindowId> = []
 
     /// For a window that no layout pass moves.
     func askAtOnce(_ window: Window, raises: Bool) {
@@ -123,7 +129,7 @@ final class FocusOwner {
         if window.parent is MacosPopupWindowsContainer { return .popup(pid: window.app.pid) }
         // A minimized window or one of a hidden app has no workspace to go to
         guard let workspace = window.toLiveFocusOrNil()?.workspace else { return .nothing }
-        return .window(target(window), isElsewhere: workspace != currentFocus.live.workspace)
+        return .window(target(window), isElsewhere: workspace != currentFocus.live.workspace, isNew: !known.contains(window.windowId))
     }
 
     private func hasEnded(_ id: OpaqueWindowId) async -> Bool {

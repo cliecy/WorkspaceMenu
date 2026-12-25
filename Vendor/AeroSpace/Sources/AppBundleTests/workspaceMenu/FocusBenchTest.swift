@@ -692,6 +692,22 @@ struct FocusBenchTest {
         try await bench.finish()
     }
 
+    /// The app answers late, and the user has opened a window in it by then. Until then nobody knows that the first one came.
+    @Test(arguments: [0, 100, 400, 700]) func aWindowOpenedRightAfterAKeyKeepsTheKeys(_ pause: Int) async throws {
+        let bench = try await bench(["2", "1"])
+        let app = bench.app("w2")
+        app.answers = .held
+        bench.command("workspace 2")
+        await bench.pass(pause + 5)
+        let new = bench.open("new", app: "w2")
+        await bench.pass(50)
+        app.answers = .after(0)
+        try await bench.settle()
+        await bench.pass(1500)
+        #expect(globalFocus.windowOrNil === new && bench.mac.front === new && new.nodeWorkspace?.name == "2", "\(bench.log.text)")
+        try await bench.finish()
+    }
+
     /// keys-1: chosen in our panel, outside of any command.
     @Test func aWindowChosenInOurPanelKeepsTheKeys() async throws {
         for delay in [0, 100, 400] {

@@ -62,13 +62,13 @@ struct FocusRequests {
 
     /// What has the keyboard, as the focused window of the app in front.
     enum Report: Equatable {
-        /// `isElsewhere`: it is on another workspace than the focus.
-        case window(Target, isElsewhere: Bool)
+        /// `isElsewhere`: it is on another workspace than the focus. `isNew`: it wasn't there yet at the newest request.
+        case window(Target, isElsewhere: Bool, isNew: Bool = false)
         /// A popup, a sheet or the like. It says that its app is in front, and nothing else.
         case popup(pid: Int32)
         case nothing
 
-        var window: Target? { if case .window(let window, _) = self { window } else { nil } }
+        var window: Target? { if case .window(let window, _, _) = self { window } else { nil } }
     }
 
     enum Action: Equatable {
@@ -236,12 +236,12 @@ struct FocusRequests {
         switch report {
             // Our window got the keyboard only because another one of ours has closed, our settings for example. The user
             // doesn't see it, so the window of the model has to be asked for, unless it was and hasn't come
-            case .window(.desktop, isElsewhere: true) where newest?.target != .desktop && !onTheWay.contains(.desktop):
+            case .window(.desktop, isElsewhere: true, _) where newest?.target != .desktop && !onTheWay.contains(.desktop):
                 let isNew = read > decidedAt
                 let actions = heardNothing(read, now)
                 if isNew, newest.map({ $0.state == .confirmed }) ?? true { decidedAt = nextNumber() }
                 return actions
-            case .window(let window, let isElsewhere):
+            case .window(let window, let isElsewhere, let isNew):
                 if let front, read < front.number, front.pid != window.pid { // Another app has come since
                     guard newest?.app == window.pid, read > decidedAt else { return [] }
                     let followed = follow(window, read)
@@ -254,7 +254,7 @@ struct FocusRequests {
                     put(window, read, now, isEcho: true)
                     return []
                 }
-                return found(window, isElsewhere, read, now)
+                return found(window, isElsewhere, isNew, read, now)
             case .popup(let pid):
                 if front?.pid == pid { front?.hasPopup = true }
                 guard let newest, newest.state == .sent, !newest.isClick else { return [] }
@@ -277,7 +277,7 @@ struct FocusRequests {
     /// The app that the user has chosen says which window it has. Another app may have come and gone since, and answered
     /// first.
     private func isAnswer(_ report: Report, _ read: Int) -> Bool {
-        if case .window(let window, _) = report { newest?.app == window.pid && read > decidedAt } else { false }
+        if case .window(let window, _, _) = report { newest?.app == window.pid && read > decidedAt } else { false }
     }
 
     private mutating func heardNothing(_ read: Int, _ now: ContinuousClock.Instant) -> [Action] {
@@ -293,7 +293,7 @@ struct FocusRequests {
         blankSince = nil
     }
 
-    private mutating func found(_ window: Target, _ isElsewhere: Bool, _ read: Int, _ now: ContinuousClock.Instant) -> [Action] {
+    private mutating func found(_ window: Target, _ isElsewhere: Bool, _ isNew: Bool, _ read: Int, _ now: ContinuousClock.Instant) -> [Action] {
         // When its app came, if that was heard before the read
         let time = front.flatMap { $0.pid == window.pid && $0.window == nil ? $0.time : nil } ?? now
         let isAfterPopup = front.map { $0.pid == window.pid && $0.hasPopup } ?? false
@@ -326,7 +326,8 @@ struct FocusRequests {
         if isDebt, newest != nil { return echo(now, isDebt: true) }
         if isUnasked { return echo(now) }
         guard let newest else { return follow(window, read) }
-        if newest.state != .confirmed, newest.target?.pid == window.pid { return missed(now) } // The app is there, its window isn't yet
+        // The app is there, its window isn't yet. One that opened here since is no answer: the user has gone on
+        if newest.state != .confirmed, newest.target?.pid == window.pid, !isNew || isElsewhere { return missed(now) }
         if isElsewhere, newest.state == .waiting || newest.state == .sent { return echo(now) }
         let actions = follow(window, read)
         unexplained = (window.window, newest)
@@ -489,7 +490,7 @@ struct FocusRequests {
     }
 
     private func isFollowed(_ report: Report, _ read: Int, _ now: ContinuousClock.Instant) -> Bool {
-        guard case .window(let window, isElsewhere: true) = report else { return false }
+        guard case .window(let window, isElsewhere: true, _) = report else { return false }
         var copy = self
         return copy.reported(report, read: read, now: now).contains(.follow(window.window))
     }

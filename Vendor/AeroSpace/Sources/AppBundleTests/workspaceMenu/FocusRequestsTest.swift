@@ -69,6 +69,19 @@ struct FocusRequestsTest {
         #expect(requests.asked(two, now: at(5)) == [] && requests.newest?.state == .sent)
     }
 
+    /// Cmd-N right after a key. The app has another window than the one it was asked for because the user has opened it.
+    @Test(arguments: [true, false]) func aWindowThatOpenedAfterTheRequestIsFollowed(isNew: Bool) {
+        let asked = Self.target(5, pid: 7), other = Self.target(6, pid: 7)
+        arrive(one, 0)
+        _ = go(asked, 100)
+        _ = comes(7, 150)
+        let actions = requests.reported(.window(other, isElsewhere: false, isNew: isNew), read: requests.nextNumber(), now: at(200))
+        #expect(follows(actions) == (isNew ? 6 : nil) && requests.newest?.target == (isNew ? other : asked))
+        // On another workspace nobody sees that it is new
+        _ = go(asked, 3000)
+        #expect(follows(requests.reported(.window(Self.target(8, pid: 7), isElsewhere: true, isNew: true), read: requests.nextNumber(), now: at(3050))) == nil)
+    }
+
     /// The click brought its app, and not the request from before, which is still on its way.
     @Test func aClickIsNoAnswerToAnEarlierRequest() {
         arrive(one, 0)
