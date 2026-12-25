@@ -109,6 +109,11 @@ private struct Fault {
             // Window 6 has the keys, and `close` goes to the one beside it
             case .closes: Fault(steps: [.key("workspace 2"), .wait(1500), .key("close"), .wait(3000)]) { Sabotage(closes: { _, _ in 2 }) }
             case .closesNone: Fault(steps: [.key("workspace 2"), .wait(3000), .key("close"), .wait(3000)]) { Sabotage(closes: { _, _ in 0 }) }
+            // App 0 has another window on workspace 2, and quits all the same
+            case .quits: Fault(world: .perfect(windows: [0, 1, 0, 1].enumerated().map { .init(app: $1, workspace: $0 / 2 + 1) }), steps: [.key("close --quit-if-last-window"), .wait(3000)]) {
+                Sabotage(ends: { _, _ in true })
+            }
+            case .quitsNot: Fault(steps: [.key("workspace 2"), .wait(3000), .key("close --quit-if-last-window"), .wait(3000)]) { Sabotage(ends: { _, _ in false }) }
             case .lost: Fault {
                 var sabotage = ran { engine, _ in engine.window(3)?.bind(to: macosPopupWindowsContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST) }
                 sabotage.kind = { $0 == 3 ? .popup : .window }

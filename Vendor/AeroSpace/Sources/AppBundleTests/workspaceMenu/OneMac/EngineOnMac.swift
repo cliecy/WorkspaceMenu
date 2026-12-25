@@ -34,6 +34,8 @@ struct Sabotage {
     var hasRun: @MainActor (_ engine: EngineOnMac, _ command: String) -> Void = { _, _ in }
     /// The window that `close` is for.
     var closes: @MainActor (_ engine: EngineOnMac, _ window: UInt32) -> UInt32 = { $1 }
+    /// Whether the app ends together with this window. The engine says that it does, or that it doesn't.
+    var ends: @MainActor (_ window: UInt32, _ word: Bool) -> Bool = { $1 }
     /// What an app calls its window.
     var kind: @MainActor (_ window: UInt32) -> AxUiElementWindowType = { _ in .window }
     /// What macOS says when it is asked whether a window is on any Space.
@@ -742,8 +744,11 @@ final class EngineWindow: Window, @unchecked Sendable {
 
     @MainActor override func isListedAlone() async -> Bool { await engineApp.windowsCount() == 1 && engineApp.engine.mac.tabsCount(number) <= 1 }
     @MainActor override func quitApp() -> Bool {
-        engineApp.engine.closes?(number)
-        engineApp.engine.mac.quits(engineApp.fake)
+        let engine = engineApp.engine
+        engine.closes?(number)
+        // One that asks before it closes a window does so before it quits, too
+        if engineApp.fake.traits.asksBeforeClosing { return true }
+        if engine.isJudged, !engine.sabotage.ends(number, true) { engineApp.close(number) } else { engine.mac.quits(engineApp.fake) }
         return true
     }
 
@@ -753,6 +758,7 @@ final class EngineWindow: Window, @unchecked Sendable {
         engine.closes?(id)
         RefreshOwner.shared.closing(window)
         window.engineApp.close(id)
+        if engine.isJudged, engine.sabotage.ends(id, false) { engine.mac.quits(window.engineApp.fake) }
     }
 
     @MainActor override func nativeFocus(raise: Bool) { engineApp.focus(self, raise: raise || inNativeSpace) }

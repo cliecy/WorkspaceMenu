@@ -24,6 +24,8 @@ enum Question: String, CaseIterable, Comparable {
     case direction = "a direction key leads to another window or display than the rule says"
     case closes = "another window is told to close than the one that the person had in front"
     case closesNone = "`close` closes nothing, and nothing had changed for a while"
+    case quits = "an app quits with `close`, and it still had another window or tab"
+    case quitsNot = "an app goes on without a window after `close --quit-if-last-window`"
     case lost = "a window is on no workspace"
     case corner = "a window of a visible workspace is out of sight"
     case inView = "a window of a hidden workspace is in view"
@@ -89,7 +91,11 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         program.willRun = { [unowned self] in willRun($0) }
         program.hasRun = { [unowned self] in hasRun($0) }
         program.hasIgnored = { [unowned self] in hasIgnored($0) }
-        program.closes = { [unowned self] in if mac.windows[$0]?.place != .closed { closing.append($0) } }
+        program.closes = { [unowned self] id in
+            guard let window = mac.windows[id], window.place != .closed else { return }
+            closing.append(id)
+            others[id] = mac.windows.values.filter { $0.app === window.app && $0 !== window && $0.place != .closed }.map(\.id).sorted()
+        }
         rests()
     }
 
@@ -97,6 +103,10 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         findings.append(Finding(question: question, at: time ?? mac.clock.now, what: what, isExcused: isExcused))
         mac.trace.add("FOUND: \(findings.last!)")
     }
+
+    static func isClose(_ raw: String) -> Bool { raw.split(separator: " ").first == "close" }
+    /// What its app still had when a command closed this window.
+    private var others: [UInt32: [UInt32]] = [:]
 
     // MARK: - What the person wants
 
@@ -262,7 +272,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         overtakesPick()
         let need = raw.hasPrefix("workspace") ? 0 : (acts.last { !$0.isOver }?.need ?? 0) + (mac.front.map(need) ?? 0)
         let isBlind = mac.frontToTell != mac.toldFront || mac.clock.now - lastSurprise < 300.ms || lastPick > lastCommand && (isRight == false || !isPickInView)
-        if raw != "close" { chosen = nil }
+        if !Self.isClose(raw) { chosen = nil }
         acts.append(Act(what: .command(raw), at: mac.clock.now, isBlind: isBlind, need: need, seen: mac.keyWindow?.id, chosen: chosen, row: row, isCalm: !isBlind && mac.clock.now - lastStep > 1500.ms + 10 * need))
         if raw.hasPrefix("list-") { return }
         // Until macOS says that an app is hidden, the program takes its windows for there, and may ask for one
@@ -393,7 +403,14 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     }
 
     /// The one that has the keys on the screen when they press, or the one that their keys before that lead to. It may well close none.
-    private func judgeClosing(_ act: Act) {
+    private func judgeClosing(_ act: Act, _ raw: String) {
+        if raw.contains("--quit-if-last-window") {
+            for window in act.closed.compactMap({ mac.windows[$0] }) {
+                let others = others[window.id] ?? []
+                if window.app.hasEnded, !others.isEmpty { find(.quits, at: act.at, "\(window.app.name) quits with window \(window.id), and it still had \(others)") }
+                if !window.app.hasEnded, others.isEmpty, act.isCalm, !window.app.traits.asksBeforeClosing { find(.quitsNot, at: act.at, "\(window.app.name) had only window \(window.id)") }
+            }
+        }
         // It may well do nothing, but not always
         if act.closed.isEmpty, act.isCalm, let seen = act.seen, mac.windows[seen]?.place != .closed { find(.closesNone, at: act.at, "window \(seen) stays") }
         var meant = Set([act.seen, act.chosen].compactMap { $0 }.flatMap { [$0, tab(of: $0)] })
@@ -410,7 +427,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
 
     @MainActor private func ran(_ raw: String, _ act: Act) {
         guard let result = act.result else { return }
-        if raw == "close" { judgeClosing(act) }
+        if Self.isClose(raw) { judgeClosing(act, raw) }
         touchesShapes(raw, act)
         if let look = act.look, let arrived = act.arrived, let wrong = directions.ran(look, display: arrived, window: result.window, home: act.home) {
             find(.direction, at: act.at, "`\(raw)` \(wrong)", isExcused: piece?.isHard ?? false)

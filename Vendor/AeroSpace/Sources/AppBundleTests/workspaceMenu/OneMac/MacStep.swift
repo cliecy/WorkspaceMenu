@@ -62,6 +62,9 @@ enum MacStep: Equatable, CustomStringConvertible {
         }
     }
 
+    /// Our shortcut for it, also with `--quit-if-last-window`.
+    var isClose: Bool { if case .key(let raw) = self { SwitchJudge.isClose(raw) } else { false } }
+
     /// The rest happens by itself, and at any time.
     var isOfPerson: Bool {
         switch self {
@@ -434,7 +437,7 @@ final class MacRun {
             mac.pass(max(0, lastAct + breath - mac.clock.now))
             if !mac.habits.keepsCommand || !step.isWithCommand { mac.letGoOfCommand() }
             lastAct = mac.clock.now
-            if case .close = step {} else { judge.acts(isClose: step == .key("close")) }
+            if case .close = step {} else { judge.acts(isClose: step.isClose) }
         }
         switch step {
             case .key(let raw):

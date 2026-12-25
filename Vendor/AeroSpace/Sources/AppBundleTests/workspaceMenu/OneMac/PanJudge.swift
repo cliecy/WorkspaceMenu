@@ -99,8 +99,9 @@ final class PanJudge: @unchecked Sendable {
             guard let start = row.frames[window.id] else { continue }
             // An assistive program that switches its flag on again and again makes it slide for a quarter of a second
             let slide = window.app.traits.flagAgainAfter != nil || window.app.traits.flagInFront != nil ? 300.ms : 0
-            // One that insists on its size is asked for the place, the size, the size once more and the place again
-            let time = need(window.id) * (window.app.traits.refusesSizes ? 2 : 1)
+            // One that insists on its size is asked for the place, the size, the size once more and the place again. And between two steps an
+            // app can be asked to raise the window, and what it has
+            let time = need(window.id) * (window.app.traits.refusesSizes ? 2 : 1) + window.app.need(3)
             let isOut = isAway(window.shown, window.id), from = now - Self.lag - time - slide - (isOut ? 100.ms : 0)
             // Until then it may also be where it was at first, or on the way from there
             let isEarly = row.since > from
@@ -109,7 +110,10 @@ final class PanJudge: @unchecked Sendable {
             let before = row.way.last { $0.at <= from }?.x ?? 0, places = ([before] + row.way.filter { $0.at > from }.map(\.x)).map(row.shift)
             if isOut, !places.allSatisfy({ mustShow(start.offsetBy(dx: $0.lowerBound, dy: 0), row) && mustShow(start.offsetBy(dx: $0.upperBound, dy: 0), row) }) { continue }
             let lag = isEarly ? row.late[window.id].map { [$0.lowerBound - start.minX, $0.upperBound - start.minX] } ?? [] : [], least = (places.map(\.lowerBound) + lag).min()!, most = (places.map(\.upperBound) + lag).max()!
-            let shift = window.shown.minX - start.minX, by = max(least - shift, shift - most, 0)
+            let shift = window.shown.minX - start.minX
+            // macOS keeps a part of it in view, and one that is narrower than its column can be all but gone
+            let ends = [least, most].map { mac.keptInSight(start.offsetBy(dx: $0, dy: 0).origin, window.shown.size).x - start.minX }
+            let by = max(min(least, ends.min()!) - shift, shift - max(most, ends.max()!), 0)
             if by > self.row!.worst?.by ?? 3 { self.row!.worst = (by, window.id, now) }
         }
     }

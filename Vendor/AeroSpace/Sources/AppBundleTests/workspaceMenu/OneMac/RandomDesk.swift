@@ -141,7 +141,69 @@ extension MacSequence {
         return MacSequence(world: world, steps: steps + (1 ... world.workspaces).flatMap { [.key("workspace \($0)"), .wait(500)] })
     }
 
+    /// The seeds above this have the desks and the slow apps, and everything that people do there: direction keys, sizes, layouts from the panel,
+    /// fingers, tabs, native fullscreen, windows that they close, and displays that come and go.
+    static let fullDesks: UInt64 = 60_000
+
+    private static func fullDesk(_ number: UInt64) -> MacSequence {
+        var world = MacWorld.desk(fullDesks + number), random = BenchRandom(seed: ~(number &* 67_867_967)), steps: [MacStep] = []
+        for index in world.apps.indices where random.number(0 ... 3) == 0 { world.apps[index].traits.hasHiddenWindow = true }
+        // Every third of these people takes their time. What goes wrong then stays to be seen
+        let isCalm = random.number(0 ... 2) == 0
+        func pause() -> MacStep { .wait(random.pick(isCalm ? [700, 1500, 2500] : [5, 40, 120, 300, 600, 1500])) }
+        func workspace() -> MacStep { .key("workspace \(random.number(1 ... world.workspaces))") }
+        func direction(_ command: String) -> MacStep { .key("\(command) \(random.pick(["left", "down", "up", "right"]))") }
+        func goes() -> [MacStep] {
+            switch random.number(0 ... 6) {
+                case 0: []
+                case 1: [.click(random.number(0 ... 11)), pause()]
+                case 2: [.pick(app: random.number(0 ... 4), isDock: random.number(0 ... 1) == 1), pause()]
+                default: [workspace(), pause()]
+            }
+        }
+        func sideways(_ least: Int, _ most: Int) -> Int { random.pick([-1, 1]) * random.number(least ... most) }
+        while steps.count < 60 {
+            switch random.number(0 ... 27) {
+                case ..<6: steps += directions(world, &random) + [pause()]
+                case ..<9: steps += fingers(world, &random)
+                // Something happens to the row while it is under their fingers
+                case 9:
+                    let commands = ["move-workspace-to-monitor --wrap-around next", "fullscreen", "layout floating tiling", "close", "resize width +150", "move-node-to-workspace \(random.number(1 ... world.workspaces))"]
+                    steps += goes() + [.point(random.number(0 ... 3)), .panAndHold(sideways(60, 900), ms: random.pick([100, 400])), .key(random.pick(commands)), pause()]
+                    steps += [.panAndHold(sideways(60, 900), ms: random.pick([100, 400])), .lift, pause()]
+                case ..<12:
+                    steps += goes()
+                    for _ in 0 ..< random.number(1 ... 3) { steps += [.key(random.pick(["resize width +150", "resize width -150", "resize height +100", "resize height -100", "resize smart +80", "balance-sizes"])), pause()] }
+                case ..<15: steps += goes() + [.panel(random.pick(["loose", "keep", "keep", "free", "main", "even", "grid", "centered", "maximize", "scrolling", "scrolling"])), pause()]
+                case 15: steps += goes() + [.key("layout floating tiling"), pause(), .drag(MacStep.front, x: sideways(20, 900), y: sideways(0, 500)), pause()]
+                // By a few points, as a hand does that only wanted to click
+                case 16: steps += goes() + [.drag(MacStep.front, x: random.number(-9 ... 9), y: random.number(-9 ... 9)), pause()]
+                case 17, 18: steps += goes() + [direction("\(random.pick(["swap", "swap --swap-focus"]))\(swapsOverDisplays ? random.pick([" --boundaries all-monitors-outer-frame", ""]) : "")"), pause()]
+                case 19:
+                    steps += goes() + [.fullscreen, pause()]
+                    steps += random.pick([[direction("focus --boundaries all-monitors-outer-frame"), pause(), .leaveFullscreen], [workspace()], [.leaveFullscreen], [direction("focus-monitor")]]) + [pause()]
+                case 20, 21: steps += goes() + [.key(random.pick(["close", "close --quit-if-last-window", "close --quit-if-last-window"])), pause()]
+                case 22: steps += [.open(app: random.number(0 ... 4)), pause()]
+                case 23: steps += [.tab(random.pick([MacStep.front, MacStep.next, random.number(0 ... 11)])), pause()]
+                case 24: steps += [.changesTab(random.number(0 ... 11)), pause()]
+                case 25: if world.displays.count > 1 { steps += [displays(&random), .wait(random.pick([20, 600, 1500]))] }
+                default: steps += [usual(world, &random), pause()]
+            }
+        }
+        switch random.number(0 ... 9) {
+            case ..<5: steps += [.wait(1500)] + (1 ... world.workspaces).flatMap { [.key("workspace \($0)"), .wait(1500)] }
+            case ..<7: steps.append(.quit)
+            case 7: steps += [.pause, .wait(1500)]
+            default: break
+        }
+        return MacSequence(world: world, steps: steps)
+    }
+
+    /// `swap` goes to the next display only if the key says so, as `move` and `focus` do.
+    private static let swapsOverDisplays = parseCommand("swap --boundaries all-monitors-outer-frame left").cmdOrNil != nil
+
     static func desk(_ seed: UInt64) -> MacSequence {
+        if seed > fullDesks { return fullDesk(seed - fullDesks) }
         if seed > arrangedDesks { return arrangedDesk(seed - arrangedDesks) }
         if seed > quietDesks { return quietDesk(seed - quietDesks) }
         let world = MacWorld.desk(seed)
