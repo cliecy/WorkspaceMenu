@@ -85,7 +85,7 @@ extension Workspace {
             }
         }
         if strip.isPanned, !keepsPan(&strip, self) { strip.endPan() }
-        strip.fit(on: stripScreen, minimumSizes: smallestSizes, holdsView: isEdgeHeld(in: strip))
+        strip.fit(on: stripScreen, minimumSizes: smallestSizes, narrow: narrowWidths, holdsView: isEdgeHeld(in: strip))
         strips[name] = KeptStrip(strip: strip)
 
         guard let shape = strip.shape else { return }

@@ -176,7 +176,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         workspaceMenuHoldDesktop = nil
         workspaceMenuDesktopHasKeyboard = nil
         currentlyManipulatedWithMouseWindowId = nil
-        unsafe mouseForTests = nil
+        unsafe mouseForTests = mouseAtRest
         EngineTime.current = .real
         unsafe EngineTime.soon = EngineTime.realSoon
         RefreshOwner.shared.reset()

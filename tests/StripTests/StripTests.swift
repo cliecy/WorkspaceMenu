@@ -85,7 +85,7 @@ func screen(_ frame: CGRect = laptop, others: [CGRect] = [], dock: CGFloat = 0, 
             s.resize(by: -0.3)
             return parked(s, on)[1]
         }
-        check(!isParked(0.56) && isParked(0.54) && isParked(0.5) && isParked(0.3))
+        check(!isParked(0.56) && !isParked(0.52) && isParked(0.505) && isParked(0.5) && isParked(0.3))
     }
 
     @Test func aColumnAloneInViewGoesToTheMiddle() {
@@ -783,7 +783,7 @@ func screen(_ frame: CGRect = laptop, others: [CGRect] = [], dock: CGFloat = 0, 
         let right = CGRect(x: 1440, y: 0, width: 1920, height: 1080)
         let shared = s.placements(on: screen(others: [right]))
         check(!shared[0].isParked && shared[1].isParked && shared[2].isParked)
-        check(shared[1].stripFrame == free[1].frame && shared[1].frame.size == free[1].frame.size)
+        check(shared[1].frame.size == free[1].frame.size && abs(shared[0].frame.midX - 720) < 0.01) // Nothing else can be seen
         check(shared.allSatisfy { !$0.frame.intersects(right) })
         // The other edge is still free
         s.focus(2)

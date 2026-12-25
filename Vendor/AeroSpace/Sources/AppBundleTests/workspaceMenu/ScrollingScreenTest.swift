@@ -557,7 +557,7 @@ struct ScrollingScreenTest {
             #expect(own.contains(focused.frame.cgRect))
             // Together they fill the screen, and each belongs to it
             let parts = bench.windows.filter { !$0.isInCorner }.map { $0.frame.cgRect.intersection(own).width / $0.frame.width }
-            #expect(parts.allSatisfy { $0 >= 0.55 } && parts.contains { $0 < 0.99 }, "\(parts)")
+            #expect(parts.allSatisfy { $0 >= 0.505 } && parts.contains { $0 < 0.99 }, "\(parts)")
             #expect(bench.windows.allSatisfy { $0.nodeWorkspace?.name == "1" })
             let aside = workspaceMenuWindowsAside()["1"]
             #expect((aside?.left ?? 0) + (aside?.right ?? 0) == 1)
@@ -573,7 +573,7 @@ struct ScrollingScreenTest {
         try await bench.finish()
     }
 
-    /// `a` gets wider until less than 55 % of `b` would be here. Then `b` waits in the corner, and only at the end `a` goes to the middle.
+    /// `a` gets wider until less than 51 % of `b` would be here. Then `b` waits in the corner, and only at the end `a` goes to the middle.
     @Test func nothingJumpsWhileAnEdgeIsDragged() async throws {
         let (bench, _) = try await sliding(.sideBySide, widthOfB: 1700)
         for command in ["focus left", "focus left", "resize width -150"] { bench.command(command); try await bench.settle() }
@@ -602,7 +602,7 @@ struct ScrollingScreenTest {
     }
 
     /// Without separate Spaces a window over the edge would show on both displays. So a column is here with all of it or not at all,
-    /// whatever happens, and one that leaves more than a third of the display empty stands in the middle.
+    /// whatever happens, and one that is alone in view stands in the middle.
     @Test(arguments: [nil, .slide, .off] as [WorkspaceMenuSwitchStyle?], [0, 1, 2]) func withoutSeparateSpacesNothingIsOverTheEdge(_ style: WorkspaceMenuSwitchStyle?, _ kind: Int) async throws {
         let displays = [[BenchDisplay].sideBySide, .wideAndTall, [.wide, BenchDisplay(2, "Left", x: -1600, y: 0, 1600, 900)]][kind]
         let bench = try await soft(displays, style, windows: ["a", "b", "c", "d", "e"])

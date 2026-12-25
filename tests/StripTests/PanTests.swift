@@ -82,12 +82,16 @@ import Testing
     /// A window that is narrower than its column is on the left of it, so it leaves over the left edge first.
     @Test func aNarrowWindowGoesByItsOwnWidth() {
         let on = screen([Self.left])
-        var s = strip(3, on: on)
-        s.beginPan()
-        s.movePan(to: 0.2) // 60 % of the first column is here
-        func isParked(_ widths: [UInt64: Double]) -> Bool { s.placements(on: on, StripLag(), narrow: widths)[0].isParked }
+        func placements(_ widths: [UInt64: Double], on: StripScreen) -> [StripPlacement] {
+            var s = strip(3, on: on)
+            s.fit(on: on, minimumSizes: [:], narrow: widths)
+            s.beginPan()
+            s.movePan(to: 0.2) // 60 % of the first column is here
+            return s.placements(on: on)
+        }
+        func isParked(_ widths: [UInt64: Double]) -> Bool { placements(widths, on: on)[0].isParked }
         #expect(!isParked([:]) && !isParked([1: 700]) && isParked([1: 500]) && !isParked([2: 300]))
-        #expect(s.placements(on: screen(), StripLag(), narrow: [1: 500]).allSatisfy { !$0.isParked || $0.window == 3 }) // No other display
+        #expect(placements([1: 500], on: screen()).allSatisfy { !$0.isParked || $0.window == 3 }) // No other display
     }
 
     /// Beyond the last column the row gives way. A window that comes or goes there changes how far, but not what is seen.
@@ -263,7 +267,7 @@ import Testing
                 held.movePan(to: held.offset(pannedBy: share)!)
                 for place in held.placements(on: on) where !place.isParked {
                     for other in others where other.insetBy(dx: 0.1, dy: 0.1).intersects(place.frame) {
-                        #expect(clips && place.frame.intersection(on.frame).width >= place.frame.width * 0.55 - 0.1, "\(number): \(place) on \(other)")
+                        #expect(clips && place.frame.intersection(on.frame).width >= place.frame.width * 0.51 - 0.1, "\(number): \(place) on \(other)")
                     }
                 }
                 let after = panned(s, share, thrown: thrown, towards: towards)
