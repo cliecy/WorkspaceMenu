@@ -31,8 +31,8 @@ final class TrackpadGesturesController {
     var isShowingShortcuts: @MainActor () -> Bool = { false }
 
     /// Replaced in tests, which must not listen to the Mac's trackpad.
-    var makeTap: @MainActor (_ heard: @escaping GestureHandler, _ lost: @escaping @MainActor () -> Void) -> (any GestureListening)? = {
-        GestureTap($0, lost: $1)
+    var makeTap: @MainActor (_ heard: @escaping GestureHandler, _ lost: @escaping @MainActor () -> Void) -> (any GestureListening)? = { heard, lost in
+        PlayedGestures.file.map { PlayedGestures($0, heard) } ?? GestureTap(heard, lost: lost)
     }
     /// The left button is down: a window or a selection is in the hand, perhaps with these very fingers.
     var isDragging: @MainActor () -> Bool = { CGEventSource.buttonState(.combinedSessionState, button: .left) }

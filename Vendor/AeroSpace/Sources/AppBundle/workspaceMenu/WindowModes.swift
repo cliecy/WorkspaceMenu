@@ -444,6 +444,13 @@ public enum WorkspaceMenuShowResult: Sendable, Equatable {
     case notAllowed
 }
 
+/// Does what `aerospace workspace -- <name>` does, without a program that has to start and ask for it first. False if there was no switch.
+@MainActor public func workspaceMenuGoToWorkspace(_ name: String) async -> Bool {
+    guard workspaceMenuEngineReady || isUnitTest, let token: RunSessionGuard = .isServerEnabled,
+          let command = parseCommand(["workspace", "--", name]).cmdOrNil else { return false }
+    return (try? await runSocketCommand(command, token) { () throws in await command.run(.defaultEnv, .emptyStdin).exitCode.rawValue == 0 }) ?? false
+}
+
 /// Shows a workspace on the display it belongs to without moving focus, for the panel's "look, don't go".
 /// Calls the same `setVisibleWorkspace` that `summon-workspace` uses for the other display; focus, and so the
 /// on-focus-changed and on-focused-monitor-changed callbacks, are untouched. Run it inside `workspaceMenuSession`
