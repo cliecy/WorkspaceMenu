@@ -52,10 +52,14 @@ final class RefreshOwner {
     private var event = RefreshSessionEvent.startup
     private var questions: [pid_t: Task<Void, Never>] = [:]
     private var pass: Task<Void, Never>?
+    private var look: Task<Void, Never>?
     private var alarm: (due: ContinuousClock.Instant, task: Task<Void, Never>)?
     private var doubts = WindowDoubts()
     /// Workspaces as they were before a window in them counted as closed.
     private var before: [String: TreeSnapshot] = [:]
+
+    /// Of the questions where the focus is: the last one, and the last one that was answered.
+    private var focusReads = (last: 0, answered: 0)
 
     private var now: ContinuousClock.Instant { EngineTime.current.now() }
 
@@ -78,6 +82,7 @@ final class RefreshOwner {
     func commandBegan() {
         before = [:] // It can change the workspaces on purpose
         cut()
+        endLook() // It asks for the focus itself, and lays out
         requests.commandBegan(now: now)
         step()
     }
@@ -123,7 +128,7 @@ final class RefreshOwner {
 
     /// For tests.
     var isAtRest: Bool {
-        questions.isEmpty && !requests.isPassRunning && (source == nil || !TrayMenuModel.shared.isEnabled || requests.due == nil)
+        questions.isEmpty && !requests.isPassRunning && look == nil && (source == nil || !TrayMenuModel.shared.isEnabled || requests.due == nil)
     }
 
     // MARK: Carrying out
@@ -134,14 +139,20 @@ final class RefreshOwner {
         pass?.cancel()
     }
 
+    private func endLook() {
+        look?.cancel()
+        look = nil
+    }
+
     private func step() {
-        guard let source, TrayMenuModel.shared.isEnabled else { return }
+        guard let source, TrayMenuModel.shared.isEnabled else { return endLook() }
         let actions = requests.next(now: now, allApps: source.apps)
         let isAway = actions.contains { if case .ask = $0 { true } else { false } } && source.isAway()
         for action in actions {
             switch action {
                 case .ask(let pid): ask(pid, source, isAway: isAway)
                 case .pass(let work): run(work, source)
+                case .look: look(source)
             }
         }
         if alarm?.due != requests.due { setAlarm(requests.due) }
@@ -160,7 +171,7 @@ final class RefreshOwner {
                 windows = .has(has, unread: unread.union(missing))
             }
             questions[pid] = nil
-            requests.answered(pid, windows, now: now)
+            requests.answered(pid, windows, changesTree: windows.changesTree, now: now)
             step()
         }
     }
@@ -174,6 +185,15 @@ final class RefreshOwner {
         }
     }
 
+    private func look(_ source: RefreshSource) {
+        endLook()
+        let event = event
+        look = Self.start { [self] in
+            _ = await runRefreshPass(.init(), from: source, event)
+            if !Task.isCancelled { look = nil }
+        }
+    }
+
     private func setAlarm(_ due: ContinuousClock.Instant?) {
         alarm?.task.cancel()
         alarm = due.map { due in
@@ -184,6 +204,22 @@ final class RefreshOwner {
                 step()
             })
         }
+    }
+
+    // MARK: The focus
+
+    // A look can ask for the focus while a pass still waits for the app that was in front before.
+
+    func nextFocusRead() -> Int {
+        focusReads.last += 1
+        return focusReads.last
+    }
+
+    /// Nobody has answered a later question.
+    func isNews(_ focusRead: Int) -> Bool {
+        if focusRead < focusReads.answered { return false }
+        focusReads.answered = focusRead
+        return true
     }
 
     // MARK: Windows
@@ -248,6 +284,16 @@ final class RefreshOwner {
         leave(window)
         if let workspace = window.nodeWorkspace { before[workspace.name] = nil }
         window.garbageCollect()
+    }
+}
+
+extension AppWindows {
+    @MainActor fileprivate var changesTree: Bool {
+        switch self {
+            case .has(let has, let missing, _): !missing.isEmpty || has.keys.contains { Window.get(byId: $0) == nil }
+            case .silent: false
+            case .quit: true
+        }
     }
 }
 

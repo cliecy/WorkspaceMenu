@@ -726,7 +726,8 @@ final class BenchMac {
         }
         // macOS tells the engine about every app that comes to the front, also about one it asked for itself
         if isNewApp {
-            RefreshOwner.shared.request(.app(window.app.pid), .globalObserver("didActivateApplication"), .atOnce)
+            RefreshOwner.shared.request(.look, .globalObserver("didActivateApplication"))
+            RefreshOwner.shared.request(.again(window.app.pid), .globalObserver("didActivateApplication"))
         } else if isNew {
             bench.report(window.benchApp, kAXFocusedWindowChangedNotification)
         }

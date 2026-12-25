@@ -15,9 +15,10 @@ func runRefreshPass(
     let res = await Result {
         try await $refreshSessionEvent.withValue(event) {
             gcMonitors()
+            let read = RefreshOwner.shared.nextFocusRead()
             let nativeFocused = try await getNativeFocusedWindow(.cancellable)
             if let nativeFocused { try await debugWindowsIfRecording(nativeFocused, .cancellable) }
-            updateFocusCache(nativeFocused)
+            if RefreshOwner.shared.isNews(read) { updateFocusCache(nativeFocused) }
 
             await refreshModel_nonCancellable()
             let unsettled = try await RefreshOwner.shared.take(work, from: source)
@@ -51,9 +52,10 @@ func runLightSession<T>(
     if !event.isFocusFollowsMouse { RefreshOwner.shared.commandBegan() } // Give priority to runSession
     defer { if !event.isFocusFollowsMouse { RefreshOwner.shared.commandEnded(event) } }
     return try await $refreshSessionEvent.withValue(event) {
+        let read = RefreshOwner.shared.nextFocusRead()
         let nativeFocused = try await getNativeFocusedWindow(.cancellable)
         if let nativeFocused { try await debugWindowsIfRecording(nativeFocused, .cancellable) }
-        updateFocusCache(nativeFocused)
+        if RefreshOwner.shared.isNews(read) { updateFocusCache(nativeFocused) }
         let focusBefore = globalFocus.windowOrNil
 
         await refreshModel_nonCancellable()

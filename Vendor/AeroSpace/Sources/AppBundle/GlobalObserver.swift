@@ -8,10 +8,11 @@ enum GlobalObserver {
         // Third line of defence against lock screen window. See: closedWindowsCache
         // Second and third lines of defence are technically needed only to avoid potential flickering
         if app?.bundleIdentifier == lockScreenAppBundleId { return }
-        let pid = app?.processIdentifier, name = notification.name
+        let pid = app?.processIdentifier, event = RefreshSessionEvent.globalObserver(notification.name.rawValue)
+        let isInFront = notification.name == NSWorkspace.didActivateApplicationNotification
         MainActor.assumeIsolated {
-            RefreshOwner.shared.request(pid.map { .app($0) } ?? .everything, .globalObserver(name.rawValue),
-                                        name == NSWorkspace.didActivateApplicationNotification ? .atOnce : .now)
+            if isInFront { RefreshOwner.shared.request(.look, event) }
+            RefreshOwner.shared.request(pid.map { isInFront ? .again($0) : .app($0) } ?? .everything, event)
         }
     }
 

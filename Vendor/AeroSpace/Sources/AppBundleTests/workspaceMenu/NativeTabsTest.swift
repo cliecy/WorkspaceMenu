@@ -29,7 +29,7 @@ final class NativeTabsTest {
     private func window(_ id: OpaqueWindowId) -> Window? { Window.get(byId: id) }
     private func frame(_ x: CGFloat, _ width: CGFloat = 400) -> CGRect { CGRect(x: x, y: 30, width: width, height: 1000) }
 
-    /// One engine refresh with `experimental-native-tabs` off, in the order of `runHeavyCompleteRefreshSession`: the
+    /// One engine refresh with `experimental-native-tabs` off, in the order of `runRefreshPass`: the
     /// focused window registers first, the model refreshes, closed windows leave the tree, windows seen for the first
     /// time join next to the focused one, every window is alive again, then the layout pass.
     private func refresh(shown now: Set<UInt64>?, closed: Set<OpaqueWindowId> = [], focus: OpaqueWindowId, after: TimeInterval = 0.05) async throws {

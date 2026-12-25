@@ -7,6 +7,11 @@ import Foundation
 /// itself. Then a pass takes the answers, changes the tree and lays the windows out. Both merge: an app has one open
 /// question and at most one more waiting, and one pass runs while at most one waits.
 ///
+/// A pass can still wait for an app: the one in front says where the focus is, and a new window has to be read. What the
+/// user looks at doesn't wait for that. When an app comes to the front or the displays change, there is a look at once: a
+/// pass that takes nothing along, beside whatever else runs. It has nothing to lose, so a newer look or a command replaces
+/// it.
+///
 /// Only a command cuts what runs. It can change what the apps have just said, so afterwards all of them are asked again.
 /// Events never cut anything, so however many come, a full scan ends. Nothing is dropped when something is cut: what was
 /// asked and what a pass had taken go back to what is still to do.
@@ -19,7 +24,7 @@ struct RefreshRequests {
     enum Subject: Hashable {
         /// It has news: it may have opened or closed a window.
         case app(pid_t)
-        /// The last look left something open. The app itself has no news.
+        /// The app itself has no news. But it came to the front, or the last look left something open.
         case again(pid_t)
         /// It moved or changed its size, so it may be in the wrong place, or in native fullscreen. Windows that move are
         /// collected for a moment, and their apps aren't asked for anything else.
@@ -29,12 +34,12 @@ struct RefreshRequests {
         case everything
         /// No app has news. The pass still asks where the focus is.
         case layout
+        /// Something else is in front now, and it shows without waiting for anything.
+        case look
     }
 
     enum Time {
         case now
-        /// The pass doesn't wait for any app: the user is looking at it.
-        case atOnce
         /// This long after the first request for the same.
         case after(Duration)
         /// This long after the last request for the same.
@@ -71,9 +76,10 @@ struct RefreshRequests {
     enum Action: Equatable {
         case ask(pid_t)
         case pass(Work)
+        case look
     }
 
-    /// How long a pass waits for apps. One that takes longer gets a pass of its own.
+    /// How long an answer that changes nothing waits for those of other apps.
     static let patience: Duration = .milliseconds(100)
     static let collectMoves: Duration = .milliseconds(100)
     /// From one look at a window in doubt to the next.
@@ -95,13 +101,14 @@ struct RefreshRequests {
     private var later: [Subject: Instant] = [:]
     /// Not answered yet.
     private var questions: [pid_t: Question] = [:]
-    /// For the next pass. These apps are asked again only after it has taken them.
+    /// For the next pass. These apps are asked again only after it has taken them, unless they have news.
     private var answers: [pid_t: Answer] = [:]
     private(set) var isPassRunning = false
+    private var wantsLook = false
     /// How often an app could not be read in a row.
     private var failures: [pid_t: Int] = [:]
     private var commands = 0
-    /// Nothing starts before.
+    /// Nothing but a look starts before.
     private var heldUntil: Instant?
 
     // MARK: Requests
@@ -109,7 +116,6 @@ struct RefreshRequests {
     mutating func request(_ subject: Subject, _ time: Time = .now, now: Instant) {
         switch time {
             case .now: add(subject, now)
-            case .atOnce: add(subject, now); passBy = now
             case .after(let time): later[subject] = min(later[subject] ?? now + time, now + time)
             case .afterQuiet(let time): later[subject] = now + time
         }
@@ -122,10 +128,11 @@ struct RefreshRequests {
             case .window(let id, of: let pid): windows[id] = pid; movesBy = movesBy ?? now + Self.collectMoves
             case .displays:
                 failures = [:] // For a moment after unlocking, no app can be read
-                everything = true
-                passBy = now // The windows can go to the displays without what the apps say
+                add(.everything, now)
+                wantsLook = true // The windows can go to the displays without what the apps say
             case .everything: everything = true; wantPass(now)
             case .layout: wantPass(now)
+            case .look: wantsLook = true
         }
     }
 
@@ -135,7 +142,7 @@ struct RefreshRequests {
 
     // MARK: Commands
 
-    // Whoever carries out the actions stops the pass and all questions both times.
+    // Whoever carries out the actions stops the pass and all questions both times, and a look when a command begins.
 
     mutating func commandBegan(now: Instant) {
         commands += 1
@@ -161,14 +168,17 @@ struct RefreshRequests {
 
     /// Call it after everything that happens, and at `due`.
     mutating func next(now: Instant, allApps: () -> Set<pid_t>) -> [Action] {
-        if let heldUntil {
-            if now < heldUntil { return [] }
-            self.heldUntil = nil
-            if passBy != nil { passBy = now + Self.patience }
-        }
         for (subject, time) in later where time <= now {
             later[subject] = nil
             add(subject, now)
+        }
+        // First, so that it asks an app for the focus before that app reads its windows. The same goes for the pass below
+        let looks = wantsLook ? [Action.look] : []
+        wantsLook = false
+        if let heldUntil {
+            if now < heldUntil { return looks }
+            self.heldUntil = nil
+            if passBy != nil { passBy = now + Self.patience }
         }
         if let movesBy, movesBy <= now { self.movesBy = nil; wantPass(now) }
         if everything {
@@ -176,19 +186,18 @@ struct RefreshRequests {
             for pid in allApps() { add(pid, hasNews: false) }
         }
         let asks = ask(now)
-        guard let passBy, !isPassRunning, now >= passBy || !isWaiting(now) else { return asks }
+        guard let passBy, !isPassRunning, now >= passBy || !isWaiting(now) else { return looks + asks }
         let work = Work(answers: answers, windows: windows)
         self.passBy = nil
         movesBy = nil
         answers = [:]
         windows = [:]
         isPassRunning = true
-        // The pass comes first, so that it asks an app for the focus before that app reads its windows
-        return [.pass(work)] + asks + ask(now)
+        return looks + [.pass(work)] + asks + ask(now)
     }
 
     private mutating func ask(_ now: Instant) -> [Action] {
-        let free = apps.keys.filter { questions[$0] == nil && answers[$0] == nil }.sorted()
+        let free = apps.filter { questions[$0.key] == nil && ($0.value || answers[$0.key] == nil) }.keys.sorted()
         for pid in free { questions[pid] = Question(asked: now, hasNews: apps.removeValue(forKey: pid) == true) }
         return free.map(Action.ask)
     }
@@ -198,8 +207,8 @@ struct RefreshRequests {
 
     /// When `next` has something to do again, if nothing happens before.
     var due: Instant? {
-        if let heldUntil { return heldUntil }
         var times = Array(later.values)
+        if let heldUntil { return (times + [heldUntil]).min() }
         if let movesBy { times.append(movesBy) }
         if let passBy, !isPassRunning { times.append(min(passBy, (questions.values.map(\.asked).max() ?? passBy) + Self.patience)) }
         return times.min()
@@ -207,11 +216,13 @@ struct RefreshRequests {
 
     // MARK: What came of it
 
-    mutating func answered(_ pid: pid_t, _ windows: AppWindows, now: Instant) {
+    /// `changesTree`: a window has to come into the tree or go. Then the pass waits for no other app.
+    mutating func answered(_ pid: pid_t, _ windows: AppWindows, changesTree: Bool, now: Instant) {
         guard let question = questions.removeValue(forKey: pid) else { return }
         if windows == .silent { return failed(pid, hasNews: question.hasNews, now) }
-        answers[pid] = Answer(asked: question.asked, hasNews: question.hasNews, windows: windows)
-        wantPass(now)
+        let hasNews = question.hasNews || answers[pid]?.hasNews == true
+        answers[pid] = Answer(asked: question.asked, hasNews: hasNews, windows: windows)
+        if changesTree { passBy = now } else { wantPass(now) }
     }
 
     /// Nil if a command cut it short.
