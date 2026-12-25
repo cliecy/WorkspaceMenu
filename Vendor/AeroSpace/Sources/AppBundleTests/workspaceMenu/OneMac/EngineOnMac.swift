@@ -330,7 +330,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         begins(raw) { [self] in
             guard TrayMenuModel.shared.isEnabled else { return } // Paused meanwhile: then there is no `activeMode`
             FocusOwner.shared.usedShortcut()
-            try await runLightSession(.hotkeyBinding, .forceRun, picksWorkspace: command.picksWorkspace, picksFocus: command.picksFocus) { await run(command, raw) }
+            try await runCommandSession(.hotkeyBinding, .forceRun, picksWorkspace: command.picksWorkspace, picksFocus: command.picksFocus) { await run(command, raw) }
         }
     }
 

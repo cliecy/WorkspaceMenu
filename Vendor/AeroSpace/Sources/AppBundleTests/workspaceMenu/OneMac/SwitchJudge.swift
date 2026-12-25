@@ -126,8 +126,9 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
             case leaves
             /// This window opened in front of them.
             case opens(UInt32)
-            /// They let it go on a display that showed this workspace.
-            case drops(UInt32, on: String)
+            /// They let it go on a display that showed this workspace. Nil: a command was still busy, and only the program can say
+            /// what the display shows when it comes to this.
+            case drops(UInt32, on: String?)
         }
 
         let what: What
@@ -201,7 +202,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
 
     /// A key of ours goes down.
     @MainActor func presses(_ raw: String) {
-        if isPaused { return }
+        if isPaused || !mac.isPermitted { return } // Without the permission the program refuses it
         begins(isPlain: true)
         overtakesPick()
         let need = raw.hasPrefix("workspace") ? 0 : (acts.last { !$0.isOver }?.need ?? 0) + (mac.front.map(need) ?? 0)
@@ -228,7 +229,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         guard let index = acts.firstIndex(where: { if case .command(raw) = $0.what { $0.result == nil } else { false } }) else { return }
         acts[index].result = (globalFocus.workspace.name, globalFocus.windowOrNil?.number, mac.clock.now)
         if raw.hasPrefix("move-node-to-workspace"), let target = Workspace.all.first(where: { $0.name == raw.split(separator: " ").last.map(String.init) }) {
-            acts[index].sent = target.allLeafWindowsRecursive.map(\.number).filter { homes[$0] != target.name }
+            acts[index].sent = target.allLeafWindowsRecursive.map { tab(of: $0.number) }.filter { homes[$0] != target.name }
         }
         goOn()
     }
@@ -236,9 +237,15 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     /// The program may have a window in mind that another tab has replaced, or that is gone. Then another one gets the keys, and
     /// only the program can say which.
     private func keys(of window: UInt32?) -> Keys {
-        guard var window else { return .desktop }
-        while let tab = tabs[window] { window = tab }
+        guard let window = window.map(tab) else { return .desktop }
         return gone.contains(window) ? .open : .window(window)
+    }
+
+    /// The tab that is in front now, if it was one of a window with tabs.
+    private func tab(of window: UInt32) -> UInt32 {
+        var window = window
+        while let tab = tabs[window] { window = tab }
+        return window
     }
 
     @MainActor private func goOn() {
@@ -258,7 +265,13 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
                     wants(act.isBlind ? .open : .window(window), since: act.at)
                 case .drops(let window, let workspace):
                     if homes[window] == workspace { continue }
-                    leavesHole(window)
+                    forgetsHomes(of: [window])
+                    guard let workspace else {
+                        (isAnyonesGuess, isOtherDisplayOpen) = (true, true)
+                        previous = nil
+                        wants(.open, since: act.at)
+                        continue
+                    }
                     homes[window] = workspace
                     goes(to: workspace)
             }
@@ -273,10 +286,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
             // It is about the window in front, and nobody can say which one the program took for that. The person sees what it did
             (isRearranged, isAnyonesGuess, isOrderOpen) = (true, true, true)
             places = [:]
-            for window in act.sent {
-                leavesHole(window)
-                homes[window] = nil
-            }
+            forgetsHomes(of: act.sent)
             piece?.isPlain = false
             goes(to: result.workspace)
             previous = nil
@@ -309,7 +319,11 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
                 goes(to: previous ?? result.workspace)
                 keys = .some
             case "move-node-to-workspace":
-                guard let window, let target = words.last else { isOrderOpen = true; break }
+                guard let window, let target = words.last else {
+                    isOrderOpen = true
+                    forgetsHomes(of: act.sent)
+                    break
+                }
                 forgetsOrder(of: window)
                 leavesHole(window)
                 if homes[window].flatMap({ display[$0] }) != Workspace.all.first(where: { $0.name == target }).map(Self.display) { places[window] = nil }
@@ -425,6 +439,14 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     /// Without this window its workspace may cover less than it did, until it has been seen at rest again.
     private func leavesHole(_ window: UInt32) { if let home = homes[window] { covered[home] = nil } }
 
+    /// Nobody but the program can say which window it has sent away.
+    private func forgetsHomes(of windows: [UInt32]) {
+        for window in windows {
+            leavesHole(window)
+            homes[window] = nil
+        }
+    }
+
     /// An app hangs, or does something wrong.
     func isDisturbedBy(_ app: FakeApp?) {
         hardUntilRest = true
@@ -473,9 +495,8 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     }
 
     @MainActor private func drops(_ window: UInt32, on display: UInt32) {
-        // While a command is still busy, only the program can say what the display shows
-        let now = acts.isEmpty ? shown[display] : globalUnsortedMonitorInfos.first { UInt32($0.monitorAppKitNsScreenScreensId) == display }?.visibleWorkspace.name
-        if let now { acts.append(Act(what: .drops(window, on: now), at: mac.clock.now)) }
+        guard let now = shown[display] else { return }
+        acts.append(Act(what: .drops(window, on: acts.isEmpty ? now : nil), at: mac.clock.now))
         goOn()
     }
 

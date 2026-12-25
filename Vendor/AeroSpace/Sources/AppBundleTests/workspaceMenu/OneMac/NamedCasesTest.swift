@@ -787,6 +787,14 @@ import Testing
         }
     }
 
+    /// 24, seeds 69 and 187. The tab that goes has the new size by now, and the one that comes still has the old one.
+    @Test(arguments: [1, 40, 100]) func j24ATabChangesWhileItsWindowGetsAnotherSize(_ cost: Int) {
+        on(world([usual, takes(cost.ms), usual], [w(0, 1), w(1, 1), w(2, 2)]), known: "24: the new tab is taken for a new window") { run in
+            run.does("focus left; wait 1000; move-node-to-workspace 3; wait 5; changeTab -2; wait 1500; workspace 2; wait 3000")
+            #expect(run.home(of: 4) == "1")
+        }
+    }
+
     // MARK: Worlds
 
     /// Quick to answer, and like most apps not at once on the screen or in front.
