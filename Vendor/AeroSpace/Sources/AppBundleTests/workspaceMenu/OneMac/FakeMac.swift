@@ -96,6 +96,8 @@ final class FakeMac: @unchecked Sendable {
         /// macOS loses it that the program's window is to have the keyboard, for this long after the program has begun to ask.
         /// Seen on a real Mac in one of five switches to an empty workspace.
         var losesProgramFor: Micro = 0
+        /// macOS takes the call that `OwnFront` makes first. If not, only the old ways are left.
+        var takesUserRequests = true
         /// Until other programs hear that an app is hidden. Its windows are gone at once, and macOS has the next app in front before
         /// that. On a real Mac more than 80 ms.
         var tellsHiddenAfter: Micro = 0
@@ -187,11 +189,15 @@ final class FakeMac: @unchecked Sendable {
     }
 
     func moveHand(to point: CGPoint? = nil, isDown: Bool) {
+        if isDown { touchedAt = clock.now }
         hand = (isDown, point ?? hand.at)
         handMoves?(hand.isDown, hand.at)
     }
 
-    func pressKey() { keyboard.keyAt = clock.now }
+    func pressKey() { (keyboard.keyAt, touchedAt) = (clock.now, clock.now) }
+    /// The last key or click, and the last shortcut of the program: the only keys that it gets itself.
+    private(set) var touchedAt = Micro.min / 2, shortcutAt = Micro.min / 2
+    func pressedShortcut() { shortcutAt = clock.now }
 
     /// Command, and soon after it another key.
     @MainActor func pressCommand(holdingFor time: Micro) {

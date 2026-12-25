@@ -556,7 +556,9 @@ extension FakeMac {
     }
 
     /// The program's own invisible window takes the keyboard. It is on the desktop of this display.
-    func activateProgram(on display: UInt32) {
+    /// `asUser`: as if a click had asked. Else macOS drops it if the person has pressed a key or clicked since the last shortcut of ours.
+    func activateProgram(on display: UInt32, asUser: Bool) {
+        if !asUser, shortcutAt < touchedAt { return trace.add("macOS rejects an expired request for our invisible window") }
         if clock.now - programAsked.last > 300.ms { programAsked.first = clock.now }
         programAsked.last = clock.now
         if clock.now - programAsked.first < habits.losesProgramFor { return trace.add("macOS loses that our invisible window is to come") }
